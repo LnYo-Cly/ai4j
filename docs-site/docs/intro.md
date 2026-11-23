@@ -72,7 +72,7 @@ AI4J 文档会刻意区分三类能力：
 | `ai4j-extension-api/` | 轻量公共微内核合同：`ServiceKey`、`Disposable` / 作用域、`ServiceInjector`、manifest 与三段式门禁 |
 | `ai4j/` | Core SDK：`AiClient` DX、`@AiService`、`Chat`/`Responses`/`Gemini` 协议、`ProviderPresets`、`AiStream`、`ModelMiddleware`、`JsonCodec` 单栈 |
 | `ai4j-mcp/`、`ai4j-rag/`、`ai4j-document-tika/`、`ai4j-sandbox/`、`ai4j-a2a/` | 按需引入的独立能力模块：MCP 桥接、RAG 规划/评判、Tika 文档解析、远端沙箱抽象、A2A 跨 Agent 协作 |
-| `ai4j-plugin-ask-user/`、`ai4j-plugin-colab/`、`ai4j-plugin-codeact/`、`ai4j-plugin-sandbox-docker/`、`ai4j-plugin-redis/` | 官方 Cordis 插件包：用户澄清提问、Colab 内核沙箱，以及 Wave 3 新增的 CodeAct 执行、Docker 沙箱与 Redis 存储扩展 |
+| `ai4j-plugin-ask-user/`、`ai4j-plugin-colab/`、`ai4j-plugin-codeact/`、`ai4j-plugin-sandbox-docker/`、`ai4j-plugin-redis/`、`ai4j-plugin-channel/` | 官方 Cordis 插件包：用户澄清提问、Colab 内核沙箱、CodeAct 执行、Docker 沙箱、Redis 存储，以及飞书 / 钉钉 / Telegram IM 双向渠道适配器 |
 | `ai4j-agent/` 与 `ai4j-testing/` | Agent runtime（含 `StructuredOutputSelfHealer`）、workflow、trace、memory、team orchestration 与离线回放夹具 |
 | `ai4j-harness/` 与 `ai4j-ambient/` | Harness 2.0 CQRS 事件账本 / 治理 / 5 拓扑 Fleet，以及 Ambient 常驻记忆 / 两段式心跳 / 门控 RSI |
 | `ai4j-coding/` 与 `ai4j-cli/` | Coding Agent runtime、workspace 工具、outer loop、compaction，以及 CLI / TUI / ACP / Fleet 边缘入口 |

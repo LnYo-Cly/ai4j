@@ -46,7 +46,8 @@ ai4j-sdk
    ├─ ai4j-plugin-colab         # Google Colab 内核与远程执行沙箱插件
    ├─ ai4j-plugin-codeact       # (Wave 3) CodeAct 脚本执行沙箱插件
    ├─ ai4j-plugin-sandbox-docker # (Wave 3) Docker 容器沙箱提供方插件
-   └─ ai4j-plugin-redis         # (Wave 3) Redis 记忆、会话存储与租约通知插件
+   ├─ ai4j-plugin-redis          # (Wave 3) Redis 记忆、会话存储与租约通知插件
+   └─ ai4j-plugin-channel        # 飞书 / 钉钉 / Telegram ChannelGateway 双向渠道适配器插件
 ```
 
 仓库里还可以看到两个重要但性质不同的目录：
@@ -75,6 +76,7 @@ ai4j-sdk
 - **`ai4j-plugin-ask-user`**：官方样板插件，提供 `ask_user` tool、`ask-user` command 与内嵌 Skill / Prompt（不阻塞挂起线程，只返回宿主可识别提问 envelope）。
 - **`ai4j-plugin-colab`**：通过 `ColabExtension` 提供 `colab_execute`、`ColabSandboxProvider` 与 `ColabKernelClient`。
 - **Wave 3 新增官方插件**：`ai4j-plugin-codeact`（独立 CodeAct 脚本执行环境）、`ai4j-plugin-sandbox-docker`（Docker 容器沙箱后端）与 `ai4j-plugin-redis`（Redis 对话记忆、Agent 会话存储及 Harness 租约通知），避免主运行时携带不必要的重型传递依赖。
+- **`ai4j-plugin-channel`**：面向 `ai4j-ambient` `ChannelGateway` 的官方 IM 渠道插件，通过 `ChannelPluginExtension` 提供飞书、钉钉与 Telegram 的双向消息收发、Webhook 验签/解密与交互式审批卡片回调。
 
 ### 2.3 `ai4j`
 
@@ -139,6 +141,7 @@ ai4j-agent                     -> ai4j + ai4j-sandbox
 ai4j-testing                   -> ai4j-agent
 ai4j-harness                   -> ai4j-agent
 ai4j-ambient                   -> ai4j + ai4j-extension-api + ai4j-agent + ai4j-harness + ai4j-testing
+ai4j-plugin-channel            -> ai4j + ai4j-extension-api + ai4j-ambient
 ai4j-coding                    -> ai4j + ai4j-agent
 ai4j-cli                       -> ai4j + ai4j-coding
 ai4j-spring-boot-starter       -> ai4j + ai4j-mcp + ai4j-extension-api (+ optional ai4j-agent / ai4j-web / actuator)
