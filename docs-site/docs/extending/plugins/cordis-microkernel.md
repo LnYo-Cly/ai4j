@@ -72,6 +72,7 @@ tags: [concept, plugin, cordis]
 | `io.github.lnyo-cly:ai4j-plugin-ask-user` | `AskUserExtension`（`ask-user` / 工具 `ask_user`） | 宿主介导的用户澄清提问、指令与 Skill（见 [Ask-User 官方插件](/docs/extending/plugins/ask-user-plugin)） |
 | `io.github.lnyo-cly:ai4j-plugin-colab` | `ColabExtension`（`id = "colab"` / 工具 `colab_execute`） | 提供 `CONFIG_SERVICE_KEY`、`KERNEL_CLIENT_SERVICE_KEY`、`SANDBOX_PROVIDER_SERVICE_KEY`，附带 `ColabSandboxProvider`、`ColabKernelClient`、`colab` Skill 与 `colab-notebook` Prompt |
 | `io.github.lnyo-cly:ai4j-ambient` | `AmbientExtension` | 将 `ChannelGateway`、`SupervisoryAgenda`、`MemoryProvenanceGate` 与 `HarnessCommandGateway` 暴露为微内核服务与工具（见 [Ambient 常驻与门控 RSI](/docs/agent/ambient-and-rsi)） |
+| `io.github.lnyo-cly:ai4j-plugin-channel` | `ChannelPluginExtension`（`id = "channel"` / 命令 `channel-endpoints`） | 通过 `ServiceInjector` 将飞书、钉钉、Telegram 具体收发与交互式审批卡片适配器自动绑定到 `AmbientExtension.CHANNEL_GATEWAY_KEY` |
 
 ### 3.2 Wave 3 插件化扩展包（CodeAct / Docker 沙箱 / Redis 存储）
 
@@ -80,6 +81,7 @@ tags: [concept, plugin, cordis]
 - **`io.github.lnyo-cly:ai4j-plugin-codeact`**：将面向模型生成代码执行的 CodeAct 执行器（GraalJS / Nashorn 沙箱脚本求值）封装为独立按需插件包。
 - **`io.github.lnyo-cly:ai4j-plugin-sandbox-docker`**：基于 Docker 容器的本地/隔离代码执行沙箱提供方，通过 `ai4j-sandbox` SPI 与 Cordis 扩展点接入。
 - **`io.github.lnyo-cly:ai4j-plugin-redis`**：提供基于 Redis 的分布式对话记忆、Agent 会话存储及 Harness 租约通知扩展，避免强迫未启用 Redis 的应用引入 Redis 客户端传递依赖。
+- **`io.github.lnyo-cly:ai4j-plugin-channel`**：提供飞书（OpenAPI + AES-256-CBC / `X-Lark-Signature`）、钉钉（企业机器人 + ActionCard Webhook `timestamp`/`sign`）与 Telegram（Bot API + `<= 64`-byte `callback_data` + `getUpdates` 轮询）IM 渠道适配器。
 
 ## 下一步建议
 

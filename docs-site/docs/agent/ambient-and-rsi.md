@@ -68,6 +68,10 @@ Tier 1: SystemOneSentinel（ISystemOneService Choice/Noul + 零成本空转过�
   - 暴露服务键：`ChannelGateway`、`SupervisoryAgenda`、`MemoryProvenanceGate` 与 `HarnessCommandGateway`；
   - 注册工具：`ambient_channel_send` 与 `ambient_escalate`；
   - 注册命令与 Skill：`ambient-status` 命令与 `ambient-runtime` Skill。
+- **`ai4j-plugin-channel`（具体 IM 渠道适配器插件）**：通过 `ChannelPluginExtension`（`id = "channel"`，注册 `channel-endpoints` 命令与 `ChannelAdapterRegistry`）借助 Cordis `ServiceInjector` 反应式绑定到 `AmbientExtension.CHANNEL_GATEWAY_KEY`（无固定启用顺序依赖）：
+  - `FeishuChannelAdapter`：支持 `tenant_access_token` 缓存/刷新与自定义群机器人加签发送，完整交互式升级卡片、`url_verification` 挑战应答、`X-Lark-Signature` 防重放验签与 AES-256-CBC 事件解密；
+  - `DingTalkChannelAdapter`：支持企业机器人 OAuth + 群/单聊发送、自定义群机器人 `ActionCard`、`timestamp + "\n" + secret` HmacSHA256 验签及回调解析；
+  - `TelegramChannelAdapter`：支持 `sendMessage`、InlineKeyboard 升级卡片（内置 `CardCallbackCodec` 保障 `callback_data` 严格控制在 64 UTF-8 字节内）、`X-Telegram-Bot-Api-Secret-Token` 与 `allowedChatIds` 校验、`getUpdates` 单调 offset 轮询（`pollOnce`）以及 `answerCallbackQuery`。
 
 ---
 

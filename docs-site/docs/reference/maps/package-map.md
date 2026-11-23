@@ -141,5 +141,5 @@ tags: [concept]
 
 - 外部能力与插件扩展：`ai4j-extension-api`（Cordis 微内核）、`ai4j-mcp`（原 `mcp` 包已迁出至此）、`ai4j-rag`、`ai4j-document-tika`、`ai4j-sandbox`、`ai4j-a2a`、`ai4j-plugin-*`
 - 通用 Agent 与回放测试：`ai4j-agent`（含 `StructuredOutputSelfHealer`、workflow、team）、`ai4j-testing`
-- 长程治理与常驻系统：`ai4j-harness`（`harness` / `harness.fleet`）、`ai4j-ambient`（`ambient.{memory,heartbeat,channel,evolve}`）
+- 长程治理与常驻系统：`ai4j-harness`（`harness` / `harness.fleet`）、`ai4j-ambient`（`ambient.{memory,heartbeat,channel,evolve}`）、`ai4j-plugin-channel`（`plugin.channel.{feishu,dingtalk,telegram}`）
 - 代码助手与工作流产品壳层：`ai4j-coding`、`ai4j-cli`、`ai4j-web`、`ai4j-spring-boot-starter`、`ai4j-flowgram-spring-boot-starter`
