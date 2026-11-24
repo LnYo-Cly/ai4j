@@ -91,8 +91,27 @@ public final class CliDisplayWidth {
                             fragment = attributed.columnSubSequence(offset, end);
                         }
                     }
-                    builder.append(fragment.toAnsi());
                     int fragmentWidth = fragment.columnLength();
+                    if (fragmentWidth == 0) {
+                        if (column > 0) {
+                            builder.append('\n');
+                            column = 0;
+                            continue;
+                        }
+                        int nextEnd = Math.min(totalColumns, Math.max(end + 1, offset + 2));
+                        AttributedString wideFragment = attributed.columnSubSequence(offset, nextEnd);
+                        while (wideFragment.columnLength() == 0 && nextEnd < totalColumns) {
+                            nextEnd++;
+                            wideFragment = attributed.columnSubSequence(offset, nextEnd);
+                        }
+                        if (wideFragment.columnLength() == 0) {
+                            offset = totalColumns;
+                            break;
+                        }
+                        fragment = wideFragment;
+                        fragmentWidth = fragment.columnLength();
+                    }
+                    builder.append(fragment.toAnsi());
                     column += fragmentWidth;
                     offset += fragmentWidth;
                     if (offset < totalColumns && column >= terminalWidth) {

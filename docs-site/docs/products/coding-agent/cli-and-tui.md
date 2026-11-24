@@ -115,13 +115,13 @@ tags: [concept]
 
 - `TuiConfig`
 - `TuiTheme`
-- `TuiSessionView`
+- `ModernTuiSessionRenderer`（默认现代组件化渲染器，支持通过 `ai4j.tui.renderer=legacy` 或 `AI4J_TUI_RENDERER=legacy` 切回 `TuiSessionView`）
 - `TuiRuntime`
 
 并根据配置判断：
 
-- 是否使用 `AppendOnlyTuiRuntime`
-- 或 `AnsiTuiRuntime`
+- 若 `useAlternateScreen=false` 且 terminal 是 `JlineTerminalIO`：使用 `AppendOnlyTuiRuntime`
+- 否则默认使用支持 DEC Mode 2026 同步帧与行级脏更新的 `DifferentialTuiRuntime`（legacy 模式下为 `AnsiTuiRuntime`）
 - 是否开启 alternate screen
 
 这说明 TUI 在 AI4J 里不是“多了几种颜色”，而是一个独立渲染运行时层。
@@ -133,7 +133,7 @@ tags: [concept]
 - `CodingAgent`：执行内核
 - `CodingSessionManager`：会话生命周期
 - `CodingCliSessionRunner` / `JlineCodeCommandRunner`：交互运行器
-- `TuiRuntime` / `TuiSessionView`：渲染层
+- `TuiRuntime` / `ModernTuiSessionRenderer`（或 legacy `TuiSessionView`）：渲染层
 
 所以：
 
