@@ -7469,9 +7469,11 @@ public class CodingCliSessionRunner {
                     "kind", "reasoning",
                     "output", clipPreserveNewlines(pendingReasoning, options.isVerbose() ? 4000 : 1200)
             ));
-            if ((!useMainBufferInteractiveShell()
-                    || !streamEnabled
-                    || !renderMainBufferReasoningIncrementally()) && !suppressMainBufferReasoningBlocks()) {
+            if (!useAlternateScreenTui()
+                    && (!useMainBufferInteractiveShell()
+                            || !streamEnabled
+                            || !renderMainBufferReasoningIncrementally())
+                    && !suppressMainBufferReasoningBlocks()) {
                 emitMainBufferReasoning(pendingReasoning);
             }
         }
@@ -7485,7 +7487,7 @@ public class CodingCliSessionRunner {
                     "kind", "assistant",
                     "output", clipPreserveNewlines(pendingText, options.isVerbose() ? 4000 : 1200)
             ));
-            if (!useMainBufferInteractiveShell() || !streamEnabled) {
+            if (!useAlternateScreenTui() && (!useMainBufferInteractiveShell() || !streamEnabled)) {
                 emitMainBufferAssistant(pendingText);
             }
         }

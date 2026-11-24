@@ -349,6 +349,66 @@ public class ModernTuiEngineAndWidgetsTest {
         }
     }
 
+    @Test
+    public void test_modern_session_renderer_deduplicates_completed_tools_and_assistant_output() {
+        TuiConfig cfg = new TuiConfig();
+        TuiTheme theme = new TuiTheme();
+        ModernTuiSessionRenderer renderer = new ModernTuiSessionRenderer(cfg, theme, false);
+
+        java.util.Map<String, Object> callPayload = new java.util.LinkedHashMap<String, Object>();
+        callPayload.put("callId", "call-1");
+        callPayload.put("tool", "read_file");
+        callPayload.put("title", "read App.java");
+
+        java.util.Map<String, Object> resultPayload = new java.util.LinkedHashMap<String, Object>();
+        resultPayload.put("callId", "call-1");
+        resultPayload.put("tool", "read_file");
+        resultPayload.put("title", "read App.java");
+        resultPayload.put("output", "public class App {}");
+
+        java.util.Map<String, Object> assistantPayload = new java.util.LinkedHashMap<String, Object>();
+        assistantPayload.put("kind", "assistant");
+        assistantPayload.put("output", "The method adds two integers cleanly.");
+
+        TuiScreenModel model = TuiScreenModel.builder()
+                .config(cfg)
+                .theme(theme)
+                .renderContext(TuiRenderContext.builder().terminalColumns(100).terminalRows(28).model("qwen3.5:4b").build())
+                .interactionState(new TuiInteractionState())
+                .cachedEvents(Arrays.asList(
+                        SessionEvent.builder().type(SessionEventType.TOOL_CALL).summary("raw-call-json").payload(callPayload).build(),
+                        SessionEvent.builder().type(SessionEventType.TOOL_RESULT).summary("raw-result-json").payload(resultPayload).build(),
+                        SessionEvent.builder().type(SessionEventType.ASSISTANT_MESSAGE).summary("The method adds two integers cleanly.").payload(assistantPayload).build()
+                ))
+                .assistantViewModel(TuiAssistantViewModel.builder()
+                        .phase(TuiAssistantPhase.COMPLETE)
+                        .text("The method adds two integers cleanly.")
+                        .tools(Collections.singletonList(TuiAssistantToolView.builder()
+                                .callId("call-1")
+                                .toolName("read_file")
+                                .status("done")
+                                .title("read App.java")
+                                .build()))
+                        .build())
+                .build();
+
+        String rendered = renderer.render(model);
+        Assert.assertEquals(1, countOccurrences(rendered, "read App.java"));
+        Assert.assertEquals(1, countOccurrences(rendered, "The method adds two integers cleanly."));
+        Assert.assertFalse(rendered.contains("raw-call-json"));
+        Assert.assertFalse(rendered.contains("raw-result-json"));
+    }
+
+    private static int countOccurrences(String haystack, String needle) {
+        int count = 0;
+        int idx = 0;
+        while ((idx = haystack.indexOf(needle, idx)) >= 0) {
+            count++;
+            idx += needle.length();
+        }
+        return count;
+    }
+
     private static String stripAnsi(String text) {
         return text == null ? "" : ANSI_PATTERN.matcher(text).replaceAll("");
     }

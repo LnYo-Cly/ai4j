@@ -2,6 +2,7 @@ package io.github.lnyocly.ai4j.tui.ui;
 
 import io.github.lnyocly.ai4j.coding.session.SessionEvent;
 import io.github.lnyocly.ai4j.coding.session.SessionEventType;
+import io.github.lnyocly.ai4j.tui.TuiAssistantPhase;
 import io.github.lnyocly.ai4j.tui.TuiAssistantToolView;
 import io.github.lnyocly.ai4j.tui.TuiAssistantViewModel;
 import io.github.lnyocly.ai4j.tui.TuiConfig;
@@ -19,8 +20,10 @@ import io.github.lnyocly.ai4j.tui.ui.widgets.StatusFooterBar;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Modern declarative {@link TuiRenderer} composing surface-tiered cards, collapsible tool blocks,
@@ -108,14 +111,31 @@ public class ModernTuiSessionRenderer implements TuiRenderer {
     private List<String> buildFeedLines(TuiScreenModel model, int width) {
         List<String> lines = new ArrayList<String>();
         List<SessionEvent> events = model.getCachedEvents();
+        Set<String> completedToolKeys = buildCompletedToolKeys(events);
+        Set<String> persistedToolKeys = buildPersistedToolKeys(events);
+        String lastAssistantText = null;
+        String lastReasoningText = null;
         if (events != null) {
             for (SessionEvent event : events) {
-                appendSessionEvent(lines, event, width);
+                if (event == null || event.getType() == null) {
+                    continue;
+                }
+                if (event.getType() == SessionEventType.ASSISTANT_MESSAGE) {
+                    String content = firstNonBlank(stringPayload(event.getPayload(), "output"), event.getSummary(), "");
+                    if (!content.isEmpty()) {
+                        if ("reasoning".equalsIgnoreCase(stringPayload(event.getPayload(), "kind"))) {
+                            lastReasoningText = content;
+                        } else {
+                            lastAssistantText = content;
+                        }
+                    }
+                }
+                appendSessionEvent(lines, event, completedToolKeys, width);
             }
         }
         TuiAssistantViewModel live = model.getAssistantViewModel();
         if (live != null) {
-            appendLiveAssistant(lines, live, width);
+            appendLiveAssistant(lines, live, persistedToolKeys, lastAssistantText, lastReasoningText, width);
         }
         if (lines.isEmpty() && model.getAssistantOutput() != null && !model.getAssistantOutput().trim().isEmpty()) {
             lines.addAll(buildHeroWelcome(model.getAssistantOutput(), width));
@@ -125,7 +145,10 @@ public class ModernTuiSessionRenderer implements TuiRenderer {
         return lines;
     }
 
-    private void appendSessionEvent(List<String> out, SessionEvent event, int width) {
+    private void appendSessionEvent(List<String> out,
+                                    SessionEvent event,
+                                    Set<String> completedToolKeys,
+                                    int width) {
         if (event == null || event.getType() == null) {
             return;
         }
@@ -165,12 +188,22 @@ public class ModernTuiSessionRenderer implements TuiRenderer {
             return;
         }
         if (type == SessionEventType.TOOL_CALL || type == SessionEventType.TOOL_RESULT) {
+            String identity = buildToolIdentity(payload, event.getSummary());
+            if (type == SessionEventType.TOOL_CALL && identity != null && completedToolKeys.contains(identity)) {
+                return;
+            }
             String toolName = firstNonBlank(stringPayload(payload, "tool"), "tool");
-            String status = type == SessionEventType.TOOL_CALL ? "running" : "done";
+            String status = resolveEventToolStatus(type, payload);
+            String title = firstNonBlank(stringPayload(payload, "title"), event.getSummary());
+            String detail = stringPayload(payload, "detail");
+            List<String> preview = stringListPayload(payload, "previewLines");
             TuiAssistantToolView view = TuiAssistantToolView.builder()
+                    .callId(stringPayload(payload, "callId"))
                     .toolName(toolName)
                     .status(status)
-                    .title(event.getSummary())
+                    .title(title)
+                    .detail(detail)
+                    .previewLines(preview)
                     .build();
             out.addAll(new CollapsibleToolCard(view, theme, ansi, 0, 3).renderLines(width));
             return;
@@ -180,20 +213,129 @@ public class ModernTuiSessionRenderer implements TuiRenderer {
         }
     }
 
-    private void appendLiveAssistant(List<String> out, TuiAssistantViewModel live, int width) {
-        if (live.getReasoningText() != null && !live.getReasoningText().trim().isEmpty()) {
-            out.addAll(new RichMarkdownView(live.getReasoningText(), theme, ansi, true).renderLines(width));
+    private void appendLiveAssistant(List<String> out,
+                                     TuiAssistantViewModel live,
+                                     Set<String> persistedToolKeys,
+                                     String lastAssistantText,
+                                     String lastReasoningText,
+                                     int width) {
+        boolean isComplete = live.getPhase() == TuiAssistantPhase.COMPLETE;
+        String reasoning = live.getReasoningText();
+        if (reasoning != null && !reasoning.trim().isEmpty()
+                && !(isComplete && reasoning.equals(lastReasoningText))) {
+            out.addAll(new RichMarkdownView(reasoning, theme, ansi, true).renderLines(width));
             out.add("");
         }
         if (live.getTools() != null && !live.getTools().isEmpty()) {
+            boolean appendedTool = false;
             for (TuiAssistantToolView tool : live.getTools()) {
+                if (tool == null) {
+                    continue;
+                }
+                String identity = buildToolIdentity(tool);
+                if (identity != null && persistedToolKeys.contains(identity)) {
+                    continue;
+                }
                 out.addAll(new CollapsibleToolCard(tool, theme, ansi, live.getAnimationTick(), 4).renderLines(width));
+                appendedTool = true;
             }
-            out.add("");
+            if (appendedTool) {
+                out.add("");
+            }
         }
-        if (live.getText() != null && !live.getText().trim().isEmpty()) {
-            out.addAll(new RichMarkdownView(live.getText(), theme, ansi, false).renderLines(width));
+        String text = live.getText();
+        if (text != null && !text.trim().isEmpty()
+                && !(isComplete && text.equals(lastAssistantText))) {
+            out.addAll(new RichMarkdownView(text, theme, ansi, false).renderLines(width));
         }
+    }
+
+    private static Set<String> buildCompletedToolKeys(List<SessionEvent> events) {
+        if (events == null || events.isEmpty()) {
+            return Collections.emptySet();
+        }
+        Set<String> keys = new HashSet<String>();
+        for (SessionEvent event : events) {
+            if (event != null && event.getType() == SessionEventType.TOOL_RESULT) {
+                String id = buildToolIdentity(event.getPayload(), event.getSummary());
+                if (id != null) {
+                    keys.add(id);
+                }
+            }
+        }
+        return keys;
+    }
+
+    private static Set<String> buildPersistedToolKeys(List<SessionEvent> events) {
+        if (events == null || events.isEmpty()) {
+            return Collections.emptySet();
+        }
+        Set<String> keys = new HashSet<String>();
+        for (SessionEvent event : events) {
+            if (event != null && (event.getType() == SessionEventType.TOOL_CALL
+                    || event.getType() == SessionEventType.TOOL_RESULT)) {
+                String id = buildToolIdentity(event.getPayload(), event.getSummary());
+                if (id != null) {
+                    keys.add(id);
+                }
+            }
+        }
+        return keys;
+    }
+
+    private static String buildToolIdentity(Map<String, Object> payload, String summary) {
+        String callId = stringPayload(payload, "callId");
+        if (callId != null && !callId.trim().isEmpty()) {
+            return callId.trim();
+        }
+        String tool = firstNonBlank(stringPayload(payload, "tool"), "tool");
+        String title = firstNonBlank(stringPayload(payload, "title"), summary);
+        return title.isEmpty() ? null : tool + "|" + title;
+    }
+
+    private static String buildToolIdentity(TuiAssistantToolView tool) {
+        if (tool == null) {
+            return null;
+        }
+        if (tool.getCallId() != null && !tool.getCallId().trim().isEmpty()) {
+            return tool.getCallId().trim();
+        }
+        String toolName = firstNonBlank(tool.getToolName(), "tool");
+        String title = firstNonBlank(tool.getTitle(), tool.getDetail());
+        return title.isEmpty() ? null : toolName + "|" + title;
+    }
+
+    private static String resolveEventToolStatus(SessionEventType type, Map<String, Object> payload) {
+        if (type == SessionEventType.TOOL_CALL) {
+            return "running";
+        }
+        String error = stringPayload(payload, "error");
+        if (error != null && !error.trim().isEmpty()) {
+            return "failed";
+        }
+        String output = stringPayload(payload, "output");
+        if (output != null && (output.startsWith("Tool failed") || output.startsWith("Argument error"))) {
+            return "failed";
+        }
+        return "done";
+    }
+
+    private static List<String> stringListPayload(Map<String, Object> payload, String key) {
+        if (payload == null || key == null) {
+            return Collections.emptyList();
+        }
+        Object val = payload.get(key);
+        if (!(val instanceof List<?>)) {
+            return Collections.emptyList();
+        }
+        List<?> raw = (List<?>) val;
+        List<String> out = new ArrayList<String>(raw.size());
+        for (Object item : raw) {
+            if (item != null) {
+                out.add(String.valueOf(item));
+            }
+        }
+        return out;
     }
 
     private List<String> buildHeroWelcome(final String subtitle, int width) {

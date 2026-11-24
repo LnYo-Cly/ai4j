@@ -89,7 +89,7 @@ public class DifferentialTuiRuntime implements TuiRuntime {
             previousLines = new ArrayList<String>(nextLines);
             previousColumns = cols;
             previousRows = rows;
-            terminal.print(rendered);
+            terminal.println(rendered);
             return;
         }
 
