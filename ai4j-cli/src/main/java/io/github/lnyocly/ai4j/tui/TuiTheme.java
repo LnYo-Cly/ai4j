@@ -20,6 +20,18 @@ public class TuiTheme {
     private String codeString;
     private String codeComment;
     private String codeNumber;
+    private String surfaceBase;
+    private String surfaceElevated;
+    private String surfaceInput;
+    private String borderFocused;
+    private String selectionBg;
+    private String selectionFg;
+    private String diffAddBg;
+    private String diffAddFg;
+    private String diffRemoveBg;
+    private String diffRemoveFg;
+    private String thinkingMuted;
+    private String pillBg;
 
     public String getName() {
         return name;
@@ -163,6 +175,102 @@ public class TuiTheme {
 
     public void setCodeNumber(String codeNumber) {
         this.codeNumber = codeNumber;
+    }
+
+    public String getSurfaceBase() {
+        return surfaceBase;
+    }
+
+    public void setSurfaceBase(String surfaceBase) {
+        this.surfaceBase = surfaceBase;
+    }
+
+    public String getSurfaceElevated() {
+        return surfaceElevated;
+    }
+
+    public void setSurfaceElevated(String surfaceElevated) {
+        this.surfaceElevated = surfaceElevated;
+    }
+
+    public String getSurfaceInput() {
+        return surfaceInput;
+    }
+
+    public void setSurfaceInput(String surfaceInput) {
+        this.surfaceInput = surfaceInput;
+    }
+
+    public String getBorderFocused() {
+        return borderFocused;
+    }
+
+    public void setBorderFocused(String borderFocused) {
+        this.borderFocused = borderFocused;
+    }
+
+    public String getSelectionBg() {
+        return selectionBg;
+    }
+
+    public void setSelectionBg(String selectionBg) {
+        this.selectionBg = selectionBg;
+    }
+
+    public String getSelectionFg() {
+        return selectionFg;
+    }
+
+    public void setSelectionFg(String selectionFg) {
+        this.selectionFg = selectionFg;
+    }
+
+    public String getDiffAddBg() {
+        return diffAddBg;
+    }
+
+    public void setDiffAddBg(String diffAddBg) {
+        this.diffAddBg = diffAddBg;
+    }
+
+    public String getDiffAddFg() {
+        return diffAddFg;
+    }
+
+    public void setDiffAddFg(String diffAddFg) {
+        this.diffAddFg = diffAddFg;
+    }
+
+    public String getDiffRemoveBg() {
+        return diffRemoveBg;
+    }
+
+    public void setDiffRemoveBg(String diffRemoveBg) {
+        this.diffRemoveBg = diffRemoveBg;
+    }
+
+    public String getDiffRemoveFg() {
+        return diffRemoveFg;
+    }
+
+    public void setDiffRemoveFg(String diffRemoveFg) {
+        this.diffRemoveFg = diffRemoveFg;
+    }
+
+    public String getThinkingMuted() {
+        return thinkingMuted;
+    }
+
+    public void setThinkingMuted(String thinkingMuted) {
+        this.thinkingMuted = thinkingMuted;
+    }
+
+    public String getPillBg() {
+        return pillBg;
+    }
+
+    public void setPillBg(String pillBg) {
+        this.pillBg = pillBg;
     }
 }
 
