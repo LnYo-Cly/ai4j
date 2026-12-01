@@ -45,4 +45,9 @@ public class FeishuChannelConfig {
     private boolean requireEventSignature = true;
     @Builder.Default
     private boolean enabled = true;
+    @Builder.Default
+    private boolean longConnectionEnabled = false;
+    private String wsEndpointBaseUrl;
+    @Builder.Default
+    private int wsPingIntervalSeconds = 120;
 }

@@ -218,6 +218,7 @@ public class CodeCommand {
         terminal.println("  /tree [id]     Show the saved session tree");
         terminal.println("  /events [n]  Show the latest session ledger events");
         terminal.println("  /replay [n]  Replay recent turns from the event ledger");
+        terminal.println("  /harness [overview|approvals|progress|works|tasks|show <id>|complete <id>|refresh]  Project progress & approvals");
         terminal.println("  /team  Show the current agent team board by member lane");
         terminal.println("  /team list|status [team-id]|messages [team-id] [limit]|resume [team-id]  Manage persisted team snapshots");
         terminal.println("  /stream [on|off]  Show or switch model request streaming");

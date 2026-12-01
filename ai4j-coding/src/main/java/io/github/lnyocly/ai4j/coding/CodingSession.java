@@ -37,7 +37,7 @@ public class CodingSession implements AutoCloseable {
     private final String sessionId;
     private final AgentSession delegate;
     private final WorkspaceContext workspaceContext;
-    private final CodingAgentOptions options;
+    private volatile CodingAgentOptions options;
     private final SessionProcessRegistry processRegistry;
     private final CodingRuntime runtime;
     private CodingSessionCheckpoint checkpoint;
@@ -115,6 +115,27 @@ public class CodingSession implements AutoCloseable {
 
     public CodingAgentOptions getOptions() {
         return options;
+    }
+
+    public void updateCompactionOptions(boolean autoCompactEnabled,
+                                        int compactContextWindowTokens,
+                                        int compactReserveTokens) {
+        CodingAgentOptions current = this.options;
+        int summaryMaxTokens = current == null ? 8192 : current.getCompactSummaryMaxOutputTokens();
+        updateCompactionOptions(autoCompactEnabled, compactContextWindowTokens, compactReserveTokens, summaryMaxTokens);
+    }
+
+    public void updateCompactionOptions(boolean autoCompactEnabled,
+                                        int compactContextWindowTokens,
+                                        int compactReserveTokens,
+                                        int compactSummaryMaxOutputTokens) {
+        CodingAgentOptions base = this.options == null ? CodingAgentOptions.builder().build() : this.options;
+        this.options = base.toBuilder()
+                .autoCompactEnabled(autoCompactEnabled)
+                .compactContextWindowTokens(Math.max(1024, compactContextWindowTokens))
+                .compactReserveTokens(Math.max(0, compactReserveTokens))
+                .compactSummaryMaxOutputTokens(Math.max(128, compactSummaryMaxOutputTokens))
+                .build();
     }
 
     public CodingRuntime getRuntime() {
@@ -205,6 +226,58 @@ public class CodingSession implements AutoCloseable {
         }
         consecutiveAutoCompactFailures = Math.max(0, state.getAutoCompactFailureCount());
         autoCompactCircuitBreakerOpen = state.isAutoCompactCircuitBreakerOpen();
+    }
+
+    public int getMemoryItemCount() {
+        MemorySnapshot snapshot = exportMemory();
+        List<Object> items = snapshot == null ? null : snapshot.getItems();
+        return items == null ? 0 : items.size();
+    }
+
+    public void truncateMemoryToItemCount(int targetCount) {
+        AgentMemory memory = resolveMemory();
+        if (memory == null) {
+            return;
+        }
+        int clampedTarget = Math.max(0, targetCount);
+        MemorySnapshot snapshot = exportMemory();
+        List<Object> items = snapshot == null || snapshot.getItems() == null
+                ? Collections.<Object>emptyList()
+                : snapshot.getItems();
+        if (clampedTarget >= items.size()) {
+            return;
+        }
+        List<Object> truncated = new ArrayList<Object>(clampedTarget);
+        for (int i = 0; i < clampedTarget; i++) {
+            truncated.add(items.get(i));
+        }
+        MemorySnapshot nextSnapshot = MemorySnapshot.from(
+                truncated,
+                snapshot == null ? null : snapshot.getSummary()
+        );
+        if (memory instanceof InMemoryAgentMemory) {
+            ((InMemoryAgentMemory) memory).restore(nextSnapshot);
+        } else {
+            memory.restore(nextSnapshot);
+        }
+        clearPendingLoopArtifacts();
+    }
+
+    public List<Object> copyMemoryItemsUpTo(int targetCount) {
+        int clampedTarget = Math.max(0, targetCount);
+        if (clampedTarget == 0) {
+            return new ArrayList<Object>();
+        }
+        MemorySnapshot snapshot = exportMemory();
+        List<Object> items = snapshot == null || snapshot.getItems() == null
+                ? Collections.<Object>emptyList()
+                : snapshot.getItems();
+        int limit = Math.min(clampedTarget, items.size());
+        List<Object> copied = new ArrayList<Object>(limit);
+        for (int i = 0; i < limit; i++) {
+            copied.add(deepCopyMemoryItem(items.get(i)));
+        }
+        return copied;
     }
 
     public CodingSessionCompactResult compact() {
@@ -447,6 +520,26 @@ public class CodingSession implements AutoCloseable {
             return ((InMemoryAgentMemory) memory).snapshot();
         }
         return MemorySnapshot.from(memory.getItems(), memory.getSummary());
+    }
+
+    private Object deepCopyMemoryItem(Object item) {
+        if (item instanceof java.util.Map) {
+            java.util.Map<?, ?> source = (java.util.Map<?, ?>) item;
+            java.util.Map<Object, Object> copy = new java.util.LinkedHashMap<Object, Object>();
+            for (java.util.Map.Entry<?, ?> entry : source.entrySet()) {
+                copy.put(entry.getKey(), deepCopyMemoryItem(entry.getValue()));
+            }
+            return copy;
+        }
+        if (item instanceof List) {
+            List<?> source = (List<?>) item;
+            List<Object> copy = new ArrayList<Object>(source.size());
+            for (Object element : source) {
+                copy.add(deepCopyMemoryItem(element));
+            }
+            return copy;
+        }
+        return item;
     }
 
     private CodingSessionCheckpoint resolveCheckpoint(MemorySnapshot snapshot,

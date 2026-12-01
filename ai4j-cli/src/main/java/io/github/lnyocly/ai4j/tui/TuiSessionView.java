@@ -64,6 +64,7 @@ public class TuiSessionView implements TuiRenderer {
     private List<SessionEvent> cachedEvents = Collections.emptyList();
     private List<String> cachedReplay = Collections.emptyList();
     private List<String> cachedTeamBoard = Collections.emptyList();
+    private List<String> cachedHarnessBoard = Collections.emptyList();
     private BashProcessInfo inspectedProcess;
     private BashProcessLogChunk inspectedProcessLogs;
     private String assistantOutput;
@@ -92,6 +93,7 @@ public class TuiSessionView implements TuiRenderer {
     public void setAssistantViewModel(TuiAssistantViewModel assistantViewModel) { this.assistantViewModel = assistantViewModel; }
     public void setCachedReplay(List<String> replayLines) { this.cachedReplay = replayLines == null ? Collections.<String>emptyList() : new ArrayList<String>(replayLines); }
     public void setCachedTeamBoard(List<String> teamBoardLines) { this.cachedTeamBoard = teamBoardLines == null ? Collections.<String>emptyList() : new ArrayList<String>(teamBoardLines); }
+    public void setCachedHarnessBoard(List<String> harnessBoardLines) { this.cachedHarnessBoard = harnessBoardLines == null ? Collections.<String>emptyList() : new ArrayList<String>(harnessBoardLines); }
     public void setProcessInspector(BashProcessInfo process, BashProcessLogChunk logs) { this.inspectedProcess = process; this.inspectedProcessLogs = logs; }
 
     @Override
@@ -135,6 +137,7 @@ public class TuiSessionView implements TuiRenderer {
                 .cachedSessions(cachedSessions).cachedHistory(cachedHistory).cachedTree(cachedTree)
                 .cachedCommands(cachedCommands).cachedEvents(cachedEvents).cachedReplay(cachedReplay)
                 .cachedTeamBoard(cachedTeamBoard)
+                .cachedHarnessBoard(cachedHarnessBoard)
                 .inspectedProcess(inspectedProcess).inspectedProcessLogs(inspectedProcessLogs)
                 .assistantOutput(assistantOutput).assistantViewModel(assistantViewModel)
                 .build());
@@ -155,6 +158,7 @@ public class TuiSessionView implements TuiRenderer {
         setCachedEvents(screenModel.getCachedEvents());
         setCachedReplay(screenModel.getCachedReplay());
         setCachedTeamBoard(screenModel.getCachedTeamBoard());
+        setCachedHarnessBoard(screenModel.getCachedHarnessBoard());
         setProcessInspector(screenModel.getInspectedProcess(), screenModel.getInspectedProcessLogs());
         setAssistantOutput(screenModel.getAssistantOutput());
         setAssistantViewModel(screenModel.getAssistantViewModel());
@@ -1150,6 +1154,9 @@ public class TuiSessionView implements TuiRenderer {
         if (state != null && state.isReplayViewerOpen()) {
             return renderModal("History", buildReplayViewerLines(state));
         }
+        if (state != null && state.isHarnessBoardOpen()) {
+            return renderModal("Harness Overview", buildHarnessBoardViewerLines(state));
+        }
         if (state != null && state.isTeamBoardOpen()) {
             return renderModal("Team Board", buildTeamBoardViewerLines(state));
         }
@@ -1277,6 +1284,27 @@ public class TuiSessionView implements TuiRenderer {
         return lines;
     }
 
+    private List<String> buildHarnessBoardViewerLines(TuiInteractionState state) {
+        if (cachedHarnessBoard == null || cachedHarnessBoard.isEmpty()) {
+            return Collections.singletonList("(none)");
+        }
+        int offset = state == null ? 0 : Math.max(0, state.getHarnessBoardScrollOffset());
+        int from = Math.min(offset, Math.max(0, cachedHarnessBoard.size() - 1));
+        int to = Math.min(cachedHarnessBoard.size(), from + MAX_REPLAY_LINES);
+        List<String> lines = new ArrayList<String>();
+        if (from > 0) {
+            lines.add("...");
+        }
+        for (int i = from; i < to; i++) {
+            lines.add(clip(cachedHarnessBoard.get(i), 108));
+        }
+        if (to < cachedHarnessBoard.size()) {
+            lines.add("...");
+        }
+        lines.add("\u2191/\u2193 scroll  Esc close");
+        return lines;
+    }
+
     private List<String> buildPaletteLines(TuiInteractionState state) {
         List<TuiPaletteItem> items = state == null ? Collections.<TuiPaletteItem>emptyList() : state.getPaletteItems();
         if (items == null || items.isEmpty()) {
@@ -1337,6 +1365,9 @@ public class TuiSessionView implements TuiRenderer {
         }
         if (normalized.startsWith("/team")) {
             return "Team";
+        }
+        if (normalized.startsWith("/harness")) {
+            return "Harness";
         }
         if (normalized.startsWith("/process")) {
             return "Process";

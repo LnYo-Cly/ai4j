@@ -125,23 +125,21 @@ public class SkillsIChatServiceTest {
     }
 
     @Test
-    public void shouldRejectDuplicateNormalizedSkillNamesFromDifferentFiles() throws Exception {
+    public void shouldPreferHigherPrioritySkillWhenNormalizedNamesCollideAcrossRoots() throws Exception {
         Path workspaceRoot = temporaryFolder.newFolder("skills-duplicate-workspace").toPath();
         Path firstRoot = temporaryFolder.newFolder("skills-duplicate-first").toPath();
         Path secondRoot = temporaryFolder.newFolder("skills-duplicate-second").toPath();
         Path first = writeSkill(firstRoot.resolve("first").resolve("SKILL.md"),
                 "---\nname: review\ndescription: First review skill.\n---\n");
-        Path second = writeSkill(secondRoot.resolve("second").resolve("SKILL.md"),
+        writeSkill(secondRoot.resolve("second").resolve("SKILL.md"),
                 "---\nname: REVIEW\ndescription: Second review skill.\n---\n");
 
-        try {
-            Skills.discover(workspaceRoot, Arrays.asList(firstRoot, secondRoot));
-            Assert.fail("expected duplicate normalized Skill name rejection");
-        } catch (IllegalArgumentException expected) {
-            Assert.assertTrue(expected.getMessage().contains("Duplicate Skill name"));
-            Assert.assertTrue(expected.getMessage().contains(first.toString()));
-            Assert.assertTrue(expected.getMessage().contains(second.toString()));
-        }
+        Skills.DiscoveryResult discovery = Skills.discover(workspaceRoot, Arrays.asList(firstRoot, secondRoot));
+        Assert.assertEquals(1, discovery.getSkills().size());
+        Assert.assertEquals("review", discovery.getSkills().get(0).getName());
+        Assert.assertEquals("First review skill.", discovery.getSkills().get(0).getDescription());
+        Assert.assertEquals(first.toAbsolutePath().normalize().toString(),
+                discovery.getSkills().get(0).getSkillFilePath());
     }
 
     @Test

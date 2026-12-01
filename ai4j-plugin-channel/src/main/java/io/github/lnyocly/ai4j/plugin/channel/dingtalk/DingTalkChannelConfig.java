@@ -43,4 +43,9 @@ public class DingTalkChannelConfig {
     private boolean requireWebhookSignature = true;
     @Builder.Default
     private boolean enabled = true;
+    @Builder.Default
+    private boolean longConnectionEnabled = false;
+    private String streamBaseUrl;
+    @Builder.Default
+    private List<String> streamSubscriptions = new ArrayList<String>();
 }

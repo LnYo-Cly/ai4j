@@ -560,13 +560,27 @@ public class CodingAgentLoopControllerTest {
         @Override
         public AgentModelResult create(AgentPrompt prompt) {
             prompts.add(prompt == null ? null : prompt.toBuilder().build());
-            if (prompt != null
-                    && prompt.getSystemPrompt() != null
-                    && prompt.getSystemPrompt().contains("context checkpoint summaries")) {
+            if (isCompactionPrompt(prompt)) {
                 return compactSummaryResult();
             }
             AgentModelResult result = results.removeFirst();
             return result == null ? AgentModelResult.builder().build() : result;
+        }
+
+        private boolean isCompactionPrompt(AgentPrompt prompt) {
+            if (prompt == null) {
+                return false;
+            }
+            if (prompt.getSystemPrompt() != null
+                    && prompt.getSystemPrompt().contains("context checkpoint summaries")) {
+                return true;
+            }
+            if (prompt.getItems() != null && !prompt.getItems().isEmpty()) {
+                Object last = prompt.getItems().get(prompt.getItems().size() - 1);
+                return last != null && String.valueOf(last)
+                        .contains(io.github.lnyocly.ai4j.coding.compact.CodingSessionCompactor.FORKED_COMPACT_MARKER);
+            }
+            return false;
         }
 
         @Override

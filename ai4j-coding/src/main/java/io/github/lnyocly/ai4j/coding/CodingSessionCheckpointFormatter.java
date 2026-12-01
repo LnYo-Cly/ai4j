@@ -6,11 +6,55 @@ import io.github.lnyocly.ai4j.coding.process.StoredProcessSnapshot;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public final class CodingSessionCheckpointFormatter {
 
+    private static final Pattern ANALYSIS_BLOCK_PATTERN = Pattern.compile(
+            "(?is)<analysis\\b[^>]*>.*?</analysis>"
+    );
+    private static final Pattern UNCLOSED_ANALYSIS_BEFORE_SUMMARY_PATTERN = Pattern.compile(
+            "(?is)<analysis\\b[^>]*>.*?(?=<summary\\b[^>]*>)"
+    );
+    private static final Pattern UNCLOSED_ANALYSIS_TO_END_PATTERN = Pattern.compile(
+            "(?is)<analysis\\b[^>]*>.*$"
+    );
+    private static final Pattern SUMMARY_BLOCK_PATTERN = Pattern.compile(
+            "(?is)<summary\\b[^>]*>(.*?)</summary>"
+    );
+    private static final Pattern UNCLOSED_SUMMARY_PATTERN = Pattern.compile(
+            "(?is)<summary\\b[^>]*>(.*)$"
+    );
+    private static final Pattern HAS_SUMMARY_TAG_PATTERN = Pattern.compile(
+            "(?i)<summary\\b[^>]*>"
+    );
+
     private CodingSessionCheckpointFormatter() {
+    }
+
+    public static String stripAnalysisAndExtractSummary(String rawOutput) {
+        if (isBlank(rawOutput)) {
+            return "";
+        }
+        String normalized = rawOutput.replace("\r\n", "\n").replace("\r", "\n");
+        String withoutAnalysis = ANALYSIS_BLOCK_PATTERN.matcher(normalized).replaceAll("");
+        withoutAnalysis = UNCLOSED_ANALYSIS_BEFORE_SUMMARY_PATTERN.matcher(withoutAnalysis).replaceAll("");
+        withoutAnalysis = UNCLOSED_ANALYSIS_TO_END_PATTERN.matcher(withoutAnalysis).replaceAll("");
+
+        Matcher closedSummary = SUMMARY_BLOCK_PATTERN.matcher(withoutAnalysis);
+        if (closedSummary.find()) {
+            return safeNonNull(closedSummary.group(1)).trim();
+        }
+        Matcher unclosedSummary = UNCLOSED_SUMMARY_PATTERN.matcher(withoutAnalysis);
+        if (unclosedSummary.find()) {
+            return safeNonNull(unclosedSummary.group(1)).trim();
+        }
+        return withoutAnalysis.trim();
     }
 
     public static CodingSessionCheckpoint parse(String summary) {
@@ -18,11 +62,333 @@ public final class CodingSessionCheckpointFormatter {
         if (isBlank(summary)) {
             return checkpoint;
         }
-        CodingSessionCheckpoint structured = parseStructured(summary);
+        boolean hadSummaryTag = HAS_SUMMARY_TAG_PATTERN.matcher(summary).find();
+        String cleaned = stripAnalysisAndExtractSummary(summary);
+        if (isBlank(cleaned)) {
+            return checkpoint;
+        }
+
+        if (looksLikeDirectJsonObject(cleaned)) {
+            CodingSessionCheckpoint structured = parseStructured(cleaned);
+            if (structured != null) {
+                return structured;
+            }
+        }
+
+        CodingSessionCheckpoint nineSection = parseNineSectionMarkdown(cleaned, hadSummaryTag);
+        if (nineSection != null) {
+            return nineSection;
+        }
+
+        CodingSessionCheckpoint structured = parseStructured(cleaned);
         if (structured != null) {
             return structured;
         }
 
+        CodingSessionCheckpoint legacySixSection = parseLegacySixSectionMarkdown(cleaned);
+        if (hasParsedLegacyContent(legacySixSection)) {
+            return legacySixSection;
+        }
+
+        if (hadSummaryTag) {
+            checkpoint.setGoal(extractFirstMeaningfulLine(cleaned, 240));
+            checkpoint.setMarkdownSummary(cleaned.trim());
+            return checkpoint;
+        }
+
+        return legacySixSection;
+    }
+
+    public static String renderStructuredJson(CodingSessionCheckpoint checkpoint) {
+        return CodingJson.toJson(toStructuredObject(checkpoint));
+    }
+
+    public static CodingSessionCheckpoint create(String summary,
+                                                 List<StoredProcessSnapshot> processSnapshots,
+                                                 int sourceItemCount,
+                                                 boolean splitTurn) {
+        CodingSessionCheckpoint checkpoint = parse(summary);
+        checkpoint.setProcessSnapshots(copyProcesses(processSnapshots));
+        checkpoint.setSourceItemCount(sourceItemCount);
+        checkpoint.setSplitTurn(splitTurn);
+        checkpoint.setGeneratedAtEpochMs(System.currentTimeMillis());
+        if (isBlank(checkpoint.getGoal())) {
+            checkpoint.setGoal("Continue the current coding session.");
+        }
+        return checkpoint;
+    }
+
+    public static String render(CodingSessionCheckpoint checkpoint) {
+        if (checkpoint == null) {
+            return "";
+        }
+        if (!isBlank(checkpoint.getMarkdownSummary())) {
+            StringBuilder builder = new StringBuilder(checkpoint.getMarkdownSummary().trim());
+            if (checkpoint.getProcessSnapshots() != null
+                    && !checkpoint.getProcessSnapshots().isEmpty()
+                    && !checkpoint.getMarkdownSummary().contains("## Process Snapshots")) {
+                builder.append("\n\n## Process Snapshots\n");
+                for (StoredProcessSnapshot snapshot : checkpoint.getProcessSnapshots()) {
+                    builder.append("- ").append(renderProcessSnapshot(snapshot)).append('\n');
+                }
+            }
+            return builder.toString().trim();
+        }
+
+        StringBuilder builder = new StringBuilder();
+        builder.append("## Goal\n");
+        builder.append(defaultText(checkpoint.getGoal(), "Continue the current coding session.")).append('\n');
+        builder.append("## Constraints & Preferences\n");
+        appendBulletSection(builder, checkpoint.getConstraints(), "(none)");
+        builder.append("## Progress\n");
+        builder.append("### Done\n");
+        appendProgressSection(builder, checkpoint.getDoneItems(), "x");
+        builder.append("### In Progress\n");
+        appendProgressSection(builder, checkpoint.getInProgressItems(), " ");
+        builder.append("### Blocked\n");
+        appendBulletSection(builder, checkpoint.getBlockedItems(), "(none)");
+        builder.append("## Key Decisions\n");
+        appendBulletSection(builder, checkpoint.getKeyDecisions(), "(none)");
+        builder.append("## Next Steps\n");
+        appendNumberSection(builder, checkpoint.getNextSteps(), "Resume from the latest workspace state.");
+        builder.append("## Critical Context\n");
+        appendBulletSection(builder, checkpoint.getCriticalContext(), "(none)");
+        if (checkpoint.getProcessSnapshots() != null && !checkpoint.getProcessSnapshots().isEmpty()) {
+            builder.append("## Process Snapshots\n");
+            for (StoredProcessSnapshot snapshot : checkpoint.getProcessSnapshots()) {
+                builder.append("- ").append(renderProcessSnapshot(snapshot)).append('\n');
+            }
+        }
+        return builder.toString().trim();
+    }
+
+    private static CodingSessionCheckpoint parseNineSectionMarkdown(String cleaned, boolean hadSummaryTag) {
+        String[] lines = cleaned.replace("\r", "").split("\n");
+        NineSection currentSection = null;
+        Set<NineSection> matchedSections = EnumSet.noneOf(NineSection.class);
+        CodingSessionCheckpoint checkpoint = CodingSessionCheckpoint.builder().build();
+        StringBuilder goalBuilder = new StringBuilder();
+        boolean inCodeFence = false;
+
+        for (String rawLine : lines) {
+            String line = rawLine == null ? "" : rawLine.trim();
+            if (line.startsWith("```")) {
+                inCodeFence = !inCodeFence;
+                continue;
+            }
+            if (line.isEmpty()) {
+                continue;
+            }
+            if (!inCodeFence) {
+                NineSectionMatch match = matchNineSectionHeading(line);
+                if (match != null) {
+                    currentSection = match.section;
+                    if (currentSection != NineSection.PROCESS_SNAPSHOTS) {
+                        matchedSections.add(currentSection);
+                    }
+                    if (!isBlank(match.inlineContent)) {
+                        appendNineSectionContent(checkpoint, goalBuilder, currentSection, match.inlineContent, false);
+                    }
+                    continue;
+                }
+            }
+            if (currentSection == null || inCodeFence) {
+                continue;
+            }
+            boolean isBullet = line.startsWith("- ") || line.startsWith("* ") || line.startsWith("• ");
+            appendNineSectionContent(checkpoint, goalBuilder, currentSection, line, isBullet);
+        }
+
+        if (matchedSections.size() < 2 && !(hadSummaryTag && matchedSections.size() >= 1)) {
+            return null;
+        }
+
+        if (goalBuilder.length() > 0) {
+            checkpoint.setGoal(goalBuilder.toString().trim());
+        } else if (!checkpoint.getConstraints().isEmpty()) {
+            checkpoint.setGoal(checkpoint.getConstraints().get(0));
+        } else {
+            checkpoint.setGoal(extractFirstMeaningfulLine(cleaned, 240));
+        }
+        checkpoint.setMarkdownSummary(cleaned.trim());
+        return checkpoint;
+    }
+
+    private static void appendNineSectionContent(CodingSessionCheckpoint checkpoint,
+                                                 StringBuilder goalBuilder,
+                                                 NineSection section,
+                                                 String rawLine,
+                                                 boolean isBullet) {
+        String stripped = stripCheckboxPrefix(stripNumberPrefix(stripListPrefix(rawLine)));
+        if (isBlank(stripped) || "(none)".equalsIgnoreCase(stripped) || "none".equalsIgnoreCase(stripped)
+                || "n/a".equalsIgnoreCase(stripped)) {
+            return;
+        }
+        switch (section) {
+            case PRIMARY_REQUEST:
+                if (isBullet) {
+                    addUnique(checkpoint.getConstraints(), stripped);
+                    if (goalBuilder.length() == 0) {
+                        goalBuilder.append(stripped);
+                    }
+                } else {
+                    if (goalBuilder.length() > 0) {
+                        goalBuilder.append(' ');
+                    }
+                    goalBuilder.append(stripped);
+                }
+                break;
+            case KEY_TECHNICAL_CONCEPTS:
+                addUnique(checkpoint.getKeyDecisions(), stripped);
+                addUnique(checkpoint.getConstraints(), stripped);
+                break;
+            case FILES_AND_CODE:
+                addUnique(checkpoint.getCriticalContext(), stripped);
+                break;
+            case ERRORS_AND_FIXES:
+                addUnique(checkpoint.getDoneItems(), stripped);
+                addUnique(checkpoint.getKeyDecisions(), stripped);
+                break;
+            case PROBLEM_SOLVING:
+                addUnique(checkpoint.getDoneItems(), stripped);
+                break;
+            case ALL_USER_MESSAGES:
+                addUnique(checkpoint.getConstraints(), stripped);
+                addUnique(checkpoint.getCriticalContext(), stripped);
+                break;
+            case PENDING_TASKS:
+                addUnique(checkpoint.getInProgressItems(), stripped);
+                addUnique(checkpoint.getNextSteps(), stripped);
+                break;
+            case CURRENT_WORK:
+                addUnique(checkpoint.getInProgressItems(), stripped);
+                break;
+            case OPTIONAL_NEXT_STEP:
+                addUnique(checkpoint.getNextSteps(), stripped);
+                break;
+            case PROCESS_SNAPSHOTS:
+            default:
+                break;
+        }
+    }
+
+    private static NineSectionMatch matchNineSectionHeading(String trimmedLine) {
+        if (isBlank(trimmedLine)) {
+            return null;
+        }
+        String candidate = trimmedLine;
+        boolean looksLikeHeading = candidate.startsWith("#")
+                || candidate.startsWith("**")
+                || isNumberedHeading(candidate);
+        if (!looksLikeHeading) {
+            return null;
+        }
+
+        while (candidate.startsWith("#")) {
+            candidate = candidate.substring(1).trim();
+        }
+        if (candidate.startsWith("**")) {
+            candidate = candidate.substring(2).trim();
+        }
+        candidate = stripLeadingSectionNumber(candidate);
+        if (candidate.startsWith("**")) {
+            candidate = candidate.substring(2).trim();
+        }
+
+        String inlineContent = null;
+        int boldEnd = candidate.indexOf("**");
+        if (boldEnd >= 0) {
+            String afterBold = candidate.substring(boldEnd + 2).trim();
+            candidate = candidate.substring(0, boldEnd).trim();
+            if (afterBold.startsWith(":")) {
+                afterBold = afterBold.substring(1).trim();
+            }
+            if (!afterBold.isEmpty()) {
+                inlineContent = afterBold;
+            }
+        }
+        int colonIdx = candidate.indexOf(':');
+        if (colonIdx > 0) {
+            String afterColon = candidate.substring(colonIdx + 1).trim();
+            candidate = candidate.substring(0, colonIdx).trim();
+            if (!afterColon.isEmpty()) {
+                inlineContent = isBlank(inlineContent) ? afterColon : (afterColon + " " + inlineContent);
+            }
+        }
+        while (candidate.endsWith("*")) {
+            candidate = candidate.substring(0, candidate.length() - 1).trim();
+        }
+
+        String normalized = candidate.toLowerCase(Locale.ROOT).replaceAll("\\s+", " ").trim();
+        NineSection matched = resolveNineSection(normalized);
+        if (matched == null) {
+            return null;
+        }
+        return new NineSectionMatch(matched, inlineContent);
+    }
+
+    private static boolean isNumberedHeading(String line) {
+        if (line == null || line.length() < 3) {
+            return false;
+        }
+        char first = line.charAt(0);
+        if (first < '1' || first > '9') {
+            return false;
+        }
+        char second = line.charAt(1);
+        return (second == '.' || second == ')') && (line.length() > 2 && Character.isWhitespace(line.charAt(2)));
+    }
+
+    private static String stripLeadingSectionNumber(String text) {
+        if (isBlank(text)) {
+            return "";
+        }
+        int idx = 0;
+        while (idx < text.length() && Character.isDigit(text.charAt(idx))) {
+            idx++;
+        }
+        if (idx > 0 && idx < text.length() && (text.charAt(idx) == '.' || text.charAt(idx) == ')')) {
+            return text.substring(idx + 1).trim();
+        }
+        return text.trim();
+    }
+
+    private static NineSection resolveNineSection(String normalized) {
+        if ("primary request and intent".equals(normalized) || normalized.startsWith("primary request")) {
+            return NineSection.PRIMARY_REQUEST;
+        }
+        if ("key technical concepts".equals(normalized) || normalized.startsWith("key technical concept")) {
+            return NineSection.KEY_TECHNICAL_CONCEPTS;
+        }
+        if ("files and code sections".equals(normalized) || normalized.startsWith("files and code")) {
+            return NineSection.FILES_AND_CODE;
+        }
+        if ("errors and fixes".equals(normalized) || normalized.startsWith("errors and fix")) {
+            return NineSection.ERRORS_AND_FIXES;
+        }
+        if ("problem solving".equals(normalized)) {
+            return NineSection.PROBLEM_SOLVING;
+        }
+        if ("all user messages".equals(normalized) || normalized.startsWith("all user message")) {
+            return NineSection.ALL_USER_MESSAGES;
+        }
+        if ("pending tasks".equals(normalized) || "pending task".equals(normalized)) {
+            return NineSection.PENDING_TASKS;
+        }
+        if ("current work".equals(normalized)) {
+            return NineSection.CURRENT_WORK;
+        }
+        if ("optional next step".equals(normalized) || "optional next steps".equals(normalized)) {
+            return NineSection.OPTIONAL_NEXT_STEP;
+        }
+        if ("process snapshots".equals(normalized)) {
+            return NineSection.PROCESS_SNAPSHOTS;
+        }
+        return null;
+    }
+
+    private static CodingSessionCheckpoint parseLegacySixSectionMarkdown(String summary) {
+        CodingSessionCheckpoint checkpoint = CodingSessionCheckpoint.builder().build();
         String[] lines = summary.replace("\r", "").split("\n");
         Section section = null;
         ProgressSection progressSection = null;
@@ -110,7 +476,6 @@ public final class CodingSessionCheckpointFormatter {
                     addIfPresent(checkpoint.getCriticalContext(), stripListPrefix(line));
                     break;
                 case PROCESS_SNAPSHOTS:
-                    // 进程快照以结构化 state 为准，文本渲染仅做人类可读展示。
                     break;
                 default:
                     break;
@@ -123,54 +488,26 @@ public final class CodingSessionCheckpointFormatter {
         return checkpoint;
     }
 
-    public static String renderStructuredJson(CodingSessionCheckpoint checkpoint) {
-        return CodingJson.toJson(toStructuredObject(checkpoint));
-    }
-
-    public static CodingSessionCheckpoint create(String summary,
-                                                 List<StoredProcessSnapshot> processSnapshots,
-                                                 int sourceItemCount,
-                                                 boolean splitTurn) {
-        CodingSessionCheckpoint checkpoint = parse(summary);
-        checkpoint.setProcessSnapshots(copyProcesses(processSnapshots));
-        checkpoint.setSourceItemCount(sourceItemCount);
-        checkpoint.setSplitTurn(splitTurn);
-        checkpoint.setGeneratedAtEpochMs(System.currentTimeMillis());
-        if (isBlank(checkpoint.getGoal())) {
-            checkpoint.setGoal("Continue the current coding session.");
-        }
-        return checkpoint;
-    }
-
-    public static String render(CodingSessionCheckpoint checkpoint) {
+    private static boolean hasParsedLegacyContent(CodingSessionCheckpoint checkpoint) {
         if (checkpoint == null) {
-            return "";
+            return false;
         }
-        StringBuilder builder = new StringBuilder();
-        builder.append("## Goal\n");
-        builder.append(defaultText(checkpoint.getGoal(), "Continue the current coding session.")).append('\n');
-        builder.append("## Constraints & Preferences\n");
-        appendBulletSection(builder, checkpoint.getConstraints(), "(none)");
-        builder.append("## Progress\n");
-        builder.append("### Done\n");
-        appendProgressSection(builder, checkpoint.getDoneItems(), "x");
-        builder.append("### In Progress\n");
-        appendProgressSection(builder, checkpoint.getInProgressItems(), " ");
-        builder.append("### Blocked\n");
-        appendBulletSection(builder, checkpoint.getBlockedItems(), "(none)");
-        builder.append("## Key Decisions\n");
-        appendBulletSection(builder, checkpoint.getKeyDecisions(), "(none)");
-        builder.append("## Next Steps\n");
-        appendNumberSection(builder, checkpoint.getNextSteps(), "Resume from the latest workspace state.");
-        builder.append("## Critical Context\n");
-        appendBulletSection(builder, checkpoint.getCriticalContext(), "(none)");
-        if (checkpoint.getProcessSnapshots() != null && !checkpoint.getProcessSnapshots().isEmpty()) {
-            builder.append("## Process Snapshots\n");
-            for (StoredProcessSnapshot snapshot : checkpoint.getProcessSnapshots()) {
-                builder.append("- ").append(renderProcessSnapshot(snapshot)).append('\n');
-            }
+        return !isBlank(checkpoint.getGoal())
+                || !checkpoint.getConstraints().isEmpty()
+                || !checkpoint.getDoneItems().isEmpty()
+                || !checkpoint.getInProgressItems().isEmpty()
+                || !checkpoint.getBlockedItems().isEmpty()
+                || !checkpoint.getKeyDecisions().isEmpty()
+                || !checkpoint.getNextSteps().isEmpty()
+                || !checkpoint.getCriticalContext().isEmpty();
+    }
+
+    private static boolean looksLikeDirectJsonObject(String text) {
+        if (isBlank(text)) {
+            return false;
         }
-        return builder.toString().trim();
+        String trimmed = stripCodeFence(text.trim());
+        return trimmed.startsWith("{") && trimmed.endsWith("}");
     }
 
     private static CodingSessionCheckpoint parseStructured(String summary) {
@@ -203,6 +540,7 @@ public final class CodingSessionCheckpointFormatter {
                 .keyDecisions(readStringList(CodingJson.getArray(object, "keyDecisions")))
                 .nextSteps(readStringList(CodingJson.getArray(object, "nextSteps")))
                 .criticalContext(readStringList(CodingJson.getArray(object, "criticalContext")))
+                .markdownSummary(safeTrim(CodingJson.getString(object, "markdownSummary")))
                 .build();
         if (checkpoint.getGoal() == null
                 && checkpoint.getConstraints().isEmpty()
@@ -211,7 +549,8 @@ public final class CodingSessionCheckpointFormatter {
                 && checkpoint.getBlockedItems().isEmpty()
                 && checkpoint.getKeyDecisions().isEmpty()
                 && checkpoint.getNextSteps().isEmpty()
-                && checkpoint.getCriticalContext().isEmpty()) {
+                && checkpoint.getCriticalContext().isEmpty()
+                && checkpoint.getMarkdownSummary() == null) {
             return null;
         }
         return checkpoint;
@@ -323,6 +662,19 @@ public final class CodingSessionCheckpointFormatter {
         target.add(value.trim());
     }
 
+    private static void addUnique(List<String> target, String value) {
+        if (target == null || isBlank(value) || "(none)".equalsIgnoreCase(value.trim())) {
+            return;
+        }
+        String normalized = value.trim();
+        for (String existing : target) {
+            if (normalized.equals(existing == null ? null : existing.trim())) {
+                return;
+            }
+        }
+        target.add(normalized);
+    }
+
     private static List<StoredProcessSnapshot> copyProcesses(List<StoredProcessSnapshot> processSnapshots) {
         if (processSnapshots == null || processSnapshots.isEmpty()) {
             return new ArrayList<StoredProcessSnapshot>();
@@ -336,12 +688,27 @@ public final class CodingSessionCheckpointFormatter {
         return copies;
     }
 
+    private static String extractFirstMeaningfulLine(String text, int maxChars) {
+        if (isBlank(text)) {
+            return "Continue the current coding session.";
+        }
+        String[] lines = text.replace("\r", "").split("\n");
+        for (String raw : lines) {
+            String trimmed = raw == null ? "" : raw.trim();
+            if (trimmed.isEmpty() || trimmed.startsWith("#") || trimmed.startsWith("```")) {
+                continue;
+            }
+            return clip(stripListPrefix(trimmed), maxChars);
+        }
+        return "Continue the current coding session.";
+    }
+
     private static String stripListPrefix(String value) {
         if (isBlank(value)) {
             return "";
         }
         String trimmed = value.trim();
-        if (trimmed.startsWith("- ")) {
+        if (trimmed.startsWith("- ") || trimmed.startsWith("* ") || trimmed.startsWith("• ")) {
             return trimmed.substring(2).trim();
         }
         return trimmed;
@@ -425,6 +792,10 @@ public final class CodingSessionCheckpointFormatter {
         return isBlank(value) ? null : value.trim();
     }
 
+    private static String safeNonNull(String value) {
+        return value == null ? "" : value;
+    }
+
     private static String defaultText(String value, String fallback) {
         return isBlank(value) ? fallback : value.trim();
     }
@@ -458,5 +829,28 @@ public final class CodingSessionCheckpointFormatter {
         DONE,
         IN_PROGRESS,
         BLOCKED
+    }
+
+    private enum NineSection {
+        PRIMARY_REQUEST,
+        KEY_TECHNICAL_CONCEPTS,
+        FILES_AND_CODE,
+        ERRORS_AND_FIXES,
+        PROBLEM_SOLVING,
+        ALL_USER_MESSAGES,
+        PENDING_TASKS,
+        CURRENT_WORK,
+        OPTIONAL_NEXT_STEP,
+        PROCESS_SNAPSHOTS
+    }
+
+    private static final class NineSectionMatch {
+        private final NineSection section;
+        private final String inlineContent;
+
+        private NineSectionMatch(NineSection section, String inlineContent) {
+            this.section = section;
+            this.inlineContent = inlineContent;
+        }
     }
 }

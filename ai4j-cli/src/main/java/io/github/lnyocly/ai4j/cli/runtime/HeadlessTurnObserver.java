@@ -26,6 +26,16 @@ public interface HeadlessTurnObserver {
 
     void onTurnError(ManagedCodingSession session, String turnId, Integer step, String message);
 
+    default void onModelRetry(ManagedCodingSession session,
+                              String turnId,
+                              Integer step,
+                              int attempt,
+                              int maxRetries,
+                              long delayMs,
+                              boolean resetPartial,
+                              String reason) {
+    }
+
     void onSessionEvent(ManagedCodingSession session, SessionEvent event);
 
     class Adapter implements HeadlessTurnObserver {

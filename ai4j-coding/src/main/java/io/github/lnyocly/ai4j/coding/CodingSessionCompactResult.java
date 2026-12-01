@@ -37,5 +37,7 @@ public class CodingSessionCompactResult {
 
     private boolean fallbackSummary;
 
+    private boolean forkedPrefix;
+
     private CodingSessionCheckpoint checkpoint;
 }

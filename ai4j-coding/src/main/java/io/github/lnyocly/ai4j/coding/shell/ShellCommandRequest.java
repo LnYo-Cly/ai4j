@@ -16,4 +16,6 @@ public class ShellCommandRequest {
     private String workingDirectory;
 
     private Long timeoutMs;
+
+    private String shellProfile;
 }

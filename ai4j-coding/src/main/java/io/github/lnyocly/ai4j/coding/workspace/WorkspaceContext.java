@@ -204,7 +204,10 @@ public class WorkspaceContext {
      * append without losing these.
      */
     public static List<String> defaultExcludedPaths() {
-        return new ArrayList<>(Arrays.asList(".git", "target", "node_modules", ".idea"));
+        return new ArrayList<>(Arrays.asList(
+                ".git", "target", "node_modules", ".idea",
+                ".worktrees", ".tmp", ".harness", ".ai4j", "dist", "build"
+        ));
     }
 
     private boolean isBlank(String value) {

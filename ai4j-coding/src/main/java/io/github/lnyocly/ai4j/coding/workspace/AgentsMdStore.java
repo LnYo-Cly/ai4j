@@ -5,22 +5,23 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 /**
- * Reads and writes the project-level AGENTS.md memory file.
+ * Reads and writes workspace-scoped project instruction files ({@code AGENTS.md}, {@code CLAUDE.md},
+ * {@code .ai4j/AGENTS.md}, and optional {@code .ai4j/SYSTEM.md}).
  *
- * <p>Lookup order:
- * <ol>
- *   <li>{@code AGENTS.md} at the workspace root</li>
- *   <li>{@code .agents/AGENTS.md} under the workspace root</li>
- * </ol>
- * When neither exists, reads return an empty string and writes create
- * {@code AGENTS.md} at the workspace root.
+ * <p>Strictly scoped to the active workspace root — never loads global home-directory instruction files.</p>
  */
 public class AgentsMdStore {
 
     private static final String FILE_NAME = "AGENTS.md";
+    private static final String CLAUDE_FILE_NAME = "CLAUDE.md";
     private static final String FALLBACK_DIR = ".agents";
+    private static final String AI4J_DIR = ".ai4j";
+    private static final String SYSTEM_OVERRIDE_FILE = "SYSTEM.md";
+    private static final int MAX_INSTRUCTION_CHARS = 32000;
 
     private final WorkspaceContext workspaceContext;
 
@@ -43,7 +44,66 @@ public class AgentsMdStore {
         if (Files.exists(fallback)) {
             return fallback;
         }
+        Path ai4jLocal = root.resolve(AI4J_DIR).resolve(FILE_NAME);
+        if (Files.exists(ai4jLocal)) {
+            return ai4jLocal;
+        }
         return primary;
+    }
+
+    /**
+     * Read all distinct workspace-scoped project instruction files in deterministic priority order:
+     * {@code AGENTS.md} (or {@code .agents/AGENTS.md}), {@code CLAUDE.md}, and {@code .ai4j/AGENTS.md}.
+     * Returned map keys are XML-friendly section tags ({@code agents_md}, {@code claude_md}, {@code ai4j_agents_md}).
+     */
+    public Map<String, String> readProjectInstructionFiles() {
+        Map<String, String> sections = new LinkedHashMap<String, String>();
+        Path root = workspaceContext.getRoot();
+        Path primary = resolveAgentsMdPath();
+        String primaryContent = readClippedQuietly(primary);
+        if (!primaryContent.isEmpty()) {
+            sections.put("agents_md", primaryContent);
+        }
+
+        Path claudeFile = root.resolve(CLAUDE_FILE_NAME);
+        if (Files.isRegularFile(claudeFile)) {
+            String claudeContent = readClippedQuietly(claudeFile);
+            if (!claudeContent.isEmpty() && !claudeContent.equals(primaryContent)) {
+                sections.put("claude_md", claudeContent);
+            }
+        }
+
+        Path ai4jAgents = root.resolve(AI4J_DIR).resolve(FILE_NAME);
+        if (Files.isRegularFile(ai4jAgents) && !ai4jAgents.toAbsolutePath().normalize().equals(primary.toAbsolutePath().normalize())) {
+            String extra = readClippedQuietly(ai4jAgents);
+            if (!extra.isEmpty() && !extra.equals(primaryContent)) {
+                sections.put("ai4j_agents_md", extra);
+            }
+        }
+        return sections;
+    }
+
+    /**
+     * Read optional workspace-scoped {@code .ai4j/SYSTEM.md} project prompt override/addendum.
+     */
+    public String readSystemPromptOverride() {
+        Path file = workspaceContext.getRoot().resolve(AI4J_DIR).resolve(SYSTEM_OVERRIDE_FILE);
+        return readClippedQuietly(file);
+    }
+
+    private static String readClippedQuietly(Path file) {
+        if (file == null || !Files.isRegularFile(file)) {
+            return "";
+        }
+        try {
+            String text = new String(Files.readAllBytes(file), StandardCharsets.UTF_8).trim();
+            if (text.length() > MAX_INSTRUCTION_CHARS) {
+                return text.substring(0, MAX_INSTRUCTION_CHARS) + "\n...(truncated)";
+            }
+            return text;
+        } catch (IOException ignored) {
+            return "";
+        }
     }
 
     /**

@@ -31,12 +31,11 @@ public final class TeamBoardRenderSupport {
 
         List<LaneState> lanes = buildLanes(aggregation);
         List<String> lines = new ArrayList<String>();
-        lines.add("summary tasks=" + aggregation.tasksById.size()
-                + " running=" + aggregation.runningCount
-                + " completed=" + aggregation.completedCount
-                + " failed=" + aggregation.failedCount
-                + " blocked=" + aggregation.blockedCount
-                + " members=" + lanes.size());
+        lines.add("Team: " + aggregation.tasksById.size() + " tasks ("
+                + aggregation.runningCount + " running · "
+                + aggregation.completedCount + " done · "
+                + aggregation.blockedCount + " blocked · "
+                + lanes.size() + " members)");
 
         for (LaneState lane : lanes) {
             if (!lines.isEmpty()) {
@@ -52,7 +51,7 @@ public final class TeamBoardRenderSupport {
                         lines.add("    " + clip(singleLine(task.detail), 96));
                     }
                     if (!isBlank(task.childSessionId)) {
-                        lines.add("    child session: " + clip(task.childSessionId, 84));
+                        lines.add("    session: #" + shortToken(task.childSessionId));
                     }
                     if (task.heartbeatCount > 0) {
                         lines.add("    heartbeats: " + task.heartbeatCount);
@@ -77,12 +76,11 @@ public final class TeamBoardRenderSupport {
 
         List<LaneState> lanes = buildLanes(aggregation);
         List<String> lines = new ArrayList<String>();
-        lines.add("summary tasks=" + aggregation.tasksById.size()
-                + " running=" + aggregation.runningCount
-                + " completed=" + aggregation.completedCount
-                + " failed=" + aggregation.failedCount
-                + " blocked=" + aggregation.blockedCount
-                + " members=" + lanes.size());
+        lines.add("Team: " + aggregation.tasksById.size() + " tasks ("
+                + aggregation.runningCount + " running · "
+                + aggregation.completedCount + " done · "
+                + aggregation.blockedCount + " blocked · "
+                + lanes.size() + " members)");
 
         for (LaneState lane : lanes) {
             if (!lines.isEmpty()) {
@@ -98,7 +96,7 @@ public final class TeamBoardRenderSupport {
                         lines.add("    " + clip(singleLine(task.detail), 96));
                     }
                     if (!isBlank(task.childSessionId)) {
-                        lines.add("    child session: " + clip(task.childSessionId, 84));
+                        lines.add("    session: #" + shortToken(task.childSessionId));
                     }
                     if (task.heartbeatCount > 0) {
                         lines.add("    heartbeats: " + task.heartbeatCount);
@@ -538,6 +536,14 @@ public final class TeamBoardRenderSupport {
             return normalized;
         }
         return normalized.substring(0, Math.max(0, maxChars)) + "...";
+    }
+
+    private static String shortToken(String value) {
+        String normalized = trimToNull(value);
+        if (normalized == null) {
+            return "";
+        }
+        return normalized.length() <= 8 ? normalized : normalized.substring(0, 8);
     }
 
     private static String normalizeStatus(String value) {

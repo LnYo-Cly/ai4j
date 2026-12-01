@@ -17,6 +17,8 @@ public class ShellCommandResult {
 
     private String executionEnvironment;
 
+    private String shellProfileId;
+
     private String sandboxSessionId;
 
     private String sandboxProviderId;

@@ -160,6 +160,9 @@ public class CodingCliSessionRunner {
     private String tuiEventSessionId;
     private List<String> tuiReplay = new ArrayList<String>();
     private List<String> tuiTeamBoard = new ArrayList<String>();
+    private List<String> tuiHarnessBoard = new ArrayList<String>();
+    private CliHarnessSummarySupport harnessSummarySupport;
+    private volatile CliHarnessSummarySupport.Snapshot tuiHarnessSnapshot = CliHarnessSummarySupport.Snapshot.EMPTY;
     private String selectedPersistedTeamId;
     private boolean tuiPersistedTeamBoard;
     private BashProcessInfo tuiInspectedProcess;
@@ -447,7 +450,8 @@ public class CodingCliSessionRunner {
     private int runTuiLoop(ManagedCodingSession session) throws Exception {
         tuiRuntime.enter();
         try {
-            setTuiAssistantOutput("Ask AI4J to inspect this repository\nOpen the command palette with /\nReplay recent history with Ctrl+R\nOpen the team board with /team");
+            triggerAsyncHarnessSummaryRefresh(session);
+            setTuiAssistantOutput("Ask AI4J to inspect this repository\nOpen the command palette with /\nView human project overview with /harness\nReplay recent history with Ctrl+R");
             renderTui(session);
             while (true) {
                 session = reapCompletedTuiTurn(session);
@@ -567,6 +571,9 @@ public class CodingCliSessionRunner {
             renderTui(session);
             return DispatchResult.stay(session);
         }
+        if (interactionState.isHarnessBoardOpen()) {
+            return handleHarnessBoardKey(session, keyType, keyStroke);
+        }
         if (interactionState.isTeamBoardOpen()) {
             return handleTeamBoardKey(session, keyType);
         }
@@ -655,6 +662,49 @@ public class CodingCliSessionRunner {
             default:
                 return DispatchResult.stay(session);
         }
+    }
+
+    private DispatchResult handleHarnessBoardKey(ManagedCodingSession session, TuiKeyType keyType, TuiKeyStroke keyStroke) {
+        switch (keyType) {
+            case ESCAPE:
+                interactionState.closeHarnessBoard();
+                return DispatchResult.stay(session);
+            case ARROW_UP:
+                interactionState.moveHarnessBoardScroll(-1);
+                return DispatchResult.stay(session);
+            case ARROW_DOWN:
+                interactionState.moveHarnessBoardScroll(1);
+                return DispatchResult.stay(session);
+            case TAB:
+            case ARROW_RIGHT: {
+                String nextSection = CliHarnessSummarySupport.cycleSection(interactionState.getHarnessBoardSection(), 1);
+                switchHarnessBoardSection(session, nextSection, false);
+                return DispatchResult.stay(session);
+            }
+            case ARROW_LEFT: {
+                String prevSection = CliHarnessSummarySupport.cycleSection(interactionState.getHarnessBoardSection(), -1);
+                switchHarnessBoardSection(session, prevSection, false);
+                return DispatchResult.stay(session);
+            }
+            case CHARACTER: {
+                String text = keyStroke == null ? null : keyStroke.getText();
+                if ("r".equalsIgnoreCase(text)) {
+                    switchHarnessBoardSection(session, interactionState.getHarnessBoardSection(), true);
+                }
+                return DispatchResult.stay(session);
+            }
+            default:
+                return DispatchResult.stay(session);
+        }
+    }
+
+    private void switchHarnessBoardSection(ManagedCodingSession session, String section, boolean forceRefresh) {
+        CliHarnessSummarySupport support = ensureHarnessSummarySupport(session);
+        CliHarnessSummarySupport.Snapshot snap = support.loadSnapshot(forceRefresh);
+        this.tuiHarnessSnapshot = snap;
+        List<String> lines = CliHarnessSummarySupport.formatBoardLines(snap, section);
+        setTuiCachedHarnessBoard(lines);
+        interactionState.setHarnessBoardSection(section);
     }
 
     private void appendInputAndRefreshSlashPalette(String text) {
@@ -803,6 +853,7 @@ public class CodingCliSessionRunner {
                 .onCommand("/tree", (s, c, a) -> { printTree(s, isBlank(a) ? null : a); renderTui(s); return CliSlashDispatcher.Result.stay(s); })
                 .onCommand("/events", (s, c, a) -> { printEvents(s, isBlank(a) ? null : a); renderTui(s); return CliSlashDispatcher.Result.stay(s); })
                 .onCommand("/replay", (s, c, a) -> { printReplay(s, isBlank(a) ? null : a); renderTui(s); return CliSlashDispatcher.Result.stay(s); })
+                .onCommand("/harness", (s, c, a) -> { handleHarnessCommand(s, isBlank(a) ? null : a); renderTui(s); return CliSlashDispatcher.Result.stay(s); })
                 .onCommand("/team", (s, c, a) -> { handleTeamCommand(s, isBlank(a) ? null : a); renderTui(s); return CliSlashDispatcher.Result.stay(s); })
                 .onCommand("/compacts", (s, c, a) -> { printCompacts(s, isBlank(a) ? null : a); renderTui(s); return CliSlashDispatcher.Result.stay(s); })
                 .onCommand("/stream", (s, c, a) -> {
@@ -992,6 +1043,7 @@ public class CodingCliSessionRunner {
         builder.append("  /tree [id]  Show the current session tree\n");
         builder.append("  /events [n]  Show the latest session ledger events\n");
         builder.append("  /replay [n]  Replay recent turns grouped from the event ledger\n");
+        builder.append("  /harness [overview|approvals|progress|works|tasks|show <id>|complete <id>|refresh]  Project progress & approvals\n");
         builder.append("  /team    Show the current agent team board grouped by member lane\n");
         builder.append("  /team list|status [team-id]|messages [team-id] [limit]|resume [team-id]  Manage persisted team snapshots\n");
         builder.append("  /compacts [n]  Show recent compact history from the event ledger\n");
@@ -2548,6 +2600,87 @@ public class CodingCliSessionRunner {
         }
     }
 
+    private void handleHarnessCommand(ManagedCodingSession session, String argument) {
+        CliHarnessSummarySupport support = ensureHarnessSummarySupport(session);
+        String rawArg = isBlank(argument) ? "overview" : argument.trim();
+        List<String> tokens = splitWhitespace(rawArg);
+        String verb = tokens.isEmpty() ? "overview" : tokens.get(0).toLowerCase(Locale.ROOT);
+        if ("complete".equals(verb)) {
+            String target = tokens.size() > 1 ? rawArg.substring(tokens.get(0).length()).trim() : "";
+            String msg = support.completeTaskViaHa(target);
+            this.tuiHarnessSnapshot = support.loadSnapshot(true);
+            emitOutput(msg);
+            if (options.getUiMode() == CliUiMode.TUI && !useMainBufferInteractiveShell()) {
+                setTuiCachedHarnessBoard(CliHarnessSummarySupport.formatBoardLines(this.tuiHarnessSnapshot, "approvals"));
+                setTuiAssistantOutput(msg);
+            }
+            return;
+        }
+        if ("show".equals(verb)) {
+            String target = tokens.size() > 1 ? rawArg.substring(tokens.get(0).length()).trim() : "";
+            List<String> detailLines = support.renderTaskDetailLines(target);
+            this.tuiHarnessSnapshot = support.loadSnapshot(false);
+            if (useAppendOnlyTranscriptTui() || useMainBufferInteractiveShell()) {
+                emitOutput(CliHarnessSummarySupport.renderOutputText(detailLines));
+                return;
+            }
+            if (options.getUiMode() == CliUiMode.TUI && !useMainBufferInteractiveShell()) {
+                setTuiCachedHarnessBoard(detailLines);
+                interactionState.openHarnessBoard("task");
+                setTuiAssistantOutput("Showing task detail (" + target + ").");
+                return;
+            }
+            emitOutput(CliHarnessSummarySupport.renderOutputText(detailLines));
+            return;
+        }
+        boolean force = "refresh".equals(verb);
+        CliHarnessSummarySupport.Snapshot snap = support.loadSnapshot(force);
+        this.tuiHarnessSnapshot = snap;
+        String section = force ? "overview" : verb;
+        List<String> lines = CliHarnessSummarySupport.formatBoardLines(snap, section);
+        if (useAppendOnlyTranscriptTui() || useMainBufferInteractiveShell()) {
+            emitOutput(CliHarnessSummarySupport.renderOutputText(lines));
+            return;
+        }
+        if (options.getUiMode() == CliUiMode.TUI && !useMainBufferInteractiveShell()) {
+            setTuiCachedHarnessBoard(lines);
+            interactionState.openHarnessBoard(section);
+            setTuiAssistantOutput(snap.isAvailable()
+                    ? ("Harness board opened (" + firstNonBlank(snap.getFooterBadge(), "ready") + ").")
+                    : "harness: (none)");
+            return;
+        }
+        emitOutput(CliHarnessSummarySupport.renderOutputText(lines));
+    }
+
+    private CliHarnessSummarySupport ensureHarnessSummarySupport(ManagedCodingSession session) {
+        if (harnessSummarySupport == null) {
+            harnessSummarySupport = new CliHarnessSummarySupport(resolveWorkspaceRoot(session));
+        }
+        return harnessSummarySupport;
+    }
+
+    private void triggerAsyncHarnessSummaryRefresh(final ManagedCodingSession session) {
+        final CliHarnessSummarySupport support = ensureHarnessSummarySupport(session);
+        Thread t = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    CliHarnessSummarySupport.Snapshot snap = support.loadSnapshot(false);
+                    if (snap != null && snap.isAvailable()) {
+                        tuiHarnessSnapshot = snap;
+                        if (isTuiMode() && !useMainBufferInteractiveShell()) {
+                            renderTuiFromCache(activeSession == null ? session : activeSession);
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+        }, "ai4j-tui-harness-warmup");
+        t.setDaemon(true);
+        t.start();
+    }
+
     private void handleTeamCommand(ManagedCodingSession session, String argument) {
         if (isBlank(argument)) {
             printTeamBoard(session);
@@ -3949,6 +4082,10 @@ public class CodingCliSessionRunner {
         items.add(new TuiPaletteItem("tree", "command", "/tree", "Show the current session tree", "/tree"));
         items.add(new TuiPaletteItem("events", "command", "/events", "Show the latest session ledger events", "/events 20"));
         items.add(new TuiPaletteItem("replay", "command", "/replay", "Show recent history", "/replay 20"));
+        items.add(new TuiPaletteItem("harness", "command", "/harness", "Open human-focused Harness progress & approvals", "/harness"));
+        items.add(new TuiPaletteItem("harness-approvals", "command", "/harness approvals", "Show tasks awaiting review or blocked", "/harness approvals"));
+        items.add(new TuiPaletteItem("harness-progress", "command", "/harness progress", "Show daily task transition digest", "/harness progress"));
+        items.add(new TuiPaletteItem("harness-works", "command", "/harness works", "Show milestone works and completion bars", "/harness works"));
         items.add(new TuiPaletteItem("team", "command", "/team", "Open the current agent team board", "/team"));
         items.add(new TuiPaletteItem("team-list", "command", "/team list", "List persisted teams in this workspace", "/team list"));
         items.add(new TuiPaletteItem("team-status", "command", "/team status ", "Inspect one persisted team snapshot", "/team status "));
@@ -4267,6 +4404,7 @@ public class CodingCliSessionRunner {
                 .cachedEvents(tuiEvents)
                 .cachedReplay(tuiReplay)
                 .cachedTeamBoard(tuiTeamBoard)
+                .cachedHarnessBoard(tuiHarnessBoard)
                 .inspectedProcess(tuiInspectedProcess)
                 .inspectedProcessLogs(tuiInspectedProcessLogs)
                 .assistantOutput(tuiAssistantOutput)
@@ -4314,6 +4452,10 @@ public class CodingCliSessionRunner {
 
     private void setTuiCachedTeamBoard(List<String> teamBoardLines) {
         this.tuiTeamBoard = teamBoardLines == null ? new ArrayList<String>() : new ArrayList<String>(teamBoardLines);
+    }
+
+    private void setTuiCachedHarnessBoard(List<String> harnessBoardLines) {
+        this.tuiHarnessBoard = harnessBoardLines == null ? new ArrayList<String>() : new ArrayList<String>(harnessBoardLines);
     }
 
     private void setTuiProcessInspector(BashProcessInfo processInfo, BashProcessLogChunk logs) {
@@ -4627,6 +4769,7 @@ public class CodingCliSessionRunner {
     }
 
     private TuiRenderContext buildTuiRenderContext() {
+        CliHarnessSummarySupport.Snapshot snap = tuiHarnessSnapshot;
         return TuiRenderContext.builder()
                 .provider(options.getProvider() == null ? null : options.getProvider().getPlatform())
                 .protocol(protocol == null ? null : protocol.getValue())
@@ -4635,6 +4778,8 @@ public class CodingCliSessionRunner {
                 .sessionStore(String.valueOf(sessionManager.getDirectory()))
                 .sessionMode(options.isNoSession() ? "memory-only" : "persistent")
                 .approvalMode(options.getApprovalMode() == null ? null : options.getApprovalMode().getValue())
+                .harnessBadge(snap == null ? null : snap.getFooterBadge())
+                .harnessAttention(snap != null && snap.hasAttention())
                 .terminalRows(terminal == null ? 0 : terminal.getTerminalRows())
                 .terminalColumns(terminal == null ? 0 : terminal.getTerminalColumns())
                 .build();

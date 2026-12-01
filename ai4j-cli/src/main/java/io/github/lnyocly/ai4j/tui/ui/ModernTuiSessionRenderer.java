@@ -16,6 +16,7 @@ import io.github.lnyocly.ai4j.tui.ui.widgets.ModalOverlayFrame;
 import io.github.lnyocly.ai4j.tui.ui.widgets.MultiLineComposer;
 import io.github.lnyocly.ai4j.tui.ui.widgets.RichMarkdownView;
 import io.github.lnyocly.ai4j.tui.ui.widgets.StatusFooterBar;
+import io.github.lnyocly.ai4j.tui.ui.widgets.TuiBrandMark;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -138,9 +139,9 @@ public class ModernTuiSessionRenderer implements TuiRenderer {
             appendLiveAssistant(lines, live, persistedToolKeys, lastAssistantText, lastReasoningText, width);
         }
         if (lines.isEmpty() && model.getAssistantOutput() != null && !model.getAssistantOutput().trim().isEmpty()) {
-            lines.addAll(buildHeroWelcome(model.getAssistantOutput(), width));
+            lines.addAll(buildHeroWelcome(model.getAssistantOutput(), width, model.getRenderContext()));
         } else if (lines.isEmpty()) {
-            lines.addAll(buildHeroWelcome("Ask AI4J to inspect, edit, or test this workspace.", width));
+            lines.addAll(buildHeroWelcome("Ask AI4J to inspect, edit, or test this workspace.", width, model.getRenderContext()));
         }
         return lines;
     }
@@ -338,15 +339,26 @@ public class ModernTuiSessionRenderer implements TuiRenderer {
         return out;
     }
 
-    private List<String> buildHeroWelcome(final String subtitle, int width) {
+    private List<String> buildHeroWelcome(final String subtitle, int width, TuiRenderContext ctx) {
+        final String harnessBadge = ctx == null ? null : ctx.getHarnessBadge();
+        final boolean harnessAttention = ctx != null && ctx.isHarnessAttention();
         TuiComponent card = innerWidth -> {
-            List<String> lines = new ArrayList<String>();
-            lines.add(AnsiStyledText.boldFg("AI4J Coding Workspace", theme.getBrand(), ansi));
-            lines.add(AnsiStyledText.fg(subtitle, theme.getMuted(), ansi));
-            lines.add("");
-            lines.add(AnsiStyledText.fg("Tips: [/] Command Palette  [Ctrl+R] Replay  [/team] Agent Board  [/theme] Switch Palette",
-                    theme.getAccent(), ansi));
-            return lines;
+            int textWidth = innerWidth >= 56 ? Math.max(20, innerWidth - TuiBrandMark.WIDTH - 2) : innerWidth;
+            List<String> info = new ArrayList<String>();
+            info.add(AnsiStyledText.boldFg("AI4J Coding Workspace", theme.getBrand(), ansi));
+            info.addAll(AnsiStyledText.wrap(AnsiStyledText.fg(subtitle, theme.getMuted(), ansi), textWidth));
+            if (harnessBadge != null && !harnessBadge.trim().isEmpty()) {
+                info.addAll(AnsiStyledText.wrap(
+                        AnsiStyledText.fg("Status: " + harnessBadge + "  (run /harness for progress & approvals)",
+                                harnessAttention ? theme.getWarning() : theme.getSuccess(), ansi),
+                        textWidth));
+            }
+            info.add("");
+            info.addAll(AnsiStyledText.wrap(
+                    AnsiStyledText.fg("Tips: [/] Commands  [/harness] Progress & Review  [/team] Agent Board  [Ctrl+R] Replay",
+                            theme.getAccent(), ansi),
+                    textWidth));
+            return TuiBrandMark.composeWithInfo(innerWidth, info, theme.getSurfaceElevated(), ansi);
         };
         return BoxFrame.builder(card)
                 .borderStyle(BoxFrame.BorderStyle.ROUNDED)
@@ -369,6 +381,13 @@ public class ModernTuiSessionRenderer implements TuiRenderer {
         }
         if (state.isPaletteOpen()) {
             return ModalOverlayFrame.commandPalette(state, theme, ansi);
+        }
+        if (state.isHarnessBoardOpen()) {
+            String section = state.getHarnessBoardSection();
+            String title = (section == null || "overview".equalsIgnoreCase(section))
+                    ? "Harness Overview"
+                    : ("Harness Overview · " + section);
+            return ModalOverlayFrame.listModal(title, model.getCachedHarnessBoard(), "[↑/↓] Scroll  [←/→/Tab] View  [r] Refresh  [Esc] Close", theme, ansi);
         }
         if (state.isTeamBoardOpen()) {
             return ModalOverlayFrame.listModal("Team Board", model.getCachedTeamBoard(), "[↑/↓] Scroll  [Esc] Close", theme, ansi);

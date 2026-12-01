@@ -26,8 +26,11 @@ public class TuiInteractionState {
     private boolean processInspectorOpen;
     private boolean replayViewerOpen;
     private boolean teamBoardOpen;
+    private boolean harnessBoardOpen;
     private int replayScrollOffset;
     private int teamBoardScrollOffset;
+    private int harnessBoardScrollOffset;
+    private String harnessBoardSection = "overview";
     private int transcriptScrollOffset;
 
     public synchronized void setRenderCallback(Runnable renderCallback) {
@@ -86,12 +89,20 @@ public class TuiInteractionState {
         return teamBoardOpen;
     }
 
+    public synchronized boolean isHarnessBoardOpen() {
+        return harnessBoardOpen;
+    }
+
     public synchronized int getReplayScrollOffset() {
         return replayScrollOffset;
     }
 
     public synchronized int getTeamBoardScrollOffset() {
         return teamBoardScrollOffset;
+    }
+
+    public synchronized int getHarnessBoardScrollOffset() {
+        return harnessBoardScrollOffset;
     }
 
     public synchronized int getTranscriptScrollOffset() {
@@ -308,6 +319,7 @@ public class TuiInteractionState {
             processInspectorOpen = true;
             replayViewerOpen = false;
             teamBoardOpen = false;
+            harnessBoardOpen = false;
             processInputBuffer.setLength(0);
         });
     }
@@ -324,6 +336,7 @@ public class TuiInteractionState {
             replayViewerOpen = true;
             processInspectorOpen = false;
             teamBoardOpen = false;
+            harnessBoardOpen = false;
             replayScrollOffset = 0;
         });
     }
@@ -339,6 +352,7 @@ public class TuiInteractionState {
     public void openTeamBoard() {
         updateState(() -> {
             teamBoardOpen = true;
+            harnessBoardOpen = false;
             replayViewerOpen = false;
             processInspectorOpen = false;
             teamBoardScrollOffset = 0;
@@ -351,6 +365,40 @@ public class TuiInteractionState {
 
     public void moveTeamBoardScroll(int delta) {
         updateState(() -> teamBoardScrollOffset = Math.max(0, teamBoardScrollOffset + delta));
+    }
+
+    public void openHarnessBoard() {
+        openHarnessBoard("overview");
+    }
+
+    public void openHarnessBoard(String section) {
+        updateState(() -> {
+            harnessBoardOpen = true;
+            teamBoardOpen = false;
+            replayViewerOpen = false;
+            processInspectorOpen = false;
+            harnessBoardScrollOffset = 0;
+            harnessBoardSection = (section == null || section.trim().isEmpty()) ? "overview" : section.trim().toLowerCase(Locale.ROOT);
+        });
+    }
+
+    public synchronized String getHarnessBoardSection() {
+        return harnessBoardSection;
+    }
+
+    public void setHarnessBoardSection(String section) {
+        updateState(() -> {
+            harnessBoardScrollOffset = 0;
+            harnessBoardSection = (section == null || section.trim().isEmpty()) ? "overview" : section.trim().toLowerCase(Locale.ROOT);
+        });
+    }
+
+    public void closeHarnessBoard() {
+        updateState(() -> harnessBoardOpen = false);
+    }
+
+    public void moveHarnessBoardScroll(int delta) {
+        updateState(() -> harnessBoardScrollOffset = Math.max(0, harnessBoardScrollOffset + delta));
     }
 
     public void resetTranscriptScroll() {

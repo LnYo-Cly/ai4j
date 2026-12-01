@@ -12,6 +12,8 @@ import io.github.lnyocly.ai4j.agent.sandbox.SandboxStatus;
 import io.github.lnyocly.ai4j.agent.tool.AgentToolCall;
 import io.github.lnyocly.ai4j.coding.process.SessionProcessRegistry;
 import io.github.lnyocly.ai4j.coding.shell.SandboxShellCommandExecutor;
+import io.github.lnyocly.ai4j.coding.shell.ShellCommandSupport;
+import io.github.lnyocly.ai4j.coding.shell.ShellProfile;
 import io.github.lnyocly.ai4j.coding.tool.BashToolExecutor;
 import io.github.lnyocly.ai4j.coding.tool.CodingToolNames;
 import io.github.lnyocly.ai4j.coding.workspace.WorkspaceContext;
@@ -198,17 +200,33 @@ public class BashToolExecutorTest {
     }
 
     private String backgroundCommand() {
-        if (isWindows()) {
+        ShellProfile.Kind kind = activeShellKind();
+        if (kind == ShellProfile.Kind.CMD) {
             return "echo ready & timeout /t 10 /nobreak > nul";
+        }
+        if (kind == ShellProfile.Kind.PWSH || kind == ShellProfile.Kind.POWERSHELL) {
+            return "Write-Output ready; Start-Sleep -Seconds 10";
         }
         return "echo ready && sleep 10";
     }
 
     private String stdinEchoCommand() {
-        if (isWindows()) {
+        ShellProfile.Kind kind = activeShellKind();
+        if (kind == ShellProfile.Kind.CMD) {
             return "more";
         }
+        if (kind == ShellProfile.Kind.PWSH || kind == ShellProfile.Kind.POWERSHELL) {
+            return "$line = [Console]::In.ReadLine(); if ($null -ne $line) { [Console]::Out.WriteLine($line) }";
+        }
         return "cat";
+    }
+
+    private ShellProfile.Kind activeShellKind() {
+        ShellProfile profile = ShellCommandSupport.resolveActiveProfile();
+        if (profile != null && profile.getKind() != null) {
+            return profile.getKind();
+        }
+        return isWindows() ? ShellProfile.Kind.CMD : ShellProfile.Kind.POSIX;
     }
 
     private boolean isWindows() {

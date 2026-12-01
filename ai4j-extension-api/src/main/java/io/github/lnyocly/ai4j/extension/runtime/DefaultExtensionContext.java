@@ -20,16 +20,22 @@ import io.github.lnyocly.ai4j.extension.lifecycle.AgentLifecycleHook;
 import io.github.lnyocly.ai4j.extension.lifecycle.LifecycleHookRegistry;
 import io.github.lnyocly.ai4j.extension.prompt.ExtensionPromptResource;
 import io.github.lnyocly.ai4j.extension.prompt.PromptRegistry;
+import io.github.lnyocly.ai4j.extension.rpc.ExtensionRpcEndpoint;
+import io.github.lnyocly.ai4j.extension.rpc.ExtensionRpcHandler;
+import io.github.lnyocly.ai4j.extension.rpc.RpcRegistry;
+import io.github.lnyocly.ai4j.extension.settings.ExtensionSettingsSection;
+import io.github.lnyocly.ai4j.extension.settings.SettingsRegistry;
 import io.github.lnyocly.ai4j.extension.skill.ExtensionSkillResource;
 import io.github.lnyocly.ai4j.extension.skill.SkillRegistry;
 import io.github.lnyocly.ai4j.extension.tool.ExtensionToolExecutor;
 import io.github.lnyocly.ai4j.extension.tool.ExtensionToolSpec;
 import io.github.lnyocly.ai4j.extension.tool.ToolRegistry;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.function.Consumer;
 
-public final class DefaultExtensionContext implements ExtensionContext {
+public final class DefaultExtensionContext implements ExtensionContext, Disposable {
 
     private final ExtensionManifest manifest;
     private final ExtensionRuntimeState runtimeState;
@@ -41,6 +47,8 @@ public final class DefaultExtensionContext implements ExtensionContext {
     private final GuardrailRegistry guardrails;
     private final LifecycleHookRegistry lifecycle;
     private final InterceptorRegistry interceptors;
+    private final SettingsRegistry settings;
+    private final RpcRegistry rpc;
 
     public DefaultExtensionContext(final ExtensionManifest manifest, final ExtensionRuntimeState runtimeState) {
         if (manifest == null) {
@@ -104,6 +112,28 @@ public final class DefaultExtensionContext implements ExtensionContext {
                 runtimeState.registerModelRequestInterceptor(manifest, interceptor);
             }
         };
+        this.settings = new SettingsRegistry() {
+            @Override
+            public Disposable registerSection(ExtensionSettingsSection section) {
+                return runtimeState.registerSettingsSection(scope, section);
+            }
+
+            @Override
+            public List<ExtensionSettingsSection> listSections() {
+                return runtimeState.listSettingsSections();
+            }
+        };
+        this.rpc = new RpcRegistry() {
+            @Override
+            public Disposable registerEndpoint(String method, String path, ExtensionRpcHandler handler) {
+                return runtimeState.registerRpcEndpoint(scope, method, path, handler);
+            }
+
+            @Override
+            public List<ExtensionRpcEndpoint> listEndpoints() {
+                return runtimeState.listRpcEndpoints();
+            }
+        };
     }
 
     public ExtensionManifest manifest() {
@@ -136,6 +166,21 @@ public final class DefaultExtensionContext implements ExtensionContext {
 
     public InterceptorRegistry interceptors() {
         return interceptors;
+    }
+
+    @Override
+    public SettingsRegistry settings() {
+        return settings;
+    }
+
+    @Override
+    public RpcRegistry rpc() {
+        return rpc;
+    }
+
+    @Override
+    public void dispose() {
+        runtimeState.disposeExtension(manifest.getId());
     }
 
     @Override

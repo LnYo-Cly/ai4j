@@ -58,7 +58,19 @@ public class StatusFooterBar implements TuiComponent {
 
         String phaseLabel = resolvePhaseLabel(assistant);
         String phaseHex = resolvePhaseHex(assistant);
+        String harnessBadge = ctx == null ? null : firstNonBlank(ctx.getHarnessBadge());
+        boolean harnessAttention = ctx != null && ctx.isHarnessAttention();
         StringBuilder right = new StringBuilder();
+        if (!harnessBadge.isEmpty()) {
+            right.append(AnsiStyledText.style(
+                    harnessBadge,
+                    harnessAttention ? theme.getWarning() : theme.getMuted(),
+                    bg,
+                    harnessAttention,
+                    false,
+                    ansi));
+            right.append(AnsiStyledText.style(" \u00b7 ", theme.getMuted(), bg, false, false, ansi));
+        }
         if (snap != null && snap.getEstimatedContextTokens() > 0) {
             right.append(AnsiStyledText.style("Ctx ~" + formatTokens(snap.getEstimatedContextTokens()), theme.getMuted(), bg, false, false, ansi));
             right.append(AnsiStyledText.style(" \u00b7 ", theme.getMuted(), bg, false, false, ansi));

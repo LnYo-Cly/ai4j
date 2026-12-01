@@ -8,6 +8,7 @@ import io.github.lnyocly.ai4j.agent.memory.MemorySnapshot;
 import io.github.lnyocly.ai4j.agent.model.AgentModelClient;
 import io.github.lnyocly.ai4j.agent.model.AgentModelResult;
 import io.github.lnyocly.ai4j.agent.model.AgentPrompt;
+import io.github.lnyocly.ai4j.agent.tool.AgentToolVisibility;
 import io.github.lnyocly.ai4j.agent.util.AgentInputItem;
 import io.github.lnyocly.ai4j.coding.CodingAgentOptions;
 import io.github.lnyocly.ai4j.coding.CodingJson;
@@ -18,61 +19,74 @@ import io.github.lnyocly.ai4j.coding.process.StoredProcessSnapshot;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 public class CodingSessionCompactor {
+
+    public static final String FORKED_COMPACT_MARKER = "This is a forked context compaction request.";
 
     private static final int MAX_SUMMARIZATION_PROMPT_TOO_LONG_RETRIES = 3;
     private static final double PROMPT_TOO_LONG_RETRY_DROP_RATIO = 0.25d;
     private static final int FALLBACK_RECENT_CONTEXT_ITEMS = 6;
+    private static final int MAX_ACTIVE_FILES_SNAPSHOT = 20;
     private static final String COMPACTION_FALLBACK_MARKER = "**Compaction fallback**";
     private static final String SESSION_MEMORY_FALLBACK_MARKER = "**Session-memory fallback**";
 
     private static final String SUMMARIZATION_SYSTEM_PROMPT =
             "You create context checkpoint summaries for coding sessions. "
-                    + "Return only the structured JSON object requested by the user prompt.";
+                    + "Do not call any tools. Respond with plain text containing an <analysis> scratchpad followed by a <summary> block.";
 
-    private static final String SUMMARIZATION_PROMPT =
-            "The messages above are a conversation to summarize.\n"
-                    + "Create a structured context checkpoint summary that another LLM will use to continue the work.\n"
-                    + "Return ONLY a JSON object with this exact schema:\n"
-                    + "{\n"
-                    + "  \"goal\": \"string\",\n"
-                    + "  \"constraints\": [\"string\"],\n"
-                    + "  \"progress\": {\n"
-                    + "    \"done\": [\"string\"],\n"
-                    + "    \"inProgress\": [\"string\"],\n"
-                    + "    \"blocked\": [\"string\"]\n"
-                    + "  },\n"
-                    + "  \"keyDecisions\": [\"string\"],\n"
-                    + "  \"nextSteps\": [\"string\"],\n"
-                    + "  \"criticalContext\": [\"string\"]\n"
-                    + "}\n"
-                    + "Keep fields concise. Preserve exact file paths, function names, commands, and error messages.";
+    private static final String COMPACT_PREAMBLE =
+            "CRITICAL: " + FORKED_COMPACT_MARKER
+                    + " DO NOT call any tools, DO NOT continue executing the task, and DO NOT emit tool calls. "
+                    + "Respond with plain text ONLY.\n\n";
 
-    private static final String UPDATE_SUMMARIZATION_PROMPT =
-            "The messages above are NEW conversation messages to incorporate into the existing checkpoint provided in <existing_checkpoint_json> tags.\n"
-                    + "Update the existing structured checkpoint with new information.\n"
+    private static final String NINE_SECTION_FORMAT_SPEC =
+            "Before writing your final summary, first organize your thoughts inside <analysis>...</analysis> tags. "
+                    + "The <analysis> section is a chronological scratchpad (which will be stripped before saving): review every user message, "
+                    + "tool call, file read/edit, error, fix, and open task so nothing important is dropped.\n\n"
+                    + "Then output the final handoff summary inside <summary>...</summary> tags using these exact 9 numbered Markdown sections:\n\n"
+                    + "## 1. Primary Request and Intent\n"
+                    + "Capture all of the user's explicit goals, requirements, constraints, and preferences in detail.\n\n"
+                    + "## 2. Key Technical Concepts\n"
+                    + "List important technical concepts, architectures, libraries, module boundaries, and design decisions.\n\n"
+                    + "## 3. Files and Code Sections\n"
+                    + "Enumerate exact file paths, classes, methods, line numbers, and key code snippets that were examined, created, or modified, and why each matters.\n\n"
+                    + "## 4. Errors and Fixes\n"
+                    + "List errors, test failures, build issues, or user corrections encountered and exactly how each was resolved.\n\n"
+                    + "## 5. Problem Solving\n"
+                    + "Document completed investigations, verified findings, and approaches that worked or were ruled out.\n\n"
+                    + "## 6. All User Messages\n"
+                    + "List all user messages that are not tool results (verbatim or near-verbatim) in chronological order so user intent and feedback are never lost.\n\n"
+                    + "## 7. Pending Tasks\n"
+                    + "Outline any remaining tasks the user explicitly asked for that have not yet been completed.\n\n"
+                    + "## 8. Current Work\n"
+                    + "Describe precisely what was being worked on immediately before this compaction, including partial edits and latest test/build state.\n\n"
+                    + "## 9. Optional Next Step\n"
+                    + "List the immediate next concrete step aligned with the user's latest request. If directly continuing recent work, include brief verbatim quotes from the most recent conversation to prevent drift.\n\n"
+                    + "Be thorough and exact with file paths, symbol names, commands, and error messages. "
+                    + "Output ONLY the <analysis>...</analysis> and <summary>...</summary> blocks as plain text.";
+
+    private static final String INITIAL_COMPACT_DIRECTIVE =
+            "Your task is to create a detailed, lossless context checkpoint summary of the conversation above so another turn can resume seamlessly.\n\n"
+                    + NINE_SECTION_FORMAT_SPEC;
+
+    private static final String UPDATE_COMPACT_DIRECTIVE =
+            "Incorporate the NEW conversation messages into the existing checkpoint provided inside <existing_checkpoint> tags.\n"
                     + "RULES:\n"
-                    + "- PRESERVE all existing information from the previous summary\n"
-                    + "- ADD new progress, decisions, and context from the new messages\n"
-                    + "- UPDATE the Progress section: move items from \"In Progress\" to \"Done\" when completed\n"
-                    + "- UPDATE \"Next Steps\" based on what was accomplished\n"
-                    + "- PRESERVE exact file paths, function names, and error messages\n"
-                    + "- If something is no longer relevant, you may remove it\n"
-                    + "Return ONLY the updated JSON object using the same schema as the initial checkpoint.\n"
-                    + "Keep fields concise. Preserve exact file paths, function names, commands, and error messages.";
+                    + "- PRESERVE all still-relevant facts, file paths, user messages, decisions, and error resolutions from the existing checkpoint.\n"
+                    + "- MERGE new progress, code edits, errors/fixes, and user messages from the new turns.\n"
+                    + "- MOVE completed tasks out of Pending Tasks / Current Work into Problem Solving / Errors and Fixes.\n"
+                    + "- UPDATE Current Work and Optional Next Step to reflect the exact latest state.\n\n"
+                    + NINE_SECTION_FORMAT_SPEC;
 
-    private static final String TURN_PREFIX_SUMMARIZATION_PROMPT =
-            "The messages above are the EARLY PART of an in-progress turn that was too large to keep in full.\n"
-                    + "Summarize only the critical context from this partial turn so the later kept messages can still be understood.\n"
-                    + "Focus on:\n"
-                    + "- the user request for this turn\n"
-                    + "- key assistant decisions already made\n"
-                    + "- tool calls/results that changed the workspace or revealed critical facts\n"
-                    + "- exact file paths, function names, commands, and errors\n"
-                    + "Return ONLY the same checkpoint JSON schema, keeping fields compact.";
+    private static final String TURN_PREFIX_COMPACT_DIRECTIVE =
+            "The conversation above is the EARLY PART of an in-progress turn that was too large to keep in full.\n"
+                    + "Summarize the critical context from this partial turn so the later kept messages remain completely understandable.\n\n"
+                    + NINE_SECTION_FORMAT_SPEC;
 
     public CodingCompactionPreparation prepare(MemorySnapshot snapshot,
                                                CodingAgentOptions options,
@@ -150,25 +164,28 @@ public class CodingSessionCompactor {
                 || !isBlank(preparation.getPreviousSummary());
         int deltaItemCount = safeSize(preparation.getItemsToSummarize()) + safeSize(preparation.getTurnPrefixItems());
 
-        CodingSessionCheckpoint checkpoint = buildCheckpoint(
+        SummarizeOutcome outcome = buildCheckpoint(
                 context,
                 preparation,
                 options,
                 customInstructions,
                 existingCheckpoint
         );
+        CodingSessionCheckpoint checkpoint = outcome.checkpoint;
+        boolean forkedPrefixUsed = outcome.forkedPrefixUsed;
+
         boolean aggressiveCompactionApplied = false;
         List<Object> keptItems = preparation.getKeptItems() == null
                 ? Collections.<Object>emptyList()
                 : preparation.getKeptItems();
         String renderedSummary = CodingSessionCheckpointFormatter.render(checkpoint);
         int afterTokens = estimateContextTokens(keptItems, renderedSummary);
-        if (needsAggressiveCompaction(afterTokens, preparation.getEstimatedTokensBefore(), options)
+        if (needsAggressiveCompaction(afterTokens, preparation.getEstimatedTokensBefore(), options, force)
                 && preparation.getRawItems() != null
                 && !preparation.getRawItems().isEmpty()
                 && !keptItems.isEmpty()) {
             aggressiveCompactionApplied = true;
-            checkpoint = summarize(
+            SummarizeOutcome aggressiveOutcome = summarize(
                     context,
                     preparation.getRawItems(),
                     options,
@@ -176,14 +193,18 @@ public class CodingSessionCompactor {
                     existingCheckpoint,
                     false
             );
+            checkpoint = aggressiveOutcome.checkpoint;
+            forkedPrefixUsed = aggressiveOutcome.forkedPrefixUsed;
             if (checkpoint == null) {
                 checkpoint = buildFallbackCheckpoint(preparation.getRawItems(), existingCheckpoint);
+                forkedPrefixUsed = false;
             }
             keptItems = Collections.emptyList();
             renderedSummary = CodingSessionCheckpointFormatter.render(checkpoint);
             afterTokens = estimateContextTokens(keptItems, renderedSummary);
         }
 
+        checkpoint = attachActiveFilesSnapshot(checkpoint, preparation.getRawItems());
         checkpoint = attachCheckpointMetadata(
                 checkpoint,
                 processSnapshots,
@@ -207,6 +228,7 @@ public class CodingSessionCompactor {
                 .deltaItemCount(deltaItemCount)
                 .checkpointReused(checkpointReused)
                 .fallbackSummary(detectFallbackSummary(checkpoint))
+                .forkedPrefix(forkedPrefixUsed)
                 .checkpoint(checkpoint)
                 .build();
     }
@@ -228,14 +250,14 @@ public class CodingSessionCompactor {
         return estimatedTokens > options.getCompactContextWindowTokens() - options.getCompactReserveTokens();
     }
 
-    private boolean needsAggressiveCompaction(int afterTokens, int beforeTokens, CodingAgentOptions options) {
-        if (afterTokens >= beforeTokens) {
+    private boolean needsAggressiveCompaction(int afterTokens,
+                                              int beforeTokens,
+                                              CodingAgentOptions options,
+                                              boolean force) {
+        if (options != null && afterTokens > options.getCompactContextWindowTokens() - options.getCompactReserveTokens()) {
             return true;
         }
-        if (options == null) {
-            return false;
-        }
-        return afterTokens > options.getCompactContextWindowTokens() - options.getCompactReserveTokens();
+        return !force && afterTokens >= beforeTokens;
     }
 
     private CutPoint findCutPoint(List<Object> rawItems, int keepRecentTokens) {
@@ -324,18 +346,19 @@ public class CodingSessionCompactor {
         return estimateTextTokens(CodingJson.toJson(object));
     }
 
-    private CodingSessionCheckpoint buildCheckpoint(AgentContext context,
-                                                    CodingCompactionPreparation preparation,
-                                                    CodingAgentOptions options,
-                                                    String customInstructions,
-                                                    CodingSessionCheckpoint previousCheckpoint) throws Exception {
+    private SummarizeOutcome buildCheckpoint(AgentContext context,
+                                             CodingCompactionPreparation preparation,
+                                             CodingAgentOptions options,
+                                             String customInstructions,
+                                             CodingSessionCheckpoint previousCheckpoint) throws Exception {
         CodingSessionCheckpoint historyCheckpoint = copyCheckpoint(previousCheckpoint);
         if (!hasCheckpointContent(historyCheckpoint) && !isBlank(preparation.getPreviousSummary())) {
             historyCheckpoint = CodingSessionCheckpointFormatter.parse(preparation.getPreviousSummary());
         }
+        boolean forkedPrefixUsed = false;
 
         if (preparation.getItemsToSummarize() != null && !preparation.getItemsToSummarize().isEmpty()) {
-            historyCheckpoint = summarize(
+            SummarizeOutcome historyOutcome = summarize(
                     context,
                     preparation.getItemsToSummarize(),
                     options,
@@ -343,6 +366,8 @@ public class CodingSessionCompactor {
                     historyCheckpoint,
                     false
             );
+            historyCheckpoint = historyOutcome.checkpoint;
+            forkedPrefixUsed = forkedPrefixUsed || historyOutcome.forkedPrefixUsed;
         }
 
         if (preparation.getTurnPrefixItems() != null && !preparation.getTurnPrefixItems().isEmpty()) {
@@ -350,7 +375,7 @@ public class CodingSessionCompactor {
                     customInstructions,
                     "These messages are the early part of an in-progress turn that precedes newer kept messages."
             );
-            historyCheckpoint = summarize(
+            SummarizeOutcome turnOutcome = summarize(
                     context,
                     preparation.getTurnPrefixItems(),
                     options,
@@ -358,69 +383,113 @@ public class CodingSessionCompactor {
                     hasCheckpointContent(historyCheckpoint) ? historyCheckpoint : null,
                     !hasCheckpointContent(historyCheckpoint)
             );
+            historyCheckpoint = turnOutcome.checkpoint;
+            forkedPrefixUsed = forkedPrefixUsed || turnOutcome.forkedPrefixUsed;
         }
 
         if (!hasCheckpointContent(historyCheckpoint)) {
             historyCheckpoint = buildFallbackCheckpoint(preparation.getRawItems(), previousCheckpoint);
+            forkedPrefixUsed = false;
         }
-        return historyCheckpoint;
+        return new SummarizeOutcome(historyCheckpoint, forkedPrefixUsed);
     }
 
-    private CodingSessionCheckpoint summarize(AgentContext context,
-                                              List<Object> items,
-                                              CodingAgentOptions options,
-                                              String customInstructions,
-                                              CodingSessionCheckpoint previousCheckpoint,
-                                              boolean turnPrefix) throws Exception {
+    private SummarizeOutcome summarize(AgentContext context,
+                                       List<Object> items,
+                                       CodingAgentOptions options,
+                                       String customInstructions,
+                                       CodingSessionCheckpoint previousCheckpoint,
+                                       boolean turnPrefix) throws Exception {
         if (items == null || items.isEmpty()) {
-            return copyCheckpoint(previousCheckpoint);
+            return new SummarizeOutcome(copyCheckpoint(previousCheckpoint), false);
         }
 
         AgentModelClient modelClient = context == null ? null : context.getModelClient();
         if (modelClient == null) {
-            return buildFallbackCheckpoint(items, previousCheckpoint);
+            return new SummarizeOutcome(buildFallbackCheckpoint(items, previousCheckpoint), false);
         }
+
+        boolean useForkedPrefix = context != null && !isBlank(context.getSystemPrompt());
+        List<Object> contextTools = useForkedPrefix ? resolveContextTools(context) : null;
 
         List<Object> attemptItems = new ArrayList<Object>(items);
         int retryCount = 0;
         int droppedItemCount = 0;
         while (true) {
-            String conversationText = serializeConversation(attemptItems);
-            if (isBlank(conversationText)) {
-                return annotatePromptTooLongRetry(
-                        buildFallbackCheckpoint(items, previousCheckpoint),
-                        retryCount,
-                        droppedItemCount,
-                        retryCount > 0
-                );
+            AgentPrompt summarizationPrompt;
+            if (useForkedPrefix) {
+                if (attemptItems.isEmpty()) {
+                    return new SummarizeOutcome(
+                            annotatePromptTooLongRetry(
+                                    buildFallbackCheckpoint(items, previousCheckpoint),
+                                    retryCount,
+                                    droppedItemCount,
+                                    retryCount > 0
+                            ),
+                            false
+                    );
+                }
+                List<Object> forkedItems = new ArrayList<Object>(attemptItems.size() + 1);
+                forkedItems.addAll(attemptItems);
+                forkedItems.add(AgentInputItem.userMessage(
+                        buildForkedCompactInstruction(customInstructions, previousCheckpoint, turnPrefix)
+                ));
+                AgentPrompt.AgentPromptBuilder promptBuilder = AgentPrompt.builder()
+                        .model(context.getModel())
+                        .systemPrompt(context.getSystemPrompt())
+                        .instructions(context.getInstructions())
+                        .tools(contextTools)
+                        .items(forkedItems)
+                        .maxOutputTokens(options == null ? null : options.getCompactSummaryMaxOutputTokens())
+                        .store(Boolean.FALSE);
+                if (context.getExtraBody() != null) {
+                    promptBuilder.extraBody(context.getExtraBody());
+                }
+                summarizationPrompt = promptBuilder.build();
+            } else {
+                String conversationText = serializeConversation(attemptItems);
+                if (isBlank(conversationText)) {
+                    return new SummarizeOutcome(
+                            annotatePromptTooLongRetry(
+                                    buildFallbackCheckpoint(items, previousCheckpoint),
+                                    retryCount,
+                                    droppedItemCount,
+                                    retryCount > 0
+                            ),
+                            false
+                    );
+                }
+                summarizationPrompt = AgentPrompt.builder()
+                        .model(context.getModel())
+                        .systemPrompt(SUMMARIZATION_SYSTEM_PROMPT)
+                        .items(Collections.<Object>singletonList(AgentInputItem.userMessage(
+                                buildLegacySummarizationPromptText(conversationText, customInstructions, previousCheckpoint, turnPrefix)
+                        )))
+                        .maxOutputTokens(options == null ? null : options.getCompactSummaryMaxOutputTokens())
+                        .store(Boolean.FALSE)
+                        .build();
             }
 
-            AgentPrompt summarizationPrompt = AgentPrompt.builder()
-                    .model(context.getModel())
-                    .systemPrompt(SUMMARIZATION_SYSTEM_PROMPT)
-                    .items(Collections.<Object>singletonList(AgentInputItem.userMessage(
-                            buildSummarizationPromptText(conversationText, customInstructions, previousCheckpoint, turnPrefix)
-                    )))
-                    .maxOutputTokens(options == null ? null : options.getCompactSummaryMaxOutputTokens())
-                    .store(Boolean.FALSE)
-                    .build();
             AgentModelResult result;
             try {
                 result = modelClient.create(summarizationPrompt);
             } catch (Exception ex) {
                 if (!isPromptTooLongError(ex)) {
                     if (hasCheckpointContent(previousCheckpoint)) {
-                        return buildFallbackCheckpoint(items, previousCheckpoint);
+                        return new SummarizeOutcome(buildFallbackCheckpoint(items, previousCheckpoint), false);
                     }
                     throw ex;
                 }
                 PromptTooLongRetrySlice retrySlice = truncateForPromptTooLongRetry(attemptItems);
                 if (retryCount >= MAX_SUMMARIZATION_PROMPT_TOO_LONG_RETRIES || retrySlice == null) {
-                    return annotatePromptTooLongRetry(
-                            buildFallbackCheckpoint(items, previousCheckpoint),
-                            retryCount + 1,
-                            droppedItemCount,
-                            true
+                    return new SummarizeOutcome(
+                            annotatePromptTooLongRetry(
+                                    buildFallbackCheckpoint(items, previousCheckpoint),
+                                    retryCount + 1,
+                                    droppedItemCount,
+                                    true
+                            ),
+                            false
                     );
                 }
                 retryCount += 1;
@@ -430,35 +499,194 @@ public class CodingSessionCompactor {
             }
 
             String outputText = result == null ? null : result.getOutputText();
-            CodingSessionCheckpoint parsed = isBlank(outputText)
-                    ? buildFallbackCheckpoint(items, previousCheckpoint)
-                    : CodingSessionCheckpointFormatter.parse(outputText);
-            if (!hasCheckpointContent(parsed)) {
+            boolean usedFallback = false;
+            CodingSessionCheckpoint parsed;
+            if (isBlank(outputText)) {
                 parsed = buildFallbackCheckpoint(items, previousCheckpoint);
+                usedFallback = true;
+            } else {
+                parsed = CodingSessionCheckpointFormatter.parse(outputText);
+                if (!hasCheckpointContent(parsed)) {
+                    parsed = buildFallbackCheckpoint(items, previousCheckpoint);
+                    usedFallback = true;
+                }
             }
-            return annotatePromptTooLongRetry(parsed, retryCount, droppedItemCount, false);
+            CodingSessionCheckpoint annotated = annotatePromptTooLongRetry(parsed, retryCount, droppedItemCount, false);
+            return new SummarizeOutcome(annotated, useForkedPrefix && !usedFallback);
         }
     }
 
-    private String buildSummarizationPromptText(String conversationText,
-                                                String customInstructions,
-                                                CodingSessionCheckpoint previousCheckpoint,
-                                                boolean turnPrefix) {
+    private List<Object> resolveContextTools(AgentContext context) {
+        if (context == null || context.getToolRegistry() == null) {
+            return null;
+        }
+        List<Object> registered = context.getToolRegistry().getTools();
+        AgentToolVisibility visibility = context.getToolVisibility();
+        return visibility == null ? registered : visibility.filter(registered);
+    }
+
+    private String buildForkedCompactInstruction(String customInstructions,
+                                                 CodingSessionCheckpoint previousCheckpoint,
+                                                 boolean turnPrefix) {
+        StringBuilder prompt = new StringBuilder();
+        prompt.append(COMPACT_PREAMBLE);
+        if (hasCheckpointContent(previousCheckpoint)) {
+            prompt.append("<existing_checkpoint>\n")
+                    .append(CodingSessionCheckpointFormatter.render(previousCheckpoint))
+                    .append("\n</existing_checkpoint>\n\n");
+        }
+        prompt.append(turnPrefix
+                ? TURN_PREFIX_COMPACT_DIRECTIVE
+                : (hasCheckpointContent(previousCheckpoint) ? UPDATE_COMPACT_DIRECTIVE : INITIAL_COMPACT_DIRECTIVE));
+        if (!isBlank(customInstructions)) {
+            prompt.append("\n\nAdditional focus: ").append(customInstructions.trim());
+        }
+        return prompt.toString();
+    }
+
+    private String buildLegacySummarizationPromptText(String conversationText,
+                                                      String customInstructions,
+                                                      CodingSessionCheckpoint previousCheckpoint,
+                                                      boolean turnPrefix) {
         StringBuilder prompt = new StringBuilder();
         prompt.append("<conversation>\n").append(conversationText).append("\n</conversation>\n");
         if (hasCheckpointContent(previousCheckpoint)) {
-            prompt.append("\n<existing_checkpoint_json>\n")
-                    .append(CodingSessionCheckpointFormatter.renderStructuredJson(previousCheckpoint))
-                    .append("\n</existing_checkpoint_json>\n");
+            prompt.append("\n<existing_checkpoint>\n")
+                    .append(CodingSessionCheckpointFormatter.render(previousCheckpoint))
+                    .append("\n</existing_checkpoint>\n");
         }
         prompt.append("\n");
         prompt.append(turnPrefix
-                ? TURN_PREFIX_SUMMARIZATION_PROMPT
-                : (hasCheckpointContent(previousCheckpoint) ? UPDATE_SUMMARIZATION_PROMPT : SUMMARIZATION_PROMPT));
+                ? TURN_PREFIX_COMPACT_DIRECTIVE
+                : (hasCheckpointContent(previousCheckpoint) ? UPDATE_COMPACT_DIRECTIVE : INITIAL_COMPACT_DIRECTIVE));
         if (!isBlank(customInstructions)) {
-            prompt.append("\nAdditional focus: ").append(customInstructions.trim());
+            prompt.append("\n\nAdditional focus: ").append(customInstructions.trim());
         }
         return prompt.toString();
+    }
+
+    private CodingSessionCheckpoint attachActiveFilesSnapshot(CodingSessionCheckpoint checkpoint,
+                                                              List<Object> rawItems) {
+        if (checkpoint == null || rawItems == null || rawItems.isEmpty()) {
+            return checkpoint;
+        }
+        List<String> touchedFiles = extractTouchedFilePaths(rawItems);
+        if (touchedFiles.isEmpty()) {
+            return checkpoint;
+        }
+        CodingSessionCheckpoint effective = copyCheckpoint(checkpoint);
+        String markdown = effective.getMarkdownSummary();
+        String existingCritical = joinStrings(effective.getCriticalContext());
+        List<String> missingFromMarkdown = new ArrayList<String>();
+
+        for (String path : touchedFiles) {
+            if (!containsPath(existingCritical, path) && !containsPath(markdown, path)) {
+                addUnique(effective.getCriticalContext(), "Active file: " + path);
+            }
+            if (!isBlank(markdown) && !containsPath(markdown, path)) {
+                missingFromMarkdown.add(path);
+            }
+        }
+
+        if (!isBlank(markdown)
+                && !missingFromMarkdown.isEmpty()
+                && !markdown.toLowerCase(Locale.ROOT).contains("### active files snapshot")) {
+            StringBuilder updated = new StringBuilder(markdown.trim());
+            updated.append("\n\n### Active Files Snapshot\n");
+            for (String path : missingFromMarkdown) {
+                updated.append("- `").append(path).append("`\n");
+            }
+            effective.setMarkdownSummary(updated.toString().trim());
+        }
+        return effective;
+    }
+
+    private List<String> extractTouchedFilePaths(List<Object> rawItems) {
+        Set<String> paths = new LinkedHashSet<String>();
+        for (Object item : rawItems) {
+            ObjectNode object = toObjectNode(item);
+            if (object == null || object.isEmpty()) {
+                continue;
+            }
+            String type = CodingJson.getString(object, "type");
+            if ("function_call".equals(type) || "tool_call".equals(type)) {
+                collectFilePathsFromArguments(CodingJson.getString(object, "arguments"), paths);
+            } else {
+                ArrayNode toolCalls = CodingJson.getArray(object, "tool_calls");
+                if (toolCalls != null) {
+                    for (int i = 0; i < toolCalls.size(); i++) {
+                        ObjectNode tc = CodingJson.getObject(toolCalls, i);
+                        if (tc == null) {
+                            continue;
+                        }
+                        ObjectNode fn = CodingJson.getObject(tc, "function");
+                        String args = fn != null
+                                ? CodingJson.getString(fn, "arguments")
+                                : CodingJson.getString(tc, "arguments");
+                        collectFilePathsFromArguments(args, paths);
+                    }
+                }
+            }
+        }
+        if (paths.size() <= MAX_ACTIVE_FILES_SNAPSHOT) {
+            return new ArrayList<String>(paths);
+        }
+        List<String> all = new ArrayList<String>(paths);
+        return all.subList(all.size() - MAX_ACTIVE_FILES_SNAPSHOT, all.size());
+    }
+
+    private void collectFilePathsFromArguments(String rawArgs, Set<String> target) {
+        if (isBlank(rawArgs) || target == null) {
+            return;
+        }
+        try {
+            ObjectNode args = CodingJson.parseObject(rawArgs);
+            if (args == null || args.isEmpty()) {
+                return;
+            }
+            addFilePathCandidate(target, CodingJson.getString(args, "path"));
+            addFilePathCandidate(target, CodingJson.getString(args, "file"));
+            addFilePathCandidate(target, CodingJson.getString(args, "filePath"));
+            addFilePathCandidate(target, CodingJson.getString(args, "file_path"));
+            addFilePathCandidate(target, CodingJson.getString(args, "targetPath"));
+        } catch (RuntimeException ignore) {
+            // Non-JSON or malformed tool arguments; skip gracefully.
+        }
+    }
+
+    private void addFilePathCandidate(Set<String> target, String candidate) {
+        if (isBlank(candidate)) {
+            return;
+        }
+        String trimmed = candidate.trim();
+        if (trimmed.length() > 260 || trimmed.contains("\n") || trimmed.contains("\r")) {
+            return;
+        }
+        target.add(trimmed);
+    }
+
+    private boolean containsPath(String haystack, String path) {
+        if (isBlank(haystack) || isBlank(path)) {
+            return false;
+        }
+        if (haystack.contains(path)) {
+            return true;
+        }
+        String normalizedSlash = path.replace('\\', '/');
+        return haystack.replace('\\', '/').contains(normalizedSlash);
+    }
+
+    private String joinStrings(List<String> values) {
+        if (values == null || values.isEmpty()) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        for (String v : values) {
+            if (!isBlank(v)) {
+                sb.append(v).append('\n');
+            }
+        }
+        return sb.toString();
     }
 
     private String serializeConversation(List<Object> items) {
@@ -552,6 +780,7 @@ public class CodingSessionCompactor {
         if (checkpoint == null) {
             checkpoint = CodingSessionCheckpoint.builder().build();
         }
+        checkpoint.setMarkdownSummary(null);
 
         if (isBlank(checkpoint.getGoal())) {
             checkpoint.setGoal("Continue the current coding session.");
@@ -575,6 +804,7 @@ public class CodingSessionCompactor {
         if (checkpoint == null) {
             checkpoint = CodingSessionCheckpoint.builder().build();
         }
+        checkpoint.setMarkdownSummary(null);
         if (isBlank(checkpoint.getGoal())) {
             checkpoint.setGoal(resolveLatestUserGoal(items));
         }
@@ -679,9 +909,13 @@ public class CodingSessionCompactor {
             keyDecision.append("s");
         }
         keyDecision.append(".");
-        addUnique(effective.getKeyDecisions(), keyDecision.toString());
+        String retryNote = keyDecision.toString();
+        addUnique(effective.getKeyDecisions(), retryNote);
         addUnique(effective.getCriticalContext(),
                 "Oldest summarized context may be partially omitted because the compaction summary request exceeded model context.");
+        if (!isBlank(effective.getMarkdownSummary()) && !effective.getMarkdownSummary().contains("Compaction retry")) {
+            effective.setMarkdownSummary(effective.getMarkdownSummary().trim() + "\n\n> " + retryNote);
+        }
         return effective;
     }
 
@@ -807,6 +1041,7 @@ public class CodingSessionCompactor {
                 .generatedAtEpochMs(checkpoint.getGeneratedAtEpochMs())
                 .sourceItemCount(checkpoint.getSourceItemCount())
                 .splitTurn(checkpoint.isSplitTurn())
+                .markdownSummary(checkpoint.getMarkdownSummary())
                 .build();
     }
 
@@ -835,6 +1070,7 @@ public class CodingSessionCompactor {
             return false;
         }
         return !isBlank(checkpoint.getGoal())
+                || !isBlank(checkpoint.getMarkdownSummary())
                 || !copyStrings(checkpoint.getConstraints()).isEmpty()
                 || !copyStrings(checkpoint.getDoneItems()).isEmpty()
                 || !copyStrings(checkpoint.getInProgressItems()).isEmpty()
@@ -929,6 +1165,17 @@ public class CodingSessionCompactor {
             return base;
         }
         return base.trim() + " " + extra.trim();
+    }
+
+    private static final class SummarizeOutcome {
+
+        private final CodingSessionCheckpoint checkpoint;
+        private final boolean forkedPrefixUsed;
+
+        private SummarizeOutcome(CodingSessionCheckpoint checkpoint, boolean forkedPrefixUsed) {
+            this.checkpoint = checkpoint;
+            this.forkedPrefixUsed = forkedPrefixUsed;
+        }
     }
 
     private static final class CutPoint {

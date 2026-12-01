@@ -5,6 +5,8 @@ import io.github.lnyocly.ai4j.extension.guardrail.GuardrailRegistry;
 import io.github.lnyocly.ai4j.extension.interceptor.InterceptorRegistry;
 import io.github.lnyocly.ai4j.extension.lifecycle.LifecycleHookRegistry;
 import io.github.lnyocly.ai4j.extension.prompt.PromptRegistry;
+import io.github.lnyocly.ai4j.extension.rpc.RpcRegistry;
+import io.github.lnyocly.ai4j.extension.settings.SettingsRegistry;
 import io.github.lnyocly.ai4j.extension.skill.SkillRegistry;
 import io.github.lnyocly.ai4j.extension.tool.ToolRegistry;
 
@@ -28,6 +30,14 @@ public interface ExtensionContext {
     LifecycleHookRegistry lifecycle();
 
     InterceptorRegistry interceptors();
+
+    default SettingsRegistry settings() {
+        throw new UnsupportedOperationException("extension context does not support settings registry");
+    }
+
+    default RpcRegistry rpc() {
+        throw new UnsupportedOperationException("extension context does not support rpc registry");
+    }
 
     default Disposable effect(Disposable cleanup) {
         if (cleanup == null) {

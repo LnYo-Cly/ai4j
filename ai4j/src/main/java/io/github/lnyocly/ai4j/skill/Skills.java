@@ -55,13 +55,8 @@ public final class Skills {
                 allowedReadRoots.add(root.toAbsolutePath().normalize().toString());
                 for (SkillDescriptor descriptor : discoverFromRoot(root, resolvedWorkspaceRoot)) {
                     String normalizedName = normalizeKey(descriptor.getName());
-                    SkillDescriptor existing = byName.get(normalizedName);
-                    if (existing == null) {
+                    if (!byName.containsKey(normalizedName)) {
                         byName.put(normalizedName, descriptor);
-                    } else if (!sameSkillFile(existing, descriptor)) {
-                        throw new IllegalArgumentException("Duplicate Skill name '" + descriptor.getName()
-                                + "' discovered at " + existing.getSkillFilePath()
-                                + " and " + descriptor.getSkillFilePath());
                     }
                 }
             }
@@ -216,30 +211,18 @@ public final class Skills {
         return builder.toString().trim();
     }
 
-    private static boolean sameSkillFile(SkillDescriptor first, SkillDescriptor second) {
-        if (first == null || second == null || isBlank(first.getSkillFilePath()) || isBlank(second.getSkillFilePath())) {
-            return false;
-        }
-        Path firstPath = Paths.get(first.getSkillFilePath()).toAbsolutePath().normalize();
-        Path secondPath = Paths.get(second.getSkillFilePath()).toAbsolutePath().normalize();
-        if (firstPath.equals(secondPath)) {
-            return true;
-        }
-        try {
-            return Files.isSameFile(firstPath, secondPath);
-        } catch (IOException ex) {
-            return false;
-        }
-    }
-
-    private static List<Path> resolveSkillRoots(Path workspaceRoot, List<String> skillDirectories) {
+    public static List<Path> resolveSkillRoots(Path workspaceRoot, List<String> skillDirectories) {
+        Path resolvedWorkspaceRoot = normalizeWorkspaceRoot(workspaceRoot);
         Set<Path> roots = new LinkedHashSet<Path>();
-        roots.add(workspaceRoot.resolve(".ai4j").resolve("skills").toAbsolutePath().normalize());
-        roots.add(workspaceRoot.resolve(".agents").resolve("skills").toAbsolutePath().normalize());
+        roots.add(resolvedWorkspaceRoot.resolve(".ai4j").resolve("skills").toAbsolutePath().normalize());
+        roots.add(resolvedWorkspaceRoot.resolve(".agents").resolve("skills").toAbsolutePath().normalize());
+        roots.add(resolvedWorkspaceRoot.resolve(".claude").resolve("skills").toAbsolutePath().normalize());
         String userHome = System.getProperty("user.home");
         if (!isBlank(userHome)) {
-            roots.add(Paths.get(userHome).resolve(".ai4j").resolve("skills").toAbsolutePath().normalize());
-            roots.add(Paths.get(userHome).resolve(".agents").resolve("skills").toAbsolutePath().normalize());
+            Path homePath = Paths.get(userHome);
+            roots.add(homePath.resolve(".ai4j").resolve("skills").toAbsolutePath().normalize());
+            roots.add(homePath.resolve(".agents").resolve("skills").toAbsolutePath().normalize());
+            roots.add(homePath.resolve(".claude").resolve("skills").toAbsolutePath().normalize());
         }
         if (skillDirectories != null) {
             for (String configuredRoot : skillDirectories) {
@@ -248,7 +231,7 @@ public final class Skills {
                 }
                 Path root = Paths.get(configuredRoot);
                 if (!root.isAbsolute()) {
-                    root = workspaceRoot.resolve(configuredRoot);
+                    root = resolvedWorkspaceRoot.resolve(configuredRoot);
                 }
                 roots.add(root.toAbsolutePath().normalize());
             }

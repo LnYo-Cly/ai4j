@@ -482,7 +482,10 @@ public class CodingAgentBuilder {
             return null;
         }
         CodingAgentOptions resolvedOptions = options == null ? CodingAgentOptions.builder().build() : options;
-        WorkspaceFileService workspaceFileService = new LocalWorkspaceFileService(workspaceContext);
+        WorkspaceFileService workspaceFileService = new LocalWorkspaceFileService(
+                workspaceContext,
+                resolvedOptions.getBinaryFileHandler()
+        );
         ToolExecutorDecorator decorator = resolvedOptions.getToolExecutorDecorator();
         ShellCommandExecutor shellCommandExecutor = createShellCommandExecutor(workspaceContext, resolvedOptions, sandboxRuntime);
         List<RoutingToolExecutor.Route> routes = new ArrayList<RoutingToolExecutor.Route>();

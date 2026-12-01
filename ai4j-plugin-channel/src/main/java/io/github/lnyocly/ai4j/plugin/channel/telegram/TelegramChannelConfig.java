@@ -41,4 +41,8 @@ public class TelegramChannelConfig {
     private boolean answerCallbackQueries = true;
     @Builder.Default
     private boolean enabled = true;
+    @Builder.Default
+    private boolean longConnectionEnabled = false;
+    @Builder.Default
+    private int longPollTimeoutSeconds = 25;
 }

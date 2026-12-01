@@ -13,6 +13,7 @@ import io.github.lnyocly.ai4j.coding.tool.ToolExecutorDecorator;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.function.Supplier;
 
 public class AcpToolApprovalDecorator implements ToolExecutorDecorator {
 
@@ -42,23 +43,37 @@ public class AcpToolApprovalDecorator implements ToolExecutorDecorator {
         }
     }
 
-    private final ApprovalMode approvalMode;
+    private final Supplier<ApprovalMode> approvalModeSupplier;
     private final PermissionGateway permissionGateway;
 
-    public AcpToolApprovalDecorator(ApprovalMode approvalMode, PermissionGateway permissionGateway) {
-        this.approvalMode = approvalMode == null ? ApprovalMode.AUTO : approvalMode;
+    public AcpToolApprovalDecorator(final ApprovalMode approvalMode, PermissionGateway permissionGateway) {
+        this(new Supplier<ApprovalMode>() {
+            @Override
+            public ApprovalMode get() {
+                return approvalMode == null ? ApprovalMode.AUTO : approvalMode;
+            }
+        }, permissionGateway);
+    }
+
+    public AcpToolApprovalDecorator(Supplier<ApprovalMode> approvalModeSupplier, PermissionGateway permissionGateway) {
+        this.approvalModeSupplier = approvalModeSupplier;
         this.permissionGateway = permissionGateway;
+    }
+
+    private ApprovalMode resolveApprovalMode() {
+        ApprovalMode mode = approvalModeSupplier == null ? null : approvalModeSupplier.get();
+        return mode == null ? ApprovalMode.AUTO : mode;
     }
 
     @Override
     public ToolExecutor decorate(final String toolName, final ToolExecutor delegate) {
-        if (delegate == null || approvalMode == ApprovalMode.AUTO) {
-            return delegate;
+        if (delegate == null) {
+            return null;
         }
         return new ToolExecutor() {
             @Override
             public String execute(AgentToolCall call) throws Exception {
-                if (requiresApproval(toolName, call)) {
+                if (requiresApproval(resolveApprovalMode(), toolName, call)) {
                     requestApproval(toolName, call);
                 }
                 return delegate.execute(call);
@@ -68,13 +83,13 @@ public class AcpToolApprovalDecorator implements ToolExecutorDecorator {
 
     @Override
     public ToolExecutor decorateAsync(final String toolName, final AsyncToolExecutor delegate) {
-        if (delegate == null || approvalMode == ApprovalMode.AUTO) {
-            return delegate;
+        if (delegate == null) {
+            return null;
         }
         return new AsyncToolExecutor() {
             @Override
             public AgentToolExecution start(AgentToolCall call) throws Exception {
-                if (requiresApproval(toolName, call)) {
+                if (requiresApproval(resolveApprovalMode(), toolName, call)) {
                     requestApproval(toolName, call);
                 }
                 return delegate.start(call);
@@ -82,8 +97,11 @@ public class AcpToolApprovalDecorator implements ToolExecutorDecorator {
         };
     }
 
-    private boolean requiresApproval(String toolName, AgentToolCall call) {
-        if (approvalMode == ApprovalMode.MANUAL) {
+    private boolean requiresApproval(ApprovalMode currentMode, String toolName, AgentToolCall call) {
+        if (currentMode == ApprovalMode.AUTO) {
+            return false;
+        }
+        if (currentMode == ApprovalMode.MANUAL) {
             return true;
         }
         if (CodingToolNames.APPLY_PATCH.equals(toolName)) {

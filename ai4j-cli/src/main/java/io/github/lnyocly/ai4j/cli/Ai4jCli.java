@@ -3,10 +3,14 @@ package io.github.lnyocly.ai4j.cli;
 import io.github.lnyocly.ai4j.cli.acp.AcpCommand;
 import io.github.lnyocly.ai4j.cli.command.AgentBlueprintRunCommand;
 import io.github.lnyocly.ai4j.cli.command.CliExtensionCommand;
+import io.github.lnyocly.ai4j.cli.command.CliPluginCommand;
 import io.github.lnyocly.ai4j.cli.command.CodeCommand;
 import io.github.lnyocly.ai4j.cli.command.TrustCommand;
+import io.github.lnyocly.ai4j.cli.doctor.DoctorCommand;
 import io.github.lnyocly.ai4j.cli.factory.CodingCliAgentFactory;
 import io.github.lnyocly.ai4j.cli.factory.DefaultCodingCliAgentFactory;
+import io.github.lnyocly.ai4j.cli.rpc.RpcCommand;
+import io.github.lnyocly.ai4j.cli.rpc.ServeCommand;
 
 import io.github.lnyocly.ai4j.tui.JlineTerminalIO;
 import io.github.lnyocly.ai4j.tui.StreamsTerminalIO;
@@ -57,9 +61,13 @@ public class Ai4jCli {
                     currentDirectory
             );
             AcpCommand acpCommand = new AcpCommand(env, properties, currentDirectory);
+            RpcCommand rpcCommand = new RpcCommand(env, properties, currentDirectory);
+            ServeCommand serveCommand = new ServeCommand(env, properties, currentDirectory);
             CliExtensionCommand extensionCommand = new CliExtensionCommand(currentDirectory);
+            CliPluginCommand pluginCommand = new CliPluginCommand(currentDirectory);
             AgentBlueprintRunCommand runCommand = new AgentBlueprintRunCommand(env, properties, currentDirectory);
             TrustCommand trustCommand = new TrustCommand();
+            DoctorCommand doctorCommand = new DoctorCommand(env, properties, currentDirectory);
 
             if (arguments.isEmpty()) {
                 return codeCommand.run(Collections.<String>emptyList(), terminal);
@@ -80,14 +88,35 @@ public class Ai4jCli {
                 closeQuietly(terminal);
                 return acpCommand.run(arguments.subList(1, arguments.size()), in, out, err);
             }
+            if ("rpc".equalsIgnoreCase(first)) {
+                closeQuietly(terminal);
+                return rpcCommand.run(arguments.subList(1, arguments.size()), in, out, err);
+            }
+            if ("serve".equalsIgnoreCase(first)) {
+                closeQuietly(terminal);
+                return serveCommand.run(arguments.subList(1, arguments.size()), out, err);
+            }
+            if ("desktop".equalsIgnoreCase(first) || "web".equalsIgnoreCase(first)) {
+                closeQuietly(terminal);
+                List<String> desktopArgs = new ArrayList<String>();
+                desktopArgs.add("--open");
+                desktopArgs.addAll(arguments.subList(1, arguments.size()));
+                return serveCommand.run(desktopArgs, out, err);
+            }
             if ("run".equalsIgnoreCase(first)) {
                 return runCommand.run(arguments.subList(1, arguments.size()), terminal);
             }
             if ("trust".equalsIgnoreCase(first)) {
                 return trustCommand.run(arguments.subList(1, arguments.size()), terminal);
             }
+            if ("doctor".equalsIgnoreCase(first)) {
+                return doctorCommand.run(arguments.subList(1, arguments.size()), terminal);
+            }
             if ("extension".equalsIgnoreCase(first) || "extensions".equalsIgnoreCase(first)) {
                 return extensionCommand.run(arguments.subList(1, arguments.size()), terminal);
+            }
+            if ("plugin".equalsIgnoreCase(first) || "plugins".equalsIgnoreCase(first)) {
+                return pluginCommand.run(arguments.subList(1, arguments.size()), terminal);
             }
             if (first.startsWith("--")) {
                 return codeCommand.run(arguments, terminal);
@@ -109,18 +138,26 @@ public class Ai4jCli {
         terminal.println("  ai4j-cli run <agent.yaml> --input <task> [options]");
         terminal.println("  ai4j-cli tui --model <model> [options]");
         terminal.println("  ai4j-cli acp --model <model> [options]");
+        terminal.println("  ai4j-cli rpc [--workspace <dir>] [options]");
+        terminal.println("  ai4j-cli serve [--host 127.0.0.1] [--port 0] [--open] [--web-dir <dir>] [options]");
+        terminal.println("  ai4j-cli desktop [--port 0] [--workspace <dir>]   # one-command daemon + Web/Desktop UI");
+        terminal.println("  ai4j-cli plugin install <github-url|owner/repo|catalog-id|dir>");
+        terminal.println("  ai4j-cli plugin list | search | enable | disable | reload | update | remove");
         terminal.println("  ai4j-cli extension list");
         terminal.println("  ai4j-cli extension init <directory> --id <extension-id> --package <java-package> [options]");
         terminal.println("  ai4j-cli extension validate <extension-id>|--all");
         terminal.println("  ai4j-cli extension check <extension-id> --enable [activation options]");
         terminal.println("  ai4j-cli extension run --enable <extension-id> <command> [arguments...]");
         terminal.println("  ai4j-cli trust --dir <path> | --revoke <path> | --list");
+        terminal.println("  ai4j-cli doctor [--json] [--export <path.zip>] [--workspace <dir>]");
         terminal.println("  ai4j-cli --model <model> [options]   # handled as the code command by default\n");
         terminal.println("Commands:");
         terminal.println("  code      Start a coding session in one-shot or interactive REPL mode\n");
         terminal.println("  run       Run a single-agent Agent Blueprint YAML once\n");
         terminal.println("  tui       Start the same coding session with a richer text UI shell\n");
         terminal.println("  acp       Start the coding session as an ACP stdio server\n");
+        terminal.println("  rpc       Start the coding session as an NDJSON stdio bridge for OpenTUI\n");
+        terminal.println("  serve     Start a shared multi-workspace HTTP REST + SSE daemon (OpenCode-style)\n");
         terminal.println("  extension Inspect AI4J extension packages on the current classpath\n");
         terminal.println("  trust     Manage trusted workspace directories for hooks\n");
         terminal.println("Examples:");

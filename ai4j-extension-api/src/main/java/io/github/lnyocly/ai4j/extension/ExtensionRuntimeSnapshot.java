@@ -8,6 +8,8 @@ import io.github.lnyocly.ai4j.extension.interceptor.ExtensionPromptInterceptor;
 import io.github.lnyocly.ai4j.extension.interceptor.ExtensionToolCallInterceptor;
 import io.github.lnyocly.ai4j.extension.lifecycle.AgentLifecycleHook;
 import io.github.lnyocly.ai4j.extension.prompt.ExtensionPromptResource;
+import io.github.lnyocly.ai4j.extension.rpc.ExtensionRpcEndpoint;
+import io.github.lnyocly.ai4j.extension.settings.ExtensionSettingsSection;
 import io.github.lnyocly.ai4j.extension.skill.ExtensionSkillResource;
 import io.github.lnyocly.ai4j.extension.tool.ExtensionToolExecutor;
 import io.github.lnyocly.ai4j.extension.tool.ExtensionToolSpec;
@@ -31,6 +33,8 @@ public final class ExtensionRuntimeSnapshot {
     private final List<ExtensionToolCallInterceptor> toolCallInterceptors;
     private final List<ExtensionPromptInterceptor> promptInterceptors;
     private final List<ExtensionModelRequestInterceptor> modelRequestInterceptors;
+    private final List<ExtensionSettingsSection> settingsSections;
+    private final List<ExtensionRpcEndpoint> rpcEndpoints;
 
     public ExtensionRuntimeSnapshot(List<ExtensionToolSpec> tools,
                                     Map<String, ExtensionToolExecutor> toolExecutors,
@@ -41,7 +45,7 @@ public final class ExtensionRuntimeSnapshot {
         List<ExtensionGuardrail> guardrails,
         List<AgentLifecycleHook> lifecycleHooks) {
         this(tools, toolExecutors, commands, commandHandlers, skills, prompts, guardrails,
-                lifecycleHooks, null, null, null);
+                lifecycleHooks, null, null, null, null, null);
     }
 
     public ExtensionRuntimeSnapshot(List<ExtensionToolSpec> tools,
@@ -55,6 +59,23 @@ public final class ExtensionRuntimeSnapshot {
                                     List<ExtensionToolCallInterceptor> toolCallInterceptors,
                                     List<ExtensionPromptInterceptor> promptInterceptors,
                                     List<ExtensionModelRequestInterceptor> modelRequestInterceptors) {
+        this(tools, toolExecutors, commands, commandHandlers, skills, prompts, guardrails,
+                lifecycleHooks, toolCallInterceptors, promptInterceptors, modelRequestInterceptors, null, null);
+    }
+
+    public ExtensionRuntimeSnapshot(List<ExtensionToolSpec> tools,
+                                    Map<String, ExtensionToolExecutor> toolExecutors,
+                                    List<ExtensionCommandSpec> commands,
+                                    Map<String, ExtensionCommandHandler> commandHandlers,
+                                    List<ExtensionSkillResource> skills,
+                                    List<ExtensionPromptResource> prompts,
+                                    List<ExtensionGuardrail> guardrails,
+                                    List<AgentLifecycleHook> lifecycleHooks,
+                                    List<ExtensionToolCallInterceptor> toolCallInterceptors,
+                                    List<ExtensionPromptInterceptor> promptInterceptors,
+                                    List<ExtensionModelRequestInterceptor> modelRequestInterceptors,
+                                    List<ExtensionSettingsSection> settingsSections,
+                                    List<ExtensionRpcEndpoint> rpcEndpoints) {
         this.tools = tools == null ? Collections.<ExtensionToolSpec>emptyList()
                 : Collections.unmodifiableList(new ArrayList<ExtensionToolSpec>(tools));
         this.toolExecutors = toolExecutors == null ? Collections.<String, ExtensionToolExecutor>emptyMap()
@@ -80,6 +101,12 @@ public final class ExtensionRuntimeSnapshot {
         this.modelRequestInterceptors = modelRequestInterceptors == null
                 ? Collections.<ExtensionModelRequestInterceptor>emptyList()
                 : Collections.unmodifiableList(new ArrayList<ExtensionModelRequestInterceptor>(modelRequestInterceptors));
+        this.settingsSections = settingsSections == null
+                ? Collections.<ExtensionSettingsSection>emptyList()
+                : Collections.unmodifiableList(new ArrayList<ExtensionSettingsSection>(settingsSections));
+        this.rpcEndpoints = rpcEndpoints == null
+                ? Collections.<ExtensionRpcEndpoint>emptyList()
+                : Collections.unmodifiableList(new ArrayList<ExtensionRpcEndpoint>(rpcEndpoints));
     }
 
     public List<ExtensionToolSpec> getTools() {
@@ -124,5 +151,13 @@ public final class ExtensionRuntimeSnapshot {
 
     public List<ExtensionModelRequestInterceptor> getModelRequestInterceptors() {
         return modelRequestInterceptors;
+    }
+
+    public List<ExtensionSettingsSection> getSettingsSections() {
+        return settingsSections;
+    }
+
+    public List<ExtensionRpcEndpoint> getRpcEndpoints() {
+        return rpcEndpoints;
     }
 }

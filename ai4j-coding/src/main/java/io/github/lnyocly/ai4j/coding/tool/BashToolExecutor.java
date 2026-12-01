@@ -13,6 +13,7 @@ import io.github.lnyocly.ai4j.coding.shell.LocalShellCommandExecutor;
 import io.github.lnyocly.ai4j.coding.shell.ShellCommandExecutor;
 import io.github.lnyocly.ai4j.coding.shell.ShellCommandRequest;
 import io.github.lnyocly.ai4j.coding.shell.ShellCommandResult;
+import io.github.lnyocly.ai4j.coding.shell.ShellCommandSupport;
 import io.github.lnyocly.ai4j.coding.workspace.WorkspaceContext;
 
 import java.util.LinkedHashMap;
@@ -35,7 +36,11 @@ public class BashToolExecutor implements ToolExecutor {
                             CodingAgentOptions options,
                             SessionProcessRegistry processRegistry) {
         this(workspaceContext, resolveOptions(options), processRegistry,
-                new LocalShellCommandExecutor(workspaceContext, resolveOptions(options).getDefaultCommandTimeoutMs()));
+                new LocalShellCommandExecutor(
+                        workspaceContext,
+                        resolveOptions(options).getDefaultCommandTimeoutMs(),
+                        ShellCommandSupport.defaultProfileProvider(),
+                        resolveOptions(options).getShellProfile()));
     }
 
     public BashToolExecutor(WorkspaceContext workspaceContext,
@@ -46,7 +51,11 @@ public class BashToolExecutor implements ToolExecutor {
         this.options = resolveOptions(options);
         this.processRegistry = processRegistry;
         this.shellCommandExecutor = shellCommandExecutor == null
-                ? new LocalShellCommandExecutor(workspaceContext, this.options.getDefaultCommandTimeoutMs())
+                ? new LocalShellCommandExecutor(
+                        workspaceContext,
+                        this.options.getDefaultCommandTimeoutMs(),
+                        ShellCommandSupport.defaultProfileProvider(),
+                        this.options.getShellProfile())
                 : shellCommandExecutor;
     }
 

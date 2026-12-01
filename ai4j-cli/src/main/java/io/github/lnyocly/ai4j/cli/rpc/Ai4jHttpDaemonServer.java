@@ -1,0 +1,2332 @@
+package io.github.lnyocly.ai4j.cli.rpc;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.github.lnyocly.ai4j.cli.ApprovalMode;
+import io.github.lnyocly.ai4j.cli.CliJson;
+import io.github.lnyocly.ai4j.cli.doctor.Ai4jDoctorService;
+import io.github.lnyocly.ai4j.cli.plugin.PluginManagerService;
+import io.github.lnyocly.ai4j.harness.HarnessConflictException;
+import io.github.lnyocly.ai4j.harness.HarnessJson;
+import io.github.lnyocly.ai4j.harness.HarnessValidationException;
+import io.github.lnyocly.ai4j.harness.fleet.ClaimPullRequest;
+import io.github.lnyocly.ai4j.harness.fleet.EdgeJoinRequest;
+import io.github.lnyocly.ai4j.harness.fleet.EdgeSyncRequest;
+import io.github.lnyocly.ai4j.harness.fleet.ExecutionClaimRequest;
+import io.github.lnyocly.ai4j.harness.fleet.ExecutionOutcomeRequest;
+import io.github.lnyocly.ai4j.harness.fleet.FleetCenterService;
+import io.github.lnyocly.ai4j.harness.fleet.HttpFleetServer;
+import io.github.lnyocly.ai4j.plugin.channel.ChannelInboundMessage;
+import io.github.lnyocly.ai4j.plugin.channel.ChannelInboundMessageHandler;
+import io.github.lnyocly.ai4j.plugin.channel.ChannelLongConnectionManager;
+import io.github.lnyocly.ai4j.plugin.channel.ChannelPluginConfig;
+import io.github.lnyocly.ai4j.plugin.channel.WebhookResponse;
+
+import java.io.BufferedInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.Closeable;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.net.SocketException;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Properties;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
+
+/**
+ * Shared single-JVM multi-workspace HTTP REST + SSE daemon for {@code ai4j-cli serve}.
+ *
+ * <p>Modelled after OpenCode's client-server architecture combined with Gradle's shared JVM daemon:
+ * multiple terminal windows / projects (and future web or mobile clients) connect to one JVM
+ * process, isolated per workspace path, avoiding repeated JVM cold starts and ~150MB/window memory
+ * overhead.
+ *
+ * <p>Uses pure Java 8 {@link ServerSocket} (zero external dependencies, zero {@code com.sun.*}
+ * APIs, 100% compatible with {@code animal-sniffer} java18).
+ */
+public class Ai4jHttpDaemonServer implements Closeable {
+
+    public static final String HEADER_TOKEN = "x-ai4j-token";
+    public static final String HEADER_WORKSPACE = "x-ai4j-workspace";
+    private static final int MAX_REQUEST_BODY_BYTES = 32 * 1024 * 1024;
+    private static final int MAX_HEADER_LINE_BYTES = 16 * 1024;
+
+    private final String host;
+    private final int requestedPort;
+    private final String authToken;
+    private final Path defaultWorkspace;
+    private final Map<String, String> env;
+    private final Properties properties;
+    private final String providerOverride;
+    private final String protocolOverride;
+    private final String modelOverride;
+    private final String apiKeyOverride;
+    private final String baseUrlOverride;
+    private final ApprovalMode approvalMode;
+    private final boolean noSession;
+    private final boolean verbose;
+    private final boolean allowCors;
+    private final Path daemonInfoFile;
+    private final TuiBridgeService.AgentFactorySupplier agentFactorySupplier;
+    private final PluginManagerService sharedPluginManager;
+    private final WorkspaceProvisioningService workspaceProvisioner;
+    private final MobileRemoteAccessService mobileRemoteAccessService;
+    private final ChannelLongConnectionManager channelLongConnectionManager;
+    private final Ai4jDoctorService doctorService;
+
+    private final ConcurrentMap<String, TuiBridgeService> workspaces = new ConcurrentHashMap<String, TuiBridgeService>();
+    private final Set<SseClient> sseClients = Collections.newSetFromMap(new ConcurrentHashMap<SseClient, Boolean>());
+    private final ExecutorService workerPool = Executors.newCachedThreadPool(new DaemonThreadFactory("ai4j-serve-http"));
+    private final ScheduledExecutorService heartbeatScheduler = Executors.newSingleThreadScheduledExecutor(new DaemonThreadFactory("ai4j-serve-heartbeat"));
+    private final AtomicBoolean running = new AtomicBoolean(false);
+    private final AtomicBoolean closed = new AtomicBoolean(false);
+
+    private volatile ServerSocket serverSocket;
+    private volatile int boundPort = -1;
+    private volatile Thread acceptThread;
+    private volatile Path webRootDir;
+
+    public Ai4jHttpDaemonServer(String host,
+                                int port,
+                                String authToken,
+                                Path defaultWorkspace,
+                                Map<String, String> env,
+                                Properties properties,
+                                String providerOverride,
+                                String protocolOverride,
+                                String modelOverride,
+                                String apiKeyOverride,
+                                String baseUrlOverride,
+                                ApprovalMode approvalMode,
+                                boolean noSession,
+                                boolean verbose,
+                                boolean allowCors,
+                                Path daemonInfoFile) {
+        this(host,
+                port,
+                authToken,
+                defaultWorkspace,
+                env,
+                properties,
+                providerOverride,
+                protocolOverride,
+                modelOverride,
+                apiKeyOverride,
+                baseUrlOverride,
+                approvalMode,
+                noSession,
+                verbose,
+                allowCors,
+                daemonInfoFile,
+                new TuiBridgeService.AgentFactorySupplier() {
+                    @Override
+                    public io.github.lnyocly.ai4j.cli.factory.CodingCliAgentFactory create(
+                            io.github.lnyocly.ai4j.cli.acp.AcpToolApprovalDecorator.PermissionGateway gateway,
+                            java.util.function.Supplier<String> reasoningEffortSupplier,
+                            RpcAgentFactory.ToolLifecycleListener lifecycleListener,
+                            io.github.lnyocly.ai4j.agent.tool.AgentToolRegistry additionalToolRegistry,
+                            io.github.lnyocly.ai4j.agent.tool.ToolExecutor additionalToolExecutor) {
+                        return new RpcAgentFactory(
+                                gateway,
+                                reasoningEffortSupplier,
+                                lifecycleListener,
+                                additionalToolRegistry,
+                                additionalToolExecutor
+                        );
+                    }
+                });
+    }
+
+    Ai4jHttpDaemonServer(String host,
+                         int port,
+                         String authToken,
+                         Path defaultWorkspace,
+                         Map<String, String> env,
+                         Properties properties,
+                         String providerOverride,
+                         String protocolOverride,
+                         String modelOverride,
+                         String apiKeyOverride,
+                         String baseUrlOverride,
+                         ApprovalMode approvalMode,
+                         boolean noSession,
+                         boolean verbose,
+                         boolean allowCors,
+                         Path daemonInfoFile,
+                         TuiBridgeService.AgentFactorySupplier agentFactorySupplier) {
+        this.host = isBlank(host) ? "127.0.0.1" : host.trim();
+        this.requestedPort = Math.max(0, port);
+        this.authToken = trimToNull(authToken);
+        this.defaultWorkspace = defaultWorkspace == null
+                ? ensureBuiltinDefaultWorkspace()
+                : defaultWorkspace.toAbsolutePath().normalize();
+        this.env = env == null ? Collections.<String, String>emptyMap() : new LinkedHashMap<String, String>(env);
+        this.properties = properties == null ? new Properties() : properties;
+        this.providerOverride = trimToNull(providerOverride);
+        this.protocolOverride = trimToNull(protocolOverride);
+        this.modelOverride = trimToNull(modelOverride);
+        this.apiKeyOverride = trimToNull(apiKeyOverride);
+        this.baseUrlOverride = trimToNull(baseUrlOverride);
+        this.approvalMode = approvalMode == null ? ApprovalMode.SAFE : approvalMode;
+        this.noSession = noSession;
+        this.verbose = verbose;
+        this.allowCors = allowCors;
+        this.daemonInfoFile = daemonInfoFile;
+        this.agentFactorySupplier = agentFactorySupplier;
+        this.sharedPluginManager = new PluginManagerService();
+        this.workspaceProvisioner = new WorkspaceProvisioningService();
+        Path ai4jHome = MobileRemoteAccessService.resolveDefaultAi4jHome();
+        this.mobileRemoteAccessService = new MobileRemoteAccessService(ai4jHome);
+        ChannelPluginConfig channelPluginConfig = MobileRemoteAccessService.buildChannelPluginConfig(
+                this.env, ai4jHome.resolve("ambient-config.json"));
+        this.channelLongConnectionManager = new ChannelLongConnectionManager(channelPluginConfig);
+        this.doctorService = new Ai4jDoctorService(
+                ai4jHome, this.mobileRemoteAccessService, this.channelLongConnectionManager);
+        this.webRootDir = resolveDefaultWebRootDir(this.defaultWorkspace);
+    }
+
+    public MobileRemoteAccessService getMobileRemoteAccessService() {
+        return mobileRemoteAccessService;
+    }
+
+    public ChannelLongConnectionManager getChannelLongConnectionManager() {
+        return channelLongConnectionManager;
+    }
+
+    public void setWebRootDir(Path dir) {
+        this.webRootDir = dir == null ? null : dir.toAbsolutePath().normalize();
+    }
+
+    public Path getWebRootDir() {
+        return webRootDir;
+    }
+
+    public void start() throws IOException {
+        if (!running.compareAndSet(false, true)) {
+            return;
+        }
+        sharedPluginManager.initializeAndLoadEnabled();
+        InetAddress bindAddress = InetAddress.getByName(host);
+        ServerSocket socket = new ServerSocket(requestedPort, 50, bindAddress);
+        this.serverSocket = socket;
+        this.boundPort = socket.getLocalPort();
+
+        // Pre-warm default workspace service
+        getOrCreateWorkspaceService(defaultWorkspace.toString());
+        writeDaemonInfoFile();
+
+        // Start configured outbound IM long-connections cleanly (Feishu WS, DingTalk Stream, Telegram Long Polling)
+        if (!channelLongConnectionManager.receivers().isEmpty()) {
+            try {
+                channelLongConnectionManager.startAll(new ChannelInboundMessageHandler() {
+                    @Override
+                    public void onMessage(ChannelInboundMessage message) {
+                        handleInboundChannelLongConnectionMessage(message);
+                    }
+                });
+            } catch (Exception ignored) {
+            }
+        }
+
+        heartbeatScheduler.scheduleAtFixedRate(new Runnable() {
+            @Override
+            public void run() {
+                sendSseHeartbeats();
+            }
+        }, 15L, 15L, TimeUnit.SECONDS);
+
+        Thread thread = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                acceptLoop(socket);
+            }
+        }, "ai4j-serve-accept");
+        thread.setDaemon(true);
+        this.acceptThread = thread;
+        thread.start();
+    }
+
+    public void awaitShutdown() {
+        Thread thread = this.acceptThread;
+        if (thread != null) {
+            try {
+                thread.join();
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    public int getPort() {
+        return boundPort;
+    }
+
+    public String getHost() {
+        return host;
+    }
+
+    public String getUrl() {
+        return "http://" + host + ":" + boundPort;
+    }
+
+    public String getAuthToken() {
+        return authToken;
+    }
+
+    private volatile FleetEdgeWorkerRunner fleetEdgeRunner;
+
+    public void attachFleetEdgeRunner(String centerUrl,
+                                      String centerToken,
+                                      String nodeId,
+                                      List<String> tags,
+                                      long pollIntervalMs,
+                                      final boolean useWorktree) {
+        if (centerUrl == null || centerUrl.trim().isEmpty()) {
+            return;
+        }
+        FleetEdgeWorkerRunner prev = this.fleetEdgeRunner;
+        if (prev != null) {
+            prev.close();
+        }
+        final TuiBridgeService defaultService = getOrCreateWorkspaceService(defaultWorkspace.toString());
+        FleetEdgeWorkerRunner runner = new FleetEdgeWorkerRunner(
+                centerUrl,
+                centerToken,
+                nodeId,
+                nodeId,
+                tags,
+                pollIntervalMs,
+                new FleetEdgeWorkerRunner.ExecutionHandler() {
+                    @Override
+                    public FleetEdgeWorkerRunner.ExecutionOutput execute(
+                            io.github.lnyocly.ai4j.harness.ExecutionRecord execution) throws Exception {
+                        return defaultService.getHarnessOrchestrator().executeFleetExecution(execution, useWorktree);
+                    }
+                }
+        );
+        this.fleetEdgeRunner = runner;
+        runner.start();
+    }
+
+    public Map<String, Object> buildReadyPayload() {
+        TuiBridgeService defaultService = getOrCreateWorkspaceService(defaultWorkspace.toString());
+        Map<String, Object> ready = new LinkedHashMap<String, Object>();
+        ready.put("type", "ready");
+        ready.put("url", getUrl());
+        ready.put("host", host);
+        ready.put("port", Integer.valueOf(boundPort));
+        if (authToken != null) {
+            ready.put("token", authToken);
+        }
+        ready.put("workspace", defaultWorkspace.toString());
+        ready.put("configured", Boolean.valueOf(defaultService.isConfigured()));
+        ready.put("startedAt", Long.valueOf(System.currentTimeMillis()));
+        FleetEdgeWorkerRunner edge = this.fleetEdgeRunner;
+        if (edge != null) {
+            ready.put("fleetEdge", edge.statusSnapshot());
+        }
+        return ready;
+    }
+
+    private void acceptLoop(ServerSocket socket) {
+        while (running.get() && !socket.isClosed()) {
+            try {
+                final Socket client = socket.accept();
+                workerPool.submit(new Runnable() {
+                    @Override
+                    public void run() {
+                        handleClientSocket(client);
+                    }
+                });
+            } catch (SocketException ex) {
+                if (!running.get() || socket.isClosed()) {
+                    break;
+                }
+            } catch (IOException ignored) {
+                if (!running.get()) {
+                    break;
+                }
+            }
+        }
+    }
+
+    private void handleClientSocket(Socket socket) {
+        boolean keepOpenForSse = false;
+        try {
+            socket.setTcpNoDelay(true);
+            socket.setSoTimeout(30000);
+            InputStream rawIn = new BufferedInputStream(socket.getInputStream());
+            OutputStream rawOut = socket.getOutputStream();
+
+            HttpRequest req = readHttpRequest(rawIn);
+            if (req == null) {
+                return;
+            }
+            if (!isAllowedHostHeader(req)) {
+                writeJsonError(rawOut, 403, "Forbidden", "Disallowed Host header");
+                return;
+            }
+            String requestOrigin = req.headers.get("origin");
+            if ("OPTIONS".equalsIgnoreCase(req.method)) {
+                writeEmptyResponse(rawOut, 204, "No Content", requestOrigin);
+                return;
+            }
+            if ("GET".equalsIgnoreCase(req.method) && !isApiPath(req.path) && hasWebUi()) {
+                serveStaticWebAsset(rawOut, req, socket.getInetAddress());
+                return;
+            }
+            if (req.path.startsWith("/api/")) {
+                req = stripApiPrefix(req);
+            }
+            if ("GET".equalsIgnoreCase(req.method) && "/health".equals(req.path)) {
+                writeJsonResponse(rawOut, 200, "OK", buildHealthPayload(), requestOrigin);
+                return;
+            }
+            if ("POST".equalsIgnoreCase(req.method) && req.path.startsWith("/channels/") && req.path.endsWith("/webhook")) {
+                String epId = req.path.substring("/channels/".length(), req.path.length() - "/webhook".length());
+                String wsParam = resolveWorkspaceParam(req);
+                TuiBridgeService wsService = getOrCreateWorkspaceService(wsParam);
+                String rawBody = req.body == null ? "" : new String(req.body, StandardCharsets.UTF_8);
+                WebhookResponse whResp = wsService.getHarnessAmbientDaemon().handleChannelWebhook(
+                        epId, req.method, req.path, req.headers, req.query, rawBody);
+                writeRawHttpResponse(rawOut, whResp.getStatusCode(),
+                        whResp.getContentType(), whResp.getBody(), requestOrigin);
+                return;
+            }
+            if ("POST".equalsIgnoreCase(req.method) && "/remote/pair/redeem".equals(req.path)) {
+                ObjectNode redeemBody = parseJsonBody(req.body);
+                String pairingToken = redeemBody == null ? null : CliJson.getString(redeemBody, "pairingToken");
+                String deviceName = redeemBody == null ? null : CliJson.getString(redeemBody, "deviceName");
+                String userAgent = redeemBody == null ? null : CliJson.getString(redeemBody, "userAgent");
+                if (isBlank(userAgent)) {
+                    userAgent = req.headers.get("user-agent");
+                }
+                String remoteAddr = socket.getInetAddress() == null
+                        ? "unknown"
+                        : socket.getInetAddress().getHostAddress();
+                try {
+                    Map<String, Object> paired = mobileRemoteAccessService.redeemPairingToken(
+                            pairingToken, deviceName, remoteAddr, userAgent);
+                    writeJsonResponse(rawOut, 200, "OK", paired, requestOrigin);
+                } catch (MobileRemoteAccessService.PairingException pex) {
+                    writeJsonError(rawOut, 401, "Unauthorized", safeMessage(pex), requestOrigin);
+                }
+                return;
+            }
+            if (!isAuthorized(req, socket.getInetAddress())) {
+                writeJsonError(rawOut, 401, "Unauthorized", "Missing or invalid authorization token", requestOrigin);
+                return;
+            }
+
+            if ("GET".equalsIgnoreCase(req.method) && "/remote/status".equals(req.path)) {
+                writeJsonResponse(rawOut, 200, "OK",
+                        mobileRemoteAccessService.getStatus(host, boundPort), requestOrigin);
+                return;
+            }
+            if ("POST".equalsIgnoreCase(req.method) && "/remote/config".equals(req.path)) {
+                ObjectNode cfgBody = parseJsonBody(req.body);
+                Boolean nextEnabled = null;
+                String nextPublicUrl = null;
+                List<String> nextAllowedHosts = null;
+                if (cfgBody != null) {
+                    if (cfgBody.has("enabled") && !cfgBody.get("enabled").isNull()) {
+                        nextEnabled = Boolean.valueOf(CliJson.getBooleanValue(cfgBody, "enabled"));
+                    }
+                    if (cfgBody.has("publicUrl") && !cfgBody.get("publicUrl").isNull()) {
+                        nextPublicUrl = CliJson.getString(cfgBody, "publicUrl");
+                    }
+                    if (cfgBody.has("allowedHosts") && !cfgBody.get("allowedHosts").isNull()) {
+                        nextAllowedHosts = new ArrayList<String>();
+                        JsonNode ah = cfgBody.get("allowedHosts");
+                        if (ah.isArray()) {
+                            ArrayNode arr = (ArrayNode) ah;
+                            for (int i = 0; i < arr.size(); i++) {
+                                String h = CliJson.getString(arr, i);
+                                if (!isBlank(h)) {
+                                    nextAllowedHosts.add(h.trim());
+                                }
+                            }
+                        } else if (ah.isTextual()) {
+                            for (String part : ah.asText().split("[,\\s]+")) {
+                                if (!isBlank(part)) {
+                                    nextAllowedHosts.add(part.trim());
+                                }
+                            }
+                        }
+                    }
+                }
+                writeJsonResponse(rawOut, 200, "OK",
+                        mobileRemoteAccessService.updateConfig(
+                                nextEnabled, nextPublicUrl, nextAllowedHosts, host, boundPort),
+                        requestOrigin);
+                return;
+            }
+            if ("POST".equalsIgnoreCase(req.method) && "/remote/pair/create".equals(req.path)) {
+                ObjectNode pairBody = parseJsonBody(req.body);
+                int ttlSeconds = MobileRemoteAccessService.DEFAULT_PAIRING_TTL_SECONDS;
+                String label = null;
+                if (pairBody != null) {
+                    Integer ttlObj = CliJson.getInteger(pairBody, "ttlSeconds");
+                    if (ttlObj != null) {
+                        ttlSeconds = ttlObj.intValue();
+                    }
+                    label = CliJson.getString(pairBody, "label");
+                }
+                writeJsonResponse(rawOut, 200, "OK",
+                        mobileRemoteAccessService.createPairingToken(ttlSeconds, label, boundPort),
+                        requestOrigin);
+                return;
+            }
+            if ("GET".equalsIgnoreCase(req.method) && "/remote/devices".equals(req.path)) {
+                Map<String, Object> out = new LinkedHashMap<String, Object>();
+                out.put("devices", mobileRemoteAccessService.listDevices());
+                writeJsonResponse(rawOut, 200, "OK", out, requestOrigin);
+                return;
+            }
+            if ("POST".equalsIgnoreCase(req.method) && "/remote/devices/revoke".equals(req.path)) {
+                ObjectNode revokeBody = parseJsonBody(req.body);
+                String deviceId = revokeBody == null ? null : CliJson.getString(revokeBody, "deviceId");
+                if (isBlank(deviceId)) {
+                    writeJsonError(rawOut, 400, "Bad Request", "deviceId is required", requestOrigin);
+                    return;
+                }
+                boolean revoked = mobileRemoteAccessService.revokeDevice(deviceId);
+                Map<String, Object> out = new LinkedHashMap<String, Object>();
+                out.put("ok", Boolean.TRUE);
+                out.put("revoked", Boolean.valueOf(revoked));
+                out.put("revokedDeviceId", deviceId.trim());
+                writeJsonResponse(rawOut, 200, "OK", out, requestOrigin);
+                return;
+            }
+            if ("GET".equalsIgnoreCase(req.method) && "/remote/channels".equals(req.path)) {
+                Map<String, Object> out = new LinkedHashMap<String, Object>();
+                out.put("channels", MobileRemoteAccessService.formatChannelsHealth(channelLongConnectionManager));
+                writeJsonResponse(rawOut, 200, "OK", out, requestOrigin);
+                return;
+            }
+            if ("GET".equalsIgnoreCase(req.method) && "/doctor".equals(req.path)) {
+                Path wsPath = Paths.get(resolveWorkspaceParam(req)).toAbsolutePath().normalize();
+                writeJsonResponse(rawOut, 200, "OK",
+                        doctorService.runChecks(wsPath, env, properties, host, boundPort), requestOrigin);
+                return;
+            }
+            if ("POST".equalsIgnoreCase(req.method) && "/doctor/export".equals(req.path)) {
+                ObjectNode exportBody = parseJsonBody(req.body);
+                Path wsPath = Paths.get(resolveWorkspaceParam(req)).toAbsolutePath().normalize();
+                String customPath = exportBody == null ? null : CliJson.getString(exportBody, "path");
+                Path outputPath = isBlank(customPath)
+                        ? null
+                        : Paths.get(customPath.trim()).toAbsolutePath().normalize();
+                writeJsonResponse(rawOut, 200, "OK",
+                        doctorService.exportRedactedBundle(outputPath, wsPath, env, properties, host, boundPort),
+                        requestOrigin);
+                return;
+            }
+
+            if ("GET".equalsIgnoreCase(req.method) && "/event".equals(req.path)) {
+                keepOpenForSse = true;
+                socket.setSoTimeout(0);
+                handleSseStream(socket, rawOut, req);
+                return;
+            }
+            if ("GET".equalsIgnoreCase(req.method) && "/fs/browse".equals(req.path)) {
+                String browsePath = req.query.get("path");
+                writeJsonResponse(rawOut, 200, "OK",
+                        workspaceProvisioner.browseDirectory(browsePath, defaultWorkspace), requestOrigin);
+                return;
+            }
+            if ("POST".equalsIgnoreCase(req.method) && "/fs/mkdir".equals(req.path)) {
+                ObjectNode mkBody = parseJsonBody(req.body);
+                String parentPath = mkBody == null ? null : CliJson.getString(mkBody, "parentPath");
+                String folderName = mkBody == null ? null : CliJson.getString(mkBody, "name");
+                writeJsonResponse(rawOut, 200, "OK",
+                        workspaceProvisioner.createDirectory(parentPath, folderName), requestOrigin);
+                return;
+            }
+            if ("GET".equalsIgnoreCase(req.method) && "/workspaces".equals(req.path)) {
+                writeJsonResponse(rawOut, 200, "OK", buildWorkspacesPayload(), requestOrigin);
+                return;
+            }
+            if ("GET".equalsIgnoreCase(req.method) && "/workspaces/ssh/presets".equals(req.path)) {
+                writeJsonResponse(rawOut, 200, "OK", workspaceProvisioner.discoverSshPresets(), requestOrigin);
+                return;
+            }
+            if ("POST".equalsIgnoreCase(req.method) && "/workspaces/ssh/test".equals(req.path)) {
+                ObjectNode sshBody = parseJsonBody(req.body);
+                writeJsonResponse(rawOut, 200, "OK", workspaceProvisioner.testSshConnection(sshBody), requestOrigin);
+                return;
+            }
+            if ("POST".equalsIgnoreCase(req.method) && "/workspaces/ssh/create".equals(req.path)) {
+                ObjectNode sshBody = parseJsonBody(req.body);
+                WorkspaceProvisioningService.WorkspaceRecord rec = workspaceProvisioner.createSshWorkspace(sshBody);
+                getOrCreateWorkspaceService(rec.path);
+                Map<String, Object> out = buildWorkspacesPayload();
+                out.put("workspace", rec.toMap());
+                writeJsonResponse(rawOut, 200, "OK", out, requestOrigin);
+                return;
+            }
+            if ("POST".equalsIgnoreCase(req.method) && "/workspaces/clone".equals(req.path)) {
+                ObjectNode cloneBody = parseJsonBody(req.body);
+                WorkspaceProvisioningService.WorkspaceRecord rec = workspaceProvisioner.cloneGitRepository(cloneBody);
+                getOrCreateWorkspaceService(rec.path);
+                Map<String, Object> out = buildWorkspacesPayload();
+                out.put("workspace", rec.toMap());
+                writeJsonResponse(rawOut, 200, "OK", out, requestOrigin);
+                return;
+            }
+            if ("POST".equalsIgnoreCase(req.method) && "/workspaces/cloud".equals(req.path)) {
+                ObjectNode cloudBody = parseJsonBody(req.body);
+                WorkspaceProvisioningService.WorkspaceRecord rec = workspaceProvisioner.importCloudResource(cloudBody);
+                getOrCreateWorkspaceService(rec.path);
+                Map<String, Object> out = buildWorkspacesPayload();
+                out.put("workspace", rec.toMap());
+                writeJsonResponse(rawOut, 200, "OK", out, requestOrigin);
+                return;
+            }
+            if ("POST".equalsIgnoreCase(req.method) && "/workspaces/upload".equals(req.path)) {
+                ObjectNode uploadBody = parseJsonBody(req.body);
+                WorkspaceProvisioningService.WorkspaceRecord rec = workspaceProvisioner.createUploadedWorkspace(uploadBody);
+                getOrCreateWorkspaceService(rec.path);
+                Map<String, Object> out = buildWorkspacesPayload();
+                out.put("workspace", rec.toMap());
+                writeJsonResponse(rawOut, 200, "OK", out, requestOrigin);
+                return;
+            }
+            if ("POST".equalsIgnoreCase(req.method) && "/workspaces/add".equals(req.path)) {
+                ObjectNode addBody = parseJsonBody(req.body);
+                String rawWsPath = addBody == null ? null : CliJson.getString(addBody, "path");
+                String customName = addBody == null ? null : CliJson.getString(addBody, "name");
+                if (rawWsPath == null || rawWsPath.trim().isEmpty()) {
+                    writeJsonError(rawOut, 400, "Bad Request", "Workspace path is required", requestOrigin);
+                    return;
+                }
+                Path dir = Paths.get(rawWsPath.trim()).toAbsolutePath().normalize();
+                if (!Files.isDirectory(dir)) {
+                    writeJsonError(rawOut, 400, "Bad Request", "Directory does not exist: " + dir, requestOrigin);
+                    return;
+                }
+                WorkspaceProvisioningService.WorkspaceRecord rec = workspaceProvisioner.registerLocal(dir, customName);
+                getOrCreateWorkspaceService(dir.toString());
+                Map<String, Object> out = buildWorkspacesPayload();
+                out.put("workspace", rec.toMap());
+                writeJsonResponse(rawOut, 200, "OK", out, requestOrigin);
+                return;
+            }
+            if ("POST".equalsIgnoreCase(req.method) && "/workspaces/remove".equals(req.path)) {
+                ObjectNode rmBody = parseJsonBody(req.body);
+                String rawWsPath = rmBody == null ? null : CliJson.getString(rmBody, "path");
+                if (rawWsPath != null && !rawWsPath.trim().isEmpty()) {
+                    Path dir = Paths.get(rawWsPath.trim()).toAbsolutePath().normalize();
+                    String key = canonicalWorkspaceKey(dir);
+                    Path builtinDefault = resolveBuiltinDefaultWorkspace();
+                    boolean isProtectedDefault = key.equals(canonicalWorkspaceKey(defaultWorkspace))
+                            || (builtinDefault != null && key.equals(canonicalWorkspaceKey(builtinDefault)));
+                    if (!isProtectedDefault) {
+                        workspaceProvisioner.removeRecord(dir.toString());
+                        TuiBridgeService removed = workspaces.remove(key);
+                        if (removed != null) {
+                            removed.close();
+                        }
+                    }
+                }
+                writeJsonResponse(rawOut, 200, "OK", buildWorkspacesPayload(), requestOrigin);
+                return;
+            }
+            if ("POST".equalsIgnoreCase(req.method) && "/shutdown".equals(req.path)) {
+                Map<String, Object> result = new LinkedHashMap<String, Object>();
+                result.put("shutdown", Boolean.TRUE);
+                writeJsonResponse(rawOut, 200, "OK", result, requestOrigin);
+                workerPool.submit(new Runnable() {
+                    @Override
+                    public void run() {
+                        close();
+                    }
+                });
+                return;
+            }
+
+            String workspaceParam = resolveWorkspaceParam(req);
+            TuiBridgeService service = getOrCreateWorkspaceService(workspaceParam);
+            dispatchRestOrRpc(rawOut, req, service);
+        } catch (HarnessValidationException ex) {
+            int code = FleetCenterService.ERROR_UNAUTHORIZED.equals(ex.getErrorCode()) ? 401 : 400;
+            String reason = code == 401 ? "Unauthorized" : "Bad Request";
+            try {
+                writeJsonError(socket.getOutputStream(), code, reason, safeMessage(ex));
+            } catch (IOException ignored) {
+            }
+        } catch (HarnessConflictException ex) {
+            try {
+                writeJsonError(socket.getOutputStream(), 409, "Conflict", safeMessage(ex));
+            } catch (IOException ignored) {
+            }
+        } catch (IllegalArgumentException ex) {
+            try {
+                writeJsonError(socket.getOutputStream(), 400, "Bad Request", safeMessage(ex));
+            } catch (IOException ignored) {
+            }
+        } catch (IllegalStateException ex) {
+            try {
+                writeJsonError(socket.getOutputStream(), 409, "Conflict", safeMessage(ex));
+            } catch (IOException ignored) {
+            }
+        } catch (Exception ex) {
+            try {
+                writeJsonError(socket.getOutputStream(), 500, "Internal Server Error", safeMessage(ex));
+            } catch (IOException ignored) {
+            }
+        } finally {
+            if (!keepOpenForSse) {
+                closeQuietly(socket);
+            }
+        }
+    }
+
+    private void dispatchRestOrRpc(OutputStream out, HttpRequest req, TuiBridgeService service) throws Exception {
+        String method = req.method.toUpperCase(Locale.ROOT);
+        String path = req.path;
+        String origin = req.headers.get("origin");
+        ObjectNode body = parseJsonBody(req.body);
+
+        if ("GET".equals(method) && "/mcp/gateway".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.buildMcpGatewaySnapshot(), origin);
+            return;
+        }
+        if ("GET".equals(method) && "/mcp/prompts".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("mcp.prompts", null), origin);
+            return;
+        }
+        if ("GET".equals(method) && "/mcp/resources".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("mcp.resources", null), origin);
+            return;
+        }
+        if ("GET".equals(method) && "/skills".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("skills.list", null), origin);
+            return;
+        }
+        if ("GET".equals(method) && "/stats/heatmap".equals(path)) {
+            ObjectNode params = CliJson.newObject();
+            String daysStr = req.query.get("days");
+            if (daysStr != null) {
+                try {
+                    params.put("days", Integer.parseInt(daysStr.trim()));
+                } catch (NumberFormatException ignored) {
+                }
+            }
+            writeJsonResponse(out, 200, "OK", service.handleRequest("stats.heatmap", params), origin);
+            return;
+        }
+        if ("POST".equals(method) && "/mcp/gateway/reset".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.resetAndReconnectMcpGateway(), origin);
+            return;
+        }
+        if ("POST".equals(method) && "/mcp/toggle".equals(path)) {
+            String serverName = body == null ? null : CliJson.getString(body, "server");
+            boolean enabled = body != null && body.has("enabled") && body.get("enabled").asBoolean(false);
+            writeJsonResponse(out, 200, "OK", service.toggleMcpServer(serverName, enabled), origin);
+            return;
+        }
+        if ("POST".equals(method) && "/mcp/mode".equals(path)) {
+            String mode = body == null ? "gateway" : CliJson.getString(body, "mode");
+            writeJsonResponse(out, 200, "OK", service.setMcpToolMode(mode), origin);
+            return;
+        }
+        if ("POST".equals(method) && "/mcp/save".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.saveMcpServer(body), origin);
+            return;
+        }
+        if ("POST".equals(method) && "/mcp/delete".equals(path)) {
+            String serverName = body == null ? null : CliJson.getString(body, "server");
+            writeJsonResponse(out, 200, "OK", service.deleteMcpServer(serverName), origin);
+            return;
+        }
+        if ("POST".equals(method) && "/rpc".equals(path)) {
+            if (body == null) {
+                throw new IllegalArgumentException("JSON body with `method` is required");
+            }
+            String rpcMethod = CliJson.getString(body, "method");
+            ObjectNode params = CliJson.getObject(body, "params");
+            Map<String, Object> result = service.handleRequest(rpcMethod, params);
+            writeJsonResponse(out, 200, "OK", result, origin);
+            return;
+        }
+        if ("GET".equals(method) && "/initialize".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("initialize", null), origin);
+            return;
+        }
+        if ("GET".equals(method) && "/config".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("config.get", null), origin);
+            return;
+        }
+        if ("POST".equals(method) && "/config/provider".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("config.saveProvider", body), origin);
+            return;
+        }
+        if ("POST".equals(method) && "/config/models".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("config.fetchModels", body), origin);
+            return;
+        }
+        if ("GET".equals(method) && "/files/search".equals(path)) {
+            ObjectNode params = CliJson.newObject();
+            String q = req.query.get("q");
+            if (q != null) {
+                params.put("query", q);
+            }
+            String lim = req.query.get("limit");
+            if (lim != null) {
+                try {
+                    params.put("limit", Integer.parseInt(lim));
+                } catch (NumberFormatException ignored) {
+                }
+            }
+            writeJsonResponse(out, 200, "OK", service.handleRequest("files.search", params), origin);
+            return;
+        }
+        if ("POST".equals(method) && "/files/search".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("files.search", body), origin);
+            return;
+        }
+        if ("GET".equals(method) && "/files/tree".equals(path)) {
+            ObjectNode params = CliJson.newObject();
+            String dir = req.query.get("dir");
+            if (dir != null) {
+                params.put("dir", dir);
+            }
+            writeJsonResponse(out, 200, "OK", service.handleRequest("files.tree", params), origin);
+            return;
+        }
+        if ("GET".equals(method) && "/files/read".equals(path)) {
+            ObjectNode params = CliJson.newObject();
+            String filePath = req.query.get("path");
+            if (filePath != null) {
+                params.put("path", filePath);
+            }
+            writeJsonResponse(out, 200, "OK", service.handleRequest("files.read", params), origin);
+            return;
+        }
+        if ("GET".equals(method) && "/files/diff".equals(path)) {
+            ObjectNode params = CliJson.newObject();
+            String filePath = req.query.get("path");
+            if (filePath != null) {
+                params.put("path", filePath);
+            }
+            writeJsonResponse(out, 200, "OK", service.handleRequest("files.diff", params), origin);
+            return;
+        }
+        if ("GET".equals(method) && "/files/raw".equals(path)) {
+            serveRawWorkspaceFile(out, service, req, origin);
+            return;
+        }
+        if ("GET".equals(method) && "/files/preview".equals(path)) {
+            ObjectNode params = CliJson.newObject();
+            String filePath = req.query.get("path");
+            if (filePath != null) {
+                params.put("path", filePath);
+            }
+            writeJsonResponse(out, 200, "OK", service.handleRequest("files.preview", params), origin);
+            return;
+        }
+        if ("POST".equals(method) && "/files/upload".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("files.upload", body), origin);
+            return;
+        }
+        if ("POST".equals(method) && "/files/open-in-app".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("files.openInApp", body), origin);
+            return;
+        }
+        if ("GET".equals(method) && "/team/board".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("team.board", null), origin);
+            return;
+        }
+        if ("POST".equals(method) && "/team/enabled".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("team.setEnabled", body), origin);
+            return;
+        }
+        if ("GET".equals(method) && "/jobs".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("jobs.list", null), origin);
+            return;
+        }
+        if ("POST".equals(method) && "/jobs/output".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("jobs.output", body), origin);
+            return;
+        }
+        if ("POST".equals(method) && "/jobs/kill".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("jobs.kill", body), origin);
+            return;
+        }
+        if ("GET".equals(method) && "/settings".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("settings.get", null), origin);
+            return;
+        }
+        if ("POST".equals(method) && "/settings".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("settings.update", body), origin);
+            return;
+        }
+        if ("GET".equals(method) && "/session/current".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("session.get", null), origin);
+            return;
+        }
+        if ("GET".equals(method) && "/sessions".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("session.list", null), origin);
+            return;
+        }
+        if ("POST".equals(method) && "/session/resume".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("session.resume", body), origin);
+            return;
+        }
+        if ("POST".equals(method) && "/session/delete".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("session.delete", body), origin);
+            return;
+        }
+        if ("POST".equals(method) && "/session/rename".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("session.rename", body), origin);
+            return;
+        }
+        if ("POST".equals(method) && "/session/pin".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("session.pin", body), origin);
+            return;
+        }
+        if ("POST".equals(method) && "/session/archive".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("session.archive", body), origin);
+            return;
+        }
+        if ("POST".equals(method) && "/session/autotitle".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("session.autoTitle", body), origin);
+            return;
+        }
+        if ("POST".equals(method) && "/session/compact".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("session.compact", body), origin);
+            return;
+        }
+        if ("POST".equals(method) && "/session/prompt".equals(path)) {
+            writeJsonResponse(out, 202, "Accepted", service.handleRequest("session.prompt", body), origin);
+            return;
+        }
+        if ("POST".equals(method) && "/session/abort".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("session.abort", body), origin);
+            return;
+        }
+        if ("POST".equals(method) && "/session/mode".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("session.setMode", body), origin);
+            return;
+        }
+        if ("POST".equals(method) && "/session/planMode".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("session.setPlanMode", body), origin);
+            return;
+        }
+        if ("POST".equals(method) && "/session/approvalMode".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("session.setApprovalMode", body), origin);
+            return;
+        }
+        if ("POST".equals(method) && "/session/sideQuestion/stream".equals(path)) {
+            handleSideQuestionStream(out, req, service, body);
+            return;
+        }
+        if ("POST".equals(method) && "/session/sideQuestion".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("session.sideQuestion", body), origin);
+            return;
+        }
+        if ("POST".equals(method) && "/session/queue/clear".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("session.queue.clear", body), origin);
+            return;
+        }
+        if ("POST".equals(method) && "/session/queue/remove".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("session.queue.remove", body), origin);
+            return;
+        }
+        if ("POST".equals(method) && "/session/queue/steer".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("session.queue.steer", body), origin);
+            return;
+        }
+        if ("POST".equals(method) && "/session/reasoning".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("session.setReasoning", body), origin);
+            return;
+        }
+        if ("POST".equals(method) && "/session/approve".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("session.approve", body), origin);
+            return;
+        }
+        if ("POST".equals(method) && "/session/answer".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("session.answer", body), origin);
+            return;
+        }
+        if ("POST".equals(method) && "/session/undo".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("session.undo", body), origin);
+            return;
+        }
+        if ("GET".equals(method) && "/session/checkpoints".equals(path)) {
+            ObjectNode params = CliJson.newObject();
+            String sid = req.query.get("sessionId");
+            if (sid != null) {
+                params.put("sessionId", sid);
+            }
+            writeJsonResponse(out, 200, "OK", service.handleRequest("session.checkpoints", params), origin);
+            return;
+        }
+        if ("POST".equals(method) && "/session/rewind".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("session.rewind", body), origin);
+            return;
+        }
+        if ("POST".equals(method) && "/session/redo".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("session.redo", body), origin);
+            return;
+        }
+        if ("POST".equals(method) && "/session/fork".equals(path)) {
+            Map<String, Object> forkRes = service.handleRequest("session.fork", body);
+            Object wtObj = forkRes == null ? null : forkRes.get("worktreePath");
+            if (wtObj != null && !isBlank(String.valueOf(wtObj))) {
+                Path wtDir = Paths.get(String.valueOf(wtObj)).toAbsolutePath().normalize();
+                if (Files.isDirectory(wtDir)) {
+                    try {
+                        workspaceProvisioner.registerLocal(wtDir, forkRes.get("title") == null ? null : String.valueOf(forkRes.get("title")));
+                    } catch (Exception ignored) {
+                    }
+                    getOrCreateWorkspaceService(wtDir.toString());
+                }
+            }
+            writeJsonResponse(out, 200, "OK", forkRes, origin);
+            return;
+        }
+        if ("POST".equals(method) && "/session/dismiss-interrupted".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("session.dismissInterrupted", body), origin);
+            return;
+        }
+        if ("GET".equals(method) && "/session/export".equals(path)) {
+            ObjectNode params = CliJson.newObject();
+            String incTools = req.query.get("includeTools");
+            if (incTools != null) {
+                params.put("includeTools", "true".equalsIgnoreCase(incTools.trim()) || "1".equals(incTools.trim()));
+            }
+            String sid = req.query.get("sessionId");
+            if (sid != null) {
+                params.put("sessionId", sid);
+            }
+            writeJsonResponse(out, 200, "OK", service.handleRequest("session.export", params), origin);
+            return;
+        }
+        if ("GET".equals(method) && "/session/trajectory".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("session.trajectory", null), origin);
+            return;
+        }
+        if ("GET".equals(method) && "/memory/list".equals(path)) {
+            ObjectNode params = CliJson.newObject();
+            String scope = req.query.get("scope");
+            if (scope != null) {
+                params.put("scope", scope);
+            }
+            String type = req.query.get("type");
+            if (type != null) {
+                params.put("type", type);
+            }
+            writeJsonResponse(out, 200, "OK", service.handleRequest("memory.list", params), origin);
+            return;
+        }
+        if ("POST".equals(method) && "/memory/save".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("memory.save", body), origin);
+            return;
+        }
+        if ("POST".equals(method) && "/memory/delete".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("memory.delete", body), origin);
+            return;
+        }
+        if ("POST".equals(method) && "/memory/import-claude".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("memory.importClaude", body), origin);
+            return;
+        }
+        if ("POST".equals(method) && "/session/clear".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("session.clear", body), origin);
+            return;
+        }
+        if ("GET".equals(method) && "/plugins".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("plugins.list", null), origin);
+            return;
+        }
+        if ("GET".equals(method) && "/plugins/registries".equals(path)) {
+            writeJsonResponse(out, 200, "OK", sharedPluginManager.listPluginRegistries(), origin);
+            return;
+        }
+        if ("POST".equals(method) && "/plugins/registries".equals(path)) {
+            String action = body == null ? null : CliJson.getString(body, "action");
+            String url = body == null ? null : CliJson.getString(body, "url");
+            String name = body == null ? null : CliJson.getString(body, "name");
+            String id = body == null ? null : CliJson.getString(body, "id");
+            writeJsonResponse(out, 200, "OK",
+                    sharedPluginManager.handleRegistryAction(action, url, name, id), origin);
+            return;
+        }
+        if ("POST".equals(method) && "/plugins/install".equals(path)) {
+            Map<String, Object> res = service.handleRequest("plugins.install", body);
+            broadcastPluginsUpdatedToOtherWorkspaces(service);
+            writeJsonResponse(out, 200, "OK", res, origin);
+            return;
+        }
+        if ("POST".equals(method) && "/plugins/toggle".equals(path)) {
+            Map<String, Object> res = service.handleRequest("plugins.toggle", body);
+            broadcastPluginsUpdatedToOtherWorkspaces(service);
+            writeJsonResponse(out, 200, "OK", res, origin);
+            return;
+        }
+        if ("POST".equals(method) && "/plugins/reload".equals(path)) {
+            Map<String, Object> res = service.handleRequest("plugins.reload", body);
+            broadcastPluginsUpdatedToOtherWorkspaces(service);
+            writeJsonResponse(out, 200, "OK", res, origin);
+            return;
+        }
+        if ("POST".equals(method) && "/plugins/update".equals(path)) {
+            Map<String, Object> res = service.handleRequest("plugins.update", body);
+            broadcastPluginsUpdatedToOtherWorkspaces(service);
+            writeJsonResponse(out, 200, "OK", res, origin);
+            return;
+        }
+        if ("POST".equals(method) && "/plugins/remove".equals(path)) {
+            Map<String, Object> res = service.handleRequest("plugins.remove", body);
+            broadcastPluginsUpdatedToOtherWorkspaces(service);
+            writeJsonResponse(out, 200, "OK", res, origin);
+            return;
+        }
+        if ("GET".equals(method) && path.startsWith("/plugins/") && path.contains("/assets/")) {
+            servePluginStaticAsset(out, path, origin);
+            return;
+        }
+        // ---- Harness 2.0 Control Plane REST API ----
+        if ("GET".equals(method) && "/harness/overview".equals(path)) {
+            ObjectNode params = CliJson.newObject();
+            String actorId = req.query.get("actorId");
+            if (actorId != null) {
+                params.put("actorId", actorId);
+            }
+            writeJsonResponse(out, 200, "OK", service.handleRequest("harness.overview", params), origin);
+            return;
+        }
+        if ("GET".equals(method) && "/harness/nodes".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("harness.node.list", null), origin);
+            return;
+        }
+        if ("GET".equals(method) && "/harness/settings".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("harness.settings.get", null), origin);
+            return;
+        }
+        if ("GET".equals(method) && "/harness/goal".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("harness.goal.get", null), origin);
+            return;
+        }
+        if ("GET".equals(method) && "/harness/agents".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("harness.agents.snapshot", null), origin);
+            return;
+        }
+        if ("GET".equals(method) && "/harness/runtimes".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("harness.runtime.list", null), origin);
+            return;
+        }
+        if ("GET".equals(method) && "/harness/ambient/status".equals(path)) {
+            writeJsonResponse(out, 200, "OK", service.handleRequest("harness.ambient.status", null), origin);
+            return;
+        }
+        if ("POST".equals(method) && path.startsWith("/harness/")) {
+            String rpcMethod = mapHarnessPostPathToRpc(path);
+            if (rpcMethod != null) {
+                writeJsonResponse(out, 200, "OK", service.handleRequest(rpcMethod, body), origin);
+                return;
+            }
+        }
+        // ---- Fleet Center Multi-Machine Edge Protocol (/fleet/*) ----
+        if (path.startsWith("/fleet/")) {
+            if (handleFleetRoute(out, method, path, req, service.getHarnessControlPlane().getFleetCenter(), origin)) {
+                return;
+            }
+        }
+        writeJsonError(out, 404, "Not Found", "Unknown route: " + method + " " + path, origin);
+    }
+
+    private static String mapHarnessPostPathToRpc(String path) {
+        if ("/harness/settings".equals(path)) return "harness.settings.update";
+        if ("/harness/backend".equals(path)) return "harness.backend.set";
+        if ("/harness/goal".equals(path)) return "harness.goal.manage";
+        if ("/harness/runtime/create".equals(path)) return "harness.runtime.create";
+        if ("/harness/runtime/remove".equals(path)) return "harness.runtime.remove";
+        if ("/harness/runtime/probe".equals(path)) return "harness.runtime.probe";
+        if ("/harness/subagent/run".equals(path)) return "harness.subagent.run";
+        if ("/harness/team/run".equals(path)) return "harness.team.run";
+        if ("/harness/worker/dispatch".equals(path)) return "harness.worker.dispatch";
+        if ("/harness/worker/wait".equals(path)) return "harness.worker.wait";
+        if ("/harness/worktree/merge".equals(path)) return "harness.worktree.merge";
+        if ("/harness/reviewer/dispatch".equals(path)) return "harness.reviewer.dispatch";
+        if ("/harness/task/create".equals(path)) return "harness.task.create";
+        if ("/harness/task/start".equals(path)) return "harness.task.start";
+        if ("/harness/task/transition".equals(path)) return "harness.task.transition";
+        if ("/harness/task/submit".equals(path)) return "harness.task.submit";
+        if ("/harness/task/complete".equals(path)) return "harness.task.complete";
+        if ("/harness/delivery/certificate".equals(path)) return "harness.delivery.certificate";
+        if ("/harness/review/submit".equals(path)) return "harness.review.submit";
+        if ("/harness/consent/sign".equals(path)) return "harness.consent.sign";
+        if ("/harness/escalation/answer".equals(path)) return "harness.escalation.answer";
+        if ("/harness/steer".equals(path)) return "harness.steer";
+        if ("/harness/explain".equals(path)) return "harness.explain";
+        if ("/harness/task/docs".equals(path)) return "harness.task.docs";
+        if ("/harness/inspect".equals(path)) return "harness.inspect";
+        if ("/harness/work/create".equals(path)) return "harness.work.create";
+        if ("/harness/todo/create".equals(path)) return "harness.todo.create";
+        if ("/harness/todo/promote".equals(path)) return "harness.todo.promote";
+        if ("/harness/fact/record".equals(path)) return "harness.fact.record";
+        if ("/harness/decision/propose".equals(path)) return "harness.decision.propose";
+        if ("/harness/decision/resolve".equals(path)) return "harness.decision.resolve";
+        if ("/harness/decision/reckon".equals(path)) return "harness.decision.reckon";
+        if ("/harness/blueprint/register".equals(path)) return "harness.blueprint.register";
+        if ("/harness/blueprint/rollback".equals(path)) return "harness.blueprint.rollback";
+        if ("/harness/schedule/create".equals(path)) return "harness.schedule.create";
+        if ("/harness/schedule/toggle".equals(path)) return "harness.schedule.toggle";
+        if ("/harness/schedule/trigger".equals(path)) return "harness.schedule.trigger";
+        if ("/harness/ambient/update".equals(path)) return "harness.ambient.update";
+        if ("/harness/ambient/tick".equals(path)) return "harness.ambient.tick";
+        if ("/harness/channel/save".equals(path)) return "harness.channel.save";
+        if ("/harness/channel/remove".equals(path)) return "harness.channel.remove";
+        if ("/harness/channel/test".equals(path)) return "harness.channel.test";
+        if ("/harness/dream/run".equals(path)) return "harness.dream.run";
+        if ("/harness/dream/brief".equals(path)) return "harness.dream.brief";
+        if ("/harness/dream/proposal/adopt".equals(path)) return "harness.dream.proposal.adopt";
+        if ("/harness/dream/proposal/dismiss".equals(path)) return "harness.dream.proposal.dismiss";
+        if ("/harness/memory/note".equals(path)) return "harness.memory.note";
+        if ("/harness/proactive/feedback".equals(path)) return "harness.proactive.feedback";
+        if ("/harness/squad/start".equals(path)) return "harness.squad.start";
+        if ("/harness/ledger/rebuild".equals(path)) return "harness.ledger.rebuild";
+        if ("/harness/node/add".equals(path)) return "harness.node.add";
+        if ("/harness/node/remove".equals(path)) return "harness.node.remove";
+        if ("/harness/node/probe".equals(path)) return "harness.node.probe";
+        if ("/harness/fleet/join".equals(path)) return "harness.fleet.join";
+        if ("/harness/fleet/unregister".equals(path)) return "harness.fleet.unregister";
+        return null;
+    }
+
+    private boolean handleFleetRoute(OutputStream out,
+                                     String method,
+                                     String path,
+                                     HttpRequest req,
+                                     FleetCenterService fleetCenter,
+                                     String origin) throws IOException {
+        String rawBody = req.body == null ? "" : new String(req.body, StandardCharsets.UTF_8);
+        if ("POST".equals(method) && "/fleet/edge/join".equals(path)) {
+            EdgeJoinRequest r = HarnessJson.fromJson(rawBody, EdgeJoinRequest.class);
+            writeJsonResponse(out, 200, "OK", fleetCenter.edgeJoin(r), origin);
+            return true;
+        }
+        if ("POST".equals(method) && "/fleet/edge/sync".equals(path)) {
+            EdgeSyncRequest r = HarnessJson.fromJson(rawBody, EdgeSyncRequest.class);
+            writeJsonResponse(out, 200, "OK", fleetCenter.edgeSync(r), origin);
+            return true;
+        }
+        if ("POST".equals(method) && "/fleet/executions/pull".equals(path)) {
+            ClaimPullRequest r = HarnessJson.fromJson(rawBody, ClaimPullRequest.class);
+            writeJsonResponse(out, 200, "OK", fleetCenter.pullClaimableExecutions(r), origin);
+            return true;
+        }
+        if ("POST".equals(method) && "/fleet/executions/claim".equals(path)) {
+            ExecutionClaimRequest r = HarnessJson.fromJson(rawBody, ExecutionClaimRequest.class);
+            writeJsonResponse(out, 200, "OK", fleetCenter.claimExecution(r), origin);
+            return true;
+        }
+        if ("POST".equals(method) && "/fleet/executions/outcome".equals(path)) {
+            ExecutionOutcomeRequest r = HarnessJson.fromJson(rawBody, ExecutionOutcomeRequest.class);
+            writeJsonResponse(out, 200, "OK", fleetCenter.persistOutcome(r), origin);
+            return true;
+        }
+        if ("GET".equals(method) && "/fleet/agenda".equals(path)) {
+            String nodeId = req.headers.get(HttpFleetServer.HEADER_NODE_ID.toLowerCase(Locale.ROOT));
+            String token = req.headers.get(HttpFleetServer.HEADER_CREDENTIAL_TOKEN.toLowerCase(Locale.ROOT));
+            writeJsonResponse(out, 200, "OK",
+                    fleetCenter.fetchAgenda(nodeId, token, req.query.get("actorId"), req.query.get("scopeKey")), origin);
+            return true;
+        }
+        if ("GET".equals(method) && "/fleet/orphans".equals(path)) {
+            writeJsonResponse(out, 200, "OK", fleetCenter.listOrphanExports(req.query.get("scopeKey")), origin);
+            return true;
+        }
+        return false;
+    }
+
+    private void handleSideQuestionStream(final OutputStream out,
+                                          HttpRequest req,
+                                          TuiBridgeService service,
+                                          ObjectNode body) throws IOException {
+        String origin = req.headers.get("origin");
+        StringBuilder headers = new StringBuilder();
+        headers.append("HTTP/1.1 200 OK\r\n");
+        headers.append("Content-Type: text/event-stream; charset=UTF-8\r\n");
+        headers.append("Cache-Control: no-cache, no-transform\r\n");
+        headers.append("Connection: close\r\n");
+        headers.append("X-Accel-Buffering: no\r\n");
+        appendCorsHeaders(headers, origin);
+        headers.append("\r\n");
+        synchronized (out) {
+            out.write(headers.toString().getBytes(StandardCharsets.UTF_8));
+            out.flush();
+        }
+        try {
+            Map<String, Object> result = service.streamSideQuestion(body, new Consumer<String>() {
+                @Override
+                public void accept(String delta) {
+                    if (delta == null || delta.isEmpty()) {
+                        return;
+                    }
+                    Map<String, Object> payload = new LinkedHashMap<String, Object>();
+                    payload.put("text", delta);
+                    String frame = "event: delta\ndata: " + CliJson.toJson(payload) + "\n\n";
+                    synchronized (out) {
+                        try {
+                            out.write(frame.getBytes(StandardCharsets.UTF_8));
+                            out.flush();
+                        } catch (IOException ex) {
+                            throw new RuntimeException(ex);
+                        }
+                    }
+                }
+            });
+            String doneFrame = "event: done\ndata: " + CliJson.toJson(result) + "\n\n";
+            synchronized (out) {
+                out.write(doneFrame.getBytes(StandardCharsets.UTF_8));
+                out.flush();
+            }
+        } catch (Exception ex) {
+            Map<String, Object> errPayload = new LinkedHashMap<String, Object>();
+            errPayload.put("error", safeMessage(ex));
+            String errFrame = "event: error\ndata: " + CliJson.toJson(errPayload) + "\n\n";
+            synchronized (out) {
+                try {
+                    out.write(errFrame.getBytes(StandardCharsets.UTF_8));
+                    out.flush();
+                } catch (IOException ignored) {
+                }
+            }
+        }
+    }
+
+    private void handleSseStream(Socket socket, OutputStream out, HttpRequest req) {
+        String workspaceParam = resolveWorkspaceParam(req);
+        TuiBridgeService service = getOrCreateWorkspaceService(workspaceParam);
+        final SseClient client = new SseClient(socket, out);
+        sseClients.add(client);
+
+        AutoCloseable subscription = null;
+        try {
+            StringBuilder headers = new StringBuilder();
+            headers.append("HTTP/1.1 200 OK\r\n");
+            headers.append("Content-Type: text/event-stream; charset=UTF-8\r\n");
+            headers.append("Cache-Control: no-cache, no-transform\r\n");
+            headers.append("Connection: keep-alive\r\n");
+            headers.append("X-Accel-Buffering: no\r\n");
+            appendCorsHeaders(headers, req.headers.get("origin"));
+            headers.append("\r\n");
+            client.writeRaw(headers.toString());
+
+            long lastEventId = parseLastEventId(req);
+            final java.util.concurrent.atomic.AtomicLong highWaterId = new java.util.concurrent.atomic.AtomicLong(lastEventId);
+
+            // Subscribe BEFORE sending initial snapshot/replay so no live event is missed
+            subscription = service.subscribeEvents(new Consumer<TuiBridgeService.BridgeEvent>() {
+                @Override
+                public void accept(TuiBridgeService.BridgeEvent event) {
+                    if (event.getId() > 0L && event.getId() <= highWaterId.get()) {
+                        return;
+                    }
+                    if (!client.sendEvent(event.getId(), event.getEvent(), event.getData())) {
+                        sseClients.remove(client);
+                        client.close();
+                    }
+                }
+            });
+
+            if (!client.sendEvent(0L, "ready", service.buildInitializeResult())) {
+                return;
+            }
+            if (lastEventId > 0L) {
+                List<TuiBridgeService.BridgeEvent> missed = service.getEventsAfter(lastEventId);
+                for (TuiBridgeService.BridgeEvent ev : missed) {
+                    if (!client.sendEvent(ev.getId(), ev.getEvent(), ev.getData())) {
+                        return;
+                    }
+                    if (ev.getId() > highWaterId.get()) {
+                        highWaterId.set(ev.getId());
+                    }
+                }
+            }
+
+            // Block until client closes socket or daemon shuts down
+            InputStream in = socket.getInputStream();
+            byte[] buf = new byte[64];
+            while (running.get() && !client.isClosed()) {
+                int read = in.read(buf);
+                if (read < 0) {
+                    break;
+                }
+            }
+        } catch (IOException ignored) {
+        } finally {
+            if (subscription != null) {
+                try {
+                    subscription.close();
+                } catch (Exception ignored) {
+                }
+            }
+            sseClients.remove(client);
+            client.close();
+        }
+    }
+
+    private static long parseLastEventId(HttpRequest req) {
+        if (req == null) {
+            return 0L;
+        }
+        String raw = req.headers.get("last-event-id");
+        if (isBlank(raw)) {
+            raw = req.query.get("lastEventId");
+        }
+        if (isBlank(raw)) {
+            return 0L;
+        }
+        try {
+            return Math.max(0L, Long.parseLong(raw.trim()));
+        } catch (NumberFormatException ignored) {
+            return 0L;
+        }
+    }
+
+    private void sendSseHeartbeats() {
+        for (SseClient client : new ArrayList<SseClient>(sseClients)) {
+            if (!client.sendComment("keepalive")) {
+                sseClients.remove(client);
+                client.close();
+            }
+        }
+    }
+
+    private TuiBridgeService getOrCreateWorkspaceService(String rawWorkspace) {
+        Path normalized = isBlank(rawWorkspace)
+                ? defaultWorkspace
+                : Paths.get(rawWorkspace).toAbsolutePath().normalize();
+        try {
+            if (Files.exists(normalized)) {
+                normalized = normalized.toRealPath();
+            }
+        } catch (IOException ignored) {
+        }
+        final String key = canonicalWorkspaceKey(normalized);
+        TuiBridgeService existing = workspaces.get(key);
+        if (existing != null) {
+            return existing;
+        }
+        TuiBridgeService created = new TuiBridgeService(
+                normalized,
+                env,
+                properties,
+                providerOverride,
+                protocolOverride,
+                modelOverride,
+                apiKeyOverride,
+                baseUrlOverride,
+                approvalMode,
+                noSession,
+                verbose,
+                agentFactorySupplier,
+                sharedPluginManager
+        );
+        TuiBridgeService race = workspaces.putIfAbsent(key, created);
+        if (race != null) {
+            created.close();
+            return race;
+        }
+        created.warmUpAsync();
+        return created;
+    }
+
+    private Map<String, Object> buildHealthPayload() {
+        Map<String, Object> health = new LinkedHashMap<String, Object>();
+        health.put("ok", Boolean.TRUE);
+        health.put("service", "ai4j-cli-daemon");
+        health.put("host", host);
+        health.put("port", Integer.valueOf(boundPort));
+        health.put("workspaceCount", Integer.valueOf(workspaces.size()));
+        health.put("sseClients", Integer.valueOf(sseClients.size()));
+        FleetEdgeWorkerRunner edge = this.fleetEdgeRunner;
+        if (edge != null) {
+            health.put("fleetEdge", edge.statusSnapshot());
+        }
+        return health;
+    }
+
+    private Map<String, Object> buildWorkspacesPayload() {
+        Map<String, Map<String, Object>> byPath = new LinkedHashMap<String, Map<String, Object>>();
+        Path builtinDefault = resolveBuiltinDefaultWorkspace();
+        String builtinDefaultKey = builtinDefault == null ? "" : canonicalWorkspaceKey(builtinDefault);
+        for (Map.Entry<String, TuiBridgeService> entry : workspaces.entrySet()) {
+            Map<String, Object> snap = new LinkedHashMap<String, Object>(entry.getValue().buildSessionSnapshot());
+            WorkspaceProvisioningService.WorkspaceRecord rec = workspaceProvisioner.getRecord(entry.getKey());
+            enrichWorkspaceRow(snap, rec);
+            if (entry.getKey().equals(builtinDefaultKey)) {
+                snap.put("workspaceName", "默认工作区");
+                snap.put("kind", "default");
+                snap.put("sourceType", "default");
+            }
+            byPath.put(entry.getKey(), snap);
+        }
+        for (WorkspaceProvisioningService.WorkspaceRecord rec : workspaceProvisioner.listRecords()) {
+            if (rec == null || rec.path == null) {
+                continue;
+            }
+            Path recPath = Paths.get(rec.path);
+            String recKey = canonicalWorkspaceKey(recPath);
+            if (byPath.containsKey(recKey)) {
+                continue;
+            }
+            Map<String, Object> row = new LinkedHashMap<String, Object>();
+            Path recFileName = recPath.getFileName();
+            row.put("workspace", rec.path);
+            row.put("workspaceName", rec.name != null ? rec.name : (recFileName == null ? rec.path : recFileName.toString()));
+            row.put("busy", Boolean.FALSE);
+            enrichWorkspaceRow(row, rec);
+            byPath.put(recKey, row);
+        }
+        Map<String, Object> result = new LinkedHashMap<String, Object>();
+        result.put("workspaces", new ArrayList<Map<String, Object>>(byPath.values()));
+        return result;
+    }
+
+    private static void enrichWorkspaceRow(Map<String, Object> row, WorkspaceProvisioningService.WorkspaceRecord rec) {
+        if (rec == null) {
+            row.put("kind", WorkspaceProvisioningService.KIND_PROJECT);
+            row.put("sourceType", WorkspaceProvisioningService.SOURCE_LOCAL);
+            return;
+        }
+        if (rec.name != null && !rec.name.trim().isEmpty()) {
+            row.put("workspaceName", rec.name);
+        }
+        row.put("kind", rec.kind != null ? rec.kind : WorkspaceProvisioningService.KIND_PROJECT);
+        row.put("sourceType", rec.sourceType != null ? rec.sourceType : WorkspaceProvisioningService.SOURCE_LOCAL);
+        if (rec.sourceUrl != null) {
+            row.put("sourceUrl", rec.sourceUrl);
+        }
+        if (rec.branch != null) {
+            row.put("branch", rec.branch);
+        }
+        if (rec.ssh != null) {
+            row.put("ssh", rec.ssh.toMap());
+        }
+    }
+
+    private boolean isAuthorized(HttpRequest req, InetAddress clientAddress) {
+        if (authToken == null) {
+            return true;
+        }
+        String remoteAddr = clientAddress == null ? "unknown" : clientAddress.getHostAddress();
+        String authHeader = req.headers.get("authorization");
+        if (authHeader != null && authHeader.regionMatches(true, 0, "Bearer ", 0, 7)) {
+            String bearer = authHeader.substring(7).trim();
+            if (authToken.equals(bearer) || mobileRemoteAccessService.validateDeviceToken(bearer, remoteAddr)) {
+                return true;
+            }
+        }
+        String headerToken = req.headers.get(HEADER_TOKEN);
+        if (headerToken != null) {
+            String trimmed = headerToken.trim();
+            if (authToken.equals(trimmed) || mobileRemoteAccessService.validateDeviceToken(trimmed, remoteAddr)) {
+                return true;
+            }
+        }
+        String queryToken = req.query.get("token");
+        if (queryToken != null) {
+            String trimmed = queryToken.trim();
+            return authToken.equals(trimmed) || mobileRemoteAccessService.validateDeviceToken(trimmed, remoteAddr);
+        }
+        return false;
+    }
+
+    private String resolveWorkspaceParam(HttpRequest req) {
+        String fromQuery = trimToNull(req.query.get("workspace"));
+        if (!isBlank(fromQuery)) {
+            return fromQuery;
+        }
+        String fromHeader = trimToNull(req.headers.get(HEADER_WORKSPACE));
+        if (!isBlank(fromHeader)) {
+            return fromHeader;
+        }
+        return defaultWorkspace.toString();
+    }
+
+    private void writeDaemonInfoFile() {
+        if (daemonInfoFile == null) {
+            return;
+        }
+        try {
+            Path parent = daemonInfoFile.getParent();
+            if (parent != null) {
+                Files.createDirectories(parent);
+            }
+            Map<String, Object> info = new LinkedHashMap<String, Object>();
+            info.put("url", getUrl());
+            info.put("host", host);
+            info.put("port", Integer.valueOf(boundPort));
+            if (authToken != null) {
+                info.put("token", authToken);
+            }
+            info.put("startedAt", Long.valueOf(System.currentTimeMillis()));
+            Files.write(daemonInfoFile, CliJson.toPrettyJsonBytes(info));
+        } catch (IOException ignored) {
+        }
+    }
+
+    private void deleteOwnDaemonInfoFile() {
+        if (daemonInfoFile == null || !Files.exists(daemonInfoFile)) {
+            return;
+        }
+        try {
+            ObjectNode current = CliJson.parseObject(Files.readAllBytes(daemonInfoFile));
+            int filePort = current == null ? -1 : CliJson.getIntValue(current, "port");
+            if (filePort == boundPort) {
+                Files.deleteIfExists(daemonInfoFile);
+            }
+        } catch (IOException | RuntimeException ignored) {
+        }
+    }
+
+    private HttpRequest readHttpRequest(InputStream in) throws IOException {
+        String requestLine = readAsciiLine(in);
+        if (requestLine == null || requestLine.isEmpty()) {
+            return null;
+        }
+        String[] parts = requestLine.split(" ");
+        if (parts.length < 2) {
+            throw new IllegalArgumentException("Malformed HTTP request line");
+        }
+        String method = parts[0].trim();
+        String rawTarget = parts[1].trim();
+        String path = rawTarget;
+        Map<String, String> query = new LinkedHashMap<String, String>();
+        int qIdx = rawTarget.indexOf('?');
+        if (qIdx >= 0) {
+            path = rawTarget.substring(0, qIdx);
+            parseQueryString(rawTarget.substring(qIdx + 1), query);
+        }
+
+        Map<String, String> headers = new LinkedHashMap<String, String>();
+        int contentLength = 0;
+        String line;
+        while ((line = readAsciiLine(in)) != null && !line.isEmpty()) {
+            int colon = line.indexOf(':');
+            if (colon > 0) {
+                String name = line.substring(0, colon).trim().toLowerCase(Locale.ROOT);
+                String value = line.substring(colon + 1).trim();
+                headers.put(name, value);
+                if ("content-length".equals(name)) {
+                    try {
+                        contentLength = Integer.parseInt(value);
+                    } catch (NumberFormatException ex) {
+                        throw new IllegalArgumentException("Invalid Content-Length header");
+                    }
+                }
+            }
+        }
+        if (contentLength < 0 || contentLength > MAX_REQUEST_BODY_BYTES) {
+            throw new IllegalArgumentException("Request body too large: " + contentLength);
+        }
+        byte[] body = new byte[contentLength];
+        int offset = 0;
+        while (offset < contentLength) {
+            int read = in.read(body, offset, contentLength - offset);
+            if (read < 0) {
+                break;
+            }
+            offset += read;
+        }
+        return new HttpRequest(method, path, query, headers, body);
+    }
+
+    private String readAsciiLine(InputStream in) throws IOException {
+        ByteArrayOutputStream buffer = new ByteArrayOutputStream(128);
+        int b;
+        boolean sawAny = false;
+        while ((b = in.read()) != -1) {
+            sawAny = true;
+            if (b == '\n') {
+                break;
+            }
+            if (b != '\r') {
+                buffer.write(b);
+                if (buffer.size() > MAX_HEADER_LINE_BYTES) {
+                    throw new IllegalArgumentException("HTTP header line too long");
+                }
+            }
+        }
+        if (!sawAny && buffer.size() == 0) {
+            return null;
+        }
+        return new String(buffer.toByteArray(), StandardCharsets.UTF_8);
+    }
+
+    private void parseQueryString(String rawQuery, Map<String, String> out) {
+        if (isBlank(rawQuery)) {
+            return;
+        }
+        String[] pairs = rawQuery.split("&");
+        for (String pair : pairs) {
+            if (pair.isEmpty()) {
+                continue;
+            }
+            int eq = pair.indexOf('=');
+            String k = eq >= 0 ? pair.substring(0, eq) : pair;
+            String v = eq >= 0 ? pair.substring(eq + 1) : "";
+            try {
+                out.put(URLDecoder.decode(k, "UTF-8"), URLDecoder.decode(v, "UTF-8"));
+            } catch (Exception ignored) {
+                out.put(k, v);
+            }
+        }
+    }
+
+    private ObjectNode parseJsonBody(byte[] body) {
+        if (body == null || body.length == 0) {
+            return null;
+        }
+        return CliJson.parseObject(body);
+    }
+
+    private void writeJsonResponse(OutputStream out,
+                                   int status,
+                                   String reason,
+                                   Object payload,
+                                   String requestOrigin) throws IOException {
+        byte[] jsonBytes = CliJson.toJson(payload).getBytes(StandardCharsets.UTF_8);
+        StringBuilder headers = new StringBuilder();
+        headers.append("HTTP/1.1 ").append(status).append(' ').append(reason).append("\r\n");
+        headers.append("Content-Type: application/json; charset=UTF-8\r\n");
+        headers.append("Content-Length: ").append(jsonBytes.length).append("\r\n");
+        headers.append("Connection: close\r\n");
+        appendCorsHeaders(headers, requestOrigin);
+        headers.append("\r\n");
+        out.write(headers.toString().getBytes(StandardCharsets.UTF_8));
+        out.write(jsonBytes);
+        out.flush();
+    }
+
+    private void writeRawHttpResponse(OutputStream out,
+                                      int status,
+                                      String contentType,
+                                      String body,
+                                      String requestOrigin) throws IOException {
+        byte[] bytes = (body == null ? "" : body).getBytes(StandardCharsets.UTF_8);
+        String reason = status == 200 ? "OK"
+                : (status == 401 ? "Unauthorized"
+                : (status == 404 ? "Not Found"
+                : (status == 405 ? "Method Not Allowed" : "Error")));
+        String ct = (contentType == null || contentType.trim().isEmpty())
+                ? "application/json; charset=UTF-8"
+                : contentType;
+        StringBuilder headers = new StringBuilder();
+        headers.append("HTTP/1.1 ").append(status).append(' ').append(reason).append("\r\n");
+        headers.append("Content-Type: ").append(ct).append("\r\n");
+        headers.append("Content-Length: ").append(bytes.length).append("\r\n");
+        headers.append("Connection: close\r\n");
+        appendCorsHeaders(headers, requestOrigin);
+        headers.append("\r\n");
+        out.write(headers.toString().getBytes(StandardCharsets.UTF_8));
+        out.write(bytes);
+        out.flush();
+    }
+
+    private void writeJsonError(OutputStream out, int status, String reason, String message) throws IOException {
+        writeJsonError(out, status, reason, message, null);
+    }
+
+    private void writeJsonError(OutputStream out,
+                                int status,
+                                String reason,
+                                String message,
+                                String requestOrigin) throws IOException {
+        Map<String, Object> err = new LinkedHashMap<String, Object>();
+        err.put("ok", Boolean.FALSE);
+        err.put("error", message);
+        writeJsonResponse(out, status, reason, err, requestOrigin);
+    }
+
+    private void writeEmptyResponse(OutputStream out, int status, String reason, String requestOrigin) throws IOException {
+        StringBuilder headers = new StringBuilder();
+        headers.append("HTTP/1.1 ").append(status).append(' ').append(reason).append("\r\n");
+        headers.append("Content-Length: 0\r\n");
+        headers.append("Connection: close\r\n");
+        appendCorsHeaders(headers, requestOrigin);
+        headers.append("\r\n");
+        out.write(headers.toString().getBytes(StandardCharsets.UTF_8));
+        out.flush();
+    }
+
+    private void writeRawBytesResponse(OutputStream out,
+                                       int status,
+                                       String reason,
+                                       String contentType,
+                                       byte[] body) throws IOException {
+        StringBuilder headers = new StringBuilder();
+        headers.append("HTTP/1.1 ").append(status).append(' ').append(reason).append("\r\n");
+        headers.append("Content-Type: ").append(contentType).append("\r\n");
+        headers.append("Content-Length: ").append(body.length).append("\r\n");
+        headers.append("Cache-Control: no-cache\r\n");
+        headers.append("X-Content-Type-Options: nosniff\r\n");
+        headers.append("X-Frame-Options: DENY\r\n");
+        headers.append("Content-Security-Policy: frame-ancestors 'none'\r\n");
+        headers.append("Connection: close\r\n");
+        headers.append("\r\n");
+        out.write(headers.toString().getBytes(StandardCharsets.UTF_8));
+        out.write(body);
+        out.flush();
+    }
+
+    private boolean hasWebUi() {
+        Path root = this.webRootDir;
+        return root != null && Files.isRegularFile(root.resolve("index.html"));
+    }
+
+    private static boolean isApiPath(String path) {
+        if (path == null) {
+            return false;
+        }
+        return path.startsWith("/api/")
+                || "/health".equals(path)
+                || "/event".equals(path)
+                || "/workspaces".equals(path)
+                || path.startsWith("/workspaces/")
+                || "/shutdown".equals(path)
+                || "/rpc".equals(path)
+                || "/initialize".equals(path)
+                || "/config".equals(path)
+                || path.startsWith("/config/")
+                || path.startsWith("/mcp/")
+                || "/skills".equals(path)
+                || path.startsWith("/skills/")
+                || "/stats".equals(path)
+                || path.startsWith("/stats/")
+                || path.startsWith("/fs/")
+                || path.startsWith("/files/")
+                || "/jobs".equals(path)
+                || path.startsWith("/jobs/")
+                || "/settings".equals(path)
+                || path.startsWith("/settings/")
+                || "/team".equals(path)
+                || path.startsWith("/team/")
+                || "/sessions".equals(path)
+                || path.startsWith("/session/")
+                || "/memory".equals(path)
+                || path.startsWith("/memory/")
+                || "/plugins".equals(path)
+                || path.startsWith("/plugins/")
+                || "/harness".equals(path)
+                || path.startsWith("/harness/")
+                || "/fleet".equals(path)
+                || path.startsWith("/fleet/")
+                || "/remote".equals(path)
+                || path.startsWith("/remote/")
+                || "/doctor".equals(path)
+                || path.startsWith("/doctor/")
+                || path.startsWith("/channels/");
+    }
+
+    private void servePluginStaticAsset(OutputStream out, String path, String origin) throws IOException {
+        String rest = path.substring("/plugins/".length());
+        int marker = rest.indexOf("/assets/");
+        if (marker <= 0) {
+            writeJsonError(out, 404, "Not Found", "Invalid plugin asset path", origin);
+            return;
+        }
+        String pluginId = rest.substring(0, marker);
+        String relAsset = rest.substring(marker + "/assets/".length());
+        Path file = sharedPluginManager.resolvePluginAsset(pluginId, relAsset);
+        if (file == null || !Files.isRegularFile(file)) {
+            writeJsonError(out, 404, "Not Found", "Plugin asset not found: " + relAsset, origin);
+            return;
+        }
+        byte[] bytes = Files.readAllBytes(file);
+        Path assetFileName = file.getFileName();
+        String contentType = detectPluginAssetMime(assetFileName == null ? "" : assetFileName.toString());
+        StringBuilder headers = new StringBuilder();
+        headers.append("HTTP/1.1 200 OK\r\n");
+        headers.append("Content-Type: ").append(contentType).append("\r\n");
+        headers.append("Content-Length: ").append(bytes.length).append("\r\n");
+        headers.append("Cache-Control: no-cache\r\n");
+        appendCorsHeaders(headers, origin);
+        headers.append("Connection: close\r\n\r\n");
+        out.write(headers.toString().getBytes(StandardCharsets.UTF_8));
+        out.write(bytes);
+        out.flush();
+    }
+
+    private void serveRawWorkspaceFile(OutputStream out,
+                                       TuiBridgeService service,
+                                       HttpRequest req,
+                                       String origin) throws IOException {
+        String rawPath = req.query.get("path");
+        if (rawPath == null || rawPath.trim().isEmpty()) {
+            writeJsonError(out, 400, "Bad Request", "Query parameter 'path' is required", origin);
+            return;
+        }
+        Path file = service.resolveRawWorkspaceFile(rawPath);
+        if (file == null || !Files.isRegularFile(file)) {
+            writeJsonError(out, 404, "Not Found", "File not found or outside allowed workspace: " + rawPath, origin);
+            return;
+        }
+        long size = Files.size(file);
+        if (size > 50L * 1024L * 1024L) {
+            writeJsonError(out, 413, "Payload Too Large", "File exceeds 50 MiB raw preview limit", origin);
+            return;
+        }
+        byte[] bytes = Files.readAllBytes(file);
+        Path nameObj = file.getFileName();
+        String fileName = nameObj == null ? "file" : nameObj.toString();
+        String contentType = detectWorkspaceFileMime(fileName);
+        boolean forceDownload = "1".equals(req.query.get("download")) || "true".equalsIgnoreCase(req.query.get("download"));
+        StringBuilder headers = new StringBuilder();
+        headers.append("HTTP/1.1 200 OK\r\n");
+        headers.append("Content-Type: ").append(contentType).append("\r\n");
+        headers.append("Content-Length: ").append(bytes.length).append("\r\n");
+        headers.append("Cache-Control: private, max-age=30\r\n");
+        if (forceDownload) {
+            String safeName = fileName.replace("\"", "").replace("\r", "").replace("\n", "");
+            headers.append("Content-Disposition: attachment; filename=\"").append(safeName).append("\"\r\n");
+        }
+        appendCorsHeaders(headers, origin);
+        headers.append("Connection: close\r\n\r\n");
+        out.write(headers.toString().getBytes(StandardCharsets.UTF_8));
+        out.write(bytes);
+        out.flush();
+    }
+
+    private static String detectWorkspaceFileMime(String fileName) {
+        String lower = fileName == null ? "" : fileName.toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".png")) return "image/png";
+        if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+        if (lower.endsWith(".webp")) return "image/webp";
+        if (lower.endsWith(".gif")) return "image/gif";
+        if (lower.endsWith(".svg")) return "image/svg+xml";
+        if (lower.endsWith(".pdf")) return "application/pdf";
+        if (lower.endsWith(".pptx")) return "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+        if (lower.endsWith(".ppt")) return "application/vnd.ms-powerpoint";
+        if (lower.endsWith(".docx")) return "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+        if (lower.endsWith(".doc")) return "application/msword";
+        if (lower.endsWith(".xlsx")) return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+        if (lower.endsWith(".xls")) return "application/vnd.ms-excel";
+        if (lower.endsWith(".csv")) return "text/csv; charset=UTF-8";
+        if (lower.endsWith(".html") || lower.endsWith(".htm")) return "text/html; charset=UTF-8";
+        if (lower.endsWith(".md")) return "text/markdown; charset=UTF-8";
+        if (lower.endsWith(".json")) return "application/json; charset=UTF-8";
+        if (lower.endsWith(".txt") || lower.endsWith(".log")) return "text/plain; charset=UTF-8";
+        return "application/octet-stream";
+    }
+
+    private static String detectPluginAssetMime(String fileName) {
+        String lower = fileName.toLowerCase(Locale.ROOT);
+        if (lower.endsWith(".js") || lower.endsWith(".mjs")) return "application/javascript; charset=UTF-8";
+        if (lower.endsWith(".css")) return "text/css; charset=UTF-8";
+        if (lower.endsWith(".json")) return "application/json; charset=UTF-8";
+        if (lower.endsWith(".svg")) return "image/svg+xml";
+        if (lower.endsWith(".png")) return "image/png";
+        if (lower.endsWith(".html")) return "text/html; charset=UTF-8";
+        return "text/plain; charset=UTF-8";
+    }
+
+    private static HttpRequest stripApiPrefix(HttpRequest req) {
+        String stripped = req.path.substring("/api".length());
+        if (stripped.isEmpty()) {
+            stripped = "/";
+        }
+        return new HttpRequest(req.method, stripped, req.query, req.headers, req.body);
+    }
+
+    private void serveStaticWebAsset(OutputStream out, HttpRequest req, InetAddress clientAddress) throws IOException {
+        Path root = this.webRootDir;
+        if (root == null) {
+            writeJsonError(out, 404, "Not Found", "Web UI bundle not configured");
+            return;
+        }
+        Path realRoot = root.toRealPath();
+        String rawPath = req == null ? "/" : req.path;
+        String decodedPath;
+        try {
+            decodedPath = URLDecoder.decode(rawPath == null ? "/" : rawPath, "UTF-8");
+        } catch (IllegalArgumentException ex) {
+            writeJsonError(out, 400, "Bad Request", "Malformed request path");
+            return;
+        }
+        String rel = "/".equals(decodedPath) || decodedPath.isEmpty() ? "index.html" : decodedPath;
+        while (rel.startsWith("/")) {
+            rel = rel.substring(1);
+        }
+        Path candidate = realRoot.resolve(rel).normalize();
+        if (!candidate.startsWith(realRoot) || !Files.isRegularFile(candidate)) {
+            candidate = realRoot.resolve("index.html").normalize();
+            if (!Files.isRegularFile(candidate)) {
+                writeJsonError(out, 404, "Not Found", "Web UI index.html not found");
+                return;
+            }
+        }
+        Path realCandidate = candidate.toRealPath();
+        if (!realCandidate.startsWith(realRoot)) {
+            writeJsonError(out, 403, "Forbidden", "Blocked path escape outside web root");
+            return;
+        }
+        byte[] bytes = Files.readAllBytes(realCandidate);
+        Path fileNamePath = realCandidate.getFileName();
+        String name = fileNamePath == null ? "" : fileNamePath.toString().toLowerCase(Locale.ROOT);
+        if ("index.html".equals(name)) {
+            String html = new String(bytes, StandardCharsets.UTF_8);
+            Map<String, Object> bootstrap = new LinkedHashMap<String, Object>();
+            bootstrap.put("baseUrl", "/api");
+            String fetchSite = req == null ? null : req.headers.get("sec-fetch-site");
+            boolean crossSite = fetchSite != null && "cross-site".equalsIgnoreCase(fetchSite.trim());
+            if (authToken != null && !crossSite && clientAddress != null && clientAddress.isLoopbackAddress()) {
+                bootstrap.put("token", authToken);
+            }
+            String script = "<script>window.__AI4J_BOOTSTRAP__=" + CliJson.toJson(bootstrap) + ";</script>";
+            int headClose = html.toLowerCase(Locale.ROOT).indexOf("</head>");
+            String patched = headClose >= 0
+                    ? html.substring(0, headClose) + script + html.substring(headClose)
+                    : script + html;
+            writeRawBytesResponse(out, 200, "OK", "text/html; charset=UTF-8", patched.getBytes(StandardCharsets.UTF_8));
+            return;
+        }
+        writeRawBytesResponse(out, 200, "OK", guessContentType(name), bytes);
+    }
+
+    private static String guessContentType(String fileName) {
+        if (fileName.endsWith(".js") || fileName.endsWith(".mjs")) {
+            return "application/javascript; charset=UTF-8";
+        }
+        if (fileName.endsWith(".css")) {
+            return "text/css; charset=UTF-8";
+        }
+        if (fileName.endsWith(".html") || fileName.endsWith(".htm")) {
+            return "text/html; charset=UTF-8";
+        }
+        if (fileName.endsWith(".json")) {
+            return "application/json; charset=UTF-8";
+        }
+        if (fileName.endsWith(".svg")) {
+            return "image/svg+xml";
+        }
+        if (fileName.endsWith(".png")) {
+            return "image/png";
+        }
+        if (fileName.endsWith(".jpg") || fileName.endsWith(".jpeg")) {
+            return "image/jpeg";
+        }
+        if (fileName.endsWith(".ico")) {
+            return "image/x-icon";
+        }
+        if (fileName.endsWith(".woff2")) {
+            return "font/woff2";
+        }
+        return "application/octet-stream";
+    }
+
+    private static Path resolveDefaultWebRootDir(Path workspace) {
+        List<Path> candidates = new ArrayList<Path>();
+        if (workspace != null) {
+            candidates.add(workspace.resolve("ai4j-desktop").resolve("dist"));
+            Path parent = workspace.getParent();
+            if (parent != null) {
+                candidates.add(parent.resolve("ai4j-desktop").resolve("dist"));
+            }
+        }
+        Path cwd = Paths.get(".").toAbsolutePath().normalize();
+        candidates.add(cwd.resolve("ai4j-desktop").resolve("dist"));
+        String home = System.getProperty("user.home");
+        if (!isBlank(home)) {
+            candidates.add(Paths.get(home).resolve(".ai4j").resolve("desktop"));
+        }
+        for (Path candidate : candidates) {
+            Path normalized = candidate.toAbsolutePath().normalize();
+            if (Files.isRegularFile(normalized.resolve("index.html"))) {
+                return normalized;
+            }
+        }
+        return null;
+    }
+
+    private boolean isAllowedHostHeader(HttpRequest req) {
+        String hostHeader = req == null ? null : req.headers.get("host");
+        if (isBlank(hostHeader)) {
+            return true;
+        }
+        String normalized = hostHeader.trim().toLowerCase(Locale.ROOT);
+        String hostOnly;
+        if (normalized.startsWith("[")) {
+            int close = normalized.indexOf(']');
+            hostOnly = close > 0 ? normalized.substring(0, close + 1) : normalized;
+        } else {
+            int colon = normalized.indexOf(':');
+            hostOnly = colon > 0 ? normalized.substring(0, colon) : normalized;
+        }
+        return mobileRemoteAccessService.isHostAllowed(hostOnly, this.host);
+    }
+
+    private void appendCorsHeaders(StringBuilder headers, String requestOrigin) {
+        if (!allowCors) {
+            return;
+        }
+        String allowed = resolveAllowedCorsOrigin(requestOrigin);
+        if (allowed != null) {
+            headers.append("Access-Control-Allow-Origin: ").append(allowed).append("\r\n");
+            headers.append("Vary: Origin\r\n");
+        }
+        headers.append("Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n");
+        headers.append("Access-Control-Allow-Headers: Content-Type, Authorization, X-AI4J-Token, X-AI4J-Workspace\r\n");
+    }
+
+    private String resolveAllowedCorsOrigin(String origin) {
+        if (isBlank(origin)) {
+            return null;
+        }
+        String trimmed = origin.trim();
+        return mobileRemoteAccessService.isOriginAllowed(trimmed, this.host) ? trimmed : null;
+    }
+
+    private static String canonicalWorkspaceKey(Path path) {
+        String s = path.toAbsolutePath().normalize().toString();
+        String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+        return os.contains("win") ? s.toLowerCase(Locale.ROOT) : s;
+    }
+
+    @Override
+    public void close() {
+        if (!closed.compareAndSet(false, true)) {
+            return;
+        }
+        running.set(false);
+        FleetEdgeWorkerRunner edge = this.fleetEdgeRunner;
+        if (edge != null) {
+            this.fleetEdgeRunner = null;
+            edge.close();
+        }
+        try {
+            channelLongConnectionManager.close();
+        } catch (Exception ignored) {
+        }
+        deleteOwnDaemonInfoFile();
+        ServerSocket sock = this.serverSocket;
+        if (sock != null) {
+            try {
+                sock.close();
+            } catch (IOException ignored) {
+            }
+        }
+        for (SseClient client : new ArrayList<SseClient>(sseClients)) {
+            client.close();
+        }
+        sseClients.clear();
+        for (TuiBridgeService service : workspaces.values()) {
+            try {
+                service.close();
+            } catch (Exception ignored) {
+            }
+        }
+        workspaces.clear();
+        sharedPluginManager.close();
+        io.github.lnyocly.ai4j.cli.mcp.CliSharedMcpGateway.getGlobal().closeAll();
+        heartbeatScheduler.shutdownNow();
+        workerPool.shutdownNow();
+    }
+
+    private void handleInboundChannelLongConnectionMessage(ChannelInboundMessage message) {
+        if (message == null || isBlank(message.getText())) {
+            return;
+        }
+        try {
+            TuiBridgeService defaultService = workspaces.get(canonicalWorkspaceKey(defaultWorkspace));
+            if (defaultService != null) {
+                defaultService.getHarnessAmbientDaemon().getDreamEngine().captureExternalChannelMessage(
+                        message.getChannelId(),
+                        message.getSenderId(),
+                        message.getText(),
+                        io.github.lnyocly.ai4j.ambient.memory.TrustLevel.EXTERNAL_UNTRUSTED
+                );
+            }
+        } catch (RuntimeException ex) {
+            // Keep inbound IM receiver resilient if default workspace memory capture fails
+            if (Boolean.getBoolean("ai4j.debug")) {
+                ex.printStackTrace(System.err);
+            }
+        }
+    }
+
+    private void broadcastPluginsUpdatedToOtherWorkspaces(TuiBridgeService origin) {
+        for (TuiBridgeService ws : workspaces.values()) {
+            if (ws != origin) {
+                ws.notifyPluginsUpdated();
+            }
+        }
+    }
+
+    public static String generateToken() {
+        return UUID.randomUUID().toString().replace("-", "");
+    }
+
+    public static Path resolveBuiltinDefaultWorkspace() {
+        String home = System.getProperty("user.home");
+        if (isBlank(home)) {
+            return Paths.get(".").toAbsolutePath().normalize();
+        }
+        return Paths.get(home).resolve(".ai4j").resolve("workspaces").resolve("default").toAbsolutePath().normalize();
+    }
+
+    public static Path ensureBuiltinDefaultWorkspace() {
+        Path dir = resolveBuiltinDefaultWorkspace();
+        try {
+            Files.createDirectories(dir);
+        } catch (IOException ignored) {
+        }
+        return dir;
+    }
+
+    public static Path defaultDaemonInfoPath() {
+        String home = System.getProperty("user.home");
+        if (isBlank(home)) {
+            return null;
+        }
+        return Paths.get(home).resolve(".ai4j").resolve("daemon.json");
+    }
+
+    private static void closeQuietly(Socket socket) {
+        if (socket != null) {
+            try {
+                socket.close();
+            } catch (IOException ignored) {
+            }
+        }
+    }
+
+    private static String safeMessage(Throwable ex) {
+        if (ex == null) {
+            return "unknown error";
+        }
+        String msg = ex.getMessage();
+        return isBlank(msg) ? ex.getClass().getSimpleName() : msg.trim();
+    }
+
+    private static String trimToNull(String value) {
+        return isBlank(value) ? null : value.trim();
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.trim().isEmpty();
+    }
+
+    private static final class HttpRequest {
+        final String method;
+        final String path;
+        final Map<String, String> query;
+        final Map<String, String> headers;
+        final byte[] body;
+
+        HttpRequest(String method,
+                    String path,
+                    Map<String, String> query,
+                    Map<String, String> headers,
+                    byte[] body) {
+            this.method = method;
+            this.path = path;
+            this.query = query;
+            this.headers = headers;
+            this.body = body;
+        }
+    }
+
+    private static final class SseClient {
+        private final Socket socket;
+        private final OutputStream out;
+        private final Object writeLock = new Object();
+        private final AtomicBoolean closed = new AtomicBoolean(false);
+
+        SseClient(Socket socket, OutputStream out) {
+            this.socket = socket;
+            this.out = out;
+        }
+
+        boolean isClosed() {
+            return closed.get() || socket.isClosed();
+        }
+
+        boolean writeRaw(String text) {
+            if (isClosed()) {
+                return false;
+            }
+            synchronized (writeLock) {
+                try {
+                    out.write(text.getBytes(StandardCharsets.UTF_8));
+                    out.flush();
+                    return true;
+                } catch (IOException ex) {
+                    close();
+                    return false;
+                }
+            }
+        }
+
+        boolean sendEvent(String eventName, Object data) {
+            return sendEvent(0L, eventName, data);
+        }
+
+        boolean sendEvent(long id, String eventName, Object data) {
+            String json = CliJson.toJson(data);
+            StringBuilder frame = new StringBuilder();
+            if (id > 0L) {
+                frame.append("id: ").append(id).append('\n');
+            }
+            frame.append("event: ").append(eventName).append("\ndata: ").append(json).append("\n\n");
+            return writeRaw(frame.toString());
+        }
+
+        boolean sendComment(String comment) {
+            return writeRaw(": " + comment + "\n\n");
+        }
+
+        void close() {
+            if (closed.compareAndSet(false, true)) {
+                closeQuietly(socket);
+            }
+        }
+    }
+
+    private static final class DaemonThreadFactory implements ThreadFactory {
+        private final String prefix;
+        private final AtomicInteger counter = new AtomicInteger(1);
+
+        DaemonThreadFactory(String prefix) {
+            this.prefix = prefix;
+        }
+
+        @Override
+        public Thread newThread(Runnable runnable) {
+            Thread thread = new Thread(runnable, prefix + "-" + counter.getAndIncrement());
+            thread.setDaemon(true);
+            return thread;
+        }
+    }
+}
