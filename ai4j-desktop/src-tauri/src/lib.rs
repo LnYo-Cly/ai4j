@@ -1,0 +1,487 @@
+use std::env;
+use std::io::{Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use serde::Serialize;
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Manager, RunEvent, State};
+
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
+
+#[cfg(target_os = "windows")]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+const HEALTH_POLL_TIMEOUT: Duration = Duration::from_secs(6);
+const HEALTH_POLL_INTERVAL: Duration = Duration::from_millis(200);
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DaemonInfo {
+    pub url: String,
+    pub port: u16,
+    pub running: bool,
+    pub bundled_jre: bool,
+}
+
+struct DaemonInner {
+    child: Option<Child>,
+    port: u16,
+    bundled_jre: bool,
+}
+
+impl Default for DaemonInner {
+    fn default() -> Self {
+        Self {
+            child: None,
+            port: 0,
+            bundled_jre: false,
+        }
+    }
+}
+
+pub struct DaemonProcessState {
+    inner: Mutex<DaemonInner>,
+}
+
+impl DaemonProcessState {
+    pub fn new() -> Self {
+        Self {
+            inner: Mutex::new(DaemonInner::default()),
+        }
+    }
+
+    pub fn start(&self, app: &AppHandle) -> Result<DaemonInfo, String> {
+        self.stop();
+
+        let port = pick_daemon_port()?;
+        let (java_path, bundled_jre) = resolve_java_binary(app)
+            .ok_or_else(|| "Unable to locate bundled JRE or system Java executable".to_string())?;
+        let jar_path = resolve_cli_jar(app)
+            .ok_or_else(|| "Unable to locate runtime/ai4j-cli.jar or AI4J_CLI_JAR".to_string())?;
+
+        let mut cmd = Command::new(&java_path);
+        cmd.arg("-Dfile.encoding=UTF-8")
+            .arg("-jar")
+            .arg(&jar_path)
+            .arg("serve")
+            .arg("--host")
+            .arg("127.0.0.1")
+            .arg("--port")
+            .arg(port.to_string());
+
+        // Bind strictly to 127.0.0.1; allow passwordless local desktop access unless a token is explicitly configured.
+        if env::var("AI4J_SERVE_TOKEN")
+            .map(|v| v.trim().is_empty())
+            .unwrap_or(true)
+        {
+            cmd.arg("--no-auth");
+        }
+
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+
+        #[cfg(target_os = "windows")]
+        {
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+
+        let child = cmd.spawn().map_err(|err| {
+            format!(
+                "Failed to spawn AI4J local engine ({} -jar {}): {}",
+                java_path.display(),
+                jar_path.display(),
+                err
+            )
+        })?;
+
+        {
+            let mut guard = self
+                .inner
+                .lock()
+                .map_err(|_| "Daemon state lock poisoned".to_string())?;
+            guard.child = Some(child);
+            guard.port = port;
+            guard.bundled_jre = bundled_jre;
+        }
+
+        let healthy = self.wait_for_health(port, HEALTH_POLL_TIMEOUT);
+        let running = healthy || self.is_child_alive();
+
+        Ok(DaemonInfo {
+            url: format!("http://127.0.0.1:{}", port),
+            port,
+            running,
+            bundled_jre,
+        })
+    }
+
+    pub fn restart(&self, app: &AppHandle) -> Result<DaemonInfo, String> {
+        self.stop();
+        self.start(app)
+    }
+
+    pub fn stop(&self) {
+        if let Ok(mut guard) = self.inner.lock() {
+            if let Some(mut child) = guard.child.take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+    }
+
+    pub fn info(&self) -> DaemonInfo {
+        let mut guard = match self.inner.lock() {
+            Ok(g) => g,
+            Err(_) => {
+                return DaemonInfo {
+                    url: String::new(),
+                    port: 0,
+                    running: false,
+                    bundled_jre: false,
+                };
+            }
+        };
+
+        let running = match guard.child.as_mut() {
+            Some(child) => match child.try_wait() {
+                Ok(None) => true,
+                Ok(Some(_)) => {
+                    guard.child = None;
+                    false
+                }
+                Err(_) => false,
+            },
+            None => false,
+        };
+
+        let url = if guard.port > 0 {
+            format!("http://127.0.0.1:{}", guard.port)
+        } else {
+            String::new()
+        };
+
+        DaemonInfo {
+            url,
+            port: guard.port,
+            running,
+            bundled_jre: guard.bundled_jre,
+        }
+    }
+
+    fn is_child_alive(&self) -> bool {
+        if let Ok(mut guard) = self.inner.lock() {
+            if let Some(child) = guard.child.as_mut() {
+                return matches!(child.try_wait(), Ok(None));
+            }
+        }
+        false
+    }
+
+    fn wait_for_health(&self, port: u16, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        while Instant::now() < deadline {
+            if !self.is_child_alive() {
+                return false;
+            }
+            if probe_health_endpoint(port) {
+                return true;
+            }
+            std::thread::sleep(HEALTH_POLL_INTERVAL);
+        }
+        false
+    }
+}
+
+impl Default for DaemonProcessState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+fn pick_daemon_port() -> Result<u16, String> {
+    if let Ok(raw) = env::var("AI4J_DAEMON_PORT") {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            let parsed = trimmed
+                .parse::<u16>()
+                .map_err(|_| format!("Invalid AI4J_DAEMON_PORT value: {}", trimmed))?;
+            if parsed > 0 {
+                return Ok(parsed);
+            }
+        }
+    }
+
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .map_err(|err| format!("Failed to allocate ephemeral loopback port: {}", err))?;
+    let port = listener
+        .local_addr()
+        .map_err(|err| format!("Failed to read allocated port: {}", err))?
+        .port();
+    drop(listener);
+    Ok(port)
+}
+
+fn probe_health_endpoint(port: u16) -> bool {
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let mut stream = match TcpStream::connect_timeout(&addr, Duration::from_millis(300)) {
+        Ok(s) => s,
+        Err(_) => return false,
+    };
+
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
+
+    let request = format!(
+        "GET /health HTTP/1.1\r\nHost: 127.0.0.1:{}\r\nConnection: close\r\n\r\n",
+        port
+    );
+    if stream.write_all(request.as_bytes()).is_err() {
+        return false;
+    }
+
+    let mut buf = [0u8; 256];
+    match stream.read(&mut buf) {
+        Ok(n) if n > 0 => {
+            let head = String::from_utf8_lossy(&buf[..n]);
+            head.starts_with("HTTP/1.1 200") || head.starts_with("HTTP/1.0 200")
+        }
+        _ => false,
+    }
+}
+
+fn java_executable_name() -> &'static str {
+    #[cfg(target_os = "windows")]
+    {
+        "java.exe"
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        "java"
+    }
+}
+
+fn user_home_dir() -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        env::var_os("USERPROFILE")
+            .map(PathBuf::from)
+            .or_else(|| env::var_os("HOME").map(PathBuf::from))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        env::var_os("HOME").map(PathBuf::from)
+    }
+}
+
+fn resolve_java_binary(app: &AppHandle) -> Option<(PathBuf, bool)> {
+    let bin_name = java_executable_name();
+
+    // 1. Bundled jlink JRE inside Tauri app resources (zero host Java dependency)
+    if let Ok(resource_dir) = app.path().resource_dir() {
+        let candidate = resource_dir
+            .join("runtime")
+            .join("jre")
+            .join("bin")
+            .join(bin_name);
+        if candidate.is_file() {
+            return Some((candidate, true));
+        }
+    }
+
+    // Dev fallback: src-tauri/runtime/jre next to executable or working directory
+    if let Ok(cwd) = env::current_dir() {
+        for base in [cwd.join("runtime"), cwd.join("src-tauri").join("runtime")] {
+            let candidate = base.join("jre").join("bin").join(bin_name);
+            if candidate.is_file() {
+                return Some((candidate, true));
+            }
+        }
+    }
+
+    // 2. Cached portable JRE installed by install.sh / install.ps1 (~/.ai4j/runtime/jre)
+    if let Some(home) = user_home_dir() {
+        let candidate = home
+            .join(".ai4j")
+            .join("runtime")
+            .join("jre")
+            .join("bin")
+            .join(bin_name);
+        if candidate.is_file() {
+            return Some((candidate, true));
+        }
+    }
+
+    // 3. JAVA_HOME
+    if let Ok(java_home) = env::var("JAVA_HOME") {
+        let candidate = Path::new(&java_home).join("bin").join(bin_name);
+        if candidate.is_file() {
+            return Some((candidate, false));
+        }
+    }
+
+    // 4. PATH lookup
+    Some((PathBuf::from(bin_name), false))
+}
+
+fn resolve_cli_jar(app: &AppHandle) -> Option<PathBuf> {
+    // 1. Explicit override via environment variable
+    if let Ok(explicit) = env::var("AI4J_CLI_JAR") {
+        let candidate = PathBuf::from(explicit.trim());
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+
+    // 2. Bundled runtime/ai4j-cli.jar inside Tauri resources
+    if let Ok(resource_dir) = app.path().resource_dir() {
+        let candidate = resource_dir.join("runtime").join("ai4j-cli.jar");
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+
+    // 3. Dev fallback relative to current working directory
+    if let Ok(cwd) = env::current_dir() {
+        for candidate in [
+            cwd.join("runtime").join("ai4j-cli.jar"),
+            cwd.join("src-tauri").join("runtime").join("ai4j-cli.jar"),
+        ] {
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+
+    // 4. User-level installation (~/.ai4j/runtime/ai4j-cli.jar)
+    if let Some(home) = user_home_dir() {
+        let candidate = home.join(".ai4j").join("runtime").join("ai4j-cli.jar");
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+
+    None
+}
+
+fn focus_main_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+#[tauri::command]
+fn get_daemon_info(state: State<'_, DaemonProcessState>) -> DaemonInfo {
+    state.info()
+}
+
+#[tauri::command]
+fn restart_daemon(
+    app: AppHandle,
+    state: State<'_, DaemonProcessState>,
+) -> Result<DaemonInfo, String> {
+    state.restart(&app)
+}
+
+fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
+    let show_item = MenuItem::with_id(app, "show", "Show AI4J Studio", true, None::<&str>)?;
+    let restart_item = MenuItem::with_id(
+        app,
+        "restart",
+        "Restart Local Engine",
+        true,
+        None::<&str>,
+    )?;
+    let quit_item = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&show_item, &restart_item, &quit_item])?;
+
+    let mut tray_builder = TrayIconBuilder::with_id("ai4j-studio-tray")
+        .tooltip("AI4J Studio")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "show" => focus_main_window(app),
+            "restart" => {
+                let app_clone = app.clone();
+                std::thread::spawn(move || {
+                    if let Some(state) = app_clone.try_state::<DaemonProcessState>() {
+                        if let Err(err) = state.restart(&app_clone) {
+                            eprintln!("[ai4j-studio] Failed to restart local engine: {}", err);
+                        }
+                    }
+                });
+            }
+            "quit" => {
+                if let Some(state) = app.try_state::<DaemonProcessState>() {
+                    state.stop();
+                }
+                app.exit(0);
+            }
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                focus_main_window(tray.app_handle());
+            }
+        });
+
+    if let Some(icon) = app.default_window_icon().cloned() {
+        tray_builder = tray_builder.icon(icon);
+    }
+
+    tray_builder.build(app)?;
+    Ok(())
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let app = tauri::Builder::default()
+        .manage(DaemonProcessState::new())
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            focus_main_window(app);
+        }))
+        .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .invoke_handler(tauri::generate_handler![get_daemon_info, restart_daemon])
+        .setup(|app| {
+            setup_tray(app)?;
+
+            let app_handle = app.handle().clone();
+            std::thread::spawn(move || {
+                if let Some(state) = app_handle.try_state::<DaemonProcessState>() {
+                    if let Err(err) = state.start(&app_handle) {
+                        eprintln!(
+                            "[ai4j-studio] Local engine auto-start skipped or failed: {}",
+                            err
+                        );
+                    }
+                }
+            });
+
+            Ok(())
+        })
+        .build(tauri::generate_context!())
+        .expect("error while building AI4J Studio Tauri application");
+
+    app.run(|app_handle, event| match event {
+        RunEvent::ExitRequested { .. } | RunEvent::Exit => {
+            if let Some(state) = app_handle.try_state::<DaemonProcessState>() {
+                state.stop();
+            }
+        }
+        _ => {}
+    });
+}

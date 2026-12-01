@@ -1,0 +1,66 @@
+import i18n from "i18next"
+import { initReactI18next } from "react-i18next"
+import { en } from "./locales/en"
+import { zhCN } from "./locales/zh-CN"
+
+export type AppLocale = "zh-CN" | "en"
+
+const STORAGE_KEY = "ai4j-desktop-lang"
+
+function detectInitialLocale(): AppLocale {
+  try {
+    const saved = window.localStorage.getItem(STORAGE_KEY)
+    if (saved === "zh-CN" || saved === "en") return saved
+    const navLang = (window.navigator.language || "").toLowerCase()
+    if (navLang.startsWith("en")) return "en"
+  } catch {
+    // ignore storage errors
+  }
+  return "zh-CN"
+}
+
+const initialLocale = typeof window !== "undefined" ? detectInitialLocale() : "zh-CN"
+
+void i18n.use(initReactI18next).init({
+  resources: {
+    "zh-CN": { translation: zhCN },
+    en: { translation: en },
+  },
+  lng: initialLocale,
+  fallbackLng: "zh-CN",
+  interpolation: {
+    escapeValue: false,
+  },
+})
+
+if (typeof document !== "undefined") {
+  document.documentElement.lang = initialLocale
+}
+
+i18n.on("languageChanged", (lng) => {
+  const normalized: AppLocale = lng.startsWith("en") ? "en" : "zh-CN"
+  if (typeof document !== "undefined") {
+    document.documentElement.lang = normalized
+  }
+  try {
+    window.localStorage.setItem(STORAGE_KEY, normalized)
+  } catch {
+    // ignore
+  }
+})
+
+export function getAppLocale(): AppLocale {
+  return i18n.language?.startsWith("en") ? "en" : "zh-CN"
+}
+
+export function setAppLanguage(locale: AppLocale) {
+  void i18n.changeLanguage(locale)
+}
+
+export function toggleAppLanguage(): AppLocale {
+  const next: AppLocale = getAppLocale() === "zh-CN" ? "en" : "zh-CN"
+  void i18n.changeLanguage(next)
+  return next
+}
+
+export default i18n

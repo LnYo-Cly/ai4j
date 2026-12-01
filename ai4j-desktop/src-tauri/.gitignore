@@ -1,0 +1,4 @@
+/target
+/gen
+/runtime/jre/
+/runtime/*.jar

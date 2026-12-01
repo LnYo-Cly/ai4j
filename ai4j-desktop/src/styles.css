@@ -1,0 +1,516 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    color-scheme: light;
+    font-family:
+      "Inter",
+      -apple-system,
+      BlinkMacSystemFont,
+      "PingFang SC",
+      "Hiragino Sans GB",
+      "Microsoft YaHei UI",
+      "Segoe UI",
+      sans-serif;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  .dark {
+    color-scheme: dark;
+  }
+
+  .dark * {
+    scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+  }
+
+  .dark *::-webkit-scrollbar-thumb {
+    background-color: rgba(255, 255, 255, 0.14);
+  }
+
+  .dark *::-webkit-scrollbar-thumb:hover {
+    background-color: rgba(255, 255, 255, 0.24);
+  }
+
+  code,
+  pre,
+  kbd,
+  .font-mono {
+    font-family:
+      "JetBrains Mono",
+      "Cascadia Code",
+      "Fira Code",
+      ui-monospace,
+      SFMono-Regular,
+      Menlo,
+      Consolas,
+      monospace;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(161, 161, 170, 0.35) transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background-color: rgba(161, 161, 170, 0.35);
+    border-radius: 999px;
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: rgba(113, 113, 122, 0.55);
+  }
+}
+
+/* AI Elements-style smooth text Shimmer sweep */
+@keyframes ai4j-shimmer {
+  0% {
+    background-position: 120% center;
+  }
+  100% {
+    background-position: -120% center;
+  }
+}
+
+.ai4j-shimmer {
+  background-image: linear-gradient(
+    90deg,
+    #71717a 0%,
+    #71717a 36%,
+    #18181b 50%,
+    #71717a 64%,
+    #71717a 100%
+  );
+  background-size: 240% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  animation: ai4j-shimmer var(--shimmer-duration, 2s) linear infinite;
+}
+
+.dark .ai4j-shimmer {
+  background-image: linear-gradient(
+    90deg,
+    #71717a 0%,
+    #71717a 36%,
+    #fafafa 50%,
+    #71717a 64%,
+    #71717a 100%
+  );
+}
+
+.ai4j-shimmer-blue {
+  background-image: linear-gradient(
+    90deg,
+    #2563eb 0%,
+    #2563eb 34%,
+    #93c5fd 50%,
+    #2563eb 66%,
+    #2563eb 100%
+  );
+  background-size: 240% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  animation: ai4j-shimmer var(--shimmer-duration, 2.1s) linear infinite;
+}
+
+.dark .ai4j-shimmer-blue {
+  background-image: linear-gradient(
+    90deg,
+    #60a5fa 0%,
+    #60a5fa 34%,
+    #eff6ff 50%,
+    #60a5fa 66%,
+    #60a5fa 100%
+  );
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ai4j-shimmer,
+  .ai4j-shimmer-blue {
+    animation: none;
+    background-image: none;
+    color: inherit;
+    -webkit-background-clip: initial;
+    background-clip: initial;
+  }
+}
+
+/* Soft Scroll-Fade Edge Masks (theme-agnostic via CSS mask-image) */
+.ai4j-scroll-fade-y {
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 14px,
+    #000 calc(100% - 18px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 14px,
+    #000 calc(100% - 18px),
+    transparent 100%
+  );
+}
+
+.ai4j-scroll-fade-t {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 16px, #000 100%);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 16px, #000 100%);
+}
+
+.ai4j-scroll-fade-b {
+  -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 18px), transparent 100%);
+  mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 18px), transparent 100%);
+}
+
+.ai4j-scroll-fade-x {
+  -webkit-mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 14px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 0, #000 calc(100% - 14px), transparent 100%);
+}
+
+/* Clean Markdown Typography (Vercel AI Elements / ChatGPT / DeepSeek Harness style) */
+.ai4j-prose {
+  font-size: 14px;
+  line-height: 1.72;
+  color: inherit;
+}
+
+.ai4j-prose p {
+  margin: 0.45em 0;
+}
+
+.ai4j-prose p:first-child {
+  margin-top: 0;
+}
+
+.ai4j-prose p:last-child {
+  margin-bottom: 0;
+}
+
+.ai4j-prose h1,
+.ai4j-prose h2,
+.ai4j-prose h3,
+.ai4j-prose h4 {
+  font-weight: 600;
+  line-height: 1.35;
+  margin-top: 1.15em;
+  margin-bottom: 0.45em;
+  letter-spacing: -0.015em;
+}
+
+.ai4j-prose h1 {
+  font-size: 1.25rem;
+}
+
+.ai4j-prose h2 {
+  font-size: 1.1rem;
+}
+
+.ai4j-prose h3 {
+  font-size: 0.98rem;
+}
+
+.ai4j-prose ul,
+.ai4j-prose ol {
+  margin: 0.5em 0;
+  padding-left: 1.45em;
+}
+
+.ai4j-prose ul {
+  list-style-type: disc;
+}
+
+.ai4j-prose ol {
+  list-style-type: decimal;
+}
+
+.ai4j-prose li {
+  margin: 0.22em 0;
+}
+
+.ai4j-prose blockquote {
+  margin: 0.65em 0;
+  padding: 0.15em 0.9em;
+  border-left: 3px solid #d4d4d8;
+  color: #71717a;
+}
+
+.dark .ai4j-prose blockquote {
+  border-left-color: #3f3f46;
+  color: #a1a1aa;
+}
+
+.ai4j-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.ai4j-prose thead tr {
+  background: #f4f5f7;
+}
+
+.dark .ai4j-prose thead tr {
+  background: #18181b;
+}
+
+.ai4j-prose th,
+.ai4j-prose td {
+  border-bottom: 1px solid #eceef2;
+  border-right: 1px solid #eceef2;
+  padding: 10px 14px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.ai4j-prose th:last-child,
+.ai4j-prose td:last-child {
+  border-right: 0;
+}
+
+.ai4j-prose tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.dark .ai4j-prose th,
+.dark .ai4j-prose td {
+  border-color: rgba(39, 39, 42, 0.85);
+}
+
+.ai4j-prose th {
+  font-weight: 500;
+  color: #52525b;
+  white-space: nowrap;
+}
+
+.dark .ai4j-prose th {
+  color: #a1a1aa;
+}
+
+.ai4j-prose tbody tr:hover td {
+  background: rgba(244, 244, 245, 0.45);
+}
+
+.dark .ai4j-prose tbody tr:hover td {
+  background: rgba(39, 39, 42, 0.3);
+}
+
+.ai4j-prose hr {
+  border: 0;
+  border-top: 1px solid #e4e4e7;
+  margin: 1em 0;
+}
+
+.dark .ai4j-prose hr {
+  border-top-color: #27272a;
+}
+
+.ai4j-prose a {
+  color: #2563eb;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.dark .ai4j-prose a {
+  color: #60a5fa;
+}
+
+/* Syntax Highlighting (GitHub Light / Dark harmonious tokens) */
+.hljs-comment,
+.hljs-quote {
+  color: #6e7781;
+  font-style: italic;
+}
+
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-subst {
+  color: #cf222e;
+}
+
+.hljs-string,
+.hljs-doctag,
+.hljs-regexp {
+  color: #0a3069;
+}
+
+.hljs-title,
+.hljs-section,
+.hljs-function .hljs-title {
+  color: #8250df;
+}
+
+.hljs-number,
+.hljs-literal,
+.hljs-variable,
+.hljs-template-variable,
+.hljs-attr {
+  color: #0550ae;
+}
+
+.hljs-type,
+.hljs-built_in,
+.hljs-class .hljs-title {
+  color: #953800;
+}
+
+.dark .hljs-comment,
+.dark .hljs-quote {
+  color: #8b949e;
+}
+
+.dark .hljs-keyword,
+.dark .hljs-selector-tag,
+.dark .hljs-subst {
+  color: #ff7b72;
+}
+
+.dark .hljs-string,
+.dark .hljs-doctag,
+.dark .hljs-regexp {
+  color: #a5d6ff;
+}
+
+.dark .hljs-title,
+.dark .hljs-section,
+.dark .hljs-function .hljs-title {
+  color: #d2a8ff;
+}
+
+.dark .hljs-number,
+.dark .hljs-literal,
+.dark .hljs-variable,
+.dark .hljs-template-variable,
+.dark .hljs-attr {
+  color: #79c0ff;
+}
+
+.dark .hljs-type,
+.dark .hljs-built_in,
+.dark .hljs-class .hljs-title {
+  color: #ffa657;
+}
+
+/* Pele Mermaid SVG Theme Variables (zero-re-render Light/Dark adaptive palette) */
+.ai4j-pele,
+.ai4j-pele .pele {
+  --pele-bg: #ffffff;
+  --pele-fg: #18181b;
+  --pele-muted: #71717a;
+  --pele-line: #52525b;
+  --pele-surface: #f8fafc;
+  --pele-surface-alt: #f1f5f9;
+  --pele-border: #d4d4d8;
+  --pele-accent: #2563eb;
+  --pele-font:
+    "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB",
+    "Microsoft YaHei UI", "Segoe UI", sans-serif;
+  --pele-radius: 8px;
+  --pele-series-1: #2563eb;
+  --pele-series-2: #0891b2;
+  --pele-series-3: #10b981;
+  --pele-series-4: #f59e0b;
+  --pele-series-5: #8b5cf6;
+  --pele-series-6: #ec4899;
+  --pele-series-7: #6366f1;
+  --pele-series-8: #14b8a6;
+}
+
+.dark .ai4j-pele,
+.dark .ai4j-pele .pele {
+  --pele-bg: #161619;
+  --pele-fg: #e4e4e7;
+  --pele-muted: #a1a1aa;
+  --pele-line: #71717a;
+  --pele-surface: #1c1c20;
+  --pele-surface-alt: #242429;
+  --pele-border: #32323a;
+  --pele-accent: #60a5fa;
+  --pele-series-1: #60a5fa;
+  --pele-series-2: #22d3ee;
+  --pele-series-3: #34d399;
+  --pele-series-4: #fbbf24;
+  --pele-series-5: #a78bfa;
+  --pele-series-6: #f472b6;
+  --pele-series-7: #818cf8;
+  --pele-series-8: #2dd4bf;
+}
+
+.ai4j-pele svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.ai4j-pele-fullscreen svg {
+  width: 100%;
+  height: 100%;
+  max-height: 100%;
+}
+
+/* Crisp Radix Popover / Dropdown / Dialog / Tooltip Micro-Animations */
+@keyframes ai4j-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-2px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes ai4j-dialog-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -48%) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+@keyframes ai4j-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.ai4j-popover-anim {
+  animation: ai4j-pop-in 120ms cubic-bezier(0.16, 1, 0.3, 1);
+  transform-origin: var(--radix-popper-transform-origin, top center);
+}
+
+.ai4j-dialog-anim {
+  animation: ai4j-dialog-in 150ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.ai4j-fade-anim {
+  animation: ai4j-fade-in 130ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ai4j-popover-anim,
+  .ai4j-dialog-anim,
+  .ai4j-fade-anim {
+    animation: none;
+  }
+}

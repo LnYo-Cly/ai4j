@@ -1,0 +1,301 @@
+name: release-studio
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional release tag label for manual build'
+        required: false
+        default: 'v1.0.0-manual'
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-studio-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-core-cli:
+    name: build-core-cli
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      - name: Install upstream modules for ai4j-cli (Java 8 bytecode)
+        run: >
+          mvn -B -ntp -T 1C
+          -pl ai4j-cli -am
+          -DskipTests
+          -Djava.version=8
+          -Dmaven.compiler.source=8
+          -Dmaven.compiler.target=8
+          -Dspotbugs.skip=true
+          -Danimal.sniffer.skip=true
+          -Djacoco.skip=true
+          -Djapicmp.skip=true
+          -Dai4j.cli.assembly.skip=true
+          install
+
+      - name: Run ai4j-cli unit tests
+        run: >
+          mvn -B -ntp
+          -pl ai4j-cli
+          -DskipTests=false
+          -Djava.version=8
+          -Dmaven.compiler.source=8
+          -Dmaven.compiler.target=8
+          -Dai4j.cli.assembly.skip=true
+          test
+
+      - name: Package ai4j-cli shaded JAR
+        run: >
+          mvn -B -ntp
+          -pl ai4j-cli
+          -DskipTests
+          -Djava.version=8
+          -Dmaven.compiler.source=8
+          -Dmaven.compiler.target=8
+          -Dai4j.cli.assembly.skip=false
+          package
+
+      - name: Stage ai4j-cli.jar
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          SHADED_JAR="$(find ai4j-cli/target -maxdepth 1 -name 'ai4j-cli-*-jar-with-dependencies.jar' | sort | tail -n 1)"
+          if [[ -z "${SHADED_JAR}" || ! -f "${SHADED_JAR}" ]]; then
+            echo "ERROR: Shaded ai4j-cli JAR was not generated." >&2
+            exit 1
+          fi
+          cp "${SHADED_JAR}" dist/ai4j-cli.jar
+          ls -lh dist/ai4j-cli.jar
+
+      - name: Upload ai4j-cli.jar artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai4j-cli-jar
+          path: dist/ai4j-cli.jar
+          if-no-files-found: error
+
+  build-tui-binaries:
+    name: build-tui-binaries (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: linux-x64
+            ext: ''
+          - os: macos-latest
+            target: darwin-arm64
+            ext: ''
+          - os: windows-latest
+            target: windows-x64
+            ext: '.exe'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Install ai4j-tui dependencies
+        working-directory: ai4j-tui
+        run: bun install
+
+      - name: Compile standalone native ai4j-tui binary
+        working-directory: ai4j-tui
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p ../dist
+          bun build ./src/index.tsx --compile --outfile "../dist/ai4j-tui-${{ matrix.target }}${{ matrix.ext }}"
+          ls -lh "../dist/ai4j-tui-${{ matrix.target }}${{ matrix.ext }}"
+
+      - name: Upload native TUI artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai4j-tui-${{ matrix.target }}
+          path: dist/ai4j-tui-${{ matrix.target }}${{ matrix.ext }}
+          if-no-files-found: error
+
+  build-studio-desktop:
+    name: build-studio-desktop (${{ matrix.platform }})
+    needs:
+      - build-core-cli
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-14
+            platform: macos-arm64
+          - os: ubuntu-22.04
+            platform: linux-x64
+          - os: windows-latest
+            platform: windows-x64
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Linux Tauri system dependencies
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libssl-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev
+
+      - name: Setup JDK 17 for jlink
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust cargo build
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: ai4j-desktop/src-tauri
+
+      - name: Download ai4j-cli.jar into Tauri runtime resources
+        uses: actions/download-artifact@v4
+        with:
+          name: ai4j-cli-jar
+          path: ai4j-desktop/src-tauri/runtime
+
+      - name: Build slim jlink JRE (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/build-jlink-jre.sh --output ai4j-desktop/src-tauri/runtime/jre
+
+      - name: Build slim jlink JRE (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./scripts/build-jlink-jre.ps1 -OutputDir ai4j-desktop/src-tauri/runtime/jre
+
+      - name: Install AI4J Studio frontend dependencies
+        working-directory: ai4j-desktop
+        run: bun install
+
+      - name: Build AI4J Studio desktop installers with Tauri
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          projectPath: ai4j-desktop
+          includeUpdaterJson: true
+
+      - name: Stage desktop installers and generate platform checksums (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist-studio
+          find ai4j-desktop/src-tauri/target/release/bundle \
+            -type f \( -name '*.dmg' -o -name '*.AppImage' -o -name '*.deb' -o -name '*.rpm' -o -name '*.tar.gz' -o -name '*.sig' \) \
+            -exec cp -v {} dist-studio/ \;
+          if compgen -G "dist-studio/*" >/dev/null; then
+            (cd dist-studio && (sha256sum * 2>/dev/null || shasum -a 256 *) > "SHA256SUMS-${{ matrix.platform }}.txt")
+          fi
+
+      - name: Stage desktop installers and generate platform checksums (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path dist-studio -Force | Out-Null
+          Get-ChildItem -Path ai4j-desktop/src-tauri/target/release/bundle -Recurse -File |
+            Where-Object { $_.Extension -in @('.msi', '.exe', '.zip', '.sig') } |
+            ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination dist-studio/ -Force }
+          $files = Get-ChildItem -Path dist-studio -File
+          if ($files.Count -gt 0) {
+            $lines = foreach ($f in $files) {
+              $h = (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+              "$h  $($f.Name)"
+            }
+            Set-Content -LiteralPath "dist-studio/SHA256SUMS-${{ matrix.platform }}.txt" -Value $lines -Encoding Ascii
+          }
+
+      - name: Upload desktop bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: studio-desktop-${{ matrix.platform }}
+          path: dist-studio/*
+          if-no-files-found: warn
+
+  publish-release:
+    name: publish-release
+    needs:
+      - build-core-cli
+      - build-tui-binaries
+      - build-studio-desktop
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Download all built release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: Generate unified SHA256SUMS.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-artifacts
+          rm -f SHA256SUMS.txt SHA256SUMS-*.txt
+          find . -maxdepth 1 -type f ! -name 'SHA256SUMS.txt' -printf '%f\n' | sort | xargs sha256sum > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Upload consolidated release bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai4j-studio-release-assets
+          path: release-artifacts/*
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          draft: false
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          files: |
+            release-artifacts/*
