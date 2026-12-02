@@ -235,6 +235,16 @@ jobs:
           args: ${{ matrix.tauri_args }}
           includeUpdaterJson: false
 
+      - name: Verify the macOS app signature inside the DMG
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mount_dir=$(mktemp -d)
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount_dir" ai4j-desktop/src-tauri/target/release/bundle/dmg/*.dmg
+          trap 'hdiutil detach "$mount_dir"' EXIT
+          codesign --verify --deep --strict --verbose=2 "$mount_dir/AI4J Studio.app"
+
       - name: Stage desktop installers and generate platform checksums (Unix)
         if: runner.os != 'Windows'
         shell: bash

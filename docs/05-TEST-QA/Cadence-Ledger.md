@@ -184,3 +184,5 @@ Changes to the MiniMax audio adapter trigger `MinimaxAudioServiceTest`, RG-001 (
 ## AI4J Studio CI & Code-Health Gate verification
 
 2026-12-02: Added `.github/workflows/studio-ci.yml`, `scripts/check-code-health.mjs`, `scripts/code-health-baseline.json`, and `ai4j-desktop/ARCHITECTURE.md`; modularized `ai4j-desktop/src/App.tsx` (7,819 -> ~5,950 lines across 8 focused modules, all `<= 600` lines). Changes to `ai4j-desktop/`, `ai4j-tui/`, `ai4j-desktop/src-tauri/`, or `scripts/check-code-health.mjs` trigger `node scripts/check-code-health.mjs`, `bun run typecheck`, `bun run build`, `ai4j-tui` typecheck/tests, and `cargo check` / `cargo clippy` on the Tauri shell.
+
+Studio macOS release builds verify the app signature inside the finished DMG before publishing. Run this check for each installer produced by `release-studio.yml`.
