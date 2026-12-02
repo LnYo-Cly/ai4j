@@ -11,6 +11,7 @@ use serde::Serialize;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, RunEvent, State, WindowEvent};
+use tauri_plugin_dialog::{DialogExt, FilePath};
 
 mod updater;
 
@@ -701,6 +702,63 @@ fn window_start_dragging(window: tauri::WebviewWindow) -> Result<(), String> {
     window.start_dragging().map_err(|e| e.to_string())
 }
 
+fn resolve_picker_initial_dir(default_path: Option<&str>) -> Option<PathBuf> {
+    let trimmed = default_path.map(str::trim).filter(|s| !s.is_empty())?;
+    let candidate: PathBuf = PathBuf::from(trimmed).components().collect();
+    if candidate.is_dir() {
+        return Some(candidate);
+    }
+    candidate
+        .parent()
+        .filter(|p| p.is_dir())
+        .map(Path::to_path_buf)
+}
+
+fn picked_file_path_to_string(picked: FilePath) -> Option<String> {
+    picked
+        .into_path()
+        .ok()
+        .map(|p| normalize_windows_path(p).to_string_lossy().to_string())
+}
+
+#[tauri::command]
+async fn pick_folder(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    default_path: Option<String>,
+    title: Option<String>,
+) -> Result<Option<String>, String> {
+    let mut dialog = app.dialog().file().set_can_create_directories(true);
+
+    #[cfg(any(windows, target_os = "macos"))]
+    {
+        dialog = dialog.set_parent(&window);
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let _ = &window;
+    }
+
+    if let Some(t) = title.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        dialog = dialog.set_title(t);
+    }
+    if let Some(dir) = resolve_picker_initial_dir(default_path.as_deref()) {
+        dialog = dialog.set_directory(dir);
+    }
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    dialog.pick_folder(move |picked| {
+        let _ = tx.send(picked);
+    });
+
+    let picked = tauri::async_runtime::spawn_blocking(move || rx.recv())
+        .await
+        .map_err(|err| format!("Native folder picker task failed: {}", err))?
+        .map_err(|_| "Native folder picker channel closed unexpectedly".to_string())?;
+
+    Ok(picked.and_then(picked_file_path_to_string))
+}
+
 fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
     let show_item = MenuItem::with_id(app, "show", "打开 AI4J Studio", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
@@ -749,6 +807,7 @@ pub fn run() {
             focus_main_window(app);
         }))
         .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             get_daemon_info,
@@ -758,6 +817,7 @@ pub fn run() {
             window_is_maximized,
             window_close,
             window_start_dragging,
+            pick_folder,
             updater::check_app_update,
             updater::open_external_url,
             updater::open_logs_dir
@@ -804,4 +864,39 @@ pub fn run() {
         }
         _ => {}
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_picker_initial_dir_handles_existing_dir_parent_and_blank() {
+        assert_eq!(resolve_picker_initial_dir(None), None);
+        assert_eq!(resolve_picker_initial_dir(Some("   ")), None);
+
+        let temp_dir = env::temp_dir();
+        let temp_str = temp_dir.to_string_lossy().to_string();
+        assert_eq!(
+            resolve_picker_initial_dir(Some(&temp_str)),
+            Some(temp_dir.components().collect())
+        );
+
+        let missing_child = temp_dir.join("ai4j-nonexistent-subdir-for-picker-test");
+        let missing_str = missing_child.to_string_lossy().to_string();
+        assert_eq!(
+            resolve_picker_initial_dir(Some(&missing_str)),
+            Some(temp_dir.components().collect())
+        );
+    }
+
+    #[test]
+    fn picked_file_path_to_string_normalizes_path() {
+        let temp_dir = env::temp_dir();
+        let converted = picked_file_path_to_string(FilePath::Path(temp_dir.clone()));
+        assert_eq!(
+            converted,
+            Some(normalize_windows_path(temp_dir).to_string_lossy().to_string())
+        );
+    }
 }

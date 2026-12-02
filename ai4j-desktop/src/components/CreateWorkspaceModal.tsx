@@ -1,17 +1,13 @@
 import React, { useCallback, useEffect, useRef, useState } from "react"
 import {
   AlertCircle,
-  ArrowUp,
   CheckCircle2,
   Cloud,
   Eye,
   EyeOff,
-  Folder,
   FolderGit2,
   FolderOpen,
-  FolderPlus,
   GitBranch,
-  HardDrive,
   KeyRound,
   Link2,
   Loader2,
@@ -23,9 +19,11 @@ import {
   X,
 } from "lucide-react"
 import type { DesktopDaemonClient } from "@/api/client"
+import { LocalFolderWorkspaceSection } from "@/components/modals/LocalFolderWorkspaceSection"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { Switch } from "@/components/ui/switch"
 import { Tip } from "@/components/ui/tooltip"
+import { canUseNativeFolderPicker, pickNativeFolder } from "@/lib/nativeDialog"
 import type {
   FsBrowseResult,
   SessionSnapshot,
@@ -83,7 +81,12 @@ export const CreateWorkspaceModal: React.FC<CreateWorkspaceModalProps> = ({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  // Local folder browser state
+  // Local folder picker & browser state
+  const nativeFolderPickerAvailable = canUseNativeFolderPicker({
+    isLocalTarget: client.getTarget().isLocal,
+  })
+  const [useManualBrowser, setUseManualBrowser] = useState(false)
+  const [pickingNative, setPickingNative] = useState(false)
   const [browseData, setBrowseData] = useState<FsBrowseResult | null>(null)
   const [browseLoading, setBrowseLoading] = useState(false)
   const [pathInput, setPathInput] = useState("")
@@ -148,7 +151,16 @@ export const CreateWorkspaceModal: React.FC<CreateWorkspaceModalProps> = ({
     if (!open) return
     setError(null)
     setSshTestResult(null)
-    void loadDirectory()
+    setLocalDisplayName("")
+    setShowNewFolder(false)
+    setNewFolderName("")
+    setUseManualBrowser(false)
+    setPickingNative(false)
+    if (nativeFolderPickerAvailable) {
+      setPathInput("")
+    } else {
+      void loadDirectory()
+    }
     void client
       .getSshPresets()
       .then((res) => {
@@ -158,18 +170,51 @@ export const CreateWorkspaceModal: React.FC<CreateWorkspaceModalProps> = ({
         }
       })
       .catch(() => {})
-  }, [open, client, loadDirectory])
+  }, [open, client, loadDirectory, nativeFolderPickerAvailable])
 
   useEffect(() => {
     if (!open) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !busy) {
+      if (e.key === "Escape" && !busy && !pickingNative) {
         onClose()
       }
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [open, busy, onClose])
+  }, [open, busy, pickingNative, onClose])
+
+  const handlePickNativeFolder = useCallback(async () => {
+    if (pickingNative || busy) return
+    setPickingNative(true)
+    setError(null)
+    try {
+      const picked = await pickNativeFolder({
+        defaultPath: pathInput.trim() || currentWorkspace,
+        title: "选择本地项目文件夹",
+      })
+      if (picked) {
+        setPathInput(picked)
+        if (useManualBrowser) {
+          void loadDirectory(picked)
+        }
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "打开系统文件夹选择器失败")
+    } finally {
+      setPickingNative(false)
+    }
+  }, [busy, currentWorkspace, loadDirectory, pathInput, pickingNative, useManualBrowser])
+
+  const handleToggleManualBrowser = useCallback(
+    (nextManual: boolean) => {
+      setUseManualBrowser(nextManual)
+      setError(null)
+      if (nextManual) {
+        void loadDirectory(pathInput.trim() || undefined)
+      }
+    },
+    [loadDirectory, pathInput],
+  )
 
   const finishCreation = (res: WorkspaceCreateResponse, fallbackPath?: string) => {
     const targetPath = res.workspace?.path || fallbackPath || ""
@@ -192,7 +237,8 @@ export const CreateWorkspaceModal: React.FC<CreateWorkspaceModalProps> = ({
   }
 
   const handleSubmitLocal = async () => {
-    const target = pathInput.trim() || browseData?.currentPath || ""
+    const fallbackBrowsePath = !nativeFolderPickerAvailable || useManualBrowser ? browseData?.currentPath || "" : ""
+    const target = pathInput.trim() || fallbackBrowsePath
     if (!target) {
       setError("请选择或输入本地项目目录路径")
       return
@@ -404,8 +450,16 @@ export const CreateWorkspaceModal: React.FC<CreateWorkspaceModalProps> = ({
     return "上传并创建工作区"
   })()
 
+  const localNeedsSelection =
+    primaryMode === "project" &&
+    projectSource === "local" &&
+    nativeFolderPickerAvailable &&
+    !useManualBrowser &&
+    !pathInput.trim()
+  const primaryDisabled = busy || pickingNative || localNeedsSelection
+
   return (
-    <Dialog open onOpenChange={(next) => !next && !busy && onClose()}>
+    <Dialog open onOpenChange={(next) => !next && !busy && !pickingNative && onClose()}>
       <DialogContent
         hideClose
         aria-label="创建工作区"
@@ -451,7 +505,7 @@ export const CreateWorkspaceModal: React.FC<CreateWorkspaceModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            disabled={busy}
+            disabled={busy || pickingNative}
             className="rounded-lg p-1.5 text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-800 dark:hover:bg-zinc-800 dark:hover:text-zinc-100 cursor-pointer"
             aria-label="关闭"
           >
@@ -466,7 +520,13 @@ export const CreateWorkspaceModal: React.FC<CreateWorkspaceModalProps> = ({
               {/* 4 Project Source Selector Cards */}
               <div className="grid grid-cols-4 gap-2">
                 {[
-                  { id: "local" as const, label: "本地文件夹", desc: "浏览电脑目录", icon: FolderOpen, color: "text-blue-500" },
+                  {
+                    id: "local" as const,
+                    label: "本地文件夹",
+                    desc: nativeFolderPickerAvailable ? "调用系统选择器" : "浏览电脑目录",
+                    icon: FolderOpen,
+                    color: "text-blue-500",
+                  },
                   { id: "github" as const, label: "GitHub / Git", desc: "克隆代码仓库", icon: GitBranch, color: "text-violet-500" },
                   { id: "cloud" as const, label: "云端资源", desc: "Google Drive / 链接", icon: Cloud, color: "text-sky-500" },
                   { id: "upload" as const, label: "上传文件", desc: "拖入文件或 ZIP", icon: Upload, color: "text-amber-500" },
@@ -497,183 +557,30 @@ export const CreateWorkspaceModal: React.FC<CreateWorkspaceModalProps> = ({
                 })}
               </div>
 
-              {/* Source 1: Local Folder Visual Browser */}
+              {/* Source 1: Local Folder Native Picker / Built-in Browser */}
               {projectSource === "local" && (
-                <div className="space-y-3">
-                  {/* Path Bar + Up + Mkdir */}
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      disabled={!browseData?.parentPath || browseLoading}
-                      onClick={() => browseData?.parentPath && void loadDirectory(browseData.parentPath)}
-                      className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100 disabled:opacity-40 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 cursor-pointer"
-                      title="返回上一级目录"
-                    >
-                      <ArrowUp className="h-3.5 w-3.5" />
-                    </button>
-                    <input
-                      value={pathInput}
-                      onChange={(e) => setPathInput(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          e.preventDefault()
-                          void loadDirectory(pathInput)
-                        }
-                      }}
-                      placeholder="输入或选择本地项目文件夹路径..."
-                      className="h-8 flex-1 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 font-mono text-[12px] text-zinc-900 outline-none focus:border-blue-500 focus:bg-white dark:border-white/[0.09] dark:bg-[#111114] dark:text-zinc-100 dark:focus:border-blue-500/70 dark:focus:bg-[#141418]"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => void loadDirectory(pathInput)}
-                      className="h-8 rounded-lg border border-zinc-200 bg-white px-2.5 text-[12px] font-medium text-zinc-700 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 cursor-pointer"
-                    >
-                      前往
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowNewFolder((v) => !v)}
-                      className="flex h-8 items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2.5 text-[12px] text-zinc-700 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 cursor-pointer"
-                      title="在当前目录新建文件夹"
-                    >
-                      <FolderPlus className="h-3.5 w-3.5" />
-                      <span>新建</span>
-                    </button>
-                  </div>
-
-                  {showNewFolder && (
-                    <div className="flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-zinc-50 p-2 dark:border-zinc-800 dark:bg-zinc-900">
-                      <input
-                        autoFocus
-                        value={newFolderName}
-                        onChange={(e) => setNewFolderName(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") void handleCreateLocalFolder()
-                          if (e.key === "Escape") setShowNewFolder(false)
-                        }}
-                        placeholder="新文件夹名称（例如 my-project）"
-                        className="h-7 flex-1 rounded-md border border-zinc-200 bg-white px-2 text-[12px] text-zinc-900 outline-none focus:border-blue-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => void handleCreateLocalFolder()}
-                        className="h-7 rounded-md bg-blue-600 px-2.5 text-[11.5px] font-medium text-white hover:bg-blue-700 cursor-pointer"
-                      >
-                        创建
-                      </button>
-                    </div>
-                  )}
-
-                  {/* Split Explorer: Shortcuts/Drives + Subfolders */}
-                  <div className="grid h-[230px] grid-cols-[168px_1fr] overflow-hidden rounded-xl border border-zinc-200 dark:border-zinc-800">
-                    {/* Left shortcuts & drives */}
-                    <div className="overflow-y-auto border-r border-zinc-200/80 bg-[#F7F8FA] p-2 dark:border-zinc-800 dark:bg-[#0C0C0E]">
-                      <div className="mb-1 px-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-                        快捷位置
-                      </div>
-                      <div className="space-y-0.5">
-                        {(browseData?.shortcuts ?? []).map((sc) => (
-                          <button
-                            key={sc.path}
-                            type="button"
-                            onClick={() => void loadDirectory(sc.path)}
-                            className={`flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-[12px] transition cursor-pointer ${
-                              browseData?.currentPath === sc.path
-                                ? "bg-white font-medium text-zinc-900 shadow-2xs dark:bg-zinc-800 dark:text-zinc-100"
-                                : "text-zinc-600 hover:bg-zinc-200/60 dark:text-zinc-400 dark:hover:bg-zinc-800/70"
-                            }`}
-                          >
-                            {sc.icon === "cloud" ? (
-                              <Cloud className="h-3.5 w-3.5 shrink-0 text-sky-500" />
-                            ) : (
-                              <Folder className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                            )}
-                            <span className="truncate">{sc.label}</span>
-                          </button>
-                        ))}
-                      </div>
-                      {(browseData?.roots?.length ?? 0) > 0 && (
-                        <>
-                          <div className="mb-1 mt-3 px-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-                            磁盘根目录
-                          </div>
-                          <div className="flex flex-wrap gap-1 px-1">
-                            {(browseData?.roots ?? []).map((rt) => (
-                              <button
-                                key={rt}
-                                type="button"
-                                onClick={() => void loadDirectory(rt)}
-                                className="flex items-center gap-1 rounded-md border border-zinc-200 bg-white px-1.5 py-0.5 font-mono text-[11px] text-zinc-600 hover:border-blue-500 hover:text-blue-600 dark:hover:text-blue-300 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 cursor-pointer"
-                              >
-                                <HardDrive className="h-3 w-3 text-zinc-400" />
-                                {rt}
-                              </button>
-                            ))}
-                          </div>
-                        </>
-                      )}
-                    </div>
-
-                    {/* Right directory list */}
-                    <div className="overflow-y-auto bg-white p-2 dark:bg-[#161619]">
-                      {browseLoading ? (
-                        <div className="flex h-full items-center justify-center text-[12px] text-zinc-400">
-                          <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
-                          读取目录中...
-                        </div>
-                      ) : (browseData?.directories.length ?? 0) === 0 ? (
-                        <div className="flex h-full flex-col items-center justify-center text-center text-[12px] text-zinc-400">
-                          <FolderOpen className="mb-1.5 h-5 w-5 opacity-60" />
-                          <span>当前目录下无子文件夹</span>
-                          <span className="mt-0.5 text-[11px]">可直接点击右下角按钮打开当前目录</span>
-                        </div>
-                      ) : (
-                        <div className="space-y-0.5">
-                          {(browseData?.directories ?? []).map((d) => {
-                            const isCurrentActive = currentWorkspace && d.path === currentWorkspace
-                            return (
-                              <button
-                                key={d.path}
-                                type="button"
-                                onClick={() => void loadDirectory(d.path)}
-                                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] text-zinc-800 transition hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-800/70 cursor-pointer"
-                              >
-                                <Folder
-                                  className={`h-3.5 w-3.5 shrink-0 ${
-                                    d.isGitRepo ? "text-blue-500" : "text-zinc-400"
-                                  }`}
-                                />
-                                <span className={`min-w-0 flex-1 truncate ${d.hidden ? "opacity-60" : ""}`}>
-                                  {d.name}
-                                </span>
-                                {d.isGitRepo && (
-                                  <span className="rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-medium text-blue-600 dark:bg-blue-500/16 dark:text-blue-400">
-                                    Git
-                                  </span>
-                                )}
-                                {isCurrentActive && (
-                                  <span className="rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-600 dark:text-emerald-400">
-                                    当前
-                                  </span>
-                                )}
-                              </button>
-                            )
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <label className="w-24 shrink-0 text-[12px] text-zinc-500 dark:text-zinc-400">显示名称（可选）</label>
-                    <input
-                      value={localDisplayName}
-                      onChange={(e) => setLocalDisplayName(e.target.value)}
-                      placeholder="留空则默认使用文件夹名称"
-                      className="h-8 flex-1 rounded-lg border border-zinc-200 bg-zinc-50/70 px-2.5 text-[12px] text-zinc-900 outline-none focus:border-blue-500 focus:bg-white dark:border-white/[0.09] dark:bg-[#111114] dark:text-zinc-100 dark:focus:border-blue-500/70 dark:focus:bg-[#141418]"
-                    />
-                  </div>
-                </div>
+                <LocalFolderWorkspaceSection
+                  nativeAvailable={nativeFolderPickerAvailable}
+                  useManualBrowser={useManualBrowser}
+                  onToggleManualBrowser={handleToggleManualBrowser}
+                  pathInput={pathInput}
+                  onPathInputChange={setPathInput}
+                  localDisplayName={localDisplayName}
+                  onLocalDisplayNameChange={setLocalDisplayName}
+                  pickingNative={pickingNative}
+                  busy={busy}
+                  onPickNativeFolder={() => void handlePickNativeFolder()}
+                  onSubmitNativePath={() => void handleSubmitLocal()}
+                  browseData={browseData}
+                  browseLoading={browseLoading}
+                  currentWorkspace={currentWorkspace}
+                  showNewFolder={showNewFolder}
+                  onToggleNewFolder={() => setShowNewFolder((v) => !v)}
+                  newFolderName={newFolderName}
+                  onNewFolderNameChange={setNewFolderName}
+                  onLoadDirectory={(target) => void loadDirectory(target)}
+                  onCreateLocalFolder={() => void handleCreateLocalFolder()}
+                />
               )}
 
               {/* Source 2: GitHub / Git Clone */}
@@ -1196,17 +1103,17 @@ export const CreateWorkspaceModal: React.FC<CreateWorkspaceModalProps> = ({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              disabled={busy}
+              disabled={busy || pickingNative}
               onClick={onClose}
-              className="rounded-lg border border-zinc-200 bg-white px-3.5 py-1.5 text-[12.5px] font-medium text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 cursor-pointer"
+              className="rounded-lg border border-zinc-200 bg-white px-3.5 py-1.5 text-[12.5px] font-medium text-zinc-600 hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 cursor-pointer"
             >
               取消
             </button>
             <button
               type="button"
-              disabled={busy}
+              disabled={primaryDisabled}
               onClick={handlePrimarySubmit}
-              className="flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-1.5 text-[12.5px] font-medium text-white shadow-2xs transition hover:bg-blue-700 disabled:opacity-60 cursor-pointer"
+              className="flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-1.5 text-[12.5px] font-medium text-white shadow-2xs transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
             >
               {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
               <span>{primaryCtaLabel}</span>

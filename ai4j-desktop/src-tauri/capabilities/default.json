@@ -13,6 +13,7 @@
     "core:window:allow-close",
     "core:window:allow-is-maximized",
     "shell:default",
+    "dialog:default",
     "updater:default"
   ]
 }
