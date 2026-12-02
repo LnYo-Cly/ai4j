@@ -20,9 +20,9 @@
       "icons/icon.ico",
       "icons/icon.png"
     ],
-    "resources": {
-      "runtime/**/*": "runtime/"
-    },
+    "resources": [
+      "runtime/**/*"
+    ],
     "windows": {
       "nsis": {
         "installMode": "both",

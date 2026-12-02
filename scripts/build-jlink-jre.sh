@@ -130,6 +130,10 @@ fi
   "${COMPRESS_FLAG}" \
   --output "${OUTPUT_DIR}"
 
+# Ensure bundled JRE files are owner-writable so incremental Tauri/Cargo resource
+# copies never fail with EACCES when refreshing cached build directories on Unix.
+chmod -R u+w "${OUTPUT_DIR}"
+
 if [[ ! -x "${OUTPUT_DIR}/bin/java" ]]; then
   echo "ERROR: jlink succeeded but ${OUTPUT_DIR}/bin/java was not produced." >&2
   exit 1
