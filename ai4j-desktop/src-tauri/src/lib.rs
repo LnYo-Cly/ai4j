@@ -497,7 +497,14 @@ fn resolve_default_workspace() -> Option<PathBuf> {
                 }
             }
         }
-        // 3. Fallback to user home directory (never the exe install/build folder)
+        // 3. Fallback to the built-in default workspace (~/.ai4j/workspaces/default)
+        // matching Ai4jHttpDaemonServer::resolveBuiltinDefaultWorkspace() so the user's
+        // entire home directory is not mounted as a workspace on first launch.
+        let builtin_default = home.join(".ai4j").join("workspaces").join("default");
+        if builtin_default.is_dir() || std::fs::create_dir_all(&builtin_default).is_ok() {
+            return Some(builtin_default);
+        }
+        // 4. Last-resort fallback to user home directory (never the exe install/build folder)
         if home.is_dir() {
             return Some(home);
         }

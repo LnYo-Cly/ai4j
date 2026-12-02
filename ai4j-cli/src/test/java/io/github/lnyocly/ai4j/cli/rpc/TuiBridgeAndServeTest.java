@@ -960,6 +960,115 @@ public class TuiBridgeAndServeTest {
         assertEquals("/etc/hosts", WorkspaceProvisioningService.resolveRemoteTargetPath(testSsh, "/etc/hosts"));
     }
 
+    @Test
+    public void testWorkspaceRemovalSupportsStartupWorkspaceAndRejectsProtectedOrLast() throws Exception {
+        Path wsStartup = tempFolder.newFolder("ws-startup-home").toPath().toRealPath();
+        Path wsSecond = tempFolder.newFolder("ws-second-project").toPath().toRealPath();
+        Path daemonFile = isolatedHome.resolve(".ai4j").resolve("daemon-ws-remove.json");
+        String token = "test-remove-token";
+
+        Ai4jHttpDaemonServer daemon = new Ai4jHttpDaemonServer(
+                "127.0.0.1",
+                0,
+                token,
+                wsStartup,
+                Collections.<String, String>emptyMap(),
+                new Properties(),
+                "ollama",
+                "chat",
+                "qwen3.5:4b",
+                null,
+                "http://127.0.0.1:11434/",
+                ApprovalMode.SAFE,
+                true,
+                false,
+                true,
+                daemonFile
+        );
+
+        try {
+            daemon.start();
+
+            // 1. Removing the only remaining workspace must be rejected with 409
+            ObjectNode removeStartupBody = CliJson.newObject();
+            removeStartupBody.put("path", wsStartup.toString());
+            HttpResult removeLast = httpRequest(
+                    "POST",
+                    daemon.getUrl() + "/workspaces/remove",
+                    token,
+                    null,
+                    CliJson.toJson(removeStartupBody)
+            );
+            assertEquals(409, removeLast.status);
+            assertTrue(CliJson.getString(CliJson.parseObject(removeLast.body), "error").contains("last remaining workspace"));
+
+            // 2. Add a second workspace
+            ObjectNode addSecondBody = CliJson.newObject();
+            addSecondBody.put("path", wsSecond.toString());
+            HttpResult addSecond = httpRequest(
+                    "POST",
+                    daemon.getUrl() + "/workspaces/add",
+                    token,
+                    null,
+                    CliJson.toJson(addSecondBody)
+            );
+            assertEquals(200, addSecond.status);
+
+            // 3. Removing the startup defaultWorkspace must now succeed and exclude it from the returned list
+            HttpResult removeStartup = httpRequest(
+                    "POST",
+                    daemon.getUrl() + "/workspaces/remove",
+                    token,
+                    null,
+                    CliJson.toJson(removeStartupBody)
+            );
+            assertEquals(200, removeStartup.status);
+            ArrayNode afterRemove = CliJson.getArray(CliJson.parseObject(removeStartup.body), "workspaces");
+            assertNotNull(afterRemove);
+            assertEquals(1, afterRemove.size());
+            assertEquals(wsSecond.toString(), CliJson.getString((ObjectNode) afterRemove.get(0), "workspace"));
+
+            // 4. Subsequent default-workspace request must route to wsSecond and must NOT resurrect wsStartup
+            HttpResult defaultSession = httpRequest("GET", daemon.getUrl() + "/session/current", token, null, null);
+            assertEquals(200, defaultSession.status);
+            assertEquals(wsSecond.toString(), CliJson.getString(CliJson.parseObject(defaultSession.body), "workspace"));
+
+            HttpResult listAfterDefaultReq = httpRequest("GET", daemon.getUrl() + "/workspaces", token, null, null);
+            assertEquals(200, listAfterDefaultReq.status);
+            ArrayNode afterDefaultReq = CliJson.getArray(CliJson.parseObject(listAfterDefaultReq.body), "workspaces");
+            assertNotNull(afterDefaultReq);
+            assertEquals(1, afterDefaultReq.size());
+            assertEquals(wsSecond.toString(), CliJson.getString((ObjectNode) afterDefaultReq.get(0), "workspace"));
+
+            // 5. Built-in default workspace remains protected and returns 409
+            Path builtinDefault = Ai4jHttpDaemonServer.ensureBuiltinDefaultWorkspace().toRealPath();
+            ObjectNode addBuiltinBody = CliJson.newObject();
+            addBuiltinBody.put("path", builtinDefault.toString());
+            HttpResult addBuiltin = httpRequest(
+                    "POST",
+                    daemon.getUrl() + "/workspaces/add",
+                    token,
+                    null,
+                    CliJson.toJson(addBuiltinBody)
+            );
+            assertEquals(200, addBuiltin.status);
+
+            ObjectNode removeBuiltinBody = CliJson.newObject();
+            removeBuiltinBody.put("path", builtinDefault.toString());
+            HttpResult removeBuiltin = httpRequest(
+                    "POST",
+                    daemon.getUrl() + "/workspaces/remove",
+                    token,
+                    null,
+                    CliJson.toJson(removeBuiltinBody)
+            );
+            assertEquals(409, removeBuiltin.status);
+            assertTrue(CliJson.getString(CliJson.parseObject(removeBuiltin.body), "error").contains("Built-in default workspace"));
+        } finally {
+            daemon.close();
+        }
+    }
+
     private String rawHttpExchange(String host, int port, String rawRequest) throws Exception {
         try (java.net.Socket sock = new java.net.Socket(host, port)) {
             sock.setSoTimeout(3000);
