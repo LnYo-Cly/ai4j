@@ -14,6 +14,7 @@ import org.slf4j.LoggerFactory;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.net.URL;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -464,11 +465,68 @@ public class ToolUtil {
     }
 
     /**
+     * 收集扫描 URL：同时覆盖 SDK 包目录所在的 classpath 元素和所有 classpath 根，
+     * 以便业务项目引用 ai4j.jar 时仍能发现用户自定义的 {@code @FunctionCall} 类。
+     */
+    private static Collection<URL> scanUrls() {
+        return ClassPathAnnotationScanner.collectScanUrls(SCAN_BASE_PACKAGE);
+    }
+
+    /**
+     * 显式登记 {@code @FunctionCall} 工具类，绕开 classpath 扫描。
+     *
+     * <p>适用于嵌套 jar（Spring Boot fat jar）、自定义 classloader 或重定位包名等
+     * 自动扫描不可用的场景。
+     *
+     * @param classes 带 {@code @FunctionCall} 的工具类
+     */
+    public static void registerFunctionClasses(Class<?>... classes) {
+        if (classes == null || classes.length == 0) {
+            return;
+        }
+        for (Class<?> functionClass : classes) {
+            if (functionClass == null) {
+                continue;
+            }
+            FunctionCall functionCall = functionClass.getAnnotation(FunctionCall.class);
+            if (functionCall == null) {
+                throw new IllegalArgumentException(
+                        "Class is not annotated with @FunctionCall: " + functionClass.getName());
+            }
+            registerFunctionClass(functionCall, functionClass);
+        }
+    }
+
+    private static void registerFunctionClass(FunctionCall functionCall, Class<?> functionClass) {
+        String functionName = functionCall.name();
+        toolClassMap.put(functionName, functionClass);
+        Class<?>[] innerClasses = functionClass.getDeclaredClasses();
+        for (Class<?> innerClass : innerClasses) {
+            if (innerClass.getAnnotation(FunctionRequest.class) != null) {
+                toolRequestMap.put(functionName, innerClass);
+                break;
+            }
+        }
+        Tool.Function functionEntity = new Tool.Function();
+        functionEntity.setName(functionName);
+        functionEntity.setDescription(functionCall.description());
+        setFunctionParameters(functionEntity, functionClass);
+        if (functionCall.strict()) {
+            applyStrictMode(functionEntity);
+        }
+        Tool tool = new Tool();
+        tool.setType("function");
+        tool.setFunction(functionEntity);
+        toolEntityMap.put(functionName, tool);
+        log.debug("显式注册Function工具: {} ({})", functionName, functionClass.getName());
+    }
+
+    /**
      * 扫描传统Function工具
      */
     private static void scanFunctionTools() {
         try {
-            Set<Class<?>> functionSet = ClassPathAnnotationScanner.findTypesAnnotatedWith(
+            Set<Class<?>> functionSet = ClassPathAnnotationScanner.findTypesAnnotatedWithAllRoots(
                     SCAN_BASE_PACKAGE, FunctionCall.class);
 
             for (Class<?> functionClass : functionSet) {
@@ -531,7 +589,22 @@ public class ToolUtil {
         }
 
         try {
-            Set<Class<?>> functionSet = ClassPathAnnotationScanner.findTypesAnnotatedWith(
+            Class<?> cachedClass = toolClassMap.get(functionName);
+            if (cachedClass != null) {
+                FunctionCall cachedAnnotation = cachedClass.getAnnotation(FunctionCall.class);
+                if (cachedAnnotation != null) {
+                    Tool.Function function = new Tool.Function();
+                    function.setName(cachedAnnotation.name());
+                    function.setDescription(cachedAnnotation.description());
+                    setFunctionParameters(function, cachedClass);
+                    if (cachedAnnotation.strict()) {
+                        applyStrictMode(function);
+                    }
+                    return function;
+                }
+            }
+
+            Set<Class<?>> functionSet = ClassPathAnnotationScanner.findTypesAnnotatedWithAllRoots(
                     SCAN_BASE_PACKAGE, FunctionCall.class);
 
             for (Class<?> functionClass : functionSet) {

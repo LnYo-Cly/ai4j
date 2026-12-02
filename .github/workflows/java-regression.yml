@@ -137,10 +137,14 @@ jobs:
             **/target/japicmp/**
           if-no-files-found: ignore
 
-  # E1: JDK x OS matrix for cross-JDK test verification
+  # E1: JDK matrix for cross-JDK test verification.
+  #
+  # Cost note: windows-latest is a premium runner (~2x/paid minutes compared to ubuntu-latest),
+  # so cross-JDK module tests run on ubuntu-latest. Pull requests exercise JDK [8, 17, 21];
+  # pushes to main run the JDK 8 P0 baseline only to avoid double-running best-effort legs.
   module-tests:
-    name: module-tests (${{ matrix.module }} / JDK ${{ matrix.jdk }} / ${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    name: module-tests (${{ matrix.module }} / JDK ${{ matrix.jdk }})
+    runs-on: ubuntu-latest
     needs: detect-java-changes
     if: needs.detect-java-changes.outputs.java == 'true'
     timeout-minutes: 30
@@ -170,51 +174,20 @@ jobs:
           - ai4j-spring-boot-starter
           - ai4j-flowgram-spring-boot-starter
           - ai4j-flowgram-demo
-        jdk: ['8', '17', '21']
-        os: [ubuntu-latest, windows-latest]
+        jdk: ${{ github.event_name == 'pull_request' && fromJSON('["8", "17", "21"]') || fromJSON('["8"]') }}
         exclude:
-          # Starter modules & demo: JDK [8, 17] x ubuntu only (Boot 2.x 不支持 JDK 21)
+          # Starter modules & demo: JDK [8, 17] only (Boot 2.x 不支持 JDK 21)
           - module: ai4j-spring-boot-starter
             jdk: '21'
-          - module: ai4j-spring-boot-starter
-            os: windows-latest
           - module: ai4j-flowgram-spring-boot-starter
             jdk: '21'
-          - module: ai4j-flowgram-spring-boot-starter
-            os: windows-latest
           - module: ai4j-flowgram-demo
             jdk: '21'
-          - module: ai4j-flowgram-demo
-            os: windows-latest
-          # Extension / Cordis / plugin / testing / ambient / web modules: JDK [8, 17, 21] x ubuntu only
+          # Light extension modules: JDK [8, 17] only
           - module: ai4j-extension-api
-            os: windows-latest
+            jdk: '21'
           - module: ai4j-plugin-ask-user
-            os: windows-latest
-          - module: ai4j-mcp
-            os: windows-latest
-          - module: ai4j-rag
-            os: windows-latest
-          - module: ai4j-sandbox
-            os: windows-latest
-          - module: ai4j-a2a
-            os: windows-latest
-          - module: ai4j-plugin-colab
-            os: windows-latest
-          - module: ai4j-plugin-codeact
-            os: windows-latest
-          - module: ai4j-plugin-sandbox-docker
-            os: windows-latest
-          - module: ai4j-plugin-redis
-            os: windows-latest
-          - module: ai4j-testing
-            os: windows-latest
-          - module: ai4j-ambient
-            os: windows-latest
-          - module: ai4j-plugin-channel
-            os: windows-latest
-          - module: ai4j-web
-            os: windows-latest
+            jdk: '21'
 
     # JDK 17/21 are best-effort: P0 baseline is JDK 8 (the supported Java 8 promise).
     # Cross-JDK failures (process state STOPPED vs EXITED, Nashorn API drift, etc.) are

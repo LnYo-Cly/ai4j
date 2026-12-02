@@ -30,14 +30,12 @@ final class ClassPathAnnotationScanner {
 
     static Set<Class<?>> findTypesAnnotatedWith(String basePackage, Class<? extends Annotation> annotationClass) {
         Set<Class<?>> matched = new LinkedHashSet<Class<?>>();
-        if (basePackage == null || basePackage.trim().isEmpty() || annotationClass == null) {
+        if (basePackage == null || annotationClass == null) {
             return matched;
         }
-        String packagePath = basePackage.replace('.', '/');
-        ClassLoader[] loaders = new ClassLoader[] {
-                Thread.currentThread().getContextClassLoader(),
-                ClassPathAnnotationScanner.class.getClassLoader()
-        };
+        String normalizedBase = basePackage.trim();
+        String packagePath = normalizedBase.replace('.', '/');
+        ClassLoader[] loaders = classLoaders();
         Set<String> candidateNames = new LinkedHashSet<String>();
         Set<ClassLoader> visitedLoaders = new LinkedHashSet<ClassLoader>();
 
@@ -49,10 +47,10 @@ final class ClassPathAnnotationScanner {
                 Enumeration<URL> resources = loader.getResources(packagePath);
                 while (resources.hasMoreElements()) {
                     URL url = resources.nextElement();
-                    scanUrl(url, basePackage, packagePath, candidateNames);
+                    scanUrl(url, normalizedBase, packagePath, candidateNames);
                 }
             } catch (IOException e) {
-                log.debug("Failed to enumerate resources for package {}", basePackage, e);
+                log.debug("Failed to enumerate resources for package {}", normalizedBase, e);
             }
         }
 
@@ -74,6 +72,51 @@ final class ClassPathAnnotationScanner {
         return matched;
     }
 
+    static Set<Class<?>> findTypesAnnotatedWithAllRoots(String defaultBasePackage,
+                                                        Class<? extends Annotation> annotationClass) {
+        Set<Class<?>> matched = new LinkedHashSet<Class<?>>();
+        if (annotationClass == null) {
+            return matched;
+        }
+        if (defaultBasePackage != null && !defaultBasePackage.trim().isEmpty()) {
+            matched.addAll(findTypesAnnotatedWith(defaultBasePackage, annotationClass));
+        }
+        matched.addAll(findTypesAnnotatedWith("", annotationClass));
+        return matched;
+    }
+
+    static Set<URL> collectScanUrls(String defaultBasePackage) {
+        Set<URL> urls = new LinkedHashSet<URL>();
+        ClassLoader[] loaders = classLoaders();
+        Set<ClassLoader> visitedLoaders = new LinkedHashSet<ClassLoader>();
+        String[] paths = (defaultBasePackage != null && !defaultBasePackage.trim().isEmpty())
+                ? new String[] {defaultBasePackage.trim().replace('.', '/'), ""}
+                : new String[] {""};
+        for (ClassLoader loader : loaders) {
+            if (loader == null || !visitedLoaders.add(loader)) {
+                continue;
+            }
+            for (String path : paths) {
+                try {
+                    Enumeration<URL> resources = loader.getResources(path);
+                    while (resources.hasMoreElements()) {
+                        urls.add(resources.nextElement());
+                    }
+                } catch (IOException e) {
+                    log.debug("Failed to collect scan URLs for path {}", path, e);
+                }
+            }
+        }
+        return urls;
+    }
+
+    private static ClassLoader[] classLoaders() {
+        return new ClassLoader[] {
+                Thread.currentThread().getContextClassLoader(),
+                ClassPathAnnotationScanner.class.getClassLoader()
+        };
+    }
+
     private static void scanUrl(URL url, String basePackage, String packagePath, Set<String> candidateNames) {
         if (url == null) {
             return;
@@ -84,7 +127,7 @@ final class ClassPathAnnotationScanner {
             if (rootDir != null && rootDir.isDirectory()) {
                 scanDirectory(rootDir, basePackage, candidateNames);
             }
-        } else if ("jar".equals(protocol)) {
+        } else if ("jar".equals(protocol) && !packagePath.isEmpty()) {
             scanJar(url, packagePath, candidateNames);
         }
     }
@@ -108,12 +151,14 @@ final class ClassPathAnnotationScanner {
         for (File child : children) {
             String name = child.getName();
             if (child.isDirectory()) {
-                scanDirectory(child, currentPackage + "." + name, candidateNames);
+                String nextPackage = currentPackage.isEmpty() ? name : currentPackage + "." + name;
+                scanDirectory(child, nextPackage, candidateNames);
             } else if (name.endsWith(CLASS_SUFFIX)
                     && !"package-info.class".equals(name)
                     && !"module-info.class".equals(name)) {
                 String simpleName = name.substring(0, name.length() - CLASS_SUFFIX.length());
-                candidateNames.add(currentPackage + "." + simpleName);
+                String className = currentPackage.isEmpty() ? simpleName : currentPackage + "." + simpleName;
+                candidateNames.add(className);
             }
         }
     }
