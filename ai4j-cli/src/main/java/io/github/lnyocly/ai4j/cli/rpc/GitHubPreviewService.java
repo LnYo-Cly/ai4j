@@ -380,7 +380,10 @@ public class GitHubPreviewService {
                 String line = reader.readLine();
                 return trimToNull(line);
             }
-        } catch (Exception ignored) {
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            return null;
+        } catch (IOException | RuntimeException ignored) {
             return null;
         } finally {
             if (process != null) {
@@ -430,7 +433,11 @@ public class GitHubPreviewService {
             if (isBlank(rawGitDir)) {
                 return null;
             }
-            Path gitDir = dotGit.getParent().resolve(rawGitDir).normalize();
+            Path dotGitParent = dotGit.getParent();
+            if (dotGitParent == null) {
+                return null;
+            }
+            Path gitDir = dotGitParent.resolve(rawGitDir).normalize();
             Path directConfig = gitDir.resolve("config");
             Path commonDirFile = gitDir.resolve("commondir");
             if (Files.isRegularFile(commonDirFile)) {
