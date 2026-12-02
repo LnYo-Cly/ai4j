@@ -639,50 +639,17 @@ public class Ai4jHttpDaemonServer implements Closeable {
             if ("POST".equalsIgnoreCase(req.method) && "/workspaces/remove".equals(req.path)) {
                 ObjectNode rmBody = parseJsonBody(req.body);
                 String rawWsPath = rmBody == null ? null : CliJson.getString(rmBody, "path");
-                if (rawWsPath == null || rawWsPath.trim().isEmpty()) {
-                    writeJsonError(rawOut, 400, "Bad Request", "Workspace path is required", requestOrigin);
+                DaemonWorkspaceSupport.RemoveOutcome outcome = DaemonWorkspaceSupport.removeWorkspace(
+                        rawWsPath, workspaces, workspaceProvisioner, this.defaultWorkspace, resolveBuiltinDefaultWorkspace());
+                if (outcome.hasError()) {
+                    writeJsonError(rawOut, outcome.errorStatus, outcome.errorReason, outcome.errorMessage, requestOrigin);
                     return;
                 }
-                Path rawDir = Paths.get(rawWsPath.trim()).toAbsolutePath().normalize();
-                Path canonicalDir = resolveCanonicalWorkspacePath(rawDir);
-                String key = canonicalWorkspaceKey(canonicalDir);
-                String rawKey = canonicalWorkspaceKey(rawDir);
-                Path builtinDefault = resolveBuiltinDefaultWorkspace();
-                String builtinDefaultKey = builtinDefault == null
-                        ? ""
-                        : canonicalWorkspaceKey(resolveCanonicalWorkspacePath(builtinDefault));
-                if (!builtinDefaultKey.isEmpty() && key.equals(builtinDefaultKey)) {
-                    writeJsonError(rawOut, 409, "Conflict", "Built-in default workspace cannot be removed", requestOrigin);
-                    return;
+                if (outcome.replacementDefaultWorkspace != null) {
+                    this.defaultWorkspace = outcome.replacementDefaultWorkspace;
                 }
-                Map<String, Path> knownWorkspaces = collectKnownWorkspaces();
-                if (knownWorkspaces.containsKey(key) && knownWorkspaces.size() <= 1) {
-                    writeJsonError(rawOut, 409, "Conflict", "Cannot remove the last remaining workspace", requestOrigin);
-                    return;
-                }
-                workspaceProvisioner.removeRecord(rawDir.toString());
-                if (!rawKey.equals(key)) {
-                    workspaceProvisioner.removeRecord(canonicalDir.toString());
-                }
-                for (WorkspaceProvisioningService.WorkspaceRecord rec : workspaceProvisioner.listRecords()) {
-                    if (rec == null || rec.path == null) {
-                        continue;
-                    }
-                    String recKey = canonicalWorkspaceKey(resolveCanonicalWorkspacePath(Paths.get(rec.path)));
-                    if (key.equals(recKey)) {
-                        workspaceProvisioner.removeRecord(rec.path);
-                    }
-                }
-                TuiBridgeService removed = workspaces.remove(key);
-                if (removed == null && !rawKey.equals(key)) {
-                    removed = workspaces.remove(rawKey);
-                }
-                Path currentDefault = this.defaultWorkspace;
-                if (currentDefault != null && key.equals(canonicalWorkspaceKey(resolveCanonicalWorkspacePath(currentDefault)))) {
-                    this.defaultWorkspace = selectReplacementDefaultWorkspace(key, knownWorkspaces);
-                }
-                if (removed != null) {
-                    removed.close();
+                if (outcome.removedService != null) {
+                    outcome.removedService.close();
                 }
                 writeJsonResponse(rawOut, 200, "OK", buildWorkspacesPayload(), requestOrigin);
                 return;
@@ -1510,109 +1477,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
     }
 
     private Map<String, Object> buildWorkspacesPayload() {
-        Map<String, Map<String, Object>> byPath = new LinkedHashMap<String, Map<String, Object>>();
-        Path builtinDefault = resolveBuiltinDefaultWorkspace();
-        String builtinDefaultKey = builtinDefault == null
-                ? ""
-                : canonicalWorkspaceKey(resolveCanonicalWorkspacePath(builtinDefault));
-        for (Map.Entry<String, TuiBridgeService> entry : workspaces.entrySet()) {
-            Map<String, Object> snap = new LinkedHashMap<String, Object>(entry.getValue().buildSessionSnapshot());
-            WorkspaceProvisioningService.WorkspaceRecord rec = workspaceProvisioner.getRecord(entry.getKey());
-            enrichWorkspaceRow(snap, rec);
-            if (!builtinDefaultKey.isEmpty() && entry.getKey().equals(builtinDefaultKey)) {
-                snap.put("workspaceName", "默认工作区");
-                snap.put("kind", "default");
-                snap.put("sourceType", "default");
-            }
-            byPath.put(entry.getKey(), snap);
-        }
-        for (WorkspaceProvisioningService.WorkspaceRecord rec : workspaceProvisioner.listRecords()) {
-            if (rec == null || rec.path == null) {
-                continue;
-            }
-            Path recPath = resolveCanonicalWorkspacePath(Paths.get(rec.path));
-            String recKey = canonicalWorkspaceKey(recPath);
-            if (byPath.containsKey(recKey)) {
-                continue;
-            }
-            Map<String, Object> row = new LinkedHashMap<String, Object>();
-            Path recFileName = recPath.getFileName();
-            row.put("workspace", rec.path);
-            row.put("workspaceName", rec.name != null ? rec.name : (recFileName == null ? rec.path : recFileName.toString()));
-            row.put("busy", Boolean.FALSE);
-            enrichWorkspaceRow(row, rec);
-            if (!builtinDefaultKey.isEmpty() && recKey.equals(builtinDefaultKey)) {
-                row.put("workspaceName", "默认工作区");
-                row.put("kind", "default");
-                row.put("sourceType", "default");
-            }
-            byPath.put(recKey, row);
-        }
-        Map<String, Object> result = new LinkedHashMap<String, Object>();
-        result.put("workspaces", new ArrayList<Map<String, Object>>(byPath.values()));
-        return result;
-    }
-
-    private Map<String, Path> collectKnownWorkspaces() {
-        Map<String, Path> known = new LinkedHashMap<String, Path>();
-        for (Map.Entry<String, TuiBridgeService> entry : workspaces.entrySet()) {
-            Object wsVal = entry.getValue().buildSessionSnapshot().get("workspace");
-            Path path = wsVal instanceof String && !isBlank((String) wsVal)
-                    ? resolveCanonicalWorkspacePath(Paths.get((String) wsVal))
-                    : resolveCanonicalWorkspacePath(Paths.get(entry.getKey()));
-            known.put(entry.getKey(), path);
-        }
-        for (WorkspaceProvisioningService.WorkspaceRecord rec : workspaceProvisioner.listRecords()) {
-            if (rec == null || isBlank(rec.path)) {
-                continue;
-            }
-            Path recPath = resolveCanonicalWorkspacePath(Paths.get(rec.path));
-            String recKey = canonicalWorkspaceKey(recPath);
-            if (!known.containsKey(recKey)) {
-                known.put(recKey, recPath);
-            }
-        }
-        return known;
-    }
-
-    private Path selectReplacementDefaultWorkspace(String removedKey, Map<String, Path> knownWorkspaces) {
-        for (Map.Entry<String, TuiBridgeService> entry : workspaces.entrySet()) {
-            if (!removedKey.equals(entry.getKey())) {
-                Object wsVal = entry.getValue().buildSessionSnapshot().get("workspace");
-                if (wsVal instanceof String && !isBlank((String) wsVal)) {
-                    return resolveCanonicalWorkspacePath(Paths.get((String) wsVal));
-                }
-                return resolveCanonicalWorkspacePath(Paths.get(entry.getKey()));
-            }
-        }
-        for (Map.Entry<String, Path> entry : knownWorkspaces.entrySet()) {
-            if (!removedKey.equals(entry.getKey()) && entry.getValue() != null && Files.isDirectory(entry.getValue())) {
-                return entry.getValue();
-            }
-        }
-        return resolveCanonicalWorkspacePath(ensureBuiltinDefaultWorkspace());
-    }
-
-    private static void enrichWorkspaceRow(Map<String, Object> row, WorkspaceProvisioningService.WorkspaceRecord rec) {
-        if (rec == null) {
-            row.put("kind", WorkspaceProvisioningService.KIND_PROJECT);
-            row.put("sourceType", WorkspaceProvisioningService.SOURCE_LOCAL);
-            return;
-        }
-        if (rec.name != null && !rec.name.trim().isEmpty()) {
-            row.put("workspaceName", rec.name);
-        }
-        row.put("kind", rec.kind != null ? rec.kind : WorkspaceProvisioningService.KIND_PROJECT);
-        row.put("sourceType", rec.sourceType != null ? rec.sourceType : WorkspaceProvisioningService.SOURCE_LOCAL);
-        if (rec.sourceUrl != null) {
-            row.put("sourceUrl", rec.sourceUrl);
-        }
-        if (rec.branch != null) {
-            row.put("branch", rec.branch);
-        }
-        if (rec.ssh != null) {
-            row.put("ssh", rec.ssh.toMap());
-        }
+        return DaemonWorkspaceSupport.buildWorkspacesPayload(workspaces, workspaceProvisioner, resolveBuiltinDefaultWorkspace());
     }
 
     private boolean isAuthorized(HttpRequest req, InetAddress clientAddress) {
@@ -2188,20 +2053,11 @@ public class Ai4jHttpDaemonServer implements Closeable {
     }
 
     private static Path resolveCanonicalWorkspacePath(Path path) {
-        Path normalized = path.toAbsolutePath().normalize();
-        try {
-            if (Files.exists(normalized)) {
-                normalized = normalized.toRealPath();
-            }
-        } catch (IOException ignored) {
-        }
-        return normalized;
+        return DaemonWorkspaceSupport.resolveCanonicalWorkspacePath(path);
     }
 
     private static String canonicalWorkspaceKey(Path path) {
-        String s = path.toAbsolutePath().normalize().toString();
-        String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
-        return os.contains("win") ? s.toLowerCase(Locale.ROOT) : s;
+        return DaemonWorkspaceSupport.canonicalWorkspaceKey(path);
     }
 
     @Override
