@@ -161,10 +161,11 @@ function main() {
       })
     }
 
-    // 2. Frontend layering boundary guard: src/lib & src/api must never import UI components or App
+    // 2. Frontend layering boundary guard: src/lib, src/api & src/a2ui must never import UI components or App
     if (
       rel.startsWith("ai4j-desktop/src/lib/") ||
-      rel.startsWith("ai4j-desktop/src/api/")
+      rel.startsWith("ai4j-desktop/src/api/") ||
+      rel.startsWith("ai4j-desktop/src/a2ui/")
     ) {
       const badImport = /from\s+["'](?:@\/components\/|@\/App|\.\.\/components\/|\.\.\/App)/.exec(
         content,
@@ -172,7 +173,7 @@ function main() {
       if (badImport) {
         violations.push({
           file: rel,
-          message: `Layering violation: pure \`lib/\` or \`api/\` module must not import UI components (${badImport[0]}).`,
+          message: `Layering violation: pure \`lib/\`, \`api/\`, or \`a2ui/\` module must not import UI components (${badImport[0]}).`,
         })
       }
     }

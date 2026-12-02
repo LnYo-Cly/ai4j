@@ -3,8 +3,16 @@ package io.github.lnyocly.ai4j.web.codec;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.github.lnyocly.ai4j.a2ui.protocol.A2uiEnvelope;
+import io.github.lnyocly.ai4j.a2ui.protocol.A2uiVersion;
 import io.github.lnyocly.ai4j.web.sse.AiSseEvent;
+
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 
 /**
  * AG-UI (Agent User Interaction) Server-Sent Events codec serializing protocol
@@ -28,6 +36,10 @@ public class AguiSseCodec {
     public static final String TYPE_TOOL_CALL_END = "TOOL_CALL_END";
     public static final String TYPE_TOOL_CALL_RESULT = "TOOL_CALL_RESULT";
     public static final String TYPE_STATE_SNAPSHOT = "STATE_SNAPSHOT";
+    public static final String TYPE_STATE_DELTA = "STATE_DELTA";
+    public static final String TYPE_CUSTOM = "CUSTOM";
+    public static final String TYPE_ACTIVITY_SNAPSHOT = "ACTIVITY_SNAPSHOT";
+    public static final String TYPE_ACTIVITY_DELTA = "ACTIVITY_DELTA";
 
     private static final ObjectMapper DEFAULT_OBJECT_MAPPER = new ObjectMapper();
 
@@ -171,6 +183,115 @@ public class AguiSseCodec {
         return toFrame(TYPE_STATE_SNAPSHOT, node);
     }
 
+    public AiSseEvent stateDelta(List<Map<String, Object>> deltaOps) {
+        if (deltaOps == null) {
+            throw new IllegalArgumentException("deltaOps must not be null");
+        }
+        ArrayNode deltaArray = objectMapper.createArrayNode();
+        for (Map<String, Object> op : deltaOps) {
+            if (op == null) {
+                throw new IllegalArgumentException("deltaOps must not contain null entries");
+            }
+            deltaArray.add(toTree(op));
+        }
+        ObjectNode node = baseNode(TYPE_STATE_DELTA);
+        node.set("delta", deltaArray);
+        return toFrame(TYPE_STATE_DELTA, node);
+    }
+
+    public AiSseEvent custom(String name, Object value) {
+        ObjectNode node = baseNode(TYPE_CUSTOM);
+        node.put("name", requireNonBlank(name, "name"));
+        if (value != null) {
+            node.set("value", toTree(value));
+        } else {
+            node.putNull("value");
+        }
+        return toFrame(TYPE_CUSTOM, node);
+    }
+
+    /**
+     * Builds an official AG-UI {@code ACTIVITY_SNAPSHOT} event carrying structured activity content.
+     */
+    public AiSseEvent activitySnapshot(String messageId,
+                                       String activityType,
+                                       Object content,
+                                       boolean replace) {
+        ObjectNode node = baseNode(TYPE_ACTIVITY_SNAPSHOT);
+        node.put("messageId", requireNonBlank(messageId, "messageId"));
+        node.put("activityType", requireNonBlank(activityType, "activityType"));
+        node.put("replace", replace);
+        if (content != null) {
+            node.set("content", toTree(content));
+        } else {
+            node.putObject("content");
+        }
+        return toFrame(TYPE_ACTIVITY_SNAPSHOT, node);
+    }
+
+    /**
+     * Builds an official AG-UI {@code ACTIVITY_DELTA} event applying RFC 6902 JSON Patch updates.
+     */
+    public AiSseEvent activityDelta(String messageId,
+                                    String activityType,
+                                    List<Map<String, Object>> patchOps) {
+        if (patchOps == null) {
+            throw new IllegalArgumentException("patchOps must not be null");
+        }
+        ArrayNode patchArray = objectMapper.createArrayNode();
+        for (Map<String, Object> op : patchOps) {
+            if (op == null) {
+                throw new IllegalArgumentException("patchOps must not contain null entries");
+            }
+            patchArray.add(toTree(op));
+        }
+        ObjectNode node = baseNode(TYPE_ACTIVITY_DELTA);
+        node.put("messageId", requireNonBlank(messageId, "messageId"));
+        node.put("activityType", requireNonBlank(activityType, "activityType"));
+        node.set("patch", patchArray);
+        return toFrame(TYPE_ACTIVITY_DELTA, node);
+    }
+
+    /**
+     * Encodes A2UI v1.0 wire operations into the canonical AG-UI {@code ACTIVITY_SNAPSHOT}
+     * ({@code activityType: "a2ui-surface"}, {@code content.a2ui_operations}) frame.
+     */
+    public AiSseEvent a2uiSurfaceSnapshot(String messageId, List<A2uiEnvelope> operations) {
+        if (operations == null || operations.isEmpty()) {
+            throw new IllegalArgumentException("operations must not be empty");
+        }
+        Map<String, Object> content = new LinkedHashMap<String, Object>();
+        content.put("a2ui_operations", operations);
+        return activitySnapshot(messageId, A2uiVersion.AGUI_ACTIVITY_TYPE, content, true);
+    }
+
+    public AiSseEvent a2uiSurfaceDelta(String messageId, List<Map<String, Object>> patchOps) {
+        return activityDelta(messageId, A2uiVersion.AGUI_ACTIVITY_TYPE, patchOps);
+    }
+
+    public static Map<String, Object> patchAdd(String path, Object value) {
+        Map<String, Object> op = new LinkedHashMap<String, Object>();
+        op.put("op", "add");
+        op.put("path", requirePatchPath(path));
+        op.put("value", value);
+        return Collections.unmodifiableMap(op);
+    }
+
+    public static Map<String, Object> patchReplace(String path, Object value) {
+        Map<String, Object> op = new LinkedHashMap<String, Object>();
+        op.put("op", "replace");
+        op.put("path", requirePatchPath(path));
+        op.put("value", value);
+        return Collections.unmodifiableMap(op);
+    }
+
+    public static Map<String, Object> patchRemove(String path) {
+        Map<String, Object> op = new LinkedHashMap<String, Object>();
+        op.put("op", "remove");
+        op.put("path", requirePatchPath(path));
+        return Collections.unmodifiableMap(op);
+    }
+
     public AiSseEvent runFinished(String threadId, String runId) {
         return runFinished(threadId, runId, null);
     }
@@ -233,6 +354,14 @@ public class AguiSseCodec {
             throw new IllegalArgumentException(field + " must not be null");
         }
         return value;
+    }
+
+    private static String requirePatchPath(String path) {
+        requireNonBlank(path, "path");
+        if (!path.startsWith("/")) {
+            throw new IllegalArgumentException("JSON Patch path must start with '/'");
+        }
+        return path;
     }
 
     private static boolean isBlank(String value) {

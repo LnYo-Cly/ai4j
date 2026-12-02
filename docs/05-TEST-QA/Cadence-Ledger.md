@@ -1,6 +1,6 @@
 # Cadence Ledger - ai4j-sdk
 
-> Last updated: 2026-11-26
+> Last updated: 2026-12-03
 > Defines which regression gates should be revisited when each repository surface changes.
 > Historical rows may retain the exact pre-HA command used as evidence; new work must use HA.
 
@@ -30,7 +30,8 @@
 | `ai4j-spring-boot-starter/` property binding or auto-configuration changes | RG-005, RG-007 | none by default | touched-surface | L1/L2 | starter wiring plus repo-wide packaging |
 | `ai4j-testing/` fixture or replay-support changes | RG-018, RG-023, RG-007 | none by default | touched-surface | L1/L2 | fixture library must stay deterministic and credential-free; scripted/replay surfaces feed downstream agent tests across all 4 wire protocols |
 | `ai4j-mcp/`, `ai4j-rag/`, `ai4j-sandbox/`, or `ai4j-a2a/` Cordis capability module changes | RG-024, RG-021, RG-022, RG-007 | LV-004 only when live sandbox smoke is requested; Python A2A peer opt-in | touched-surface, PR, merge-batch | L1/L2 | extracted capability modules must preserve `ServiceLoader` / Cordis `Ai4jExtension` contracts, SpotBugs = 0, JaCoCo >= 30%, and 0 `fastjson2` bytecode references |
-| `ai4j-web/` SSE bridge, AG-UI, or OpenAI stream codec changes | RG-025, RG-005, RG-007 | none by default | touched-surface, PR, merge-batch | L1/L2 | non-blocking SSE transport and dual-stack starter auto-configuration must stay free of `javax.servlet` / `jakarta.servlet` hard bindings |
+| `ai4j-web/` SSE bridge, AG-UI, or OpenAI stream codec changes | RG-025, RG-032, RG-005, RG-007 | none by default | touched-surface, PR, merge-batch | L1/L2 | non-blocking SSE transport and dual-stack starter auto-configuration must stay free of `javax.servlet` / `jakarta.servlet` hard bindings |
+| A2UI 1.0 surfaces (`ai4j-a2ui/**`, `ai4j-web/**/A2ui*`, `ai4j-a2a/**/A2AA2ui*`, `ai4j-plugin-ask-user/**`, `ai4j-cli/**/A2ui*`, `ai4j-desktop/src/{a2ui,lib/a2uiStore*,api/a2uiClient*,components/a2ui,hooks/useA2uiSurfaces*,slots/a2uiSlotNode*}`) | RG-032, RG-007, Studio code-health guard | none by default | touched-surface, PR, merge-batch | L1/L2 | enforces pure Java 8 `ai4j-a2ui` package boundary (`A2uiPackageDependencyTest`), shared Java + Desktop `a2ui-golden-v1.json` wire parity, default-deny RPC isolation + Daemon auth gate, D3 lifecycle state machine, and `src/a2ui/` unidirectional layering |
 | `ai4j-ambient/` memory provenance, dreaming consolidation, heartbeat, channel gateway, or gated RSI changes | RG-027, RG-026, RG-022, RG-007 | none by default | touched-surface, PR, merge-batch | L1/L2 | untrusted-input provenance quarantine and `PreCommitGoldenGate` golden-replay/witness/consent/rollback invariants must pass deterministically offline |
 | `ai4j-plugin-colab/` Colab/Jupyter sandbox plugin changes | RG-028, RG-024, RG-022, RG-007 | live Colab kernel smoke opt-in only | touched-surface, PR, merge-batch | L1/L2 | MockWebServer kernel lifecycle, `SandboxProvider` SPI, and Cordis `ColabExtension` disposal must stay deterministic offline with SpotBugs = 0 |
 | `ai4j-plugin-codeact/`, `ai4j-plugin-sandbox-docker/`, or `ai4j-plugin-redis/` official plugin changes | RG-029, RG-024, RG-022, RG-007 | live Docker/Redis/provider tests opt-in under `LiveProviderTest` | touched-surface, PR, merge-batch | L1/L2 | Cordis `Ai4jExtension` & SPI bindings, SpotBugs = 0, JaCoCo >= 30%, 0 `fastjson2` bytecode references, and deterministic offline tests (no `Thread.sleep`) |
@@ -188,3 +189,7 @@ Changes to the MiniMax audio adapter trigger `MinimaxAudioServiceTest`, RG-001 (
 Studio macOS release builds verify the app signature inside the finished DMG before publishing. Run this check for each installer produced by `release-studio.yml`.
 
 When changing the desktop startup snapshot or active model metadata, run `mvn -pl ai4j-cli -am -Dtest=TuiBridgeModelMetaAndBreakdownTest -Dsurefire.failIfNoSpecifiedTests=false -DskipTests=false test`. In `ai4j-desktop/`, run `bun test tests/startup-model.test.jsx`. On a clean Studio profile, verify that the home screen opens and the model settings are reachable.
+
+## A2UI 1.0 Full-Stack verification (RG-032)
+
+2026-12-03: Added `ai4j-a2ui` pure Java 8 kernel, `ai4j-web` AG-UI `ACTIVITY_SNAPSHOT`/`ACTIVITY_DELTA` bridge & RAG A2UI cards, `ai4j-spring-boot-starter` `AiA2uiAutoConfiguration`, `ai4j-a2a` official `https://a2ui.org/a2a-extension/a2ui/v1.0` Extension, `ai4j-plugin-ask-user` multi-field/Express forms, `ai4j-cli` `TuiA2uiBridge` + authorized `/a2ui/*` daemon routes, and `ai4j-desktop` native lightweight v1.0 `SurfaceStore` + Basic/Studio catalog renderer + `UiSlotRegistry` `kind: "a2ui"` slot. Changes to any A2UI surface trigger RG-032: `mvn -pl ai4j-a2ui,ai4j-web,ai4j-spring-boot-starter,ai4j-a2a,ai4j-plugin-ask-user -DskipTests=false verify`, `mvn -pl ai4j-cli -Dtest=TuiA2uiBridgeTest -Dai4j.cli.assembly.skip=true -DskipTests=false test`, `cd ai4j-desktop && npm run guard && npm run typecheck && npm run build && npm run test:a2ui`, and `mvn -T 1C -DskipTests=true package`.

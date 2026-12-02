@@ -1,6 +1,8 @@
 import { AlertTriangle } from "lucide-react"
 import { Component, type ErrorInfo, type ReactNode } from "react"
+import type { A2uiEnvelope } from "@/a2ui/types"
 import { cn } from "@/lib/utils"
+import { A2uiSlotNode } from "@/slots/a2uiSlotNode"
 import type { GuiPluginBundle, SessionSnapshot, SessionStats } from "@/types"
 
 /**
@@ -10,14 +12,10 @@ import type { GuiPluginBundle, SessionSnapshot, SessionStats } from "@/types"
 export type DeclarativeSlotNode =
   | { kind: "pill"; text: string; title?: string; tone?: "neutral" | "blue" | "emerald" | "amber" }
   | { kind: "text"; text: string }
-  | {
-      kind: "cards"
-      heading?: string
-      subtitle?: string
-      items: Array<{ label: string; value: string; hint?: string }>
-    }
+  | { kind: "cards"; heading?: string; subtitle?: string; items: Array<{ label: string; value: string; hint?: string }> }
   | { kind: "markdown"; content: string }
   | { kind: "list"; heading?: string; items: Array<{ title: string; subtitle?: string; badge?: string }> }
+  | { kind: "a2ui"; envelope: A2uiEnvelope }
 
 export interface SlotRenderProps {
   session?: SessionSnapshot | null
@@ -485,7 +483,9 @@ export function renderSlotOutput(raw: ReactNode | DeclarativeSlotNode | null | u
       </div>
     )
   }
-
+  if (raw.kind === "a2ui" && raw.envelope) {
+    return <A2uiSlotNode envelope={raw.envelope} />
+  }
   return null
 }
 

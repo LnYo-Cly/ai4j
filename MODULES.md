@@ -11,7 +11,8 @@ AI4J adopts a modular Java 8+ Maven monorepo plus Desktop GUI, Terminal TUI, and
 | `ai4j-rag` | End-to-end RAG: query planning, hybrid retrieval, rerank, citations, and 8 vector store backends |
 | `ai4j-document-tika` | Document parsing and extraction powered by Apache Tika |
 | `ai4j-mcp` | Model Context Protocol (MCP) Client & Server (Stdio, SSE, Streamable HTTP) |
-| `ai4j-a2a` | Agent-to-Agent (A2A) protocol interoperability |
+| `ai4j-a2a` | Agent-to-Agent (A2A) protocol interoperability & official A2UI 1.0 Extension |
+| `ai4j-a2ui` | Pure Java 8 A2UI 1.0 declarative generative UI kernel (protocol, Basic/Studio catalogs, macros, Express DSL stream compiler, allowlisted RPC & lifecycle dispatcher) |
 | `ai4j-sandbox` | Sandbox execution SPI and abstractions |
 | `ai4j-coding` | Coding Agent runtime: workspace tools, approvals, context compaction, checkpoints |
 | `ai4j-cli` | CLI, TUI bridge, ACP host, local shared daemon, and official plugin catalog manager |

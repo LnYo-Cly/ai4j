@@ -125,6 +125,8 @@ import { ModelConfigPopover } from "@/components/ModelConfigPopover"
 import { OverviewPopover } from "@/components/OverviewPopover"
 import { ShortcutsModal } from "@/components/ShortcutsModal"
 import { ComposerInteractionCards } from "@/components/workbench/ComposerInteractionCards"
+import { A2uiTurnSurfaces } from "@/components/a2ui/A2uiTurnSurfaces"
+import { useA2uiSurfaces } from "@/hooks/useA2uiSurfaces"
 import { EmptyLandingHero } from "@/components/workbench/EmptyLandingHero"
 import { FloatingTaskGoalTray } from "@/components/workbench/FloatingTaskGoalTray"
 import { WorkbenchHeader } from "@/components/workbench/WorkbenchHeader"
@@ -645,6 +647,8 @@ export default function App() {
   const showToast = useCallback((msg: string) => {
     sonnerToast(msg, { duration: 2800 })
   }, [])
+  const a2ui = useA2uiSurfaces({ transport: client, onToast: showToast, onFollowupMessage: setComposerText })
+  useEffect(() => { void a2ui.hydrateSurfaces() }, [activeSessionId, a2ui.hydrateSurfaces])
 
   const sendDesktopNotification = useCallback((title: string, body: string) => {
     if (!desktopNotificationsRef.current) return
@@ -1015,6 +1019,7 @@ export default function App() {
 
   const handleSseEvent = useCallback(
     (event: string, data: Record<string, unknown>) => {
+      if (a2ui.handleA2uiSseEvent(event, data)) return
       switch (event) {
         case "session.status":
         case "session.updated":
@@ -1578,6 +1583,7 @@ export default function App() {
       client,
       config?.activeProfile,
       config?.provider,
+      a2ui.handleA2uiSseEvent,
       model,
       sendDesktopNotification,
       showToast,
@@ -5330,6 +5336,7 @@ export default function App() {
                                 <Shimmer>思考与执行中...</Shimmer>
                               </div>
                             ) : null}
+                            <A2uiTurnSurfaces surfaces={a2ui.inlineSurfacesByTurn[turn.id] || a2ui.inlineSurfacesByTurn[turn.id.replace(/-a$/, "")]} busyAction={a2ui.busyAction} onUpdatePath={a2ui.handleUpdatePath} onAction={a2ui.handleAction} onRpc={a2ui.handleRpc} onOpenFile={(p) => void handleOpenWorkspaceFile(p)} />
                             {/* Collapsible Reference Sources (web_search / web_fetch / RAG / links) */}
                             {!turn.streaming && turnSources.length > 0 && (
                               <div className="mt-3.5">
@@ -5743,6 +5750,7 @@ export default function App() {
                   questionDraft={questionDraft}
                   onChangeQuestionDraft={setQuestionDraft}
                   onAnswerQuestion={(qId, ans) => void client.answerQuestion(qId, ans)}
+                  activeA2uiSurface={a2ui.activeBlockingSurface} a2uiBusyAction={a2ui.busyAction} onA2uiUpdatePath={a2ui.handleUpdatePath} onA2uiAction={a2ui.handleAction} onA2uiRpc={a2ui.handleRpc} onOpenFile={(p) => void handleOpenWorkspaceFile(p)}
                   canRedo={canRedo}
                   redoing={redoing}
                   busy={busy}
