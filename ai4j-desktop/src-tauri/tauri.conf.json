@@ -23,6 +23,9 @@
     "resources": [
       "runtime/**/*"
     ],
+    "macOS": {
+      "signingIdentity": "-"
+    },
     "windows": {
       "nsis": {
         "installMode": "both",

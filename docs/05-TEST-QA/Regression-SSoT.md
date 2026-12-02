@@ -120,3 +120,5 @@ RG-001 covers `MinimaxAudioServiceTest`: factory selection, native speech reques
 ## AI4J Studio CI & Anti-Corruption Code Health Gate
 
 2026-12-02 fixed gate: `.github/workflows/studio-ci.yml` + `node scripts/check-code-health.mjs` (ratchet manifest `scripts/code-health-baseline.json`). Runs on PR/push for Studio and monorepo hygiene: enforces file-size ceilings (new TS/TSX `<= 600` lines, new Java main `<= 800` lines), strict ratchet non-growth for legacy large files, unidirectional frontend layering (`src/lib` and `src/api` cannot import `@/components` or `@/App`), secret/local-path/console.log hygiene, `ai4j-desktop` typecheck + Vite build, `ai4j-tui` typecheck + `bun test`, and `ai4j-desktop/src-tauri` `cargo check` + `cargo clippy`. `.github/workflows/release-studio.yml` also runs `bun run guard` + `bun run typecheck` and publishes GitHub Releases on `studio-v*` tags.
+
+The Studio macOS release job mounts the finished DMG and runs `codesign --verify --deep --strict` on the bundled app before staging it. This checks the app's resource seal. Gatekeeper trust for Internet distribution also requires Developer ID signing and notarization.
