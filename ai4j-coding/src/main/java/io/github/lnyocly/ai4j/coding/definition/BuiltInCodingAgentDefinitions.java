@@ -2,7 +2,9 @@ package io.github.lnyocly.ai4j.coding.definition;
 
 import io.github.lnyocly.ai4j.coding.tool.CodingToolNames;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 
 public final class BuiltInCodingAgentDefinitions {
@@ -63,7 +65,7 @@ public final class BuiltInCodingAgentDefinitions {
     }
 
     public static List<CodingAgentDefinition> list() {
-        return DEFINITIONS;
+        return Collections.unmodifiableList(new ArrayList<CodingAgentDefinition>(DEFINITIONS));
     }
 
     public static CodingAgentDefinitionRegistry registry() {

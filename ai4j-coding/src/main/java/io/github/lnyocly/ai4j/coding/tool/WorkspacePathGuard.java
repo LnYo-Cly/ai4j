@@ -102,7 +102,10 @@ public final class WorkspacePathGuard {
             if (Files.isSymbolicLink(current)) {
                 Path target = Files.readSymbolicLink(current);
                 if (!target.isAbsolute()) {
-                    target = current.getParent().resolve(target);
+                    Path parent = current.toAbsolutePath().getParent();
+                    if (parent != null) {
+                        target = parent.resolve(target);
+                    }
                 }
                 current = target.toAbsolutePath().normalize();
                 continue;

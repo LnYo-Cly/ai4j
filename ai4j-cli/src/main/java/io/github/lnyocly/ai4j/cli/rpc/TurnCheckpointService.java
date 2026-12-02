@@ -1497,7 +1497,6 @@ final class TurnCheckpointService {
 
     private static final class RedoSnapshot {
         String mode;
-        String targetTurnId;
         long timestampMs;
         String engine;
         String treeSha;

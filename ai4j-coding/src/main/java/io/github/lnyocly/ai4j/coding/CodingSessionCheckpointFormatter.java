@@ -336,7 +336,7 @@ public final class CodingSessionCheckpointFormatter {
             return false;
         }
         char second = line.charAt(1);
-        return (second == '.' || second == ')') && (line.length() > 2 && Character.isWhitespace(line.charAt(2)));
+        return (second == '.' || second == ')') && Character.isWhitespace(line.charAt(2));
     }
 
     private static String stripLeadingSectionNumber(String text) {

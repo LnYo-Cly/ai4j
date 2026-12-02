@@ -24,8 +24,6 @@ public class BashToolExecutor implements ToolExecutor {
     /** Default per-stream output cap: 10 MiB. Overridable via system property. */
     static final long DEFAULT_OUTPUT_LIMIT_BYTES = resolveOutputLimitBytes();
     private static final long MIN_OUTPUT_LIMIT_BYTES = 1024L;
-    private static final String TRUNCATION_MARKER_FORMAT =
-            "\n[... truncated %d bytes — output exceeded %d-byte limit ...]\n";
 
     private final WorkspaceContext workspaceContext;
     private final CodingAgentOptions options;
@@ -128,7 +126,7 @@ public class BashToolExecutor implements ToolExecutor {
         String head = new String(bytes, 0, (int) half, java.nio.charset.StandardCharsets.UTF_8);
         String tail = new String(bytes, (int) (bytes.length - half), (int) half, java.nio.charset.StandardCharsets.UTF_8);
         long truncated = bytes.length - effectiveLimit;
-        String marker = String.format(java.util.Locale.ROOT, TRUNCATION_MARKER_FORMAT, truncated, effectiveLimit);
+        String marker = "\n[... truncated " + truncated + " bytes — output exceeded " + effectiveLimit + "-byte limit ...]\n";
         return head + marker + tail;
     }
 

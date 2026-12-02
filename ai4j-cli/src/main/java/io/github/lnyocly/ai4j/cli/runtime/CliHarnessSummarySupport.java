@@ -318,10 +318,12 @@ public final class CliHarnessSummarySupport {
         if (workspaceRoot == null || taskId == null || taskId.trim().isEmpty()) return null;
         Path haTasksRoot = workspaceRoot.resolve("harness").resolve("tasks");
         if (Files.isDirectory(haTasksRoot)) {
-            try {
-                for (Path entry : Files.newDirectoryStream(haTasksRoot)) {
+            try (java.nio.file.DirectoryStream<Path> stream = Files.newDirectoryStream(haTasksRoot)) {
+                for (Path entry : stream) {
                     if (!Files.isDirectory(entry)) continue;
-                    String name = entry.getFileName().toString();
+                    Path fn = entry.getFileName();
+                    if (fn == null) continue;
+                    String name = fn.toString();
                     if (name.equals(taskId) || name.startsWith(taskId + "-")) {
                         return entry;
                     }
@@ -342,17 +344,24 @@ public final class CliHarnessSummarySupport {
         try {
             Path artifacts = pkgDir.resolve("artifacts");
             if (Files.isDirectory(artifacts)) {
-                for (Path p : Files.newDirectoryStream(artifacts)) {
-                    if (Files.isRegularFile(p) && !p.getFileName().toString().startsWith(".")) {
-                        result.add(p);
+                try (java.nio.file.DirectoryStream<Path> stream = Files.newDirectoryStream(artifacts)) {
+                    for (Path p : stream) {
+                        Path fn = p.getFileName();
+                        if (Files.isRegularFile(p) && fn != null && !fn.toString().startsWith(".")) {
+                            result.add(p);
+                        }
                     }
                 }
             }
-            for (Path p : Files.newDirectoryStream(pkgDir)) {
-                if (Files.isRegularFile(p)) {
-                    String fn = p.getFileName().toString();
-                    if (!fn.startsWith(".") && !"task-contract.json".equalsIgnoreCase(fn) && !"INDEX.md".equalsIgnoreCase(fn)) {
-                        result.add(p);
+            try (java.nio.file.DirectoryStream<Path> stream = Files.newDirectoryStream(pkgDir)) {
+                for (Path p : stream) {
+                    if (Files.isRegularFile(p)) {
+                        Path fnPath = p.getFileName();
+                        if (fnPath == null) continue;
+                        String fn = fnPath.toString();
+                        if (!fn.startsWith(".") && !"task-contract.json".equalsIgnoreCase(fn) && !"INDEX.md".equalsIgnoreCase(fn)) {
+                            result.add(p);
+                        }
                     }
                 }
             }

@@ -96,14 +96,18 @@ public class DefaultShellProfileProvider implements ShellProfileProvider {
                     ? detectWindowsProfiles()
                     : detectPosixProfiles();
             List<ShellProfile> unmodifiable = Collections.unmodifiableList(detected);
-            cachedSystemProfiles = unmodifiable;
-            cachedSystemProfilesAtMs = now;
+            updateSystemProfileCache(unmodifiable, now);
             return unmodifiable;
         }
         if (isWindows(probe.osName())) {
             return detectWindowsProfiles();
         }
         return detectPosixProfiles();
+    }
+
+    private static void updateSystemProfileCache(List<ShellProfile> profiles, long timestampMs) {
+        cachedSystemProfiles = profiles;
+        cachedSystemProfilesAtMs = timestampMs;
     }
 
     @Override

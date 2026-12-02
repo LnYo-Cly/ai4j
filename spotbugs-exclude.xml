@@ -30,4 +30,10 @@
         <Bug pattern="SQL_PREPARED_STATEMENT_GENERATED_FROM_NONCONSTANT_STRING"/>
         <Class name="io.github.lnyocly.ai4j.vector.store.pgvector.PgVectorStore"/>
     </Match>
+    <!-- CodingJson.getBoolean / CliJson.getBoolean 是三态可选 JSON 字段读取器，缺失字段按契约返回 null。 -->
+    <Match>
+        <Bug pattern="NP_BOOLEAN_RETURN_NULL"/>
+        <Class name="io.github.lnyocly.ai4j.coding.CodingJson"/>
+        <Method name="getBoolean"/>
+    </Match>
 </FindBugsFilter>

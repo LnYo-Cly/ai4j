@@ -249,7 +249,9 @@ final class HaCliBridgeAdapter implements Closeable {
         if (builtinBase != null) {
             out.putAll(builtinBase);
         }
-        out.putAll(snapshot);
+        if (snapshot != null) {
+            out.putAll(snapshot);
+        }
 
         // Merge HA runtime instances alongside AI4J built-in runtimes
         @SuppressWarnings("unchecked")
@@ -257,7 +259,7 @@ final class HaCliBridgeAdapter implements Closeable {
                 ? new ArrayList<Map<String, Object>>((List<Map<String, Object>>) builtinBase.get("runtimes"))
                 : new ArrayList<Map<String, Object>>();
         @SuppressWarnings("unchecked")
-        List<Map<String, Object>> haRuntimes = snapshot.get("haRuntimes") instanceof List
+        List<Map<String, Object>> haRuntimes = snapshot != null && snapshot.get("haRuntimes") instanceof List
                 ? (List<Map<String, Object>>) snapshot.get("haRuntimes")
                 : Collections.<Map<String, Object>>emptyList();
         if (!haRuntimes.isEmpty()) {

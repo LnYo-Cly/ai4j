@@ -161,7 +161,7 @@ public class CodingSession implements AutoCloseable {
         return CodingSessionSnapshot.builder()
                 .sessionId(sessionId)
                 .workspaceRoot(workspaceContext == null ? null : workspaceContext.getRootPath())
-                .memoryItemCount(items == null ? 0 : items.size())
+                .memoryItemCount(items.size())
                 .summary(renderedSummary)
                 .checkpointGoal(effectiveCheckpoint == null ? null : effectiveCheckpoint.getGoal())
                 .checkpointGeneratedAtEpochMs(effectiveCheckpoint == null ? 0L : effectiveCheckpoint.getGeneratedAtEpochMs())

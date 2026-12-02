@@ -225,7 +225,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           projectPath: ai4j-desktop
-          includeUpdaterJson: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+          includeUpdaterJson: false
 
       - name: Stage desktop installers and generate platform checksums (Unix)
         if: runner.os != 'Windows'
@@ -286,7 +286,7 @@ jobs:
           set -euo pipefail
           cd release-artifacts
           rm -f SHA256SUMS.txt SHA256SUMS-*.txt
-          find . -maxdepth 1 -type f ! -name 'SHA256SUMS.txt' -printf '%f\n' | sort | xargs sha256sum > SHA256SUMS.txt
+          find . -maxdepth 1 -type f ! -name 'SHA256SUMS.txt' -printf '%f\0' | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
           cat SHA256SUMS.txt
 
       - name: Upload consolidated release bundle artifact

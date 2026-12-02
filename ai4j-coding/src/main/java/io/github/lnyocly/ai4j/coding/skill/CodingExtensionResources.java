@@ -70,7 +70,10 @@ public final class CodingExtensionResources {
     private static CodingSkillDescriptor toCodingSkillDescriptor(ExtensionSkillResource resource,
                                                                  ExtensionRegistry registry,
                                                                  Path resourceRoot) {
-        String extensionId = requireExtensionId(resource == null ? null : resource.getExtensionId(), "skill");
+        if (resource == null) {
+            throw new ExtensionException("extension skill resource is missing");
+        }
+        String extensionId = requireExtensionId(resource.getExtensionId(), "skill");
         String content = ExtensionResourceResolver.readTextStrict(
                 resource.getResourcePath(),
                 registry.getExtensionClassLoader(extensionId)
@@ -126,7 +129,10 @@ public final class CodingExtensionResources {
 
     private static void writeText(Path file, String content) {
         try {
-            Files.createDirectories(file.getParent());
+            Path parent = file.getParent();
+            if (parent != null) {
+                Files.createDirectories(parent);
+            }
             Files.write(file, (content == null ? "" : content).getBytes(StandardCharsets.UTF_8));
         } catch (IOException ex) {
             throw new ExtensionException("failed to materialize extension resource: " + file, ex);
