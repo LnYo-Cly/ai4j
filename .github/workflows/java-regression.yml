@@ -87,6 +87,8 @@ jobs:
     timeout-minutes: 25
     strategy:
       fail-fast: false
+      # Cap concurrent matrix legs to prevent Maven Central HTTP 429 burst throttling
+      max-parallel: 6
       matrix:
         include:
           - shard: core
@@ -150,6 +152,8 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
+      # Cap concurrent matrix legs to prevent Maven Central HTTP 429 burst throttling
+      max-parallel: 6
       matrix:
         module:
           - ai4j-extension-api
