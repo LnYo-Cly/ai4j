@@ -97,8 +97,8 @@ export function AboutUpdatesPanel({
         }
       } else {
         setUpdateResult({
-          currentVersion: "0.1.0",
-          latestVersion: "0.1.0",
+          currentVersion: "0.1.1",
+          latestVersion: "0.1.1",
           hasUpdate: false,
           releaseName: "AI4J Studio",
           releaseNotes: "",
@@ -155,7 +155,7 @@ export function AboutUpdatesPanel({
     }
   }
 
-  const currentVersion = updateResult?.currentVersion ?? "0.1.0"
+  const currentVersion = updateResult?.currentVersion ?? "0.1.1"
 
   return (
     <div className="mx-auto max-w-2xl space-y-4">
