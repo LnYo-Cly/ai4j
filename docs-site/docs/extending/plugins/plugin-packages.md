@@ -5,9 +5,9 @@ tags: [concept]
 ---
 
 # 插件包
-AI4J 的 plugin package 解决的是：**第三方开发者把工具、命令、Skill、Prompt、Guardrail 等运行时资源打包成一个普通 Java 依赖，使用者通过 classpath 引入后再检查、启用、授权和暴露**。
+AI4J 的 plugin package 解决的是：**第三方或官方开发者把工具、命令、Skill、Prompt、Guardrail 等运行时资源打包成一个标准 Java 8+ 依赖，既可以通过 Maven / Gradle + `ServiceLoader` 引入业务项目，也可以通过官方插件目录（`LnYo-Cly/ai4j-plugins`）在 AI4J Studio 与 `ai4j plugin` 中浏览与安装**。
 
-它不是应用商店，也不是远程下载安装器。当前稳定路径是 Maven / Gradle 依赖 + `ServiceLoader` 发现 + `ExtensionRegistry` 安全门禁。
+无论通过哪种方式引入，AI4J 始终坚持统一的安全门禁：`discover -> enable -> allow* -> exposeTool`，默认绝不自动把未知工具暴露给模型。
 
 ## 1. 它和 provider extension 不是一回事
 
@@ -508,21 +508,35 @@ check
 
 工具名进入模型上下文后，也会进入执行路由。名字过宽会让调用意图和冲突排查都变困难。
 
-## 8. 官方样板插件
+## 8. 官方插件目录（`LnYo-Cly/ai4j-plugins`）与样板插件
 
-AI4J 当前提供一个随 SDK 发布的样板插件，并维护一个独立仓库样板插件：
+AI4J 维护统一的官方插件仓库 [**`LnYo-Cly/ai4j-plugins`**](https://github.com/LnYo-Cly/ai4j-plugins) 与机器可读目录 [**`registry.json`**](https://raw.githubusercontent.com/LnYo-Cly/ai4j-plugins/main/registry.json)（内置于 AI4J Studio 插件市场与 `ai4j plugin` 命令），同时在 SDK 仓库内保留 `ai4j-plugin-ask-user` 样板：
 
-| Artifact | 发布边界 | Extension id | 能力 | 文档 |
+| 插件 ID | Maven Artifact | 核心能力 | 密钥要求 | 适用场景 |
 | --- | --- | --- | --- | --- |
-| `ai4j-plugin-ask-user` | ai4j-sdk reactor / BOM | `ask-user` | tool + command + Skill + Prompt | [Ask User 插件](/docs/extending/plugins/ask-user-plugin) |
-| `ai4j-plugin-dynamic-workflow` | 独立仓库，单独发布 | `dynamic-workflow` | tool + command + Skill + Prompt | [动态工作流插件](/docs/extending/plugins/dynamic-workflow-plugin) |
+| `jina-reader` | `ai4j-plugin-jina-reader` | 网页转干净 Markdown（`r.jina.ai`） | 可选（免 Key 可用） | 网页精读、文档抽取、技术调研 |
+| `bocha-search` | `ai4j-plugin-bocha-search` | 中文/全网实时搜索与摘要 | `BOCHA_API_KEY` | 中文检索、新闻事实核查 |
+| `tavily-search` | `ai4j-plugin-tavily-search` | 面向 LLM 的研究级检索与引用 | `TAVILY_API_KEY` | 深度技术调研与多源引证 |
+| `github-ops` | `ai4j-plugin-github-ops` | 只读查询 GitHub Repo / Issue / PR / Release | 可选（公开仓库免 Key） | 开源排障、PR 审计、版本追踪 |
+| `dynamic-workflow` | `ai4j-plugin-dynamic-workflow` | 宿主介导的动态多步工作流编排 | 无 | 脚本化工作流、审批与子任务编排（[文档](/docs/extending/plugins/dynamic-workflow-plugin)） |
+| `you-search` | `ai4j-plugin-you-search` | You.com 实时网络检索 | `YOU_API_KEY` | 英文/全球实时搜索 |
+| `ask-user` | `ai4j-plugin-ask-user`（随 SDK 发布） | 宿主介导的用户澄清提问 | 无 | 人机协同澄清与交互式决策（[文档](/docs/extending/plugins/ask-user-plugin)） |
 
-这些样板的作用不是替代第三方插件，而是给插件作者一个可编译、可测试、可通过 `ServiceLoader` 发现的参考实现。它们展示的重点是：
+### 8.1 在 AI4J Studio / CLI 中直接使用官方目录
 
-- 官方插件也只是普通 Maven jar。
-- 插件启用后不自动把工具暴露给模型。
-- tool / command 可以返回宿主可识别的结构化 envelope。
-- Skill / Prompt 可以随 jar 分发，再由 Agent / Coding Agent 按需读取。
+AI4J Studio 桌面端与 `ai4j` CLI 已内置官方 `registry.json` 目录索引：
+
+- 在 **AI4J Studio → 插件与技能** 中可直接查看上述官方插件，按需一键安装并配置所需环境变量。
+- 在终端中可直接使用：
+
+```bash
+ai4j plugin install jina-reader
+ai4j plugin install github-ops
+```
+
+### 8.2 在 Java / Spring Boot 项目中作为普通 Maven 依赖引入
+
+所有官方插件均编译为 **Java 8 兼容标准 jar**，无重型第三方传递依赖，遵循与任何第三方插件完全一致的 `ServiceLoader` 发现与 `enable` / `exposeTool` 显式授权模型。
 
 ## 9. 发布建议
 
@@ -537,7 +551,7 @@ AI4J 当前提供一个随 SDK 发布的样板插件，并维护一个独立仓�
 - 所需环境变量名，不要要求用户把密钥写进代码
 - 本地 smoke test 命令，例如 `ai4j-cli extension validate <extension-id>` 和 `ai4j-cli extension check <extension-id> --enable ... --strict`
 
-AI4J 当前不维护远程插件市场。推荐做法是让插件作者用自己的包管理、README 和版本策略维护插件。
+如需加入官方插件目录或自建团队内部插件源，只需按 `LnYo-Cly/ai4j-plugins` 的 `registry.json` Schema 提供目录清单，即可被 AI4J Studio 与 `ai4j plugin` 识别。
 
 ## 10. 当前边界
 
@@ -547,8 +561,8 @@ AI4J 当前不维护远程插件市场。推荐做法是让插件作者用自己
 - `ai4j-extension-api` 提供 `ExtensionActivationPlan`，并支持 command、Skill、Prompt、Guardrail 的显式 allowlist
 - Extension-owned Skill / Prompt classpath resources are read through the owning plugin classloader in strict paths, so a missing plugin resource is not hidden by another jar with the same path.
 - `ai4j-extension-api` 会在公共 ID / name 构造时执行格式校验，并在 `ExtensionValidator` 中检查 tool schema 的基础 JSON 结构
+- `LnYo-Cly/ai4j-plugins` 官方插件仓库提供 6 款零重型依赖的 Java 8 插件与机器可读 `registry.json`，并已接入 AI4J Studio 与 `ai4j plugin install <id>`
 - `ai4j-plugin-ask-user` 随 SDK 发布，展示 host-mediated 用户提问 tool / command / Skill / Prompt
-- `ai4j-plugin-dynamic-workflow` 作为独立插件仓库维护，展示 host-mediated 动态工作流 request envelope 与脚本 Prompt / Skill
 - `ai4j-extension-api` 提供 `ExtensionValidator`，插件作者可以复用同一套 validation report 做本地测试
 - CLI 可以 `extension list / inspect / plan / validate / check` 查看、预览、校验和门禁 classpath 上的插件，也可以 `extension run --enable <id> [--allow-command <name>] <command>` 显式执行插件 command
 - CLI 可以 `extension resource --enable <id> [--allow-skill <name>|--allow-prompt <name>] <skill|prompt> <name>` 显式读取插件 Skill / Prompt 资源
@@ -556,14 +570,11 @@ AI4J 当前不维护远程插件市场。推荐做法是让插件作者用自己
 - Coding Agent 可以通过 `.extensions(registry)` 在 coding session 中调用暴露的插件工具，把已启用插件贡献的 Skill / Prompt 投影成只读可读资源，并在内置 / extension tool execution 前应用 Guardrail
 - Spring Boot starter 可以通过 `ai.extensions.enabled`、`ai.extensions.tools.expose` 和 `ai.extensions.{commands,skills,prompts,guardrails}.allow` 装配 `ExtensionRegistry` / `ExtensionRuntimeSnapshot`
 
-当前不包含：
+当前不包含（SDK 侧刻意保持的安全边界）：
 
-- 远程 marketplace
-- CLI 自动安装插件依赖
-- 运行时热加载 jar
+- 核心 SDK 自动远程拉取任意未声明依赖写入用户 `pom.xml`
+- 无门禁的隐式 tool 自动暴露给模型
 - provider 自动注册
-
-这些能力可以继续演进，但不应该在文档里暗示已经存在。
 
 ## 11. 推荐阅读顺序
 

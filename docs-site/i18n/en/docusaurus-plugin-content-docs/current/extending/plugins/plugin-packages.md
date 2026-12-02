@@ -6,9 +6,9 @@ tags: [concept]
 
 # Plugin Packages
 
-The AI4J plugin package solves this problem: **third-party developers package runtime resources such as tools, commands, Skills, Prompts, and Guardrails into a plain Java dependency, and consumers then inspect, enable, authorize, and expose them after pulling them in via the classpath**.
+The AI4J plugin package lets **official and third-party developers package runtime resources — tools, commands, Skills, Prompts, and Guardrails — into a standard Java 8+ jar that can be consumed either via Maven/Gradle + `ServiceLoader` in Java apps or browsed and installed via the official `LnYo-Cly/ai4j-plugins` catalog in AI4J Studio and `ai4j plugin`**.
 
-It is not an app store, nor a remote download installer. The current stable path is Maven / Gradle dependency + `ServiceLoader` discovery + `ExtensionRegistry` security gating.
+Regardless of distribution path, AI4J enforces the same explicit security gate: `discover -> enable -> allow* -> exposeTool`. Tools are never silently exposed to models.
 
 ## 1. It is not the same thing as a provider extension
 
@@ -509,21 +509,35 @@ check
 
 After a tool name enters the model context, it also enters execution routing. Overly broad names make both call intent and conflict triage harder.
 
-## 8. Official sample plugins
+## 8. Official Plugin Catalog (`LnYo-Cly/ai4j-plugins`) & Sample Plugins
 
-AI4J currently provides one sample plugin shipped with the SDK, and maintains a sample plugin in a separate repository:
+AI4J maintains the unified official plugin repository [**`LnYo-Cly/ai4j-plugins`**](https://github.com/LnYo-Cly/ai4j-plugins) with a machine-readable [**`registry.json`**](https://raw.githubusercontent.com/LnYo-Cly/ai4j-plugins/main/registry.json) built directly into AI4J Studio and the `ai4j plugin` CLI, alongside the in-reactor `ai4j-plugin-ask-user` sample:
 
-| Artifact | Release boundary | Extension id | Capabilities | Docs |
+| Plugin ID | Maven Artifact | Capabilities | API Key | Best For |
 | --- | --- | --- | --- | --- |
-| `ai4j-plugin-ask-user` | ai4j-sdk reactor / BOM | `ask-user` | tool + command + Skill + Prompt | [Ask User Plugin](/docs/extending/plugins/ask-user-plugin) |
-| `ai4j-plugin-dynamic-workflow` | separate repository, released independently | `dynamic-workflow` | tool + command + Skill + Prompt | [Dynamic Workflow Plugin](/docs/extending/plugins/dynamic-workflow-plugin) |
+| `jina-reader` | `ai4j-plugin-jina-reader` | Clean webpage-to-Markdown extraction (`r.jina.ai`) | Optional (works keyless) | Reading docs, specs, and articles |
+| `bocha-search` | `ai4j-plugin-bocha-search` | Real-time Chinese & global web search | `BOCHA_API_KEY` | Chinese web search & fact checks |
+| `tavily-search` | `ai4j-plugin-tavily-search` | LLM-optimized research search with citations | `TAVILY_API_KEY` | Deep technical research & synthesis |
+| `github-ops` | `ai4j-plugin-github-ops` | Read-only GitHub repos, issues, PRs, releases | Optional (keyless for public repos) | Open-source triage & PR auditing |
+| `dynamic-workflow` | `ai4j-plugin-dynamic-workflow` | Host-mediated dynamic workflow orchestration | None | Scripted multi-step workflows ([Docs](/docs/extending/plugins/dynamic-workflow-plugin)) |
+| `you-search` | `ai4j-plugin-you-search` | You.com live web search | `YOU_API_KEY` | Global web search |
+| `ask-user` | `ai4j-plugin-ask-user` (SDK reactor) | Host-mediated user clarification prompts | None | Interactive human-in-the-loop ([Docs](/docs/extending/plugins/ask-user-plugin)) |
 
-These samples do not exist to replace third-party plugins; they give plugin authors a compilable, testable, `ServiceLoader`-discoverable reference implementation. The points they highlight are:
+### 8.1 Installing from AI4J Studio or CLI
 
-- Official plugins are also just plain Maven jars.
-- Enabling a plugin does not automatically expose tools to the model.
-- tools / commands can return structured envelopes the host can recognize.
-- Skills / Prompts can be distributed with the jar, then read on demand by the Agent / Coding Agent.
+The official `registry.json` catalog is pre-wired into AI4J Studio and `ai4j`:
+
+- Browse and install directly in **AI4J Studio → Plugins & Skills**.
+- Or run from the terminal:
+
+```bash
+ai4j plugin install jina-reader
+ai4j plugin install github-ops
+```
+
+### 8.2 Consuming via Maven / Gradle in Java & Spring Boot Apps
+
+Every official plugin is built as a lightweight **Java 8-compatible jar** with zero heavy runtime dependencies and uses the exact same `ServiceLoader` discovery + `enable` / `exposeTool` security gates.
 
 ## 9. Release recommendations
 
@@ -538,7 +552,7 @@ When releasing a plugin package, at minimum provide:
 - Required environment variable names; do not require users to hardcode secrets in code
 - A local smoke test command, e.g. `ai4j-cli extension validate <extension-id>` and `ai4j-cli extension check <extension-id> --enable ... --strict`
 
-AI4J does not currently maintain a remote plugin marketplace. The recommended practice is for plugin authors to maintain plugins through their own package management, README, and versioning strategy.
+To publish to the official catalog or host a private team registry, provide a manifest conforming to the `LnYo-Cly/ai4j-plugins` `registry.json` schema.
 
 ## 10. Current boundaries
 
@@ -548,8 +562,8 @@ Currently available:
 - `ai4j-extension-api` provides `ExtensionActivationPlan`, and supports explicit allowlists for commands, Skills, Prompts, and Guardrails
 - Extension-owned Skill / Prompt classpath resources are read through the owning plugin classloader in strict paths, so a missing plugin resource is not hidden by another jar with the same path.
 - `ai4j-extension-api` performs format validation when constructing public IDs / names, and checks the basic JSON structure of tool schemas in `ExtensionValidator`
+- `LnYo-Cly/ai4j-plugins` provides 6 zero-heavy-dependency Java 8 official plugins plus `registry.json`, integrated directly into AI4J Studio and `ai4j plugin install <id>`
 - `ai4j-plugin-ask-user` ships with the SDK, demonstrating the host-mediated user-questioning tool / command / Skill / Prompt
-- `ai4j-plugin-dynamic-workflow` is maintained as a separate plugin repository, demonstrating the host-mediated dynamic workflow request envelope and scripted Prompt / Skill
 - `ai4j-extension-api` provides `ExtensionValidator`; plugin authors can reuse the same validation report for local testing
 - The CLI can `extension list / inspect / plan / validate / check` to view, preview, validate, and gate plugins on the classpath, and can `extension run --enable <id> [--allow-command <name>] <command>` to explicitly execute a plugin command
 - The CLI can `extension resource --enable <id> [--allow-skill <name>|--allow-prompt <name>] <skill|prompt> <name>` to explicitly read a plugin Skill / Prompt resource
@@ -557,14 +571,11 @@ Currently available:
 - A Coding Agent can invoke exposed plugin tools in a coding session via `.extensions(registry)`, project Skills / Prompts contributed by enabled plugins as read-only readable resources, and apply Guardrails before built-in / extension tool execution
 - The Spring Boot starter can wire `ExtensionRegistry` / `ExtensionRuntimeSnapshot` through `ai.extensions.enabled`, `ai.extensions.tools.expose`, and `ai.extensions.{commands,skills,prompts,guardrails}.allow`
 
-Not currently included:
+Deliberately excluded in the core SDK boundary:
 
-- A remote marketplace
-- CLI auto-installation of plugin dependencies
-- Runtime hot-loading of jars
-- Auto-registration of providers
-
-These capabilities may continue to evolve, but the docs should not imply they already exist.
+- Automatic mutation of a Java application's `pom.xml` / classpath from remote sources
+- Implicit model exposure of tools without explicit `exposeTool(...)`
+- Auto-registration of new model providers without host wiring
 
 ## 11. Recommended reading order
 

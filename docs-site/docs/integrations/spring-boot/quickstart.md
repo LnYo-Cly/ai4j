@@ -23,13 +23,13 @@ tags: [how-to]
 - 配置绑定已成立
 - 容器里已经有可用的 AI4J Bean
 
-## 2. 最小依赖
+## 2. 最小依赖（单个 Starter 兼容 Spring Boot 2 / 3 / 4）
 
 最小依赖就是：
 
-- `ai4j-spring-boot-starter`
+- `io.github.lnyo-cly:ai4j-spring-boot-starter`
 
-这条路径默认建立在 `Core SDK` 已被 starter 带入容器的前提上，不需要你手动再拼一遍底层入口。
+同一个 starter 同时内置 Spring Boot 2（`spring.factories`）与 Spring Boot 3 / 4（`AutoConfiguration.imports`）自动装配入口，并通过 CI 的 Spring Boot 2.3 / 3.4 / 4.2 兼容性测试。这条路径默认建立在 `Core SDK` 已被 starter 带入容器的前提上，不需要你手动再拼一遍底层入口。
 
 ## 3. 最小配置
 
