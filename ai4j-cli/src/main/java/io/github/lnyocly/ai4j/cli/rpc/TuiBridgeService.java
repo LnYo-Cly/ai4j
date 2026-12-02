@@ -4124,6 +4124,7 @@ public class TuiBridgeService implements Closeable {
         };
 
         HeadlessCodingSessionRuntime.PromptResult promptResult = null;
+        Exception turnFailure = null;
         try {
             promptResult = runtime.runPrompt(session, effectivePrompt, control, observer);
             if (session != null && session.getSession() != null) {
@@ -4143,7 +4144,6 @@ public class TuiBridgeService implements Closeable {
                         promptResult.getReasoningTokens()
                 );
             }
-            flushPendingTurnCompleted(pendingTurnCompletedData, pendingAssistantRecord, promptResult, turnNum, opts);
             if (!control.isCancelled() && !errorEmitted.get()) {
                 harnessAmbientDaemon.getDreamEngine().captureConversationTurn(
                         "user",
@@ -4154,14 +4154,8 @@ public class TuiBridgeService implements Closeable {
                 );
             }
         } catch (Exception ex) {
-            flushPendingTurnCompleted(pendingTurnCompletedData, pendingAssistantRecord, promptResult, turnNum, opts);
-            if (!control.isCancelled() && errorEmitted.compareAndSet(false, true)) {
-                Map<String, Object> err = new LinkedHashMap<String, Object>();
-                err.put("message", safeMessage(ex));
-                emitEvent("error", err);
-            }
+            turnFailure = ex;
         } finally {
-            flushPendingTurnCompleted(pendingTurnCompletedData, pendingAssistantRecord, promptResult, turnNum, opts);
             if (!isBlank(sessionIdForTurn)) {
                 deleteActiveTurnMarker(sessionIdForTurn);
             }
@@ -4182,6 +4176,12 @@ public class TuiBridgeService implements Closeable {
             }
             cancelPendingApprovals("turn_ended");
             cancelPendingQuestions("");
+            flushPendingTurnCompleted(pendingTurnCompletedData, pendingAssistantRecord, promptResult, turnNum, opts);
+            if (turnFailure != null && !control.isCancelled() && errorEmitted.compareAndSet(false, true)) {
+                Map<String, Object> err = new LinkedHashMap<String, Object>();
+                err.put("message", safeMessage(turnFailure));
+                emitEvent("error", err);
+            }
             emitEvent("session.status", buildSessionSnapshot());
             if (control.isCancelled() || errorEmitted.get()) {
                 harnessControlPlane.disarmGoalContinuationOnInterrupt(control.isCancelled() ? "aborted" : "error");
@@ -4256,21 +4256,6 @@ public class TuiBridgeService implements Closeable {
                                            CodeCommandOptions opts) {
         Map<String, Object> data = pendingTurnCompletedData.getAndSet(null);
         Object[] rec = pendingAssistantRecord.getAndSet(null);
-        if (data != null) {
-            String finalOut = data.get("output") == null ? null : String.valueOf(data.get("output"));
-            String stepThinking = rec != null && rec[1] instanceof String ? (String) rec[1] : null;
-            int ctxTokens = data.get("contextTokens") instanceof Number ? ((Number) data.get("contextTokens")).intValue() : 0;
-            Map<String, Object> usage = buildPerTurnUsageMap(promptResult, ctxTokens, stepThinking, finalOut);
-            String modelId = opts == null ? null : trimToNull(opts.getModel());
-            long inTok = usage.get("inputTokens") instanceof Number ? ((Number) usage.get("inputTokens")).longValue() : 0L;
-            long outTok = usage.get("outputTokens") instanceof Number ? ((Number) usage.get("outputTokens")).longValue() : 0L;
-            long cacheTok = usage.get("cacheReadTokens") instanceof Number ? ((Number) usage.get("cacheReadTokens")).longValue() : 0L;
-            double estimatedCost = modelsDevRegistry.estimateCostUsd(modelId, inTok, outTok, cacheTok);
-            usage.put("estimatedCostUsd", Double.valueOf(estimatedCost));
-            data.put("usage", usage);
-            dailyUsageStatsStore.recordTurn(modelId, inTok, outTok, cacheTok, estimatedCost);
-            emitEvent("turn.completed", data);
-        }
         if (rec != null) {
             long exactOut = (promptResult != null && promptResult.getOutputTokens() != null && promptResult.getOutputTokens().longValue() > 0L)
                     ? promptResult.getOutputTokens().longValue()
@@ -4292,6 +4277,21 @@ public class TuiBridgeService implements Closeable {
             for (Map<String, Object> completedEntry : completedEntries) {
                 emitEvent("trajectory.entry", completedEntry);
             }
+        }
+        if (data != null) {
+            String finalOut = data.get("output") == null ? null : String.valueOf(data.get("output"));
+            String stepThinking = rec != null && rec[1] instanceof String ? (String) rec[1] : null;
+            int ctxTokens = data.get("contextTokens") instanceof Number ? ((Number) data.get("contextTokens")).intValue() : 0;
+            Map<String, Object> usage = buildPerTurnUsageMap(promptResult, ctxTokens, stepThinking, finalOut);
+            String modelId = opts == null ? null : trimToNull(opts.getModel());
+            long inTok = usage.get("inputTokens") instanceof Number ? ((Number) usage.get("inputTokens")).longValue() : 0L;
+            long outTok = usage.get("outputTokens") instanceof Number ? ((Number) usage.get("outputTokens")).longValue() : 0L;
+            long cacheTok = usage.get("cacheReadTokens") instanceof Number ? ((Number) usage.get("cacheReadTokens")).longValue() : 0L;
+            double estimatedCost = modelsDevRegistry.estimateCostUsd(modelId, inTok, outTok, cacheTok);
+            usage.put("estimatedCostUsd", Double.valueOf(estimatedCost));
+            data.put("usage", usage);
+            dailyUsageStatsStore.recordTurn(modelId, inTok, outTok, cacheTok, estimatedCost);
+            emitEvent("turn.completed", data);
         }
     }
 

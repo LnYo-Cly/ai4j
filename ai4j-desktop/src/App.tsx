@@ -154,6 +154,7 @@ import {
   stripMarkdownPreview,
   upsertTimelineTool,
 } from "@/lib/trajectoryHydrator"
+import { refreshPostCompactTelemetry, refreshPostTurnTelemetry } from "@/lib/sessionSync"
 
 const CreateWorkspaceModal = lazy(() =>
   import("@/components/CreateWorkspaceModal").then((m) => ({ default: m.CreateWorkspaceModal })),
@@ -309,6 +310,8 @@ export default function App() {
   const bootReconnectTimerRef = useRef<number | null>(null)
   const bootReconnectAttemptRef = useRef<number>(0)
   const connectEpochRef = useRef<number>(0)
+  const sessionDataEpochRef = useRef<number>(0)
+  const liveStatusSeqRef = useRef<number>(0)
   const [activeWorkspacePath, setActiveWorkspacePath] = useState<string | null>(() => client.getWorkspace())
   const [workspaceName, setWorkspaceName] = useState("默认工作区")
   const [workspaces, setWorkspaces] = useState<SessionSnapshot[]>([])
@@ -911,7 +914,7 @@ export default function App() {
     [applyPlugins, client, connected, showToast, slotRegistry],
   )
 
-  const applySnapshot = useCallback((snap: SessionSnapshot) => {
+  const applySnapshot = useCallback((snap: SessionSnapshot, options?: { syncBusy?: boolean }) => {
     if (snap.workspace) setActiveWorkspacePath(snap.workspace)
     if (snap.workspaceName) setWorkspaceName(snap.workspaceName)
     if (snap.sessionId !== undefined) setActiveSessionId(snap.sessionId || null)
@@ -934,7 +937,9 @@ export default function App() {
       setTeamBoard(snap.teamBoard)
       setTeamCollaborationEnabled(Boolean(snap.teamBoard.enabled))
     }
-    setBusy(Boolean(snap.busy))
+    if (options?.syncBusy !== false) {
+      setBusy(Boolean(snap.busy))
+    }
     if (snap.model) {
       setModel(snap.model)
       try {
@@ -1013,6 +1018,7 @@ export default function App() {
       switch (event) {
         case "session.status":
         case "session.updated":
+          liveStatusSeqRef.current += 1
           applySnapshot(data as unknown as SessionSnapshot)
           break
         case "session.compacting":
@@ -1021,20 +1027,18 @@ export default function App() {
         case "session.compacted": {
           setCompacting(false)
           if (data.session && typeof data.session === "object") {
+            liveStatusSeqRef.current += 1
             applySnapshot(data.session as SessionSnapshot)
           }
           const cpInfo = extractCompactInfoFromRecord(data)
           const cpTurn = buildCompactTurn(cpInfo, hhmm())
           setTurns((prev) => appendCompactTurnIfMissing(prev, cpTurn))
-          void Promise.all([
-            client.getSession().catch(() => null),
-            client.getTrajectory().catch(() => null),
-          ]).then(([snap, traj]) => {
-            if (snap) applySnapshot(snap)
-            if (traj) {
-              if (Array.isArray(traj.entries)) setTrajectory(traj.entries)
-              if (traj.stats) setStats(traj.stats)
-            }
+          const epoch = connectEpochRef.current
+          const dataEpoch = sessionDataEpochRef.current
+          void refreshPostCompactTelemetry(client, {
+            isStale: () => connectEpochRef.current !== epoch || sessionDataEpochRef.current !== dataEpoch,
+            setTrajectory,
+            setStats,
           })
           break
         }
@@ -1095,6 +1099,7 @@ export default function App() {
         case "turn.started": {
           const turnId = String(data.turnId || "")
           const text = String(data.input || "")
+          liveStatusSeqRef.current += 1
           setBusy(true)
           setCanRedo(false)
           setInterruptedTurn(null)
@@ -1360,6 +1365,7 @@ export default function App() {
           const startSnap = turnStartStatsRef.current
           turnStartStatsRef.current = null
 
+          liveStatusSeqRef.current += 1
           setBusy(false)
           setTurnRetry(null)
           sendDesktopNotification(
@@ -1383,50 +1389,20 @@ export default function App() {
               }
             }),
           )
-          // Immediately refresh session & trajectory so bottom telemetry & per-turn usage update instantaneously
-          void Promise.all([
-            client.getSession().catch(() => null),
-            client.getTrajectory().catch(() => null),
-          ]).then(([snap, traj]) => {
-            if (snap) applySnapshot(snap)
-            const freshStats = traj?.stats ?? snap?.stats ?? null
-            if (traj) {
-              if (Array.isArray(traj.entries)) setTrajectory(traj.entries)
-              if (traj.stats) setStats(traj.stats)
-            }
-            if (!directTurnUsage && freshStats && startSnap) {
-              const dTotal = Math.max(0, (freshStats.totalTokens || 0) - startSnap.totalTokens)
-              const dInput = Math.max(0, (freshStats.inputTokens || 0) - startSnap.inputTokens)
-              const dCacheRead = Math.max(0, (freshStats.cacheReadTokens || 0) - startSnap.cacheReadTokens)
-              const dUncached = Math.max(
-                0,
-                (freshStats.uncachedInputTokens ??
-                  Math.max(0, (freshStats.inputTokens || 0) - (freshStats.cacheReadTokens || 0))) -
-                  startSnap.uncachedInputTokens,
-              )
-              const dOutput = Math.max(0, (freshStats.outputTokens || 0) - startSnap.outputTokens)
-              if (dTotal > 0 || dInput > 0 || dOutput > 0) {
-                setTurns((prev) =>
-                  prev.map((t) =>
-                    t.id === id && !t.turnUsage
-                      ? {
-                          ...t,
-                          turnUsage: {
-                            totalTokens: dTotal || dInput + dOutput,
-                            inputTokens: dInput || undefined,
-                            uncachedInputTokens: dUncached || undefined,
-                            cacheReadTokens: dCacheRead || undefined,
-                            outputTokens: dOutput || undefined,
-                            model: usageModel,
-                            provider: usageProvider,
-                            durationMs: usageDuration || undefined,
-                          },
-                        }
-                      : t,
-                  ),
-                )
-              }
-            }
+          // Refresh telemetry & trajectory without overwriting live busy state managed by SSE
+          const epoch = connectEpochRef.current
+          const dataEpoch = sessionDataEpochRef.current
+          void refreshPostTurnTelemetry(client, {
+            isStale: () => connectEpochRef.current !== epoch || sessionDataEpochRef.current !== dataEpoch,
+            assistantTurnId: id,
+            hasDirectTurnUsage: Boolean(directTurnUsage),
+            startSnap,
+            usageModel,
+            usageProvider,
+            usageDuration,
+            setTrajectory,
+            setStats,
+            setTurns,
           })
           break
         }
@@ -1436,6 +1412,7 @@ export default function App() {
           const id = turnId ? `${turnId}-a` : ""
           const msg = String(data.message || "执行失败")
           pendingOptRef.current = null
+          liveStatusSeqRef.current += 1
           setBusy(false)
           setTurnRetry(null)
           setTurns((prev) =>
@@ -1769,13 +1746,16 @@ export default function App() {
           setConnectError(null)
           setDaemonReconnect(null)
           showToast("已自动重连 Daemon 并同步状态")
+          const statusSeqAtReconnect = liveStatusSeqRef.current
           void Promise.all([
             client.getSession().catch(() => null),
             client.getTrajectory().catch(() => null),
             client.getHarnessOverview().catch(() => null),
           ]).then(([snap, traj, ov]) => {
             if (connectEpochRef.current !== epoch) return
-            if (snap) applySnapshot(snap)
+            if (snap) {
+              applySnapshot(snap, { syncBusy: liveStatusSeqRef.current === statusSeqAtReconnect })
+            }
             if (traj) {
               const entries = traj.entries || []
               setTrajectory(entries)
@@ -2123,7 +2103,7 @@ export default function App() {
       }
       const snap = await client.getSession().catch(() => null)
       if (snap) {
-        applySnapshot(snap)
+        applySnapshot(snap, { syncBusy: false })
         matched ??= getActiveModelMeta(snap)
       }
       const win = formatModelWindowShort(matched?.contextWindow || snap?.contextLimit || stats.contextLimit)
@@ -2603,7 +2583,7 @@ export default function App() {
       return
     }
     try {
-      applySnapshot(await client.setPlanMode(target))
+      applySnapshot(await client.setPlanMode(target), { syncBusy: false })
       showToast(target ? "已开启计划模式（只读规划，KV 缓存保持稳定）" : "已退出计划模式")
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err))
@@ -2622,7 +2602,7 @@ export default function App() {
       return
     }
     try {
-      applySnapshot(await client.setApprovalMode(next))
+      applySnapshot(await client.setApprovalMode(next), { syncBusy: false })
       showToast(`已切换权限模式：${labelMap[next]}`)
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err))
@@ -2991,7 +2971,7 @@ export default function App() {
     }
     if (!connected) return
     try {
-      applySnapshot(await client.setReasoning(normalized))
+      applySnapshot(await client.setReasoning(normalized), { syncBusy: false })
       showToast(normalized === "off" ? "已关闭推理思考" : `思考等级已设为 ${normalized}`)
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err))
@@ -3135,11 +3115,13 @@ export default function App() {
     }
 
     pendingOptRef.current = { userId, assistantId }
+    liveStatusSeqRef.current += 1
     setBusy(true)
     try {
       await client.sendPrompt(text, attList)
     } catch (err) {
       pendingOptRef.current = null
+      liveStatusSeqRef.current += 1
       setBusy(false)
       const msg = err instanceof Error ? err.message : String(err)
       setTurns((prev) =>
@@ -3211,6 +3193,7 @@ export default function App() {
 
   const resetWorkspaceScopedState = useCallback(
     (nextWorkspacePath?: string | null, nextWorkspaceName?: string) => {
+      sessionDataEpochRef.current += 1
       unsubSseRef.current?.()
       unsubSseRef.current = null
       pendingOptRef.current = null
@@ -3296,6 +3279,7 @@ export default function App() {
   }
 
   const handleNewSession = async () => {
+    sessionDataEpochRef.current += 1
     setNavPage("workbench")
     setWorkbenchTab("chat")
     setTurns([])
@@ -3323,6 +3307,7 @@ export default function App() {
   }
 
   const handleResumeSession = async (sessionId: string) => {
+    sessionDataEpochRef.current += 1
     setNavPage("workbench")
     setWorkbenchTab("chat")
     if (!connected) return
@@ -3406,7 +3391,7 @@ export default function App() {
       const snap = await client.setMode(targetKey)
       // Ignore stale responses if user rapidly clicked another mode
       if (modeSwitchSeqRef.current !== reqSeq) return
-      applySnapshot(snap)
+      applySnapshot(snap, { syncBusy: false })
       if (targetKey === "harness") {
         void refreshHarnessOverview()
       }
@@ -3441,6 +3426,7 @@ export default function App() {
       return
     }
     setRewinding(true)
+    sessionDataEpochRef.current += 1
     try {
       const res = await client.rewindSession(target.rawTurnId, rewindMode)
       if (res.session) {
@@ -3492,6 +3478,7 @@ export default function App() {
   const handleRedo = async () => {
     if (!connected || redoing) return
     setRedoing(true)
+    sessionDataEpochRef.current += 1
     try {
       const res = await client.redoSession()
       if (res.session) {
@@ -4151,7 +4138,7 @@ export default function App() {
                   : {}),
               })
               setConfig(res.config)
-              applySnapshot(res.session)
+              applySnapshot(res.session, { syncBusy: false })
               try {
                 localStorage.setItem("ai4j-studio-last-model", inp.model)
               } catch {
@@ -4555,7 +4542,7 @@ export default function App() {
             onSelectModel={async (inp) => {
               const res = await client.saveProvider(inp)
               setConfig(res.config)
-              applySnapshot(res.session)
+              applySnapshot(res.session, { syncBusy: false })
               const matched = findModelDescriptor(modelCatalog, inp.model)
               if (matched) setActiveModelMeta(matched)
               showToast(`已切换模型至 ${inp.model}`)
