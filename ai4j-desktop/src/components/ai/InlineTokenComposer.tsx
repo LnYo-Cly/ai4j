@@ -66,11 +66,8 @@ export const InlineTokenComposer = forwardRef<InlineTokenComposerHandle, InlineT
     const composingRef = useRef(false)
     const lastRangeRef = useRef<Range | null>(null)
     const [isEmpty, setIsEmpty] = useState(true)
-    const [hoveredQuote, setHoveredQuote] = useState<{
-      id: string
-      text: string
-      left: number
-    } | null>(null)
+    const [isComposing, setIsComposing] = useState(false)
+    const [hoveredQuote, setHoveredQuote] = useState<{ id: string; text: string; left: number } | null>(null)
 
     const serializeDom = useCallback((): InlineComposerSnapshot => {
       const editor = editorRef.current
@@ -622,7 +619,7 @@ export const InlineTokenComposer = forwardRef<InlineTokenComposerHandle, InlineT
         )}
 
         {/* Sibling Placeholder (never touches contentEditable DOM) */}
-        {isEmpty && (
+        {isEmpty && !isComposing && (
           <div
             aria-hidden="true"
             className="pointer-events-none absolute top-0 left-0 right-0 select-none truncate text-[14.5px] leading-relaxed text-zinc-400 dark:text-zinc-500"
@@ -648,9 +645,11 @@ export const InlineTokenComposer = forwardRef<InlineTokenComposerHandle, InlineT
           }}
           onCompositionStart={() => {
             composingRef.current = true
+            setIsComposing(true)
           }}
           onCompositionEnd={() => {
             composingRef.current = false
+            setIsComposing(false)
             saveSelection()
             emitSnapshot()
           }}

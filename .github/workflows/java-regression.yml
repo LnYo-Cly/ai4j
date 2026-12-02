@@ -24,6 +24,7 @@ jobs:
       affected_csv: ${{ steps.changed.outputs.affected_csv }}
       quality_matrix: ${{ steps.changed.outputs.quality_matrix }}
       cross_jdk_matrix: ${{ steps.changed.outputs.cross_jdk_matrix }}
+      has_cross_jdk: ${{ steps.changed.outputs.has_cross_jdk }}
       run_check_size: ${{ steps.changed.outputs.run_check_size }}
       run_starter_compat: ${{ steps.changed.outputs.run_starter_compat }}
     steps:
@@ -170,6 +171,7 @@ jobs:
               out.write(f"affected_csv={','.join(ordered_affected)}\n")
               out.write(f"quality_matrix={json.dumps({'include': quality_include})}\n")
               out.write(f"cross_jdk_matrix={json.dumps({'include': cross_jdk_include})}\n")
+              out.write(f"has_cross_jdk={'true' if len(cross_jdk_include) > 0 else 'false'}\n")
               out.write(f"run_check_size={'true' if run_check_size else 'false'}\n")
               out.write(f"run_starter_compat={'true' if run_starter_compat else 'false'}\n")
           PYEOF
@@ -254,7 +256,7 @@ jobs:
     name: module-tests (${{ matrix.module }} / JDK ${{ matrix.jdk }})
     runs-on: ubuntu-latest
     needs: detect-java-changes
-    if: needs.detect-java-changes.outputs.java == 'true' && github.event_name == 'pull_request' && needs.detect-java-changes.outputs.cross_jdk_matrix != '{"include": []}'
+    if: needs.detect-java-changes.outputs.java == 'true' && github.event_name == 'pull_request' && needs.detect-java-changes.outputs.has_cross_jdk == 'true'
     timeout-minutes: 30
     strategy:
       fail-fast: false

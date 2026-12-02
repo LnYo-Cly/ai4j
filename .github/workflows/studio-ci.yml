@@ -126,9 +126,9 @@ jobs:
         working-directory: ai4j-desktop
         run: bun run typecheck
 
-      - name: Test desktop startup model state
+      - name: Run desktop unit & regression tests
         working-directory: ai4j-desktop
-        run: bun test tests/startup-model.test.jsx
+        run: bun test tests/
 
       - name: Production Vite build
         working-directory: ai4j-desktop
