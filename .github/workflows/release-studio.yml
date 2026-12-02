@@ -190,7 +190,7 @@ jobs:
           workspaces: ai4j-desktop/src-tauri
 
       - name: Download ai4j-cli.jar into Tauri runtime resources
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: ai4j-cli-jar
           path: ai4j-desktop/src-tauri/runtime
@@ -276,7 +276,7 @@ jobs:
 
     steps:
       - name: Download all built release artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: release-artifacts
           merge-multiple: true
