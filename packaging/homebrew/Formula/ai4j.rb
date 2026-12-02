@@ -5,7 +5,7 @@ class Ai4j < Formula
   license "Apache-2.0"
 
   url "https://github.com/LnYo-Cly/ai4j/releases/download/studio-v#{version}/ai4j-cli.jar"
-  sha256 "9e70c1ea50f7a6f1e539363a887c5359c7f481f3b407ae6db749395160721c29"
+  sha256 "a928d82caba937e0199699b8f8f0849a515269c97ccc53a36bcc085b427e5e6e"
 
   depends_on "openjdk"
 
