@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Build a minimal (~40 MB) jlink Java runtime image for AI4J Studio / CLI.
-# Requires JDK 17 or newer.
+# Recommended: JDK 25 LTS (supports JDK 17 or newer).
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
@@ -130,7 +130,11 @@ if [[ ! -x "${OUTPUT_DIR}/bin/java" ]]; then
 fi
 
 echo "==> Verifying bundled runtime:"
-"${OUTPUT_DIR}/bin/java" -version 2>&1 | sed 's/^/    /'
+if (( JDK_MAJOR >= 25 )); then
+  "${OUTPUT_DIR}/bin/java" -XX:+UseZGC -XX:+UseCompactObjectHeaders -XX:ZUncommitDelay=30 -version 2>&1 | sed 's/^/    /'
+else
+  "${OUTPUT_DIR}/bin/java" -version 2>&1 | sed 's/^/    /'
+fi
 
 SIZE_KB="$(du -sk "${OUTPUT_DIR}" | awk '{print $1}')"
 SIZE_MB="$(awk "BEGIN {printf \"%.2f\", ${SIZE_KB} / 1024}")"

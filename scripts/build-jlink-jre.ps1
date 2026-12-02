@@ -3,9 +3,9 @@
     Build a minimal (~40 MB) jlink Java runtime image for AI4J Studio / CLI.
 
 .DESCRIPTION
-    Uses jlink from JDK 17+ to assemble the exact Java modules required by ai4j-cli,
-    OkHttp, Jackson, TLS/SSL, SQLite/JDBC, XML, and logging. Automatically selects
-    --compress=zip-6 on JDK 21+ and --compress=2 on JDK 17-20.
+    Uses jlink from JDK 25 LTS (recommended; JDK 17+ supported) to assemble the exact Java modules
+    required by ai4j-cli, OkHttp, Jackson, TLS/SSL, SQLite/JDBC, XML, and logging. Automatically
+    selects --compress=zip-6 on JDK 21+ and --compress=2 on JDK 17-20.
 
 .PARAMETER OutputDir
     Target directory for the jlink JRE image.
@@ -144,7 +144,14 @@ if (-not (Test-Path -LiteralPath $JavaExe -PathType Leaf)) {
 }
 
 Write-Host '==> Verifying bundled runtime:'
-& $JavaExe -version 2>&1 | ForEach-Object { Write-Host "    $_" }
+if ($JdkMajor -ge 25) {
+    & $JavaExe -XX:+UseZGC -XX:+UseCompactObjectHeaders -XX:ZUncommitDelay=30 -version 2>&1 | ForEach-Object { Write-Host "    $_" }
+    if ($LASTEXITCODE -ne 0) {
+        throw "Bundled JDK $JdkMajor failed ZGC + CompactObjectHeaders verification."
+    }
+} else {
+    & $JavaExe -version 2>&1 | ForEach-Object { Write-Host "    $_" }
+}
 
 $TotalBytes = (Get-ChildItem -LiteralPath $OutputDir -Recurse -File | Measure-Object -Property Length -Sum).Sum
 $SizeMB = [Math]::Round($TotalBytes / 1MB, 2)

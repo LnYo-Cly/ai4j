@@ -52,10 +52,8 @@ import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 /**
@@ -101,8 +99,9 @@ public class Ai4jHttpDaemonServer implements Closeable {
 
     private final ConcurrentMap<String, TuiBridgeService> workspaces = new ConcurrentHashMap<String, TuiBridgeService>();
     private final Set<SseClient> sseClients = Collections.newSetFromMap(new ConcurrentHashMap<SseClient, Boolean>());
-    private final ExecutorService workerPool = Executors.newCachedThreadPool(new DaemonThreadFactory("ai4j-serve-http"));
-    private final ScheduledExecutorService heartbeatScheduler = Executors.newSingleThreadScheduledExecutor(new DaemonThreadFactory("ai4j-serve-heartbeat"));
+    private final DaemonRuntimeExecutors.WorkerPoolHandle workerPoolHandle = DaemonRuntimeExecutors.createHttpWorkerPool("ai4j-serve-http");
+    private final ExecutorService workerPool = workerPoolHandle.executor;
+    private final ScheduledExecutorService heartbeatScheduler = Executors.newSingleThreadScheduledExecutor(new DaemonRuntimeExecutors.DaemonThreadFactory("ai4j-serve-heartbeat"));
     private final AtomicBoolean running = new AtomicBoolean(false);
     private final AtomicBoolean closed = new AtomicBoolean(false);
 
@@ -1476,6 +1475,8 @@ public class Ai4jHttpDaemonServer implements Closeable {
         health.put("port", Integer.valueOf(boundPort));
         health.put("workspaceCount", Integer.valueOf(workspaces.size()));
         health.put("sseClients", Integer.valueOf(sseClients.size()));
+        health.put("javaVersion", DaemonRuntimeExecutors.javaRuntimeVersion());
+        health.put("virtualThreads", Boolean.valueOf(workerPoolHandle.virtualThreads));
         FleetEdgeWorkerRunner edge = this.fleetEdgeRunner;
         if (edge != null) {
             health.put("fleetEdge", edge.statusSnapshot());
@@ -2317,22 +2318,6 @@ public class Ai4jHttpDaemonServer implements Closeable {
             if (closed.compareAndSet(false, true)) {
                 closeQuietly(socket);
             }
-        }
-    }
-
-    private static final class DaemonThreadFactory implements ThreadFactory {
-        private final String prefix;
-        private final AtomicInteger counter = new AtomicInteger(1);
-
-        DaemonThreadFactory(String prefix) {
-            this.prefix = prefix;
-        }
-
-        @Override
-        public Thread newThread(Runnable runnable) {
-            Thread thread = new Thread(runnable, prefix + "-" + counter.getAndIncrement());
-            thread.setDaemon(true);
-            return thread;
         }
     }
 }

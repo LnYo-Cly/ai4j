@@ -172,11 +172,11 @@ jobs:
             libgtk-3-dev \
             libayatana-appindicator3-dev
 
-      - name: Setup JDK 17 for jlink
+      - name: Setup JDK 25 LTS for jlink
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '25'
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@v2

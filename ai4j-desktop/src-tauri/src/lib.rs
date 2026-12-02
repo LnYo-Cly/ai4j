@@ -28,6 +28,7 @@ pub struct DaemonInfo {
     pub running: bool,
     pub ready: bool,
     pub bundled_jre: bool,
+    pub java_major_version: Option<u32>,
     pub last_error: Option<String>,
 }
 
@@ -36,6 +37,7 @@ struct DaemonInner {
     port: u16,
     ready: bool,
     bundled_jre: bool,
+    java_major_version: Option<u32>,
     last_error: Option<String>,
 }
 
@@ -46,6 +48,7 @@ impl Default for DaemonInner {
             port: 0,
             ready: false,
             bundled_jre: false,
+            java_major_version: None,
             last_error: None,
         }
     }
@@ -72,10 +75,11 @@ impl DaemonProcessState {
             .ok_or_else(|| "Unable to locate runtime/ai4j-cli.jar or AI4J_CLI_JAR".to_string())?;
         let java_path = normalize_windows_path(java_path_raw);
         let jar_path = normalize_windows_path(jar_path_raw);
+        let java_major_version = detect_java_major_version(&java_path);
 
         let mut cmd = Command::new(&java_path);
-        cmd.arg("-Dfile.encoding=UTF-8")
-            .arg("-jar")
+        apply_optimal_jvm_flags(&mut cmd, java_major_version, &jar_path);
+        cmd.arg("-jar")
             .arg(&jar_path)
             .arg("serve")
             .arg("--host")
@@ -129,6 +133,7 @@ impl DaemonProcessState {
             guard.port = port;
             guard.ready = false;
             guard.bundled_jre = bundled_jre;
+            guard.java_major_version = java_major_version;
             guard.last_error = None;
         }
 
@@ -151,6 +156,7 @@ impl DaemonProcessState {
             running,
             ready: healthy,
             bundled_jre,
+            java_major_version,
             last_error: if healthy {
                 None
             } else {
@@ -184,6 +190,7 @@ impl DaemonProcessState {
                     running: false,
                     ready: false,
                     bundled_jre: false,
+                    java_major_version: None,
                     last_error: Some("Daemon state lock poisoned".to_string()),
                 };
             }
@@ -220,6 +227,7 @@ impl DaemonProcessState {
             running,
             ready: running && guard.ready,
             bundled_jre: guard.bundled_jre,
+            java_major_version: guard.java_major_version,
             last_error: guard.last_error.clone(),
         }
     }
@@ -313,6 +321,98 @@ fn java_executable_name() -> &'static str {
     #[cfg(not(target_os = "windows"))]
     {
         "java"
+    }
+}
+
+/// Detect the JVM major version with zero subprocess overhead by inspecting `<jre>/release`,
+/// falling back to `java -version` only when the release file is unavailable.
+fn detect_java_major_version(java_path: &Path) -> Option<u32> {
+    if let Some(jre_root) = java_path.parent().and_then(|p| p.parent()) {
+        let release_file = jre_root.join("release");
+        if let Ok(content) = std::fs::read_to_string(&release_file) {
+            for line in content.lines() {
+                if let Some(rest) = line.strip_prefix("JAVA_VERSION=") {
+                    if let Some(major) = parse_java_major(rest) {
+                        return Some(major);
+                    }
+                }
+            }
+        }
+    }
+
+    let mut probe = Command::new(java_path);
+    probe.arg("-version");
+    #[cfg(target_os = "windows")]
+    {
+        probe.creation_flags(CREATE_NO_WINDOW);
+    }
+    if let Ok(output) = probe.output() {
+        let combined = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        for token in combined.split('"').skip(1).step_by(2) {
+            if let Some(major) = parse_java_major(token) {
+                return Some(major);
+            }
+        }
+    }
+    None
+}
+
+fn parse_java_major(raw: &str) -> Option<u32> {
+    let cleaned = raw.trim().trim_matches('"');
+    if let Some(rest) = cleaned.strip_prefix("1.") {
+        return rest
+            .split(|c: char| !c.is_ascii_digit())
+            .next()
+            .and_then(|s| s.parse::<u32>().ok());
+    }
+    cleaned
+        .split(|c: char| !c.is_ascii_digit())
+        .next()
+        .and_then(|s| s.parse::<u32>().ok())
+}
+
+/// Configure JVM performance flags tuned for the detected runtime generation:
+/// - JDK 25+ LTS: Generational ZGC (default in JDK 24+), Compact Object Headers (JEP 519),
+///   idle heap uncommit, and optional Leyden AOT Cache (JEP 483/514) when `ai4j-cli.aot` exists.
+/// - JDK 21-23: Generational ZGC with explicit `-XX:+ZGenerational`.
+fn apply_optimal_jvm_flags(cmd: &mut Command, java_major: Option<u32>, jar_path: &Path) {
+    cmd.arg("-Dfile.encoding=UTF-8");
+
+    if let Some(major) = java_major {
+        if major >= 25 {
+            cmd.arg("-XX:+UseZGC")
+                .arg("-XX:+UseCompactObjectHeaders")
+                .arg("-XX:ZUncommitDelay=30");
+
+            let aot_cache = env::var("AI4J_AOT_CACHE")
+                .ok()
+                .map(|v| PathBuf::from(v.trim()))
+                .filter(|p| p.is_file())
+                .or_else(|| {
+                    jar_path
+                        .parent()
+                        .map(|dir| dir.join("ai4j-cli.aot"))
+                        .filter(|p| p.is_file())
+                });
+            if let Some(cache_path) = aot_cache {
+                let normalized = normalize_windows_path(cache_path);
+                cmd.arg(format!("-XX:AOTCache={}", normalized.display()));
+            }
+        } else if major >= 21 {
+            cmd.arg("-XX:+UseZGC")
+                .arg("-XX:+ZGenerational")
+                .arg("-XX:ZUncommitDelay=30");
+        }
+    }
+
+    if let Ok(extra_opts) = env::var("AI4J_JVM_OPTS") {
+        for opt in extra_opts.split_whitespace() {
+            cmd.arg(opt);
+        }
     }
 }
 
