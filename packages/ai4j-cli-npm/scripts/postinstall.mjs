@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { createHash } from 'node:crypto';
-import { createWriteStream, existsSync, mkdirSync, readFileSync, chmodSync, renameSync, unlinkSync } from 'node:fs';
+import { createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,16 +17,6 @@ const pkg = JSON.parse(readFileSync(join(__dirname, '..', 'package.json'), 'utf8
 const repo = process.env.AI4J_RELEASE_REPO || 'LnYo-Cly/ai4j';
 const installDir = process.env.AI4J_INSTALL_DIR || join(homedir(), '.ai4j');
 const runtimeDir = join(installDir, 'runtime');
-const binDir = join(installDir, 'bin');
-
-function resolveTuiAssetName() {
-  const p = process.platform;
-  const a = process.arch;
-  if (p === 'win32' && a === 'x64') return 'ai4j-tui-windows-x64.exe';
-  if (p === 'darwin' && a === 'arm64') return 'ai4j-tui-darwin-arm64';
-  if (p === 'linux' && a === 'x64') return 'ai4j-tui-linux-x64';
-  return null;
-}
 
 async function fetchJson(url) {
   const res = await fetch(url, {
@@ -99,7 +89,6 @@ async function verifyAndDownload(baseUrl, assetName, destPath, checksums) {
 
 async function main() {
   mkdirSync(runtimeDir, { recursive: true });
-  mkdirSync(binDir, { recursive: true });
 
   const baseUrl = await resolveBaseUrl();
   let checksums = new Map();
@@ -113,17 +102,6 @@ async function main() {
   }
 
   await verifyAndDownload(baseUrl, 'ai4j-cli.jar', join(runtimeDir, 'ai4j-cli.jar'), checksums);
-
-  const tuiAsset = resolveTuiAssetName();
-  if (tuiAsset) {
-    const tuiDest = join(binDir, process.platform === 'win32' ? 'ai4j-tui.exe' : 'ai4j-tui');
-    try {
-      await verifyAndDownload(baseUrl, tuiAsset, tuiDest, checksums);
-      if (process.platform !== 'win32') chmodSync(tuiDest, 0o755);
-    } catch (err) {
-      console.warn(`[ai4j] Native TUI binary skipped (${err.message}); CLI JAR mode still works.`);
-    }
-  }
 
   console.log('[ai4j] Installation ready. Run `ai4j` or `ai4j doctor` to get started.');
 }

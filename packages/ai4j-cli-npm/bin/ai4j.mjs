@@ -45,7 +45,7 @@ function run() {
   const args = process.argv.slice(2);
   const wantsTui = args.length === 0 || args[0] === 'tui';
 
-  if (wantsTui && existsSync(tuiBin)) {
+  if (wantsTui && process.env.AI4J_TUI_BIN && existsSync(tuiBin)) {
     const tuiArgs = args[0] === 'tui' ? args.slice(1) : args;
     const child = spawn(tuiBin, tuiArgs, {
       stdio: 'inherit',
@@ -56,7 +56,7 @@ function run() {
   }
 
   if (!existsSync(cliJar)) {
-    console.error(`[ai4j] Missing ${cliJar}. Re-run \`npm i -g @lnyo-cly/ai4j\` or download from https://github.com/LnYo-Cly/ai4j/releases`);
+    console.error(`[ai4j] Missing ${cliJar}. Re-run \`npm i -g @lnyocly/ai4j\` or download from https://github.com/LnYo-Cly/ai4j/releases`);
     process.exit(1);
   }
 
@@ -72,7 +72,8 @@ function run() {
     jvmArgs.push(...process.env.AI4J_JVM_OPTS.trim().split(/\s+/));
   }
 
-  const child = spawn(javaBin, [...jvmArgs, '-jar', cliJar, ...args], { stdio: 'inherit' });
+  const cliArgs = args.length === 0 ? ['tui'] : args;
+  const child = spawn(javaBin, [...jvmArgs, '-jar', cliJar, ...cliArgs], { stdio: 'inherit' });
   child.on('error', (err) => {
     console.error(`[ai4j] Failed to start Java (${javaBin}): ${err.message}`);
     console.error('[ai4j] Install Java 8+ (JDK 25 LTS recommended) or run the zero-dependency installer from https://github.com/LnYo-Cly/ai4j');

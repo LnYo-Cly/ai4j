@@ -94,51 +94,6 @@ jobs:
           path: dist/ai4j-cli.jar
           if-no-files-found: error
 
-  build-tui-binaries:
-    name: build-tui-binaries (${{ matrix.target }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            target: linux-x64
-            ext: ''
-          - os: macos-latest
-            target: darwin-arm64
-            ext: ''
-          - os: windows-latest
-            target: windows-x64
-            ext: '.exe'
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
-
-      - name: Install ai4j-tui dependencies
-        working-directory: ai4j-tui
-        run: bun install
-
-      - name: Compile standalone native ai4j-tui binary
-        working-directory: ai4j-tui
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p ../dist
-          bun build ./src/index.tsx --compile --outfile "../dist/ai4j-tui-${{ matrix.target }}${{ matrix.ext }}"
-          ls -lh "../dist/ai4j-tui-${{ matrix.target }}${{ matrix.ext }}"
-
-      - name: Upload native TUI artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: ai4j-tui-${{ matrix.target }}
-          path: dist/ai4j-tui-${{ matrix.target }}${{ matrix.ext }}
-          if-no-files-found: error
-
   build-studio-desktop:
     name: build-studio-desktop (${{ matrix.platform }})
     needs:
@@ -242,7 +197,7 @@ jobs:
           set -euo pipefail
           mkdir -p dist-studio
           find ai4j-desktop/src-tauri/target/release/bundle \
-            -type f \( -name '*.dmg' -o -name '*.AppImage' -o -name '*.deb' -o -name '*.rpm' -o -name '*.tar.gz' -o -name '*.sig' \) \
+            -type f \( -name '*.dmg' -o -name '*.AppImage' -o -name '*.deb' -o -name '*.rpm' -o -name '*.app.tar.gz' -o -name '*.sig' \) \
             -exec cp -v {} dist-studio/ \;
           if compgen -G "dist-studio/*" >/dev/null; then
             (cd dist-studio && (sha256sum * 2>/dev/null || shasum -a 256 *) > "SHA256SUMS-${{ matrix.platform }}.txt")
@@ -276,7 +231,6 @@ jobs:
     name: publish-release
     needs:
       - build-core-cli
-      - build-tui-binaries
       - build-studio-desktop
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -317,21 +271,21 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/studio-v')
         uses: actions/checkout@v4
 
-      - name: Setup Node.js for @lnyo-cly/ai4j npm publish
+      - name: Setup Node.js for @lnyocly/ai4j npm publish
         if: startsWith(github.ref, 'refs/tags/studio-v')
         uses: actions/setup-node@v4
         with:
           node-version: '20'
           registry-url: 'https://registry.npmjs.org'
 
-      - name: Publish @lnyo-cly/ai4j thin CLI launcher to npm
+      - name: Publish @lnyocly/ai4j thin CLI launcher to npm
         if: startsWith(github.ref, 'refs/tags/studio-v')
         working-directory: packages/ai4j-cli-npm
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           if [[ -z "${NODE_AUTH_TOKEN:-}" ]]; then
-            echo "NPM_TOKEN secret not configured; skipping npm publish for @lnyo-cly/ai4j."
+            echo "NPM_TOKEN secret not configured; skipping npm publish for @lnyocly/ai4j."
             exit 0
           fi
           PKG_VER="${GITHUB_REF_NAME#studio-v}"

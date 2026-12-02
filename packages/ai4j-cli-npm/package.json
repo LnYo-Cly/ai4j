@@ -1,7 +1,7 @@
 {
-  "name": "@lnyo-cly/ai4j",
+  "name": "@lnyocly/ai4j",
   "version": "0.1.0",
-  "description": "AI4J CLI & OpenTUI — Java AI Agent Terminal Workbench (thin launcher powered by GitHub Releases & JDK 25 LTS)",
+  "description": "AI4J CLI & TUI — Java AI Agent Terminal Workbench (thin launcher powered by GitHub Releases & JDK 25 LTS)",
   "license": "Apache-2.0",
   "type": "module",
   "bin": {
@@ -23,7 +23,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/LnYo-Cly/ai4j.git",
+    "url": "git+https://github.com/LnYo-Cly/ai4j.git",
     "directory": "packages/ai4j-cli-npm"
   },
   "homepage": "https://github.com/LnYo-Cly/ai4j",
