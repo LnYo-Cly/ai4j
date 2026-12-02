@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Apply path-based labels
-        uses: actions/labeler@v6
+        uses: actions/labeler@v7
         with:
           # Labels removed from a PR when they stop matching are limited to the
           # ones declared in .github/labeler.yml; user-applied labels survive.
