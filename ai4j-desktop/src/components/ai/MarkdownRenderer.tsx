@@ -1,16 +1,23 @@
 import { ArrowLeftRight, Check, Copy, FileSpreadsheet, MoreVertical, WrapText, X } from "lucide-react"
 import React, { useEffect, useMemo, useRef, useState } from "react"
-import ReactMarkdown from "react-markdown"
+import ReactMarkdown, { defaultUrlTransform } from "react-markdown"
 import remarkGfm from "remark-gfm"
 import {
   extractDomain,
   InlineCitationPill,
   type CitationSource,
 } from "@/components/ai/CitationBlocks"
+import { GitHubRefPill, useGitHubPreviewContext } from "@/components/ai/GitHubRefCard"
 import { MermaidDiagramBlock } from "@/components/ai/MermaidDiagramBlock"
 import { PierreCodeSurface, PierreDiffSurface } from "@/components/ai/PierreCodeViewer"
 import { isLikelyFileHref, parseFileRef, WorkspaceFileIcon } from "@/components/ui/file-icon"
 import { Marker } from "@/components/ui/marker"
+import {
+  parseGitHubInternalHref,
+  parseGitHubRefUrl,
+  rewriteGitHubShorthands,
+  type GitHubWorkspaceRepo,
+} from "@/lib/githubRefs"
 import { cn } from "@/lib/utils"
 
 function extractTableMatrix(tableEl: HTMLTableElement | null): string[][] {
@@ -315,7 +322,11 @@ function CodeBlock({
  * Transforms inline `==highlighted==` syntax and numeric citation clusters (`[1]`, `[1, 2]`)
  * outside fenced/inline code spans into custom links rendered by `<Marker>` and `<InlineCitationPill>`.
  */
-function preprocessProseMarkdown(markdown: string, maxSourceIndex: number): string {
+function preprocessProseMarkdown(
+  markdown: string,
+  maxSourceIndex: number,
+  defaultRepo?: GitHubWorkspaceRepo | null,
+): string {
   if (!markdown) return markdown
   const segments = markdown.split(/(```[\s\S]*?```|`[^`\n]+`)/g)
   return segments
@@ -343,7 +354,7 @@ function preprocessProseMarkdown(markdown: string, maxSourceIndex: number): stri
           },
         )
       }
-      return out
+      return rewriteGitHubShorthands(out, defaultRepo)
     })
     .join("")
 }
@@ -378,16 +389,18 @@ export const MarkdownRenderer = React.memo(
     const onImageClickRef = useRef(onImageClick)
     onImageClickRef.current = onImageClick
 
+    const { defaultRepo } = useGitHubPreviewContext()
     const sourceList = sources || []
     const processedContent = useMemo(
-      () => preprocessProseMarkdown(content, sourceList.length),
-      [content, sourceList.length],
+      () => preprocessProseMarkdown(content, sourceList.length, defaultRepo),
+      [content, sourceList.length, defaultRepo],
     )
 
     return (
       <div className={cn("ai4j-prose", className)}>
         <ReactMarkdown
           remarkPlugins={[remarkGfm]}
+          urlTransform={(url) => (/^(?:mark|cite|ghref):\/\//i.test(url) ? url : defaultUrlTransform(url))}
           components={{
             pre({ children }) {
               return <>{children}</>
@@ -423,8 +436,19 @@ export const MarkdownRenderer = React.memo(
                 return <span>[{indices.join(", ")}]</span>
               }
 
+              if (rawHref.startsWith("ghref://")) {
+                const ghRef = parseGitHubInternalHref(rawHref)
+                if (ghRef) {
+                  return <GitHubRefPill reference={ghRef} label={flattenChildrenText(children).trim()} />
+                }
+              }
+
               const isExternal = /^https?:\/\//i.test(rawHref)
               if (isExternal) {
+                const ghUrlRef = parseGitHubRefUrl(rawHref)
+                if (ghUrlRef) {
+                  return <GitHubRefPill reference={ghUrlRef} label={flattenChildrenText(children).trim()} />
+                }
                 const normalizedHref = rawHref.toLowerCase().replace(/\/+$/, "")
                 const matchedSource = sourceList.find(
                   (s) => s.url && s.url.toLowerCase().replace(/\/+$/, "") === normalizedHref,
