@@ -96,6 +96,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
     private final MobileRemoteAccessService mobileRemoteAccessService;
     private final ChannelLongConnectionManager channelLongConnectionManager;
     private final Ai4jDoctorService doctorService;
+    private volatile GitHubPreviewService gitHubPreviewService;
 
     private final ConcurrentMap<String, TuiBridgeService> workspaces = new ConcurrentHashMap<String, TuiBridgeService>();
     private final Set<SseClient> sseClients = Collections.newSetFromMap(new ConcurrentHashMap<SseClient, Boolean>());
@@ -206,7 +207,14 @@ public class Ai4jHttpDaemonServer implements Closeable {
         this.channelLongConnectionManager = new ChannelLongConnectionManager(channelPluginConfig);
         this.doctorService = new Ai4jDoctorService(
                 ai4jHome, this.mobileRemoteAccessService, this.channelLongConnectionManager);
+        this.gitHubPreviewService = new GitHubPreviewService(this.env);
         this.webRootDir = resolveDefaultWebRootDir(this.defaultWorkspace);
+    }
+
+    void setGitHubPreviewService(GitHubPreviewService service) {
+        if (service != null) {
+            this.gitHubPreviewService = service;
+        }
     }
 
     public MobileRemoteAccessService getMobileRemoteAccessService() {
@@ -668,6 +676,30 @@ public class Ai4jHttpDaemonServer implements Closeable {
             }
 
             String workspaceParam = resolveWorkspaceParam(req);
+            if ("GET".equalsIgnoreCase(req.method) && "/github/context".equals(req.path)) {
+                Path wsPath = isBlank(workspaceParam) ? this.defaultWorkspace : resolveCanonicalWorkspacePath(Paths.get(workspaceParam));
+                writeJsonResponse(rawOut, 200, "OK", gitHubPreviewService.resolveWorkspaceContext(wsPath), requestOrigin);
+                return;
+            }
+            if ("GET".equalsIgnoreCase(req.method) && "/github/preview".equals(req.path)) {
+                String owner = req.query.get("owner");
+                String repo = req.query.get("repo");
+                if (isBlank(owner) || isBlank(repo)) {
+                    Path wsPath = isBlank(workspaceParam) ? this.defaultWorkspace : resolveCanonicalWorkspacePath(Paths.get(workspaceParam));
+                    Map<String, Object> ctx = gitHubPreviewService.resolveWorkspaceContext(wsPath);
+                    if (isBlank(owner) && ctx.get("owner") != null) owner = String.valueOf(ctx.get("owner"));
+                    if (isBlank(repo) && ctx.get("repo") != null) repo = String.valueOf(ctx.get("repo"));
+                }
+                int num;
+                try {
+                    num = Integer.parseInt(String.valueOf(req.query.get("number")).trim());
+                } catch (Exception ex) {
+                    throw new IllegalArgumentException("Invalid GitHub number");
+                }
+                writeJsonResponse(rawOut, 200, "OK",
+                        gitHubPreviewService.fetchPreview(owner, repo, num, req.query.get("kind")), requestOrigin);
+                return;
+            }
             if (!isBlank(workspaceParam)) {
                 try {
                     workspaceProvisioner.touchLastOpened(Paths.get(workspaceParam));
@@ -1791,6 +1823,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
                 || path.startsWith("/remote/")
                 || "/doctor".equals(path)
                 || path.startsWith("/doctor/")
+                || path.startsWith("/github/")
                 || path.startsWith("/channels/");
     }
 

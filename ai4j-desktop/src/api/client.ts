@@ -222,7 +222,7 @@ export class DesktopDaemonClient {
     return h
   }
 
-  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  async request<T>(method: string, path: string, body?: unknown): Promise<T> {
     const maxAttempts = method === "GET" ? 3 : 1
     let lastError: unknown = null
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {

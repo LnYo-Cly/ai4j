@@ -330,6 +330,10 @@
   color: #60a5fa;
 }
 
+.ai4j-prose a.ai4j-gh-pill {
+  text-decoration: none;
+}
+
 /* Syntax Highlighting (GitHub Light / Dark harmonious tokens) */
 .hljs-comment,
 .hljs-quote {
