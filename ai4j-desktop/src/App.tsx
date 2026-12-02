@@ -134,7 +134,7 @@ import {
   modeDisplay,
 } from "@/components/workbench/studioMeta"
 import { DEMO_TRAJECTORY, EMPTY_STATS } from "@/lib/demoData"
-import { detectClientDeviceName, isInternalHiddenContextSource } from "@/lib/studioGuards"
+import { detectClientDeviceName, getActiveModelMeta, isInternalHiddenContextSource } from "@/lib/studioGuards"
 import {
   appendCompactTurnIfMissing,
   appendTimelineContext,
@@ -935,9 +935,7 @@ export default function App() {
       }
     }
     if (snap.protocol) setProtocol(snap.protocol)
-    if (snap.activeModelMeta !== undefined && snap.activeModelMeta !== null) {
-      setActiveModelMeta(snap.activeModelMeta)
-    }
+    setActiveModelMeta(getActiveModelMeta(snap))
     if (snap.autoCompactEnabled !== undefined) {
       setAutoCompactEnabled(Boolean(snap.autoCompactEnabled))
     }
@@ -2117,9 +2115,7 @@ export default function App() {
       const snap = await client.getSession().catch(() => null)
       if (snap) {
         applySnapshot(snap)
-        if (!matched && snap.activeModelMeta) {
-          matched = snap.activeModelMeta
-        }
+        matched ??= getActiveModelMeta(snap)
       }
       const win = formatModelWindowShort(matched?.contextWindow || snap?.contextLimit || stats.contextLimit)
       const levels = matched?.reasoningLevels?.filter((l) => l && l.toLowerCase() !== "off" && l.toLowerCase() !== "none") ?? []
@@ -4155,8 +4151,6 @@ export default function App() {
               const matched = findModelDescriptor(modelCatalog, inp.model)
               if (matched) {
                 setActiveModelMeta(matched)
-              } else if (!res.session?.activeModelMeta) {
-                setActiveModelMeta(null)
               }
               showToast(`已切换模型至 ${inp.model}`)
             }}

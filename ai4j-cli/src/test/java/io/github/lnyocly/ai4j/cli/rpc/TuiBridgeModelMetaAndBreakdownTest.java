@@ -65,6 +65,18 @@ public class TuiBridgeModelMetaAndBreakdownTest {
     }
 
     @Test
+    public void unconfiguredStartupOmitsActiveModelMetaAndKeepsContextLimit() throws Exception {
+        try (TuiBridgeService service = new TuiBridgeService(
+                tempFolder.newFolder("unconfigured").toPath(), Collections.<String, String>emptyMap(),
+                new Properties(), null, null, null, null, null, ApprovalMode.SAFE, true, false)) {
+            Map<?, ?> session = (Map<?, ?>) service.handleRequest("initialize", null).get("session");
+            assertEquals(Boolean.FALSE, session.get("configured"));
+            assertFalse(session.containsKey("activeModelMeta"));
+            assertTrue(((Number) session.get("contextLimit")).intValue() > 0);
+        }
+    }
+
+    @Test
     public void testParseOpenAiModelDescriptorMagpieAndNestedSchemas() throws Exception {
         Path ws = tempFolder.newFolder("ws-parse").toPath();
         try (TuiBridgeService service = new TuiBridgeService(
