@@ -183,7 +183,7 @@ public class TuiBridgeService implements Closeable {
     private final java.util.ArrayDeque<BridgeEvent> recentEvents = new java.util.ArrayDeque<BridgeEvent>(256);
     private static final int MAX_RECENT_SSE_EVENTS = 256;
     private final ExecutorService promptExecutor = Executors.newSingleThreadExecutor(new DaemonThreadFactory("ai4j-rpc-prompt"));
-    private final ExecutorService titleExecutor = Executors.newSingleThreadExecutor(new DaemonThreadFactory("ai4j-session-title"));
+    private final ExecutorService titleExecutor = DaemonRuntimeExecutors.newIoExecutor("ai4j-session-title");
 
     private final Object stateLock = new Object();
     private final Map<String, FileChangeStats> modifiedFiles = new LinkedHashMap<String, FileChangeStats>();

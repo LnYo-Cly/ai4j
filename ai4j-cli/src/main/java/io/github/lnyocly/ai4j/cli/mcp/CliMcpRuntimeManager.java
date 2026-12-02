@@ -139,16 +139,8 @@ public final class CliMcpRuntimeManager implements AutoCloseable {
         // caching healthy connections in CliSharedMcpGateway and circuit-breaking failed servers for 60s.
         if (!toConnect.isEmpty()) {
             final long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(MCP_SHARED_DEADLINE_MS);
-            ExecutorService pool = Executors.newFixedThreadPool(
-                    Math.min(4, toConnect.size()),
-                    new ThreadFactory() {
-                        @Override
-                        public Thread newThread(Runnable r) {
-                            Thread t = new Thread(r, "ai4j-mcp-connect");
-                            t.setDaemon(true);
-                            return t;
-                        }
-                    });
+            ExecutorService pool = io.github.lnyocly.ai4j.cli.rpc.DaemonRuntimeExecutors.newBoundedFallbackIoExecutor(
+                    Math.min(4, toConnect.size()), "ai4j-mcp-connect");
             Map<CliMcpConnectionHandle, Future<ConnectOutcome>> futures =
                     new LinkedHashMap<CliMcpConnectionHandle, Future<ConnectOutcome>>();
             for (final CliMcpConnectionHandle handle : toConnect) {

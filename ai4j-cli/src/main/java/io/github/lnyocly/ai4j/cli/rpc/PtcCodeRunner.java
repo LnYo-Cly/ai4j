@@ -330,7 +330,7 @@ final class PtcCodeRunner {
         private final String token;
         private final ToolDispatcher dispatcher;
         private final AtomicBoolean running = new AtomicBoolean(false);
-        private final ExecutorService pool = Executors.newCachedThreadPool();
+        private final ExecutorService pool = DaemonRuntimeExecutors.newIoExecutor("ai4j-ptc-callback");
         private volatile ServerSocket serverSocket;
         private volatile int port = -1;
         private int toolCalls = 0;

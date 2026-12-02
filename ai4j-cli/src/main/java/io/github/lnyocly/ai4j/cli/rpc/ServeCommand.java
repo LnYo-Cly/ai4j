@@ -39,6 +39,7 @@ public class ServeCommand {
         boolean noDaemonFile = false;
         boolean cors = true;
         boolean openBrowser = false;
+        boolean warmupExit = false;
         Map<String, String> values = new LinkedHashMap<String, String>();
 
         try {
@@ -81,6 +82,10 @@ public class ServeCommand {
                     }
                     if ("open".equals(option)) {
                         openBrowser = value == null || Boolean.parseBoolean(value);
+                        continue;
+                    }
+                    if ("warmup-exit".equals(option)) {
+                        warmupExit = value == null || Boolean.parseBoolean(value);
                         continue;
                     }
                     if ("fleet-worktree".equals(option)) {
@@ -179,6 +184,10 @@ public class ServeCommand {
                     server.attachFleetEdgeRunner(fleetCenter, fleetToken, fleetNodeId, tags, pollMs, fleetWorktree);
                 }
                 writeLine(out, CliJson.toJson(server.buildReadyPayload()));
+                if (warmupExit) {
+                    runLocalWarmupProbes(server.getUrl(), token);
+                    return 0;
+                }
                 if (openBrowser) {
                     String uiUrl = server.getUrl() + "/";
                     writeLine(err, "AI4J Desktop/Web Workbench ready at " + uiUrl);
@@ -209,6 +218,7 @@ public class ServeCommand {
         writeLine(err, "");
         writeLine(err, "Usage:");
         writeLine(err, "  ai4j-cli serve [--host 127.0.0.1] [--port 0] [--workspace <dir>] [--token <token>] [--no-auth]");
+        writeLine(err, "                 [--warmup-exit] [--no-daemon-file] [--no-session]");
         writeLine(err, "                 [--fleet-center <url>] [--fleet-token <token>] [--fleet-node-id <id>] [--fleet-tags a,b]");
         writeLine(err, "                 [--fleet-poll-ms 3000] [--fleet-worktree=true|false]");
         writeLine(err, "");
@@ -285,6 +295,41 @@ public class ServeCommand {
             pb.start();
         } catch (IOException ignored) {
             // Best-effort browser open; URL is already printed to stderr
+        }
+    }
+
+    private static void runLocalWarmupProbes(String baseUrl, String token) {
+        if (baseUrl == null || baseUrl.trim().isEmpty()) {
+            return;
+        }
+        String[] paths = new String[] {"/health", "/workspaces", "/config", "/session/current"};
+        for (String path : paths) {
+            java.net.HttpURLConnection conn = null;
+            try {
+                java.net.URL url = new java.net.URL(baseUrl + path);
+                conn = (java.net.HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("GET");
+                conn.setConnectTimeout(3000);
+                conn.setReadTimeout(3000);
+                if (token != null && !token.trim().isEmpty()) {
+                    conn.setRequestProperty(Ai4jHttpDaemonServer.HEADER_TOKEN, token);
+                }
+                int status = conn.getResponseCode();
+                java.io.InputStream body = status >= 400 ? conn.getErrorStream() : conn.getInputStream();
+                if (body != null) {
+                    byte[] buf = new byte[1024];
+                    while (body.read(buf) != -1) {
+                        // Drain response to complete full HTTP + Jackson + Virtual Thread cycle
+                    }
+                    body.close();
+                }
+            } catch (IOException ignored) {
+                // Best-effort warmup for AOT cache recording
+            } finally {
+                if (conn != null) {
+                    conn.disconnect();
+                }
+            }
         }
     }
 

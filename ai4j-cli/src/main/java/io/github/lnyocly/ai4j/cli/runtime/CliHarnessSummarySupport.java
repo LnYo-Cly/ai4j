@@ -48,15 +48,8 @@ public final class CliHarnessSummarySupport {
     private static final long CLI_TIMEOUT_SEC = 4L;
     private static final List<String> SECTION_ORDER = Arrays.asList("overview", "approvals", "progress", "works", "tasks");
     private static volatile List<String> cachedHaCmdPrefix;
-    private static final ExecutorService CLI_POOL = Executors.newFixedThreadPool(3, new ThreadFactory() {
-        private int idx = 1;
-        @Override
-        public Thread newThread(Runnable r) {
-            Thread t = new Thread(r, "ai4j-tui-ha-" + (idx++));
-            t.setDaemon(true);
-            return t;
-        }
-    });
+    private static final ExecutorService CLI_POOL =
+            io.github.lnyocly.ai4j.cli.rpc.DaemonRuntimeExecutors.newBoundedFallbackIoExecutor(3, "ai4j-tui-ha");
     private static final DateTimeFormatter HH_MM = DateTimeFormatter.ofPattern("HH:mm");
     private static final DateTimeFormatter MM_DD = DateTimeFormatter.ofPattern("MM-dd");
 

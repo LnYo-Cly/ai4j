@@ -79,15 +79,7 @@ final class HaCliBridgeAdapter implements Closeable {
         this.onAsyncRefreshListener = onAsyncRefreshListener;
         String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
         this.isWindows = os.contains("win");
-        this.probePool = Executors.newFixedThreadPool(6, new ThreadFactory() {
-            private int idx = 1;
-            @Override
-            public Thread newThread(Runnable r) {
-                Thread t = new Thread(r, "ai4j-ha-proxy-" + (idx++));
-                t.setDaemon(true);
-                return t;
-            }
-        });
+        this.probePool = DaemonRuntimeExecutors.newBoundedFallbackIoExecutor(6, "ai4j-ha-proxy");
     }
 
     boolean hasWorkspaceHaLedger() {

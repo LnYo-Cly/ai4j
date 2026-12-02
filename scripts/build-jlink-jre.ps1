@@ -20,6 +20,10 @@
 .PARAMETER CopyCliJar
     Auto-locate ai4j-cli\target\ai4j-cli-*-jar-with-dependencies.jar and copy it next to the JRE.
 
+.PARAMETER BuildAotCache
+    On JDK 25+, perform a short local training run against runtime\ai4j-cli.jar using JEP 514
+    (-XX:AOTCacheOutput) to generate runtime\ai4j-cli.aot for ~2x faster desktop cold startup.
+
 .PARAMETER DryRun
     Validate jlink and print the resolved command without writing files.
 #>
@@ -29,6 +33,7 @@ param(
     [string]$JdkHome,
     [string]$CliJar,
     [switch]$CopyCliJar,
+    [switch]$BuildAotCache,
     [switch]$DryRun
 )
 
@@ -145,9 +150,9 @@ if (-not (Test-Path -LiteralPath $JavaExe -PathType Leaf)) {
 
 Write-Host '==> Verifying bundled runtime:'
 if ($JdkMajor -ge 25) {
-    & $JavaExe -XX:+UseZGC -XX:+UseCompactObjectHeaders -XX:ZUncommitDelay=30 -version 2>&1 | ForEach-Object { Write-Host "    $_" }
+    & $JavaExe -XX:+UseCompactObjectHeaders -XX:G1PeriodicGCInterval=60000 --enable-native-access=ALL-UNNAMED -version 2>&1 | ForEach-Object { Write-Host "    $_" }
     if ($LASTEXITCODE -ne 0) {
-        throw "Bundled JDK $JdkMajor failed ZGC + CompactObjectHeaders verification."
+        throw "Bundled JDK $JdkMajor failed CompactObjectHeaders verification."
     }
 } else {
     & $JavaExe -version 2>&1 | ForEach-Object { Write-Host "    $_" }
@@ -179,6 +184,41 @@ if ($CopyCliJar -or -not [string]::IsNullOrWhiteSpace($CliJar)) {
     Copy-Item -LiteralPath $SourceJar -Destination $DestJar -Force
     $JarMB = [Math]::Round((Get-Item -LiteralPath $DestJar).Length / 1MB, 2)
     Write-Host "==> Copied CLI JAR -> $DestJar ($JarMB MB)"
+}
+
+if ($BuildAotCache) {
+    $RuntimeDir = Split-Path -Parent $OutputDir
+    $RuntimeJar = Join-Path $RuntimeDir 'ai4j-cli.jar'
+    $AotCacheFile = Join-Path $RuntimeDir 'ai4j-cli.aot'
+    if ($JdkMajor -lt 25) {
+        Write-Host "==> Skipping AOT cache generation (requires JDK 25+, found JDK $JdkMajor)."
+    } elseif (-not (Test-Path -LiteralPath $RuntimeJar -PathType Leaf)) {
+        Write-Host "==> Skipping AOT cache generation ($RuntimeJar not found)."
+    } else {
+        Write-Host "==> Generating JDK $JdkMajor Leyden AOT startup cache -> $AotCacheFile"
+        if (Test-Path -LiteralPath $AotCacheFile) {
+            Remove-Item -LiteralPath $AotCacheFile -Force
+        }
+        $WarmupWs = Join-Path ([System.IO.Path]::GetTempPath()) ("ai4j-aot-warmup-" + [Guid]::NewGuid().ToString('N'))
+        New-Item -ItemType Directory -Path $WarmupWs -Force | Out-Null
+        try {
+            & $JavaExe `
+                '-Dfile.encoding=UTF-8' `
+                '-XX:+UseCompactObjectHeaders' `
+                '-XX:G1PeriodicGCInterval=60000' `
+                '--enable-native-access=ALL-UNNAMED' `
+                "-XX:AOTCacheOutput=$AotCacheFile" `
+                '-jar' $RuntimeJar `
+                'serve' '--host' '127.0.0.1' '--port' '0' '--no-auth' '--no-daemon-file' '--no-session' '--workspace' $WarmupWs '--warmup-exit' | Out-Null
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $AotCacheFile -PathType Leaf)) {
+                throw "AOT cache generation failed (exit code $LASTEXITCODE)."
+            }
+            $AotSizeMB = [Math]::Round((Get-Item -LiteralPath $AotCacheFile).Length / 1MB, 2)
+            Write-Host "==> Generated AOT cache: $AotCacheFile ($AotSizeMB MB)"
+        } finally {
+            Remove-Item -LiteralPath $WarmupWs -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
 }
 
 Write-Host '==> Done.'

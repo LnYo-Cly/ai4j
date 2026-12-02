@@ -195,18 +195,18 @@ jobs:
           name: ai4j-cli-jar
           path: ai4j-desktop/src-tauri/runtime
 
-      - name: Build slim jlink JRE (Unix)
+      - name: Build slim jlink JRE & Leyden AOT cache (Unix)
         if: runner.os != 'Windows'
         shell: bash
         run: |
           set -euo pipefail
-          bash scripts/build-jlink-jre.sh --output ai4j-desktop/src-tauri/runtime/jre
+          bash scripts/build-jlink-jre.sh --output ai4j-desktop/src-tauri/runtime/jre --build-aot-cache
 
-      - name: Build slim jlink JRE (Windows)
+      - name: Build slim jlink JRE & Leyden AOT cache (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          ./scripts/build-jlink-jre.ps1 -OutputDir ai4j-desktop/src-tauri/runtime/jre
+          ./scripts/build-jlink-jre.ps1 -OutputDir ai4j-desktop/src-tauri/runtime/jre -BuildAotCache
 
       - name: Install AI4J Studio frontend dependencies
         working-directory: ai4j-desktop

@@ -152,15 +152,7 @@ final class HarnessRuntimeOrchestrator {
         this.onAgentsUpdated = onAgentsUpdated;
         this.subcallListener = subcallListener;
 
-        final AtomicInteger poolIdx = new AtomicInteger(1);
-        this.workerPool = Executors.newFixedThreadPool(4, new ThreadFactory() {
-            @Override
-            public Thread newThread(Runnable r) {
-                Thread t = new Thread(r, "ai4j-harness-worker-" + poolIdx.getAndIncrement());
-                t.setDaemon(true);
-                return t;
-            }
-        });
+        this.workerPool = DaemonRuntimeExecutors.newBoundedFallbackIoExecutor(4, "ai4j-harness-worker");
 
         String userHome = System.getProperty("user.home", ".");
         this.runtimeInstancesFile = Paths.get(userHome, ".ai4j", "runtime-instances.json").toAbsolutePath().normalize();

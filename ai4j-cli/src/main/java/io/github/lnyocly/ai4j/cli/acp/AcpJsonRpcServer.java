@@ -98,7 +98,7 @@ public class AcpJsonRpcServer implements Closeable {
     private final Object writeLock = new Object();
     private final AtomicLong outboundRequestIds = new AtomicLong(1L);
     private final ExecutorService requestExecutor = Executors.newSingleThreadExecutor(daemonThreadFactory("acp-request"));
-    private final ExecutorService promptExecutor = Executors.newCachedThreadPool(daemonThreadFactory("acp-prompt"));
+    private final ExecutorService promptExecutor = io.github.lnyocly.ai4j.cli.rpc.DaemonRuntimeExecutors.newIoExecutor("acp-prompt");
     private final ConcurrentMap<String, SessionHandle> sessions = new ConcurrentHashMap<String, SessionHandle>();
     private final ConcurrentMap<String, CompletableFuture<ObjectNode>> pendingClientResponses = new ConcurrentHashMap<String, CompletableFuture<ObjectNode>>();
 

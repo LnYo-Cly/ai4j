@@ -376,17 +376,19 @@ fn parse_java_major(raw: &str) -> Option<u32> {
 }
 
 /// Configure JVM performance flags tuned for the detected runtime generation:
-/// - JDK 25+ LTS: Generational ZGC (default in JDK 24+), Compact Object Headers (JEP 519),
-///   idle heap uncommit, and optional Leyden AOT Cache (JEP 483/514) when `ai4j-cli.aot` exists.
-/// - JDK 21-23: Generational ZGC with explicit `-XX:+ZGenerational`.
+/// - JDK 25+ LTS: G1GC (default, preserving CompressedOops for lean desktop RAM) +
+///   Compact Object Headers (JEP 519) + periodic idle heap uncommit (JEP 346) +
+///   native access for JLine + Leyden AOT Cache (JEP 483/514/515, full AOT-linked classes)
+///   when `ai4j-cli.aot` exists.
+/// - JDK 21-24: G1GC with periodic idle heap uncommit.
 fn apply_optimal_jvm_flags(cmd: &mut Command, java_major: Option<u32>, jar_path: &Path) {
     cmd.arg("-Dfile.encoding=UTF-8");
 
     if let Some(major) = java_major {
         if major >= 25 {
-            cmd.arg("-XX:+UseZGC")
-                .arg("-XX:+UseCompactObjectHeaders")
-                .arg("-XX:ZUncommitDelay=30");
+            cmd.arg("-XX:+UseCompactObjectHeaders")
+                .arg("-XX:G1PeriodicGCInterval=60000")
+                .arg("--enable-native-access=ALL-UNNAMED");
 
             let aot_cache = env::var("AI4J_AOT_CACHE")
                 .ok()
@@ -403,9 +405,7 @@ fn apply_optimal_jvm_flags(cmd: &mut Command, java_major: Option<u32>, jar_path:
                 cmd.arg(format!("-XX:AOTCache={}", normalized.display()));
             }
         } else if major >= 21 {
-            cmd.arg("-XX:+UseZGC")
-                .arg("-XX:+ZGenerational")
-                .arg("-XX:ZUncommitDelay=30");
+            cmd.arg("-XX:G1PeriodicGCInterval=60000");
         }
     }
 

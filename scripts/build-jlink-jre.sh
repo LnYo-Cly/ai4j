@@ -12,6 +12,7 @@ OUTPUT_DIR="${REPO_ROOT}/ai4j-desktop/src-tauri/runtime/jre"
 JDK_HOME="${JAVA_HOME:-}"
 CLI_JAR=""
 COPY_CLI_JAR=0
+BUILD_AOT_CACHE=0
 DRY_RUN=0
 
 usage() {
@@ -22,9 +23,10 @@ Build a slim jlink JRE image for AI4J Studio zero-dependency packaging.
 
 Options:
   --output, -o <dir>   Output JRE directory (default: ai4j-desktop/src-tauri/runtime/jre)
-  --jdk-home <dir>     Explicit JDK 17+ home directory (defaults to JAVA_HOME or PATH)
+  --jdk-home <dir>     Explicit JDK 25+ home directory (JDK 17+ supported; defaults to JAVA_HOME or PATH)
   --cli-jar <path>     Copy specified ai4j-cli shaded JAR next to JRE as runtime/ai4j-cli.jar
   --copy-cli-jar       Auto-locate ai4j-cli/target/ai4j-cli-*-jar-with-dependencies.jar and copy it
+  --build-aot-cache    On JDK 25+, generate runtime/ai4j-cli.aot via -XX:AOTCacheOutput for faster startup
   --dry-run            Validate jlink and print planned arguments without generating output
   -h, --help           Show this help message
 EOF
@@ -47,6 +49,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --copy-cli-jar)
       COPY_CLI_JAR=1
+      shift
+      ;;
+    --build-aot-cache)
+      BUILD_AOT_CACHE=1
       shift
       ;;
     --dry-run)
@@ -131,7 +137,7 @@ fi
 
 echo "==> Verifying bundled runtime:"
 if (( JDK_MAJOR >= 25 )); then
-  "${OUTPUT_DIR}/bin/java" -XX:+UseZGC -XX:+UseCompactObjectHeaders -XX:ZUncommitDelay=30 -version 2>&1 | sed 's/^/    /'
+  "${OUTPUT_DIR}/bin/java" -XX:+UseCompactObjectHeaders -XX:G1PeriodicGCInterval=60000 --enable-native-access=ALL-UNNAMED -version 2>&1 | sed 's/^/    /'
 else
   "${OUTPUT_DIR}/bin/java" -version 2>&1 | sed 's/^/    /'
 fi
@@ -153,6 +159,39 @@ if (( COPY_CLI_JAR == 1 )); then
   JAR_SIZE_KB="$(du -sk "${TARGET_JAR}" | awk '{print $1}')"
   JAR_SIZE_MB="$(awk "BEGIN {printf \"%.2f\", ${JAR_SIZE_KB} / 1024}")"
   echo "==> Copied CLI JAR -> ${TARGET_JAR} (${JAR_SIZE_MB} MB)"
+fi
+
+if (( BUILD_AOT_CACHE == 1 )); then
+  RUNTIME_DIR="$(dirname "${OUTPUT_DIR}")"
+  RUNTIME_JAR="${RUNTIME_DIR}/ai4j-cli.jar"
+  AOT_CACHE_FILE="${RUNTIME_DIR}/ai4j-cli.aot"
+  if (( JDK_MAJOR < 25 )); then
+    echo "==> Skipping AOT cache generation (requires JDK 25+, found JDK ${JDK_MAJOR})."
+  elif [[ ! -f "${RUNTIME_JAR}" ]]; then
+    echo "==> Skipping AOT cache generation (${RUNTIME_JAR} not found)."
+  else
+    echo "==> Generating JDK ${JDK_MAJOR} Leyden AOT startup cache -> ${AOT_CACHE_FILE}"
+    rm -f "${AOT_CACHE_FILE}"
+    WARMUP_WS="$(mktemp -d)"
+    trap 'rm -rf "${WARMUP_WS}"' EXIT
+    "${OUTPUT_DIR}/bin/java" \
+      -Dfile.encoding=UTF-8 \
+      -XX:+UseCompactObjectHeaders \
+      -XX:G1PeriodicGCInterval=60000 \
+      --enable-native-access=ALL-UNNAMED \
+      "-XX:AOTCacheOutput=${AOT_CACHE_FILE}" \
+      -jar "${RUNTIME_JAR}" \
+      serve --host 127.0.0.1 --port 0 --no-auth --no-daemon-file --no-session --workspace "${WARMUP_WS}" --warmup-exit >/dev/null
+    rm -rf "${WARMUP_WS}"
+    trap - EXIT
+    if [[ ! -f "${AOT_CACHE_FILE}" ]]; then
+      echo "ERROR: AOT cache file ${AOT_CACHE_FILE} was not generated." >&2
+      exit 1
+    fi
+    AOT_SIZE_KB="$(du -sk "${AOT_CACHE_FILE}" | awk '{print $1}')"
+    AOT_SIZE_MB="$(awk "BEGIN {printf \"%.2f\", ${AOT_SIZE_KB} / 1024}")"
+    echo "==> Generated AOT cache: ${AOT_CACHE_FILE} (${AOT_SIZE_MB} MB)"
+  fi
 fi
 
 echo "==> Done."
