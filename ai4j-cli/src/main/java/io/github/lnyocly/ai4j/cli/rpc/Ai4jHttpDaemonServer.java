@@ -671,6 +671,12 @@ public class Ai4jHttpDaemonServer implements Closeable {
             }
 
             String workspaceParam = resolveWorkspaceParam(req);
+            if (!isBlank(workspaceParam)) {
+                try {
+                    workspaceProvisioner.touchLastOpened(Paths.get(workspaceParam));
+                } catch (Exception ignored) {
+                }
+            }
             TuiBridgeService service = getOrCreateWorkspaceService(workspaceParam);
             dispatchRestOrRpc(rawOut, req, service);
         } catch (HarnessValidationException ex) {
@@ -2097,7 +2103,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
             headers.append("Vary: Origin\r\n");
         }
         headers.append("Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n");
-        headers.append("Access-Control-Allow-Headers: Content-Type, Authorization, X-AI4J-Token, X-AI4J-Workspace\r\n");
+        headers.append("Access-Control-Allow-Headers: Content-Type, Authorization, X-AI4J-Token, X-AI4J-Workspace, Last-Event-ID\r\n");
     }
 
     private String resolveAllowedCorsOrigin(String origin) {

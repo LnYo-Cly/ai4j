@@ -1,0 +1,224 @@
+name: studio-ci
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [dev, main]
+  pull_request:
+    branches: [dev, main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: studio-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  detect-changes:
+    name: detect-changes
+    runs-on: ubuntu-latest
+    outputs:
+      guard: ${{ steps.changed.outputs.guard }}
+      desktop: ${{ steps.changed.outputs.desktop }}
+      tauri: ${{ steps.changed.outputs.tauri }}
+      tui: ${{ steps.changed.outputs.tui }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Detect Studio & Code-Health surfaces
+        id: changed
+        shell: bash
+        run: |
+          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
+            echo "guard=true" >> "$GITHUB_OUTPUT"
+            echo "desktop=true" >> "$GITHUB_OUTPUT"
+            echo "tauri=true" >> "$GITHUB_OUTPUT"
+            echo "tui=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
+            BASE="${{ github.event.pull_request.base.sha }}"
+            HEAD="${{ github.event.pull_request.head.sha }}"
+          else
+            BASE="${{ github.event.before }}"
+            HEAD="${{ github.sha }}"
+            if [[ "$BASE" =~ ^0+$ ]]; then
+              BASE="$(git rev-list --max-parents=0 "$HEAD")"
+            fi
+          fi
+
+          CHANGED_FILES="$(git diff --name-only "$BASE" "$HEAD")"
+          printf 'Changed files:\n%s\n' "$CHANGED_FILES"
+
+          if printf '%s\n' "$CHANGED_FILES" | grep -Eq '^(ai4j-desktop/src/|ai4j-tui/src/|scripts/check-code-health\.mjs|scripts/code-health-baseline\.json|\.github/workflows/studio-ci\.yml|.*/src/main/java/)'; then
+            echo "guard=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "guard=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          if printf '%s\n' "$CHANGED_FILES" | grep -Eq '^(ai4j-desktop/|\.github/workflows/studio-ci\.yml)'; then
+            echo "desktop=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "desktop=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          if printf '%s\n' "$CHANGED_FILES" | grep -Eq '^(ai4j-desktop/src-tauri/|\.github/workflows/studio-ci\.yml)'; then
+            echo "tauri=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "tauri=false" >> "$GITHUB_OUTPUT"
+          fi
+
+          if printf '%s\n' "$CHANGED_FILES" | grep -Eq '^(ai4j-tui/|\.github/workflows/studio-ci\.yml)'; then
+            echo "tui=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "tui=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  code-health-guard:
+    name: code-health-guard
+    runs-on: ubuntu-latest
+    needs: detect-changes
+    if: needs.detect-changes.outputs.guard == 'true'
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Run anti-bloat ratchet & architecture hygiene guard
+        run: node scripts/check-code-health.mjs
+
+  desktop-web-ci:
+    name: desktop-web-ci
+    runs-on: ubuntu-latest
+    needs: detect-changes
+    if: needs.detect-changes.outputs.desktop == 'true'
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Cache Bun dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-desktop-${{ runner.os }}-${{ hashFiles('ai4j-desktop/package.json', 'ai4j-desktop/bun.lock*') }}
+          restore-keys: |
+            bun-desktop-${{ runner.os }}-
+
+      - name: Install ai4j-desktop dependencies
+        working-directory: ai4j-desktop
+        run: bun install
+
+      - name: TypeScript typecheck
+        working-directory: ai4j-desktop
+        run: bun run typecheck
+
+      - name: Production Vite build
+        working-directory: ai4j-desktop
+        run: bun run build
+
+      - name: Publish bundle summary
+        working-directory: ai4j-desktop
+        shell: bash
+        run: |
+          {
+            echo "### AI4J Studio Desktop Web Build"
+            echo ""
+            echo "| Metric | Value |"
+            echo "|---|---|"
+            echo "| App.tsx lines | $(wc -l < src/App.tsx) |"
+            echo "| dist/ total size | $(du -sh dist | cut -f1) |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  tui-ci:
+    name: tui-ci
+    runs-on: ubuntu-latest
+    needs: detect-changes
+    if: needs.detect-changes.outputs.tui == 'true'
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Cache Bun dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-tui-${{ runner.os }}-${{ hashFiles('ai4j-tui/package.json', 'ai4j-tui/bun.lock*') }}
+          restore-keys: |
+            bun-tui-${{ runner.os }}-
+
+      - name: Install ai4j-tui dependencies
+        working-directory: ai4j-tui
+        run: bun install
+
+      - name: TypeScript typecheck
+        working-directory: ai4j-tui
+        run: bun run typecheck
+
+      - name: Run ai4j-tui deterministic unit tests
+        working-directory: ai4j-tui
+        run: bun test src/App.test.tsx src/uxUpgrades.test.tsx
+
+  tauri-rust-check:
+    name: tauri-rust-check
+    runs-on: ubuntu-22.04
+    needs: detect-changes
+    if: needs.detect-changes.outputs.tauri == 'true'
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Linux Tauri system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libappindicator3-dev \
+            librsvg2-dev \
+            libssl-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Rust cargo build
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: ai4j-desktop/src-tauri
+
+      - name: Ensure placeholder dist/ exists for Tauri compile check
+        run: |
+          mkdir -p ai4j-desktop/dist
+          if [[ ! -f ai4j-desktop/dist/index.html ]]; then
+            echo '<!doctype html><html><body></body></html>' > ai4j-desktop/dist/index.html
+          fi
+          mkdir -p ai4j-desktop/src-tauri/runtime/jre
+
+      - name: Run cargo check on Tauri shell
+        working-directory: ai4j-desktop/src-tauri
+        run: cargo check --all-targets
+
+      - name: Run cargo clippy on Tauri shell
+        working-directory: ai4j-desktop/src-tauri
+        run: cargo clippy --all-targets -- -W clippy::all

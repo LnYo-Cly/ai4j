@@ -60,6 +60,7 @@ import {
 import { WorkspaceFileIcon, WorkspaceFolderIcon } from "@/components/ui/file-icon"
 import { GroupedTable } from "@/components/ui/grouped-table"
 import { HighlightText } from "@/components/ui/marker"
+import { ResizeHandle } from "@/components/ui/resize-handle"
 import { SegmentedControl } from "@/components/ui/segmented-control"
 import { Tip } from "@/components/ui/tooltip"
 import { cn, formatDuration, formatRelativeTime } from "@/lib/utils"
@@ -95,6 +96,7 @@ interface RightDockPanelProps {
   width: number
   maxWidth?: number
   onResizeWidth: (w: number) => void
+  onResetWidth?: () => void
   client: DesktopDaemonClient
   jobs: JobsSnapshot
   agents: AgentsSnapshot | null
@@ -159,6 +161,7 @@ export function RightDockPanel({
   width,
   maxWidth = 820,
   onResizeWidth,
+  onResetWidth,
   client,
   jobs,
   agents,
@@ -373,23 +376,6 @@ export function RightDockPanel({
 
   if (!open) return null
 
-  const startDragResize = (e: React.MouseEvent) => {
-    e.preventDefault()
-    const startX = e.clientX
-    const startW = width
-    const onMove = (ev: MouseEvent) => {
-      const delta = startX - ev.clientX
-      const next = Math.max(300, Math.min(maxWidth, startW + delta))
-      onResizeWidth(next)
-    }
-    const onUp = () => {
-      window.removeEventListener("mousemove", onMove)
-      window.removeEventListener("mouseup", onUp)
-    }
-    window.addEventListener("mousemove", onMove)
-    window.addEventListener("mouseup", onUp)
-  }
-
   const renderTreeNodes = (entries: FileTreeEntry[], depth = 0) => {
     const q = fileFilter.trim().toLowerCase()
     const filtered = q ? entries.filter((e) => e.name.toLowerCase().includes(q) || e.isDir) : entries
@@ -509,11 +495,16 @@ export function RightDockPanel({
           : "relative",
       )}
     >
-      {/* Left drag resize handle */}
-      <div
-        onMouseDown={startDragResize}
+      {/* Left sash drag resize handle (PointerCapture-safe across live preview iframes + double-click reset) */}
+      <ResizeHandle
+        overlay="left"
+        edge="grow-left"
+        currentSize={width}
+        minSize={300}
+        maxSize={maxWidth}
+        onResize={onResizeWidth}
+        onReset={onResetWidth}
         title={t("dock.dragResize")}
-        className="absolute inset-y-0 left-0 z-10 w-1.5 cursor-col-resize transition-colors hover:bg-blue-500/45 active:bg-blue-500/70"
       />
 
       {/* Product-Grade Header (Antigravity / Codex / Claude Desktop Style — zero 7-tab clutter) */}

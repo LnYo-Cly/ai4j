@@ -17,8 +17,8 @@ use std::os::windows::process::CommandExt;
 #[cfg(target_os = "windows")]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-const HEALTH_POLL_TIMEOUT: Duration = Duration::from_secs(6);
-const HEALTH_POLL_INTERVAL: Duration = Duration::from_millis(200);
+const HEALTH_POLL_TIMEOUT: Duration = Duration::from_secs(20);
+const HEALTH_POLL_INTERVAL: Duration = Duration::from_millis(150);
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -26,13 +26,17 @@ pub struct DaemonInfo {
     pub url: String,
     pub port: u16,
     pub running: bool,
+    pub ready: bool,
     pub bundled_jre: bool,
+    pub last_error: Option<String>,
 }
 
 struct DaemonInner {
     child: Option<Child>,
     port: u16,
+    ready: bool,
     bundled_jre: bool,
+    last_error: Option<String>,
 }
 
 impl Default for DaemonInner {
@@ -40,7 +44,9 @@ impl Default for DaemonInner {
         Self {
             child: None,
             port: 0,
+            ready: false,
             bundled_jre: false,
+            last_error: None,
         }
     }
 }
@@ -60,10 +66,12 @@ impl DaemonProcessState {
         self.stop();
 
         let port = pick_daemon_port()?;
-        let (java_path, bundled_jre) = resolve_java_binary(app)
+        let (java_path_raw, bundled_jre) = resolve_java_binary(app)
             .ok_or_else(|| "Unable to locate bundled JRE or system Java executable".to_string())?;
-        let jar_path = resolve_cli_jar(app)
+        let jar_path_raw = resolve_cli_jar(app)
             .ok_or_else(|| "Unable to locate runtime/ai4j-cli.jar or AI4J_CLI_JAR".to_string())?;
+        let java_path = normalize_windows_path(java_path_raw);
+        let jar_path = normalize_windows_path(jar_path_raw);
 
         let mut cmd = Command::new(&java_path);
         cmd.arg("-Dfile.encoding=UTF-8")
@@ -75,6 +83,12 @@ impl DaemonProcessState {
             .arg("--port")
             .arg(port.to_string());
 
+        if let Some(workspace_dir) = resolve_default_workspace() {
+            let normalized_ws = normalize_windows_path(workspace_dir);
+            cmd.arg("--workspace").arg(&normalized_ws);
+            cmd.current_dir(&normalized_ws);
+        }
+
         // Bind strictly to 127.0.0.1; allow passwordless local desktop access unless a token is explicitly configured.
         if env::var("AI4J_SERVE_TOKEN")
             .map(|v| v.trim().is_empty())
@@ -83,9 +97,10 @@ impl DaemonProcessState {
             cmd.arg("--no-auth");
         }
 
+        let (stdout_cfg, stderr_cfg) = open_sidecar_log_stdio();
         cmd.stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
+            .stdout(stdout_cfg)
+            .stderr(stderr_cfg);
 
         #[cfg(target_os = "windows")]
         {
@@ -93,12 +108,16 @@ impl DaemonProcessState {
         }
 
         let child = cmd.spawn().map_err(|err| {
-            format!(
+            let msg = format!(
                 "Failed to spawn AI4J local engine ({} -jar {}): {}",
                 java_path.display(),
                 jar_path.display(),
                 err
-            )
+            );
+            if let Ok(mut guard) = self.inner.lock() {
+                guard.last_error = Some(msg.clone());
+            }
+            msg
         })?;
 
         {
@@ -108,17 +127,35 @@ impl DaemonProcessState {
                 .map_err(|_| "Daemon state lock poisoned".to_string())?;
             guard.child = Some(child);
             guard.port = port;
+            guard.ready = false;
             guard.bundled_jre = bundled_jre;
+            guard.last_error = None;
         }
 
         let healthy = self.wait_for_health(port, HEALTH_POLL_TIMEOUT);
         let running = healthy || self.is_child_alive();
+        if let Ok(mut guard) = self.inner.lock() {
+            guard.ready = healthy;
+            if !healthy {
+                guard.last_error = Some(format!(
+                    "AI4J local engine on port {} did not become healthy within {}s",
+                    port,
+                    HEALTH_POLL_TIMEOUT.as_secs()
+                ));
+            }
+        }
 
         Ok(DaemonInfo {
             url: format!("http://127.0.0.1:{}", port),
             port,
             running,
+            ready: healthy,
             bundled_jre,
+            last_error: if healthy {
+                None
+            } else {
+                Some("Health check timed out".to_string())
+            },
         })
     }
 
@@ -129,6 +166,7 @@ impl DaemonProcessState {
 
     pub fn stop(&self) {
         if let Ok(mut guard) = self.inner.lock() {
+            guard.ready = false;
             if let Some(mut child) = guard.child.take() {
                 let _ = child.kill();
                 let _ = child.wait();
@@ -144,7 +182,9 @@ impl DaemonProcessState {
                     url: String::new(),
                     port: 0,
                     running: false,
+                    ready: false,
                     bundled_jre: false,
+                    last_error: Some("Daemon state lock poisoned".to_string()),
                 };
             }
         };
@@ -154,11 +194,18 @@ impl DaemonProcessState {
                 Ok(None) => true,
                 Ok(Some(_)) => {
                     guard.child = None;
+                    guard.ready = false;
                     false
                 }
-                Err(_) => false,
+                Err(_) => {
+                    guard.ready = false;
+                    false
+                }
             },
-            None => false,
+            None => {
+                guard.ready = false;
+                false
+            }
         };
 
         let url = if guard.port > 0 {
@@ -171,7 +218,9 @@ impl DaemonProcessState {
             url,
             port: guard.port,
             running,
+            ready: running && guard.ready,
             bundled_jre: guard.bundled_jre,
+            last_error: guard.last_error.clone(),
         }
     }
 
@@ -267,6 +316,89 @@ fn java_executable_name() -> &'static str {
     }
 }
 
+fn normalize_windows_path(path: PathBuf) -> PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        let s = path.to_string_lossy();
+        if let Some(stripped) = s.strip_prefix(r"\\?\UNC\") {
+            return PathBuf::from(format!(r"\\{}", stripped));
+        }
+        if let Some(stripped) = s.strip_prefix(r"\\?\") {
+            return PathBuf::from(stripped);
+        }
+    }
+    path
+}
+
+fn open_sidecar_log_stdio() -> (Stdio, Stdio) {
+    if let Some(home) = user_home_dir() {
+        let log_dir = home.join(".ai4j");
+        if std::fs::create_dir_all(&log_dir).is_ok() {
+            let log_path = log_dir.join("desktop-sidecar.log");
+            if let Ok(file) = std::fs::OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(true)
+                .open(&log_path)
+            {
+                if let Ok(err_file) = file.try_clone() {
+                    return (Stdio::from(file), Stdio::from(err_file));
+                }
+            }
+        }
+    }
+    (Stdio::null(), Stdio::null())
+}
+
+fn resolve_default_workspace() -> Option<PathBuf> {
+    // 1. Explicit AI4J_WORKSPACE override
+    if let Ok(raw) = env::var("AI4J_WORKSPACE") {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            let p = PathBuf::from(trimmed);
+            if p.is_dir() {
+                return Some(p);
+            }
+        }
+    }
+
+    // 2. Most recently registered valid workspace in ~/.ai4j/workspaces.json
+    if let Some(home) = user_home_dir() {
+        let registry = home.join(".ai4j").join("workspaces.json");
+        if let Ok(content) = std::fs::read_to_string(&registry) {
+            if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&content) {
+                if let Some(arr) = parsed.get("workspaces").and_then(|v| v.as_array()) {
+                    let mut best: Option<(i64, PathBuf)> = None;
+                    for item in arr {
+                        if let Some(path_str) = item.get("path").and_then(|v| v.as_str()) {
+                            let candidate = PathBuf::from(path_str);
+                            if candidate.is_dir() {
+                                let ts = item
+                                    .get("lastOpenedAt")
+                                    .or_else(|| item.get("updatedAt"))
+                                    .or_else(|| item.get("createdAt"))
+                                    .and_then(|v| v.as_i64())
+                                    .unwrap_or(0);
+                                if best.as_ref().map(|(b, _)| ts >= *b).unwrap_or(true) {
+                                    best = Some((ts, candidate));
+                                }
+                            }
+                        }
+                    }
+                    if let Some((_, best_path)) = best {
+                        return Some(best_path);
+                    }
+                }
+            }
+        }
+        // 3. Fallback to user home directory (never the exe install/build folder)
+        if home.is_dir() {
+            return Some(home);
+        }
+    }
+    None
+}
+
 fn user_home_dir() -> Option<PathBuf> {
     #[cfg(target_os = "windows")]
     {
@@ -295,13 +427,31 @@ fn resolve_java_binary(app: &AppHandle) -> Option<(PathBuf, bool)> {
         }
     }
 
-    // Dev fallback: src-tauri/runtime/jre next to executable or working directory
+    // Dev fallback: src-tauri/runtime/jre next to executable, working directory, or cargo manifest dir
+    if let Ok(exe) = env::current_exe() {
+        if let Some(exe_dir) = exe.parent() {
+            let candidate = exe_dir.join("runtime").join("jre").join("bin").join(bin_name);
+            if candidate.is_file() {
+                return Some((candidate, true));
+            }
+        }
+    }
     if let Ok(cwd) = env::current_dir() {
         for base in [cwd.join("runtime"), cwd.join("src-tauri").join("runtime")] {
             let candidate = base.join("jre").join("bin").join(bin_name);
             if candidate.is_file() {
                 return Some((candidate, true));
             }
+        }
+    }
+    if let Some(manifest_dir) = option_env!("CARGO_MANIFEST_DIR") {
+        let candidate = Path::new(manifest_dir)
+            .join("runtime")
+            .join("jre")
+            .join("bin")
+            .join(bin_name);
+        if candidate.is_file() {
+            return Some((candidate, true));
         }
     }
 
@@ -347,7 +497,15 @@ fn resolve_cli_jar(app: &AppHandle) -> Option<PathBuf> {
         }
     }
 
-    // 3. Dev fallback relative to current working directory
+    // 3. Dev fallback relative to executable, working directory, or cargo manifest dir
+    if let Ok(exe) = env::current_exe() {
+        if let Some(exe_dir) = exe.parent() {
+            let candidate = exe_dir.join("runtime").join("ai4j-cli.jar");
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
     if let Ok(cwd) = env::current_dir() {
         for candidate in [
             cwd.join("runtime").join("ai4j-cli.jar"),
@@ -356,6 +514,14 @@ fn resolve_cli_jar(app: &AppHandle) -> Option<PathBuf> {
             if candidate.is_file() {
                 return Some(candidate);
             }
+        }
+    }
+    if let Some(manifest_dir) = option_env!("CARGO_MANIFEST_DIR") {
+        let candidate = Path::new(manifest_dir)
+            .join("runtime")
+            .join("ai4j-cli.jar");
+        if candidate.is_file() {
+            return Some(candidate);
         }
     }
 

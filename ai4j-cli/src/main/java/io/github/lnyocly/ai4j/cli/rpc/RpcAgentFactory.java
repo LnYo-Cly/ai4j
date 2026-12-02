@@ -1191,15 +1191,10 @@ final class RpcAgentFactory extends DefaultCodingCliAgentFactory {
                 builder.tools(filteredTools);
                 modified = true;
             }
-            String presetGuidance = buildModeSystemPromptAddon(normalizedMode, planActive);
-            if ("harness".equals(normalizedMode) && harnessContextSupplier != null) {
-                String warmup = harnessContextSupplier.get();
-                if (warmup != null && !warmup.trim().isEmpty()) {
-                    presetGuidance = (presetGuidance == null || presetGuidance.trim().isEmpty())
-                            ? warmup
-                            : (presetGuidance + "\n\n" + warmup);
-                }
-            }
+            // Keep static System Prompt 100% KV-prefix-immutable:
+            // Plan Mode overlay, Dual-Scope MEMORY.md, and dynamic Harness warmup are injected
+            // as append-only <context> deltas in TrajectoryLedger instead of mutating instructions mid-session!
+            String presetGuidance = buildModeSystemPromptAddon(normalizedMode, false);
             if (teamCollabEnabled) {
                 presetGuidance = (presetGuidance == null || presetGuidance.trim().isEmpty())
                         ? TEAM_POLICY_GUIDANCE

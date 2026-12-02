@@ -33,6 +33,7 @@ import {
   HarnessLiveFloorTab,
   HarnessProvidersTab,
 } from "@/components/control-plane/HarnessRuntimeTabs"
+import { ResizeHandle, useResizablePane } from "@/components/ui/resize-handle"
 import {
   HarnessPresetsTab,
   HarnessSystemTab,
@@ -181,6 +182,7 @@ export function HarnessView({
   const [nodeToken, setNodeToken] = useState("")
   const [edgeNodeId, setEdgeNodeId] = useState("")
   const [edgeTags, setEdgeTags] = useState("ops, gpu")
+  const sidebarPane = useResizablePane("ai4j:pane:harness-sidebar", 208, 180, 360)
 
   useEffect(() => {
     if (workspacePath && !overview) {
@@ -357,7 +359,10 @@ export function HarnessView({
   return (
     <div className="flex h-full min-h-0 w-full overflow-hidden bg-[#FAFAFB] dark:bg-[#0B0B0D]">
       {/* Dedicated Single Left Sidebar */}
-      <aside className="flex w-[208px] shrink-0 flex-col border-r border-zinc-200/85 bg-[#F7F8FA] dark:border-zinc-800/85 dark:bg-[#111113]">
+      <aside
+        style={{ width: sidebarPane.size }}
+        className="flex shrink-0 flex-col border-r border-zinc-200/85 bg-[#F7F8FA] dark:border-zinc-800/85 dark:bg-[#111113]"
+      >
         {/* Top Back to Chat + Workspace Dropdown */}
         <div className="space-y-2 border-b border-zinc-200/80 p-3 dark:border-zinc-800/80">
           <button
@@ -579,6 +584,14 @@ export function HarnessView({
           </div>
         </div>
       </aside>
+      <ResizeHandle
+        edge="grow-right"
+        currentSize={sidebarPane.size}
+        minSize={180}
+        maxSize={360}
+        onResize={sidebarPane.setSize}
+        onReset={sidebarPane.resetSize}
+      />
 
       {/* Right Full-Width Harness Page Viewport */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-white dark:bg-[#0C0C0E]">

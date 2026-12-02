@@ -3,13 +3,13 @@ name: release-studio
 on:
   push:
     tags:
-      - 'v*'
+      - 'studio-v*'
   workflow_dispatch:
     inputs:
       release_tag:
         description: 'Optional release tag label for manual build'
         required: false
-        default: 'v1.0.0-manual'
+        default: 'studio-v0.1.0-manual'
         type: string
 
 permissions:
@@ -212,6 +212,12 @@ jobs:
         working-directory: ai4j-desktop
         run: bun install
 
+      - name: Run code-health guard & TypeScript check
+        working-directory: ai4j-desktop
+        run: |
+          bun run guard
+          bun run typecheck
+
       - name: Build AI4J Studio desktop installers with Tauri
         uses: tauri-apps/tauri-action@v0
         env:
@@ -291,7 +297,7 @@ jobs:
           path: release-artifacts/*
 
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/studio-v') || startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true

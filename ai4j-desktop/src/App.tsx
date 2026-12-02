@@ -30,6 +30,7 @@ import {
   Loader2,
   Menu,
   MessageSquare,
+  MessagesSquare,
   Moon,
   PanelLeft,
   PanelRight,
@@ -76,6 +77,7 @@ import {
   normalizeModeKey,
   PermissionDropdownButton,
   SlashCommandPopup,
+  type SelectedSkillChip,
   type SlashCmdItem,
 } from "@/components/ai/ComposerParts"
 import {
@@ -107,12 +109,50 @@ import {
 import { Shimmer } from "@/components/ai/Shimmer"
 import { extractTurnChangedFiles, TurnChangedFilesCard } from "@/components/ai/TurnChangedFilesCard"
 import type { OpenFileTabItem } from "@/components/ai/WorkspaceFileTabViewer"
+import {
+  InlineTokenComposer,
+  type InlineComposerSnapshot,
+  type InlineTokenComposerHandle,
+  type InlineTokenData,
+} from "@/components/ai/InlineTokenComposer"
 import { CommandPaletteModal } from "@/components/CommandPaletteModal"
 import { parseFileRef } from "@/components/ui/file-icon"
+import { ResizeHandle, useResizablePane } from "@/components/ui/resize-handle"
 import { LeftSidebar } from "@/components/LeftSidebar"
+import { SessionActionModals } from "@/components/modals/SessionActionModals"
 import { ModelConfigPopover } from "@/components/ModelConfigPopover"
 import { OverviewPopover } from "@/components/OverviewPopover"
 import { ShortcutsModal } from "@/components/ShortcutsModal"
+import { ComposerInteractionCards } from "@/components/workbench/ComposerInteractionCards"
+import { EmptyLandingHero } from "@/components/workbench/EmptyLandingHero"
+import { FloatingTaskGoalTray } from "@/components/workbench/FloatingTaskGoalTray"
+import { WorkbenchHeader } from "@/components/workbench/WorkbenchHeader"
+import {
+  BUILTIN_SLASH_CMDS,
+  BrandMark,
+  ContextRing,
+  modeDisplay,
+} from "@/components/workbench/studioMeta"
+import { DEMO_TRAJECTORY, EMPTY_STATS } from "@/lib/demoData"
+import { detectClientDeviceName, isInternalHiddenContextSource } from "@/lib/studioGuards"
+import {
+  appendCompactTurnIfMissing,
+  appendTimelineContext,
+  appendTimelineDelta,
+  appendTimelineMedia,
+  appendTimelineSteer,
+  buildCompactTurn,
+  deriveTurnTextFromTimeline,
+  extractCompactInfoFromEntry,
+  extractCompactInfoFromRecord,
+  extractContextBlockFromEntry,
+  findModelDescriptor,
+  formatModelWindowShort,
+  hhmm,
+  hydrateTurnsFromTrajectory,
+  stripMarkdownPreview,
+  upsertTimelineTool,
+} from "@/lib/trajectoryHydrator"
 
 const CreateWorkspaceModal = lazy(() =>
   import("@/components/CreateWorkspaceModal").then((m) => ({ default: m.CreateWorkspaceModal })),
@@ -216,824 +256,6 @@ import type {
   WorkbenchTab,
 } from "@/types"
 
-function hhmm(): string {
-  const d = new Date()
-  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`
-}
-
-const DEMO_TRAJECTORY: TrajectoryEntry[] = [
-  {
-    id: "tr-demo-1",
-    seq: 1,
-    kind: "user",
-    role: "USER",
-    source: "user-input",
-    turnNumber: 1,
-    stepNumber: 0,
-    status: "completed",
-    durationMs: 0,
-    timestampMs: Date.now() - 12000,
-    summary: "帮我检查当前模块架构并用 java-architect-skill 做一次快速审计",
-    preview: "帮我检查当前模块架构并用 java-architect-skill 做一次快速审计",
-    blocks: [{ type: "TEXT", text: "帮我检查当前模块架构并用 java-architect-skill 做一次快速审计" }],
-  },
-  {
-    id: "tr-demo-2",
-    seq: 2,
-    kind: "context",
-    role: "CONTEXT_INJECTION",
-    source: "Time-context",
-    turnNumber: 1,
-    stepNumber: 1,
-    status: "completed",
-    durationMs: 0,
-    timestampMs: Date.now() - 11900,
-    summary: "Time sampled while preparing turn 1, step 1 (Prefix KV Cache preserved)",
-    preview:
-      "Time sampled while preparing turn 1, step 1: " +
-      new Date().toISOString() +
-      ". Interpret otherwise unqualified dates and times in this zone.",
-    blocks: [{ type: "TEXT", text: "Time-context" }],
-    rawContent: { source: "Time-context", cachePreserved: true },
-  },
-  {
-    id: "tr-demo-3",
-    seq: 3,
-    kind: "context",
-    role: "CONTEXT_INJECTION",
-    source: "Skill-delta",
-    turnNumber: 1,
-    stepNumber: 1,
-    status: "completed",
-    durationMs: 0,
-    timestampMs: Date.now() - 11800,
-    summary: "Available skills updated: + java-architect-skill (load on demand via skill tool)",
-    preview:
-      'Available skills updated (call `skill({"name": "..."})` on demand):\n+ java-architect-skill: Java 8/17/21 architecture & SpotBugs review',
-    blocks: [{ type: "TEXT", text: "Skill-delta" }],
-  },
-  {
-    id: "tr-demo-4",
-    seq: 4,
-    kind: "tool",
-    role: "TOOL",
-    source: "tool:skill",
-    turnNumber: 1,
-    stepNumber: 1,
-    status: "completed",
-    durationMs: 4,
-    timestampMs: Date.now() - 10500,
-    toolName: "skill",
-    verb: "Skill",
-    target: "java-architect-skill",
-    summary: 'skill {"name":"java-architect-skill"}',
-    preview:
-      '<skill_content name="java-architect-skill" source="plugin:java-architect-skill">\n# Java Architect Review Skill\n1. Verify Java 8 bytecode compatibility...\n</skill_content>',
-    blocks: [{ type: "TOOL_CALL", name: "skill", arguments: '{"name":"java-architect-skill"}' }],
-  },
-  {
-    id: "tr-demo-5",
-    seq: 5,
-    kind: "assistant",
-    role: "ASSISTANT",
-    source: "model:auto/claude-sonnet-5-5",
-    turnNumber: 1,
-    stepNumber: 2,
-    status: "completed",
-    durationMs: 1420,
-    timestampMs: Date.now() - 8000,
-    summary: "已完成架构检查：Java 8 兼容、纯 Jackson 单栈、Cordis 插件与轨迹系统已贯通。",
-    preview:
-      "已完成架构检查：\n- Java 8 字节码门禁（animal-sniffer）通过\n- 全局 Cordis 插件库与按需 skill() 工具已就位\n- 运行时上下文增量注入确保 90%+ 前缀缓存命中",
-    blocks: [
-      { type: "REASONING", text: "先按需加载 java-architect-skill，再核对模块边界与兼容性门禁。" },
-      { type: "TEXT", text: "已完成架构检查..." },
-    ],
-  },
-]
-
-const EMPTY_STATS: SessionStats = {
-  turns: 0,
-  steps: 0,
-  totalTokens: 0,
-  tokensPerSec: 0,
-  cacheHitPercent: 0,
-  contextTokens: 0,
-  contextLimit: 128000,
-  toolCalls: 0,
-  errorCount: 0,
-  byKind: {},
-  toolBreakdown: {},
-}
-
-function ContextRing({ percent }: { percent: number }) {
-  const clamped = Math.min(100, Math.max(0, percent))
-  const r = 5.5
-  const c = 2 * Math.PI * r
-  const offset = c - (clamped / 100) * c
-  return (
-    <svg className="h-3.5 w-3.5 -rotate-90" viewBox="0 0 16 16" aria-hidden="true">
-      <circle
-        cx="8"
-        cy="8"
-        r={r}
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        className="text-zinc-200 dark:text-zinc-700"
-      />
-      <circle
-        cx="8"
-        cy="8"
-        r={r}
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeDasharray={c}
-        strokeDashoffset={offset}
-        strokeLinecap="round"
-        className={cn(
-          clamped > 85
-            ? "text-rose-500"
-            : clamped > 60
-              ? "text-amber-500"
-              : "text-zinc-600 dark:text-zinc-300",
-        )}
-      />
-    </svg>
-  )
-}
-
-function BrandMark({ className = "h-5 w-5 shrink-0" }: { className?: string }) {
-  return (
-    <svg className={className} viewBox="0 0 256 256" fill="none" aria-hidden="true">
-      <defs>
-        <linearGradient id="ai4j-mark-lav-outer" x1="158" y1="36" x2="34" y2="168" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#BEB8FF" />
-          <stop offset="52%" stopColor="#8785F5" />
-          <stop offset="100%" stopColor="#5360E8" />
-        </linearGradient>
-        <linearGradient id="ai4j-mark-lav-inner" x1="178" y1="74" x2="52" y2="178" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#7673E0" />
-          <stop offset="60%" stopColor="#5561D6" />
-          <stop offset="100%" stopColor="#3E49B8" />
-        </linearGradient>
-        <linearGradient id="ai4j-mark-coral-lit" x1="216" y1="84" x2="66" y2="184" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#FFC7A8" />
-          <stop offset="55%" stopColor="#F6A282" />
-          <stop offset="100%" stopColor="#F2957B" />
-        </linearGradient>
-        <linearGradient id="ai4j-mark-coral-outer" x1="222" y1="104" x2="84" y2="212" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#F3886D" />
-          <stop offset="55%" stopColor="#E46C6D" />
-          <stop offset="100%" stopColor="#CF5668" />
-        </linearGradient>
-      </defs>
-      <path
-        d="M194 70C166 37 110 32 65 68C23 102 22 154 50 177C47 146 73 111 112 88C144 70 175 67 194 70Z"
-        fill="url(#ai4j-mark-lav-outer)"
-      />
-      <path
-        d="M194 70C168 63 131 72 95 97C63 120 47 151 50 177C57 150 81 124 116 101C148 80 176 71 194 70Z"
-        fill="url(#ai4j-mark-lav-inner)"
-      />
-      <path
-        d="M63 186C89 193 126 184 162 159C194 136 210 105 208 79C201 106 177 132 142 155C110 176 81 185 63 186Z"
-        fill="url(#ai4j-mark-coral-lit)"
-      />
-      <path
-        d="M63 186C91 219 147 224 192 188C234 154 235 102 208 79C211 110 185 145 146 168C114 186 83 189 63 186Z"
-        fill="url(#ai4j-mark-coral-outer)"
-      />
-    </svg>
-  )
-}
-
-function extractContextBlockFromEntry(e: TrajectoryEntry): ContextInjectionItem | null {
-  if (e.kind !== "context") return null
-  const source = String(e.source || e.label || "context").trim()
-  if (source.toLowerCase() === "compact-checkpoint") return null
-  const rawBody =
-    (Array.isArray(e.blocks) && e.blocks.length > 0 && typeof e.blocks[0]?.text === "string" ? e.blocks[0].text : "") ||
-    (typeof e.preview === "string" ? e.preview : "") ||
-    (typeof e.summary === "string" ? e.summary : "")
-  const body = rawBody.trim()
-  if (!body) return null
-  const lower = source.toLowerCase()
-  return {
-    source,
-    body,
-    supersedes: lower.includes("time") || lower.includes("mode") || lower.includes("snapshot"),
-  }
-}
-
-function extractCompactInfoFromRecord(
-  obj: Record<string, unknown> | null | undefined,
-  fallbackSummary = "",
-  fallbackId = "",
-): CompactCheckpointInfo {
-  const rec = obj ?? {}
-  const toNum = (v: unknown): number | undefined => {
-    const n = Number(v)
-    return Number.isFinite(n) && n >= 0 ? n : undefined
-  }
-  const compactionId = String(rec.compactionId || fallbackId || `compact-${Date.now()}`).trim()
-  const beforeTokens = toNum(rec.beforeTokens ?? rec.estimatedTokensBefore) ?? 0
-  const afterTokens = toNum(rec.afterTokens ?? rec.estimatedTokensAfter) ?? 0
-  const beforeItemCount = toNum(rec.beforeItemCount ?? rec.itemsBefore)
-  const afterItemCount = toNum(rec.afterItemCount ?? rec.itemsAfter)
-  const strategy =
-    typeof rec.strategy === "string" && rec.strategy.trim() ? rec.strategy.trim() : undefined
-  const fallbackSummaryFlag =
-    typeof rec.fallbackSummary === "boolean"
-      ? rec.fallbackSummary
-      : typeof rec.fallback === "boolean"
-        ? rec.fallback
-        : undefined
-  const automatic = typeof rec.automatic === "boolean" ? rec.automatic : undefined
-  const forkedPrefix = typeof rec.forkedPrefix === "boolean" ? rec.forkedPrefix : undefined
-  const summaryRaw =
-    typeof rec.summary === "string" && rec.summary.trim()
-      ? rec.summary.trim()
-      : fallbackSummary.trim()
-  return {
-    compactionId,
-    beforeTokens,
-    afterTokens,
-    beforeItemCount,
-    afterItemCount,
-    strategy,
-    fallbackSummary: fallbackSummaryFlag,
-    automatic,
-    forkedPrefix,
-    summary: summaryRaw || undefined,
-  }
-}
-
-function extractCompactInfoFromEntry(e: TrajectoryEntry): CompactCheckpointInfo {
-  const meta =
-    e.sourceMeta && typeof e.sourceMeta === "object"
-      ? e.sourceMeta
-      : e.rawContent && typeof e.rawContent === "object"
-        ? (e.rawContent as Record<string, unknown>)
-        : {}
-  const blockText = Array.isArray(e.blocks)
-    ? e.blocks
-        .filter((b) => String(b.type || "").toUpperCase() === "TEXT" && typeof b.text === "string" && b.text.trim())
-        .map((b) => b.text!.trim())
-        .join("\n\n")
-    : ""
-  const fallbackSummary = blockText || (e.preview || e.summary || "").trim()
-  const fallbackId = e.compactionId || e.id
-  return extractCompactInfoFromRecord(meta, fallbackSummary, fallbackId)
-}
-
-function buildCompactTurn(info: CompactCheckpointInfo, timestamp?: string): ChatTurn {
-  return {
-    id: `compact-${info.compactionId}`,
-    role: "compact",
-    timestamp: timestamp || hhmm(),
-    text: info.summary || "",
-    compact: info,
-  }
-}
-
-function appendCompactTurnIfMissing(prev: ChatTurn[], compactTurn: ChatTurn): ChatTurn[] {
-  const cid = compactTurn.compact?.compactionId
-  if (
-    cid &&
-    prev.some(
-      (t) =>
-        t.role === "compact" &&
-        (t.compact?.compactionId === cid || t.id === compactTurn.id),
-    )
-  ) {
-    return prev
-  }
-  const last = prev[prev.length - 1]
-  if (
-    last &&
-    last.role === "compact" &&
-    last.compact &&
-    compactTurn.compact &&
-    last.compact.beforeTokens === compactTurn.compact.beforeTokens &&
-    last.compact.afterTokens === compactTurn.compact.afterTokens &&
-    (last.compact.summary || "") === (compactTurn.compact.summary || "")
-  ) {
-    return prev
-  }
-  return [...prev, compactTurn]
-}
-
-function appendTimelineDelta(
-  timeline: ChatTimelineItem[] | undefined,
-  kind: "thinking" | "text",
-  delta: string,
-  turnId: string,
-): ChatTimelineItem[] {
-  const list = timeline ? [...timeline] : []
-  const last = list[list.length - 1]
-  if (last && last.kind === kind) {
-    list[list.length - 1] = { ...last, text: last.text + delta }
-    return list
-  }
-  list.push({
-    id: `${turnId}-${kind}-${list.length}`,
-    kind,
-    text: delta,
-  })
-  return list
-}
-
-function appendTimelineContext(
-  timeline: ChatTimelineItem[] | undefined,
-  ctx: ContextInjectionItem,
-  turnId: string,
-): ChatTimelineItem[] {
-  const list = timeline ? [...timeline] : []
-  if (
-    list.some(
-      (item) =>
-        item.kind === "context" &&
-        item.context.source === ctx.source &&
-        item.context.body === ctx.body,
-    )
-  ) {
-    return list
-  }
-  list.push({
-    id: `${turnId}-ctx-${list.length}`,
-    kind: "context",
-    context: ctx,
-  })
-  return list
-}
-
-function upsertTimelineTool(
-  timeline: ChatTimelineItem[] | undefined,
-  tool: ChatToolCall,
-): ChatTimelineItem[] {
-  const list = timeline ? [...timeline] : []
-  const idx = list.findIndex((item) => item.kind === "tool" && item.tool.id === tool.id)
-  if (idx >= 0) {
-    list[idx] = { id: tool.id, kind: "tool", tool }
-    return list
-  }
-  list.push({ id: tool.id, kind: "tool", tool })
-  return list
-}
-
-function appendTimelineMedia(
-  timeline: ChatTimelineItem[] | undefined,
-  media: TurnMediaItem,
-): ChatTimelineItem[] {
-  const list = timeline ? [...timeline] : []
-  if (
-    list.some(
-      (item) =>
-        item.kind === "media" &&
-        (item.media.id === media.id || (media.path && item.media.path === media.path)),
-    )
-  ) {
-    return list
-  }
-  list.push({ id: `media-${media.id}`, kind: "media", media })
-  return list
-}
-
-function appendTimelineSteer(
-  timeline: ChatTimelineItem[] | undefined,
-  text: string,
-  turnId: string,
-  timestamp?: string,
-): ChatTimelineItem[] {
-  const clean = text.trim()
-  if (!clean) return timeline ?? []
-  const list = timeline ? [...timeline] : []
-  // Deduplicate if the most recent steer item already has the exact same text (e.g. optimistic + SSE)
-  for (let i = list.length - 1; i >= 0; i--) {
-    const item = list[i]
-    if (item.kind === "steer") {
-      if (item.text.trim() === clean) return list
-      break
-    }
-  }
-  list.push({
-    id: `${turnId}-steer-${list.length}-${Date.now()}`,
-    kind: "steer",
-    text: clean,
-    timestamp: timestamp || hhmm(),
-  })
-  return list
-}
-
-function findModelDescriptor(
-  items: ModelDescriptor[],
-  modelId?: string | null,
-): ModelDescriptor | null {
-  if (!modelId || items.length === 0) return null
-  const exact = items.find((m) => m.id === modelId)
-  if (exact) return exact
-  const lower = modelId.toLowerCase()
-  return items.find((m) => m.id.toLowerCase() === lower) ?? null
-}
-
-function formatModelWindowShort(tokens?: number): string {
-  if (!tokens || tokens <= 0) return ""
-  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`
-  if (tokens >= 1_000) return `${Math.round(tokens / 1_000)}K`
-  return String(tokens)
-}
-
-function stripMarkdownPreview(raw: string): string {
-  return raw
-    .replace(/```[\s\S]*?```/g, " [代码] ")
-    .replace(/`([^`]+)`/g, "$1")
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, " [图片] ")
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
-    .replace(/^#{1,6}\s+/gm, "")
-    .replace(/[*_~>]+/g, "")
-    .replace(/\s+/g, " ")
-    .trim()
-}
-
-function deriveTurnTextFromTimeline(timeline: ChatTimelineItem[]): string {
-  return timeline
-    .filter((item): item is Extract<ChatTimelineItem, { kind: "text" }> => item.kind === "text")
-    .map((item) => item.text)
-    .filter((s) => s.length > 0)
-    .join("\n\n")
-}
-
-function hydrateTurnsFromTrajectory(entries: TrajectoryEntry[]): ChatTurn[] {
-  const turns: ChatTurn[] = []
-  const state: { currentAssistant: ChatTurn | null; lastUser: ChatTurn | null; pendingContexts: ContextInjectionItem[] } = {
-    currentAssistant: null,
-    lastUser: null,
-    pendingContexts: [],
-  }
-
-  const ensureAssistant = (e: TrajectoryEntry, stamp: string): ChatTurn => {
-    if (!state.currentAssistant) {
-      const id = e.turnId ? `${e.turnId}-a` : `traj-${e.id}-a`
-      const initialTimeline: ChatTimelineItem[] = []
-      for (const ctx of state.pendingContexts) {
-        initialTimeline.push({
-          id: `${id}-ctx-${initialTimeline.length}`,
-          kind: "context",
-          context: ctx,
-        })
-      }
-      state.pendingContexts = []
-      state.currentAssistant = {
-        id,
-        role: "assistant",
-        text: "",
-        thinking: "",
-        tools: [],
-        timeline: initialTimeline,
-        streaming: false,
-        timestamp: stamp,
-      }
-      turns.push(state.currentAssistant)
-    }
-    return state.currentAssistant
-  }
-
-  for (const e of entries) {
-    const stamp = e.timestampMs
-      ? new Date(e.timestampMs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-      : ""
-    if (e.kind === "user") {
-      if (state.pendingContexts.length > 0 && state.lastUser) {
-        state.lastUser.contexts = [...(state.lastUser.contexts || []), ...state.pendingContexts]
-        state.pendingContexts = []
-      }
-      state.currentAssistant = null
-      const userBlocksText = Array.isArray(e.blocks)
-        ? e.blocks
-            .filter((b) => String(b.type || "").toUpperCase() === "TEXT" && typeof b.text === "string" && b.text.trim())
-            .map((b) => b.text!)
-            .join("\n\n")
-        : ""
-      const rawText =
-        typeof e.rawContent === "string"
-          ? e.rawContent
-          : userBlocksText || (e.preview || e.summary || "").trim()
-      if (!rawText) continue
-      const uTurn: ChatTurn = {
-        id: e.turnId ? `${e.turnId}-u` : `traj-${e.id}-u`,
-        role: "user",
-        text: rawText,
-        contexts: [],
-        timestamp: stamp,
-      }
-      turns.push(uTurn)
-      state.lastUser = uTurn
-    } else if (e.kind === "context") {
-      const ctx = extractContextBlockFromEntry(e)
-      if (!ctx) continue
-      if (state.currentAssistant) {
-        state.currentAssistant.timeline = appendTimelineContext(
-          state.currentAssistant.timeline,
-          ctx,
-          state.currentAssistant.id,
-        )
-      } else {
-        if (!state.pendingContexts.some((c) => c.source === ctx.source && c.body === ctx.body)) {
-          state.pendingContexts.push(ctx)
-        }
-      }
-    } else if (e.kind === "compact") {
-      const compactInfo = extractCompactInfoFromEntry(e)
-      const compactTurn = buildCompactTurn(compactInfo, stamp)
-      if (!turns.some((t) => t.role === "compact" && t.compact?.compactionId === compactInfo.compactionId)) {
-        turns.push(compactTurn)
-      }
-      state.currentAssistant = null
-    } else if (e.kind === "thinking") {
-      const assistant = ensureAssistant(e, stamp)
-      const hasBlocks = Array.isArray(e.blocks) && e.blocks.length > 0
-      const reasoningBlockText = hasBlocks
-        ? e.blocks!
-            .filter((b) => String(b.type || "").toUpperCase() === "REASONING" && typeof b.text === "string" && b.text.trim())
-            .map((b) => b.text!.trim())
-            .join("\n\n")
-        : ""
-      const thinkingText = (
-        reasoningBlockText ||
-        (e.thinkingPreview || "").trim() ||
-        (e.preview || e.summary || "").trim()
-      ).trim()
-      if (thinkingText) {
-        assistant.timeline = [
-          ...(assistant.timeline || []),
-          {
-            id: `${assistant.id}-thinking-${(assistant.timeline || []).length}`,
-            kind: "thinking",
-            text: thinkingText,
-          },
-        ]
-        assistant.thinking = assistant.thinking
-          ? `${assistant.thinking}\n\n${thinkingText}`
-          : thinkingText
-      }
-      assistant.streaming = e.status === "running"
-    } else if (e.kind === "tool") {
-      const assistant = ensureAssistant(e, stamp)
-      const status: "running" | "awaiting_approval" | "success" | "error" =
-        e.failed || e.status === "error" || e.status === "failed"
-          ? "error"
-          : e.status === "running"
-            ? "running"
-            : "success"
-      const toolItem: ChatToolCall = {
-        id: e.callId || e.id,
-        verb: e.verb || e.toolName || "tool",
-        target: e.target || "",
-        status,
-        summary: e.summary || e.preview || "",
-        durationMs: e.durationMs || 0,
-        rawOutput: typeof e.rawContent === "string" ? e.rawContent : e.preview,
-        diff: e.diff,
-      }
-      assistant.tools = [...(assistant.tools || []), toolItem]
-      assistant.timeline = upsertTimelineTool(assistant.timeline, toolItem)
-      // Re-hydrate inline images when read_image succeeded in this turn
-      if ((e.toolName === "read_image" || e.verb === "Read image") && status === "success") {
-        let imgPath = e.target || ""
-        let imgName = imgPath ? imgPath.split(/[/\\]/).pop() || imgPath : "image"
-        let sizeBytes: number | undefined
-        if (typeof e.rawContent === "string" && e.rawContent.trim().startsWith("{")) {
-          try {
-            const parsed = JSON.parse(e.rawContent) as Record<string, unknown>
-            if (typeof parsed.path === "string" && parsed.path) imgPath = parsed.path
-            if (typeof parsed.name === "string" && parsed.name) imgName = parsed.name
-            if (typeof parsed.sizeBytes === "number") sizeBytes = parsed.sizeBytes
-          } catch {
-            // ignore non-json
-          }
-        }
-        if (imgPath) {
-          const mediaItem: TurnMediaItem = {
-            id: `traj-img-${e.callId || e.id}`,
-            kind: "image",
-            name: imgName,
-            path: imgPath,
-            sizeBytes,
-          }
-          const existing = assistant.media || []
-          if (!existing.some((m) => m.path === imgPath)) {
-            assistant.media = [...existing, mediaItem]
-          }
-          assistant.timeline = appendTimelineMedia(assistant.timeline, mediaItem)
-        }
-      }
-    } else if (e.kind === "assistant") {
-      const assistant = ensureAssistant(e, stamp)
-      const hasBlocks = Array.isArray(e.blocks) && e.blocks.length > 0
-      const reasoningBlockText = hasBlocks
-        ? e.blocks!
-            .filter((b) => String(b.type || "").toUpperCase() === "REASONING" && typeof b.text === "string" && b.text.trim())
-            .map((b) => b.text!.trim())
-            .join("\n\n")
-        : ""
-      const textBlockContent = hasBlocks
-        ? e.blocks!
-            .filter((b) => String(b.type || "").toUpperCase() === "TEXT" && typeof b.text === "string" && b.text.trim())
-            .map((b) => b.text!)
-            .join("\n\n")
-        : ""
-      const rawObj =
-        e.rawContent && typeof e.rawContent === "object"
-          ? (e.rawContent as Record<string, unknown>)
-          : null
-      const rawThinking =
-        rawObj && typeof rawObj.thinking === "string" ? rawObj.thinking.trim() : ""
-      const rawOutput =
-        typeof e.rawContent === "string"
-          ? e.rawContent
-          : rawObj && typeof rawObj.output === "string"
-            ? rawObj.output
-            : ""
-      const thinkingText = reasoningBlockText || rawThinking || (e.thinkingPreview || "").trim()
-      let content = textBlockContent || rawOutput
-      if (!content && !hasBlocks) {
-        const fallback = (e.preview || e.summary || "").trim()
-        if (fallback && fallback !== "(仅工具调用)" && fallback !== thinkingText) {
-          content = fallback
-        }
-      }
-      if (thinkingText) {
-        assistant.timeline = [
-          ...(assistant.timeline || []),
-          { id: `${assistant.id}-thinking-${(assistant.timeline || []).length}`, kind: "thinking", text: thinkingText },
-        ]
-        assistant.thinking = assistant.thinking
-          ? `${assistant.thinking}\n\n${thinkingText}`
-          : thinkingText
-      }
-      if (content) {
-        assistant.timeline = [
-          ...(assistant.timeline || []),
-          { id: `${assistant.id}-text-${(assistant.timeline || []).length}`, kind: "text", text: content },
-        ]
-        assistant.text = assistant.text ? `${assistant.text}\n\n${content}` : content
-      }
-      if (e.status === "error" || e.failed) {
-        assistant.error = e.summary || "执行失败"
-      }
-      const meta = e.sourceMeta && typeof e.sourceMeta === "object" ? e.sourceMeta : null
-      const metaUsage =
-        meta && meta.usage && typeof meta.usage === "object"
-          ? (meta.usage as Record<string, unknown>)
-          : null
-      const entryTokens =
-        Number(metaUsage?.totalTokens ?? metaUsage?.total_tokens ?? e.tokenCount ?? 0) || 0
-      const entryInput =
-        Number(metaUsage?.inputTokens ?? metaUsage?.prompt_tokens ?? meta?.inputTokens ?? 0) || 0
-      const entryCacheRead =
-        Number(
-          metaUsage?.cacheReadTokens ??
-            metaUsage?.cached_tokens ??
-            meta?.cacheReadTokens ??
-            0,
-        ) || 0
-      const entryUncached =
-        Number(
-          metaUsage?.uncachedInputTokens ??
-            meta?.uncachedInputTokens ??
-            Math.max(0, entryInput - entryCacheRead),
-        ) || 0
-      const entryOutput =
-        Number(metaUsage?.outputTokens ?? metaUsage?.completion_tokens ?? meta?.outputTokens ?? 0) || 0
-      const entryDur = Number(meta?.durationMs ?? e.durationMs ?? 0) || 0
-      const sourceStr = typeof e.source === "string" ? e.source : ""
-      let parsedProvider: string | undefined =
-        typeof meta?.provider === "string" ? meta.provider : undefined
-      let parsedModel: string | undefined =
-        typeof meta?.model === "string" ? meta.model : undefined
-      if (!parsedModel && sourceStr.startsWith("model:")) {
-        const rest = sourceStr.slice(6)
-        const slashIdx = rest.indexOf("/")
-        if (slashIdx > 0) {
-          parsedProvider = parsedProvider || rest.slice(0, slashIdx)
-          parsedModel = rest.slice(slashIdx + 1)
-        } else if (rest) {
-          parsedModel = rest
-        }
-      }
-      if (entryTokens > 0 || entryInput > 0 || entryOutput > 0 || entryDur > 0) {
-        const prev = assistant.turnUsage
-        const nextTotal = (prev?.totalTokens ?? 0) + (entryTokens || entryInput + entryOutput)
-        const nextInput = (prev?.inputTokens ?? 0) + entryInput
-        const nextCacheRead = (prev?.cacheReadTokens ?? 0) + entryCacheRead
-        const nextUncached = (prev?.uncachedInputTokens ?? 0) + entryUncached
-        const nextOutput = (prev?.outputTokens ?? 0) + entryOutput
-        const nextDur = (prev?.durationMs ?? 0) + entryDur
-        assistant.turnUsage = {
-          totalTokens: nextTotal || undefined,
-          inputTokens: nextInput || undefined,
-          uncachedInputTokens: nextUncached || undefined,
-          cacheReadTokens: nextCacheRead || undefined,
-          outputTokens: nextOutput || undefined,
-          model: parsedModel || prev?.model,
-          provider: parsedProvider || prev?.provider,
-          durationMs: nextDur || undefined,
-        }
-      }
-      assistant.streaming = e.status === "running"
-    }
-  }
-  if (state.pendingContexts.length > 0 && state.lastUser) {
-    state.lastUser.contexts = [...(state.lastUser.contexts || []), ...state.pendingContexts]
-  }
-  return turns
-}
-
-function modeDisplay(mode: AgentMode) {
-  switch (mode) {
-    case "harness":
-      return {
-        label: "Harness CEO",
-        desc: "基于标准模式 + HA 强治理（任务租约 / 独立评审 / SubAgent·Team·Worker / SDK·ACP·A2A）",
-        icon: <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />,
-      }
-    case "ptc":
-      return {
-        label: "PTC 模式",
-        desc: "程序化工具调用 · 单一 run_code 批量编排全部工具，极致省上下文",
-        icon: <Code2 className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />,
-      }
-    case "minimal":
-      return {
-        label: "极简模式",
-        desc: "仅保留 Bash + 读图双原子工具 · 极低 Token 开销",
-        icon: <Zap className="h-3.5 w-3.5 text-amber-500" />,
-      }
-    case "creator":
-      return {
-        label: "创造模式",
-        desc: "基于标准模式 + Cordis 自扩展 · 现场编写/热加载 Java、TUI 与 GUI 插槽插件",
-        icon: <Sparkles className="h-3.5 w-3.5 text-violet-500" />,
-      }
-    default:
-      return {
-        label: "标准模式",
-        desc: "全能日常主力（文件/Shell/后台任务/联网/读图/Worktree/Goal/SubAgent & Fork）",
-        icon: <ShieldCheck className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />,
-      }
-  }
-}
-
-const BUILTIN_SLASH_CMDS: SlashCmdItem[] = [
-  { cmd: "/goal ", desc: "设定并激活自动续跑目标（最多 5 轮）", source: "builtin", category: "workflow" },
-  { cmd: "/plan", desc: "开启计划模式（只读规划，不破坏缓存）", source: "builtin", category: "workflow" },
-  { cmd: "/plan off", desc: "退出计划模式", source: "builtin", category: "workflow" },
-  { cmd: "/new", desc: "清空上下文并新建会话", source: "builtin", category: "session" },
-  { cmd: "/compact", desc: "压缩当前会话上下文（支持 /compact 保留重点）", source: "builtin", category: "session" },
-  { cmd: "/undo", desc: "撤销上一轮文件修改", source: "builtin", category: "session" },
-  { cmd: "/export", desc: "导出当前对话为 Markdown 文件", source: "builtin", category: "session" },
-  { cmd: "/mode standard", desc: "切换至日常开发模式", source: "builtin", category: "workflow" },
-  { cmd: "/mode harness", desc: "切换至项目治理模式", source: "builtin", category: "workflow" },
-  { cmd: "/mode ptc", desc: "切换至脚本批处理模式", source: "builtin", category: "workflow" },
-  { cmd: "/mode minimal", desc: "切换至轻量极简模式", source: "builtin", category: "workflow" },
-  { cmd: "/mode creator", desc: "切换至插件扩展模式", source: "builtin", category: "workflow" },
-  { cmd: "/jobs", desc: "在右侧工作区打开后台任务", source: "builtin", category: "tools" },
-  { cmd: "/files", desc: "在右侧工作区打开文件树", source: "builtin", category: "tools" },
-  { cmd: "/preview", desc: "在右侧工作区打开实时预览", source: "builtin", category: "tools" },
-  { cmd: "/settings", desc: "打开统一设置中心", source: "builtin", category: "tools" },
-  { cmd: "/harness", desc: "打开 Harness 控制面", source: "builtin", category: "tools" },
-  { cmd: "/memory", desc: "打开长期记忆库", source: "builtin", category: "tools" },
-  { cmd: "/trajectory", desc: "打开执行轨迹检查器", source: "builtin", category: "tools" },
-  { cmd: "/models", desc: "打开模型与网关配置", source: "builtin", category: "tools" },
-  { cmd: "/plugins", desc: "打开插件与技能中心", source: "builtin", category: "tools" },
-]
-
-function detectClientDeviceName(): string {
-  if (typeof navigator === "undefined") return "Mobile Browser"
-  const ua = navigator.userAgent || ""
-  if (/iPhone/i.test(ua)) return "iPhone"
-  if (/iPad/i.test(ua)) return "iPad"
-  if (/Android/i.test(ua)) return "Android Device"
-  if (/Macintosh/i.test(ua)) return "Mac Browser"
-  if (/Windows/i.test(ua)) return "Windows Browser"
-  if (/Linux/i.test(ua)) return "Linux Browser"
-  return "Mobile Browser"
-}
-
-const HIGH_RISK_TOOL_RE =
-  /(^|[_\-:.])(bash|shell|exec|terminal|command|powershell|cmd|write_file|edit_file|apply_patch|patch|delete_file|remove_file|rm|write|edit)($|[_\-:.])/i
-
-const HIGH_RISK_CMD_RE =
-  /\b(rm\s+-|rm\s+|del\s+|rmdir\b|git\s+reset|git\s+push\s+(--force|-f)|git\s+clean|drop\s+table|truncate\s+table|chmod\b|chown\b|sudo\b|mkfs\b|dd\s+if=|kill\s+-9|shutdown\b|reboot\b)/i
-
-function isHighRiskApproval(approval: PendingApproval): boolean {
-  const tool = (approval.tool || "").trim()
-  const cmd = (approval.command || "").trim()
-  return HIGH_RISK_TOOL_RE.test(tool) || HIGH_RISK_CMD_RE.test(cmd)
-}
-
 export default function App() {
   const { t } = useTranslation()
   const clientRef = useRef<DesktopDaemonClient | null>(null)
@@ -1078,6 +300,7 @@ export default function App() {
   )
 
   const [connected, setConnected] = useState(false)
+  const [appBooting, setAppBooting] = useState(true)
   const [initialHydrating, setInitialHydrating] = useState(true)
   const [connectError, setConnectError] = useState<string | null>(null)
   const [daemonReconnect, setDaemonReconnect] = useState<{
@@ -1217,7 +440,6 @@ export default function App() {
   const [queuedPrompts, setQueuedPrompts] = useState<QueuedPromptItem[]>([])
   const [rightDockOpen, setRightDockOpen] = useState(false)
   const [rightDockTab, setRightDockTab] = useState<RightDockTab>("overview")
-  const [rightDockWidth, setRightDockWidth] = useState(404)
   const [viewportWidth, setViewportWidth] = useState(() =>
     typeof window === "undefined" ? 1440 : window.innerWidth,
   )
@@ -1257,12 +479,29 @@ export default function App() {
       mql?.removeEventListener("change", onMediaChange)
     }
   }, [])
+  const maxLeftSidebarWidth = Math.max(240, Math.min(420, viewportWidth - 460))
+  const leftSidebarPane = useResizablePane(
+    "ai4j:pane:left-sidebar",
+    252,
+    200,
+    maxLeftSidebarWidth,
+  )
   const maxRightDockWidth = isMobileViewport
     ? Math.max(300, viewportWidth)
-    : Math.max(300, Math.min(820, viewportWidth - (sidebarOpen ? 252 : 56) - 380))
+    : Math.max(
+        300,
+        Math.min(820, viewportWidth - (sidebarOpen ? leftSidebarPane.size : 56) - 380),
+      )
+  const rightDockPane = useResizablePane(
+    "ai4j:pane:right-dock",
+    420,
+    300,
+    maxRightDockWidth,
+  )
+  const setRightDockWidth = rightDockPane.setSize
   const effectiveRightDockWidth = isMobileViewport
     ? Math.min(420, viewportWidth)
-    : Math.min(rightDockWidth, maxRightDockWidth)
+    : Math.min(rightDockPane.size, maxRightDockWidth)
   const [overviewPopoverOpen, setOverviewPopoverOpen] = useState(false)
   const [quotedSnippets, setQuotedSnippets] = useState<QuotedSnippet[]>([])
   const [sideQuestionQuote, setSideQuestionQuote] = useState<QuotedSnippet | null>(null)
@@ -1331,6 +570,9 @@ export default function App() {
   const [attachments, setAttachments] = useState<TypedBlock[]>([])
   const [pastedTexts, setPastedTexts] = useState<PastedTextChip[]>([])
   const [mentionedFiles, setMentionedFiles] = useState<string[]>([])
+  const [selectedSkills, setSelectedSkills] = useState<SelectedSkillChip[]>([])
+  const [textBeforeCaret, setTextBeforeCaret] = useState("")
+  const [inlineTokens, setInlineTokens] = useState<InlineTokenData[]>([])
   const [isDragOverComposer, setIsDragOverComposer] = useState(false)
   const composerDragDepthRef = useRef(0)
   const [switchingWorkspacePath, setSwitchingWorkspacePath] = useState<string | null>(null)
@@ -1347,7 +589,29 @@ export default function App() {
   const modeSwitchSeqRef = useRef(0)
   const pendingOptRef = useRef<{ userId: string; assistantId: string } | null>(null)
   const chatBottomRef = useRef<HTMLDivElement | null>(null)
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null)
+  const composerRef = useRef<InlineTokenComposerHandle | null>(null)
+  const setComposerText = useCallback((nextText: string, caretPos: "start" | "end" = "end") => {
+    setInput(nextText)
+    setTextBeforeCaret(caretPos === "end" ? nextText : "")
+    setInlineTokens([])
+    if (composerRef.current) {
+      composerRef.current.setPlainText(nextText, caretPos)
+    } else {
+      window.requestAnimationFrame(() => {
+        composerRef.current?.setPlainText(nextText, caretPos)
+      })
+    }
+  }, [])
+  const clearComposer = useCallback(() => {
+    setInput("")
+    setTextBeforeCaret("")
+    setInlineTokens([])
+    setSelectedSkills([])
+    setQuotedSnippets([])
+    setMentionedFiles([])
+    setPastedTexts([])
+    composerRef.current?.clear()
+  }, [])
   const fileInputRef = useRef<HTMLInputElement | null>(null)
 
   useEffect(() => {
@@ -1526,12 +790,11 @@ export default function App() {
           } catch {
             // ignore
           }
-          setQuotedSnippets((prev) =>
-            prev.some((q) => q.text === selected)
-              ? prev
-              : [...prev, { id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, text: selected }],
-          )
-          window.requestAnimationFrame(() => textareaRef.current?.focus())
+          composerRef.current?.insertQuoteToken({
+            id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            text: selected,
+          })
+          window.requestAnimationFrame(() => composerRef.current?.focus())
           return
         }
       }
@@ -2394,6 +1657,8 @@ export default function App() {
         }
       }
 
+      await client.ensureTauriDaemonReady()
+
       const [init, sessList] = await Promise.all([
         client.initialize(),
         client.listSessions().catch(() => []),
@@ -2439,27 +1704,15 @@ export default function App() {
           })
       }
 
-      const [wsList, plugPayload, regPayload, trajPayload, hOverview, settingsPayload, mcpPayload, skillsList, cpPayload] = await Promise.all([
+      // Fast first-screen core hydration: unblock full-screen splash immediately once
+      // workspace list, current trajectory, and settings are loaded (~100-200ms).
+      const [wsList, trajPayload, settingsPayload] = await Promise.all([
         client.listWorkspaces().catch(() => []),
-        client.listPlugins().catch(() => null),
-        client.listPluginRegistries().catch(() => null),
         client.getTrajectory().catch(() => null),
-        client.getHarnessOverview().catch(() => null),
         client.getSettings().catch(() => null),
-        client.getMcpGateway().catch(() => null),
-        client.getSkills().catch(() => []),
-        client.listCheckpoints().catch(() => null),
       ])
       if (connectEpochRef.current !== epoch) return
       setWorkspaces(wsList)
-      setSkills(skillsList)
-      if (cpPayload) setCanRedo(Boolean(cpPayload.canRedo))
-      if (plugPayload) applyPlugins(plugPayload)
-      if (regPayload) {
-        setRegistrySources(regPayload.sources ?? [])
-        setRegistryCatalog(regPayload.catalog ?? [])
-      }
-      if (mcpPayload) setMcpGateway(mcpPayload)
       if (settingsPayload) {
         setSettings(settingsPayload)
         if (settingsPayload.values?.general?.autoOpenRightbar) {
@@ -2476,12 +1729,33 @@ export default function App() {
         }
       }
       setInitialHydrating(false)
-      if (hOverview) {
-        setHarnessOverview(hOverview)
-        if (hOverview.activeGoal !== undefined) setActiveGoal(hOverview.activeGoal ?? null)
-        if (hOverview.closeoutSettings) setCloseoutSettings(hOverview.closeoutSettings)
-        if (hOverview.agents) setAgentsSnapshot(hOverview.agents)
-      }
+      setAppBooting(false)
+
+      // Non-blocking background hydration for secondary panels (plugins, registries, harness, MCP, skills, checkpoints)
+      void Promise.all([
+        client.listPlugins().catch(() => null),
+        client.listPluginRegistries().catch(() => null),
+        client.getHarnessOverview().catch(() => null),
+        client.getMcpGateway().catch(() => null),
+        client.getSkills().catch(() => []),
+        client.listCheckpoints().catch(() => null),
+      ]).then(([plugPayload, regPayload, hOverview, mcpPayload, skillsList, cpPayload]) => {
+        if (connectEpochRef.current !== epoch) return
+        setSkills(skillsList)
+        if (cpPayload) setCanRedo(Boolean(cpPayload.canRedo))
+        if (plugPayload) applyPlugins(plugPayload)
+        if (regPayload) {
+          setRegistrySources(regPayload.sources ?? [])
+          setRegistryCatalog(regPayload.catalog ?? [])
+        }
+        if (mcpPayload) setMcpGateway(mcpPayload)
+        if (hOverview) {
+          setHarnessOverview(hOverview)
+          if (hOverview.activeGoal !== undefined) setActiveGoal(hOverview.activeGoal ?? null)
+          if (hOverview.closeoutSettings) setCloseoutSettings(hOverview.closeoutSettings)
+          if (hOverview.agents) setAgentsSnapshot(hOverview.agents)
+        }
+      })
 
       unsubSseRef.current = client.subscribeEvents(
         (ev) => {
@@ -2532,6 +1806,7 @@ export default function App() {
     } catch (err) {
       if (connectEpochRef.current !== epoch) return
       setInitialHydrating(false)
+      setAppBooting(false)
       setSessionsLoading(false)
       setConnected(false)
       const reason = err instanceof Error ? err.message : String(err)
@@ -2659,18 +1934,19 @@ export default function App() {
     }
   }, [client, connected, showToast])
 
-  useEffect(() => {
-    const el = textareaRef.current
-    if (!el) return
-    el.style.height = "auto"
-    el.style.height = `${Math.min(180, Math.max(44, el.scrollHeight))}px`
-  }, [input])
+  // Slash command (`/`) and file reference (`@`) autocomplete state driven strictly by active text before caret
+  // Closes immediately once space is inserted or an inline pill chip is picked
+  const slashMatch = useMemo(() => {
+    const m = /(?:^|[\s\n])(\/[^\s/]*)$/.exec(textBeforeCaret)
+    if (!m) return null
+    return {
+      token: m[1].toLowerCase(),
+      start: m.index + m[0].length - m[1].length,
+      end: textBeforeCaret.length,
+    }
+  }, [textBeforeCaret])
 
-  // Slash command (`/`) and file reference (`@`) autocomplete state
-  const slashQuery = useMemo(() => {
-    if (!input.startsWith("/") || input.includes("\n")) return null
-    return input.toLowerCase()
-  }, [input])
+  const slashQuery = slashMatch ? slashMatch.token : null
 
   const filteredSlashCmds = useMemo(() => {
     if (slashQuery === null) return []
@@ -2713,9 +1989,9 @@ export default function App() {
 
   const atToken = useMemo(() => {
     if (slashQuery !== null) return null
-    const m = /(?:^|\s)@([^\s@]*)$/.exec(input)
+    const m = /(?:^|\s)@([^\s@]*)$/.exec(textBeforeCaret)
     return m ? m[1] : null
-  }, [input, slashQuery])
+  }, [textBeforeCaret, slashQuery])
 
   const atMcpResources = useMemo(() => {
     if (atToken === null) return []
@@ -3408,9 +2684,7 @@ export default function App() {
 
   useEffect(() => {
     setOpenFileTabs([])
-    setQuotedSnippets([])
-    setMentionedFiles([])
-    setPastedTexts([])
+    clearComposer()
     setSideQuestionQuote(null)
     setRightDockTab((cur) => (cur.startsWith("file:") ? "overview" : cur))
   }, [activeWorkspacePath])
@@ -3433,12 +2707,15 @@ export default function App() {
   const handleQuoteSelection = useCallback((rawText: string) => {
     const text = rawText.trim()
     if (!text) return
-    setQuotedSnippets((prev) =>
-      prev.some((q) => q.text === text)
-        ? prev
-        : [...prev, { id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, text }],
-    )
-    window.requestAnimationFrame(() => textareaRef.current?.focus())
+    const quoteObj = {
+      id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      text,
+    }
+    if (composerRef.current) {
+      composerRef.current.insertQuoteToken(quoteObj)
+    } else {
+      window.requestAnimationFrame(() => composerRef.current?.insertQuoteToken(quoteObj))
+    }
   }, [])
 
   const handleOpenSideQuestion = useCallback((rawText?: string) => {
@@ -3461,11 +2738,12 @@ export default function App() {
       if (!cleaned) return
       setNavPage("workbench")
       setWorkbenchTab("chat")
-      setInput((prev) => (prev.trim() ? `${prev.trim()}\n\n${cleaned}` : cleaned))
+      const cur = composerRef.current?.getSnapshot().inlineText ?? input
+      const nextVal = cur.trim() ? `${cur.trim()}\n\n${cleaned}` : cleaned
+      setComposerText(nextVal, "end")
       showToast("已带入主对话输入框")
-      window.requestAnimationFrame(() => textareaRef.current?.focus())
     },
-    [showToast],
+    [input, setComposerText, showToast],
   )
 
   const handleOpenWorkspaceFile = useCallback(
@@ -3727,8 +3005,15 @@ export default function App() {
   }
 
   const handleSend = async (overrideText?: string) => {
-    const rawUserText = (overrideText ?? input).trim()
-    const activeQuotes = !overrideText ? quotedSnippets : []
+    const snap = !overrideText ? composerRef.current?.getSnapshot() : null
+    const rawUserText = (overrideText ?? snap?.inlineText ?? input).trim()
+    const inlineQuoteTokens: QuotedSnippet[] = snap
+      ? snap.tokens
+          .filter((tok) => tok.kind === "quote")
+          .map((tok) => ({ id: tok.id, text: tok.value }))
+      : []
+    const activeSkills = !overrideText ? selectedSkills : []
+    const activeQuotes = !overrideText ? [...inlineQuoteTokens, ...quotedSnippets] : []
     const activeFiles = !overrideText ? mentionedFiles : []
     const activePasted = !overrideText ? pastedTexts : []
     const pastedBlock =
@@ -3738,12 +3023,15 @@ export default function App() {
         ? `${rawUserText}\n\n${pastedBlock}`
         : pastedBlock
       : rawUserText
+    const skillPrefix =
+      activeSkills.length > 0 ? activeSkills.map((s) => s.cmd).join(" ") : ""
     const fileMentionPrefix =
       activeFiles.length > 0 ? activeFiles.map((fp) => `@${fp}`).join(" ") : ""
-    const bodyWithFiles = fileMentionPrefix
+    const combinedPrefixes = [skillPrefix, fileMentionPrefix].filter(Boolean).join(" ")
+    const bodyWithFiles = combinedPrefixes
       ? combinedUserText
-        ? `${fileMentionPrefix}\n\n${combinedUserText}`
-        : fileMentionPrefix
+        ? `${combinedPrefixes} ${combinedUserText}`
+        : combinedPrefixes
       : combinedUserText
     const quotedBlock =
       activeQuotes.length > 0
@@ -3776,13 +3064,14 @@ export default function App() {
     }
 
     if (
+      activeSkills.length === 0 &&
       activeQuotes.length === 0 &&
       activeFiles.length === 0 &&
       activePasted.length === 0 &&
       text.startsWith("/") &&
       (await executeSlashCommand(text))
     ) {
-      if (!overrideText) setInput("")
+      if (!overrideText) clearComposer()
       return
     }
 
@@ -3793,10 +3082,7 @@ export default function App() {
       if (!connected) return
       const attList = [...attachments]
       if (!overrideText) {
-        setInput("")
-        setQuotedSnippets([])
-        setMentionedFiles([])
-        setPastedTexts([])
+        clearComposer()
       }
       setAttachments([])
       try {
@@ -3811,10 +3097,7 @@ export default function App() {
 
     const attList = [...attachments]
     if (!overrideText) {
-      setInput("")
-      setQuotedSnippets([])
-      setMentionedFiles([])
-      setPastedTexts([])
+      clearComposer()
     }
     setAttachments([])
     setNavPage("workbench")
@@ -4191,18 +3474,11 @@ export default function App() {
       }
 
       if (res.restoredUserText) {
-        setInput(res.restoredUserText)
+        setComposerText(res.restoredUserText, "end")
         historyIndexRef.current = -1
         if (Array.isArray(res.restoredAttachments) && res.restoredAttachments.length > 0) {
           setAttachments(res.restoredAttachments)
         }
-        window.requestAnimationFrame(() => {
-          const el = textareaRef.current
-          if (el) {
-            el.focus()
-            el.setSelectionRange(res.restoredUserText.length, res.restoredUserText.length)
-          }
-        })
       }
 
       setRewindDialogTarget(null)
@@ -4437,17 +3713,10 @@ export default function App() {
   const handleEditQueuedPrompt = useCallback(
     async (item: QueuedPromptItem) => {
       await handleRemoveQueuedPrompt(item)
-      setInput(item.input)
+      setComposerText(item.input, "end")
       historyIndexRef.current = -1
-      window.requestAnimationFrame(() => {
-        const el = textareaRef.current
-        if (el) {
-          el.focus()
-          el.setSelectionRange(item.input.length, item.input.length)
-        }
-      })
     },
-    [handleRemoveQueuedPrompt],
+    [handleRemoveQueuedPrompt, setComposerText],
   )
 
   const handleSteerQueuedPrompt = useCallback(
@@ -4509,36 +3778,62 @@ export default function App() {
   )
 
   const pickMentionedFile = (filePath: string) => {
-    setMentionedFiles((prev) => (prev.includes(filePath) ? prev : [...prev, filePath]))
-    setInput((prev) => prev.replace(/(?:^|\s)@[^\s@]*$/, (m) => (m.startsWith(" ") ? " " : "")))
+    const isMcp = filePath.startsWith("mcp:")
+    const basename = isMcp ? filePath : filePath.replace(/\\/g, "/").split("/").pop() || filePath
+    composerRef.current?.insertTokenAtCaret(
+      {
+        id: `file-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        kind: isMcp ? "mcp" : "file",
+        label: basename,
+        value: `@${filePath}`,
+        path: isMcp ? undefined : filePath,
+      },
+      "@",
+    )
     setAtFiles([])
-    window.requestAnimationFrame(() => textareaRef.current?.focus())
   }
 
   const pickSlashCommand = (item: SlashCmdItem) => {
     if (item.source === "builtin") {
       if (item.cmd.endsWith(" ")) {
-        setInput(item.cmd)
-        window.requestAnimationFrame(() => textareaRef.current?.focus())
+        setComposerText(item.cmd, "end")
       } else {
-        setInput("")
+        clearComposer()
         void executeSlashCommand(item.cmd)
       }
+    } else if (item.source === "skill" || item.source === "mcp") {
+      // Insert crisp inline Skill / MCP pill directly at caret & immediately close popup
+      const normalizedCmd = item.cmd.trim()
+      const displayName = normalizedCmd.replace(/^\//, "")
+      composerRef.current?.insertTokenAtCaret(
+        {
+          id: `sk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          kind: item.source === "mcp" ? "mcp" : "skill",
+          label: displayName,
+          value: normalizedCmd,
+          desc: item.desc,
+          path: item.skillPath,
+        },
+        "/",
+      )
     } else {
-      // Skills, MCP commands, and plugin commands insert verbatim into input text (single source of truth)
-      setInput(`${item.cmd.trim()} `)
-      window.requestAnimationFrame(() => textareaRef.current?.focus())
+      // Plugin commands insert inline with trailing space so popup closes immediately
+      composerRef.current?.removeTriggerBeforeCaret("/")
+      const cur = composerRef.current?.getSnapshot().inlineText ?? ""
+      setComposerText(`${cur}${item.cmd.trim()} `, "end")
     }
   }
 
   const hasComposerPayload =
     Boolean(input.trim()) ||
+    inlineTokens.length > 0 ||
+    selectedSkills.length > 0 ||
     attachments.length > 0 ||
     quotedSnippets.length > 0 ||
     mentionedFiles.length > 0 ||
     pastedTexts.length > 0
 
-  const handleComposerPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+  const handleComposerPaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
     const dt = e.clipboardData
     if (!dt) return
     const pastedFiles: File[] = []
@@ -4636,13 +3931,17 @@ export default function App() {
         />
       )}
 
-      {/* Unified Context Chip Tray (@ files + Quoted Snippets + Folded Pastes + Rich Attachments) */}
+      {/* Unified Context Chip Tray (/ Skills + @ files + Quoted Snippets + Folded Pastes + Rich Attachments) */}
       <ComposerContextTray
+        selectedSkills={selectedSkills}
         mentionedFiles={mentionedFiles}
         quotes={quotedSnippets}
         pastedTexts={pastedTexts}
         attachments={attachments}
         onOpenFile={(fp) => void handleOpenWorkspaceFile(fp)}
+        onRemoveSkill={(cmd) =>
+          setSelectedSkills((prev) => prev.filter((item) => item.cmd !== cmd))
+        }
         onRemoveMentionedFile={(fp) =>
           setMentionedFiles((prev) => prev.filter((item) => item !== fp))
         }
@@ -4662,14 +3961,17 @@ export default function App() {
         }
       />
 
-      <textarea
-        ref={textareaRef}
-        rows={isEmptyLanding ? 2 : 1}
-        value={input}
+      <InlineTokenComposer
+        ref={composerRef}
+        minRows={isEmptyLanding ? 2 : 1}
         onPaste={handleComposerPaste}
-        onChange={(e) => {
+        onOpenFile={(fp) => void handleOpenWorkspaceFile(fp)}
+        onSendQuoteToSideQuestion={(q) => handleOpenSideQuestion(q.text)}
+        onSnapshotChange={(snap: InlineComposerSnapshot) => {
           historyIndexRef.current = -1
-          setInput(e.target.value)
+          setInput(snap.inlineText)
+          setTextBeforeCaret(snap.textBeforeCaret)
+          setInlineTokens(snap.tokens)
         }}
         onKeyDown={(e) => {
           const atPopupLen = atFiles.length + atMcpResources.length
@@ -4693,7 +3995,11 @@ export default function App() {
             if (e.key === "Escape") {
               e.preventDefault()
               setAtFiles([])
-              if (slashQuery !== null) setInput("")
+              if (slashQuery !== null) {
+                composerRef.current?.removeTriggerBeforeCaret("/")
+              } else if (atToken !== null) {
+                composerRef.current?.removeTriggerBeforeCaret("@")
+              }
               return
             }
             if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
@@ -4716,10 +4022,8 @@ export default function App() {
           } else if (!e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
             const hist = promptHistoryRef.current
             if (e.key === "ArrowUp" && hist.length > 0) {
-              const pos = e.currentTarget.selectionStart
-              const selEnd = e.currentTarget.selectionEnd
-              const atStart = pos === 0 && selEnd === 0
-              const onFirstLine = !input.slice(0, pos).includes("\n")
+              const atStart = composerRef.current?.isCaretAtStart() ?? false
+              const onFirstLine = composerRef.current?.isCaretOnFirstLine() ?? true
               if (input === "" || atStart || (historyIndexRef.current !== -1 && onFirstLine)) {
                 e.preventDefault()
                 if (historyIndexRef.current === -1) {
@@ -4729,31 +4033,21 @@ export default function App() {
                   historyIndexRef.current -= 1
                 }
                 const nextVal = hist[historyIndexRef.current] ?? ""
-                setInput(nextVal)
-                window.requestAnimationFrame(() => {
-                  textareaRef.current?.setSelectionRange(0, 0)
-                })
+                setComposerText(nextVal, "start")
                 return
               }
             } else if (e.key === "ArrowDown" && historyIndexRef.current !== -1) {
-              const pos = e.currentTarget.selectionStart
-              const onLastLine = !input.slice(pos).includes("\n")
+              const onLastLine = composerRef.current?.isCaretOnLastLine() ?? true
               if (onLastLine) {
                 e.preventDefault()
                 if (historyIndexRef.current < hist.length - 1) {
                   historyIndexRef.current += 1
                   const nextVal = hist[historyIndexRef.current] ?? ""
-                  setInput(nextVal)
-                  window.requestAnimationFrame(() => {
-                    textareaRef.current?.setSelectionRange(nextVal.length, nextVal.length)
-                  })
+                  setComposerText(nextVal, "end")
                 } else {
                   historyIndexRef.current = -1
                   const draft = liveDraftRef.current
-                  setInput(draft)
-                  window.requestAnimationFrame(() => {
-                    textareaRef.current?.setSelectionRange(draft.length, draft.length)
-                  })
+                  setComposerText(draft, "end")
                 }
                 return
               }
@@ -4773,7 +4067,6 @@ export default function App() {
                 ? t("composer.placeholderLanding")
                 : t("composer.placeholderDefault")
         }
-        className="w-full resize-none bg-transparent text-[14px] leading-relaxed text-zinc-900 placeholder:text-zinc-400 focus:outline-none dark:text-zinc-100 dark:placeholder:text-zinc-500"
       />
 
       <div className="mt-2 flex items-center justify-between gap-2">
@@ -4920,6 +4213,8 @@ export default function App() {
   const leftSidebarElement = (
     <LeftSidebar
       open={isMobileViewport ? true : sidebarOpen}
+      width={isMobileViewport ? 272 : leftSidebarPane.size}
+      dragging={leftSidebarPane.dragging}
       onToggleOpen={() => {
         if (isMobileViewport) {
           setMobileDrawerOpen(false)
@@ -5058,9 +4353,47 @@ export default function App() {
       props={sharedSlotProps}
       onDisablePlugin={handleDisablePlugin}
     >
-    <div className="flex h-[100dvh] w-screen overflow-hidden bg-white text-zinc-900 dark:bg-[#0C0C0E] dark:text-zinc-100">
-      {/* LEFT SIDEBAR — Desktop rail (>=640px) or Slide-over Drawer Overlay (<640px mobile portrait) */}
-      {navPage !== "harness" && !isMobileViewport && leftSidebarElement}
+    <div className="relative flex h-[100dvh] w-screen overflow-hidden bg-white text-zinc-900 dark:bg-[#0C0C0E] dark:text-zinc-100">
+      {/* FULL-SCREEN INITIAL LAUNCH SPLASH (first cold boot only; never blocks workspace switching) */}
+      {appBooting && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed inset-0 z-[100] flex flex-col items-center justify-center bg-white/98 backdrop-blur-xs transition-opacity dark:bg-[#0C0C0E]/98"
+        >
+          <div className="flex flex-col items-center gap-4">
+            <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-zinc-200/85 bg-[#FAFAFB] shadow-xs dark:border-zinc-800 dark:bg-[#161619]">
+              <BrandMark className="h-8 w-8 animate-pulse" />
+            </div>
+            <div className="flex flex-col items-center gap-1.5">
+              <span className="text-[17px] font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+                AI4J Studio
+              </span>
+              <div className="flex items-center gap-2 text-[12.5px] text-zinc-500 dark:text-zinc-400">
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-zinc-400" />
+                <span>{t("chat.syncingWorkspace")}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* LEFT SIDEBAR — Desktop resizable rail (>=640px) or Slide-over Drawer Overlay (<640px mobile portrait) */}
+      {navPage !== "harness" && !isMobileViewport && (
+        <>
+          {leftSidebarElement}
+          {sidebarOpen && (
+            <ResizeHandle
+              edge="grow-right"
+              currentSize={leftSidebarPane.size}
+              minSize={200}
+              maxSize={maxLeftSidebarWidth}
+              onResize={leftSidebarPane.setSize}
+              onReset={leftSidebarPane.resetSize}
+              onDraggingChange={leftSidebarPane.setDragging}
+            />
+          )}
+        </>
+      )}
       {navPage !== "harness" && isMobileViewport && mobileDrawerOpen && (
         <div
           className="fixed inset-0 z-50 flex"
@@ -5079,319 +4412,65 @@ export default function App() {
       )}
 
       {/* MAIN WORKBENCH */}
-      <main className="flex min-w-0 flex-1 flex-col overflow-hidden bg-white dark:bg-[#0C0C0E]">
-        {/* Top Header (Hidden in Harness Control Plane, which renders its own slim contextual header) */}
-        {navPage !== "harness" && (
-        <header className="flex h-12 shrink-0 items-center justify-between gap-2 px-3 sm:px-5">
-          <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden sm:gap-2.5">
-            {isMobileViewport && (
-              <button
-                type="button"
-                onClick={() => setMobileDrawerOpen(true)}
-                aria-label={t("mobile.openMenu")}
-                className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-900 active:scale-95 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-zinc-100 cursor-pointer"
-              >
-                <Menu className="h-4.5 w-4.5" />
-              </button>
-            )}
-            {(!isEmptyLanding || isMobileViewport) && (
-              <h1 className="min-w-0 shrink truncate text-[14.5px] font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
-                {navPage === "harness"
-                  ? t("sidebar.harnessControl")
-                  : navPage === "memory"
-                    ? t("memory.title")
-                    : navPage === "plugins"
-                      ? t("plugins.title")
-                      : navPage === "models"
-                        ? t("models.title")
-                        : navPage === "settings"
-                          ? t("settings.title")
-                          : isEmptyLanding
-                            ? "AI4J Studio"
-                            : workspaceName}
-              </h1>
-            )}
-            {hasPairedDeviceToken && (
-              <span className="hidden shrink-0 items-center gap-1 rounded-full border border-emerald-200/80 bg-emerald-50/75 px-2 py-0.5 text-[10.5px] font-medium text-emerald-700 sm:inline-flex dark:border-emerald-900/60 dark:bg-emerald-500/12 dark:text-emerald-300">
-                <Smartphone className="h-3 w-3" />
-                <span>{t("mobile.pairedBadge")}</span>
-              </span>
-            )}
-            {navPage === "workbench" && !isEmptyLanding && !isMobileViewport && (
-              <div className="flex shrink-0 items-center gap-2 text-[12px] text-zinc-500 dark:text-zinc-400">
-                <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap">
-                  {modeInfo.icon}
-                  <span>{modeInfo.label}</span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setRightDockTab("agents")
-                    setRightDockOpen(true)
-                  }}
-                  title={t("chat.agentsTip")}
-                  className={cn(
-                    "shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 transition-colors hover:bg-zinc-100 hover:text-zinc-800 dark:hover:bg-zinc-800 dark:hover:text-zinc-100 cursor-pointer",
-                    rightDockOpen ? "hidden xl:inline-flex" : "hidden md:inline-flex",
-                    rightDockOpen && rightDockTab === "agents"
-                      ? "bg-zinc-100 text-zinc-900 dark:bg-zinc-800 dark:text-zinc-100"
-                      : "",
-                  )}
-                >
-                  <Users className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                  <span>
-                    {t("chat.agentsCount", {
-                      count:
-                        (agentsSnapshot?.subagentTotal ?? 0) +
-                        (agentsSnapshot?.teamTotal ?? 0) +
-                        (agentsSnapshot?.workerTotal ?? 0),
-                    })}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setRightDockTab("jobs")
-                    setRightDockOpen(true)
-                  }}
-                  title={t("chat.jobsTip")}
-                  className={cn(
-                    "shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 transition-colors hover:bg-zinc-100 hover:text-zinc-800 dark:hover:bg-zinc-800 dark:hover:text-zinc-100 cursor-pointer",
-                    rightDockOpen ? "hidden xl:inline-flex" : "hidden md:inline-flex",
-                    rightDockOpen && rightDockTab === "jobs"
-                      ? "bg-zinc-100 text-zinc-900 dark:bg-zinc-800 dark:text-zinc-100"
-                      : "",
-                  )}
-                >
-                  <Terminal className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                  <span>
-                    {jobs.runningCount > 0
-                      ? t("chat.jobsRunningCount", { count: jobs.runningCount })
-                      : t("chat.jobsTotalCount", { count: jobs.totalCount })}
-                  </span>
-                </button>
-                {files.length > 0 && (
-                  <div className="relative shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => setFilesDrawerOpen((v) => !v)}
-                      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-800 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100 cursor-pointer"
-                    >
-                      <FileCode2 className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                      <span>{t("chat.changesCount", { count: files.length })}</span>
-                    </button>
-                    {filesDrawerOpen && (
-                      <div className="absolute top-7 left-0 z-30 w-80 rounded-xl border border-zinc-200/90 bg-white p-2.5 shadow-lg dark:border-zinc-800 dark:bg-zinc-900">
-                        <div className="mb-1.5 flex items-center justify-between px-1 text-[11.5px] font-medium text-zinc-500">
-                          <span>本会话文件变更</span>
-                          <button
-                            type="button"
-                            onClick={() => setFilesDrawerOpen(false)}
-                            className="text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-100 cursor-pointer"
-                          >
-                            <X className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                        <div className="max-h-56 space-y-1 overflow-y-auto">
-                          {files.map((f) => (
-                            <div
-                              key={f.path}
-                              className="flex items-center justify-between gap-2 rounded-lg bg-zinc-50/80 px-2 py-1.5 font-mono text-[11.5px] dark:bg-zinc-800/60"
-                            >
-                              <span className="min-w-0 flex-1 truncate text-zinc-700 dark:text-zinc-200">
-                                {f.path}
-                              </span>
-                              <span className="shrink-0 text-emerald-600 dark:text-emerald-400">
-                                +{f.added}
-                              </span>
-                              <span className="shrink-0 text-rose-600 dark:text-rose-400">
-                                -{f.removed}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-
-          <div className="flex shrink-0 items-center gap-1.5">
-            {daemonReconnect && (
-              <div
-                title={daemonReconnect.reason || connectError || "正在重连 AI4J Daemon"}
-                className="flex items-center gap-1.5 rounded-full border border-amber-300/80 bg-amber-50 px-2.5 py-1 text-[11px] font-medium text-amber-800 dark:border-amber-800 dark:bg-amber-500/16 dark:text-amber-300"
-              >
-                <RefreshCw className="h-3 w-3 animate-spin" />
-                <span>
-                  Reconnecting #{daemonReconnect.attempt} ({(daemonReconnect.delayMs / 1000).toFixed(1)}s)
-                </span>
-                <button
-                  type="button"
-                  onClick={() => void connectDaemon()}
-                  className="ml-0.5 rounded px-1.5 py-0.5 text-[10.5px] font-semibold text-amber-900 underline-offset-2 hover:underline dark:text-amber-200 cursor-pointer"
-                >
-                  立即重连
-                </button>
-              </div>
-            )}
-            {navPage === "workbench" && turns.length > 0 && (
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => void exportConversationMarkdown()}
-                title={t("chat.exportMarkdownTip")}
-              >
-                <Download className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">{t("chat.exportMarkdown")}</span>
-              </Button>
-            )}
-            {!isMobileViewport && (
-              <button
-                type="button"
-                onClick={() => setCommandPaletteOpen(true)}
-                title={`打开全局命令面板 (${isMac ? "⌘K" : "Ctrl+K"})`}
-                className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-zinc-200/85 bg-[#FAFAFB] px-2 text-[11.5px] text-zinc-500 transition-colors hover:border-zinc-300 hover:bg-zinc-100 hover:text-zinc-800 dark:border-zinc-800 dark:bg-zinc-900/70 dark:text-zinc-400 dark:hover:border-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
-              >
-                <Search className="h-3 w-3" />
-                <Kbd size="xs">{isMac ? "⌘K" : "Ctrl K"}</Kbd>
-              </button>
-            )}
-            {navPage === "workbench" && files.length > 0 && !isMobileViewport && (
-              <Button variant="ghost" size="sm" onClick={() => void handleUndo()}>
-                <Undo2 className="h-3.5 w-3.5" />
-                <span>撤销</span>
-              </Button>
-            )}
-            {navPage === "workbench" && (
-              <div className="relative flex items-center gap-1">
-                {!isMobileViewport && (
-                <OverviewPopover
-                  open={overviewPopoverOpen}
-                  onOpenChange={setOverviewPopoverOpen}
-                  onClose={() => setOverviewPopoverOpen(false)}
-                  trigger={
-                    <button
-                      type="button"
-                      className={cn(
-                        "relative rounded-lg p-1.5 transition-colors cursor-pointer",
-                        overviewPopoverOpen
-                          ? "bg-zinc-100 text-zinc-900 dark:bg-zinc-800 dark:text-zinc-100"
-                          : "text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 dark:hover:bg-zinc-800 dark:hover:text-zinc-100",
-                      )}
-                      title={t("chat.overviewCardTip")}
-                    >
-                      <LayoutList className="h-4 w-4" />
-                      {(files.length > 0 || jobs.runningCount > 0 || deliverables.length > 0) && (
-                        <span className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-blue-500" />
-                      )}
-                    </button>
-                  }
-                  modifiedFiles={files}
-                  deliverables={deliverables}
-                  agents={agentsSnapshot}
-                  jobs={jobs}
-                  activeGoal={activeGoal}
-                  pluginCount={plugins.filter((p) => p.enabled).length}
-                  onOpenDockTab={(tab) => {
-                    setRightDockTab(tab)
-                    setRightDockOpen(true)
-                  }}
-                  onSelectDeliverable={setSelectedDeliverable}
-                  onOpenPlugins={() => setNavPage("plugins")}
-                  onFocusGoal={() => {
-                    setNavPage("workbench")
-                    setWorkbenchTab("chat")
-                    setGoalDraft(activeGoal?.title ?? "")
-                    setGoalEditing(true)
-                  }}
-                />
-                )}
-                <button
-                  type="button"
-                  onClick={() => setRightDockOpen((v) => !v)}
-                  className={cn(
-                    "rounded-lg p-1.5 transition-colors cursor-pointer",
-                    rightDockOpen
-                      ? "bg-zinc-100 text-zinc-900 dark:bg-zinc-800 dark:text-zinc-100"
-                      : "text-zinc-500 hover:bg-zinc-100 hover:text-zinc-900 dark:hover:text-zinc-100 dark:hover:bg-zinc-800",
-                  )}
-                  title={rightDockOpen ? t("chat.collapseRightDockTip") : t("chat.expandRightDockTip")}
-                >
-                  <PanelRight className="h-4 w-4" />
-                </button>
-              </div>
-            )}
-            {navPage !== "workbench" && (
-              <Button variant="outline" size="sm" onClick={() => setNavPage("workbench")}>
-                {t("chat.backToWorkbench")}
-              </Button>
-            )}
-          </div>
-        </header>
-        )}
-
-        {/* Underline Tab Strip (Chat | Trajectory | Stats) */}
-        {showWorkbenchTabs && (
-          <div className="flex shrink-0 items-center gap-6 border-b border-zinc-200/80 px-5 dark:border-zinc-800/80">
-            {(
-              [
-                ["chat", t("chat.tabChat")],
-                ["trajectory", t("chat.tabTrajectory")],
-                ["stats", t("chat.tabStats")],
-              ] as const
-            ).map(([tabId, label]) => {
-              const active = workbenchTab === tabId
-              return (
-                <button
-                  key={tabId}
-                  type="button"
-                  onClick={() => setWorkbenchTab(tabId)}
-                  className={cn(
-                    "relative pb-2.5 text-[13.5px] transition-colors cursor-pointer",
-                    active
-                      ? "font-medium text-blue-600 dark:text-blue-400"
-                      : "text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200",
-                  )}
-                >
-                  {label}
-                  {tabId === "trajectory" && trajectory.length > 0 && (
-                    <span className="ml-1 font-mono text-[11px] opacity-65">
-                      {trajectory.length}
-                    </span>
-                  )}
-                  {active && (
-                    <span className="absolute right-0 bottom-0 left-0 h-[2px] rounded-full bg-blue-600 dark:bg-blue-400" />
-                  )}
-                </button>
-              )
-            })}
-            {/* Plugin-registered conversation.view tabs */}
-            {slotRegistry.getKeyedEntries("conversation.view").map((viewEntry) => {
-              const active = workbenchTab === `plugin:${viewEntry.key}`
-              return (
-                <button
-                  key={`conv-view:${viewEntry.key}`}
-                  type="button"
-                  onClick={() => setWorkbenchTab(`plugin:${viewEntry.key}`)}
-                  className={cn(
-                    "relative pb-2.5 text-[13.5px] transition-colors cursor-pointer",
-                    active
-                      ? "font-medium text-blue-600 dark:text-blue-400"
-                      : "text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200",
-                  )}
-                >
-                  {viewEntry.title}
-                  {active && (
-                    <span className="absolute right-0 bottom-0 left-0 h-[2px] rounded-full bg-blue-600 dark:bg-blue-400" />
-                  )}
-                </button>
-              )
-            })}
+      <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-white dark:bg-[#0C0C0E]">
+        {/* Non-blocking subtle top progress bar when switching workspaces */}
+        {switchingWorkspacePath && (
+          <div
+            role="status"
+            aria-label={t("chat.syncingWorkspace")}
+            className="pointer-events-none absolute inset-x-0 top-0 z-30 h-[2px] overflow-hidden bg-blue-500/15"
+          >
+            <div className="h-full w-1/2 animate-pulse rounded-full bg-gradient-to-r from-transparent via-blue-500 to-transparent" />
           </div>
         )}
+        <WorkbenchHeader
+          navPage={navPage}
+          workbenchTab={workbenchTab}
+          showWorkbenchTabs={showWorkbenchTabs}
+          isEmptyLanding={isEmptyLanding}
+          isMobileViewport={isMobileViewport}
+          isMac={isMac}
+          workspaceName={workspaceName}
+          hasPairedDeviceToken={hasPairedDeviceToken}
+          modeInfo={modeInfo}
+          agentsSnapshot={agentsSnapshot}
+          jobs={jobs}
+          files={files}
+          deliverables={deliverables}
+          activeGoal={activeGoal}
+          enabledPluginCount={plugins.filter((p) => p.enabled).length}
+          turnsCount={turns.length}
+          trajectoryCount={trajectory.length}
+          pluginConversationViews={slotRegistry.getKeyedEntries("conversation.view")}
+          rightDockOpen={rightDockOpen}
+          rightDockTab={rightDockTab}
+          filesDrawerOpen={filesDrawerOpen}
+          overviewPopoverOpen={overviewPopoverOpen}
+          daemonReconnect={daemonReconnect}
+          connectError={connectError}
+          onOpenMobileDrawer={() => setMobileDrawerOpen(true)}
+          onSelectNavPage={setNavPage}
+          onSelectWorkbenchTab={setWorkbenchTab}
+          onOpenRightDockTab={(tab) => {
+            setRightDockTab(tab)
+            setRightDockOpen(true)
+          }}
+          onToggleRightDock={() => setRightDockOpen((v) => !v)}
+          onToggleFilesDrawer={() => setFilesDrawerOpen((v) => !v)}
+          onCloseFilesDrawer={() => setFilesDrawerOpen(false)}
+          onSetOverviewPopoverOpen={setOverviewPopoverOpen}
+          onReconnectDaemon={() => void connectDaemon()}
+          onExportMarkdown={() => void exportConversationMarkdown()}
+          onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+          onUndo={() => void handleUndo()}
+          onSelectDeliverable={setSelectedDeliverable}
+          onFocusGoal={() => {
+            setNavPage("workbench")
+            setWorkbenchTab("chat")
+            setGoalDraft(activeGoal?.title ?? "")
+            setGoalEditing(true)
+          }}
+        />
 
         {/* PAGE CONTENT */}
         <Suspense
@@ -5454,7 +4533,7 @@ export default function App() {
               setWorkbenchTab("chat")
               void handleModeChange("harness")
               if (taskPrompt) {
-                setInput(taskPrompt)
+                setComposerText(taskPrompt, "end")
               }
             }}
             onOpenFile={(p, opts) => {
@@ -5672,154 +4751,31 @@ export default function App() {
               </div>
             )}
             {isEmptyLanding ? (
-              initialHydrating ? (
-                <div className="flex flex-1 flex-col items-center justify-center gap-2 text-[12.5px] text-zinc-400">
-                  <RefreshCw className="h-4 w-4 animate-spin text-zinc-400" />
-                  <span>{t("chat.syncingWorkspace")}</span>
-                </div>
-              ) : (
-                /* Clean Vertically-Centered Empty-Session Landing Stage */
-                <div className="flex min-h-0 flex-1 flex-col items-center justify-center overflow-y-auto px-3 pb-[calc(2.5rem+env(safe-area-inset-bottom))] sm:px-6">
-                  <div className="flex w-full max-w-[740px] flex-col items-center">
-                    {/* Centered Twin-Crescent Brand Hero */}
-                    <div className="mb-5 flex items-center gap-3">
-                      <div className="flex h-10 w-10 items-center justify-center rounded-2xl border border-zinc-200/85 bg-[#FAFAFB] shadow-2xs dark:border-zinc-800 dark:bg-[#161619]">
-                        <BrandMark className="h-6 w-6 shrink-0" />
-                      </div>
-                      <h2 className="text-[23px] font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
-                        {t("chat.heroTitle")}
-                      </h2>
-                    </div>
-
-                    {/* Optional Dream Morning Brief Pill (clickable to open Harness Overview) */}
-                    {harnessOverview?.ambient?.dream?.morningBrief && (() => {
-                      const brief = harnessOverview.ambient.dream.morningBrief!
-                      return (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setNavPage("harness")
-                            void refreshHarnessOverview()
-                          }}
-                          className="mb-5 inline-flex max-w-full items-center gap-2 rounded-full border border-[#DCD9FF] bg-[#F6F5FF] px-3.5 py-1.5 text-[12px] text-[#4A50C8] shadow-2xs transition-colors hover:border-[#BEB8FF] hover:bg-[#EEEBFF] dark:border-[#3A387A] dark:bg-[#1D1B3B] dark:text-[#CFCBFF] dark:hover:border-[#5360E8] cursor-pointer"
-                        >
-                          <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#6D6CF2] dark:text-[#BEB8FF]" />
-                          <span className="font-medium">
-                            {t("chat.morningBriefPill", { date: brief.date })}
-                          </span>
-                          <span className="truncate font-mono text-[11px] opacity-80">
-                            {t("chat.morningBriefStats", {
-                              facts: brief.activeFactsCount ?? 0,
-                              review: brief.inReviewTasks ?? 0,
-                            })}
-                          </span>
-                          <ArrowRight className="h-3 w-3 shrink-0 opacity-70" />
-                        </button>
-                      )
-                    })()}
-
-                    {/* Clean Single-Row Workspace & Git Branch Bar directly above Composer */}
-                    <div className="mb-2 flex w-full items-center justify-between gap-2 px-1 text-[12px] text-zinc-500 dark:text-zinc-400">
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        <span
-                          title={activeWorkspacePath || workspaceName}
-                          className="inline-flex min-w-0 items-center gap-1.5 rounded-lg border border-zinc-200/80 bg-[#FAFAFB] px-2.5 py-1 text-zinc-700 dark:border-zinc-800 dark:bg-[#161619] dark:text-zinc-200"
-                        >
-                          <Folder className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                          <span className="max-w-[180px] truncate font-medium">{workspaceName}</span>
-                        </span>
-                        <ModeDropdownButton
-                          mode={mode}
-                          switching={modeSwitching}
-                          bordered
-                          side="bottom"
-                          onSelectMode={(m) => void handleModeChange(m)}
-                        />
-                      </div>
-
-                      <div className="flex shrink-0 items-center gap-2">
-                        {activeWorkspaceBranch && (
-                          <span className="hidden items-center gap-1 rounded-md bg-zinc-100/80 px-2 py-0.5 font-mono text-[11px] text-zinc-500 sm:inline-flex dark:bg-zinc-800/80 dark:text-zinc-400">
-                            <GitBranch className="h-3 w-3 opacity-70" />
-                            <span className="max-w-[120px] truncate">{activeWorkspaceBranch}</span>
-                            {gitChangedFilesCount > 0 && (
-                              <span className="ml-0.5 rounded bg-amber-100/90 px-1 text-[10px] font-medium text-amber-700 dark:bg-amber-500/20 dark:text-amber-300">
-                                {gitChangedFilesCount}
-                              </span>
-                            )}
-                          </span>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setRightDockTab("files")
-                            setRightDockOpen(true)
-                          }}
-                          className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11.5px] text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
-                        >
-                          <PanelRight className="h-3.5 w-3.5" />
-                          <span className="hidden sm:inline">{t("chat.openRightWorkspace")}</span>
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Floating Redo Pill (if rewound back to empty landing) */}
-                    {canRedo && (
-                      <div className="mb-2.5 flex justify-center">
-                        <button
-                          type="button"
-                          disabled={redoing || busy}
-                          onClick={() => void handleRedo()}
-                          className="inline-flex items-center gap-1.5 rounded-full border border-blue-200/90 bg-blue-50/85 px-3 py-1 text-[12px] font-medium text-blue-700 shadow-2xs transition-colors hover:bg-blue-100/80 disabled:opacity-50 dark:border-blue-800/70 dark:bg-blue-500/15 dark:text-blue-300 dark:hover:bg-blue-500/25 cursor-pointer"
-                        >
-                          {redoing ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          ) : (
-                            <Redo2 className="h-3.5 w-3.5" />
-                          )}
-                          <span>{redoing ? t("chat.redoing") : t("chat.redoBanner")}</span>
-                        </button>
-                      </div>
-                    )}
-
-                    {/* Floating Composer Card */}
-                    {composerCardElement}
-
-                    {/* Dynamic Workspace-Aware Starter Chips */}
-                    <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-                      {[
-                        ...(gitChangedFilesCount > 0 ? [t("chat.starterReviewChanges")] : []),
-                        t("chat.starterArch"),
-                        t("chat.starterSkills"),
-                        t("chat.starterRegression"),
-                      ].map((prompt) => (
-                        <button
-                          key={prompt}
-                          type="button"
-                          onClick={() => void handleSend(prompt)}
-                          className="rounded-xl border border-zinc-200/75 bg-transparent px-3 py-1.5 text-[12px] text-zinc-500 transition-colors hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-800 dark:border-zinc-800/90 dark:text-zinc-400 dark:hover:border-zinc-700 dark:hover:bg-[#161619] dark:hover:text-zinc-200 cursor-pointer"
-                        >
-                          {prompt}
-                        </button>
-                      ))}
-                    </div>
-                    <div className="mt-5 flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-[11px] text-zinc-400 dark:text-zinc-500">
-                      <span className="inline-flex items-center gap-1.5">
-                        <Kbd size="xs">{isMac ? "⌘K" : "Ctrl K"}</Kbd>
-                        <span>{t("chat.hintCommandPalette")}</span>
-                      </span>
-                      <span className="inline-flex items-center gap-1.5">
-                        <Kbd size="xs">/</Kbd>
-                        <span>{t("chat.hintSlashCommands")}</span>
-                      </span>
-                      <span className="inline-flex items-center gap-1.5">
-                        <Kbd size="xs">{isMac ? "⌘/" : "Ctrl /"}</Kbd>
-                        <span>{t("chat.hintShortcuts")}</span>
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              )
+              <EmptyLandingHero
+                harnessOverview={harnessOverview}
+                workspaceName={workspaceName}
+                activeWorkspacePath={activeWorkspacePath}
+                activeWorkspaceBranch={activeWorkspaceBranch}
+                gitChangedFilesCount={gitChangedFilesCount}
+                mode={mode}
+                modeSwitching={modeSwitching}
+                canRedo={canRedo}
+                redoing={redoing}
+                busy={busy}
+                isMac={isMac}
+                composerCard={composerCardElement}
+                onOpenHarnessBrief={() => {
+                  setNavPage("harness")
+                  void refreshHarnessOverview()
+                }}
+                onSelectMode={(m) => void handleModeChange(m)}
+                onOpenRightWorkspaceFiles={() => {
+                  setRightDockTab("files")
+                  setRightDockOpen(true)
+                }}
+                onRedo={() => void handleRedo()}
+                onSelectStarterPrompt={(prompt) => void handleSend(prompt)}
+              />
             ) : (
             <>
             <div className="relative flex min-h-0 flex-1 flex-col">
@@ -5910,9 +4866,10 @@ export default function App() {
                               type="button"
                               onClick={() => void handleOpenWorkspaceFile(matchedSkill.path)}
                               title={`${matchedSkill.description || matchedSkill.name}\n${matchedSkill.path}`}
-                              className="inline font-mono font-medium text-blue-600 hover:underline dark:text-blue-400 cursor-pointer"
+                              className="mx-0.5 inline-flex items-center gap-1 align-middle rounded-md bg-zinc-200/85 px-1.5 py-[1px] text-[13px] font-medium text-zinc-900 transition-colors hover:bg-zinc-300/85 dark:bg-zinc-700/85 dark:text-zinc-100 dark:hover:bg-zinc-600/85 cursor-pointer"
                             >
-                              {token}
+                              <MessagesSquare className="h-3.5 w-3.5 shrink-0 text-zinc-500 dark:text-zinc-300" />
+                              <span>{matchedSkill.name}</span>
                             </button>,
                           )
                           lastIdx = tokenStart + token.length
@@ -6148,15 +5105,8 @@ export default function App() {
                                   <button
                                     type="button"
                                     onClick={() => {
-                                      setInput(cleanText)
+                                      setComposerText(cleanText, "end")
                                       historyIndexRef.current = -1
-                                      window.requestAnimationFrame(() => {
-                                        const el = textareaRef.current
-                                        if (el) {
-                                          el.focus()
-                                          el.setSelectionRange(cleanText.length, cleanText.length)
-                                        }
-                                      })
                                     }}
                                     className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
                                   >
@@ -6173,13 +5123,19 @@ export default function App() {
                                 </div>
                               )}
                             </div>
-                            {!hasFollowingAssistant && mergedContexts.length > 0 && (
-                              <div className="mt-2 space-y-0.5">
-                                {mergedContexts.map((ctx, cIdx) => (
-                                  <ContextInjectionBlock key={`${turn.id}-ctx-${cIdx}`} block={ctx} />
-                                ))}
-                              </div>
-                            )}
+                            {!hasFollowingAssistant && (() => {
+                              const visibleContexts = mergedContexts.filter(
+                                (ctx) => !isInternalHiddenContextSource(ctx.source),
+                              )
+                              if (visibleContexts.length === 0) return null
+                              return (
+                                <div className="mt-2 space-y-0.5">
+                                  {visibleContexts.map((ctx, cIdx) => (
+                                    <ContextInjectionBlock key={`${turn.id}-ctx-${cIdx}`} block={ctx} />
+                                  ))}
+                                </div>
+                              )
+                            })()}
                           </div>
                         )
                       })()
@@ -6282,6 +5238,9 @@ export default function App() {
                                       ? "mt-3.5"
                                       : "mt-2"
                                 if (item.kind === "context") {
+                                  if (isInternalHiddenContextSource(item.context.source)) {
+                                    return null
+                                  }
                                   return (
                                     <div key={item.id} className={itemGap}>
                                       <ContextInjectionBlock block={item.context} />
@@ -6748,468 +5707,64 @@ export default function App() {
             {/* INLINE APPROVAL / QUESTION DOCK + COLLAPSIBLE TASK TRAY + ACTIVE GOAL BAR + FLOATING COMPOSER CARD */}
             <div className="shrink-0 px-3 pt-1 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:px-6">
               <div style={{ maxWidth: `${readingMaxWidthPx + 32}px` }} className="mx-auto space-y-2">
-                {/* Floating Airy Pill Stack: Collapsible Task Tray (Images 1 & 2) */}
-                {todos.length > 0 && (() => {
-                  const activeCount = todos.filter((t) => t.status === "active").length
-                  const pendingCount = todos.filter((t) => t.status === "pending").length
-                  const doneCount = todos.filter((t) => t.status === "done").length
-                  return (
-                    <div className="overflow-hidden rounded-2xl border border-zinc-200/80 bg-white/95 text-[12.5px] shadow-[0_2px_10px_rgba(15,23,42,0.035)] dark:border-zinc-800 dark:bg-[#161619]/95">
-                      <button
-                        type="button"
-                        onClick={() => setTaskTrayOpen((v) => !v)}
-                        className="flex w-full items-center justify-between gap-2 px-3.5 py-2 text-left transition-colors hover:bg-zinc-50/90 dark:hover:bg-zinc-800/50 cursor-pointer"
-                      >
-                        <div className="flex items-center gap-2 text-zinc-800 dark:text-zinc-100">
-                          <ListTodo className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                          <span className="font-medium">任务</span>
-                          <span className="text-[12px] text-zinc-400">
-                            {activeCount > 0 ? `${activeCount} 进行中` : `${doneCount}/${todos.length} 已完成`}
-                            {pendingCount > 0 ? ` · ${pendingCount} 待处理` : ""}
-                          </span>
-                        </div>
-                        {taskTrayOpen ? (
-                          <ChevronDown className="h-3.5 w-3.5 text-zinc-400" />
-                        ) : (
-                          <ChevronUp className="h-3.5 w-3.5 text-zinc-400" />
-                        )}
-                      </button>
-                      {taskTrayOpen && (
-                        <div className="max-h-52 space-y-2.5 overflow-y-auto border-t border-zinc-100 bg-white px-4 py-3 dark:border-zinc-800/80 dark:bg-[#0C0C0E]">
-                          {todos.map((item) => (
-                            <div
-                              key={item.id}
-                              className="flex items-center gap-2.5 text-[12.5px] text-zinc-600 dark:text-zinc-300"
-                            >
-                              {item.status === "done" ? (
-                                <Check className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
-                              ) : item.status === "active" ? (
-                                <span className="h-3.5 w-3.5 shrink-0 rounded-full border-[1.5px] border-zinc-400 dark:border-zinc-400" />
-                              ) : (
-                                <span className="mx-1 h-1.5 w-1.5 shrink-0 rounded-full bg-zinc-300 dark:bg-zinc-600" />
-                              )}
-                              <span
-                                className={cn(
-                                  "min-w-0 flex-1 truncate",
-                                  item.status === "done" && "text-zinc-400 line-through",
-                                  item.status === "active" && "text-zinc-800 dark:text-zinc-100",
-                                )}
-                              >
-                                {item.label}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  )
-                })()}
-                {/* Floating Airy Active Goal Pill (Images 1 & 2) */}
-                {(activeGoal || goalEditing || mode === "harness") && (
-                  <div className="rounded-2xl border border-zinc-200/80 bg-white/95 px-3.5 py-2 text-[12.5px] shadow-[0_2px_10px_rgba(15,23,42,0.035)] dark:border-zinc-800 dark:bg-[#161619]/95">
-                    {goalEditing ? (
-                      <div className="flex items-center gap-2">
-                        <Target className="h-3.5 w-3.5 shrink-0 text-blue-500" />
-                        <input
-                          type="text"
-                          autoFocus
-                          value={goalDraft}
-                          onChange={(e) => setGoalDraft(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter") void handleSaveGoal()
-                            if (e.key === "Escape") setGoalEditing(false)
-                          }}
-                          placeholder="输入当前进行中的长期目标..."
-                          className="h-6 min-w-0 flex-1 bg-transparent text-[12.5px] text-zinc-800 focus:outline-none dark:text-zinc-200"
-                        />
-                        <Button size="sm" variant="primary" onClick={() => void handleSaveGoal()}>
-                          保存
-                        </Button>
-                        <Button size="sm" variant="ghost" onClick={() => setGoalEditing(false)}>
-                          取消
-                        </Button>
-                      </div>
-                    ) : activeGoal ? (
-                      <div className="flex items-center gap-2">
-                        <Target
-                          className={cn(
-                            "h-3.5 w-3.5 shrink-0",
-                            activeGoal.status === "paused"
-                              ? "text-amber-500"
-                              : "text-zinc-400",
-                          )}
-                        />
-                        <span className="shrink-0 font-medium text-zinc-800 dark:text-zinc-100">
-                          {activeGoal.status === "paused"
-                            ? "已暂停的目标"
-                            : activeGoal.status === "completed"
-                              ? "已完成的目标"
-                              : activeGoal.status === "blocked"
-                                ? "已阻断的目标"
-                                : "进行中的目标"}
-                        </span>
-                        <span className="min-w-0 flex-1 truncate text-zinc-600 dark:text-zinc-300">
-                          {activeGoal.title}
-                        </span>
-                        {activeGoal.maxGoalRounds && (
-                          <span className="shrink-0 font-mono text-[10.5px] text-zinc-400">
-                            R{activeGoal.roundsStarted ?? 0}/{activeGoal.maxGoalRounds}
-                          </span>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() =>
-                            void client
-                              .manageActiveGoal({
-                                operation: "configure",
-                                autoContinue: !activeGoal.autoContinue,
-                              })
-                              .then((res) => {
-                                setActiveGoal(res.goal)
-                                showToast(
-                                  res.goal?.autoContinue
-                                    ? "已开启 Goal 自动续跑（idle 时自动推进下一轮）"
-                                    : "已关闭 Goal 自动续跑",
-                                )
-                              })
-                          }
-                          title="开关 Goal Round Driver：idle 时自动续跑下一轮"
-                          className={cn(
-                            "shrink-0 rounded-full px-2 py-0.5 text-[10.5px] font-medium transition-colors cursor-pointer",
-                            activeGoal.autoContinue
-                              ? "bg-blue-50 text-blue-700 dark:bg-blue-500/16 dark:text-blue-300"
-                              : "bg-zinc-100 text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-100 dark:bg-zinc-800 dark:text-zinc-400",
-                          )}
-                        >
-                          {activeGoal.autoContinue ? "自动续跑 · 开" : "自动续跑"}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setGoalDraft(activeGoal.title)
-                            setGoalEditing(true)
-                          }}
-                          title="编辑目标"
-                          className="rounded-md p-1 text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
-                        >
-                          <Edit3 className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleDeleteGoal()}
-                          title="清除目标"
-                          className="rounded-md p-1 text-zinc-400 transition-colors hover:bg-rose-50 hover:text-rose-600 dark:hover:text-rose-300 dark:hover:bg-rose-500/16 cursor-pointer"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => void handleToggleGoalPause()}
-                          title={activeGoal.status === "paused" ? "恢复目标" : "暂停目标"}
-                          className="rounded-md p-1 text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
-                        >
-                          {activeGoal.status === "paused" ? (
-                            <PlayCircle className="h-3.5 w-3.5" />
-                          ) : (
-                            <PauseCircle className="h-3.5 w-3.5" />
-                          )}
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="flex items-center justify-between text-zinc-400">
-                        <span className="inline-flex items-center gap-1.5">
-                          <Target className="h-3.5 w-3.5" />
-                          <span>Harness CEO 尚未设定进行中的长期目标</span>
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setGoalDraft("")
-                            setGoalEditing(true)
-                          }}
-                          className="font-medium text-blue-600 hover:underline dark:text-blue-400 cursor-pointer"
-                        >
-                          + 设定目标
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {/* Antigravity-Craft Queued Messages (`待发送消息`) Card above Composer */}
-                {queuedPrompts.length > 0 && (
-                  <div className="overflow-hidden rounded-2xl border border-zinc-200/85 bg-white/95 shadow-2xs dark:border-zinc-800 dark:bg-[#161619]/95">
-                    <button
-                      type="button"
-                      onClick={() => setQueuedTrayExpanded((v) => !v)}
-                      className="flex w-full items-center justify-between gap-2 px-3.5 py-2 text-left transition-colors hover:bg-zinc-50/90 dark:hover:bg-zinc-800/50 cursor-pointer"
-                    >
-                      <div className="flex min-w-0 items-center gap-2">
-                        <span className="shrink-0 text-[12px] font-semibold text-zinc-800 dark:text-zinc-100">
-                          待发送消息
-                        </span>
-                        <span className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full bg-zinc-200/85 px-1 font-mono text-[10.5px] font-semibold text-zinc-700 dark:bg-zinc-800 dark:text-zinc-200">
-                          {queuedPrompts.length}
-                        </span>
-                        <span className="truncate text-[11.5px] text-zinc-400">
-                          当前任务完成后自动发送
-                        </span>
-                      </div>
-                      {queuedTrayExpanded ? (
-                        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                      ) : (
-                        <ChevronUp className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                      )}
-                    </button>
-                    {queuedTrayExpanded && (
-                      <div className="divide-y divide-zinc-100 border-t border-zinc-100 dark:divide-zinc-800/80 dark:border-zinc-800">
-                        {queuedPrompts.map((item) => (
-                          <div
-                            key={item.id}
-                            className="flex items-center justify-between gap-2 px-3.5 py-2 text-[12.5px]"
-                          >
-                            <span className="min-w-0 flex-1 truncate text-zinc-700 dark:text-zinc-200">
-                              {item.input}
-                            </span>
-                            <div className="flex shrink-0 items-center gap-0.5">
-                              <button
-                                type="button"
-                                onClick={() => void handleSteerQueuedPrompt(item)}
-                                title="立即插话发送（注入当前回合）"
-                                className="inline-flex h-6 w-6 items-center justify-center rounded-md text-zinc-400 transition-colors hover:bg-blue-50 hover:text-blue-600 dark:hover:bg-blue-500/16 dark:hover:text-blue-400 cursor-pointer"
-                              >
-                                <ArrowRight className="h-3.5 w-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => void handleEditQueuedPrompt(item)}
-                                title="放回输入框编辑"
-                                className="inline-flex h-6 w-6 items-center justify-center rounded-md text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
-                              >
-                                <Edit3 className="h-3.5 w-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => void handleRemoveQueuedPrompt(item)}
-                                title="删除此条排队消息"
-                                className="inline-flex h-6 w-6 items-center justify-center rounded-md text-zinc-400 transition-colors hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/16 dark:hover:text-rose-400 cursor-pointer"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {activeApproval && (() => {
-                  const needsTwoStep =
-                    (isMobileViewport || hasPairedDeviceToken) && isHighRiskApproval(activeApproval)
-                  const confirmingStep =
-                    pendingHighRiskApproval &&
-                    pendingHighRiskApproval.approvalId === activeApproval.approvalId
-                      ? pendingHighRiskApproval
-                      : null
-
-                  const handleDecisionClick = (decision: "allow" | "always" | "reject") => {
-                    if (decision === "reject") {
-                      setPendingHighRiskApproval(null)
-                      void client.approve(activeApproval.approvalId, "reject")
-                      return
-                    }
-                    if (needsTwoStep) {
-                      setPendingHighRiskApproval({
-                        approvalId: activeApproval.approvalId,
-                        decision,
+                <FloatingTaskGoalTray
+                  todos={todos}
+                  taskTrayOpen={taskTrayOpen}
+                  onToggleTaskTray={() => setTaskTrayOpen((v) => !v)}
+                  mode={mode}
+                  activeGoal={activeGoal}
+                  goalEditing={goalEditing}
+                  goalDraft={goalDraft}
+                  onChangeGoalDraft={setGoalDraft}
+                  onStartEditGoal={(initial) => {
+                    setGoalDraft(initial)
+                    setGoalEditing(true)
+                  }}
+                  onCancelEditGoal={() => setGoalEditing(false)}
+                  onSaveGoal={() => void handleSaveGoal()}
+                  onDeleteGoal={() => void handleDeleteGoal()}
+                  onToggleGoalPause={() => void handleToggleGoalPause()}
+                  onToggleGoalAutoContinue={() => {
+                    if (!activeGoal) return
+                    void client
+                      .manageActiveGoal({
+                        operation: "configure",
+                        autoContinue: !activeGoal.autoContinue,
                       })
-                      return
-                    }
-                    setPendingHighRiskApproval(null)
-                    void client.approve(activeApproval.approvalId, decision)
-                  }
+                      .then((res) => {
+                        setActiveGoal(res.goal)
+                        showToast(
+                          res.goal?.autoContinue
+                            ? "已开启 Goal 自动续跑（idle 时自动推进下一轮）"
+                            : "已关闭 Goal 自动续跑",
+                        )
+                      })
+                  }}
+                />
 
-                  if (confirmingStep) {
-                    return (
-                      <div className="rounded-xl border border-rose-300/90 bg-rose-50/85 px-3.5 py-3 shadow-xs dark:border-rose-800/70 dark:bg-rose-500/14">
-                        <div className="flex items-start gap-2.5">
-                          <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" />
-                          <div className="min-w-0 flex-1 space-y-2">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="text-[12.5px] font-semibold text-rose-900 dark:text-rose-200">
-                                {t("approval.twoStepTitle")}
-                              </span>
-                              <Badge variant="amber">
-                                {confirmingStep.decision === "always"
-                                  ? t("approval.twoStepDecisionAlways")
-                                  : t("approval.twoStepDecisionAllow")}
-                              </Badge>
-                            </div>
-                            <p className="text-[11.5px] leading-relaxed text-rose-800/90 dark:text-rose-200/85">
-                              {t("approval.twoStepDesc", { tool: activeApproval.tool })}
-                            </p>
-                            {activeApproval.command && (
-                              <pre className="max-h-32 overflow-auto rounded-lg border border-rose-200/80 bg-white/90 px-2.5 py-1.5 font-mono text-[11.5px] whitespace-pre-wrap break-all text-zinc-800 dark:border-rose-900/50 dark:bg-zinc-950/75 dark:text-zinc-200">
-                                {activeApproval.command}
-                              </pre>
-                            )}
-                            <div className="flex flex-wrap items-center justify-end gap-2 pt-0.5">
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                onClick={() => setPendingHighRiskApproval(null)}
-                              >
-                                {t("approval.twoStepCancel")}
-                              </Button>
-                              <Button
-                                variant="destructive"
-                                size="sm"
-                                onClick={() => {
-                                  const targetId = confirmingStep.approvalId
-                                  const targetDecision = confirmingStep.decision
-                                  setPendingHighRiskApproval(null)
-                                  void client.approve(targetId, targetDecision)
-                                }}
-                              >
-                                <ShieldCheck className="h-3.5 w-3.5" />
-                                <span>{t("approval.twoStepConfirm")}</span>
-                              </Button>
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-                    )
-                  }
-
-                  return (
-                    <div className="rounded-xl border border-amber-200/90 bg-amber-50/75 px-3.5 py-2.5 shadow-2xs dark:border-amber-900/60 dark:bg-amber-500/12">
-                      <div className="flex flex-wrap items-center justify-between gap-2.5">
-                        <div className="flex min-w-0 flex-1 items-center gap-2">
-                          <ShieldAlert className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
-                          <span className="shrink-0 text-[12.5px] font-semibold text-amber-900 dark:text-amber-200">
-                            {t("approval.title", { tool: activeApproval.tool })}
-                          </span>
-                          {approvals.length > 1 && (
-                            <Badge variant="amber">
-                              {t("approval.queueBadge", { total: approvals.length })}
-                            </Badge>
-                          )}
-                          {activeApproval.command && !activeApproval.command.includes("\n") && (
-                            <code className="min-w-0 truncate rounded-md bg-white/85 px-2 py-0.5 font-mono text-[11.5px] text-zinc-700 dark:bg-zinc-950/60 dark:text-zinc-300">
-                              {activeApproval.command}
-                            </code>
-                          )}
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1.5">
-                          <Button
-                            variant="primary"
-                            size="sm"
-                            onClick={() => handleDecisionClick("allow")}
-                          >
-                            {t("approval.allow")}
-                          </Button>
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            onClick={() => handleDecisionClick("always")}
-                          >
-                            {t("approval.alwaysAllow")}
-                          </Button>
-                          <Button
-                            variant="destructive"
-                            size="sm"
-                            onClick={() => handleDecisionClick("reject")}
-                          >
-                            {t("approval.reject")}
-                          </Button>
-                        </div>
-                      </div>
-                      {activeApproval.command && activeApproval.command.includes("\n") && (
-                        <pre className="mt-2 max-h-28 overflow-auto rounded-lg bg-white/85 px-2.5 py-1.5 font-mono text-[11.5px] text-zinc-700 dark:bg-zinc-950/60 dark:text-zinc-300">
-                          {activeApproval.command}
-                        </pre>
-                      )}
-                    </div>
-                  )
-                })()}
-
-                {activeQuestion && (
-                  <div className="rounded-2xl border border-blue-200/90 bg-blue-50/65 px-4 py-3 dark:border-blue-900/60 dark:bg-blue-500/12">
-                    <div className="flex items-center gap-1.5 text-[13px] font-semibold text-blue-900 dark:text-blue-200">
-                      <HelpCircle className="h-4 w-4 text-blue-600 dark:text-blue-400" />
-                      <span>{activeQuestion.question}</span>
-                    </div>
-                    {activeQuestion.options && activeQuestion.options.length > 0 && (
-                      <div className="mt-2 flex flex-wrap gap-1.5">
-                        {activeQuestion.options.map((opt) => (
-                          <Button
-                            key={opt}
-                            variant="outline"
-                            size="sm"
-                            onClick={() => {
-                              void client.answerQuestion(activeQuestion.questionId, opt)
-                              setQuestionDraft("")
-                            }}
-                          >
-                            {opt}
-                          </Button>
-                        ))}
-                      </div>
-                    )}
-                    <div className="mt-2 flex items-center gap-2">
-                      <input
-                        type="text"
-                        value={questionDraft}
-                        onChange={(e) => setQuestionDraft(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter" && questionDraft.trim()) {
-                            void client.answerQuestion(
-                              activeQuestion.questionId,
-                              questionDraft.trim(),
-                            )
-                            setQuestionDraft("")
-                          }
-                        }}
-                        placeholder="或直接输入自定义回复..."
-                        className="h-8 flex-1 rounded-lg border border-blue-200 bg-white px-3 text-[12.5px] focus:border-blue-400 focus:outline-none dark:border-blue-800 dark:bg-zinc-900"
-                      />
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        disabled={!questionDraft.trim()}
-                        onClick={() => {
-                          void client.answerQuestion(
-                            activeQuestion.questionId,
-                            questionDraft.trim(),
-                          )
-                          setQuestionDraft("")
-                        }}
-                      >
-                        提交
-                      </Button>
-                    </div>
-                  </div>
-                )}
-
-                {/* Floating Redo Pill above Composer */}
-                {canRedo && (
-                  <div className="flex justify-center">
-                    <button
-                      type="button"
-                      disabled={redoing || busy}
-                      onClick={() => void handleRedo()}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-blue-200/90 bg-blue-50/85 px-3 py-1 text-[12px] font-medium text-blue-700 shadow-2xs transition-colors hover:bg-blue-100/80 disabled:opacity-50 dark:border-blue-800/70 dark:bg-blue-500/15 dark:text-blue-300 dark:hover:bg-blue-500/25 cursor-pointer"
-                    >
-                      {redoing ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <Redo2 className="h-3.5 w-3.5" />
-                      )}
-                      <span>{redoing ? t("chat.redoing") : t("chat.redoBanner")}</span>
-                    </button>
-                  </div>
-                )}
+                <ComposerInteractionCards
+                  queuedPrompts={queuedPrompts}
+                  queuedTrayExpanded={queuedTrayExpanded}
+                  onToggleQueuedTray={() => setQueuedTrayExpanded((v) => !v)}
+                  onSteerQueued={(item) => void handleSteerQueuedPrompt(item)}
+                  onEditQueued={(item) => void handleEditQueuedPrompt(item)}
+                  onRemoveQueued={(item) => void handleRemoveQueuedPrompt(item)}
+                  activeApproval={activeApproval}
+                  approvalsCount={approvals.length}
+                  isMobileViewport={isMobileViewport}
+                  hasPairedDeviceToken={hasPairedDeviceToken}
+                  pendingHighRiskApproval={pendingHighRiskApproval}
+                  onSetPendingHighRisk={setPendingHighRiskApproval}
+                  onApprove={(id, decision) => void client.approve(id, decision)}
+                  activeQuestion={activeQuestion}
+                  questionDraft={questionDraft}
+                  onChangeQuestionDraft={setQuestionDraft}
+                  onAnswerQuestion={(qId, ans) => void client.answerQuestion(qId, ans)}
+                  canRedo={canRedo}
+                  redoing={redoing}
+                  busy={busy}
+                  onRedo={() => void handleRedo()}
+                />
 
                 {/* Shared Floating Rounded-2xl Composer Card */}
                 {composerCardElement}
@@ -7265,11 +5820,12 @@ export default function App() {
                 setWorkbenchTab("chat")
                 setAgentDrawerOpen(false)
                 if (followUpPrompt) {
-                  setInput(followUpPrompt)
+                  setComposerText(followUpPrompt, "end")
+                } else {
+                  window.requestAnimationFrame(() => {
+                    composerRef.current?.focus()
+                  })
                 }
-                window.requestAnimationFrame(() => {
-                  textareaRef.current?.focus()
-                })
               }}
             />
           )}
@@ -7304,6 +5860,7 @@ export default function App() {
             width={effectiveRightDockWidth}
             maxWidth={maxRightDockWidth}
             onResizeWidth={(w) => setRightDockWidth(Math.min(w, maxRightDockWidth))}
+            onResetWidth={rightDockPane.resetSize}
             client={client}
             jobs={jobs}
             agents={agentsSnapshot}
@@ -7337,11 +5894,12 @@ export default function App() {
               setNavPage("workbench")
               setWorkbenchTab("chat")
               if (followUpPrompt) {
-                setInput(followUpPrompt)
+                setComposerText(followUpPrompt, "end")
+              } else {
+                window.requestAnimationFrame(() => {
+                  composerRef.current?.focus()
+                })
               }
-              window.requestAnimationFrame(() => {
-                textareaRef.current?.focus()
-              })
             }}
             onZoomImage={setLightboxImage}
             activeGoal={activeGoal}
@@ -7415,195 +5973,28 @@ export default function App() {
 
       <ImageLightboxModal image={lightboxImage} onClose={() => setLightboxImage(null)} />
 
-      {/* Rewind Turn Checkpoint Radix Dialog */}
-      <Dialog
-        open={Boolean(rewindDialogTarget)}
-        onOpenChange={(nextOpen) => {
-          if (!nextOpen && !rewinding) setRewindDialogTarget(null)
+      <SessionActionModals
+        rewindDialogTarget={rewindDialogTarget}
+        rewindMode={rewindMode}
+        rewinding={rewinding}
+        onChangeRewindMode={setRewindMode}
+        onCloseRewind={() => setRewindDialogTarget(null)}
+        onConfirmRewind={() => void handleConfirmRewind()}
+        forkDialogTarget={forkDialogTarget}
+        forkTitle={forkTitle}
+        forkCreateWorktree={forkCreateWorktree}
+        forking={forking}
+        onChangeForkTitle={setForkTitle}
+        onChangeForkWorktree={setForkCreateWorktree}
+        onCloseFork={() => setForkDialogTarget(null)}
+        onConfirmFork={() => void handleConfirmFork()}
+        teamDisableConfirmOpen={teamDisableConfirmOpen}
+        onCloseTeamDisable={() => setTeamDisableConfirmOpen(false)}
+        onConfirmTeamDisable={() => {
+          setTeamDisableConfirmOpen(false)
+          void commitTeamCollaboration(false)
         }}
-      >
-        <DialogContent className="max-w-lg">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <Undo2 className="h-4 w-4 text-blue-500" />
-              <span>{t("chat.rewindDialogTitle")}</span>
-            </DialogTitle>
-            <DialogDescription>{t("chat.rewindDialogDesc")}</DialogDescription>
-          </DialogHeader>
-
-          {rewindDialogTarget && (
-            <div className="mt-3 space-y-3">
-              <div className="rounded-xl border border-zinc-200/85 bg-zinc-50/85 px-3 py-2 text-[12.5px] leading-relaxed text-zinc-700 line-clamp-3 dark:border-zinc-800 dark:bg-zinc-900/70 dark:text-zinc-300">
-                {rewindDialogTarget.userText}
-              </div>
-
-              <div className="space-y-2">
-                {(
-                  [
-                    {
-                      value: "both" as const,
-                      title: t("chat.rewindModeBoth"),
-                      desc: t("chat.rewindModeBothDesc"),
-                    },
-                    {
-                      value: "conversation_only" as const,
-                      title: t("chat.rewindModeConvOnly"),
-                      desc: t("chat.rewindModeConvOnlyDesc"),
-                    },
-                    {
-                      value: "code_only" as const,
-                      title: t("chat.rewindModeCodeOnly"),
-                      desc: t("chat.rewindModeCodeOnlyDesc"),
-                    },
-                  ]
-                ).map((opt) => {
-                  const selected = rewindMode === opt.value
-                  return (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      onClick={() => setRewindMode(opt.value)}
-                      className={cn(
-                        "flex w-full items-start gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-colors cursor-pointer",
-                        selected
-                          ? "border-blue-500 bg-blue-50/70 dark:border-blue-500/80 dark:bg-blue-500/12"
-                          : "border-zinc-200/85 bg-white hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-900/50 dark:hover:border-zinc-700",
-                      )}
-                    >
-                      <span
-                        className={cn(
-                          "mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border",
-                          selected
-                            ? "border-blue-600 bg-blue-600 text-white"
-                            : "border-zinc-300 dark:border-zinc-600",
-                        )}
-                      >
-                        {selected && <span className="h-1.5 w-1.5 rounded-full bg-white" />}
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <div className="text-[13px] font-medium text-zinc-900 dark:text-zinc-100">
-                          {opt.title}
-                        </div>
-                        <div className="mt-0.5 text-[11.5px] leading-relaxed text-zinc-500 dark:text-zinc-400">
-                          {opt.desc}
-                        </div>
-                      </div>
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
-          )}
-
-          <DialogFooter>
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={rewinding}
-              onClick={() => setRewindDialogTarget(null)}
-            >
-              {t("common.cancel")}
-            </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              disabled={rewinding}
-              onClick={() => void handleConfirmRewind()}
-            >
-              {rewinding ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Undo2 className="h-3.5 w-3.5" />
-              )}
-              <span>{rewinding ? t("chat.rewinding") : t("chat.rewindConfirm")}</span>
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-
-      {/* Fork Session Radix Dialog */}
-      <Dialog
-        open={Boolean(forkDialogTarget)}
-        onOpenChange={(nextOpen) => {
-          if (!nextOpen && !forking) setForkDialogTarget(null)
-        }}
-      >
-        <DialogContent className="max-w-lg">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <GitBranch className="h-4 w-4 text-violet-500" />
-              <span>{t("chat.forkDialogTitle")}</span>
-            </DialogTitle>
-            <DialogDescription>{t("chat.forkDialogDesc")}</DialogDescription>
-          </DialogHeader>
-
-          {forkDialogTarget && (
-            <div className="mt-3 space-y-3.5">
-              <div className="rounded-xl border border-zinc-200/85 bg-zinc-50/85 px-3 py-2 text-[12.5px] leading-relaxed text-zinc-700 line-clamp-3 dark:border-zinc-800 dark:bg-zinc-900/70 dark:text-zinc-300">
-                {forkDialogTarget.userText}
-              </div>
-
-              <div className="space-y-1.5">
-                <label className="text-[12px] font-medium text-zinc-700 dark:text-zinc-300">
-                  {t("chat.forkTitleLabel")}
-                </label>
-                <Input
-                  value={forkTitle}
-                  onChange={(e) => setForkTitle(e.target.value)}
-                  placeholder={t("chat.forkTitlePlaceholder")}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && !forking) {
-                      e.preventDefault()
-                      void handleConfirmFork()
-                    }
-                  }}
-                />
-              </div>
-
-              <label className="flex items-start gap-2.5 rounded-xl border border-zinc-200/85 bg-zinc-50/60 px-3 py-2.5 transition-colors hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-900/50 dark:hover:border-zinc-700 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={forkCreateWorktree}
-                  onChange={(e) => setForkCreateWorktree(e.target.checked)}
-                  className="mt-0.5 h-4 w-4 rounded border-zinc-300 text-blue-600 focus:ring-blue-500 dark:border-zinc-600 dark:bg-zinc-900 cursor-pointer"
-                />
-                <div className="min-w-0 flex-1">
-                  <div className="text-[13px] font-medium text-zinc-900 dark:text-zinc-100">
-                    {t("chat.forkCreateWorktree")}
-                  </div>
-                  <div className="mt-0.5 text-[11.5px] leading-relaxed text-zinc-500 dark:text-zinc-400">
-                    {t("chat.forkCreateWorktreeDesc")}
-                  </div>
-                </div>
-              </label>
-            </div>
-          )}
-
-          <DialogFooter>
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={forking}
-              onClick={() => setForkDialogTarget(null)}
-            >
-              {t("common.cancel")}
-            </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              disabled={forking}
-              onClick={() => void handleConfirmFork()}
-            >
-              {forking ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <GitBranch className="h-3.5 w-3.5" />
-              )}
-              <span>{forking ? t("chat.forking") : t("chat.forkConfirm")}</span>
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      />
 
       {createWorkspaceOpen && (
         <Suspense fallback={null}>
@@ -7621,41 +6012,6 @@ export default function App() {
             }}
           />
         </Suspense>
-      )}
-
-      {teamDisableConfirmOpen && (
-        <div
-          onClick={() => setTeamDisableConfirmOpen(false)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-2xs"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-2xl border border-zinc-200 bg-white p-5 shadow-2xl dark:border-zinc-800 dark:bg-zinc-900"
-          >
-            <div className="flex items-center gap-2 text-[14.5px] font-semibold text-zinc-900 dark:text-zinc-100">
-              <Users className="h-4 w-4 text-amber-500" />
-              <span>确认关闭智能体团队协作？</span>
-            </div>
-            <p className="mt-2.5 text-[12.5px] leading-relaxed text-zinc-600 dark:text-zinc-400">
-              当前会话已经产生过模型请求。关闭后将移除 4 个共享任务板工具（<code className="font-mono text-[11.5px]">team_task_*</code>）并变更系统提示词前缀，可能导致本会话的 KV 缓存暂时失效；普通单发子智能体仍可继续使用，已创建的共享任务记录与队友记录不会被删除。
-            </p>
-            <div className="mt-4 flex items-center justify-end gap-2">
-              <Button variant="ghost" size="sm" onClick={() => setTeamDisableConfirmOpen(false)}>
-                取消
-              </Button>
-              <Button
-                variant="primary"
-                size="sm"
-                onClick={() => {
-                  setTeamDisableConfirmOpen(false)
-                  void commitTeamCollaboration(false)
-                }}
-              >
-                确认关闭
-              </Button>
-            </div>
-          </div>
-        </div>
       )}
 
       <Toaster

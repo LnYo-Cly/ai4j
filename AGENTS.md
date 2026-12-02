@@ -24,6 +24,8 @@ Treat this repository as a 10-module monorepo plus docs/demo surfaces.
 | `ai4j-flowgram-spring-boot-starter/` | FlowGram integration, task APIs, trace bridge, starter-side runtime support |
 | `ai4j-flowgram-demo/` | Demo backend for FlowGram starter integration |
 | `ai4j-bom/` | Version alignment BOM |
+| `ai4j-desktop/` | AI4J Studio Desktop (React + TypeScript + Tauri v2 shell; see `ai4j-desktop/ARCHITECTURE.md`) |
+| `ai4j-tui/` | AI4J Studio OpenTUI terminal workbench (Bun + SolidJS) |
 | `docs-site/` | Docusaurus documentation site |
 | `ai4j-flowgram-webapp-demo/` | Web demo frontend surface |
 
@@ -139,6 +141,7 @@ Treat this repository as a 10-module monorepo plus docs/demo surfaces.
 | Core SDK / provider / MCP / RAG / vector / agentflow connector changes | `AGENTS.md` and `docs/11-REFERENCE/harness-anything-standard.md` |
 | Agent runtime / workflow / trace / subagent changes | `AGENTS.md` and `docs/11-REFERENCE/harness-anything-standard.md` |
 | Coding runtime / CLI / TUI / ACP changes | `AGENTS.md`, `docs/11-REFERENCE/harness-anything-standard.md`, and `docs/11-REFERENCE/testing-standard.md` |
+| AI4J Studio Desktop (`ai4j-desktop/`) / TUI (`ai4j-tui/`) changes | `AGENTS.md`, `ai4j-desktop/ARCHITECTURE.md`, and `node scripts/check-code-health.mjs` |
 | Spring Boot / FlowGram starter / demo integration changes | `AGENTS.md`, `docs/11-REFERENCE/harness-anything-standard.md`, and `docs/11-REFERENCE/testing-standard.md` |
 | Regression / smoke / verification work | `docs/11-REFERENCE/testing-standard.md` and `docs/05-TEST-QA/Regression-SSoT.md` |
 | Planning / task tracking / SSoT maintenance | `docs/11-REFERENCE/harness-anything-standard.md` and `AGENTS.md` |

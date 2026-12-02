@@ -39,6 +39,15 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -55,6 +64,8 @@ import type { NavPage, SessionListItem, SessionSnapshot, WorkbenchTab } from "@/
 
 interface LeftSidebarProps {
   open: boolean
+  width?: number
+  dragging?: boolean
   onToggleOpen: () => void
   brandSlot: React.ReactNode
   brandMarkOnly: React.ReactNode
@@ -157,6 +168,8 @@ function buildThreadedSessions(list: SessionListItem[]): ThreadedSessionRow[] {
 
 export function LeftSidebar({
   open,
+  width = 252,
+  dragging = false,
   onToggleOpen,
   brandSlot,
   brandMarkOnly,
@@ -202,11 +215,19 @@ export function LeftSidebar({
   const [visibleLimit, setVisibleLimit] = useState(6)
   const [refreshSpinning, setRefreshSpinning] = useState(false)
 
-  // Session inline rename / delete confirm & workspace remove confirm
+  // Session inline rename & modal delete/remove confirmation states
   const [renamingSessionId, setRenamingSessionId] = useState<string | null>(null)
   const [renameDraft, setRenameDraft] = useState("")
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null)
-  const [confirmRemoveWsPath, setConfirmRemoveWsPath] = useState<string | null>(null)
+  const [deleteModalSession, setDeleteModalSession] = useState<{
+    sessionId: string
+    title: string
+  } | null>(null)
+  const [deletingSession, setDeletingSession] = useState(false)
+  const [removeModalWorkspace, setRemoveModalWorkspace] = useState<{
+    path: string
+    name: string
+  } | null>(null)
+  const [removingWorkspace, setRemovingWorkspace] = useState(false)
 
   const searchInputRef = useRef<HTMLInputElement | null>(null)
   const pendingSearchFocusRef = useRef(false)
@@ -216,8 +237,8 @@ export function LeftSidebar({
     setSearchQuery("")
     setSearchOpen(false)
     setRenamingSessionId(null)
-    setConfirmDeleteId(null)
-    setConfirmRemoveWsPath(null)
+    setDeleteModalSession(null)
+    setRemoveModalWorkspace(null)
   }, [workspacePath])
 
   // Reliably focus search input after expanding sidebar (zero setTimeout race)
@@ -347,7 +368,6 @@ export function LeftSidebar({
     const isActiveNav = isCurrent && navPage === "workbench"
     const displayTitle = cleanDisplayTitle(s, unnamedTitle)
     const isRenaming = renamingSessionId === s.sessionId
-    const isDeleting = confirmDeleteId === s.sessionId
     const isForked = depth > 0 || Boolean(s.parentSessionId)
 
     const liveStatus = isCurrent
@@ -457,11 +477,7 @@ export function LeftSidebar({
 
         {/* Row Actions Menu powered by Radix DropdownMenu (Portal-safe, never clipped by scroll!) */}
         {!isRenaming && (
-          <DropdownMenu
-            onOpenChange={(nextOpen) => {
-              if (!nextOpen) setConfirmDeleteId(null)
-            }}
-          >
+          <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button
                 type="button"
@@ -514,30 +530,15 @@ export function LeftSidebar({
 
               <DropdownMenuSeparator />
 
-              {isDeleting ? (
-                <DropdownMenuItem
-                  variant="destructive"
-                  onSelect={() => {
-                    setConfirmDeleteId(null)
-                    void onDeleteSession(s.sessionId)
-                  }}
-                  className="bg-rose-50 font-medium dark:bg-rose-500/16"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  <span>{t("sidebar.confirmDeleteSession")}</span>
-                </DropdownMenuItem>
-              ) : (
-                <DropdownMenuItem
-                  variant="destructive"
-                  onSelect={(e) => {
-                    e.preventDefault()
-                    setConfirmDeleteId(s.sessionId)
-                  }}
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  <span>{t("sidebar.deleteSession")}</span>
-                </DropdownMenuItem>
-              )}
+              <DropdownMenuItem
+                variant="destructive"
+                onSelect={() => {
+                  setDeleteModalSession({ sessionId: s.sessionId, title: displayTitle })
+                }}
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>{t("sidebar.deleteSession")}</span>
+              </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         )}
@@ -545,13 +546,14 @@ export function LeftSidebar({
     )
   }
 
-  // ---- UNIFIED SINGLE-DOM ANIMATED SIDEBAR (smooth 252px <-> 56px, zero flash / text wrap) ----
+  // ---- UNIFIED SINGLE-DOM ANIMATED SIDEBAR (smooth custom width <-> 56px, zero lag during drag) ----
   return (
     <aside
       data-collapsed={!open ? "true" : "false"}
+      style={{ width: open ? width : 56 }}
       className={cn(
-        "flex h-full shrink-0 flex-col overflow-hidden border-r border-zinc-200/75 bg-[#F7F8FA] transition-[width] duration-200 ease-out dark:border-zinc-800/80 dark:bg-[#111113]",
-        open ? "w-[252px]" : "w-[56px]",
+        "flex h-full shrink-0 flex-col overflow-hidden border-r border-zinc-200/75 bg-[#F7F8FA] dark:border-zinc-800/80 dark:bg-[#111113]",
+        !dragging && "transition-[width] duration-200 ease-out",
       )}
     >
       {/* Top Brand + Collapse/Expand Toggle (single clean control when collapsed, zero duplicate!) */}
@@ -922,9 +924,6 @@ export function LeftSidebar({
                   w.workspace &&
                   switchingWorkspacePath.toLowerCase() === w.workspace.toLowerCase(),
               )
-              const isConfirmingRemove = Boolean(
-                confirmRemoveWsPath && w.workspace && confirmRemoveWsPath === w.workspace,
-              )
               const workspaceRunning =
                 Boolean(w.busy) ||
                 (active &&
@@ -945,7 +944,6 @@ export function LeftSidebar({
                       type="button"
                       disabled={Boolean(switchingWorkspacePath)}
                       onClick={() => {
-                        setConfirmRemoveWsPath(null)
                         if (active) {
                           setWorkspaceExpanded((v) => !v)
                         } else if (w.workspace) {
@@ -1006,40 +1004,22 @@ export function LeftSidebar({
                     ) : (
                       w.workspace &&
                       w.sourceType !== "default" &&
-                      displayName !== "默认工作区" &&
-                      (isConfirmingRemove ? (
-                        <div className="flex shrink-0 items-center gap-0.5">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setConfirmRemoveWsPath(null)
-                              void onRemoveWorkspace(w.workspace!)
-                            }}
-                            title={t("common.confirmRemove")}
-                            className="rounded bg-rose-500/15 p-0.5 text-rose-600 hover:bg-rose-500/25 dark:text-rose-400 cursor-pointer"
-                          >
-                            <Check className="h-3 w-3" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setConfirmRemoveWsPath(null)}
-                            title={t("common.cancel")}
-                            className="rounded p-0.5 text-zinc-400 hover:bg-zinc-300/60 hover:text-zinc-700 dark:hover:text-zinc-100 dark:hover:bg-zinc-700 cursor-pointer"
-                          >
-                            <X className="h-3 w-3" />
-                          </button>
-                        </div>
-                      ) : (
+                      displayName !== "默认工作区" && (
                         <Tip content={t("sidebar.removeWorkspace")}>
                           <button
                             type="button"
-                            onClick={() => setConfirmRemoveWsPath(w.workspace!)}
+                            onClick={() =>
+                              setRemoveModalWorkspace({
+                                path: w.workspace!,
+                                name: displayName,
+                              })
+                            }
                             className="hidden shrink-0 rounded p-0.5 text-zinc-400 hover:bg-zinc-300/60 hover:text-rose-600 dark:hover:text-rose-300 group-hover:inline-flex dark:hover:bg-zinc-700 cursor-pointer"
                           >
                             <X className="h-3 w-3" />
                           </button>
                         </Tip>
-                      ))
+                      )
                     )}
                   </div>
 
@@ -1197,6 +1177,121 @@ export function LeftSidebar({
           </>
         )}
       </div>
+
+      {/* Delete Session Confirmation Modal */}
+      <Dialog
+        open={Boolean(deleteModalSession)}
+        onOpenChange={(next) => {
+          if (!next && !deletingSession) setDeleteModalSession(null)
+        }}
+      >
+        <DialogContent className="max-w-[400px]">
+          <DialogHeader>
+            <div className="mb-1.5 flex items-center gap-2.5">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-rose-50 text-rose-600 dark:bg-rose-500/14 dark:text-rose-400">
+                <Trash2 className="h-4.5 w-4.5" />
+              </div>
+              <DialogTitle>{t("sidebar.confirmDeleteSession")}</DialogTitle>
+            </div>
+            <DialogDescription>{t("sidebar.deleteSessionDesc")}</DialogDescription>
+          </DialogHeader>
+          {deleteModalSession && (
+            <div className="mt-3 rounded-xl border border-zinc-200/80 bg-zinc-50/80 px-3 py-2 text-[12.5px] font-medium text-zinc-800 dark:border-zinc-800 dark:bg-zinc-900/70 dark:text-zinc-200">
+              <div className="truncate">{deleteModalSession.title}</div>
+            </div>
+          )}
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={deletingSession}
+              onClick={() => setDeleteModalSession(null)}
+            >
+              {t("common.cancel")}
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              disabled={deletingSession}
+              onClick={async () => {
+                if (!deleteModalSession || deletingSession) return
+                setDeletingSession(true)
+                try {
+                  await onDeleteSession(deleteModalSession.sessionId)
+                  setDeleteModalSession(null)
+                } finally {
+                  setDeletingSession(false)
+                }
+              }}
+            >
+              {deletingSession && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              <span>{t("sidebar.confirmDeleteSession")}</span>
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Remove Workspace Confirmation Modal */}
+      <Dialog
+        open={Boolean(removeModalWorkspace)}
+        onOpenChange={(next) => {
+          if (!next && !removingWorkspace) setRemoveModalWorkspace(null)
+        }}
+      >
+        <DialogContent className="max-w-[420px]">
+          <DialogHeader>
+            <div className="mb-1.5 flex items-center gap-2.5">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-rose-50 text-rose-600 dark:bg-rose-500/14 dark:text-rose-400">
+                <Folder className="h-4.5 w-4.5" />
+              </div>
+              <DialogTitle>{t("sidebar.confirmRemoveWorkspace")}</DialogTitle>
+            </div>
+            <DialogDescription>{t("sidebar.removeWorkspaceDesc")}</DialogDescription>
+          </DialogHeader>
+          {removeModalWorkspace && (
+            <div className="mt-3 space-y-0.5 rounded-xl border border-zinc-200/80 bg-zinc-50/80 px-3 py-2 dark:border-zinc-800 dark:bg-zinc-900/70">
+              <div className="truncate text-[12.5px] font-medium text-zinc-800 dark:text-zinc-200">
+                {removeModalWorkspace.name}
+              </div>
+              <div className="truncate font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
+                {removeModalWorkspace.path}
+              </div>
+            </div>
+          )}
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={removingWorkspace}
+              onClick={() => setRemoveModalWorkspace(null)}
+            >
+              {t("common.cancel")}
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              disabled={removingWorkspace}
+              onClick={async () => {
+                if (!removeModalWorkspace || removingWorkspace) return
+                setRemovingWorkspace(true)
+                try {
+                  await onRemoveWorkspace(removeModalWorkspace.path)
+                  setRemoveModalWorkspace(null)
+                } finally {
+                  setRemovingWorkspace(false)
+                }
+              }}
+            >
+              {removingWorkspace && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              <span>{t("common.confirmRemove")}</span>
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </aside>
   )
 }

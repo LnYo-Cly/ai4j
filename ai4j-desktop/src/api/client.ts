@@ -125,6 +125,52 @@ export class DesktopDaemonClient {
     this.workspace = workspace !== undefined ? workspace : (boot.workspace ?? null)
   }
 
+  async ensureTauriDaemonReady(timeoutMs = 20000): Promise<string | null> {
+    if (typeof window === "undefined") return null
+    const tauriInvoke = (
+      window as unknown as {
+        __TAURI__?: {
+          core?: {
+            invoke?: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>
+          }
+        }
+      }
+    ).__TAURI__?.core?.invoke
+    if (typeof tauriInvoke !== "function") return null
+
+    const deadline = Date.now() + timeoutMs
+    while (Date.now() < deadline) {
+      try {
+        const info = await tauriInvoke<{
+          url?: string
+          port?: number
+          running?: boolean
+          ready?: boolean
+        }>("get_daemon_info")
+        const url = (info?.url || "").trim().replace(/\/+$/, "")
+        if (url && (info?.ready || info?.running)) {
+          const isReady = info?.ready
+            ? true
+            : await fetch(`${url}/health`)
+                .then((r) => r.ok)
+                .catch(() => false)
+          if (isReady) {
+            const isLocal = this.baseUrl === this.defaultBaseUrl
+            this.defaultBaseUrl = url
+            if (isLocal) {
+              this.baseUrl = url
+            }
+            return url
+          }
+        }
+      } catch {
+        // retry while sidecar boots
+      }
+      await new Promise((resolve) => window.setTimeout(resolve, 200))
+    }
+    return null
+  }
+
   setDeviceToken(token: string | null) {
     writeStoredDeviceToken(token)
     const cleaned = (token || "").trim()

@@ -20,6 +20,7 @@ import { useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { DesktopDaemonClient } from "@/api/client"
 import { RemoteAccessPanel } from "@/components/RemoteAccessPanel"
+import { ResizeHandle, useResizablePane } from "@/components/ui/resize-handle"
 import { SegmentedControl } from "@/components/ui/segmented-control"
 import { SelectMenu } from "@/components/ui/select-menu"
 import { Switch } from "@/components/ui/switch"
@@ -103,6 +104,7 @@ export function SettingsView({
 
   const isRemoteSectionActive = activeId === REMOTE_ACCESS_SECTION_ID
   const isDoctorSectionActive = activeId === DOCTOR_SECTION_ID
+  const railPane = useResizablePane("ai4j:pane:settings-rail", 208, 176, 320)
   const activeSection: SettingsSectionDescriptor | undefined =
     isRemoteSectionActive || isDoctorSectionActive
       ? undefined
@@ -291,8 +293,11 @@ export function SettingsView({
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-[#FAFAFB] sm:flex-row dark:bg-[#0C0C0E]">
-      {/* Settings Section Sidebar (Horizontal scrollable tabs on mobile <640px, vertical rail on sm+) */}
-      <div className="shrink-0 border-b border-zinc-200/75 bg-white/70 p-2.5 sm:w-52 sm:border-r sm:border-b-0 sm:p-3 dark:border-white/[0.07] dark:bg-[#111113]">
+      {/* Settings Section Sidebar (Horizontal scrollable tabs on mobile <640px, resizable vertical rail on sm+) */}
+      <div
+        style={{ ["--settings-rail-w" as string]: `${railPane.size}px` }}
+        className="shrink-0 border-b border-zinc-200/75 bg-white/70 p-2.5 sm:w-[var(--settings-rail-w)] sm:border-r sm:border-b-0 sm:p-3 dark:border-white/[0.07] dark:bg-[#111113]"
+      >
         <div className="flex items-center gap-1 overflow-x-auto sm:block sm:space-y-0.5">
           {sections.map((s) => (
             <button
@@ -362,6 +367,15 @@ export function SettingsView({
           </button>
         </div>
       </div>
+      <ResizeHandle
+        edge="grow-right"
+        currentSize={railPane.size}
+        minSize={176}
+        maxSize={320}
+        onResize={railPane.setSize}
+        onReset={railPane.resetSize}
+        className="hidden sm:block"
+      />
 
       {/* Active Section Panel */}
       <div className="min-w-0 flex-1 overflow-y-auto px-4 py-5 sm:px-8 sm:py-6">

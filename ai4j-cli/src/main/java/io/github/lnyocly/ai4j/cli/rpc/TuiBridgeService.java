@@ -3738,8 +3738,24 @@ public class TuiBridgeService implements Closeable {
                     }
                 }
 
-                // Emit cache-preserving Context-Delta entries (Time-context, Mode-delta, Plugin-delta, Skill-delta, Mcp-delta)
+                // Seed workspace skills already baked into the static System Prompt so Turn 1 Skill-delta never duplicates them.
+                seedBaselineSystemSkillsFromWorkspace();
+
+                // Emit cache-preserving Context-Delta entries (Time-context, Mode-delta, Plugin-delta, Skill-delta, Mcp-delta,
+                // Memory-context across ALL modes, and Harness-context in harness mode)
                 // instead of mutating the static System Prompt or top-level tools on every turn.
+                String memoryExcerpt = null;
+                try {
+                    memoryExcerpt = dualScopeMemoryService.buildSessionContextExcerpt(8000);
+                } catch (Exception ignored) {
+                }
+                String harnessWarmup = null;
+                if ("harness".equalsIgnoreCase(modeForTurn)) {
+                    try {
+                        harnessWarmup = harnessControlPlane.buildCompactContextWarmup(harnessOrchestrator.listRuntimeInstances());
+                    } catch (Exception ignored) {
+                    }
+                }
                 TrajectoryLedger.PreparedContextDeltas deltas = trajectoryLedger.prepareTurnContextDeltas(
                         turnNumber,
                         null,
@@ -3747,7 +3763,9 @@ public class TuiBridgeService implements Closeable {
                         pluginManager.listActiveToolNames(),
                         discoverAvailableSkills(),
                         buildWorkspaceMcpServerList(),
-                        activeMcpToolMode
+                        activeMcpToolMode,
+                        memoryExcerpt,
+                        harnessWarmup
                 );
                 for (Map<String, Object> ctxEntry : deltas.entries) {
                     emitEvent("trajectory.entry", ctxEntry);
@@ -3853,7 +3871,7 @@ public class TuiBridgeService implements Closeable {
                 if (!isBlank(sid)) {
                     int preTurnMemCount = resolveCodingSessionMemoryCount(s);
                     try {
-                        turnCheckpointService.captureBeforeTurn(
+                        turnCheckpointService.captureBeforeTurnAsync(
                                 sid,
                                 turnId,
                                 displayInput,
@@ -5224,6 +5242,29 @@ public class TuiBridgeService implements Closeable {
         cachedSkills = fresh;
         cachedSkillsAtMs = now;
         return fresh;
+    }
+
+    private void seedBaselineSystemSkillsFromWorkspace() {
+        try {
+            CodingCliAgentFactory.PreparedCodingAgent agentRef;
+            synchronized (stateLock) {
+                agentRef = preparedAgent;
+            }
+            io.github.lnyocly.ai4j.coding.workspace.WorkspaceContext wsCtx = null;
+            if (agentRef != null && agentRef.getAgent() != null) {
+                wsCtx = agentRef.getAgent().getWorkspaceContext();
+            }
+            if (wsCtx != null && wsCtx.getAvailableSkills() != null && !wsCtx.getAvailableSkills().isEmpty()) {
+                java.util.Set<String> names = new java.util.LinkedHashSet<String>();
+                for (io.github.lnyocly.ai4j.coding.skill.CodingSkillDescriptor s : wsCtx.getAvailableSkills()) {
+                    if (s != null && !isBlank(s.getName())) {
+                        names.add(s.getName().trim());
+                    }
+                }
+                trajectoryLedger.seedBaselineSkills(names);
+            }
+        } catch (Exception ignored) {
+        }
     }
 
     private List<Map<String, Object>> parsePromptAttachments(ObjectNode params) {

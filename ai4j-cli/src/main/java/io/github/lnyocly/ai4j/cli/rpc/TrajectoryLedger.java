@@ -62,6 +62,8 @@ final class TrajectoryLedger {
     private static final int MAX_ENTRIES = 1000;
     private static final int MAX_PREVIEW_CHARS = 8000;
     private static final int MAX_INLINE_URI_CHARS = 1024;
+    private static final int MAX_SKILL_DESC_CHARS = 120;
+    private static final DateTimeFormatter COMPACT_TIME_FMT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm XXX");
 
     private final Object lock = new Object();
     private final List<Map<String, Object>> entries = new ArrayList<Map<String, Object>>();
@@ -73,9 +75,13 @@ final class TrajectoryLedger {
     private int requestCounter = 0;
     private long lastModelVisibleMs = 0L;
     private String lastMode = null;
+    private String lastBaseMode = null;
+    private boolean lastPlanActive = false;
     private Set<String> lastPluginTools = new LinkedHashSet<String>();
     private Set<String> lastSkillNames = new LinkedHashSet<String>();
     private Map<String, String> lastMcpServerStates = new LinkedHashMap<String, String>();
+    private String lastMemoryExcerpt = "";
+    private String lastHarnessWarmup = "";
     private long totalOutputChars = 0L;
     private long totalGenerationMs = 0L;
     private long totalModelDurationMs = 0L;
@@ -223,9 +229,13 @@ final class TrajectoryLedger {
             requestCounter = 0;
             lastModelVisibleMs = 0L;
             lastMode = null;
+            lastBaseMode = null;
+            lastPlanActive = false;
             lastPluginTools = new LinkedHashSet<String>();
             lastSkillNames = new LinkedHashSet<String>();
             lastMcpServerStates = new LinkedHashMap<String, String>();
+            lastMemoryExcerpt = "";
+            lastHarnessWarmup = "";
             totalOutputChars = 0L;
             totalGenerationMs = 0L;
             totalModelDurationMs = 0L;
@@ -301,9 +311,13 @@ final class TrajectoryLedger {
             requestCounter = 0;
             lastModelVisibleMs = 0L;
             lastMode = null;
+            lastBaseMode = null;
+            lastPlanActive = false;
             lastPluginTools = new LinkedHashSet<String>();
             lastSkillNames = new LinkedHashSet<String>();
             lastMcpServerStates = new LinkedHashMap<String, String>();
+            lastMemoryExcerpt = "";
+            lastHarnessWarmup = "";
             totalOutputChars = 0L;
             totalGenerationMs = 0L;
             totalModelDurationMs = 0L;
@@ -493,12 +507,31 @@ final class TrajectoryLedger {
         }
     }
 
+    /**
+     * Seeds skills already embedded in the immutable static System Prompt so Turn 1
+     * {@code Skill-delta} never duplicates them.
+     */
+    void seedBaselineSkills(Set<String> baselineSkillNames) {
+        if (baselineSkillNames == null || baselineSkillNames.isEmpty()) {
+            return;
+        }
+        synchronized (lock) {
+            if (turnCounter == 0 && lastSkillNames.isEmpty()) {
+                for (String name : baselineSkillNames) {
+                    if (name != null && !name.trim().isEmpty()) {
+                        lastSkillNames.add(name.trim());
+                    }
+                }
+            }
+        }
+    }
+
     PreparedContextDeltas prepareTurnContextDeltas(int turnNumber,
                                                    String turnId,
                                                    String activeMode,
                                                    List<String> activePluginTools,
                                                    List<Map<String, Object>> availableSkills) {
-        return prepareTurnContextDeltas(turnNumber, turnId, activeMode, activePluginTools, availableSkills, null, "gateway");
+        return prepareTurnContextDeltas(turnNumber, turnId, activeMode, activePluginTools, availableSkills, null, "gateway", null, null);
     }
 
     PreparedContextDeltas prepareTurnContextDeltas(int turnNumber,
@@ -508,59 +541,86 @@ final class TrajectoryLedger {
                                                    List<Map<String, Object>> availableSkills,
                                                    List<Map<String, Object>> mcpServers,
                                                    String mcpToolMode) {
+        return prepareTurnContextDeltas(turnNumber, turnId, activeMode, activePluginTools, availableSkills, mcpServers, mcpToolMode, null, null);
+    }
+
+    PreparedContextDeltas prepareTurnContextDeltas(int turnNumber,
+                                                   String turnId,
+                                                   String activeMode,
+                                                   List<String> activePluginTools,
+                                                   List<Map<String, Object>> availableSkills,
+                                                   List<Map<String, Object>> mcpServers,
+                                                   String mcpToolMode,
+                                                   String memoryExcerpt,
+                                                   String harnessWarmup) {
         List<Map<String, Object>> created = new ArrayList<Map<String, Object>>();
         StringBuilder modelPrefix = new StringBuilder();
         long now = System.currentTimeMillis();
 
         synchronized (lock) {
-            // 1. Time-context (keeps static system prompt immutable for maximum KV prefix cache hit)
+            // 1. Time-context (minute-precision append-only timestamp; keeps static System Prompt 100% KV-cacheable)
             ZonedDateTime zdt = ZonedDateTime.now(ZoneId.systemDefault());
-            String isoTime = zdt.format(DateTimeFormatter.ISO_OFFSET_DATE_TIME) + "[" + zdt.getZone().getId() + "]";
-            String elapsedNote = lastModelVisibleMs > 0L
-                    ? " Elapsed since the preceding model-visible message: " + formatElapsed(now - lastModelVisibleMs) + "."
+            String isoTime = zdt.format(COMPACT_TIME_FMT) + " [" + zdt.getZone().getId() + "]";
+            String elapsedNote = lastModelVisibleMs > 0L && (now - lastModelVisibleMs) >= 60_000L
+                    ? " (+" + formatElapsed(now - lastModelVisibleMs) + " since last turn)"
                     : "";
-            String timeText = "Time sampled while preparing turn " + turnNumber + ", step 1: " + isoTime
-                    + ". Interpret otherwise unqualified dates and times in this zone." + elapsedNote;
+            String timeText = "Current local time: " + isoTime + elapsedNote + ".";
             Map<String, Object> timeEntry = recordContextInjectionLocked(
                     turnNumber, 1, turnId, "Time-context", timeText, Collections.<String, Object>singletonMap("isoTime", isoTime)
             );
             created.add(timeEntry);
             modelPrefix.append("<context source=\"Time-context\">").append(timeText).append("</context>\n");
 
-            // 2. Mode-delta (only injected when mode changes or enters plan/creator)
-            String normalizedMode = activeMode == null ? "build" : activeMode;
-            if (!normalizedMode.equals(lastMode)) {
-                lastMode = normalizedMode;
-                if ("plan".equals(normalizedMode)) {
-                    String msg = "Mode switched to PLAN (read-only analysis: inspect workspace and present a plan without destructive edits).";
-                    created.add(recordContextInjectionLocked(turnNumber, 1, turnId, "Mode-delta", msg,
-                            Collections.<String, Object>singletonMap("mode", normalizedMode)));
-                    modelPrefix.append("<context source=\"Mode-delta\">").append(msg).append("</context>\n");
-                } else if ("minimal".equals(normalizedMode)) {
-                    String msg = "Mode switched to MINIMAL (2 atomic core tools only: bash & apply_patch; low-overhead execution).";
-                    created.add(recordContextInjectionLocked(turnNumber, 1, turnId, "Mode-delta", msg,
-                            Collections.<String, Object>singletonMap("mode", normalizedMode)));
-                    modelPrefix.append("<context source=\"Mode-delta\">").append(msg).append("</context>\n");
-                } else if ("ptc".equals(normalizedMode)) {
-                    String msg = "Mode switched to PTC (Programmatic Tool Calling): use `run_code` (Python/JS) with pre-imported `tools.call(name, args)` and `tools.call_many(...)` to batch-orchestrate tools in one turn and print only concise summaries.";
-                    created.add(recordContextInjectionLocked(turnNumber, 1, turnId, "Mode-delta", msg,
-                            Collections.<String, Object>singletonMap("mode", normalizedMode)));
-                    modelPrefix.append("<context source=\"Mode-delta\">").append(msg).append("</context>\n");
-                } else if ("harness".equals(normalizedMode)) {
-                    String msg = "Mode switched to HARNESS CEO (Durable Control Plane): 8 Harness 2.0 ledger tools + 5 CEO orchestration tools (`harness_goal_manage`, `harness_subagent_run`, `harness_team_run`, `harness_dispatch_worker`, `harness_dispatch_reviewer`) enabled alongside workspace & PTC tools. Strictly separates SubAgent vs Team/Squad vs Dispatched Worker (SDK/ACP/A2A runtimes). Closeout profile defaults to `standard` (clean CEO/reviewer closeout without mandatory manual signing; switchable to `strict` for digest-pinned human consent). Load `/harness-ceo` via `skill({\"name\":\"harness-ceo\"})` when orchestrating multi-step work.";
-                    created.add(recordContextInjectionLocked(turnNumber, 1, turnId, "Mode-delta", msg,
-                            Collections.<String, Object>singletonMap("mode", normalizedMode)));
-                    modelPrefix.append("<context source=\"Mode-delta\">").append(msg).append("</context>\n");
-                } else if ("creator".equals(normalizedMode)) {
-                    String msg = "Mode switched to CREATOR (Self-Extending Cordis Plugin Authoring): use `plugin_create_and_load` to write, live-compile Java 8 `Ai4jExtension` (`manifest()` + `apply(ExtensionContext)`), OpenTUI sidebar TSX slots, Skills, or slash commands into `~/.ai4j/plugins/<id>/`.";
-                    created.add(recordContextInjectionLocked(turnNumber, 1, turnId, "Mode-delta", msg,
-                            Collections.<String, Object>singletonMap("mode", normalizedMode)));
-                    modelPrefix.append("<context source=\"Mode-delta\">").append(msg).append("</context>\n");
-                } else if (turnNumber > 1) {
-                    String msg = "Mode switched to BUILD (full file editing and tool execution enabled).";
-                    created.add(recordContextInjectionLocked(turnNumber, 1, turnId, "Mode-delta", msg,
-                            Collections.<String, Object>singletonMap("mode", normalizedMode)));
-                    modelPrefix.append("<context source=\"Mode-delta\">").append(msg).append("</context>\n");
+            // 2. Mode-delta (parses composite "<baseMode>+plan" accurately without mutating static System Prompt!)
+            String rawMode = activeMode == null ? "standard" : activeMode.trim().toLowerCase(java.util.Locale.ROOT);
+            boolean planActive = "plan".equals(rawMode) || rawMode.endsWith("+plan");
+            String baseMode = "plan".equals(rawMode)
+                    ? "standard"
+                    : (rawMode.endsWith("+plan") ? rawMode.substring(0, rawMode.length() - 5) : rawMode);
+            if ("build".equals(baseMode) || baseMode.isEmpty()) {
+                baseMode = "standard";
+            }
+            String canonicalModeKey = baseMode + (planActive ? "+plan" : "");
+            if (!canonicalModeKey.equals(lastMode)) {
+                boolean baseChanged = !baseMode.equals(lastBaseMode);
+                boolean planChanged = planActive != lastPlanActive;
+                StringBuilder modeDeltaMsg = new StringBuilder();
+
+                if (baseChanged) {
+                    if ("minimal".equals(baseMode)) {
+                        modeDeltaMsg.append("Mode switched to MINIMAL (2 atomic core tools only: bash & read_image; low-overhead execution).");
+                    } else if ("ptc".equals(baseMode)) {
+                        modeDeltaMsg.append("Mode switched to PTC (Programmatic Tool Calling): use `run_code` (Python/JS) with pre-imported `tools.call(name, args)` and `tools.call_many(...)` to batch-orchestrate tools in one turn and print only concise summaries.");
+                    } else if ("harness".equals(baseMode)) {
+                        modeDeltaMsg.append("Mode switched to HARNESS CEO (Durable Control Plane): 8 Harness 2.0 ledger tools + CEO orchestration tools (`harness_team_run`, `harness_dispatch_worker`, `harness_worker_wait`, `harness_worktree_merge`, `harness_dispatch_reviewer`) enabled alongside workspace & PTC tools. Closeout profile defaults to `standard` (switchable to `strict`). Load `/harness-ceo` via `skill({\"name\":\"harness-ceo\"})` when orchestrating multi-step work.");
+                    } else if ("creator".equals(baseMode)) {
+                        modeDeltaMsg.append("Mode switched to CREATOR (Self-Extending Cordis Plugin Authoring): use `plugin_create_and_load` to write, live-compile Java 8 `Ai4jExtension` (`manifest()` + `apply(ExtensionContext)`), TUI/GUI slots, Skills, or slash commands into `~/.ai4j/plugins/<id>/`.");
+                    } else if (turnNumber > 1 && lastBaseMode != null) {
+                        modeDeltaMsg.append("Mode switched to STANDARD (full daily engineering & research toolkit enabled).");
+                    }
+                }
+                if (planChanged) {
+                    if (modeDeltaMsg.length() > 0) {
+                        modeDeltaMsg.append("\n");
+                    }
+                    if (planActive) {
+                        modeDeltaMsg.append("Plan Mode ENABLED (read-only analysis, KV prefix cache preserved): do NOT perform mutating file edits or shell writes while Plan Mode is active. Inspect files, search, and synthesize a clear implementation plan, then call `exit_plan_mode(summary=..., plan=...)` to request user approval before executing.");
+                    } else if (turnNumber > 1) {
+                        modeDeltaMsg.append("Plan Mode EXITED: full file editing and tool execution enabled.");
+                    }
+                }
+
+                lastMode = canonicalModeKey;
+                lastBaseMode = baseMode;
+                lastPlanActive = planActive;
+
+                if (modeDeltaMsg.length() > 0) {
+                    Map<String, Object> modeMeta = new LinkedHashMap<String, Object>();
+                    modeMeta.put("mode", canonicalModeKey);
+                    modeMeta.put("baseMode", baseMode);
+                    modeMeta.put("planActive", Boolean.valueOf(planActive));
+                    created.add(recordContextInjectionLocked(turnNumber, 1, turnId, "Mode-delta", modeDeltaMsg.toString(), modeMeta));
+                    modelPrefix.append("<context source=\"Mode-delta\">").append(modeDeltaMsg).append("</context>\n");
                 }
             }
 
@@ -587,7 +647,7 @@ final class TrajectoryLedger {
                 modelPrefix.append("<context source=\"Plugin-delta\">").append(deltaText).append("</context>\n");
             }
 
-            // 4. Skill-delta (lightweight index only — full SKILL.md loaded on demand via `skill(name)` tool!)
+            // 4. Skill-delta (compact 1-line index only; deduplicated against static System Prompt skills)
             Set<String> currentSkillNames = new LinkedHashSet<String>();
             Map<String, String> skillDescs = new LinkedHashMap<String, String>();
             if (availableSkills != null) {
@@ -608,8 +668,8 @@ final class TrajectoryLedger {
                 for (String s : addedSkills) {
                     sb.append("\n+ ").append(s);
                     String d = skillDescs.get(s);
-                    if (d != null && !d.isEmpty()) {
-                        sb.append(": ").append(d);
+                    if (d != null && !d.trim().isEmpty()) {
+                        sb.append(": ").append(clipOneLine(d, MAX_SKILL_DESC_CHARS));
                     }
                 }
                 for (String s : removedSkills) {
@@ -675,6 +735,26 @@ final class TrajectoryLedger {
                     created.add(recordContextInjectionLocked(turnNumber, 1, turnId, "Mcp-delta", sb.toString(), raw));
                     modelPrefix.append("<context source=\"Mcp-delta\">\n").append(sb).append("\n</context>\n");
                 }
+            }
+
+            // 6. Memory-context (Dual-Scope MEMORY.md injected across ALL modes as append-only delta!)
+            String normalizedMemory = memoryExcerpt == null ? "" : memoryExcerpt.trim();
+            if (!normalizedMemory.isEmpty() && !normalizedMemory.equals(lastMemoryExcerpt)) {
+                lastMemoryExcerpt = normalizedMemory;
+                Map<String, Object> memMeta = new LinkedHashMap<String, Object>();
+                memMeta.put("chars", Integer.valueOf(normalizedMemory.length()));
+                created.add(recordContextInjectionLocked(turnNumber, 1, turnId, "Memory-context", normalizedMemory, memMeta));
+                modelPrefix.append("<context source=\"Memory-context\">\n").append(normalizedMemory).append("\n</context>\n");
+            }
+
+            // 7. Harness-context (Active tasks/runtime warmup injected as append-only delta instead of mutating System Prompt!)
+            String normalizedHarness = harnessWarmup == null ? "" : harnessWarmup.trim();
+            if (!normalizedHarness.isEmpty() && !normalizedHarness.equals(lastHarnessWarmup)) {
+                lastHarnessWarmup = normalizedHarness;
+                Map<String, Object> hMeta = new LinkedHashMap<String, Object>();
+                hMeta.put("chars", Integer.valueOf(normalizedHarness.length()));
+                created.add(recordContextInjectionLocked(turnNumber, 1, turnId, "Harness-context", normalizedHarness, hMeta));
+                modelPrefix.append("<context source=\"Harness-context\">\n").append(normalizedHarness).append("\n</context>\n");
             }
 
             lastModelVisibleMs = now;

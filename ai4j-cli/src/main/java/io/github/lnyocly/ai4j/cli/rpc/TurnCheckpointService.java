@@ -184,6 +184,76 @@ final class TurnCheckpointService {
         }
     }
 
+    private final java.util.concurrent.ExecutorService asyncSnapshotExecutor =
+            java.util.concurrent.Executors.newSingleThreadExecutor(new java.util.concurrent.ThreadFactory() {
+                @Override
+                public Thread newThread(Runnable r) {
+                    Thread t = new Thread(r, "ai4j-turn-checkpoint");
+                    t.setDaemon(true);
+                    return t;
+                }
+            });
+
+    /**
+     * Non-blocking variant used on the live turn-start hot path so Shadow-Git hashing on large
+     * repositories never delays first-token latency. Registers the turn metadata synchronously
+     * and computes the Shadow-Git tree snapshot asynchronously in the background.
+     */
+    public void captureBeforeTurnAsync(final String sessionId,
+                                       final String turnId,
+                                       final String userText,
+                                       final List<Map<String, Object>> attachments,
+                                       final int memoryMessageCount,
+                                       final int trajectorySeq) {
+        if (isBlank(sessionId) || isBlank(turnId)) {
+            return;
+        }
+        final Path backupDir = getCheckpointsDir(sessionId).resolve("backups").resolve(sanitizeSegment(turnId));
+        final long now = System.currentTimeMillis();
+        synchronized (lock) {
+            clearRedoStack(sessionId);
+            List<TurnCheckpoint> existing = loadCheckpointsLocked(sessionId);
+            TurnCheckpoint cp = new TurnCheckpoint();
+            cp.turnId = turnId;
+            cp.index = existing.size();
+            cp.userText = userText == null ? "" : userText;
+            cp.attachments = copyAttachments(attachments);
+            cp.memoryMessageCount = Math.max(0, memoryMessageCount);
+            cp.trajectorySeq = Math.max(0, trajectorySeq);
+            cp.treeSha = null;
+            cp.backupDir = backupDir.toString();
+            cp.engine = ENGINE_FILE_BACKUP;
+            cp.timestampMs = now;
+            cp.fileCount = 0;
+            existing.add(cp);
+            saveCheckpointsLocked(sessionId, existing);
+        }
+        asyncSnapshotExecutor.submit(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    Files.createDirectories(backupDir);
+                    ShadowGitCapture gitCapture = shadowGitEnabled ? tryCaptureShadowGit(sessionId) : null;
+                    synchronized (lock) {
+                        List<TurnCheckpoint> list = loadCheckpointsLocked(sessionId);
+                        for (TurnCheckpoint item : list) {
+                            if (turnId.equals(item.turnId)) {
+                                if (gitCapture != null) {
+                                    item.engine = ENGINE_SHADOW_GIT;
+                                    item.treeSha = gitCapture.treeSha;
+                                    item.fileCount = gitCapture.fileCount;
+                                    saveCheckpointsLocked(sessionId, list);
+                                }
+                                break;
+                            }
+                        }
+                    }
+                } catch (IOException | RuntimeException ignored) {
+                }
+            }
+        });
+    }
+
     /**
      * Records a persisted pre-edit backup of a workspace file before a mutating tool edits it.
      * Ensures deterministic reverse-apply restore even in incremental file-backup mode.
@@ -813,10 +883,30 @@ final class TurnCheckpointService {
                 + ".git\n"
                 + "node_modules/\n"
                 + "target/\n"
+                + "dist/\n"
+                + "build/\n"
+                + "out/\n"
+                + ".next/\n"
+                + "runtime/\n"
+                + ".gradle/\n"
+                + ".venv/\n"
+                + "venv/\n"
+                + "__pycache__/\n"
+                + "harness/\n"
                 + ".harness/\n"
                 + ".worktrees/\n"
                 + ".ai4j/cache/\n"
-                + ".ai4j/sessions/\n";
+                + ".ai4j/sessions/\n"
+                + "*.jar\n"
+                + "*.war\n"
+                + "*.exe\n"
+                + "*.dll\n"
+                + "*.so\n"
+                + "*.dylib\n"
+                + "*.zip\n"
+                + "*.class\n"
+                + "*.rlib\n"
+                + "*.pdb\n";
         Files.write(excludeFile, excludes.getBytes(StandardCharsets.UTF_8));
         return true;
     }

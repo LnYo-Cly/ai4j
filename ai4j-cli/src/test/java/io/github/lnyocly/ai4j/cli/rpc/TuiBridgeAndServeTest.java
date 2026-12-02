@@ -359,6 +359,41 @@ public class TuiBridgeAndServeTest {
         assertEquals(1, d2.entries.size());
         assertEquals("Time-context", d2.entries.get(0).get("source"));
 
+        // 5. Composite "<mode>+plan" parses accurately (Plan Mode ENABLED / EXITED), Memory-context injects once across all modes,
+        // and seedBaselineSkills prevents duplicating skills already baked into the static System Prompt.
+        TrajectoryLedger kvLedger = new TrajectoryLedger();
+        kvLedger.seedBaselineSkills(Collections.singleton("demo-review"));
+        int kvTurn1 = kvLedger.nextTurnNumber();
+        TrajectoryLedger.PreparedContextDeltas kv1 = kvLedger.prepareTurnContextDeltas(
+                kvTurn1,
+                "kv1",
+                "standard+plan",
+                Collections.<String>emptyList(),
+                Collections.<Map<String, Object>>singletonList(Collections.<String, Object>singletonMap("name", "demo-review")),
+                null,
+                "gateway",
+                "# Project Memory\n- Always keep Java 8 compatibility",
+                null
+        );
+        assertTrue("Plan mode composite must emit Plan Mode ENABLED", kv1.modelContextPrefix.contains("Plan Mode ENABLED"));
+        assertTrue("Memory-context must inject in standard mode", kv1.modelContextPrefix.contains("Memory-context"));
+        assertTrue("Seeded baseline skill must NOT duplicate in Turn 1 Skill-delta", !kv1.modelContextPrefix.contains("Skill-delta"));
+
+        int kvTurn2 = kvLedger.nextTurnNumber();
+        TrajectoryLedger.PreparedContextDeltas kv2 = kvLedger.prepareTurnContextDeltas(
+                kvTurn2,
+                "kv2",
+                "standard",
+                Collections.<String>emptyList(),
+                Collections.<Map<String, Object>>singletonList(Collections.<String, Object>singletonMap("name", "demo-review")),
+                null,
+                "gateway",
+                "# Project Memory\n- Always keep Java 8 compatibility",
+                null
+        );
+        assertTrue("Leaving plan mode must emit Plan Mode EXITED", kv2.modelContextPrefix.contains("Plan Mode EXITED"));
+        assertTrue("Unchanged memory must NOT re-inject on Turn 2", !kv2.modelContextPrefix.contains("Memory-context"));
+
         Map<String, Object> payload = ledger.buildTrajectoryPayload(4000, 128000);
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> entries = (List<Map<String, Object>>) payload.get("entries");

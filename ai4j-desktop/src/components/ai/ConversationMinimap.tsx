@@ -231,7 +231,7 @@ export function ConversationMinimap({
       }
     }
 
-    if (normalizedBoundaries.length === 0 && turnPairs.length < 2) return []
+    if (normalizedBoundaries.length === 0 && turnPairs.length < 1) return []
 
     const result: RailNode[] = []
     let cursor = 0
@@ -281,8 +281,7 @@ export function ConversationMinimap({
     [hovered, nodes],
   )
 
-  const hasCompactedGroup = nodes.some((n) => n.kind === "group" && n.isCompacted)
-  if (nodes.length === 0 || (!hasCompactedGroup && nodes.length < 2)) return null
+  if (nodes.length === 0) return null
 
   const handleNodeEnter = (nodeKey: string, btnEl: HTMLButtonElement) => {
     clearLeaveTimer()
@@ -303,9 +302,9 @@ export function ConversationMinimap({
       ref={railRef}
       onMouseLeave={scheduleClose}
       aria-label="对话轮次导航导览"
-      className="pointer-events-auto absolute top-1/2 left-2 z-20 hidden max-h-[72%] w-6 -translate-y-1/2 flex-col items-center lg:flex"
+      className="pointer-events-auto absolute top-1/2 left-2.5 z-20 hidden max-h-[72%] w-6 -translate-y-1/2 flex-col items-center md:flex"
     >
-      <div className="flex max-h-full w-full flex-col items-center gap-0.5 overflow-y-auto py-1.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div className="flex max-h-full w-full flex-col items-center gap-1 overflow-y-auto py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {nodes.map((node) => {
           const isHovered = hovered?.nodeKey === node.key
           const isActive =
@@ -316,6 +315,7 @@ export function ConversationMinimap({
           const isLatest = node.kind !== "group" && node.isLatest
           const isCompactedPill = node.kind === "group" && Boolean(node.isCompacted)
           const isPill = node.kind === "steered" || node.kind === "group"
+          const isDotHighlight = !isPill && (isActive || (isLatest && !activeTurnId))
 
           const primaryTurn = node.kind === "group" ? node.turns[0] : node.pair
           const ariaLabel =
@@ -334,13 +334,19 @@ export function ConversationMinimap({
               onClick={() => onJumpToTurn(primaryTurn.id, primaryTurn.index)}
               className={cn(
                 "group flex w-6 shrink-0 items-center justify-center focus:outline-none cursor-pointer",
-                isPill ? "h-5" : "h-3.5",
+                isPill ? "h-5" : isDotHighlight ? "h-3.5" : "h-3.5",
               )}
             >
               <span
                 className={cn(
                   "rounded-full transition-all duration-150",
-                  isCompactedPill ? "h-[16px] w-[5px]" : isPill ? "h-[14px] w-[5px]" : "h-[6px] w-[6px]",
+                  isCompactedPill
+                    ? "h-[16px] w-[4px]"
+                    : isPill
+                      ? "h-[14px] w-[4px]"
+                      : isDotHighlight
+                        ? "h-[6px] w-[6px]"
+                        : "h-[10px] w-[3px]",
                   hasError
                     ? isActive || isHovered
                       ? "bg-rose-500 ring-2 ring-rose-300/70 dark:bg-rose-400 dark:ring-rose-500/40"
@@ -349,11 +355,11 @@ export function ConversationMinimap({
                       ? isActive || isHovered
                         ? "bg-teal-600 ring-2 ring-teal-300/70 dark:bg-teal-400 dark:ring-teal-500/40"
                         : "bg-teal-500/70 group-hover:bg-teal-600 dark:bg-teal-400/75 dark:group-hover:bg-teal-300"
-                      : isLatest && !isActive && !isHovered
-                        ? "bg-zinc-900 dark:bg-white"
-                        : isActive || isHovered
-                          ? "bg-zinc-700 ring-2 ring-zinc-300/65 dark:bg-zinc-200 dark:ring-zinc-600/70"
-                          : "bg-zinc-300 group-hover:bg-zinc-500 dark:bg-zinc-600 dark:group-hover:bg-zinc-400",
+                      : isDotHighlight
+                        ? "bg-zinc-800 ring-2 ring-zinc-300/60 dark:bg-zinc-100 dark:ring-zinc-600/60"
+                        : isHovered
+                          ? "bg-zinc-600 dark:bg-zinc-300"
+                          : "bg-zinc-300/85 group-hover:bg-zinc-500 dark:bg-zinc-600/85 dark:group-hover:bg-zinc-400",
                 )}
               />
             </button>

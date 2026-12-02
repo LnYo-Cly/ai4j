@@ -1,0 +1,260 @@
+#!/usr/bin/env node
+/**
+ * AI4J SDK Anti-Corruption & Agent-Friendly Code Health Guard
+ *
+ * Enforces:
+ * 1. File-size ceilings for all new files (TS/TSX <= 600 lines, Java main <= 800 lines)
+ * 2. Strict Ratchet Baseline for grandfathered large files (can shrink, NEVER grow!)
+ * 3. Frontend layering boundaries (`src/lib` & `src/api` cannot import `@/components` or `@/App`)
+ * 4. Hygiene rules (no hardcoded developer local paths, no hardcoded API secrets, no console.log spam)
+ *
+ * Usage:
+ *   node scripts/check-code-health.mjs                  # Verify (CI / pre-commit gate)
+ *   node scripts/check-code-health.mjs --update-baseline # Ratchet baseline downward after refactors
+ */
+
+import fs from "node:fs"
+import path from "node:path"
+import { fileURLToPath } from "node:url"
+
+const __filename = fileURLToPath(import.meta.url)
+const __dirname = path.dirname(__filename)
+const REPO_ROOT = path.resolve(__dirname, "..")
+const BASELINE_PATH = path.join(__dirname, "code-health-baseline.json")
+
+const ARGS = new Set(process.argv.slice(2))
+const UPDATE_BASELINE = ARGS.has("--update-baseline")
+const ALLOW_RAISE = ARGS.has("--allow-raise")
+const IS_GH = process.env.GITHUB_ACTIONS === "true"
+
+const LIMITS = {
+  ts: 600,
+  java: 800,
+}
+
+const SKIP_DIRS = new Set([
+  ".git",
+  ".harness",
+  ".worktrees",
+  "harness",
+  "node_modules",
+  "target",
+  "dist",
+  "build",
+  "runtime",
+  ".docusaurus",
+  "docs-site",
+  "ai4j-flowgram-webapp-demo",
+  "archify",
+])
+
+const SECRET_PATTERNS = [
+  { name: "OpenAI/Anthropic-like key", re: /\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{24,}\b/ },
+  { name: "Google API key", re: /\bAIza[0-9A-Za-z_-]{30,}\b/ },
+  { name: "GitHub PAT", re: /\b(?:ghp|gho|ghu|ghs)_[A-Za-z0-9]{30,}\b/ },
+  { name: "Slack token", re: /\bxox[baprs]-[A-Za-z0-9-]{20,}\b/ },
+]
+
+const LOCAL_PATH_PATTERNS = [
+  { name: "Windows developer home path", re: /[A-Za-z]:\\Users\\[^\\/\s"']+\\/ },
+  { name: "Hardcoded local repo path", re: /[A-Za-z]:\\My_Project\\/ },
+]
+
+function walkFiles(dir, out = []) {
+  if (!fs.existsSync(dir)) return out
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (SKIP_DIRS.has(entry.name)) continue
+    const full = path.join(dir, entry.name)
+    if (entry.isDirectory()) {
+      walkFiles(full, out)
+    } else if (entry.isFile()) {
+      out.push(full)
+    }
+  }
+  return out
+}
+
+function toRel(fullPath) {
+  return path.relative(REPO_ROOT, fullPath).replace(/\\/g, "/")
+}
+
+function countLines(content) {
+  if (!content) return 0
+  return content.split(/\r?\n/).length
+}
+
+function loadBaseline() {
+  if (!fs.existsSync(BASELINE_PATH)) {
+    return { version: 1, limits: LIMITS, files: {} }
+  }
+  return JSON.parse(fs.readFileSync(BASELINE_PATH, "utf8"))
+}
+
+function emitError(file, message) {
+  if (IS_GH) {
+    console.error(`::error file=${file}::${message}`)
+  } else {
+    console.error(`  [FAIL] ${file}: ${message}`)
+  }
+}
+
+function emitNotice(file, message) {
+  if (IS_GH) {
+    console.log(`::notice file=${file}::${message}`)
+  } else {
+    console.log(`  [TIP]  ${file}: ${message}`)
+  }
+}
+
+function main() {
+  const baseline = loadBaseline()
+  const baselineFiles = baseline.files || {}
+  const violations = []
+  const ratchetTips = []
+  const currentLargeFiles = {}
+
+  const allFiles = walkFiles(REPO_ROOT)
+  let checkedTs = 0
+  let checkedJava = 0
+
+  for (const fullPath of allFiles) {
+    const rel = toRel(fullPath)
+    const isDesktopTs =
+      (rel.startsWith("ai4j-desktop/src/") || rel.startsWith("ai4j-tui/src/")) &&
+      (rel.endsWith(".ts") || rel.endsWith(".tsx")) &&
+      !rel.endsWith(".d.ts")
+    const isJavaMain = rel.includes("/src/main/java/") && rel.endsWith(".java")
+
+    if (!isDesktopTs && !isJavaMain) continue
+
+    const content = fs.readFileSync(fullPath, "utf8")
+    const lines = countLines(content)
+    const limit = isDesktopTs ? LIMITS.ts : LIMITS.java
+
+    if (isDesktopTs) checkedTs++
+    if (isJavaMain) checkedJava++
+
+    // 1. File-size ceiling & ratchet check
+    if (lines > limit) {
+      currentLargeFiles[rel] = lines
+      const allowed = baselineFiles[rel]
+      if (allowed === undefined) {
+        violations.push({
+          file: rel,
+          message: `New/unlisted file has ${lines} lines (limit ${limit}). Split into smaller focused modules for human & AI agent maintainability.`,
+        })
+      } else if (lines > allowed) {
+        violations.push({
+          file: rel,
+          message: `Grandfathered file grew from ${allowed} -> ${lines} lines (+${lines - allowed}). Ratchet rule forbids growing large files; extract new logic into a separate module.`,
+        })
+      } else if (allowed - lines >= 20) {
+        ratchetTips.push({
+          file: rel,
+          message: `Shrank from ${allowed} -> ${lines} lines (-${allowed - lines})! Run \`node scripts/check-code-health.mjs --update-baseline\` to lock in the lower ceiling.`,
+        })
+      }
+    } else if (baselineFiles[rel] !== undefined) {
+      ratchetTips.push({
+        file: rel,
+        message: `Now ${lines} lines (under ${limit} limit)! Run \`--update-baseline\` to graduate it off the legacy list.`,
+      })
+    }
+
+    // 2. Frontend layering boundary guard: src/lib & src/api must never import UI components or App
+    if (
+      rel.startsWith("ai4j-desktop/src/lib/") ||
+      rel.startsWith("ai4j-desktop/src/api/")
+    ) {
+      const badImport = /from\s+["'](?:@\/components\/|@\/App|\.\.\/components\/|\.\.\/App)/.exec(
+        content,
+      )
+      if (badImport) {
+        violations.push({
+          file: rel,
+          message: `Layering violation: pure \`lib/\` or \`api/\` module must not import UI components (${badImport[0]}).`,
+        })
+      }
+    }
+
+    // 3. No console.log spam in desktop UI production code
+    if (rel.startsWith("ai4j-desktop/src/")) {
+      const logMatch = /\bconsole\.log\s*\(/.exec(content)
+      if (logMatch) {
+        violations.push({
+          file: rel,
+          message: `Avoid \`console.log()\` in production UI code; use toast/UI telemetry or \`console.warn/error\`.`,
+        })
+      }
+    }
+
+    // 4. Hardcoded secret & local developer path hygiene
+    for (const pat of SECRET_PATTERNS) {
+      if (pat.re.test(content)) {
+        violations.push({
+          file: rel,
+          message: `Potential hardcoded secret detected (${pat.name}). Move credentials to env vars or local config.`,
+        })
+      }
+    }
+    for (const pat of LOCAL_PATH_PATTERNS) {
+      if (pat.re.test(content)) {
+        violations.push({
+          file: rel,
+          message: `Hardcoded local developer path detected (${pat.name}). Use relative paths or runtime home directory APIs.`,
+        })
+      }
+    }
+  }
+
+  if (UPDATE_BASELINE) {
+    const nextFiles = {}
+    const sortedKeys = Object.keys(currentLargeFiles).sort()
+    for (const key of sortedKeys) {
+      const cur = currentLargeFiles[key]
+      const prev = baselineFiles[key]
+      if (!ALLOW_RAISE && prev !== undefined && cur > prev) {
+        console.error(
+          `Refusing to raise baseline for ${key} (${prev} -> ${cur}). Pass --allow-raise only if explicitly justified.`,
+        )
+        process.exit(1)
+      }
+      nextFiles[key] = cur
+    }
+    const nextBaseline = {
+      version: 1,
+      description:
+        "Ratchet baseline for legacy large files. Files may shrink or be removed, NEVER grow. New files must stay <= limits.",
+      limits: LIMITS,
+      files: nextFiles,
+    }
+    fs.writeFileSync(BASELINE_PATH, JSON.stringify(nextBaseline, null, 2) + "\n", "utf8")
+    console.log(
+      `[code-health] Updated ${toRel(BASELINE_PATH)} (${sortedKeys.length} tracked legacy files; checked ${checkedTs} TS/TSX + ${checkedJava} Java main files).`,
+    )
+    return
+  }
+
+  console.log(
+    `[code-health] Checked ${checkedTs} TS/TSX files (limit <= ${LIMITS.ts}) and ${checkedJava} Java main files (limit <= ${LIMITS.java}).`,
+  )
+
+  if (ratchetTips.length > 0) {
+    console.log(`\nRatchet opportunities (${ratchetTips.length}):`)
+    for (const tip of ratchetTips) {
+      emitNotice(tip.file, tip.message)
+    }
+  }
+
+  if (violations.length > 0) {
+    console.error(`\nCode health check FAILED with ${violations.length} violation(s):`)
+    for (const v of violations) {
+      emitError(v.file, v.message)
+    }
+    process.exit(1)
+  }
+
+  console.log(`[code-health] PASS (0 violations, ${Object.keys(baselineFiles).length} ratcheted legacy files locked).`)
+}
+
+main()

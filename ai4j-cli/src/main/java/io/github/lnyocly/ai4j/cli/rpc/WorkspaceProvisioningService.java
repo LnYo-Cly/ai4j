@@ -128,13 +128,43 @@ final class WorkspaceProvisioningService {
     WorkspaceRecord registerLocal(Path dir, String customName) {
         Path normalized = dir.toAbsolutePath().normalize();
         String key = normalized.toString();
+        long now = System.currentTimeMillis();
         WorkspaceRecord rec = new WorkspaceRecord();
         rec.path = key;
         rec.name = trimToNull(customName) != null ? customName.trim() : folderDisplayName(normalized);
         rec.kind = KIND_PROJECT;
         rec.sourceType = SOURCE_LOCAL;
-        rec.createdAt = System.currentTimeMillis();
+        rec.createdAt = now;
+        rec.lastOpenedAt = now;
         return putRecord(rec);
+    }
+
+    /**
+     * Persists {@code lastOpenedAt} for a workspace so desktop/CLI startup restores the user's
+     * most recently used workspace instead of falling back to an arbitrary path.
+     * Rate-limited to avoid excessive disk writes during rapid polling.
+     */
+    void touchLastOpened(Path dir) {
+        if (dir == null) {
+            return;
+        }
+        Path normalized = dir.toAbsolutePath().normalize();
+        String key = canonicalKey(normalized.toString());
+        if (key == null) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        synchronized (lock) {
+            WorkspaceRecord rec = records.get(key);
+            if (rec == null) {
+                return;
+            }
+            if (rec.lastOpenedAt > 0L && (now - rec.lastOpenedAt) < 15_000L) {
+                return;
+            }
+            rec.lastOpenedAt = now;
+            saveRegistryLocked();
+        }
     }
 
     void removeRecord(String pathKey) {
@@ -1512,6 +1542,7 @@ final class WorkspaceProvisioningService {
         String branch;
         int fileCount;
         long createdAt;
+        long lastOpenedAt;
         SshConfig ssh;
 
         WorkspaceRecord copy() {
@@ -1524,6 +1555,7 @@ final class WorkspaceProvisioningService {
             c.branch = this.branch;
             c.fileCount = this.fileCount;
             c.createdAt = this.createdAt;
+            c.lastOpenedAt = this.lastOpenedAt;
             c.ssh = this.ssh == null ? null : this.ssh.copy();
             return c;
         }
@@ -1538,6 +1570,7 @@ final class WorkspaceProvisioningService {
             if (branch != null) m.put("branch", branch);
             if (fileCount > 0) m.put("fileCount", Integer.valueOf(fileCount));
             if (createdAt > 0L) m.put("createdAt", Long.valueOf(createdAt));
+            if (lastOpenedAt > 0L) m.put("lastOpenedAt", Long.valueOf(lastOpenedAt));
             if (ssh != null) m.put("ssh", ssh.toMap());
             return m;
         }
@@ -1554,6 +1587,7 @@ final class WorkspaceProvisioningService {
             r.branch = trimToNull(CliJson.getString(obj, "branch"));
             r.fileCount = obj.has("fileCount") ? obj.get("fileCount").asInt(0) : 0;
             r.createdAt = obj.has("createdAt") ? obj.get("createdAt").asLong(0L) : 0L;
+            r.lastOpenedAt = obj.has("lastOpenedAt") ? obj.get("lastOpenedAt").asLong(0L) : 0L;
             JsonNode sshNode = obj.get("ssh");
             if (sshNode != null && sshNode.isObject()) {
                 r.ssh = SshConfig.fromJson((ObjectNode) sshNode);

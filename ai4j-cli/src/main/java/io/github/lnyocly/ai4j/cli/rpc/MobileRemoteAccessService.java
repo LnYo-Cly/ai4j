@@ -409,7 +409,9 @@ public final class MobileRemoteAccessService {
         }
         String trimmed = origin.trim();
         String lower = trimmed.toLowerCase(Locale.ROOT);
-        if ("tauri://localhost".equals(lower) || "https://tauri.localhost".equals(lower)) {
+        if ("tauri://localhost".equals(lower)
+                || "http://tauri.localhost".equals(lower)
+                || "https://tauri.localhost".equals(lower)) {
             return true;
         }
         try {

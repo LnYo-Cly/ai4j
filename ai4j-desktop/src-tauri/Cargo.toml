@@ -1,6 +1,6 @@
 [package]
 name = "ai4j-studio"
-version = "1.0.0"
+version = "0.1.0"
 description = "AI4J Studio — Zero-Dependency Java AI Workbench"
 authors = ["AI4J Contributors"]
 license = "Apache-2.0"
@@ -9,6 +9,10 @@ edition = "2021"
 [lib]
 name = "ai4j_studio_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

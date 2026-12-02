@@ -8,6 +8,7 @@ import {
   FileVideo,
   FolderOpen,
   Loader2,
+  MessagesSquare,
   MessageSquareQuote,
   PanelRight,
   Paperclip,
@@ -45,6 +46,14 @@ export interface SlashCmdItem {
   source: "builtin" | "plugin" | "skill" | "mcp"
   category?: "session" | "workflow" | "tools" | "plugin" | "skill" | "mcp"
   skillPath?: string
+}
+
+export interface SelectedSkillChip {
+  cmd: string
+  name: string
+  source: "skill" | "mcp"
+  desc?: string
+  path?: string
 }
 
 export interface MentionPopupItem {
@@ -258,13 +267,15 @@ export function ComposerPlusMenu({
   )
 }
 
-/** Unified Context Chip Tray inside Composer: @ Files / MCP + Quoted Snippets + Folded Pasted Texts + Rich Attachments */
+/** Unified Context Chip Tray inside Composer: / Skills + @ Files / MCP + Quoted Snippets + Folded Pasted Texts + Rich Attachments */
 export function ComposerContextTray({
+  selectedSkills = [],
   mentionedFiles,
   quotes,
   pastedTexts = [],
   attachments,
   onOpenFile,
+  onRemoveSkill,
   onRemoveMentionedFile,
   onRemoveQuote,
   onSendQuoteToSideQuestion,
@@ -272,11 +283,13 @@ export function ComposerContextTray({
   onRemoveAttachment,
   onPreviewImage,
 }: {
+  selectedSkills?: SelectedSkillChip[]
   mentionedFiles: string[]
   quotes: QuotedSnippet[]
   pastedTexts?: PastedTextChip[]
   attachments: TypedBlock[]
   onOpenFile?: (path: string) => void
+  onRemoveSkill?: (cmd: string) => void
   onRemoveMentionedFile: (path: string) => void
   onRemoveQuote: (id: string) => void
   onSendQuoteToSideQuestion?: (quote: QuotedSnippet) => void
@@ -289,6 +302,7 @@ export function ComposerContextTray({
   const [previewPastedId, setPreviewPastedId] = useState<string | null>(null)
 
   if (
+    selectedSkills.length === 0 &&
     mentionedFiles.length === 0 &&
     quotes.length === 0 &&
     pastedTexts.length === 0 &&
@@ -298,7 +312,53 @@ export function ComposerContextTray({
   }
 
   return (
-    <div className="mb-2 flex flex-wrap items-center gap-2 border-b border-zinc-100 pb-2.5 dark:border-zinc-800/80">
+    <div className="mb-2 flex flex-wrap items-center gap-1.5 border-b border-zinc-100 pb-2 dark:border-zinc-800/80">
+      {/* Selected / Skill & MCP Pills (clean inline chip style) */}
+      {selectedSkills.map((sk) => {
+        const isMcp = sk.source === "mcp"
+        return (
+          <div
+            key={`skill:${sk.cmd}`}
+            title={sk.desc ? `${sk.cmd} — ${sk.desc}` : sk.cmd}
+            className={cn(
+              "group inline-flex max-w-full items-center gap-1.5 rounded-md px-2 py-0.5 text-[12.5px] font-medium transition-colors",
+              isMcp
+                ? "bg-violet-100/80 text-violet-800 dark:bg-violet-500/20 dark:text-violet-200"
+                : "bg-zinc-200/75 text-zinc-900 dark:bg-zinc-700/80 dark:text-zinc-100",
+            )}
+          >
+            <button
+              type="button"
+              onClick={() => {
+                if (sk.path) onOpenFile?.(sk.path)
+              }}
+              className={cn(
+                "inline-flex min-w-0 items-center gap-1.5 text-left",
+                sk.path ? "cursor-pointer" : "cursor-default",
+              )}
+            >
+              {isMcp ? (
+                <Server className="h-3.5 w-3.5 shrink-0 text-violet-600 dark:text-violet-300" />
+              ) : (
+                <MessagesSquare className="h-3.5 w-3.5 shrink-0 text-zinc-500 dark:text-zinc-300" />
+              )}
+              <span className="truncate">{sk.name}</span>
+            </button>
+            {onRemoveSkill && (
+              <button
+                type="button"
+                onClick={() => onRemoveSkill(sk.cmd)}
+                title={t("common.remove", "移除")}
+                aria-label={t("common.remove", "移除")}
+                className="shrink-0 rounded p-0.5 text-zinc-400 transition-colors hover:bg-zinc-300/75 hover:text-zinc-800 dark:hover:bg-zinc-600 dark:hover:text-zinc-100 cursor-pointer"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            )}
+          </div>
+        )
+      })}
+
       {/* Mentioned @ Workspace Files & MCP Resources */}
       {mentionedFiles.map((filePath) => {
         const isMcp = filePath.startsWith("mcp:")

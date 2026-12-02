@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "AI4J Studio",
-  "version": "1.0.0",
+  "version": "0.1.0",
   "identifier": "io.github.lnyocly.ai4j.desktop",
   "build": {
     "beforeDevCommand": "bun run dev",
@@ -37,8 +37,9 @@
     }
   },
   "app": {
+    "withGlobalTauri": true,
     "security": {
-      "csp": "default-src 'self'; img-src 'self' data: blob: asset: http://asset.localhost https://asset.localhost http://127.0.0.1:* http://localhost:*; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self' http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:*"
+      "csp": "default-src 'self' tauri: http://tauri.localhost https://tauri.localhost; img-src 'self' data: blob: asset: tauri: http://tauri.localhost https://tauri.localhost http://asset.localhost https://asset.localhost http://127.0.0.1:* http://localhost:*; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self' tauri: http://tauri.localhost https://tauri.localhost http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:*"
     },
     "windows": [
       {

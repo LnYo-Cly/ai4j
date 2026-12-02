@@ -18,6 +18,7 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { splitContextInjections } from "@/components/ai/AgentBlocks"
 import { Badge } from "@/components/ui/badge"
+import { ResizeHandle, useResizablePane } from "@/components/ui/resize-handle"
 import { cn, formatDuration, formatTokens } from "@/lib/utils"
 import type { TrajectoryEntry } from "@/types"
 
@@ -321,6 +322,7 @@ export function TrajectoryView({ entries }: TrajectoryViewProps) {
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [inspectorTab, setInspectorTab] = useState<InspectorTab>("overview")
   const [inspectorOpen, setInspectorOpen] = useState(true)
+  const inspectorPane = useResizablePane("ai4j:pane:trajectory-inspector", 372, 280, 680)
   const [copiedJsonTab, setCopiedJsonTab] = useState<"raw" | "source" | null>(null)
   const rowRefs = useRef<Record<string, HTMLButtonElement | null>>({})
 
@@ -776,7 +778,19 @@ export function TrajectoryView({ entries }: TrajectoryViewProps) {
 
         {/* Right Inspector Drawer (Overview | Preview | Raw | Source) */}
         {inspectorOpen && selectedEntry && (
-          <aside className="flex w-[372px] shrink-0 flex-col border-l border-zinc-200/80 bg-white dark:border-zinc-800/80 dark:bg-[#111113]">
+          <>
+            <ResizeHandle
+              edge="grow-left"
+              currentSize={inspectorPane.size}
+              minSize={280}
+              maxSize={680}
+              onResize={inspectorPane.setSize}
+              onReset={inspectorPane.resetSize}
+            />
+            <aside
+              style={{ width: inspectorPane.size }}
+              className="flex shrink-0 flex-col border-l border-zinc-200/80 bg-white dark:border-zinc-800/80 dark:bg-[#111113]"
+            >
             {/* Drawer Header */}
             <div className="flex items-center justify-between px-4 pt-3.5 pb-2">
               <div className="flex items-center gap-2">
@@ -1136,6 +1150,7 @@ export function TrajectoryView({ entries }: TrajectoryViewProps) {
               )}
             </div>
           </aside>
+          </>
         )}
       </div>
     </div>
