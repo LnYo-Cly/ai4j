@@ -33,7 +33,7 @@
     "nanoid": "^5.0.9",
     "react": "^18",
     "react-dom": "^18",
-    "styled-components": "^5",
+    "styled-components": "^6",
     "classnames": "^2.5.1",
     "@flowgram.ai/runtime-interface": "1.0.9",
     "@flowgram.ai/free-layout-editor": "1.0.9",
