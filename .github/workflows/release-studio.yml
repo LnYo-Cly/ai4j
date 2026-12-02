@@ -151,10 +151,14 @@ jobs:
         include:
           - os: macos-latest
             platform: macos-arm64
+            tauri_args: ''
           - os: ubuntu-22.04
             platform: linux-x64
+            # linuxdeploy chokes on bundled JDK 25 shared libraries; ship native .deb + .rpm
+            tauri_args: '--bundles deb,rpm'
           - os: windows-latest
             platform: windows-x64
+            tauri_args: ''
 
     steps:
       - name: Checkout
@@ -228,6 +232,7 @@ jobs:
           APPIMAGE_EXTRACT_AND_RUN: '1'
         with:
           projectPath: ai4j-desktop
+          args: ${{ matrix.tauri_args }}
           includeUpdaterJson: false
 
       - name: Stage desktop installers and generate platform checksums (Unix)
