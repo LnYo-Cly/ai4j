@@ -65,7 +65,7 @@ export function parseFileRef(rawHref: string): ParsedFileRef {
 export function isLikelyFileHref(rawHref: string): boolean {
   const href = (rawHref || "").trim()
   if (!href) return false
-  if (/^(https?:|mailto:|tel:|mark:|cite:|#)/i.test(href)) return false
+  if (/^(https?:|mailto:|tel:|mark:|cite:|ghref:|#)/i.test(href)) return false
   if (/^file:\/\//i.test(href)) return true
   const withoutHash = href.split("#")[0]
   // Relative/absolute path with a file extension (e.g. `Foo.java`, `src/App.tsx`, `docs/README.md`)

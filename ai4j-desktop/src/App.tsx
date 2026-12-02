@@ -99,6 +99,7 @@ import {
   TurnImageGallery,
 } from "@/components/ai/DeliverableCard"
 import { extractTurnSources, SourcesBlock } from "@/components/ai/CitationBlocks"
+import { GitHubPreviewProvider } from "@/components/ai/GitHubRefCard"
 import { MarkdownRenderer } from "@/components/ai/MarkdownRenderer"
 import {
   extractSelectedTextInContainer,
@@ -4338,6 +4339,7 @@ export default function App() {
   )
 
   return (
+    <GitHubPreviewProvider client={client} workspace={activeWorkspacePath}>
     <SlotHocView
       registry={slotRegistry}
       slotId="app.shell"
@@ -6018,5 +6020,6 @@ export default function App() {
       />
     </div>
     </SlotHocView>
+    </GitHubPreviewProvider>
   )
 }
