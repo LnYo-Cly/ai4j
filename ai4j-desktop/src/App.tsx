@@ -745,6 +745,14 @@ export default function App() {
         return
       }
 
+      if (mod && !e.altKey && e.key === ",") {
+        e.preventDefault()
+        setCommandPaletteOpen(false)
+        setShortcutsModalOpen(false)
+        setNavPage("settings")
+        return
+      }
+
       if (mod && !e.altKey && e.key === "/") {
         e.preventDefault()
         setCommandPaletteOpen(false)
@@ -4459,7 +4467,7 @@ export default function App() {
         <Suspense
           fallback={
             <div className="flex flex-1 items-center justify-center text-[12.5px] text-zinc-400">
-              正在加载视图...
+              {t("common.loading")}
             </div>
           }
         >
@@ -4484,6 +4492,7 @@ export default function App() {
             onOpenModels={() => setNavPage("models")}
             onToast={showToast}
             autoCheckUpdateToken={updateCheckToken}
+            onConsumeUpdateCheckToken={() => setUpdateCheckToken(0)}
           />
         ) : navPage === "memory" ? (
           <MemoryView
@@ -4509,6 +4518,7 @@ export default function App() {
             onOpenCommandPalette={() => setCommandPaletteOpen(true)}
             onBackToChat={() => setNavPage("workbench")}
             onOpenModels={() => setNavPage("models")}
+            onOpenSettings={() => setNavPage("settings")}
             onSwitchWorkspace={handleSwitchWorkspace}
             onRefresh={refreshHarnessOverview}
             onSwitchNode={handleSwitchNode}

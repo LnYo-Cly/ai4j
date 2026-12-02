@@ -26,6 +26,7 @@ import { SegmentedControl } from "@/components/ui/segmented-control"
 import { SelectMenu } from "@/components/ui/select-menu"
 import { Switch } from "@/components/ui/switch"
 import { setAppLanguage, type AppLocale } from "@/i18n"
+import { localizeSettingsField, localizeSettingsSection } from "@/i18n/settingsSchema"
 import { cn } from "@/lib/utils"
 import type {
   DoctorExportResponse,
@@ -52,6 +53,7 @@ interface SettingsViewProps {
   onOpenModels: () => void
   onToast?: (message: string) => void
   autoCheckUpdateToken?: number
+  onConsumeUpdateCheckToken?: () => void
 }
 
 function SectionIcon({ icon }: { icon?: string }) {
@@ -73,6 +75,7 @@ export function SettingsView({
   onOpenModels,
   onToast,
   autoCheckUpdateToken = 0,
+  onConsumeUpdateCheckToken,
 }: SettingsViewProps) {
   const { t, i18n } = useTranslation()
   const activeLocale: AppLocale = i18n.language?.startsWith("en") ? "en" : "zh-CN"
@@ -103,8 +106,9 @@ export function SettingsView({
     if (autoCheckUpdateToken > 0) {
       setActiveId(ABOUT_SECTION_ID)
       setSearchQuery("")
+      onConsumeUpdateCheckToken?.()
     }
-  }, [autoCheckUpdateToken])
+  }, [autoCheckUpdateToken, onConsumeUpdateCheckToken])
 
   useEffect(() => {
     if (
@@ -310,32 +314,35 @@ export function SettingsView({
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-[#FAFAFB] sm:flex-row dark:bg-[#0C0C0E]">
+    <div className="flex min-h-0 flex-1 flex-col bg-[#FAFAFB] sm:flex-row dark:bg-[#0C0C0E]">
       {/* Settings Section Sidebar (Horizontal scrollable tabs on mobile <640px, resizable vertical rail on sm+) */}
       <div
         style={{ ["--settings-rail-w" as string]: `${railPane.size}px` }}
         className="shrink-0 border-b border-zinc-200/75 bg-white/70 p-2.5 sm:w-[var(--settings-rail-w)] sm:border-r sm:border-b-0 sm:p-3 dark:border-white/[0.07] dark:bg-[#111113]"
       >
         <div className="flex items-center gap-1 overflow-x-auto sm:block sm:space-y-0.5">
-          {sections.map((s) => (
-            <button
-              key={s.id}
-              type="button"
-              onClick={() => {
-                setActiveId(s.id)
-                setSearchQuery("")
-              }}
-              className={cn(
-                "flex shrink-0 items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[12.5px] transition-colors sm:w-full sm:gap-2.5 cursor-pointer",
-                !normalizedQuery && activeSection?.id === s.id
-                  ? "bg-zinc-100 font-medium text-zinc-900 dark:bg-white/[0.08] dark:text-zinc-100"
-                  : "text-zinc-500 hover:bg-zinc-100/60 hover:text-zinc-800 dark:text-zinc-400 dark:hover:bg-white/[0.04] dark:hover:text-zinc-200",
-              )}
-            >
-              <SectionIcon icon={s.icon} />
-              <span className="truncate">{s.title}</span>
-            </button>
-          ))}
+          {sections.map((s) => {
+            const locSec = localizeSettingsSection(activeLocale, s.id, s.title, s.description)
+            return (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => {
+                  setActiveId(s.id)
+                  setSearchQuery("")
+                }}
+                className={cn(
+                  "flex shrink-0 items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[12.5px] transition-colors sm:w-full sm:gap-2.5 cursor-pointer",
+                  !normalizedQuery && activeSection?.id === s.id
+                    ? "bg-zinc-100 font-medium text-zinc-900 dark:bg-white/[0.08] dark:text-zinc-100"
+                    : "text-zinc-500 hover:bg-zinc-100/60 hover:text-zinc-800 dark:text-zinc-400 dark:hover:bg-white/[0.04] dark:hover:text-zinc-200",
+                )}
+              >
+                <SectionIcon icon={s.icon} />
+                <span className="truncate">{locSec.title}</span>
+              </button>
+            )
+          })}
           <button
             type="button"
             onClick={() => {
@@ -614,10 +621,12 @@ export function SettingsView({
                 <div className="flex items-center justify-between px-1">
                   <div>
                     <h2 className="text-[15px] font-semibold text-zinc-900 dark:text-zinc-100">
-                      {activeSection.title}
+                      {localizeSettingsSection(activeLocale, activeSection.id, activeSection.title, activeSection.description).title}
                     </h2>
                     {activeSection.description && (
-                      <p className="mt-0.5 text-[12px] text-zinc-400">{activeSection.description}</p>
+                      <p className="mt-0.5 text-[12px] text-zinc-400">
+                        {localizeSettingsSection(activeLocale, activeSection.id, activeSection.title, activeSection.description).description}
+                      </p>
                     )}
                   </div>
                 </div>
@@ -633,21 +642,24 @@ export function SettingsView({
                 )}
 
                 <div className="rounded-2xl border border-zinc-200/80 bg-white divide-y divide-zinc-100 dark:border-white/[0.07] dark:bg-[#161619] dark:divide-white/[0.06]">
-                  {activeSection.fields.map((field) => (
-                    <div key={field.key} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 px-5 py-3.5">
-                      <div className="min-w-[180px] flex-1">
-                        <div className="text-[13px] font-medium text-zinc-800 dark:text-zinc-100">
-                          {field.label}
-                        </div>
-                        {field.description && (
-                          <div className="mt-0.5 text-[11.5px] leading-relaxed text-zinc-400">
-                            {field.description}
+                  {activeSection.fields.map((field) => {
+                    const locField = localizeSettingsField(activeLocale, activeSection.id, field.key, field.label, field.description)
+                    return (
+                      <div key={field.key} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 px-5 py-3.5">
+                        <div className="min-w-[180px] flex-1">
+                          <div className="text-[13px] font-medium text-zinc-800 dark:text-zinc-100">
+                            {locField.label}
                           </div>
-                        )}
+                          {locField.description && (
+                            <div className="mt-0.5 text-[11.5px] leading-relaxed text-zinc-400">
+                              {locField.description}
+                            </div>
+                          )}
+                        </div>
+                        <div className="shrink-0">{renderField(activeSection, field)}</div>
                       </div>
-                      <div className="shrink-0">{renderField(activeSection, field)}</div>
-                    </div>
-                  ))}
+                    )
+                  })}
                 </div>
               </>
             )}

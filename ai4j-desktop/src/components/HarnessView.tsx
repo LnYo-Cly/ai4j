@@ -16,6 +16,7 @@ import {
   RefreshCw,
   Search,
   Server,
+  Settings,
   ShieldCheck,
   Sparkles,
   Sun,
@@ -34,6 +35,7 @@ import {
   HarnessProvidersTab,
 } from "@/components/control-plane/HarnessRuntimeTabs"
 import { ResizeHandle, useResizablePane } from "@/components/ui/resize-handle"
+import { handleTitlebarMouseDown, isMacPlatform, isTauriDesktop, WindowControls } from "@/components/WindowControls"
 import {
   HarnessPresetsTab,
   HarnessSystemTab,
@@ -82,6 +84,7 @@ export interface HarnessViewProps {
   onOpenCommandPalette?: () => void
   onBackToChat?: () => void
   onOpenModels?: () => void
+  onOpenSettings?: () => void
   onSwitchWorkspace?: (workspacePath: string) => Promise<void> | void
   onRefresh: () => Promise<void> | void
   onSwitchNode: (node: RemoteNodeConnection) => Promise<void> | void
@@ -147,6 +150,7 @@ export function HarnessView({
   onOpenCommandPalette,
   onBackToChat,
   onOpenModels,
+  onOpenSettings,
   onSwitchWorkspace,
   onRefresh,
   onSwitchNode,
@@ -364,7 +368,14 @@ export function HarnessView({
         className="flex shrink-0 flex-col border-r border-zinc-200/85 bg-[#F7F8FA] dark:border-zinc-800/85 dark:bg-[#111113]"
       >
         {/* Top Back to Chat + Workspace Dropdown */}
-        <div className="space-y-2 border-b border-zinc-200/80 p-3 dark:border-zinc-800/80">
+        <div
+          data-tauri-drag-region
+          onMouseDown={handleTitlebarMouseDown}
+          className={cn(
+            "space-y-2 border-b border-zinc-200/80 p-3 select-none dark:border-zinc-800/80",
+            isTauriDesktop() && isMacPlatform() && "pt-8",
+          )}
+        >
           <button
             type="button"
             onClick={() => (onBackToChat ? onBackToChat() : onSwitchToHarnessChat())}
@@ -415,57 +426,29 @@ export function HarnessView({
             </DropdownMenuContent>
           </DropdownMenu>
 
-          {/* HA CLI / Builtin Indicator & Quick Switch */}
-          {overview?.haAvailable ? (
+          {/* Built-in Harness Engine Default (only surface legacy HA CLI indicator if explicitly opted in) */}
+          {isHaCli ? (
             <div className="flex items-center justify-between gap-1.5 px-0.5">
-              <Tip content={t("harness.cliConnectedTip", { ver: overview.haVersion || "" })}>
-                <span className="inline-flex items-center gap-1 font-mono text-[10.5px] text-zinc-500 dark:text-zinc-400">
-                  <span className="h-1.5 w-1.5 rounded-full bg-blue-500" />
-                  <span>v{overview.haVersion || "0.1"}</span>
-                </span>
-              </Tip>
-              <div className="inline-flex items-center rounded-lg bg-zinc-200/70 p-0.5 text-[10.5px] dark:bg-zinc-800">
-                <button
-                  type="button"
-                  disabled={busyAction === "sw-ha"}
-                  onClick={() =>
-                    void runAction(
-                      "sw-ha",
-                      async () => {
-                        await client.setHarnessBackend("ha-cli")
-                      },
-                      t("harness.switchedHaCli"),
-                    )
-                  }
-                  className={cn(
-                    "rounded px-1.5 py-0.5 transition-colors cursor-pointer",
-                    isHaCli ? "bg-white font-medium text-blue-600 shadow-2xs dark:bg-zinc-700" : "text-zinc-500",
-                  )}
-                >
-                  HA CLI
-                </button>
-                <button
-                  type="button"
-                  disabled={busyAction === "sw-builtin"}
-                  onClick={() =>
-                    void runAction(
-                      "sw-builtin",
-                      async () => {
-                        await client.setHarnessBackend("builtin")
-                      },
-                      t("harness.switchedBuiltin"),
-                    )
-                  }
-                  className={cn(
-                    "rounded px-1.5 py-0.5 transition-colors cursor-pointer",
-                    !isHaCli
-                      ? "bg-white font-medium text-zinc-900 shadow-2xs dark:bg-zinc-700 dark:text-zinc-100"
-                      : "text-zinc-500",
-                  )}
-                >
-                  {t("harness.runtime.builtinBadge")}
-                </button>
-              </div>
+              <span className="inline-flex items-center gap-1 font-mono text-[10.5px] text-amber-600 dark:text-amber-400">
+                <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+                <span>HA CLI (Legacy)</span>
+              </span>
+              <button
+                type="button"
+                disabled={busyAction === "sw-builtin"}
+                onClick={() =>
+                  void runAction(
+                    "sw-builtin",
+                    async () => {
+                      await client.setHarnessBackend("builtin")
+                    },
+                    t("harness.switchedBuiltin"),
+                  )
+                }
+                className="rounded px-1.5 py-0.5 text-[10.5px] font-medium text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-500/15 cursor-pointer"
+              >
+                {t("harness.runtime.builtinBadge")}
+              </button>
             </div>
           ) : (
             <div className="px-1 font-mono text-[10.5px] text-zinc-400">{t("harness.builtinLedger")}</div>
@@ -558,6 +541,18 @@ export function HarnessView({
             </button>
           </Tip>
           <div className="flex shrink-0 items-center gap-0.5">
+            {onOpenSettings && (
+              <Tip content={t("sidebar.settings")}>
+                <button
+                  type="button"
+                  onClick={onOpenSettings}
+                  aria-label={t("sidebar.settings")}
+                  className="rounded-lg p-1.5 text-zinc-400 hover:bg-white hover:text-zinc-800 dark:hover:bg-zinc-800 dark:hover:text-zinc-100 cursor-pointer"
+                >
+                  <Settings className="h-3.5 w-3.5" />
+                </button>
+              </Tip>
+            )}
             <Tip content={t("common.switchLanguage")}>
               <button
                 type="button"
@@ -596,7 +591,11 @@ export function HarnessView({
       {/* Right Full-Width Harness Page Viewport */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-white dark:bg-[#0C0C0E]">
         {/* Slim Contextual Page Header */}
-        <header className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-zinc-200/80 bg-white px-6 dark:border-zinc-800/80 dark:bg-[#0C0C0E]">
+        <header
+          data-tauri-drag-region
+          onMouseDown={handleTitlebarMouseDown}
+          className="flex h-12 shrink-0 select-none items-center justify-between gap-3 border-b border-zinc-200/80 bg-white px-6 dark:border-zinc-800/80 dark:bg-[#0C0C0E]"
+        >
           <div className="flex min-w-0 items-baseline gap-2.5">
             <h1 className="truncate text-[14.5px] font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
               {pageTitle}
@@ -640,6 +639,7 @@ export function HarnessView({
                 <span>{t("harness.generateBrief")}</span>
               </Button>
             )}
+            <WindowControls />
           </div>
         </header>
 

@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
+use tauri::{AppHandle, Manager, RunEvent, State, WindowEvent};
 
 mod updater;
 
@@ -662,54 +662,50 @@ fn restart_daemon(
     state.restart(&app)
 }
 
+#[tauri::command]
+fn window_minimize(window: tauri::WebviewWindow) -> Result<(), String> {
+    window.minimize().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn window_toggle_maximize(window: tauri::WebviewWindow) -> Result<bool, String> {
+    let currently_max = window.is_maximized().map_err(|e| e.to_string())?;
+    if currently_max {
+        window.unmaximize().map_err(|e| e.to_string())?;
+        Ok(false)
+    } else {
+        window.maximize().map_err(|e| e.to_string())?;
+        Ok(true)
+    }
+}
+
+#[tauri::command]
+fn window_is_maximized(window: tauri::WebviewWindow) -> Result<bool, String> {
+    window.is_maximized().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn window_close(window: tauri::WebviewWindow) -> Result<(), String> {
+    window.close().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn window_start_dragging(window: tauri::WebviewWindow) -> Result<(), String> {
+    window.start_dragging().map_err(|e| e.to_string())
+}
+
 fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
-    let show_item = MenuItem::with_id(app, "show", "显示 AI4J Studio", true, None::<&str>)?;
-    let update_item = MenuItem::with_id(app, "check_update", "检查更新...", true, None::<&str>)?;
-    let logs_item = MenuItem::with_id(app, "open_logs", "打开日志目录", true, None::<&str>)?;
-    let restart_item = MenuItem::with_id(
-        app,
-        "restart",
-        "重启本地引擎",
-        true,
-        None::<&str>,
-    )?;
+    let show_item = MenuItem::with_id(app, "show", "打开 AI4J Studio", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
     let quit_item = MenuItem::with_id(app, "quit", "退出 AI4J Studio", true, None::<&str>)?;
-    let menu = Menu::with_items(
-        app,
-        &[
-            &show_item,
-            &update_item,
-            &logs_item,
-            &restart_item,
-            &sep,
-            &quit_item,
-        ],
-    )?;
+    let menu = Menu::with_items(app, &[&show_item, &sep, &quit_item])?;
 
     let mut tray_builder = TrayIconBuilder::with_id("ai4j-studio-tray")
-        .tooltip("AI4J Studio — 本地引擎运行中")
+        .tooltip("AI4J Studio")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "show" => focus_main_window(app),
-            "check_update" => {
-                focus_main_window(app);
-                let _ = app.emit("studio://check-update", ());
-            }
-            "open_logs" => {
-                let _ = updater::open_logs_dir();
-            }
-            "restart" => {
-                let app_clone = app.clone();
-                std::thread::spawn(move || {
-                    if let Some(state) = app_clone.try_state::<DaemonProcessState>() {
-                        if let Err(err) = state.restart(&app_clone) {
-                            eprintln!("[ai4j-studio] Failed to restart local engine: {}", err);
-                        }
-                    }
-                });
-            }
             "quit" => {
                 QUITTING.store(true, Ordering::SeqCst);
                 if let Some(state) = app.try_state::<DaemonProcessState>() {
@@ -750,6 +746,11 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_daemon_info,
             restart_daemon,
+            window_minimize,
+            window_toggle_maximize,
+            window_is_maximized,
+            window_close,
+            window_start_dragging,
             updater::check_app_update,
             updater::open_external_url,
             updater::open_logs_dir
@@ -763,6 +764,12 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            #[cfg(not(target_os = "macos"))]
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.set_decorations(false);
+                let _ = window.set_shadow(true);
+            }
+
             setup_tray(app)?;
 
             let app_handle = app.handle().clone();

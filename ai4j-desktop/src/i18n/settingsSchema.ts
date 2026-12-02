@@ -1,0 +1,204 @@
+import type { AppLocale } from "@/i18n"
+
+interface FieldI18n {
+  label: string
+  description?: string
+}
+
+interface SectionI18n {
+  title: string
+  description?: string
+  fields: Record<string, FieldI18n>
+}
+
+const EN_SETTINGS_SCHEMA: Record<string, SectionI18n> = {
+  general: {
+    title: "General & Interface",
+    description: "Appearance, reasoning collapse density, and workspace layout",
+    fields: {
+      theme: { label: "Theme", description: "Choose light or dark interface style" },
+      chatProcessMode: {
+        label: "Process Collapse Density",
+        description: "Control how tool calls and thinking blocks display in chat",
+      },
+      transcriptWidthPercent: {
+        label: "Transcript Width (%)",
+        description: "Centered reading column width percentage (50–90)",
+      },
+      autoOpenRightbar: {
+        label: "Auto-Open Workspace Dock",
+        description: "Automatically expand the right files/preview/tasks dock on session open",
+      },
+    },
+  },
+  agent: {
+    title: "Agent & Context",
+    description: "Default preset, output pruning, context compaction, and automatic retries",
+    fields: {
+      defaultPreset: { label: "Default Preset", description: "Default agent preset for new sessions" },
+      retryEnabled: {
+        label: "Auto-Retry & Reconnect",
+        description: "Automatically retry with exponential backoff on 429, 5xx, or network hiccups",
+      },
+      maxRetries: {
+        label: "Max Auto Retries",
+        description: "Maximum automatic retries per model request (default 4)",
+      },
+      retryInitialDelayMs: {
+        label: "Initial Retry Backoff (ms)",
+        description: "Wait time before first retry before exponential backoff",
+      },
+      retryMaxDelayMs: {
+        label: "Max Retry Backoff (ms)",
+        description: "Upper bound in milliseconds between retry attempts (default 15000)",
+      },
+      retryMidStream: {
+        label: "Mid-Stream Reconnect",
+        description: "Automatically reset and retry if streaming drops before any tool call",
+      },
+      teamCollaborationEnabled: {
+        label: "Enable Agent Teams",
+        description: "Allow dispatching subagents and multi-agent collaboration tools",
+      },
+      toolPruneMaxChars: {
+        label: "Tool Output Prune Threshold (chars)",
+        description: "Spill long tool outputs to .ai4j/spill/ while keeping head and tail",
+      },
+      toolPruneHeadChars: {
+        label: "Prune Keep Head (chars)",
+        description: "Leading characters preserved when pruning (default 4096)",
+      },
+      toolPruneTailChars: {
+        label: "Prune Keep Tail (chars)",
+        description: "Trailing characters preserved when pruning (default 1024)",
+      },
+      autoCompactEnabled: {
+        label: "Auto-Compact Context",
+        description: "Automatically compact conversation history when context nears capacity",
+      },
+      autoCompactPercent: {
+        label: "Auto-Compact Threshold (%)",
+        description: "Context utilization percentage that triggers compaction",
+      },
+    },
+  },
+  harness: {
+    title: "Harness Governance & Closeout",
+    description: "Standard/strict closeout policy and independent reviewer settings",
+    fields: {
+      profile: {
+        label: "Closeout Policy",
+        description: "standard (default, no mandatory sign-off) or strict (requires explicit consent)",
+      },
+      autoReviewer: {
+        label: "Auto-Dispatch Independent Reviewer",
+        description: "Automatically invoke closeout-reviewer after worker submission",
+      },
+    },
+  },
+  shell: {
+    title: "Terminal & Shell",
+    description: "Choose the shell environment used by bash/command tools",
+    fields: {
+      profile: {
+        label: "Shell Profile",
+        description: "auto picks the best available shell, or choose git-bash / pwsh / cmd / wsl",
+      },
+    },
+  },
+  webSearch: {
+    title: "Web Search & Fetch",
+    description: "Prefer native model search and configure optional Tavily / SearXNG / Brave / Jina",
+    fields: {
+      searchEnabled: { label: "Enable Web Search", description: "Master switch for web_search tools" },
+      searchMode: {
+        label: "Search Priority Mode",
+        description: "auto (prefer native model search, fall back to client) / native / client / off",
+      },
+      searchProvider: {
+        label: "Client Search Provider",
+        description: "Backend used when native search is unavailable (auto: Tavily -> SearXNG -> Brave -> DuckDuckGo)",
+      },
+      fetchProvider: {
+        label: "Web Fetch Provider",
+        description: "builtin (direct HTML cleaning) / jina (r.jina.ai Markdown) / tavily (/extract)",
+      },
+      tavilyApiKey: { label: "Tavily API Key", description: "Optional; falls back to TAVILY_API_KEY" },
+      searxngUrl: { label: "SearXNG Base URL", description: "Self-hosted SearXNG URL; falls back to SEARXNG_URL" },
+      braveApiKey: { label: "Brave Search API Key", description: "Optional; falls back to BRAVE_API_KEY" },
+      customSearchUrl: { label: "Custom Search URL", description: "JSON endpoint supporting {query} placeholder" },
+      fetchTimeoutMs: { label: "Fetch Timeout (ms)", description: "Max HTTP wait time per fetch request" },
+      maxFetchChars: { label: "Max Fetch Length (chars)", description: "Maximum text characters returned per page" },
+    },
+  },
+  docParser: {
+    title: "Document Parser & MinerU",
+    description: "Parse PDF/Office files with MinerU OCR and automatic fallback to built-in parser",
+    fields: {
+      mineruEnabled: {
+        label: "Enable MinerU Parser",
+        description: "Prefer MinerU HTTP API for structured PDF/document Markdown extraction",
+      },
+      mineruEndpoint: {
+        label: "MinerU Endpoint",
+        description: "e.g. http://127.0.0.1:8000/parse or cloud MinerU API URL",
+      },
+      mineruApiKey: { label: "MinerU API Key", description: "Optional Bearer token for MinerU authentication" },
+    },
+  },
+  security: {
+    title: "Security & Privacy Redaction",
+    description: "Automatically mask API keys, tokens, and optional PII in tool outputs and logs",
+    fields: {
+      secretMaskEnabled: {
+        label: "Secret Redaction",
+        description: "Mask API keys, tokens, private keys, and passwords (keeping last 4 chars)",
+      },
+      piiMaskEnabled: {
+        label: "PII Redaction",
+        description: "Also mask phone numbers, IDs, emails, and bank card numbers (off by default)",
+      },
+    },
+  },
+  models: {
+    title: "Model Metadata & Pricing Sync",
+    description: "Sync context windows, capabilities, and pricing from models.dev every 24h",
+    fields: {
+      modelsDevSyncEnabled: {
+        label: "Enable models.dev Background Sync",
+        description: "Refresh model context limits, reasoning flags, and pricing via ETag every 24h",
+      },
+      modelsDevMirrorUrl: {
+        label: "models.dev Mirror URL",
+        description: "Defaults to https://models.dev/api.json; set a custom mirror if needed",
+      },
+    },
+  },
+}
+
+export function localizeSettingsSection(
+  locale: AppLocale,
+  sectionId: string,
+  fallbackTitle: string,
+  fallbackDescription?: string,
+): { title: string; description?: string } {
+  if (locale !== "en") return { title: fallbackTitle, description: fallbackDescription }
+  const hit = EN_SETTINGS_SCHEMA[sectionId]
+  return hit
+    ? { title: hit.title, description: hit.description ?? fallbackDescription }
+    : { title: fallbackTitle, description: fallbackDescription }
+}
+
+export function localizeSettingsField(
+  locale: AppLocale,
+  sectionId: string,
+  fieldKey: string,
+  fallbackLabel: string,
+  fallbackDescription?: string,
+): { label: string; description?: string } {
+  if (locale !== "en") return { label: fallbackLabel, description: fallbackDescription }
+  const hit = EN_SETTINGS_SCHEMA[sectionId]?.fields[fieldKey]
+  return hit
+    ? { label: hit.label, description: hit.description ?? fallbackDescription }
+    : { label: fallbackLabel, description: fallbackDescription }
+}

@@ -20,42 +20,159 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       java: ${{ steps.changed.outputs.java }}
+      full: ${{ steps.changed.outputs.full }}
+      affected_csv: ${{ steps.changed.outputs.affected_csv }}
+      quality_matrix: ${{ steps.changed.outputs.quality_matrix }}
+      cross_jdk_matrix: ${{ steps.changed.outputs.cross_jdk_matrix }}
+      run_check_size: ${{ steps.changed.outputs.run_check_size }}
+      run_starter_compat: ${{ steps.changed.outputs.run_starter_compat }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Detect Java regression surface
+      - name: Compute dependency-aware affected Java modules
         id: changed
         shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_SHA: ${{ github.sha }}
         run: |
-          if [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
-            echo "java=true" >> "$GITHUB_OUTPUT"
-            echo "Manual dispatch runs the full Java regression surface."
-            exit 0
-          fi
+          set -euo pipefail
+          python3 - <<'PYEOF'
+          import json, os, subprocess
 
-          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
-            BASE="${{ github.event.pull_request.base.sha }}"
-            HEAD="${{ github.event.pull_request.head.sha }}"
-          else
-            BASE="${{ github.event.before }}"
-            HEAD="${{ github.sha }}"
-            if [[ "$BASE" =~ ^0+$ ]]; then
-              BASE="$(git rev-list --max-parents=0 "$HEAD")"
-            fi
-          fi
+          ALL_MODULES = [
+              "ai4j-extension-api",
+              "ai4j-plugin-ask-user",
+              "ai4j",
+              "ai4j-mcp",
+              "ai4j-rag",
+              "ai4j-document-tika",
+              "ai4j-sandbox",
+              "ai4j-agent",
+              "ai4j-a2a",
+              "ai4j-plugin-colab",
+              "ai4j-plugin-codeact",
+              "ai4j-plugin-sandbox-docker",
+              "ai4j-plugin-redis",
+              "ai4j-testing",
+              "ai4j-harness",
+              "ai4j-ambient",
+              "ai4j-plugin-channel",
+              "ai4j-coding",
+              "ai4j-cli",
+              "ai4j-web",
+              "ai4j-spring-boot-starter",
+              "ai4j-flowgram-spring-boot-starter",
+              "ai4j-flowgram-demo",
+              "ai4j-bom",
+          ]
 
-          echo "Changed files between $BASE and $HEAD:"
-          CHANGED_FILES="$(git diff --name-only "$BASE" "$HEAD")"
-          printf '%s\n' "$CHANGED_FILES"
+          SHARDS = [
+              ("core", ["ai4j-extension-api", "ai4j-plugin-ask-user", "ai4j"]),
+              ("capabilities", ["ai4j-mcp", "ai4j-rag", "ai4j-document-tika", "ai4j-sandbox", "ai4j-a2a"]),
+              ("agent-plugins", ["ai4j-agent", "ai4j-plugin-colab", "ai4j-plugin-codeact", "ai4j-plugin-sandbox-docker", "ai4j-plugin-redis", "ai4j-testing"]),
+              ("harness-ambient-channel", ["ai4j-harness", "ai4j-ambient", "ai4j-plugin-channel"]),
+              ("shells-starters", ["ai4j-coding", "ai4j-cli", "ai4j-web", "ai4j-spring-boot-starter", "ai4j-flowgram-spring-boot-starter", "ai4j-flowgram-demo", "ai4j-bom"]),
+          ]
 
-          if printf '%s\n' "$CHANGED_FILES" | grep -Eq '^(pom\.xml|ai4j-extension-api/|ai4j-plugin-ask-user/|ai4j/|ai4j-mcp/|ai4j-rag/|ai4j-document-tika/|ai4j-sandbox/|ai4j-agent/|ai4j-a2a/|ai4j-plugin-colab/|ai4j-plugin-codeact/|ai4j-plugin-sandbox-docker/|ai4j-plugin-redis/|ai4j-testing/|ai4j-harness/|ai4j-ambient/|ai4j-plugin-channel/|ai4j-coding/|ai4j-cli/|ai4j-web/|ai4j-spring-boot-starter/|ai4j-flowgram-spring-boot-starter/|ai4j-flowgram-demo/|ai4j-bom/|\.github/workflows/java-regression\.yml$)'; then
-            echo "java=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "java=false" >> "$GITHUB_OUTPUT"
-          fi
+          # Direct reverse-dependency edges (module -> modules that depend on it)
+          DOWNSTREAM = {
+              "ai4j-extension-api": ["ai4j-plugin-ask-user", "ai4j-agent", "ai4j-coding", "ai4j-cli", "ai4j-spring-boot-starter"],
+              "ai4j-plugin-ask-user": ["ai4j-cli"],
+              "ai4j": [m for m in ALL_MODULES if m not in ("ai4j-extension-api", "ai4j-plugin-ask-user", "ai4j", "ai4j-bom")],
+              "ai4j-mcp": ["ai4j-agent", "ai4j-coding", "ai4j-cli", "ai4j-spring-boot-starter"],
+              "ai4j-rag": ["ai4j-document-tika", "ai4j-agent", "ai4j-cli", "ai4j-spring-boot-starter", "ai4j-flowgram-spring-boot-starter"],
+              "ai4j-sandbox": ["ai4j-agent", "ai4j-plugin-codeact", "ai4j-plugin-sandbox-docker", "ai4j-coding", "ai4j-cli"],
+              "ai4j-agent": ["ai4j-a2a", "ai4j-plugin-colab", "ai4j-plugin-codeact", "ai4j-plugin-sandbox-docker", "ai4j-plugin-redis", "ai4j-testing", "ai4j-harness", "ai4j-ambient", "ai4j-plugin-channel", "ai4j-coding", "ai4j-cli", "ai4j-web", "ai4j-spring-boot-starter", "ai4j-flowgram-spring-boot-starter"],
+              "ai4j-a2a": ["ai4j-cli"],
+              "ai4j-harness": ["ai4j-ambient", "ai4j-cli", "ai4j-web", "ai4j-spring-boot-starter"],
+              "ai4j-ambient": ["ai4j-cli"],
+              "ai4j-plugin-channel": ["ai4j-cli"],
+              "ai4j-coding": ["ai4j-cli"],
+              "ai4j-spring-boot-starter": ["ai4j-flowgram-spring-boot-starter", "ai4j-flowgram-demo"],
+              "ai4j-flowgram-spring-boot-starter": ["ai4j-flowgram-demo"],
+          }
+
+          NO_JDK21 = {"ai4j-spring-boot-starter", "ai4j-flowgram-spring-boot-starter", "ai4j-flowgram-demo", "ai4j-extension-api", "ai4j-plugin-ask-user"}
+          NO_CROSS_JDK = {"ai4j-bom", "ai4j-document-tika"}
+
+          event = os.environ["EVENT_NAME"]
+          full = False
+          directly_changed = set()
+
+          if event == "workflow_dispatch":
+              full = True
+          else:
+              if event == "pull_request":
+                  base, head = os.environ["PR_BASE"], os.environ["PR_HEAD"]
+              else:
+                  base, head = os.environ["PUSH_BEFORE"], os.environ["PUSH_SHA"]
+                  if not base or set(base) == {"0"}:
+                      base = subprocess.check_output(["git", "rev-list", "--max-parents=0", head], text=True).strip().splitlines()[0]
+              diff_out = subprocess.check_output(["git", "diff", "--name-only", base, head], text=True)
+              changed_files = [line.strip() for line in diff_out.splitlines() if line.strip()]
+              print("Changed files:", changed_files)
+              for f in changed_files:
+                  if f in ("pom.xml", ".github/workflows/java-regression.yml") or f.startswith("ai4j-bom/"):
+                      full = True
+                  else:
+                      top = f.split("/", 1)[0]
+                      if top in ALL_MODULES:
+                          directly_changed.add(top)
+
+          if full:
+              affected = set(ALL_MODULES)
+          else:
+              affected = set(directly_changed)
+              queue = list(directly_changed)
+              while queue:
+                  cur = queue.pop()
+                  for dep in DOWNSTREAM.get(cur, []):
+                      if dep not in affected:
+                          affected.add(dep)
+                          queue.append(dep)
+
+          ordered_affected = [m for m in ALL_MODULES if m in affected]
+          has_java = len(ordered_affected) > 0
+
+          quality_include = []
+          for shard_name, shard_mods in SHARDS:
+              hit = [m for m in shard_mods if m in affected]
+              if hit:
+                  quality_include.append({"shard": shard_name, "modules": ",".join(hit)})
+
+          # Cross-JDK (17/21) verification runs on PRs only for affected modules (JDK 8 already runs in quality-gates)
+          cross_jdk_include = []
+          if event == "pull_request" and has_java:
+              for m in ordered_affected:
+                  if m in NO_CROSS_JDK:
+                      continue
+                  cross_jdk_include.append({"module": m, "jdk": "17"})
+                  if m not in NO_JDK21:
+                      cross_jdk_include.append({"module": m, "jdk": "21"})
+
+          run_check_size = full or ("ai4j" in directly_changed)
+          run_starter_compat = full or ("ai4j-spring-boot-starter" in affected)
+
+          print(f"Affected modules ({len(ordered_affected)}): {ordered_affected}")
+          print(f"Quality shards ({len(quality_include)}): {[s['shard'] for s in quality_include]}")
+          print(f"Cross-JDK matrix legs: {len(cross_jdk_include)}, check-size={run_check_size}, starter-compat={run_starter_compat}")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"java={'true' if has_java else 'false'}\n")
+              out.write(f"full={'true' if full else 'false'}\n")
+              out.write(f"affected_csv={','.join(ordered_affected)}\n")
+              out.write(f"quality_matrix={json.dumps({'include': quality_include})}\n")
+              out.write(f"cross_jdk_matrix={json.dumps({'include': cross_jdk_include})}\n")
+              out.write(f"run_check_size={'true' if run_check_size else 'false'}\n")
+              out.write(f"run_starter_compat={'true' if run_starter_compat else 'false'}\n")
+          PYEOF
 
   package-smoke:
     name: package-smoke
@@ -75,10 +192,15 @@ jobs:
           java-version: '8'
           cache: maven
 
-      - name: Monorepo package smoke
-        run: mvn -B -ntp -T 1C -DskipTests package
+      - name: Package affected modules
+        run: |
+          if [[ "${{ needs.detect-java-changes.outputs.full }}" == "true" ]]; then
+            mvn -B -ntp -T 1C -DskipTests package
+          else
+            mvn -B -ntp -T 1C -pl "${{ needs.detect-java-changes.outputs.affected_csv }}" -am -DskipTests package
+          fi
 
-  # E3-E7: Quality gates run in 5 concurrent JDK 8 shards (animal-sniffer + jacoco + spotbugs + japicmp + surefire 3.x)
+  # E3-E7: Quality gates (JDK 8 tests + animal-sniffer + jacoco + spotbugs + japicmp) scoped to affected shards only
   quality-gates:
     name: quality-gates (${{ matrix.shard }})
     runs-on: ubuntu-latest
@@ -87,20 +209,8 @@ jobs:
     timeout-minutes: 25
     strategy:
       fail-fast: false
-      # Cap concurrent matrix legs to prevent Maven Central HTTP 429 burst throttling
-      max-parallel: 6
-      matrix:
-        include:
-          - shard: core
-            modules: ai4j-extension-api,ai4j-plugin-ask-user,ai4j
-          - shard: capabilities
-            modules: ai4j-mcp,ai4j-rag,ai4j-document-tika,ai4j-sandbox,ai4j-a2a
-          - shard: agent-plugins
-            modules: ai4j-agent,ai4j-plugin-colab,ai4j-plugin-codeact,ai4j-plugin-sandbox-docker,ai4j-plugin-redis,ai4j-testing
-          - shard: harness-ambient-channel
-            modules: ai4j-harness,ai4j-ambient,ai4j-plugin-channel
-          - shard: shells-starters
-            modules: ai4j-coding,ai4j-cli,ai4j-web,ai4j-spring-boot-starter,ai4j-flowgram-spring-boot-starter,ai4j-flowgram-demo,ai4j-bom
+      max-parallel: 5
+      matrix: ${{ fromJSON(needs.detect-java-changes.outputs.quality_matrix) }}
 
     steps:
       - name: Checkout
@@ -126,7 +236,7 @@ jobs:
           "-Dai4j.cli.assembly.skip=true"
           install
 
-      - name: Run shard quality gates (animal-sniffer + jacoco + spotbugs + japicmp)
+      - name: Run shard quality gates (JDK 8 tests + animal-sniffer + jacoco + spotbugs + japicmp)
         run: mvn -B -ntp -pl ${{ matrix.modules }} "-DskipTests=false" "-Dai4j.cli.assembly.skip=true" verify
 
       - name: Upload JaCoCo reports
@@ -139,65 +249,19 @@ jobs:
             **/target/japicmp/**
           if-no-files-found: ignore
 
-  # E1: JDK matrix for cross-JDK test verification.
-  #
-  # Cost note: windows-latest is a premium runner (~2x/paid minutes compared to ubuntu-latest),
-  # so cross-JDK module tests run on ubuntu-latest. Pull requests exercise JDK [8, 17, 21];
-  # pushes to main run the JDK 8 P0 baseline only to avoid double-running best-effort legs.
+  # E1: Cross-JDK (17/21) verification on PRs for affected modules only (JDK 8 already verified in quality-gates)
   module-tests:
     name: module-tests (${{ matrix.module }} / JDK ${{ matrix.jdk }})
     runs-on: ubuntu-latest
     needs: detect-java-changes
-    if: needs.detect-java-changes.outputs.java == 'true'
+    if: needs.detect-java-changes.outputs.java == 'true' && github.event_name == 'pull_request' && needs.detect-java-changes.outputs.cross_jdk_matrix != '{"include": []}'
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      # Cap concurrent matrix legs to prevent Maven Central HTTP 429 burst throttling
       max-parallel: 6
-      matrix:
-        module:
-          - ai4j-extension-api
-          - ai4j-plugin-ask-user
-          - ai4j
-          - ai4j-mcp
-          - ai4j-rag
-          - ai4j-sandbox
-          - ai4j-agent
-          - ai4j-a2a
-          - ai4j-plugin-colab
-          - ai4j-plugin-codeact
-          - ai4j-plugin-sandbox-docker
-          - ai4j-plugin-redis
-          - ai4j-testing
-          - ai4j-harness
-          - ai4j-ambient
-          - ai4j-plugin-channel
-          - ai4j-coding
-          - ai4j-cli
-          - ai4j-web
-          - ai4j-spring-boot-starter
-          - ai4j-flowgram-spring-boot-starter
-          - ai4j-flowgram-demo
-        jdk: ${{ github.event_name == 'pull_request' && fromJSON('["8", "17", "21"]') || fromJSON('["8"]') }}
-        exclude:
-          # Starter modules & demo: JDK [8, 17] only (Boot 2.x 不支持 JDK 21)
-          - module: ai4j-spring-boot-starter
-            jdk: '21'
-          - module: ai4j-flowgram-spring-boot-starter
-            jdk: '21'
-          - module: ai4j-flowgram-demo
-            jdk: '21'
-          # Light extension modules: JDK [8, 17] only
-          - module: ai4j-extension-api
-            jdk: '21'
-          - module: ai4j-plugin-ask-user
-            jdk: '21'
+      matrix: ${{ fromJSON(needs.detect-java-changes.outputs.cross_jdk_matrix) }}
 
-    # JDK 17/21 are best-effort: P0 baseline is JDK 8 (the supported Java 8 promise).
-    # Cross-JDK failures (process state STOPPED vs EXITED, Nashorn API drift, etc.) are
-    # pre-existing issues surfaced by the new matrix. Marked continue-on-error until P1
-    # JDK 17/21 hardening sprint lands.
-    continue-on-error: ${{ matrix.jdk != '8' }}
+    continue-on-error: true
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -229,17 +293,17 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: surefire-${{ matrix.module }}-jdk${{ matrix.jdk }}-${{ matrix.os }}
+          name: surefire-${{ matrix.module }}-jdk${{ matrix.jdk }}
           path: |
             **/target/surefire-reports/**
           if-no-files-found: ignore
 
-  # E2: Dependency size assertion for ai4j core runtime classpath
+  # E2: Dependency size assertion for ai4j core runtime classpath (only when core ai4j or root pom changes)
   check-size:
     name: check-size
     runs-on: ubuntu-latest
     needs: detect-java-changes
-    if: needs.detect-java-changes.outputs.java == 'true'
+    if: needs.detect-java-changes.outputs.run_check_size == 'true'
     timeout-minutes: 15
 
     steps:
@@ -258,7 +322,6 @@ jobs:
         run: |
           set -euo pipefail
 
-          # Copy runtime-scope dependencies to measure total size
           mvn -B -ntp -pl ai4j dependency:copy-dependencies \
             -DincludeScope=runtime \
             -DoutputDirectory=target/runtime-deps
@@ -268,31 +331,24 @@ jobs:
           TOTAL_MB=$(awk "BEGIN {printf \"%.2f\", $TOTAL_BYTES / 1048576}")
 
           echo "ai4j runtime dependencies: ${TOTAL_MB} MB ($TOTAL_BYTES bytes)"
-
-          # Print top 10 largest jars
-          echo ""
-          echo "Top 10 largest dependencies:"
           find "$DEPS_DIR" -name '*.jar' -printf '%s %f\n' \
             | sort -rn | head -10 | while read -r size name; do
               mb=$(awk "BEGIN {printf \"%.2f\", $size / 1048576}")
               echo "  ${mb} MB  $name"
             done
 
-          # Assert under limit (18 MB post-Wave 3 baseline after dashscope-sdk-java + rxjava removal; goal is 15 MB, see task plan E2)
           LIMIT_BYTES=$((18 * 1048576))
           if [[ "$TOTAL_BYTES" -gt "$LIMIT_BYTES" ]]; then
-            echo ""
             echo "FAIL: ai4j runtime dependencies ${TOTAL_MB} MB exceeds 18 MB limit"
             exit 1
           fi
-          echo ""
           echo "PASS: ai4j runtime dependencies ${TOTAL_MB} MB within 18 MB limit"
 
   starter-boot-compat:
     name: starter-boot-compat (${{ matrix.profile }} / JDK 17)
     runs-on: ubuntu-latest
     needs: detect-java-changes
-    if: needs.detect-java-changes.outputs.java == 'true'
+    if: needs.detect-java-changes.outputs.run_starter_compat == 'true'
     timeout-minutes: 20
     strategy:
       fail-fast: false
@@ -341,6 +397,7 @@ jobs:
         shell: bash
         run: |
           echo "java changes: ${{ needs.detect-java-changes.outputs.java }}"
+          echo "affected modules: ${{ needs.detect-java-changes.outputs.affected_csv }}"
           echo "detect-java-changes: ${{ needs.detect-java-changes.result }}"
           echo "package-smoke: ${{ needs.package-smoke.result }}"
           echo "quality-gates: ${{ needs.quality-gates.result }}"
@@ -358,27 +415,16 @@ jobs:
             exit 0
           fi
 
-          if [[ "${{ needs.package-smoke.result }}" != "success" ]]; then
-            echo "package-smoke did not pass."
-            exit 1
-          fi
-
-          if [[ "${{ needs.quality-gates.result }}" != "success" ]]; then
-            echo "quality-gates did not pass."
-            exit 1
-          fi
-
-          if [[ "${{ needs.module-tests.result }}" != "success" ]]; then
-            echo "module-tests did not pass."
-            exit 1
-          fi
-
-          if [[ "${{ needs.check-size.result }}" != "success" ]]; then
-            echo "check-size did not pass."
-            exit 1
-          fi
-
-          if [[ "${{ needs.starter-boot-compat.result }}" != "success" ]]; then
-            echo "starter-boot-compat did not pass."
-            exit 1
-          fi
+          for dep in \
+            "package-smoke:${{ needs.package-smoke.result }}" \
+            "quality-gates:${{ needs.quality-gates.result }}" \
+            "module-tests:${{ needs.module-tests.result }}" \
+            "check-size:${{ needs.check-size.result }}" \
+            "starter-boot-compat:${{ needs.starter-boot-compat.result }}"; do
+            name="${dep%%:*}"
+            res="${dep##*:}"
+            if [[ "$res" != "success" && "$res" != "skipped" ]]; then
+              echo "$name did not pass (result=$res)."
+              exit 1
+            fi
+          done

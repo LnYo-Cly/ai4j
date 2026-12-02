@@ -55,10 +55,15 @@ final class HaCliBridgeAdapter implements Closeable {
     private final ExecutorService probePool;
     private final Runnable onAsyncRefreshListener;
 
-    private volatile String preference = BACKEND_AUTO;
+    private volatile String preference = resolveInitialPreference();
     private volatile boolean cliChecked;
     private volatile boolean cliAvailable;
     private volatile String cliVersion;
+
+    private static String resolveInitialPreference() {
+        String v = System.getProperty("ai4j.harness.backend", System.getenv("AI4J_HARNESS_BACKEND"));
+        return v != null && BACKEND_HA_CLI.equals(v.trim().toLowerCase(Locale.ROOT)) ? BACKEND_HA_CLI : BACKEND_BUILTIN;
+    }
 
     private final Object cacheLock = new Object();
     private Map<String, Object> cachedProjection;
@@ -116,7 +121,7 @@ final class HaCliBridgeAdapter implements Closeable {
     }
 
     boolean isProxyActive() {
-        if (BACKEND_BUILTIN.equals(preference)) {
+        if (!BACKEND_HA_CLI.equals(preference)) {
             return false;
         }
         if (!hasWorkspaceHaLedger()) {
@@ -136,20 +141,20 @@ final class HaCliBridgeAdapter implements Closeable {
 
     Map<String, Object> buildStatusMetadata() {
         boolean ledger = hasWorkspaceHaLedger();
-        boolean available = ledger && isHaCliAvailable();
+        boolean proxyActive = isProxyActive();
         Map<String, Object> meta = new LinkedHashMap<String, Object>();
-        meta.put("ledgerBackend", isProxyActive() ? BACKEND_HA_CLI : BACKEND_BUILTIN);
+        meta.put("ledgerBackend", proxyActive ? BACKEND_HA_CLI : BACKEND_BUILTIN);
         meta.put("backendPreference", preference);
         meta.put("haLedgerDetected", Boolean.valueOf(ledger));
-        meta.put("haAvailable", Boolean.valueOf(available));
-        if (cliVersion != null) {
+        meta.put("haAvailable", Boolean.valueOf(proxyActive));
+        if (proxyActive && cliVersion != null) {
             meta.put("haVersion", cliVersion);
         }
         return meta;
     }
 
     void warmAsync() {
-        if (!hasWorkspaceHaLedger()) {
+        if (!BACKEND_HA_CLI.equals(preference) || !hasWorkspaceHaLedger()) {
             return;
         }
         if (!backgroundRevalidating.compareAndSet(false, true)) {

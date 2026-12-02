@@ -421,12 +421,12 @@ export function HarnessSystemTab({ ctx }: { ctx: HarnessSubViewContext }) {
                   {t("harness.system.ledgerSource")}
                 </div>
                 <div className="mt-0.5 truncate font-mono text-[11px] text-zinc-400" title={overview?.scopeKey}>
-                  {overview?.haAvailable
-                    ? `ha CLI v${overview.haVersion || "0.1"} · ${overview.scopeKey}`
+                  {isHaCli
+                    ? `ha CLI v${overview?.haVersion || "0.1"} (Legacy) · ${overview?.scopeKey || "-"}`
                     : `${t("harness.builtinLedger")} · ${overview?.scopeKey || "-"}`}
                 </div>
               </div>
-              {overview?.haAvailable && (
+              {isHaCli && (
                 <SegmentedControl<"ha-cli" | "builtin">
                   size="sm"
                   value={isHaCli ? "ha-cli" : "builtin"}

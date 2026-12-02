@@ -57,6 +57,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { HighlightText } from "@/components/ui/marker"
 import { Tip } from "@/components/ui/tooltip"
+import { handleTitlebarMouseDown, isMacPlatform, isTauriDesktop } from "@/components/WindowControls"
 import { toggleAppLanguage } from "@/i18n"
 import { cn, formatRelativeTime } from "@/lib/utils"
 import type { KeyedSlotEntry } from "@/slots/UiSlotRegistry"
@@ -558,10 +559,9 @@ export function LeftSidebar({
     >
       {/* Top Brand + Collapse/Expand Toggle (single clean control when collapsed, zero duplicate!) */}
       <div
-        className={cn(
-          "flex h-12 shrink-0 items-center transition-[padding] duration-200",
-          open ? "justify-between px-3.5" : "justify-center px-2",
-        )}
+        data-tauri-drag-region
+        onMouseDown={handleTitlebarMouseDown}
+        className={cn("flex h-12 shrink-0 select-none items-center transition-[padding] duration-200", isTauriDesktop() && isMacPlatform() && "pt-3", open ? "justify-between px-3.5" : "justify-center px-2")}
       >
         {open ? (
           <>
@@ -1087,6 +1087,7 @@ export function LeftSidebar({
             <button
               type="button"
               onClick={() => onSelectNav("settings")}
+              title={connected ? t("sidebar.daemonConnected") : t("sidebar.daemonReconnecting")}
               className={cn(
                 "flex h-8 min-w-0 flex-1 items-center gap-2 overflow-hidden rounded-lg px-2 text-[12.5px] transition-colors cursor-pointer",
                 navPage === "settings"
@@ -1096,14 +1097,12 @@ export function LeftSidebar({
             >
               <Settings className="h-3.5 w-3.5 shrink-0" />
               <span className="truncate whitespace-nowrap font-medium">{t("sidebar.settings")}</span>
-              <Tip content={connected ? t("sidebar.daemonConnected") : t("sidebar.daemonReconnecting")}>
-                <span
-                  className={cn(
-                    "h-1.5 w-1.5 shrink-0 rounded-full",
-                    connected ? "bg-emerald-500" : "bg-amber-400",
-                  )}
-                />
-              </Tip>
+              <span
+                className={cn(
+                  "h-1.5 w-1.5 shrink-0 rounded-full",
+                  connected ? "bg-emerald-500" : "bg-amber-400",
+                )}
+              />
             </button>
 
             <div className="flex shrink-0 items-center gap-0.5">

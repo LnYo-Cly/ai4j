@@ -15,6 +15,7 @@ import {
 import type React from "react"
 import { useTranslation } from "react-i18next"
 import { OverviewPopover } from "@/components/OverviewPopover"
+import { handleTitlebarMouseDown, WindowControls } from "@/components/WindowControls"
 import { Button } from "@/components/ui/button"
 import { Kbd } from "@/components/ui/kbd"
 import { cn } from "@/lib/utils"
@@ -116,7 +117,11 @@ export function WorkbenchHeader({
   return (
     <>
       {navPage !== "harness" && (
-        <header className="flex h-12 shrink-0 items-center justify-between gap-2 px-3 sm:px-5">
+        <header
+          data-tauri-drag-region
+          onMouseDown={handleTitlebarMouseDown}
+          className="flex h-12 shrink-0 select-none items-center justify-between gap-2 px-3 sm:px-5"
+        >
           <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden sm:gap-2.5">
             {isMobileViewport && (
               <button
@@ -351,6 +356,7 @@ export function WorkbenchHeader({
                 {t("chat.backToWorkbench")}
               </Button>
             )}
+            <WindowControls />
           </div>
         </header>
       )}

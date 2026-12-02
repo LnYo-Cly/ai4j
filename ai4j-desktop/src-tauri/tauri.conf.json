@@ -59,7 +59,9 @@
     "windows": [
       {
         "label": "main",
-        "title": "AI4J Studio — Java AI Workbench",
+        "title": "AI4J Studio",
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
         "width": 1380,
         "height": 880,
         "minWidth": 1024,
