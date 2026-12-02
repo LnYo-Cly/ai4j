@@ -414,6 +414,9 @@ export function hydrateTurnsFromTrajectory(entries: TrajectoryEntry[]): ChatTurn
           : e.status === "running"
             ? "running"
             : "success"
+      const rawObj = e.rawContent && typeof e.rawContent === "object" ? (e.rawContent as Record<string, unknown>) : null
+      const toolArgs = (typeof rawObj?.arguments === "string" && rawObj.arguments) || (typeof e.blocks?.[0]?.arguments === "string" ? e.blocks[0].arguments : undefined)
+      const toolOut = typeof e.rawContent === "string" ? e.rawContent : typeof rawObj?.output === "string" ? rawObj.output : e.preview
       const toolItem: ChatToolCall = {
         id: e.callId || e.id,
         verb: e.verb || e.toolName || "tool",
@@ -421,7 +424,8 @@ export function hydrateTurnsFromTrajectory(entries: TrajectoryEntry[]): ChatTurn
         status,
         summary: e.summary || e.preview || "",
         durationMs: e.durationMs || 0,
-        rawOutput: typeof e.rawContent === "string" ? e.rawContent : e.preview,
+        arguments: toolArgs,
+        rawOutput: toolOut,
         diff: e.diff,
       }
       assistant.tools = [...(assistant.tools || []), toolItem]
@@ -430,9 +434,9 @@ export function hydrateTurnsFromTrajectory(entries: TrajectoryEntry[]): ChatTurn
         let imgPath = e.target || ""
         let imgName = imgPath ? imgPath.split(/[/\\]/).pop() || imgPath : "image"
         let sizeBytes: number | undefined
-        if (typeof e.rawContent === "string" && e.rawContent.trim().startsWith("{")) {
+        if (typeof toolOut === "string" && toolOut.trim().startsWith("{")) {
           try {
-            const parsed = JSON.parse(e.rawContent) as Record<string, unknown>
+            const parsed = JSON.parse(toolOut) as Record<string, unknown>
             if (typeof parsed.path === "string" && parsed.path) imgPath = parsed.path
             if (typeof parsed.name === "string" && parsed.name) imgName = parsed.name
             if (typeof parsed.sizeBytes === "number") sizeBytes = parsed.sizeBytes
