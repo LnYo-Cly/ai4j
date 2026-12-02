@@ -1,4 +1,4 @@
-import type { PendingApproval } from "@/types"
+import type { ModelDescriptor, PendingApproval, SessionSnapshot } from "@/types"
 
 export const INTERNAL_HIDDEN_CONTEXT_SOURCES = new Set([
   "time-context",
@@ -13,6 +13,11 @@ export const INTERNAL_HIDDEN_CONTEXT_SOURCES = new Set([
 export function isInternalHiddenContextSource(source?: string | null): boolean {
   if (!source) return false
   return INTERNAL_HIDDEN_CONTEXT_SOURCES.has(source.trim().toLowerCase())
+}
+
+export function getActiveModelMeta(snapshot: SessionSnapshot): ModelDescriptor | null {
+  const meta = snapshot.activeModelMeta
+  return meta?.id?.trim() ? meta : null
 }
 
 export function detectClientDeviceName(): string {

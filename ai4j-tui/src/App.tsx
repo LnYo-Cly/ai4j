@@ -542,11 +542,9 @@ export function App(props: AppProps = {}) {
     setProtocolName(snap.protocol || "chat")
     setModelName(snap.model || "not configured")
     setContextTokens(snap.contextTokens ?? 0)
-    const syncedMeta = snap.activeModelMeta ?? snap.modelCapabilities
-    if (syncedMeta !== undefined) {
-      setActiveModelMeta(syncedMeta ?? null)
-    }
-    syncReasoningEffort(snap.reasoningEffort, syncedMeta !== undefined ? syncedMeta : activeModelMeta())
+    const syncedMeta = snap.activeModelMeta ?? snap.modelCapabilities ?? null
+    setActiveModelMeta(syncedMeta)
+    syncReasoningEffort(snap.reasoningEffort, syncedMeta)
     const syncedLimit =
       (snap.contextLimit && snap.contextLimit > 0 ? snap.contextLimit : 0) ||
       (syncedMeta?.contextWindow && syncedMeta.contextWindow > 0 ? syncedMeta.contextWindow : 0) ||

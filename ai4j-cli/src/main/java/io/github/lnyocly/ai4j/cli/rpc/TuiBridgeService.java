@@ -1769,9 +1769,10 @@ public class TuiBridgeService implements Closeable {
             if (activeMaxOutputTokens != null) {
                 map.put("maxOutputTokens", activeMaxOutputTokens);
             }
-            map.put("activeModelMeta", buildActiveModelMetaLocked(opts, contextLimit));
-            if (opts != null && !isBlank(opts.getModel())) {
-                Map<String, Object> cap = lookupModelCatalog(opts.getModel());
+            String modelId = opts == null ? null : trimToNull(opts.getModel());
+            if (modelId != null) {
+                Map<String, Object> cap = lookupModelCatalog(modelId);
+                map.put("activeModelMeta", buildActiveModelMetaLocked(modelId, cap, contextLimit));
                 if (cap != null) {
                     map.put("modelCapabilities", cap);
                 }
@@ -1816,9 +1817,8 @@ public class TuiBridgeService implements Closeable {
         }
     }
 
-    private Map<String, Object> buildActiveModelMetaLocked(CodeCommandOptions opts, int resolvedContextLimit) {
-        String modelId = opts == null ? null : trimToNull(opts.getModel());
-        Map<String, Object> catalogEntry = modelId == null ? null : lookupModelCatalog(modelId);
+    private Map<String, Object> buildActiveModelMetaLocked(String modelId, Map<String, Object> catalogEntry,
+                                                           int resolvedContextLimit) {
         Map<String, Object> meta = new LinkedHashMap<String, Object>();
         meta.put("id", modelId);
         meta.put("displayName", catalogEntry != null && catalogEntry.get("displayName") != null
