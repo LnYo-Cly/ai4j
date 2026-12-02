@@ -307,22 +307,26 @@ jobs:
             release-artifacts/*
 
       - name: Checkout repository for npm launcher publish
-        if: startsWith(github.ref, 'refs/tags/studio-v') && secrets.NPM_TOKEN != ''
+        if: startsWith(github.ref, 'refs/tags/studio-v')
         uses: actions/checkout@v4
 
       - name: Setup Node.js for @lnyo-cly/ai4j npm publish
-        if: startsWith(github.ref, 'refs/tags/studio-v') && secrets.NPM_TOKEN != ''
+        if: startsWith(github.ref, 'refs/tags/studio-v')
         uses: actions/setup-node@v4
         with:
           node-version: '20'
           registry-url: 'https://registry.npmjs.org'
 
       - name: Publish @lnyo-cly/ai4j thin CLI launcher to npm
-        if: startsWith(github.ref, 'refs/tags/studio-v') && secrets.NPM_TOKEN != ''
+        if: startsWith(github.ref, 'refs/tags/studio-v')
         working-directory: packages/ai4j-cli-npm
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
+          if [[ -z "${NODE_AUTH_TOKEN:-}" ]]; then
+            echo "NPM_TOKEN secret not configured; skipping npm publish for @lnyo-cly/ai4j."
+            exit 0
+          fi
           PKG_VER="${GITHUB_REF_NAME#studio-v}"
           npm version "${PKG_VER}" --no-git-tag-version --allow-same-version
           npm publish --access public
