@@ -48,6 +48,8 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
         <spring-boot.version>2.3.12.RELEASE</spring-boot.version>
+        <spring-webmvc.version>5.2.15.RELEASE</spring-webmvc.version>
+        <spring-boot-actuator.version>2.7.18</spring-boot-actuator.version>
         <gpg.executable>gpg</gpg.executable>
         <skipTests>true</skipTests>
     </properties>
@@ -91,11 +93,28 @@
             <optional>true</optional>
         </dependency>
 
+        <!-- Optional: enables Enterprise RAG pipeline, distiller, and flywheel auto-configuration when ai4j-rag is on the classpath -->
+        <dependency>
+            <groupId>io.github.lnyo-cly</groupId>
+            <artifactId>ai4j-rag</artifactId>
+            <version>${project.version}</version>
+            <optional>true</optional>
+        </dependency>
+
+        <!-- Optional: enables opt-in RAG REST / AG-UI controller when Spring WebMVC is on the classpath -->
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-webmvc</artifactId>
+            <version>${spring-webmvc.version}</version>
+            <scope>provided</scope>
+            <optional>true</optional>
+        </dependency>
+
         <!-- Optional: enables /actuator/ai4j endpoint when Spring Boot Actuator is on the classpath -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-actuator</artifactId>
-            <version>2.7.18</version>
+            <version>${spring-boot-actuator.version}</version>
             <scope>provided</scope>
             <optional>true</optional>
             <exclusions>
@@ -173,6 +192,11 @@
                             <groupId>org.projectlombok</groupId>
                             <artifactId>lombok</artifactId>
                             <version>1.18.30</version>
+                        </path>
+                        <path>
+                            <groupId>org.springframework.boot</groupId>
+                            <artifactId>spring-boot-configuration-processor</artifactId>
+                            <version>${spring-boot.version}</version>
                         </path>
                     </annotationProcessorPaths>
                 </configuration>
@@ -331,6 +355,28 @@
                     </plugin>
                 </plugins>
             </build>
+        </profile>
+
+        <!-- Opt-in Spring Boot 3.x compatibility verification profile (run with JDK 17+) -->
+        <profile>
+            <id>sb3</id>
+            <properties>
+                <java.version>17</java.version>
+                <spring-boot.version>3.4.5</spring-boot.version>
+                <spring-webmvc.version>6.2.6</spring-webmvc.version>
+                <spring-boot-actuator.version>3.4.5</spring-boot-actuator.version>
+            </properties>
+        </profile>
+
+        <!-- Opt-in Spring Boot 4.x compatibility verification profile (run with JDK 17+) -->
+        <profile>
+            <id>sb4</id>
+            <properties>
+                <java.version>17</java.version>
+                <spring-boot.version>4.2.0</spring-boot.version>
+                <spring-webmvc.version>7.1.0</spring-webmvc.version>
+                <spring-boot-actuator.version>4.2.0</spring-boot-actuator.version>
+            </properties>
         </profile>
     </profiles>
 

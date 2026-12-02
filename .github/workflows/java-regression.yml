@@ -288,6 +288,43 @@ jobs:
           echo ""
           echo "PASS: ai4j runtime dependencies ${TOTAL_MB} MB within 18 MB limit"
 
+  starter-boot-compat:
+    name: starter-boot-compat (${{ matrix.profile }} / JDK 17)
+    runs-on: ubuntu-latest
+    needs: detect-java-changes
+    if: needs.detect-java-changes.outputs.java == 'true'
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [sb3, sb4]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      - name: Install upstream modules for starter compatibility test
+        run: >
+          mvn -B -ntp -T 1C
+          -pl ai4j-spring-boot-starter -am
+          -DskipTests
+          "-Droot.publish.skip=false"
+          "-Dspotbugs.skip=true"
+          "-Danimal.sniffer.skip=true"
+          "-Djacoco.skip=true"
+          "-Djapicmp.skip=true"
+          "-Dai4j.cli.assembly.skip=true"
+          install
+
+      - name: Verify ai4j-spring-boot-starter on Spring Boot ${{ matrix.profile }}
+        run: mvn -B -ntp -pl ai4j-spring-boot-starter -P${{ matrix.profile }} "-DskipTests=false" clean test
+
   java-regression:
     name: java-regression
     runs-on: ubuntu-latest
@@ -297,6 +334,7 @@ jobs:
       - quality-gates
       - module-tests
       - check-size
+      - starter-boot-compat
     if: always()
     steps:
       - name: Assert Java regression gate
@@ -308,6 +346,7 @@ jobs:
           echo "quality-gates: ${{ needs.quality-gates.result }}"
           echo "module-tests: ${{ needs.module-tests.result }}"
           echo "check-size: ${{ needs.check-size.result }}"
+          echo "starter-boot-compat: ${{ needs.starter-boot-compat.result }}"
 
           if [[ "${{ needs.detect-java-changes.result }}" != "success" ]]; then
             echo "detect-java-changes did not pass."
@@ -336,5 +375,10 @@ jobs:
 
           if [[ "${{ needs.check-size.result }}" != "success" ]]; then
             echo "check-size did not pass."
+            exit 1
+          fi
+
+          if [[ "${{ needs.starter-boot-compat.result }}" != "success" ]]; then
+            echo "starter-boot-compat did not pass."
             exit 1
           fi
