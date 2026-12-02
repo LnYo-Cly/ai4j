@@ -2,16 +2,17 @@
   <img src="ai4j-desktop/public/logo.svg" width="76" height="76" alt="AI4J Logo" />
 </p>
 
-<h1 align="center">AI4J · Java AI Agentic SDK & AI4J Studio</h1>
+<h1 align="center">AI4J</h1>
 
 <p align="center">
-  <strong>One Core, Two Flagship Surfaces</strong> — A full-stack <strong>JDK 8+</strong> Java AI Agentic SDK paired with the cross-platform <strong>AI4J Studio Desktop & CLI/TUI</strong>
+  <strong>Java AI Agentic SDK</strong> &amp; <strong>AI4J Studio (GUI / TUI)</strong><br/>
+  Full-stack <strong>JDK 8+</strong> Java AI framework and zero-dependency cross-platform desktop &amp; terminal workbench
 </p>
 
 <p align="center">
   <a href="https://search.maven.org/artifact/io.github.lnyo-cly/ai4j"><img src="https://img.shields.io/maven-central/v/io.github.lnyo-cly/ai4j?color=2563EB&label=Maven%20Central" alt="Maven Central" /></a>
   <a href="https://www.npmjs.com/package/@lnyocly/ai4j"><img src="https://img.shields.io/npm/v/%40lnyocly%2Fai4j?color=CB3837&label=npm%20%40lnyocly%2Fai4j" alt="npm @lnyocly/ai4j" /></a>
-  <a href="https://github.com/LnYo-Cly/ai4j/releases"><img src="https://img.shields.io/github/v/release/LnYo-Cly/ai4j?include_prereleases&color=7C3AED&label=AI4J%20Studio" alt="AI4J Studio Release" /></a>
+  <a href="https://github.com/LnYo-Cly/ai4j/releases"><img src="https://img.shields.io/github/v/release/LnYo-Cly/ai4j?color=7C3AED&label=AI4J%20Studio" alt="AI4J Studio Release" /></a>
   <img src="https://img.shields.io/badge/JDK-8%2B%20%7C%2025%20LTS-16A34A" alt="JDK 8+ | 25 LTS" />
   <img src="https://img.shields.io/badge/Spring%20Boot-2%20%7C%203%20%7C%204-6DB33F" alt="Spring Boot 2 | 3 | 4" />
 </p>
