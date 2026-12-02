@@ -1,6 +1,6 @@
 cask "ai4j-studio" do
-  version "0.1.0"
-  sha256 "6ccb116ceae1f231f8c799438ebbc30af8fb1faaea7d0cccb7807e9b765f4bbc"
+  version "0.1.1"
+  sha256 "45c9322822b14623fca3bdacf2d5f9ee33a8c8e3d6d43180ffcd1c1994658791"
 
   url "https://github.com/LnYo-Cly/ai4j/releases/download/studio-v#{version}/AI4J.Studio_#{version}_aarch64.dmg",
       verified: "github.com/LnYo-Cly/ai4j/"

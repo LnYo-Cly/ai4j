@@ -1,6 +1,6 @@
 [package]
 name = "ai4j-studio"
-version = "0.1.0"
+version = "0.1.1"
 description = "AI4J Studio — Zero-Dependency Java AI Workbench"
 authors = ["AI4J Contributors"]
 license = "Apache-2.0"
