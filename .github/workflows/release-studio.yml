@@ -41,6 +41,7 @@ jobs:
           mvn -B -ntp -T 1C
           -pl ai4j-cli -am
           -DskipTests
+          -Droot.publish.skip=false
           -Djava.version=8
           -Dmaven.compiler.source=8
           -Dmaven.compiler.target=8

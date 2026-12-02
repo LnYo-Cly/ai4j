@@ -4,17 +4,17 @@
 
 .DESCRIPTION
     Downloads AI4J CLI JAR and native Windows TUI binary from GitHub Releases with SHA-256
-    verification, caches a portable Java 17 JRE into ~/.ai4j/runtime/jre if no Java 8+ is
+    verification, caches a portable Java 25 LTS JRE into ~/.ai4j/runtime/jre if no Java 8+ is
     installed on the host, creates ai4j.cmd / ai4j.ps1 launchers in ~/.ai4j/bin, updates the
     User PATH, and runs 'ai4j doctor'.
 
 .EXAMPLE
-    irm https://raw.githubusercontent.com/lnyo-cly/ai4j-sdk/main/scripts/install.ps1 | iex
+    irm https://raw.githubusercontent.com/LnYo-Cly/ai4j/main/scripts/install.ps1 | iex
 #>
 [CmdletBinding()]
 param(
     [string]$Version = $(if ($env:AI4J_VERSION) { $env:AI4J_VERSION } else { 'latest' }),
-    [string]$Repo = $(if ($env:AI4J_RELEASE_REPO) { $env:AI4J_RELEASE_REPO } else { 'lnyo-cly/ai4j-sdk' }),
+    [string]$Repo = $(if ($env:AI4J_RELEASE_REPO) { $env:AI4J_RELEASE_REPO } else { 'LnYo-Cly/ai4j' }),
     [string]$InstallDir = $(if ($env:AI4J_INSTALL_DIR) { $env:AI4J_INSTALL_DIR } else { Join-Path $HOME '.ai4j' }),
     [switch]$ForcePortableJre,
     [switch]$NoModifyPath,
@@ -184,8 +184,8 @@ function Install-PortableJre {
         Assert-Sha256 -FilePath $jreZip -AssetName $releaseAsset -Checksums $Checksums
     } else {
         $adoptiumArch = if ($Arch -eq 'arm64') { 'aarch64' } else { 'x64' }
-        $adoptiumUrl = "https://api.adoptium.net/v3/binary/latest/17/ga/windows/$adoptiumArch/jre/hotspot/normal/eclipse"
-        Write-Info "No host Java 8+ found. Downloading portable Temurin 17 JRE (windows/$adoptiumArch)..."
+        $adoptiumUrl = "https://api.adoptium.net/v3/binary/latest/25/ga/windows/$adoptiumArch/jre/hotspot/normal/eclipse"
+        Write-Info "No host Java 8+ found. Downloading portable Temurin 25 LTS JRE (windows/$adoptiumArch)..."
         Invoke-DownloadFile -Uri $adoptiumUrl -OutFile $jreZip
     }
 
@@ -317,10 +317,24 @@ $Arch = Get-WindowsArch
 Write-Info "Target platform: windows-$Arch"
 Write-Info "Release source : $Repo ($Version)"
 
-$BaseUrl = if ($Version -eq 'latest') {
+$ResolvedVersion = $Version
+if ($Version -eq 'latest') {
+    try {
+        $releases = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases?per_page=15" -Headers @{ 'User-Agent' = 'ai4j-installer'; 'Accept' = 'application/vnd.github+json' } -TimeoutSec 10
+        $studioRel = $releases | Where-Object { -not $_.draft -and $_.tag_name -like 'studio-v*' } | Select-Object -First 1
+        if ($null -ne $studioRel -and -not [string]::IsNullOrWhiteSpace($studioRel.tag_name)) {
+            $ResolvedVersion = $studioRel.tag_name
+            Write-Info "Resolved latest AI4J Studio release: $ResolvedVersion"
+        }
+    } catch {
+        Write-Warn "Could not query latest studio-v* tag via GitHub API; falling back to /releases/latest/download"
+    }
+}
+
+$BaseUrl = if ($ResolvedVersion -eq 'latest') {
     "https://github.com/$Repo/releases/latest/download"
 } else {
-    "https://github.com/$Repo/releases/download/$Version"
+    "https://github.com/$Repo/releases/download/$ResolvedVersion"
 }
 
 $TempDir = Join-Path ([System.IO.Path]::GetTempPath()) ("ai4j-install-" + [System.Guid]::NewGuid().ToString('N'))

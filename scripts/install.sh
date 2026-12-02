@@ -3,16 +3,16 @@ set -euo pipefail
 
 # AI4J Zero-Dependency Installer (macOS / Linux)
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/lnyo-cly/ai4j-sdk/main/scripts/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/LnYo-Cly/ai4j/main/scripts/install.sh | bash
 #
 # Environment overrides:
-#   AI4J_RELEASE_REPO       GitHub repo slug (default: lnyo-cly/ai4j-sdk)
-#   AI4J_VERSION            Release tag such as v1.0.0 or 'latest' (default: latest)
+#   AI4J_RELEASE_REPO       GitHub repo slug (default: LnYo-Cly/ai4j)
+#   AI4J_VERSION            Release tag such as studio-v0.1.0 or 'latest' (default: latest)
 #   AI4J_INSTALL_DIR        Install root (default: $HOME/.ai4j)
 #   AI4J_FORCE_PORTABLE_JRE Set to 1 to always download portable JRE into ~/.ai4j/runtime/jre
 #   AI4J_SKIP_DOCTOR        Set to 1 to skip running 'ai4j doctor' after install
 
-AI4J_RELEASE_REPO="${AI4J_RELEASE_REPO:-lnyo-cly/ai4j-sdk}"
+AI4J_RELEASE_REPO="${AI4J_RELEASE_REPO:-LnYo-Cly/ai4j}"
 AI4J_VERSION="${AI4J_VERSION:-latest}"
 AI4J_INSTALL_DIR="${AI4J_INSTALL_DIR:-$HOME/.ai4j}"
 AI4J_FORCE_PORTABLE_JRE="${AI4J_FORCE_PORTABLE_JRE:-0}"
@@ -177,8 +177,8 @@ install_portable_jre() {
     if [[ "${arch}" == "arm64" ]]; then
       adoptium_arch="aarch64"
     fi
-    local adoptium_url="https://api.adoptium.net/v3/binary/latest/17/ga/${adoptium_os}/${adoptium_arch}/jre/hotspot/normal/eclipse"
-    log "No host Java 8+ found. Downloading portable Temurin 17 JRE (${adoptium_os}/${adoptium_arch})..."
+    local adoptium_url="https://api.adoptium.net/v3/binary/latest/25/ga/${adoptium_os}/${adoptium_arch}/jre/hotspot/normal/eclipse"
+    log "No host Java 8+ found. Downloading portable Temurin 25 LTS JRE (${adoptium_os}/${adoptium_arch})..."
     download_file "${adoptium_url}" "${jre_archive}"
   fi
 
@@ -271,10 +271,23 @@ main() {
   log "Target platform: ${os}-${arch}"
   log "Release source : ${AI4J_RELEASE_REPO} (${AI4J_VERSION})"
 
+  local resolved_version="${AI4J_VERSION}"
   if [[ "${AI4J_VERSION}" == "latest" ]]; then
+    local api_tag=""
+    if command -v curl >/dev/null 2>&1; then
+      api_tag="$(curl -fsSL -H 'Accept: application/vnd.github+json' "https://api.github.com/repos/${AI4J_RELEASE_REPO}/releases?per_page=15" 2>/dev/null \
+        | grep -oE '"tag_name"[[:space:]]*:[[:space:]]*"studio-v[^"]+"' | head -n 1 | sed -E 's/.*"([^"]+)"/\1/' || true)"
+    fi
+    if [[ -n "${api_tag}" ]]; then
+      resolved_version="${api_tag}"
+      log "Resolved latest AI4J Studio release: ${resolved_version}"
+    fi
+  fi
+
+  if [[ "${resolved_version}" == "latest" ]]; then
     base_url="https://github.com/${AI4J_RELEASE_REPO}/releases/latest/download"
   else
-    base_url="https://github.com/${AI4J_RELEASE_REPO}/releases/download/${AI4J_VERSION}"
+    base_url="https://github.com/${AI4J_RELEASE_REPO}/releases/download/${resolved_version}"
   fi
 
   tmp_dir="$(mktemp -d 2>/dev/null || mktemp -d -t ai4j-install)"
