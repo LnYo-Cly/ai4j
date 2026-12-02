@@ -91,6 +91,15 @@ Harness 2.0 补充了面向长周期运行时的编排与领域扩展原语：
 - **三方合并同步（`ThreeWayEntityMerger`）**：Edge 与 Center 状态存在离线并发修改时，通过 `base` / `local` / `center` 三方基线对比与可配置的 `EdgeSyncConflictPolicy` 进行收敛合并。
 - **节点摘除与孤儿接管**：当边缘节点宕机失联时，管理面调用 `unregisterNode(..., force = true)`：内部自动递增 `WriterEpochFence` 使失联节点旧租约立即失效，导出其名下未完成任务的 `OrphanHandoffExport`，再由健康节点通过 `takeoverOrphan` 无缝接管。
 
+## 7. AI4J Studio 与 CLI 默认运行模式（内置自举优先）
+
+在 **AI4J Studio 桌面端**与 **`ai4j-cli`** 中，内置 **`ai4j-harness` 引擎是默认且主推的唯一必需后端**：
+
+- **零外部依赖开箱即用**：启动 Studio 或 CLI 后直接读写工作区内置账本（`.ai4j/harness`），**不再依赖也不再默认探测或拉起外部 `ha` CLI 子进程**。
+- **外部 `ha` CLI 仅保留显式兼容模式**：如果存量仓库仍需桥接外部 `ha` CLI 台账，仅当显式设置环境变量 `AI4J_HARNESS_BACKEND=ha-cli` 时才会启用外部桥接（默认值为 `builtin`）。
+
+这样外部开发者只需安装 AI4J Studio 或 `@lnyocly/ai4j`，即可直接使用完整的 Task / Execution / Review / Escalation / Ledger / Fleet 治理能力。
+
 ## 下一步建议
 
 - 了解建立在 Harness 账本之上的常驻记忆、两段式心跳与自演化 RSI：阅读 [Ambient 常驻、心跳与门控自演化 RSI](/docs/agent/ambient-and-rsi)

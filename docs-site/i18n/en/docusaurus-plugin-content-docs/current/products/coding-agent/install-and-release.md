@@ -1,341 +1,149 @@
 ---
 title: "Install and Release"
-description: "Distinguishes the three layers of the Coding Agent — build, Maven release, and end-user CLI installation — notes that the repo already ships a fat jar and platform launchers, and names the fat jar as the most stable distribution baseline along with the current release gaps."
+description: "Complete installation and distribution matrix covering AI4J Studio Desktop installers, npm CLI (@lnyocly/ai4j), Homebrew Tap, zero-dependency shell installers, manual fat-jar builds, and Maven Central releases."
 tags: [how-to]
 ---
 
 # Install and Release
 
-This page is not about "how to configure a provider", but about a more practical question:
+AI4J separates distribution cleanly across two audiences:
 
-- What distributable artifacts the current repo actually produces
-- Which layer belongs to Maven artifact release
-- Which layer counts as an installable CLI distribution for end users
+- **End-user Desktop & Terminal Developers (AI4J Studio / CLI / TUI)**: Ready-to-install native desktop installers, the global npm CLI, Homebrew Tap, and zero-dependency shell installers with no manual Maven or JDK setup required.
+- **Java Application Integrators (SDK / Starter / Plugins)**: Standard Java 8+ artifacts on Maven Central (`ai4j`, `ai4j-spring-boot-starter`, `ai4j-agent`, `ai4j-coding`, `ai4j-cli`, `ai4j-bom`).
 
-Without separating these three layers, it's easy to mistake "already able to `mvn package`" for "already has a complete installation and release chain".
+---
 
-## 1. Distinguish the three layers first
+## 1. AI4J Studio Desktop (Recommended, Zero JDK Setup)
 
-Everything related to the `Coding Agent` release today falls into at least three layers:
+Download the native installer for your OS from [GitHub Releases (`studio-v*`)](https://github.com/LnYo-Cly/ai4j/releases). The desktop app is built on **Tauri v2** with an embedded slim **JRE 25** runtime — install and launch without installing Java separately:
 
-- Build: package `ai4j-cli` and its dependencies into a runnable artifact
-- Release: place Maven artifacts or release assets in a distributable location
-- Install: wire together the user's local `java`, command entry point, and configuration starting point
+| Platform | Artifact | Notes |
+| --- | --- | --- |
+| **Windows (x64)** | `AI4J.Studio_*_x64-setup.exe` / `.msi` | NSIS and MSI installers with bundled local runtime |
+| **macOS (Apple Silicon)** | `AI4J.Studio_*_aarch64.dmg` | Native overlay titlebar with verified ad-hoc bundle seal |
+| **Linux (x64)** | `ai4j-studio_*_amd64.deb` / `.rpm` | Native Debian and RPM packages for Ubuntu, Debian, Fedora, and RHEL |
 
-These three layers are related, but the current repo supports them to different degrees.
+After launching, configure any OpenAI, Anthropic, Gemini, DeepSeek, Qwen, Zhipu, or Ollama provider in Settings, and browse/install official plugins from `LnYo-Cly/ai4j-plugins` directly in the **Plugins & Skills** panel.
 
-## 2. What the current source code has actually done right
+---
 
-What `ai4j-cli/pom.xml` already does explicitly:
+## 2. Terminal CLI / TUI Installation
 
-- Standard jar build
-- fat jar build
-- source/javadoc/sign/publish under the release profile
+### 2.1 Global npm Package (Recommended)
 
-More specifically:
+```bash
+npm install -g @lnyocly/ai4j
+ai4j --help
+ai4j doctor
+```
 
-### 2.1 The directly runnable main class
+`@lnyocly/ai4j` installs the global `ai4j` command with full access to `code`, `tui`, `acp`, `plugin`, `extension`, `run`, `trust`, and `doctor`.
 
-The manifest main class is currently:
+### 2.2 Homebrew (macOS / Linux)
 
-- `io.github.lnyocly.ai4j.cli.Ai4jCliMain`
+```bash
+brew tap LnYo-Cly/tap
+# CLI / TUI
+brew install ai4j
+# macOS Desktop App
+brew install --cask ai4j-studio
+```
 
-`Ai4jCliMain` does very little, but it's critical:
+### 2.3 Zero-Dependency Shell Installers (with SHA-256 Verification)
 
-1. First configure the SLF4J SimpleLogger based on `--verbose`
-2. Then call `new Ai4jCli().run(...)`
+If Node.js or Java is not installed, run the one-line installer. It verifies `SHA256SUMS.txt` and automatically provisions a portable **Eclipse Temurin 25 LTS JRE** under `~/.ai4j/runtime/jre` when needed:
 
-This shows that the CLI's real entry point is not a shell script, but a standard Java main class.
+**macOS / Linux:**
 
-### 2.2 The fat jar is the most stable end-user distribution baseline today
+```bash
+curl -fsSL https://lnyo-cly.github.io/ai4j/install.sh | bash
+```
 
-`maven-assembly-plugin` uses:
-
-- `jar-with-dependencies`
-
-So the artifact best suited for end users to run directly is:
-
-- `ai4j-cli-<version>-jar-with-dependencies.jar`
-
-rather than the default thin jar.
-
-### 2.3 `Ai4jCli` already handles command dispatch
-
-The top-level subcommands it directly supports today:
-
-- `code` — coding session CLI host (most common)
-- `tui` — equivalent to `code --ui tui`
-- `acp` — coding session as an ACP stdio server
-- `run` — run an Agent Blueprint YAML once (one-shot, no session)
-- `extension` — inspect / assemble / run extension packages
-- `trust` — manage the workspace hook trust directory
-
-And:
-
-- When no subcommand is given and `--model ...` is passed directly, it defaults to `code`
-- `tui` is essentially `code --ui tui`
-
-From the Java entry point's perspective, command dispatch is complete — you don't need to write another Java launcher layer.
-
-## 3. What the current repo does not yet provide
-
-This matters just as much.
-
-Based on the current `ai4j-cli` module, what the repo **already ships**:
-
-- A Unix `ai4j` shell launcher (`ai4j-cli/src/main/distribution/bin/ai4j`)
-- A Windows `ai4j.bat` launcher (`ai4j-cli/src/main/distribution/bin/ai4j.bat`)
-
-These two launchers follow the responsibility boundary in section 8: they only locate `java`, locate the fat jar, forward arguments, and keep the stable command name `ai4j`. They do not hardcode provider/model/secrets, nor do they parse configuration in the script layer.
-
-What is **still not** provided:
-
-- An assembly that auto-produces a `bin/` + `lib/` cross-platform archive (the launchers are currently source-form; you must place them manually in the bin/lib layout below, or point directly via `AI4J_JAR`)
-- Checksum asset generation logic
-- A repo-bundled installer (`curl|sh` one-liner install, etc.)
-
-So "distributable" today means:
-
-- Maven artifact
-- A directly `java -jar`-able fat jar
-- Two platform launchers (as source)
-
-And **not yet**:
-
-- A ready-to-install, multi-platform CLI suite with its own update mechanism
-
-## 4. The most stable build command today
+**Windows (PowerShell):**
 
 ```powershell
+irm https://lnyo-cly.github.io/ai4j/install.ps1 | iex
+```
+
+Optional environment overrides:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `AI4J_VERSION` | `latest` | Pin a specific release tag (e.g. `studio-v0.1.0`) |
+| `AI4J_INSTALL_DIR` | `~/.ai4j` | Override installation root |
+| `AI4J_FORCE_PORTABLE_JRE` | `0` | Set to `1` to force an isolated portable JRE |
+| `AI4J_SKIP_DOCTOR` | `0` | Set to `1` to skip post-install `ai4j doctor` |
+
+---
+
+## 3. Building from Source and Manual `java -jar`
+
+When hacking on `ai4j-cli` or packaging for air-gapped environments, build the runnable fat jar directly:
+
+```bash
 mvn -pl ai4j-cli -am -DskipTests package
 ```
 
-The point of this command is not just to build one module, but to:
+The shaded artifact is emitted at `ai4j-cli/target/ai4j-cli-<version>-jar-with-dependencies.jar` with main class `io.github.lnyocly.ai4j.cli.Ai4jCliMain`.
 
-- Take `ai4j-cli`
-- Along with its dependencies `ai4j` and `ai4j-coding`
+### 3.1 Using the Repository Launchers
 
-compile and package them all at once, ultimately producing the runnable fat jar.
-
-If your goal is only to:
-
-- Locally verify that the CLI runs
-- Produce a file you can hand to someone for `java -jar`
-
-this is the smallest stable path today.
-
-## 5. "Maven Central release" and "end-user install" are not the same thing
-
-The `release` profile in `ai4j-cli/pom.xml` already includes:
-
-- `flatten-maven-plugin`
-- `maven-source-plugin`
-- `maven-javadoc-plugin`
-- `maven-gpg-plugin`
-- `central-publishing-maven-plugin`
-
-This shows the repo has already accounted for:
-
-- Maven Central / central repository release
-- Source and javadoc packages
-- Signing and release metadata
-
-But this pipeline serves:
-
-- Java ecosystem consumers
-- Maven / Gradle dependency distribution
-
-It does not automatically equal:
-
-- An end user getting a natively installable CLI
-
-In other words:
-
-- "Releasable to Central" and "directly installable by end users" are two different things
-
-## 6. The most realistic installation method today
-
-Based on the current source, the most stable installation method is still:
-
-1. Have a working Java runtime on the user's machine (JDK 8+)
-2. Obtain `ai4j-cli-<version>-jar-with-dependencies.jar`
-
-Both approaches below work in practice.
-
-### 6.1 Use a launcher (recommended)
-
-After building the fat jar, lay out the launcher and jar in a `bin/` + `lib/` structure:
-
-```text
-ai4j-cli-<version>/
-  bin/
-    ai4j          # from ai4j-cli/src/main/distribution/bin/ai4j
-    ai4j.bat      # from ai4j-cli/src/main/distribution/bin/ai4j.bat
-  lib/
-    ai4j-cli-<version>-jar-with-dependencies.jar
-```
-
-The launcher automatically finds the fat jar under `../lib/`, so you can directly run:
-
-```bash
-./ai4j code --model gpt-5-mini
-```
-
-On Windows use `ai4j.bat`. You can also skip the layout and point at the jar directly via an environment variable:
-
-```bash
-export AI4J_JAR=/path/to/ai4j-cli-2.4.2-jar-with-dependencies.jar
-ai4j --help
-```
-
-Optional overrides the launcher supports: `AI4J_JAR` (point at the jar explicitly), `JAVA_HOME` (pin a JRE), `AI4J_JAVA_OPTS` / `JAVA_OPTS` (JVM args). It does not hardcode provider/model/secrets or parse configuration — that is all delegated to `Ai4jCli`.
-
-### 6.2 Direct `java -jar` (simplest, no launcher)
-
-If you don't want a launcher, running the fat jar directly works just as well:
-
-```powershell
-java -jar .\ai4j-cli-2.4.2-jar-with-dependencies.jar code --model gpt-5-mini
-```
-
-Both approaches are genuinely supported by the current source; the launcher just saves you from typing the long jar name every time and keeps the command unchanged across version upgrades.
-
-## 7. For a proper release, what's still missing at minimum
-
-If your goal is "stable installation for external users", on top of the existing fat jar + launcher, you should at least add:
-
-- ~~Platform launchers~~ (already provided: `ai4j-cli/src/main/distribution/bin/ai4j(.bat)`)
-- Release checksums
-- Minimal example configuration
-- Versioned release notes
-- An assembly that auto-produces the `bin/` + `lib/` platform archive
-
-A more product-like release structure usually looks at least like:
+`ai4j-cli/src/main/distribution/bin/` ships `ai4j` (Unix) and `ai4j.bat` (Windows). Arrange them in `bin/` + `lib/`:
 
 ```text
 ai4j-cli-<version>/
   bin/
     ai4j
-    ai4j.cmd
+    ai4j.bat
   lib/
     ai4j-cli-<version>-jar-with-dependencies.jar
-  conf/
-    providers.example.json
-    workspace.example.json
-  README.md
 ```
 
-The current repo does not auto-produce this layer, so it remains a "recommended next step", not the "current state".
+Or point directly to the jar via `AI4J_JAR`:
 
-## 8. What the launcher layer should and shouldn't do
+```bash
+export AI4J_JAR=/path/to/ai4j-cli-<version>-jar-with-dependencies.jar
+ai4j code --model gpt-5-mini
+```
 
-If you plan to add install scripts later, the safest responsibility boundary is:
+### 3.2 Direct `java -jar`
 
-### Should do
+```bash
+java -jar ai4j-cli/target/ai4j-cli-<version>-jar-with-dependencies.jar code --model gpt-5-mini
+```
 
-- Locate `java`
-- Locate the fat jar
-- Forward command-line arguments
-- Keep a stable command name, e.g. `ai4j`
+Launchers strictly locate `java` and the fat jar and forward CLI arguments — they never hardcode providers, models, or secrets.
 
-### Shouldn't do
+---
 
-:::danger What a launcher must not do
-- Hardcode a provider or model in the script
-- Silently generate repo-level configuration in the script
-- Burn user secrets into the launcher
-- Push complex business logic into the install layer
-:::
+## 4. Top-Level `Ai4jCli` Subcommands
 
-The reason is simple:
+| Subcommand | Role |
+| --- | --- |
+| `code` | Coding Agent interactive session or one-shot host (default) |
+| `tui` | Launch the terminal workbench (`code --ui tui`) |
+| `acp` | Run as an ACP JSON-RPC stdio server for IDEs and desktop hosts |
+| `plugin` | Browse and install official or custom marketplace plugins (e.g. `ai4j plugin install jina-reader`) |
+| `extension` | List, inspect, validate, plan, check, and run classpath `Ai4jExtension` packages |
+| `run` | Execute an Agent Blueprint YAML once |
+| `trust` | Manage trusted workspace hook directories |
+| `doctor` | Diagnose local Java, runtime, provider, and workspace setup |
 
-- A launcher should just be a launcher
-- Configuration parsing already has a proper implementation in `Ai4jCli` / `CodeCommandOptionsParser` / the config managers
+---
 
-Don't reinvent a configuration system in the script layer.
+## 5. Maven Central vs. Studio Release Pipelines
 
-## 9. Why the release layer can't be reduced to "ship a profile example"
+| Pipeline | Trigger | Audience | Outputs |
+| --- | --- | --- | --- |
+| **Maven Central (`release` profile)** | SDK releases | Java / Spring Boot integrators | `ai4j`, `ai4j-bom`, `ai4j-spring-boot-starter`, `ai4j-agent`, `ai4j-coding`, `ai4j-cli` + sources/javadoc/GPG signatures |
+| **Studio Release (`studio-v*` tag)** | `studio-release.yml` CI | Desktop & CLI end users | Windows `.exe`/`.msi`, macOS `.dmg`, Linux `.deb`/`.rpm`, `SHA256SUMS.txt`, npm `@lnyocly/ai4j`, Homebrew Tap updates |
 
-The product boundary of the `Coding Agent` sits closer to a "local tool" than an ordinary SDK.
+---
 
-So the release layer must also consider at least:
-
-- The workspace entry point
-- Session store behavior
-- Approvals
-- The ACP stdio server entry point
-- The terminal environment the TUI behavior depends on
-
-In other words, what you release is not:
-
-- A connection template for some provider
-
-but rather:
-
-- A host program with multiple top-level subcommands like `code` / `tui` / `acp` / `run` / `extension` / `trust`
-
-This is also why release documentation must cover simultaneously:
-
-- The Java main class
-- The jar form
-- The launcher form
-- The config starting point
-
-## 10. Which two release targets the current repo fits
-
-### 10.1 Artifact release for the Java ecosystem
-
-Goal:
-
-- Maven Central consumption
-- Use as a module dependency
-
-Status:
-
-- `release` profile already exists
-- Basic metadata and signing release pipeline is already reflected in the pom
-
-### 10.2 CLI distribution for end users
-
-Goal:
-
-- Users download and run directly
-- Minimal Maven knowledge required
-
-Status:
-
-- Currently relies mainly on the fat jar
-- Still missing platform launchers and a release asset organization layer
-
-Keep these two targets separate — don't substitute the Maven release pipeline for the CLI install experience.
-
-## 11. If you want to keep improving this layer, where to start first
-
-Starting from the current source, the most sensible next step is usually:
-
-1. Keep the fat jar as the base artifact, unchanged
-2. Add `bin/ai4j` and `bin/ai4j.cmd`
-3. Add a release packaging script or CI job
-4. Add checksums and minimal configuration samples
-5. Only then consider GitHub Release automation
-
-The benefit of this order:
-
-- No need to touch the CLI core logic
-- It only adds a distribution wrapper layer around the existing stable Java entry point
-
-## 12. The conclusions to remember from this page
-
-- The current repo already ships a runnable Java entry point and a fat jar build
-- The formal entry point of `ai4j-cli` is `Ai4jCliMain`
-- The most stable end-user distribution baseline today is `jar-with-dependencies`
-- The `release` profile leans toward Maven Central artifact release, not the end-user install pipeline
-- The repo does not yet ship ready-made multi-platform launcher / installer / release bundle artifacts
-
-## 13. Further reading
+## 6. Further Reading
 
 1. [Coding Agent Quickstart](/docs/products/coding-agent/quickstart)
 2. [CLI / TUI Usage Guide](/docs/products/coding-agent/cli-and-tui)
-3. [Configuration System](/docs/products/coding-agent/configuration)
-4. [ACP Integration](/docs/products/coding-agent/acp-integration)
+3. [Plugin Packages & Official Catalog](/docs/extending/plugins/plugin-packages)
+4. [Coding Agent Harness Integration](/docs/products/coding-agent/harness-integration)
 5. [Command Reference](/docs/products/coding-agent/command-reference)

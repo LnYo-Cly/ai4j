@@ -24,14 +24,18 @@ Coding Agent 解决的是：
 | 模块 | 职责 |
 | --- | --- |
 | `ai4j-coding` | coding runtime、workspace-aware tools、outer loop、compact、child session |
-| `ai4j-cli` | CLI、TUI、ACP host、session store、provider profile、approval UI |
+| `ai4j-cli` | CLI、TUI、ACP host、单 JVM 共享守护进程、官方插件目录、内置 Harness 桥接与审批通道 |
+| `ai4j-desktop` | **AI4J Studio 桌面端**（React + TypeScript + Tauri v2 + 内嵌精简 JRE 25，支持 Win/macOS/Linux 原生安装包） |
+| `ai4j-tui` | 现代 OpenTUI 终端工作台（Bun + SolidJS） |
+| `ai4j-harness` | 默认内置的持久化 Task / Execution / Ledger / Review 治理底座（无需额外安装 `ha` CLI） |
 | `ai4j-agent` | 底层 Agent runtime |
 | `ai4j` | 模型、Tool、Skill、MCP 等基础能力 |
 
 可以简单记住：
 
 - `ai4j-coding` 决定任务怎么跑。
-- `ai4j-cli` 决定人或外部宿主怎么用。
+- `ai4j-cli` 是本地共享守护进程与 CLI/ACP/插件宿主。
+- `ai4j-desktop`（AI4J Studio）与 `ai4j-tui` 提供面向开发者的桌面与终端交互界面。
 
 ## 适合什么场景
 
@@ -59,16 +63,17 @@ Coding Agent 装配时会同时决定：
 
 因此，CLI、TUI、ACP 不是三套 Agent，而是三种 host 入口。它们共享核心 runtime，但交互方式和审批通道不同。
 
-## 三种入口
+## 四种使用入口
 
 | 入口 | 适合谁 | 重点 |
 | --- | --- | --- |
-| CLI | 想快速跑 one-shot 或 REPL 的用户 | provider、workspace、session、命令参数 |
-| TUI | 长时间在终端里工作的人 | slash command、状态视图、交互密度 |
-| ACP | IDE、桌面应用、自定义前端 | JSON-RPC session、permission request、宿主注入能力 |
+| **AI4J Studio 桌面端** | 希望开箱即用、零 JDK 配置的开发者 | 原生安装包（`.exe`/`.msi`/`.dmg`/`.deb`/`.rpm`）、内置 Harness 控制面、官方插件市场、多会话与设置中心 |
+| **CLI (`@lnyocly/ai4j`)** | 想快速跑 one-shot、REPL 或自动化脚本的用户 | `npm i -g @lnyocly/ai4j`、provider、workspace、session、`plugin`、`doctor` |
+| **TUI** | 长时间在终端里工作的人 | slash command、Harness Modal（`Ctrl+H`）、状态视图与键盘流 |
+| **ACP** | IDE、桌面应用、自定义前端 | JSON-RPC session、permission request、宿主注入能力 |
 
-:::note 顶层子命令不止三个
-上表按 **host 交互模式** 区分了 CLI/TUI/ACP 三类入口。但 `ai4j-cli` 可执行文件本身还暴露了更多顶层子命令：除 `code`/`tui`/`acp` 这三个会话型入口外，还有 `run`（跑一次 Agent Blueprint YAML）、`extension`（检查/装配/运行扩展包）、`trust`（管理工作区钩子信任目录）。完整清单见 [命令参考 §7](/docs/products/coding-agent/command-reference)。
+:::note 顶层子命令与安装方式
+上表按 **host 交互形态** 区分了桌面端与 CLI/TUI/ACP。`ai4j` 可执行入口除了 `code`/`tui`/`acp` 三个会话型入口外，还包含 `plugin`（官方与自定义插件目录管理）、`extension`（classpath 扩展包校验与运行）、`run`（执行 Agent Blueprint YAML）、`trust`（工作区钩子信任）与 `doctor`（环境诊断）。完整安装方式见 [安装与发布](/docs/products/coding-agent/install-and-release)，命令清单见 [命令参考 §7](/docs/products/coding-agent/command-reference)。
 :::
 
 如果你只是评估功能，先从 [Quickstart](/docs/products/coding-agent/quickstart) 和 [CLI / TUI](/docs/products/coding-agent/cli-and-tui) 开始。

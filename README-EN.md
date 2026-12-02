@@ -1,93 +1,115 @@
-<p align="center"><img src="https://capsule-render.vercel.app/api?type=waving&color=0:6A5ACD,100:2E86C1&height=180&section=header&text=ai4j&fontSize=46&fontColor=ffffff&animation=fadeIn&desc=Java%20AI%20Agentic%20SDK%20for%20JDK%208%2B&descAlignY=68" alt="ai4j banner" /></p>
 <p align="center">
-  <a href="https://search.maven.org/artifact/io.github.lnyo-cly/ai4j"><img src="https://img.shields.io/maven-central/v/io.github.lnyo-cly/ai4j?color=2E86C1&label=Maven%20Central" alt="Maven Central" /></a>
-  <a href="https://www.apache.org/licenses/LICENSE-2.0.txt"><img src="https://img.shields.io/badge/License-Apache%202.0-1F6FEB" alt="License" /></a>
-  <img src="https://img.shields.io/badge/JDK-8%2B-2EA043" alt="JDK 8+" />
-  <a href="https://lnyo-cly.github.io/ai4j/"><img src="https://img.shields.io/badge/Docs-GitHub%20Pages-0A7EA4" alt="Docs" /></a>
+  <img src="ai4j-desktop/public/logo.svg" width="76" height="76" alt="AI4J Logo" />
+</p>
+
+<h1 align="center">AI4J · Java AI Agentic SDK & AI4J Studio</h1>
+
+<p align="center">
+  <strong>One Core, Two Flagship Surfaces</strong> — A full-stack <strong>JDK 8+</strong> Java AI Agentic SDK paired with the cross-platform <strong>AI4J Studio Desktop & CLI/TUI</strong>
+</p>
+
+<p align="center">
+  <a href="https://search.maven.org/artifact/io.github.lnyo-cly/ai4j"><img src="https://img.shields.io/maven-central/v/io.github.lnyo-cly/ai4j?color=2563EB&label=Maven%20Central" alt="Maven Central" /></a>
+  <a href="https://www.npmjs.com/package/@lnyocly/ai4j"><img src="https://img.shields.io/npm/v/%40lnyocly%2Fai4j?color=CB3837&label=npm%20%40lnyocly%2Fai4j" alt="npm @lnyocly/ai4j" /></a>
+  <a href="https://github.com/LnYo-Cly/ai4j/releases"><img src="https://img.shields.io/github/v/release/LnYo-Cly/ai4j?include_prereleases&color=7C3AED&label=AI4J%20Studio" alt="AI4J Studio Release" /></a>
+  <img src="https://img.shields.io/badge/JDK-8%2B%20%7C%2025%20LTS-16A34A" alt="JDK 8+ | 25 LTS" />
+  <img src="https://img.shields.io/badge/Spring%20Boot-2%20%7C%203%20%7C%204-6DB33F" alt="Spring Boot 2 | 3 | 4" />
+</p>
+
+<p align="center">
+  <a href="https://lnyo-cly.github.io/ai4j/"><img src="https://img.shields.io/badge/Docs-Documentation-0A7EA4" alt="Docs" /></a>
   <a href="https://deepwiki.com/LnYo-Cly/ai4j"><img src="https://deepwiki.com/badge.svg" alt="Ask DeepWiki" /></a>
+  <a href="https://github.com/LnYo-Cly/ai4j-plugins"><img src="https://img.shields.io/badge/Plugins-Official%20Registry-F59E0B" alt="Official Plugins" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache%202.0-1F6FEB" alt="Apache-2.0" /></a>
 </p>
+
 <p align="center">
-  <img src="https://img.shields.io/badge/Agentic-Enabled-6F42C1" alt="Agentic Enabled" />
-  <img src="https://img.shields.io/badge/MCP-Supported-0F766E" alt="MCP Supported" />
-  <img src="https://img.shields.io/badge/A2A-Supported-DC2626" alt="A2A Supported" />
-  <img src="https://img.shields.io/badge/RAG-Built--in-B45309" alt="RAG Built-in" />
-  <img src="https://img.shields.io/badge/CLI%20%2F%20TUI%20%2F%20ACP-Built--in-475569" alt="CLI TUI ACP Built-in" />
+  <a href="README.md">中文</a> · <strong>English</strong> · <a href="https://github.com/LnYo-Cly/ai4j/releases">Download AI4J Studio</a> · <a href="https://lnyo-cly.github.io/ai4j/">Docs</a> · <a href="https://github.com/LnYo-Cly/ai4j-plugins">Plugin Registry</a>
 </p>
 
-# ai4j
+---
 
-A **JDK 8+** Java AI Agentic SDK: unified access to mainstream model providers, with built-in capabilities spanning tool calling, RAG, MCP, skills, sandboxing, agent orchestration, and long-running task governance — supporting rapid development of dedicated agent and harness applications.
+## One Core, Three Ways to Use AI4J
 
-[中文 README](README.md)
+| Surface | Best For | Distribution | Key Strengths |
+|---|---|---|---|
+| **AI4J Studio Desktop** | Engineers, architects, daily coding | [GitHub Releases](https://github.com/LnYo-Cly/ai4j/releases)<br/>Win `.exe`/`.msi` · macOS ARM64 `.dmg` · Linux `.deb`/`.rpm` | Zero-dependency installer (bundled runtime) · System tray · Built-in Harness Control Plane · Memory Explorer · Plugin Hub · Mobile QR pairing |
+| **AI4J CLI & TUI** | Terminal power users, CI, IDE ACP | `npm i -g @lnyocly/ai4j`<br/>or Homebrew / install scripts | Run `ai4j` for interactive TUI · `ai4j code` / `serve` / `acp` / `doctor` · Native MCP, Skills & live plugin install |
+| **AI4J Java SDK & Starter** | Java / Spring Boot applications | Maven Central `io.github.lnyo-cly:ai4j` | **JDK 8+** bytecode · Single starter across **Spring Boot 2 / 3 / 4** · 12+ LLM providers · Built-in RAG, Agents & `ai4j-harness` |
 
-## Highlights
+---
 
-- **Unified access to 12+ providers**: OpenAI, Anthropic, DeepSeek, Zhipu, Doubao, Ollama and more are served by one factory; full Chat / Responses / Messages protocol support with native function calling and SSE streaming; ten service interfaces (Embedding, Rerank, image/audio/video/music generation, realtime, and more) available on demand; switching providers requires only a `PlatformType` change, and multiple API keys can coexist routed by name.
-- **Complete agent orchestration**: ReAct, CodeAct, and Deep Research execution modes, StateGraph orchestration with conditional branches and loops, subagent delegation, and multi-agent teams — ready-made implementations from simple Q&A to multi-step research agents.
-- **`ai4j-harness`, a unique long-running agent harness**: turns a one-shot agent call into a pausable, resumable, acceptance-gated long-lived task ([see the dedicated section](#ai4j-harness-turn-agents-into-operable-long-lived-jobs)).
-- **Complete RAG built in**: document loading (optional Tika for PDF/Word/Excel, or MinerU cloud parsing of scans/formulas/complex layouts into Markdown), chunking, eight vector-store adapters (Pinecone / Qdrant / pgvector / Milvus / Redis / Elasticsearch / Chroma / InMemory), hybrid retrieval, reranking, and citations — the whole pipeline is implemented inside the SDK, no external retrieval stack needed.
-- **Open interop**: MCP client *and* server over Stdio / SSE / Streamable HTTP — call external tools or expose your own; the A2A protocol enables agent-to-agent collaboration; existing Dify / Coze / n8n AgentFlow orchestrations can be invoked as well, with web-search enhancement included.
-- **Governed and observable**: sandboxed execution, permission approvals, hooks, skills, memory compaction, checkpoint resume, end-to-end tracing, and an event-sourced session log (projectable replay, forking into new sessions, offline search) — control and observability for long-running tasks are built-in capabilities.
-- **Ready out of the box**: the Spring Boot starter injects `AiService` with a single config key; the built-in Coding Agent provides CLI / TUI / ACP entries; plugin extension covers Tool / Command / Skill / Prompt — adding a dependency never enables it automatically.
+## Architecture Overview
 
-Plus RAG online evaluation (LLM-as-judge), prompt caching, declarative Agent Blueprint assembly, deterministic replay testing (`ai4j-testing` record/replay golden fixtures — regress agent behavior without live provider keys), TypeSafe System One (Jev) decision-model support (`choice`/`score`/`noul` parallel evaluation with confidence-gated routing and Noul guardrails), FlowGram visual-workflow integration, and more — see the [feature map](docs-site/docs/getting-started/feature-map.md) for the full list.
+```mermaid
+flowchart TB
+    subgraph Surfaces["Surfaces"]
+        GUI["AI4J Studio Desktop<br/>(Tauri v2 + React · Win / macOS / Linux)"]
+        CLI["AI4J CLI / TUI / ACP<br/>(npm @lnyocly/ai4j)"]
+        APP["Your Java / Spring Boot App<br/>(Spring Boot 2 / 3 / 4 Single Starter)"]
+    end
 
-## ai4j-harness: turn agents into operable long-lived jobs
+    subgraph Runtime["Agent & Harness Runtime"]
+        CODING["ai4j-coding<br/>Workspace Tools · Approvals · Compaction · Shadow Git"]
+        HARNESS["ai4j-harness<br/>Durable Task Ledger · Leases · Review Gates · Self-Hosted"]
+        AGENT["ai4j-agent<br/>ReAct · CodeAct · StateGraph · SubAgents & Teams"]
+    end
 
-A regular agent call ends when it returns; `ai4j-harness` turns it into a **durable, governed, resumable** long-running task:
+    subgraph Core["Core Capabilities (JDK 8+)"]
+        SDK["ai4j Core SDK<br/>12+ Providers · Chat / Responses / Messages · Multimodal"]
+        RAG["ai4j-rag<br/>8 Vector Stores · Hybrid Retrieval · Rerank · Tika / MinerU"]
+        INTEROP["Ecosystem Interop<br/>MCP Client/Server · A2A · AgentFlow · ai4j-plugins"]
+    end
 
-- **Interruptible and resumable**: task state persists to File/JDBC stores — after a restart or migration to another machine, execution continues from the checkpoint
-- **Safe multi-worker parallelism**: workers claim tasks through leases with no double-execution; if a worker fails, its task returns to the claimable pool
-- **"Done" is not "accepted"**: an agent's submission must pass review and acceptance gates before it counts — rejected work is returned for another round
-- **Fully auditable**: task dependencies, facts, decisions, and evidence are all recorded in a ledger that supports replay and traceability
-- **Governance per task type**: task-level presets attach different acceptance chains to different task classes, and an ACCEPTED decision can be promoted by a human into a durable runtime rule (LEARN reflow) so lessons constrain every future run
-
-Suited to approval workflows, long business-process orchestration, and automation requiring human confirmation. See [Harness runtime](docs-site/docs/agent/harness-runtime.md).
-
-## Install
-
-- Gradle: `implementation 'io.github.lnyo-cly:ai4j:2.8.1'`
-- Maven: `<dependency><groupId>io.github.lnyo-cly</groupId><artifactId>ai4j</artifactId><version>2.8.1</version></dependency>`
-
-## Run your first request in 30 seconds
-
-Set `OPENAI_API_KEY`, then run this code:
-
-```java
-import io.github.lnyocly.ai4j.config.OpenAiConfig;
-import io.github.lnyocly.ai4j.platform.openai.chat.entity.ChatCompletion;
-import io.github.lnyocly.ai4j.platform.openai.chat.entity.ChatCompletionResponse;
-import io.github.lnyocly.ai4j.platform.openai.chat.entity.ChatMessage;
-import io.github.lnyocly.ai4j.service.Configuration;
-import io.github.lnyocly.ai4j.service.IChatService;
-import io.github.lnyocly.ai4j.service.PlatformType;
-import io.github.lnyocly.ai4j.service.factory.AiService;
-public class Ai4jFirstChat {
-    public static void main(String[] args) {
-        OpenAiConfig openAiConfig = new OpenAiConfig();
-        openAiConfig.setApiKey(System.getenv("OPENAI_API_KEY"));
-        Configuration configuration = new Configuration();
-        configuration.setOpenAiConfig(openAiConfig);
-        AiService aiService = new AiService(configuration);
-        IChatService chatService = aiService.getChatService(PlatformType.OPENAI);
-        ChatCompletion request = ChatCompletion.builder()
-                .model("gpt-4o-mini")
-                .message(ChatMessage.withUser("Describe ai4j in one sentence"))
-                .build();
-        ChatCompletionResponse response = chatService.chatCompletion(request);
-        System.out.println(response.getChoices().get(0).getMessage().getContent().getText());
-    }
-}
+    GUI --> CODING
+    CLI --> CODING
+    APP --> AGENT
+    APP --> SDK
+    CODING --> HARNESS
+    CODING --> AGENT
+    HARNESS --> AGENT
+    AGENT --> SDK
+    AGENT --> RAG
+    AGENT --> INTEROP
 ```
 
-Sample output:
-```
-ai4j is a JDK 8+ Java AI Agentic SDK with unified access to many model providers and complete agent capabilities built in.
+---
+
+## Quickstart in 30 Seconds
+
+### Track A: AI4J Studio Desktop & CLI
+
+#### 1. Desktop App (Zero Java Setup Required)
+Download the native installer from **[GitHub Releases](https://github.com/LnYo-Cly/ai4j/releases)**:
+- **Windows (x64)**: `AI4J.Studio_*_x64-setup.exe` or `.msi`
+- **macOS (Apple Silicon)**: `AI4J.Studio_*_aarch64.dmg`
+- **Linux (x64)**: `AI4J.Studio_*_amd64.deb` / `.rpm`
+
+#### 2. CLI & TUI (`ai4j`)
+
+```bash
+# Install globally via npm (Node >= 18; downloads SHA-256 verified ai4j-cli.jar)
+npm i -g @lnyocly/ai4j
+
+# Launch interactive terminal TUI
+ai4j
+
+# One-shot coding task / shared local daemon / environment check / plugin install
+ai4j code --prompt "Summarize this repository's module boundaries"
+ai4j serve
+ai4j doctor
+ai4j plugin install jina-reader
 ```
 
-> Want DashScope / DeepSeek / Ollama instead? Just swap the `PlatformType` and its Config; the rest of the code stays the same.
+> Prefer a zero-Node shell installer?
+> - Windows PowerShell: `irm https://raw.githubusercontent.com/LnYo-Cly/ai4j/main/scripts/install.ps1 | iex`
+> - macOS / Linux: `curl -fsSL https://raw.githubusercontent.com/LnYo-Cly/ai4j/main/scripts/install.sh | bash`
 
-## Spring Boot
+---
+
+### Track B: Java SDK & Spring Boot Starter
+
+#### Spring Boot (Single Starter for Spring Boot 2, 3 & 4)
 
 ```xml
 <dependency>
@@ -108,71 +130,89 @@ ai:
 private AiService aiService;
 ```
 
-Credentials can also stay off disk: the named-platform setting `ai.platforms[].api-key-env` declares an environment variable name, resolved at assembly time and taking precedence over a literal key (see [service entry configuration](docs-site/docs/capabilities/service-entry.md)). See the [Spring Boot quickstart](docs-site/docs/integrations/spring-boot/quickstart.md).
+#### Plain Java (JDK 8+)
 
-## Coding Agent CLI / TUI / ACP
-
-`ai4j-cli` is a ready-to-use local Coding Agent — not merely an API wrapper. It provides three entry points: interactive CLI, TUI, and ACP (for IDE integration). You can also pull `ai4j-cli` in as a dependency and build your own Coding Agent application on top of it — the TUI supports custom configuration.
-
-**Install** (requires Java 8+; the script pulls `ai4j-cli` from Maven Central and creates the `ai4j` command):
-
-```bash
-curl -fsSL https://lnyo-cly.github.io/ai4j/install.sh | sh    # Linux / macOS / Git Bash
-irm https://lnyo-cly.github.io/ai4j/install.ps1 | iex         # Windows PowerShell
+```xml
+<dependency>
+    <groupId>io.github.lnyo-cly</groupId>
+    <artifactId>ai4j</artifactId>
+    <version>2.8.1</version>
+</dependency>
 ```
 
-**Three entry points**:
+```java
+OpenAiConfig config = new OpenAiConfig();
+config.setApiKey(System.getenv("OPENAI_API_KEY"));
+Configuration configuration = new Configuration();
+configuration.setOpenAiConfig(config);
 
-```bash
-ai4j code --provider openai --protocol responses --model gpt-5-mini --prompt "Summarize this project's structure"   # one-shot / interactive CLI
-ai4j tui  --provider zhipu --protocol chat --model glm-4.7 --base-url https://open.bigmodel.cn/api/coding/paas/v4 --workspace .   # TUI
-ai4j acp  --provider openai --protocol responses --model gpt-5-mini --workspace .   # ACP, for IDE integration
+AiService aiService = new AiService(configuration);
+IChatService chatService = aiService.getChatService(PlatformType.OPENAI);
+
+ChatCompletion request = ChatCompletion.builder()
+        .model("gpt-4o-mini")
+        .message(ChatMessage.withUser("Describe AI4J in one sentence"))
+        .build();
+
+ChatCompletionResponse response = chatService.chatCompletion(request);
+System.out.println(response.getChoices().get(0).getMessage().getContent().getText());
 ```
 
-Capabilities: one-shot and continuous sessions, persistent provider profiles (`~/.ai4j/providers.json`), workspace model overrides, subagents / agent teams, session resume / fork / replay, skills directories, MCP integration, tool approvals, background process management.
+> Switching to DeepSeek, Anthropic, DashScope, Doubao, Zhipu, MiniMax, Moonshot, or Ollama requires only changing `PlatformType` and its config object.
 
-Full docs: [Coding Agent CLI doc](docs/readme/en/coding-agent-cli.md) · [Quickstart](docs-site/docs/products/coding-agent/quickstart.md) · [Overview](docs-site/docs/products/coding-agent/overview.md)
+---
 
-## Plugin ecosystem
+## Highlights
 
-Plugins are ai4j's code-level extension point: they inject new **tools**, **slash commands**, **skills**, or **prompts** into the Agent / Coding Agent. Typical scenarios:
+- **Unified 12+ Provider Access**: OpenAI (and compatible endpoints), Anthropic, DeepSeek, DashScope, Doubao, Zhipu, Moonshot, MiniMax, Hunyuan, Lingyi, Ollama, Baichuan, and Suno across Chat, Responses, Messages, SSE streaming, tool calling, Embedding, Rerank, and multimodal APIs.
+- **Complete Agent Orchestration**: Built-in ReAct, CodeAct, Deep Research, StateGraph workflows, subagent delegation, and multi-agent teams.
+- **Built-in `ai4j-harness` Governance Engine**: Durable File/JDBC task ledgers, multi-worker leases, independent review gates ("done ≠ accepted"), full event audit trail, and decision-to-rule learning reflow — active by default in AI4J Studio with zero external CLI dependency.
+- **End-to-End Built-in RAG**: Document loaders (Tika & MinerU OCR/Markdown), semantic chunking, 8 vector stores (Pinecone, Qdrant, pgvector, Milvus, Redis, Elasticsearch, Chroma, InMemory), hybrid retrieval, reranking, and citations.
+- **Open Interop & Enterprise Safety**: MCP Client & Server (Stdio / SSE / Streamable HTTP), A2A protocol, Dify/Coze/n8n AgentFlow bridges, sandbox SPI, approval policies, Shadow Git checkpoints, secret/PII redaction, and `ai4j-testing` deterministic replay fixtures.
 
-- Wrap internal systems as agent-callable tools — query tickets, read CRM data, call internal APIs
-- Add custom commands to the CLI/TUI — e.g. `/review`, `/deploy`
-- Implement an execution mechanism the SDK doesn't ship — e.g. [`ai4j-plugin-dynamic-workflow`](https://github.com/LnYo-Cly/ai4j-plugin-dynamic-workflow)'s dynamic workflows
-- Package "tools + skills + prompts" as a domain extension — others get the whole capability set from one jar
+---
 
-An AI4J plugin is an ordinary Maven jar, discovered via `ServiceLoader` and gated by the `ExtensionRegistry` three-stage process (discover → enable → exposeTool) — adding a dependency never enables it automatically. Each plugin loads in its own classloader; a failed apply rolls back transactionally and cleans up the classloader, and exposed tools are forced into the `plugin__<id>__<tool>` namespace so plugins never pollute each other (isolation ≠ security sandbox — see the extension SPI docs).
+## Official Plugin Registry (`LnYo-Cly/ai4j-plugins`)
 
-| Plugin | Home | Notes |
-|---|---|---|
-| `ai4j-plugin-ask-user` | This reactor | Official sample plugin |
-| [`ai4j-plugin-dynamic-workflow`](https://github.com/LnYo-Cly/ai4j-plugin-dynamic-workflow) | Standalone repo | Flagship reference: dynamic workflows |
-| Community plugins (e.g. `you-search`) | [LnYo-Cly/ai4j-plugins](https://github.com/LnYo-Cly/ai4j-plugins) | Community-maintained, unified Central releases |
+AI4J plugins are standard Java 8 JARs discovered via `ServiceLoader` behind explicit `enable / allow / expose` security gates — **the same package works in both Java SDK projects and AI4J Studio / CLI**:
 
-- Using plugins: [Plugin packages & gates](docs-site/docs/extending/plugins/plugin-packages.md)
-- Writing one: [Plugin author cookbook](docs-site/docs/extending/plugins/plugin-author-cookbook.md)
-- Submitting to the community repo: [ai4j-plugins README](https://github.com/LnYo-Cly/ai4j-plugins#readme)
+| Plugin | Extension ID | Description | Key Requirement |
+|---|---|---|---|
+| **Jina Reader** | `jina-reader` | Convert public web pages to clean Markdown (`r.jina.ai`) | **Keyless** (optional `JINA_API_KEY`) |
+| **Bocha Search** | `bocha-search` | Bocha AI Web Search (Chinese & international web retrieval) | `BOCHA_API_KEY` |
+| **Tavily Search** | `tavily-search` | Tavily AI web & news search with direct answers | `TAVILY_API_KEY` |
+| **GitHub Ops** | `github-ops` | Inspect repo metadata, open issues, PRs & releases | **Keyless for public repos** (optional `GITHUB_TOKEN`) |
+| **Dynamic Workflow** | `dynamic-workflow` | Host-mediated dynamic workflow orchestration | None |
+| **You.com Search** | `you-search` | You.com web search grounding | `YDC_API_KEY` |
 
-## Supported platforms
+- **One-click in Studio / CLI**: Open **Plugins & Skills** in AI4J Studio or run `ai4j plugin install jina-reader` (Registry feed: `https://raw.githubusercontent.com/LnYo-Cly/ai4j-plugins/main/registry.json`).
+- **Java SDK**: See [LnYo-Cly/ai4j-plugins](https://github.com/LnYo-Cly/ai4j-plugins) and the [Plugin Author Cookbook](docs-site/docs/extending/plugins/plugin-author-cookbook.md).
 
-OpenAI / OpenAI-compatible, Anthropic, DashScope (Tongyi/Bailian), Doubao (Volcengine Ark/Doubao), DeepSeek, Moonshot, Zhipu, Tencent Hunyuan, Lingyi, Ollama, MiniMax, Baichuan, Suno; Rerank (Jina / Ollama / Doubao); AgentFlow (Dify / Coze / n8n); VectorStore (Pinecone / Qdrant / pgvector / Milvus / Redis). See the [feature-map](docs-site/docs/getting-started/feature-map.md) for the full capability list.
+---
 
-## Documentation & Links
+## Monorepo Modules
 
-ai4j offers two documentation entry points — pick what fits:
+| Module | Responsibility |
+|---|---|
+| `ai4j` | Core SDK: 12+ providers, Chat/Responses/Messages, multimodal & realtime APIs |
+| `ai4j-agent` | Agent runtime: ReAct, CodeAct, StateGraph, SubAgents, Teams, Trace & Memory |
+| `ai4j-harness` / `ai4j-ambient` | Durable task ledger, leases, review gates & ambient daemon runtime |
+| `ai4j-rag` / `ai4j-document-tika` | Built-in RAG, 8 vector stores, reranking, Tika & MinerU parsing |
+| `ai4j-mcp` / `ai4j-a2a` / `ai4j-sandbox` | MCP Client/Server, A2A protocol, Sandbox SPI |
+| `ai4j-coding` / `ai4j-cli` | Coding Agent runtime, CLI / TUI / ACP / HTTP+SSE daemon & plugin manager |
+| `ai4j-desktop` / `packages/ai4j-cli-npm` | **AI4J Studio Desktop (Tauri v2 + React)** & **`@lnyocly/ai4j` npm CLI** |
+| `ai4j-spring-boot-starter` | Unified single-package Spring Boot starter (**Spring Boot 2 / 3 / 4**) |
+| `ai4j-flowgram-spring-boot-starter` | FlowGram visual workflow starter & runtime bridge |
+| `ai4j-extension-api` / `ai4j-plugin-*` | Lightweight extension SPI & official plugin packages |
+| `ai4j-testing` / `ai4j-bom` | Deterministic record/replay testing fixtures & version alignment BOM |
 
-- **[Official docs site](https://lnyo-cly.github.io/ai4j/)**: bilingual (Chinese & English), from a five-minute first request to deep capability guides, with extensive source-aligned architecture/sequence diagrams; best for systematic learning and API reference
-- **[DeepWiki](https://deepwiki.com/LnYo-Cly/ai4j)**: an AI-powered Q&A tour of this repository — ask in natural language, e.g. "how is feature X implemented" or "how do I build a dedicated agent for my scenario with ai4j-harness"; auto-refreshes weekly with the repo
+---
 
-Quick links:
+## Documentation & Community
 
-- **Getting started**: [Java quickstart](docs-site/docs/getting-started/quickstart-java.md) · [Choose your path](docs-site/docs/getting-started/choose-your-path.md) · [Feature map](docs-site/docs/getting-started/feature-map.md) · [FAQ](docs-site/docs/reference/faq.md)
-- **Model access**: [Chat](docs-site/docs/capabilities/models/chat.md) · [Responses](docs-site/docs/capabilities/models/responses.md) · [Messages](docs-site/docs/capabilities/models/messages.md) · [Streaming](docs-site/docs/capabilities/models/streaming.md) · [Multimodal](docs-site/docs/capabilities/models/multimodal.md) · [Function Calling](docs-site/docs/capabilities/tools/function-calling.md)
-- **Retrieval & interop**: [RAG](docs-site/docs/capabilities/rag/overview.md) · [MCP](docs-site/docs/capabilities/mcp/overview.md) · [Skills](docs-site/docs/capabilities/skills/overview.md) · [A2A](docs-site/docs/agent/observability/a2a.md)
-- **Agent**: [Agent overview](docs-site/docs/agent/overview.md) · [Agent quickstart](docs-site/docs/agent/quickstart.md) · [Harness runtime](docs-site/docs/agent/harness-runtime.md) · [Agent teams](docs-site/docs/agent/orchestration/agent-teams.md)
-- **Products**: [Coding Agent CLI / TUI / ACP](docs/readme/en/coding-agent-cli.md) · [FlowGram](docs-site/docs/products/flowgram/overview.md) · [Plugin author guide](docs-site/docs/extending/plugins/plugin-author-cookbook.md)
-- **Reference**: [Troubleshooting](docs-site/docs/production/troubleshooting.md) · [Production checklist](docs-site/docs/production/production-checklist.md) · [Comparison](docs-site/docs/reference/about/comparison.md) · [Releases](https://github.com/LnYo-Cly/ai4j/releases) · [CONTRIBUTING](CONTRIBUTING.md)
+- **[Official Documentation](https://lnyo-cly.github.io/ai4j/)**: Bilingual guides with source-aligned architecture diagrams
+- **[DeepWiki](https://deepwiki.com/LnYo-Cly/ai4j)**: Ask natural-language questions about any part of the codebase
+- **Key Guides**: [Feature Map](docs-site/docs/getting-started/feature-map.md) · [Spring Boot Quickstart](docs-site/docs/integrations/spring-boot/quickstart.md) · [AI4J Studio Install & Release](docs-site/docs/products/coding-agent/install-and-release.md) · [Harness Runtime](docs-site/docs/agent/harness-runtime.md) · [Contributing](CONTRIBUTING.md)
 
 ## License
 

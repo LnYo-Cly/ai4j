@@ -132,6 +132,10 @@ public final class PluginManagerService implements AutoCloseable {
         if (isBuiltInCatalogId(trimmed)) {
             return installFromMarketplace(trimmed);
         }
+        String officialMapped = OfficialPluginRegistryCatalog.resolveInstallSource(trimmed);
+        if (officialMapped != null) {
+            trimmed = officialMapped;
+        }
 
         GitHubSourceSpec parsed = GitHubSourceSpec.parse(trimmed, workingDir);
         Path stagingRoot = Files.createTempDirectory("ai4j-plugin-stage-");
@@ -255,8 +259,8 @@ public final class PluginManagerService implements AutoCloseable {
                     "Perform a thorough Java architecture, concurrency, Java 8 compatibility, and module-boundary review of the current changes."
             );
         }
-        // Otherwise treat catalogId as a GitHub source or repository slug
-        return install(catalogId, null);
+        String officialUrl = OfficialPluginRegistryCatalog.resolveInstallSource(normalized);
+        return install(officialUrl != null ? officialUrl : catalogId, null);
     }
 
     /**
@@ -531,33 +535,16 @@ public final class PluginManagerService implements AutoCloseable {
         synchronized (lock) {
             loadRegistryLocked();
             List<Map<String, Object>> catalog = new ArrayList<Map<String, Object>>();
-            catalog.add(buildCatalogItem(
-                    "git-quick-status",
-                    "Git Quick Status",
-                    "1.0.0",
-                    "official",
+            catalog.add(buildCatalogItem("git-quick-status", "Git Quick Status", "1.0.0", "official",
                     "Cordis Java plugin: adds `git_quick_status` tool & `/git-status` slash command (compiled live in ~300ms).",
-                    Arrays.asList("TOOL", "COMMAND"),
-                    "git-quick-status"
-            ));
-            catalog.add(buildCatalogItem(
-                    "workspace-metrics-widget",
-                    "Workspace Metrics Widget",
-                    "1.1.0",
-                    "official",
+                    Arrays.asList("TOOL", "COMMAND"), "git-quick-status"));
+            catalog.add(buildCatalogItem("workspace-metrics-widget", "Workspace Metrics Widget", "1.1.0", "official",
                     "TUI + GUI Slot plugin: renders live telemetry in TUI EXTENSION SLOT, Desktop composer.dock, Right DockKit tab, and Settings Center.",
-                    Arrays.asList("UI_SLOT", "GUI_SLOT", "SETTINGS"),
-                    "workspace-metrics-widget"
-            ));
-            catalog.add(buildCatalogItem(
-                    "java-architect-skill",
-                    "Java Architect Skill",
-                    "1.0.0",
-                    "official",
+                    Arrays.asList("UI_SLOT", "GUI_SLOT", "SETTINGS"), "workspace-metrics-widget"));
+            catalog.add(buildCatalogItem("java-architect-skill", "Java Architect Skill", "1.0.0", "official",
                     "Java 8/17/21 architecture, SpotBugs, and concurrency review Skill + `/arch-review` slash command.",
-                    Arrays.asList("SKILL", "COMMAND"),
-                    "java-architect-skill"
-            ));
+                    Arrays.asList("SKILL", "COMMAND"), "java-architect-skill"));
+            OfficialPluginRegistryCatalog.appendOfficialEntries(catalog, installedSpecs.keySet());
             return catalog;
         }
     }
@@ -2013,6 +2000,7 @@ public final class PluginManagerService implements AutoCloseable {
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         out.put("sources", sourcesOut);
         out.put("catalog", catalogOut);
+        out.put("officialRegistryUrl", OfficialPluginRegistryCatalog.OFFICIAL_REGISTRY_URL);
         return out;
     }
 

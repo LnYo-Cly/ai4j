@@ -1,340 +1,151 @@
 ---
 title: 安装与发布
-description: 分清 Coding Agent 的构建、Maven 发布与终端 CLI 安装三层，说明当前仓库已提供 fat jar 与平台 launcher，并明确 fat jar 为最稳分发基线及 release 缺口。
+description: 覆盖 AI4J Studio 桌面端、npm 全局 CLI (@lnyocly/ai4j)、Homebrew Tap、零依赖一键安装脚本、fat jar 手动构建与 Maven Central 发布的完整安装与分发矩阵。
 tags: [how-to]
 ---
 
 # 安装与发布
-这一页讲的不是“怎么配置 provider”，而是另一个更现实的问题：
 
-- 当前仓库里到底产出了什么可分发物
-- 哪一层属于 Maven artifact 发布
-- 哪一层才叫终端用户可安装的 CLI 分发
+AI4J 面向两类使用者提供清晰的产物边界：
 
-如果不把这三层分开，很容易把“已经能 `mvn package`”误以为“已经具备完整安装发布链”。
+- **终端与桌面开发者（AI4J Studio / CLI / TUI）**：开箱即用的跨平台桌面安装包、npm CLI、Homebrew Tap 与零依赖安装脚本，无需手动配置 Maven 或 JDK。
+- **Java 生态集成开发者（SDK / Starter / 插件）**：通过 Maven Central 获取 `ai4j`、`ai4j-spring-boot-starter`、`ai4j-agent`、`ai4j-coding`、`ai4j-cli` 等标准 Java 8+ 构件。
 
-## 1. 先分清三层
+---
 
-当前和 `Coding Agent` 发布相关的事，至少分成三层：
+## 1. AI4J Studio 桌面端（推荐，零 JDK 依赖）
 
-- 构建：把 `ai4j-cli` 以及依赖打成可运行产物
-- 发布：把 Maven artifact 或 release asset 放到可分发位置
-- 安装：把用户本地的 `java`、命令入口、配置起点接起来
+从 [GitHub Releases (`studio-v*`)](https://github.com/LnYo-Cly/ai4j/releases) 直接下载对应平台安装包。桌面版基于 **Tauri v2** 构建并内嵌精简 **JRE 25** 运行时，双击即可启动，无需提前安装 Java：
 
-这三层相关，但当前仓库对它们的支持程度并不一样。
+| 平台 | 安装产物 | 说明 |
+| --- | --- | --- |
+| **Windows (x64)** | `AI4J.Studio_*_x64-setup.exe` / `.msi` | NSIS 与 MSI 安装包，支持自动注册快捷方式与内置运行时 |
+| **macOS (Apple Silicon)** | `AI4J.Studio_*_aarch64.dmg` | 原生 Overlay 标题栏、已做 ad-hoc bundle seal 校验 |
+| **Linux (x64)** | `ai4j-studio_*_amd64.deb` / `.rpm` | 原生 Debian / RPM 软件包，适配 Ubuntu / Debian / Fedora / RHEL |
 
-## 2. 当前源码里真正已经做好的是什么
+安装完成后可直接在设置中心配置任意 OpenAI / Anthropic / Gemini / DeepSeek / 通义千问 / 智谱 / Ollama Provider，并在 **插件与技能** 面板浏览和安装官方插件目录（`LnYo-Cly/ai4j-plugins`）。
 
-`ai4j-cli/pom.xml` 当前已经明确做好的，是：
+---
 
-- 标准 jar 构建
-- fat jar 构建
-- release profile 下的 source/javadoc/sign/publish
+## 2. 终端 CLI / TUI 安装
 
-更具体地说：
+### 2.1 npm 全局安装（推荐）
 
-### 2.1 可直接运行的主类
+```bash
+npm install -g @lnyocly/ai4j
+ai4j --help
+ai4j doctor
+```
 
-manifest 主类当前是：
+`@lnyocly/ai4j` 会安装全局 `ai4j` 命令入口，并自动复用本地 Java 运行时或按需拉取便携运行时，支持 `code` / `tui` / `acp` / `plugin` / `extension` / `doctor` 等全部子命令。
 
-- `io.github.lnyocly.ai4j.cli.Ai4jCliMain`
+### 2.2 Homebrew（macOS / Linux）
 
-`Ai4jCliMain` 做的事情很少，但很关键：
+```bash
+brew tap LnYo-Cly/tap
+# CLI / TUI
+brew install ai4j
+# macOS 桌面应用
+brew install --cask ai4j-studio
+```
 
-1. 先根据 `--verbose` 设置 SLF4J SimpleLogger
-2. 再调用 `new Ai4jCli().run(...)`
+### 2.3 零依赖一键安装脚本（含 SHA-256 校验）
 
-这说明当前 CLI 的正式启动入口不是某个 shell 脚本，而是标准 Java main class。
+如果机器上没有 Node.js 或 Java，可直接运行一键脚本；脚本会校验 `SHA256SUMS.txt`，并在未检测到合适 JDK 时自动将便携版 **Eclipse Temurin 25 LTS JRE** 安装到 `~/.ai4j/runtime/jre`：
 
-### 2.2 fat jar 是当前最稳的终端分发基线
+**macOS / Linux：**
 
-`maven-assembly-plugin` 使用的是：
+```bash
+curl -fsSL https://lnyo-cly.github.io/ai4j/install.sh | bash
+```
 
-- `jar-with-dependencies`
-
-所以当前最适合终端用户直接拿来运行的产物是：
-
-- `ai4j-cli-<version>-jar-with-dependencies.jar`
-
-而不是默认 thin jar。
-
-### 2.3 `Ai4jCli` 本身已经完成了命令分发
-
-当前它直接支持的顶层子命令：
-
-- `code` —— coding session CLI host（最常用）
-- `tui` —— 等价于 `code --ui tui`
-- `acp` —— coding session 作为 ACP stdio server
-- `run` —— 跑一次 Agent Blueprint YAML（一次性、无 session）
-- `extension` —— 检查 / 装配 / 运行扩展包
-- `trust` —— 管理工作区钩子信任目录
-
-而且：
-
-- 没有子命令、直接传 `--model ...` 时，默认按 `code` 处理
-- `tui` 本质是 `code --ui tui`
-
-这说明从 Java 入口角度看，命令分发已经完整，不需要你再写一层 Java launcher。
-
-## 3. 当前仓库还没有提供什么
-
-这一点同样重要。
-
-根据当前 `ai4j-cli` 模块内容，仓库里**已经提供**的：
-
-- Unix `ai4j` shell launcher（`ai4j-cli/src/main/distribution/bin/ai4j`）
-- Windows `ai4j.bat` launcher（`ai4j-cli/src/main/distribution/bin/ai4j.bat`）
-
-这两个 launcher 遵守第 8 节的职责边界：只定位 `java`、定位 fat jar、转发参数、保持稳定命令名 `ai4j`，不写死 provider/model/secrets，也不在脚本层解析配置。
-
-仍然**没有现成**的：
-
-- 自动产出 `bin/` + `lib/` 多平台压缩包的 assembly（launcher 目前是源码形态，需手动按下面的 bin/lib 布局放置，或用 `AI4J_JAR` 直接指）
-- checksums 资产生成逻辑
-- repo 内建 installer（`curl|sh` 一键安装等）
-
-也就是说，当前“可分发”现在已经是：
-
-- Maven artifact
-- 可直接 `java -jar` 的 fat jar
-- 两个平台 launcher（源码）
-
-而还**不是**：
-
-- 开箱即装、自带更新机制的多平台 CLI 套件
-
-## 4. 当前最稳的构建命令
+**Windows (PowerShell)：**
 
 ```powershell
+irm https://lnyo-cly.github.io/ai4j/install.ps1 | iex
+```
+
+支持的可选环境变量：
+
+| 环境变量 | 默认值 | 用途 |
+| --- | --- | --- |
+| `AI4J_VERSION` | `latest` | 指定特定 release tag（如 `studio-v0.1.0`） |
+| `AI4J_INSTALL_DIR` | `~/.ai4j` | 自定义安装目录 |
+| `AI4J_FORCE_PORTABLE_JRE` | `0` | 设为 `1` 强制使用隔离的便携版 JRE |
+| `AI4J_SKIP_DOCTOR` | `0` | 设为 `1` 安装后跳过 `ai4j doctor` 自检 |
+
+---
+
+## 3. 从源码构建与手动 `java -jar`
+
+如果你在开发 `ai4j-cli` 或需要在内网离线环境中自行打包，可直接构建 fat jar：
+
+```bash
 mvn -pl ai4j-cli -am -DskipTests package
 ```
 
-这个命令的意义不是只编一个模块，而是：
+编译产物位于 `ai4j-cli/target/ai4j-cli-<version>-jar-with-dependencies.jar`，主类为 `io.github.lnyocly.ai4j.cli.Ai4jCliMain`。
 
-- 把 `ai4j-cli`
-- 以及它依赖的 `ai4j`、`ai4j-coding`
+### 3.1 使用仓库内 launcher
 
-一并编译并打包，最终产出可运行 fat jar。
-
-如果你的目标只是：
-
-- 本地验证 CLI 是否可运行
-- 生成一个可以交给别人 `java -jar` 的文件
-
-这就是当前最小而稳定的路径。
-
-## 5. “Maven Central 发布”和“终端用户安装”不是同一回事
-
-`ai4j-cli/pom.xml` 的 `release` profile 已经包含：
-
-- `flatten-maven-plugin`
-- `maven-source-plugin`
-- `maven-javadoc-plugin`
-- `maven-gpg-plugin`
-- `central-publishing-maven-plugin`
-
-这说明仓库已经考虑了：
-
-- Maven Central / 中央仓库发布
-- 源码包和 javadoc 包
-- 签名和发布元数据
-
-但这条链路服务的是：
-
-- Java 生态消费者
-- Maven / Gradle 依赖分发
-
-它并不自动等于：
-
-- 终端用户拿到一个原生可安装 CLI
-
-换句话说：
-
-- “能发到 Central” 和 “能给终端用户直接安装” 是两件事
-
-## 6. 当前最现实的安装方式
-
-基于现有源码，最稳的安装方式仍然是：
-
-1. 用户机器上先有可用的 Java 运行时（JDK 8+）
-2. 拿到 `ai4j-cli-<version>-jar-with-dependencies.jar`
-
-下面两种方式都真实可用。
-
-### 6.1 用 launcher（推荐）
-
-构建 fat jar 后，按 `bin/` + `lib/` 布局放置 launcher 和 jar：
-
-```text
-ai4j-cli-<version>/
-  bin/
-    ai4j          # 来自 ai4j-cli/src/main/distribution/bin/ai4j
-    ai4j.bat      # 来自 ai4j-cli/src/main/distribution/bin/ai4j.bat
-  lib/
-    ai4j-cli-<version>-jar-with-dependencies.jar
-```
-
-launcher 会自动找到 `../lib/` 下的 fat jar，于是可以直接：
-
-```bash
-./ai4j code --model gpt-5-mini
-```
-
-Windows 下用 `ai4j.bat`。也可以不按布局放，直接用环境变量指 jar：
-
-```bash
-export AI4J_JAR=/path/to/ai4j-cli-2.4.2-jar-with-dependencies.jar
-ai4j --help
-```
-
-launcher 支持的可选覆盖：`AI4J_JAR`（显式指 jar）、`JAVA_HOME`（指定 JRE）、`AI4J_JAVA_OPTS` / `JAVA_OPTS`（JVM 参数）。它不会写死 provider/model/secrets，也不解析配置——那些都交给 `Ai4jCli`。
-
-### 6.2 直接 `java -jar`（最简，无 launcher）
-
-不想用 launcher 时，直接跑 fat jar 也完全可行：
-
-```powershell
-java -jar .\ai4j-cli-2.4.2-jar-with-dependencies.jar code --model gpt-5-mini
-```
-
-两种方式都是当前源码真实支持的；launcher 只是省掉每次敲长 jar 名，并在升级版本时不用改命令。
-
-## 7. 如果你要做正式 release，最少还缺什么
-
-如果你的目标是“给外部用户稳定安装”，在现有 fat jar + launcher 之外，至少还建议补齐：
-
-- ~~平台 launcher~~（已提供：`ai4j-cli/src/main/distribution/bin/ai4j(.bat)`）
-- release checksum
-- 最小示例配置
-- 版本化 release notes
-- 自动产出 `bin/` + `lib/` 平台压缩包的 assembly
-
-一个更像产品的 release 结构通常至少会是：
+仓库 `ai4j-cli/src/main/distribution/bin/` 下提供 `ai4j`（Unix）和 `ai4j.bat`（Windows）启动脚本，按 `bin/` + `lib/` 目录摆放即可运行：
 
 ```text
 ai4j-cli-<version>/
   bin/
     ai4j
-    ai4j.cmd
+    ai4j.bat
   lib/
     ai4j-cli-<version>-jar-with-dependencies.jar
-  conf/
-    providers.example.json
-    workspace.example.json
-  README.md
 ```
 
-当前仓库并没有自动产出这一层，所以它仍然属于“推荐的下一步”，不是“现状”。
+也可直接通过 `AI4J_JAR` 显式指向 fat jar：
 
-## 8. launcher 这一层应该做什么，不该做什么
+```bash
+export AI4J_JAR=/path/to/ai4j-cli-<version>-jar-with-dependencies.jar
+ai4j code --model gpt-5-mini
+```
 
-如果你后续要补安装脚本，最稳的职责边界是：
+### 3.2 直接运行 fat jar
 
-### 应该做
+```bash
+java -jar ai4j-cli/target/ai4j-cli-<version>-jar-with-dependencies.jar code --model gpt-5-mini
+```
 
-- 定位 `java`
-- 定位 fat jar
-- 转发命令行参数
-- 维持稳定命令名，例如 `ai4j`
+launcher 遵循严格职责边界：仅负责定位 `java` 与 fat jar 并透传参数，不硬编码 Provider / 模型 / 密钥，所有配置解析仍由 `Ai4jCli` 负责。
 
-### 不该做
+---
 
-:::danger launcher 不该做的事
-- 把 provider 或 model 写死在脚本里
-- 在脚本里偷偷生成仓库级配置
-- 把用户密钥硬写进 launcher
-- 把复杂业务判断塞进安装层
-:::
+## 4. `Ai4jCli` 顶层子命令一览
 
-原因很简单：
+| 子命令 | 作用 |
+| --- | --- |
+| `code` | Coding Agent 交互会话或单次任务宿主（默认子命令） |
+| `tui` | 启动终端工作台界面（等价于 `code --ui tui`） |
+| `acp` | 以 ACP JSON-RPC stdio server 模式供 IDE / 桌面端接入 |
+| `plugin` | 管理官方/自定义插件市场目录与安装（如 `ai4j plugin install jina-reader`） |
+| `extension` | 检查、校验、预览并运行 classpath 上的 `Ai4jExtension` 插件包 |
+| `run` | 执行一次 Agent Blueprint YAML |
+| `trust` | 管理工作区 Hook 信任列表 |
+| `doctor` | 诊断本地 Java、运行时、Provider 与工作区环境 |
 
-- 启动器应该只是启动器
-- 配置解析已经在 `Ai4jCli` / `CodeCommandOptionsParser` / config managers 里有正式实现
+---
 
-不要在脚本层再造一套配置系统。
+## 5. Maven Central 发布 vs Studio 发布链路
 
-## 9. 为什么不能把发布层只理解成“发一个 profile 示例”
+仓库维护两条独立且互补的发布链路：
 
-`Coding Agent` 的产品边界比普通 SDK 更接近“本地工具”。
+| 发布链路 | 触发方式 | 目标受众 | 产物 |
+| --- | --- | --- | --- |
+| **Maven Central (`release` profile)** | SDK 版本发布 | Java / Spring Boot 集成方 | `ai4j`、`ai4j-bom`、`ai4j-spring-boot-starter`、`ai4j-agent`、`ai4j-coding`、`ai4j-cli` 等标准 jar + sources + javadoc + GPG 签名 |
+| **Studio Release (`studio-v*` tag)** | `studio-release.yml` CI | AI4J Studio 桌面与终端用户 | Windows `.exe`/`.msi`、macOS `.dmg`、Linux `.deb`/`.rpm`、`SHA256SUMS.txt`、npm `@lnyocly/ai4j`、Homebrew Tap 同步 |
 
-所以发布层至少还要考虑：
+---
 
-- workspace 入口
-- session store 行为
-- approvals
-- ACP stdio server 入口
-- TUI 行为依赖的终端环境
-
-换句话说，你发布的不是：
-
-- 某个 provider 的连接模板
-
-而是：
-
-- 一个带 `code` / `tui` / `acp` / `run` / `extension` / `trust` 等多种顶层子命令的宿主程序
-
-这也是为什么 release 文档必须同时谈：
-
-- Java main class
-- jar 形态
-- launcher 形态
-- config 起点
-
-## 10. 当前仓库适合哪两类发布目标
-
-### 10.1 面向 Java 生态的 artifact 发布
-
-目标：
-
-- Maven Central 消费
-- 作为模块依赖
-
-现状：
-
-- 已有 `release` profile
-- 基本元数据和签名发布链已在 pom 中体现
-
-### 10.2 面向终端用户的 CLI 分发
-
-目标：
-
-- 用户直接下载并运行
-- 最少理解 Maven
-
-现状：
-
-- 目前主要依赖 fat jar
-- 还缺平台 launcher 和 release asset 组织层
-
-一定要把这两类目标拆开，不要拿 Maven 发布链替代 CLI 安装体验。
-
-## 11. 如果要继续完善这一层，最值得先改哪里
-
-从当前源码出发，最合理的下一步通常是：
-
-1. 保持 fat jar 作为基础产物不变
-2. 补 `bin/ai4j` 和 `bin/ai4j.cmd`
-3. 补 release 打包脚本或 CI job
-4. 补 checksums 和最小配置样例
-5. 再考虑 GitHub Release 自动化
-
-这个顺序的好处是：
-
-- 不需要改 CLI 核心逻辑
-- 只是在已有稳定 Java 入口外，增加分发包装层
-
-## 12. 这页最该记住的结论
-
-- 当前仓库已经提供可运行的 Java 入口和 fat jar 构建
-- `ai4j-cli` 的正式启动入口是 `Ai4jCliMain`
-- 当前最稳的终端分发基线是 `jar-with-dependencies`
-- `release` profile 更偏 Maven Central artifact 发布，不等于终端用户安装链
-- 仓库里目前还没有现成的多平台 launcher / installer / release bundle 产物
-
-## 13. 推荐下一步
+## 6. 推荐下一步
 
 1. [Coding Agent 快速开始](/docs/products/coding-agent/quickstart)
 2. [CLI / TUI 使用指南](/docs/products/coding-agent/cli-and-tui)
-3. [配置体系](/docs/products/coding-agent/configuration)
-4. [ACP 集成](/docs/products/coding-agent/acp-integration)
+3. [插件包与官方插件目录](/docs/extending/plugins/plugin-packages)
+4. [Coding Agent Harness 集成](/docs/products/coding-agent/harness-integration)
 5. [命令参考](/docs/products/coding-agent/command-reference)

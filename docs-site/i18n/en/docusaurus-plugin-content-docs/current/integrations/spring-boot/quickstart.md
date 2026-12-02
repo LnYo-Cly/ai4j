@@ -24,13 +24,13 @@ If these four steps hold, it means:
 - Configuration binding is working
 - A usable AI4J Bean is already sitting in the container
 
-## 2. Minimum dependency
+## 2. Minimum dependency (Single Starter for Spring Boot 2 / 3 / 4)
 
 The minimum dependency is just:
 
-- `ai4j-spring-boot-starter`
+- `io.github.lnyo-cly:ai4j-spring-boot-starter`
 
-This path assumes the `Core SDK` has already been brought into the container by the starter; you don't need to manually reassemble the lower-level entry points.
+One starter artifact supports Spring Boot 2 (`spring.factories`) and Spring Boot 3 / 4 (`AutoConfiguration.imports`) out of the box, continuously verified in CI across Spring Boot 2.3, 3.4, and 4.2. This path assumes the `Core SDK` has already been brought into the container by the starter; you don't need to manually reassemble the lower-level entry points.
 
 ## 3. Minimum configuration
 
