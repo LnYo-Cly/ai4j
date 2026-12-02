@@ -24,8 +24,10 @@ import {
 import { useMemo, useState } from "react"
 import { PierreDiffSurface } from "@/components/ai/PierreCodeViewer"
 import { Shimmer } from "@/components/ai/Shimmer"
+import { WebSearchToolCard } from "@/components/ai/WebSearchToolCard"
 import { parseFileRef, WorkspaceFileIcon } from "@/components/ui/file-icon"
 import { cn, formatDuration } from "@/lib/utils"
+import { isWebToolVerb } from "@/lib/webSearchParser"
 import type { ChatToolCall } from "@/types"
 
 function firstLine(text: string, max = 140): string {
@@ -195,8 +197,8 @@ function localizedVerb(verb: string): string {
   if (lower === "joblist") return "查看后台任务"
   if (lower === "jobout") return "读取任务输出"
   if (lower === "jobkill") return "终止任务"
-  if (lower === "webfetch") return "抓取网页"
-  if (lower === "websearch") return "联网搜索"
+  if (lower === "webfetch" || lower === "web_fetch") return "抓取网页"
+  if (lower === "websearch" || lower === "web_search") return "联网搜索"
   if (lower === "readimg" || lower === "read_image") return "读取图片"
   if (lower === "present") return "交付产物"
   if (lower === "worktree") return "Git 隔离树"
@@ -592,8 +594,6 @@ export function ToolCallCard({
     opts?: { startLine?: number; endLine?: number; diffPatch?: string; preferDiff?: boolean },
   ) => void
 }) {
-  // Collapsed by default into a single quiet borderless row (Image 4 parity);
-  // only auto-open when user picks "expanded" mode or on tool error.
   const defaultOpen = processMode === "expanded" || tool.status === "error"
   const [open, setOpen] = useState(defaultOpen)
 
@@ -658,10 +658,10 @@ export function ToolCallCard({
   })()
 
   const isError = tool.status === "error"
+  if (isWebToolVerb(tool.verb)) return <WebSearchToolCard tool={tool} processMode={processMode} />
 
   return (
     <div className="my-0.5">
-      {/* Default Collapsed State: Quiet Borderless Single-Line Stream (Image 4: Verb + Icon + Basename + #L / +N -M) */}
       <div
         role={hasDetails ? "button" : undefined}
         tabIndex={hasDetails ? 0 : undefined}

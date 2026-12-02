@@ -82,11 +82,10 @@ import {
 } from "@/components/ai/ComposerParts"
 import {
   ContextInjectionBlock,
-  ReasoningBlock,
   splitContextInjections,
-  ToolCallCard,
   type ChatProcessMode,
 } from "@/components/ai/AgentBlocks"
+import { AssistantTimelineBlocks } from "@/components/ai/AssistantTimelineBlocks"
 import {
   ConversationMinimap,
   type MinimapCompactBoundary,
@@ -96,7 +95,6 @@ import { TelemetryPopovers } from "@/components/ai/TelemetryPopovers"
 import {
   ArtifactDeliverableCard,
   ImageLightboxModal,
-  TurnImageGallery,
 } from "@/components/ai/DeliverableCard"
 import { extractTurnSources, SourcesBlock } from "@/components/ai/CitationBlocks"
 import { GitHubPreviewProvider } from "@/components/ai/GitHubRefCard"
@@ -127,6 +125,7 @@ import { ShortcutsModal } from "@/components/ShortcutsModal"
 import { ComposerInteractionCards } from "@/components/workbench/ComposerInteractionCards"
 import { EmptyLandingHero } from "@/components/workbench/EmptyLandingHero"
 import { FloatingTaskGoalTray } from "@/components/workbench/FloatingTaskGoalTray"
+import { resolveWebSearchMode, WebSearchToggleChip } from "@/components/workbench/WebSearchToggleChip"
 import { WorkbenchHeader } from "@/components/workbench/WorkbenchHeader"
 import {
   BUILTIN_SLASH_CMDS,
@@ -425,6 +424,7 @@ export default function App() {
   const [config, setConfig] = useState<ProviderConfigSnapshot | null>(null)
   const [settings, setSettings] = useState<SettingsSnapshot | null>(null)
   const [webConfig, setWebConfig] = useState<WebConfigSnapshot | null>(null)
+  const [webSearchSaving, setWebSearchSaving] = useState(false)
   const [jobs, setJobs] = useState<JobsSnapshot>({ jobs: [], runningCount: 0, totalCount: 0 })
   const [deliverables, setDeliverables] = useState<DeliverableItem[]>([])
   const [selectedDeliverable, setSelectedDeliverable] = useState<DeliverableItem | null>(null)
@@ -2894,6 +2894,30 @@ export default function App() {
     [client, connected],
   )
 
+  const handleToggleWebSearch = useCallback(
+    async (nextEnabled: boolean) => {
+      if (!connected || webSearchSaving) return
+      setWebSearchSaving(true)
+      try {
+        const patch: Record<string, unknown> = { searchEnabled: nextEnabled }
+        if (nextEnabled && resolveWebSearchMode(webConfig, settings).toLowerCase() === "off") {
+          patch.searchMode = "auto"
+        }
+        const updated = await client.updateSettings("webSearch", patch)
+        setSettings(updated)
+        setWebConfig((cur) =>
+          cur ? { ...cur, searchEnabled: nextEnabled, ...(patch.searchMode ? { searchMode: "auto" } : {}) } : cur,
+        )
+        showToast(t(nextEnabled ? "composerWebSearch.toastEnabled" : "composerWebSearch.toastDisabled"))
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : String(err))
+      } finally {
+        setWebSearchSaving(false)
+      }
+    },
+    [client, connected, settings, showToast, t, webConfig, webSearchSaving],
+  )
+
   const handleToggleTheme = useCallback(() => {
     setTheme((prev) => {
       const next = prev === "light" ? "dark" : "light"
@@ -4087,6 +4111,14 @@ export default function App() {
             />
           )}
 
+          <WebSearchToggleChip
+            webConfig={webConfig}
+            settings={settings}
+            connected={connected}
+            saving={webSearchSaving}
+            onToggle={(next) => void handleToggleWebSearch(next)}
+          />
+
           {planMode && (
             <button
               type="button"
@@ -5211,125 +5243,18 @@ export default function App() {
                         const turnSources = extractTurnSources(turn)
                         return (
                           <div key={turn.id} className={cn(turnSpacingClass, "group")}>
-                            {orderedTimeline.length > 0 ? (
-                              orderedTimeline.map((item, itemIdx) => {
-                                const isLastItem = itemIdx === orderedTimeline.length - 1
-                                const itemGap =
-                                  itemIdx === 0
-                                    ? ""
-                                    : item.kind === "media"
-                                      ? "mt-3.5"
-                                      : "mt-2"
-                                if (item.kind === "context") {
-                                  if (isInternalHiddenContextSource(item.context.source)) {
-                                    return null
-                                  }
-                                  return (
-                                    <div key={item.id} className={itemGap}>
-                                      <ContextInjectionBlock block={item.context} />
-                                    </div>
-                                  )
-                                }
-                                if (item.kind === "thinking") {
-                                  return (
-                                    <div key={item.id} className={itemGap}>
-                                      <ReasoningBlock
-                                        text={item.text}
-                                        streaming={Boolean(turn.streaming && isLastItem)}
-                                        processMode={chatProcessMode}
-                                      />
-                                    </div>
-                                  )
-                                }
-                                if (item.kind === "tool") {
-                                  const custom = slotRegistry.getKeyed(
-                                    "chat.toolRenderer",
-                                    item.tool.verb.toLowerCase(),
-                                  )
-                                  if (custom) {
-                                    return (
-                                      <div key={item.id} className={itemGap}>
-                                        <SlotKeyedView
-                                          entry={custom}
-                                          slotId="chat.toolRenderer"
-                                          props={{ ...sharedSlotProps, tool: item.tool }}
-                                          onDisablePlugin={handleDisablePlugin}
-                                          fallback={
-                                            <ToolCallCard
-                                              tool={item.tool}
-                                              processMode={chatProcessMode}
-                                              onOpenFile={(p, opts) => void handleOpenWorkspaceFile(p, opts)}
-                                            />
-                                          }
-                                        />
-                                      </div>
-                                    )
-                                  }
-                                  return (
-                                    <div key={item.id} className={itemGap}>
-                                      <ToolCallCard
-                                        tool={item.tool}
-                                        processMode={chatProcessMode}
-                                        onOpenFile={(p, opts) => void handleOpenWorkspaceFile(p, opts)}
-                                      />
-                                    </div>
-                                  )
-                                }
-                                if (item.kind === "media") {
-                                  return (
-                                    <div key={item.id} className={itemGap}>
-                                      <TurnImageGallery
-                                        items={[item.media]}
-                                        resolveRawFileUrl={(p, dl) => client.resolveRawFileUrl(p, dl)}
-                                        onZoomImage={setLightboxImage}
-                                      />
-                                    </div>
-                                  )
-                                }
-                                if (item.kind === "steer") {
-                                  return (
-                                    <div
-                                      key={item.id}
-                                      data-steer-anchor={item.id}
-                                      className={cn(itemGap, "flex flex-col items-end gap-1 py-1 scroll-mt-4")}
-                                    >
-                                      <div className="max-w-[82%] rounded-2xl border border-blue-200/80 bg-blue-50/75 px-3.5 py-2 text-[13.5px] leading-relaxed text-zinc-900 dark:border-blue-800/70 dark:bg-blue-500/12 dark:text-zinc-100">
-                                        <div className="mb-1 flex items-center justify-between gap-3 text-[10.5px] font-medium text-blue-600 dark:text-blue-400">
-                                          <span>中途插话 · 已注入当前回合</span>
-                                          {item.timestamp && (
-                                            <span className="font-mono opacity-75">{item.timestamp}</span>
-                                          )}
-                                        </div>
-                                        <div className="whitespace-pre-wrap">{item.text}</div>
-                                      </div>
-                                    </div>
-                                  )
-                                }
-                                return (
-                                  <div key={item.id} className={itemGap}>
-                                    <MarkdownRenderer
-                                      content={item.text}
-                                      sources={turnSources}
-                                      resolveImageUrl={(src) => client.resolveRawFileUrl(src, false)}
-                                      onOpenFile={(p, opts) => void handleOpenWorkspaceFile(p, opts)}
-                                      onImageClick={(info) =>
-                                        setLightboxImage({
-                                          ...info,
-                                          downloadUrl: info.path
-                                            ? client.resolveRawFileUrl(info.path, true)
-                                            : undefined,
-                                        })
-                                      }
-                                    />
-                                  </div>
-                                )
-                              })
-                            ) : turn.streaming ? (
-                              <div className="inline-flex items-center gap-2 py-1 text-[13px] text-zinc-400">
-                                <span className="h-1.5 w-1.5 animate-ping rounded-full bg-blue-500" />
-                                <Shimmer>思考与执行中...</Shimmer>
-                              </div>
-                            ) : null}
+                            <AssistantTimelineBlocks
+                              orderedTimeline={orderedTimeline}
+                              turnStreaming={turn.streaming}
+                              turnSources={turnSources}
+                              chatProcessMode={chatProcessMode}
+                              slotRegistry={slotRegistry}
+                              sharedSlotProps={sharedSlotProps}
+                              onDisablePlugin={handleDisablePlugin}
+                              onOpenFile={(p, opts) => void handleOpenWorkspaceFile(p, opts)}
+                              resolveRawFileUrl={(p, dl) => client.resolveRawFileUrl(p, dl)}
+                              onZoomImage={setLightboxImage}
+                            />
                             {/* Collapsible Reference Sources (web_search / web_fetch / RAG / links) */}
                             {!turn.streaming && turnSources.length > 0 && (
                               <div className="mt-3.5">

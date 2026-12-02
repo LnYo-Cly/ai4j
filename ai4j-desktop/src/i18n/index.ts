@@ -1,6 +1,7 @@
 import i18n from "i18next"
 import { initReactI18next } from "react-i18next"
 import { en } from "./locales/en"
+import { chatAiEn, chatAiZh } from "./locales/viewsChatAi"
 import { zhCN } from "./locales/zh-CN"
 
 export type AppLocale = "zh-CN" | "en"
@@ -23,8 +24,8 @@ const initialLocale = typeof window !== "undefined" ? detectInitialLocale() : "z
 
 void i18n.use(initReactI18next).init({
   resources: {
-    "zh-CN": { translation: zhCN },
-    en: { translation: en },
+    "zh-CN": { translation: { ...zhCN, ...chatAiZh } },
+    en: { translation: { ...en, ...chatAiEn } },
   },
   lng: initialLocale,
   fallbackLng: "zh-CN",
