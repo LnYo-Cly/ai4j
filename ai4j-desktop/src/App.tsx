@@ -157,33 +157,16 @@ import {
 const CreateWorkspaceModal = lazy(() =>
   import("@/components/CreateWorkspaceModal").then((m) => ({ default: m.CreateWorkspaceModal })),
 )
-const HarnessView = lazy(() =>
-  import("@/components/HarnessView").then((m) => ({ default: m.HarnessView })),
-)
-const MemoryView = lazy(() =>
-  import("@/components/MemoryView").then((m) => ({ default: m.MemoryView })),
-)
-const ModelsView = lazy(() =>
-  import("@/components/ModelsView").then((m) => ({ default: m.ModelsView })),
-)
-const MultiAgentDrawer = lazy(() =>
-  import("@/components/MultiAgentDrawer").then((m) => ({ default: m.MultiAgentDrawer })),
-)
-const PluginsView = lazy(() =>
-  import("@/components/PluginsView").then((m) => ({ default: m.PluginsView })),
-)
-const RightDockPanel = lazy(() =>
-  import("@/components/RightDockPanel").then((m) => ({ default: m.RightDockPanel })),
-)
-const SettingsView = lazy(() =>
-  import("@/components/SettingsView").then((m) => ({ default: m.SettingsView })),
-)
-const StatsView = lazy(() =>
-  import("@/components/StatsView").then((m) => ({ default: m.StatsView })),
-)
-const TrajectoryView = lazy(() =>
-  import("@/components/TrajectoryView").then((m) => ({ default: m.TrajectoryView })),
-)
+import { useTrayCheckUpdateListener } from "@/components/settings/AboutUpdatesPanel"
+const HarnessView = lazy(() => import("@/components/HarnessView").then((m) => ({ default: m.HarnessView })))
+const MemoryView = lazy(() => import("@/components/MemoryView").then((m) => ({ default: m.MemoryView })))
+const ModelsView = lazy(() => import("@/components/ModelsView").then((m) => ({ default: m.ModelsView })))
+const MultiAgentDrawer = lazy(() => import("@/components/MultiAgentDrawer").then((m) => ({ default: m.MultiAgentDrawer })))
+const PluginsView = lazy(() => import("@/components/PluginsView").then((m) => ({ default: m.PluginsView })))
+const RightDockPanel = lazy(() => import("@/components/RightDockPanel").then((m) => ({ default: m.RightDockPanel })))
+const SettingsView = lazy(() => import("@/components/SettingsView").then((m) => ({ default: m.SettingsView })))
+const StatsView = lazy(() => import("@/components/StatsView").then((m) => ({ default: m.StatsView })))
+const TrajectoryView = lazy(() => import("@/components/TrajectoryView").then((m) => ({ default: m.TrajectoryView })))
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -276,6 +259,12 @@ export default function App() {
     typeof window === "undefined" ? true : window.innerWidth >= 860,
   )
   const [navPage, setNavPage] = useState<NavPage>("workbench")
+  const [updateCheckToken, setUpdateCheckToken] = useState(0)
+  const handleTrayCheckUpdate = useCallback(() => {
+    setNavPage("settings")
+    setUpdateCheckToken((n) => n + 1)
+  }, [])
+  useTrayCheckUpdateListener(handleTrayCheckUpdate)
   const [workbenchTab, setWorkbenchTab] = useState<WorkbenchTab>("chat")
   const [createWorkspaceOpen, setCreateWorkspaceOpen] = useState(false)
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false)
@@ -4500,6 +4489,7 @@ export default function App() {
             onUpdateSection={handleUpdateSettingsSection}
             onOpenModels={() => setNavPage("models")}
             onToast={showToast}
+            autoCheckUpdateToken={updateCheckToken}
           />
         ) : navPage === "memory" ? (
           <MemoryView
