@@ -59,7 +59,7 @@
     "@types/react-dom": "^18",
     "@types/styled-components": "^5",
     "typescript": "^5.8.3",
-    "eslint": "^8.54.0",
+    "eslint": "^10.16.0",
     "cross-env": "~7.0.3",
     "@flowgram.ai/ts-config": "1.0.9",
     "@flowgram.ai/eslint-config": "1.0.9"
