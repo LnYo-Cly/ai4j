@@ -115,7 +115,7 @@ export function WindowControls({
       className={cn(
         "flex h-12 shrink-0 select-none items-stretch",
         placement === "shell"
-          ? "fixed top-0 right-0 z-[var(--ai4j-z-window-controls,140)]"
+          ? "fixed top-0 right-0 z-[var(--ai4j-z-window-controls,140)] bg-[var(--ai4j-surface-0)]"
           : "ml-1 border-l border-[var(--ai4j-border-default)]",
         className,
       )}

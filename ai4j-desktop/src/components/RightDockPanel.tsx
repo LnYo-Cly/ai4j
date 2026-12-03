@@ -489,8 +489,13 @@ export function RightDockPanel({
   }, [categoryAgentItems, agentQuery, agentStatusFilter])
 
   const showWindowControlsInset = hasOverlayWindowControls()
+  const minDockWidth = showWindowControlsInset ? 380 : 300
   const overlayWidth =
-    typeof window !== "undefined" ? Math.min(width, Math.max(320, window.innerWidth - 48)) : width
+    typeof window !== "undefined"
+      ? Math.min(Math.max(width, minDockWidth), Math.max(minDockWidth, window.innerWidth - 48), window.innerWidth)
+      : width
+  const effectiveWidth = isNarrowOverlay ? overlayWidth : width
+  const compactHeaderActions = showWindowControlsInset && effectiveWidth < 460
 
   return (
     <>
@@ -505,7 +510,7 @@ export function RightDockPanel({
       <aside
         data-window-chrome="true"
         data-right-dock-overlay={isNarrowOverlay ? "true" : "false"}
-        style={{ width: isNarrowOverlay ? overlayWidth : width }}
+        style={{ width: effectiveWidth }}
         className={cn(
           "flex h-full shrink-0 flex-col border-l border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)]",
           isNarrowOverlay
@@ -518,7 +523,7 @@ export function RightDockPanel({
           overlay="left"
           edge="grow-left"
           currentSize={width}
-          minSize={300}
+          minSize={minDockWidth}
           maxSize={maxWidth}
           onResize={onResizeWidth}
           onReset={onResetWidth}
@@ -531,8 +536,8 @@ export function RightDockPanel({
           data-tauri-drag-region
           onMouseDown={handleTitlebarMouseDown}
           className={cn(
-            "flex h-12 shrink-0 select-none items-center justify-between gap-2 border-b border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2.5",
-            showWindowControlsInset && "pr-[142px]",
+            "flex h-12 shrink-0 select-none items-center justify-between gap-1.5 overflow-hidden border-b border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2.5",
+            showWindowControlsInset && "pr-[144px]",
           )}
         >
         {activeFileTab ? (
@@ -622,29 +627,34 @@ export function RightDockPanel({
             </span>
           </div>
         ) : (
-          <SegmentedControl<"overview" | "files">
-            size="sm"
-            value={activeTab === "files" ? "files" : "overview"}
-            onValueChange={(next) => onSelectTab(next)}
-            options={[
-              {
-                value: "overview",
-                label: t("dock.changes"),
-                icon: FileDiff,
-                count: modifiedFiles.length > 0 ? modifiedFiles.length : undefined,
-              },
-              {
-                value: "files",
-                label: t("dock.files"),
-                icon: Folder,
-              },
-            ]}
-          />
+          <div
+            data-right-dock-tabs="true"
+            className="min-w-0 flex-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+          >
+            <SegmentedControl<"overview" | "files">
+              size="sm"
+              value={activeTab === "files" ? "files" : "overview"}
+              onValueChange={(next) => onSelectTab(next)}
+              options={[
+                {
+                  value: "overview",
+                  label: t("dock.changes"),
+                  icon: FileDiff,
+                  count: modifiedFiles.length > 0 ? modifiedFiles.length : undefined,
+                },
+                {
+                  value: "files",
+                  label: t("dock.files"),
+                  icon: Folder,
+                },
+              ]}
+            />
+          </div>
         )}
 
         {/* Compact Right Utility Icons (Tooltip-assisted, zero horizontal crowding) */}
-        <div className="flex shrink-0 items-center gap-0.5">
-          {openFileTabs.length > 0 && !activeFileTab && (
+        <div data-right-dock-actions="true" className="flex shrink-0 items-center gap-0.5">
+          {!compactHeaderActions && openFileTabs.length > 0 && !activeFileTab && (
             <Tip content={openFileTabs[openFileTabs.length - 1].basename}>
               <button
                 type="button"
@@ -658,40 +668,44 @@ export function RightDockPanel({
             </Tip>
           )}
 
-          <Tip content={t("dock.preview")}>
-            <button
-              type="button"
-              aria-label={t("dock.preview")}
-              onClick={() => onSelectTab(activeTab === "preview" ? "overview" : "preview")}
-              className={cn(
-                "flex h-7 w-7 items-center justify-center rounded-lg transition-colors cursor-pointer",
-                activeTab === "preview"
-                  ? "bg-blue-50 text-blue-600 dark:bg-blue-500/16 dark:text-blue-400"
-                  : "text-zinc-400 hover:bg-zinc-100 hover:text-zinc-800 dark:hover:bg-zinc-800 dark:hover:text-zinc-200",
-              )}
-            >
-              <Globe className="h-3.5 w-3.5" />
-            </button>
-          </Tip>
+          {!compactHeaderActions && (
+            <Tip content={t("dock.preview")}>
+              <button
+                type="button"
+                aria-label={t("dock.preview")}
+                onClick={() => onSelectTab(activeTab === "preview" ? "overview" : "preview")}
+                className={cn(
+                  "flex h-7 w-7 items-center justify-center rounded-lg transition-colors cursor-pointer",
+                  activeTab === "preview"
+                    ? "bg-blue-50 text-blue-600 dark:bg-blue-500/16 dark:text-blue-400"
+                    : "text-zinc-400 hover:bg-zinc-100 hover:text-zinc-800 dark:hover:bg-zinc-800 dark:hover:text-zinc-200",
+                )}
+              >
+                <Globe className="h-3.5 w-3.5" />
+              </button>
+            </Tip>
+          )}
 
-          <Tip content={t("dock.sideQuestion")} shortcut={SIDE_QUESTION_SHORTCUT_LABEL}>
-            <button
-              type="button"
-              aria-label={t("dock.sideQuestion")}
-              onClick={() => onSelectTab(activeTab === "side-question" ? "overview" : "side-question")}
-              className={cn(
-                "relative flex h-7 w-7 items-center justify-center rounded-lg transition-colors cursor-pointer",
-                activeTab === "side-question"
-                  ? "bg-blue-50 text-blue-600 dark:bg-blue-500/16 dark:text-blue-400"
-                  : "text-zinc-400 hover:bg-zinc-100 hover:text-zinc-800 dark:hover:bg-zinc-800 dark:hover:text-zinc-200",
-              )}
-            >
-              <MessageSquareQuote className="h-3.5 w-3.5" />
-              {sideQuestionTurns.length > 0 && (
-                <span className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-blue-500" />
-              )}
-            </button>
-          </Tip>
+          {!compactHeaderActions && (
+            <Tip content={t("dock.sideQuestion")} shortcut={SIDE_QUESTION_SHORTCUT_LABEL}>
+              <button
+                type="button"
+                aria-label={t("dock.sideQuestion")}
+                onClick={() => onSelectTab(activeTab === "side-question" ? "overview" : "side-question")}
+                className={cn(
+                  "relative flex h-7 w-7 items-center justify-center rounded-lg transition-colors cursor-pointer",
+                  activeTab === "side-question"
+                    ? "bg-blue-50 text-blue-600 dark:bg-blue-500/16 dark:text-blue-400"
+                    : "text-zinc-400 hover:bg-zinc-100 hover:text-zinc-800 dark:hover:bg-zinc-800 dark:hover:text-zinc-200",
+                )}
+              >
+                <MessageSquareQuote className="h-3.5 w-3.5" />
+                {sideQuestionTurns.length > 0 && (
+                  <span className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-blue-500" />
+                )}
+              </button>
+            </Tip>
+          )}
 
           <DropdownMenu>
             <Tip content={t("dock.morePanels")}>
@@ -704,13 +718,14 @@ export function RightDockPanel({
                     activeTab === "deliverables" ||
                       activeTab === "jobs" ||
                       activeTab === "agents" ||
-                      Boolean(activePluginTab)
+                      Boolean(activePluginTab) ||
+                      (compactHeaderActions && (activeTab === "preview" || activeTab === "side-question"))
                       ? "bg-zinc-100 text-zinc-900 dark:bg-zinc-800 dark:text-zinc-100"
                       : "text-zinc-400 hover:bg-zinc-100 hover:text-zinc-800 dark:hover:bg-zinc-800 dark:hover:text-zinc-200",
                   )}
                 >
                   <MoreHorizontal className="h-3.5 w-3.5" />
-                  {moreMenuBadgeCount > 0 && (
+                  {(moreMenuBadgeCount > 0 || (compactHeaderActions && sideQuestionTurns.length > 0)) && (
                     <span className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-emerald-500" />
                   )}
                 </button>
@@ -718,6 +733,36 @@ export function RightDockPanel({
             </Tip>
             <DropdownMenuContent align="end" className="w-48">
               <DropdownMenuLabel>{t("dock.morePanels")}</DropdownMenuLabel>
+              {compactHeaderActions && (
+                <>
+                  {openFileTabs.length > 0 && !activeFileTab && (
+                    <DropdownMenuItem
+                      onSelect={() =>
+                        onSelectTab(`file:${openFileTabs[openFileTabs.length - 1].path.replace(/\\/g, "/")}`)
+                      }
+                    >
+                      <FileCode2 className="h-3.5 w-3.5 text-zinc-400" />
+                      <span className="flex-1 truncate">{openFileTabs[openFileTabs.length - 1].basename}</span>
+                    </DropdownMenuItem>
+                  )}
+                  <DropdownMenuItem onSelect={() => onSelectTab(activeTab === "preview" ? "overview" : "preview")}>
+                    <Globe className="h-3.5 w-3.5 text-blue-500" />
+                    <span className="flex-1">{t("dock.preview")}</span>
+                    {activeTab === "preview" && <Check className="h-3.5 w-3.5 text-blue-500" />}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onSelect={() => onSelectTab(activeTab === "side-question" ? "overview" : "side-question")}
+                  >
+                    <MessageSquareQuote className="h-3.5 w-3.5 text-blue-500" />
+                    <span className="flex-1">{t("dock.sideQuestion")}</span>
+                    {sideQuestionTurns.length > 0 && (
+                      <span className="font-mono text-[11px] text-blue-500">{sideQuestionTurns.length}</span>
+                    )}
+                    {activeTab === "side-question" && <Check className="h-3.5 w-3.5 text-blue-500" />}
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                </>
+              )}
               <DropdownMenuItem onSelect={() => onSelectTab("deliverables")}>
                 <FileText className="h-3.5 w-3.5 text-zinc-400" />
                 <span className="flex-1">{t("dock.deliverables")}</span>

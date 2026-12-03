@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 export const DEFAULT_REATTACH_BOTTOM_PX = 24
 export const DEFAULT_DETACH_BOTTOM_PX = 80
 export const DEFAULT_USER_SCROLL_COOLDOWN_MS = 150
+export const DEFAULT_SMOOTH_PIN_TIMEOUT_MS = 600
 
 export interface ScrollContainerLike {
   scrollTop: number
@@ -36,15 +37,12 @@ export interface SmartScrollController {
   handleScroll: (nowMs?: number) => void
 }
 
-const defaultScheduleFrame = (cb: () => void) => {
-  if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
-    window.requestAnimationFrame(() => cb())
-  } else {
-    queueMicrotask(cb)
-  }
-}
+const defaultScheduleFrame = (cb: () => void) =>
+  typeof window !== "undefined" && typeof window.requestAnimationFrame === "function"
+    ? void window.requestAnimationFrame(() => cb())
+    : queueMicrotask(cb)
 
-/** Pure scroll-pinning controller with 150ms user-scroll cooldown lock and rAF programmatic isolation. */
+/** Pure scroll-pinning controller with upward-only 150ms cooldown lock, smooth-pin tracking, and rAF isolation. */
 export function createSmartScrollPinningController(options: SmartScrollControllerOptions): SmartScrollController {
   const reattachPx = options.reattachThresholdPx ?? DEFAULT_REATTACH_BOTTOM_PX
   const detachPx = options.detachThresholdPx ?? DEFAULT_DETACH_BOTTOM_PX
@@ -53,25 +51,35 @@ export function createSmartScrollPinningController(options: SmartScrollControlle
   const scheduleFrame = options.scheduleFrame ?? defaultScheduleFrame
   const pinnedRef = options.isPinnedRef ?? { current: true }
 
-  let prevScrollTop = 0
+  let prevScrollTop: number | null = null
   let touchStartY: number | null = null
   let programmaticScroll = false
   let userScrollLockUntil = 0
+  let smoothPinUntil = 0
 
   const setPinned = (next: boolean) => {
-    const changed = pinnedRef.current !== next
+    if (pinnedRef.current === next) return
     pinnedRef.current = next
-    if (changed) options.onPinnedChange?.(next)
+    options.onPinnedChange?.(next)
   }
   const isUserScrollLocked = (nowMs?: number) => (nowMs ?? getNow()) < userScrollLockUntil
+  const cancelSmoothAndLock = (ts: number, el?: ScrollContainerLike | null) => {
+    smoothPinUntil = 0
+    userScrollLockUntil = ts + cooldownMs
+    if (el) prevScrollTop = el.scrollTop
+  }
   const applyScroll = (el: ScrollContainerLike, smooth?: boolean) => {
     programmaticScroll = true
-    if (smooth && typeof el.scrollTo === "function") el.scrollTo({ top: el.scrollHeight, behavior: "smooth" })
-    else el.scrollTop = el.scrollHeight
+    if (smooth && typeof el.scrollTo === "function") {
+      el.scrollTo({ top: el.scrollHeight, behavior: "smooth" })
+      smoothPinUntil =
+        el.scrollHeight - el.scrollTop - el.clientHeight > reattachPx ? getNow() + DEFAULT_SMOOTH_PIN_TIMEOUT_MS : 0
+    } else {
+      smoothPinUntil = 0
+      el.scrollTop = el.scrollHeight
+    }
     prevScrollTop = el.scrollTop
-    scheduleFrame(() => {
-      programmaticScroll = false
-    })
+    scheduleFrame(() => { programmaticScroll = false })
   }
   const snapToBottomIfPinned = (nowMs?: number): boolean => {
     if (!pinnedRef.current || isUserScrollLocked(nowMs)) return false
@@ -87,14 +95,14 @@ export function createSmartScrollPinningController(options: SmartScrollControlle
     if (el) applyScroll(el, opts?.smooth)
   }
   const detachByUserIntent = (nowMs?: number) => {
-    userScrollLockUntil = (nowMs ?? getNow()) + cooldownMs
     const el = options.getElement()
+    cancelSmoothAndLock(nowMs ?? getNow(), el)
     if (!el || el.scrollHeight - el.scrollTop - el.clientHeight > 4) setPinned(false)
   }
   const handleWheel = (deltaY: number, nowMs?: number) => {
     if (deltaY >= 0) return
-    userScrollLockUntil = (nowMs ?? getNow()) + cooldownMs
     const el = options.getElement()
+    cancelSmoothAndLock(nowMs ?? getNow(), el)
     if (!el || el.scrollHeight - el.clientHeight > 8) setPinned(false)
   }
   const handleTouchStart = (clientY: number | null) => { touchStartY = clientY }
@@ -108,39 +116,40 @@ export function createSmartScrollPinningController(options: SmartScrollControlle
     const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
     const prevTop = prevScrollTop
     prevScrollTop = el.scrollTop
-    if (programmaticScroll) return
-
+    if (programmaticScroll) {
+      if (distFromBottom <= reattachPx) smoothPinUntil = 0
+      return
+    }
     const ts = nowMs ?? getNow()
-    if ((el.scrollTop < prevTop - 2 && distFromBottom > reattachPx) || distFromBottom > detachPx) {
+    const movedUp = prevTop !== null && el.scrollTop < prevTop - 2
+    const movedDown = prevTop !== null && el.scrollTop > prevTop
+    if (ts < smoothPinUntil) {
+      if (movedUp) { cancelSmoothAndLock(ts); setPinned(false); return }
+      if (distFromBottom <= reattachPx) smoothPinUntil = 0
+      setPinned(true)
+      return
+    }
+    smoothPinUntil = 0
+    if (movedUp && distFromBottom > reattachPx) {
       userScrollLockUntil = ts + cooldownMs
       setPinned(false)
-    } else if (distFromBottom <= reattachPx && ts >= userScrollLockUntil) {
+    } else if (distFromBottom <= reattachPx && (movedDown || ts >= userScrollLockUntil)) {
+      if (movedDown) userScrollLockUntil = 0
       setPinned(true)
-    }
+    } else if (distFromBottom > detachPx) setPinned(false)
   }
 
   return {
-    isPinned: () => pinnedRef.current,
-    isUserScrollLocked,
-    snapToBottomIfPinned,
-    pinToBottom,
-    detachByUserIntent,
-    handleWheel,
-    handleTouchStart,
-    handleTouchMove,
-    handleTouchEnd,
-    handleScroll,
+    isPinned: () => pinnedRef.current, isUserScrollLocked, snapToBottomIfPinned, pinToBottom,
+    detachByUserIntent, handleWheel, handleTouchStart, handleTouchMove, handleTouchEnd, handleScroll,
   }
 }
 
-export interface UseSmartScrollPinningOptions {
+export interface UseSmartScrollPinningOptions
+  extends Pick<SmartScrollControllerOptions, "reattachThresholdPx" | "detachThresholdPx" | "userScrollCooldownMs" | "onPinnedChange"> {
   scrollRef?: React.RefObject<HTMLDivElement | null>
   contentRef?: React.RefObject<HTMLDivElement | null>
   isPinnedRef?: React.MutableRefObject<boolean>
-  reattachThresholdPx?: number
-  detachThresholdPx?: number
-  userScrollCooldownMs?: number
-  onPinnedChange?: (pinned: boolean) => void
 }
 
 export function useSmartScrollPinning(options: UseSmartScrollPinningOptions = {}) {
@@ -153,22 +162,15 @@ export function useSmartScrollPinning(options: UseSmartScrollPinningOptions = {}
   const onPinnedChangeRef = useRef(options.onPinnedChange)
   onPinnedChangeRef.current = options.onPinnedChange
   const [isPinned, setIsPinned] = useState(() => isPinnedRef.current)
-
   const controllerRef = useRef<SmartScrollController | null>(null)
   if (!controllerRef.current) {
     controllerRef.current = createSmartScrollPinningController({
-      getElement: () => scrollRef.current,
-      isPinnedRef,
-      reattachThresholdPx: options.reattachThresholdPx,
-      detachThresholdPx: options.detachThresholdPx,
+      getElement: () => scrollRef.current, isPinnedRef,
+      reattachThresholdPx: options.reattachThresholdPx, detachThresholdPx: options.detachThresholdPx,
       userScrollCooldownMs: options.userScrollCooldownMs,
-      onPinnedChange: (next) => {
-        setIsPinned(next)
-        onPinnedChangeRef.current?.(next)
-      },
+      onPinnedChange: (next) => { setIsPinned(next); onPinnedChangeRef.current?.(next) },
     })
   }
-
   useEffect(() => {
     const contentEl = contentRef.current
     if (!contentEl || typeof ResizeObserver === "undefined") return
@@ -187,8 +189,7 @@ export function useSmartScrollPinning(options: UseSmartScrollPinningOptions = {}
   const onScroll = useCallback(() => controllerRef.current?.handleScroll(), [])
 
   return {
-    scrollRef, contentRef, isPinned, isPinnedRef,
-    snapToBottomIfPinned, pinToBottom, detachByUserIntent,
+    scrollRef, contentRef, isPinned, isPinnedRef, snapToBottomIfPinned, pinToBottom, detachByUserIntent,
     scrollHandlers: { onWheel, onTouchStart, onTouchMove, onTouchEnd, onScroll },
   }
 }

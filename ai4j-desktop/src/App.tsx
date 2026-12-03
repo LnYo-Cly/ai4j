@@ -112,7 +112,7 @@ import { SessionActionModals } from "@/components/modals/SessionActionModals"
 import { ModelConfigPopover } from "@/components/ModelConfigPopover"
 import { OverviewPopover } from "@/components/OverviewPopover"
 import { ShortcutsModal } from "@/components/ShortcutsModal"
-import { handleTitlebarMouseDown, WindowControls, getCollapsedSidebarWidth } from "@/components/WindowControls"
+import { handleTitlebarMouseDown, hasOverlayWindowControls, WindowControls, getCollapsedSidebarWidth } from "@/components/WindowControls"
 import { ChatMessageStream } from "@/components/workbench/ChatMessageStream"
 import { ComposerInteractionCards } from "@/components/workbench/ComposerInteractionCards"
 import type { A2uiTurnCallbacks } from "@/components/a2ui/A2uiTurnSurfaces"
@@ -508,22 +508,23 @@ export default function App() {
     200,
     maxLeftSidebarWidth,
   )
+  const minRightDockWidth = Math.min(hasOverlayWindowControls() ? 380 : 300, viewportWidth)
   const maxRightDockWidth = isMobileViewport
-    ? Math.max(300, viewportWidth)
+    ? Math.max(minRightDockWidth, viewportWidth)
     : Math.max(
-        300,
+        minRightDockWidth,
         Math.min(820, viewportWidth - (sidebarOpen ? leftSidebarPane.size : getCollapsedSidebarWidth()) - 380),
       )
   const rightDockPane = useResizablePane(
     "ai4j:pane:right-dock",
     420,
-    300,
+    minRightDockWidth,
     maxRightDockWidth,
   )
   const setRightDockWidth = rightDockPane.setSize
   const effectiveRightDockWidth = isMobileViewport
     ? Math.min(420, viewportWidth)
-    : Math.min(rightDockPane.size, maxRightDockWidth)
+    : Math.max(minRightDockWidth, Math.min(rightDockPane.size, maxRightDockWidth))
   const [overviewPopoverOpen, setOverviewPopoverOpen] = useState(false)
   const [quotedSnippets, setQuotedSnippets] = useState<QuotedSnippet[]>([])
   const [sideQuestionQuote, setSideQuestionQuote] = useState<QuotedSnippet | null>(null)

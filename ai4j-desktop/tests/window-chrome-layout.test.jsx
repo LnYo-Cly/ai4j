@@ -141,6 +141,7 @@ describe("Desktop Native Window Chrome Alignment & Guardrails", () => {
     expect(winHtml).toContain('data-window-controls="true"')
     expect(winHtml).toContain('data-window-controls-placement="shell"')
     expect(winHtml).toContain("fixed top-0 right-0")
+    expect(winHtml).toContain("bg-[var(--ai4j-surface-0)]")
     expect(winHtml).toContain("h-12 w-[46px]")
     expect(winHtml).toContain("rounded-none")
 
@@ -198,23 +199,39 @@ describe("Desktop Native Window Chrome Alignment & Guardrails", () => {
     expect(headerSrc).toContain("PopoverContent")
   })
 
-  test("RightDockPanel aligns header to h-12 with drag region, reserves Windows controls clearance, and adds dismissible backdrop at 1050px", () => {
+  test("RightDockPanel aligns header to h-12 with drag region, prevents header overflow behind Windows controls, and adds dismissible backdrop at 1050px", () => {
     const narrowHtml = withRuntimeEnv({ tauri: true, platform: "Win32", innerWidth: 1050 }, () =>
-      renderRightDock(),
+      renderRightDock({ width: 420 }),
     )
     expect(narrowHtml).toContain('data-right-dock-backdrop="true"')
     expect(narrowHtml).toContain('data-right-dock-overlay="true"')
     expect(narrowHtml).toContain('data-right-dock-header="true"')
     expect(narrowHtml).toContain("data-tauri-drag-region")
     expect(narrowHtml).toContain("h-12")
-    expect(narrowHtml).toContain("pr-[142px]")
+    expect(narrowHtml).toContain("overflow-hidden")
+    expect(narrowHtml).toContain("pr-[144px]")
+    expect(narrowHtml).toContain('data-right-dock-tabs="true"')
+    expect(narrowHtml).toContain("min-w-0 flex-1 overflow-x-auto")
+
+    const fileTabHtml = withRuntimeEnv({ tauri: true, platform: "Win32", innerWidth: 1440 }, () =>
+      renderRightDock({
+        width: 380,
+        activeTab: "file:src/App.tsx",
+        openFileTabs: [{ path: "src/App.tsx", basename: "App.tsx", viewMode: "code", content: "export {}" }],
+      }),
+    )
+    expect(fileTabHtml).toContain("overflow-hidden")
+    expect(fileTabHtml).toContain("min-w-0 flex-1")
+    expect(fileTabHtml).toContain("overflow-x-auto")
+    expect(fileTabHtml).toContain("pr-[144px]")
 
     const wideHtml = withRuntimeEnv({ tauri: true, platform: "Win32", innerWidth: 1440 }, () =>
-      renderRightDock(),
+      renderRightDock({ width: 520 }),
     )
     expect(wideHtml).not.toContain('data-right-dock-backdrop="true"')
     expect(wideHtml).toContain('data-right-dock-overlay="false"')
     expect(wideHtml).toContain("h-12")
+    expect(wideHtml).toContain('data-right-dock-tabs="true"')
   })
 
   test("LeftSidebar displays accurate ⌘⇧N / Ctrl+Shift+N shortcut copy instead of bare Shift+N", () => {
@@ -292,6 +309,17 @@ describe("Desktop Native Window Chrome Alignment & Guardrails", () => {
     expect(stylesSrc).toContain("var(--ai4j-accent)")
     expect(stylesSrc).toContain(".ai4j-dialog-top-anim")
     expect(stylesSrc).not.toContain(".hljs-")
+
+    // F-02: Tailwind CSS v4 uses individual `translate` for -translate-x-1/2 / -translate-y-1/2;
+    // dialog keyframes MUST animate only relative deltas without translate(-50% / translateX(-50%.
+    const dialogInMatch = stylesSrc.match(/@keyframes\s+ai4j-dialog-in\s*\{[\s\S]*?\n\}/)
+    const dialogTopInMatch = stylesSrc.match(/@keyframes\s+ai4j-dialog-top-in\s*\{[\s\S]*?\n\}/)
+    expect(dialogInMatch).not.toBeNull()
+    expect(dialogTopInMatch).not.toBeNull()
+    expect(dialogInMatch[0]).not.toContain("translate(-50%")
+    expect(dialogInMatch[0]).not.toContain("translateX(-50%")
+    expect(dialogTopInMatch[0]).not.toContain("translate(-50%")
+    expect(dialogTopInMatch[0]).not.toContain("translateX(-50%")
 
     const paletteSrc = readFileSync(join(import.meta.dir, "../src/components/CommandPaletteModal.tsx"), "utf8")
     expect(paletteSrc).toContain('placement="top"')
