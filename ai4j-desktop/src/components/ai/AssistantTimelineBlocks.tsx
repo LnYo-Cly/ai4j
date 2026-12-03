@@ -1,3 +1,4 @@
+import React from "react"
 import {
   ContextInjectionBlock,
   ToolCallCard,
@@ -22,7 +23,7 @@ export interface LightboxImageInfo {
   downloadUrl?: string
 }
 
-export function AssistantTimelineBlocks({
+export const AssistantTimelineBlocks = React.memo(function AssistantTimelineBlocks({
   orderedTimeline,
   turnStreaming,
   turnSources,
@@ -175,6 +176,7 @@ export function AssistantTimelineBlocks({
             <MarkdownRenderer
               content={item.text}
               sources={turnSources}
+              streaming={Boolean(turnStreaming && isLastSeg)}
               resolveImageUrl={(src) => resolveRawFileUrl(src, false)}
               onOpenFile={onOpenFile}
               onImageClick={(info) =>
@@ -189,4 +191,4 @@ export function AssistantTimelineBlocks({
       })}
     </>
   )
-}
+})
