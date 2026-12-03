@@ -168,7 +168,11 @@ import {
   stripMarkdownPreview,
   upsertTimelineTool,
 } from "@/lib/trajectoryHydrator"
-import { refreshPostCompactTelemetry, refreshPostTurnTelemetry } from "@/lib/sessionSync"
+import {
+  refreshPostCompactTelemetry,
+  refreshPostTurnTelemetry,
+  resolveSnapshotSessionId,
+} from "@/lib/sessionSync"
 
 const CreateWorkspaceModal = lazy(() =>
   import("@/components/CreateWorkspaceModal").then((m) => ({ default: m.CreateWorkspaceModal })),
@@ -952,11 +956,9 @@ export default function App() {
   const applySnapshot = useCallback((snap: SessionSnapshot, options?: { syncBusy?: boolean }) => {
     if (snap.workspace) setActiveWorkspacePath(snap.workspace)
     if (snap.workspaceName) setWorkspaceName(snap.workspaceName)
-    if (snap.sessionId !== undefined) {
-      const nextSid = snap.sessionId || null
-      activeSessionIdRef.current = nextSid
-      setActiveSessionId(nextSid)
-    }
+    const nextSid = resolveSnapshotSessionId(snap, activeSessionIdRef.current)
+    activeSessionIdRef.current = nextSid
+    setActiveSessionId(nextSid)
     if (snap.mode) setMode(snap.mode === "build" ? "standard" : snap.mode)
     if (snap.approvalMode) {
       const raw = String(snap.approvalMode).toLowerCase()
@@ -1030,8 +1032,7 @@ export default function App() {
     if (snap.agents) setAgentsSnapshot(snap.agents)
     if (snap.jobs) setJobs(snap.jobs)
     if (Array.isArray(snap.deliverables)) {
-      const targetSid = snap.sessionId !== undefined ? snap.sessionId || null : activeSessionIdRef.current
-      const scoped = filterDeliverablesForSession(snap.deliverables, targetSid)
+      const scoped = filterDeliverablesForSession(snap.deliverables, nextSid)
       setDeliverables(scoped)
       setSelectedDeliverable((cur) =>
         cur && scoped.some((d) => d.id === cur.id) ? cur : null,
@@ -3410,6 +3411,10 @@ export default function App() {
   }
 
   const handleNewSession = async () => {
+    if (busy) {
+      showToast("当前回合正在执行中，请先停止后再新建对话")
+      return
+    }
     sessionDataEpochRef.current += 1
     streamingStore.resetEpoch()
     activeSessionIdRef.current = null
