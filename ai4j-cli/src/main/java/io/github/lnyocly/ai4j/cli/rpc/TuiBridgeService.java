@@ -1717,7 +1717,7 @@ public class TuiBridgeService implements Closeable {
             TrajectoryLedger.ContextBreakdownInput breakdownInput = buildContextBreakdownInputLocked(opts);
 
             Map<String, Object> map = new LinkedHashMap<String, Object>();
-            map.put("sessionId", activeSession == null ? null : activeSession.getSessionId());
+            map.put("sessionId", activeSession == null ? "" : activeSession.getSessionId());
             map.put("workspace", workspacePath.toString());
             map.put("workspaceName", resolveDisplayWorkspaceName());
             if (isBuiltinDefaultWorkspace()) {

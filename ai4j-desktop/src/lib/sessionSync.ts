@@ -41,6 +41,35 @@ export interface PostCompactRefreshOptions extends TelemetryStateCallbacks {
 }
 
 /**
+ * Resolves the authoritative active `sessionId` from a daemon `SessionSnapshot`.
+ *
+ * Because the Java daemon serializes JSON with `JsonInclude.Include.NON_NULL`,
+ * older or cleared snapshots may omit `sessionId` (`undefined`) or emit `""`/`null`
+ * when no session is active (e.g. after `/session/clear`, `/session/delete`, or
+ * daemon restart). Any full snapshot (`workspace`, `mode`, `busy`, or `deliverables`
+ * present) with an omitted/empty `sessionId` therefore resolves to `null` instead of
+ * keeping a stale previous session highlighted in the sidebar.
+ */
+export function resolveSnapshotSessionId(
+  snap: Partial<SessionSnapshot> | null | undefined,
+  currentSessionId: string | null,
+): string | null {
+  if (!snap || typeof snap !== "object") {
+    return currentSessionId
+  }
+  if (snap.sessionId !== undefined) {
+    const trimmed = typeof snap.sessionId === "string" ? snap.sessionId.trim() : ""
+    return trimmed || null
+  }
+  const isFullSnapshot =
+    "workspace" in snap || "mode" in snap || "busy" in snap || "deliverables" in snap
+  if (isFullSnapshot) {
+    return null
+  }
+  return currentSessionId
+}
+
+/**
  * Applies only trajectory and usage/context telemetry from a background REST
  * refresh. Live execution state (`busy`, approvals, questions, queued prompts)
  * is owned by real-time SSE events so a slow or pre-idle HTTP snapshot can

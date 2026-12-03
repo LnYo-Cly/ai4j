@@ -81,11 +81,15 @@ public class TuiBridgeSessionDeliverablesAndFilesTest {
             List<?> afterList = (List<?>) afterClear.get("deliverables");
             assertNotNull(afterList);
             assertTrue("New session snapshot must not carry previous deliverables", afterList.isEmpty());
+            assertEquals("Cleared session snapshot must emit empty sessionId instead of null", "", afterClear.get("sessionId"));
+            String wireJson = CliJson.toJson(afterClear);
+            assertTrue("CliJson NON_NULL serialization must preserve explicit empty sessionId", wireJson.contains("\"sessionId\":\"\""));
 
             Map<String, Object> refreshed = service.buildSessionSnapshot();
             List<?> refreshedList = (List<?>) refreshed.get("deliverables");
             assertNotNull(refreshedList);
             assertTrue("Subsequent snapshots must stay empty after session.clear", refreshedList.isEmpty());
+            assertEquals("", refreshed.get("sessionId"));
         }
     }
 

@@ -3,9 +3,12 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { defaultUrlTransform } from "react-markdown"
 import { renderToStaticMarkup } from "react-dom/server"
+import { LeftSidebar } from "../src/components/LeftSidebar"
 import { MarkdownRenderer } from "../src/components/ai/MarkdownRenderer"
 import { isLikelyFileHref, parseFileRef } from "../src/components/ui/file-icon"
+import { TooltipProvider } from "../src/components/ui/tooltip"
 import { UserTurnRow } from "../src/components/workbench/ChatTurnAuxiliary"
+import { resolveSnapshotSessionId } from "../src/lib/sessionSync"
 import {
   filterDeliverablesForSession,
   selectUnattachedDeliverables,
@@ -402,4 +405,84 @@ test("Bug 2 review fixes: download-intent link detection & HTTP failure handling
   )
   expect(outcome).toBe("failed")
   expect(openedUrl).toBeNull()
+})
+
+// ---- Bug 5: Sidebar session selection clears when starting a new conversation ----
+
+test("Bug 5: resolveSnapshotSessionId clears stale activeSessionId even when NON_NULL omits sessionId", () => {
+  // Explicit empty string (new daemon wire format after session.clear) clears activeSessionId
+  expect(resolveSnapshotSessionId({ sessionId: "", workspace: "/ws/ai4j", busy: false }, "sess-intro")).toBeNull()
+  expect(resolveSnapshotSessionId({ sessionId: null, workspace: "/ws/ai4j", busy: false }, "sess-intro")).toBeNull()
+
+  // Legacy daemon wire format where Jackson Include.NON_NULL omitted `sessionId` on a full snapshot
+  expect(resolveSnapshotSessionId({ workspace: "/ws/ai4j", mode: "standard", busy: false }, "sess-intro")).toBeNull()
+
+  // Active session id updates cleanly when present
+  expect(resolveSnapshotSessionId({ sessionId: "sess-new", workspace: "/ws/ai4j", busy: false }, "sess-intro")).toBe(
+    "sess-new",
+  )
+
+  // Non-snapshot partial objects do not accidentally drop current activeSessionId
+  expect(resolveSnapshotSessionId({}, "sess-intro")).toBe("sess-intro")
+})
+
+test("Bug 5: LeftSidebar removes active highlight and blue dot when activeSessionId becomes null", () => {
+  const asyncNoop = async () => {}
+  const baseProps = {
+    open: true,
+    onToggleOpen: noop,
+    brandSlot: <span>AI4J</span>,
+    brandMarkOnly: <span>A</span>,
+    navPage: "workbench",
+    workbenchTab: "chat",
+    onSelectNav: noop,
+    pluginMainPanels: [],
+    enabledPluginCount: 0,
+    harnessAlertCount: 0,
+    workspaceName: "ai4j",
+    workspacePath: "/ws/ai4j",
+    workspaces: [{ workspace: "/ws/ai4j", workspaceName: "ai4j", mode: "standard", busy: false }],
+    sessions: [
+      { sessionId: "sess-intro", summary: "请求介绍项目", updatedAt: Date.now() - 3600_000 },
+      { sessionId: "sess-word", summary: "能否生成 Word 文档", updatedAt: Date.now() - 1800_000 },
+    ],
+    activeSessionBusy: false,
+    activePendingApprovalCount: 0,
+    activePendingQuestionCount: 0,
+    connected: true,
+    theme: "light",
+    onToggleTheme: noop,
+    onNewSession: noop,
+    onRefresh: noop,
+    onSwitchWorkspace: noop,
+    onOpenCreateWorkspace: noop,
+    onRemoveWorkspace: asyncNoop,
+    onResumeSession: noop,
+    onRenameSession: asyncNoop,
+    onPinSession: asyncNoop,
+    onArchiveSession: asyncNoop,
+    onAutoTitleSession: asyncNoop,
+    onDeleteSession: asyncNoop,
+    onCopySessionId: noop,
+  }
+
+  // Positive control: selected session shows active background and blue dot
+  const selectedHtml = renderToStaticMarkup(
+    <TooltipProvider>
+      <LeftSidebar {...baseProps} activeSessionId="sess-intro" />
+    </TooltipProvider>,
+  )
+  expect(selectedHtml).toContain("请求介绍项目")
+  expect(selectedHtml).toContain("bg-zinc-200/75 font-medium text-zinc-900")
+  expect(selectedHtml).toContain("bg-blue-500")
+
+  // After clicking new conversation (activeSessionId === null), no session row stays selected
+  const clearedHtml = renderToStaticMarkup(
+    <TooltipProvider>
+      <LeftSidebar {...baseProps} activeSessionId={null} />
+    </TooltipProvider>,
+  )
+  expect(clearedHtml).toContain("请求介绍项目")
+  expect(clearedHtml).not.toContain("bg-zinc-200/75 font-medium text-zinc-900")
+  expect(clearedHtml).not.toContain("bg-blue-500")
 })
