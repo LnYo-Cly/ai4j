@@ -21,6 +21,8 @@ export interface A2uiTurnSurfacesProps {
   onOpenFile?: (path: string) => void
 }
 
+export type A2uiTurnCallbacks = Omit<A2uiTurnSurfacesProps, "surfaces" | "onOpenFile">
+
 export function A2uiTurnSurfaces({
   surfaces,
   busyAction,

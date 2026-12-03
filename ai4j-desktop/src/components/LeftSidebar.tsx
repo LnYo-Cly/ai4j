@@ -58,8 +58,14 @@ import {
 import { HighlightText } from "@/components/ui/marker"
 import { Tip } from "@/components/ui/tooltip"
 import { handleTitlebarMouseDown, isMacPlatform, isTauriDesktop } from "@/components/WindowControls"
+import {
+  SessionAttentionDot,
+  SessionAttentionMeta,
+  WorkspaceAttentionIndicator,
+} from "@/components/workbench/SessionAttentionBadge"
+import { useSessionAttention } from "@/hooks/useSessionAttention"
 import { toggleAppLanguage } from "@/i18n"
-import { cn, formatRelativeTime } from "@/lib/utils"
+import { cn } from "@/lib/utils"
 import type { KeyedSlotEntry } from "@/slots/UiSlotRegistry"
 import type { NavPage, SessionListItem, SessionSnapshot, WorkbenchTab } from "@/types"
 
@@ -232,6 +238,13 @@ export function LeftSidebar({
 
   const searchInputRef = useRef<HTMLInputElement | null>(null)
   const pendingSearchFocusRef = useRef(false)
+  const attention = useSessionAttention({
+    sessions,
+    activeSessionId,
+    activeSessionBusy,
+    activePendingApprovalCount,
+    activePendingQuestionCount,
+  })
 
   useEffect(() => {
     setVisibleLimit(6)
@@ -371,17 +384,7 @@ export function LeftSidebar({
     const isRenaming = renamingSessionId === s.sessionId
     const isForked = depth > 0 || Boolean(s.parentSessionId)
 
-    const liveStatus = isCurrent
-      ? activePendingApprovalCount > 0
-        ? "awaiting_approval"
-        : activePendingQuestionCount > 0
-          ? "awaiting_question"
-          : activeSessionBusy
-            ? "running"
-            : "idle"
-      : s.running
-        ? "running"
-        : (s.status || "idle")
+    const attentionLevel = attention.getLevel(s)
 
     return (
       <div
@@ -397,38 +400,15 @@ export function LeftSidebar({
               : "text-zinc-600 hover:bg-zinc-200/50 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800/55 dark:hover:text-zinc-100",
         )}
       >
-        {/* Leading Status / Fork / Pin Indicator */}
+        {/* Leading Attention / Fork / Pin Indicator */}
         <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">
-          {liveStatus === "awaiting_approval" || liveStatus === "awaiting_question" ? (
-            <span
-              title={
-                liveStatus === "awaiting_approval"
-                  ? t("sidebar.awaitingApproval")
-                  : t("sidebar.awaitingQuestion")
-              }
-              className="h-2 w-2 animate-pulse rounded-full bg-amber-500"
-            />
-          ) : liveStatus === "running" ? (
-            <span
-              title={t("common.running")}
-              className="h-2 w-2 animate-pulse rounded-full bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.65)]"
-            />
-          ) : isForked ? (
-            <GitBranch className="h-3 w-3 text-violet-500/80 dark:text-violet-400/80" />
-          ) : s.pinned && !s.archived ? (
-            <Pin className="h-3 w-3 text-zinc-400" />
-          ) : s.archived ? (
-            <Archive className="h-3 w-3 opacity-60" />
-          ) : (
-            <span
-              className={cn(
-                "h-1.5 w-1.5 rounded-full transition-colors",
-                isActiveNav
-                  ? "bg-blue-500"
-                  : "bg-transparent group-hover:bg-zinc-300 dark:group-hover:bg-zinc-600",
-              )}
-            />
-          )}
+          <SessionAttentionDot
+            level={attentionLevel}
+            isForked={isForked}
+            pinned={s.pinned}
+            archived={s.archived}
+            isActiveNav={isActiveNav}
+          />
         </span>
 
         {isRenaming ? (
@@ -447,7 +427,10 @@ export function LeftSidebar({
         ) : (
           <button
             type="button"
-            onClick={() => onResumeSession(s.sessionId)}
+            onClick={() => {
+              attention.markRead(s.sessionId, s.updatedAt)
+              onResumeSession(s.sessionId)
+            }}
             onDoubleClick={(e) => {
               e.stopPropagation()
               setRenamingSessionId(s.sessionId)
@@ -459,20 +442,7 @@ export function LeftSidebar({
             <span className="min-w-0 flex-1 truncate">
               <HighlightText text={displayTitle} query={searchQuery} />
             </span>
-            <span
-              className={cn(
-                "shrink-0 text-[10.5px] transition-opacity group-hover:hidden",
-                liveStatus === "awaiting_approval" || liveStatus === "awaiting_question"
-                  ? "font-medium text-amber-600 dark:text-amber-400"
-                  : "text-zinc-400",
-              )}
-            >
-              {liveStatus === "awaiting_approval"
-                ? t("sidebar.awaitingApproval")
-                : liveStatus === "awaiting_question"
-                  ? t("sidebar.awaitingQuestion")
-                  : formatRelativeTime(s.updatedAt)}
-            </span>
+            <SessionAttentionMeta level={attentionLevel} updatedAt={s.updatedAt} />
           </button>
         )}
 
@@ -963,12 +933,10 @@ export function LeftSidebar({
                       )}
                       {renderWorkspaceIcon(w.sourceType, expanded)}
                       <span className="truncate">{displayName}</span>
-                      {workspaceRunning && (
-                        <span
-                          title={t("common.running")}
-                          className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.6)]"
-                        />
-                      )}
+                      <WorkspaceAttentionIndicator
+                        summary={active ? attention.workspaceSummary : null}
+                        fallbackRunning={workspaceRunning}
+                      />
                       {w.sourceType === "ssh" && (
                         <span className="shrink-0 rounded bg-emerald-500/12 px-1 py-0.5 font-mono text-[9.5px] font-semibold text-emerald-600 dark:text-emerald-400">
                           SSH

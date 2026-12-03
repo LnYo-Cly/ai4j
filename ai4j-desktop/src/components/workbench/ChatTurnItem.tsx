@@ -1,0 +1,472 @@
+import {
+  Check,
+  Copy,
+  Database,
+  RotateCcw,
+  ThumbsDown,
+  ThumbsUp,
+} from "lucide-react"
+import React, { useMemo } from "react"
+import type { A2uiSurfaceState } from "@/a2ui/types"
+import { A2uiTurnSurfaces, type A2uiTurnCallbacks } from "@/components/a2ui/A2uiTurnSurfaces"
+import type { ChatProcessMode } from "@/components/ai/AgentBlocks"
+import {
+  AssistantTimelineBlocks,
+  type LightboxImageInfo,
+} from "@/components/ai/AssistantTimelineBlocks"
+import { extractTurnSources, SourcesBlock } from "@/components/ai/CitationBlocks"
+import { ArtifactDeliverableCard } from "@/components/ai/DeliverableCard"
+import { extractTurnChangedFiles, TurnChangedFilesCard } from "@/components/ai/TurnChangedFilesCard"
+import { CompactTurnRow, UserTurnRow } from "@/components/workbench/ChatTurnAuxiliary"
+import { useStreamingTurnOverlay } from "@/hooks/useStreamingTurnOverlay"
+import {
+  mergeTurnWithStreamingOverlay,
+  type StreamingDeltaStore,
+} from "@/lib/streamingDeltaBuffer"
+import { cn, formatDuration, formatTokens } from "@/lib/utils"
+import { SlotListView, type UiSlotRegistry } from "@/slots/UiSlotRegistry"
+import type {
+  ChatTimelineItem,
+  ChatTurn,
+  ContextInjectionItem,
+  DeliverableItem,
+  ExternalAppTarget,
+  SkillItem,
+} from "@/types"
+
+export interface ChatTurnItemProps {
+  turn: ChatTurn
+  turnSpacingClass: string
+  streamingStore: StreamingDeltaStore
+  hasFollowingAssistant: boolean
+  precedingUserPrompt: string
+  inheritedContexts: ContextInjectionItem[]
+  isLatestAssistant: boolean
+  turnDeliverables: DeliverableItem[]
+  expandedCompact: boolean
+  copied: boolean
+  usageOpen: boolean
+  feedback?: "up" | "down"
+  busy: boolean
+  chatProcessMode: ChatProcessMode
+  skillsByName: Map<string, SkillItem>
+  slotRegistry: UiSlotRegistry
+  sharedSlotProps: Record<string, unknown>
+  onToggleCompact: (turnId: string) => void
+  onCopyTurnText: (turnId: string, text: string, toastMsg: string) => void
+  onRequestRewind: (target: { turnId: string; rawTurnId: string; userText: string }) => void
+  onRequestFork: (target: { turnId: string; rawTurnId: string; userText: string }) => void
+  onEditResend: (text: string) => void
+  onRegenerate: (prompt: string) => void
+  onContinueErrorTurn: () => void
+  onToggleFeedback: (turnId: string, value: "up" | "down") => void
+  onToggleUsage: (turnId: string) => void
+  onDisablePlugin: (pluginId: string) => void
+  onOpenWorkspaceFile: (
+    path: string,
+    opts?: { startLine?: number; endLine?: number; diffPatch?: string; preferDiff?: boolean },
+  ) => void
+  onOpenInApp: (filePath: string, app: ExternalAppTarget, line?: number) => void
+  resolveRawFileUrl: (path: string, download?: boolean) => string
+  onZoomImage: (img: LightboxImageInfo) => void
+  onPreviewDeliverable: (item: DeliverableItem) => void
+  a2uiSurfaces?: A2uiSurfaceState[]
+  a2uiCallbacks?: A2uiTurnCallbacks
+}
+
+function buildOrderedTimeline(
+  turn: ChatTurn,
+  inheritedContexts: ContextInjectionItem[],
+): ChatTimelineItem[] {
+  const orderedTimeline: ChatTimelineItem[] = []
+  if (turn.timeline && turn.timeline.length > 0) {
+    for (const ctx of inheritedContexts) {
+      const exists = turn.timeline.some(
+        (item) =>
+          item.kind === "context" &&
+          item.context.source === ctx.source &&
+          item.context.body === ctx.body,
+      )
+      if (!exists) {
+        orderedTimeline.push({
+          id: `${turn.id}-inh-ctx-${orderedTimeline.length}`,
+          kind: "context",
+          context: ctx,
+        })
+      }
+    }
+    orderedTimeline.push(...turn.timeline)
+  } else {
+    for (const ctx of inheritedContexts) {
+      orderedTimeline.push({
+        id: `${turn.id}-ctx-${orderedTimeline.length}`,
+        kind: "context",
+        context: ctx,
+      })
+    }
+    if (turn.thinking) {
+      orderedTimeline.push({
+        id: `${turn.id}-thinking`,
+        kind: "thinking",
+        text: turn.thinking,
+      })
+    }
+    for (const tool of turn.tools || []) {
+      orderedTimeline.push({
+        id: tool.id,
+        kind: "tool",
+        tool,
+      })
+    }
+    for (const media of turn.media || []) {
+      orderedTimeline.push({
+        id: `media-${media.id}`,
+        kind: "media",
+        media,
+      })
+    }
+    if (turn.text) {
+      orderedTimeline.push({
+        id: `${turn.id}-text`,
+        kind: "text",
+        text: turn.text,
+      })
+    }
+  }
+  return orderedTimeline
+}
+
+/**
+ * Memoized single-turn renderer. Only the actively streaming assistant turn subscribes
+ * to `streamingStore` via `useStreamingTurnOverlay`; historical turns stay frozen.
+ */
+export const ChatTurnItem = React.memo(function ChatTurnItem({
+  turn,
+  turnSpacingClass,
+  streamingStore,
+  hasFollowingAssistant,
+  precedingUserPrompt,
+  inheritedContexts,
+  isLatestAssistant,
+  turnDeliverables,
+  expandedCompact,
+  copied,
+  usageOpen,
+  feedback,
+  busy,
+  chatProcessMode,
+  skillsByName,
+  slotRegistry,
+  sharedSlotProps,
+  onToggleCompact,
+  onCopyTurnText,
+  onRequestRewind,
+  onRequestFork,
+  onEditResend,
+  onRegenerate,
+  onContinueErrorTurn,
+  onToggleFeedback,
+  onToggleUsage,
+  onDisablePlugin,
+  onOpenWorkspaceFile,
+  onOpenInApp,
+  resolveRawFileUrl,
+  onZoomImage,
+  onPreviewDeliverable,
+  a2uiSurfaces,
+  a2uiCallbacks,
+}: ChatTurnItemProps) {
+  const liveOverlay = useStreamingTurnOverlay(
+    streamingStore,
+    turn.role === "assistant" && turn.streaming ? turn.id : null,
+  )
+
+  const effectiveTurn = useMemo(
+    () => (turn.role === "assistant" ? mergeTurnWithStreamingOverlay(turn, liveOverlay) : turn),
+    [turn, liveOverlay],
+  )
+
+  const orderedTimeline = useMemo(
+    () =>
+      effectiveTurn.role === "assistant"
+        ? buildOrderedTimeline(effectiveTurn, inheritedContexts)
+        : [],
+    [effectiveTurn, inheritedContexts],
+  )
+  const turnSources = useMemo(
+    () => (effectiveTurn.role === "assistant" ? extractTurnSources(effectiveTurn) : []),
+    [effectiveTurn],
+  )
+  const turnChangedFiles = useMemo(
+    () =>
+      effectiveTurn.role === "assistant" && !effectiveTurn.streaming
+        ? extractTurnChangedFiles(effectiveTurn)
+        : [],
+    [effectiveTurn],
+  )
+
+  if (turn.role === "compact") {
+    return (
+      <CompactTurnRow
+        turn={turn}
+        turnSpacingClass={turnSpacingClass}
+        expandedCompact={expandedCompact}
+        onToggleCompact={onToggleCompact}
+      />
+    )
+  }
+
+  if (turn.role === "user") {
+    return (
+      <UserTurnRow
+        turn={turn}
+        turnSpacingClass={turnSpacingClass}
+        hasFollowingAssistant={hasFollowingAssistant}
+        copied={copied}
+        busy={busy}
+        skillsByName={skillsByName}
+        slotRegistry={slotRegistry}
+        sharedSlotProps={sharedSlotProps}
+        onCopyTurnText={onCopyTurnText}
+        onRequestRewind={onRequestRewind}
+        onRequestFork={onRequestFork}
+        onEditResend={onEditResend}
+        onDisablePlugin={onDisablePlugin}
+        onOpenWorkspaceFile={onOpenWorkspaceFile}
+        onZoomImage={onZoomImage}
+      />
+    )
+  }
+
+  const tu = effectiveTurn.turnUsage
+  const tuTotal = tu?.totalTokens ?? 0
+  const tuProviderModel = [tu?.provider, tu?.model].filter(Boolean).join("/")
+
+  return (
+    <div className={cn(turnSpacingClass, "group")}>
+      <AssistantTimelineBlocks
+        orderedTimeline={orderedTimeline}
+        turnStreaming={effectiveTurn.streaming}
+        turnSources={turnSources}
+        chatProcessMode={chatProcessMode}
+        slotRegistry={slotRegistry}
+        sharedSlotProps={sharedSlotProps}
+        onDisablePlugin={onDisablePlugin}
+        onOpenFile={onOpenWorkspaceFile}
+        resolveRawFileUrl={resolveRawFileUrl}
+        onZoomImage={onZoomImage}
+      />
+
+      {a2uiCallbacks && (
+        <A2uiTurnSurfaces
+          surfaces={a2uiSurfaces}
+          {...a2uiCallbacks}
+          onOpenFile={(p) => onOpenWorkspaceFile(p)}
+        />
+      )}
+
+      {!effectiveTurn.streaming && turnSources.length > 0 && (
+        <div className="mt-3.5">
+          <SourcesBlock sources={turnSources} onOpenFile={(p) => onOpenWorkspaceFile(p)} />
+        </div>
+      )}
+
+      {!effectiveTurn.streaming && turnChangedFiles.length > 0 && (
+        <div className="mt-3.5">
+          <TurnChangedFilesCard
+            files={turnChangedFiles}
+            onOpenInApp={onOpenInApp}
+            onOpenFileDiff={(item) =>
+              onOpenWorkspaceFile(item.path, {
+                diffPatch: item.patch,
+                preferDiff: true,
+              })
+            }
+            onReviewAll={(allFiles) => {
+              for (let i = allFiles.length - 1; i >= 0; i--) {
+                const f = allFiles[i]
+                onOpenWorkspaceFile(f.path, {
+                  diffPatch: f.patch,
+                  preferDiff: true,
+                })
+              }
+            }}
+          />
+        </div>
+      )}
+
+      {!effectiveTurn.streaming && turnDeliverables.length > 0 && (
+        <div className="mt-3.5 flex flex-wrap gap-2.5">
+          {turnDeliverables.map((d) => (
+            <ArtifactDeliverableCard
+              key={d.id}
+              deliverable={d}
+              resolveRawFileUrl={resolveRawFileUrl}
+              onPreview={onPreviewDeliverable}
+            />
+          ))}
+        </div>
+      )}
+
+      {effectiveTurn.error && !effectiveTurn.streaming && (
+        <div className="mt-1.5 flex items-center gap-2 text-xs text-rose-600 dark:text-rose-400">
+          <span className="truncate">{effectiveTurn.error}</span>
+          <button
+            type="button"
+            onClick={onContinueErrorTurn}
+            className="shrink-0 rounded-md border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-rose-700 hover:bg-rose-100 dark:border-rose-900 dark:bg-rose-500/16 dark:text-rose-300 cursor-pointer"
+          >
+            继续生成
+          </button>
+        </div>
+      )}
+
+      {!effectiveTurn.streaming && (effectiveTurn.text || precedingUserPrompt || tuTotal > 0) && (
+        <div
+          className={cn(
+            "mt-1.5 -ml-2 flex flex-wrap items-center gap-0.5 transition-opacity",
+            usageOpen
+              ? "opacity-100"
+              : isLatestAssistant
+                ? "opacity-75 group-hover:opacity-100 focus-within:opacity-100"
+                : "opacity-0 group-hover:opacity-100 focus-within:opacity-100",
+          )}
+        >
+          {effectiveTurn.text && (
+            <button
+              type="button"
+              onClick={() => onCopyTurnText(effectiveTurn.id, effectiveTurn.text, "已复制完整回答")}
+              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
+            >
+              {copied ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
+              <span>{copied ? "已复制" : "复制全文"}</span>
+            </button>
+          )}
+          {precedingUserPrompt && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => onRegenerate(precedingUserPrompt)}
+              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-700 disabled:opacity-40 dark:hover:bg-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>重新生成</span>
+            </button>
+          )}
+          <button
+            type="button"
+            title="有帮助"
+            aria-label="点赞"
+            aria-pressed={feedback === "up"}
+            onClick={() => onToggleFeedback(effectiveTurn.id, "up")}
+            className={cn(
+              "inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors cursor-pointer",
+              feedback === "up"
+                ? "bg-emerald-50 text-emerald-600 dark:bg-emerald-500/16 dark:text-emerald-400"
+                : "text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200",
+            )}
+          >
+            <ThumbsUp className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            title="待改进"
+            aria-label="点踩"
+            aria-pressed={feedback === "down"}
+            onClick={() => onToggleFeedback(effectiveTurn.id, "down")}
+            className={cn(
+              "inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors cursor-pointer",
+              feedback === "down"
+                ? "bg-rose-50 text-rose-600 dark:bg-rose-500/16 dark:text-rose-400"
+                : "text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200",
+            )}
+          >
+            <ThumbsDown className="h-3.5 w-3.5" />
+          </button>
+
+          {tuTotal > 0 && (
+            <div className="relative" data-turn-usage-popover>
+              <button
+                type="button"
+                onClick={() => onToggleUsage(effectiveTurn.id)}
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] transition-colors cursor-pointer",
+                  usageOpen
+                    ? "bg-zinc-200/80 text-zinc-800 dark:bg-zinc-800 dark:text-zinc-100"
+                    : "text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200",
+                )}
+              >
+                <Database className="h-3.5 w-3.5" />
+                <span className="font-mono">用量 {formatTokens(tuTotal)} tok</span>
+              </button>
+              {usageOpen && (
+                <div className="absolute bottom-8 left-0 z-40 w-[280px] rounded-2xl border border-zinc-200/90 bg-white p-3.5 text-[12px] shadow-xl dark:border-zinc-800 dark:bg-[#161619]">
+                  <div className="flex items-center justify-between border-b border-zinc-100 pb-2 dark:border-zinc-800">
+                    <span className="font-medium text-zinc-900 dark:text-zinc-100">本轮用量</span>
+                    <span className="font-mono font-semibold text-zinc-900 dark:text-zinc-100">
+                      {Math.round(tuTotal).toLocaleString("en-US")} tok
+                    </span>
+                  </div>
+                  <div className="mt-2 space-y-1.5 text-[11.5px]">
+                    {tuProviderModel && (
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="shrink-0 text-zinc-500 dark:text-zinc-400">提供方 / 模型</span>
+                        <span className="min-w-0 truncate font-mono text-zinc-700 dark:text-zinc-200">
+                          {tuProviderModel}
+                        </span>
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-zinc-500 dark:text-zinc-400">未缓存输入</span>
+                      <span className="font-mono text-zinc-700 dark:text-zinc-200">
+                        {Math.round(
+                          tu?.uncachedInputTokens ??
+                            Math.max(0, (tu?.inputTokens ?? 0) - (tu?.cacheReadTokens ?? 0)),
+                        ).toLocaleString("en-US")}{" "}
+                        tok
+                      </span>
+                    </div>
+                    {(tu?.cacheReadTokens ?? 0) > 0 && (
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-zinc-500 dark:text-zinc-400">缓存读取</span>
+                        <span className="font-mono text-emerald-600 dark:text-emerald-400">
+                          {Math.round(tu?.cacheReadTokens ?? 0).toLocaleString("en-US")} tok
+                        </span>
+                      </div>
+                    )}
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-zinc-500 dark:text-zinc-400">输出</span>
+                      <span className="font-mono text-zinc-700 dark:text-zinc-200">
+                        {Math.round(tu?.outputTokens ?? 0).toLocaleString("en-US")} tok
+                      </span>
+                    </div>
+                    {(tu?.durationMs ?? 0) > 0 && (
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-zinc-500 dark:text-zinc-400">本轮耗时</span>
+                        <span className="font-mono text-zinc-700 dark:text-zinc-200">
+                          {formatDuration(tu?.durationMs)}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          <SlotListView
+            registry={slotRegistry}
+            slotId="message.assistant.actions"
+            props={{ ...sharedSlotProps, turn: effectiveTurn, text: effectiveTurn.text }}
+            compact
+            onDisablePlugin={onDisablePlugin}
+          />
+
+          {effectiveTurn.timestamp && (
+            <span className="ml-1 font-mono text-[11px] text-zinc-400">{effectiveTurn.timestamp}</span>
+          )}
+        </div>
+      )}
+    </div>
+  )
+})

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from "react"
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react"
 import type { SelectedLineRange, SupportedLanguages } from "@pierre/diffs/react"
 import { cn } from "@/lib/utils"
 
@@ -118,6 +118,8 @@ export function PierreCodeSurface({
   showLineNumbers = true,
   wrap = false,
   selectedLines,
+  enableLineSelection = false,
+  onLineSelectionEnd,
   className,
 }: {
   code: string
@@ -126,9 +128,13 @@ export function PierreCodeSurface({
   showLineNumbers?: boolean
   wrap?: boolean
   selectedLines?: SelectedLineRange | null
+  enableLineSelection?: boolean
+  onLineSelectionEnd?: (range: SelectedLineRange | null) => void
   className?: string
 }) {
   const isDark = useIsDarkTheme()
+  const onLineSelectionEndRef = useRef(onLineSelectionEnd)
+  onLineSelectionEndRef.current = onLineSelectionEnd
   // Mildly debounce rapid streaming updates (90ms) while remaining instant on initial/static mount
   const [debouncedCode, setDebouncedCode] = useState(code)
   useEffect(() => {
@@ -159,9 +165,17 @@ export function PierreCodeSurface({
       disableFileHeader: true,
       disableLineNumbers: !showLineNumbers,
       overflow: (wrap ? "wrap" : "scroll") as "wrap" | "scroll",
+      enableLineSelection,
+      ...(enableLineSelection
+        ? {
+            onLineSelectionEnd: (range: SelectedLineRange | null) => {
+              onLineSelectionEndRef.current?.(range)
+            },
+          }
+        : {}),
       unsafeCSS: PIERRE_UNSAFE_CSS,
     }),
-    [isDark, showLineNumbers, wrap],
+    [isDark, showLineNumbers, wrap, enableLineSelection],
   )
 
   return (
@@ -189,15 +203,23 @@ export function PierreDiffSurface({
   fileName,
   diffStyle = "unified",
   wrap = false,
+  selectedLines,
+  enableLineSelection = false,
+  onLineSelectionEnd,
   className,
 }: {
   patch: string
   fileName?: string
   diffStyle?: "unified" | "split"
   wrap?: boolean
+  selectedLines?: SelectedLineRange | null
+  enableLineSelection?: boolean
+  onLineSelectionEnd?: (range: SelectedLineRange | null) => void
   className?: string
 }) {
   const isDark = useIsDarkTheme()
+  const onLineSelectionEndRef = useRef(onLineSelectionEnd)
+  onLineSelectionEndRef.current = onLineSelectionEnd
   const normalizedPatch = useMemo(
     () => normalizeUnifiedPatch(patch, fileName),
     [patch, fileName],
@@ -213,9 +235,17 @@ export function PierreDiffSurface({
       expansionLineCount: 10,
       disableFileHeader: true,
       overflow: (wrap ? "wrap" : "scroll") as "wrap" | "scroll",
+      enableLineSelection,
+      ...(enableLineSelection
+        ? {
+            onLineSelectionEnd: (range: SelectedLineRange | null) => {
+              onLineSelectionEndRef.current?.(range)
+            },
+          }
+        : {}),
       unsafeCSS: PIERRE_UNSAFE_CSS,
     }),
-    [isDark, diffStyle, wrap],
+    [isDark, diffStyle, wrap, enableLineSelection],
   )
 
   if (!normalizedPatch) return null
@@ -231,6 +261,7 @@ export function PierreDiffSurface({
       >
         <LazyPierrePatchDiff
           patch={normalizedPatch}
+          selectedLines={selectedLines ?? null}
           options={options}
           disableWorkerPool
         />
