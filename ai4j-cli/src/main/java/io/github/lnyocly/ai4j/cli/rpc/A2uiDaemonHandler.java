@@ -43,6 +43,9 @@ final class A2uiDaemonHandler {
             try {
                 Map<String, Object> res = bridge.handleAction(body);
                 boolean ok = Boolean.TRUE.equals(res.get("ok"));
+                if (!ok && res.get("error") == null && res.get("errorMessage") != null) {
+                    res.put("error", res.get("errorMessage"));
+                }
                 return new Response(ok ? 200 : 409, ok ? "OK" : "Conflict", res);
             } catch (IllegalArgumentException ex) {
                 return error(400, "Bad Request", ex.getMessage());
@@ -54,6 +57,9 @@ final class A2uiDaemonHandler {
                 boolean ok = Boolean.TRUE.equals(res.get("ok"));
                 if (ok) {
                     return new Response(200, "OK", res);
+                }
+                if (res.get("error") == null && res.get("errorMessage") != null) {
+                    res.put("error", res.get("errorMessage"));
                 }
                 String code = res.get("errorCode") == null ? "" : String.valueOf(res.get("errorCode"));
                 int status = ("FUNCTION_NOT_ALLOWED".equals(code) || "CALLER_DENIED".equals(code)) ? 403 : 400;

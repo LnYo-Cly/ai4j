@@ -94,9 +94,11 @@ public class A2uiSessionDispatcher {
         List<String> archived = new ArrayList<String>();
         for (Map.Entry<String, A2uiSurfaceSnapshot> entry : surfaces.entrySet()) {
             A2uiSurfaceSnapshot snap = entry.getValue();
-            if (snap.getState() == A2uiSurfaceLifecycleState.ACTIVE && !snap.isBlocking()) {
-                snap.setState(A2uiSurfaceLifecycleState.ARCHIVED);
-                archived.add(entry.getKey());
+            synchronized (snap) {
+                if (snap.getState() == A2uiSurfaceLifecycleState.ACTIVE && !snap.isBlocking()) {
+                    snap.setState(A2uiSurfaceLifecycleState.ARCHIVED);
+                    archived.add(entry.getKey());
+                }
             }
         }
         return archived;
@@ -109,14 +111,26 @@ public class A2uiSessionDispatcher {
     public List<String> expirePendingBlockingSurfaces(String reason) {
         List<String> expired = new ArrayList<String>();
         String msg = (reason == null || reason.trim().isEmpty()) ? "Surface expired" : reason.trim();
-        for (Map.Entry<String, CompletableFuture<A2uiOperations.A2uiActionEvent>> entry : blockingWaits.entrySet()) {
-            String surfaceId = entry.getKey();
-            CompletableFuture<A2uiOperations.A2uiActionEvent> future = blockingWaits.remove(surfaceId);
+        for (String surfaceId : new ArrayList<String>(blockingWaits.keySet())) {
             A2uiSurfaceSnapshot snap = surfaces.get(surfaceId);
-            if (snap != null && snap.getState() == A2uiSurfaceLifecycleState.ACTIVE) {
-                snap.setState(A2uiSurfaceLifecycleState.EXPIRED);
+            CompletableFuture<A2uiOperations.A2uiActionEvent> future;
+            if (snap != null) {
+                synchronized (snap) {
+                    future = blockingWaits.remove(surfaceId);
+                    if (future == null) {
+                        continue;
+                    }
+                    if (snap.getState() == A2uiSurfaceLifecycleState.ACTIVE) {
+                        snap.setState(A2uiSurfaceLifecycleState.EXPIRED);
+                    }
+                }
+            } else {
+                future = blockingWaits.remove(surfaceId);
+                if (future == null) {
+                    continue;
+                }
             }
-            if (future != null && !future.isDone()) {
+            if (!future.isDone()) {
                 future.completeExceptionally(new IllegalStateException(msg));
             }
             expired.add(surfaceId);
@@ -157,19 +171,31 @@ public class A2uiSessionDispatcher {
     private DispatchOutcome handleAction(A2uiOperations.A2uiActionEvent action) {
         String surfaceId = action.getSurfaceId();
         A2uiSurfaceSnapshot snap = surfaceId == null ? null : surfaces.get(surfaceId);
-        if (snap != null && !snap.getState().acceptsActions()) {
-            return DispatchOutcome.rejected("SURFACE_NOT_ACTIVE",
-                    "Surface '" + surfaceId + "' is " + snap.getState().getWireValue() + " and no longer accepts actions");
-        }
-        if (snap != null && action.getDataModel() != null) {
-            snap.setDataModel(action.getDataModel());
+        CompletableFuture<A2uiOperations.A2uiActionEvent> pending = null;
+        if (snap != null) {
+            synchronized (snap) {
+                if (!snap.getState().acceptsActions()) {
+                    return DispatchOutcome.rejected("SURFACE_NOT_ACTIVE",
+                            "Surface '" + surfaceId + "' is " + snap.getState().getWireValue() + " and no longer accepts actions");
+                }
+                if (action.getDataModel() != null) {
+                    snap.setDataModel(action.getDataModel());
+                }
+                if (surfaceId != null) {
+                    pending = blockingWaits.remove(surfaceId);
+                }
+                if (pending != null) {
+                    snap.setState(A2uiSurfaceLifecycleState.SUBMITTED);
+                } else if (snap.isBlocking()) {
+                    return DispatchOutcome.rejected("SURFACE_NOT_ACTIVE",
+                            "Blocking surface '" + surfaceId + "' is no longer awaiting submission");
+                }
+            }
+        } else if (surfaceId != null) {
+            pending = blockingWaits.remove(surfaceId);
         }
 
-        CompletableFuture<A2uiOperations.A2uiActionEvent> pending = surfaceId == null ? null : blockingWaits.remove(surfaceId);
         if (pending != null) {
-            if (snap != null) {
-                snap.setState(A2uiSurfaceLifecycleState.SUBMITTED);
-            }
             pending.complete(action);
             return DispatchOutcome.accepted(surfaceId, A2uiSurfaceLifecycleState.SUBMITTED);
         }

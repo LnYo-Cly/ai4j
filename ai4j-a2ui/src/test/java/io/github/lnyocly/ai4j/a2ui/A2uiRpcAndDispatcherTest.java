@@ -108,6 +108,10 @@ public class A2uiRpcAndDispatcherTest {
         Assert.assertFalse(staleRes.isAccepted());
         Assert.assertEquals("SURFACE_NOT_ACTIVE", staleRes.getErrorCode());
 
+        // Recreating a surface via createSurface resets state back to ACTIVE
+        dispatcher.trackOutbound(inline);
+        Assert.assertEquals(A2uiSurfaceLifecycleState.ACTIVE, dispatcher.getSurface("inline-1").getState());
+
         // 3. Pending blocking surface expires cleanly on restart/cancel
         A2uiEnvelope form2 = A2uiEnvelope.createSurface(
                 "form-2",

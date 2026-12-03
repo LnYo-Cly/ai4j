@@ -7,6 +7,7 @@ import {
   applyA2uiEnvelope,
   createEmptyA2uiStore,
   isSafeA2uiUrl,
+  resolveCallDirective,
   resolvePointer,
   setSurfaceLifecycleState,
   updateSurfaceDataPath,
@@ -93,4 +94,54 @@ test("A2UI Renderer blocks unsafe image URLs and falls back cleanly on unknown c
   expect(html).not.toContain("javascript:alert")
   expect(html).toContain("Unsupported A2UI component")
   expect(html).toContain("FutureWidgetV9")
+})
+
+test("Studio Catalog widgets match Java prop names and @call args resolve @path bindings", () => {
+  const store = applyA2uiEnvelope(createEmptyA2uiStore(), {
+    version: "1.0",
+    createSurface: {
+      surfaceId: "studio_parity",
+      rootId: "root",
+      components: [
+        { id: "root", component: "Column", children: ["cit", "code", "dt_mode", "dt_legacy"] },
+        {
+          id: "cit",
+          component: "RagCitationCard",
+          citationId: "C1",
+          sourceTitle: "Architecture Guide",
+          sectionTitle: "A2UI Protocol",
+          score: 0.94,
+          snippet: "Declarative generative UI over AG-UI.",
+          sourceUri: "https://example.com/guide",
+        },
+        {
+          id: "code",
+          component: "CodePreviewCard",
+          title: "A2uiValidator.java",
+          language: "java",
+          code: "public class A2uiValidator {}",
+          path: "ai4j-a2ui/src/main/java/A2uiValidator.java",
+        },
+        { id: "dt_mode", component: "DateTimeInput", label: "Window", mode: "time", value: { "@path": "/t" } },
+        { id: "dt_legacy", component: "DateTimeInput", label: "Legacy", enableDate: true, enableTime: true, value: { "@path": "/dt" } },
+      ],
+      dataModel: { t: "10:30", dt: "2026-12-03T10:30", form: { configPath: "deploy/prod.yaml" } },
+    },
+  })
+
+  const html = renderToStaticMarkup(
+    <A2uiSurfaceRenderer surface={store.surfaces.studio_parity} onUpdatePath={() => {}} onAction={() => {}} />,
+  )
+  expect(html).toContain("Architecture Guide")
+  expect(html).toContain("A2UI Protocol")
+  expect(html).toContain("0.94")
+  expect(html).toContain("A2uiValidator.java")
+  expect(html).toContain('type="time"')
+  expect(html).toContain('type="datetime-local"')
+
+  const resolved = resolveCallDirective(
+    { "@call": { name: "studio.validatePath", args: { path: { "@path": "/form/configPath" } } } },
+    store.surfaces.studio_parity.dataModel,
+  )
+  expect(resolved?.args?.path).toBe("deploy/prod.yaml")
 })

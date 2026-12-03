@@ -3,6 +3,7 @@ import { Component, type ErrorInfo, type ReactNode } from "react"
 import type { A2uiLifecycleState, A2uiSurfaceState } from "@/a2ui/types"
 import { type A2uiRenderContext, renderBasicComponent } from "@/components/a2ui/basicCatalog"
 import { renderStudioComponent } from "@/components/a2ui/studioCatalog"
+import { resolveDynamicValue } from "@/lib/a2uiStore"
 import { cn } from "@/lib/utils"
 
 const MAX_RENDER_DEPTH = 24
@@ -125,16 +126,19 @@ export function A2uiSurfaceRenderer({
       onUpdatePath: (pointer, value) => onUpdatePath(surface.surfaceId, pointer, value),
       onTriggerCall: (componentId, call) => {
         if (readOnly) return
+        const resolvedArgs = call.args
+          ? (resolveDynamicValue(call.args, surface.dataModel) as Record<string, unknown>)
+          : undefined
         const isStudioRpc =
           Boolean(onRpc) &&
           (call.name.startsWith("studio.") ||
-            call.args?.mode === "rpc" ||
-            call.args?.rpc === true)
+            resolvedArgs?.mode === "rpc" ||
+            resolvedArgs?.rpc === true)
         if (isStudioRpc && onRpc) {
-          onRpc(surface.surfaceId, call.name, call.args, componentId, call.catalogId)
+          onRpc(surface.surfaceId, call.name, resolvedArgs, componentId, call.catalogId)
           return
         }
-        onAction(surface.surfaceId, call.name, componentId, call.args)
+        onAction(surface.surfaceId, call.name, componentId, resolvedArgs)
       },
       onOpenFile,
     }

@@ -4011,6 +4011,7 @@ public class TuiBridgeService implements Closeable {
             @Override
             public void onTurnCompleted(ManagedCodingSession s, String turnId, String finalOutput, boolean cancelled) {
                 TuiA2uiBridge.TurnFinishResult a2uiFinish = a2uiBridge.finishTurn(turnId, finalOutput, cancelled);
+                if (!a2uiFinish.trailingProse.isEmpty()) stepTextBuffer.append(a2uiFinish.trailingProse);
                 finalOutput = a2uiFinish.cleanFinalOutput;
                 uiBridge.onTurnCompleted(s, turnId, finalOutput, cancelled);
                 long now = System.currentTimeMillis();
@@ -4748,6 +4749,7 @@ public class TuiBridgeService implements Closeable {
             }
             computeContextTokensLocked();
         }
+        a2uiBridge.archiveActiveSurfaces("session_rewound");
         Map<String, Object> snapshot = buildSessionSnapshot();
         res.put("session", snapshot);
         emitEvent("session.rewound", res);
@@ -4813,6 +4815,7 @@ public class TuiBridgeService implements Closeable {
                 worktreeToolsExecutor,
                 opts
         );
+        a2uiBridge.archiveActiveSurfaces("session_forked");
         Map<String, Object> snapshot = buildSessionSnapshot();
         res.put("session", snapshot);
         emitSessionsUpdated();
@@ -6650,6 +6653,7 @@ public class TuiBridgeService implements Closeable {
 
     private void closeSessionLocked() {
         a2uiBridge.expirePendingBlockingSurfaces("Session closed");
+        a2uiBridge.archiveActiveSurfaces("session_closed");
         if (activeSession != null) {
             try {
                 activeSession.close();

@@ -325,6 +325,9 @@ public class A2uiExpressParser {
         state.skipWhitespaceAndComments();
         state.expect('(');
         state.skipWhitespaceAndComments();
+        if (state.eof()) {
+            throw new ExpressSyntaxException("Unexpected end of input inside @call(...)", state.pos);
+        }
         String fnName;
         if (state.peek() == '"' || state.peek() == '\'') {
             fnName = readString(state);
@@ -337,6 +340,9 @@ public class A2uiExpressParser {
         while (!state.eof() && state.peek() == ',') {
             state.pos++;
             state.skipWhitespaceAndComments();
+            if (state.eof()) {
+                throw new ExpressSyntaxException("Unexpected end of input after ',' in @call(...)", state.pos);
+            }
             if (state.peek() == ')') {
                 break;
             }
@@ -391,6 +397,9 @@ public class A2uiExpressParser {
         if (!state.eof() && state.peek() != '}') {
             while (true) {
                 state.skipWhitespaceAndComments();
+                if (state.eof()) {
+                    throw new ExpressSyntaxException("Unexpected end of input inside object literal", state.pos);
+                }
                 String key = (state.peek() == '"' || state.peek() == '\'')
                         ? readString(state)
                         : readNamedArgKey(state);

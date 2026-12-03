@@ -119,5 +119,17 @@ public class A2uiExpressCompilerTest {
         Assert.assertEquals(2, errors.size());
         Assert.assertTrue(fallback.toString().contains("UnknownWidget"));
         Assert.assertTrue(fallback.toString().contains("cut off"));
+
+        // Direct parser truncated inputs raise ExpressSyntaxException (never StringIndexOutOfBoundsException)
+        io.github.lnyocly.ai4j.a2ui.express.A2uiExpressParser parser =
+                new io.github.lnyocly.ai4j.a2ui.express.A2uiExpressParser(A2uiCatalogRegistry.withStudioDefaults());
+        for (String truncated : new String[]{"root = Button(\"Go\", \"primary\", @call(", "root = Button(\"Go\", \"primary\", @call(go,", "$/x = {"}) {
+            try {
+                parser.parse("s1", io.github.lnyocly.ai4j.a2ui.protocol.A2uiVersion.BASIC_CATALOG_ID, truncated);
+                Assert.fail("Expected ExpressSyntaxException for: " + truncated);
+            } catch (io.github.lnyocly.ai4j.a2ui.express.A2uiExpressParser.ExpressSyntaxException expected) {
+                Assert.assertNotNull(expected.getMessage());
+            }
+        }
     }
 }

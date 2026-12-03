@@ -58,6 +58,7 @@ public class A2uiExpressStreamCompiler {
 
     private boolean insideA2ui;
     private int surfaceSequence;
+    private String surfaceIdPrefix = "a2ui";
     private String activeSurfaceId;
     private String activeTitle;
 
@@ -83,6 +84,13 @@ public class A2uiExpressStreamCompiler {
                 ? null
                 : Collections.unmodifiableSet(new LinkedHashSet<String>(negotiatedCatalogIds));
         this.sink = sink;
+    }
+
+    public A2uiExpressStreamCompiler withSurfaceIdPrefix(String prefix) {
+        if (prefix != null && !prefix.trim().isEmpty()) {
+            this.surfaceIdPrefix = prefix.trim();
+        }
+        return this;
     }
 
     public void feed(String delta) {
@@ -180,7 +188,7 @@ public class A2uiExpressStreamCompiler {
 
     private void parseOpenTagAttributes(String openTag) {
         surfaceSequence++;
-        activeSurfaceId = "a2ui-s" + surfaceSequence;
+        activeSurfaceId = surfaceIdPrefix + "-s" + surfaceSequence;
         activeTitle = null;
         Matcher matcher = ATTR_PATTERN.matcher(openTag);
         while (matcher.find()) {

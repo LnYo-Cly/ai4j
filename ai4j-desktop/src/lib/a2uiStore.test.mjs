@@ -9,6 +9,7 @@ import {
   buildOutboundRpcEnvelope,
   createEmptyA2uiStore,
   isSafeA2uiUrl,
+  resolveCallDirective,
   resolvePointer,
   setSurfaceLifecycleState,
   updateSurfaceDataPath,
@@ -119,4 +120,17 @@ test("isSafeA2uiUrl enforces D2 URL allowlist (blocks javascript:, file:, SVG da
   assert.equal(isSafeA2uiUrl("data:text/html,<script>alert(1)</script>"), false)
   assert.equal(isSafeA2uiUrl("file:///etc/passwd"), false)
   assert.equal(isSafeA2uiUrl(""), false)
+})
+
+test("resolveCallDirective resolves @path bindings inside @call arguments", () => {
+  const dataModel = { form: { configPath: "deploy/prod.yaml", env: "production" } }
+  const actionDirective = {
+    "@call": {
+      name: "studio.validatePath",
+      args: { path: { "@path": "/form/configPath" }, mode: "rpc" },
+    },
+  }
+  const resolved = resolveCallDirective(actionDirective, dataModel)
+  assert.equal(resolved?.name, "studio.validatePath")
+  assert.deepEqual(resolved?.args, { path: "deploy/prod.yaml", mode: "rpc" })
 })

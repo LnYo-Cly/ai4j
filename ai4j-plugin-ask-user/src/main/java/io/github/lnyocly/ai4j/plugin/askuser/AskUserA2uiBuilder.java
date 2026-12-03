@@ -268,8 +268,7 @@ public final class AskUserA2uiBuilder {
             return A2uiComponent.of(compId, "DateTimeInput")
                     .prop("label", label)
                     .prop("value", A2uiDynamicValue.path(path))
-                    .prop("enableDate", Boolean.valueOf(!"time".equals(type)))
-                    .prop("enableTime", Boolean.valueOf(!"date".equals(type)));
+                    .prop("mode", type);
         }
         String def = textOrNull(field, "defaultValue");
         String placeholder = textOrNull(field, "placeholder");

@@ -104,6 +104,18 @@ public class A2uiValidatorAndCatalogTest {
         );
         Assert.assertTrue(validator.validate(safePng).isValid());
 
+        A2uiValidator studioValidator = new A2uiValidator(A2uiCatalogRegistry.withStudioDefaults());
+        A2uiEnvelope unsafeSourceUri = A2uiEnvelope.createSurface(
+                "s-cit-xss",
+                A2uiVersion.STUDIO_CATALOG_ID,
+                Collections.singletonList(A2uiComponent.of("cit", "RagCitationCard")
+                        .prop("sourceTitle", "Doc")
+                        .prop("snippet", "text")
+                        .prop("sourceUri", "javascript:alert(1)")),
+                null
+        );
+        Assert.assertFalse("Unsafe sourceUri must be blocked server-side", studioValidator.validate(unsafeSourceUri).isValid());
+
         Map<String, Object> deep = new LinkedHashMap<String, Object>();
         Map<String, Object> l1 = new LinkedHashMap<String, Object>();
         Map<String, Object> l2 = new LinkedHashMap<String, Object>();

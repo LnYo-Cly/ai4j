@@ -22,10 +22,10 @@ import { MarkdownRenderer } from "@/components/ai/MarkdownRenderer"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import {
-  extractCallDirective,
   isPathDirective,
   isSafeA2uiUrl,
   normalizePointer,
+  resolveCallDirective,
   resolveDynamicValue,
 } from "@/lib/a2uiStore"
 import { cn } from "@/lib/utils"
@@ -361,7 +361,9 @@ export function renderBasicComponent(
     case "Button": {
       const label = asString(resolveProp(comp, "label", ctx), "Action")
       const variantRaw = asString(resolveProp(comp, "variant", ctx), "secondary").toLowerCase()
-      const call = extractCallDirective(comp.action) || (typeof comp.action === "string" ? { name: comp.action } : null)
+      const call =
+        resolveCallDirective(comp.action, ctx.surface.dataModel) ||
+        (typeof comp.action === "string" ? { name: comp.action } : null)
       const isBusy = Boolean(call && ctx.busyAction === `${comp.id}:${call.name}`)
       const btnVariant =
         variantRaw === "primary"
@@ -527,7 +529,16 @@ export function renderBasicComponent(
     case "DateTimeInput": {
       const label = asString(resolveProp(comp, "label", ctx))
       const boundPath = isPathDirective(comp.value) ? normalizePointer(comp.value["@path"]) : null
-      const mode = asString(resolveProp(comp, "mode", ctx), "date").toLowerCase()
+      const rawMode = asString(resolveProp(comp, "mode", ctx)).toLowerCase()
+      const enableDate = resolveProp(comp, "enableDate", ctx)
+      const enableTime = resolveProp(comp, "enableTime", ctx)
+      const mode =
+        rawMode ||
+        (enableDate === false && enableTime === true
+          ? "time"
+          : enableDate !== false && enableTime === true
+            ? "datetime"
+            : "date")
       const inputType = mode === "time" ? "time" : mode === "datetime" ? "datetime-local" : "date"
       const current = asString(resolveProp(comp, "value", ctx))
       return (

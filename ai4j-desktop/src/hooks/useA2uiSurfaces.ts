@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react"
+import { useCallback, useMemo, useRef, useState } from "react"
 import type { A2uiEnvelope, A2uiLifecycleState, A2uiSurfaceState } from "@/a2ui/types"
 import {
   type A2uiHttpTransport,
@@ -30,6 +30,7 @@ export function useA2uiSurfaces({
 }: UseA2uiSurfacesOptions) {
   const [store, setStore] = useState(() => createEmptyA2uiStore())
   const [busyAction, setBusyAction] = useState<string | null>(null)
+  const hydrationEpochRef = useRef(0)
 
   const handleA2uiSseEvent = useCallback((eventName: string, data: Record<string, unknown>): boolean => {
     if (eventName === "a2ui.surface") {
@@ -64,28 +65,29 @@ export function useA2uiSurfaces({
   }, [])
 
   const hydrateSurfaces = useCallback(async () => {
+    const epoch = ++hydrationEpochRef.current
     try {
       const res = await fetchA2uiSurfaces(transport)
-      setStore((prev) => {
-        let next = prev
-        for (const rec of res.surfaces || []) {
-          if (rec?.envelope) {
-            next = applyA2uiEnvelope(next, rec.envelope, {
-              turnId: rec.turnId,
-              callId: rec.callId,
-              state: rec.state,
-              blocking: rec.blocking,
-            })
-          }
+      if (hydrationEpochRef.current !== epoch) return
+      let next = createEmptyA2uiStore()
+      for (const rec of res.surfaces || []) {
+        if (rec?.envelope) {
+          next = applyA2uiEnvelope(next, rec.envelope, {
+            turnId: rec.turnId,
+            callId: rec.callId,
+            state: rec.state,
+            blocking: rec.blocking,
+          })
         }
-        return next
-      })
+      }
+      setStore(next)
     } catch {
       // ignore hydration errors on older daemons
     }
   }, [transport])
 
   const resetSurfaces = useCallback(() => {
+    hydrationEpochRef.current += 1
     setStore(createEmptyA2uiStore())
   }, [])
 
@@ -124,11 +126,12 @@ export function useA2uiSurfaces({
         }
       } catch (err) {
         onToast?.(err instanceof Error ? err.message : "Failed to submit A2UI action")
+        void hydrateSurfaces()
       } finally {
         setBusyAction(null)
       }
     },
-    [onFollowupMessage, onToast, store.surfaces, transport],
+    [hydrateSurfaces, onFollowupMessage, onToast, store.surfaces, transport],
   )
 
   const handleRpc = useCallback(

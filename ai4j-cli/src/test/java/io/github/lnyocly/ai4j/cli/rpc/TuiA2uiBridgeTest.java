@@ -70,6 +70,74 @@ public class TuiA2uiBridgeTest {
     }
 
     @Test
+    public void shouldAssignDistinctSurfaceIdsAcrossBareTurnsAndPreserveStreamingFallbacks() throws Exception {
+        final List<String> emittedDeltas = new CopyOnWriteArrayList<String>();
+        final List<String> emittedSurfaces = new CopyOnWriteArrayList<String>();
+        TuiA2uiBridge bridge = new TuiA2uiBridge(tmp.getRoot().toPath(), new TuiA2uiBridge.HostHooks() {
+            @Override
+            public void emitEvent(String type, Map<String, Object> data) {
+                if ("assistant.delta".equals(type) && data.get("delta") != null) {
+                    emittedDeltas.add(String.valueOf(data.get("delta")));
+                } else if ("a2ui.surface".equals(type) && data.get("surfaceId") != null) {
+                    emittedSurfaces.add(String.valueOf(data.get("surfaceId")));
+                }
+            }
+
+            @Override
+            public void emitToolPhaseUpdate(String callId, String phase, String message) {
+            }
+        });
+
+        // Turn 1: bare <a2ui> without explicit surface attribute
+        bridge.onTurnStarted("turn-1");
+        bridge.filterAssistantDelta("turn-1", "T1\n<a2ui>\nroot = Card(Text(\"Turn One\"))\n</a2ui>");
+        bridge.finishTurn("turn-1", "T1", false);
+        Assert.assertEquals(1, emittedSurfaces.size());
+        String s1 = emittedSurfaces.get(0);
+
+        // Turn 2: bare <a2ui> must get a distinct surfaceId, keep Turn 1 ARCHIVED, and stay ACTIVE
+        bridge.onTurnStarted("turn-2");
+        bridge.filterAssistantDelta("turn-2", "T2\n<a2ui>\nroot = Card(Text(\"Turn Two\"))\n</a2ui>");
+        bridge.finishTurn("turn-2", "T2", false);
+        Assert.assertEquals(2, emittedSurfaces.size());
+        String s2 = emittedSurfaces.get(1);
+        Assert.assertNotEquals("Consecutive bare <a2ui> turns must not collide on surfaceId", s1, s2);
+        Assert.assertEquals(A2uiSurfaceLifecycleState.ARCHIVED, bridge.getDispatcher().getSurface(s1).getState());
+        Assert.assertEquals(A2uiSurfaceLifecycleState.ACTIVE, bridge.getDispatcher().getSurface(s2).getState());
+
+        // Turn 2 live surface accepts actions (200); Turn 1 archived surface returns 409 with `error` field
+        ObjectNode actT2 = CliJson.parseObjectOrNull("{\"surfaceId\":\"" + s2 + "\",\"name\":\"refresh\"}");
+        Assert.assertEquals(200, A2uiDaemonHandler.handle("POST", "/a2ui/action", actT2, bridge).status);
+        ObjectNode actT1 = CliJson.parseObjectOrNull("{\"surfaceId\":\"" + s1 + "\",\"name\":\"refresh\"}");
+        A2uiDaemonHandler.Response staleResp = A2uiDaemonHandler.handle("POST", "/a2ui/action", actT1, bridge);
+        Assert.assertEquals(409, staleResp.status);
+        Assert.assertNotNull("409 response must populate `error` for client.ts propagation", staleResp.payload.get("error"));
+
+        // Rewind/fork archives Turn 2 surface
+        bridge.archiveActiveSurfaces("session_rewound");
+        Assert.assertEquals(A2uiSurfaceLifecycleState.ARCHIVED, bridge.getDispatcher().getSurface(s2).getState());
+
+        // Turn 3: leading prose + unclosed <a2ui> flushes fallback via assistant.delta and cleanFinalOutput
+        emittedDeltas.clear();
+        bridge.onTurnStarted("turn-3");
+        String t3Raw = "Leading text.\n<a2ui>\nroot = Text(\"cut off\"";
+        bridge.filterAssistantDelta("turn-3", t3Raw);
+        TuiA2uiBridge.TurnFinishResult t3Finish = bridge.finishTurn("turn-3", t3Raw, false);
+        Assert.assertFalse("Expected unclosed <a2ui> fallback in trailingProse", t3Finish.trailingProse.isEmpty());
+        Assert.assertFalse("Expected assistant.delta emission for trailingProse", emittedDeltas.isEmpty());
+        Assert.assertTrue(t3Finish.cleanFinalOutput.contains("Leading text."));
+        Assert.assertTrue(t3Finish.cleanFinalOutput.contains("cut off"));
+
+        // Turn 4: mixed invalid + valid <a2ui> keeps fallback Markdown while stripping compiled tag
+        bridge.onTurnStarted("turn-4");
+        String t4Raw = "Intro.\n<a2ui>root = BadWidget(\"nope\")</a2ui>\n<a2ui surface=\"good_4\">root = Text(\"Good\")</a2ui>";
+        bridge.filterAssistantDelta("turn-4", t4Raw);
+        TuiA2uiBridge.TurnFinishResult t4Finish = bridge.finishTurn("turn-4", t4Raw, false);
+        Assert.assertTrue(t4Finish.cleanFinalOutput.contains("BadWidget"));
+        Assert.assertFalse(t4Finish.cleanFinalOutput.contains("good_4"));
+    }
+
+    @Test
     public void shouldBlockOnAskUserFormSubmitCompactValuesAndExpireOnCancel() throws Exception {
         final List<String> events = new CopyOnWriteArrayList<String>();
         final TuiA2uiBridge bridge = new TuiA2uiBridge(tmp.getRoot().toPath(), new TuiA2uiBridge.HostHooks() {

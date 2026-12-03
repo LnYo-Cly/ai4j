@@ -32,7 +32,7 @@ public class A2uiValidator {
     public static final int DEFAULT_MAX_DATA_DEPTH = 12;
 
     private static final Set<String> URL_PROPERTY_NAMES = Collections.unmodifiableSet(
-            new HashSet<String>(Arrays.asList("url", "src", "href", "poster", "sourceUrl")));
+            new HashSet<String>(Arrays.asList("url", "src", "href", "poster", "sourceUrl", "sourceUri")));
 
     private final A2uiCatalogRegistry catalogRegistry;
     private final int maxComponents;

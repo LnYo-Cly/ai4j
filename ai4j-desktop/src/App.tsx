@@ -648,7 +648,7 @@ export default function App() {
     sonnerToast(msg, { duration: 2800 })
   }, [])
   const a2ui = useA2uiSurfaces({ transport: client, onToast: showToast, onFollowupMessage: setComposerText })
-  useEffect(() => { void a2ui.hydrateSurfaces() }, [activeSessionId, a2ui.hydrateSurfaces])
+  useEffect(() => { a2ui.resetSurfaces(); void a2ui.hydrateSurfaces() }, [activeWorkspacePath, activeSessionId, a2ui.hydrateSurfaces, a2ui.resetSurfaces])
 
   const sendDesktopNotification = useCallback((title: string, body: string) => {
     if (!desktopNotificationsRef.current) return

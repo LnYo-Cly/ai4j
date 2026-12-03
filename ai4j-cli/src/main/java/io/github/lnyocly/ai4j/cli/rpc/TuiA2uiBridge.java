@@ -62,6 +62,7 @@ final class TuiA2uiBridge {
     private final A2uiSessionDispatcher dispatcher;
     private final Map<String, String> surfaceTurnIds = new ConcurrentHashMap<String, String>();
     private final Map<String, String> surfaceCallIds = new ConcurrentHashMap<String, String>();
+    private final java.util.concurrent.atomic.AtomicInteger turnSequence = new java.util.concurrent.atomic.AtomicInteger(0);
     private final Object streamLock = new Object();
     private TurnCompilerState activeTurnCompiler;
 
@@ -91,17 +92,23 @@ final class TuiA2uiBridge {
         return catalogRegistry.buildStaticExpressPrompt(catalogRegistry.registeredCatalogIds());
     }
 
+    /** Archives all active non-blocking surfaces (D3) and notifies listeners. */
+    void archiveActiveSurfaces(String reason) {
+        List<String> archived = dispatcher.archiveActiveSurfaces();
+        for (String surfaceId : archived) {
+            emitSurfaceState(surfaceId, A2uiSurfaceLifecycleState.ARCHIVED, reason);
+        }
+    }
+
     /**
      * Archives previously active non-blocking surfaces (D3) and prepares a streaming compiler
      * for {@code turnId}.
      */
     void onTurnStarted(String turnId) {
-        List<String> archived = dispatcher.archiveActiveSurfaces();
-        for (String surfaceId : archived) {
-            emitSurfaceState(surfaceId, A2uiSurfaceLifecycleState.ARCHIVED, "superseded_by_new_turn");
-        }
+        archiveActiveSurfaces("superseded_by_new_turn");
         synchronized (streamLock) {
-            activeTurnCompiler = new TurnCompilerState(turnId, catalogRegistry, macroRegistry, this);
+            activeTurnCompiler = new TurnCompilerState(
+                    turnId, turnSequence.incrementAndGet(), catalogRegistry, macroRegistry, this);
         }
     }
 
@@ -115,7 +122,8 @@ final class TuiA2uiBridge {
         }
         synchronized (streamLock) {
             if (activeTurnCompiler == null || (turnId != null && !turnId.equals(activeTurnCompiler.turnId))) {
-                activeTurnCompiler = new TurnCompilerState(turnId, catalogRegistry, macroRegistry, this);
+                activeTurnCompiler = new TurnCompilerState(
+                        turnId, turnSequence.incrementAndGet(), catalogRegistry, macroRegistry, this);
             }
             return activeTurnCompiler.feed(delta);
         }
@@ -128,21 +136,36 @@ final class TuiA2uiBridge {
     TurnFinishResult finishTurn(String turnId, String rawFinalOutput, boolean cancelled) {
         String trailing = "";
         String compactHistory = rawFinalOutput == null ? "" : rawFinalOutput;
+        String compiledProse = null;
+        boolean sawStreamInput = false;
         List<String> surfaceIds = Collections.emptyList();
         synchronized (streamLock) {
             if (activeTurnCompiler != null) {
                 trailing = activeTurnCompiler.finish();
+                sawStreamInput = activeTurnCompiler.sawInput;
+                compiledProse = activeTurnCompiler.fullEmittedProse.toString();
                 compactHistory = activeTurnCompiler.compiler.getCompactHistoryText();
                 surfaceIds = new ArrayList<String>(activeTurnCompiler.emittedSurfaceIds);
                 activeTurnCompiler = null;
             }
         }
+        if (!trailing.isEmpty() && hooks != null) {
+            Map<String, Object> deltaEvent = new LinkedHashMap<String, Object>();
+            deltaEvent.put("turnId", turnId);
+            deltaEvent.put("delta", trailing);
+            hooks.emitEvent("assistant.delta", deltaEvent);
+        }
         if (cancelled) {
             expirePendingBlockingSurfaces("Turn cancelled by user");
         }
-        String cleanFinal = rawFinalOutput == null ? "" : rawFinalOutput;
-        if (!surfaceIds.isEmpty()) {
-            cleanFinal = stripRawA2uiTags(cleanFinal);
+        String cleanFinal;
+        if (sawStreamInput) {
+            cleanFinal = compiledProse == null ? "" : compiledProse.trim();
+        } else {
+            cleanFinal = rawFinalOutput == null ? "" : rawFinalOutput;
+            if (!surfaceIds.isEmpty()) {
+                cleanFinal = stripRawA2uiTags(cleanFinal);
+            }
         }
         return new TurnFinishResult(cleanFinal, trailing, compactHistory, surfaceIds);
     }
@@ -560,10 +583,13 @@ final class TuiA2uiBridge {
     private static final class TurnCompilerState {
         final String turnId;
         final StringBuilder stepOut = new StringBuilder();
+        final StringBuilder fullEmittedProse = new StringBuilder();
         final List<String> emittedSurfaceIds = new ArrayList<String>();
         final A2uiExpressStreamCompiler compiler;
+        boolean sawInput;
 
         TurnCompilerState(final String turnId,
+                          int turnSeq,
                           A2uiCatalogRegistry catalogs,
                           A2uiMacroRegistry macros,
                           final TuiA2uiBridge owner) {
@@ -578,6 +604,7 @@ final class TuiA2uiBridge {
                         @Override
                         public void onTextDelta(String text) {
                             stepOut.append(text);
+                            fullEmittedProse.append(text);
                         }
 
                         @Override
@@ -597,11 +624,13 @@ final class TuiA2uiBridge {
                         @Override
                         public void onFallbackText(String markdownFallback) {
                             stepOut.append(markdownFallback);
+                            fullEmittedProse.append(markdownFallback);
                         }
-                    });
+                    }).withSurfaceIdPrefix("a2ui-t" + turnSeq);
         }
 
         String feed(String delta) {
+            sawInput = true;
             stepOut.setLength(0);
             compiler.feed(delta);
             return stepOut.toString();

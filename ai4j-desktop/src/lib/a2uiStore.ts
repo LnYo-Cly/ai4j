@@ -131,6 +131,27 @@ export function extractCallDirective(value: unknown): A2uiCallDescriptor | null 
   return null
 }
 
+/**
+ * Extracts an `@call` directive and resolves any nested `@path` bindings inside `args`
+ * against `dataModel` (supporting Express calls such as `@call(studio.validatePath, path=$/form/configPath)`).
+ */
+export function resolveCallDirective(
+  value: unknown,
+  dataModel: Record<string, unknown>,
+): A2uiCallDescriptor | null {
+  const call = extractCallDirective(value)
+  if (!call) return null
+  if (!call.args) return call
+  const resolved = resolveDynamicValue(call.args, dataModel)
+  return {
+    ...call,
+    args:
+      resolved && typeof resolved === "object" && !Array.isArray(resolved)
+        ? (resolved as Record<string, unknown>)
+        : call.args,
+  }
+}
+
 /** Resolves a literal value or an `{ "@path": "/..." }` dynamic value against `dataModel`. */
 export function resolveDynamicValue(
   raw: unknown,

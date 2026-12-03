@@ -20,7 +20,7 @@ public class A2uiSurfaceSnapshot {
     private String rootId;
     private String title;
     private boolean blocking;
-    private A2uiSurfaceLifecycleState state = A2uiSurfaceLifecycleState.ACTIVE;
+    private volatile A2uiSurfaceLifecycleState state = A2uiSurfaceLifecycleState.ACTIVE;
     private final Map<String, A2uiComponent> componentsById = new LinkedHashMap<String, A2uiComponent>();
     private final Map<String, Object> dataModel = new LinkedHashMap<String, Object>();
 
@@ -35,7 +35,7 @@ public class A2uiSurfaceSnapshot {
         this.rootId = "root";
     }
 
-    public void apply(A2uiEnvelope envelope) {
+    public synchronized void apply(A2uiEnvelope envelope) {
         if (envelope == null) {
             return;
         }
@@ -51,9 +51,8 @@ public class A2uiSurfaceSnapshot {
             if (op.getTitle() != null) {
                 this.title = op.getTitle();
             }
-            if (op.getBlocking() != null) {
-                this.blocking = op.getBlocking().booleanValue();
-            }
+            this.blocking = Boolean.TRUE.equals(op.getBlocking());
+            this.state = A2uiSurfaceLifecycleState.ACTIVE;
             this.componentsById.clear();
             if (op.getComponents() != null) {
                 for (A2uiComponent comp : op.getComponents()) {
@@ -89,14 +88,14 @@ public class A2uiSurfaceSnapshot {
      * Converts this merged snapshot back into a single atomic v1.0 {@code createSurface} envelope
      * suitable for compact trajectory persistence or replay.
      */
-    public A2uiEnvelope toCreateSurfaceEnvelope() {
+    public synchronized A2uiEnvelope toCreateSurfaceEnvelope() {
         A2uiOperations.CreateSurfaceOp op = new A2uiOperations.CreateSurfaceOp(surfaceId, catalogId);
         op.setRootId(rootId);
         op.setTitle(title);
         op.setBlocking(blocking ? Boolean.TRUE : null);
         op.setComponents(new ArrayList<A2uiComponent>(componentsById.values()));
         if (!dataModel.isEmpty()) {
-            op.setDataModel(dataModel);
+            op.setDataModel(new LinkedHashMap<String, Object>(dataModel));
         }
         return A2uiEnvelope.createSurface(op);
     }
@@ -105,7 +104,7 @@ public class A2uiSurfaceSnapshot {
      * Builds a compact D1 semantic summary for LLM conversation history without dumping raw
      * component wire JSON into the prompt context.
      */
-    public String toCompactSummary() {
+    public synchronized String toCompactSummary() {
         StringBuilder sb = new StringBuilder();
         sb.append("[A2UI surface=").append(surfaceId == null ? "unknown" : surfaceId);
         if (title != null && !title.trim().isEmpty()) {
@@ -120,59 +119,59 @@ public class A2uiSurfaceSnapshot {
         return sb.toString();
     }
 
-    public String getSurfaceId() {
+    public synchronized String getSurfaceId() {
         return surfaceId;
     }
 
-    public void setSurfaceId(String surfaceId) {
+    public synchronized void setSurfaceId(String surfaceId) {
         this.surfaceId = surfaceId;
     }
 
-    public String getCatalogId() {
+    public synchronized String getCatalogId() {
         return catalogId;
     }
 
-    public void setCatalogId(String catalogId) {
+    public synchronized void setCatalogId(String catalogId) {
         this.catalogId = catalogId;
     }
 
-    public String getRootId() {
+    public synchronized String getRootId() {
         return rootId;
     }
 
-    public void setRootId(String rootId) {
+    public synchronized void setRootId(String rootId) {
         this.rootId = rootId;
     }
 
-    public String getTitle() {
+    public synchronized String getTitle() {
         return title;
     }
 
-    public void setTitle(String title) {
+    public synchronized void setTitle(String title) {
         this.title = title;
     }
 
-    public boolean isBlocking() {
+    public synchronized boolean isBlocking() {
         return blocking;
     }
 
-    public void setBlocking(boolean blocking) {
+    public synchronized void setBlocking(boolean blocking) {
         this.blocking = blocking;
     }
 
-    public A2uiSurfaceLifecycleState getState() {
+    public synchronized A2uiSurfaceLifecycleState getState() {
         return state;
     }
 
-    public void setState(A2uiSurfaceLifecycleState state) {
+    public synchronized void setState(A2uiSurfaceLifecycleState state) {
         this.state = state == null ? A2uiSurfaceLifecycleState.ACTIVE : state;
     }
 
-    public List<A2uiComponent> getComponents() {
+    public synchronized List<A2uiComponent> getComponents() {
         return Collections.unmodifiableList(new ArrayList<A2uiComponent>(componentsById.values()));
     }
 
-    public void setComponents(List<A2uiComponent> components) {
+    public synchronized void setComponents(List<A2uiComponent> components) {
         this.componentsById.clear();
         if (components != null) {
             for (A2uiComponent comp : components) {
@@ -183,11 +182,11 @@ public class A2uiSurfaceSnapshot {
         }
     }
 
-    public Map<String, Object> getDataModel() {
-        return Collections.unmodifiableMap(dataModel);
+    public synchronized Map<String, Object> getDataModel() {
+        return Collections.unmodifiableMap(new LinkedHashMap<String, Object>(dataModel));
     }
 
-    public void setDataModel(Map<String, Object> dataModel) {
+    public synchronized void setDataModel(Map<String, Object> dataModel) {
         this.dataModel.clear();
         if (dataModel != null) {
             this.dataModel.putAll(dataModel);

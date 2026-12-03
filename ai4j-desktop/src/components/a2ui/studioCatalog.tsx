@@ -80,7 +80,14 @@ export function renderStudioComponent(
   switch (comp.component) {
     case "RagCitationCard": {
       const citationId = asString(resolveProp(comp, "citationId", ctx))
-      const sourceName = asString(resolveProp(comp, "sourceName", ctx), "Source")
+      const sourceTitle = asString(
+        resolveProp(comp, "sourceTitle", ctx) ?? resolveProp(comp, "sourceName", ctx),
+        "Source",
+      )
+      const sectionTitle = asString(resolveProp(comp, "sectionTitle", ctx))
+      const rawScore = resolveProp(comp, "score", ctx)
+      const scoreText =
+        typeof rawScore === "number" && !Number.isNaN(rawScore) ? rawScore.toFixed(2) : asString(rawScore)
       const snippet = asString(resolveProp(comp, "snippet", ctx))
       const sourcePath = asString(resolveProp(comp, "sourcePath", ctx))
       const sourceUri = asString(resolveProp(comp, "sourceUri", ctx))
@@ -97,8 +104,18 @@ export function renderStudioComponent(
                 </Badge>
               )}
               <span className="truncate text-[12.5px] font-semibold text-zinc-800 dark:text-zinc-100">
-                {sourceName}
+                {sourceTitle}
               </span>
+              {sectionTitle && (
+                <span className="truncate text-[11px] text-zinc-500 dark:text-zinc-400">
+                  · {sectionTitle}
+                </span>
+              )}
+              {scoreText && (
+                <span className="rounded bg-zinc-200/70 px-1.5 py-0.5 font-mono text-[10px] text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
+                  {scoreText}
+                </span>
+              )}
             </div>
             <div className="flex items-center gap-1.5">
               {sourcePath && ctx.onOpenFile && (
@@ -176,10 +193,15 @@ export function renderStudioComponent(
     }
 
     case "CodePreviewCard": {
-      const filename = asString(resolveProp(comp, "filename", ctx), "snippet")
+      const title = asString(
+        resolveProp(comp, "title", ctx) ??
+          resolveProp(comp, "path", ctx) ??
+          resolveProp(comp, "filename", ctx),
+        "snippet",
+      )
       const language = asString(resolveProp(comp, "language", ctx))
       const code = asString(resolveProp(comp, "code", ctx))
-      return <CodePreviewBlock filename={filename} language={language} code={code} />
+      return <CodePreviewBlock filename={title} language={language} code={code} />
     }
 
     default:
