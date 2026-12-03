@@ -102,25 +102,67 @@ List<RagChunk> chunk(RagDocument document, String content)
 
 怎么选：通用文档/混排文本继续用递归切分（默认）；对话记录、FAQ、句子粒度语义强的语料更适合句子切分。
 
-### 3.2 内置备选：`SemanticTextChunker`
+### 3.2 内置备选：`SemanticTextChunker`（支持有界分批 Embedding）
 
 更进一步，`SemanticTextChunker`（同包 `rag.ingestion`）按**语义边界**切，而不是按字符预算切：
 
 ```java
-.chunker(new SemanticTextChunker(embeddingService, "text-embedding-3-small"))
+.chunker(new SemanticTextChunker(embeddingService, "text-embedding-3-small", 2000, 0.95, 32))
 ```
 
 源码层面的真实行为：
 
 - 复用 `SentenceTextChunker` 的句子切分，拿到句子序列
-- 一次批量 embedding 调用（`input` 是整个句子列表）拿到每句向量——**这是它的代价：每次 `chunk(...)` 至少一次 embedding 请求**
+- **有界分批 Embedding**：按 `embedBatchSize`（默认 `32`）分批调用 `IEmbeddingService`，避免长文档一次性触发厂商 Embedding 接口的 batch/token 上限
 - 计算相邻句余弦距离，把距离超过文档内距离分布 `breakpointPercentile`（默认 `0.95`，线性插值）的位置当作**话题转换点**切开
-- 语义组再按 `maxChunkSize`（默认 2000 字符）打包，超长组按字符硬切兜底
-- 同样只填 `documentId` / `content` / `chunkIndex`
+- 语义组再按 `maxChunkSize`（默认 2000 字符）打包，超长组按字符硬切兜底，写入 `chunkStrategy = "semantic"` 与 `chunkRole`
 
 关键差异要说清：递归/句子切分问的是"这段多长"，语义切分问的是"这句话和上一句还在讲同一件事吗"。对话题跳跃频繁的长文（多主题 FAQ、会议纪要、教程合集），它能避免把两个无关主题缝进同一 chunk——这正是 §7 里"两个不相干段落切在一起"问题的直接解法。
 
 怎么选：短文档/结构清晰的用默认递归切分；需要保句子边界的用 `SentenceTextChunker`；语料主题混杂且愿意付 embedding 成本换边界质量的，用 `SemanticTextChunker`。
+
+### 3.3 企业级组合式切分器矩阵（7+ 内置 `Chunker`）
+
+除了基础的递归、句子和语义切分器，`rag.ingestion` 现在内置了完整的**组合式切分器（Composable Chunkers）**家族，每个切分器都遵守同一个 `Chunker` 接口，可以按装饰器与路由模式自由嵌套：
+
+| 切分器 | 策略名 / 角色 | 核心行为与元数据产出 | 典型适用语料 |
+| --- | --- | --- | --- |
+| `MarkdownStructureChunker` | `markdown-structure` / `STANDALONE`、`TABLE` | 解析 `#`..`######` 标题栈，自动回填 `sectionTitle`、`sectionPath` 与字符偏移 `charStart`/`charEnd`；完整保留 fenced code block（```` ``` ````）与小表格不被拦腰截断；超长章节按 overlap 切分 | 技术文档、API 手册、MinerU / Docling 解析出的 Markdown |
+| `TableAwareChunker` | `table-aware` / `TABLE` + 回退 chunker | 识别 Markdown 管道表格：小表整体保留为 `ChunkRole.TABLE`；大表按行组切分，并**自动为每个子块重复补齐表头行和对齐分隔行**；非表格正文委托给可配 `fallbackChunker`（默认 `RecursiveTextChunker`） | 含大量参数对比表、财务/报价表、规格表的文档 |
+| `TabularSchemaChunker` | `tabular-schema` / `SCHEMA` | 当 CSV / TSV / Markdown 表格超过行数阈值（默认 `50` 行）时，不再暴力切碎成几百个无意义向量块，而是生成 1 个紧凑的 `ChunkRole.SCHEMA` 摘要块（表名、列名列表 `tabularColumns`、总行数 `tabularRowCount` 及默认 `5` 行样例），便于检索发现后交给 `tabular_query` 工具做精确统计；低于阈值时回退到 `TableAwareChunker` | 大型 Excel/CSV 明细表、运维清单、BOM 物料表 |
+| `DelimiterQaChunker` | `delimiter-qa` / `QA` | 按中英文问答标题（`Q:` / `Question:` / `问：` / `问题：`）或自定义正则分隔符（`byDelimiter(...)`）/ 水平分割线（`---` / `===`）切出原子化 `ChunkRole.QA` 块，避免把问题和答案拆散 | FAQ、客服标准问答库、`VERIFIED_QA` 蒸馏知识层 |
+| `ParentChildChunker` | `parent-child` / `PARENT` + `CHILD` | 通用父子组合器：外层 `parentChunker` 切大块（`ChunkRole.PARENT`），内层 `childChunker` 对每个父块切小块（`ChunkRole.CHILD`，带 `parentChunkId` 并继承 `sectionTitle`、`sectionPath`、`pageNumber`、`bboxes`、`mediaRefs`、`entityKeys`）；入库时小块进向量/词法库、父块进 `DocumentChunkStore`，配合 `ParentExpandingRetriever` 实现“小块精准召回、大块完整送审” | 长篇合同、法规、设备手册、研发规范 |
+| `ContextualPrefixChunker` | 装饰器（保留底层 strategy） | 在任意底层 `Chunker` 产出的 `chunk.content` 头部拼接确定性上下文前缀（默认格式 `[文档: <title> \| 型号: <entityLabel> \| 章节: <sectionPath>]`，可自定义 `PrefixFormatter`）以强化稠密向量与 BM25 防串台召回；同时把**未加前缀的干净原文**保留在 `chunk.displayContent` 中供前端展示 | 多产品/多型号/多版本共存的企业知识库（强推荐作为最外层装饰器） |
+| `RoutingChunker` | 规则路由器 | 按顺序匹配 `Predicate<RoutingContext>` 规则分发到不同 `Chunker`；内置 `byLargeTable()`、`byMetadataEquals(key, val)`、`byMimeType(...)`、`byMarkdownHeadings()` 等谓词，未命中时落入 `defaultChunker` | 同一 `IngestionPipeline` 混合入库 FAQ、大表、Markdown、普通文档 |
+
+#### 推荐组合范式
+
+企业级多格式知识库通常将上述切分器按 **“路由 → 父子/结构 → 上下文前缀”** 三层嵌套（这也是 `ai.rag.chunking.strategy=routing` 的默认装配）：
+
+```java
+Chunker markdownParentChild = new ParentChildChunker(
+        new MarkdownStructureChunker(2400, 120),
+        new RecursiveTextChunker(800, 120)
+);
+Chunker fallback = new TableAwareChunker(800, new RecursiveTextChunker(800, 120));
+
+Chunker enterpriseChunker = new ContextualPrefixChunker(
+        new RoutingChunker(fallback)
+                .addRule(RoutingChunker.byLargeTable(), new TabularSchemaChunker())
+                .addRule(RoutingChunker.byMetadataEquals(RagMetadataKeys.KNOWLEDGE_LAYER, "VERIFIED_QA"),
+                        DelimiterQaChunker.byQaHeadings())
+                .addRule(RoutingChunker.byMetadataEquals("docType", "faq"),
+                        DelimiterQaChunker.byQaHeadings())
+                .addRule(RoutingChunker.byMarkdownHeadings(), markdownParentChild)
+                .addRule(RoutingChunker.byMimeType("text/markdown"), markdownParentChild)
+);
+```
+
+组合原则：
+- **大表先截流**：`byLargeTable()` 放在规则最前，防止上千行 CSV 被误切成海量低质文本块。
+- **FAQ 保原子性**：`VERIFIED_QA` 或 `docType=faq` 走 `DelimiterQaChunker`，不套 `ParentChildChunker`。
+- **长文档走父子**：Markdown / 版面解析文档走 `ParentChildChunker(MarkdownStructureChunker, RecursiveTextChunker)`，兼顾细粒度召回与章节上下文完整性。
+- **最外层包 `ContextualPrefixChunker`**：让每个子块都自带文档标题、实体型号与章节路径，同时用 `displayContent` 保持前端引用展示干净。
 
 ## 4. 默认策略为什么够用，但远远不够完整
 

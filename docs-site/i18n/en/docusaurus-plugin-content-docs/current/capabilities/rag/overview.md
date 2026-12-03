@@ -167,19 +167,35 @@ The later `HybridRetriever`, `ModelReranker`, `RagTrace`, and `RagCitation` are 
 
 ## 7. Which capabilities in the current default chain are "optional enhancements"
 
-From the code, the following are not part of the default main line — you only get them by wiring them in explicitly:
+From the code, the following are not part of the default main line — you only get them by wiring them in explicitly or enabling the enterprise Spring Boot auto-configuration:
 
-- `HybridRetriever`
-- `RagQueryPlanner`
-- `ModelReranker`
-- A custom `Chunker`
-- A custom `MetadataEnricher`
-- A custom `RagContextAssembler`, e.g. `TokenAwareRagContextAssembler` which uses a token budget to cap the injected context length
+- `HybridRetriever` (paired with `LexicalIndexStore` for distributed BM25 / full-text hybrid recall)
+- `RagQueryPlanner` (`ModelRagQueryPlanner` / `ModelClientRagQueryPlanner`) and cross-document multi-hop retrieval `MultiHopRagService` (CRAG early-stop + bridge iteration + `ai.rag.multi-hop.*` auto-configuration)
+- `ModelReranker` (supporting both text and multimodal reranking)
+- Composable `Chunker`s (Markdown structure, table-aware, large-table schema, FAQ, Parent-Child, Contextual Prefix, rule-based routing, and batched semantic chunking)
+- `EntityAwareRetrievalRouter` + `ParentExpandingRetriever` + `TextRedactor` + `RagStageListener`
+- `TokenAwareRagContextAssembler` (trims injected context by a token budget)
 
 This matters, because a lot of documentation writes these as "complete capabilities RAG has by default."
 AI4J is currently not designed that way; it is closer to:
 
-**First give you a stable skeleton, then let you replace and enhance it layer by layer.**
+**First give you a stable skeleton, then let you replace and enhance it layer by layer (and wire an enterprise default stack in one shot via the `ai.rag.*` Starter when needed).**
+
+## 7.5 Enterprise RAG Architecture Overview (M1–M4)
+
+Around this core skeleton, AI4J delivers a layered enterprise RAG capability matrix across `ai4j`, `ai4j-rag`, `ai4j-agent`, `ai4j-mcp`, `ai4j-web`, and `ai4j-spring-boot-starter`:
+
+| Stage / Layer | Core Modules & Components | Engineering Problems Solved |
+| --- | --- | --- |
+| **M1 · Data Foundation & Retrieval Governance** | `FilterExpression` + `FilterEvaluator` (covering all 8 `VectorStore` backends), `LexicalIndexStore` (`InMemory` / `Elasticsearch` / `Postgres`), 7+ composable `Chunker`s, `EntityAliasRegistry` + `EntityAwareRetrievalRouter`, `ParentExpandingRetriever`, `RagConfidenceStatus`, `TextRedactor`, `RagStageListener` | Server-side multi-role ACL and validity-window filtering, cross-node distributed lexical indexing, cross-entity/model disambiguation (e.g., `XR-3000` vs `XR-3000 Pro`), small-chunk recall with parent-chunk expansion, low-confidence / entity-ambiguity guardrails, outbound PII redaction, and live stage telemetry |
+| **M2 · Enterprise Ingestion & Multimodal Dual-Track** | `IngestionPipeline.Builder` (`reindex` / `deleteDocument` / `previewChunks` / `IngestionProgressListener` / bounded exponential-backoff retry), `SelfHostedMinerUDocumentLoader`, `DoclingDocumentLoader`, `VisionDescriptionDocumentProcessor`, `DocumentChunkStore`, `MediaAssetStore`, `EmbeddingInputAdapter` | On-premise layout parsing, 1-based normalized `[0, 1]` PDF `RagBoundingBox` coordinates and `RagMediaRef` original-image retention, dual-track multimodality (visual-description text recall + on-demand VLM image inspection / native multimodal embeddings), atomic document replacement, and synchronized multi-store deletion |
+| **M3 · Agent / MCP / AG-UI Integration** | `RagPipeline`, `RagToolset` (`knowledge_search` / `knowledge_read_more` / `inspect_image` / `tabular_query`) + dynamic `Supplier<FilterExpression>`, `RagPreRetrievalHook`, `RagMcpServerAdapter` / `RagMcpServer` dual-channel `structuredContent`, `RagAguiAdapter` + `AguiAgentStreamListener` | **KV-Cache-safe** deterministic alphabetical tool schemas and append-only pre-retrieval, dual-channel isolation between compact LLM `[S1]`/`[IMG:assetId]` text and full frontend coordinates/media/citations, and standard AG-UI SSE streaming |
+| **M4 · Evaluation, Annotation, Distillation & Fine-Tuning Flywheel + Spring Boot Auto-Configuration** | `EvalDataset` (JSONL), `SyntheticQaGenerator`, `FailureAttributionClassifier` (6 root causes), `RagBenchmarkRunner`, `RagExperimentRunner` + `BenchmarkDiffReport`, `AuditSampler` + `HumanJudgeAgreement`, `OnlineCaseHarvester`, `KnowledgeDistiller`, `HardNegativeTripletExporter`, `IoCaptureEvalBridge` / `AgentReplayExperiment` / `SftDpoExporter`, `RagAutoConfiguration` + `RagWebAutoConfiguration` (`ai.rag.*`) | Offline regression and multi-variant A/B diffs, online feedback harvesting and human-audit calibration, three-tier knowledge distillation (`OFFICIAL_DOC` / `VERIFIED_QA` / `EXPERIENCE`) with conflict gating, hard-negative triplet and Agent SFT/DPO fine-tuning exports, plus zero-boilerplate Spring Boot wiring and opt-in REST/AG-UI endpoints |
+
+Jump directly to the deep dives:
+- [Ingestion Pipeline](/docs/capabilities/rag/ingestion-pipeline) and [Chunking Strategies](/docs/capabilities/rag/chunking-strategies)
+- [Hybrid Retrieval](/docs/capabilities/rag/hybrid-retrieval) and [Citations and Trace](/docs/capabilities/rag/citations-and-trace)
+- [RAG Evaluation](/docs/capabilities/rag/evaluation) and [Web SSE Protocol Adapters and Boot 2/3/4 Actuator](/docs/integrations/spring-boot/web-sse-and-actuator)
 
 ## 8. Which boundaries you most need to hold while reading this chapter
 

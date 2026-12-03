@@ -9,6 +9,8 @@ import io.github.lnyocly.ai4j.config.ChromaConfig;
 import io.github.lnyocly.ai4j.constant.Constants;
 import io.github.lnyocly.ai4j.network.UrlUtils;
 import io.github.lnyocly.ai4j.service.Configuration;
+import io.github.lnyocly.ai4j.vector.store.FilterEvaluator;
+import io.github.lnyocly.ai4j.vector.store.FilterExpression;
 import io.github.lnyocly.ai4j.vector.store.VectorDeleteRequest;
 import io.github.lnyocly.ai4j.vector.store.VectorExistsRequest;
 import io.github.lnyocly.ai4j.vector.store.VectorRecord;
@@ -125,13 +127,20 @@ public class ChromaVectorStore implements VectorStore {
             return Collections.emptyList();
         }
 
+        int topK = request.getTopK() == null || request.getTopK() <= 0 ? 10 : request.getTopK().intValue();
+        boolean needPostFilter = FilterEvaluator.requiresPostFilter(request.getFilterExpression(), request.getFilter());
+        int fetchTopK = needPostFilter ? FilterEvaluator.oversampledTopK(topK) : topK;
+        Map<String, Object> pushdownFilter = FilterEvaluator.mergePushdownFilters(request.getFilterExpression(), request.getFilter());
+        FilterExpression combinedFilter = needPostFilter
+                ? FilterExpression.combine(request.getFilterExpression(), request.getFilter())
+                : null;
+
         ObjectNode body = JsonCodec.createObjectNode();
         ArrayNode queryEmbeddings = JsonCodec.createArrayNode();
         queryEmbeddings.add(JsonCodec.valueToTree(request.getVector()));
         body.set("query_embeddings", queryEmbeddings);
-        Integer topK = request.getTopK();
-        body.put("n_results", topK == null || topK <= 0 ? 10 : topK.intValue());
-        body.set("where", where(dataset, request.getFilter()));
+        body.put("n_results", fetchTopK);
+        body.set("where", where(dataset, pushdownFilter));
         ArrayNode include = JsonCodec.createArrayNode();
         include.add("documents");
         include.add("metadatas");
@@ -158,6 +167,9 @@ public class ChromaVectorStore implements VectorStore {
             if (metadata != null) {
                 metadata.remove(DATASET_KEY);
             }
+            if (needPostFilter && !FilterEvaluator.matches(metadata, combinedFilter)) {
+                continue;
+            }
             JsonNode distNode = hitDist == null ? null : hitDist.get(i);
             Float distance = distNode == null || distNode.isNull() ? null : Float.valueOf(distNode.floatValue());
             JsonNode idNode = hitIds.get(i);
@@ -171,6 +183,9 @@ public class ChromaVectorStore implements VectorStore {
                             : metadata)
                     .vector(hitEmb == null ? null : vectorValue(hitEmb.get(i)))
                     .build());
+            if (needPostFilter && results.size() >= topK) {
+                break;
+            }
         }
         return results;
     }
@@ -181,8 +196,9 @@ public class ChromaVectorStore implements VectorStore {
         if (request == null) {
             return false;
         }
+        Map<String, Object> pushdownFilter = FilterEvaluator.mergePushdownFilters(request.getFilterExpression(), request.getFilter());
         boolean hasIds = request.getIds() != null && !request.getIds().isEmpty();
-        boolean hasFilter = request.getFilter() != null && !request.getFilter().isEmpty();
+        boolean hasFilter = pushdownFilter != null && !pushdownFilter.isEmpty();
         if (!request.isDeleteAll() && !hasIds && !hasFilter) {
             return false;
         }
@@ -191,7 +207,7 @@ public class ChromaVectorStore implements VectorStore {
         if (hasIds) {
             body.set("ids", JsonCodec.valueToTree(request.getIds()));
         }
-        body.set("where", where(dataset, request.getFilter()));
+        body.set("where", where(dataset, pushdownFilter));
         executePost(collectionUrl("/delete"), body);
         return true;
     }

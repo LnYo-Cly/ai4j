@@ -67,6 +67,21 @@ new IngestionPipeline(embeddingService, vectorStore,
 
 The precedence rule is fixed: **explicit `RagQuery.embeddingModel` / `IngestionRequest.embeddingModel` > constructor default > `embeddingModel is required` when neither exists**. Repeatedly ingesting and querying one knowledge base no longer requires restating the model on every call.
 
+### 2.2 Multimodal Embeddings: `Embedding.multimodalInput` and `EmbeddingInputAdapter`
+
+Beyond plain text strings, `Embedding.builder().multimodalInput(Object multimodalPayload)` accepts structured multimodal payloads (such as `{text, image}` entries supported by native multimodal embedding models like Qwen3-VL, Jina-v4, or Doubao) over the same `IEmbeddingService` contract.
+
+To keep `IngestionPipeline` and `DenseRetriever` decoupled from provider payload shapes, chunk and query encoding goes through `rag/EmbeddingInputAdapter.java`:
+
+- **`EmbeddingInputAdapter.textOnly()`** (default): encodes chunk lists and queries as plain text via `Embedding.input(...)`.
+- **`EmbeddingInputAdapter.multimodal()`**: encodes chunks carrying `RagMediaRef` image URLs (and queries carrying `RagQuery.queryImages`) as structured `{text, image}` items via `Embedding.multimodalInput(...)`, gracefully falling back to plain text whenever a batch or query has no images.
+
+```java
+EmbeddingInputAdapter adapter = EmbeddingInputAdapter.multimodal();
+// Wire the same adapter into both IngestionPipeline.builder().embeddingInputAdapter(adapter)
+// and DenseRetriever(..., adapter), or toggle ai.rag.multimodal.multimodal-embedding=true in Spring Boot.
+```
+
 ## 3. How embedding is called inside the ingest chain
 
 What actually wires embedding into the ingestion main line is:

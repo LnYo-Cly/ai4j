@@ -229,6 +229,13 @@ Production deployments still belong on Qdrant / Milvus / PgVector / Pinecone / R
 
 On the factory side, every backend now has a symmetric getter: `getPineconeVectorStore()` / `getQdrantVectorStore()` / `getMilvusVectorStore()` / `getPgVectorStore()` / `getRedisVectorStore()` / `getElasticsearchVectorStore()` / `getChromaVectorStore()` / `getInMemoryVectorStore()`.
 
+### 5.3 Structured `FilterExpression` AST Push-Down and `VectorStoreDocumentChunkStore`
+
+All 8 `VectorStore` backends (`InMemory`, `Qdrant`, `Milvus`, `PgVector`, `Redis`, `Pinecone`, `Elasticsearch`, and `Chroma`) support structured `FilterExpression` AST filtering (`eq`, `ne`, `in`, `containsAny`, `gt`, `gte`, `lt`, `lte`, `range`, `and`, `or`, `not`) while remaining fully backward-compatible with legacy `Map<String, Object>` exact-match filters (`FilterExpression.combine(expr, filterMap)` intersects both with `AND`):
+
+- **Native push-down + oversampling + fail-closed verification**: each backend translates supported predicates directly into its native filter syntax. Whenever a backend cannot natively evaluate a nested boolean or collection clause, it automatically oversamples candidates and applies **fail-closed** post-filtering through `FilterEvaluator.matches(metadata, expr)` so unauthorized records can never leak across tenant or role boundaries.
+- **Zero-extra-database chunk storage (`VectorStoreDocumentChunkStore`)**: `rag/ingestion/VectorStoreDocumentChunkStore.java` implements `DocumentChunkStore` on top of any existing `VectorStore`, persisting chunks (including `ChunkRole.PARENT` chunks) under a dedicated `<dataset>__chunks` suffix with a unit sentinel vector. This powers `ParentExpandingRetriever` parent expansion and Agent `knowledge_read_more` without requiring a separate SQL or Redis deployment.
+
 ## 6. How `VectorStore` relates to `DenseRetriever`
 
 `DenseRetriever` does not care which vector store sits behind it.

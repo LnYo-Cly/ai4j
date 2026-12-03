@@ -3,4 +3,6 @@ io.github.lnyocly.ai4j.AiConfigAutoConfiguration,\
 io.github.lnyocly.ai4j.AgentBlueprintAutoConfiguration,\
 io.github.lnyocly.ai4j.AiWebAutoConfiguration,\
 io.github.lnyocly.ai4j.AiA2uiAutoConfiguration,\
-io.github.lnyocly.ai4j.Ai4jActuatorAutoConfiguration
+io.github.lnyocly.ai4j.Ai4jActuatorAutoConfiguration,\
+io.github.lnyocly.ai4j.RagAutoConfiguration,\
+io.github.lnyocly.ai4j.RagWebAutoConfiguration

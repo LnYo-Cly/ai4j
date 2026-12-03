@@ -3,6 +3,8 @@ package io.github.lnyocly.ai4j.vector.store.redis;
 import io.github.lnyocly.ai4j.config.RedisVectorConfig;
 import io.github.lnyocly.ai4j.constant.Constants;
 import io.github.lnyocly.ai4j.service.Configuration;
+import io.github.lnyocly.ai4j.vector.store.FilterEvaluator;
+import io.github.lnyocly.ai4j.vector.store.FilterExpression;
 import io.github.lnyocly.ai4j.vector.store.VectorDeleteRequest;
 import io.github.lnyocly.ai4j.vector.store.VectorExistsRequest;
 import io.github.lnyocly.ai4j.vector.store.VectorRecord;
@@ -121,9 +123,16 @@ public class RedisVectorStore implements VectorStore {
         if (request == null || request.getVector() == null || request.getVector().isEmpty()) {
             return Collections.emptyList();
         }
-        int topK = request.getTopK() == null || request.getTopK() <= 0 ? 10 : request.getTopK();
-        String filter = buildFilter(dataset, request.getFilter());
-        String query = "(" + filter + ")=>[KNN " + topK + " @" + config.getVectorField()
+        int topK = request.getTopK() == null || request.getTopK() <= 0 ? 10 : request.getTopK().intValue();
+        boolean needPostFilter = FilterEvaluator.requiresPostFilter(request.getFilterExpression(), request.getFilter());
+        int fetchTopK = needPostFilter ? FilterEvaluator.oversampledTopK(topK) : topK;
+        Map<String, Object> pushdownFilter = FilterEvaluator.mergePushdownFilters(request.getFilterExpression(), request.getFilter());
+        FilterExpression combinedFilter = needPostFilter
+                ? FilterExpression.combine(request.getFilterExpression(), request.getFilter())
+                : null;
+
+        String filter = buildFilter(dataset, pushdownFilter);
+        String query = "(" + filter + ")=>[KNN " + fetchTopK + " @" + config.getVectorField()
                 + " $vec AS " + SCORE_ALIAS + "]";
 
         List<String> returnFields = new ArrayList<String>();
@@ -134,7 +143,7 @@ public class RedisVectorStore implements VectorStore {
 
         FTSearchParams params = new FTSearchParams()
                 .addParam("vec", encodeVector(request.getVector()))
-                .limit(0, topK)
+                .limit(0, fetchTopK)
                 .returnFields(returnFields.toArray(new String[0]))
                 .dialect(2);
 
@@ -159,12 +168,18 @@ public class RedisVectorStore implements VectorStore {
                     }
                     metadata.put(name, entry.getValue());
                 }
+                if (needPostFilter && !FilterEvaluator.matches(metadata, combinedFilter)) {
+                    continue;
+                }
                 results.add(VectorSearchResult.builder()
                         .id(stripKey(doc.getId(), dataset))
                         .score(score)
                         .content(content)
                         .metadata(metadata)
                         .build());
+                if (needPostFilter && results.size() >= topK) {
+                    break;
+                }
             }
             return results;
         }
@@ -196,8 +211,14 @@ public class RedisVectorStore implements VectorStore {
                     jedis.del(buildKey(dataset, id));
                 }
             } else {
+                Map<String, Object> pushdownFilter = FilterEvaluator.mergePushdownFilters(request.getFilterExpression(), request.getFilter());
+                if (request.getFilterExpression() != null
+                        && (pushdownFilter == null || pushdownFilter.isEmpty())
+                        && !request.isDeleteAll()) {
+                    return false;
+                }
                 // ponytail: single bounded search; paginate if delete-by-filter ever needs >1000 docs.
-                String filter = buildFilter(dataset, request.getFilter());
+                String filter = buildFilter(dataset, pushdownFilter);
                 SearchResult result = jedis.ftSearch(config.getIndexName(), filter,
                         new FTSearchParams().limit(0, DELETE_BATCH_LIMIT).dialect(2));
                 for (Document doc : result.getDocuments()) {

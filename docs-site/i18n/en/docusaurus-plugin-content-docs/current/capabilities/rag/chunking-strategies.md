@@ -103,25 +103,67 @@ Key differences from `RecursiveTextChunker`:
 
 How to choose: keep recursive splitting (the default) for general/mixed documents; prefer sentence splitting for chat logs, FAQs, and corpora where sentence-level semantics matter.
 
-### 3.2 Built-in alternative: `SemanticTextChunker`
+### 3.2 Built-in alternative: `SemanticTextChunker` (with Bounded Batched Embedding)
 
 One step further, `SemanticTextChunker` (same `rag.ingestion` package) cuts on **semantic boundaries** rather than a character budget:
 
 ```java
-.chunker(new SemanticTextChunker(embeddingService, "text-embedding-3-small"))
+.chunker(new SemanticTextChunker(embeddingService, "text-embedding-3-small", 2000, 0.95, 32))
 ```
 
 What it actually does in source:
 
 - Reuses `SentenceTextChunker`'s sentence splitting to get a sentence list
-- Issues **one batch embedding call** (`input` is the whole sentence list) to vectorize every sentence — this is its cost: each `chunk(...)` call makes at least one embedding request
+- **Bounded batched embedding**: calls `IEmbeddingService` in bounded batches of `embedBatchSize` (default `32`), preventing long documents from exceeding provider batch-size or token limits in a single embedding request
 - Computes cosine distance between adjacent sentences, then cuts wherever the distance exceeds the `breakpointPercentile` (default `0.95`, linear interpolation) of the document's own distance distribution — i.e., where the topic changes
-- Packs the resulting semantic groups into chunks of at most `maxChunkSize` (default 2000 chars), falling back to a hard character cut for oversized groups
-- Same output contract: only `documentId` / `content` / `chunkIndex` are populated
+- Packs the resulting semantic groups into chunks of at most `maxChunkSize` (default 2000 chars), falling back to a hard character cut for oversized groups, and records `chunkStrategy = "semantic"` along with `chunkRole`
 
 The key difference is worth stating plainly: recursive/sentence chunking asks "how long is this piece", semantic chunking asks "is this sentence still talking about the same thing as the previous one". For long documents whose topics jump around (multi-topic FAQs, meeting notes, tutorial collections), it avoids stitching two unrelated topics into one chunk — the direct fix for the "two unrelated paragraphs cut together" problem from §7.
 
 How to choose: default recursive splitting for short or well-structured documents; `SentenceTextChunker` when sentence boundaries must survive; `SemanticTextChunker` when the corpus mixes topics and the embedding cost is worth the boundary quality.
+
+### 3.3 Enterprise Composable Chunker Matrix (7+ Built-in `Chunker`s)
+
+Beyond the baseline recursive, sentence, and semantic splitters, `rag.ingestion` ships a full family of **composable chunkers**. Every implementation honors the same `Chunker` contract and can be nested freely using decorator and routing patterns:
+
+| Chunker | Strategy / Role | Core Behavior & Metadata Output | Best-Fit Corpus |
+| --- | --- | --- | --- |
+| `MarkdownStructureChunker` | `markdown-structure` / `STANDALONE`, `TABLE` | Parses `#`..`######` heading stacks, backfills `sectionTitle`, `sectionPath`, and character offsets `charStart`/`charEnd`; keeps fenced code blocks and small tables intact; splits oversized sections with overlap | Technical docs, API manuals, MinerU / Docling Markdown output |
+| `TableAwareChunker` | `table-aware` / `TABLE` + fallback chunker | Detects Markdown pipe tables: preserves small tables whole as `ChunkRole.TABLE`; splits large tables by row groups while **automatically repeating the header row and alignment separator on every sub-chunk**; delegates non-table prose to a configurable `fallbackChunker` (default `RecursiveTextChunker`) | Spec sheets, pricing/financial tables, parameter comparison matrices |
+| `TabularSchemaChunker` | `tabular-schema` / `SCHEMA` | When a CSV / TSV / Markdown table exceeds the row threshold (default `50` rows), avoids shattering it into hundreds of low-signal chunks; instead emits one compact `ChunkRole.SCHEMA` summary chunk (table name, `tabularColumns`, `tabularRowCount`, and default `5` sample rows) so retrieval discovers the table and hands exact filtering/aggregation to `tabular_query`; falls back to `TableAwareChunker` below the threshold | Large Excel/CSV exports, ops inventories, BOM spreadsheets |
+| `DelimiterQaChunker` | `delimiter-qa` / `QA` | Splits by English/Chinese Q&A headings (`Q:` / `Question:` / `问：` / `问题：`), custom regex delimiters (`byDelimiter(...)`), or horizontal rules (`---` / `===`) into atomic `ChunkRole.QA` chunks so questions and answers are never separated | FAQs, support playbooks, `VERIFIED_QA` distilled knowledge |
+| `ParentChildChunker` | `parent-child` / `PARENT` + `CHILD` | General-purpose parent-child combinator: the outer `parentChunker` produces large `ChunkRole.PARENT` chunks and the inner `childChunker` splits each parent into `ChunkRole.CHILD` chunks (carrying `parentChunkId` and inheriting `sectionTitle`, `sectionPath`, `pageNumber`, `bboxes`, `mediaRefs`, `entityKeys`); child chunks are indexed in vector/lexical stores while parents live in `DocumentChunkStore` for `ParentExpandingRetriever` | Long contracts, regulations, hardware manuals, engineering standards |
+| `ContextualPrefixChunker` | Decorator (preserves inner strategy) | Prepends a deterministic context header to `chunk.content` produced by any underlying `Chunker` (default `[Document: <title> \| Entity: <entityLabel> \| Section: <sectionPath>]`, customizable via `PrefixFormatter`) to strengthen dense/BM25 recall and prevent cross-model confusion, while preserving the **unprefixed clean original text** in `chunk.displayContent` for UI rendering | Multi-product, multi-model, or multi-version enterprise knowledge bases (strongly recommended as the outermost decorator) |
+| `RoutingChunker` | Rule-based router | Evaluates ordered `Predicate<RoutingContext>` rules to dispatch to specialized `Chunker`s; includes built-in predicates such as `byLargeTable()`, `byMetadataEquals(key, val)`, `byMimeType(...)`, and `byMarkdownHeadings()`, falling back to `defaultChunker` when no rule matches | Mixed-format knowledge bases ingesting FAQs, large tables, Markdown, and plain documents through one `IngestionPipeline` |
+
+#### Recommended Composition Pattern
+
+Enterprise multi-format knowledge bases typically nest these chunkers in three layers — **Routing → Parent-Child / Structure → Contextual Prefix** (which is also the default assembly for `ai.rag.chunking.strategy=routing`):
+
+```java
+Chunker markdownParentChild = new ParentChildChunker(
+        new MarkdownStructureChunker(2400, 120),
+        new RecursiveTextChunker(800, 120)
+);
+Chunker fallback = new TableAwareChunker(800, new RecursiveTextChunker(800, 120));
+
+Chunker enterpriseChunker = new ContextualPrefixChunker(
+        new RoutingChunker(fallback)
+                .addRule(RoutingChunker.byLargeTable(), new TabularSchemaChunker())
+                .addRule(RoutingChunker.byMetadataEquals(RagMetadataKeys.KNOWLEDGE_LAYER, "VERIFIED_QA"),
+                        DelimiterQaChunker.byQaHeadings())
+                .addRule(RoutingChunker.byMetadataEquals("docType", "faq"),
+                        DelimiterQaChunker.byQaHeadings())
+                .addRule(RoutingChunker.byMarkdownHeadings(), markdownParentChild)
+                .addRule(RoutingChunker.byMimeType("text/markdown"), markdownParentChild)
+);
+```
+
+Composition rules:
+- **Intercept large tables first**: put `byLargeTable()` at the top of the routing table so thousand-row CSVs are never shredded into low-quality vector noise.
+- **Keep FAQs atomic**: route `VERIFIED_QA` or `docType=faq` to `DelimiterQaChunker` without wrapping it in `ParentChildChunker`.
+- **Use parent-child for long structured docs**: route Markdown and layout-parsed documents through `ParentChildChunker(MarkdownStructureChunker, RecursiveTextChunker)` for fine-grained recall plus full-section context.
+- **Wrap the outside with `ContextualPrefixChunker`**: embed document title, entity model, and section path into every indexed chunk while keeping `displayContent` clean for frontend citations.
 
 ## 4. Why the default strategy is sufficient, but far from complete
 

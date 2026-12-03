@@ -270,6 +270,54 @@ pipeline.ingest(IngestionRequest.builder()
 
 Spring Boot 下配置走 `ai.mineru.*`（见 [Spring Boot 配置参考](/docs/integrations/spring-boot/configuration-reference)），`minerUService` bean 可直接注入。`document.mineru` 包还单独暴露 `MinerUService`（任务提交、签名上传、轮询、zip 解包）和 `MinerUDocumentParser`（`DocumentParser` SPI 适配层），不经 ingestion 也能单独调用。
 
+### 7.6 私有化版面解析：`SelfHostedMinerUDocumentLoader` 与 `DoclingDocumentLoader`
+
+对数据不出内网的企业场景，AI4J 新增了两个私有化版面解析 `DocumentLoader`，不仅输出干净 Markdown，还会把文档版面块（`LoadedLayoutBlock`，含 1-based 归一化 `[0, 1]` `RagBoundingBox`）与二进制插图资产（`MediaAsset`）一并装入 `LoadedDocument`：
+
+- **`SelfHostedMinerUDocumentLoader`**：对接私有化部署的 MinerU HTTP 服务（默认 `POST /file_parse` multipart 上传，支持自定义 `parsePath`、`apiKey`、`backend`、`langList`、`parseMethod` 与 `extraHeaders`）；同时兼容 JSON 响应（扁平 `md_content` / `content_list` / `images`、MinerU 2.x `results.<doc>` 与 `data` 包裹）以及 ZIP 压缩包响应，自动将 MinerU 的 `0..1000` 坐标归一化为 `[0, 1]`。
+- **`DoclingDocumentLoader`**：对接自托管 Docling Serve（`POST /v1/convert/file` 本地文件上传、`POST /v1/convert/source` URL 转换，配置类 `document/docling/DoclingConfig`）；自动解析 `document.md_content`、`document.json_content`（将 PDF points / 左下角或左上角坐标归一化为 canonical `[0, 1]` 左上角坐标系）及 base64 图片资产。
+
+### 7.7 多模态双轨摄取：`VisionDescriptionDocumentProcessor` 与 `MediaAssetStore`
+
+PDF / PPT 中的架构图、流程图、指标图表如果只提取文字就会丢信息，但直接把每张原图塞进每轮 LLM 上下文又会撑爆 token 预算。AI4J 采用**多模态双轨策略**：
+
+1. **资产持久轨（`MediaAssetStore`）**：保存原图字节与元信息，并对外暴露安全预览 URL（默认前缀 `/api/rag/assets/`，绝不泄漏本地磁盘路径）。内置 `InMemoryMediaAssetStore` 与 `LocalFileMediaAssetStore`。
+2. **视觉描述检索轨（`VisionDescriptionDocumentProcessor`）**：作为 `LoadedDocumentProcessor` 在 chunking 之前执行：
+   - 将文档提取出的 `MediaAsset` 持久化到 `MediaAssetStore`；
+   - 使用有界并发线程池（默认 `maxConcurrency = 4`）与有界指数退避重试（默认 `maxRetryAttempts = 3`、`retryBackoffMs = 250ms`）调用 VLM 生成结构化中文视觉描述；
+   - 在原 Markdown 图片链接旁追加视觉描述与 `[IMG:<assetId>]` 锚点（保留原图链接完好），同时将 `RagMediaRef` 绑定到对应 chunk；
+   - **单图降级隔离**：某张图片 VLM 调用失败时记录到 `ingestionWarnings`，不导致整篇文档入库失败。
+3. **可选多模态向量轨（`EmbeddingInputAdapter`）**：当启用多模态 Embedding 模型时，可由 `EmbeddingInputAdapter.multimodal()` 将图文块直接送入多模态 Embedding 通道；默认使用 `EmbeddingInputAdapter.textOnly()`。
+
+### 7.8 企业级 `IngestionPipeline.Builder`、全生命周期与弹性保障
+
+除兼容旧构造器外，`IngestionPipeline.builder()` 统一装配多存储同步写入、父子存储、资产存储、脱敏与进度监听：
+
+```java
+IngestionPipeline pipeline = IngestionPipeline.builder()
+        .embeddingService(embeddingService)
+        .vectorStore(vectorStore)
+        .lexicalIndexStore(lexicalIndexStore)     // 同步写入分布式 BM25 / 全文索引
+        .documentChunkStore(documentChunkStore)   // 保存 PARENT 块与有序章节/页码（InMemory 或 VectorStoreDocumentChunkStore）
+        .mediaAssetStore(mediaAssetStore)         // 保存原图资产并生成安全预览 URL
+        .textRedactor(TextRedactor.standardPii()) // Embedding 外发前脱敏
+        .embeddingInputAdapter(EmbeddingInputAdapter.textOnly())
+        .defaultEmbeddingModel("text-embedding-3-small")
+        .documentLoaders(loaders)
+        .defaultChunker(enterpriseChunker)
+        .defaultDocumentProcessors(processors)
+        .build();
+```
+
+全生命周期与运维能力：
+
+- **`reindex(IngestionRequest)`**：强制开启 `replaceExisting = true` 并禁用 `skipExistingContentHash`，在写入新 chunk 前按 `documentId` 原子清理旧数据，避免更新文档后产生“新旧版本幽灵分块”并存。
+- **`deleteDocument(dataset, documentId)`**：跨 `VectorStore`、`LexicalIndexStore`、`DocumentChunkStore` 与 `MediaAssetStore` 联动删除该文档的全部派生资产。
+- **`previewChunks(IngestionRequest)`**：只跑 load → process → chunk → layout 映射 → enrich，**不调用 Embedding、不写库**，供管理后台和 REST `/ingest/preview` 在入库前可视化验收分块、标题路径与坐标锚点。
+- **`IngestionProgressListener` + `IngestionProgressEvent`**：实时回传多阶段进度（stage、documentId、current/total、progressRatio、message），可直接桥接到 AG-UI `RagAguiAdapter.toIngestionProgressListener(...)` 推送前端进度条。
+- **有界重试与退避**：批量 Embedding 对可重试的瞬时故障执行有界指数退避重试（默认 `maxRetryAttempts = 3`、`retryBackoffMs = 250ms`），而认证/参数等确定性错误（如 `AiAuthException` / 4xx）立即快速失败。
+- **`DocumentChunkStore`**：内置 `InMemoryDocumentChunkStore` 与 `VectorStoreDocumentChunkStore`，同时支撑 `ParentExpandingRetriever` 父块展开与 Agent `knowledge_read_more` 按页/按章节精读。
+
 ## 8. 规范 metadata：`RagMetadataKeys` 与租户/业务/版本隔离
 
 向量库里每个 chunk 都带着一串 metadata，这些 key 不是随手取的名字，而是 `RagMetadataKeys` 定义的**规范常量**。它们被 `DefaultMetadataEnricher` 在入库时统一写进每个 chunk 的 metadata，并被检索、引用、删除等下游能力依赖。

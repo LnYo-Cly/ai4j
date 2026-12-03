@@ -411,38 +411,106 @@ So when you feel "hybrid recall is too small", do not stare at only one layer. I
 - Hybrid trimmed again after fusion
 - `finalTopK` trimmed once more after rerank
 
-## 9. What the current implementation does not do
+## 9. Enterprise Retrieval Governance and Extension Chain
 
-This layer of AI4J hybrid is practical, but its boundaries are also clear. It currently does not directly do:
+On top of the baseline `DenseRetriever` + `Bm25Retriever` + `HybridRetriever`, AI4J provides a composable suite of retrieval governance components for multi-tenant, distributed, entity-sensitive, and high-reliability deployments.
 
-- Execute multiple sub-retrievers in parallel
-- Query rewriting or query expansion (this kind of pre-retrieval processing belongs to `RagQueryPlanner`)
-- Retry, timeout control, or circuit breaking
-- Business-rule-based secondary filtering
-- rerank
-- context assembly
+### 9.1 `FilterExpression` AST and Full-Backend ACL Filtering
 
-That is, it only solves "how to merge multi-path retrieval results", not "how to make the query smarter".
+A flat `Map<String, Object>` filter can only express equality checks. Enterprise multi-role ACLs (such as matching any role in `allowedRoles`), document validity windows, and compound boolean predicates are unified under `vector/store/FilterExpression.java`:
 
-## 10. The 4 most common pitfalls
+- Supported operators: `eq`, `ne`, `in`, `containsAny`, `gt`, `gte`, `lt`, `lte`, `range(field, min, max)`, `and`, `or`, and `not`
+- Backward-compatible migration: `FilterExpression.fromMap(exactFilters)` and `FilterExpression.combine(expr, map)` automatically intersect (AND) legacy equality maps with expression ASTs
+- Full backend coverage: all 8 `VectorStore` backends (`InMemory`, `Qdrant`, `Milvus`, `PgVector`, `Redis`, `Pinecone`, `Elasticsearch`, `Chroma`) push `FilterExpression` predicates down to the native query engine and apply **fail-closed** post-filtering via `FilterEvaluator.matches(metadata, expr)` whenever a backend cannot natively evaluate a nested clause — preventing unauthorized data leakage
 
-### 10.1 Treating the default RRF as score fusion
+```java
+FilterExpression aclFilter = FilterExpression.and(
+        FilterExpression.eq(RagMetadataKeys.TENANT, "acme"),
+        FilterExpression.containsAny(RagMetadataKeys.ALLOWED_ROLES, Arrays.asList("hr", "manager")),
+        FilterExpression.lte(RagMetadataKeys.EFFECTIVE_FROM, nowEpochMs),
+        FilterExpression.or(
+                FilterExpression.eq(RagMetadataKeys.STATUS, "PUBLISHED"),
+                FilterExpression.eq(RagMetadataKeys.KNOWLEDGE_LAYER, "VERIFIED_QA")
+        )
+);
+
+RagResult result = ragService.search(RagQuery.builder()
+        .query("Annual leave rollover policy")
+        .dataset("hr-docs")
+        .filterExpression(aclFilter)
+        .build());
+```
+
+### 9.2 Distributed Lexical Retrieval: `LexicalIndexStore`
+
+An in-JVM list only fits small corpora or prototypes. Production multi-tenant, multi-replica lexical recall is decoupled behind the `rag/LexicalIndexStore.java` SPI, supporting `upsert`, `deleteByDocument`, `deleteByIds`, `deleteDataset`, and `FilterExpression`-aware `search`:
+
+| Implementation | Underlying Engine | Filtering & Scoring | Best-Fit Scenario |
+| --- | --- | --- | --- |
+| `InMemoryLexicalIndexStore` | In-process inverted index | Thread-safe incremental BM25 + `FilterEvaluator` | Local tests, small private knowledge bases, Spring Boot default `memory` mode |
+| `ElasticsearchLexicalIndexStore` | Elasticsearch `_bulk` / `_search` / `_delete_by_query` | Native BM25 with `FilterExpression` translated into ES `bool` queries (`term`/`terms`/`range`/`must_not`/`should`) | Large-scale distributed hybrid retrieval |
+| `PostgresLexicalIndexStore` | PostgreSQL `ai4j_lexical_chunks` table | `to_tsvector('simple', content)` + `plainto_tsquery` + `ts_rank_cd`, combining JSONB `metadata @>` push-down with fail-closed `FilterEvaluator` verification | Teams already running PostgreSQL / PgVector without deploying a separate ES cluster |
+
+Wrap any `LexicalIndexStore` with `Bm25Retriever.fromStore(lexicalIndexStore)` to plug it straight into `HybridRetriever`, and let `IngestionPipeline` keep it synchronized automatically on ingest, reindex, and delete.
+
+### 9.3 Preventing Cross-Entity / Cross-Model Contamination: `EntityAliasRegistry` + `EntityAwareRetrievalRouter`
+
+In hardware manuals, product catalogs, and versioned regulations, sibling models like `XR-3000` and `XR-3000 Pro` have nearly identical semantic embeddings, making pure vector retrieval prone to mixing specs from the wrong model. AI4J addresses this with two cooperating components:
+
+1. **`EntityAliasRegistry`**: a thread-safe map from colloquial aliases to canonical entity keys (e.g., `"XR 3000 Pro Edition" -> "XR-3000 Pro"`), using **longest-match-first** span tracking (so `XR-3000 Pro` does not also match the shorter prefix `XR-3000`) plus built-in regex extraction for unregistered alphanumeric model/standard codes (such as `XR-3000S`, `STM32F407`, `GB/T-1234`).
+2. **`EntityAwareRetrievalRouter`**: decorates any `Retriever` and resolves canonical entities from `RagQuery.entityHints` and the query text:
+   - **Single entity**: `Mode.BOOST_AND_PENALIZE` (default) boosts matching-entity chunks (default `1.35f`) and penalizes foreign-entity chunks (default `0.45f`); `Mode.STRICT_FILTER` appends a hard `containsAny("entityKeys", entities)` filter.
+   - **Multi-entity comparison** (e.g., `"Compare XR-3000 and XR-3000 Pro"`): fans out scoped sub-retrievals concurrently per entity and merges results via round-robin interleaving so every compared entity gets fair representation in context.
+   - **Unspecified entity with multi-model hits**: works with `DefaultRagService` to detect cross-entity ambiguity and return `RagConfidenceStatus.AMBIGUOUS_ENTITIES` along with `candidateEntities`, prompting clarification instead of blending incompatible facts.
+
+### 9.4 Parent Chunk Expansion: `ParentExpandingRetriever`
+
+When documents are ingested with `ParentChildChunker`, vector and lexical indexes match fine-grained `CHILD` chunks. Wrapping the retriever in `ParentExpandingRetriever(delegate, documentChunkStore)` (when `RagQuery.expandParent = true`):
+
+1. Batch-loads the corresponding `PARENT` chunks by `parentChunkId` from `DocumentChunkStore`;
+2. Deduplicates sibling child hits sharing the same parent, keeping the highest score and recalculating ranks;
+3. **Merges all matched child `bboxes` and `mediaRefs`** onto the expanded parent hit, so frontend PDF highlight boxes pinpoint the exact matched paragraphs while the model receives the complete surrounding section.
+
+### 9.5 Confidence Guardrails, Outbound Redaction, and Stage Telemetry
+
+- **`RagConfidenceStatus`**: every search result reports a structured confidence status:
+  - `SUFFICIENT`: relevant evidence passed score thresholds with no unresolved multi-entity ambiguity;
+  - `LOW_CONFIDENCE`: no hits or top score fell below `confidenceThreshold` / `minRerankScore`, enabling automatic abstention in `RagPipeline` (`autoAbstainOnLowConfidence`) or query reformulation by an Agent;
+  - `AMBIGUOUS_ENTITIES`: no entity was specified in the query yet multiple distinct models/entities were recalled, returning `candidateEntities` for disambiguation in `RagPipeline` or AG-UI frontends.
+- **`TextRedactor`**: pluggable redaction before sending document text or user queries to external Embedding / VLM / LLM providers; built-in `TextRedactor.standardPii()` masks common API keys (`sk-` / `AIza`), emails, mainland China mobile numbers, and 18-digit ID numbers (default `TextRedactor.noop()`).
+- **`RagStageListener`**: attached to `RagQuery` / `DefaultRagService` to emit `onStageStarted(stage)` and `onStageFinished(stage, elapsedMs, hitCount)` callbacks for `plan`, `retrieve`, `rerank`, and `assemble`, powering backend observability and live AG-UI progress updates.
+
+## 10. What the current implementation does not do
+
+`HybridRetriever` itself stays focused on a single responsibility — fusing results from multiple `Retriever`s — instead of absorbing query rewriting, retries, or context assembly:
+
+- Query rewriting and expansion belong to `RagQueryPlanner`
+- Entity disambiguation belongs to `EntityAwareRetrievalRouter`
+- Parent context restoration belongs to `ParentExpandingRetriever`
+- Fine-grained relevance re-scoring belongs to `Reranker`
+- Token-budget trimming and citation formatting belong to `RagContextAssembler`
+
+This explicit decorator layering lets you compose only what you need rather than adopting an indivisible black box.
+
+## 11. The 4 most common pitfalls
+
+### 11.1 Treating the default RRF as score fusion
 
 The default implementation mainly consumes rank, not raw score magnitude. Do not assume that a dense 0.91 and a bm25 17.4 will be directly compared numerically.
 
-### 10.2 Hits without a stable id
+### 11.2 Hits without a stable id
 
 Without stable identifiers, the deduplication quality of hybrid drops noticeably, and `scoreDetails` also becomes harder to interpret.
 
-### 10.3 Looking only at the final `score`
+### 11.3 Looking only at the final `score`
 
 The post-fusion `score` is no longer the underlying retrieval score. When troubleshooting, always look at `scoreDetails` together with it.
 
-### 10.4 Assuming rerank is unnecessary after hybrid
+### 11.4 Assuming rerank is unnecessary after hybrid
 
 Hybrid solves "multi-source recall fusion", not "final query-oriented relevance ranking". These two layers are not mutually exclusive.
 
-## 11. When to extend it
+## 12. When to extend it
 
 If you encounter any of the following situations, you should consider extending rather than forcing the defaults:
 
@@ -451,25 +519,23 @@ If you encounter any of the following situations, you should consider extending 
 - Your hit key needs a more stable business primary key
 - You want hybrid to accommodate more than just dense/bm25 paths
 
-There are two main extension points:
+There are three main extension points:
 
 - A custom `Retriever`
 - A custom `FusionStrategy`
+- A custom `LexicalIndexStore` / `EntityAliasRegistry`
 
 Rather than modifying `DefaultRagService`.
 
-## 12. The conclusion to remember from this page
+## 13. The conclusion to remember from this page
 
-AI4J's current hybrid retrieval is essentially a **`Retriever`-level result fusion component**:
+AI4J's hybrid retrieval architecture centers on **`HybridRetriever`** as a multi-path fusion hub and extends outward into a composable enterprise retrieval governance layer:
 
-- It accepts multiple sub-retrievers
-- By default it fuses using RRF rank-based contributions
-- It deduplicates by a stable key
-- It writes the fused score and details back into `RagHit`
+- Multi-path fusion: `DenseRetriever` + `Bm25Retriever` (backed by in-memory / Elasticsearch / PostgreSQL `LexicalIndexStore`), with switchable RRF / RSF / DBSF strategies
+- Permissions & filtering: `FilterExpression` AST pushed down across all 8 `VectorStore` backends with fail-closed `FilterEvaluator` verification
+- Quality & guardrails: `EntityAwareRetrievalRouter` for anti-contamination, `ParentExpandingRetriever` for parent-chunk restoration, `RagConfidenceStatus` guardrails, `TextRedactor` masking, and `RagStageListener` live stage callbacks
 
-Once you understand this, you will not mistakenly write hybrid, rerank, context assembly, and online search as the same layer of capability.
-
-## 13. Further reading
+## 14. Further reading
 
 - [RAG Evaluation](/docs/capabilities/rag/evaluation)
 - [Query Planning](/docs/capabilities/rag/query-planning)

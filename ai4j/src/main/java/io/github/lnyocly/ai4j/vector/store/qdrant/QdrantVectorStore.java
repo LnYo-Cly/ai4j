@@ -9,6 +9,8 @@ import io.github.lnyocly.ai4j.config.QdrantConfig;
 import io.github.lnyocly.ai4j.constant.Constants;
 import io.github.lnyocly.ai4j.network.UrlUtils;
 import io.github.lnyocly.ai4j.service.Configuration;
+import io.github.lnyocly.ai4j.vector.store.FilterEvaluator;
+import io.github.lnyocly.ai4j.vector.store.FilterExpression;
 import io.github.lnyocly.ai4j.vector.store.VectorDeleteRequest;
 import io.github.lnyocly.ai4j.vector.store.VectorExistsRequest;
 import io.github.lnyocly.ai4j.vector.store.VectorRecord;
@@ -98,15 +100,24 @@ public class QdrantVectorStore implements VectorStore {
             return Collections.emptyList();
         }
 
+        int topK = request.getTopK() == null || request.getTopK() <= 0 ? 10 : request.getTopK().intValue();
+        boolean needPostFilter = FilterEvaluator.requiresPostFilter(request.getFilterExpression(), request.getFilter());
+        int fetchTopK = needPostFilter ? FilterEvaluator.oversampledTopK(topK) : topK;
+        Map<String, Object> pushdownFilter = FilterEvaluator.mergePushdownFilters(request.getFilterExpression(), request.getFilter());
+        FilterExpression combinedFilter = needPostFilter
+                ? FilterExpression.combine(request.getFilterExpression(), request.getFilter())
+                : null;
+        boolean includeMetadata = !Boolean.FALSE.equals(request.getIncludeMetadata());
+
         ObjectNode body = JsonCodec.createObjectNode();
         body.set("query", JsonCodec.valueToTree(request.getVector()));
-        body.put("limit", request.getTopK() == null || request.getTopK() <= 0 ? 10 : request.getTopK().intValue());
-        body.put("with_payload", request.getIncludeMetadata() == null ? Boolean.TRUE : request.getIncludeMetadata());
+        body.put("limit", fetchTopK);
+        body.put("with_payload", needPostFilter || includeMetadata);
         body.put("with_vector", request.getIncludeVector() == null ? Boolean.FALSE : request.getIncludeVector());
         if (trimToNull(config.getVectorName()) != null) {
             body.put("using", trimToNull(config.getVectorName()));
         }
-        ObjectNode filter = toFilter(request.getFilter());
+        ObjectNode filter = toFilter(pushdownFilter);
         if (filter != null) {
             body.set("filter", filter);
         }
@@ -125,6 +136,9 @@ public class QdrantVectorStore implements VectorStore {
                 continue;
             }
             Map<String, Object> metadata = payloadMap(point.get("payload"));
+            if (needPostFilter && !FilterEvaluator.matches(metadata, combinedFilter)) {
+                continue;
+            }
             JsonNode idNode = point.get("id");
             JsonNode scoreNode = point.get("score");
             results.add(VectorSearchResult.builder()
@@ -132,8 +146,11 @@ public class QdrantVectorStore implements VectorStore {
                     .score(scoreNode == null || scoreNode.isNull() ? null : Float.valueOf(scoreNode.floatValue()))
                     .content(stringValue(metadata.get(Constants.METADATA_KEY)))
                     .vector(Boolean.TRUE.equals(request.getIncludeVector()) ? vectorValue(point.get("vector")) : null)
-                    .metadata(metadata)
+                    .metadata(includeMetadata ? metadata : Collections.<String, Object>emptyMap())
                     .build());
+            if (needPostFilter && results.size() >= topK) {
+                break;
+            }
         }
         return results;
     }
@@ -169,10 +186,13 @@ public class QdrantVectorStore implements VectorStore {
         if (request.getIds() != null && !request.getIds().isEmpty()) {
             body.set("points", JsonCodec.valueToTree(request.getIds()));
         } else {
-            ObjectNode filter = toFilter(request.getFilter());
+            Map<String, Object> pushdownFilter = FilterEvaluator.mergePushdownFilters(request.getFilterExpression(), request.getFilter());
+            ObjectNode filter = toFilter(pushdownFilter);
             if (filter == null && request.isDeleteAll()) {
                 filter = JsonCodec.createObjectNode();
                 filter.set("must", JsonCodec.createArrayNode());
+            } else if (filter == null && request.getFilterExpression() != null) {
+                return false;
             }
             if (filter != null) {
                 body.set("filter", filter);

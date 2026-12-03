@@ -8,6 +8,8 @@ import io.github.lnyocly.ai4j.config.MilvusConfig;
 import io.github.lnyocly.ai4j.constant.Constants;
 import io.github.lnyocly.ai4j.network.UrlUtils;
 import io.github.lnyocly.ai4j.service.Configuration;
+import io.github.lnyocly.ai4j.vector.store.FilterEvaluator;
+import io.github.lnyocly.ai4j.vector.store.FilterExpression;
 import io.github.lnyocly.ai4j.vector.store.VectorDeleteRequest;
 import io.github.lnyocly.ai4j.vector.store.VectorExistsRequest;
 import io.github.lnyocly.ai4j.vector.store.VectorRecord;
@@ -107,13 +109,21 @@ public class MilvusVectorStore implements VectorStore {
             return Collections.emptyList();
         }
 
+        int topK = request.getTopK() == null || request.getTopK() <= 0 ? 10 : request.getTopK().intValue();
+        boolean needPostFilter = FilterEvaluator.requiresPostFilter(request.getFilterExpression(), request.getFilter());
+        int fetchTopK = needPostFilter ? FilterEvaluator.oversampledTopK(topK) : topK;
+        Map<String, Object> pushdownFilter = FilterEvaluator.mergePushdownFilters(request.getFilterExpression(), request.getFilter());
+        FilterExpression combinedFilter = needPostFilter
+                ? FilterExpression.combine(request.getFilterExpression(), request.getFilter())
+                : null;
+
         ObjectNode body = JsonCodec.createObjectNode();
         applyCollectionScope(body, dataset);
         body.set("data", JsonCodec.valueToTree(Collections.singletonList(request.getVector())));
         body.put("annsField", config.getVectorField());
-        body.put("limit", request.getTopK() == null || request.getTopK() <= 0 ? 10 : request.getTopK().intValue());
+        body.put("limit", fetchTopK);
         body.set("outputFields", JsonCodec.valueToTree(config.getOutputFields()));
-        String filter = toFilterExpression(request.getFilter());
+        String filter = toFilterExpression(pushdownFilter);
         if (filter != null) {
             body.put("filter", filter);
         }
@@ -131,6 +141,9 @@ public class MilvusVectorStore implements VectorStore {
             }
             Map<String, Object> metadata = metadataFromResult(item);
             Object idValue = metadata.remove(config.getIdField());
+            if (needPostFilter && !FilterEvaluator.matches(metadata, combinedFilter)) {
+                continue;
+            }
             vectorResults.add(VectorSearchResult.builder()
                     .id(stringValue(idValue))
                     .score(scoreValue(item))
@@ -139,6 +152,9 @@ public class MilvusVectorStore implements VectorStore {
                             stringValue(metadata.get(Constants.METADATA_KEY))))
                     .metadata(metadata)
                     .build());
+            if (needPostFilter && vectorResults.size() >= topK) {
+                break;
+            }
         }
         return vectorResults;
     }
@@ -173,9 +189,12 @@ public class MilvusVectorStore implements VectorStore {
         if (request.getIds() != null && !request.getIds().isEmpty()) {
             body.set("ids", JsonCodec.valueToTree(request.getIds()));
         } else {
-            String filter = toFilterExpression(request.getFilter());
+            Map<String, Object> pushdownFilter = FilterEvaluator.mergePushdownFilters(request.getFilterExpression(), request.getFilter());
+            String filter = toFilterExpression(pushdownFilter);
             if (filter == null && request.isDeleteAll()) {
                 filter = config.getIdField() + " != \"\"";
+            } else if (filter == null && request.getFilterExpression() != null) {
+                return false;
             }
             if (filter != null) {
                 body.put("filter", filter);

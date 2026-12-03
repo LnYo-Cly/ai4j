@@ -38,7 +38,7 @@ tags: [concept]
 - `tool` + `tools`：本地工具声明、内置工具、`McpToolBridge` SPI 与执行边界
 - `skill`：Skill 描述、发现与加载
 - `memory`：基础会话上下文能力
-- `rag` + `vector` + `rerank` + `websearch` + `document`：基础检索、向量与知识增强抽象（高阶插件集成在独立 `ai4j-rag` / `ai4j-document-tika` 模块）
+- `rag` + `vector` + `rerank` + `websearch` + `document`（含 `document.docling`）：基础检索、向量、Docling 版面解析与知识增强抽象（高阶企业级管线、评测与 Tika 解析在独立 `ai4j-rag` / `ai4j-document-tika` 模块）
 
 ## 3. 支撑层包大致负责什么
 
@@ -110,13 +110,13 @@ tags: [concept]
 
 ### 4.7 `rag` + `vector` + `rerank` + `websearch` + `document`
 
-这是知识增强主线，高阶 Cordis 扩展与 Tika 文档解析由 `ai4j-rag` 与 `ai4j-document-tika` 独立承载。
+这是知识增强主线，其中 `io.github.lnyocly.ai4j.document.docling` 承载 Docling Serve 私有化版面解析加载器；高阶企业级 RAG 管线/评测与 Tika 文档解析由 `ai4j-rag` 与 `ai4j-document-tika` 独立承载。
 
 如果你要追整条链，通常会看到：
 
-- 入库与切块
-- embedding
-- vector store
+- 入库与切块（含 Docling / MinerU 解析与父子块存储）
+- embedding（纯文本与多模态输入适配）
+- vector store（含 `FilterExpression` AST 与 fail-closed 求值器）
 - rerank
 - online search
 - citations / trace 相关语义
@@ -137,9 +137,17 @@ tags: [concept]
 
 ## 6. 已拆出模块与上层模块的边界
 
-在 `2.x` 中，MCP 及更高层能力已经脱离 `ai4j` 核心包，各自拥有独立模块：
+在 `2.x` 中，MCP、企业级 RAG 编排及更高层能力已经脱离 `ai4j` 核心包，各自拥有独立模块与明确包簇：
 
-- 外部能力与插件扩展：`ai4j-extension-api`（Cordis 微内核）、`ai4j-mcp`（原 `mcp` 包已迁出至此）、`ai4j-rag`、`ai4j-document-tika`、`ai4j-sandbox`、`ai4j-a2a`、`ai4j-plugin-*`
-- 通用 Agent 与回放测试：`ai4j-agent`（含 `StructuredOutputSelfHealer`、workflow、team）、`ai4j-testing`
-- 长程治理与常驻系统：`ai4j-harness`（`harness` / `harness.fleet`）、`ai4j-ambient`（`ambient.{memory,heartbeat,channel,evolve}`）、`ai4j-plugin-channel`（`plugin.channel.{feishu,dingtalk,telegram}`）
-- 代码助手与工作流产品壳层：`ai4j-coding`、`ai4j-cli`、`ai4j-web`、`ai4j-spring-boot-starter`、`ai4j-flowgram-spring-boot-starter`
+- **外部能力与插件扩展**：
+  - `ai4j-extension-api`（Cordis 微内核）
+  - `ai4j-mcp`（原 `mcp` 包已迁出至此；`io.github.lnyocly.ai4j.mcp.rag` 提供 `RagMcpServerAdapter` / `RagMcpServer` 知识库 MCP 暴露桥接）
+  - `ai4j-rag`：企业级 RAG 编排与闭环治理，核心子包包括 `io.github.lnyocly.ai4j.rag.pipeline`（端到端 `RagPipeline` 问答与流式编排）、`io.github.lnyocly.ai4j.rag.eval`（离线评测、线上反馈收割与标注）、`io.github.lnyocly.ai4j.rag.distill`（知识蒸馏候选、冲突检测与审批入库）、`io.github.lnyocly.ai4j.rag.tuning`（检索/融合/重排参数调优）
+  - `ai4j-document-tika`、`ai4j-sandbox`、`ai4j-a2a`、`ai4j-plugin-*`
+- **通用 Agent 与回放测试**：
+  - `ai4j-agent`（含 `StructuredOutputSelfHealer`、workflow、team；`io.github.lnyocly.ai4j.agent.rag` 承载 `RagToolset`、`RagPreRetrievalHook`、`VisionInspectTool`、`TabularQueryTool`；`io.github.lnyocly.ai4j.agent.eval` 承载 Agent 评测契约与评估器）
+  - `ai4j-testing`
+- **长程治理与常驻系统**：`ai4j-harness`（`harness` / `harness.fleet`）、`ai4j-ambient`（`ambient.{memory,heartbeat,channel,evolve}`）、`ai4j-plugin-channel`（`plugin.channel.{feishu,dingtalk,telegram}`）
+- **代码助手与工作流产品壳层**：
+  - `ai4j-web`（核心 SSE 编解码；`io.github.lnyocly.ai4j.web.rag` 承载 `RagAguiAdapter` 等 RAG AG-UI 流式适配，`io.github.lnyocly.ai4j.web.agent` 承载 Agent Web/SSE 流式适配）
+  - `ai4j-coding`、`ai4j-cli`、`ai4j-spring-boot-starter`、`ai4j-flowgram-spring-boot-starter`
