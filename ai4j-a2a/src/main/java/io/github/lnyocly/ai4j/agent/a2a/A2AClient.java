@@ -3,6 +3,8 @@ package io.github.lnyocly.ai4j.agent.a2a;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.github.lnyocly.ai4j.a2ui.protocol.A2uiEnvelope;
+import io.github.lnyocly.ai4j.a2ui.protocol.A2uiVersion;
 import io.github.lnyocly.ai4j.codec.JsonCodec;
 
 import java.io.BufferedReader;
@@ -182,14 +184,44 @@ public class A2AClient {
         Map<String, Object> payload = buildSendMessagePayload(message, false);
         @SuppressWarnings("unchecked")
         Map<String, Object> params = (Map<String, Object>) payload.get("params");
-        streamStandard(baseUrl, "SendStreamingMessage", params, listener);
+        streamStandard(baseUrl, "SendStreamingMessage", params, listener, null);
+    }
+
+    /** Sends an A2A 1.0 message advertising A2UI 1.0 renderer capabilities. */
+    public ObjectNode sendA2uiTaskResponse(String baseUrl, String message, List<String> supportedCatalogIds)
+        throws IOException {
+        Map<String, Object> params = A2AA2uiSupport.buildClientSendParams(message, null, supportedCatalogIds, false);
+        return requireObject(invokeStandard(baseUrl, "SendMessage", params, A2uiVersion.A2A_EXTENSION_URI),
+            "SendMessage A2UI result");
+    }
+
+    /** Sends an A2UI {@code action} or {@code callAgentFunction} {@code DataPart} to an A2UI-enabled A2A agent. */
+    public ObjectNode sendA2uiAction(String baseUrl, A2uiEnvelope actionOrRpc, List<String> supportedCatalogIds)
+        throws IOException {
+        Map<String, Object> params = A2AA2uiSupport.buildClientSendParams(null, actionOrRpc, supportedCatalogIds, false);
+        return requireObject(invokeStandard(baseUrl, "SendMessage", params, A2uiVersion.A2A_EXTENSION_URI),
+            "SendMessage A2UI action result");
+    }
+
+    /** Streams an A2A 1.0 task advertising A2UI 1.0 renderer capabilities. */
+    public void sendA2uiStreamingTask(String baseUrl,
+                                      String message,
+                                      List<String> supportedCatalogIds,
+                                      Consumer<ObjectNode> listener) throws IOException {
+        Map<String, Object> params = A2AA2uiSupport.buildClientSendParams(message, null, supportedCatalogIds, false);
+        streamStandard(baseUrl, "SendStreamingMessage", params, listener, A2uiVersion.A2A_EXTENSION_URI);
+    }
+
+    /** Extracts A2UI v1.0 envelopes embedded in A2A task or streaming artifact {@code DataPart}s. */
+    public static List<A2uiEnvelope> extractA2uiEnvelopes(JsonNode responseNode) {
+        return A2AA2uiSupport.extractA2uiEnvelopes(responseNode);
     }
 
     /** Subscribes to an existing task's standard A2A SSE update stream. */
     public void subscribeToTask(String baseUrl, String taskId, Consumer<ObjectNode> listener) throws IOException {
         Map<String, Object> params = new LinkedHashMap<String, Object>();
         params.put("id", taskId);
-        streamStandard(baseUrl, "SubscribeToTask", params, listener);
+        streamStandard(baseUrl, "SubscribeToTask", params, listener, null);
     }
 
     static Map<String, Object> buildTaskPayload(String message) {
@@ -267,12 +299,19 @@ public class A2AClient {
     }
 
     private JsonNode invokeStandard(String baseUrl, String method, Map<String, Object> params) throws IOException {
+        return invokeStandard(baseUrl, method, params, null);
+    }
+
+    private JsonNode invokeStandard(String baseUrl,
+                                    String method,
+                                    Map<String, Object> params,
+                                    String extensionsHeader) throws IOException {
         StandardEndpoint endpoint = discoverStandardJsonRpcEndpoint(baseUrl);
         if (endpoint == null) {
             throw new IOException("The AgentCard does not advertise an A2A 1.0 JSON-RPC endpoint");
         }
         String response = httpPostJson(endpoint.url, A2AJson.toJson(buildStandardPayload(method, params)), true,
-            endpoint.card);
+            endpoint.card, extensionsHeader);
         ObjectNode root = A2AJson.parseObjectOrNull(response);
         if (root == null) {
             throw new IOException("A2A endpoint returned an empty JSON-RPC response");
@@ -284,8 +323,11 @@ public class A2AClient {
         return root.get("result");
     }
 
-    private void streamStandard(String baseUrl, String method, Map<String, Object> params,
-                                Consumer<ObjectNode> listener) throws IOException {
+    private void streamStandard(String baseUrl,
+                                String method,
+                                Map<String, Object> params,
+                                Consumer<ObjectNode> listener,
+                                String extensionsHeader) throws IOException {
         if (listener == null) {
             throw new IllegalArgumentException("listener is required");
         }
@@ -302,6 +344,9 @@ public class A2AClient {
             connection.setRequestProperty("Content-Type", "application/json");
             connection.setRequestProperty("Accept", "text/event-stream");
             connection.setRequestProperty(A2A_VERSION_HEADER, A2A_PROTOCOL_VERSION);
+            if (extensionsHeader != null && !extensionsHeader.trim().isEmpty()) {
+                connection.setRequestProperty(A2uiVersion.A2A_EXTENSIONS_HEADER, extensionsHeader.trim());
+            }
             setAuth(connection, endpoint.card);
             connection.setDoOutput(true);
             byte[] bytes = A2AJson.toJson(buildStandardPayload(method, params)).getBytes(StandardCharsets.UTF_8);
@@ -438,6 +483,10 @@ public class A2AClient {
                 }
             }
         }
+        ArrayNode extensions = A2AJson.arrayField(standardCapabilities, "extensions");
+        if (extensions != null) {
+            card.set("extensions", extensions);
+        }
         A2AJson.setStringList(card, "capabilities", capabilities);
     }
 
@@ -555,6 +604,14 @@ public class A2AClient {
     }
 
     private String httpPostJson(String url, String json, boolean standard, ObjectNode card) throws IOException {
+        return httpPostJson(url, json, standard, card, null);
+    }
+
+    private String httpPostJson(String url,
+                                String json,
+                                boolean standard,
+                                ObjectNode card,
+                                String extensionsHeader) throws IOException {
         HttpURLConnection connection = null;
         try {
             connection = (HttpURLConnection) new URL(url).openConnection();
@@ -565,6 +622,9 @@ public class A2AClient {
             connection.setRequestProperty("Accept", "application/json");
             if (standard) {
                 connection.setRequestProperty(A2A_VERSION_HEADER, A2A_PROTOCOL_VERSION);
+            }
+            if (extensionsHeader != null && !extensionsHeader.trim().isEmpty()) {
+                connection.setRequestProperty(A2uiVersion.A2A_EXTENSIONS_HEADER, extensionsHeader.trim());
             }
             setAuth(connection, card);
             connection.setDoOutput(true);

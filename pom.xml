@@ -89,6 +89,7 @@
 
     <modules>
         <module>ai4j-extension-api</module>
+        <module>ai4j-a2ui</module>
         <module>ai4j-plugin-ask-user</module>
         <module>ai4j</module>
         <module>ai4j-mcp</module>

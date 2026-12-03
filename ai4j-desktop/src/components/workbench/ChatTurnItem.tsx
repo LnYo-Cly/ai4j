@@ -7,6 +7,8 @@ import {
   ThumbsUp,
 } from "lucide-react"
 import React, { useMemo } from "react"
+import type { A2uiSurfaceState } from "@/a2ui/types"
+import { A2uiTurnSurfaces, type A2uiTurnCallbacks } from "@/components/a2ui/A2uiTurnSurfaces"
 import type { ChatProcessMode } from "@/components/ai/AgentBlocks"
 import {
   AssistantTimelineBlocks,
@@ -68,6 +70,8 @@ export interface ChatTurnItemProps {
   resolveRawFileUrl: (path: string, download?: boolean) => string
   onZoomImage: (img: LightboxImageInfo) => void
   onPreviewDeliverable: (item: DeliverableItem) => void
+  a2uiSurfaces?: A2uiSurfaceState[]
+  a2uiCallbacks?: A2uiTurnCallbacks
 }
 
 function buildOrderedTimeline(
@@ -169,6 +173,8 @@ export const ChatTurnItem = React.memo(function ChatTurnItem({
   resolveRawFileUrl,
   onZoomImage,
   onPreviewDeliverable,
+  a2uiSurfaces,
+  a2uiCallbacks,
 }: ChatTurnItemProps) {
   const liveOverlay = useStreamingTurnOverlay(
     streamingStore,
@@ -250,6 +256,14 @@ export const ChatTurnItem = React.memo(function ChatTurnItem({
         resolveRawFileUrl={resolveRawFileUrl}
         onZoomImage={onZoomImage}
       />
+
+      {a2uiCallbacks && (
+        <A2uiTurnSurfaces
+          surfaces={a2uiSurfaces}
+          {...a2uiCallbacks}
+          onOpenFile={(p) => onOpenWorkspaceFile(p)}
+        />
+      )}
 
       {!effectiveTurn.streaming && turnSources.length > 0 && (
         <div className="mt-3.5">

@@ -93,6 +93,14 @@
             <optional>true</optional>
         </dependency>
 
+        <!-- Optional: enables A2UI 1.0 catalog, macro, RPC, and inbound handler auto-configuration -->
+        <dependency>
+            <groupId>io.github.lnyo-cly</groupId>
+            <artifactId>ai4j-a2ui</artifactId>
+            <version>${project.version}</version>
+            <optional>true</optional>
+        </dependency>
+
         <!-- Optional: enables Enterprise RAG pipeline, distiller, and flywheel auto-configuration when ai4j-rag is on the classpath -->
         <dependency>
             <groupId>io.github.lnyo-cly</groupId>

@@ -47,6 +47,7 @@ public class AgentCard {
     private List<String> defaultOutputModes;
     private Map<String, Object> securitySchemes;
     private List<Map<String, List<String>>> securityRequirements;
+    private List<Extension> extensions;
 
     public AgentCard() {
         this.capabilities = new ArrayList<String>();
@@ -57,6 +58,7 @@ public class AgentCard {
         this.defaultOutputModes = new ArrayList<String>();
         this.securitySchemes = new LinkedHashMap<String, Object>();
         this.securityRequirements = new ArrayList<Map<String, List<String>>>();
+        this.extensions = new ArrayList<Extension>();
     }
 
     // === Original getters/setters (backward compatibility) ===
@@ -138,6 +140,18 @@ public class AgentCard {
             ? securityRequirements : new ArrayList<Map<String, List<String>>>();
     }
 
+    public List<Extension> getExtensions() { return extensions; }
+    public void setExtensions(List<Extension> extensions) {
+        this.extensions = extensions != null ? extensions : new ArrayList<Extension>();
+    }
+
+    public AgentCard withExtension(String uri, String description, boolean required, Map<String, Object> params) {
+        if (uri != null && !uri.trim().isEmpty()) {
+            getExtensions().add(new Extension(uri.trim(), description == null ? "" : description.trim(), required, params));
+        }
+        return this;
+    }
+
     public AgentCard withCapability(String capability) {
         if (capability != null && !capability.trim().isEmpty()) {
             getCapabilities().add(capability.trim());
@@ -211,5 +225,42 @@ public class AgentCard {
 
         public String getProtocolVersion() { return protocolVersion; }
         public void setProtocolVersion(String protocolVersion) { this.protocolVersion = protocolVersion; }
+    }
+
+    /** A standard A2A capabilities extension entry (such as A2UI v1.0). */
+    public static class Extension {
+        private String uri;
+        private String description;
+        private boolean required;
+        private Map<String, Object> params;
+
+        public Extension() {
+            this.params = new LinkedHashMap<String, Object>();
+        }
+
+        public Extension(String uri, String description, boolean required, Map<String, Object> params) {
+            this.uri = uri;
+            this.description = description;
+            this.required = required;
+            this.params = params == null
+                    ? new LinkedHashMap<String, Object>()
+                    : new LinkedHashMap<String, Object>(params);
+        }
+
+        public String getUri() { return uri; }
+        public void setUri(String uri) { this.uri = uri; }
+
+        public String getDescription() { return description; }
+        public void setDescription(String description) { this.description = description; }
+
+        public boolean isRequired() { return required; }
+        public void setRequired(boolean required) { this.required = required; }
+
+        public Map<String, Object> getParams() { return params; }
+        public void setParams(Map<String, Object> params) {
+            this.params = params == null
+                    ? new LinkedHashMap<String, Object>()
+                    : new LinkedHashMap<String, Object>(params);
+        }
     }
 }

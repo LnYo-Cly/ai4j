@@ -1,5 +1,7 @@
 import { ArrowDown, Flag, RefreshCw, Terminal } from "lucide-react"
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import type { A2uiSurfaceState } from "@/a2ui/types"
+import type { A2uiTurnCallbacks } from "@/components/a2ui/A2uiTurnSurfaces"
 import { splitContextInjections, type ChatProcessMode } from "@/components/ai/AgentBlocks"
 import type { LightboxImageInfo } from "@/components/ai/AssistantTimelineBlocks"
 import {
@@ -84,6 +86,8 @@ export interface ChatMessageStreamProps {
   resolveRawFileUrl: (path: string, download?: boolean) => string
   onZoomImage: (img: LightboxImageInfo) => void
   onPreviewDeliverable: (item: DeliverableItem) => void
+  a2uiInlineSurfacesByTurn?: Record<string, A2uiSurfaceState[]>
+  a2uiCallbacks?: A2uiTurnCallbacks
 }
 
 const REATTACH_BOTTOM_PX = 24
@@ -146,6 +150,8 @@ export const ChatMessageStream = React.memo(function ChatMessageStream({
   resolveRawFileUrl,
   onZoomImage,
   onPreviewDeliverable,
+  a2uiInlineSurfacesByTurn,
+  a2uiCallbacks,
 }: ChatMessageStreamProps) {
   const [chatScrollEdge, setChatScrollEdge] = useState<{ top: boolean; bottom: boolean }>({
     top: false,
@@ -440,6 +446,12 @@ export const ChatMessageStream = React.memo(function ChatMessageStream({
                     resolveRawFileUrl={resolveRawFileUrl}
                     onZoomImage={onZoomImage}
                     onPreviewDeliverable={onPreviewDeliverable}
+                    a2uiSurfaces={
+                      turn.role === "assistant"
+                        ? a2uiInlineSurfacesByTurn?.[turn.id] || a2uiInlineSurfacesByTurn?.[rawTurnId]
+                        : undefined
+                    }
+                    a2uiCallbacks={a2uiCallbacks}
                   />
                 )
               })}

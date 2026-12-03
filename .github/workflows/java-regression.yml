@@ -49,6 +49,7 @@ jobs:
 
           ALL_MODULES = [
               "ai4j-extension-api",
+              "ai4j-a2ui",
               "ai4j-plugin-ask-user",
               "ai4j",
               "ai4j-mcp",
@@ -75,7 +76,7 @@ jobs:
           ]
 
           SHARDS = [
-              ("core", ["ai4j-extension-api", "ai4j-plugin-ask-user", "ai4j"]),
+              ("core", ["ai4j-extension-api", "ai4j-a2ui", "ai4j-plugin-ask-user", "ai4j"]),
               ("capabilities", ["ai4j-mcp", "ai4j-rag", "ai4j-document-tika", "ai4j-sandbox", "ai4j-a2a"]),
               ("agent-plugins", ["ai4j-agent", "ai4j-plugin-colab", "ai4j-plugin-codeact", "ai4j-plugin-sandbox-docker", "ai4j-plugin-redis", "ai4j-testing"]),
               ("harness-ambient-channel", ["ai4j-harness", "ai4j-ambient", "ai4j-plugin-channel"]),
@@ -84,9 +85,10 @@ jobs:
 
           # Direct reverse-dependency edges (module -> modules that depend on it)
           DOWNSTREAM = {
-              "ai4j-extension-api": ["ai4j-plugin-ask-user", "ai4j-agent", "ai4j-coding", "ai4j-cli", "ai4j-spring-boot-starter"],
+              "ai4j-extension-api": ["ai4j-a2ui", "ai4j-plugin-ask-user", "ai4j-agent", "ai4j-coding", "ai4j-cli", "ai4j-spring-boot-starter"],
+              "ai4j-a2ui": ["ai4j-plugin-ask-user", "ai4j-a2a", "ai4j-web", "ai4j-cli", "ai4j-spring-boot-starter"],
               "ai4j-plugin-ask-user": ["ai4j-cli"],
-              "ai4j": [m for m in ALL_MODULES if m not in ("ai4j-extension-api", "ai4j-plugin-ask-user", "ai4j", "ai4j-bom")],
+              "ai4j": [m for m in ALL_MODULES if m not in ("ai4j-extension-api", "ai4j-a2ui", "ai4j-plugin-ask-user", "ai4j", "ai4j-bom")],
               "ai4j-mcp": ["ai4j-agent", "ai4j-coding", "ai4j-cli", "ai4j-spring-boot-starter"],
               "ai4j-rag": ["ai4j-document-tika", "ai4j-agent", "ai4j-cli", "ai4j-spring-boot-starter", "ai4j-flowgram-spring-boot-starter"],
               "ai4j-sandbox": ["ai4j-agent", "ai4j-plugin-codeact", "ai4j-plugin-sandbox-docker", "ai4j-coding", "ai4j-cli"],

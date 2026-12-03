@@ -1,5 +1,8 @@
 package io.github.lnyocly.ai4j.plugin.askuser;
 
+import io.github.lnyocly.ai4j.a2ui.protocol.A2uiEnvelope;
+import io.github.lnyocly.ai4j.a2ui.protocol.A2uiJson;
+
 final class AskUserPayloads {
 
     private static final int MAX_ARGUMENTS_RAW_CHARS = 16 * 1024;
@@ -9,6 +12,8 @@ final class AskUserPayloads {
 
     static String toolRequest(String arguments) {
         JsonValue raw = cap(emptyToDefault(arguments, "{}"));
+        A2uiEnvelope surface = AskUserA2uiBuilder.tryBuildFromArgumentsJson(arguments);
+        String surfaceField = surface == null ? "" : ",\"a2uiSurface\":" + A2uiJson.toJson(surface);
         return "{"
                 + "\"type\":\"ai4j.ask_user.request\","
                 + "\"source\":\"tool\","
@@ -18,6 +23,7 @@ final class AskUserPayloads {
                 + "\"blocking\":\"host_decides\","
                 + "\"argumentsRaw\":\"" + escapeJson(raw.value) + "\""
                 + truncatedField(raw)
+                + surfaceField
                 + "}";
     }
 

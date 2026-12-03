@@ -11,6 +11,8 @@ import {
   Trash2,
 } from "lucide-react"
 import { useTranslation } from "react-i18next"
+import type { A2uiSurfaceState } from "@/a2ui/types"
+import { A2uiSurfaceRenderer } from "@/components/a2ui/A2uiSurfaceRenderer"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { isHighRiskApproval } from "@/lib/studioGuards"
@@ -37,6 +39,13 @@ interface ComposerInteractionCardsProps {
   onChangeQuestionDraft: (val: string) => void
   onAnswerQuestion: (questionId: string, answer: string) => void
 
+  activeA2uiSurface?: A2uiSurfaceState | null
+  a2uiBusyAction?: string | null
+  onA2uiUpdatePath?: (surfaceId: string, pointer: string, value: unknown) => void
+  onA2uiAction?: (surfaceId: string, name: string, sourceComponentId?: string, context?: Record<string, unknown>) => void
+  onA2uiRpc?: (surfaceId: string, name: string, args?: Record<string, unknown>, sourceComponentId?: string, catalogId?: string) => void
+  onOpenFile?: (path: string) => void
+
   canRedo: boolean
   redoing: boolean
   busy: boolean
@@ -61,6 +70,12 @@ export function ComposerInteractionCards({
   questionDraft,
   onChangeQuestionDraft,
   onAnswerQuestion,
+  activeA2uiSurface,
+  a2uiBusyAction,
+  onA2uiUpdatePath,
+  onA2uiAction,
+  onA2uiRpc,
+  onOpenFile,
   canRedo,
   redoing,
   busy,
@@ -308,6 +323,18 @@ export function ComposerInteractionCards({
             </Button>
           </div>
         </div>
+      )}
+
+      {/* Active Blocking A2UI 1.0 Form Surface (never replaces host-owned Tool Approval above) */}
+      {activeA2uiSurface && onA2uiUpdatePath && onA2uiAction && (
+        <A2uiSurfaceRenderer
+          surface={activeA2uiSurface}
+          busyAction={a2uiBusyAction}
+          onUpdatePath={onA2uiUpdatePath}
+          onAction={onA2uiAction}
+          onRpc={onA2uiRpc}
+          onOpenFile={onOpenFile}
+        />
       )}
 
       {/* Floating Redo Pill above Composer */}

@@ -114,6 +114,8 @@ import { OverviewPopover } from "@/components/OverviewPopover"
 import { ShortcutsModal } from "@/components/ShortcutsModal"
 import { ChatMessageStream } from "@/components/workbench/ChatMessageStream"
 import { ComposerInteractionCards } from "@/components/workbench/ComposerInteractionCards"
+import type { A2uiTurnCallbacks } from "@/components/a2ui/A2uiTurnSurfaces"
+import { useA2uiSurfaces } from "@/hooks/useA2uiSurfaces"
 import { EmptyLandingHero } from "@/components/workbench/EmptyLandingHero"
 import { FloatingTaskGoalTray } from "@/components/workbench/FloatingTaskGoalTray"
 import { resolveWebSearchMode, WebSearchToggleChip } from "@/components/workbench/WebSearchToggleChip"
@@ -658,6 +660,9 @@ export default function App() {
   const showToast = useCallback((msg: string) => {
     sonnerToast(msg, { duration: 2800 })
   }, [])
+  const a2ui = useA2uiSurfaces({ transport: client, onToast: showToast, onFollowupMessage: setComposerText })
+  const a2uiTurnCallbacks = useMemo<A2uiTurnCallbacks>(() => ({ busyAction: a2ui.busyAction, onUpdatePath: a2ui.handleUpdatePath, onAction: a2ui.handleAction, onRpc: a2ui.handleRpc }), [a2ui.busyAction, a2ui.handleUpdatePath, a2ui.handleAction, a2ui.handleRpc])
+  useEffect(() => { a2ui.resetSurfaces(); void a2ui.hydrateSurfaces() }, [activeWorkspacePath, activeSessionId, a2ui.hydrateSurfaces, a2ui.resetSurfaces])
 
   const sendDesktopNotification = useCallback((title: string, body: string) => {
     if (!desktopNotificationsRef.current) return
@@ -1029,6 +1034,7 @@ export default function App() {
 
   const handleSseEvent = useCallback(
     (event: string, data: Record<string, unknown>) => {
+      if (a2ui.handleA2uiSseEvent(event, data)) return
       switch (event) {
         case "session.status":
         case "session.updated":
@@ -1610,6 +1616,7 @@ export default function App() {
       client,
       config?.activeProfile,
       config?.provider,
+      a2ui.handleA2uiSseEvent,
       model,
       sendDesktopNotification,
       showToast,
@@ -4972,6 +4979,8 @@ export default function App() {
               resolveRawFileUrl={resolveRawFileUrl}
               onZoomImage={setLightboxImage}
               onPreviewDeliverable={handlePreviewDeliverable}
+              a2uiInlineSurfacesByTurn={a2ui.inlineSurfacesByTurn}
+              a2uiCallbacks={a2uiTurnCallbacks}
             />
 
             {/* INLINE APPROVAL / QUESTION DOCK + COLLAPSIBLE TASK TRAY + ACTIVE GOAL BAR + FLOATING COMPOSER CARD */}
@@ -5030,6 +5039,7 @@ export default function App() {
                   questionDraft={questionDraft}
                   onChangeQuestionDraft={setQuestionDraft}
                   onAnswerQuestion={(qId, ans) => void client.answerQuestion(qId, ans)}
+                  activeA2uiSurface={a2ui.activeBlockingSurface} a2uiBusyAction={a2ui.busyAction} onA2uiUpdatePath={a2ui.handleUpdatePath} onA2uiAction={a2ui.handleAction} onA2uiRpc={a2ui.handleRpc} onOpenFile={(p) => void handleOpenWorkspaceFile(p)}
                   canRedo={canRedo}
                   redoing={redoing}
                   busy={busy}

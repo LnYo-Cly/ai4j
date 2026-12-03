@@ -752,6 +752,11 @@ public class Ai4jHttpDaemonServer implements Closeable {
             writeJsonResponse(out, 200, "OK", service.buildMcpGatewaySnapshot(), origin);
             return;
         }
+        if (path.startsWith("/a2ui/")) {
+            A2uiDaemonHandler.Response a2uiResp = A2uiDaemonHandler.handle(method, path, body, service.getA2uiBridge());
+            writeJsonResponse(out, a2uiResp.status, a2uiResp.statusText, a2uiResp.payload, origin);
+            return;
+        }
         if ("GET".equals(method) && "/mcp/prompts".equals(path)) {
             writeJsonResponse(out, 200, "OK", service.handleRequest("mcp.prompts", null), origin);
             return;
@@ -1815,6 +1820,8 @@ public class Ai4jHttpDaemonServer implements Closeable {
                 || path.startsWith("/memory/")
                 || "/plugins".equals(path)
                 || path.startsWith("/plugins/")
+                || "/a2ui".equals(path)
+                || path.startsWith("/a2ui/")
                 || "/harness".equals(path)
                 || path.startsWith("/harness/")
                 || "/fleet".equals(path)

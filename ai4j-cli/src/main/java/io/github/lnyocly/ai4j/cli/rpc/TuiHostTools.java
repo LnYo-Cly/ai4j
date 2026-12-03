@@ -88,6 +88,12 @@ final class TuiHostTools {
 
         String askUserQuestion(String callId, String question, List<String> options, boolean allowFreeform) throws Exception;
 
+        default String askUserA2uiForm(String callId,
+                                       io.github.lnyocly.ai4j.a2ui.protocol.A2uiEnvelope surface,
+                                       String fallbackQuestion) throws Exception {
+            return askUserQuestion(callId, fallbackQuestion, Collections.<String>emptyList(), true);
+        }
+
         boolean requestPluginCreateApproval(String pluginId, String summary, AgentToolCall call) throws Exception;
 
         void onPluginsMutated();
@@ -445,31 +451,7 @@ final class TuiHostTools {
     }
 
     private String executeAskUser(AgentToolCall call) throws Exception {
-        ObjectNode args = CliJson.parseObjectOrNull(call == null ? null : call.getArguments());
-        String question = args == null ? null : CliJson.getString(args, "question");
-        if (question == null || question.trim().isEmpty()) {
-            throw new IllegalArgumentException("ask_user requires a non-empty 'question'");
-        }
-        List<String> options = new ArrayList<String>();
-        ArrayNode optArr = args == null ? null : CliJson.getArray(args, "options");
-        if (optArr != null) {
-            for (int i = 0; i < optArr.size(); i++) {
-                JsonNode n = optArr.get(i);
-                if (n != null && n.isTextual() && !n.asText().trim().isEmpty()) {
-                    options.add(n.asText().trim());
-                }
-            }
-        }
-        JsonNode freeformNode = args == null ? null : args.get("allowFreeform");
-        boolean allowFreeform = freeformNode == null || freeformNode.asBoolean(true);
-        String callId = call == null ? null : call.getCallId();
-        String answer = callbacks == null
-                ? ""
-                : callbacks.askUserQuestion(callId, question.trim(), options, allowFreeform);
-        Map<String, Object> out = new LinkedHashMap<String, Object>();
-        out.put("question", question.trim());
-        out.put("answer", answer == null ? "" : answer);
-        return CliJson.toJson(out);
+        return A2uiHostTools.executeAskUser(call, callbacks);
     }
 
     private String executeJobStart(AgentToolCall call) throws IOException {
@@ -1031,21 +1013,7 @@ final class TuiHostTools {
     }
 
     private static Tool buildAskUserTool() {
-        Tool.Function.Property optionsArr = new Tool.Function.Property();
-        optionsArr.setType("array");
-        optionsArr.setDescription("Optional list of 2-5 concise multiple-choice answers for the user to pick from");
-        optionsArr.setItems(stringProp("Choice label"));
-
-        Map<String, Tool.Function.Property> props = new LinkedHashMap<String, Tool.Function.Property>();
-        props.put("question", stringProp("Clear, concise question to ask the user in the inline prompt dock"));
-        props.put("options", optionsArr);
-        props.put("allowFreeform", boolProp("Whether the user can also type a custom answer (default true)"));
-        return buildTool(
-                TOOL_ASK_USER,
-                "Ask the user a clarifying question via an interactive inline prompt dock and wait for their selection or answer.",
-                props,
-                Collections.singletonList("question")
-        );
+        return A2uiHostTools.buildAskUserTool();
     }
 
     private static Tool buildJobStartTool() {

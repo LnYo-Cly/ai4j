@@ -175,6 +175,7 @@ public class TuiBridgeService implements Closeable {
     private final DualScopeMemoryService dualScopeMemoryService;
     private final TurnCheckpointService turnCheckpointService;
     private final CliMcpConfigManager mcpConfigManager;
+    private final TuiA2uiBridge a2uiBridge;
     private volatile String activeMcpToolMode = "gateway";
     private volatile CliMcpRuntimeManager liveMcpRuntimeManager;
     private final CliUiEventBus uiEventBus = new CliUiEventBus();
@@ -320,36 +321,11 @@ public class TuiBridgeService implements Closeable {
         }
         this.harnessControlPlane = new HarnessControlPlaneService(
                 this.workspacePath,
-                new Supplier<String>() {
-                    @Override
-                    public String get() {
-                        synchronized (stateLock) {
-                            return activeSession == null ? null : activeSession.getSessionId();
-                        }
-                    }
-                },
-                new Supplier<String>() {
-                    @Override
-                    public String get() {
-                        synchronized (stateLock) {
-                            String m = currentOptions == null ? null : trimToNull(currentOptions.getModel());
-                            return m == null ? "ai4j-agent" : m;
-                        }
-                    }
-                },
-                new Runnable() {
-                    @Override
-                    public void run() {
-                        emitHarnessUpdated();
-                    }
-                }
+                () -> { synchronized (stateLock) { return activeSession == null ? null : activeSession.getSessionId(); } },
+                () -> { synchronized (stateLock) { String m = currentOptions == null ? null : trimToNull(currentOptions.getModel()); return m == null ? "ai4j-agent" : m; } },
+                this::emitHarnessUpdated
         );
-        this.haCliBridge = new HaCliBridgeAdapter(this.workspacePath, new Runnable() {
-            @Override
-            public void run() {
-                emitHarnessUpdated();
-            }
-        });
+        this.haCliBridge = new HaCliBridgeAdapter(this.workspacePath, this::emitHarnessUpdated);
         this.haCliBridge.warmAsync();
         this.harnessOrchestrator = new HarnessRuntimeOrchestrator(
                 this.workspacePath,
@@ -457,6 +433,10 @@ public class TuiBridgeService implements Closeable {
         this.turnCheckpointService = new TurnCheckpointService(this.workspacePath);
         this.interruptedTurnSnapshot = scanInterruptedTurnMarker(null);
         this.mcpConfigManager = new CliMcpConfigManager(this.workspacePath);
+        this.a2uiBridge = new TuiA2uiBridge(this.workspacePath, new TuiA2uiBridge.HostHooks() {
+            @Override public void emitEvent(String type, Map<String, Object> data) { TuiBridgeService.this.emitEvent(type, data); }
+            @Override public void emitToolPhaseUpdate(String callId, String phase, String msg) { TuiBridgeService.this.emitToolPhaseUpdate(callId, phase, msg); }
+        });
         this.teamTaskBoard = new TeamTaskBoardService(
                 this.workspacePath,
                 false,
@@ -3888,6 +3868,7 @@ public class TuiBridgeService implements Closeable {
                 trajectoryLedger.recordPrepDuration(prepMs);
                 stepStartMs.set(now);
                 firstDeltaMs.set(-1L);
+                a2uiBridge.onTurnStarted(turnId);
                 uiBridge.onTurnStarted(s, turnId, displayInput);
                 Map<String, Object> data = new LinkedHashMap<String, Object>();
                 data.put("sessionId", s == null ? null : s.getSessionId());
@@ -3928,6 +3909,10 @@ public class TuiBridgeService implements Closeable {
             @Override
             public void onAssistantDelta(ManagedCodingSession s, String turnId, Integer step, String delta) {
                 if (delta == null || delta.isEmpty()) {
+                    return;
+                }
+                delta = a2uiBridge.filterAssistantDelta(turnId, delta);
+                if (delta.isEmpty()) {
                     return;
                 }
                 long now = System.currentTimeMillis();
@@ -4025,6 +4010,9 @@ public class TuiBridgeService implements Closeable {
 
             @Override
             public void onTurnCompleted(ManagedCodingSession s, String turnId, String finalOutput, boolean cancelled) {
+                TuiA2uiBridge.TurnFinishResult a2uiFinish = a2uiBridge.finishTurn(turnId, finalOutput, cancelled);
+                if (!a2uiFinish.trailingProse.isEmpty()) stepTextBuffer.append(a2uiFinish.trailingProse);
+                finalOutput = a2uiFinish.cleanFinalOutput;
                 uiBridge.onTurnCompleted(s, turnId, finalOutput, cancelled);
                 long now = System.currentTimeMillis();
                 long durationMs = Math.max(0L, now - startMs);
@@ -4761,6 +4749,7 @@ public class TuiBridgeService implements Closeable {
             }
             computeContextTokensLocked();
         }
+        a2uiBridge.archiveActiveSurfaces("session_rewound");
         Map<String, Object> snapshot = buildSessionSnapshot();
         res.put("session", snapshot);
         emitEvent("session.rewound", res);
@@ -4826,6 +4815,7 @@ public class TuiBridgeService implements Closeable {
                 worktreeToolsExecutor,
                 opts
         );
+        a2uiBridge.archiveActiveSurfaces("session_forked");
         Map<String, Object> snapshot = buildSessionSnapshot();
         res.put("session", snapshot);
         emitSessionsUpdated();
@@ -5486,7 +5476,10 @@ public class TuiBridgeService implements Closeable {
         }
     }
 
+    TuiA2uiBridge getA2uiBridge() { return a2uiBridge; }
+
     private void cancelPendingQuestions(String fallbackAnswer) {
+        a2uiBridge.expirePendingBlockingSurfaces(fallbackAnswer);
         for (Map.Entry<String, PendingQuestion> entry : new ArrayList<Map.Entry<String, PendingQuestion>>(pendingQuestions.entrySet())) {
             PendingQuestion pending = pendingQuestions.remove(entry.getKey());
             if (pending != null) {
@@ -5811,6 +5804,11 @@ public class TuiBridgeService implements Closeable {
                 @Override
                 public String askUserQuestion(String callId, String question, List<String> options, boolean allowFreeform) throws Exception {
                     return TuiBridgeService.this.askUserQuestion(callId, question, options, allowFreeform);
+                }
+
+                @Override
+                public String askUserA2uiForm(String callId, io.github.lnyocly.ai4j.a2ui.protocol.A2uiEnvelope surface, String fallbackQuestion) throws Exception {
+                    return a2uiBridge.askUserA2uiForm(callId, activeTurnId, surface, fallbackQuestion);
                 }
 
                 @Override
@@ -6654,6 +6652,8 @@ public class TuiBridgeService implements Closeable {
     }
 
     private void closeSessionLocked() {
+        a2uiBridge.expirePendingBlockingSurfaces("Session closed");
+        a2uiBridge.archiveActiveSurfaces("session_closed");
         if (activeSession != null) {
             try {
                 activeSession.close();

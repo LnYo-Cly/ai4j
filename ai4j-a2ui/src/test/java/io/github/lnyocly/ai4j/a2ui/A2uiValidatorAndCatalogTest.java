@@ -1,0 +1,137 @@
+package io.github.lnyocly.ai4j.a2ui;
+
+import io.github.lnyocly.ai4j.a2ui.catalog.A2uiBasicCatalog;
+import io.github.lnyocly.ai4j.a2ui.catalog.A2uiCatalogRegistry;
+import io.github.lnyocly.ai4j.a2ui.catalog.A2uiValidator;
+import io.github.lnyocly.ai4j.a2ui.protocol.A2uiComponent;
+import io.github.lnyocly.ai4j.a2ui.protocol.A2uiEnvelope;
+import io.github.lnyocly.ai4j.a2ui.protocol.A2uiVersion;
+import org.junit.Assert;
+import org.junit.Test;
+
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+public class A2uiValidatorAndCatalogTest {
+
+    @Test
+    public void basicCatalogShouldDeclareAll18StandardPrimitivesAndStablePrompt() {
+        Assert.assertEquals(18, A2uiBasicCatalog.instance().getComponents().size());
+        A2uiCatalogRegistry registry = A2uiCatalogRegistry.withStudioDefaults();
+        String p1 = registry.buildStaticExpressPrompt(
+                Arrays.asList(A2uiVersion.BASIC_CATALOG_ID, A2uiVersion.STUDIO_CATALOG_ID));
+        String p2 = registry.buildStaticExpressPrompt(
+                Arrays.asList(A2uiVersion.BASIC_CATALOG_ID, A2uiVersion.STUDIO_CATALOG_ID));
+        Assert.assertEquals("Static Express prompt must be byte-identical for KV-cache stability", p1, p2);
+        Assert.assertTrue(p1.contains("RagCitationCard"));
+        Assert.assertTrue(p1.contains("ChoicePicker"));
+    }
+
+    @Test
+    public void shouldRejectUnknownComponentAndUnnegotiatedCatalog() {
+        A2uiCatalogRegistry registry = A2uiCatalogRegistry.withStudioDefaults();
+        A2uiValidator validator = new A2uiValidator(registry);
+
+        A2uiEnvelope unknownComp = A2uiEnvelope.createSurface(
+                "s1",
+                A2uiVersion.BASIC_CATALOG_ID,
+                Collections.singletonList(A2uiComponent.of("root", "RawHtmlScript")),
+                null
+        );
+        A2uiValidator.ValidationResult r1 = validator.validate(unknownComp);
+        Assert.assertFalse(r1.isValid());
+        Assert.assertEquals("UNKNOWN_COMPONENT", r1.getErrors().get(0).getCode());
+
+        // Studio component rejected when renderer only negotiated basic catalog
+        A2uiComponent studioWidget = A2uiComponent.of("root", "FormStatusBanner")
+                .withCatalogId(A2uiVersion.STUDIO_CATALOG_ID)
+                .prop("message", "ok");
+        A2uiEnvelope mixed = A2uiEnvelope.createSurface(
+                "s2", A2uiVersion.BASIC_CATALOG_ID, Collections.singletonList(studioWidget), null);
+        A2uiValidator.ValidationResult r2 = validator.validate(
+                mixed, Collections.singleton(A2uiVersion.BASIC_CATALOG_ID));
+        Assert.assertFalse(r2.isValid());
+        Assert.assertEquals("UNALLOWED_CATALOG", r2.getErrors().get(0).getCode());
+    }
+
+    @Test
+    public void shouldDetectComponentCyclesAndMissingChildren() {
+        A2uiValidator validator = new A2uiValidator(new A2uiCatalogRegistry());
+
+        A2uiComponent a = A2uiComponent.of("a", "Column").addChild("b");
+        A2uiComponent b = A2uiComponent.of("b", "Column").addChild("a");
+        A2uiEnvelope cycle = A2uiEnvelope.createSurface(
+                "s-cycle", A2uiVersion.BASIC_CATALOG_ID, Arrays.asList(a, b), null);
+        A2uiValidator.ValidationResult rCycle = validator.validate(cycle);
+        Assert.assertFalse(rCycle.isValid());
+        Assert.assertEquals("COMPONENT_CYCLE", rCycle.getErrors().get(0).getCode());
+
+        A2uiComponent dangling = A2uiComponent.of("root", "Card").withChild("missing_child");
+        A2uiEnvelope missing = A2uiEnvelope.createSurface(
+                "s-missing", A2uiVersion.BASIC_CATALOG_ID, Collections.singletonList(dangling), null);
+        A2uiValidator.ValidationResult rMissing = validator.validate(missing);
+        Assert.assertFalse(rMissing.isValid());
+        Assert.assertEquals("MISSING_CHILD_REFERENCE", rMissing.getErrors().get(0).getCode());
+    }
+
+    @Test
+    public void shouldBlockUnsafeUrlsAndEnforceBounds() {
+        A2uiValidator validator = new A2uiValidator(new A2uiCatalogRegistry(), 5, 3);
+
+        A2uiEnvelope xss = A2uiEnvelope.createSurface(
+                "s-xss",
+                A2uiVersion.BASIC_CATALOG_ID,
+                Collections.singletonList(A2uiComponent.of("img", "Image").prop("url", "javascript:alert(1)")),
+                null
+        );
+        Assert.assertFalse(validator.validate(xss).isValid());
+
+        A2uiEnvelope svgData = A2uiEnvelope.createSurface(
+                "s-svg",
+                A2uiVersion.BASIC_CATALOG_ID,
+                Collections.singletonList(A2uiComponent.of("img", "Image").prop("url", "data:image/svg+xml,<svg/>")),
+                null
+        );
+        Assert.assertFalse(validator.validate(svgData).isValid());
+
+        A2uiEnvelope safePng = A2uiEnvelope.createSurface(
+                "s-png",
+                A2uiVersion.BASIC_CATALOG_ID,
+                Collections.singletonList(A2uiComponent.of("img", "Image").prop("url", "data:image/png;base64,iVBORw0KGgo=")),
+                null
+        );
+        Assert.assertTrue(validator.validate(safePng).isValid());
+
+        A2uiValidator studioValidator = new A2uiValidator(A2uiCatalogRegistry.withStudioDefaults());
+        A2uiEnvelope unsafeSourceUri = A2uiEnvelope.createSurface(
+                "s-cit-xss",
+                A2uiVersion.STUDIO_CATALOG_ID,
+                Collections.singletonList(A2uiComponent.of("cit", "RagCitationCard")
+                        .prop("sourceTitle", "Doc")
+                        .prop("snippet", "text")
+                        .prop("sourceUri", "javascript:alert(1)")),
+                null
+        );
+        Assert.assertFalse("Unsafe sourceUri must be blocked server-side", studioValidator.validate(unsafeSourceUri).isValid());
+
+        Map<String, Object> deep = new LinkedHashMap<String, Object>();
+        Map<String, Object> l1 = new LinkedHashMap<String, Object>();
+        Map<String, Object> l2 = new LinkedHashMap<String, Object>();
+        Map<String, Object> l3 = new LinkedHashMap<String, Object>();
+        l3.put("leaf", "too-deep");
+        l2.put("l3", l3);
+        l1.put("l2", l2);
+        deep.put("l1", l1);
+        A2uiEnvelope deepEnv = A2uiEnvelope.createSurface(
+                "s-deep",
+                A2uiVersion.BASIC_CATALOG_ID,
+                Collections.singletonList(A2uiComponent.of("t", "Text").prop("text", "hi")),
+                deep
+        );
+        A2uiValidator.ValidationResult rDeep = validator.validate(deepEnv);
+        Assert.assertFalse(rDeep.isValid());
+        Assert.assertEquals("MAX_DATA_DEPTH_EXCEEDED", rDeep.getErrors().get(0).getCode());
+    }
+}
