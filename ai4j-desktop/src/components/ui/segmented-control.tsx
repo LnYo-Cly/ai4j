@@ -33,7 +33,7 @@ export function SegmentedControl<T extends string = string>({
       role="tablist"
       className={cn(
         fullWidth ? "grid w-full gap-1" : "inline-flex items-center",
-        "rounded-xl bg-zinc-100/90 p-0.5 dark:bg-[#101013] dark:ring-1 dark:ring-white/[0.06]",
+        "rounded-xl bg-[var(--ai4j-surface-2)] p-0.5 ring-1 ring-[var(--ai4j-border-subtle)]",
         className,
       )}
       style={fullWidth ? { gridTemplateColumns: `repeat(${options.length}, minmax(0, 1fr))` } : undefined}
@@ -56,8 +56,8 @@ export function SegmentedControl<T extends string = string>({
               size === "sm" && "px-2.5 py-1 text-[11.5px]",
               size === "md" && "px-3 py-1.5 text-[12px]",
               active
-                ? "bg-white font-medium text-zinc-900 shadow-2xs dark:bg-[#242429] dark:text-zinc-100 dark:ring-1 dark:ring-white/[0.08]"
-                : "text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200",
+                ? "bg-[var(--ai4j-surface-elevated)] font-medium text-[var(--ai4j-text-primary)] shadow-2xs ring-1 ring-[var(--ai4j-border-subtle)]"
+                : "text-[var(--ai4j-text-muted)] hover:text-[var(--ai4j-text-primary)]",
             )}
           >
             {Icon && <Icon className="h-3.5 w-3.5 shrink-0" />}

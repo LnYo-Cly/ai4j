@@ -10,22 +10,22 @@ const buttonVariants = cva(
         default:
           "bg-zinc-900 text-white hover:bg-zinc-800 dark:bg-zinc-200 dark:text-zinc-950 dark:hover:bg-white",
         primary:
-          "bg-blue-600 text-white hover:bg-blue-700 shadow-xs dark:bg-blue-600 dark:hover:bg-blue-500",
+          "bg-[var(--ai4j-accent)] text-[var(--ai4j-accent-fg)] hover:bg-[var(--ai4j-accent-hover)] shadow-xs",
         outline:
-          "border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 hover:text-zinc-900 dark:border-white/[0.09] dark:bg-[#1A1A1E] dark:text-zinc-200 dark:hover:border-white/[0.15] dark:hover:bg-[#222227] dark:hover:text-white",
+          "border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] text-[var(--ai4j-text-secondary)] hover:border-[var(--ai4j-border-strong)] hover:bg-[var(--ai4j-surface-2)] hover:text-[var(--ai4j-text-primary)]",
         secondary:
-          "bg-zinc-100 text-zinc-800 hover:bg-zinc-200/80 dark:bg-white/[0.07] dark:text-zinc-200 dark:hover:bg-white/[0.12]",
+          "bg-[var(--ai4j-alpha-soft)] text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-medium)] hover:text-[var(--ai4j-text-primary)]",
         ghost:
-          "text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-white/[0.07] dark:hover:text-zinc-100",
+          "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]",
         destructive:
-          "text-red-600 hover:bg-red-50 hover:text-red-700 dark:hover:text-red-300 dark:text-red-400 dark:hover:bg-red-500/12",
+          "text-rose-600 hover:bg-rose-50 hover:text-rose-700 dark:text-rose-400 dark:hover:bg-rose-500/12 dark:hover:text-rose-300",
       },
       size: {
-        default: "h-8 px-3",
-        sm: "h-7 px-2.5 text-xs",
+        default: "h-[var(--ai4j-control-h)] px-3",
+        sm: "h-[var(--ai4j-control-h-sm)] px-2.5 text-xs",
         lg: "h-9 px-4",
-        icon: "h-8 w-8 p-0",
-        "icon-sm": "h-7 w-7 p-0",
+        icon: "h-[var(--ai4j-control-h)] w-[var(--ai4j-control-h)] p-0",
+        "icon-sm": "h-[var(--ai4j-control-h-sm)] w-[var(--ai4j-control-h-sm)] p-0",
       },
     },
     defaultVariants: {

@@ -91,7 +91,7 @@ export function GroupedTable<T>({
       <div
         ref={containerRef}
         className={cn(
-          "rounded-xl border border-zinc-200/80 bg-white px-4 py-8 text-center text-[12.5px] text-zinc-400 dark:border-zinc-800 dark:bg-[#161619]",
+          "rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] px-4 py-8 text-center text-[12.5px] text-[var(--ai4j-text-muted)]",
           className,
         )}
       >
@@ -104,7 +104,7 @@ export function GroupedTable<T>({
     <div
       ref={containerRef}
       className={cn(
-        "overflow-hidden rounded-xl border border-zinc-200/80 bg-white dark:border-zinc-800/85 dark:bg-[#161619]",
+        "overflow-hidden rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)]",
         className,
       )}
     >
@@ -130,7 +130,7 @@ export function GroupedTable<T>({
                 }))
               }
               className={cn(
-                "flex w-full items-center justify-between gap-2 bg-[#F7F8FA]/95 text-left transition-colors hover:bg-zinc-100/90 dark:bg-[#18181C] dark:hover:bg-zinc-800/60 cursor-pointer",
+                "flex w-full items-center justify-between gap-2 bg-[var(--ai4j-surface-1)] text-left transition-colors hover:bg-[var(--ai4j-surface-2)] cursor-pointer",
                 compact ? "px-2.5 py-1.5" : "px-3.5 py-2",
               )}
             >

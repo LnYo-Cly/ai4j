@@ -34,7 +34,7 @@ export function DialogContent({
       <DialogOverlay />
       <DialogPrimitive.Content
         className={cn(
-          "fixed top-1/2 left-1/2 z-[105] w-[calc(100vw-32px)] max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-zinc-200/90 bg-white p-5 text-zinc-900 shadow-[0_24px_64px_rgba(15,23,42,0.22)] outline-none dark:border-white/[0.09] dark:bg-[#1B1B1F] dark:text-zinc-100 dark:shadow-[0_24px_64px_rgba(0,0,0,0.65)]",
+          "fixed top-1/2 left-1/2 z-[105] w-[calc(100vw-32px)] max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] p-5 text-[var(--ai4j-text-primary)] shadow-[var(--ai4j-shadow-lg)] outline-none",
           "ai4j-dialog-anim",
           className,
         )}

@@ -16,7 +16,7 @@ const EN_SETTINGS_SCHEMA: Record<string, SectionI18n> = {
     title: "General & Interface",
     description: "Appearance, reasoning collapse density, and workspace layout",
     fields: {
-      theme: { label: "Theme", description: "Choose light or dark interface style" },
+      theme: { label: "Theme", description: "Choose light, dark, or follow system interface style" },
       chatProcessMode: {
         label: "Process Collapse Density",
         description: "Control how tool calls and thinking blocks display in chat",
@@ -30,6 +30,11 @@ const EN_SETTINGS_SCHEMA: Record<string, SectionI18n> = {
         description: "Automatically expand the right files/preview/tasks dock on session open",
       },
     },
+  },
+  appearance: {
+    title: "Appearance & Themes",
+    description: "Independent Desktop GUI and Terminal TUI skins, parametric palettes, and theme import/export",
+    fields: {},
   },
   agent: {
     title: "Agent & Context",

@@ -527,10 +527,11 @@ export function LeftSidebar({
   // ---- UNIFIED SINGLE-DOM ANIMATED SIDEBAR (smooth custom width <-> collapsed rail, zero lag during drag) ----
   return (
     <aside
+      data-window-chrome="true"
       data-collapsed={!open ? "true" : "false"}
       style={{ width: open ? width : collapsedWidth }}
       className={cn(
-        "flex h-full shrink-0 flex-col overflow-hidden border-r border-zinc-200/75 bg-[#F7F8FA] dark:border-zinc-800/80 dark:bg-[#111113]",
+        "flex h-full shrink-0 flex-col overflow-hidden border-r border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)]",
         !dragging && "transition-[width] duration-200 ease-out",
       )}
     >
@@ -632,8 +633,8 @@ export function LeftSidebar({
       {/* Global Navigation */}
       <nav
         className={cn(
-          "shrink-0 space-y-0.5 pb-2.5",
-          open ? "px-2.5" : "flex flex-1 flex-col items-center gap-1 px-2 pt-1.5",
+          "shrink-0 space-y-0.5 pb-[var(--ai4j-space-sm)]",
+          open ? "px-[var(--ai4j-space-sm)]" : "flex flex-1 flex-col items-center gap-1 px-2 pt-1.5",
         )}
       >
         <Tip content={t("sidebar.harnessControl")} side="right" disabled={open}>
@@ -641,8 +642,8 @@ export function LeftSidebar({
             type="button"
             onClick={() => onSelectNav("harness")}
             className={cn(
-              "relative flex items-center overflow-hidden rounded-xl text-[13px] transition-colors active:scale-[0.98] cursor-pointer",
-              open ? "h-8 w-full gap-2.5 px-2.5" : "h-9 w-9 justify-center",
+              "relative flex items-center overflow-hidden rounded-xl text-[length:var(--ai4j-font-size-body)] transition-colors active:scale-[0.98] cursor-pointer",
+              open ? "h-[var(--ai4j-control-h)] w-full gap-2.5 px-2.5" : "h-9 w-9 justify-center",
               navPage === "harness"
                 ? "bg-zinc-200/80 font-medium text-zinc-900 dark:bg-zinc-800/90 dark:text-zinc-100"
                 : "text-zinc-600 hover:bg-zinc-200/50 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800/55 dark:hover:text-zinc-100",
@@ -675,8 +676,8 @@ export function LeftSidebar({
             type="button"
             onClick={() => onSelectNav("memory")}
             className={cn(
-              "relative flex items-center overflow-hidden rounded-xl text-[13px] transition-colors active:scale-[0.98] cursor-pointer",
-              open ? "h-8 w-full gap-2.5 px-2.5" : "h-9 w-9 justify-center",
+              "relative flex items-center overflow-hidden rounded-xl text-[length:var(--ai4j-font-size-body)] transition-colors active:scale-[0.98] cursor-pointer",
+              open ? "h-[var(--ai4j-control-h)] w-full gap-2.5 px-2.5" : "h-9 w-9 justify-center",
               navPage === "memory"
                 ? "bg-zinc-200/80 font-medium text-zinc-900 dark:bg-zinc-800/90 dark:text-zinc-100"
                 : "text-zinc-600 hover:bg-zinc-200/50 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800/55 dark:hover:text-zinc-100",
@@ -700,8 +701,8 @@ export function LeftSidebar({
             type="button"
             onClick={() => onSelectNav("plugins")}
             className={cn(
-              "relative flex items-center overflow-hidden rounded-xl text-[13px] transition-colors active:scale-[0.98] cursor-pointer",
-              open ? "h-8 w-full gap-2.5 px-2.5" : "h-9 w-9 justify-center",
+              "relative flex items-center overflow-hidden rounded-xl text-[length:var(--ai4j-font-size-body)] transition-colors active:scale-[0.98] cursor-pointer",
+              open ? "h-[var(--ai4j-control-h)] w-full gap-2.5 px-2.5" : "h-9 w-9 justify-center",
               navPage === "plugins"
                 ? "bg-zinc-200/80 font-medium text-zinc-900 dark:bg-zinc-800/90 dark:text-zinc-100"
                 : "text-zinc-600 hover:bg-zinc-200/50 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800/55 dark:hover:text-zinc-100",
@@ -748,7 +749,7 @@ export function LeftSidebar({
               type="button"
               onClick={() => onSelectNav(`plugin:${panel.key}`)}
               className={cn(
-                "flex h-8 w-full items-center gap-2.5 overflow-hidden rounded-xl px-2.5 text-[13px] transition-colors cursor-pointer",
+                "flex h-[var(--ai4j-control-h)] w-full items-center gap-2.5 overflow-hidden rounded-xl px-2.5 text-[length:var(--ai4j-font-size-body)] transition-colors cursor-pointer",
                 navPage === `plugin:${panel.key}`
                   ? "bg-zinc-200/80 font-medium text-zinc-900 dark:bg-zinc-800/90 dark:text-zinc-100"
                   : "text-zinc-600 hover:bg-zinc-200/50 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800/55 dark:hover:text-zinc-100",
@@ -766,7 +767,7 @@ export function LeftSidebar({
               <button
                 type="button"
                 className={cn(
-                  "flex h-8 w-full items-center gap-2.5 overflow-hidden rounded-xl px-2.5 text-[13px] transition-colors cursor-pointer",
+                  "flex h-[var(--ai4j-control-h)] w-full items-center gap-2.5 overflow-hidden rounded-xl px-2.5 text-[length:var(--ai4j-font-size-body)] transition-colors cursor-pointer",
                   navPage === "models" || (navPage === "workbench" && workbenchTab === "stats")
                     ? "bg-zinc-200/65 font-medium text-zinc-900 dark:bg-zinc-800/80 dark:text-zinc-100"
                     : "text-zinc-500 hover:bg-zinc-200/50 hover:text-zinc-900 dark:hover:text-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800/55",
@@ -798,9 +799,9 @@ export function LeftSidebar({
       {open && (
         <div className="flex min-h-0 flex-1 flex-col border-t border-zinc-200/70 pt-2.5 dark:border-zinc-800/80">
           {/* Section Header */}
-          <div className="flex items-center justify-between gap-1 px-3 pb-1.5">
+          <div className="flex items-center justify-between gap-1 px-[var(--ai4j-space-md)] pb-1.5">
             {searchOpen ? (
-              <div className="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-zinc-300/90 bg-white px-2 dark:border-zinc-700 dark:bg-zinc-900">
+              <div className="flex h-[var(--ai4j-control-h-sm)] min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-zinc-300/90 bg-white px-2 dark:border-zinc-700 dark:bg-zinc-900">
                 <Search className="h-3 w-3 shrink-0 text-zinc-400" />
                 <input
                   ref={searchInputRef}

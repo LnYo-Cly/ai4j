@@ -489,9 +489,10 @@ export function RightDockPanel({
 
   return (
     <aside
+      data-window-chrome="true"
       style={{ width: isNarrowOverlay ? Math.min(width, Math.max(320, window.innerWidth - 48)) : width }}
       className={cn(
-        "flex h-full shrink-0 flex-col border-l border-zinc-200/80 bg-[#FCFCFD] dark:border-zinc-800/85 dark:bg-[#0B0B0D]",
+        "flex h-full shrink-0 flex-col border-l border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)]",
         isNarrowOverlay
           ? "fixed inset-y-0 right-0 z-40 shadow-[0_0_48px_rgba(15,23,42,0.18)] dark:shadow-[0_0_48px_rgba(0,0,0,0.65)]"
           : "relative",
@@ -510,7 +511,7 @@ export function RightDockPanel({
       />
 
       {/* Product-Grade Header (Antigravity / Codex / Claude Desktop Style — zero 7-tab clutter) */}
-      <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-zinc-200/80 bg-white px-2.5 dark:border-zinc-800/85 dark:bg-[#0C0C0E]">
+      <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2.5">
         {activeFileTab ? (
           <div className="ai4j-scroll-fade-x flex min-w-0 flex-1 items-center gap-1 overflow-x-auto pr-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             <Tip content={t("dock.backToList")}>

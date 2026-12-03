@@ -61,7 +61,8 @@ import {
   type TodoItem,
   type ToolCallItem,
 } from "./data/demoSession.js"
-import { BUILTIN_THEMES, buildSyntaxStyle } from "./theme/themes.js"
+import { createTuiAppearanceController } from "./theme/appearanceState.js"
+import { buildSyntaxStyle } from "./theme/themes.js"
 import { copyTextToClipboard, getLatestAssistantText, type CopyClipboardResult } from "./utils/clipboard.js"
 
 function nowHHMM(): string {
@@ -188,7 +189,6 @@ export function App(props: AppProps = {}) {
   const dims = useTerminalDimensions()
   const isDemo = () => Boolean(props.demoMode || !props.client)
 
-  const [themeIndex, setThemeIndex] = createSignal(0)
   const [mode, setMode] = createSignal<AgentMode>("standard")
   const [planMode, setPlanMode] = createSignal(false)
   const [activeGoalTitle, setActiveGoalTitle] = createSignal<string | null>(null)
@@ -296,7 +296,8 @@ export function App(props: AppProps = {}) {
   )
   const [reconnectingLabel, setReconnectingLabel] = createSignal<string | null>(null)
 
-  const theme = createMemo(() => BUILTIN_THEMES[themeIndex() % BUILTIN_THEMES.length])
+  const appearanceCtrl = createTuiAppearanceController({ client: props.client, showToast })
+  const theme = appearanceCtrl.theme
   const syntaxStyle = createMemo(() => buildSyntaxStyle(theme(), renderer))
   const showSidebar = createMemo(() => sidebarPref() && dims().width >= 106)
   const contextPercent = createMemo(() =>
@@ -587,6 +588,7 @@ export function App(props: AppProps = {}) {
     if (init.config) setCurrentConfig(init.config)
     if (Array.isArray(init.presets) && init.presets.length > 0) setPresets(init.presets)
     if (init.session) applySessionSnapshot(init.session)
+    appearanceCtrl.hydrateFromSettings()
     refreshSkills()
     refreshRecentSessions()
 
@@ -877,6 +879,7 @@ export function App(props: AppProps = {}) {
         applyPluginsPayload(d as unknown as PluginsPayload)
         break
       }
+      case "settings.updated": appearanceCtrl.handleSettingsUpdated(d); break
       case "trajectory.entry": {
         const entry = ((d.entry as TrajectoryEntryItem | undefined) ??
           (d.id ? (d as unknown as TrajectoryEntryItem) : null))
@@ -986,10 +989,7 @@ export function App(props: AppProps = {}) {
       })
   })
 
-  const cycleTheme = () => {
-    setThemeIndex((i) => (i + 1) % BUILTIN_THEMES.length)
-    showToast(`Theme: ${BUILTIN_THEMES[themeIndex() % BUILTIN_THEMES.length].label}`, "info")
-  }
+  const cycleTheme = appearanceCtrl.cycleTheme
 
   const setAgentMode = (next: AgentMode) => {
     setMode(next)
@@ -1441,8 +1441,8 @@ export function App(props: AppProps = {}) {
 
   const handleSubmit = (raw: string) => {
     const cmd = raw.trim().toLowerCase()
-    if (cmd === "/theme") {
-      cycleTheme()
+    if (cmd === "/theme" || cmd.startsWith("/theme ")) {
+      appearanceCtrl.handleThemeCommand(raw)
       return
     }
     if (cmd === "/mode") {

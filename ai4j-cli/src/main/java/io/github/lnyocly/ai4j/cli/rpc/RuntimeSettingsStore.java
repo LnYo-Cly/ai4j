@@ -52,11 +52,13 @@ final class RuntimeSettingsStore {
 
     private void initDefaultsLocked() {
         Map<String, Object> general = new LinkedHashMap<String, Object>();
-        general.put("theme", "light"); // light | dark | system
+        general.put("theme", AppearanceSettingsSupport.DEFAULT_GUI_MODE); // light | dark | system
         general.put("chatProcessMode", "concise"); // concise | standard | detailed | expanded
         general.put("transcriptWidthPercent", Integer.valueOf(64));
         general.put("autoOpenRightbar", Boolean.FALSE);
         values.put("general", general);
+
+        values.put("appearance", AppearanceSettingsSupport.createDefaultAppearance());
 
         Map<String, Object> agent = new LinkedHashMap<String, Object>();
         agent.put("defaultPreset", "standard"); // standard | harness | ptc | minimal | creator
@@ -139,6 +141,11 @@ final class RuntimeSettingsStore {
                 ObjectNode data = root.has("values") && root.get("values").isObject()
                         ? (ObjectNode) root.get("values")
                         : root;
+                boolean diskHasAppearanceGuiMode = data.has("appearance")
+                        && data.get("appearance").isObject()
+                        && data.get("appearance").has("gui")
+                        && data.get("appearance").get("gui").isObject()
+                        && data.get("appearance").get("gui").has("mode");
                 Iterator<Map.Entry<String, JsonNode>> it = data.fields();
                 while (it.hasNext()) {
                     Map.Entry<String, JsonNode> e = it.next();
@@ -148,13 +155,16 @@ final class RuntimeSettingsStore {
                     Map<String, Object> parsed = CliJson.toPlainMap(e.getValue());
                     if (parsed != null) {
                         Map<String, Object> existing = values.get(e.getKey());
-                        if (existing != null) {
+                        if ("appearance".equals(e.getKey()) && existing != null) {
+                            AppearanceSettingsSupport.mergePatch(existing, parsed);
+                        } else if (existing != null) {
                             existing.putAll(parsed);
                         } else {
                             values.put(e.getKey(), new LinkedHashMap<String, Object>(parsed));
                         }
                     }
                 }
+                syncAppearanceAndGeneralThemeLocked(!diskHasAppearanceGuiMode);
                 normalizeAgentSectionLocked(values.get("agent"), null);
                 syncWebAliasesLocked(data.has("webSearch") ? "webSearch" : "web");
                 Map<String, Object> shellSec = values.get("shell");
@@ -208,13 +218,26 @@ final class RuntimeSettingsStore {
                 values.put(ns, section);
             }
             if (patch != null) {
-                for (Map.Entry<String, Object> e : patch.entrySet()) {
-                    if (e.getKey() != null) {
-                        section.put(e.getKey(), e.getValue());
+                if ("appearance".equals(ns)) {
+                    AppearanceSettingsSupport.mergePatch(section, patch);
+                } else {
+                    for (Map.Entry<String, Object> e : patch.entrySet()) {
+                        if (e.getKey() != null) {
+                            section.put(e.getKey(), AppearanceSettingsSupport.deepCopy(e.getValue()));
+                        }
                     }
                 }
             }
-            if ("agent".equals(ns)) {
+            if ("appearance".equals(ns)) {
+                syncAppearanceAndGeneralThemeLocked(false);
+            } else if ("general".equals(ns)) {
+                boolean patchHasTheme = patch != null && patch.containsKey("theme");
+                if (patchHasTheme) {
+                    section.put("theme", AppearanceSettingsSupport.normalizeMode(
+                            section.get("theme"), AppearanceSettingsSupport.DEFAULT_GUI_MODE));
+                    syncAppearanceAndGeneralThemeLocked(true);
+                }
+            } else if ("agent".equals(ns)) {
                 normalizeAgentSectionLocked(section, patch);
             } else if ("web".equals(ns) || "webSearch".equals(ns)) {
                 syncWebAliasesLocked(ns);
@@ -228,7 +251,7 @@ final class RuntimeSettingsStore {
             Map<String, Object> out = new LinkedHashMap<String, Object>();
             out.put("namespace", ns);
             out.put("revision", Long.valueOf(revision));
-            out.put("section", new LinkedHashMap<String, Object>(section));
+            out.put("section", AppearanceSettingsSupport.deepCopy(section));
             return out;
         }
     }
@@ -561,10 +584,28 @@ final class RuntimeSettingsStore {
         }
     }
 
+    private void syncAppearanceAndGeneralThemeLocked(boolean preferGeneralTheme) {
+        Map<String, Object> general = values.get("general");
+        if (general == null) {
+            general = new LinkedHashMap<String, Object>();
+            values.put("general", general);
+        }
+        Map<String, Object> appearance = values.get("appearance");
+        if (appearance == null) {
+            appearance = AppearanceSettingsSupport.createDefaultAppearance();
+            values.put("appearance", appearance);
+        }
+        Object rawLegacyTheme = general.get("theme");
+        String legacyTheme = rawLegacyTheme == null ? null : String.valueOf(rawLegacyTheme);
+        AppearanceSettingsSupport.normalizeAppearanceSection(appearance, legacyTheme, preferGeneralTheme);
+        general.put("theme", AppearanceSettingsSupport.extractGuiMode(appearance));
+    }
+
+    @SuppressWarnings("unchecked")
     private Map<String, Object> deepCopyValuesLocked() {
         Map<String, Object> copy = new LinkedHashMap<String, Object>();
         for (Map.Entry<String, Map<String, Object>> e : values.entrySet()) {
-            copy.put(e.getKey(), new LinkedHashMap<String, Object>(e.getValue()));
+            copy.put(e.getKey(), (Map<String, Object>) AppearanceSettingsSupport.deepCopy(e.getValue()));
         }
         return copy;
     }
@@ -573,12 +614,15 @@ final class RuntimeSettingsStore {
         List<Map<String, Object>> sections = new ArrayList<Map<String, Object>>();
 
         sections.add(section("general", "通用与界面", "外观、过程折叠密度与工作区布局", "sliders", 10, Arrays.asList(
-                selectField("theme", "主题", "选择浅色或深色界面风格", Arrays.asList("light", "dark")),
+                selectField("theme", "主题", "选择浅色、深色或跟随系统界面风格", Arrays.asList("light", "dark", "system")),
                 selectField("chatProcessMode", "过程折叠模式", "控制对话流中工具调用与思考的展示密度",
                         Arrays.asList("concise", "standard", "detailed", "expanded")),
                 numberField("transcriptWidthPercent", "对话栏宽度 (%)", "居中阅读区域宽度比例（50–90）", 50, 90),
                 boolField("autoOpenRightbar", "默认展开右侧工作区", "打开会话时自动展开文件/预览/任务 Dock")
         )));
+
+        sections.add(section("appearance", "外观与皮肤", "桌面端 GUI 与终端 TUI 独立外观、参数化皮肤与主题导入导出", "palette", 12,
+                Collections.<Map<String, Object>>emptyList()));
 
         sections.add(section("agent", "Agent 与上下文", "默认预设、大输出自动裁剪、上下文压缩与自动重试重连", "bot", 20, Arrays.asList(
                 selectField("defaultPreset", "默认预设", "新建会话时的默认 Agent 预设",

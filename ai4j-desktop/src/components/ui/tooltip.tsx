@@ -16,7 +16,7 @@ export function TooltipContent({
       <TooltipPrimitive.Content
         sideOffset={sideOffset}
         className={cn(
-          "z-[120] max-w-[260px] rounded-lg border border-zinc-200/90 bg-zinc-900 px-2.5 py-1.5 text-[11.5px] font-medium leading-snug text-zinc-50 shadow-lg select-none dark:border-white/[0.1] dark:bg-[#222226] dark:text-zinc-100 dark:shadow-[0_8px_24px_rgba(0,0,0,0.55)]",
+          "z-[120] max-w-[260px] rounded-lg border border-[var(--ai4j-border-default)] bg-zinc-900 px-2.5 py-1.5 text-[11.5px] font-medium leading-snug text-zinc-50 shadow-lg select-none dark:bg-[var(--ai4j-surface-3)] dark:text-[var(--ai4j-text-primary)]",
           "ai4j-popover-anim",
           className,
         )}

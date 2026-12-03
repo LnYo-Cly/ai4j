@@ -9,12 +9,57 @@
     <meta name="apple-mobile-web-app-title" content="AI4J Studio" />
     <meta name="theme-color" content="#0C0C0E" />
     <title>AI4J Studio</title>
+    <script>
+      !(function () {
+        try {
+          var root = document.documentElement;
+          var raw = localStorage.getItem("ai4j-desktop-appearance-boot");
+          var boot = raw ? JSON.parse(raw) : null;
+          var mode = (boot && boot.mode) || localStorage.getItem("ai4j-desktop-theme") || "light";
+          var prefersDark =
+            typeof window.matchMedia === "function" &&
+            window.matchMedia("(prefers-color-scheme: dark)").matches;
+          var resolved =
+            mode === "system"
+              ? prefersDark
+                ? "dark"
+                : "light"
+              : mode === "dark"
+                ? "dark"
+                : "light";
+          root.classList.toggle("dark", resolved === "dark");
+          root.dataset.mode = resolved;
+          root.dataset.modePref = mode;
+          root.dataset.density = boot && boot.density === "comfortable" ? "comfortable" : "compact";
+          root.dataset.reduceMotion = boot && boot.reduceMotion ? "true" : "false";
+          root.dataset.windowActive = "true";
+          root.style.colorScheme = resolved;
+          var canReuseBootColors = Boolean(boot && boot.resolvedMode === resolved);
+          var bg =
+            canReuseBootColors && typeof boot.bg === "string" && /^#[0-9a-fA-F]{6}$/.test(boot.bg)
+              ? boot.bg
+              : resolved === "dark"
+                ? "#0c0c0e"
+                : "#ffffff";
+          var fg =
+            canReuseBootColors && typeof boot.fg === "string" && /^#[0-9a-fA-F]{6}$/.test(boot.fg)
+              ? boot.fg
+              : resolved === "dark"
+                ? "#f4f4f5"
+                : "#111113";
+          root.style.setProperty("--ai4j-surface-0", bg);
+          root.style.setProperty("--ai4j-text-primary", fg);
+          root.style.backgroundColor = bg;
+          root.style.color = fg;
+        } catch (e) {}
+      })();
+    </script>
     <link rel="manifest" href="/manifest.json" />
     <link rel="icon" type="image/svg+xml" href="/logo.svg" />
     <link rel="alternate icon" href="/favicon.ico" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
   </head>
-  <body class="bg-white text-zinc-900 antialiased selection:bg-blue-100 selection:text-blue-900 dark:bg-[#0D1017] dark:text-zinc-100">
+  <body class="bg-[var(--ai4j-surface-0)] text-[var(--ai4j-text-primary)] antialiased selection:bg-[var(--ai4j-accent-soft)] selection:text-[var(--ai4j-text-primary)]">
     <div id="root"></div>
     <script type="module" src="/src/index.tsx"></script>
   </body>

@@ -178,6 +178,8 @@ import {
 const CreateWorkspaceModal = lazy(() =>
   import("@/components/CreateWorkspaceModal").then((m) => ({ default: m.CreateWorkspaceModal })),
 )
+import { useAppearance } from "@/hooks/useAppearance"
+import { buildGuiModeChangePatch } from "@/lib/themeEngine"
 import { useTrayCheckUpdateListener } from "@/components/settings/AboutUpdatesPanel"
 const HarnessView = lazy(() => import("@/components/HarnessView").then((m) => ({ default: m.HarnessView })))
 const MemoryView = lazy(() => import("@/components/MemoryView").then((m) => ({ default: m.MemoryView })))
@@ -268,14 +270,6 @@ export default function App() {
   }
   const client = clientRef.current
 
-  const [theme, setTheme] = useState<"light" | "dark">(() => {
-    try {
-      const saved = localStorage.getItem("ai4j-desktop-theme")
-      return saved === "dark" ? "dark" : "light"
-    } catch {
-      return "light"
-    }
-  })
   const [sidebarOpen, setSidebarOpen] = useState(() =>
     typeof window === "undefined" ? true : window.innerWidth >= 860,
   )
@@ -459,6 +453,7 @@ export default function App() {
   } | null>(null)
   const [config, setConfig] = useState<ProviderConfigSnapshot | null>(null)
   const [settings, setSettings] = useState<SettingsSnapshot | null>(null)
+  const { appearance, resolvedMode: theme, setLocalGuiMode } = useAppearance(settings)
   const [webConfig, setWebConfig] = useState<WebConfigSnapshot | null>(null)
   const [webSearchSaving, setWebSearchSaving] = useState(false)
   const [jobs, setJobs] = useState<JobsSnapshot>({ jobs: [], runningCount: 0, totalCount: 0 })
@@ -666,17 +661,6 @@ export default function App() {
       prevScrollHeightRef.current = null
     }
   }, [visibleTurnsWindow])
-
-  useEffect(() => {
-    const root = document.documentElement
-    if (theme === "dark") root.classList.add("dark")
-    else root.classList.remove("dark")
-    try {
-      localStorage.setItem("ai4j-desktop-theme", theme)
-    } catch {
-      // ignore storage quota errors
-    }
-  }, [theme])
 
   const showToast = useCallback((msg: string) => {
     sonnerToast(msg, { duration: 2800 })
@@ -1549,8 +1533,6 @@ export default function App() {
         case "settings.updated": {
           const nextSettings = data as unknown as SettingsSnapshot
           setSettings(nextSettings)
-          const t = nextSettings?.values?.general?.theme
-          if (t === "dark" || t === "light") setTheme(t)
           break
         }
         case "deliverable.presented": {
@@ -2994,8 +2976,6 @@ export default function App() {
       if (!connected) return
       const updated = await client.updateSettings(namespace, patch)
       setSettings(updated)
-      const t = updated.values?.general?.theme
-      if (t === "dark" || t === "light") setTheme(t)
     },
     [client, connected],
   )
@@ -3025,25 +3005,26 @@ export default function App() {
   )
 
   const handleToggleTheme = useCallback(() => {
-    setTheme((prev) => {
-      const next = prev === "light" ? "dark" : "light"
-      setSettings((cur) =>
-        cur
-          ? {
-              ...cur,
-              values: {
-                ...cur.values,
-                general: { ...(cur.values.general ?? {}), theme: next },
-              },
-            }
-          : cur,
-      )
-      if (connected) {
-        void client.updateSettings("general", { theme: next }).then(setSettings).catch(() => {})
+    const next = theme === "light" ? "dark" : "light"
+    const guiPatch = buildGuiModeChangePatch(appearance, next, next === "dark")
+    setLocalGuiMode(next)
+    setSettings((cur) => {
+      if (!cur) return cur
+      const curApp = (cur.values.appearance ?? {}) as Record<string, unknown>
+      const curGui = (curApp.gui && typeof curApp.gui === "object" ? curApp.gui : {}) as Record<string, unknown>
+      return {
+        ...cur,
+        values: {
+          ...cur.values,
+          general: { ...(cur.values.general ?? {}), theme: next },
+          appearance: { ...curApp, gui: { ...curGui, ...guiPatch } },
+        },
       }
-      return next
     })
-  }, [client, connected])
+    if (connected) {
+      void client.updateSettings("appearance", { gui: guiPatch }).then(setSettings).catch(() => {})
+    }
+  }, [appearance, client, connected, setLocalGuiMode, theme])
 
   const handleDeleteSession = async (sessionId: string) => {
     if (!connected) return
@@ -4130,7 +4111,7 @@ export default function App() {
         }
       }}
       className={cn(
-        "relative w-full rounded-2xl border bg-white px-3.5 pt-3 pb-2.5 shadow-[0_2px_16px_rgba(15,23,42,0.05)] transition-all focus-within:border-blue-400/75 focus-within:ring-4 focus-within:ring-blue-500/8 dark:bg-[#161619] dark:shadow-none",
+        "relative w-full rounded-2xl border bg-[var(--ai4j-surface-elevated)] px-3.5 pt-3 pb-2.5 shadow-[0_2px_16px_rgba(15,23,42,0.05)] transition-all focus-within:border-[var(--ai4j-accent)] focus-within:ring-4 focus-within:ring-[var(--ai4j-accent-soft)] dark:shadow-none",
         isDragOverComposer
           ? "border-blue-500 bg-blue-50/35 ring-4 ring-blue-500/20 dark:border-blue-400 dark:bg-blue-500/10"
           : "border-zinc-200/90 dark:border-zinc-800",
@@ -4600,16 +4581,16 @@ export default function App() {
       props={sharedSlotProps}
       onDisablePlugin={handleDisablePlugin}
     >
-    <div className="relative flex h-[100dvh] w-screen overflow-hidden bg-white text-zinc-900 dark:bg-[#0C0C0E] dark:text-zinc-100">
+    <div className="relative flex h-[100dvh] w-screen overflow-hidden bg-[var(--ai4j-surface-0)] text-[var(--ai4j-text-primary)]">
       {/* FULL-SCREEN INITIAL LAUNCH SPLASH (first cold boot only; never blocks workspace switching) */}
       {appBooting && (
         <div
           role="status"
           aria-live="polite"
-          className="fixed inset-0 z-[100] flex flex-col items-center justify-center bg-white/98 backdrop-blur-xs transition-opacity dark:bg-[#0C0C0E]/98"
+          className="fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[var(--ai4j-surface-overlay)] backdrop-blur-xs transition-opacity"
         >
           <div className="flex flex-col items-center gap-4">
-            <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-zinc-200/85 bg-[#FAFAFB] shadow-xs dark:border-zinc-800 dark:bg-[#161619]">
+            <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] shadow-xs">
               <BrandMark className="h-8 w-8 animate-pulse" />
             </div>
             <div className="flex flex-col items-center gap-1.5">
@@ -4659,7 +4640,7 @@ export default function App() {
       )}
 
       {/* MAIN WORKBENCH */}
-      <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-white dark:bg-[#0C0C0E]">
+      <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--ai4j-surface-0)]">
         {/* Non-blocking subtle top progress bar when switching workspaces */}
         {switchingWorkspacePath && (
           <div
