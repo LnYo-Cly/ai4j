@@ -64,6 +64,7 @@ final class TuiA2uiBridge {
     private final Map<String, String> surfaceCallIds = new ConcurrentHashMap<String, String>();
     private final java.util.concurrent.atomic.AtomicInteger turnSequence = new java.util.concurrent.atomic.AtomicInteger(0);
     private final Object streamLock = new Object();
+    private volatile boolean enabled = true;
     private TurnCompilerState activeTurnCompiler;
 
     TuiA2uiBridge(Path workspacePath, HostHooks hooks) {
@@ -87,9 +88,35 @@ final class TuiA2uiBridge {
         return dispatcher;
     }
 
-    /** Fixed immutable KV-cache-safe static prompt appendix (D1). */
+    boolean isEnabled() {
+        return enabled;
+    }
+
+    /**
+     * Toggles A2UI prompt injection and streaming compilation at runtime (controlled from Settings).
+     * Disabling archives any active inline surfaces cleanly (D3).
+     */
+    void setEnabled(boolean enabled) {
+        this.enabled = enabled;
+        if (!enabled) {
+            synchronized (streamLock) {
+                activeTurnCompiler = null;
+            }
+            archiveActiveSurfaces("a2ui_disabled");
+        }
+    }
+
+    /** Fixed immutable KV-cache-safe static prompt appendix including Studio RPC &amp; tool boundaries (D1). */
     String buildStaticExpressPrompt() {
-        return catalogRegistry.buildStaticExpressPrompt(catalogRegistry.registeredCatalogIds());
+        String base = catalogRegistry.buildStaticExpressPrompt(catalogRegistry.registeredCatalogIds());
+        String studioAddendum = "<studio_a2ui_rules>\n"
+                + "- Blocking multi-field input before continuing: call `ask_user(question, fields=[...])`; the host renders an interactive form automatically.\n"
+                + "- Non-blocking visual summaries, metrics, citations, or follow-up actions alongside your reply: emit an inline `<a2ui>...</a2ui>` block.\n"
+                + "- Read-only Studio RPCs callable via `@call(name, ..., mode=\"rpc\")`: "
+                + "`studio.validatePath(path)`, `studio.validateForm(required, field, regex)`, `studio.searchFiles(query)`.\n"
+                + "- Keep permission approvals, workspace trust, and credential/secret prompts on the host's native approval flow rather than `<a2ui>`.\n"
+                + "</studio_a2ui_rules>\n";
+        return base + studioAddendum;
     }
 
     /** Archives all active non-blocking surfaces (D3) and notifies listeners. */
@@ -102,11 +129,15 @@ final class TuiA2uiBridge {
 
     /**
      * Archives previously active non-blocking surfaces (D3) and prepares a streaming compiler
-     * for {@code turnId}.
+     * for {@code turnId} when A2UI is enabled.
      */
     void onTurnStarted(String turnId) {
         archiveActiveSurfaces("superseded_by_new_turn");
         synchronized (streamLock) {
+            if (!enabled) {
+                activeTurnCompiler = null;
+                return;
+            }
             activeTurnCompiler = new TurnCompilerState(
                     turnId, turnSequence.incrementAndGet(), catalogRegistry, macroRegistry, this);
         }
@@ -119,6 +150,9 @@ final class TuiA2uiBridge {
     String filterAssistantDelta(String turnId, String delta) {
         if (delta == null || delta.isEmpty()) {
             return "";
+        }
+        if (!enabled) {
+            return delta;
         }
         synchronized (streamLock) {
             if (activeTurnCompiler == null || (turnId != null && !turnId.equals(activeTurnCompiler.turnId))) {

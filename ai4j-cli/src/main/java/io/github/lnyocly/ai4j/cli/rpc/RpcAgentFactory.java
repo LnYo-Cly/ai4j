@@ -115,6 +115,7 @@ final class RpcAgentFactory extends DefaultCodingCliAgentFactory {
     private volatile Supplier<String> mcpToolModeSupplier;
     private volatile PromptBudgetListener promptBudgetListener;
     private volatile Supplier<String> harnessContextSupplier;
+    private volatile Supplier<String> a2uiPromptSupplier;
     private volatile ToolResultPruner toolResultPruner;
     private volatile BackgroundJobManager backgroundJobManager;
     private volatile DocumentParserService documentParserService;
@@ -161,9 +162,8 @@ final class RpcAgentFactory extends DefaultCodingCliAgentFactory {
         this.promptBudgetListener = promptBudgetListener;
     }
 
-    void setHarnessContextSupplier(Supplier<String> harnessContextSupplier) {
-        this.harnessContextSupplier = harnessContextSupplier;
-    }
+    void setHarnessContextSupplier(Supplier<String> harnessContextSupplier) { this.harnessContextSupplier = harnessContextSupplier; }
+    void setA2uiPromptSupplier(Supplier<String> a2uiPromptSupplier) { this.a2uiPromptSupplier = a2uiPromptSupplier; }
 
     @Override
     protected boolean flattenMcpToolsIntoTopLevelRegistry() {
@@ -319,6 +319,7 @@ final class RpcAgentFactory extends DefaultCodingCliAgentFactory {
         client.setMcpToolModeSupplier(mcpToolModeSupplier);
         client.setPromptBudgetListener(promptBudgetListener);
         client.setHarnessContextSupplier(harnessContextSupplier);
+        client.setA2uiPromptSupplier(a2uiPromptSupplier);
         return client;
     }
 
@@ -982,18 +983,12 @@ final class RpcAgentFactory extends DefaultCodingCliAgentFactory {
         private volatile Supplier<String> mcpToolModeSupplier;
         private volatile PromptBudgetListener promptBudgetListener;
         private volatile Supplier<String> harnessContextSupplier;
+        private volatile Supplier<String> a2uiPromptSupplier;
 
-        void setMcpToolModeSupplier(Supplier<String> mcpToolModeSupplier) {
-            this.mcpToolModeSupplier = mcpToolModeSupplier;
-        }
-
-        void setPromptBudgetListener(PromptBudgetListener promptBudgetListener) {
-            this.promptBudgetListener = promptBudgetListener;
-        }
-
-        void setHarnessContextSupplier(Supplier<String> harnessContextSupplier) {
-            this.harnessContextSupplier = harnessContextSupplier;
-        }
+        void setMcpToolModeSupplier(Supplier<String> mcpToolModeSupplier) { this.mcpToolModeSupplier = mcpToolModeSupplier; }
+        void setPromptBudgetListener(PromptBudgetListener promptBudgetListener) { this.promptBudgetListener = promptBudgetListener; }
+        void setHarnessContextSupplier(Supplier<String> harnessContextSupplier) { this.harnessContextSupplier = harnessContextSupplier; }
+        void setA2uiPromptSupplier(Supplier<String> a2uiPromptSupplier) { this.a2uiPromptSupplier = a2uiPromptSupplier; }
 
         private RetryPolicy resolveRetryPolicy() {
             Supplier<RetryPolicy> sup = retryPolicySupplier;
@@ -1196,21 +1191,13 @@ final class RpcAgentFactory extends DefaultCodingCliAgentFactory {
             // as append-only <context> deltas in TrajectoryLedger instead of mutating instructions mid-session!
             String presetGuidance = buildModeSystemPromptAddon(normalizedMode, false);
             if (teamCollabEnabled) {
-                presetGuidance = (presetGuidance == null || presetGuidance.trim().isEmpty())
-                        ? TEAM_POLICY_GUIDANCE
-                        : (presetGuidance + "\n\n" + TEAM_POLICY_GUIDANCE);
+                presetGuidance = appendGuidance(presetGuidance, TEAM_POLICY_GUIDANCE);
             }
-            if (sshGuidance != null && !sshGuidance.trim().isEmpty()) {
-                presetGuidance = (presetGuidance == null || presetGuidance.trim().isEmpty())
-                        ? sshGuidance
-                        : (presetGuidance + "\n\n" + sshGuidance);
-            }
+            presetGuidance = appendGuidance(presetGuidance, sshGuidance);
+            presetGuidance = appendGuidance(presetGuidance, a2uiPromptSupplier == null ? null : a2uiPromptSupplier.get());
             String finalInstructions = prompt.getInstructions();
             if (presetGuidance != null) {
-                String existing = prompt.getInstructions();
-                finalInstructions = (existing == null || existing.trim().isEmpty())
-                        ? presetGuidance
-                        : (existing + "\n\n" + presetGuidance);
+                finalInstructions = appendGuidance(finalInstructions, presetGuidance);
                 builder.instructions(finalInstructions);
                 modified = true;
             }
@@ -1402,6 +1389,11 @@ final class RpcAgentFactory extends DefaultCodingCliAgentFactory {
                 nativeSearch.put("type", "google_search");
                 tools.add(nativeSearch);
             }
+        }
+
+        private static String appendGuidance(String base, String addon) {
+            if (addon == null || addon.trim().isEmpty()) return base;
+            return (base == null || base.trim().isEmpty()) ? addon : (base + "\n\n" + addon);
         }
 
         static String buildModeSystemPromptAddon(String mode) {

@@ -3,15 +3,20 @@ package io.github.lnyocly.ai4j.a2ui;
 import io.github.lnyocly.ai4j.a2ui.catalog.A2uiBasicCatalog;
 import io.github.lnyocly.ai4j.a2ui.catalog.A2uiCatalogRegistry;
 import io.github.lnyocly.ai4j.a2ui.catalog.A2uiValidator;
+import io.github.lnyocly.ai4j.a2ui.express.A2uiExpressStreamCompiler;
 import io.github.lnyocly.ai4j.a2ui.protocol.A2uiComponent;
 import io.github.lnyocly.ai4j.a2ui.protocol.A2uiEnvelope;
+import io.github.lnyocly.ai4j.a2ui.protocol.A2uiOperations;
+import io.github.lnyocly.ai4j.a2ui.protocol.A2uiSurfaceSnapshot;
 import io.github.lnyocly.ai4j.a2ui.protocol.A2uiVersion;
 import org.junit.Assert;
 import org.junit.Test;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 public class A2uiValidatorAndCatalogTest {
@@ -25,8 +30,47 @@ public class A2uiValidatorAndCatalogTest {
         String p2 = registry.buildStaticExpressPrompt(
                 Arrays.asList(A2uiVersion.BASIC_CATALOG_ID, A2uiVersion.STUDIO_CATALOG_ID));
         Assert.assertEquals("Static Express prompt must be byte-identical for KV-cache stability", p1, p2);
+        Assert.assertTrue(p1.contains("<a2ui_interface>"));
+        Assert.assertTrue(p1.contains("<when_to_use>"));
+        Assert.assertTrue(p1.contains("<syntax>"));
+        Assert.assertTrue(p1.contains("<catalogs>"));
+        Assert.assertTrue(p1.contains("<example>"));
         Assert.assertTrue(p1.contains("RagCitationCard"));
         Assert.assertTrue(p1.contains("ChoicePicker"));
+
+        // Verify the embedded <example> in the system prompt compiles cleanly with zero validation errors
+        int exStart = p1.indexOf("<example>") + "<example>".length();
+        int exEnd = p1.indexOf("</example>");
+        Assert.assertTrue("Prompt must embed a closed <example> block", exStart > 0 && exEnd > exStart);
+        String exampleSnippet = p1.substring(exStart, exEnd).trim();
+        final List<A2uiEnvelope> compiled = new ArrayList<A2uiEnvelope>();
+        final List<A2uiOperations.A2uiErrorReport> errors = new ArrayList<A2uiOperations.A2uiErrorReport>();
+        A2uiExpressStreamCompiler compiler = new A2uiExpressStreamCompiler(
+                registry,
+                new A2uiExpressStreamCompiler.Sink() {
+                    @Override
+                    public void onTextDelta(String text) {
+                    }
+
+                    @Override
+                    public void onA2uiEnvelope(A2uiEnvelope envelope, A2uiSurfaceSnapshot snapshot) {
+                        compiled.add(envelope);
+                    }
+
+                    @Override
+                    public void onValidationError(A2uiOperations.A2uiErrorReport error) {
+                        errors.add(error);
+                    }
+
+                    @Override
+                    public void onFallbackText(String markdownFallback) {
+                        Assert.fail("Prompt example should not fall back: " + markdownFallback);
+                    }
+                });
+        compiler.feed(exampleSnippet);
+        compiler.finish();
+        Assert.assertEquals("Prompt example must compile cleanly with zero errors", 0, errors.size());
+        Assert.assertEquals("Prompt example must emit 1 valid createSurface envelope", 1, compiled.size());
     }
 
     @Test

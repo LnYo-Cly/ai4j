@@ -60,6 +60,10 @@ const EN_SETTINGS_SCHEMA: Record<string, SectionI18n> = {
         label: "Enable Agent Teams",
         description: "Allow dispatching subagents and multi-agent collaboration tools",
       },
+      a2uiEnabled: {
+        label: "Enable A2UI Interactive UI",
+        description: "Allow the agent to render native interactive cards, summaries, and structured forms when helpful (disable for plain Markdown with zero extra prompt tokens)",
+      },
       toolPruneMaxChars: {
         label: "Tool Output Prune Threshold (chars)",
         description: "Spill long tool outputs to .ai4j/spill/ while keeping head and tail",

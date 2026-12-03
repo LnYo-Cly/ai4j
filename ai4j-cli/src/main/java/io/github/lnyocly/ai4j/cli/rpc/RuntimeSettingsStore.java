@@ -74,6 +74,7 @@ final class RuntimeSettingsStore {
         agent.put("retryMaxDelayMs", Integer.valueOf(15000));
         agent.put("retryMidStream", Boolean.TRUE);
         agent.put("teamCollaborationEnabled", Boolean.FALSE);
+        agent.put("a2uiEnabled", Boolean.TRUE);
         values.put("agent", agent);
 
         Map<String, Object> shell = new LinkedHashMap<String, Object>();
@@ -587,6 +588,7 @@ final class RuntimeSettingsStore {
                 numberField("retryMaxDelayMs", "最大重试退避 (ms)", "单次重试等待的上限毫秒数（默认 15000）", 1000, 60000),
                 boolField("retryMidStream", "流式中断自动重连", "输出中途断流（尚未触发工具调用前）自动清空半截流并重连重发"),
                 boolField("teamCollaborationEnabled", "启用智能体团队协作", "允许在会话中调度 SubAgent、Agent Team 与协作通信工具"),
+                boolField("a2uiEnabled", "启用 A2UI 交互式界面", "允许模型在合适场景自动生成原生交互卡片、指标汇总与结构化表单（关闭后仅使用 Markdown，不注入额外提示词）"),
                 numberField("toolPruneMaxChars", "工具输出裁剪阈值 (字符)", "超过该长度自动保头尾并落盘到 .ai4j/spill/", 2048, 65536),
                 numberField("toolPruneHeadChars", "裁剪保留头部 (字符)", "保头字符数（默认 4096）", 512, 16384),
                 numberField("toolPruneTailChars", "裁剪保留尾部 (字符)", "保尾字符数（默认 1024）", 256, 8192),

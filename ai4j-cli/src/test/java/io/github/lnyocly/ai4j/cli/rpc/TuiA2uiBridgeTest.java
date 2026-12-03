@@ -288,6 +288,108 @@ public class TuiA2uiBridgeTest {
         }
     }
 
+    @Test
+    public void shouldInjectStaticA2uiPromptWhenEnabledAndRespectSettingsToggle() throws Exception {
+        Path settingsFile = tmp.newFile("settings-a2ui.json").toPath();
+        Files.deleteIfExists(settingsFile);
+        RuntimeSettingsStore store = new RuntimeSettingsStore(settingsFile);
+
+        // 1. Default ON in RuntimeSettingsStore and exposed in agent Settings schema
+        Assert.assertTrue(store.getBoolean("agent", "a2uiEnabled", false));
+        Map<String, Object> snap = store.getSnapshot(null, null);
+        Assert.assertTrue(CliJson.toJson(snap).contains("\"key\":\"a2uiEnabled\""));
+
+        // 2. Static prompt includes XML sections + Studio RPC rules + deterministic output
+        final List<String> events = new ArrayList<String>();
+        TuiA2uiBridge bridge = new TuiA2uiBridge(tmp.getRoot().toPath(), new TuiA2uiBridge.HostHooks() {
+            @Override
+            public void emitEvent(String type, Map<String, Object> data) {
+                events.add(type + ":" + data.get("state"));
+            }
+
+            @Override
+            public void emitToolPhaseUpdate(String callId, String phase, String message) {
+            }
+        });
+        String prompt = bridge.buildStaticExpressPrompt();
+        Assert.assertTrue(prompt.contains("<a2ui_interface>"));
+        Assert.assertTrue(prompt.contains("<studio_a2ui_rules>"));
+        Assert.assertTrue(prompt.contains("studio.validatePath"));
+        Assert.assertTrue(prompt.contains("studio.validateForm"));
+        Assert.assertTrue(prompt.contains("studio.searchFiles"));
+
+        A2uiDaemonHandler.Response promptOn = A2uiDaemonHandler.handle("GET", "/a2ui/prompt", null, bridge);
+        Assert.assertEquals(200, promptOn.status);
+        Assert.assertEquals(Boolean.TRUE, promptOn.payload.get("enabled"));
+        Assert.assertEquals(prompt, promptOn.payload.get("prompt"));
+
+        // 3. RpcAgentFactory injects A2UI prompt into instructions when enabled and omits when disabled
+        final List<String> seenInstructions = new ArrayList<String>();
+        io.github.lnyocly.ai4j.agent.model.AgentModelClient stubDelegate =
+                new io.github.lnyocly.ai4j.agent.model.AgentModelClient() {
+                    @Override
+                    public io.github.lnyocly.ai4j.agent.model.AgentModelResult create(
+                            io.github.lnyocly.ai4j.agent.model.AgentPrompt p) {
+                        seenInstructions.add(p.getInstructions());
+                        return io.github.lnyocly.ai4j.agent.model.AgentModelResult.builder().outputText("ok").build();
+                    }
+
+                    @Override
+                    public io.github.lnyocly.ai4j.agent.model.AgentModelResult createStream(
+                            io.github.lnyocly.ai4j.agent.model.AgentPrompt p,
+                            io.github.lnyocly.ai4j.agent.model.AgentModelStreamListener listener) {
+                        return create(p);
+                    }
+                };
+        RpcAgentFactory.ResilientReasoningModelClient modelClient =
+                new RpcAgentFactory.ResilientReasoningModelClient(
+                        stubDelegate,
+                        io.github.lnyocly.ai4j.cli.CliProtocol.CHAT,
+                        null,
+                        1,
+                        0L);
+        modelClient.setA2uiPromptSupplier(() -> bridge.isEnabled() ? bridge.buildStaticExpressPrompt() : null);
+
+        io.github.lnyocly.ai4j.agent.model.AgentPrompt basePrompt =
+                io.github.lnyocly.ai4j.agent.model.AgentPrompt.builder()
+                        .instructions("Base coding agent instructions")
+                        .build();
+        modelClient.create(basePrompt);
+        Assert.assertTrue(seenInstructions.get(0).contains("<a2ui_interface>"));
+        Assert.assertTrue(seenInstructions.get(0).contains("<studio_a2ui_rules>"));
+
+        // 4. Emit an active surface, then toggle Settings OFF -> archives surface, bypasses compilation, 0 prompt tokens
+        bridge.onTurnStarted("turn-on");
+        bridge.filterAssistantDelta("turn-on",
+                "Hi\n<a2ui title=\"Live\">\nroot = Card(Text(\"Hello\", \"body\"))\n</a2ui>\n");
+        bridge.finishTurn("turn-on", "Hi", false);
+
+        store.updateSection("agent", Collections.<String, Object>singletonMap("a2uiEnabled", Boolean.FALSE));
+        Assert.assertFalse(store.getBoolean("agent", "a2uiEnabled", true));
+        // Reload from disk to verify persistence
+        RuntimeSettingsStore reloaded = new RuntimeSettingsStore(settingsFile);
+        Assert.assertFalse(reloaded.getBoolean("agent", "a2uiEnabled", true));
+
+        bridge.setEnabled(false);
+        Assert.assertTrue("Disabling A2UI must archive active inline surfaces", events.contains("a2ui.state:archived"));
+
+        A2uiDaemonHandler.Response promptOff = A2uiDaemonHandler.handle("GET", "/a2ui/prompt", null, bridge);
+        Assert.assertEquals(Boolean.FALSE, promptOff.payload.get("enabled"));
+        Assert.assertEquals("", promptOff.payload.get("prompt"));
+
+        modelClient.create(basePrompt);
+        Assert.assertFalse("Disabled A2UI must inject zero A2UI prompt tokens",
+                seenInstructions.get(1).contains("<a2ui_interface>"));
+
+        // Raw <a2ui> text passes straight through untouched when disabled
+        String raw = "Raw <a2ui title=\"Skip\">\nroot = Card(Text(\"NoCompile\", \"body\"))\n</a2ui>";
+        bridge.onTurnStarted("turn-off");
+        Assert.assertEquals(raw, bridge.filterAssistantDelta("turn-off", raw));
+        TuiA2uiBridge.TurnFinishResult offFinish = bridge.finishTurn("turn-off", raw, false);
+        Assert.assertEquals(raw, offFinish.cleanFinalOutput);
+        Assert.assertTrue(offFinish.surfaceIds.isEmpty());
+    }
+
     private static String readStream(InputStream in) throws Exception {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         byte[] buf = new byte[1024];
