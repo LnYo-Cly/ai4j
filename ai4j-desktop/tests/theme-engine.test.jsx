@@ -20,6 +20,7 @@ import {
   resolveGuiThemeSpec,
   resolveTuiEffectivePreset,
 } from "../src/lib/themeEngine"
+import { cn } from "../src/lib/utils"
 
 describe("Parametric Theme Engine & Dual-Surface Isolation", () => {
   test("derives strictly monotonic 4-level elevation surfaces and auto-inverting alphas", () => {
@@ -396,8 +397,9 @@ describe("Parametric Theme Engine & Dual-Surface Isolation", () => {
     expect(panelHtml).toContain("py-[var(--ai4j-row-py)]")
     expect(panelHtml).toContain("px-[var(--ai4j-panel-px)]")
     expect(panelHtml).toContain("space-y-[var(--ai4j-space-md)]")
-    expect(panelHtml).toContain("text-[var(--ai4j-font-size-body)]")
-    expect(panelHtml).toContain("text-[var(--ai4j-font-size-meta)]")
+    expect(panelHtml).toContain("text-[length:var(--ai4j-font-size-body)]")
+    expect(panelHtml).toContain("text-[length:var(--ai4j-font-size-meta)]")
+    expect(panelHtml).not.toContain("text-[var(--ai4j-font-size-")
 
     // F-04: range input must not carry disabled attribute
     const rangeTag = panelHtml.match(/<input[^>]*type="range"[^>]*>/)
@@ -469,5 +471,49 @@ describe("Parametric Theme Engine & Dual-Surface Isolation", () => {
     if (reimportedCodex.ok) {
       expect(reimportedCodex.spec.id).toBe("opencode-custom")
     }
+  })
+
+  test("F-07: uses Tailwind v4 length-typed font-size vars everywhere and preserves both classes in cn()", () => {
+    // tailwind-merge must classify length-typed font-size arbitrary utilities as font-size, not color
+    const mergedBody = cn("text-[length:var(--ai4j-font-size-body)]", "text-zinc-500")
+    expect(mergedBody.split(/\s+/)).toContain("text-[length:var(--ai4j-font-size-body)]")
+    expect(mergedBody.split(/\s+/)).toContain("text-zinc-500")
+
+    const mergedMeta = cn("text-[length:var(--ai4j-font-size-meta)]", "text-zinc-400")
+    expect(mergedMeta.split(/\s+/)).toContain("text-[length:var(--ai4j-font-size-meta)]")
+    expect(mergedMeta.split(/\s+/)).toContain("text-zinc-400")
+
+    const srcRoot = path.resolve(import.meta.dir, "../src")
+    const walk = (dir) =>
+      fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+        const full = path.join(dir, entry.name)
+        return entry.isDirectory() ? walk(full) : [full]
+      })
+
+    const untypedFontSizeMatches = []
+    const suspiciousUntypedTextVars = []
+    let typedBodyCount = 0
+    let typedMetaCount = 0
+
+    for (const file of walk(srcRoot)) {
+      if (!/\.(tsx?|jsx?|css)$/.test(file)) continue
+      const content = fs.readFileSync(file, "utf8")
+      const rel = path.relative(srcRoot, file)
+      for (const m of content.matchAll(/text-\[var\((--[^)]+)\)\]/g)) {
+        const varName = m[1]
+        if (varName.startsWith("--ai4j-font-size-")) {
+          untypedFontSizeMatches.push(`${rel}:${m[0]}`)
+        } else if (/(size|width|height|space|radius|gap|padding|margin)/i.test(varName)) {
+          suspiciousUntypedTextVars.push(`${rel}:${m[0]}`)
+        }
+      }
+      typedBodyCount += (content.match(/text-\[length:var\(--ai4j-font-size-body\)\]/g) || []).length
+      typedMetaCount += (content.match(/text-\[length:var\(--ai4j-font-size-meta\)\]/g) || []).length
+    }
+
+    expect(untypedFontSizeMatches).toEqual([])
+    expect(suspiciousUntypedTextVars).toEqual([])
+    expect(typedBodyCount).toBeGreaterThan(0)
+    expect(typedMetaCount).toBeGreaterThan(0)
   })
 })

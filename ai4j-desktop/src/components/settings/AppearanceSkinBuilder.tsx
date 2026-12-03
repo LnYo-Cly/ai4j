@@ -112,16 +112,16 @@ export function AppearanceSkinBuilder({
   return (
     <div className="space-y-[var(--ai4j-space-md)] rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] px-[var(--ai4j-panel-px)] py-[var(--ai4j-row-py)]">
       <div>
-        <div className="text-[var(--ai4j-font-size-body)] font-medium text-[var(--ai4j-text-primary)]">
+        <div className="text-[length:var(--ai4j-font-size-body)] font-medium text-[var(--ai4j-text-primary)]">
           {t("appearance.builderTitle")}
         </div>
-        <div className="mt-0.5 text-[var(--ai4j-font-size-meta)] text-[var(--ai4j-text-muted)]">
+        <div className="mt-0.5 text-[length:var(--ai4j-font-size-meta)] text-[var(--ai4j-text-muted)]">
           {t("appearance.builderDesc")}
         </div>
       </div>
 
       <div className="grid grid-cols-1 gap-[var(--ai4j-space-sm)] sm:grid-cols-2">
-        <label className="space-y-1 text-[var(--ai4j-font-size-meta)] text-[var(--ai4j-text-muted)]">
+        <label className="space-y-1 text-[length:var(--ai4j-font-size-meta)] text-[var(--ai4j-text-muted)]">
           <span>{t("appearance.skinName")}</span>
           <input
             type="text"

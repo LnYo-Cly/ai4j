@@ -102,7 +102,7 @@ export function AppearanceSettingsPanel({
             <Palette className="h-4 w-4 text-[var(--ai4j-accent)]" />
             <span>{t("appearance.title")}</span>
           </h2>
-          <p className="mt-0.5 text-[var(--ai4j-font-size-meta)] text-[var(--ai4j-text-muted)]">
+          <p className="mt-0.5 text-[length:var(--ai4j-font-size-meta)] text-[var(--ai4j-text-muted)]">
             {t("appearance.subtitle")}
           </p>
         </div>
@@ -117,7 +117,7 @@ export function AppearanceSettingsPanel({
         />
       </div>
 
-      <div className="rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-[var(--ai4j-panel-px)] py-[var(--ai4j-space-sm)] text-[var(--ai4j-font-size-meta)] text-[var(--ai4j-text-muted)]">
+      <div className="rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-[var(--ai4j-panel-px)] py-[var(--ai4j-space-sm)] text-[length:var(--ai4j-font-size-meta)] text-[var(--ai4j-text-muted)]">
         {t("appearance.isolationHint")}
       </div>
 
@@ -132,10 +132,10 @@ export function AppearanceSettingsPanel({
           <div className={cn(cardClass, "divide-y divide-[var(--ai4j-border-subtle)]")}>
             <div className="flex flex-wrap items-center justify-between gap-3 px-[var(--ai4j-panel-px)] py-[var(--ai4j-row-py)]">
               <div className="min-w-[180px] flex-1">
-                <div className="text-[var(--ai4j-font-size-body)] font-medium text-[var(--ai4j-text-primary)]">
+                <div className="text-[length:var(--ai4j-font-size-body)] font-medium text-[var(--ai4j-text-primary)]">
                   {t("appearance.colorMode")}
                 </div>
-                <div className="mt-0.5 text-[var(--ai4j-font-size-meta)] text-[var(--ai4j-text-muted)]">
+                <div className="mt-0.5 text-[length:var(--ai4j-font-size-meta)] text-[var(--ai4j-text-muted)]">
                   {t("appearance.colorModeDesc")}
                 </div>
               </div>
@@ -154,10 +154,10 @@ export function AppearanceSettingsPanel({
 
             <div className="flex flex-wrap items-center justify-between gap-3 px-[var(--ai4j-panel-px)] py-[var(--ai4j-row-py)]">
               <div className="min-w-[180px] flex-1">
-                <div className="text-[var(--ai4j-font-size-body)] font-medium text-[var(--ai4j-text-primary)]">
+                <div className="text-[length:var(--ai4j-font-size-body)] font-medium text-[var(--ai4j-text-primary)]">
                   {t("appearance.density")}
                 </div>
-                <div className="mt-0.5 text-[var(--ai4j-font-size-meta)] text-[var(--ai4j-text-muted)]">
+                <div className="mt-0.5 text-[length:var(--ai4j-font-size-meta)] text-[var(--ai4j-text-muted)]">
                   {t("appearance.densityDesc")}
                 </div>
               </div>
@@ -176,10 +176,10 @@ export function AppearanceSettingsPanel({
             <div className="px-[var(--ai4j-panel-px)] py-[var(--ai4j-row-py)]">
               <div className="flex items-center justify-between gap-3">
                 <div>
-                  <div className="text-[var(--ai4j-font-size-body)] font-medium text-[var(--ai4j-text-primary)]">
+                  <div className="text-[length:var(--ai4j-font-size-body)] font-medium text-[var(--ai4j-text-primary)]">
                     {t("appearance.contrast")}
                   </div>
-                  <div className="mt-0.5 text-[var(--ai4j-font-size-meta)] text-[var(--ai4j-text-muted)]">
+                  <div className="mt-0.5 text-[length:var(--ai4j-font-size-meta)] text-[var(--ai4j-text-muted)]">
                     {t("appearance.contrastDesc")}
                   </div>
                 </div>
@@ -217,10 +217,10 @@ export function AppearanceSettingsPanel({
 
             <div className="flex flex-wrap items-center justify-between gap-3 px-[var(--ai4j-panel-px)] py-[var(--ai4j-row-py)]">
               <div className="min-w-[180px] flex-1">
-                <div className="text-[var(--ai4j-font-size-body)] font-medium text-[var(--ai4j-text-primary)]">
+                <div className="text-[length:var(--ai4j-font-size-body)] font-medium text-[var(--ai4j-text-primary)]">
                   {t("appearance.reduceMotion")}
                 </div>
-                <div className="mt-0.5 text-[var(--ai4j-font-size-meta)] text-[var(--ai4j-text-muted)]">
+                <div className="mt-0.5 text-[length:var(--ai4j-font-size-meta)] text-[var(--ai4j-text-muted)]">
                   {t("appearance.reduceMotionDesc")}
                 </div>
               </div>
@@ -234,10 +234,10 @@ export function AppearanceSettingsPanel({
 
           <div className={cn(cardClass, "space-y-[var(--ai4j-space-sm)] px-[var(--ai4j-panel-px)] py-[var(--ai4j-row-py)]")}>
             <div>
-              <div className="text-[var(--ai4j-font-size-body)] font-medium text-[var(--ai4j-text-primary)]">
+              <div className="text-[length:var(--ai4j-font-size-body)] font-medium text-[var(--ai4j-text-primary)]">
                 {t("appearance.skinPresets")}
               </div>
-              <div className="mt-0.5 text-[var(--ai4j-font-size-meta)] text-[var(--ai4j-text-muted)]">
+              <div className="mt-0.5 text-[length:var(--ai4j-font-size-meta)] text-[var(--ai4j-text-muted)]">
                 {t("appearance.skinPresetsDesc")}
               </div>
             </div>
@@ -286,7 +286,7 @@ export function AppearanceSettingsPanel({
           </div>
 
           <div className={cn(cardClass, "space-y-[var(--ai4j-space-sm)] px-[var(--ai4j-panel-px)] py-[var(--ai4j-row-py)]")}>
-            <div className="text-[var(--ai4j-font-size-body)] font-medium text-[var(--ai4j-text-primary)]">
+            <div className="text-[length:var(--ai4j-font-size-body)] font-medium text-[var(--ai4j-text-primary)]">
               {t("appearance.customSkins")}
             </div>
             {appearance.customThemes.length === 0 ? (
@@ -347,10 +347,10 @@ export function AppearanceSettingsPanel({
           <div className={cn(cardClass, "divide-y divide-[var(--ai4j-border-subtle)]")}>
             <div className="flex flex-wrap items-center justify-between gap-3 px-[var(--ai4j-panel-px)] py-[var(--ai4j-row-py)]">
               <div className="min-w-[180px] flex-1">
-                <div className="text-[var(--ai4j-font-size-body)] font-medium text-[var(--ai4j-text-primary)]">
+                <div className="text-[length:var(--ai4j-font-size-body)] font-medium text-[var(--ai4j-text-primary)]">
                   {t("appearance.tuiFollowGui")}
                 </div>
-                <div className="mt-0.5 text-[var(--ai4j-font-size-meta)] text-[var(--ai4j-text-muted)]">
+                <div className="mt-0.5 text-[length:var(--ai4j-font-size-meta)] text-[var(--ai4j-text-muted)]">
                   {t("appearance.tuiFollowGuiDesc")}
                 </div>
               </div>
@@ -362,20 +362,20 @@ export function AppearanceSettingsPanel({
             </div>
             <div className="flex items-center justify-between px-[var(--ai4j-panel-px)] py-[var(--ai4j-row-py)] text-[12px]">
               <span className="text-[var(--ai4j-text-muted)]">{t("appearance.tuiEffectiveLabel")}</span>
-              <span className="rounded-md bg-[var(--ai4j-surface-2)] px-2 py-0.5 font-mono text-[var(--ai4j-font-size-meta)] font-medium text-[var(--ai4j-text-primary)]">
+              <span className="rounded-md bg-[var(--ai4j-surface-2)] px-2 py-0.5 font-mono text-[length:var(--ai4j-font-size-meta)] font-medium text-[var(--ai4j-text-primary)]">
                 {effectiveTuiId}
               </span>
             </div>
           </div>
 
           {appearance.tui.followGui && (
-            <div className="rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-[var(--ai4j-panel-px)] py-[var(--ai4j-space-sm)] text-[var(--ai4j-font-size-meta)] text-[var(--ai4j-text-muted)]">
+            <div className="rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-[var(--ai4j-panel-px)] py-[var(--ai4j-space-sm)] text-[length:var(--ai4j-font-size-meta)] text-[var(--ai4j-text-muted)]">
               {t("appearance.tuiLockedHint")}
             </div>
           )}
 
           <div className={cn(cardClass, "space-y-[var(--ai4j-space-sm)] px-[var(--ai4j-panel-px)] py-[var(--ai4j-row-py)]")}>
-            <div className="text-[var(--ai4j-font-size-body)] font-medium text-[var(--ai4j-text-primary)]">
+            <div className="text-[length:var(--ai4j-font-size-body)] font-medium text-[var(--ai4j-text-primary)]">
               {t("appearance.tuiBuiltinThemes")}
             </div>
             <div className="grid grid-cols-1 gap-[var(--ai4j-space-sm)] sm:grid-cols-2">

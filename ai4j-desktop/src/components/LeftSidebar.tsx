@@ -622,7 +622,7 @@ export function LeftSidebar({
             type="button"
             onClick={() => onSelectNav("harness")}
             className={cn(
-              "relative flex items-center overflow-hidden rounded-xl text-[var(--ai4j-font-size-body)] transition-colors active:scale-[0.98] cursor-pointer",
+              "relative flex items-center overflow-hidden rounded-xl text-[length:var(--ai4j-font-size-body)] transition-colors active:scale-[0.98] cursor-pointer",
               open ? "h-[var(--ai4j-control-h)] w-full gap-2.5 px-2.5" : "h-9 w-9 justify-center",
               navPage === "harness"
                 ? "bg-zinc-200/80 font-medium text-zinc-900 dark:bg-zinc-800/90 dark:text-zinc-100"
@@ -656,7 +656,7 @@ export function LeftSidebar({
             type="button"
             onClick={() => onSelectNav("memory")}
             className={cn(
-              "relative flex items-center overflow-hidden rounded-xl text-[var(--ai4j-font-size-body)] transition-colors active:scale-[0.98] cursor-pointer",
+              "relative flex items-center overflow-hidden rounded-xl text-[length:var(--ai4j-font-size-body)] transition-colors active:scale-[0.98] cursor-pointer",
               open ? "h-[var(--ai4j-control-h)] w-full gap-2.5 px-2.5" : "h-9 w-9 justify-center",
               navPage === "memory"
                 ? "bg-zinc-200/80 font-medium text-zinc-900 dark:bg-zinc-800/90 dark:text-zinc-100"
@@ -681,7 +681,7 @@ export function LeftSidebar({
             type="button"
             onClick={() => onSelectNav("plugins")}
             className={cn(
-              "relative flex items-center overflow-hidden rounded-xl text-[var(--ai4j-font-size-body)] transition-colors active:scale-[0.98] cursor-pointer",
+              "relative flex items-center overflow-hidden rounded-xl text-[length:var(--ai4j-font-size-body)] transition-colors active:scale-[0.98] cursor-pointer",
               open ? "h-[var(--ai4j-control-h)] w-full gap-2.5 px-2.5" : "h-9 w-9 justify-center",
               navPage === "plugins"
                 ? "bg-zinc-200/80 font-medium text-zinc-900 dark:bg-zinc-800/90 dark:text-zinc-100"
@@ -729,7 +729,7 @@ export function LeftSidebar({
               type="button"
               onClick={() => onSelectNav(`plugin:${panel.key}`)}
               className={cn(
-                "flex h-[var(--ai4j-control-h)] w-full items-center gap-2.5 overflow-hidden rounded-xl px-2.5 text-[var(--ai4j-font-size-body)] transition-colors cursor-pointer",
+                "flex h-[var(--ai4j-control-h)] w-full items-center gap-2.5 overflow-hidden rounded-xl px-2.5 text-[length:var(--ai4j-font-size-body)] transition-colors cursor-pointer",
                 navPage === `plugin:${panel.key}`
                   ? "bg-zinc-200/80 font-medium text-zinc-900 dark:bg-zinc-800/90 dark:text-zinc-100"
                   : "text-zinc-600 hover:bg-zinc-200/50 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800/55 dark:hover:text-zinc-100",
@@ -747,7 +747,7 @@ export function LeftSidebar({
               <button
                 type="button"
                 className={cn(
-                  "flex h-[var(--ai4j-control-h)] w-full items-center gap-2.5 overflow-hidden rounded-xl px-2.5 text-[var(--ai4j-font-size-body)] transition-colors cursor-pointer",
+                  "flex h-[var(--ai4j-control-h)] w-full items-center gap-2.5 overflow-hidden rounded-xl px-2.5 text-[length:var(--ai4j-font-size-body)] transition-colors cursor-pointer",
                   navPage === "models" || (navPage === "workbench" && workbenchTab === "stats")
                     ? "bg-zinc-200/65 font-medium text-zinc-900 dark:bg-zinc-800/80 dark:text-zinc-100"
                     : "text-zinc-500 hover:bg-zinc-200/50 hover:text-zinc-900 dark:hover:text-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800/55",
