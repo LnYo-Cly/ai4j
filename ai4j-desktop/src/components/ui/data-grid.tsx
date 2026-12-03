@@ -111,12 +111,12 @@ export function DataGrid<T>({
   return (
     <div
       className={cn(
-        "overflow-hidden rounded-2xl border border-zinc-200/85 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.02)] dark:border-zinc-800/85 dark:bg-[#161619]",
+        "overflow-hidden rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] shadow-[var(--ai4j-shadow-sm)]",
         className,
       )}
     >
       {toolbar && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200/80 bg-[#FAFAFB] px-4 py-2.5 dark:border-zinc-800/80 dark:bg-[#111113]">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-4 py-2.5">
           {toolbar}
         </div>
       )}
@@ -130,7 +130,7 @@ export function DataGrid<T>({
       >
         <table className="w-full border-collapse text-left text-[12.5px]">
           <thead>
-            <tr className="border-b border-zinc-200/80 bg-[#F7F8FA] text-[11.5px] font-medium text-zinc-500 dark:border-zinc-800/80 dark:bg-[#18181C] dark:text-zinc-400">
+            <tr className="border-b border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] text-[11.5px] font-medium text-[var(--ai4j-text-muted)]">
               {columns.map((col, idx) => (
                 <th
                   key={col.id}

@@ -118,9 +118,10 @@ export function WorkbenchHeader({
     <>
       {navPage !== "harness" && (
         <header
+          data-window-chrome="true"
           data-tauri-drag-region
           onMouseDown={handleTitlebarMouseDown}
-          className="flex h-12 shrink-0 select-none items-center justify-between gap-2 px-3 sm:px-5"
+          className="flex h-12 shrink-0 select-none items-center justify-between gap-2 bg-[var(--ai4j-surface-0)] px-3 sm:px-5"
         >
           <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden sm:gap-2.5">
             {isMobileViewport && (
@@ -284,7 +285,7 @@ export function WorkbenchHeader({
                 type="button"
                 onClick={onOpenCommandPalette}
                 title={`打开全局命令面板 (${isMac ? "⌘K" : "Ctrl+K"})`}
-                className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-zinc-200/85 bg-[#FAFAFB] px-2 text-[11.5px] text-zinc-500 transition-colors hover:border-zinc-300 hover:bg-zinc-100 hover:text-zinc-800 dark:border-zinc-800 dark:bg-zinc-900/70 dark:text-zinc-400 dark:hover:border-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
+                className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2 text-[11.5px] text-[var(--ai4j-text-muted)] transition-colors hover:border-[var(--ai4j-border-strong)] hover:bg-[var(--ai4j-surface-2)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
               >
                 <Search className="h-3 w-3" />
                 <Kbd size="xs">{isMac ? "⌘K" : "Ctrl K"}</Kbd>

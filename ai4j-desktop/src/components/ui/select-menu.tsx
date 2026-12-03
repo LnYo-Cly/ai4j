@@ -48,7 +48,7 @@ export function SelectMenu({
           type="button"
           disabled={disabled}
           className={cn(
-            "inline-flex items-center justify-between gap-2 rounded-lg border border-zinc-200/90 bg-white text-left text-zinc-800 shadow-2xs transition-colors hover:border-zinc-300 hover:bg-zinc-50 focus:outline-none focus:ring-2 focus:ring-blue-500/20 disabled:cursor-not-allowed disabled:opacity-50 dark:border-white/[0.09] dark:bg-[#111114] dark:text-zinc-100 dark:hover:border-white/[0.16] dark:hover:bg-[#16161A] cursor-pointer",
+            "inline-flex items-center justify-between gap-2 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] text-left text-[var(--ai4j-text-primary)] shadow-2xs transition-colors hover:border-[var(--ai4j-border-strong)] hover:bg-[var(--ai4j-surface-2)] focus:outline-none focus:ring-2 focus:ring-[var(--ai4j-accent-soft)] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer",
             size === "sm" ? "h-7 px-2 text-[11.5px]" : "h-8 px-2.5 text-[12px]",
             className,
           )}

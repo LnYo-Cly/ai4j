@@ -209,19 +209,14 @@ export function MessageStream(props: MessageStreamProps) {
         paddingBottom={2}
         gap={1}
       >
-        {/* Two-column Welcome Box on empty session; compact AI4J Studio hero once turns exist */}
+        {/* Two-column Welcome Box on empty session; compact 1-row AI4J Studio bar once turns exist */}
         <Show
           when={props.turns.length === 0}
           fallback={
-            <box flexDirection="row" gap={3} alignItems="center" marginBottom={1}>
-              <BrandMark />
-              <box flexDirection="column" gap={0}>
-                <ascii_font text="AI4J" font="tiny" color={props.theme.primary} />
-                <box flexDirection="row" gap={1}>
-                  <text fg={props.theme.textDim}>AI4J Studio · {props.workspaceName} ·</text>
-                  <text fg={props.theme.textMuted}>{props.theme.label}</text>
-                </box>
-              </box>
+            <box flexDirection="row" gap={2} alignItems="center" marginBottom={1}>
+              <BrandMark theme={props.theme} compact={true} />
+              <text fg={props.theme.textDim}>AI4J Studio · {props.workspaceName} ·</text>
+              <text fg={props.theme.textMuted}>{props.theme.label}</text>
             </box>
           }
         >
@@ -240,7 +235,7 @@ export function MessageStream(props: MessageStreamProps) {
           >
             {/* Left column: dual-tone Braille BrandMark + AI4J ascii_font + AI4J Studio workspace & provider */}
             <box flexDirection="column" flexGrow={1} flexShrink={1} gap={1}>
-              <BrandMark />
+              <BrandMark theme={props.theme} />
               <box flexDirection="column" gap={0}>
                 <ascii_font text="AI4J" font="tiny" color={props.theme.primary} />
                 <text fg={props.theme.text}>

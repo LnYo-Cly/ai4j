@@ -8,6 +8,7 @@ import {
   Globe,
   Info,
   Languages,
+  Palette,
   Puzzle,
   Search,
   ShieldCheck,
@@ -20,6 +21,7 @@ import { useTranslation } from "react-i18next"
 import type { DesktopDaemonClient } from "@/api/client"
 import { RemoteAccessPanel } from "@/components/RemoteAccessPanel"
 import { AboutUpdatesPanel } from "@/components/settings/AboutUpdatesPanel"
+import { AppearanceSettingsPanel } from "@/components/settings/AppearanceSettingsPanel"
 import { SettingsDoctorPanel } from "@/components/settings/SettingsDoctorPanel"
 import { ResizeHandle, useResizablePane } from "@/components/ui/resize-handle"
 import { SegmentedControl } from "@/components/ui/segmented-control"
@@ -38,6 +40,7 @@ import type {
   WebConfigSnapshot,
 } from "@/types"
 
+const APPEARANCE_SECTION_ID = "appearance"
 const REMOTE_ACCESS_SECTION_ID = "__remote_access__"
 const DOCTOR_SECTION_ID = "__doctor__"
 const ABOUT_SECTION_ID = "__about__"
@@ -57,6 +60,7 @@ interface SettingsViewProps {
 }
 
 function SectionIcon({ icon }: { icon?: string }) {
+  if (icon === "palette") return <Palette className="h-4 w-4" />
   if (icon === "bot") return <Bot className="h-4 w-4" />
   if (icon === "shield") return <ShieldCheck className="h-4 w-4" />
   if (icon === "globe") return <Globe className="h-4 w-4" />
@@ -112,6 +116,7 @@ export function SettingsView({
 
   useEffect(() => {
     if (
+      activeId === APPEARANCE_SECTION_ID ||
       activeId === REMOTE_ACCESS_SECTION_ID ||
       activeId === DOCTOR_SECTION_ID ||
       activeId === ABOUT_SECTION_ID
@@ -123,12 +128,14 @@ export function SettingsView({
     }
   }, [sections, activeId])
 
+  const hasAppearanceInSections = sections.some((s) => s.id === APPEARANCE_SECTION_ID)
+  const isAppearanceSectionActive = activeId === APPEARANCE_SECTION_ID
   const isRemoteSectionActive = activeId === REMOTE_ACCESS_SECTION_ID
   const isDoctorSectionActive = activeId === DOCTOR_SECTION_ID
   const isAboutSectionActive = activeId === ABOUT_SECTION_ID
   const railPane = useResizablePane("ai4j:pane:settings-rail", 208, 176, 320)
   const activeSection: SettingsSectionDescriptor | undefined =
-    isRemoteSectionActive || isDoctorSectionActive || isAboutSectionActive
+    isAppearanceSectionActive || isRemoteSectionActive || isDoctorSectionActive || isAboutSectionActive
       ? undefined
       : (sections.find((s) => s.id === activeId) ?? sections[0])
 
@@ -280,7 +287,7 @@ export function SettingsView({
               void commitField(section.namespace, field.key, num)
             }
           }}
-          className="h-8 w-24 rounded-lg bg-zinc-50 px-2.5 text-right font-mono text-[12px] text-zinc-800 outline-none ring-1 ring-zinc-200/80 transition-colors focus:bg-white focus:ring-blue-400/70 dark:bg-[#111114] dark:text-zinc-100 dark:ring-white/[0.09] dark:focus:bg-[#141418] dark:focus:ring-blue-500/60"
+          className="h-8 w-24 rounded-lg bg-[var(--ai4j-surface-1)] px-2.5 text-right font-mono text-[12px] text-[var(--ai4j-text-primary)] outline-none ring-1 ring-[var(--ai4j-border-default)] transition-colors focus:bg-[var(--ai4j-surface-elevated)] focus:ring-[var(--ai4j-accent)]"
         />
       )
     }
@@ -308,21 +315,22 @@ export function SettingsView({
             void commitField(section.namespace, field.key, e.target.value)
           }
         }}
-        className="h-8 w-56 rounded-lg bg-zinc-50 px-2.5 text-[12px] text-zinc-800 outline-none ring-1 ring-zinc-200/80 transition-colors placeholder:text-zinc-400 focus:bg-white focus:ring-blue-400/70 dark:bg-[#111114] dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:ring-white/[0.09] dark:focus:bg-[#141418] dark:focus:ring-blue-500/60"
+        className="h-8 w-56 rounded-lg bg-[var(--ai4j-surface-1)] px-2.5 text-[12px] text-[var(--ai4j-text-primary)] outline-none ring-1 ring-[var(--ai4j-border-default)] transition-colors placeholder:text-[var(--ai4j-text-dim)] focus:bg-[var(--ai4j-surface-elevated)] focus:ring-[var(--ai4j-accent)]"
       />
     )
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-[#FAFAFB] sm:flex-row dark:bg-[#0C0C0E]">
+    <div className="flex min-h-0 flex-1 flex-col bg-[var(--ai4j-surface-0)] sm:flex-row">
       {/* Settings Section Sidebar (Horizontal scrollable tabs on mobile <640px, resizable vertical rail on sm+) */}
       <div
         style={{ ["--settings-rail-w" as string]: `${railPane.size}px` }}
-        className="shrink-0 border-b border-zinc-200/75 bg-white/70 p-2.5 sm:w-[var(--settings-rail-w)] sm:border-r sm:border-b-0 sm:p-3 dark:border-white/[0.07] dark:bg-[#111113]"
+        className="shrink-0 border-b border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] p-2.5 sm:w-[var(--settings-rail-w)] sm:border-r sm:border-b-0 sm:p-3"
       >
         <div className="flex items-center gap-1 overflow-x-auto sm:block sm:space-y-0.5">
           {sections.map((s) => {
             const locSec = localizeSettingsSection(activeLocale, s.id, s.title, s.description)
+            const isSelected = !normalizedQuery && (s.id === APPEARANCE_SECTION_ID ? isAppearanceSectionActive : activeSection?.id === s.id)
             return (
               <button
                 key={s.id}
@@ -333,9 +341,9 @@ export function SettingsView({
                 }}
                 className={cn(
                   "flex shrink-0 items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[12.5px] transition-colors sm:w-full sm:gap-2.5 cursor-pointer",
-                  !normalizedQuery && activeSection?.id === s.id
-                    ? "bg-zinc-100 font-medium text-zinc-900 dark:bg-white/[0.08] dark:text-zinc-100"
-                    : "text-zinc-500 hover:bg-zinc-100/60 hover:text-zinc-800 dark:text-zinc-400 dark:hover:bg-white/[0.04] dark:hover:text-zinc-200",
+                  isSelected
+                    ? "bg-[var(--ai4j-alpha-soft)] font-medium text-[var(--ai4j-text-primary)]"
+                    : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]",
                 )}
               >
                 <SectionIcon icon={s.icon} />
@@ -343,6 +351,24 @@ export function SettingsView({
               </button>
             )
           })}
+          {!hasAppearanceInSections && (
+            <button
+              type="button"
+              onClick={() => {
+                setActiveId(APPEARANCE_SECTION_ID)
+                setSearchQuery("")
+              }}
+              className={cn(
+                "flex shrink-0 items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[12.5px] transition-colors sm:w-full sm:gap-2.5 cursor-pointer",
+                !normalizedQuery && isAppearanceSectionActive
+                  ? "bg-[var(--ai4j-alpha-soft)] font-medium text-[var(--ai4j-text-primary)]"
+                  : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]",
+              )}
+            >
+              <Palette className="h-4 w-4 shrink-0" />
+              <span className="min-w-0 flex-1 truncate">{t("appearance.navTitle")}</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -422,7 +448,14 @@ export function SettingsView({
 
       {/* Active Section Panel */}
       <div className="min-w-0 flex-1 overflow-y-auto px-4 py-5 sm:px-8 sm:py-6">
-        {isRemoteSectionActive && !normalizedQuery ? (
+        {isAppearanceSectionActive && !normalizedQuery ? (
+          <AppearanceSettingsPanel
+            settings={settings}
+            activeLocale={activeLocale}
+            onUpdateSection={onUpdateSection}
+            onToast={onToast}
+          />
+        ) : isRemoteSectionActive && !normalizedQuery ? (
           <div className="mx-auto max-w-2xl">
             <RemoteAccessPanel
               client={client}
@@ -451,7 +484,7 @@ export function SettingsView({
           <div className="mx-auto max-w-2xl space-y-4">
             {/* Appearance & Display Language + Desktop Notifications + Mobile Remote Quick Entry Card */}
             {!normalizedQuery && activeSection.id === sections[0]?.id && (
-              <div className="divide-y divide-zinc-100 rounded-2xl border border-zinc-200/80 bg-white dark:divide-white/[0.06] dark:border-white/[0.07] dark:bg-[#161619]">
+              <div className="divide-y divide-[var(--ai4j-border-subtle)] rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)]">
                 <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 px-5 py-3.5">
                   <div className="min-w-[180px] flex-1">
                     <div className="flex items-center gap-1.5 text-[13px] font-medium text-zinc-800 dark:text-zinc-100">
@@ -533,7 +566,7 @@ export function SettingsView({
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder={t("settingsView.searchPlaceholder")}
-                  className="h-9 w-full rounded-xl border border-zinc-200/85 bg-white pr-8 pl-9 text-[12.5px] text-zinc-800 placeholder:text-zinc-400 transition-colors focus:border-blue-400 focus:outline-none dark:border-white/[0.08] dark:bg-[#141417] dark:text-zinc-100 dark:placeholder:text-zinc-500 dark:focus:border-blue-500/70"
+                  className="h-9 w-full rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] pr-8 pl-9 text-[12.5px] text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] transition-colors focus:border-[var(--ai4j-accent)] focus:outline-none"
                 />
                 {searchQuery && (
                   <button
@@ -579,7 +612,7 @@ export function SettingsView({
                   </span>
                 </div>
                 {searchResults.length === 0 ? (
-                  <div className="rounded-2xl border border-dashed border-zinc-200 bg-white/70 px-6 py-12 text-center dark:border-white/[0.08] dark:bg-[#141417]">
+                  <div className="rounded-2xl border border-dashed border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-6 py-12 text-center">
                     <p className="text-[13px] text-zinc-500 dark:text-zinc-400">
                       {t("settingsView.noSearchMatch", { query: searchQuery })}
                     </p>
@@ -592,7 +625,7 @@ export function SettingsView({
                     </button>
                   </div>
                 ) : (
-                  <div className="rounded-2xl border border-zinc-200/80 bg-white divide-y divide-zinc-100 dark:border-white/[0.07] dark:bg-[#161619] dark:divide-white/[0.06]">
+                  <div className="rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] divide-y divide-[var(--ai4j-border-subtle)]">
                     {searchResults.map(({ section, field }) => (
                       <div key={`${section.namespace}.${field.key}`} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 px-5 py-3.5">
                         <div className="min-w-[180px] flex-1">
@@ -641,7 +674,7 @@ export function SettingsView({
                   </div>
                 )}
 
-                <div className="rounded-2xl border border-zinc-200/80 bg-white divide-y divide-zinc-100 dark:border-white/[0.07] dark:bg-[#161619] dark:divide-white/[0.06]">
+                <div className="rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] divide-y divide-[var(--ai4j-border-subtle)]">
                   {activeSection.fields.map((field) => {
                     const locField = localizeSettingsField(activeLocale, activeSection.id, field.key, field.label, field.description)
                     return (

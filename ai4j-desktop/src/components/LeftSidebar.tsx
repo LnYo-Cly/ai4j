@@ -520,10 +520,11 @@ export function LeftSidebar({
   // ---- UNIFIED SINGLE-DOM ANIMATED SIDEBAR (smooth custom width <-> 56px, zero lag during drag) ----
   return (
     <aside
+      data-window-chrome="true"
       data-collapsed={!open ? "true" : "false"}
       style={{ width: open ? width : 56 }}
       className={cn(
-        "flex h-full shrink-0 flex-col overflow-hidden border-r border-zinc-200/75 bg-[#F7F8FA] dark:border-zinc-800/80 dark:bg-[#111113]",
+        "flex h-full shrink-0 flex-col overflow-hidden border-r border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)]",
         !dragging && "transition-[width] duration-200 ease-out",
       )}
     >
