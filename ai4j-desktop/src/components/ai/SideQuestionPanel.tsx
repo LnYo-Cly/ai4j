@@ -1,4 +1,5 @@
 import {
+  ArrowDown,
   ArrowUp,
   Check,
   Copy,
@@ -20,6 +21,8 @@ import {
   SIDE_QUESTION_SHORTCUT_LABEL,
 } from "@/components/ai/SelectionQuoteToolbar"
 import { Shimmer } from "@/components/ai/Shimmer"
+import { useImeGuard } from "@/hooks/useImeGuard"
+import { useSmartScrollPinning } from "@/hooks/useSmartScrollPinning"
 import { cn, formatDuration } from "@/lib/utils"
 import type { QuotedSnippet, SideQuestionTurn } from "@/types"
 
@@ -62,15 +65,22 @@ export function SideQuestionPanel({
   const [draft, setDraft] = useState("")
   const [loading, setLoading] = useState(false)
   const [copiedId, setCopiedId] = useState<string | null>(null)
-  const scrollRef = useRef<HTMLDivElement | null>(null)
+  const {
+    scrollRef,
+    contentRef,
+    isPinned,
+    snapToBottomIfPinned,
+    pinToBottom,
+    scrollHandlers,
+  } = useSmartScrollPinning()
+  const draftIme = useImeGuard()
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
   const abortRef = useRef<AbortController | null>(null)
 
+  const lastTurnTextLen = turns[turns.length - 1]?.text.length ?? 0
   useEffect(() => {
-    const el = scrollRef.current
-    if (!el) return
-    el.scrollTop = el.scrollHeight
-  }, [turns, loading])
+    snapToBottomIfPinned()
+  }, [turns.length, lastTurnTextLen, loading, snapToBottomIfPinned])
 
   useEffect(() => {
     if (focusSignal > 0 || pendingQuote) {
@@ -179,6 +189,7 @@ export function SideQuestionPanel({
         },
       ])
     }
+    pinToBottom()
 
     if (!connected) {
       onChangeTurns((prev) =>
@@ -302,7 +313,9 @@ export function SideQuestionPanel({
       )}
 
       {/* Main-Chat-Aligned Scrollable Transcript */}
-      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto px-5 py-5">
+      <div className="relative flex min-h-0 flex-1 flex-col">
+      <div ref={scrollRef} {...scrollHandlers} className="min-h-0 flex-1 overflow-y-auto px-5 py-5">
+        <div ref={contentRef} className={turns.length === 0 ? "h-full" : undefined}>
         {turns.length === 0 ? (
           <div className="flex h-full flex-col items-center justify-center px-3 py-8 text-center">
             <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-2xl border border-zinc-200/80 bg-zinc-50 text-blue-500 dark:border-zinc-800 dark:bg-zinc-900">
@@ -464,6 +477,19 @@ export function SideQuestionPanel({
             })}
           </div>
         )}
+        </div>
+      </div>
+      {!isPinned && turns.length > 0 && (
+        <button
+          type="button"
+          onClick={() => pinToBottom({ smooth: true })}
+          title="回到底部"
+          className="absolute bottom-3 left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-1 rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-overlay)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--ai4j-text-secondary)] shadow-md backdrop-blur-xs transition hover:text-[var(--ai4j-text-primary)] cursor-pointer"
+        >
+          <ArrowDown className="h-3 w-3" />
+          <span>回到底部</span>
+        </button>
+      )}
       </div>
 
       {/* Main-Chat-Aligned Elevated Composer Card */}
@@ -479,13 +505,16 @@ export function SideQuestionPanel({
           <textarea
             ref={inputRef}
             rows={1}
+            data-focus-ring="none"
             value={draft}
             onChange={(e) => {
               const next = e.target.value
               setDraft(next === "\n" && draft === "" ? "" : next)
             }}
+            {...draftIme.compositionProps}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+              if (draftIme.shouldIgnoreKeyDown(e)) return
+              if (e.key === "Enter" && !e.shiftKey) {
                 e.preventDefault()
                 e.stopPropagation()
                 void submitQuestion()

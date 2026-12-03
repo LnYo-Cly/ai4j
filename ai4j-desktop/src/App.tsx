@@ -112,7 +112,7 @@ import { SessionActionModals } from "@/components/modals/SessionActionModals"
 import { ModelConfigPopover } from "@/components/ModelConfigPopover"
 import { OverviewPopover } from "@/components/OverviewPopover"
 import { ShortcutsModal } from "@/components/ShortcutsModal"
-import { getCollapsedSidebarWidth } from "@/components/WindowControls"
+import { handleTitlebarMouseDown, hasOverlayWindowControls, WindowControls, getCollapsedSidebarWidth } from "@/components/WindowControls"
 import { ChatMessageStream } from "@/components/workbench/ChatMessageStream"
 import { ComposerInteractionCards } from "@/components/workbench/ComposerInteractionCards"
 import type { A2uiTurnCallbacks } from "@/components/a2ui/A2uiTurnSurfaces"
@@ -184,7 +184,6 @@ import { useTrayCheckUpdateListener } from "@/components/settings/AboutUpdatesPa
 const HarnessView = lazy(() => import("@/components/HarnessView").then((m) => ({ default: m.HarnessView })))
 const MemoryView = lazy(() => import("@/components/MemoryView").then((m) => ({ default: m.MemoryView })))
 const ModelsView = lazy(() => import("@/components/ModelsView").then((m) => ({ default: m.ModelsView })))
-const MultiAgentDrawer = lazy(() => import("@/components/MultiAgentDrawer").then((m) => ({ default: m.MultiAgentDrawer })))
 const PluginsView = lazy(() => import("@/components/PluginsView").then((m) => ({ default: m.PluginsView })))
 const RightDockPanel = lazy(() => import("@/components/RightDockPanel").then((m) => ({ default: m.RightDockPanel })))
 const SettingsView = lazy(() => import("@/components/SettingsView").then((m) => ({ default: m.SettingsView })))
@@ -213,7 +212,6 @@ import {
 } from "@/slots/UiSlotRegistry"
 import type {
   ActiveGoal,
-  AgentCategory,
   AgentMode,
   AgentsSnapshot,
   ApprovalMode,
@@ -510,22 +508,23 @@ export default function App() {
     200,
     maxLeftSidebarWidth,
   )
+  const minRightDockWidth = Math.min(hasOverlayWindowControls() ? 380 : 300, viewportWidth)
   const maxRightDockWidth = isMobileViewport
-    ? Math.max(300, viewportWidth)
+    ? Math.max(minRightDockWidth, viewportWidth)
     : Math.max(
-        300,
+        minRightDockWidth,
         Math.min(820, viewportWidth - (sidebarOpen ? leftSidebarPane.size : getCollapsedSidebarWidth()) - 380),
       )
   const rightDockPane = useResizablePane(
     "ai4j:pane:right-dock",
     420,
-    300,
+    minRightDockWidth,
     maxRightDockWidth,
   )
   const setRightDockWidth = rightDockPane.setSize
   const effectiveRightDockWidth = isMobileViewport
     ? Math.min(420, viewportWidth)
-    : Math.min(rightDockPane.size, maxRightDockWidth)
+    : Math.max(minRightDockWidth, Math.min(rightDockPane.size, maxRightDockWidth))
   const [overviewPopoverOpen, setOverviewPopoverOpen] = useState(false)
   const [quotedSnippets, setQuotedSnippets] = useState<QuotedSnippet[]>([])
   const [sideQuestionQuote, setSideQuestionQuote] = useState<QuotedSnippet | null>(null)
@@ -582,8 +581,6 @@ export default function App() {
   const [activeGoal, setActiveGoal] = useState<ActiveGoal | null>(null)
   const [closeoutSettings, setCloseoutSettings] = useState<CloseoutSettings | null>(null)
   const [agentsSnapshot, setAgentsSnapshot] = useState<AgentsSnapshot | null>(null)
-  const [agentDrawerOpen, setAgentDrawerOpen] = useState(false)
-  const [agentDrawerTab, setAgentDrawerTab] = useState<AgentCategory>("worker")
   const [sessionsExpanded, setSessionsExpanded] = useState(false)
   const [goalEditing, setGoalEditing] = useState(false)
   const [goalDraft, setGoalDraft] = useState("")
@@ -1909,11 +1906,6 @@ export default function App() {
     }, 1000)
     return () => window.clearInterval(id)
   }, [busy, busyStartedAt])
-
-  const openAgentDrawer = useCallback((tab: AgentCategory) => {
-    setAgentDrawerTab(tab)
-    setAgentDrawerOpen(true)
-  }, [])
 
   const handleToggleCloseoutProfile = useCallback(async () => {
     if (!connected) return
@@ -4582,13 +4574,22 @@ export default function App() {
       onDisablePlugin={handleDisablePlugin}
     >
     <div className="relative flex h-[100dvh] w-screen overflow-hidden bg-[var(--ai4j-surface-0)] text-[var(--ai4j-text-primary)]">
-      {/* FULL-SCREEN INITIAL LAUNCH SPLASH (first cold boot only; never blocks workspace switching) */}
+      {/* SHELL-ANCHORED NATIVE WINDOW CONTROLS (always pinned viewport top-right on Windows/Linux Tauri) */}
+      <WindowControls />
+
+      {/* FULL-SCREEN INITIAL LAUNCH SPLASH (first cold boot only; draggable & closable via shell WindowControls) */}
       {appBooting && (
         <div
           role="status"
           aria-live="polite"
-          className="fixed inset-0 z-[100] flex flex-col items-center justify-center bg-[var(--ai4j-surface-overlay)] backdrop-blur-xs transition-opacity"
+          className="fixed inset-0 z-[var(--ai4j-z-splash,100)] flex flex-col items-center justify-center bg-[var(--ai4j-surface-overlay)] backdrop-blur-xs transition-opacity"
         >
+          <div
+            data-splash-drag-region="true"
+            data-tauri-drag-region
+            onMouseDown={handleTitlebarMouseDown}
+            className="absolute inset-x-0 top-0 h-12 select-none"
+          />
           <div className="flex flex-col items-center gap-4">
             <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] shadow-xs">
               <BrandMark className="h-8 w-8 animate-pulse" />
@@ -4671,6 +4672,7 @@ export default function App() {
           trajectoryCount={trajectory.length}
           pluginConversationViews={slotRegistry.getKeyedEntries("conversation.view")}
           rightDockOpen={rightDockOpen}
+          rightDockOverlay={viewportWidth < 1080}
           rightDockTab={rightDockTab}
           filesDrawerOpen={filesDrawerOpen}
           overviewPopoverOpen={overviewPopoverOpen}
@@ -5166,49 +5168,13 @@ export default function App() {
             </>
             )}
           </div>
-
-          {agentDrawerOpen && (
-            <MultiAgentDrawer
-              open={agentDrawerOpen}
-              initialTab={agentDrawerTab}
-              agents={agentsSnapshot}
-              onClose={() => setAgentDrawerOpen(false)}
-              onRefresh={() => void refreshHarnessOverview()}
-              onFollowUp={(followUpPrompt) => {
-                setNavPage("workbench")
-                setWorkbenchTab("chat")
-                setAgentDrawerOpen(false)
-                if (followUpPrompt) {
-                  setComposerText(followUpPrompt, "end")
-                } else {
-                  window.requestAnimationFrame(() => {
-                    composerRef.current?.focus()
-                  })
-                }
-              }}
-            />
-          )}
           </div>
         )}
         </Suspense>
       </main>
 
-      {/* RIGHT DOCKKIT PANEL (3rd Column on desktop, full-height overlay drawer on mobile <640px) */}
+      {/* RIGHT DOCKKIT PANEL (3rd Column on desktop >=1080px, backdrop overlay drawer on <1080px) */}
       {rightDockOpen && navPage === "workbench" && (
-        <div
-          className={cn(
-            isMobileViewport
-              ? "fixed inset-0 z-40 flex justify-end bg-black/40 backdrop-blur-[1px]"
-              : "contents",
-          )}
-          onClick={
-            isMobileViewport
-              ? (e) => {
-                  if (e.target === e.currentTarget) setRightDockOpen(false)
-                }
-              : undefined
-          }
-        >
         <Suspense fallback={null}>
           <RightDockPanel
             key={activeWorkspacePath || workspaceName}
@@ -5279,7 +5245,6 @@ export default function App() {
             ledgerBackend={harnessOverview?.ledgerBackend}
           />
         </Suspense>
-        </div>
       )}
 
       <CommandPaletteModal

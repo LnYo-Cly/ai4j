@@ -35,7 +35,7 @@ import {
   HarnessProvidersTab,
 } from "@/components/control-plane/HarnessRuntimeTabs"
 import { ResizeHandle, useResizablePane } from "@/components/ui/resize-handle"
-import { handleTitlebarMouseDown, isMacTauriDesktop, WindowControls } from "@/components/WindowControls"
+import { handleTitlebarMouseDown, hasOverlayWindowControls, isMacTauriDesktop } from "@/components/WindowControls"
 import {
   HarnessPresetsTab,
   HarnessSystemTab,
@@ -594,7 +594,10 @@ export function HarnessView({
         <header
           data-tauri-drag-region
           onMouseDown={handleTitlebarMouseDown}
-          className="flex h-12 shrink-0 select-none items-center justify-between gap-3 border-b border-zinc-200/80 bg-white px-6 dark:border-zinc-800/80 dark:bg-[#0C0C0E]"
+          className={cn(
+            "flex h-12 shrink-0 select-none items-center justify-between gap-3 border-b border-zinc-200/80 bg-white px-6 dark:border-zinc-800/80 dark:bg-[#0C0C0E]",
+            hasOverlayWindowControls() && "pr-[148px]",
+          )}
         >
           <div className="flex min-w-0 items-baseline gap-2.5">
             <h1 className="truncate text-[14.5px] font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
@@ -630,16 +633,11 @@ export function HarnessView({
               </button>
             </Tip>
             {nav === "overview" && (
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => onSwitchToHarnessChat(t("harness.generateBriefPrompt"))}
-              >
+              <Button size="sm" variant="outline" onClick={() => onSwitchToHarnessChat(t("harness.generateBriefPrompt"))}>
                 <Sparkles className="h-3.5 w-3.5 text-blue-500" />
                 <span>{t("harness.generateBrief")}</span>
               </Button>
             )}
-            <WindowControls />
           </div>
         </header>
 

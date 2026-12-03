@@ -60,6 +60,7 @@ import { Tip } from "@/components/ui/tooltip"
 import {
   getCollapsedSidebarWidth,
   handleTitlebarMouseDown,
+  isMacPlatform,
   isMacTauriDesktop,
 } from "@/components/WindowControls"
 import {
@@ -67,6 +68,7 @@ import {
   SessionAttentionMeta,
   WorkspaceAttentionIndicator,
 } from "@/components/workbench/SessionAttentionBadge"
+import { useImeGuard } from "@/hooks/useImeGuard"
 import { useSessionAttention } from "@/hooks/useSessionAttention"
 import { toggleAppLanguage } from "@/i18n"
 import { cn } from "@/lib/utils"
@@ -229,6 +231,7 @@ export function LeftSidebar({
   // Session inline rename & modal delete/remove confirmation states
   const [renamingSessionId, setRenamingSessionId] = useState<string | null>(null)
   const [renameDraft, setRenameDraft] = useState("")
+  const renameIme = useImeGuard()
   const [deleteModalSession, setDeleteModalSession] = useState<{
     sessionId: string
     title: string
@@ -421,7 +424,9 @@ export function LeftSidebar({
             autoFocus
             value={renameDraft}
             onChange={(e) => setRenameDraft(e.target.value)}
+            {...renameIme.compositionProps}
             onKeyDown={(e) => {
+              if (renameIme.shouldIgnoreKeyDown(e)) return
               if (e.key === "Enter") void handleSubmitRename(s.sessionId)
               if (e.key === "Escape") setRenamingSessionId(null)
             }}
@@ -523,6 +528,7 @@ export function LeftSidebar({
 
   const macTauri = isMacTauriDesktop()
   const collapsedWidth = getCollapsedSidebarWidth()
+  const newSessionShortcut = isMacPlatform() ? "⌘⇧N" : "Ctrl+Shift+N"
 
   // ---- UNIFIED SINGLE-DOM ANIMATED SIDEBAR (smooth custom width <-> collapsed rail, zero lag during drag) ----
   return (
@@ -593,7 +599,7 @@ export function LeftSidebar({
 
       {/* Primary CTA: + New Session (+ Collapsed Search Icon) */}
       <div className={cn("shrink-0 pb-2.5", open ? "px-3" : "flex flex-col items-center gap-1.5 px-2")}>
-        <Tip content={t("sidebar.newSession")} shortcut="Shift+N" side="right" disabled={open}>
+        <Tip content={t("sidebar.newSession")} shortcut={newSessionShortcut} side="right" disabled={open}>
           <button
             type="button"
             onClick={onNewSession}
@@ -608,7 +614,7 @@ export function LeftSidebar({
             </span>
             {open && (
               <span className="font-mono text-[10.5px] text-zinc-400 opacity-0 transition-opacity group-hover:opacity-100">
-                Shift+N
+                {newSessionShortcut}
               </span>
             )}
           </button>

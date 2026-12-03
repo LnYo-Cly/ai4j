@@ -11,6 +11,7 @@ import {
   X,
 } from "lucide-react"
 import { useEffect } from "react"
+import { createPortal } from "react-dom"
 import { downloadFileUrl } from "@/lib/externalLinks"
 import { cn } from "@/lib/utils"
 import type { DeliverableItem, TurnMediaItem } from "@/types"
@@ -289,10 +290,14 @@ export function ImageLightboxModal({
   }, [image, onClose])
 
   if (!image) return null
-  return (
+  const lightbox = (
     <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={image.name}
+      data-lightbox="image"
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-6 backdrop-blur-xs"
+      className="fixed inset-0 z-[var(--ai4j-z-lightbox,130)] flex items-center justify-center bg-black/75 p-6 backdrop-blur-xs"
     >
       <div
         onClick={(e) => e.stopPropagation()}
@@ -323,6 +328,7 @@ export function ImageLightboxModal({
             <button
               type="button"
               onClick={onClose}
+              aria-label="关闭"
               className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-800 hover:text-white cursor-pointer"
             >
               <X className="h-4 w-4" />
@@ -339,4 +345,5 @@ export function ImageLightboxModal({
       </div>
     </div>
   )
+  return typeof document !== "undefined" ? createPortal(lightbox, document.body) : lightbox
 }

@@ -1,5 +1,5 @@
 import { ArrowDown, Flag, RefreshCw, Terminal } from "lucide-react"
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import React, { useEffect, useMemo, useState } from "react"
 import type { A2uiSurfaceState } from "@/a2ui/types"
 import type { A2uiTurnCallbacks } from "@/components/a2ui/A2uiTurnSurfaces"
 import { splitContextInjections, type ChatProcessMode } from "@/components/ai/AgentBlocks"
@@ -14,6 +14,7 @@ import { SelectionQuoteToolbar } from "@/components/ai/SelectionQuoteToolbar"
 import { Shimmer } from "@/components/ai/Shimmer"
 import { ChatTurnItem } from "@/components/workbench/ChatTurnItem"
 import { Kbd } from "@/components/ui/kbd"
+import { useSmartScrollPinning } from "@/hooks/useSmartScrollPinning"
 import {
   filterDeliverablesForSession,
   selectUnattachedDeliverables,
@@ -167,70 +168,40 @@ export const ChatMessageStream = React.memo(function ChatMessageStream({
     top: false,
     bottom: false,
   })
-  const contentRef = useRef<HTMLDivElement | null>(null)
-  const prevScrollTopRef = useRef(0)
-  const touchStartYRef = useRef<number | null>(null)
-  const programmaticScrollRef = useRef(false)
-
-  const snapToBottomIfSticky = useCallback(() => {
-    const el = chatScrollRef.current
-    if (!el || !isNearBottomRef.current) return
-    programmaticScrollRef.current = true
-    el.scrollTop = el.scrollHeight
-    prevScrollTopRef.current = el.scrollTop
-    window.requestAnimationFrame(() => {
-      programmaticScrollRef.current = false
-    })
-  }, [chatScrollRef, isNearBottomRef])
-
-  // Follow layout growth automatically during streaming without touching React state
-  useEffect(() => {
-    const contentEl = contentRef.current
-    if (!contentEl || typeof ResizeObserver === "undefined") return
-    const observer = new ResizeObserver(() => {
-      if (isNearBottomRef.current) {
-        snapToBottomIfSticky()
-      }
-    })
-    observer.observe(contentEl)
-    return () => observer.disconnect()
-  }, [isNearBottomRef, snapToBottomIfSticky])
+  const { contentRef, snapToBottomIfPinned, pinToBottom, scrollHandlers } = useSmartScrollPinning({
+    scrollRef: chatScrollRef,
+    isPinnedRef: isNearBottomRef,
+    reattachThresholdPx: REATTACH_BOTTOM_PX,
+    detachThresholdPx: DETACH_BOTTOM_PX,
+    onPinnedChange: (pinned) => onShowScrollDownChange(!pinned),
+  })
 
   // Also follow rAF streaming flush ticks when height grows within a single paint
   useEffect(() => {
     return streamingStore.subscribeAny(() => {
       if (!isNearBottomRef.current) return
       window.requestAnimationFrame(() => {
-        snapToBottomIfSticky()
+        snapToBottomIfPinned()
       })
     })
-  }, [streamingStore, isNearBottomRef, snapToBottomIfSticky])
+  }, [streamingStore, isNearBottomRef, snapToBottomIfPinned])
 
-  // Follow structural turn additions / busy / compacting state changes when attached
+  // Follow structural turn additions / timeline / busy / compacting state changes when attached
   const lastTurn = turns[turns.length - 1]
   useEffect(() => {
     if (!isNearBottomRef.current) return
-    snapToBottomIfSticky()
+    snapToBottomIfPinned()
   }, [
     turns.length,
     lastTurn?.text.length,
     lastTurn?.thinking?.length,
     lastTurn?.tools?.length,
+    lastTurn?.timeline?.length,
     busy,
     compacting,
     isNearBottomRef,
-    snapToBottomIfSticky,
+    snapToBottomIfPinned,
   ])
-
-  const detachStickyScroll = useCallback(() => {
-    const el = chatScrollRef.current
-    if (!el) return
-    const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
-    if (distFromBottom > 4) {
-      isNearBottomRef.current = false
-      onShowScrollDownChange(true)
-    }
-  }, [chatScrollRef, isNearBottomRef, onShowScrollDownChange])
 
   const latestCompletedAssistantId = useMemo(() => {
     for (let i = turns.length - 1; i >= 0; i--) {
@@ -319,49 +290,14 @@ export const ChatMessageStream = React.memo(function ChatMessageStream({
       />
       <div
         ref={chatScrollRef}
-        onWheel={(e) => {
-          if (e.deltaY < 0) {
-            // Immediate user upward-scroll intent detaches sticky bottom before next rAF
-            isNearBottomRef.current = false
-            const el = e.currentTarget
-            if (el.scrollHeight - el.clientHeight > 8) {
-              onShowScrollDownChange(true)
-            }
-          }
-        }}
-        onTouchStart={(e) => {
-          touchStartYRef.current = e.touches[0]?.clientY ?? null
-        }}
-        onTouchMove={(e) => {
-          const startY = touchStartYRef.current
-          const curY = e.touches[0]?.clientY
-          if (startY !== null && curY !== undefined && curY - startY > 4) {
-            detachStickyScroll()
-          }
-        }}
-        onTouchEnd={() => {
-          touchStartYRef.current = null
-        }}
+        onWheel={scrollHandlers.onWheel}
+        onTouchStart={scrollHandlers.onTouchStart}
+        onTouchMove={scrollHandlers.onTouchMove}
+        onTouchEnd={scrollHandlers.onTouchEnd}
         onScroll={(e) => {
+          scrollHandlers.onScroll()
           const el = e.currentTarget
           const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
-          const prevTop = prevScrollTopRef.current
-          prevScrollTopRef.current = el.scrollTop
-
-          if (!programmaticScrollRef.current) {
-            if (el.scrollTop < prevTop - 2 && distFromBottom > REATTACH_BOTTOM_PX) {
-              // User scrolled upward (scrollbar drag, keyboard, trackpad)
-              isNearBottomRef.current = false
-              onShowScrollDownChange(true)
-            } else if (distFromBottom <= REATTACH_BOTTOM_PX) {
-              // User reached the bottom -> re-engage sticky follow
-              isNearBottomRef.current = true
-              onShowScrollDownChange(false)
-            } else if (distFromBottom > DETACH_BOTTOM_PX) {
-              isNearBottomRef.current = false
-              onShowScrollDownChange(true)
-            }
-          }
 
           const canUp = el.scrollTop > 12
           const canDown = distFromBottom > 12
@@ -547,9 +483,8 @@ export const ChatMessageStream = React.memo(function ChatMessageStream({
         <button
           type="button"
           onClick={() => {
-            isNearBottomRef.current = true
+            pinToBottom({ smooth: true })
             onShowScrollDownChange(false)
-            chatBottomRef.current?.scrollIntoView({ behavior: "smooth" })
           }}
           title="回到底部"
           className="absolute bottom-3 left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-zinc-200/90 bg-white/95 px-3 py-1.5 text-[12px] font-medium text-zinc-700 shadow-md backdrop-blur-xs transition hover:bg-zinc-50 hover:text-zinc-950 dark:hover:text-zinc-100 dark:border-zinc-700 dark:bg-zinc-900/95 dark:text-zinc-200 dark:hover:bg-zinc-800 cursor-pointer"

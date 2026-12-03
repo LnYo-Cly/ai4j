@@ -15,9 +15,14 @@ import {
 import type React from "react"
 import { useTranslation } from "react-i18next"
 import { OverviewPopover } from "@/components/OverviewPopover"
-import { handleTitlebarMouseDown, WindowControls } from "@/components/WindowControls"
+import {
+  handleTitlebarMouseDown,
+  hasOverlayWindowControls,
+  isMacTauriDesktop,
+} from "@/components/WindowControls"
 import { Button } from "@/components/ui/button"
 import { Kbd } from "@/components/ui/kbd"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { cn } from "@/lib/utils"
 import type { KeyedSlotEntry } from "@/slots/UiSlotRegistry"
 import type {
@@ -50,6 +55,7 @@ interface WorkbenchHeaderProps {
   trajectoryCount: number
   pluginConversationViews: KeyedSlotEntry[]
   rightDockOpen: boolean
+  rightDockOverlay?: boolean
   rightDockTab: RightDockTab
   filesDrawerOpen: boolean
   overviewPopoverOpen: boolean
@@ -92,6 +98,7 @@ export function WorkbenchHeader({
   trajectoryCount,
   pluginConversationViews,
   rightDockOpen,
+  rightDockOverlay = false,
   rightDockTab,
   filesDrawerOpen,
   overviewPopoverOpen,
@@ -113,15 +120,24 @@ export function WorkbenchHeader({
   onFocusGoal,
 }: WorkbenchHeaderProps) {
   const { t } = useTranslation()
+  const needsWindowControlsInset =
+    hasOverlayWindowControls() && (!rightDockOpen || navPage !== "workbench" || rightDockOverlay)
+  const needsMacHeaderInset = isMacTauriDesktop() && isMobileViewport
 
   return (
     <>
       {navPage !== "harness" && (
         <header
           data-window-chrome="true"
+          data-macos-header-inset={needsMacHeaderInset ? "true" : undefined}
+          data-window-controls-inset={needsWindowControlsInset ? "true" : undefined}
           data-tauri-drag-region
           onMouseDown={handleTitlebarMouseDown}
-          className="flex h-12 shrink-0 select-none items-center justify-between gap-2 bg-[var(--ai4j-surface-0)] px-3 sm:px-5"
+          className={cn(
+            "flex h-12 shrink-0 select-none items-center justify-between gap-2 bg-[var(--ai4j-surface-0)] px-3 sm:px-5",
+            needsMacHeaderInset && "pl-[80px] sm:pl-[80px]",
+            needsWindowControlsInset && "pr-[144px] sm:pr-[148px]",
+          )}
         >
           <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden sm:gap-2.5">
             {isMobileViewport && (
@@ -203,48 +219,54 @@ export function WorkbenchHeader({
                   </span>
                 </button>
                 {files.length > 0 && (
-                  <div className="relative shrink-0">
-                    <button
-                      type="button"
-                      onClick={onToggleFilesDrawer}
-                      className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-800 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100 cursor-pointer"
-                    >
-                      <FileCode2 className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                      <span>{t("chat.changesCount", { count: files.length })}</span>
-                    </button>
-                    {filesDrawerOpen && (
-                      <div className="absolute top-7 left-0 z-30 w-80 rounded-xl border border-zinc-200/90 bg-white p-2.5 shadow-lg dark:border-zinc-800 dark:bg-zinc-900">
-                        <div className="mb-1.5 flex items-center justify-between px-1 text-[11.5px] font-medium text-zinc-500">
-                          <span>本会话文件变更</span>
-                          <button
-                            type="button"
-                            onClick={onCloseFilesDrawer}
-                            className="text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-100 cursor-pointer"
-                          >
-                            <X className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                        <div className="max-h-56 space-y-1 overflow-y-auto">
-                          {files.map((f) => (
-                            <div
-                              key={f.path}
-                              className="flex items-center justify-between gap-2 rounded-lg bg-zinc-50/80 px-2 py-1.5 font-mono text-[11.5px] dark:bg-zinc-800/60"
-                            >
-                              <span className="min-w-0 flex-1 truncate text-zinc-700 dark:text-zinc-200">
-                                {f.path}
-                              </span>
-                              <span className="shrink-0 text-emerald-600 dark:text-emerald-400">
-                                +{f.added}
-                              </span>
-                              <span className="shrink-0 text-rose-600 dark:text-rose-400">
-                                -{f.removed}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
+                  <Popover
+                    open={filesDrawerOpen}
+                    onOpenChange={(next) => {
+                      if (next && !filesDrawerOpen) onToggleFilesDrawer()
+                      else if (!next && filesDrawerOpen) onCloseFilesDrawer()
+                    }}
+                  >
+                    <PopoverTrigger asChild>
+                      <button
+                        type="button"
+                        className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-800 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100 cursor-pointer"
+                      >
+                        <FileCode2 className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                        <span>{t("chat.changesCount", { count: files.length })}</span>
+                      </button>
+                    </PopoverTrigger>
+                    <PopoverContent align="start" className="w-80 p-2.5">
+                      <div className="mb-1.5 flex items-center justify-between px-1 text-[11.5px] font-medium text-zinc-500">
+                        <span>本会话文件变更</span>
+                        <button
+                          type="button"
+                          onClick={onCloseFilesDrawer}
+                          aria-label={t("common.close")}
+                          className="rounded p-0.5 text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-100 cursor-pointer"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
                       </div>
-                    )}
-                  </div>
+                      <div className="max-h-56 space-y-1 overflow-y-auto">
+                        {files.map((f) => (
+                          <div
+                            key={f.path}
+                            className="flex items-center justify-between gap-2 rounded-lg bg-zinc-50/80 px-2 py-1.5 font-mono text-[11.5px] dark:bg-zinc-800/60"
+                          >
+                            <span className="min-w-0 flex-1 truncate text-zinc-700 dark:text-zinc-200">
+                              {f.path}
+                            </span>
+                            <span className="shrink-0 text-emerald-600 dark:text-emerald-400">
+                              +{f.added}
+                            </span>
+                            <span className="shrink-0 text-rose-600 dark:text-rose-400">
+                              -{f.removed}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </PopoverContent>
+                  </Popover>
                 )}
               </div>
             )}
@@ -357,7 +379,6 @@ export function WorkbenchHeader({
                 {t("chat.backToWorkbench")}
               </Button>
             )}
-            <WindowControls />
           </div>
         </header>
       )}

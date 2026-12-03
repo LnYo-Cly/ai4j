@@ -20,7 +20,7 @@ export function DropdownMenuContent({
       <DropdownMenuPrimitive.Content
         sideOffset={sideOffset}
         className={cn(
-          "z-[110] min-w-[180px] overflow-hidden rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-overlay)] p-1.5 text-[var(--ai4j-text-primary)] shadow-[var(--ai4j-shadow-md)] backdrop-blur-md",
+          "z-[var(--ai4j-z-popover,110)] min-w-[180px] overflow-hidden rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-overlay)] p-1.5 text-[var(--ai4j-text-primary)] shadow-[var(--ai4j-shadow-md)] backdrop-blur-md",
           "ai4j-popover-anim",
           className,
         )}
@@ -137,7 +137,7 @@ export function DropdownMenuSubContent({
     <DropdownMenuPrimitive.Portal>
       <DropdownMenuPrimitive.SubContent
         className={cn(
-          "z-[115] min-w-[160px] overflow-hidden rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-overlay)] p-1.5 text-[var(--ai4j-text-primary)] shadow-xl backdrop-blur-md",
+          "z-[var(--ai4j-z-popover-nested,115)] min-w-[160px] overflow-hidden rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-overlay)] p-1.5 text-[var(--ai4j-text-primary)] shadow-xl backdrop-blur-md",
           "ai4j-popover-anim",
           className,
         )}

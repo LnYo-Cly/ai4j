@@ -181,7 +181,7 @@ export function SelectionQuoteToolbar({
       data-no-quote-toolbar="true"
       style={{ top: anchor.top, left: anchor.left }}
       onMouseDown={(e) => e.preventDefault()}
-      className="fixed z-[95] inline-flex items-center overflow-hidden rounded-xl border border-zinc-200/95 bg-white/98 p-0.5 text-[12px] shadow-[0_10px_28px_rgba(15,23,42,0.14)] backdrop-blur-md dark:border-zinc-700/90 dark:bg-[#18181C]/98 dark:shadow-[0_10px_28px_rgba(0,0,0,0.5)]"
+      className="fixed z-[var(--ai4j-z-floating-toolbar,95)] inline-flex items-center overflow-hidden rounded-xl border border-zinc-200/95 bg-white/98 p-0.5 text-[12px] shadow-[0_10px_28px_rgba(15,23,42,0.14)] backdrop-blur-md dark:border-zinc-700/90 dark:bg-[#18181C]/98 dark:shadow-[0_10px_28px_rgba(0,0,0,0.5)]"
     >
       <button
         type="button"

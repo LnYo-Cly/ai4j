@@ -10,6 +10,7 @@ import {
   Trash2,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { useImeGuard } from "@/hooks/useImeGuard"
 import { cn } from "@/lib/utils"
 import type { ActiveGoal, AgentMode, TodoItem } from "@/types"
 
@@ -47,6 +48,8 @@ export function FloatingTaskGoalTray({
   onToggleGoalPause,
   onToggleGoalAutoContinue,
 }: FloatingTaskGoalTrayProps) {
+  const goalIme = useImeGuard()
+
   return (
     <>
       {/* Collapsible Task Tray */}
@@ -115,9 +118,12 @@ export function FloatingTaskGoalTray({
               <input
                 type="text"
                 autoFocus
+                data-focus-ring="none"
                 value={goalDraft}
                 onChange={(e) => onChangeGoalDraft(e.target.value)}
+                {...goalIme.compositionProps}
                 onKeyDown={(e) => {
+                  if (goalIme.shouldIgnoreKeyDown(e)) return
                   if (e.key === "Enter") onSaveGoal()
                   if (e.key === "Escape") onCancelEditGoal()
                 }}

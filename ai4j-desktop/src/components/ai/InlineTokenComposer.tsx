@@ -9,6 +9,7 @@ import {
   type InlineTokenData,
   type InlineTokenKind,
 } from "@/components/ai/inlineTokenDom"
+import { useImeGuard } from "@/hooks/useImeGuard"
 import { cn } from "@/lib/utils"
 import type { QuotedSnippet } from "@/types"
 
@@ -66,7 +67,7 @@ export const InlineTokenComposer = forwardRef<InlineTokenComposerHandle, InlineT
     ref,
   ) {
     const editorRef = useRef<HTMLDivElement | null>(null)
-    const composingRef = useRef(false)
+    const imeGuard = useImeGuard()
     const lastRangeRef = useRef<Range | null>(null)
     const [isEmpty, setIsEmpty] = useState(true)
     const [isComposing, setIsComposing] = useState(false)
@@ -425,8 +426,8 @@ export const InlineTokenComposer = forwardRef<InlineTokenComposerHandle, InlineT
     }, [isEmpty])
 
     const handleInternalKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-      // Never intercept keys during Chinese/Japanese/Korean IME composition!
-      if (composingRef.current || e.nativeEvent.isComposing || e.keyCode === 229) {
+      // Never intercept keys during CJK IME composition or WebKit post-composition cooldown
+      if (imeGuard.shouldIgnoreKeyDown(e)) {
         return
       }
 
@@ -610,18 +611,19 @@ export const InlineTokenComposer = forwardRef<InlineTokenComposerHandle, InlineT
           contentEditable
           suppressContentEditableWarning
           spellCheck={false}
+          data-focus-ring="none"
           onInput={() => {
             saveSelection()
-            if (!composingRef.current) {
+            if (!imeGuard.isComposing) {
               emitSnapshot()
             }
           }}
           onCompositionStart={() => {
-            composingRef.current = true
+            imeGuard.onCompositionStart()
             setIsComposing(true)
           }}
           onCompositionEnd={() => {
-            composingRef.current = false
+            imeGuard.onCompositionEnd()
             setIsComposing(false)
             saveSelection()
             emitSnapshot()
