@@ -40,25 +40,54 @@ public final class CodingContextPromptAssembler {
         if (workspaceContext == null) {
             return null;
         }
-        // L1: Lean, immutable core coding guidance (KV-cache friendly; only mentions enabled tools)
+        boolean canEditFiles = hasFileMutationTool(activeToolNames);
+        // L1: Lean, immutable core coding guidance (KV-cache friendly; XML-sectioned; only mentions enabled tools)
         StringBuilder builder = new StringBuilder();
+        builder.append("<workspace>\n");
         builder.append("You are an AI4J coding agent operating inside a local workspace.\n");
         builder.append("Workspace root: ").append(workspaceContext.getRoot().toString()).append("\n");
         if (!isBlank(workspaceContext.getDescription())) {
             builder.append("Workspace description: ").append(workspaceContext.getDescription()).append("\n");
         }
-        String toolGuidance = buildToolSelectionGuidance(activeToolNames);
-        if (!isBlank(toolGuidance)) {
-            builder.append(toolGuidance).append("\n");
-        }
-        if (activeToolNames == null || containsTool(activeToolNames, "apply_patch")) {
-            builder.append("apply_patch grammar: *** Begin Patch, then *** Add File:/*** Update File:/*** Delete File:, end with *** End Patch.\n");
-        }
-        if (activeToolNames == null || containsTool(activeToolNames, "bash") || containsTool(activeToolNames, "bash_process")) {
-            builder.append(ShellCommandSupport.buildShellUsageGuidance()).append("\n");
-        }
         if (!workspaceContext.isAllowOutsideWorkspace()) {
             builder.append("Do not rely on files outside the workspace root unless the user explicitly allows it.\n");
+        }
+        builder.append("</workspace>\n");
+
+        builder.append("<instruction_priority>\n");
+        builder.append("Follow rules in order: (1) host permission gates, Plan Mode, and read-only limits; ")
+                .append("(2) explicit instructions in the user's current request; ")
+                .append("(3) project files (`.ai4j/SYSTEM.md`, `AGENTS.md`, `CLAUDE.md`); ")
+                .append("(4) default execution, preset, style, and UI guidelines.\n");
+        builder.append("</instruction_priority>\n");
+
+        builder.append("<execution_policy>\n");
+        builder.append("- Reply in the user's language. Keep responses direct and technical; omit filler, flattery, and raw tool-output recaps.\n");
+        builder.append("- Inspect relevant files or state before stating facts or making edits.\n");
+        if (canEditFiles) {
+            builder.append("- For clear implementation or fix requests (outside Plan Mode or read-only/advisory turns), ")
+                    .append("proceed through editing and targeted verification instead of stopping at a proposed plan. ")
+                    .append("Decide routine, reversible details yourself; pause to ask only when missing details materially block correctness ")
+                    .append("or before irreversible/external actions. Never edit files during pure Q&A or design discussions.\n");
+        } else {
+            builder.append("- Stay strictly read-only; cite concrete paths and observed evidence directly.\n");
+        }
+        builder.append("- For multi-step work, give a 1-sentence update only at major phase shifts; skip narration on quick calls.\n");
+        builder.append("</execution_policy>\n");
+
+        StringBuilder toolsSection = new StringBuilder();
+        String toolGuidance = buildToolSelectionGuidance(activeToolNames, canEditFiles);
+        if (!isBlank(toolGuidance)) {
+            toolsSection.append(toolGuidance).append("\n");
+        }
+        if (activeToolNames == null || containsTool(activeToolNames, "apply_patch")) {
+            toolsSection.append("apply_patch grammar: *** Begin Patch, then *** Add File:/*** Update File:/*** Delete File:, end with *** End Patch.\n");
+        }
+        if (activeToolNames == null || containsTool(activeToolNames, "bash") || containsTool(activeToolNames, "bash_process")) {
+            toolsSection.append(ShellCommandSupport.buildShellUsageGuidance()).append("\n");
+        }
+        if (toolsSection.length() > 0) {
+            builder.append("<tools>\n").append(toolsSection).append("</tools>\n");
         }
         // L2: Progressive-disclosure Skills/Prompts + Workspace-scoped AGENTS.md / CLAUDE.md / .ai4j/SYSTEM.md (ALL modes)
         appendSkillGuidance(builder, workspaceContext.getAvailableSkills());
@@ -67,7 +96,17 @@ public final class CodingContextPromptAssembler {
         return builder.toString().trim();
     }
 
-    private static String buildToolSelectionGuidance(Collection<String> activeToolNames) {
+    private static boolean hasFileMutationTool(Collection<String> activeToolNames) {
+        if (activeToolNames == null) {
+            return true;
+        }
+        return containsTool(activeToolNames, "write_file")
+                || containsTool(activeToolNames, "edit")
+                || containsTool(activeToolNames, "apply_patch")
+                || containsTool(activeToolNames, "update_agents_md");
+    }
+
+    private static String buildToolSelectionGuidance(Collection<String> activeToolNames, boolean canEditFiles) {
         if (activeToolNames == null) {
             return "Tool selection: read_file before editing; write_file for new/whole files; edit for targeted replacements; apply_patch for multi-file diffs; bash for self-terminating commands (search, git, build, test); bash_process for interactive or long-running processes; update_agents_md to persist project conventions.";
         }
@@ -78,7 +117,7 @@ public final class CodingContextPromptAssembler {
             }
         }
         List<String> parts = new ArrayList<String>();
-        if (set.contains("read_file")) parts.add("read_file before editing");
+        if (set.contains("read_file")) parts.add(canEditFiles ? "read_file before editing" : "read_file to inspect files");
         if (set.contains("write_file")) parts.add("write_file for new/whole files");
         if (set.contains("edit")) parts.add("edit for targeted replacements");
         if (set.contains("apply_patch")) parts.add("apply_patch for multi-file diffs");

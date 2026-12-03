@@ -206,6 +206,7 @@ public class TuiBridgeService implements Closeable {
     private final AtomicBoolean compacting = new AtomicBoolean(false);
     private final AtomicBoolean suppressReasoningForCompaction = new AtomicBoolean(false);
     private volatile String activeTurnId;
+    private volatile String activeOutputStyle = "auto";
     private volatile UndoTurnSnapshot currentTurnUndo;
     private volatile Map<String, Object> interruptedTurnSnapshot;
     private volatile List<Map<String, Object>> activeTurnImageParts = Collections.emptyList();
@@ -540,6 +541,8 @@ public class TuiBridgeService implements Closeable {
                 settingsStore.getBoolean("security", "piiMaskEnabled", false)
         );
         a2uiBridge.setEnabled(settingsStore.getBoolean("agent", "a2uiEnabled", true));
+        this.activeOutputStyle = RpcAgentFactory.ResilientReasoningModelClient.normalizeOutputStyle(
+                settingsStore.getString("agent", "outputStyle", "auto"));
         String savedMcpMode = settingsStore.getString("mcp", "toolMode", "gateway");
         this.activeMcpToolMode = "eager".equalsIgnoreCase(savedMcpMode) ? "eager" : "gateway";
         boolean savedAutoCompactEnabled = settingsStore.getBoolean("agent", "autoCompactEnabled", true);
@@ -1736,6 +1739,7 @@ public class TuiBridgeService implements Closeable {
             map.put("approvalMode", configuredApprovalMode.getValue());
             map.put("teamCollaborationEnabled", Boolean.valueOf(teamTaskBoard.isEnabled()));
             map.put("a2uiEnabled", Boolean.valueOf(a2uiBridge.isEnabled()));
+            map.put("outputStyle", activeOutputStyle);
             map.put("teamBoard", teamTaskBoard.buildSnapshot());
             map.put("reasoningEffort", activeReasoningEffort);
             map.put("busy", Boolean.valueOf(busy));
@@ -1960,6 +1964,10 @@ public class TuiBridgeService implements Closeable {
         String modeAddon = RpcAgentFactory.ResilientReasoningModelClient.buildModeSystemPromptAddon(activeMode, activePlanMode);
         if (!isBlank(modeAddon)) {
             sb.append(modeAddon);
+        }
+        String styleAddon = RpcAgentFactory.ResilientReasoningModelClient.buildOutputStyleAddon(activeOutputStyle);
+        if (!isBlank(styleAddon)) {
+            sb.append('\n').append(styleAddon);
         }
         if (a2uiBridge.isEnabled()) {
             sb.append('\n').append(a2uiBridge.buildStaticExpressPrompt());
@@ -6114,6 +6122,7 @@ public class TuiBridgeService implements Closeable {
                 rpcFactory.setMcpToolModeSupplier(() -> activeMcpToolMode);
                 rpcFactory.setShellProfileSupplier(() -> settingsStore.getString("shell", "profile", "auto"));
                 rpcFactory.setA2uiPromptSupplier(() -> a2uiBridge.isEnabled() ? a2uiBridge.buildStaticExpressPrompt() : null);
+                rpcFactory.setOutputStyleSupplier(() -> activeOutputStyle);
                 rpcFactory.setHarnessContextSupplier(new Supplier<String>() {
                     @Override
                     public String get() {

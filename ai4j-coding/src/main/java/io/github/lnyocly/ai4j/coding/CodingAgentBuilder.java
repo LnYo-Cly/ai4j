@@ -386,8 +386,9 @@ public class CodingAgentBuilder {
         resolvedToolRegistry = mergeSubAgentToolRegistry(resolvedToolRegistry, resolvedSubAgentRegistry);
         resolvedToolExecutor = mergeSubAgentToolExecutor(resolvedToolExecutor, resolvedSubAgentRegistry, resolvedHandoffPolicy);
         resolvedToolExecutor = applyExtensionGuardrails(resolvedToolExecutor, extensionTools);
+        Collection<String> visibleToolNames = resolveVisibleToolNames(resolvedToolRegistry, toolVisibility);
         String resolvedSystemPrompt = resolvedCodingOptions.isPrependWorkspaceInstructions()
-                ? CodingContextPromptAssembler.mergeSystemPrompt(systemPrompt, resolvedWorkspaceContext)
+                ? CodingContextPromptAssembler.mergeSystemPrompt(systemPrompt, resolvedWorkspaceContext, visibleToolNames)
                 : systemPrompt;
         AgentBuilder delegate = new AgentBuilder();
         if (runtime != null) {
@@ -618,6 +619,24 @@ public class CodingAgentBuilder {
         }
         Set<String> toolNames = new HashSet<>();
         for (Object tool : registry.getTools()) {
+            String name = AgentToolVisibility.toolName(tool);
+            if (!isBlank(name)) {
+                toolNames.add(name);
+            }
+        }
+        return toolNames;
+    }
+
+    static Set<String> resolveVisibleToolNames(AgentToolRegistry registry, AgentToolVisibility visibility) {
+        if (registry == null || registry.getTools() == null) {
+            return null;
+        }
+        List<Object> tools = visibility == null ? registry.getTools() : visibility.filter(registry.getTools());
+        if (tools == null) {
+            return Collections.emptySet();
+        }
+        Set<String> toolNames = new HashSet<String>();
+        for (Object tool : tools) {
             String name = AgentToolVisibility.toolName(tool);
             if (!isBlank(name)) {
                 toolNames.add(name);
