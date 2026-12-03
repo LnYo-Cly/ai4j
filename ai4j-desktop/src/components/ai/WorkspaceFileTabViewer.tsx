@@ -12,7 +12,9 @@ import {
   Rows2,
   WrapText,
 } from "lucide-react"
+import type { SelectedLineRange } from "@pierre/diffs/react"
 import { useEffect, useMemo, useRef, useState } from "react"
+import { DiffCommentPopover } from "@/components/ai/DiffCommentPopover"
 import { MermaidDiagramBlock } from "@/components/ai/MermaidDiagramBlock"
 import { OpenInAppMenu } from "@/components/ai/OpenInAppMenu"
 import { PierreCodeSurface, PierreDiffSurface } from "@/components/ai/PierreCodeViewer"
@@ -85,8 +87,10 @@ export function WorkspaceFileTabViewer({
   const [diffStyle, setDiffStyle] = useState<"unified" | "split">("unified")
   const [copied, setCopied] = useState(false)
   const [treeDrawerOpen, setTreeDrawerOpen] = useState(false)
+  const [activeLineSelection, setActiveLineSelection] = useState<SelectedLineRange | null>(null)
   const codeScrollRef = useRef<HTMLDivElement | null>(null)
   const overlayTreeDrawer = dockWidth < 540
+  const lineReviewEnabled = Boolean(onQuoteSelection || onSideQuestionSelection)
 
   useEffect(() => {
     if (treeDrawerOpen && treeEntries.length === 0) {
@@ -99,6 +103,10 @@ export function WorkspaceFileTabViewer({
   const isDiffView = tab.viewMode === "diff" && hasDiff
   const isMermaid = /\.(mmd|mermaid)$/i.test(tab.path)
   const isHtml = /\.(html?|xhtml)$/i.test(tab.path)
+
+  useEffect(() => {
+    setActiveLineSelection(null)
+  }, [tab.path, isDiffView])
 
   // Smoothly scroll to `#Lstart-end` target line when opening/jumping to a line range
   useEffect(() => {
@@ -405,6 +413,9 @@ export function WorkspaceFileTabViewer({
               fileName={tab.path}
               diffStyle={diffStyle}
               wrap={wrap}
+              selectedLines={activeLineSelection}
+              enableLineSelection={lineReviewEnabled}
+              onLineSelectionEnd={setActiveLineSelection}
             />
           ) : isMermaid ? (
             <div className="p-3">
@@ -427,7 +438,9 @@ export function WorkspaceFileTabViewer({
                   fileName={tab.path}
                   showLineNumbers
                   wrap={wrap}
-                  selectedLines={selectedLines}
+                  selectedLines={activeLineSelection ?? selectedLines}
+                  enableLineSelection={lineReviewEnabled}
+                  onLineSelectionEnd={setActiveLineSelection}
                 />
               }
             />
@@ -437,7 +450,9 @@ export function WorkspaceFileTabViewer({
               fileName={tab.path}
               showLineNumbers
               wrap={wrap}
-              selectedLines={selectedLines}
+              selectedLines={activeLineSelection ?? selectedLines}
+              enableLineSelection={lineReviewEnabled}
+              onLineSelectionEnd={setActiveLineSelection}
             />
           )}
         </div>
@@ -481,6 +496,20 @@ export function WorkspaceFileTabViewer({
           </>
         )}
       </div>
+
+      {/* Line-Anchored Diff/Code Review Comment Popover */}
+      {activeLineSelection && onQuoteSelection && !isMermaid && (
+        <DiffCommentPopover
+          filePath={tab.path}
+          viewMode={isDiffView ? "diff" : "code"}
+          selectedRange={activeLineSelection}
+          content={tab.content}
+          patch={patch}
+          onSubmitToComposer={onQuoteSelection}
+          onSubmitToSideQuestion={onSideQuestionSelection}
+          onCancel={() => setActiveLineSelection(null)}
+        />
+      )}
     </div>
   )
 }
