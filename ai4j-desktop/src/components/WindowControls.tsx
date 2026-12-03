@@ -14,6 +14,9 @@ function getTauriInvoke() {
   return (window as unknown as { __TAURI__?: TauriInvokeGlobal }).__TAURI__?.core?.invoke
 }
 
+export const COLLAPSED_SIDEBAR_WIDTH = 56
+export const MAC_COLLAPSED_SIDEBAR_WIDTH = 80
+
 export function isTauriDesktop(): boolean {
   return typeof getTauriInvoke() === "function"
 }
@@ -21,6 +24,14 @@ export function isTauriDesktop(): boolean {
 export function isMacPlatform(): boolean {
   if (typeof navigator === "undefined") return false
   return /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent)
+}
+
+export function isMacTauriDesktop(): boolean {
+  return isTauriDesktop() && isMacPlatform()
+}
+
+export function getCollapsedSidebarWidth(): number {
+  return isMacTauriDesktop() ? MAC_COLLAPSED_SIDEBAR_WIDTH : COLLAPSED_SIDEBAR_WIDTH
 }
 
 /**
