@@ -9,6 +9,7 @@ import {
   Globe,
 } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
+import { openExternalUrl } from "@/lib/externalLinks"
 import { cn } from "@/lib/utils"
 import type { ChatToolCall, ChatTurn } from "@/types"
 
@@ -283,7 +284,7 @@ export function InlineCitationPill({
 
   const handleOpenActive = () => {
     if (active.url) {
-      window.open(active.url, "_blank", "noopener,noreferrer")
+      void openExternalUrl(active.url)
     } else if (active.path && onOpenFile) {
       onOpenFile(active.path)
     }
@@ -452,7 +453,7 @@ export function SourcesBlock({
                 type="button"
                 onClick={() => {
                   if (src.url) {
-                    window.open(src.url, "_blank", "noopener,noreferrer")
+                    void openExternalUrl(src.url)
                   } else if (src.path && onOpenFile) {
                     onOpenFile(src.path)
                   }

@@ -10,6 +10,7 @@ import { useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { ChatProcessMode } from "@/components/ai/AgentBlocks"
 import { Shimmer } from "@/components/ai/Shimmer"
+import { openExternalUrl } from "@/lib/externalLinks"
 import { cn, formatDuration } from "@/lib/utils"
 import { parseWebToolPayload, type WebSearchResultItem } from "@/lib/webSearchParser"
 import type { ChatToolCall } from "@/types"
@@ -57,6 +58,10 @@ function SearchResultCell({ item }: { item: WebSearchResultItem }) {
       target="_blank"
       rel="noopener noreferrer"
       title={tooltip}
+      onClick={(e) => {
+        e.preventDefault()
+        void openExternalUrl(item.url)
+      }}
       className="group/cell flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-zinc-100/85 dark:hover:bg-zinc-800/65"
     >
       <SiteFavicon faviconUrl={item.faviconUrl} domain={item.domain} />
@@ -202,6 +207,10 @@ export function WebSearchToolCard({
                 target="_blank"
                 rel="noopener noreferrer"
                 title={t("webSearchTool.openExternal")}
+                onClick={(e) => {
+                  e.preventDefault()
+                  if (parsed.fetchUrl) void openExternalUrl(parsed.fetchUrl)
+                }}
                 className="group/fetch inline-flex max-w-full items-center gap-1.5 rounded-md px-1 py-0.5 text-[12px] font-medium text-zinc-700 transition-colors hover:bg-zinc-100/80 hover:text-blue-600 dark:text-zinc-200 dark:hover:bg-zinc-800/65 dark:hover:text-blue-400"
               >
                 <SiteFavicon

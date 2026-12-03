@@ -1893,8 +1893,9 @@ public class Ai4jHttpDaemonServer implements Closeable {
         headers.append("Content-Length: ").append(bytes.length).append("\r\n");
         headers.append("Cache-Control: private, max-age=30\r\n");
         if (forceDownload) {
-            String safeName = fileName.replace("\"", "").replace("\r", "").replace("\n", "");
-            headers.append("Content-Disposition: attachment; filename=\"").append(safeName).append("\"\r\n");
+            headers.append("Content-Disposition: ")
+                    .append(WorkspacePathSupport.buildAttachmentContentDisposition(fileName))
+                    .append("\r\n");
         }
         appendCorsHeaders(headers, origin);
         headers.append("Connection: close\r\n\r\n");

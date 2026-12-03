@@ -15,6 +15,7 @@ import {
   fetchGitHubWorkspaceContext,
   getCachedGitHubRefPreview,
 } from "@/api/githubPreview"
+import { openExternalUrl } from "@/lib/externalLinks"
 import {
   formatGitHubPillLabel,
   type GitHubRefDescriptor,
@@ -202,6 +203,10 @@ export function GitHubRefHoverCardBody({
           href={targetUrl}
           target="_blank"
           rel="noopener noreferrer"
+          onClick={(e) => {
+            e.preventDefault()
+            void openExternalUrl(targetUrl)
+          }}
           className="min-w-0 truncate text-[12.5px] font-medium text-blue-600 no-underline hover:underline dark:text-blue-400"
         >
           {reference.fullName}#{reference.number}
@@ -235,6 +240,10 @@ export function GitHubRefHoverCardBody({
             href={targetUrl}
             target="_blank"
             rel="noopener noreferrer"
+            onClick={(e) => {
+              e.preventDefault()
+              void openExternalUrl(targetUrl)
+            }}
             className="mt-2 block line-clamp-2 text-[14px] font-semibold leading-[1.36] text-zinc-900 no-underline transition-colors hover:text-blue-600 dark:text-zinc-100 dark:hover:text-blue-400"
           >
             {preview.title || `${reference.fullName}#${reference.number}`}
@@ -276,6 +285,10 @@ export function GitHubRefHoverCardBody({
           href={targetUrl}
           target="_blank"
           rel="noopener noreferrer"
+          onClick={(e) => {
+            e.preventDefault()
+            void openExternalUrl(targetUrl)
+          }}
           className="mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-zinc-200/80 bg-zinc-50/90 px-2.5 py-2 text-[12px] text-zinc-600 no-underline transition-colors hover:border-blue-300/80 hover:bg-blue-50/50 hover:text-blue-700 dark:border-zinc-800 dark:bg-zinc-900/70 dark:text-zinc-300 dark:hover:border-blue-800 dark:hover:bg-blue-500/10 dark:hover:text-blue-300"
         >
           <span className="min-w-0 truncate">{fallbackNote}</span>
@@ -389,6 +402,10 @@ export function GitHubRefPill({
           href={targetUrl}
           target="_blank"
           rel="noopener noreferrer"
+          onClick={(e) => {
+            e.preventDefault()
+            void openExternalUrl(targetUrl)
+          }}
           onMouseEnter={handleEnter}
           onMouseLeave={handleLeave}
           onFocus={handleEnter}

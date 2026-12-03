@@ -139,3 +139,114 @@ export function readTokenFromElement(el: HTMLElement): InlineTokenData {
 export function normalizeEditorText(raw: string): string {
   return raw.replace(/\u00A0/g, " ").replace(/\u200B/g, "")
 }
+
+function findDirectChildBlock(editor: HTMLElement, node: Node): HTMLElement | null {
+  let cur: Node | null = node
+  while (cur && cur !== editor) {
+    if (
+      cur.parentNode === editor &&
+      cur.nodeType === Node.ELEMENT_NODE &&
+      ((cur as HTMLElement).tagName === "DIV" || (cur as HTMLElement).tagName === "P")
+    ) {
+      return cur as HTMLElement
+    }
+    cur = cur.parentNode
+  }
+  return null
+}
+
+function hasPreviousContentSibling(block: HTMLElement): boolean {
+  let prev = block.previousSibling
+  while (prev) {
+    if (prev.nodeType === Node.ELEMENT_NODE) return true
+    if (prev.nodeType === Node.TEXT_NODE && (prev.textContent || "").length > 0) return true
+    prev = prev.previousSibling
+  }
+  return false
+}
+
+function hasNextContentSibling(block: HTMLElement): boolean {
+  let next = block.nextSibling
+  while (next) {
+    if (next.nodeType === Node.ELEMENT_NODE) return true
+    if (next.nodeType === Node.TEXT_NODE && (next.textContent || "").length > 0) return true
+    next = next.nextSibling
+  }
+  return false
+}
+
+function hasVisualLineOffset(
+  editor: HTMLElement,
+  range: Range,
+  direction: "first" | "last",
+): boolean | null {
+  if (typeof range.getClientRects !== "function") return null
+  const caretRects = Array.from(range.getClientRects()).filter((rc) => rc.height > 0)
+  const caretRect = caretRects[0]
+  if (!caretRect) return null
+
+  const full = document.createRange()
+  full.selectNodeContents(editor)
+  const contentRects = Array.from(full.getClientRects()).filter((rc) => rc.height > 0)
+  if (contentRects.length === 0) return null
+
+  const threshold = Math.max(4, caretRect.height * 0.45)
+  if (direction === "first") {
+    const minTop = Math.min(...contentRects.map((rc) => rc.top))
+    return caretRect.top - minTop <= threshold
+  }
+  const maxBottom = Math.max(...contentRects.map((rc) => rc.bottom))
+  return maxBottom - caretRect.bottom <= threshold
+}
+
+export function isEditorCaretAtStart(editor: HTMLElement | null): boolean {
+  const sel = typeof window !== "undefined" ? window.getSelection() : null
+  if (!editor || !sel || sel.rangeCount === 0 || !sel.isCollapsed) return false
+  const r = sel.getRangeAt(0)
+  if (!editor.contains(r.startContainer)) return false
+  const block = findDirectChildBlock(editor, r.startContainer)
+  if (block && hasPreviousContentSibling(block)) return false
+  const pre = document.createRange()
+  pre.selectNodeContents(editor)
+  pre.setEnd(r.startContainer, r.startOffset)
+  if (pre.toString().length > 0) return false
+  const frag = pre.cloneContents()
+  return !frag.querySelector('br, [data-inline-token="1"]')
+}
+
+export function isEditorCaretOnFirstLine(editor: HTMLElement | null): boolean {
+  const sel = typeof window !== "undefined" ? window.getSelection() : null
+  if (!editor || !sel || sel.rangeCount === 0) return true
+  const r = sel.getRangeAt(0)
+  if (!editor.contains(r.startContainer)) return true
+  const block = findDirectChildBlock(editor, r.startContainer)
+  if (block && hasPreviousContentSibling(block)) return false
+  const pre = document.createRange()
+  pre.selectNodeContents(editor)
+  pre.setEnd(r.startContainer, r.startOffset)
+  if (pre.toString().includes("\n")) return false
+  const frag = pre.cloneContents()
+  if (frag.querySelector("br")) return false
+  const visual = hasVisualLineOffset(editor, r, "first")
+  return visual ?? true
+}
+
+export function isEditorCaretOnLastLine(editor: HTMLElement | null): boolean {
+  const sel = typeof window !== "undefined" ? window.getSelection() : null
+  if (!editor || !sel || sel.rangeCount === 0) return true
+  const r = sel.getRangeAt(0)
+  if (!editor.contains(r.endContainer)) return true
+  const block = findDirectChildBlock(editor, r.endContainer)
+  if (block && hasNextContentSibling(block)) return false
+  const post = document.createRange()
+  post.selectNodeContents(editor)
+  post.setStart(r.endContainer, r.endOffset)
+  if (post.toString().includes("\n")) return false
+  const frag = post.cloneContents()
+  // Ignore a single trailing placeholder <br> browsers append to keep an empty line focusable
+  const brs = frag.querySelectorAll("br")
+  if (brs.length > 1) return false
+  if (brs.length === 1 && post.toString().trim().length > 0) return false
+  const visual = hasVisualLineOffset(editor, r, "last")
+  return visual ?? true
+}

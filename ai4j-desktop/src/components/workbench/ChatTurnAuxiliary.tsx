@@ -266,7 +266,7 @@ export function UserTurnRow({
                   </div>
                 ))}
                 {body && (
-                  <div className="max-w-[82%] rounded-2xl bg-zinc-100/95 px-4 py-2.5 text-[14px] leading-relaxed text-zinc-900 whitespace-pre-wrap dark:bg-zinc-800/90 dark:text-zinc-100">
+                  <div className="min-w-0 max-w-[82%] rounded-2xl bg-zinc-100/95 px-4 py-2.5 text-[14px] leading-relaxed text-zinc-900 whitespace-pre-wrap break-words [overflow-wrap:anywhere] dark:bg-zinc-800/90 dark:text-zinc-100">
                     {renderUserBodyWithSkills(body, skillsByName, onOpenWorkspaceFile)}
                   </div>
                 )}

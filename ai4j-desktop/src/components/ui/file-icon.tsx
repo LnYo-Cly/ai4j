@@ -1,4 +1,5 @@
 import { FileIcon, FolderIcon } from "@react-symbols/icons/utils"
+import { extractRawFilePathFromUrl } from "@/lib/externalLinks"
 import { cn } from "@/lib/utils"
 
 export interface ParsedFileRef {
@@ -10,18 +11,37 @@ export interface ParsedFileRef {
   lineLabel?: string
 }
 
+const LOCAL_FILE_SCHEME_RE = /^(?:file|sandbox|computer|attachment|deliverable):/i
+
 /**
- * Parses `file:///g:/path/Foo.java#L12-L34` or `src/App.tsx#L42` into clean path + line range metadata.
+ * Parses `file:///g:/path/Foo.java#L12-L34`, `sandbox:/mnt/data/report.docx`,
+ * `/files/raw?path=...`, or `src/App.tsx#L42` into clean path + line range metadata.
  */
 export function parseFileRef(rawHref: string): ParsedFileRef {
   const trimmed = (rawHref || "").trim()
+  const rawEndpoint = extractRawFilePathFromUrl(trimmed)
+  if (rawEndpoint) {
+    const normalizedRaw = rawEndpoint.path.replace(/\\/g, "/")
+    const lastSlash = normalizedRaw.lastIndexOf("/")
+    const basename = lastSlash >= 0 ? normalizedRaw.slice(lastSlash + 1) : normalizedRaw
+    const dirPath = lastSlash >= 0 ? normalizedRaw.slice(0, lastSlash) : ""
+    return {
+      path: rawEndpoint.path,
+      basename: basename || rawEndpoint.path,
+      dirPath,
+    }
+  }
+
   const hashIdx = trimmed.indexOf("#")
   const rawPathPart = hashIdx >= 0 ? trimmed.slice(0, hashIdx) : trimmed
   const hashPart = hashIdx >= 0 ? trimmed.slice(hashIdx + 1) : ""
 
-  let path = rawPathPart.replace(/^file:\/\//i, "")
-  // Handle Windows file:///C:/... -> C:/...
-  if (/^\/[a-zA-Z]:\//.test(path)) {
+  let path = rawPathPart.replace(
+    /^(?:file:\/\/(?:localhost)?|sandbox:(?:\/\/(?:localhost)?)?|computer:(?:\/\/(?:localhost)?)?|attachment:(?:\/\/)?|deliverable:(?:\/\/)?)/i,
+    "",
+  )
+  // Handle Windows file:///C:/... or sandbox:///C:/... -> C:/...
+  if (/^\/[a-zA-Z]:[\\/]/.test(path)) {
     path = path.slice(1)
   }
   try {
@@ -65,8 +85,10 @@ export function parseFileRef(rawHref: string): ParsedFileRef {
 export function isLikelyFileHref(rawHref: string): boolean {
   const href = (rawHref || "").trim()
   if (!href) return false
+  if (extractRawFilePathFromUrl(href)) return true
   if (/^(https?:|mailto:|tel:|mark:|cite:|ghref:|#)/i.test(href)) return false
-  if (/^file:\/\//i.test(href)) return true
+  if (LOCAL_FILE_SCHEME_RE.test(href)) return true
+  if (/^[a-zA-Z]:[\\/]/.test(href)) return true
   const withoutHash = href.split("#")[0]
   // Relative/absolute path with a file extension (e.g. `Foo.java`, `src/App.tsx`, `docs/README.md`)
   return /(?:^|[/\\])[^/\\]+\.[a-zA-Z0-9]{1,10}$/.test(withoutHash)

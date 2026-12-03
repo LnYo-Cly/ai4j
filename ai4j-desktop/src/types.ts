@@ -118,25 +118,13 @@ export interface JobsSnapshot {
 
 export interface DeliverableItem {
   id: string
+  sessionId?: string
   turnId?: string
   title: string
   path?: string
   kind:
-    | "document"
-    | "plan"
-    | "report"
-    | "code"
-    | "diff"
-    | "diagram"
-    | "data"
-    | "pdf"
-    | "ppt"
-    | "doc"
-    | "sheet"
-    | "html"
-    | "image"
-    | "markdown"
-    | string
+    | "document" | "plan" | "report" | "code" | "diff" | "diagram" | "data"
+    | "pdf" | "ppt" | "doc" | "sheet" | "html" | "image" | "markdown" | string
   extension?: string
   sizeBytes?: number
   summary?: string

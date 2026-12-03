@@ -14,6 +14,13 @@ import { PierreCodeSurface, PierreDiffSurface } from "@/components/ai/PierreCode
 import { isLikelyFileHref, parseFileRef, WorkspaceFileIcon } from "@/components/ui/file-icon"
 import { Marker } from "@/components/ui/marker"
 import {
+  downloadFileUrl,
+  extractRawFilePathFromUrl,
+  isBinaryDeliverablePath,
+  openExternalUrl,
+  transformMarkdownUrl,
+} from "@/lib/externalLinks"
+import {
   parseGitHubInternalHref,
   parseGitHubRefUrl,
   rewriteGitHubShorthands,
@@ -188,8 +195,7 @@ function flattenChildrenText(children: React.ReactNode): string {
 }
 
 const REMARK_PLUGINS = [remarkGfm]
-const customUrlTransform = (url: string) =>
-  /^(?:mark|cite|ghref):\/\//i.test(url) ? url : defaultUrlTransform(url)
+const customUrlTransform = (url: string) => transformMarkdownUrl(url, defaultUrlTransform)
 
 interface MarkdownBlockItemProps {
   raw: string
@@ -200,7 +206,7 @@ interface MarkdownBlockItemProps {
   defaultRepoRef: React.RefObject<GitHubWorkspaceRepo | null | undefined>
   resolveImageUrlRef: React.RefObject<((src: string) => string) | undefined>
   onOpenFileRef: React.RefObject<
-    ((path: string, opts?: { startLine?: number; endLine?: number }) => void) | undefined
+    ((path: string, opts?: { startLine?: number; endLine?: number; preferDownload?: boolean }) => void) | undefined
   >
   onImageClickRef: React.RefObject<
     ((info: { src: string; name: string; path?: string }) => void) | undefined
@@ -285,17 +291,47 @@ const MarkdownBlockItem = React.memo(
             }
           }
 
+          const linkText = flattenChildrenText(children).trim()
+          const rawEndpoint = extractRawFilePathFromUrl(rawHref)
+          if (rawEndpoint) {
+            const parsed = parseFileRef(rawEndpoint.path)
+            const wantsDownload = rawEndpoint.download || /下载|download/i.test(linkText)
+            return (
+              <a
+                href={rawHref}
+                title={parsed.path}
+                onClick={(e) => {
+                  e.preventDefault()
+                  if (onOpenFileRef.current) {
+                    onOpenFileRef.current(parsed.path, {
+                      startLine: parsed.startLine,
+                      endLine: parsed.endLine,
+                      preferDownload: wantsDownload,
+                    })
+                  } else if (wantsDownload) {
+                    void downloadFileUrl(rawHref, parsed.basename)
+                  } else {
+                    void openExternalUrl(rawHref)
+                  }
+                }}
+                className="inline-flex items-center gap-1 rounded-md px-1 py-0.5 align-baseline font-medium text-blue-600 no-underline transition-colors hover:bg-blue-50/90 hover:text-blue-700 hover:underline dark:text-blue-400 dark:hover:bg-blue-500/16 dark:hover:text-blue-300"
+              >
+                <WorkspaceFileIcon fileName={parsed.basename} className="h-3.5 w-3.5 shrink-0 translate-y-[0.5px]" />
+                <span>{children}</span>
+              </a>
+            )
+          }
+
           const isExternal = /^https?:\/\//i.test(rawHref)
           if (isExternal) {
             const ghUrlRef = parseGitHubRefUrl(rawHref)
             if (ghUrlRef) {
-              return <GitHubRefPill reference={ghUrlRef} label={flattenChildrenText(children).trim()} />
+              return <GitHubRefPill reference={ghUrlRef} label={linkText} />
             }
             const normalizedHref = rawHref.toLowerCase().replace(/\/+$/, "")
             const matchedSource = currentSources.find(
               (s) => s.url && s.url.toLowerCase().replace(/\/+$/, "") === normalizedHref,
             )
-            const linkText = flattenChildrenText(children).trim()
             const isBareOrNumericCitation =
               /^\d+$/.test(linkText) ||
               linkText === rawHref ||
@@ -323,6 +359,10 @@ const MarkdownBlockItem = React.memo(
                 href={rawHref}
                 target="_blank"
                 rel="noopener noreferrer"
+                onClick={(e) => {
+                  e.preventDefault()
+                  void openExternalUrl(rawHref)
+                }}
                 className="text-blue-600 underline decoration-blue-300/80 underline-offset-2 transition-colors hover:text-blue-700 hover:decoration-blue-500 dark:text-blue-400 dark:decoration-blue-700 dark:hover:text-blue-300"
               >
                 {children}
@@ -332,6 +372,7 @@ const MarkdownBlockItem = React.memo(
 
           if (isLikelyFileHref(rawHref)) {
             const parsed = parseFileRef(rawHref)
+            const wantsDownload = isBinaryDeliverablePath(parsed.path) && /下载|download/i.test(linkText)
             return (
               <a
                 href={rawHref}
@@ -342,6 +383,7 @@ const MarkdownBlockItem = React.memo(
                     onOpenFileRef.current(parsed.path, {
                       startLine: parsed.startLine,
                       endLine: parsed.endLine,
+                      preferDownload: wantsDownload,
                     })
                   }
                 }}
@@ -363,6 +405,7 @@ const MarkdownBlockItem = React.memo(
                   onOpenFileRef.current(parsed.path, {
                     startLine: parsed.startLine,
                     endLine: parsed.endLine,
+                    preferDownload: isBinaryDeliverablePath(parsed.path) && /下载|download/i.test(linkText),
                   })
                 }
               }}
@@ -444,7 +487,7 @@ export const MarkdownRenderer = React.memo(
     streaming?: boolean
     resolveImageUrl?: (src: string) => string
     onImageClick?: (info: { src: string; name: string; path?: string }) => void
-    onOpenFile?: (path: string, opts?: { startLine?: number; endLine?: number }) => void
+    onOpenFile?: (path: string, opts?: { startLine?: number; endLine?: number; preferDownload?: boolean }) => void
   }) {
     const onOpenFileRef = useRef(onOpenFile)
     onOpenFileRef.current = onOpenFile
