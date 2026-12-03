@@ -3,6 +3,7 @@ package io.github.lnyocly.ai4j;
 import io.github.lnyocly.ai4j.a2ui.protocol.A2uiVersion;
 import io.github.lnyocly.ai4j.a2ui.rpc.A2uiFunctionRegistry;
 import io.github.lnyocly.ai4j.web.a2ui.A2uiInboundHandler;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -27,6 +28,7 @@ public class AiA2uiRestController {
     private final A2uiInboundHandler inboundHandler;
     private final String serverBoundCallerId;
 
+    @Autowired
     public AiA2uiRestController(A2uiInboundHandler inboundHandler) {
         this(inboundHandler, A2uiFunctionRegistry.CALLER_RENDERER);
     }

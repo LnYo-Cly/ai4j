@@ -160,7 +160,10 @@ export function resolveDynamicValue(
   if (isPathDirective(raw)) {
     return resolvePointer(dataModel, raw["@path"])
   }
-  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+  if (Array.isArray(raw)) {
+    return raw.map((item) => resolveDynamicValue(item, dataModel))
+  }
+  if (raw && typeof raw === "object") {
     const rec = raw as Record<string, unknown>
     if ("@call" in rec) return rec
     const out: Record<string, unknown> = {}

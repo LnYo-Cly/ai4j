@@ -122,15 +122,23 @@ test("isSafeA2uiUrl enforces D2 URL allowlist (blocks javascript:, file:, SVG da
   assert.equal(isSafeA2uiUrl(""), false)
 })
 
-test("resolveCallDirective resolves @path bindings inside @call arguments", () => {
+test("resolveCallDirective resolves @path bindings inside @call arguments including arrays", () => {
   const dataModel = { form: { configPath: "deploy/prod.yaml", env: "production" } }
   const actionDirective = {
     "@call": {
       name: "studio.validatePath",
-      args: { path: { "@path": "/form/configPath" }, mode: "rpc" },
+      args: {
+        path: { "@path": "/form/configPath" },
+        targets: [{ "@path": "/form/configPath" }, { "@path": "/form/env" }],
+        mode: "rpc",
+      },
     },
   }
   const resolved = resolveCallDirective(actionDirective, dataModel)
   assert.equal(resolved?.name, "studio.validatePath")
-  assert.deepEqual(resolved?.args, { path: "deploy/prod.yaml", mode: "rpc" })
+  assert.deepEqual(resolved?.args, {
+    path: "deploy/prod.yaml",
+    targets: ["deploy/prod.yaml", "production"],
+    mode: "rpc",
+  })
 })

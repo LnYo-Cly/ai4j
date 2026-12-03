@@ -54,6 +54,22 @@ public class AiA2uiAutoConfigurationTest {
     }
 
     @Test
+    public void shouldInstantiateScannedRestControllerWhenWebEnabled() {
+        contextRunner
+                .withUserConfiguration(AiA2uiRestController.class)
+                .withPropertyValues("ai.a2ui.web.enabled=true")
+                .run(context -> {
+                    Assert.assertNull(context.getStartupFailure());
+                    Assert.assertEquals(1, context.getBeansOfType(AiA2uiRestController.class).size());
+                    AiA2uiRestController controller = context.getBean(AiA2uiRestController.class);
+                    ResponseEntity<A2uiInboundHandler.InboundResponse> resp = controller.handleEvent(
+                            "sess-scan",
+                            "{\"version\":\"1.0\",\"callAgentFunction\":{\"callId\":\"c0\",\"name\":\"unregistered\"}}");
+                    Assert.assertEquals(403, resp.getStatusCodeValue());
+                });
+    }
+
+    @Test
     public void shouldEnableOptInRestControllerWithServerBoundCallerAndCanonicalMimeTypes() throws Exception {
         contextRunner
                 .withPropertyValues(
