@@ -18,7 +18,7 @@ export function PopoverContent({
         align={align}
         sideOffset={sideOffset}
         className={cn(
-          "z-[110] w-72 rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-overlay)] p-3 text-[var(--ai4j-text-primary)] shadow-[var(--ai4j-shadow-md)] outline-none backdrop-blur-md",
+          "z-[var(--ai4j-z-popover,110)] w-72 rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-overlay)] p-3 text-[var(--ai4j-text-primary)] shadow-[var(--ai4j-shadow-md)] outline-none backdrop-blur-md",
           "ai4j-popover-anim",
           className,
         )}

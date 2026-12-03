@@ -15,7 +15,7 @@ export function DialogOverlay({
   return (
     <DialogPrimitive.Overlay
       className={cn(
-        "fixed inset-0 z-[100] bg-black/40 backdrop-blur-[2px] ai4j-fade-anim",
+        "fixed inset-0 z-[var(--ai4j-z-dialog-overlay,100)] bg-black/40 backdrop-blur-[2px] ai4j-fade-anim",
         className,
       )}
       {...props}
@@ -27,15 +27,21 @@ export function DialogContent({
   className,
   children,
   hideClose = false,
+  placement = "center",
   ...props
-}: React.ComponentProps<typeof DialogPrimitive.Content> & { hideClose?: boolean }) {
+}: React.ComponentProps<typeof DialogPrimitive.Content> & {
+  hideClose?: boolean
+  placement?: "center" | "top"
+}) {
   return (
     <DialogPortal>
       <DialogOverlay />
       <DialogPrimitive.Content
         className={cn(
-          "fixed top-1/2 left-1/2 z-[105] w-[calc(100vw-32px)] max-w-lg -translate-x-1/2 -translate-y-1/2 rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] p-5 text-[var(--ai4j-text-primary)] shadow-[var(--ai4j-shadow-lg)] outline-none",
-          "ai4j-dialog-anim",
+          "fixed left-1/2 z-[var(--ai4j-z-dialog,105)] w-[calc(100vw-32px)] max-w-lg -translate-x-1/2 rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] p-5 text-[var(--ai4j-text-primary)] shadow-[var(--ai4j-shadow-lg)] outline-none",
+          placement === "top"
+            ? "top-[12vh] translate-y-0 ai4j-dialog-top-anim"
+            : "top-1/2 -translate-y-1/2 ai4j-dialog-anim",
           className,
         )}
         {...props}

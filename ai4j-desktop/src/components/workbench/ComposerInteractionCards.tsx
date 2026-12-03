@@ -15,6 +15,7 @@ import type { A2uiSurfaceState } from "@/a2ui/types"
 import { A2uiSurfaceRenderer } from "@/components/a2ui/A2uiSurfaceRenderer"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { useImeGuard } from "@/hooks/useImeGuard"
 import { isHighRiskApproval } from "@/lib/studioGuards"
 import type { PendingApproval, PendingQuestion, QueuedPromptItem } from "@/types"
 
@@ -82,6 +83,7 @@ export function ComposerInteractionCards({
   onRedo,
 }: ComposerInteractionCardsProps) {
   const { t } = useTranslation()
+  const questionIme = useImeGuard()
 
   return (
     <>
@@ -301,7 +303,9 @@ export function ComposerInteractionCards({
               type="text"
               value={questionDraft}
               onChange={(e) => onChangeQuestionDraft(e.target.value)}
+              {...questionIme.compositionProps}
               onKeyDown={(e) => {
+                if (questionIme.shouldIgnoreKeyDown(e)) return
                 if (e.key === "Enter" && questionDraft.trim()) {
                   onAnswerQuestion(activeQuestion.questionId, questionDraft.trim())
                   onChangeQuestionDraft("")

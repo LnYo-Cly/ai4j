@@ -60,6 +60,27 @@
   *::-webkit-scrollbar-thumb:hover {
     background-color: rgba(113, 113, 122, 0.55);
   }
+
+  /* Global keyboard focus-visible dual-ring consuming Slice 1 semantic tokens */
+  :where(
+      a,
+      button,
+      input,
+      textarea,
+      select,
+      summary,
+      [tabindex]:not([tabindex="-1"]),
+      [role="button"],
+      [role="tab"],
+      [role="menuitem"],
+      [role="option"]
+    ):not([data-focus-ring="none"]):focus-visible {
+    outline: 2px solid transparent;
+    outline-offset: 2px;
+    box-shadow:
+      0 0 0 2px var(--ai4j-page-bg, var(--ai4j-surface-0)),
+      0 0 0 4px var(--ai4j-accent);
+  }
 }
 
 /* AI Elements-style smooth text Shimmer sweep */
@@ -339,82 +360,6 @@
   text-decoration: none;
 }
 
-/* Syntax Highlighting (GitHub Light / Dark harmonious tokens) */
-.hljs-comment,
-.hljs-quote {
-  color: #6e7781;
-  font-style: italic;
-}
-
-.hljs-keyword,
-.hljs-selector-tag,
-.hljs-subst {
-  color: #cf222e;
-}
-
-.hljs-string,
-.hljs-doctag,
-.hljs-regexp {
-  color: #0a3069;
-}
-
-.hljs-title,
-.hljs-section,
-.hljs-function .hljs-title {
-  color: #8250df;
-}
-
-.hljs-number,
-.hljs-literal,
-.hljs-variable,
-.hljs-template-variable,
-.hljs-attr {
-  color: #0550ae;
-}
-
-.hljs-type,
-.hljs-built_in,
-.hljs-class .hljs-title {
-  color: #953800;
-}
-
-.dark .hljs-comment,
-.dark .hljs-quote {
-  color: #8b949e;
-}
-
-.dark .hljs-keyword,
-.dark .hljs-selector-tag,
-.dark .hljs-subst {
-  color: #ff7b72;
-}
-
-.dark .hljs-string,
-.dark .hljs-doctag,
-.dark .hljs-regexp {
-  color: #a5d6ff;
-}
-
-.dark .hljs-title,
-.dark .hljs-section,
-.dark .hljs-function .hljs-title {
-  color: #d2a8ff;
-}
-
-.dark .hljs-number,
-.dark .hljs-literal,
-.dark .hljs-variable,
-.dark .hljs-template-variable,
-.dark .hljs-attr {
-  color: #79c0ff;
-}
-
-.dark .hljs-type,
-.dark .hljs-built_in,
-.dark .hljs-class .hljs-title {
-  color: #ffa657;
-}
-
 /* Pele Mermaid SVG Theme Variables (zero-re-render Light/Dark + skin-adaptive palette) */
 .ai4j-pele,
 .ai4j-pele .pele {
@@ -494,6 +439,17 @@
   }
 }
 
+@keyframes ai4j-dialog-top-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
 @keyframes ai4j-fade-in {
   from {
     opacity: 0;
@@ -512,12 +468,17 @@
   animation: ai4j-dialog-in var(--ai4j-dur-base, 150ms) var(--ai4j-ease-standard, cubic-bezier(0.16, 1, 0.3, 1));
 }
 
+.ai4j-dialog-top-anim {
+  animation: ai4j-dialog-top-in var(--ai4j-dur-base, 150ms) var(--ai4j-ease-standard, cubic-bezier(0.16, 1, 0.3, 1));
+}
+
 .ai4j-fade-anim {
   animation: ai4j-fade-in var(--ai4j-dur-fast, 130ms) ease-out;
 }
 
 :root[data-reduce-motion="true"] .ai4j-popover-anim,
 :root[data-reduce-motion="true"] .ai4j-dialog-anim,
+:root[data-reduce-motion="true"] .ai4j-dialog-top-anim,
 :root[data-reduce-motion="true"] .ai4j-fade-anim {
   animation: none;
 }
@@ -525,6 +486,7 @@
 @media (prefers-reduced-motion: reduce) {
   .ai4j-popover-anim,
   .ai4j-dialog-anim,
+  .ai4j-dialog-top-anim,
   .ai4j-fade-anim {
     animation: none;
   }

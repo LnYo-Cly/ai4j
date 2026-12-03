@@ -29,6 +29,7 @@ import { useTranslation } from "react-i18next"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { Kbd } from "@/components/ui/kbd"
 import { HighlightText } from "@/components/ui/marker"
+import { useImeGuard } from "@/hooks/useImeGuard"
 import { toggleAppLanguage } from "@/i18n"
 import { cn, formatRelativeTime } from "@/lib/utils"
 import type { AgentMode, NavPage, SessionListItem, WorkbenchTab } from "@/types"
@@ -141,18 +142,16 @@ export function CommandPaletteModal({
   const isEn = i18n.language?.startsWith("en")
   const [query, setQuery] = useState("")
   const [selectedIndex, setSelectedIndex] = useState(0)
+  const searchIme = useImeGuard()
   const inputRef = useRef<HTMLInputElement | null>(null)
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([])
-
   const mod = isMac ? "⌘" : "Ctrl+"
 
   useEffect(() => {
     if (!open) return
     setQuery("")
     setSelectedIndex(0)
-    const id = window.requestAnimationFrame(() => {
-      inputRef.current?.focus()
-    })
+    const id = window.requestAnimationFrame(() => inputRef.current?.focus())
     return () => window.cancelAnimationFrame(id)
   }, [open])
 
@@ -486,14 +485,8 @@ export function CommandPaletteModal({
     return { flat, sections }
   }, [filtered])
 
-  useEffect(() => {
-    setSelectedIndex(0)
-  }, [query])
-
-  useEffect(() => {
-    const el = itemRefs.current[selectedIndex]
-    el?.scrollIntoView({ block: "nearest" })
-  }, [selectedIndex])
+  useEffect(() => { setSelectedIndex(0) }, [query])
+  useEffect(() => { itemRefs.current[selectedIndex]?.scrollIntoView({ block: "nearest" }) }, [selectedIndex])
 
   const executeItem = (item: PaletteItem) => {
     onClose()
@@ -502,11 +495,7 @@ export function CommandPaletteModal({
 
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
-      <DialogContent
-        hideClose
-        aria-label="全局命令面板"
-        className="top-[12vh] flex max-w-xl translate-y-0 flex-col overflow-hidden p-0"
-      >
+      <DialogContent hideClose placement="top" aria-label="全局命令面板" className="flex max-w-xl flex-col overflow-hidden p-0">
         <DialogTitle className="sr-only">全局命令面板</DialogTitle>
         {/* Search Input */}
         <div className="flex items-center gap-2.5 border-b border-zinc-200/80 px-4 py-3 dark:border-zinc-800">
@@ -514,9 +503,12 @@ export function CommandPaletteModal({
           <input
             ref={inputRef}
             type="text"
+            data-focus-ring="none"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
+            {...searchIme.compositionProps}
             onKeyDown={(e) => {
+              if (searchIme.shouldIgnoreKeyDown(e)) return
               const total = grouped.flat.length
               if (e.key === "ArrowDown") {
                 e.preventDefault()

@@ -343,8 +343,9 @@ export function MermaidDiagramBlock({ source, title, className }: MermaidDiagram
             role="dialog"
             aria-modal="true"
             aria-label={title || "Mermaid 图表全屏视图"}
+            data-lightbox="mermaid"
             onClick={() => setMaximized(false)}
-            className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-6 backdrop-blur-[2px]"
+            className="fixed inset-0 z-[var(--ai4j-z-lightbox,130)] flex items-center justify-center bg-black/50 p-6 backdrop-blur-[2px]"
           >
             <div
               onClick={(e) => e.stopPropagation()}

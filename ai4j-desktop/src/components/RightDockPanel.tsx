@@ -49,6 +49,7 @@ import { PierreCodeSurface } from "@/components/ai/PierreCodeViewer"
 import { SIDE_QUESTION_SHORTCUT_LABEL } from "@/components/ai/SelectionQuoteToolbar"
 import { SideQuestionPanel } from "@/components/ai/SideQuestionPanel"
 import { WorkspaceFileTabViewer, type OpenFileTabItem } from "@/components/ai/WorkspaceFileTabViewer"
+import { handleTitlebarMouseDown, hasOverlayWindowControls } from "@/components/WindowControls"
 import { LivePreviewPane } from "@/components/workbench/LivePreviewPane"
 import {
   DropdownMenu,
@@ -487,31 +488,53 @@ export function RightDockPanel({
     })
   }, [categoryAgentItems, agentQuery, agentStatusFilter])
 
-  return (
-    <aside
-      data-window-chrome="true"
-      style={{ width: isNarrowOverlay ? Math.min(width, Math.max(320, window.innerWidth - 48)) : width }}
-      className={cn(
-        "flex h-full shrink-0 flex-col border-l border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)]",
-        isNarrowOverlay
-          ? "fixed inset-y-0 right-0 z-40 shadow-[0_0_48px_rgba(15,23,42,0.18)] dark:shadow-[0_0_48px_rgba(0,0,0,0.65)]"
-          : "relative",
-      )}
-    >
-      {/* Left sash drag resize handle (PointerCapture-safe across live preview iframes + double-click reset) */}
-      <ResizeHandle
-        overlay="left"
-        edge="grow-left"
-        currentSize={width}
-        minSize={300}
-        maxSize={maxWidth}
-        onResize={onResizeWidth}
-        onReset={onResetWidth}
-        title={t("dock.dragResize")}
-      />
+  const showWindowControlsInset = hasOverlayWindowControls()
+  const overlayWidth =
+    typeof window !== "undefined" ? Math.min(width, Math.max(320, window.innerWidth - 48)) : width
 
-      {/* Product-Grade Header (Antigravity / Codex / Claude Desktop Style — zero 7-tab clutter) */}
-      <div className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2.5">
+  return (
+    <>
+      {isNarrowOverlay && (
+        <div
+          data-right-dock-backdrop="true"
+          aria-hidden="true"
+          onClick={onClose}
+          className="fixed inset-0 z-[var(--ai4j-z-drawer-backdrop,40)] bg-black/35 backdrop-blur-[1px] ai4j-fade-anim"
+        />
+      )}
+      <aside
+        data-window-chrome="true"
+        data-right-dock-overlay={isNarrowOverlay ? "true" : "false"}
+        style={{ width: isNarrowOverlay ? overlayWidth : width }}
+        className={cn(
+          "flex h-full shrink-0 flex-col border-l border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)]",
+          isNarrowOverlay
+            ? "fixed inset-y-0 right-0 z-[var(--ai4j-z-drawer,45)] shadow-[0_0_48px_rgba(15,23,42,0.18)] dark:shadow-[0_0_48px_rgba(0,0,0,0.65)]"
+            : "relative",
+        )}
+      >
+        {/* Left sash drag resize handle (PointerCapture-safe across live preview iframes + double-click reset) */}
+        <ResizeHandle
+          overlay="left"
+          edge="grow-left"
+          currentSize={width}
+          minSize={300}
+          maxSize={maxWidth}
+          onResize={onResizeWidth}
+          onReset={onResetWidth}
+          title={t("dock.dragResize")}
+        />
+
+        {/* Product-Grade Header (h-12 aligned with WorkbenchHeader + native drag region) */}
+        <div
+          data-right-dock-header="true"
+          data-tauri-drag-region
+          onMouseDown={handleTitlebarMouseDown}
+          className={cn(
+            "flex h-12 shrink-0 select-none items-center justify-between gap-2 border-b border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2.5",
+            showWindowControlsInset && "pr-[142px]",
+          )}
+        >
         {activeFileTab ? (
           <div className="ai4j-scroll-fade-x flex min-w-0 flex-1 items-center gap-1 overflow-x-auto pr-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             <Tip content={t("dock.backToList")}>
@@ -2455,6 +2478,7 @@ export function RightDockPanel({
           </div>
         )}
       </div>
-    </aside>
+      </aside>
+    </>
   )
 }

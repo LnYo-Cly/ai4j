@@ -333,7 +333,7 @@ export function ConversationMinimap({
               onBlur={scheduleClose}
               onClick={() => onJumpToTurn(primaryTurn.id, primaryTurn.index)}
               className={cn(
-                "group flex w-6 shrink-0 items-center justify-center focus:outline-none cursor-pointer",
+                "group flex w-6 shrink-0 items-center justify-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ai4j-accent)] focus-visible:ring-offset-1 focus-visible:ring-offset-[var(--ai4j-page-bg,var(--ai4j-surface-0))] cursor-pointer",
                 isPill ? "h-5" : isDotHighlight ? "h-3.5" : "h-3.5",
               )}
             >

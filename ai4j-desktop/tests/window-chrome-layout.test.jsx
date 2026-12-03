@@ -1,0 +1,319 @@
+import { describe, expect, test } from "bun:test"
+import { existsSync, readFileSync } from "node:fs"
+import { join } from "node:path"
+import { renderToStaticMarkup } from "react-dom/server"
+import { LeftSidebar } from "../src/components/LeftSidebar"
+import { RightDockPanel } from "../src/components/RightDockPanel"
+import { TooltipProvider } from "../src/components/ui/tooltip"
+import {
+  hasOverlayWindowControls,
+  WINDOW_CONTROLS_WIDTH,
+  WindowControls,
+} from "../src/components/WindowControls"
+import { WorkbenchHeader } from "../src/components/workbench/WorkbenchHeader"
+
+const noop = () => {}
+const asyncNoop = async () => {}
+
+function withRuntimeEnv({ tauri = false, platform = "", userAgent = "", innerWidth = 1440 }, fn) {
+  const prevWindow = Object.getOwnPropertyDescriptor(globalThis, "window")
+  const prevNavigator = Object.getOwnPropertyDescriptor(globalThis, "navigator")
+
+  const nextWindow = {
+    innerWidth,
+    addEventListener: noop,
+    removeEventListener: noop,
+    ...(tauri
+      ? {
+          __TAURI__: {
+            core: {
+              invoke: async () => false,
+            },
+          },
+        }
+      : {}),
+  }
+
+  Object.defineProperty(globalThis, "window", { value: nextWindow, configurable: true, writable: true })
+  Object.defineProperty(globalThis, "navigator", {
+    value: { platform, userAgent },
+    configurable: true,
+    writable: true,
+  })
+
+  try {
+    return fn()
+  } finally {
+    if (prevWindow) Object.defineProperty(globalThis, "window", prevWindow)
+    else delete globalThis.window
+    if (prevNavigator) Object.defineProperty(globalThis, "navigator", prevNavigator)
+    else delete globalThis.navigator
+  }
+}
+
+function renderWorkbenchHeader(overrides = {}) {
+  return renderToStaticMarkup(
+    <TooltipProvider>
+      <WorkbenchHeader
+        navPage="workbench"
+        workbenchTab="chat"
+        showWorkbenchTabs={false}
+        isEmptyLanding={false}
+        isMobileViewport={false}
+        isMac={false}
+        workspaceName="ai4j-sdk"
+        hasPairedDeviceToken={false}
+        modeInfo={{ label: "Standard", desc: "", icon: null }}
+        agentsSnapshot={null}
+        jobs={{ runningCount: 0, totalCount: 0, items: [] }}
+        files={[]}
+        deliverables={[]}
+        activeGoal={null}
+        enabledPluginCount={0}
+        turnsCount={0}
+        trajectoryCount={0}
+        pluginConversationViews={[]}
+        rightDockOpen={false}
+        rightDockOverlay={false}
+        rightDockTab="overview"
+        filesDrawerOpen={false}
+        overviewPopoverOpen={false}
+        daemonReconnect={null}
+        connectError={null}
+        onOpenMobileDrawer={noop}
+        onSelectNavPage={noop}
+        onSelectWorkbenchTab={noop}
+        onOpenRightDockTab={noop}
+        onToggleRightDock={noop}
+        onToggleFilesDrawer={noop}
+        onCloseFilesDrawer={noop}
+        onSetOverviewPopoverOpen={noop}
+        onReconnectDaemon={noop}
+        onExportMarkdown={noop}
+        onOpenCommandPalette={noop}
+        onUndo={noop}
+        onSelectDeliverable={noop}
+        onFocusGoal={noop}
+        {...overrides}
+      />
+    </TooltipProvider>,
+  )
+}
+
+function renderRightDock(overrides = {}) {
+  return renderToStaticMarkup(
+    <TooltipProvider>
+      <RightDockPanel
+        open={true}
+        activeTab="overview"
+        onSelectTab={noop}
+        onClose={noop}
+        width={420}
+        maxWidth={820}
+        onResizeWidth={noop}
+        client={{ resolveRawFileUrl: (p) => p }}
+        jobs={{ runningCount: 0, totalCount: 0, items: [] }}
+        agents={null}
+        deliverables={[]}
+        selectedDeliverable={null}
+        onSelectDeliverable={noop}
+        previewFile={null}
+        modifiedFiles={[]}
+        onOpenFile={noop}
+        pluginTabs={[]}
+        slotProps={{}}
+        onKillJob={noop}
+        onRefreshJobs={noop}
+        {...overrides}
+      />
+    </TooltipProvider>,
+  )
+}
+
+describe("Desktop Native Window Chrome Alignment & Guardrails", () => {
+  test("WindowControls renders shell-anchored top-right controls only on Windows/Linux Tauri and never on Web or macOS", () => {
+    expect(WINDOW_CONTROLS_WIDTH).toBe(138)
+
+    const winHtml = withRuntimeEnv({ tauri: true, platform: "Win32" }, () => {
+      expect(hasOverlayWindowControls()).toBe(true)
+      return renderToStaticMarkup(<WindowControls />)
+    })
+    expect(winHtml).toContain('data-window-controls="true"')
+    expect(winHtml).toContain('data-window-controls-placement="shell"')
+    expect(winHtml).toContain("fixed top-0 right-0")
+    expect(winHtml).toContain("h-12 w-[46px]")
+    expect(winHtml).toContain("rounded-none")
+
+    const linuxHtml = withRuntimeEnv({ tauri: true, platform: "Linux x86_64" }, () => {
+      expect(hasOverlayWindowControls()).toBe(true)
+      return renderToStaticMarkup(<WindowControls />)
+    })
+    expect(linuxHtml).toContain('data-window-controls="true"')
+
+    // Negative controls: Web and macOS Tauri render nothing
+    const webHtml = withRuntimeEnv({ tauri: false, platform: "Win32" }, () => {
+      expect(hasOverlayWindowControls()).toBe(false)
+      return renderToStaticMarkup(<WindowControls />)
+    })
+    expect(webHtml).toBe("")
+
+    const macHtml = withRuntimeEnv({ tauri: true, platform: "MacIntel" }, () => {
+      expect(hasOverlayWindowControls()).toBe(false)
+      return renderToStaticMarkup(<WindowControls />)
+    })
+    expect(macHtml).toBe("")
+
+    // Restore icon must be crisp overlapping-squares SVG, never lucide Copy
+    const wcSrc = readFileSync(join(import.meta.dir, "../src/components/WindowControls.tsx"), "utf8")
+    expect(wcSrc).toContain('data-icon="window-restore"')
+    expect(wcSrc).not.toContain("Copy")
+  })
+
+  test("WorkbenchHeader never embeds WindowControls, reserves right inset only when touching right edge, and adds macOS inset when sidebar hidden", () => {
+    const winClosedHtml = withRuntimeEnv({ tauri: true, platform: "Win32" }, () =>
+      renderWorkbenchHeader({ rightDockOpen: false, rightDockOverlay: false }),
+    )
+    expect(winClosedHtml).not.toContain('data-window-controls="true"')
+    expect(winClosedHtml).toContain('data-window-controls-inset="true"')
+    expect(winClosedHtml).toContain("pr-[144px]")
+
+    const winDockedOpenHtml = withRuntimeEnv({ tauri: true, platform: "Win32" }, () =>
+      renderWorkbenchHeader({ rightDockOpen: true, rightDockOverlay: false }),
+    )
+    expect(winDockedOpenHtml).not.toContain('data-window-controls="true"')
+    expect(winDockedOpenHtml).not.toContain('data-window-controls-inset="true"')
+
+    const macHiddenSidebarHtml = withRuntimeEnv({ tauri: true, platform: "MacIntel" }, () =>
+      renderWorkbenchHeader({ isMobileViewport: true, isMac: true }),
+    )
+    expect(macHiddenSidebarHtml).toContain('data-macos-header-inset="true"')
+    expect(macHiddenSidebarHtml).toContain("pl-[80px]")
+
+    const headerSrc = readFileSync(
+      join(import.meta.dir, "../src/components/workbench/WorkbenchHeader.tsx"),
+      "utf8",
+    )
+    expect(headerSrc).not.toContain("<WindowControls")
+    expect(headerSrc).toContain("PopoverTrigger")
+    expect(headerSrc).toContain("PopoverContent")
+  })
+
+  test("RightDockPanel aligns header to h-12 with drag region, reserves Windows controls clearance, and adds dismissible backdrop at 1050px", () => {
+    const narrowHtml = withRuntimeEnv({ tauri: true, platform: "Win32", innerWidth: 1050 }, () =>
+      renderRightDock(),
+    )
+    expect(narrowHtml).toContain('data-right-dock-backdrop="true"')
+    expect(narrowHtml).toContain('data-right-dock-overlay="true"')
+    expect(narrowHtml).toContain('data-right-dock-header="true"')
+    expect(narrowHtml).toContain("data-tauri-drag-region")
+    expect(narrowHtml).toContain("h-12")
+    expect(narrowHtml).toContain("pr-[142px]")
+
+    const wideHtml = withRuntimeEnv({ tauri: true, platform: "Win32", innerWidth: 1440 }, () =>
+      renderRightDock(),
+    )
+    expect(wideHtml).not.toContain('data-right-dock-backdrop="true"')
+    expect(wideHtml).toContain('data-right-dock-overlay="false"')
+    expect(wideHtml).toContain("h-12")
+  })
+
+  test("LeftSidebar displays accurate ⌘⇧N / Ctrl+Shift+N shortcut copy instead of bare Shift+N", () => {
+    const renderSidebar = (platform) =>
+      withRuntimeEnv({ tauri: true, platform }, () =>
+        renderToStaticMarkup(
+          <TooltipProvider>
+            <LeftSidebar
+              open={true}
+              width={252}
+              onToggleOpen={noop}
+              brandSlot={<span>AI4J Studio</span>}
+              brandMarkOnly={<span>A</span>}
+              navPage="workbench"
+              workbenchTab="chat"
+              onSelectNav={noop}
+              pluginMainPanels={[]}
+              enabledPluginCount={0}
+              harnessAlertCount={0}
+              workspaceName="ai4j"
+              workspacePath="/ws/ai4j"
+              workspaces={[{ workspace: "/ws/ai4j", workspaceName: "ai4j", mode: "standard", busy: false }]}
+              sessions={[]}
+              activeSessionId={null}
+              activeSessionBusy={false}
+              activePendingApprovalCount={0}
+              activePendingQuestionCount={0}
+              connected={true}
+              theme="light"
+              onToggleTheme={noop}
+              onNewSession={noop}
+              onRefresh={noop}
+              onSwitchWorkspace={noop}
+              onOpenCreateWorkspace={noop}
+              onRemoveWorkspace={asyncNoop}
+              onResumeSession={noop}
+              onRenameSession={asyncNoop}
+              onPinSession={asyncNoop}
+              onArchiveSession={asyncNoop}
+              onAutoTitleSession={asyncNoop}
+              onDeleteSession={asyncNoop}
+              onCopySessionId={noop}
+            />
+          </TooltipProvider>,
+        ),
+      )
+
+    expect(renderSidebar("MacIntel")).toContain("⌘⇧N")
+    expect(renderSidebar("Win32")).toContain("Ctrl+Shift+N")
+    expect(renderSidebar("Win32")).not.toContain(">Shift+N<")
+  })
+
+  test("App shell anchors WindowControls outside <main>, adds Splash drag region, enforces Z-Index & focus-visible, and removes dead assets", () => {
+    const appSrc = readFileSync(join(import.meta.dir, "../src/App.tsx"), "utf8")
+    const wcIdx = appSrc.indexOf("<WindowControls />")
+    const mainIdx = appSrc.indexOf("<main ")
+    expect(wcIdx).toBeGreaterThan(-1)
+    expect(mainIdx).toBeGreaterThan(wcIdx)
+    expect(appSrc).toContain('data-splash-drag-region="true"')
+    expect(appSrc).not.toContain("MultiAgentDrawer")
+
+    const harnessSrc = readFileSync(join(import.meta.dir, "../src/components/HarnessView.tsx"), "utf8")
+    expect(harnessSrc).not.toContain("<WindowControls")
+    expect(harnessSrc).toContain("hasOverlayWindowControls()")
+
+    const tokensSrc = readFileSync(join(import.meta.dir, "../src/styles/tokens.css"), "utf8")
+    expect(tokensSrc).toContain("--ai4j-page-bg: var(--ai4j-surface-0)")
+    expect(tokensSrc).toContain("--ai4j-z-floating-toolbar: 95")
+    expect(tokensSrc).toContain("--ai4j-z-popover: 110")
+    expect(tokensSrc).toContain("--ai4j-z-lightbox: 130")
+    expect(tokensSrc).toContain("--ai4j-z-window-controls: 140")
+
+    const stylesSrc = readFileSync(join(import.meta.dir, "../src/styles.css"), "utf8")
+    expect(stylesSrc).toContain(":focus-visible")
+    expect(stylesSrc).toContain("var(--ai4j-accent)")
+    expect(stylesSrc).toContain(".ai4j-dialog-top-anim")
+    expect(stylesSrc).not.toContain(".hljs-")
+
+    const paletteSrc = readFileSync(join(import.meta.dir, "../src/components/CommandPaletteModal.tsx"), "utf8")
+    expect(paletteSrc).toContain('placement="top"')
+    expect(paletteSrc).not.toContain("top-[12vh] flex max-w-xl translate-y-0")
+
+    const deliverableSrc = readFileSync(join(import.meta.dir, "../src/components/ai/DeliverableCard.tsx"), "utf8")
+    expect(deliverableSrc).toContain("z-[var(--ai4j-z-lightbox,130)]")
+    expect(deliverableSrc).toContain("createPortal")
+
+    const tableSrc = readFileSync(join(import.meta.dir, "../src/components/ai/MarkdownTableBlock.tsx"), "utf8")
+    expect(tableSrc).toContain("z-[var(--ai4j-z-lightbox,130)]")
+    expect(tableSrc).toContain("createPortal")
+
+    const minimapSrc = readFileSync(join(import.meta.dir, "../src/components/ai/ConversationMinimap.tsx"), "utf8")
+    expect(minimapSrc).toContain("focus-visible:ring-2")
+
+    // Dead dependencies & dead files must be completely gone
+    const pkgSrc = readFileSync(join(import.meta.dir, "../package.json"), "utf8")
+    expect(pkgSrc).not.toContain('"highlight.js"')
+    expect(pkgSrc).not.toContain('"rehype-highlight"')
+    expect(pkgSrc).not.toContain('"@radix-ui/react-scroll-area"')
+    expect(existsSync(join(import.meta.dir, "../src/components/MultiAgentDrawer.tsx"))).toBe(false)
+    expect(existsSync(join(import.meta.dir, "../src/components/ui/scroll-area.tsx"))).toBe(false)
+  })
+})

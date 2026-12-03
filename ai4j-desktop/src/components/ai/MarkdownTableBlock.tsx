@@ -1,5 +1,6 @@
 import { ArrowLeftRight, Check, Copy, FileSpreadsheet, MoreVertical, X } from "lucide-react"
 import React, { useEffect, useRef, useState } from "react"
+import { createPortal } from "react-dom"
 import { cn } from "@/lib/utils"
 
 export function extractTableMatrix(tableEl: HTMLTableElement | null): string[][] {
@@ -152,55 +153,64 @@ export function MarkdownTableBlock({ children }: { children?: React.ReactNode })
         </div>
       </div>
 
-      {/* Maximized Full-Width Table Lightbox */}
-      {maximized && (
-        <div
-          onClick={() => setMaximized(false)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-6 backdrop-blur-[2px]"
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            className="flex max-h-[85vh] w-full max-w-[92vw] flex-col overflow-hidden rounded-2xl border border-zinc-200/90 bg-white shadow-2xl dark:border-zinc-800 dark:bg-[#161619]"
-          >
-            <div className="flex shrink-0 items-center justify-between border-b border-zinc-200/80 bg-[#FAFAFB] px-4 py-2.5 dark:border-zinc-800 dark:bg-[#111113]">
-              <span className="text-[12.5px] font-medium text-zinc-700 dark:text-zinc-200">
-                表格全宽视图
-              </span>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => handleCopy("md")}
-                  className="inline-flex items-center gap-1 rounded-lg border border-zinc-200/85 bg-white px-2.5 py-1 text-[11.5px] text-zinc-600 transition-colors hover:bg-zinc-50 hover:text-zinc-900 dark:hover:text-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 cursor-pointer"
-                >
-                  <Copy className="h-3 w-3" />
-                  <span>复制 Markdown</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleCopy("csv")}
-                  className="inline-flex items-center gap-1 rounded-lg border border-zinc-200/85 bg-white px-2.5 py-1 text-[11.5px] text-zinc-600 transition-colors hover:bg-zinc-50 hover:text-zinc-900 dark:hover:text-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 cursor-pointer"
-                >
-                  <FileSpreadsheet className="h-3 w-3" />
-                  <span>复制 CSV</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setMaximized(false)}
-                  title="关闭 (Esc)"
-                  className="ml-1 rounded-lg p-1 text-zinc-400 transition-colors hover:bg-zinc-200/70 hover:text-zinc-800 dark:hover:bg-zinc-800 dark:hover:text-zinc-100 cursor-pointer"
-                >
-                  <X className="h-4 w-4" />
-                </button>
+      {/* Maximized Full-Width Table Lightbox (portaled above Popover & SelectionQuoteToolbar) */}
+      {maximized &&
+        (() => {
+          const modal = (
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="表格全宽视图"
+              data-lightbox="table"
+              onClick={() => setMaximized(false)}
+              className="fixed inset-0 z-[var(--ai4j-z-lightbox,130)] flex items-center justify-center bg-black/45 p-6 backdrop-blur-[2px]"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="flex max-h-[85vh] w-full max-w-[92vw] flex-col overflow-hidden rounded-2xl border border-zinc-200/90 bg-white shadow-2xl dark:border-zinc-800 dark:bg-[#161619]"
+              >
+                <div className="flex shrink-0 items-center justify-between border-b border-zinc-200/80 bg-[#FAFAFB] px-4 py-2.5 dark:border-zinc-800 dark:bg-[#111113]">
+                  <span className="text-[12.5px] font-medium text-zinc-700 dark:text-zinc-200">
+                    表格全宽视图
+                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleCopy("md")}
+                      className="inline-flex items-center gap-1 rounded-lg border border-zinc-200/85 bg-white px-2.5 py-1 text-[11.5px] text-zinc-600 transition-colors hover:bg-zinc-50 hover:text-zinc-900 dark:hover:text-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 cursor-pointer"
+                    >
+                      <Copy className="h-3 w-3" />
+                      <span>复制 Markdown</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleCopy("csv")}
+                      className="inline-flex items-center gap-1 rounded-lg border border-zinc-200/85 bg-white px-2.5 py-1 text-[11.5px] text-zinc-600 transition-colors hover:bg-zinc-50 hover:text-zinc-900 dark:hover:text-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 cursor-pointer"
+                    >
+                      <FileSpreadsheet className="h-3 w-3" />
+                      <span>复制 CSV</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setMaximized(false)}
+                      title="关闭 (Esc)"
+                      aria-label="关闭"
+                      className="ml-1 rounded-lg p-1 text-zinc-400 transition-colors hover:bg-zinc-200/70 hover:text-zinc-800 dark:hover:bg-zinc-800 dark:hover:text-zinc-100 cursor-pointer"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                </div>
+                <div className="ai4j-prose min-h-0 flex-1 overflow-auto p-4">
+                  <div className="overflow-x-auto rounded-xl border border-zinc-200/85 dark:border-zinc-800">
+                    <table>{children}</table>
+                  </div>
+                </div>
               </div>
             </div>
-            <div className="ai4j-prose min-h-0 flex-1 overflow-auto p-4">
-              <div className="overflow-x-auto rounded-xl border border-zinc-200/85 dark:border-zinc-800">
-                <table>{children}</table>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+          )
+          return typeof document !== "undefined" ? createPortal(modal, document.body) : modal
+        })()}
     </>
   )
 }

@@ -48,6 +48,7 @@
 
   /* Layer 3: Four-level monotonic Elevation (Light: surface-0 brightest -> surface-3 recessed) */
   --ai4j-surface-0: #ffffff;
+  --ai4j-page-bg: var(--ai4j-surface-0);
   --ai4j-surface-1: #f7f8fa;
   --ai4j-surface-2: #eff1f5;
   --ai4j-surface-3: #e5e8ee;
@@ -96,6 +97,19 @@
   --ai4j-ease-standard: cubic-bezier(0.16, 1, 0.3, 1);
   --ai4j-chrome-saturation: 1;
   --ai4j-chrome-opacity: 1;
+
+  /* Unified Z-Index Layer Scale (lightbox > tooltip > popover > dialog > splash > floating-toolbar > drawer) */
+  --ai4j-z-drawer-backdrop: 40;
+  --ai4j-z-drawer: 45;
+  --ai4j-z-floating-toolbar: 95;
+  --ai4j-z-splash: 100;
+  --ai4j-z-dialog-overlay: 100;
+  --ai4j-z-dialog: 105;
+  --ai4j-z-popover: 110;
+  --ai4j-z-popover-nested: 115;
+  --ai4j-z-tooltip: 120;
+  --ai4j-z-lightbox: 130;
+  --ai4j-z-window-controls: 140;
 }
 
 .dark,
