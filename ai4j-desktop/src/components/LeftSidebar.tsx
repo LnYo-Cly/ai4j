@@ -57,7 +57,11 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { HighlightText } from "@/components/ui/marker"
 import { Tip } from "@/components/ui/tooltip"
-import { handleTitlebarMouseDown, isMacPlatform, isTauriDesktop } from "@/components/WindowControls"
+import {
+  getCollapsedSidebarWidth,
+  handleTitlebarMouseDown,
+  isMacTauriDesktop,
+} from "@/components/WindowControls"
 import {
   SessionAttentionDot,
   SessionAttentionMeta,
@@ -517,21 +521,37 @@ export function LeftSidebar({
     )
   }
 
-  // ---- UNIFIED SINGLE-DOM ANIMATED SIDEBAR (smooth custom width <-> 56px, zero lag during drag) ----
+  const macTauri = isMacTauriDesktop()
+  const collapsedWidth = getCollapsedSidebarWidth()
+
+  // ---- UNIFIED SINGLE-DOM ANIMATED SIDEBAR (smooth custom width <-> collapsed rail, zero lag during drag) ----
   return (
     <aside
       data-collapsed={!open ? "true" : "false"}
-      style={{ width: open ? width : 56 }}
+      style={{ width: open ? width : collapsedWidth }}
       className={cn(
         "flex h-full shrink-0 flex-col overflow-hidden border-r border-zinc-200/75 bg-[#F7F8FA] dark:border-zinc-800/80 dark:bg-[#111113]",
         !dragging && "transition-[width] duration-200 ease-out",
       )}
     >
+      {macTauri && (
+        <div
+          data-macos-titlebar-inset="true"
+          data-tauri-drag-region
+          onMouseDown={handleTitlebarMouseDown}
+          className="h-9 w-full shrink-0 select-none"
+        />
+      )}
+
       {/* Top Brand + Collapse/Expand Toggle (single clean control when collapsed, zero duplicate!) */}
       <div
         data-tauri-drag-region
         onMouseDown={handleTitlebarMouseDown}
-        className={cn("flex h-12 shrink-0 select-none items-center transition-[padding] duration-200", isTauriDesktop() && isMacPlatform() && "pt-3", open ? "justify-between px-3.5" : "justify-center px-2")}
+        className={cn(
+          "flex shrink-0 select-none items-center transition-[padding] duration-200",
+          macTauri ? "h-10" : "h-12",
+          open ? "justify-between px-3.5" : "justify-center px-2",
+        )}
       >
         {open ? (
           <>
