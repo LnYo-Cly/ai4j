@@ -65,7 +65,7 @@ public class AiA2uiAutoConfigurationTest {
                     ResponseEntity<A2uiInboundHandler.InboundResponse> resp = controller.handleEvent(
                             "sess-scan",
                             "{\"version\":\"1.0\",\"callAgentFunction\":{\"callId\":\"c0\",\"name\":\"unregistered\"}}");
-                    Assert.assertEquals(403, resp.getStatusCodeValue());
+                    Assert.assertEquals(403, resp.getStatusCode().value());
                 });
     }
 
@@ -93,12 +93,12 @@ public class AiA2uiAutoConfigurationTest {
                     ResponseEntity<A2uiInboundHandler.InboundResponse> denied = controller.handleEvent(
                             "sess-1",
                             "{\"version\":\"1.0\",\"callAgentFunction\":{\"callId\":\"c1\",\"name\":\"studioOnlyCheck\"}}");
-                    Assert.assertEquals(403, denied.getStatusCodeValue());
+                    Assert.assertEquals(403, denied.getStatusCode().value());
 
                     ResponseEntity<A2uiInboundHandler.InboundResponse> allowed = controller.handleEvent(
                             "sess-1",
                             "{\"version\":\"1.0\",\"callAgentFunction\":{\"callId\":\"c2\",\"name\":\"rendererAllowedCheck\"}}");
-                    Assert.assertEquals(200, allowed.getStatusCodeValue());
+                    Assert.assertEquals(200, allowed.getStatusCode().value());
                 });
 
         // D5: @PostMapping consumes canonical application/a2ui+json and transition alias application/json+a2ui
