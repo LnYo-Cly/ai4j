@@ -99,7 +99,8 @@ public class A2uiCatalogRegistry {
     }
 
     /**
-     * Builds a deterministic, static Express DSL prompt appendix for the given negotiated catalogs.
+     * Builds a deterministic, static Express DSL prompt appendix for the given negotiated catalogs,
+     * structured with XML sections, calm positive guidance, and one parser-verified example.
      *
      * <p>The output contains no timestamps, random IDs, or per-turn state so appending it once at
      * session startup preserves LLM Prompt KV-Cache hits (D1).</p>
@@ -110,13 +111,21 @@ public class A2uiCatalogRegistry {
                 : new ArrayList<String>(new LinkedHashSet<String>(catalogIds));
 
         StringBuilder sb = new StringBuilder();
-        sb.append("[A2UI 1.0 Express UI Capability]\n");
-        sb.append("When structured visual comparison, metrics, or interactive input improves clarity, ");
-        sb.append("emit a concise <a2ui>...</a2ui> block using A2UI Express syntax:\n");
-        sb.append("- Bind reactive state with `$/key = value` and reference via `$/key`.\n");
-        sb.append("- Construct components with `id = Component(arg1, ...)` and bind button actions via `@call(actionName)`.\n");
-        sb.append("- Always define `root = ...` as the top-level container. Never emit raw HTML or scripts.\n");
-        sb.append("- Allowed catalogs and components:\n");
+        sb.append("<a2ui_interface>\n");
+        sb.append("<when_to_use>\n");
+        sb.append("The host renders declarative A2UI 1.0 components natively alongside your Markdown reply.\n");
+        sb.append("Write ordinary answers, explanations, short lists, and code edits in normal Markdown.\n");
+        sb.append("Emit an <a2ui>...</a2ui> block when structured metrics, side-by-side comparisons, source citations, ");
+        sb.append("or interactive controls save the user back-and-forth typing.\n");
+        sb.append("Place <a2ui>...</a2ui> directly in the response (outside Markdown code fences) when you want it rendered.\n");
+        sb.append("</when_to_use>\n");
+        sb.append("<syntax>\n");
+        sb.append("- Bind reactive state with `$/path = value` and reference it via `$/path`.\n");
+        sb.append("- Build component trees with `id = Component(arg1, ...)` and assign the top-level container to `root = ...`.\n");
+        sb.append("- Bind button clicks via `@call(actionName, key=$/path)` (add `mode=\"rpc\"` for live read-only host checks).\n");
+        sb.append("- Compose strictly from the components listed in `<catalogs>` below; omit raw HTML or scripts.\n");
+        sb.append("</syntax>\n");
+        sb.append("<catalogs>\n");
 
         Map<String, A2uiCatalog> ordered = new LinkedHashMap<String, A2uiCatalog>();
         for (String cid : targetIds) {
@@ -126,7 +135,7 @@ public class A2uiCatalogRegistry {
             }
         }
         for (A2uiCatalog cat : ordered.values()) {
-            sb.append("  * ").append(cat.getName()).append(" (").append(cat.getCatalogId()).append("): ");
+            sb.append("- ").append(cat.getName()).append(" (").append(cat.getCatalogId()).append("): ");
             boolean first = true;
             for (A2uiComponentSpec spec : cat.getComponents().values()) {
                 if (!first) {
@@ -147,6 +156,18 @@ public class A2uiCatalogRegistry {
             }
             sb.append('\n');
         }
+        sb.append("</catalogs>\n");
+        sb.append("<example>\n");
+        sb.append("<a2ui title=\"Target Selection\">\n");
+        sb.append("$/choice = \"staging\"\n");
+        sb.append("root = Card(Column(\n");
+        sb.append("  Text(\"Pick a deployment target\", \"h3\"),\n");
+        sb.append("  ChoicePicker(\"Target\", [\"staging\", \"production\"], $/choice),\n");
+        sb.append("  Button(\"Apply\", \"primary\", @call(applyTarget, target=$/choice))\n");
+        sb.append("))\n");
+        sb.append("</a2ui>\n");
+        sb.append("</example>\n");
+        sb.append("</a2ui_interface>\n");
         return sb.toString();
     }
 }

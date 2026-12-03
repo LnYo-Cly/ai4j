@@ -539,6 +539,7 @@ public class TuiBridgeService implements Closeable {
                 settingsStore.getBoolean("security", "secretMaskEnabled", true),
                 settingsStore.getBoolean("security", "piiMaskEnabled", false)
         );
+        a2uiBridge.setEnabled(settingsStore.getBoolean("agent", "a2uiEnabled", true));
         String savedMcpMode = settingsStore.getString("mcp", "toolMode", "gateway");
         this.activeMcpToolMode = "eager".equalsIgnoreCase(savedMcpMode) ? "eager" : "gateway";
         boolean savedAutoCompactEnabled = settingsStore.getBoolean("agent", "autoCompactEnabled", true);
@@ -1734,6 +1735,7 @@ public class TuiBridgeService implements Closeable {
             map.put("planMode", Boolean.valueOf(activePlanMode));
             map.put("approvalMode", configuredApprovalMode.getValue());
             map.put("teamCollaborationEnabled", Boolean.valueOf(teamTaskBoard.isEnabled()));
+            map.put("a2uiEnabled", Boolean.valueOf(a2uiBridge.isEnabled()));
             map.put("teamBoard", teamTaskBoard.buildSnapshot());
             map.put("reasoningEffort", activeReasoningEffort);
             map.put("busy", Boolean.valueOf(busy));
@@ -1958,6 +1960,9 @@ public class TuiBridgeService implements Closeable {
         String modeAddon = RpcAgentFactory.ResilientReasoningModelClient.buildModeSystemPromptAddon(activeMode, activePlanMode);
         if (!isBlank(modeAddon)) {
             sb.append(modeAddon);
+        }
+        if (a2uiBridge.isEnabled()) {
+            sb.append('\n').append(a2uiBridge.buildStaticExpressPrompt());
         }
         return estimateTextTokens(sb.toString());
     }
@@ -5771,7 +5776,9 @@ public class TuiBridgeService implements Closeable {
 
                 @Override
                 public String askUserA2uiForm(String callId, io.github.lnyocly.ai4j.a2ui.protocol.A2uiEnvelope surface, String fallbackQuestion) throws Exception {
-                    return a2uiBridge.askUserA2uiForm(callId, activeTurnId, surface, fallbackQuestion);
+                    return a2uiBridge.isEnabled()
+                            ? a2uiBridge.askUserA2uiForm(callId, activeTurnId, surface, fallbackQuestion)
+                            : TuiBridgeService.this.askUserQuestion(callId, fallbackQuestion, Collections.<String>emptyList(), true);
                 }
 
                 @Override
@@ -6103,24 +6110,10 @@ public class TuiBridgeService implements Closeable {
                         );
                     }
                 });
-                rpcFactory.setTeamCollaborationSupplier(new Supplier<Boolean>() {
-                    @Override
-                    public Boolean get() {
-                        return Boolean.valueOf(teamTaskBoard.isEnabled());
-                    }
-                });
-                rpcFactory.setMcpToolModeSupplier(new Supplier<String>() {
-                    @Override
-                    public String get() {
-                        return activeMcpToolMode;
-                    }
-                });
-                rpcFactory.setShellProfileSupplier(new Supplier<String>() {
-                    @Override
-                    public String get() {
-                        return settingsStore.getString("shell", "profile", "auto");
-                    }
-                });
+                rpcFactory.setTeamCollaborationSupplier(() -> Boolean.valueOf(teamTaskBoard.isEnabled()));
+                rpcFactory.setMcpToolModeSupplier(() -> activeMcpToolMode);
+                rpcFactory.setShellProfileSupplier(() -> settingsStore.getString("shell", "profile", "auto"));
+                rpcFactory.setA2uiPromptSupplier(() -> a2uiBridge.isEnabled() ? a2uiBridge.buildStaticExpressPrompt() : null);
                 rpcFactory.setHarnessContextSupplier(new Supplier<String>() {
                     @Override
                     public String get() {
