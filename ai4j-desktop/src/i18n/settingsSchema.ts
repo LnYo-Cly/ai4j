@@ -64,6 +64,10 @@ const EN_SETTINGS_SCHEMA: Record<string, SectionI18n> = {
         label: "Enable A2UI Interactive UI",
         description: "Allow the agent to render native interactive cards, summaries, and structured forms when helpful (disable for plain Markdown with zero extra prompt tokens)",
       },
+      outputStyle: {
+        label: "Output Style",
+        description: "auto (default pragmatic balance, 0 extra prompt tokens), concise (minimal prose), or explanatory (includes key design trade-offs)",
+      },
       toolPruneMaxChars: {
         label: "Tool Output Prune Threshold (chars)",
         description: "Spill long tool outputs to .ai4j/spill/ while keeping head and tail",

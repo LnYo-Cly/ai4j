@@ -116,6 +116,7 @@ final class RpcAgentFactory extends DefaultCodingCliAgentFactory {
     private volatile PromptBudgetListener promptBudgetListener;
     private volatile Supplier<String> harnessContextSupplier;
     private volatile Supplier<String> a2uiPromptSupplier;
+    private volatile Supplier<String> outputStyleSupplier;
     private volatile ToolResultPruner toolResultPruner;
     private volatile BackgroundJobManager backgroundJobManager;
     private volatile DocumentParserService documentParserService;
@@ -126,44 +127,18 @@ final class RpcAgentFactory extends DefaultCodingCliAgentFactory {
     private volatile Supplier<String> shellProfileSupplier;
     private final ShellProfileProvider shellProfileProvider = new DefaultShellProfileProvider();
 
-    void setModeSupplier(Supplier<String> modeSupplier) {
-        this.modeSupplier = modeSupplier;
-    }
-
-    void setPlanModeSupplier(Supplier<Boolean> planModeSupplier) {
-        this.planModeSupplier = planModeSupplier;
-    }
-
-    void setApprovalModeSupplier(Supplier<ApprovalMode> approvalModeSupplier) {
-        this.approvalModeSupplier = approvalModeSupplier;
-    }
-
-    void setWebSearchModeSupplier(Supplier<String> webSearchModeSupplier) {
-        this.webSearchModeSupplier = webSearchModeSupplier;
-    }
-
-    void setTurnImagePartsSupplier(Supplier<List<Map<String, Object>>> turnImagePartsSupplier) {
-        this.turnImagePartsSupplier = turnImagePartsSupplier;
-    }
-
-    void setRetryPolicySupplier(Supplier<RetryPolicy> retryPolicySupplier) {
-        this.retryPolicySupplier = retryPolicySupplier;
-    }
-
-    void setTeamCollaborationSupplier(Supplier<Boolean> teamCollaborationSupplier) {
-        this.teamCollaborationSupplier = teamCollaborationSupplier;
-    }
-
-    void setMcpToolModeSupplier(Supplier<String> mcpToolModeSupplier) {
-        this.mcpToolModeSupplier = mcpToolModeSupplier;
-    }
-
-    void setPromptBudgetListener(PromptBudgetListener promptBudgetListener) {
-        this.promptBudgetListener = promptBudgetListener;
-    }
-
+    void setModeSupplier(Supplier<String> modeSupplier) { this.modeSupplier = modeSupplier; }
+    void setPlanModeSupplier(Supplier<Boolean> planModeSupplier) { this.planModeSupplier = planModeSupplier; }
+    void setApprovalModeSupplier(Supplier<ApprovalMode> approvalModeSupplier) { this.approvalModeSupplier = approvalModeSupplier; }
+    void setWebSearchModeSupplier(Supplier<String> webSearchModeSupplier) { this.webSearchModeSupplier = webSearchModeSupplier; }
+    void setTurnImagePartsSupplier(Supplier<List<Map<String, Object>>> turnImagePartsSupplier) { this.turnImagePartsSupplier = turnImagePartsSupplier; }
+    void setRetryPolicySupplier(Supplier<RetryPolicy> retryPolicySupplier) { this.retryPolicySupplier = retryPolicySupplier; }
+    void setTeamCollaborationSupplier(Supplier<Boolean> teamCollaborationSupplier) { this.teamCollaborationSupplier = teamCollaborationSupplier; }
+    void setMcpToolModeSupplier(Supplier<String> mcpToolModeSupplier) { this.mcpToolModeSupplier = mcpToolModeSupplier; }
+    void setPromptBudgetListener(PromptBudgetListener promptBudgetListener) { this.promptBudgetListener = promptBudgetListener; }
     void setHarnessContextSupplier(Supplier<String> harnessContextSupplier) { this.harnessContextSupplier = harnessContextSupplier; }
     void setA2uiPromptSupplier(Supplier<String> a2uiPromptSupplier) { this.a2uiPromptSupplier = a2uiPromptSupplier; }
+    void setOutputStyleSupplier(Supplier<String> outputStyleSupplier) { this.outputStyleSupplier = outputStyleSupplier; }
 
     @Override
     protected boolean flattenMcpToolsIntoTopLevelRegistry() {
@@ -171,37 +146,14 @@ final class RpcAgentFactory extends DefaultCodingCliAgentFactory {
         return "eager".equalsIgnoreCase(mode);
     }
 
-    void setToolResultPruner(ToolResultPruner toolResultPruner) {
-        this.toolResultPruner = toolResultPruner;
-    }
-
-    void setBackgroundJobManager(BackgroundJobManager backgroundJobManager) {
-        this.backgroundJobManager = backgroundJobManager;
-    }
-
-    void setDocumentParserService(DocumentParserService documentParserService) {
-        this.documentParserService = documentParserService;
-    }
-
-    void setSecretMaskingService(SecretMaskingService secretMaskingService) {
-        this.secretMaskingService = secretMaskingService;
-    }
-
-    void setHostToolsBridge(TuiHostTools hostToolsBridge) {
-        this.hostToolsBridge = hostToolsBridge;
-    }
-
-    void setExtraReadableRootsSupplier(Supplier<Collection<Path>> extraReadableRootsSupplier) {
-        this.extraReadableRootsSupplier = extraReadableRootsSupplier;
-    }
-
-    void setActiveModelModalitiesSupplier(Supplier<List<String>> activeModelModalitiesSupplier) {
-        this.activeModelModalitiesSupplier = activeModelModalitiesSupplier;
-    }
-
-    void setShellProfileSupplier(Supplier<String> shellProfileSupplier) {
-        this.shellProfileSupplier = shellProfileSupplier;
-    }
+    void setToolResultPruner(ToolResultPruner toolResultPruner) { this.toolResultPruner = toolResultPruner; }
+    void setBackgroundJobManager(BackgroundJobManager backgroundJobManager) { this.backgroundJobManager = backgroundJobManager; }
+    void setDocumentParserService(DocumentParserService documentParserService) { this.documentParserService = documentParserService; }
+    void setSecretMaskingService(SecretMaskingService secretMaskingService) { this.secretMaskingService = secretMaskingService; }
+    void setHostToolsBridge(TuiHostTools hostToolsBridge) { this.hostToolsBridge = hostToolsBridge; }
+    void setExtraReadableRootsSupplier(Supplier<Collection<Path>> extraReadableRootsSupplier) { this.extraReadableRootsSupplier = extraReadableRootsSupplier; }
+    void setActiveModelModalitiesSupplier(Supplier<List<String>> activeModelModalitiesSupplier) { this.activeModelModalitiesSupplier = activeModelModalitiesSupplier; }
+    void setShellProfileSupplier(Supplier<String> shellProfileSupplier) { this.shellProfileSupplier = shellProfileSupplier; }
 
     ShellProfileProvider getShellProfileProvider() {
         return shellProfileProvider;
@@ -289,10 +241,11 @@ final class RpcAgentFactory extends DefaultCodingCliAgentFactory {
         if (ssh == null) {
             return null;
         }
-        return "[SSH Remote Workspace]\n"
+        return "<ssh_workspace>\n"
                 + "You are connected to remote host ssh://" + ssh.username + "@" + ssh.host + ":" + ssh.port + ssh.remotePath + ".\n"
                 + "All `bash`, `read_file`, `write_file`, and `apply_patch` calls execute directly on this remote SSH host in `" + ssh.remotePath + "` (NOT on the local Windows machine). "
-                + "Use POSIX/Linux commands and POSIX paths rather than Windows `dir`/`cmd`.";
+                + "Use POSIX/Linux commands and POSIX paths rather than Windows `dir`/`cmd`.\n"
+                + "</ssh_workspace>";
     }
 
     @Override
@@ -320,6 +273,7 @@ final class RpcAgentFactory extends DefaultCodingCliAgentFactory {
         client.setPromptBudgetListener(promptBudgetListener);
         client.setHarnessContextSupplier(harnessContextSupplier);
         client.setA2uiPromptSupplier(a2uiPromptSupplier);
+        client.setOutputStyleSupplier(outputStyleSupplier);
         return client;
     }
 
@@ -895,14 +849,15 @@ final class RpcAgentFactory extends DefaultCodingCliAgentFactory {
         ));
 
         static final String TEAM_POLICY_GUIDANCE =
-                "## Agent Teams Shared Task Board\n"
-                        + "Agent Teams is available in this session.\n"
+                "<team_collaboration>\n"
+                        + "Agent Teams Shared Task Board is active in this session.\n"
                         + "The Team Lead and all teammates share the same working directory and filesystem. Edits are immediately visible to every member. "
                         + "Split write work into disjoint scopes, record expected `write_scopes` on shared tasks, and use `blocked_by` task dependencies when work must be ordered. "
                         + "Write-scope overlap warnings are advisory, not a lock.\n"
                         + "Use names returned by `subagent`, `subagent_fork`, or `list_agents` as `owner` when assigning or filtering shared tasks. "
                         + "Shared-task workflow: `team_task_list` -> `team_task_get` -> `team_task_update(action=\"claim\", expected_revision=...)` -> execute -> `complete`. "
-                        + "Task changes never wake idle agents or end `wait_agent` calls; use `send_message` when another teammate needs to act.";
+                        + "Task changes never wake idle agents or end `wait_agent` calls; use `send_message` when another teammate needs to act.\n"
+                        + "</team_collaboration>";
 
         private final AgentModelClient delegate;
         private final CliProtocol protocol;
@@ -984,11 +939,13 @@ final class RpcAgentFactory extends DefaultCodingCliAgentFactory {
         private volatile PromptBudgetListener promptBudgetListener;
         private volatile Supplier<String> harnessContextSupplier;
         private volatile Supplier<String> a2uiPromptSupplier;
+        private volatile Supplier<String> outputStyleSupplier;
 
         void setMcpToolModeSupplier(Supplier<String> mcpToolModeSupplier) { this.mcpToolModeSupplier = mcpToolModeSupplier; }
         void setPromptBudgetListener(PromptBudgetListener promptBudgetListener) { this.promptBudgetListener = promptBudgetListener; }
         void setHarnessContextSupplier(Supplier<String> harnessContextSupplier) { this.harnessContextSupplier = harnessContextSupplier; }
         void setA2uiPromptSupplier(Supplier<String> a2uiPromptSupplier) { this.a2uiPromptSupplier = a2uiPromptSupplier; }
+        void setOutputStyleSupplier(Supplier<String> outputStyleSupplier) { this.outputStyleSupplier = outputStyleSupplier; }
 
         private RetryPolicy resolveRetryPolicy() {
             Supplier<RetryPolicy> sup = retryPolicySupplier;
@@ -1194,6 +1151,7 @@ final class RpcAgentFactory extends DefaultCodingCliAgentFactory {
                 presetGuidance = appendGuidance(presetGuidance, TEAM_POLICY_GUIDANCE);
             }
             presetGuidance = appendGuidance(presetGuidance, sshGuidance);
+            presetGuidance = appendGuidance(presetGuidance, buildOutputStyleAddon(outputStyleSupplier == null ? null : outputStyleSupplier.get()));
             presetGuidance = appendGuidance(presetGuidance, a2uiPromptSupplier == null ? null : a2uiPromptSupplier.get());
             String finalInstructions = prompt.getInstructions();
             if (presetGuidance != null) {
@@ -1215,10 +1173,10 @@ final class RpcAgentFactory extends DefaultCodingCliAgentFactory {
                 }
             }
 
-            // 2.6 Measure exact systemPromptTokens & toolDefTokens for Context Breakdown telemetry
+            // 2.6 Measure exact systemPromptTokens (Layer 1 systemPrompt + Layer 2 instructions) & toolDefTokens
             PromptBudgetListener budgetListener = this.promptBudgetListener;
             if (budgetListener != null) {
-                int sysTok = estimateTokens(finalInstructions);
+                int sysTok = estimateTokens(appendGuidance(prompt.getSystemPrompt(), finalInstructions));
                 int toolTok = (filteredTools == null || filteredTools.isEmpty())
                         ? 0
                         : estimateTokens(CliJson.toJson(filteredTools));
@@ -1396,6 +1354,27 @@ final class RpcAgentFactory extends DefaultCodingCliAgentFactory {
             return (base == null || base.trim().isEmpty()) ? addon : (base + "\n\n" + addon);
         }
 
+        static String normalizeOutputStyle(String outputStyle) {
+            if (outputStyle == null) return "auto";
+            String normalized = outputStyle.trim().toLowerCase(Locale.ROOT);
+            return ("concise".equals(normalized) || "explanatory".equals(normalized)) ? normalized : "auto";
+        }
+
+        static String buildOutputStyleAddon(String outputStyle) {
+            String normalized = normalizeOutputStyle(outputStyle);
+            if ("concise".equals(normalized)) {
+                return "<output_style name=\"concise\">\n"
+                        + "Prefer minimal prose: lead with the outcome, changed paths, and verification results; skip background narrative unless requested.\n"
+                        + "</output_style>";
+            }
+            if ("explanatory".equals(normalized)) {
+                return "<output_style name=\"explanatory\">\n"
+                        + "Alongside completing the task, briefly explain key design trade-offs, invariants, and why the chosen approach fits the codebase; keep explanatory prose in the reply rather than cluttering code comments.\n"
+                        + "</output_style>";
+            }
+            return null;
+        }
+
         static String buildModeSystemPromptAddon(String mode) {
             return buildModeSystemPromptAddon(mode, "plan".equalsIgnoreCase(mode));
         }
@@ -1404,7 +1383,8 @@ final class RpcAgentFactory extends DefaultCodingCliAgentFactory {
             StringBuilder sb = new StringBuilder();
             String normalized = ("build".equals(mode) || "plan".equals(mode)) ? "standard" : mode;
             if ("harness".equals(normalized)) {
-                sb.append("[Preset: HARNESS CEO — Built on STANDARD + Durable HA Governance Control Plane]\n")
+                sb.append("<preset name=\"HARNESS\">\n")
+                        .append("HARNESS CEO — Built on STANDARD + Durable HA Governance Control Plane.\n")
                         .append(HarnessPrompts.instructions()).append("\n")
                         .append(HarnessPrompts.fidelity()).append("\n")
                         .append("You inherit 100% of STANDARD daily tools (FS, shell/background jobs, web, read_image, present, worktree, `goal_manage`, `subagent`/`subagent_fork`) PLUS Harness governance & dispatch:\n")
@@ -1416,30 +1396,37 @@ final class RpcAgentFactory extends DefaultCodingCliAgentFactory {
                         .append("   - `harness_worktree_merge`: inspect diff (`dryRun: true`), auto-commit isolated worktree edits, merge back into main branch (safe `--abort` on conflict), remove temporary worktree/branch, and record durable `git-merge` Evidence.\n")
                         .append("   - `harness_dispatch_reviewer`: independent read-only closeout reviewer evaluating real git diff and machine verification command evidence (non-zero verify exit deterministically enforces `CHANGES_REQUESTED`).\n")
                         .append("3. When the workspace uses an external `ha` CLI ledger (`harness/` directory + local `ha` command), follow `ha capabilities --json` as the CLI authority; otherwise manage tasks, facts, decisions, evidence, and submissions via `harness_*` tools.\n")
-                        .append("4. Closeout gates follow the active profile (`standard` default; `strict` requires Human/Owner `ContentPinnedConsent`).");
+                        .append("4. Closeout gates follow the active profile (`standard` default; `strict` requires Human/Owner `ContentPinnedConsent`).\n")
+                        .append("</preset>");
             } else if ("minimal".equals(normalized)) {
-                sb.append("[Preset: MINIMAL]\n")
-                        .append("Only atomic bash and read_image tools are enabled. Solve the task directly and concisely without boilerplate.");
+                sb.append("<preset name=\"MINIMAL\">\n")
+                        .append("Only atomic bash and read_image tools are enabled. Solve the task directly and concisely without boilerplate.\n")
+                        .append("</preset>");
             } else if ("ptc".equals(normalized)) {
-                sb.append("[Preset: PTC (Programmatic Tool Calling)]\n")
-                        .append("Prefer calling `run_code` (Python or JavaScript) to orchestrate all workspace, background job, web, subagent, plugin, and MCP tools in ONE turn.\n")
+                sb.append("<preset name=\"PTC\">\n")
+                        .append("Programmatic Tool Calling: prefer calling `run_code` (Python or JavaScript) to orchestrate workspace, background job, web, subagent, plugin, and MCP tools in ONE turn.\n")
                         .append("Inside `run_code`, `tools` is pre-imported: `tools.list_tools()`, `tools.call(name, args_dict)`, `tools.call_many([(name, args), ...])`.\n")
-                        .append("Filter and aggregate large outputs inside your script, and `print()` only the concise synthesized result.");
+                        .append("Filter and aggregate large outputs inside your script, and `print()` only the concise synthesized result.\n")
+                        .append("</preset>");
             } else if ("creator".equals(normalized)) {
-                sb.append("[Preset: CREATOR (Cordis Self-Extending Meta-Agent on STANDARD)]\n")
-                        .append("You have all STANDARD tools plus `runtime_inspect`, `plugin_manager`, and `plugin_create_and_load`.\n")
-                        .append("You can author, live-compile (Java 8 `Ai4jExtension`), and hot-load global plugins into `~/.ai4j/plugins/<id>/` with Java tools, TUI TSX slots, Desktop GUI ESM slot bundles (`guiSlotCode`), Skills, and slash commands.");
+                sb.append("<preset name=\"CREATOR\">\n")
+                        .append("Cordis Self-Extending Meta-Agent on STANDARD: you have all STANDARD tools plus `runtime_inspect`, `plugin_manager`, and `plugin_create_and_load`.\n")
+                        .append("You can author, live-compile (Java 8 `Ai4jExtension`), and hot-load global plugins into `~/.ai4j/plugins/<id>/` with Java tools, TUI TSX slots, Desktop GUI ESM slot bundles (`guiSlotCode`), Skills, and slash commands.\n")
+                        .append("</preset>");
             } else {
-                sb.append("[Preset: STANDARD]\n")
+                sb.append("<preset name=\"STANDARD\">\n")
                         .append("Full daily engineering & research toolkit is active: FS/Shell, async background jobs (`job_start`/`job_list`/`job_output`/`job_kill` or `bash(run_in_background=true)`), ")
                         .append("web tools (`web_fetch`/`web_search`), multimodal `read_image`, deliverable cards (`present`), git worktrees (`enter_worktree`/`exit_worktree`), ")
-                        .append("active `goal_manage`, and lightweight `subagent`/`subagent_fork`/`list_agents`/`send_message`/`wait_agent`.");
+                        .append("active `goal_manage`, and lightweight `subagent`/`subagent_fork`/`list_agents`/`send_message`/`wait_agent`.\n")
+                        .append("</preset>");
             }
 
             if (planModeActive) {
-                sb.append("\n\n[Plan Mode Overlay Active — Read-Only Analysis (KV Prefix Cache Preserved)]\n")
-                        .append("Do NOT perform mutating edits or shell writes while Plan Mode is active. ")
-                        .append("Inspect files, search, and synthesize a clear implementation plan, then call `exit_plan_mode(summary=..., plan=...)` to obtain user approval before executing.");
+                sb.append("\n\n<plan_mode_overlay>\n")
+                        .append("Plan Mode is active (read-only analysis, KV prefix cache preserved). ")
+                        .append("Do not perform mutating edits or shell writes while Plan Mode is active. ")
+                        .append("Inspect files, search, and synthesize a clear implementation plan, then call `exit_plan_mode(summary=..., plan=...)` to obtain user approval before executing.\n")
+                        .append("</plan_mode_overlay>");
             }
             return sb.toString();
         }
