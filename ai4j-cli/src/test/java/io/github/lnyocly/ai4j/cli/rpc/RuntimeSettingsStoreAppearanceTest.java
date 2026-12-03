@@ -201,4 +201,39 @@ public class RuntimeSettingsStoreAppearanceTest {
         assertFalse(savedSem.containsKey("diffRemoved"));
         assertEquals("#9b72f2", savedSem.get("skill"));
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void customThemesDisambiguateCollidingBuiltinIds() throws Exception {
+        Path settingsFile = tmp.newFolder("collision").toPath().resolve("settings.json");
+        RuntimeSettingsStore store = new RuntimeSettingsStore(settingsFile);
+
+        Map<String, Object> collidingNeutral = new LinkedHashMap<String, Object>();
+        collidingNeutral.put("id", "ai4j-neutral");
+        collidingNeutral.put("label", "My Neutral Copy");
+        collidingNeutral.put("variant", "dark");
+        collidingNeutral.put("surface", "#101218");
+        collidingNeutral.put("ink", "#f4f4f5");
+        collidingNeutral.put("accent", "#60a5fa");
+
+        Map<String, Object> collidingRose = new LinkedHashMap<String, Object>();
+        collidingRose.put("id", "midnight-rose");
+        collidingRose.put("label", "Midnight Rose");
+        collidingRose.put("variant", "dark");
+        collidingRose.put("surface", "#161016");
+        collidingRose.put("ink", "#f5e8ef");
+        collidingRose.put("accent", "#f43f5e");
+
+        store.updateSection("appearance", Collections.<String, Object>singletonMap(
+                "customThemes", Arrays.<Object>asList(collidingNeutral, collidingRose)));
+
+        RuntimeSettingsStore reloaded = new RuntimeSettingsStore(settingsFile);
+        Map<String, Object> appearance = (Map<String, Object>) ((Map<String, Object>) reloaded
+                .getSnapshot(null, Collections.<Map<String, Object>>emptyList()).get("values")).get("appearance");
+        List<Map<String, Object>> themes = (List<Map<String, Object>>) appearance.get("customThemes");
+
+        assertEquals(2, themes.size());
+        assertEquals("ai4j-neutral-custom", themes.get(0).get("id"));
+        assertEquals("midnight-rose-custom", themes.get(1).get("id"));
+    }
 }

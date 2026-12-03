@@ -287,7 +287,7 @@ export function SettingsView({
               void commitField(section.namespace, field.key, num)
             }
           }}
-          className="h-8 w-24 rounded-lg bg-[var(--ai4j-surface-1)] px-2.5 text-right font-mono text-[12px] text-[var(--ai4j-text-primary)] outline-none ring-1 ring-[var(--ai4j-border-default)] transition-colors focus:bg-[var(--ai4j-surface-elevated)] focus:ring-[var(--ai4j-accent)]"
+          className="h-[var(--ai4j-control-h)] w-24 rounded-lg bg-[var(--ai4j-surface-1)] px-2.5 text-right font-mono text-[12px] text-[var(--ai4j-text-primary)] outline-none ring-1 ring-[var(--ai4j-border-default)] transition-colors focus:bg-[var(--ai4j-surface-elevated)] focus:ring-[var(--ai4j-accent)]"
         />
       )
     }
@@ -315,7 +315,7 @@ export function SettingsView({
             void commitField(section.namespace, field.key, e.target.value)
           }
         }}
-        className="h-8 w-56 rounded-lg bg-[var(--ai4j-surface-1)] px-2.5 text-[12px] text-[var(--ai4j-text-primary)] outline-none ring-1 ring-[var(--ai4j-border-default)] transition-colors placeholder:text-[var(--ai4j-text-dim)] focus:bg-[var(--ai4j-surface-elevated)] focus:ring-[var(--ai4j-accent)]"
+        className="h-[var(--ai4j-control-h)] w-56 rounded-lg bg-[var(--ai4j-surface-1)] px-2.5 text-[12px] text-[var(--ai4j-text-primary)] outline-none ring-1 ring-[var(--ai4j-border-default)] transition-colors placeholder:text-[var(--ai4j-text-dim)] focus:bg-[var(--ai4j-surface-elevated)] focus:ring-[var(--ai4j-accent)]"
       />
     )
   }
@@ -447,7 +447,7 @@ export function SettingsView({
       />
 
       {/* Active Section Panel */}
-      <div className="min-w-0 flex-1 overflow-y-auto px-4 py-5 sm:px-8 sm:py-6">
+      <div className="min-w-0 flex-1 overflow-y-auto px-[var(--ai4j-panel-px)] py-5 sm:px-8 sm:py-6">
         {isAppearanceSectionActive && !normalizedQuery ? (
           <AppearanceSettingsPanel
             settings={settings}
@@ -485,13 +485,13 @@ export function SettingsView({
             {/* Appearance & Display Language + Desktop Notifications + Mobile Remote Quick Entry Card */}
             {!normalizedQuery && activeSection.id === sections[0]?.id && (
               <div className="divide-y divide-[var(--ai4j-border-subtle)] rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)]">
-                <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 px-5 py-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 px-[var(--ai4j-panel-px)] py-[var(--ai4j-row-py)]">
                   <div className="min-w-[180px] flex-1">
-                    <div className="flex items-center gap-1.5 text-[13px] font-medium text-zinc-800 dark:text-zinc-100">
+                    <div className="flex items-center gap-1.5 text-[var(--ai4j-font-size-body)] font-medium text-zinc-800 dark:text-zinc-100">
                       <Languages className="h-3.5 w-3.5 text-blue-500 dark:text-blue-400" />
                       <span>{t("settings.displayLanguage")}</span>
                     </div>
-                    <div className="mt-0.5 text-[11.5px] leading-relaxed text-zinc-400">
+                    <div className="mt-0.5 text-[var(--ai4j-font-size-meta)] leading-relaxed text-zinc-400">
                       {t("settings.displayLanguageDesc")}
                     </div>
                   </div>
@@ -506,13 +506,13 @@ export function SettingsView({
                   />
                 </div>
                 {onToggleDesktopNotifications && (
-                  <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 px-5 py-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 px-[var(--ai4j-panel-px)] py-[var(--ai4j-row-py)]">
                     <div className="min-w-[180px] flex-1">
-                      <div className="flex items-center gap-1.5 text-[13px] font-medium text-zinc-800 dark:text-zinc-100">
+                      <div className="flex items-center gap-1.5 text-[var(--ai4j-font-size-body)] font-medium text-zinc-800 dark:text-zinc-100">
                         <Bell className="h-3.5 w-3.5 text-indigo-500 dark:text-indigo-400" />
                         <span>{t("settings.desktopNotifications")}</span>
                       </div>
-                      <div className="mt-0.5 text-[11.5px] leading-relaxed text-zinc-400">
+                      <div className="mt-0.5 text-[var(--ai4j-font-size-meta)] leading-relaxed text-zinc-400">
                         {typeof window !== "undefined" &&
                         "Notification" in window &&
                         Notification.permission === "denied"
@@ -526,9 +526,9 @@ export function SettingsView({
                     />
                   </div>
                 )}
-                <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 px-5 py-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 px-[var(--ai4j-panel-px)] py-[var(--ai4j-row-py)]">
                   <div className="min-w-[180px] flex-1">
-                    <div className="flex items-center gap-1.5 text-[13px] font-medium text-zinc-800 dark:text-zinc-100">
+                    <div className="flex items-center gap-1.5 text-[var(--ai4j-font-size-body)] font-medium text-zinc-800 dark:text-zinc-100">
                       <Smartphone className="h-3.5 w-3.5 text-emerald-500 dark:text-emerald-400" />
                       <span>{t("settingsView.remote.title")}</span>
                       <span
@@ -542,7 +542,7 @@ export function SettingsView({
                         {remoteStatus?.enabled ? t("common.enabled") : "127.0.0.1"}
                       </span>
                     </div>
-                    <div className="mt-0.5 text-[11.5px] leading-relaxed text-zinc-400">
+                    <div className="mt-0.5 text-[var(--ai4j-font-size-meta)] leading-relaxed text-zinc-400">
                       {t("settingsView.remoteAccessQuickDesc")}
                     </div>
                   </div>
@@ -627,10 +627,10 @@ export function SettingsView({
                 ) : (
                   <div className="rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] divide-y divide-[var(--ai4j-border-subtle)]">
                     {searchResults.map(({ section, field }) => (
-                      <div key={`${section.namespace}.${field.key}`} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 px-5 py-3.5">
+                      <div key={`${section.namespace}.${field.key}`} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 px-[var(--ai4j-panel-px)] py-[var(--ai4j-row-py)]">
                         <div className="min-w-[180px] flex-1">
                           <div className="flex items-center gap-2">
-                            <span className="text-[13px] font-medium text-zinc-800 dark:text-zinc-100">
+                            <span className="text-[var(--ai4j-font-size-body)] font-medium text-zinc-800 dark:text-zinc-100">
                               {field.label}
                             </span>
                             <span className="rounded-md bg-zinc-100 px-1.5 py-0.5 text-[10.5px] text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">
@@ -638,7 +638,7 @@ export function SettingsView({
                             </span>
                           </div>
                           {field.description && (
-                            <div className="mt-0.5 text-[11.5px] leading-relaxed text-zinc-400">
+                            <div className="mt-0.5 text-[var(--ai4j-font-size-meta)] leading-relaxed text-zinc-400">
                               {field.description}
                             </div>
                           )}
@@ -678,13 +678,13 @@ export function SettingsView({
                   {activeSection.fields.map((field) => {
                     const locField = localizeSettingsField(activeLocale, activeSection.id, field.key, field.label, field.description)
                     return (
-                      <div key={field.key} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 px-5 py-3.5">
+                      <div key={field.key} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 px-[var(--ai4j-panel-px)] py-[var(--ai4j-row-py)]">
                         <div className="min-w-[180px] flex-1">
-                          <div className="text-[13px] font-medium text-zinc-800 dark:text-zinc-100">
+                          <div className="text-[var(--ai4j-font-size-body)] font-medium text-zinc-800 dark:text-zinc-100">
                             {locField.label}
                           </div>
                           {locField.description && (
-                            <div className="mt-0.5 text-[11.5px] leading-relaxed text-zinc-400">
+                            <div className="mt-0.5 text-[var(--ai4j-font-size-meta)] leading-relaxed text-zinc-400">
                               {locField.description}
                             </div>
                           )}

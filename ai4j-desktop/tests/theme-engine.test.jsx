@@ -4,11 +4,15 @@ import path from "node:path"
 import { renderToStaticMarkup } from "react-dom/server"
 import { AppearanceSettingsPanel } from "../src/components/settings/AppearanceSettingsPanel"
 import { Button } from "../src/components/ui/button"
+import { Input } from "../src/components/ui/input"
 import "../src/i18n"
 import {
   BUILTIN_GUI_PRESETS,
   DEFAULT_APPEARANCE_SETTINGS,
+  RESERVED_BUILTIN_THEME_IDS,
+  buildGuiModeChangePatch,
   deriveThemeTokens,
+  disambiguateCustomThemeId,
   exportThemeString,
   normalizeAppearanceSettings,
   parseThemeString,
@@ -192,5 +196,278 @@ describe("Parametric Theme Engine & Dual-Surface Isolation", () => {
     expect(indexHtml).toContain("ai4j-desktop-appearance-boot")
     expect(indexHtml).toContain("prefers-color-scheme: dark")
     expect(indexHtml).not.toContain("dark:bg-[#0D1017]")
+  })
+
+  test("F-01: custom skin respects Light/Dark toggles, Color Mode changes, and system OS polarity flips", () => {
+    const customDark = {
+      id: "ocean-night",
+      label: "Ocean Night",
+      variant: "dark",
+      surface: "#0d1b2a",
+      ink: "#e0e1dd",
+      accent: "#4ea8de",
+      contrast: 55,
+    }
+    const baseDark = {
+      ...DEFAULT_APPEARANCE_SETTINGS,
+      gui: { ...DEFAULT_APPEARANCE_SETTINGS.gui, mode: "dark", preset: "ocean-night" },
+      customThemes: [customDark],
+    }
+
+    // Matching polarity uses the active custom dark skin
+    const matched = resolveGuiThemeSpec(baseDark, true)
+    expect(matched.isCustom).toBe(true)
+    expect(matched.resolvedMode).toBe("dark")
+    expect(matched.spec.id).toBe("ocean-night")
+
+    // Toggling gui.mode to light (without clearing preset) gracefully falls back to light ai4j-neutral
+    const toggledLight = { ...baseDark, gui: { ...baseDark.gui, mode: "light" } }
+    const resolvedLight = resolveGuiThemeSpec(toggledLight, true)
+    expect(resolvedLight.isCustom).toBe(false)
+    expect(resolvedLight.resolvedMode).toBe("light")
+    expect(resolvedLight.spec.id).toBe("ai4j-neutral")
+    expect(resolvedLight.spec.surface).toBe("#ffffff")
+
+    // buildGuiModeChangePatch resets preset to ai4j-neutral when switching to opposite polarity
+    expect(buildGuiModeChangePatch(baseDark, "light", true)).toEqual({
+      mode: "light",
+      preset: "ai4j-neutral",
+    })
+    expect(buildGuiModeChangePatch(baseDark, "dark", false)).toEqual({ mode: "dark" })
+    expect(buildGuiModeChangePatch(baseDark, "system", false)).toEqual({
+      mode: "system",
+      preset: "ai4j-neutral",
+    })
+
+    // Under mode="system", OS flipping from dark to light falls back cleanly and restores on dark
+    const systemWithDarkCustom = { ...baseDark, gui: { ...baseDark.gui, mode: "system" } }
+    const osLight = resolveGuiThemeSpec(systemWithDarkCustom, false)
+    expect(osLight.resolvedMode).toBe("light")
+    expect(osLight.isCustom).toBe(false)
+    expect(osLight.spec.id).toBe("ai4j-neutral")
+
+    const osDark = resolveGuiThemeSpec(systemWithDarkCustom, true)
+    expect(osDark.resolvedMode).toBe("dark")
+    expect(osDark.isCustom).toBe(true)
+    expect(osDark.spec.id).toBe("ocean-night")
+
+    // Built-in swatches in AppearanceSettingsPanel follow resolved color mode, not stale custom variant
+    const lightPanelHtml = renderToStaticMarkup(
+      <AppearanceSettingsPanel
+        settings={{
+          revision: 2,
+          values: {
+            appearance: {
+              gui: { mode: "light", preset: "ocean-night", density: "compact", contrast: 50, reduceMotion: false },
+              tui: { preset: "opencode", followGui: false },
+              customThemes: [customDark],
+            },
+          },
+          sections: [],
+        }}
+        activeLocale="en"
+        onUpdateSection={async () => {}}
+      />,
+    )
+    expect(lightPanelHtml).toContain("background-color:#ffffff")
+  })
+
+  test("F-02: index.html inline boot script ignores stale boot.bg/boot.fg when OS polarity flips under system mode", () => {
+    const indexHtml = fs.readFileSync(path.resolve(import.meta.dir, "../index.html"), "utf8")
+    const match = indexHtml.match(/<script>([\s\S]*?)<\/script>/)
+    expect(match).not.toBeNull()
+    const bootScript = match[1]
+
+    const runBootScript = ({ storage, prefersDark }) => {
+      const classes = new Set()
+      const cssProps = {}
+      const style = {
+        colorScheme: "",
+        backgroundColor: "",
+        color: "",
+        setProperty(k, v) {
+          cssProps[k] = v
+        },
+      }
+      const root = {
+        classList: {
+          toggle(name, force) {
+            if (force) classes.add(name)
+            else classes.delete(name)
+          },
+          contains(name) {
+            return classes.has(name)
+          },
+        },
+        dataset: {},
+        style,
+      }
+      const mockDoc = { documentElement: root }
+      const mockStorage = {
+        getItem(key) {
+          return Object.prototype.hasOwnProperty.call(storage, key) ? storage[key] : null
+        },
+      }
+      const mockWindow = {
+        matchMedia() {
+          return { matches: prefersDark }
+        },
+      }
+      const fn = new Function("document", "window", "localStorage", bootScript)
+      fn(mockDoc, mockWindow, mockStorage)
+      return { root, classes, cssProps }
+    }
+
+    // System mode + stale light cache + OS now dark => must NOT paint stale #ffffff
+    const flippedToDark = runBootScript({
+      prefersDark: true,
+      storage: {
+        "ai4j-desktop-appearance-boot": JSON.stringify({
+          mode: "system",
+          resolvedMode: "light",
+          preset: "ai4j-neutral",
+          density: "compact",
+          reduceMotion: false,
+          bg: "#ffffff",
+          fg: "#111113",
+        }),
+      },
+    })
+    expect(flippedToDark.root.dataset.mode).toBe("dark")
+    expect(flippedToDark.classes.has("dark")).toBe(true)
+    expect(flippedToDark.root.style.backgroundColor).toBe("#0c0c0e")
+    expect(flippedToDark.root.style.color).toBe("#f4f4f5")
+    expect(flippedToDark.cssProps["--ai4j-surface-0"]).toBe("#0c0c0e")
+
+    // System mode + stale dark cache + OS now light => must NOT paint stale #151412
+    const flippedToLight = runBootScript({
+      prefersDark: false,
+      storage: {
+        "ai4j-desktop-appearance-boot": JSON.stringify({
+          mode: "system",
+          resolvedMode: "dark",
+          preset: "claude-warm",
+          density: "comfortable",
+          reduceMotion: true,
+          bg: "#151412",
+          fg: "#edeae4",
+        }),
+      },
+    })
+    expect(flippedToLight.root.dataset.mode).toBe("light")
+    expect(flippedToLight.classes.has("dark")).toBe(false)
+    expect(flippedToLight.root.style.backgroundColor).toBe("#ffffff")
+    expect(flippedToLight.root.style.color).toBe("#111113")
+    expect(flippedToLight.root.dataset.density).toBe("comfortable")
+
+    // Matching polarity preserves custom skin surface color on cold start
+    const matchingDark = runBootScript({
+      prefersDark: true,
+      storage: {
+        "ai4j-desktop-appearance-boot": JSON.stringify({
+          mode: "system",
+          resolvedMode: "dark",
+          preset: "claude-warm",
+          bg: "#151412",
+          fg: "#edeae4",
+        }),
+      },
+    })
+    expect(matchingDark.root.dataset.mode).toBe("dark")
+    expect(matchingDark.root.style.backgroundColor).toBe("#151412")
+    expect(matchingDark.root.style.color).toBe("#edeae4")
+  })
+
+  test("F-03 & F-04: wires density tokens into UI/CSS with distinct compact/comfortable values and keeps contrast slider enabled", () => {
+    const defaultBtnHtml = renderToStaticMarkup(<Button>Run</Button>)
+    const smBtnHtml = renderToStaticMarkup(<Button size="sm">Run</Button>)
+    const inputHtml = renderToStaticMarkup(<Input placeholder="Search" />)
+    const panelHtml = renderToStaticMarkup(
+      <AppearanceSettingsPanel
+        settings={{ revision: 1, values: {}, sections: [] }}
+        activeLocale="en"
+        onUpdateSection={async () => {}}
+      />,
+    )
+
+    expect(defaultBtnHtml).toContain("h-[var(--ai4j-control-h)]")
+    expect(smBtnHtml).toContain("h-[var(--ai4j-control-h-sm)]")
+    expect(inputHtml).toContain("h-[var(--ai4j-control-h)]")
+    expect(panelHtml).toContain("py-[var(--ai4j-row-py)]")
+    expect(panelHtml).toContain("px-[var(--ai4j-panel-px)]")
+    expect(panelHtml).toContain("space-y-[var(--ai4j-space-md)]")
+    expect(panelHtml).toContain("text-[var(--ai4j-font-size-body)]")
+    expect(panelHtml).toContain("text-[var(--ai4j-font-size-meta)]")
+
+    // F-04: range input must not carry disabled attribute
+    const rangeTag = panelHtml.match(/<input[^>]*type="range"[^>]*>/)
+    expect(rangeTag).not.toBeNull()
+    expect(rangeTag[0]).not.toContain("disabled")
+
+    // Distinct CSS variable values between compact (:root) and comfortable (:root[data-density="comfortable"])
+    const tokensCss = fs.readFileSync(path.resolve(import.meta.dir, "../src/styles/tokens.css"), "utf8")
+    const compactBlock = tokensCss.match(/:root,\s*:root\[data-mode="light"\]\s*\{([\s\S]*?)\n\}/)
+    const comfortableBlock = tokensCss.match(/:root\[data-density="comfortable"\]\s*\{([\s\S]*?)\n\}/)
+    expect(compactBlock).not.toBeNull()
+    expect(comfortableBlock).not.toBeNull()
+
+    const parseVars = (block) => {
+      const out = {}
+      for (const m of block.matchAll(/(--ai4j-[a-z-]+):\s*([^;]+);/g)) {
+        out[m[1]] = m[2].trim()
+      }
+      return out
+    }
+    const compactVars = parseVars(compactBlock[1])
+    const comfortableVars = parseVars(comfortableBlock[1])
+    for (const key of [
+      "--ai4j-control-h",
+      "--ai4j-control-h-sm",
+      "--ai4j-row-py",
+      "--ai4j-panel-px",
+      "--ai4j-space-sm",
+      "--ai4j-space-md",
+      "--ai4j-font-size-body",
+      "--ai4j-font-size-meta",
+    ]) {
+      expect(compactVars[key]).toBeDefined()
+      expect(comfortableVars[key]).toBeDefined()
+      expect(comfortableVars[key]).not.toBe(compactVars[key])
+    }
+  })
+
+  test("F-05: exporting and re-importing a built-in preset disambiguates its ID for GUI and TUI parity", () => {
+    expect(RESERVED_BUILTIN_THEME_IDS.has("ai4j-neutral")).toBe(true)
+    expect(RESERVED_BUILTIN_THEME_IDS.has("opencode")).toBe(true)
+    expect(RESERVED_BUILTIN_THEME_IDS.has("midnight-rose")).toBe(true)
+    expect(disambiguateCustomThemeId("ai4j-neutral")).toBe("ai4j-neutral-custom")
+    expect(disambiguateCustomThemeId("my-custom")).toBe("my-custom")
+
+    const builtinSpec = resolveGuiThemeSpec(
+      { ...DEFAULT_APPEARANCE_SETTINGS, gui: { ...DEFAULT_APPEARANCE_SETTINGS.gui, mode: "dark", preset: "ai4j-neutral" } },
+      true,
+    ).spec
+    const exportedAi4j = exportThemeString(builtinSpec, "ai4j-theme-v1")
+    const reimportedAi4j = parseThemeString(exportedAi4j)
+    expect(reimportedAi4j.ok).toBe(true)
+    if (reimportedAi4j.ok) {
+      expect(reimportedAi4j.spec.id).toBe("ai4j-neutral-custom")
+      expect(RESERVED_BUILTIN_THEME_IDS.has(reimportedAi4j.spec.id)).toBe(false)
+
+      const sharedSettings = {
+        gui: { ...DEFAULT_APPEARANCE_SETTINGS.gui, mode: "dark", preset: reimportedAi4j.spec.id },
+        tui: { preset: "opencode", followGui: true },
+        customThemes: [reimportedAi4j.spec],
+      }
+      expect(resolveGuiThemeSpec(sharedSettings, true).spec.id).toBe("ai4j-neutral-custom")
+      expect(resolveTuiEffectivePreset(sharedSettings, true)).toBe("ai4j-neutral-custom")
+    }
+
+    const exportedCodex = exportThemeString({ ...builtinSpec, id: "opencode" }, "codex-theme-v1")
+    const reimportedCodex = parseThemeString(exportedCodex)
+    expect(reimportedCodex.ok).toBe(true)
+    if (reimportedCodex.ok) {
+      expect(reimportedCodex.spec.id).toBe("opencode-custom")
+    }
   })
 })

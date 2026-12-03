@@ -178,6 +178,7 @@ const CreateWorkspaceModal = lazy(() =>
   import("@/components/CreateWorkspaceModal").then((m) => ({ default: m.CreateWorkspaceModal })),
 )
 import { useAppearance } from "@/hooks/useAppearance"
+import { buildGuiModeChangePatch } from "@/lib/themeEngine"
 import { useTrayCheckUpdateListener } from "@/components/settings/AboutUpdatesPanel"
 const HarnessView = lazy(() => import("@/components/HarnessView").then((m) => ({ default: m.HarnessView })))
 const MemoryView = lazy(() => import("@/components/MemoryView").then((m) => ({ default: m.MemoryView })))
@@ -451,7 +452,7 @@ export default function App() {
   } | null>(null)
   const [config, setConfig] = useState<ProviderConfigSnapshot | null>(null)
   const [settings, setSettings] = useState<SettingsSnapshot | null>(null)
-  const { resolvedMode: theme, setLocalGuiMode } = useAppearance(settings)
+  const { appearance, resolvedMode: theme, setLocalGuiMode } = useAppearance(settings)
   const [webConfig, setWebConfig] = useState<WebConfigSnapshot | null>(null)
   const [webSearchSaving, setWebSearchSaving] = useState(false)
   const [jobs, setJobs] = useState<JobsSnapshot>({ jobs: [], runningCount: 0, totalCount: 0 })
@@ -3004,6 +3005,7 @@ export default function App() {
 
   const handleToggleTheme = useCallback(() => {
     const next = theme === "light" ? "dark" : "light"
+    const guiPatch = buildGuiModeChangePatch(appearance, next, next === "dark")
     setLocalGuiMode(next)
     setSettings((cur) => {
       if (!cur) return cur
@@ -3014,14 +3016,14 @@ export default function App() {
         values: {
           ...cur.values,
           general: { ...(cur.values.general ?? {}), theme: next },
-          appearance: { ...curApp, gui: { ...curGui, mode: next } },
+          appearance: { ...curApp, gui: { ...curGui, ...guiPatch } },
         },
       }
     })
     if (connected) {
-      void client.updateSettings("appearance", { gui: { mode: next } }).then(setSettings).catch(() => {})
+      void client.updateSettings("appearance", { gui: guiPatch }).then(setSettings).catch(() => {})
     }
-  }, [client, connected, setLocalGuiMode, theme])
+  }, [appearance, client, connected, setLocalGuiMode, theme])
 
   const handleDeleteSession = async (sessionId: string) => {
     if (!connected) return

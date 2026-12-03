@@ -5,6 +5,7 @@ import {
   DEFAULT_GUI_APPEARANCE,
   DEFAULT_TUI_APPEARANCE,
   LEGACY_THEME_STORAGE_KEY,
+  RESERVED_BUILTIN_THEME_IDS,
   type AppearanceSettings,
   type BuiltinThemePreset,
   type CustomThemeSpec,
@@ -82,10 +83,18 @@ export function sanitizeThemeId(raw: unknown): string | null {
   return clean.length > 0 ? clean : null
 }
 
+export function disambiguateCustomThemeId(rawId: unknown): string {
+  const base = sanitizeThemeId(rawId) ?? `custom-${Date.now().toString(36)}`
+  if (!RESERVED_BUILTIN_THEME_IDS.has(base)) return base
+  const suffix = "-custom"
+  return `${base.slice(0, 64 - suffix.length)}${suffix}`
+}
+
 function sanitizeCustomTheme(raw: unknown): CustomThemeSpec | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null
   const rec = raw as Record<string, unknown>
-  const id = sanitizeThemeId(rec.id)
+  const rawId = sanitizeThemeId(rec.id)
+  const id = rawId ? disambiguateCustomThemeId(rawId) : null
   const surface = normalizeHexColor(rec.surface)
   const ink = normalizeHexColor(rec.ink)
   const accent = normalizeHexColor(rec.accent)
@@ -152,11 +161,11 @@ export function resolveGuiThemeSpec(
   appearance: AppearanceSettings,
   systemPrefersDark: boolean,
 ): { spec: CustomThemeSpec; resolvedMode: ResolvedColorMode; isCustom: boolean } {
-  const custom = appearance.customThemes.find((t) => t.id === appearance.gui.preset)
-  if (custom) {
-    return { spec: { ...custom, contrast: appearance.gui.contrast }, resolvedMode: custom.variant, isCustom: true }
-  }
   const resolvedMode = resolveColorMode(appearance.gui.mode, systemPrefersDark)
+  const custom = appearance.customThemes.find((t) => t.id === appearance.gui.preset)
+  if (custom && custom.variant === resolvedMode) {
+    return { spec: { ...custom, contrast: appearance.gui.contrast }, resolvedMode, isCustom: true }
+  }
   const builtin = findBuiltinPreset(appearance.gui.preset) ?? BUILTIN_GUI_PRESETS[0]
   const pal = resolvedMode === "dark" ? builtin.dark : builtin.light
   return {
@@ -166,11 +175,25 @@ export function resolveGuiThemeSpec(
   }
 }
 
+export function buildGuiModeChangePatch(
+  appearance: AppearanceSettings,
+  nextMode: GuiColorMode,
+  systemPrefersDark: boolean,
+): { mode: GuiColorMode; preset?: string } {
+  const nextResolved = resolveColorMode(nextMode, systemPrefersDark)
+  const activeCustom = appearance.customThemes.find((t) => t.id === appearance.gui.preset)
+  if (activeCustom && activeCustom.variant !== nextResolved) {
+    return { mode: nextMode, preset: DEFAULT_GUI_APPEARANCE.preset }
+  }
+  return { mode: nextMode }
+}
+
 export function resolveTuiEffectivePreset(appearance: AppearanceSettings, systemPrefersDark = true): string {
   if (!appearance.tui.followGui) return appearance.tui.preset || DEFAULT_TUI_APPEARANCE.preset
-  const guiPreset = appearance.gui.preset || DEFAULT_GUI_APPEARANCE.preset
-  if (appearance.customThemes.some((t) => t.id === guiPreset)) return guiPreset
   const resolvedMode = resolveColorMode(appearance.gui.mode, systemPrefersDark)
+  const guiPreset = appearance.gui.preset || DEFAULT_GUI_APPEARANCE.preset
+  const custom = appearance.customThemes.find((t) => t.id === guiPreset)
+  if (custom && custom.variant === resolvedMode) return custom.id
   if (resolvedMode === "light") return guiPreset === "ai4j-neutral" ? "ai4j-neutral-light" : "ai4j-light"
   return BUILTIN_TUI_PREVIEWS.some((t) => t.id === guiPreset) ? guiPreset : "ai4j-neutral"
 }
@@ -339,7 +362,7 @@ export function parseThemeString(raw: string): ThemeParseResult {
   }
 
   const rawId = root.id ?? root.codeThemeId ?? `custom-${surface.slice(1, 5)}-${accent.slice(1, 5)}`
-  const id = sanitizeThemeId(rawId) ?? `custom-${Date.now().toString(36)}`
+  const id = disambiguateCustomThemeId(rawId)
   const label = typeof root.label === "string" && root.label.trim()
     ? root.label.trim().slice(0, 64)
     : typeof root.codeThemeId === "string" && root.codeThemeId.trim() ? root.codeThemeId.trim().slice(0, 64) : id

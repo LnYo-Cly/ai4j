@@ -116,6 +116,17 @@ export type ThemeParseResult =
 export const APPEARANCE_BOOT_STORAGE_KEY = "ai4j-desktop-appearance-boot"
 export const LEGACY_THEME_STORAGE_KEY = "ai4j-desktop-theme"
 
+export const RESERVED_BUILTIN_THEME_IDS: ReadonlySet<string> = new Set([
+  "ai4j-neutral",
+  "ai4j-neutral-light",
+  "ai4j-light",
+  "claude-warm",
+  "opencode",
+  "catppuccin",
+  "tokyo-night",
+  "midnight-rose",
+])
+
 export const DEFAULT_GUI_APPEARANCE: GuiAppearanceConfig = {
   mode: "light",
   preset: "ai4j-neutral",

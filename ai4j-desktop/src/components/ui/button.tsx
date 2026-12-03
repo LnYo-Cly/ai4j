@@ -21,11 +21,11 @@ const buttonVariants = cva(
           "text-rose-600 hover:bg-rose-50 hover:text-rose-700 dark:text-rose-400 dark:hover:bg-rose-500/12 dark:hover:text-rose-300",
       },
       size: {
-        default: "h-8 px-3",
-        sm: "h-7 px-2.5 text-xs",
+        default: "h-[var(--ai4j-control-h)] px-3",
+        sm: "h-[var(--ai4j-control-h-sm)] px-2.5 text-xs",
         lg: "h-9 px-4",
-        icon: "h-8 w-8 p-0",
-        "icon-sm": "h-7 w-7 p-0",
+        icon: "h-[var(--ai4j-control-h)] w-[var(--ai4j-control-h)] p-0",
+        "icon-sm": "h-[var(--ai4j-control-h-sm)] w-[var(--ai4j-control-h-sm)] p-0",
       },
     },
     defaultVariants: {

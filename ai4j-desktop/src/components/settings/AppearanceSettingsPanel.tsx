@@ -1,5 +1,5 @@
 import { Check, Monitor, Moon, Palette, RotateCcw, Sun, Terminal, Trash2 } from "lucide-react"
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { AppearanceSkinBuilder } from "@/components/settings/AppearanceSkinBuilder"
 import { Button } from "@/components/ui/button"
@@ -8,7 +8,9 @@ import { Switch } from "@/components/ui/switch"
 import {
   BUILTIN_GUI_PRESETS,
   BUILTIN_TUI_PREVIEWS,
+  buildGuiModeChangePatch,
   normalizeAppearanceSettings,
+  resolveColorMode,
   resolveGuiThemeSpec,
   resolveTuiEffectivePreset,
   type DensityMode,
@@ -40,6 +42,10 @@ export function AppearanceSettingsPanel({
     () => resolveGuiThemeSpec(appearance, systemDark),
     [appearance, systemDark],
   )
+  const previewMode = useMemo(
+    () => resolveColorMode(appearance.gui.mode, systemDark),
+    [appearance.gui.mode, systemDark],
+  )
   const effectiveTuiId = useMemo(
     () => resolveTuiEffectivePreset(appearance, systemDark),
     [appearance, systemDark],
@@ -48,6 +54,11 @@ export function AppearanceSettingsPanel({
   const [target, setTarget] = useState<"gui" | "tui">("gui")
   const [busy, setBusy] = useState(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
+  const [draftContrast, setDraftContrast] = useState<number>(appearance.gui.contrast)
+
+  useEffect(() => {
+    setDraftContrast(appearance.gui.contrast)
+  }, [appearance.gui.contrast])
 
   const patchAppearance = async (patch: Record<string, unknown>) => {
     setBusy(true)
@@ -64,6 +75,13 @@ export function AppearanceSettingsPanel({
 
   const updateGui = (guiPatch: Record<string, unknown>) => void patchAppearance({ gui: guiPatch })
   const updateTui = (tuiPatch: Record<string, unknown>) => void patchAppearance({ tui: tuiPatch })
+  const handleChangeColorMode = (mode: GuiColorMode) =>
+    updateGui(buildGuiModeChangePatch(appearance, mode, systemDark))
+  const commitContrast = (nextContrast: number) => {
+    if (nextContrast !== appearance.gui.contrast) {
+      updateGui({ contrast: nextContrast })
+    }
+  }
 
   const handleDeleteCustomTheme = async (themeId: string) => {
     const nextCustom = appearance.customThemes.filter((c) => c.id !== themeId)
@@ -77,14 +95,14 @@ export function AppearanceSettingsPanel({
     "rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)]"
 
   return (
-    <div className="mx-auto max-w-2xl space-y-4">
-      <div className="flex flex-wrap items-start justify-between gap-3 px-1">
+    <div className="mx-auto max-w-2xl space-y-[var(--ai4j-space-md)]">
+      <div className="flex flex-wrap items-start justify-between gap-[var(--ai4j-space-sm)] px-1">
         <div>
           <h2 className="flex items-center gap-2 text-[15px] font-semibold text-[var(--ai4j-text-primary)]">
             <Palette className="h-4 w-4 text-[var(--ai4j-accent)]" />
             <span>{t("appearance.title")}</span>
           </h2>
-          <p className="mt-0.5 text-[12px] text-[var(--ai4j-text-muted)]">
+          <p className="mt-0.5 text-[var(--ai4j-font-size-meta)] text-[var(--ai4j-text-muted)]">
             {t("appearance.subtitle")}
           </p>
         </div>
@@ -99,12 +117,12 @@ export function AppearanceSettingsPanel({
         />
       </div>
 
-      <div className="rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3.5 py-2 text-[11.5px] text-[var(--ai4j-text-muted)]">
+      <div className="rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-[var(--ai4j-panel-px)] py-[var(--ai4j-space-sm)] text-[var(--ai4j-font-size-meta)] text-[var(--ai4j-text-muted)]">
         {t("appearance.isolationHint")}
       </div>
 
       {errorMsg && (
-        <div className="rounded-xl border border-rose-300/60 bg-[var(--ai4j-danger-soft)] px-3.5 py-2 text-[12px] text-[var(--ai4j-danger)]">
+        <div className="rounded-xl border border-rose-300/60 bg-[var(--ai4j-danger-soft)] px-[var(--ai4j-panel-px)] py-[var(--ai4j-space-sm)] text-[12px] text-[var(--ai4j-danger)]">
           {errorMsg}
         </div>
       )}
@@ -112,12 +130,12 @@ export function AppearanceSettingsPanel({
       {target === "gui" ? (
         <>
           <div className={cn(cardClass, "divide-y divide-[var(--ai4j-border-subtle)]")}>
-            <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-3 px-[var(--ai4j-panel-px)] py-[var(--ai4j-row-py)]">
               <div className="min-w-[180px] flex-1">
-                <div className="text-[13px] font-medium text-[var(--ai4j-text-primary)]">
+                <div className="text-[var(--ai4j-font-size-body)] font-medium text-[var(--ai4j-text-primary)]">
                   {t("appearance.colorMode")}
                 </div>
-                <div className="mt-0.5 text-[11.5px] text-[var(--ai4j-text-muted)]">
+                <div className="mt-0.5 text-[var(--ai4j-font-size-meta)] text-[var(--ai4j-text-muted)]">
                   {t("appearance.colorModeDesc")}
                 </div>
               </div>
@@ -125,7 +143,7 @@ export function AppearanceSettingsPanel({
                 size="sm"
                 disabled={busy}
                 value={appearance.gui.mode}
-                onValueChange={(mode) => updateGui({ mode })}
+                onValueChange={handleChangeColorMode}
                 options={[
                   { value: "light", label: t("appearance.modeLight"), icon: Sun },
                   { value: "dark", label: t("appearance.modeDark"), icon: Moon },
@@ -134,12 +152,12 @@ export function AppearanceSettingsPanel({
               />
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-3 px-[var(--ai4j-panel-px)] py-[var(--ai4j-row-py)]">
               <div className="min-w-[180px] flex-1">
-                <div className="text-[13px] font-medium text-[var(--ai4j-text-primary)]">
+                <div className="text-[var(--ai4j-font-size-body)] font-medium text-[var(--ai4j-text-primary)]">
                   {t("appearance.density")}
                 </div>
-                <div className="mt-0.5 text-[11.5px] text-[var(--ai4j-text-muted)]">
+                <div className="mt-0.5 text-[var(--ai4j-font-size-meta)] text-[var(--ai4j-text-muted)]">
                   {t("appearance.densityDesc")}
                 </div>
               </div>
@@ -155,25 +173,28 @@ export function AppearanceSettingsPanel({
               />
             </div>
 
-            <div className="px-5 py-3.5">
+            <div className="px-[var(--ai4j-panel-px)] py-[var(--ai4j-row-py)]">
               <div className="flex items-center justify-between gap-3">
                 <div>
-                  <div className="text-[13px] font-medium text-[var(--ai4j-text-primary)]">
+                  <div className="text-[var(--ai4j-font-size-body)] font-medium text-[var(--ai4j-text-primary)]">
                     {t("appearance.contrast")}
                   </div>
-                  <div className="mt-0.5 text-[11.5px] text-[var(--ai4j-text-muted)]">
+                  <div className="mt-0.5 text-[var(--ai4j-font-size-meta)] text-[var(--ai4j-text-muted)]">
                     {t("appearance.contrastDesc")}
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="w-8 text-right font-mono text-[12px] font-medium text-[var(--ai4j-text-primary)]">
-                    {appearance.gui.contrast}
+                    {draftContrast}
                   </span>
                   <Button
                     variant="ghost"
                     size="sm"
-                    disabled={busy || appearance.gui.contrast === 50}
-                    onClick={() => updateGui({ contrast: 50 })}
+                    disabled={busy || draftContrast === 50}
+                    onClick={() => {
+                      setDraftContrast(50)
+                      updateGui({ contrast: 50 })
+                    }}
                   >
                     <RotateCcw className="h-3 w-3" />
                     <span>{t("appearance.contrastReset")}</span>
@@ -185,19 +206,21 @@ export function AppearanceSettingsPanel({
                 min={0}
                 max={100}
                 step={2}
-                disabled={busy}
-                value={appearance.gui.contrast}
-                onChange={(e) => updateGui({ contrast: Number(e.target.value) })}
+                value={draftContrast}
+                onChange={(e) => setDraftContrast(Number(e.target.value))}
+                onPointerUp={(e) => commitContrast(Number(e.currentTarget.value))}
+                onKeyUp={(e) => commitContrast(Number(e.currentTarget.value))}
+                onBlur={(e) => commitContrast(Number(e.currentTarget.value))}
                 className="mt-2.5 h-1.5 w-full cursor-pointer accent-[var(--ai4j-accent)]"
               />
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-3 px-[var(--ai4j-panel-px)] py-[var(--ai4j-row-py)]">
               <div className="min-w-[180px] flex-1">
-                <div className="text-[13px] font-medium text-[var(--ai4j-text-primary)]">
+                <div className="text-[var(--ai4j-font-size-body)] font-medium text-[var(--ai4j-text-primary)]">
                   {t("appearance.reduceMotion")}
                 </div>
-                <div className="mt-0.5 text-[11.5px] text-[var(--ai4j-text-muted)]">
+                <div className="mt-0.5 text-[var(--ai4j-font-size-meta)] text-[var(--ai4j-text-muted)]">
                   {t("appearance.reduceMotionDesc")}
                 </div>
               </div>
@@ -209,19 +232,19 @@ export function AppearanceSettingsPanel({
             </div>
           </div>
 
-          <div className={cn(cardClass, "space-y-3 p-5")}>
+          <div className={cn(cardClass, "space-y-[var(--ai4j-space-sm)] px-[var(--ai4j-panel-px)] py-[var(--ai4j-row-py)]")}>
             <div>
-              <div className="text-[13px] font-medium text-[var(--ai4j-text-primary)]">
+              <div className="text-[var(--ai4j-font-size-body)] font-medium text-[var(--ai4j-text-primary)]">
                 {t("appearance.skinPresets")}
               </div>
-              <div className="mt-0.5 text-[11.5px] text-[var(--ai4j-text-muted)]">
+              <div className="mt-0.5 text-[var(--ai4j-font-size-meta)] text-[var(--ai4j-text-muted)]">
                 {t("appearance.skinPresetsDesc")}
               </div>
             </div>
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-[var(--ai4j-space-sm)] sm:grid-cols-2">
               {BUILTIN_GUI_PRESETS.map((preset) => {
-                const pal = resolvedGui.resolvedMode === "dark" ? preset.dark : preset.light
-                const selected = appearance.gui.preset === preset.id
+                const pal = previewMode === "dark" ? preset.dark : preset.light
+                const selected = !resolvedGui.isCustom && resolvedGui.spec.id === preset.id
                 return (
                   <button
                     key={preset.id}
@@ -229,7 +252,7 @@ export function AppearanceSettingsPanel({
                     disabled={busy}
                     onClick={() => updateGui({ preset: preset.id })}
                     className={cn(
-                      "flex flex-col gap-2 rounded-xl border p-3 text-left transition-colors cursor-pointer",
+                      "flex flex-col gap-[var(--ai4j-space-xs)] rounded-xl border p-[var(--ai4j-space-md)] text-left transition-colors cursor-pointer",
                       selected
                         ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)]"
                         : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] hover:border-[var(--ai4j-border-strong)]",
@@ -262,18 +285,18 @@ export function AppearanceSettingsPanel({
             </div>
           </div>
 
-          <div className={cn(cardClass, "space-y-3 p-5")}>
-            <div className="text-[13px] font-medium text-[var(--ai4j-text-primary)]">
+          <div className={cn(cardClass, "space-y-[var(--ai4j-space-sm)] px-[var(--ai4j-panel-px)] py-[var(--ai4j-row-py)]")}>
+            <div className="text-[var(--ai4j-font-size-body)] font-medium text-[var(--ai4j-text-primary)]">
               {t("appearance.customSkins")}
             </div>
             {appearance.customThemes.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-[var(--ai4j-border-default)] px-4 py-5 text-center text-[12px] text-[var(--ai4j-text-muted)]">
+              <div className="rounded-xl border border-dashed border-[var(--ai4j-border-default)] px-[var(--ai4j-panel-px)] py-5 text-center text-[12px] text-[var(--ai4j-text-muted)]">
                 {t("appearance.customSkinsEmpty")}
               </div>
             ) : (
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div className="grid grid-cols-1 gap-[var(--ai4j-space-sm)] sm:grid-cols-2">
                 {appearance.customThemes.map((skin) => {
-                  const selected = appearance.gui.preset === skin.id
+                  const selected = resolvedGui.isCustom && resolvedGui.spec.id === skin.id
                   return (
                     <div
                       key={skin.id}
@@ -286,7 +309,7 @@ export function AppearanceSettingsPanel({
                     >
                       <button
                         type="button"
-                        onClick={() => updateGui({ preset: skin.id })}
+                        onClick={() => updateGui({ preset: skin.id, mode: skin.variant })}
                         className="flex min-w-0 flex-1 items-center gap-2.5 text-left cursor-pointer"
                       >
                         <span
@@ -320,14 +343,14 @@ export function AppearanceSettingsPanel({
           </div>
         </>
       ) : (
-        <div className="space-y-4">
+        <div className="space-y-[var(--ai4j-space-md)]">
           <div className={cn(cardClass, "divide-y divide-[var(--ai4j-border-subtle)]")}>
-            <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-3 px-[var(--ai4j-panel-px)] py-[var(--ai4j-row-py)]">
               <div className="min-w-[180px] flex-1">
-                <div className="text-[13px] font-medium text-[var(--ai4j-text-primary)]">
+                <div className="text-[var(--ai4j-font-size-body)] font-medium text-[var(--ai4j-text-primary)]">
                   {t("appearance.tuiFollowGui")}
                 </div>
-                <div className="mt-0.5 text-[11.5px] text-[var(--ai4j-text-muted)]">
+                <div className="mt-0.5 text-[var(--ai4j-font-size-meta)] text-[var(--ai4j-text-muted)]">
                   {t("appearance.tuiFollowGuiDesc")}
                 </div>
               </div>
@@ -337,25 +360,25 @@ export function AppearanceSettingsPanel({
                 onCheckedChange={(followGui) => updateTui({ followGui })}
               />
             </div>
-            <div className="flex items-center justify-between px-5 py-3 text-[12px]">
+            <div className="flex items-center justify-between px-[var(--ai4j-panel-px)] py-[var(--ai4j-row-py)] text-[12px]">
               <span className="text-[var(--ai4j-text-muted)]">{t("appearance.tuiEffectiveLabel")}</span>
-              <span className="rounded-md bg-[var(--ai4j-surface-2)] px-2 py-0.5 font-mono text-[11.5px] font-medium text-[var(--ai4j-text-primary)]">
+              <span className="rounded-md bg-[var(--ai4j-surface-2)] px-2 py-0.5 font-mono text-[var(--ai4j-font-size-meta)] font-medium text-[var(--ai4j-text-primary)]">
                 {effectiveTuiId}
               </span>
             </div>
           </div>
 
           {appearance.tui.followGui && (
-            <div className="rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3.5 py-2 text-[11.5px] text-[var(--ai4j-text-muted)]">
+            <div className="rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-[var(--ai4j-panel-px)] py-[var(--ai4j-space-sm)] text-[var(--ai4j-font-size-meta)] text-[var(--ai4j-text-muted)]">
               {t("appearance.tuiLockedHint")}
             </div>
           )}
 
-          <div className={cn(cardClass, "space-y-3 p-5")}>
-            <div className="text-[13px] font-medium text-[var(--ai4j-text-primary)]">
+          <div className={cn(cardClass, "space-y-[var(--ai4j-space-sm)] px-[var(--ai4j-panel-px)] py-[var(--ai4j-row-py)]")}>
+            <div className="text-[var(--ai4j-font-size-body)] font-medium text-[var(--ai4j-text-primary)]">
               {t("appearance.tuiBuiltinThemes")}
             </div>
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <div className="grid grid-cols-1 gap-[var(--ai4j-space-sm)] sm:grid-cols-2">
               {BUILTIN_TUI_PREVIEWS.map((item) => {
                 const selected = effectiveTuiId === item.id
                 return (

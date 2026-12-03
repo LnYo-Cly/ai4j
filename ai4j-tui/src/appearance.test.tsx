@@ -206,6 +206,31 @@ describe("TUI Independent Appearance, Light Skins, Custom Derivation & Compact B
       tui: { preset: "opencode", followGui: true },
     }
     expect(resolveTuiAppearance(followCustom).activeTheme.name).toBe("ocean-custom")
+
+    // Built-in ID collision in customThemes is disambiguated to *-custom so GUI & TUI stay aligned
+    const withCollidingCustom = extractAppearanceState({
+      values: {
+        appearance: {
+          gui: { mode: "dark", preset: "ai4j-neutral-custom" },
+          tui: { preset: "ai4j-neutral-custom", followGui: false },
+          customThemes: [
+            {
+              id: "ai4j-neutral",
+              label: "AI4J Neutral Fork",
+              variant: "dark",
+              surface: "#12151f",
+              ink: "#eef2ff",
+              accent: "#38bdf8",
+              contrast: 60,
+            },
+          ],
+        },
+      },
+    })
+    const resolvedColliding = resolveTuiAppearance(withCollidingCustom)
+    expect(resolvedColliding.activeTheme.name).toBe("ai4j-neutral-custom")
+    expect(resolvedColliding.activeTheme.background).toBe("#12151f")
+    expect(resolvedColliding.themes.some((t) => t.name === "ai4j-neutral")).toBe(true)
   })
 
   test("hydrates persisted TUI theme on startup and writes back only appearance.tui on Ctrl+T", async () => {

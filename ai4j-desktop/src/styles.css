@@ -12,6 +12,10 @@
     color: var(--ai4j-text-primary);
   }
 
+  body {
+    font-size: var(--ai4j-font-size-body);
+  }
+
   .dark *,
   [data-mode="dark"] * {
     scrollbar-color: var(--ai4j-alpha-strong) transparent;
@@ -177,7 +181,7 @@
 
 /* Clean Markdown Typography (Vercel AI Elements / ChatGPT / DeepSeek Harness style) */
 .ai4j-prose {
-  font-size: 14px;
+  font-size: var(--ai4j-font-size-body);
   line-height: 1.72;
   color: inherit;
 }
@@ -274,7 +278,7 @@
 .ai4j-prose td {
   border-bottom: 1px solid #eceef2;
   border-right: 1px solid #eceef2;
-  padding: 10px 14px;
+  padding: var(--ai4j-space-sm) var(--ai4j-space-md);
   text-align: left;
   vertical-align: top;
 }

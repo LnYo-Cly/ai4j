@@ -36,6 +36,24 @@ export const DEFAULT_TUI_APPEARANCE_STATE: SharedAppearanceState = {
 }
 
 const HEX_RE = /^#[0-9a-fA-F]{6}$/
+const RESERVED_BUILTIN_THEME_IDS = new Set([
+  "ai4j-neutral",
+  "ai4j-neutral-light",
+  "ai4j-light",
+  "claude-warm",
+  "opencode",
+  "catppuccin",
+  "tokyo-night",
+  "midnight-rose",
+])
+
+function disambiguateCustomId(rawId: string): string {
+  const clean = rawId.trim().toLowerCase()
+  if (!clean) return ""
+  if (!RESERVED_BUILTIN_THEME_IDS.has(clean)) return clean
+  const suffix = "-custom"
+  return `${clean.slice(0, 64 - suffix.length)}${suffix}`
+}
 
 function normalizeHex(raw: unknown): string | null {
   if (typeof raw !== "string") return null
@@ -130,7 +148,7 @@ export function deriveTuiThemeFromCustomSpec(spec: SharedCustomThemeSpec): Resol
 function parseCustomTheme(raw: unknown): SharedCustomThemeSpec | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null
   const rec = raw as Record<string, unknown>
-  const id = typeof rec.id === "string" ? rec.id.trim() : ""
+  const id = typeof rec.id === "string" ? disambiguateCustomId(rec.id) : ""
   const surface = normalizeHex(rec.surface)
   const ink = normalizeHex(rec.ink)
   const accent = normalizeHex(rec.accent)
@@ -215,7 +233,8 @@ export function resolveTuiAppearance(state: SharedAppearanceState): {
     targetName = state.tui.preset || "opencode"
   } else {
     const guiPreset = state.gui.preset || "ai4j-neutral"
-    if (customResolved.some((t) => t.name === guiPreset)) {
+    const matchedCustom = customResolved.find((t) => t.name === guiPreset)
+    if (matchedCustom && (state.gui.mode === "system" || matchedCustom.variant === state.gui.mode)) {
       targetName = guiPreset
     } else if (state.gui.mode === "light") {
       targetName = guiPreset === "ai4j-neutral" ? "ai4j-neutral-light" : "ai4j-light"

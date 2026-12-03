@@ -4,9 +4,9 @@ import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import { SegmentedControl } from "@/components/ui/segmented-control"
 import {
+  disambiguateCustomThemeId,
   exportThemeString,
   parseThemeString,
-  sanitizeThemeId,
   type CustomThemeSpec,
   type ResolvedColorMode,
   type ThemeExportFormat,
@@ -67,7 +67,7 @@ export function AppearanceSkinBuilder({
   }
 
   const handleSaveCustomTheme = async () => {
-    const id = sanitizeThemeId(draftLabel) ?? `custom-${Date.now().toString(36)}`
+    const id = disambiguateCustomThemeId(draftLabel)
     const nextSpec: CustomThemeSpec = {
       id,
       label: draftLabel.trim() || id,
@@ -85,7 +85,9 @@ export function AppearanceSkinBuilder({
     const nextCustom = [...customThemes.filter((c) => c.id !== id), nextSpec]
     await onSavePatch({
       customThemes: nextCustom,
-      ...(target === "gui" ? { gui: { preset: id } } : { tui: { preset: id, followGui: false } }),
+      ...(target === "gui"
+        ? { gui: { preset: id, mode: draftVariant } }
+        : { tui: { preset: id, followGui: false } }),
     })
   }
 
@@ -100,7 +102,7 @@ export function AppearanceSkinBuilder({
     await onSavePatch({
       customThemes: nextCustom,
       ...(target === "gui"
-        ? { gui: { preset: parsed.spec.id, contrast: parsed.spec.contrast } }
+        ? { gui: { preset: parsed.spec.id, mode: parsed.spec.variant, contrast: parsed.spec.contrast } }
         : { tui: { preset: parsed.spec.id, followGui: false } }),
     })
     setImportText("")
@@ -108,24 +110,24 @@ export function AppearanceSkinBuilder({
   }
 
   return (
-    <div className="space-y-4 rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] p-5">
+    <div className="space-y-[var(--ai4j-space-md)] rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] px-[var(--ai4j-panel-px)] py-[var(--ai4j-row-py)]">
       <div>
-        <div className="text-[13px] font-medium text-[var(--ai4j-text-primary)]">
+        <div className="text-[var(--ai4j-font-size-body)] font-medium text-[var(--ai4j-text-primary)]">
           {t("appearance.builderTitle")}
         </div>
-        <div className="mt-0.5 text-[11.5px] text-[var(--ai4j-text-muted)]">
+        <div className="mt-0.5 text-[var(--ai4j-font-size-meta)] text-[var(--ai4j-text-muted)]">
           {t("appearance.builderDesc")}
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <label className="space-y-1 text-[11.5px] text-[var(--ai4j-text-muted)]">
+      <div className="grid grid-cols-1 gap-[var(--ai4j-space-sm)] sm:grid-cols-2">
+        <label className="space-y-1 text-[var(--ai4j-font-size-meta)] text-[var(--ai4j-text-muted)]">
           <span>{t("appearance.skinName")}</span>
           <input
             type="text"
             value={draftLabel}
             onChange={(e) => setDraftLabel(e.target.value)}
-            className="h-8 w-full rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2.5 text-[12px] text-[var(--ai4j-text-primary)] outline-none focus:border-[var(--ai4j-accent)]"
+            className="h-[var(--ai4j-control-h)] w-full rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2.5 text-[12px] text-[var(--ai4j-text-primary)] outline-none focus:border-[var(--ai4j-accent)]"
           />
         </label>
         <div className="space-y-1 text-[11.5px] text-[var(--ai4j-text-muted)]">

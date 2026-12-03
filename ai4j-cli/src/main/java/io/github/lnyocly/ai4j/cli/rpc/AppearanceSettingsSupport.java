@@ -1,10 +1,14 @@
 package io.github.lnyocly.ai4j.cli.rpc;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 
 /**
@@ -29,6 +33,18 @@ final class AppearanceSettingsSupport {
     static final String DEFAULT_TUI_PRESET = "opencode";
     private static final int MAX_CUSTOM_THEMES = 64;
     private static final Pattern HEX_COLOR_PATTERN = Pattern.compile("^#[0-9a-fA-F]{6}$");
+    private static final Set<String> RESERVED_BUILTIN_THEME_IDS = Collections.unmodifiableSet(
+            new HashSet<String>(Arrays.asList(
+                    "ai4j-neutral",
+                    "ai4j-neutral-light",
+                    "ai4j-light",
+                    "claude-warm",
+                    "opencode",
+                    "catppuccin",
+                    "tokyo-night",
+                    "midnight-rose"
+            ))
+    );
 
     private AppearanceSettingsSupport() {
     }
@@ -196,7 +212,8 @@ final class AppearanceSettingsSupport {
         if (map == null) {
             return null;
         }
-        String id = sanitizeThemeId(map.get("id"));
+        String rawId = sanitizeThemeId(map.get("id"));
+        String id = disambiguateCustomThemeId(rawId);
         String surface = normalizeHexColor(map.get("surface"));
         String ink = normalizeHexColor(map.get("ink"));
         String accent = normalizeHexColor(map.get("accent"));
@@ -276,6 +293,19 @@ final class AppearanceSettingsSupport {
             }
         }
         return sb.length() == 0 ? null : sb.toString();
+    }
+
+    static String disambiguateCustomThemeId(String sanitizedId) {
+        if (sanitizedId == null || sanitizedId.isEmpty()) {
+            return null;
+        }
+        if (!RESERVED_BUILTIN_THEME_IDS.contains(sanitizedId)) {
+            return sanitizedId;
+        }
+        String suffix = "-custom";
+        int maxPrefix = 64 - suffix.length();
+        String prefix = sanitizedId.length() > maxPrefix ? sanitizedId.substring(0, maxPrefix) : sanitizedId;
+        return prefix + suffix;
     }
 
     private static String normalizeVariant(Object raw) {
