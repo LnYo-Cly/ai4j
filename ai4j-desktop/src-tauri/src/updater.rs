@@ -5,6 +5,12 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
+
+#[cfg(target_os = "windows")]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
 const GITHUB_RELEASES_API: &str = "https://api.github.com/repos/LnYo-Cly/ai4j/releases?per_page=15";
 const GITHUB_RELEASES_WEB: &str = "https://github.com/LnYo-Cly/ai4j/releases";
 
@@ -110,10 +116,15 @@ pub async fn check_app_update(app: AppHandle) -> Result<UpdateCheckResult, Strin
     })
 }
 
+pub(crate) fn is_allowed_external_http_url(url: &str) -> bool {
+    let trimmed = url.trim();
+    trimmed.starts_with("https://") || trimmed.starts_with("http://")
+}
+
 #[tauri::command]
 pub fn open_external_url(url: String) -> Result<(), String> {
     let trimmed = url.trim();
-    if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
+    if !is_allowed_external_http_url(trimmed) {
         return Err("Only http:// or https:// URLs are allowed".to_string());
     }
     open_with_os(trimmed)
@@ -133,10 +144,21 @@ pub fn open_logs_dir() -> Result<String, String> {
 
 fn open_with_os(target: &str) -> Result<(), String> {
     #[cfg(target_os = "windows")]
-    let status = Command::new("cmd")
-        .args(["/C", "start", "", target])
-        .spawn()
-        .map_err(|err| format!("Failed to open '{}': {}", target, err));
+    let status = {
+        let mut cmd = if is_allowed_external_http_url(target) {
+            // Invoke ShellExecute directly via url.dll so query strings with '&' are never split by cmd.exe.
+            let mut c = Command::new("rundll32");
+            c.args(["url.dll,FileProtocolHandler", target]);
+            c
+        } else {
+            let mut c = Command::new("explorer");
+            c.arg(target);
+            c
+        };
+        cmd.creation_flags(CREATE_NO_WINDOW);
+        cmd.spawn()
+            .map_err(|err| format!("Failed to open '{}': {}", target, err))
+    };
 
     #[cfg(target_os = "macos")]
     let status = Command::new("open")

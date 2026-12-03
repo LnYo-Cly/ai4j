@@ -11,6 +11,7 @@ import {
   X,
 } from "lucide-react"
 import { useEffect } from "react"
+import { downloadFileUrl } from "@/lib/externalLinks"
 import { cn } from "@/lib/utils"
 import type { DeliverableItem, TurnMediaItem } from "@/types"
 
@@ -257,6 +258,10 @@ export function ArtifactDeliverableCard({
             href={downloadUrl}
             download={deliverable.title}
             title="下载产物文件"
+            onClick={(e) => {
+              e.preventDefault()
+              void downloadFileUrl(downloadUrl, deliverable.path || deliverable.title)
+            }}
             className="inline-flex items-center justify-center rounded-lg p-1.5 text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-800 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
           >
             <Download className="h-3.5 w-3.5" />
@@ -303,6 +308,12 @@ export function ImageLightboxModal({
               <a
                 href={image.downloadUrl}
                 download={image.name}
+                onClick={(e) => {
+                  e.preventDefault()
+                  if (image.downloadUrl) {
+                    void downloadFileUrl(image.downloadUrl, image.path || image.name)
+                  }
+                }}
                 className="inline-flex items-center gap-1 rounded-lg bg-zinc-800 px-2.5 py-1 text-[11.5px] text-zinc-200 hover:bg-zinc-700"
               >
                 <Download className="h-3.5 w-3.5" />

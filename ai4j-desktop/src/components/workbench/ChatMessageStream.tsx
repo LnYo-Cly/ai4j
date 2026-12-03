@@ -14,6 +14,10 @@ import { SelectionQuoteToolbar } from "@/components/ai/SelectionQuoteToolbar"
 import { Shimmer } from "@/components/ai/Shimmer"
 import { ChatTurnItem } from "@/components/workbench/ChatTurnItem"
 import { Kbd } from "@/components/ui/kbd"
+import {
+  filterDeliverablesForSession,
+  selectUnattachedDeliverables,
+} from "@/lib/deliverableScope"
 import type { StreamingDeltaStore } from "@/lib/streamingDeltaBuffer"
 import { cn } from "@/lib/utils"
 import type { UiSlotRegistry } from "@/slots/UiSlotRegistry"
@@ -80,7 +84,13 @@ export interface ChatMessageStreamProps {
   onDisablePlugin: (pluginId: string) => void
   onOpenWorkspaceFile: (
     path: string,
-    opts?: { startLine?: number; endLine?: number; diffPatch?: string; preferDiff?: boolean },
+    opts?: {
+      startLine?: number
+      endLine?: number
+      diffPatch?: string
+      preferDiff?: boolean
+      preferDownload?: boolean
+    },
   ) => void
   onOpenInApp: (filePath: string, app: ExternalAppTarget, line?: number) => void
   resolveRawFileUrl: (path: string, download?: boolean) => string
@@ -231,25 +241,26 @@ export const ChatMessageStream = React.memo(function ChatMessageStream({
     return null
   }, [turns])
 
+  const sessionDeliverables = useMemo(
+    () => filterDeliverablesForSession(deliverables, activeSessionId),
+    [deliverables, activeSessionId],
+  )
+
   const deliverablesByTurnId = useMemo(() => {
     const map = new Map<string, DeliverableItem[]>()
-    for (const d of deliverables) {
+    for (const d of sessionDeliverables) {
       if (!d.turnId) continue
       const list = map.get(d.turnId)
       if (list) list.push(d)
       else map.set(d.turnId, [d])
     }
     return map
-  }, [deliverables])
+  }, [sessionDeliverables])
 
-  const unattachedDeliverables = useMemo(() => {
-    const mountedTurnIds = new Set(
-      turns
-        .filter((t) => t.role === "assistant")
-        .map((t) => (t.id.endsWith("-a") ? t.id.slice(0, -2) : t.id)),
-    )
-    return deliverables.filter((d) => !d.turnId || !mountedTurnIds.has(d.turnId))
-  }, [turns, deliverables])
+  const unattachedDeliverables = useMemo(
+    () => selectUnattachedDeliverables(sessionDeliverables, turns, activeSessionId),
+    [sessionDeliverables, turns, activeSessionId],
+  )
 
   const visibleOffset = turns.length > visibleTurnsWindow ? turns.length - visibleTurnsWindow : 0
   const visibleTurns = useMemo(

@@ -64,6 +64,7 @@ import { HighlightText } from "@/components/ui/marker"
 import { ResizeHandle } from "@/components/ui/resize-handle"
 import { SegmentedControl } from "@/components/ui/segmented-control"
 import { Tip } from "@/components/ui/tooltip"
+import { downloadFileUrl } from "@/lib/externalLinks"
 import { cn, formatDuration, formatRelativeTime } from "@/lib/utils"
 import {
   SlotKeyedView,
@@ -1467,6 +1468,13 @@ export function RightDockPanel({
                             <a
                               href={downloadUrl}
                               download={selectedDeliverable.title}
+                              onClick={(e) => {
+                                e.preventDefault()
+                                void downloadFileUrl(
+                                  downloadUrl,
+                                  selectedDeliverable.path || selectedDeliverable.title,
+                                )
+                              }}
                               className="inline-flex items-center gap-1 rounded border border-zinc-200 px-2 py-0.5 text-[11px] text-zinc-600 hover:bg-zinc-50 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800"
                             >
                               <Download className="h-3 w-3" />
@@ -1735,6 +1743,13 @@ export function RightDockPanel({
                               <a
                                 href={downloadUrl}
                                 download={selectedDeliverable.title}
+                                onClick={(e) => {
+                                  e.preventDefault()
+                                  void downloadFileUrl(
+                                    downloadUrl,
+                                    selectedDeliverable.path || selectedDeliverable.title,
+                                  )
+                                }}
                                 className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700"
                               >
                                 <Download className="h-3.5 w-3.5" />

@@ -343,7 +343,7 @@ export function SideQuestionPanel({
                 return (
                   <div key={turn.id} className="group flex flex-col items-end gap-1.5">
                     {turn.quote && <QuotedTurnCard quote={turn.quote} compact />}
-                    <div className="max-w-[86%] rounded-2xl bg-zinc-100/95 px-4 py-2.5 text-[13.5px] leading-relaxed text-zinc-900 whitespace-pre-wrap break-words dark:bg-zinc-800/90 dark:text-zinc-100">
+                    <div className="min-w-0 max-w-[86%] rounded-2xl bg-zinc-100/95 px-4 py-2.5 text-[13.5px] leading-relaxed text-zinc-900 whitespace-pre-wrap break-words [overflow-wrap:anywhere] dark:bg-zinc-800/90 dark:text-zinc-100">
                       {turn.text}
                     </div>
                     <div className="flex items-center justify-end gap-1 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">

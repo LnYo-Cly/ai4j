@@ -127,6 +127,21 @@ import {
   modeDisplay,
 } from "@/components/workbench/studioMeta"
 import { DEMO_TRAJECTORY, EMPTY_STATS } from "@/lib/demoData"
+import { filterDeliverablesForSession } from "@/lib/deliverableScope"
+import {
+  buildSyntheticDeliverable,
+  downloadFileUrl,
+  findMatchingDeliverable,
+  isBinaryDeliverablePath,
+} from "@/lib/externalLinks"
+import {
+  createPromptHistoryState,
+  extractSessionPromptHistory,
+  navigatePromptHistory,
+  recordPromptHistory,
+  resetPromptHistory,
+  type PromptHistoryState,
+} from "@/lib/promptHistory"
 import {
   applyDrainedOverlaysToTurns,
   applyStreamingSegmentsToTurn,
@@ -280,9 +295,8 @@ export default function App() {
     streamingStoreRef.current = createStreamingDeltaStore()
   }
   const streamingStore = streamingStoreRef.current
-  const promptHistoryRef = useRef<string[]>([])
-  const historyIndexRef = useRef<number>(-1)
-  const liveDraftRef = useRef<string>("")
+  const promptHistoryStateRef = useRef<PromptHistoryState>(createPromptHistoryState())
+  const navigatingHistoryRef = useRef(false)
   const isMac = useMemo(
     () =>
       typeof navigator !== "undefined" &&
@@ -332,6 +346,8 @@ export default function App() {
   const [sessions, setSessions] = useState<SessionListItem[]>([])
   const [sessionsLoading, setSessionsLoading] = useState(false)
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null)
+  const activeSessionIdRef = useRef<string | null>(null)
+  activeSessionIdRef.current = activeSessionId
 
   const [mode, setMode] = useState<AgentMode>("standard")
   const [approvalMode, setApprovalMode] = useState<ApprovalMode>("safe")
@@ -936,7 +952,11 @@ export default function App() {
   const applySnapshot = useCallback((snap: SessionSnapshot, options?: { syncBusy?: boolean }) => {
     if (snap.workspace) setActiveWorkspacePath(snap.workspace)
     if (snap.workspaceName) setWorkspaceName(snap.workspaceName)
-    if (snap.sessionId !== undefined) setActiveSessionId(snap.sessionId || null)
+    if (snap.sessionId !== undefined) {
+      const nextSid = snap.sessionId || null
+      activeSessionIdRef.current = nextSid
+      setActiveSessionId(nextSid)
+    }
     if (snap.mode) setMode(snap.mode === "build" ? "standard" : snap.mode)
     if (snap.approvalMode) {
       const raw = String(snap.approvalMode).toLowerCase()
@@ -1009,7 +1029,14 @@ export default function App() {
     if (snap.closeoutSettings) setCloseoutSettings(snap.closeoutSettings)
     if (snap.agents) setAgentsSnapshot(snap.agents)
     if (snap.jobs) setJobs(snap.jobs)
-    if (Array.isArray(snap.deliverables)) setDeliverables(snap.deliverables)
+    if (Array.isArray(snap.deliverables)) {
+      const targetSid = snap.sessionId !== undefined ? snap.sessionId || null : activeSessionIdRef.current
+      const scoped = filterDeliverablesForSession(snap.deliverables, targetSid)
+      setDeliverables(scoped)
+      setSelectedDeliverable((cur) =>
+        cur && scoped.some((d) => d.id === cur.id) ? cur : null,
+      )
+    }
     if (Array.isArray(snap.queuedPrompts)) setQueuedPrompts(snap.queuedPrompts)
     if (snap.webConfig) setWebConfig(snap.webConfig)
     if (snap.interruptedTurn !== undefined) {
@@ -1129,6 +1156,11 @@ export default function App() {
           break
         case "turn.started": {
           const drained = streamingStore.drainAll()
+          const startedSessionId = data.sessionId ? String(data.sessionId) : null
+          if (startedSessionId && startedSessionId !== activeSessionIdRef.current) {
+            activeSessionIdRef.current = startedSessionId
+            setActiveSessionId(startedSessionId)
+          }
           const turnId = String(data.turnId || "")
           const text = String(data.input || "")
           liveStatusSeqRef.current += 1
@@ -1521,6 +1553,9 @@ export default function App() {
         }
         case "deliverable.presented": {
           const item = data as unknown as DeliverableItem
+          if (item.sessionId && (!activeSessionIdRef.current || item.sessionId !== activeSessionIdRef.current)) {
+            break
+          }
           setDeliverables((prev) => [item, ...prev.filter((d) => d.id !== item.id)])
           setSelectedDeliverable(item)
           setRightDockTab("deliverables")
@@ -1740,6 +1775,12 @@ export default function App() {
         if (hydrated.length > 0) {
           setTurns((prev) => (prev.length === 0 ? hydrated : prev))
         }
+        resetPromptHistory(
+          promptHistoryStateRef.current,
+          extractSessionPromptHistory(hydrated, (raw) => splitContextInjections(raw).cleanText),
+        )
+      } else {
+        resetPromptHistory(promptHistoryStateRef.current)
       }
       setInitialHydrating(false)
       setAppBooting(false)
@@ -2762,9 +2803,33 @@ export default function App() {
   const handleOpenWorkspaceFile = useCallback(
     async (
       filePath: string,
-      opts?: { startLine?: number; endLine?: number; diffPatch?: string; preferDiff?: boolean },
+      opts?: {
+        startLine?: number
+        endLine?: number
+        diffPatch?: string
+        preferDiff?: boolean
+        preferDownload?: boolean
+      },
     ) => {
       const parsed = parseFileRef(filePath)
+      const matchedDeliverable = findMatchingDeliverable(parsed.path, deliverables)
+      if (matchedDeliverable || isBinaryDeliverablePath(parsed.path) || opts?.preferDownload) {
+        const targetDeliverable =
+          matchedDeliverable ?? buildSyntheticDeliverable(parsed.path, parsed.basename)
+        setSelectedDeliverable(targetDeliverable)
+        setRightDockTab("deliverables")
+        setRightDockOpen(true)
+        if (opts?.preferDownload && targetDeliverable.path) {
+          const dlUrl = client.resolveRawFileUrl(targetDeliverable.path, true)
+          const outcome = await downloadFileUrl(dlUrl, targetDeliverable.path || targetDeliverable.title)
+          if (outcome === "saved") {
+            showToast(`已保存：${targetDeliverable.title}`)
+          } else if (outcome === "failed") {
+            showToast(`无法下载：${targetDeliverable.title}`)
+          }
+        }
+        return
+      }
       const normPath = parsed.path.replace(/\\/g, "/")
       const tabKey = `file:${normPath}`
       const matchedDiff = opts?.diffPatch || sessionFileDiffs[normPath]
@@ -2851,7 +2916,7 @@ export default function App() {
         }
       }
     },
-    [client, maxRightDockWidth, sessionFileDiffs, showToast],
+    [client, deliverables, maxRightDockWidth, sessionFileDiffs, showToast],
   )
 
   const handleCloseFileTab = useCallback(
@@ -2988,7 +3053,11 @@ export default function App() {
         streamingStore.resetEpoch()
         setTurns([])
         setTrajectory([])
+        setDeliverables([])
+        setSelectedDeliverable(null)
+        activeSessionIdRef.current = null
         setActiveSessionId(null)
+        resetPromptHistory(promptHistoryStateRef.current)
       }
       showToast("会话已删除")
     } catch (err) {
@@ -3093,13 +3162,7 @@ export default function App() {
     maybeRequestNotificationPermission()
 
     if (rawUserText) {
-      const hist = promptHistoryRef.current
-      if (hist[hist.length - 1] !== rawUserText) {
-        hist.push(rawUserText)
-        if (hist.length > 100) hist.shift()
-      }
-      historyIndexRef.current = -1
-      liveDraftRef.current = ""
+      recordPromptHistory(promptHistoryStateRef.current, rawUserText)
     }
 
     if (
@@ -3272,6 +3335,7 @@ export default function App() {
       setSessions([])
       setSessionsLoading(true)
       setInitialHydrating(true)
+      activeSessionIdRef.current = null
       setActiveSessionId(null)
       setActiveMinimapTurnId(null)
       setTurns([])
@@ -3297,6 +3361,7 @@ export default function App() {
       setBusy(false)
       setCompacting(false)
       setExpandedCompactIds({})
+      resetPromptHistory(promptHistoryStateRef.current)
     },
     [],
   )
@@ -3347,10 +3412,18 @@ export default function App() {
   const handleNewSession = async () => {
     sessionDataEpochRef.current += 1
     streamingStore.resetEpoch()
+    activeSessionIdRef.current = null
+    setActiveSessionId(null)
+    resetPromptHistory(promptHistoryStateRef.current)
     setNavPage("workbench")
     setWorkbenchTab("chat")
     setTurns([])
     setTrajectory([])
+    setDeliverables([])
+    setSelectedDeliverable(null)
+    setFiles([])
+    setTodos([])
+    setQueuedPrompts([])
     setQuotedSnippets([])
     setMentionedFiles([])
     setPastedTexts([])
@@ -3376,6 +3449,11 @@ export default function App() {
   const handleResumeSession = async (sessionId: string) => {
     sessionDataEpochRef.current += 1
     streamingStore.resetEpoch()
+    activeSessionIdRef.current = null
+    setActiveSessionId(null)
+    resetPromptHistory(promptHistoryStateRef.current)
+    setDeliverables([])
+    setSelectedDeliverable(null)
     setNavPage("workbench")
     setWorkbenchTab("chat")
     if (!connected) return
@@ -3434,9 +3512,18 @@ export default function App() {
             }
           }
         }
-        setTurns(hydrated.length > 0 ? hydrated : mapped)
+        const nextTurns = hydrated.length > 0 ? hydrated : mapped
+        setTurns(nextTurns)
+        resetPromptHistory(
+          promptHistoryStateRef.current,
+          extractSessionPromptHistory(nextTurns, (raw) => splitContextInjections(raw).cleanText),
+        )
       } else {
         setTurns(mapped)
+        resetPromptHistory(
+          promptHistoryStateRef.current,
+          extractSessionPromptHistory(mapped, (raw) => splitContextInjections(raw).cleanText),
+        )
       }
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err))
@@ -3524,7 +3611,7 @@ export default function App() {
 
       if (res.restoredUserText) {
         setComposerText(res.restoredUserText, "end")
-        historyIndexRef.current = -1
+        promptHistoryStateRef.current.index = -1
         if (Array.isArray(res.restoredAttachments) && res.restoredAttachments.length > 0) {
           setAttachments(res.restoredAttachments)
         }
@@ -3765,7 +3852,7 @@ export default function App() {
     async (item: QueuedPromptItem) => {
       await handleRemoveQueuedPrompt(item)
       setComposerText(item.input, "end")
-      historyIndexRef.current = -1
+      promptHistoryStateRef.current.index = -1
     },
     [handleRemoveQueuedPrompt, setComposerText],
   )
@@ -3874,7 +3961,7 @@ export default function App() {
   const handleEditResend = useCallback(
     (text: string) => {
       setComposerText(text, "end")
-      historyIndexRef.current = -1
+      promptHistoryStateRef.current.index = -1
     },
     [setComposerText],
   )
@@ -3893,7 +3980,13 @@ export default function App() {
   const handleOpenWorkspaceFileCb = useCallback(
     (
       p: string,
-      opts?: { startLine?: number; endLine?: number; diffPatch?: string; preferDiff?: boolean },
+      opts?: {
+        startLine?: number
+        endLine?: number
+        diffPatch?: string
+        preferDiff?: boolean
+        preferDownload?: boolean
+      },
     ) => {
       void handleOpenWorkspaceFile(p, opts)
     },
@@ -4107,7 +4200,9 @@ export default function App() {
         onOpenFile={(fp) => void handleOpenWorkspaceFile(fp)}
         onSendQuoteToSideQuestion={(q) => handleOpenSideQuestion(q.text)}
         onSnapshotChange={(snap: InlineComposerSnapshot) => {
-          historyIndexRef.current = -1
+          if (!navigatingHistoryRef.current) {
+            promptHistoryStateRef.current.index = -1
+          }
           setInput(snap.inlineText)
           setTextBeforeCaret(snap.textBeforeCaret)
           setInlineTokens(snap.tokens)
@@ -4158,38 +4253,35 @@ export default function App() {
               }
               return
             }
-          } else if (!e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey) {
-            const hist = promptHistoryRef.current
-            if (e.key === "ArrowUp" && hist.length > 0) {
-              const atStart = composerRef.current?.isCaretAtStart() ?? false
-              const onFirstLine = composerRef.current?.isCaretOnFirstLine() ?? true
-              if (input === "" || atStart || (historyIndexRef.current !== -1 && onFirstLine)) {
-                e.preventDefault()
-                if (historyIndexRef.current === -1) {
-                  liveDraftRef.current = input
-                  historyIndexRef.current = hist.length - 1
-                } else if (historyIndexRef.current > 0) {
-                  historyIndexRef.current -= 1
+          } else if (
+            !e.metaKey &&
+            !e.ctrlKey &&
+            !e.altKey &&
+            !e.shiftKey &&
+            (e.key === "ArrowUp" || e.key === "ArrowDown")
+          ) {
+            const snap = composerRef.current?.getSnapshot()
+            const hasNonEmptyContent =
+              Boolean(snap ? !snap.isEmpty : input !== "") ||
+              inlineTokens.length > 0 ||
+              pastedTexts.length > 0
+            const nav = navigatePromptHistory(promptHistoryStateRef.current, {
+              key: e.key,
+              hasNonEmptyContent,
+              onFirstLine: composerRef.current?.isCaretOnFirstLine() ?? true,
+              onLastLine: composerRef.current?.isCaretOnLastLine() ?? true,
+            })
+            if (nav.handled) {
+              e.preventDefault()
+              if (nav.nextText !== undefined) {
+                try {
+                  navigatingHistoryRef.current = true
+                  setComposerText(nav.nextText, nav.caretPos ?? "end")
+                } finally {
+                  navigatingHistoryRef.current = false
                 }
-                const nextVal = hist[historyIndexRef.current] ?? ""
-                setComposerText(nextVal, "start")
-                return
               }
-            } else if (e.key === "ArrowDown" && historyIndexRef.current !== -1) {
-              const onLastLine = composerRef.current?.isCaretOnLastLine() ?? true
-              if (onLastLine) {
-                e.preventDefault()
-                if (historyIndexRef.current < hist.length - 1) {
-                  historyIndexRef.current += 1
-                  const nextVal = hist[historyIndexRef.current] ?? ""
-                  setComposerText(nextVal, "end")
-                } else {
-                  historyIndexRef.current = -1
-                  const draft = liveDraftRef.current
-                  setComposerText(draft, "end")
-                }
-                return
-              }
+              return
             }
           }
           if (e.key === "Enter" && !e.shiftKey) {

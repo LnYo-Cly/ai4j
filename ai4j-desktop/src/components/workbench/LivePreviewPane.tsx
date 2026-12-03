@@ -12,6 +12,7 @@ import {
 } from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
+import { openExternalUrl } from "@/lib/externalLinks"
 import {
   attachSameOriginElementInspector,
   formatInspectedElementQuote,
@@ -174,6 +175,10 @@ export function LivePreviewPane({
               href={livePreviewResolved.src}
               target="_blank"
               rel="noopener noreferrer"
+              onClick={(e) => {
+                e.preventDefault()
+                void openExternalUrl(livePreviewResolved.src)
+              }}
               title={t("rightDock.preview.openInNewWindow")}
               aria-label={t("rightDock.preview.openInNewWindow")}
               className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-zinc-200/90 bg-white text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-800 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"

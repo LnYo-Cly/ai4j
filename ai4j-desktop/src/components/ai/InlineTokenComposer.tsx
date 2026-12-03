@@ -1,6 +1,9 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react"
 import {
   buildInlineTokenElement,
+  isEditorCaretAtStart,
+  isEditorCaretOnFirstLine,
+  isEditorCaretOnLastLine,
   normalizeEditorText,
   readTokenFromElement,
   type InlineTokenData,
@@ -405,39 +408,9 @@ export const InlineTokenComposer = forwardRef<InlineTokenComposerHandle, InlineT
           emitSnapshot()
         },
         getSnapshot: serializeDom,
-        isCaretAtStart() {
-          const editor = editorRef.current
-          const sel = window.getSelection()
-          if (!editor || !sel || sel.rangeCount === 0 || !sel.isCollapsed) return false
-          const r = sel.getRangeAt(0)
-          if (!editor.contains(r.startContainer)) return false
-          const pre = document.createRange()
-          pre.selectNodeContents(editor)
-          pre.setEnd(r.startContainer, r.startOffset)
-          return pre.toString().length === 0
-        },
-        isCaretOnFirstLine() {
-          const editor = editorRef.current
-          const sel = window.getSelection()
-          if (!editor || !sel || sel.rangeCount === 0) return true
-          const r = sel.getRangeAt(0)
-          if (!editor.contains(r.startContainer)) return true
-          const pre = document.createRange()
-          pre.selectNodeContents(editor)
-          pre.setEnd(r.startContainer, r.startOffset)
-          return !pre.toString().includes("\n")
-        },
-        isCaretOnLastLine() {
-          const editor = editorRef.current
-          const sel = window.getSelection()
-          if (!editor || !sel || sel.rangeCount === 0) return true
-          const r = sel.getRangeAt(0)
-          if (!editor.contains(r.startContainer)) return true
-          const post = document.createRange()
-          post.selectNodeContents(editor)
-          post.setStart(r.endContainer, r.endOffset)
-          return !post.toString().includes("\n")
-        },
+        isCaretAtStart: () => isEditorCaretAtStart(editorRef.current),
+        isCaretOnFirstLine: () => isEditorCaretOnFirstLine(editorRef.current),
+        isCaretOnLastLine: () => isEditorCaretOnLastLine(editorRef.current),
       }),
       [emitSnapshot, findActiveTriggerRange, placeCaretAfterNode, placeCaretAtEnd, serializeDom],
     )
@@ -659,7 +632,7 @@ export const InlineTokenComposer = forwardRef<InlineTokenComposerHandle, InlineT
           onPaste={handleInternalPaste}
           onClick={handleClick}
           className={cn(
-            "w-full overflow-y-auto bg-transparent text-[14.5px] leading-relaxed text-zinc-900 outline-none whitespace-pre-wrap break-words dark:text-zinc-100",
+            "w-full min-w-0 overflow-y-auto bg-transparent text-[14.5px] leading-relaxed text-zinc-900 outline-none whitespace-pre-wrap break-words [overflow-wrap:anywhere] dark:text-zinc-100",
             minRows >= 2 ? "min-h-[52px]" : "min-h-[26px]",
             "max-h-[200px]",
             className,

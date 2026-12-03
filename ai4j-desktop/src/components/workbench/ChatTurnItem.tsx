@@ -64,7 +64,13 @@ export interface ChatTurnItemProps {
   onDisablePlugin: (pluginId: string) => void
   onOpenWorkspaceFile: (
     path: string,
-    opts?: { startLine?: number; endLine?: number; diffPatch?: string; preferDiff?: boolean },
+    opts?: {
+      startLine?: number
+      endLine?: number
+      diffPatch?: string
+      preferDiff?: boolean
+      preferDownload?: boolean
+    },
   ) => void
   onOpenInApp: (filePath: string, app: ExternalAppTarget, line?: number) => void
   resolveRawFileUrl: (path: string, download?: boolean) => string

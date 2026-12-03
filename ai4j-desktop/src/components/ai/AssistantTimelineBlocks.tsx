@@ -44,7 +44,13 @@ export const AssistantTimelineBlocks = React.memo(function AssistantTimelineBloc
   onDisablePlugin: (pluginId: string) => void
   onOpenFile: (
     path: string,
-    opts?: { startLine?: number; endLine?: number; diffPatch?: string; preferDiff?: boolean },
+    opts?: {
+      startLine?: number
+      endLine?: number
+      diffPatch?: string
+      preferDiff?: boolean
+      preferDownload?: boolean
+    },
   ) => void
   resolveRawFileUrl: (path: string, download?: boolean) => string
   onZoomImage: (img: LightboxImageInfo) => void
@@ -158,12 +164,12 @@ export const AssistantTimelineBlocks = React.memo(function AssistantTimelineBloc
               data-steer-anchor={item.id}
               className={cn(itemGap, "flex flex-col items-end gap-1 py-1 scroll-mt-4")}
             >
-              <div className="max-w-[82%] rounded-2xl border border-blue-200/80 bg-blue-50/75 px-3.5 py-2 text-[13.5px] leading-relaxed text-zinc-900 dark:border-blue-800/70 dark:bg-blue-500/12 dark:text-zinc-100">
+              <div className="min-w-0 max-w-[82%] rounded-2xl border border-blue-200/80 bg-blue-50/75 px-3.5 py-2 text-[13.5px] leading-relaxed text-zinc-900 dark:border-blue-800/70 dark:bg-blue-500/12 dark:text-zinc-100">
                 <div className="mb-1 flex items-center justify-between gap-3 text-[10.5px] font-medium text-blue-600 dark:text-blue-400">
                   <span>中途插话 · 已注入当前回合</span>
                   {item.timestamp && <span className="font-mono opacity-75">{item.timestamp}</span>}
                 </div>
-                <div className="whitespace-pre-wrap">{item.text}</div>
+                <div className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">{item.text}</div>
               </div>
             </div>
           )

@@ -61,7 +61,7 @@ export function QuotedTurnCard({
         compact ? "max-w-[88%] text-[12px]" : "max-w-[82%] text-[12.5px]",
       )}
     >
-      <div className={cn("whitespace-pre-wrap break-words", !expanded && "line-clamp-2")}>
+      <div className={cn("whitespace-pre-wrap break-words [overflow-wrap:anywhere]", !expanded && "line-clamp-2")}>
         <span className="mr-1 font-serif font-bold text-blue-500 dark:text-blue-400">“</span>
         {quote}
       </div>

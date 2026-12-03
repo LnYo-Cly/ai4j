@@ -759,6 +759,98 @@ async fn pick_folder(
     Ok(picked.and_then(picked_file_path_to_string))
 }
 
+fn sanitize_download_filename(raw: Option<&str>) -> String {
+    let candidate = raw
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("download");
+    let base = candidate
+        .rsplit(|c| c == '/' || c == '\\')
+        .next()
+        .unwrap_or(candidate);
+    let cleaned: String = base
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
+            c if c.is_control() => '_',
+            other => other,
+        })
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        "download".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+#[tauri::command]
+async fn save_download_url(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    url: String,
+    file_name: Option<String>,
+) -> Result<Option<String>, String> {
+    let trimmed_url = url.trim().to_string();
+    if !updater::is_allowed_external_http_url(&trimmed_url) {
+        return Err("Only http:// or https:// download URLs are allowed".to_string());
+    }
+
+    let suggested = sanitize_download_filename(file_name.as_deref());
+    let mut dialog = app.dialog().file().set_file_name(&suggested);
+
+    #[cfg(any(windows, target_os = "macos"))]
+    {
+        dialog = dialog.set_parent(&window);
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let _ = &window;
+    }
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    dialog.save_file(move |picked| {
+        let _ = tx.send(picked);
+    });
+
+    let picked = tauri::async_runtime::spawn_blocking(move || rx.recv())
+        .await
+        .map_err(|err| format!("Native save dialog task failed: {}", err))?
+        .map_err(|_| "Native save dialog channel closed unexpectedly".to_string())?;
+
+    let Some(target_path) = picked.and_then(|fp| fp.into_path().ok()).map(normalize_windows_path) else {
+        return Ok(None);
+    };
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(60))
+        .build()
+        .map_err(|err| format!("Failed to initialize download client: {}", err))?;
+
+    let response = client
+        .get(&trimmed_url)
+        .send()
+        .await
+        .map_err(|err| format!("Failed to fetch '{}': {}", trimmed_url, err))?;
+
+    if !response.status().is_success() {
+        return Err(format!(
+            "Download request failed with HTTP {}",
+            response.status().as_u16()
+        ));
+    }
+
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(|err| format!("Failed to read download body: {}", err))?;
+
+    std::fs::write(&target_path, &bytes)
+        .map_err(|err| format!("Failed to write '{}': {}", target_path.display(), err))?;
+
+    Ok(Some(target_path.to_string_lossy().to_string()))
+}
+
 fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
     let show_item = MenuItem::with_id(app, "show", "打开 AI4J Studio", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
@@ -818,6 +910,7 @@ pub fn run() {
             window_close,
             window_start_dragging,
             pick_folder,
+            save_download_url,
             updater::check_app_update,
             updater::open_external_url,
             updater::open_logs_dir
@@ -898,5 +991,32 @@ mod tests {
             converted,
             Some(normalize_windows_path(temp_dir).to_string_lossy().to_string())
         );
+    }
+
+    #[test]
+    fn sanitize_download_filename_preserves_unicode_and_strips_unsafe_chars() {
+        assert_eq!(
+            sanitize_download_filename(Some("nested/dir/河南天气过程总结.docx")),
+            "河南天气过程总结.docx"
+        );
+        assert_eq!(
+            sanitize_download_filename(Some("report:2026?.docx")),
+            "report_2026_.docx"
+        );
+        assert_eq!(sanitize_download_filename(Some("   ")), "download");
+        assert_eq!(sanitize_download_filename(None), "download");
+    }
+
+    #[test]
+    fn allowed_external_http_url_validates_scheme() {
+        assert!(updater::is_allowed_external_http_url(
+            "https://mp.weixin.qq.com/s?__biz=abc&mid=123#rd"
+        ));
+        assert!(updater::is_allowed_external_http_url(
+            "http://127.0.0.1:8080/files/raw?path=a.docx&download=1"
+        ));
+        assert!(!updater::is_allowed_external_http_url("javascript:alert(1)"));
+        assert!(!updater::is_allowed_external_http_url("file:///etc/passwd"));
+        assert!(!updater::is_allowed_external_http_url("   "));
     }
 }

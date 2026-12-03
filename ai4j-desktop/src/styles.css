@@ -188,6 +188,13 @@
   color: inherit;
 }
 
+.ai4j-prose p,
+.ai4j-prose li,
+.ai4j-prose blockquote,
+.ai4j-prose a {
+  overflow-wrap: anywhere;
+}
+
 .ai4j-prose p {
   margin: 0.45em 0;
 }

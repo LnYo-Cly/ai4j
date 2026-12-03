@@ -2921,6 +2921,7 @@ public class TuiBridgeService implements Closeable {
             modifiedFiles.clear();
             events = sessionManager.listEvents(sessionId, Integer.valueOf(200), null);
             trajectoryLedger.replaySessionEvents(events);
+            SessionDeliverableSupport.restoreFromSessionEvents(deliverables, events, sessionId);
             interruptedTurnSnapshot = scanInterruptedTurnMarker(sessionId);
             computeContextTokensLocked();
         }
@@ -2945,6 +2946,12 @@ public class TuiBridgeService implements Closeable {
                     throw new IllegalStateException("Cannot delete active running session");
                 }
                 closeSessionLocked();
+                modifiedFiles.clear();
+                activeTodos.clear();
+                undoStack.clear();
+                deliverables.clear();
+                trajectoryLedger.reset();
+                interruptedTurnSnapshot = null;
                 lastContextTokens = 0;
             }
             manager = ensureSessionManager();
@@ -3352,8 +3359,10 @@ public class TuiBridgeService implements Closeable {
             modifiedFiles.clear();
             activeTodos.clear();
             undoStack.clear();
+            deliverables.clear();
             trajectoryLedger.reset();
             alwaysAllowedTools.clear();
+            interruptedTurnSnapshot = null;
             lastContextTokens = 0;
         }
         Map<String, Object> snapshot = buildSessionSnapshot();
@@ -4442,38 +4451,7 @@ public class TuiBridgeService implements Closeable {
     }
 
     Path resolveRawWorkspaceFile(String rawPath) {
-        if (isBlank(rawPath)) {
-            return null;
-        }
-        try {
-            Path candidate = Paths.get(rawPath.trim());
-            Path normWs = workspacePath.toAbsolutePath().normalize();
-            Path resolved = candidate.isAbsolute()
-                    ? candidate.toAbsolutePath().normalize()
-                    : normWs.resolve(candidate).normalize();
-            Path userHome = Paths.get(System.getProperty("user.home", ".")).toAbsolutePath().normalize();
-            Path ai4jHome = userHome.resolve(".ai4j").normalize();
-            Path agentsSkills = userHome.resolve(".agents").resolve("skills").normalize();
-            Path claudeSkills = userHome.resolve(".claude").resolve("skills").normalize();
-            boolean allowed = resolved.startsWith(normWs)
-                    || resolved.startsWith(ai4jHome)
-                    || resolved.startsWith(agentsSkills)
-                    || resolved.startsWith(claudeSkills);
-            if (!allowed) {
-                for (Path root : extraReadableRoots) {
-                    if (root != null && resolved.startsWith(root.toAbsolutePath().normalize())) {
-                        allowed = true;
-                        break;
-                    }
-                }
-            }
-            if (!allowed) {
-                return null;
-            }
-            return Files.isRegularFile(resolved) ? resolved : null;
-        } catch (Exception ex) {
-            return null;
-        }
+        return WorkspacePathSupport.resolveRawWorkspaceFile(workspacePath, extraReadableRoots, rawPath);
     }
 
     private void maybeAutoRegisterArtifactDeliverable(String turnId, String toolName, String args) {
@@ -4528,29 +4506,13 @@ public class TuiBridgeService implements Closeable {
         }
     }
 
-    private void registerDeliverable(Map<String, Object> deliverable) {
+    void registerDeliverable(Map<String, Object> deliverable) {
         if (deliverable == null) {
             return;
         }
-        if (deliverable.get("turnId") == null && !isBlank(activeTurnId)) {
-            deliverable.put("turnId", activeTurnId);
-        }
-        String pathVal = deliverable.get("path") == null ? "" : String.valueOf(deliverable.get("path")).trim();
-        String tId = deliverable.get("turnId") == null ? "" : String.valueOf(deliverable.get("turnId")).trim();
-        if (!pathVal.isEmpty()) {
-            for (int i = 0; i < deliverables.size(); i++) {
-                Map<String, Object> existing = deliverables.get(i);
-                String ep = existing.get("path") == null ? "" : String.valueOf(existing.get("path")).trim();
-                String et = existing.get("turnId") == null ? "" : String.valueOf(existing.get("turnId")).trim();
-                if (pathVal.equals(ep) && tId.equals(et)) {
-                    deliverables.remove(i);
-                    break;
-                }
-            }
-        }
-        deliverables.add(0, deliverable);
-        while (deliverables.size() > 30) {
-            deliverables.remove(deliverables.size() - 1);
+        synchronized (stateLock) {
+            String sid = activeSession == null ? null : activeSession.getSessionId();
+            SessionDeliverableSupport.register(deliverables, deliverable, activeTurnId, sid);
         }
         emitEvent("deliverable.presented", deliverable);
         emitEvent("session.status", buildSessionSnapshot());
@@ -4752,6 +4714,7 @@ public class TuiBridgeService implements Closeable {
                 modifiedFiles.remove(shortenPath(f));
                 modifiedFiles.remove(f);
             }
+            SessionDeliverableSupport.pruneForRemainingTurnIds(deliverables, trajectoryLedger.snapshotEntries());
             computeContextTokensLocked();
         }
         a2uiBridge.archiveActiveSurfaces("session_rewound");

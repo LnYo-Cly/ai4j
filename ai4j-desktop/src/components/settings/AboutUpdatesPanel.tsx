@@ -10,6 +10,7 @@ import {
 } from "lucide-react"
 import { useCallback, useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
+import { openExternalUrl } from "@/lib/externalLinks"
 import { cn } from "@/lib/utils"
 
 interface TauriGlobal {
@@ -121,15 +122,7 @@ export function AboutUpdatesPanel({
   }, [autoCheckToken, handleCheckUpdate])
 
   const handleOpenUrl = async (url: string) => {
-    if (typeof tauriInvoke === "function") {
-      try {
-        await tauriInvoke("open_external_url", { url })
-        return
-      } catch {
-        // Fallback to window.open
-      }
-    }
-    window.open(url, "_blank", "noopener,noreferrer")
+    await openExternalUrl(url)
   }
 
   const handleOpenLogs = async () => {
