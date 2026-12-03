@@ -1156,6 +1156,11 @@ export default function App() {
           break
         case "turn.started": {
           const drained = streamingStore.drainAll()
+          const startedSessionId = data.sessionId ? String(data.sessionId) : null
+          if (startedSessionId && startedSessionId !== activeSessionIdRef.current) {
+            activeSessionIdRef.current = startedSessionId
+            setActiveSessionId(startedSessionId)
+          }
           const turnId = String(data.turnId || "")
           const text = String(data.input || "")
           liveStatusSeqRef.current += 1
@@ -1548,7 +1553,7 @@ export default function App() {
         }
         case "deliverable.presented": {
           const item = data as unknown as DeliverableItem
-          if (item.sessionId && activeSessionIdRef.current && item.sessionId !== activeSessionIdRef.current) {
+          if (item.sessionId && (!activeSessionIdRef.current || item.sessionId !== activeSessionIdRef.current)) {
             break
           }
           setDeliverables((prev) => [item, ...prev.filter((d) => d.id !== item.id)])
@@ -2808,7 +2813,7 @@ export default function App() {
     ) => {
       const parsed = parseFileRef(filePath)
       const matchedDeliverable = findMatchingDeliverable(parsed.path, deliverables)
-      if (matchedDeliverable || isBinaryDeliverablePath(parsed.path)) {
+      if (matchedDeliverable || isBinaryDeliverablePath(parsed.path) || opts?.preferDownload) {
         const targetDeliverable =
           matchedDeliverable ?? buildSyntheticDeliverable(parsed.path, parsed.basename)
         setSelectedDeliverable(targetDeliverable)
@@ -3050,6 +3055,7 @@ export default function App() {
         setTrajectory([])
         setDeliverables([])
         setSelectedDeliverable(null)
+        activeSessionIdRef.current = null
         setActiveSessionId(null)
         resetPromptHistory(promptHistoryStateRef.current)
       }
@@ -3329,6 +3335,7 @@ export default function App() {
       setSessions([])
       setSessionsLoading(true)
       setInitialHydrating(true)
+      activeSessionIdRef.current = null
       setActiveSessionId(null)
       setActiveMinimapTurnId(null)
       setTurns([])
@@ -3405,6 +3412,8 @@ export default function App() {
   const handleNewSession = async () => {
     sessionDataEpochRef.current += 1
     streamingStore.resetEpoch()
+    activeSessionIdRef.current = null
+    setActiveSessionId(null)
     resetPromptHistory(promptHistoryStateRef.current)
     setNavPage("workbench")
     setWorkbenchTab("chat")
@@ -3440,6 +3449,8 @@ export default function App() {
   const handleResumeSession = async (sessionId: string) => {
     sessionDataEpochRef.current += 1
     streamingStore.resetEpoch()
+    activeSessionIdRef.current = null
+    setActiveSessionId(null)
     resetPromptHistory(promptHistoryStateRef.current)
     setDeliverables([])
     setSelectedDeliverable(null)

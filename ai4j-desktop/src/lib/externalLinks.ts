@@ -150,32 +150,38 @@ export async function downloadFileUrl(
         fileName: suggestedName,
       })
       return savedPath ? "saved" : "cancelled"
-    } catch {
-      // Fall back to blob download or system browser when running against an older Tauri shell
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err || "")
+      // If the native command ran and failed with an HTTP/IO error, report failure directly instead of opening a 404 URL in the browser.
+      if (/\bHTTP\s+\d{3}\b|Failed to (?:fetch|read|write)/i.test(msg)) {
+        return "failed"
+      }
+      // Fall back to blob download or system browser when running against an older Tauri shell without `save_download_url`.
     }
   }
 
   if (typeof document !== "undefined" && typeof fetch === "function") {
     try {
       const resp = await fetch(trimmed)
-      if (resp.ok) {
-        const blob = await resp.blob()
-        const objUrl = URL.createObjectURL(blob)
-        try {
-          const anchor = document.createElement("a")
-          anchor.href = objUrl
-          anchor.download = suggestedName
-          anchor.style.display = "none"
-          document.body.appendChild(anchor)
-          anchor.click()
-          document.body.removeChild(anchor)
-          return "browser"
-        } finally {
-          window.setTimeout(() => URL.revokeObjectURL(objUrl), 10_000)
-        }
+      if (!resp.ok) {
+        return "failed"
+      }
+      const blob = await resp.blob()
+      const objUrl = URL.createObjectURL(blob)
+      try {
+        const anchor = document.createElement("a")
+        anchor.href = objUrl
+        anchor.download = suggestedName
+        anchor.style.display = "none"
+        document.body.appendChild(anchor)
+        anchor.click()
+        document.body.removeChild(anchor)
+        return "browser"
+      } finally {
+        window.setTimeout(() => URL.revokeObjectURL(objUrl), 10_000)
       }
     } catch {
-      // Fall through to external open
+      // Fall through to external open on CORS/network fetch errors
     }
   }
 
@@ -197,6 +203,32 @@ export function extractFileExtension(filePath: string): string {
 export function isBinaryDeliverablePath(filePath: string): boolean {
   const ext = extractFileExtension(filePath)
   return ext.length > 0 && BINARY_DELIVERABLE_EXTENSIONS.has(ext)
+}
+
+const TEXT_DOWNLOADABLE_EXTENSIONS = new Set(["html", "htm", "csv", "md", "markdown", "txt", "json", "svg"])
+
+/**
+ * Detects explicit download-intent anchor text such as `下载《报告》` or `Download Report`
+ * while avoiding false positives on source code filenames/identifiers like `download.ts` or `downloadFileUrl`.
+ */
+export function isDownloadIntentLinkText(linkText: string): boolean {
+  const t = (linkText || "").trim()
+  if (!t) return false
+  if (/下载/.test(t)) return true
+  if (/^[a-zA-Z0-9_./\\-]+\.[a-zA-Z0-9]{1,10}$/.test(t)) return false
+  return /\bdownload\b/i.test(t)
+}
+
+export function shouldPreferDownloadForFileLink(
+  rawHref: string,
+  parsedPath: string,
+  linkText: string,
+): boolean {
+  if (!isDownloadIntentLinkText(linkText)) return false
+  if (isBinaryDeliverablePath(parsedPath)) return true
+  if (/^(?:sandbox|attachment|deliverable):/i.test((rawHref || "").trim())) return true
+  const ext = extractFileExtension(parsedPath)
+  return ext.length > 0 && TEXT_DOWNLOADABLE_EXTENSIONS.has(ext)
 }
 
 function normalizeDeliverableComparePath(raw: string): string {

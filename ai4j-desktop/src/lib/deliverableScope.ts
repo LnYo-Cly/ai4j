@@ -10,8 +10,8 @@ export function filterDeliverablesForSession(
 ): DeliverableItem[] {
   if (!deliverables || deliverables.length === 0) return []
   return deliverables.filter((d) => {
-    if (!d.sessionId || !activeSessionId) return true
-    return d.sessionId === activeSessionId
+    if (!d.sessionId) return true
+    return Boolean(activeSessionId) && d.sessionId === activeSessionId
   })
 }
 

@@ -632,7 +632,7 @@ export const InlineTokenComposer = forwardRef<InlineTokenComposerHandle, InlineT
           onPaste={handleInternalPaste}
           onClick={handleClick}
           className={cn(
-            "w-full overflow-y-auto bg-transparent text-[14.5px] leading-relaxed text-zinc-900 outline-none whitespace-pre-wrap break-words dark:text-zinc-100",
+            "w-full min-w-0 overflow-y-auto bg-transparent text-[14.5px] leading-relaxed text-zinc-900 outline-none whitespace-pre-wrap break-words [overflow-wrap:anywhere] dark:text-zinc-100",
             minRows >= 2 ? "min-h-[52px]" : "min-h-[26px]",
             "max-h-[200px]",
             className,

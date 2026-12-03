@@ -16,8 +16,9 @@ import { Marker } from "@/components/ui/marker"
 import {
   downloadFileUrl,
   extractRawFilePathFromUrl,
-  isBinaryDeliverablePath,
+  isDownloadIntentLinkText,
   openExternalUrl,
+  shouldPreferDownloadForFileLink,
   transformMarkdownUrl,
 } from "@/lib/externalLinks"
 import {
@@ -295,7 +296,7 @@ const MarkdownBlockItem = React.memo(
           const rawEndpoint = extractRawFilePathFromUrl(rawHref)
           if (rawEndpoint) {
             const parsed = parseFileRef(rawEndpoint.path)
-            const wantsDownload = rawEndpoint.download || /下载|download/i.test(linkText)
+            const wantsDownload = rawEndpoint.download || isDownloadIntentLinkText(linkText)
             return (
               <a
                 href={rawHref}
@@ -372,7 +373,7 @@ const MarkdownBlockItem = React.memo(
 
           if (isLikelyFileHref(rawHref)) {
             const parsed = parseFileRef(rawHref)
-            const wantsDownload = isBinaryDeliverablePath(parsed.path) && /下载|download/i.test(linkText)
+            const wantsDownload = shouldPreferDownloadForFileLink(rawHref, parsed.path, linkText)
             return (
               <a
                 href={rawHref}
@@ -405,7 +406,7 @@ const MarkdownBlockItem = React.memo(
                   onOpenFileRef.current(parsed.path, {
                     startLine: parsed.startLine,
                     endLine: parsed.endLine,
-                    preferDownload: isBinaryDeliverablePath(parsed.path) && /下载|download/i.test(linkText),
+                    preferDownload: shouldPreferDownloadForFileLink(rawHref, parsed.path, linkText),
                   })
                 }
               }}

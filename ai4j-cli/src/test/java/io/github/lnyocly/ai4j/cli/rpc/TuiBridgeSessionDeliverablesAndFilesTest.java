@@ -169,12 +169,32 @@ public class TuiBridgeSessionDeliverablesAndFilesTest {
                 doc.toAbsolutePath().normalize(),
                 WorkspacePathSupport.resolveRawWorkspaceFile(ws, Collections.<Path>emptyList(), doc.toUri().toString())
         );
+        // Percent-encoded UTF-8 Chinese path and literal '+' + '%20' filename support
+        assertEquals(
+                doc.toAbsolutePath().normalize(),
+                WorkspacePathSupport.resolveRawWorkspaceFile(
+                        ws,
+                        Collections.<Path>emptyList(),
+                        "sandbox:/mnt/data/%E6%B2%B3%E5%8D%97%E5%A4%A9%E6%B0%94%E8%BF%87%E7%A8%8B%E6%80%BB%E7%BB%93.docx"
+                )
+        );
+        Path plusDoc = ws.resolve("C++ Report.pdf");
+        Files.write(plusDoc, "pdf-placeholder".getBytes(StandardCharsets.UTF_8));
+        assertEquals(
+                plusDoc.toAbsolutePath().normalize(),
+                WorkspacePathSupport.resolveRawWorkspaceFile(ws, Collections.<Path>emptyList(), "sandbox:/C++%20Report.pdf")
+        );
 
-        // Negative control: path traversal outside workspace must be rejected
+        // Negative control: path traversal outside workspace (plain and percent-encoded) must be rejected
         assertNull(WorkspacePathSupport.resolveRawWorkspaceFile(
                 ws,
                 Collections.<Path>emptyList(),
                 "sandbox:/../" + outside.getFileName().toString()
+        ));
+        assertNull(WorkspacePathSupport.resolveRawWorkspaceFile(
+                ws,
+                Collections.<Path>emptyList(),
+                "sandbox:/mnt/data/%2e%2e%2f" + outside.getFileName().toString()
         ));
         assertNull(WorkspacePathSupport.resolveRawWorkspaceFile(
                 ws,

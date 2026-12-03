@@ -4505,11 +4505,10 @@ public class TuiBridgeService implements Closeable {
         if (deliverable == null) {
             return;
         }
-        String sid;
         synchronized (stateLock) {
-            sid = activeSession == null ? null : activeSession.getSessionId();
+            String sid = activeSession == null ? null : activeSession.getSessionId();
+            SessionDeliverableSupport.register(deliverables, deliverable, activeTurnId, sid);
         }
-        SessionDeliverableSupport.register(deliverables, deliverable, activeTurnId, sid);
         emitEvent("deliverable.presented", deliverable);
         emitEvent("session.status", buildSessionSnapshot());
     }

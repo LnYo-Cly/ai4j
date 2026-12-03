@@ -1,6 +1,7 @@
 package io.github.lnyocly.ai4j.cli.rpc;
 
 import java.io.UnsupportedEncodingException;
+import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -26,6 +27,22 @@ final class WorkspacePathSupport {
             return null;
         }
         Path normWs = workspacePath.toAbsolutePath().normalize();
+        Path resolved = resolveNormalizedInput(normWs, extraReadableRoots, normalizedInput);
+        if (resolved != null) {
+            return resolved;
+        }
+        if (normalizedInput.indexOf('%') >= 0) {
+            String decoded = decodePercentEncodedPath(normalizedInput);
+            if (!decoded.isEmpty() && !decoded.equals(normalizedInput)) {
+                return resolveNormalizedInput(normWs, extraReadableRoots, decoded);
+            }
+        }
+        return null;
+    }
+
+    private static Path resolveNormalizedInput(Path normWs,
+                                               Collection<Path> extraReadableRoots,
+                                               String normalizedInput) {
         Path direct = tryResolveAllowedRegularFile(normWs, extraReadableRoots, normalizedInput);
         if (direct != null) {
             return direct;
@@ -48,6 +65,15 @@ final class WorkspacePathSupport {
             }
         }
         return null;
+    }
+
+    private static String decodePercentEncodedPath(String value) {
+        try {
+            // Preserve literal '+' signs in file names while decoding UTF-8 %XX sequences.
+            return URLDecoder.decode(value.replace("+", "%2B"), "UTF-8").trim();
+        } catch (UnsupportedEncodingException | IllegalArgumentException ex) {
+            return "";
+        }
     }
 
     static String stripVirtualFileScheme(String raw) {

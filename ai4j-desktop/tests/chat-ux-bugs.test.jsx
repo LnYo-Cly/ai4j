@@ -15,7 +15,9 @@ import {
   extractRawFilePathFromUrl,
   findMatchingDeliverable,
   isBinaryDeliverablePath,
+  isDownloadIntentLinkText,
   openExternalUrl,
+  shouldPreferDownloadForFileLink,
   suggestDownloadFileName,
   transformMarkdownUrl,
 } from "../src/lib/externalLinks"
@@ -317,6 +319,9 @@ test("Bug 4: deliverables from previous sessions never leak onto a new conversat
     },
   ]
 
+  // Brand-new unsaved conversation (activeSessionId === null) must reject foreign deliverables carrying a sessionId
+  expect(filterDeliverablesForSession(prevDeliverables, null)).toEqual([])
+
   // New session with activeSessionId = "sess-new" filters out foreign session deliverables
   expect(filterDeliverablesForSession(prevDeliverables, "sess-new")).toEqual([])
 
@@ -351,4 +356,50 @@ test("Bug 4: deliverables from previous sessions never leak onto a new conversat
       "sess-new",
     ),
   ).toEqual(turnlessActive)
+})
+
+test("Bug 2 review fixes: download-intent link detection & HTTP failure handling", async () => {
+  // Download intent matches explicit download labels for docx AND html/csv deliverables,
+  // while never hijacking source code filenames/identifiers containing "download".
+  expect(isDownloadIntentLinkText("下载《河南省近期天气过程总结》")).toBe(true)
+  expect(isDownloadIntentLinkText("Download Report")).toBe(true)
+  expect(isDownloadIntentLinkText("download.ts")).toBe(false)
+  expect(isDownloadIntentLinkText("downloadFileUrl")).toBe(false)
+
+  expect(
+    shouldPreferDownloadForFileLink(
+      "sandbox:/mnt/data/河南天气介绍页.html",
+      "/mnt/data/河南天气介绍页.html",
+      "下载《河南天气介绍页》",
+    ),
+  ).toBe(true)
+  expect(
+    shouldPreferDownloadForFileLink("src/download.ts", "src/download.ts", "download.ts"),
+  ).toBe(false)
+
+  // HTTP 404 from Tauri save_download_url must return "failed" instead of opening the broken loopback URL in browser
+  let openedUrl = null
+  const tauriHttpErrWin = {
+    __TAURI__: {
+      core: {
+        invoke: async (cmd) => {
+          if (cmd === "save_download_url") {
+            throw new Error("Download request failed with HTTP 404")
+          }
+          throw new Error(`unexpected cmd: ${cmd}`)
+        },
+      },
+    },
+    open: (u) => {
+      openedUrl = u
+      return null
+    },
+  }
+  const outcome = await downloadFileUrl(
+    "http://127.0.0.1:8080/files/raw?path=missing.docx&download=1",
+    "missing.docx",
+    tauriHttpErrWin,
+  )
+  expect(outcome).toBe("failed")
+  expect(openedUrl).toBeNull()
 })
