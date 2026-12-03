@@ -81,32 +81,22 @@ import {
   type SlashCmdItem,
 } from "@/components/ai/ComposerParts"
 import {
-  ContextInjectionBlock,
   splitContextInjections,
   type ChatProcessMode,
 } from "@/components/ai/AgentBlocks"
-import { AssistantTimelineBlocks } from "@/components/ai/AssistantTimelineBlocks"
 import {
-  ConversationMinimap,
   type MinimapCompactBoundary,
   type MinimapTurnPair,
 } from "@/components/ai/ConversationMinimap"
 import { TelemetryPopovers } from "@/components/ai/TelemetryPopovers"
 import {
-  ArtifactDeliverableCard,
   ImageLightboxModal,
 } from "@/components/ai/DeliverableCard"
-import { extractTurnSources, SourcesBlock } from "@/components/ai/CitationBlocks"
 import { GitHubPreviewProvider } from "@/components/ai/GitHubRefCard"
-import { MarkdownRenderer } from "@/components/ai/MarkdownRenderer"
 import {
   extractSelectedTextInContainer,
-  QuotedTurnCard,
-  SelectionQuoteToolbar,
-  splitLeadingQuotedBlocks,
 } from "@/components/ai/SelectionQuoteToolbar"
-import { Shimmer } from "@/components/ai/Shimmer"
-import { extractTurnChangedFiles, TurnChangedFilesCard } from "@/components/ai/TurnChangedFilesCard"
+import { extractTurnChangedFiles } from "@/components/ai/TurnChangedFilesCard"
 import type { OpenFileTabItem } from "@/components/ai/WorkspaceFileTabViewer"
 import {
   InlineTokenComposer,
@@ -122,6 +112,7 @@ import { SessionActionModals } from "@/components/modals/SessionActionModals"
 import { ModelConfigPopover } from "@/components/ModelConfigPopover"
 import { OverviewPopover } from "@/components/OverviewPopover"
 import { ShortcutsModal } from "@/components/ShortcutsModal"
+import { ChatMessageStream } from "@/components/workbench/ChatMessageStream"
 import { ComposerInteractionCards } from "@/components/workbench/ComposerInteractionCards"
 import { EmptyLandingHero } from "@/components/workbench/EmptyLandingHero"
 import { FloatingTaskGoalTray } from "@/components/workbench/FloatingTaskGoalTray"
@@ -134,7 +125,14 @@ import {
   modeDisplay,
 } from "@/components/workbench/studioMeta"
 import { DEMO_TRAJECTORY, EMPTY_STATS } from "@/lib/demoData"
-import { detectClientDeviceName, getActiveModelMeta, isInternalHiddenContextSource } from "@/lib/studioGuards"
+import {
+  applyDrainedOverlaysToTurns,
+  applyStreamingSegmentsToTurn,
+  createStreamingDeltaStore,
+  mergeTurnWithStreamingOverlay,
+  type StreamingDeltaStore,
+} from "@/lib/streamingDeltaBuffer"
+import { detectClientDeviceName, getActiveModelMeta } from "@/lib/studioGuards"
 import {
   appendCompactTurnIfMissing,
   appendTimelineContext,
@@ -273,12 +271,13 @@ export default function App() {
   const [copiedTurnId, setCopiedTurnId] = useState<string | null>(null)
   const [taskTrayOpen, setTaskTrayOpen] = useState(false)
   const [showScrollDown, setShowScrollDown] = useState(false)
-  const [chatScrollEdge, setChatScrollEdge] = useState<{ top: boolean; bottom: boolean }>({
-    top: false,
-    bottom: false,
-  })
   const chatScrollRef = useRef<HTMLDivElement | null>(null)
   const isNearBottomRef = useRef(true)
+  const streamingStoreRef = useRef<StreamingDeltaStore | null>(null)
+  if (!streamingStoreRef.current) {
+    streamingStoreRef.current = createStreamingDeltaStore()
+  }
+  const streamingStore = streamingStoreRef.current
   const promptHistoryRef = useRef<string[]>([])
   const historyIndexRef = useRef<number>(-1)
   const liveDraftRef = useRef<string>("")
@@ -306,6 +305,20 @@ export default function App() {
     reason: string
     resetPartial: boolean
   } | null>(null)
+  const turnRetryRef = useRef(turnRetry)
+  turnRetryRef.current = turnRetry
+  const clearTurnRetryIfActive = useCallback(() => {
+    if (turnRetryRef.current !== null) {
+      turnRetryRef.current = null
+      setTurnRetry(null)
+    }
+  }, [])
+  const flushAllStreamingToTurns = useCallback(() => {
+    const drained = streamingStore.drainAll()
+    if (drained.size > 0) {
+      setTurns((prev) => applyDrainedOverlaysToTurns(prev, drained))
+    }
+  }, [streamingStore])
   const bootReconnectTimerRef = useRef<number | null>(null)
   const bootReconnectAttemptRef = useRef<number>(0)
   const connectEpochRef = useRef<number>(0)
@@ -861,6 +874,7 @@ export default function App() {
         const now = Date.now()
         if (now - lastEscAtRef.current < 1200) {
           lastEscAtRef.current = 0
+          flushAllStreamingToTurns()
           void client.abort()
           showToast("已中止当前生成 (Esc Esc)")
         } else {
@@ -1025,6 +1039,7 @@ export default function App() {
           setCompacting(data.compacting !== undefined ? Boolean(data.compacting) : true)
           break
         case "session.compacted": {
+          const drained = streamingStore.drainAll()
           setCompacting(false)
           if (data.session && typeof data.session === "object") {
             liveStatusSeqRef.current += 1
@@ -1032,7 +1047,7 @@ export default function App() {
           }
           const cpInfo = extractCompactInfoFromRecord(data)
           const cpTurn = buildCompactTurn(cpInfo, hhmm())
-          setTurns((prev) => appendCompactTurnIfMissing(prev, cpTurn))
+          setTurns((prev) => appendCompactTurnIfMissing(applyDrainedOverlaysToTurns(prev, drained), cpTurn))
           const epoch = connectEpochRef.current
           const dataEpoch = sessionDataEpochRef.current
           void refreshPostCompactTelemetry(client, {
@@ -1047,42 +1062,52 @@ export default function App() {
           if (entryObj) {
             upsertTrajectoryEntry(entryObj)
             if (entryObj.kind === "compact") {
+              const drained = streamingStore.drainAll()
               const cpInfo = extractCompactInfoFromEntry(entryObj)
               const stamp = entryObj.timestampMs
                 ? new Date(entryObj.timestampMs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
                 : hhmm()
-              setTurns((prev) => appendCompactTurnIfMissing(prev, buildCompactTurn(cpInfo, stamp)))
+              setTurns((prev) =>
+                appendCompactTurnIfMissing(
+                  applyDrainedOverlaysToTurns(prev, drained),
+                  buildCompactTurn(cpInfo, stamp),
+                ),
+              )
             }
             const ctxBlock = extractContextBlockFromEntry(entryObj)
             if (ctxBlock) {
+              const targetAssistantId = entryObj.turnId ? `${entryObj.turnId}-a` : ""
+              const drained = targetAssistantId
+                ? new Map([[targetAssistantId, streamingStore.drainTurn(targetAssistantId)]])
+                : streamingStore.drainAll()
               setTurns((prev) => {
-                const targetAssistantId = entryObj.turnId ? `${entryObj.turnId}-a` : ""
+                const base = applyDrainedOverlaysToTurns(prev, drained)
                 let targetIdx = targetAssistantId
-                  ? prev.findIndex((t) => t.id === targetAssistantId)
+                  ? base.findIndex((t) => t.id === targetAssistantId)
                   : -1
-                if (targetIdx < 0 && prev.length > 0 && prev[prev.length - 1].role === "assistant") {
-                  targetIdx = prev.length - 1
+                if (targetIdx < 0 && base.length > 0 && base[base.length - 1].role === "assistant") {
+                  targetIdx = base.length - 1
                 }
                 if (targetIdx >= 0) {
-                  const target = prev[targetIdx]
+                  const target = base[targetIdx]
                   const nextTimeline = appendTimelineContext(target.timeline, ctxBlock, target.id)
-                  if (nextTimeline === target.timeline) return prev
-                  const next = [...prev]
+                  if (nextTimeline === target.timeline) return base
+                  const next = [...base]
                   next[targetIdx] = { ...target, timeline: nextTimeline }
                   return next
                 }
-                for (let i = prev.length - 1; i >= 0; i--) {
-                  if (prev[i].role === "user") {
-                    const existing = prev[i].contexts || []
+                for (let i = base.length - 1; i >= 0; i--) {
+                  if (base[i].role === "user") {
+                    const existing = base[i].contexts || []
                     if (existing.some((c) => c.source === ctxBlock.source && c.body === ctxBlock.body)) {
-                      return prev
+                      return base
                     }
-                    const next = [...prev]
-                    next[i] = { ...prev[i], contexts: [...existing, ctxBlock] }
+                    const next = [...base]
+                    next[i] = { ...base[i], contexts: [...existing, ctxBlock] }
                     return next
                   }
                 }
-                return prev
+                return base
               })
             }
           }
@@ -1097,6 +1122,7 @@ export default function App() {
           setMcpGateway(data as unknown as McpGatewaySnapshot)
           break
         case "turn.started": {
+          const drained = streamingStore.drainAll()
           const turnId = String(data.turnId || "")
           const text = String(data.input || "")
           liveStatusSeqRef.current += 1
@@ -1120,7 +1146,7 @@ export default function App() {
           if (pending) {
             pendingOptRef.current = null
             setTurns((prev) =>
-              prev.map((t) =>
+              applyDrainedOverlaysToTurns(prev, drained).map((t) =>
                 t.id === pending.userId
                   ? { ...t, id: `${turnId}-u`, text }
                   : t.id === pending.assistantId
@@ -1131,7 +1157,7 @@ export default function App() {
           } else {
             const stamp = hhmm()
             setTurns((prev) => [
-              ...prev,
+              ...applyDrainedOverlaysToTurns(prev, drained),
               { id: `${turnId}-u`, role: "user", text, timestamp: stamp },
               {
                 id: `${turnId}-a`,
@@ -1151,18 +1177,8 @@ export default function App() {
           const id = `${String(data.turnId || "")}-a`
           const delta = String(data.delta ?? data.text ?? "")
           if (!delta) break
-          setTurnRetry(null)
-          setTurns((prev) =>
-            prev.map((t) => {
-              if (t.id !== id) return t
-              const nextTimeline = appendTimelineDelta(t.timeline, "text", delta, t.id)
-              return {
-                ...t,
-                timeline: nextTimeline,
-                text: deriveTurnTextFromTimeline(nextTimeline),
-              }
-            }),
-          )
+          clearTurnRetryIfActive()
+          streamingStore.pushDelta(id, "text", delta)
           break
         }
         case "thinking.delta":
@@ -1170,18 +1186,8 @@ export default function App() {
           const id = `${String(data.turnId || "")}-a`
           const delta = String(data.delta ?? data.text ?? "")
           if (!delta) break
-          setTurnRetry(null)
-          setTurns((prev) =>
-            prev.map((t) => {
-              if (t.id !== id) return t
-              const nextTimeline = appendTimelineDelta(t.timeline, "thinking", delta, t.id)
-              return {
-                ...t,
-                timeline: nextTimeline,
-                thinking: (t.thinking || "") + delta,
-              }
-            }),
-          )
+          clearTurnRetryIfActive()
+          streamingStore.pushDelta(id, "thinking", delta)
           break
         }
         case "turn.retry": {
@@ -1194,6 +1200,7 @@ export default function App() {
           const reason = String(data.reason || "瞬时网络/限流波动")
           setTurnRetry({ turnId, attempt, maxRetries, delayMs, reason, resetPartial })
           if (resetPartial && id) {
+            streamingStore.clearTurn(id)
             setTurns((prev) =>
               prev.map((t) => {
                 if (t.id !== id) return t
@@ -1213,12 +1220,20 @@ export default function App() {
                 }
               }),
             )
+          } else if (id) {
+            const drained = streamingStore.drainTurn(id)
+            if (drained.length > 0) {
+              setTurns((prev) =>
+                prev.map((t) => (t.id === id ? applyStreamingSegmentsToTurn(t, drained) : t)),
+              )
+            }
           }
           break
         }
         case "tool.started": {
-          setTurnRetry(null)
+          clearTurnRetryIfActive()
           const id = `${String(data.turnId || "")}-a`
+          const drained = streamingStore.drainTurn(id)
           const callId = String(data.callId || `tool-${Date.now()}`)
           const verb = String(data.verb || data.tool || data.toolName || "tool")
           const target = data.target ? String(data.target) : ""
@@ -1226,8 +1241,9 @@ export default function App() {
           setTurns((prev) =>
             prev.map((t) => {
               if (t.id !== id) return t
-              const list = t.tools || []
-              if (list.some((x) => x.id === callId)) return t
+              const flushed = applyStreamingSegmentsToTurn(t, drained)
+              const list = flushed.tools || []
+              if (list.some((x) => x.id === callId)) return flushed
               const nextTool: ChatToolCall = {
                 id: callId,
                 verb,
@@ -1238,9 +1254,9 @@ export default function App() {
                 arguments: args ? String(args) : undefined,
               }
               return {
-                ...t,
+                ...flushed,
                 tools: [...list, nextTool],
-                timeline: upsertTimelineTool(t.timeline, nextTool),
+                timeline: upsertTimelineTool(flushed.timeline, nextTool),
               }
             }),
           )
@@ -1249,14 +1265,16 @@ export default function App() {
         case "tool.updated":
         case "tool.phase": {
           const id = `${String(data.turnId || "")}-a`
+          const drained = streamingStore.drainTurn(id)
           const callId = String(data.callId || "")
           const summary = String(data.summary ?? data.phase ?? "")
           const rawStatus = data.status ? String(data.status) : null
           setTurns((prev) =>
             prev.map((t) => {
               if (t.id !== id) return t
+              const flushed = applyStreamingSegmentsToTurn(t, drained)
               let updatedTool: ChatToolCall | null = null
-              const nextTools = (t.tools || []).map((x) => {
+              const nextTools = (flushed.tools || []).map((x) => {
                 if (x.id !== callId) return x
                 updatedTool = {
                   ...x,
@@ -1273,9 +1291,9 @@ export default function App() {
                 return updatedTool
               })
               return {
-                ...t,
+                ...flushed,
                 tools: nextTools,
-                timeline: updatedTool ? upsertTimelineTool(t.timeline, updatedTool) : t.timeline,
+                timeline: updatedTool ? upsertTimelineTool(flushed.timeline, updatedTool) : flushed.timeline,
               }
             }),
           )
@@ -1283,6 +1301,7 @@ export default function App() {
         }
         case "tool.finished": {
           const id = `${String(data.turnId || "")}-a`
+          const drained = streamingStore.drainTurn(id)
           const callId = String(data.callId || "")
           const failed =
             data.failed === true || data.ok === false
@@ -1291,8 +1310,9 @@ export default function App() {
           setTurns((prev) =>
             prev.map((t) => {
               if (t.id !== id) return t
+              const flushed = applyStreamingSegmentsToTurn(t, drained)
               let updatedTool: ChatToolCall | null = null
-              const nextTools = (t.tools || []).map((x) => {
+              const nextTools = (flushed.tools || []).map((x) => {
                 if (x.id !== callId) return x
                 updatedTool = {
                   ...x,
@@ -1312,9 +1332,9 @@ export default function App() {
                 return updatedTool
               })
               return {
-                ...t,
+                ...flushed,
                 tools: nextTools,
-                timeline: updatedTool ? upsertTimelineTool(t.timeline, updatedTool) : t.timeline,
+                timeline: updatedTool ? upsertTimelineTool(flushed.timeline, updatedTool) : flushed.timeline,
               }
             }),
           )
@@ -1322,6 +1342,7 @@ export default function App() {
         }
         case "turn.completed": {
           const id = `${String(data.turnId || "")}-a`
+          const drained = streamingStore.drainTurn(id)
           const finalOutput = typeof data.output === "string" ? data.output : ""
           const rawUsage =
             data.usage && typeof data.usage === "object"
@@ -1367,7 +1388,7 @@ export default function App() {
 
           liveStatusSeqRef.current += 1
           setBusy(false)
-          setTurnRetry(null)
+          clearTurnRetryIfActive()
           sendDesktopNotification(
             "AI4J Studio · 回复已完成",
             finalOutput ? stripMarkdownPreview(finalOutput).slice(0, 120) : `${workspaceName} 回合执行完成`,
@@ -1375,17 +1396,18 @@ export default function App() {
           setTurns((prev) =>
             prev.map((t) => {
               if (t.id !== id) return t
-              const hasText = Boolean(t.text.trim())
+              const flushed = applyStreamingSegmentsToTurn(t, drained)
+              const hasText = Boolean(flushed.text.trim())
               const nextTimeline =
                 !hasText && finalOutput
-                  ? appendTimelineDelta(t.timeline, "text", finalOutput, t.id)
-                  : t.timeline
+                  ? appendTimelineDelta(flushed.timeline, "text", finalOutput, flushed.id)
+                  : flushed.timeline
               return {
-                ...t,
+                ...flushed,
                 streaming: false,
                 timeline: nextTimeline,
-                text: hasText ? t.text : finalOutput,
-                turnUsage: directTurnUsage ?? t.turnUsage,
+                text: hasText ? flushed.text : finalOutput,
+                turnUsage: directTurnUsage ?? flushed.turnUsage,
               }
             }),
           )
@@ -1410,13 +1432,14 @@ export default function App() {
         case "turn.failed": {
           const turnId = data.turnId ? String(data.turnId) : ""
           const id = turnId ? `${turnId}-a` : ""
+          const drained = id ? new Map([[id, streamingStore.drainTurn(id)]]) : streamingStore.drainAll()
           const msg = String(data.message || "执行失败")
           pendingOptRef.current = null
           liveStatusSeqRef.current += 1
           setBusy(false)
-          setTurnRetry(null)
+          clearTurnRetryIfActive()
           setTurns((prev) =>
-            prev.map((t) =>
+            applyDrainedOverlaysToTurns(prev, drained).map((t) =>
               (id && t.id === id) || (!id && t.streaming)
                 ? { ...t, streaming: false, error: msg, text: t.text || `错误：${msg}` }
                 : t,
@@ -1502,6 +1525,9 @@ export default function App() {
         case "turn.media": {
           const turnId = String(data.turnId || "")
           const targetId = turnId ? `${turnId}-a` : ""
+          const drained = targetId
+            ? new Map([[targetId, streamingStore.drainTurn(targetId)]])
+            : streamingStore.drainAll()
           const mediaItem: TurnMediaItem = {
             id: String(data.id || `img-${Date.now()}`),
             kind: String(data.kind || "image"),
@@ -1512,12 +1538,13 @@ export default function App() {
             dataUrl: data.dataUrl ? String(data.dataUrl) : undefined,
           }
           setTurns((prev) => {
+            const base = applyDrainedOverlaysToTurns(prev, drained)
             const idx = targetId
-              ? prev.findIndex((t) => t.id === targetId)
-              : [...prev].reverse().findIndex((t) => t.role === "assistant")
-            const realIdx = targetId ? idx : idx >= 0 ? prev.length - 1 - idx : -1
-            if (realIdx < 0) return prev
-            return prev.map((t, i) => {
+              ? base.findIndex((t) => t.id === targetId)
+              : [...base].reverse().findIndex((t) => t.role === "assistant")
+            const realIdx = targetId ? idx : idx >= 0 ? base.length - 1 - idx : -1
+            if (realIdx < 0) return base
+            return base.map((t, i) => {
               if (i !== realIdx) return t
               const existing = t.media || []
               if (
@@ -1539,33 +1566,37 @@ export default function App() {
           break
         }
         case "session.steered": {
+          const drained = streamingStore.drainAll()
           const steerText = String(data.input ?? data.text ?? "").trim()
           if (steerText) {
             const stamp = hhmm()
             setTurns((prev) => {
+              const base = applyDrainedOverlaysToTurns(prev, drained)
               let targetIdx = -1
-              for (let i = prev.length - 1; i >= 0; i--) {
-                if (prev[i].role === "assistant" && prev[i].streaming) {
+              for (let i = base.length - 1; i >= 0; i--) {
+                if (base[i].role === "assistant" && base[i].streaming) {
                   targetIdx = i
                   break
                 }
               }
               if (targetIdx < 0) {
-                for (let i = prev.length - 1; i >= 0; i--) {
-                  if (prev[i].role === "assistant") {
+                for (let i = base.length - 1; i >= 0; i--) {
+                  if (base[i].role === "assistant") {
                     targetIdx = i
                     break
                   }
                 }
               }
-              if (targetIdx < 0) return prev
-              const target = prev[targetIdx]
+              if (targetIdx < 0) return base
+              const target = base[targetIdx]
               const nextTimeline = appendTimelineSteer(target.timeline, steerText, target.id, stamp)
-              if (nextTimeline === target.timeline) return prev
-              const next = [...prev]
+              if (nextTimeline === target.timeline) return base
+              const next = [...base]
               next[targetIdx] = { ...target, timeline: nextTimeline }
               return next
             })
+          } else if (drained.size > 0) {
+            setTurns((prev) => applyDrainedOverlaysToTurns(prev, drained))
           }
           showToast("已注入中途插话")
           break
@@ -1575,12 +1606,14 @@ export default function App() {
     [
       applyPlugins,
       applySnapshot,
+      clearTurnRetryIfActive,
       client,
       config?.activeProfile,
       config?.provider,
       model,
       sendDesktopNotification,
       showToast,
+      streamingStore,
       upsertTrajectoryEntry,
       workspaceName,
     ],
@@ -1737,11 +1770,13 @@ export default function App() {
         },
         (err) => {
           if (connectEpochRef.current !== epoch) return
+          flushAllStreamingToTurns()
           setConnected(false)
           setConnectError(err.message)
         },
         () => {
           if (connectEpochRef.current !== epoch) return
+          flushAllStreamingToTurns()
           setConnected(true)
           setConnectError(null)
           setDaemonReconnect(null)
@@ -1775,6 +1810,7 @@ export default function App() {
         },
         (info) => {
           if (connectEpochRef.current !== epoch) return
+          flushAllStreamingToTurns()
           setConnected(false)
           setDaemonReconnect(info)
         },
@@ -1814,7 +1850,7 @@ export default function App() {
           : prev,
       )
     }
-  }, [applyPlugins, applySnapshot, client, handleSseEvent, showToast])
+  }, [applyPlugins, applySnapshot, client, flushAllStreamingToTurns, handleSseEvent, showToast])
 
   useEffect(() => {
     void connectDaemon()
@@ -1823,18 +1859,10 @@ export default function App() {
         window.clearTimeout(bootReconnectTimerRef.current)
         bootReconnectTimerRef.current = null
       }
+      streamingStore.resetEpoch()
       unsubSseRef.current?.()
     }
-  }, [connectDaemon])
-
-  const lastTurn = turns[turns.length - 1]
-  useEffect(() => {
-    if (!isNearBottomRef.current) return
-    const el = chatScrollRef.current
-    if (el) {
-      el.scrollTop = el.scrollHeight
-    }
-  }, [turns.length, lastTurn?.text.length, lastTurn?.thinking?.length, lastTurn?.tools?.length, busy, compacting])
+  }, [connectDaemon, streamingStore])
 
   useEffect(() => {
     if (!busy) {
@@ -2362,7 +2390,11 @@ export default function App() {
       "",
     ]
 
-    for (const turn of turns) {
+    for (const rawTurn of turns) {
+      const turn =
+        rawTurn.role === "assistant" && rawTurn.streaming
+          ? mergeTurnWithStreamingOverlay(rawTurn, streamingStore.getTurnOverlay(rawTurn.id))
+          : rawTurn
       if (turn.role === "compact") {
         const cp = turn.compact
         const beforeStr = cp ? formatTokens(cp.beforeTokens) : "?"
@@ -2945,6 +2977,8 @@ export default function App() {
       await client.deleteSession(sessionId)
       setSessions((prev) => prev.filter((s) => s.sessionId !== sessionId))
       if (activeSessionId === sessionId) {
+        sessionDataEpochRef.current += 1
+        streamingStore.resetEpoch()
         setTurns([])
         setTrajectory([])
         setActiveSessionId(null)
@@ -3218,6 +3252,7 @@ export default function App() {
   const resetWorkspaceScopedState = useCallback(
     (nextWorkspacePath?: string | null, nextWorkspaceName?: string) => {
       sessionDataEpochRef.current += 1
+      streamingStore.resetEpoch()
       unsubSseRef.current?.()
       unsubSseRef.current = null
       pendingOptRef.current = null
@@ -3304,6 +3339,7 @@ export default function App() {
 
   const handleNewSession = async () => {
     sessionDataEpochRef.current += 1
+    streamingStore.resetEpoch()
     setNavPage("workbench")
     setWorkbenchTab("chat")
     setTurns([])
@@ -3332,6 +3368,7 @@ export default function App() {
 
   const handleResumeSession = async (sessionId: string) => {
     sessionDataEpochRef.current += 1
+    streamingStore.resetEpoch()
     setNavPage("workbench")
     setWorkbenchTab("chat")
     if (!connected) return
@@ -3451,6 +3488,7 @@ export default function App() {
     }
     setRewinding(true)
     sessionDataEpochRef.current += 1
+    streamingStore.resetEpoch()
     try {
       const res = await client.rewindSession(target.rawTurnId, rewindMode)
       if (res.session) {
@@ -3503,6 +3541,7 @@ export default function App() {
     if (!connected || redoing) return
     setRedoing(true)
     sessionDataEpochRef.current += 1
+    streamingStore.resetEpoch()
     try {
       const res = await client.redoSession()
       if (res.session) {
@@ -3731,25 +3770,27 @@ export default function App() {
       setQueuedPrompts(remaining)
       const appendOptimisticSteer = () => {
         const stamp = hhmm()
+        const drained = streamingStore.drainAll()
         setTurns((prev) => {
+          const base = applyDrainedOverlaysToTurns(prev, drained)
           let targetIdx = -1
-          for (let i = prev.length - 1; i >= 0; i--) {
-            if (prev[i].role === "assistant" && prev[i].streaming) {
+          for (let i = base.length - 1; i >= 0; i--) {
+            if (base[i].role === "assistant" && base[i].streaming) {
               targetIdx = i
               break
             }
           }
           if (targetIdx < 0) {
-            for (let i = prev.length - 1; i >= 0; i--) {
-              if (prev[i].role === "assistant") {
+            for (let i = base.length - 1; i >= 0; i--) {
+              if (base[i].role === "assistant") {
                 targetIdx = i
                 break
               }
             }
           }
-          if (targetIdx < 0) return prev
-          const target = prev[targetIdx]
-          const next = [...prev]
+          if (targetIdx < 0) return base
+          const target = base[targetIdx]
+          const next = [...base]
           next[targetIdx] = {
             ...target,
             timeline: appendTimelineSteer(target.timeline, item.input, target.id, stamp),
@@ -3779,8 +3820,94 @@ export default function App() {
         }
       }
     },
-    [client, connected, queuedPrompts, showToast],
+    [client, connected, queuedPrompts, showToast, streamingStore],
   )
+
+  const handleLoadOlderHistory = useCallback((scrollHeight: number) => {
+    setLoadingOlderHistory(true)
+    prevScrollHeightRef.current = scrollHeight
+    if (loadingOlderTimerRef.current !== null) {
+      window.clearTimeout(loadingOlderTimerRef.current)
+    }
+    loadingOlderTimerRef.current = window.setTimeout(() => {
+      setVisibleTurnsWindow((w) => w + 16)
+      setLoadingOlderHistory(false)
+      loadingOlderTimerRef.current = null
+    }, 180)
+  }, [])
+
+  const handleToggleCompactTurn = useCallback((turnId: string) => {
+    setExpandedCompactIds((prev) => ({
+      ...prev,
+      [turnId]: !prev[turnId],
+    }))
+  }, [])
+
+  const handleToggleTurnUsage = useCallback((turnId: string) => {
+    setOpenTurnUsageId((cur) => (cur === turnId ? null : turnId))
+  }, [])
+
+  const handleRequestRewind = useCallback(
+    (target: { turnId: string; rawTurnId: string; userText: string }) => {
+      setRewindMode("both")
+      setRewindDialogTarget(target)
+    },
+    [],
+  )
+
+  const handleRequestFork = useCallback(
+    (target: { turnId: string; rawTurnId: string; userText: string }) => {
+      setForkTitle("")
+      setForkCreateWorktree(false)
+      setForkDialogTarget(target)
+    },
+    [],
+  )
+
+  const handleEditResend = useCallback(
+    (text: string) => {
+      setComposerText(text, "end")
+      historyIndexRef.current = -1
+    },
+    [setComposerText],
+  )
+
+  const handlePreviewDeliverable = useCallback((item: DeliverableItem) => {
+    setSelectedDeliverable(item)
+    setRightDockTab("deliverables")
+    setRightDockOpen(true)
+  }, [])
+
+  const resolveRawFileUrl = useCallback(
+    (p: string, dl?: boolean) => client.resolveRawFileUrl(p, dl),
+    [client],
+  )
+
+  const handleOpenWorkspaceFileCb = useCallback(
+    (
+      p: string,
+      opts?: { startLine?: number; endLine?: number; diffPatch?: string; preferDiff?: boolean },
+    ) => {
+      void handleOpenWorkspaceFile(p, opts)
+    },
+    [handleOpenWorkspaceFile],
+  )
+
+  const handleOpenInAppCb = useCallback(
+    (p: string, app: ExternalAppTarget, line?: number) => {
+      void handleOpenInApp(p, app, line)
+    },
+    [handleOpenInApp],
+  )
+
+  const handleSendRef = useRef(handleSend)
+  handleSendRef.current = handleSend
+  const handleRegenerateTurn = useCallback((prompt: string) => {
+    void handleSendRef.current(prompt)
+  }, [])
+  const handleContinueErrorTurn = useCallback(() => {
+    void handleSendRef.current("请继续完成上一轮未完成的步骤")
+  }, [])
 
   const pickMentionedFile = (filePath: string) => {
     const isMcp = filePath.startsWith("mcp:")
@@ -4198,7 +4325,10 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => void client.abort()}
+                onClick={() => {
+                  flushAllStreamingToTurns()
+                  void client.abort()
+                }}
                 className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-rose-200 bg-rose-50 text-rose-600 shadow-2xs transition-all hover:bg-rose-100 active:scale-95 dark:border-rose-900/70 dark:bg-rose-500/16 dark:text-rose-400 dark:hover:bg-rose-900/60 cursor-pointer"
                 title={`${t("composer.stop")} (Esc Esc)`}
               >
@@ -4793,824 +4923,56 @@ export default function App() {
               />
             ) : (
             <>
-            <div className="relative flex min-h-0 flex-1 flex-col">
-            <ConversationMinimap
-              turnPairs={minimapTurnPairs}
-              activeTurnId={activeMinimapTurnId}
-              compactBoundaries={minimapCompactBoundaries}
+            <ChatMessageStream
+              turns={turns}
+              visibleTurnsWindow={visibleTurnsWindow}
+              loadingOlderHistory={loadingOlderHistory}
+              activeSessionId={activeSessionId}
+              readingMaxWidthPx={readingMaxWidthPx}
+              streamingStore={streamingStore}
+              deliverables={deliverables}
+              minimapTurnPairs={minimapTurnPairs}
+              activeMinimapTurnId={activeMinimapTurnId}
+              minimapCompactBoundaries={minimapCompactBoundaries}
+              expandedCompactIds={expandedCompactIds}
+              copiedTurnId={copiedTurnId}
+              openTurnUsageId={openTurnUsageId}
+              turnFeedback={turnFeedback}
+              busy={busy}
+              busyElapsedSec={busyElapsedSec}
+              compacting={compacting}
+              compactElapsedSec={compactElapsedSec}
+              turnRetry={turnRetry}
+              chatProcessMode={chatProcessMode}
+              skillsByName={skillsByName}
+              slotRegistry={slotRegistry}
+              sharedSlotProps={sharedSlotProps}
+              chatScrollRef={chatScrollRef}
+              chatBottomRef={chatBottomRef}
+              isNearBottomRef={isNearBottomRef}
+              showScrollDown={showScrollDown}
+              onShowScrollDownChange={setShowScrollDown}
+              onLoadOlderHistory={handleLoadOlderHistory}
+              onScheduleMinimapSync={scheduleMinimapSync}
               onJumpToTurn={handleJumpToTurn}
+              onQuoteSelection={handleQuoteSelection}
+              onOpenSideQuestion={handleOpenSideQuestion}
+              onToggleCompact={handleToggleCompactTurn}
+              onCopyTurnText={handleCopyTurnText}
+              onRequestRewind={handleRequestRewind}
+              onRequestFork={handleRequestFork}
+              onEditResend={handleEditResend}
+              onRegenerate={handleRegenerateTurn}
+              onContinueErrorTurn={handleContinueErrorTurn}
+              onToggleFeedback={handleToggleTurnFeedback}
+              onToggleUsage={handleToggleTurnUsage}
+              onDisablePlugin={handleDisablePlugin}
+              onOpenWorkspaceFile={handleOpenWorkspaceFileCb}
+              onOpenInApp={handleOpenInAppCb}
+              resolveRawFileUrl={resolveRawFileUrl}
+              onZoomImage={setLightboxImage}
+              onPreviewDeliverable={handlePreviewDeliverable}
             />
-            <SelectionQuoteToolbar
-              containerRef={chatScrollRef}
-              onQuote={handleQuoteSelection}
-              onSideQuestion={handleOpenSideQuestion}
-            />
-            <div
-              ref={chatScrollRef}
-              onScroll={(e) => {
-                const el = e.currentTarget
-                const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
-                const nearBottom = distFromBottom < 80
-                isNearBottomRef.current = nearBottom
-                setShowScrollDown(!nearBottom)
-                const canUp = el.scrollTop > 12
-                const canDown = distFromBottom > 12
-                setChatScrollEdge((prev) =>
-                  prev.top === canUp && prev.bottom === canDown
-                    ? prev
-                    : { top: canUp, bottom: canDown },
-                )
-                scheduleMinimapSync()
-                if (el.scrollTop <= 80 && turns.length > visibleTurnsWindow && !loadingOlderHistory) {
-                  setLoadingOlderHistory(true)
-                  prevScrollHeightRef.current = el.scrollHeight
-                  if (loadingOlderTimerRef.current !== null) {
-                    window.clearTimeout(loadingOlderTimerRef.current)
-                  }
-                  loadingOlderTimerRef.current = window.setTimeout(() => {
-                    setVisibleTurnsWindow((w) => Math.min(turns.length, w + 16))
-                    setLoadingOlderHistory(false)
-                    loadingOlderTimerRef.current = null
-                  }, 180)
-                }
-              }}
-              className={cn(
-                "min-h-0 flex-1 overflow-y-auto px-6 py-6",
-                chatScrollEdge.top && chatScrollEdge.bottom
-                  ? "ai4j-scroll-fade-y"
-                  : chatScrollEdge.top
-                    ? "ai4j-scroll-fade-t"
-                    : chatScrollEdge.bottom
-                      ? "ai4j-scroll-fade-b"
-                      : undefined,
-              )}
-            >
-              <div style={{ maxWidth: `${readingMaxWidthPx}px` }} className="mx-auto">
-                {turns.length === 0 ? null : (
-                  <>
-                    {loadingOlderHistory && (
-                      <div className="flex items-center justify-center gap-2 py-2 text-[12px] text-zinc-400">
-                        <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-                        <span>正在加载更多历史记录...</span>
-                      </div>
-                    )}
-                    {(() => {
-                      const visibleOffset = turns.length > visibleTurnsWindow ? turns.length - visibleTurnsWindow : 0
-                      const visibleTurns = visibleOffset > 0 ? turns.slice(visibleOffset) : turns
-                      const renderUserBodyWithSkills = (bodyText: string) => {
-                        if (skillsByName.size === 0 || !bodyText.includes("/")) {
-                          return bodyText
-                        }
-                        const parts: React.ReactNode[] = []
-                        const regex = /(^|[\s\n])(\/[a-zA-Z0-9][a-zA-Z0-9._:-]*)/g
-                        let lastIdx = 0
-                        let match: RegExpExecArray | null
-                        while ((match = regex.exec(bodyText)) !== null) {
-                          const prefix = match[1]
-                          const token = match[2]
-                          const skillName = token.slice(1).toLowerCase()
-                          const matchedSkill = skillsByName.get(skillName)
-                          if (!matchedSkill) continue
-                          const tokenStart = match.index + prefix.length
-                          if (tokenStart > lastIdx) {
-                            parts.push(bodyText.slice(lastIdx, tokenStart))
-                          }
-                          parts.push(
-                            <button
-                              key={`skill-${tokenStart}-${token}`}
-                              type="button"
-                              onClick={() => void handleOpenWorkspaceFile(matchedSkill.path)}
-                              title={`${matchedSkill.description || matchedSkill.name}\n${matchedSkill.path}`}
-                              className="mx-0.5 inline-flex items-center gap-1 align-middle rounded-md bg-zinc-200/85 px-1.5 py-[1px] text-[13px] font-medium text-zinc-900 transition-colors hover:bg-zinc-300/85 dark:bg-zinc-700/85 dark:text-zinc-100 dark:hover:bg-zinc-600/85 cursor-pointer"
-                            >
-                              <MessagesSquare className="h-3.5 w-3.5 shrink-0 text-zinc-500 dark:text-zinc-300" />
-                              <span>{matchedSkill.name}</span>
-                            </button>,
-                          )
-                          lastIdx = tokenStart + token.length
-                        }
-                        if (parts.length === 0) return bodyText
-                        if (lastIdx < bodyText.length) {
-                          parts.push(bodyText.slice(lastIdx))
-                        }
-                        return parts
-                      }
-                      return visibleTurns.map((turn, vIdx) => {
-                        const prevVisible = vIdx > 0 ? visibleTurns[vIdx - 1] : null
-                        const turnSpacingClass =
-                          vIdx === 0
-                            ? ""
-                            : prevVisible?.role === "user" && turn.role === "assistant"
-                              ? "mt-4"
-                              : turn.role === "compact"
-                                ? "mt-8"
-                                : "mt-10"
-                        return (
-                    turn.role === "compact" ? (
-                      (() => {
-                        const cp = turn.compact ?? {
-                          compactionId: turn.id,
-                          beforeTokens: 0,
-                          afterTokens: 0,
-                          summary: turn.text,
-                        }
-                        const savedPct =
-                          cp.beforeTokens > 0
-                            ? Math.max(0, Math.round((1 - cp.afterTokens / cp.beforeTokens) * 100))
-                            : 0
-                        const expanded = Boolean(expandedCompactIds[turn.id])
-                        const summaryText = (cp.summary || turn.text || "").trim()
-                        return (
-                          <div key={turn.id} className={cn(turnSpacingClass, "space-y-2.5")}>
-                            <div className="flex items-center gap-3">
-                              <div className="h-px flex-1 bg-zinc-200/80 dark:bg-zinc-800" />
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setExpandedCompactIds((prev) => ({
-                                    ...prev,
-                                    [turn.id]: !prev[turn.id],
-                                  }))
-                                }
-                                className="inline-flex max-w-full flex-wrap items-center justify-center gap-1.5 rounded-full border border-teal-200/80 bg-teal-50/60 px-3 py-1 text-[11.5px] text-teal-800 shadow-2xs transition-colors hover:border-teal-300 hover:bg-teal-50 dark:border-teal-900/70 dark:bg-teal-500/12 dark:text-teal-200 dark:hover:border-teal-800 dark:hover:bg-teal-500/16 cursor-pointer"
-                              >
-                                <Scissors className="h-3 w-3 shrink-0 text-teal-600 dark:text-teal-400" />
-                                <span className="font-medium">上下文已压缩</span>
-                                {cp.beforeTokens > 0 || cp.afterTokens > 0 ? (
-                                  <span className="font-mono text-[11px] text-teal-700/90 dark:text-teal-300/90">
-                                    · {formatTokens(cp.beforeTokens)} → {formatTokens(cp.afterTokens)} tok
-                                    {savedPct > 0 ? ` (-${savedPct}%)` : ""}
-                                  </span>
-                                ) : null}
-                                {cp.automatic && (
-                                  <span className="rounded-full bg-teal-100/90 px-1.5 py-0.5 text-[10px] font-medium text-teal-700 dark:bg-teal-900/70 dark:text-teal-300">
-                                    自动
-                                  </span>
-                                )}
-                                {cp.fallbackSummary && (
-                                  <span className="rounded-full bg-amber-100/90 px-1.5 py-0.5 text-[10px] font-medium text-amber-800 dark:bg-amber-500/16 dark:text-amber-300">
-                                    降级摘要
-                                  </span>
-                                )}
-                                <span className="inline-flex items-center gap-0.5 pl-0.5 text-[11px] text-teal-600/90 dark:text-teal-400">
-                                  <span>{expanded ? "收起" : "查看摘要"}</span>
-                                  {expanded ? (
-                                    <ChevronUp className="h-3 w-3" />
-                                  ) : (
-                                    <ChevronDown className="h-3 w-3" />
-                                  )}
-                                </span>
-                              </button>
-                              <div className="h-px flex-1 bg-zinc-200/80 dark:bg-zinc-800" />
-                            </div>
-
-                            {expanded && (
-                              <div className="rounded-xl border border-teal-200/70 bg-teal-50/40 p-3.5 text-[12.5px] dark:border-teal-900/60 dark:bg-teal-500/12">
-                                <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 border-b border-teal-200/60 pb-2 text-[11px] dark:border-teal-900/50">
-                                  <div className="flex flex-wrap items-center gap-1.5">
-                                    {cp.beforeItemCount !== undefined && cp.afterItemCount !== undefined && (
-                                      <span className="rounded-md border border-teal-200/80 bg-white/80 px-2 py-0.5 font-mono text-teal-800 dark:border-teal-900/70 dark:bg-[#161619] dark:text-teal-200">
-                                        消息条数 {cp.beforeItemCount} → {cp.afterItemCount}
-                                      </span>
-                                    )}
-                                    {cp.strategy && (
-                                      <span className="rounded-md border border-teal-200/80 bg-white/80 px-2 py-0.5 font-mono text-teal-800 dark:border-teal-900/70 dark:bg-[#161619] dark:text-teal-200">
-                                        策略：{cp.strategy}
-                                      </span>
-                                    )}
-                                    <span className="rounded-md bg-teal-100/80 px-2 py-0.5 text-teal-700 dark:bg-teal-900/60 dark:text-teal-300">
-                                      {cp.automatic ? "自动触发" : "手动触发"}
-                                    </span>
-                                    {cp.fallbackSummary && (
-                                      <span className="rounded-md bg-amber-100/90 px-2 py-0.5 text-amber-800 dark:bg-amber-500/16 dark:text-amber-300">
-                                        降级摘要
-                                      </span>
-                                    )}
-                                  </div>
-                                  {turn.timestamp && (
-                                    <span className="font-mono text-[10.5px] text-zinc-400">
-                                      {turn.timestamp}
-                                    </span>
-                                  )}
-                                </div>
-                                {summaryText ? (
-                                  <div className="prose-sm max-w-none overflow-x-auto text-zinc-700 dark:text-zinc-200">
-                                    <MarkdownRenderer content={summaryText} />
-                                  </div>
-                                ) : (
-                                  <div className="text-[12px] text-zinc-500 dark:text-zinc-400">
-                                    已生成压缩检查点，较早对话上下文已折叠。
-                                  </div>
-                                )}
-                              </div>
-                            )}
-                          </div>
-                        )
-                      })()
-                    ) : turn.role === "user" ? (
-                      (() => {
-                        const { contexts: inlineCtxs, cleanText } = splitContextInjections(turn.text)
-                        const mergedContexts = [...(turn.contexts || [])]
-                        for (const ic of inlineCtxs) {
-                          if (!mergedContexts.some((c) => c.source.toLowerCase() === ic.source.toLowerCase())) {
-                            mergedContexts.push(ic)
-                          }
-                        }
-                        const fullIdx = visibleOffset + vIdx
-                        const hasFollowingAssistant = turns[fullIdx + 1]?.role === "assistant"
-                        const copied = copiedTurnId === turn.id
-                        return (
-                          <div key={turn.id} data-turn-anchor={turn.id} className={cn(turnSpacingClass, "group scroll-mt-4")}>
-                            <div className="flex flex-col items-end">
-                              {turn.attachments && turn.attachments.length > 0 && (
-                                <div className="mb-1.5 flex flex-wrap justify-end gap-2">
-                                  {turn.attachments.map((att, idx) =>
-                                    att.type === "IMAGE" && att.url ? (
-                                      <button
-                                        key={idx}
-                                        type="button"
-                                        onClick={() =>
-                                          setLightboxImage({
-                                            src: att.url || "",
-                                            name: att.name || "image",
-                                            path: att.path,
-                                          })
-                                        }
-                                        className="overflow-hidden rounded-xl border border-zinc-200/90 bg-white shadow-2xs transition-transform hover:scale-[1.02] dark:border-zinc-800 dark:bg-zinc-900 cursor-pointer"
-                                      >
-                                        <img
-                                          src={att.url}
-                                          alt={att.name || "image"}
-                                          className="max-h-36 max-w-[200px] object-cover"
-                                        />
-                                      </button>
-                                    ) : (
-                                      <Badge key={idx} variant="outline" className="py-1 text-[11px]">
-                                        {att.type === "AUDIO" ? (
-                                          <FileAudio className="h-3 w-3 text-amber-500" />
-                                        ) : att.type === "VIDEO" ? (
-                                          <FileVideo className="h-3 w-3 text-violet-500" />
-                                        ) : (
-                                          <FileText className="h-3 w-3 text-zinc-500" />
-                                        )}
-                                        <span>{att.name || att.type}</span>
-                                      </Badge>
-                                    ),
-                                  )}
-                                </div>
-                              )}
-                              {cleanText && (() => {
-                                const { quotes, body } = splitLeadingQuotedBlocks(cleanText)
-                                return (
-                                  <>
-                                    {quotes.map((qText, qIdx) => (
-                                      <div key={`${turn.id}-q-${qIdx}`} className={cn(qIdx > 0 && "mt-1.5", body && "mb-1.5")}>
-                                        <QuotedTurnCard quote={qText} />
-                                      </div>
-                                    ))}
-                                    {body && (
-                                      <div className="max-w-[82%] rounded-2xl bg-zinc-100/95 px-4 py-2.5 text-[14px] leading-relaxed text-zinc-900 whitespace-pre-wrap dark:bg-zinc-800/90 dark:text-zinc-100">
-                                        {renderUserBodyWithSkills(body)}
-                                      </div>
-                                    )}
-                                  </>
-                                )
-                              })()}
-                              {cleanText && (
-                                <div className="mt-1.5 -mr-2 flex items-center justify-end gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-                                  <button
-                                    type="button"
-                                    onClick={() => handleCopyTurnText(turn.id, cleanText, "已复制消息")}
-                                    className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
-                                  >
-                                    {copied ? (
-                                      <Check className="h-3.5 w-3.5 text-emerald-500" />
-                                    ) : (
-                                      <Copy className="h-3.5 w-3.5" />
-                                    )}
-                                    <span>{copied ? "已复制" : "复制"}</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={busy}
-                                    onClick={() => {
-                                      const rawTurnId = turn.id.endsWith("-u") ? turn.id.slice(0, -2) : turn.id
-                                      setRewindMode("both")
-                                      setRewindDialogTarget({ turnId: turn.id, rawTurnId, userText: cleanText })
-                                    }}
-                                    className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-700 disabled:opacity-45 dark:hover:bg-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
-                                  >
-                                    <Undo2 className="h-3.5 w-3.5" />
-                                    <span>{t("chat.rewindAction")}</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={busy}
-                                    onClick={() => {
-                                      const rawTurnId = turn.id.endsWith("-u") ? turn.id.slice(0, -2) : turn.id
-                                      setForkTitle("")
-                                      setForkCreateWorktree(false)
-                                      setForkDialogTarget({ turnId: turn.id, rawTurnId, userText: cleanText })
-                                    }}
-                                    className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-700 disabled:opacity-45 dark:hover:bg-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
-                                  >
-                                    <GitBranch className="h-3.5 w-3.5" />
-                                    <span>{t("chat.forkAction")}</span>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setComposerText(cleanText, "end")
-                                      historyIndexRef.current = -1
-                                    }}
-                                    className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
-                                  >
-                                    <Edit3 className="h-3.5 w-3.5" />
-                                    <span>编辑重发</span>
-                                  </button>
-                                  <SlotListView
-                                    registry={slotRegistry}
-                                    slotId="message.user.actions"
-                                    props={{ ...sharedSlotProps, turn, text: cleanText }}
-                                    compact
-                                    onDisablePlugin={handleDisablePlugin}
-                                  />
-                                </div>
-                              )}
-                            </div>
-                            {!hasFollowingAssistant && (() => {
-                              const visibleContexts = mergedContexts.filter(
-                                (ctx) => !isInternalHiddenContextSource(ctx.source),
-                              )
-                              if (visibleContexts.length === 0) return null
-                              return (
-                                <div className="mt-2 space-y-0.5">
-                                  {visibleContexts.map((ctx, cIdx) => (
-                                    <ContextInjectionBlock key={`${turn.id}-ctx-${cIdx}`} block={ctx} />
-                                  ))}
-                                </div>
-                              )
-                            })()}
-                          </div>
-                        )
-                      })()
-                    ) : (
-                      (() => {
-                        const rawTurnId = turn.id.endsWith("-a") ? turn.id.slice(0, -2) : turn.id
-                        const turnDeliverables = deliverables.filter(
-                          (d) => d.turnId && d.turnId === rawTurnId,
-                        )
-                        const fullIdx = visibleOffset + vIdx
-                        let precedingUserPrompt = ""
-                        for (let i = fullIdx - 1; i >= 0; i--) {
-                          if (turns[i].role === "user") {
-                            precedingUserPrompt = splitContextInjections(turns[i].text).cleanText.trim()
-                            break
-                          }
-                        }
-                        const prevTurn = fullIdx > 0 ? turns[fullIdx - 1] : null
-                        const inheritedContexts: ContextInjectionItem[] = []
-                        if (prevTurn && prevTurn.role === "user") {
-                          const { contexts: inlineCtxs } = splitContextInjections(prevTurn.text)
-                          for (const c of prevTurn.contexts || []) {
-                            inheritedContexts.push({ source: c.source, body: c.body, supersedes: Boolean(c.supersedes) })
-                          }
-                          for (const ic of inlineCtxs) {
-                            if (!inheritedContexts.some((c) => c.source.toLowerCase() === ic.source.toLowerCase())) {
-                              inheritedContexts.push(ic)
-                            }
-                          }
-                        }
-
-                        // Build strict chronological execution timeline (never group/merge across steps)
-                        const orderedTimeline: ChatTimelineItem[] = []
-                        if (turn.timeline && turn.timeline.length > 0) {
-                          for (const ctx of inheritedContexts) {
-                            const exists = turn.timeline.some(
-                              (item) =>
-                                item.kind === "context" &&
-                                item.context.source === ctx.source &&
-                                item.context.body === ctx.body,
-                            )
-                            if (!exists) {
-                              orderedTimeline.push({
-                                id: `${turn.id}-inh-ctx-${orderedTimeline.length}`,
-                                kind: "context",
-                                context: ctx,
-                              })
-                            }
-                          }
-                          orderedTimeline.push(...turn.timeline)
-                        } else {
-                          for (const ctx of inheritedContexts) {
-                            orderedTimeline.push({
-                              id: `${turn.id}-ctx-${orderedTimeline.length}`,
-                              kind: "context",
-                              context: ctx,
-                            })
-                          }
-                          if (turn.thinking) {
-                            orderedTimeline.push({
-                              id: `${turn.id}-thinking`,
-                              kind: "thinking",
-                              text: turn.thinking,
-                            })
-                          }
-                          for (const tool of turn.tools || []) {
-                            orderedTimeline.push({
-                              id: tool.id,
-                              kind: "tool",
-                              tool,
-                            })
-                          }
-                          for (const media of turn.media || []) {
-                            orderedTimeline.push({
-                              id: `media-${media.id}`,
-                              kind: "media",
-                              media,
-                            })
-                          }
-                          if (turn.text) {
-                            orderedTimeline.push({
-                              id: `${turn.id}-text`,
-                              kind: "text",
-                              text: turn.text,
-                            })
-                          }
-                        }
-
-                        const copied = copiedTurnId === turn.id
-                        const turnSources = extractTurnSources(turn)
-                        return (
-                          <div key={turn.id} className={cn(turnSpacingClass, "group")}>
-                            <AssistantTimelineBlocks
-                              orderedTimeline={orderedTimeline}
-                              turnStreaming={turn.streaming}
-                              turnSources={turnSources}
-                              chatProcessMode={chatProcessMode}
-                              slotRegistry={slotRegistry}
-                              sharedSlotProps={sharedSlotProps}
-                              onDisablePlugin={handleDisablePlugin}
-                              onOpenFile={(p, opts) => void handleOpenWorkspaceFile(p, opts)}
-                              resolveRawFileUrl={(p, dl) => client.resolveRawFileUrl(p, dl)}
-                              onZoomImage={setLightboxImage}
-                            />
-                            {/* Collapsible Reference Sources (web_search / web_fetch / RAG / links) */}
-                            {!turn.streaming && turnSources.length > 0 && (
-                              <div className="mt-3.5">
-                                <SourcesBlock
-                                  sources={turnSources}
-                                  onOpenFile={(p) => void handleOpenWorkspaceFile(p)}
-                                />
-                              </div>
-                            )}
-                            {/* Antigravity-style Per-Turn Changed Files Summary Card */}
-                            {!turn.streaming && (() => {
-                              const turnChangedFiles = extractTurnChangedFiles(turn)
-                              if (turnChangedFiles.length === 0) return null
-                              return (
-                                <div className="mt-3.5">
-                                  <TurnChangedFilesCard
-                                    files={turnChangedFiles}
-                                    onOpenInApp={(p, app, line) => void handleOpenInApp(p, app, line)}
-                                    onOpenFileDiff={(item) =>
-                                      void handleOpenWorkspaceFile(item.path, {
-                                        diffPatch: item.patch,
-                                        preferDiff: true,
-                                      })
-                                    }
-                                    onReviewAll={(allFiles) => {
-                                      for (let i = allFiles.length - 1; i >= 0; i--) {
-                                        const f = allFiles[i]
-                                        void handleOpenWorkspaceFile(f.path, {
-                                          diffPatch: f.patch,
-                                          preferDiff: true,
-                                        })
-                                      }
-                                    }}
-                                  />
-                                </div>
-                              )
-                            })()}
-                            {/* Rich Per-Turn Artifact Cards (PPT / PDF / DOCX / HTML / Image / Plan) */}
-                            {!turn.streaming && turnDeliverables.length > 0 && (
-                              <div className="mt-3.5 flex flex-wrap gap-2.5">
-                                {turnDeliverables.map((d) => (
-                                  <ArtifactDeliverableCard
-                                    key={d.id}
-                                    deliverable={d}
-                                    resolveRawFileUrl={(p, dl) => client.resolveRawFileUrl(p, dl)}
-                                    onPreview={(item) => {
-                                      setSelectedDeliverable(item)
-                                      setRightDockTab("deliverables")
-                                      setRightDockOpen(true)
-                                    }}
-                                  />
-                                ))}
-                              </div>
-                            )}
-                            {turn.error && !turn.streaming && (
-                              <div className="mt-1.5 flex items-center gap-2 text-xs text-rose-600 dark:text-rose-400">
-                                <span className="truncate">{turn.error}</span>
-                                <button
-                                  type="button"
-                                  onClick={() => void handleSend("请继续完成上一轮未完成的步骤")}
-                                  className="shrink-0 rounded-md border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-rose-700 hover:bg-rose-100 dark:border-rose-900 dark:bg-rose-500/16 dark:text-rose-300 cursor-pointer"
-                                >
-                                  继续生成
-                                </button>
-                              </div>
-                            )}
-                            {!turn.streaming && (turn.text || precedingUserPrompt || turn.turnUsage?.totalTokens) && (() => {
-                              const isLatestAssistant = (() => {
-                                for (let i = turns.length - 1; i >= 0; i--) {
-                                  if (turns[i].role === "assistant" && !turns[i].streaming) {
-                                    return turns[i].id === turn.id
-                                  }
-                                }
-                                return false
-                              })()
-                              const usageOpen = openTurnUsageId === turn.id
-                              const fbKey = `${activeSessionId || "local"}:${turn.id}`
-                              const fb = turnFeedback[fbKey]
-                              const tu = turn.turnUsage
-                              const tuTotal = tu?.totalTokens ?? 0
-                              const tuProviderModel = [tu?.provider, tu?.model].filter(Boolean).join("/")
-                              return (
-                                <div
-                                  className={cn(
-                                    "mt-1.5 -ml-2 flex flex-wrap items-center gap-0.5 transition-opacity",
-                                    usageOpen
-                                      ? "opacity-100"
-                                      : isLatestAssistant
-                                        ? "opacity-75 group-hover:opacity-100 focus-within:opacity-100"
-                                        : "opacity-0 group-hover:opacity-100 focus-within:opacity-100",
-                                  )}
-                                >
-                                  {turn.text && (
-                                    <button
-                                      type="button"
-                                      onClick={() => handleCopyTurnText(turn.id, turn.text, "已复制完整回答")}
-                                      className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
-                                    >
-                                      {copied ? (
-                                        <Check className="h-3.5 w-3.5 text-emerald-500" />
-                                      ) : (
-                                        <Copy className="h-3.5 w-3.5" />
-                                      )}
-                                      <span>{copied ? "已复制" : "复制全文"}</span>
-                                    </button>
-                                  )}
-                                  {precedingUserPrompt && (
-                                    <button
-                                      type="button"
-                                      disabled={busy}
-                                      onClick={() => void handleSend(precedingUserPrompt)}
-                                      className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-700 disabled:opacity-40 dark:hover:bg-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
-                                    >
-                                      <RotateCcw className="h-3.5 w-3.5" />
-                                      <span>重新生成</span>
-                                    </button>
-                                  )}
-                                  <button
-                                    type="button"
-                                    title="有帮助"
-                                    aria-label="点赞"
-                                    aria-pressed={fb === "up"}
-                                    onClick={() => handleToggleTurnFeedback(turn.id, "up")}
-                                    className={cn(
-                                      "inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors cursor-pointer",
-                                      fb === "up"
-                                        ? "bg-emerald-50 text-emerald-600 dark:bg-emerald-500/16 dark:text-emerald-400"
-                                        : "text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200",
-                                    )}
-                                  >
-                                    <ThumbsUp className="h-3.5 w-3.5" />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    title="待改进"
-                                    aria-label="点踩"
-                                    aria-pressed={fb === "down"}
-                                    onClick={() => handleToggleTurnFeedback(turn.id, "down")}
-                                    className={cn(
-                                      "inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors cursor-pointer",
-                                      fb === "down"
-                                        ? "bg-rose-50 text-rose-600 dark:bg-rose-500/16 dark:text-rose-400"
-                                        : "text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200",
-                                    )}
-                                  >
-                                    <ThumbsDown className="h-3.5 w-3.5" />
-                                  </button>
-
-                                  {/* Per-Turn Usage Pill + Popover */}
-                                  {tuTotal > 0 && (
-                                    <div className="relative" data-turn-usage-popover>
-                                      <button
-                                        type="button"
-                                        onClick={() =>
-                                          setOpenTurnUsageId((cur) => (cur === turn.id ? null : turn.id))
-                                        }
-                                        className={cn(
-                                          "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] transition-colors cursor-pointer",
-                                          usageOpen
-                                            ? "bg-zinc-200/80 text-zinc-800 dark:bg-zinc-800 dark:text-zinc-100"
-                                            : "text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200",
-                                        )}
-                                      >
-                                        <Database className="h-3.5 w-3.5" />
-                                        <span className="font-mono">用量 {formatTokens(tuTotal)} tok</span>
-                                      </button>
-                                      {usageOpen && (
-                                        <div className="absolute bottom-8 left-0 z-40 w-[280px] rounded-2xl border border-zinc-200/90 bg-white p-3.5 text-[12px] shadow-xl dark:border-zinc-800 dark:bg-[#161619]">
-                                          <div className="flex items-center justify-between border-b border-zinc-100 pb-2 dark:border-zinc-800">
-                                            <span className="font-medium text-zinc-900 dark:text-zinc-100">
-                                              本轮用量
-                                            </span>
-                                            <span className="font-mono font-semibold text-zinc-900 dark:text-zinc-100">
-                                              {Math.round(tuTotal).toLocaleString("en-US")} tok
-                                            </span>
-                                          </div>
-                                          <div className="mt-2 space-y-1.5 text-[11.5px]">
-                                            {tuProviderModel && (
-                                              <div className="flex items-center justify-between gap-2">
-                                                <span className="shrink-0 text-zinc-500 dark:text-zinc-400">
-                                                  提供方 / 模型
-                                                </span>
-                                                <span className="min-w-0 truncate font-mono text-zinc-700 dark:text-zinc-200">
-                                                  {tuProviderModel}
-                                                </span>
-                                              </div>
-                                            )}
-                                            <div className="flex items-center justify-between gap-2">
-                                              <span className="text-zinc-500 dark:text-zinc-400">未缓存输入</span>
-                                              <span className="font-mono text-zinc-700 dark:text-zinc-200">
-                                                {Math.round(
-                                                  tu?.uncachedInputTokens ??
-                                                    Math.max(0, (tu?.inputTokens ?? 0) - (tu?.cacheReadTokens ?? 0)),
-                                                ).toLocaleString("en-US")}{" "}
-                                                tok
-                                              </span>
-                                            </div>
-                                            {(tu?.cacheReadTokens ?? 0) > 0 && (
-                                              <div className="flex items-center justify-between gap-2">
-                                                <span className="text-zinc-500 dark:text-zinc-400">缓存读取</span>
-                                                <span className="font-mono text-emerald-600 dark:text-emerald-400">
-                                                  {Math.round(tu?.cacheReadTokens ?? 0).toLocaleString("en-US")} tok
-                                                </span>
-                                              </div>
-                                            )}
-                                            <div className="flex items-center justify-between gap-2">
-                                              <span className="text-zinc-500 dark:text-zinc-400">输出</span>
-                                              <span className="font-mono text-zinc-700 dark:text-zinc-200">
-                                                {Math.round(tu?.outputTokens ?? 0).toLocaleString("en-US")} tok
-                                              </span>
-                                            </div>
-                                            {(tu?.durationMs ?? 0) > 0 && (
-                                              <div className="flex items-center justify-between gap-2">
-                                                <span className="text-zinc-500 dark:text-zinc-400">本轮耗时</span>
-                                                <span className="font-mono text-zinc-700 dark:text-zinc-200">
-                                                  {formatDuration(tu?.durationMs)}
-                                                </span>
-                                              </div>
-                                            )}
-                                          </div>
-                                        </div>
-                                      )}
-                                    </div>
-                                  )}
-
-                                  <SlotListView
-                                    registry={slotRegistry}
-                                    slotId="message.assistant.actions"
-                                    props={{ ...sharedSlotProps, turn, text: turn.text }}
-                                    compact
-                                    onDisablePlugin={handleDisablePlugin}
-                                  />
-
-                                  {turn.timestamp && (
-                                    <span className="ml-1 font-mono text-[11px] text-zinc-400">
-                                      {turn.timestamp}
-                                    </span>
-                                  )}
-                                </div>
-                              )
-                            })()}
-                          </div>
-                        )
-                      })()
-                    )
-                        )
-                      })
-                    })()}
-                  </>
-                )}
-
-                {/* Fallback Turn-Tail Deliverable Cards (for session deliverables without a mounted turnId) */}
-                {(() => {
-                  const mountedTurnIds = new Set(
-                    turns
-                      .filter((t) => t.role === "assistant")
-                      .map((t) => (t.id.endsWith("-a") ? t.id.slice(0, -2) : t.id)),
-                  )
-                  const unattached = deliverables.filter(
-                    (d) => !d.turnId || !mountedTurnIds.has(d.turnId),
-                  )
-                  if (unattached.length === 0) return null
-                  return (
-                    <div className="flex flex-wrap gap-2.5 pt-1">
-                      {unattached.slice(0, 6).map((d) => (
-                        <ArtifactDeliverableCard
-                          key={d.id}
-                          deliverable={d}
-                          resolveRawFileUrl={(p, dl) => client.resolveRawFileUrl(p, dl)}
-                          onPreview={(item) => {
-                            setSelectedDeliverable(item)
-                            setRightDockTab("deliverables")
-                            setRightDockOpen(true)
-                          }}
-                        />
-                      ))}
-                    </div>
-                  )
-                })()}
-
-                {turnRetry && (
-                  <div className="flex items-center gap-2 rounded-xl border border-amber-200/90 bg-amber-50/80 px-3 py-2 text-[12px] text-amber-900 dark:border-amber-900/70 dark:bg-amber-500/16 dark:text-amber-200">
-                    <RefreshCw className="h-3.5 w-3.5 shrink-0 animate-spin text-amber-600 dark:text-amber-400" />
-                    <div className="min-w-0 flex-1">
-                      <span className="font-medium">
-                        Reconnecting · 模型自动重试中 ({turnRetry.attempt}/{Math.max(turnRetry.attempt, turnRetry.maxRetries)})
-                      </span>
-                      {turnRetry.delayMs > 0 && (
-                        <span className="ml-1.5 font-mono text-[11px] opacity-80">
-                          等待 {(turnRetry.delayMs / 1000).toFixed(1)}s
-                        </span>
-                      )}
-                      {turnRetry.resetPartial && (
-                        <span className="ml-1.5 rounded bg-amber-200/60 px-1.5 py-0.5 text-[10.5px] dark:bg-amber-900/70">
-                          断流重连
-                        </span>
-                      )}
-                      {turnRetry.reason && (
-                        <div className="mt-0.5 truncate text-[11px] opacity-75">{turnRetry.reason}</div>
-                      )}
-                    </div>
-                    <span className="inline-flex shrink-0 items-center gap-1 text-[10.5px] opacity-75">
-                      <span>双击</span>
-                      <Kbd size="xs">Esc</Kbd>
-                      <span>中止</span>
-                    </span>
-                  </div>
-                )}
-
-                {busy && !turnRetry && (
-                  <div className="flex items-center gap-2 pt-1 text-[12.5px] font-medium text-blue-600 dark:text-blue-400">
-                    <Flag className="h-3.5 w-3.5 animate-pulse" />
-                    <Shimmer variant="blue" duration={2.1}>
-                      深度求索与执行中，用时{" "}
-                      {busyElapsedSec >= 60
-                        ? `${Math.floor(busyElapsedSec / 60)} 分 ${busyElapsedSec % 60} 秒`
-                        : `${busyElapsedSec} 秒`}
-                      …
-                    </Shimmer>
-                  </div>
-                )}
-
-                {compacting && (
-                  <div className="flex items-center gap-2 py-1 text-[12.5px] text-zinc-500 dark:text-zinc-400">
-                    <Terminal className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                    <span className="font-mono font-medium text-zinc-600 dark:text-zinc-300">compact</span>
-                    <span className="text-zinc-300 dark:text-zinc-600">·</span>
-                    <Shimmer duration={1.8}>正在压缩...</Shimmer>
-                    {compactElapsedSec > 0 && (
-                      <span className="font-mono text-[11px] text-zinc-400">{compactElapsedSec}s</span>
-                    )}
-                  </div>
-                )}
-
-                <div ref={chatBottomRef} />
-              </div>
-            </div>
-
-            {/* Floating Pill Scroll-to-Bottom Button */}
-            {showScrollDown && (
-              <button
-                type="button"
-                onClick={() => {
-                  isNearBottomRef.current = true
-                  setShowScrollDown(false)
-                  chatBottomRef.current?.scrollIntoView({ behavior: "smooth" })
-                }}
-                title="回到底部"
-                className="absolute bottom-3 left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-zinc-200/90 bg-white/95 px-3 py-1.5 text-[12px] font-medium text-zinc-700 shadow-md backdrop-blur-xs transition hover:bg-zinc-50 hover:text-zinc-950 dark:hover:text-zinc-100 dark:border-zinc-700 dark:bg-zinc-900/95 dark:text-zinc-200 dark:hover:bg-zinc-800 cursor-pointer"
-              >
-                {busy && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-blue-500" />}
-                <ArrowDown className="h-3.5 w-3.5" />
-                <span>回到底部</span>
-              </button>
-            )}
-            </div>
 
             {/* INLINE APPROVAL / QUESTION DOCK + COLLAPSIBLE TASK TRAY + ACTIVE GOAL BAR + FLOATING COMPOSER CARD */}
             <div className="shrink-0 px-3 pt-1 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:px-6">
