@@ -609,7 +609,7 @@ export interface SessionSnapshot {
   mode: AgentMode
   approvalMode?: ApprovalMode | string
   planMode?: boolean
-  teamCollaborationEnabled?: boolean
+  teamCollaborationEnabled?: boolean; a2uiEnabled?: boolean
   teamBoard?: TeamBoardSnapshot
   reasoningEffort?: string | null
   busy: boolean

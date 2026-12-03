@@ -36,7 +36,8 @@ final class A2uiDaemonHandler {
         }
         if ("GET".equals(method) && "/a2ui/prompt".equals(path)) {
             Map<String, Object> out = new LinkedHashMap<String, Object>();
-            out.put("prompt", bridge.buildStaticExpressPrompt());
+            out.put("enabled", Boolean.valueOf(bridge.isEnabled()));
+            out.put("prompt", bridge.isEnabled() ? bridge.buildStaticExpressPrompt() : "");
             return new Response(200, "OK", out);
         }
         if ("POST".equals(method) && "/a2ui/action".equals(path)) {
