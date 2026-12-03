@@ -35,7 +35,7 @@ import {
   HarnessProvidersTab,
 } from "@/components/control-plane/HarnessRuntimeTabs"
 import { ResizeHandle, useResizablePane } from "@/components/ui/resize-handle"
-import { handleTitlebarMouseDown, isMacPlatform, isTauriDesktop, WindowControls } from "@/components/WindowControls"
+import { handleTitlebarMouseDown, isMacTauriDesktop, WindowControls } from "@/components/WindowControls"
 import {
   HarnessPresetsTab,
   HarnessSystemTab,
@@ -373,7 +373,7 @@ export function HarnessView({
           onMouseDown={handleTitlebarMouseDown}
           className={cn(
             "space-y-2 border-b border-zinc-200/80 p-3 select-none dark:border-zinc-800/80",
-            isTauriDesktop() && isMacPlatform() && "pt-8",
+            isMacTauriDesktop() && "pt-9",
           )}
         >
           <button

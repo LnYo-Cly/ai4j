@@ -112,6 +112,7 @@ import { SessionActionModals } from "@/components/modals/SessionActionModals"
 import { ModelConfigPopover } from "@/components/ModelConfigPopover"
 import { OverviewPopover } from "@/components/OverviewPopover"
 import { ShortcutsModal } from "@/components/ShortcutsModal"
+import { getCollapsedSidebarWidth } from "@/components/WindowControls"
 import { ChatMessageStream } from "@/components/workbench/ChatMessageStream"
 import { ComposerInteractionCards } from "@/components/workbench/ComposerInteractionCards"
 import type { A2uiTurnCallbacks } from "@/components/a2ui/A2uiTurnSurfaces"
@@ -513,7 +514,7 @@ export default function App() {
     ? Math.max(300, viewportWidth)
     : Math.max(
         300,
-        Math.min(820, viewportWidth - (sidebarOpen ? leftSidebarPane.size : 56) - 380),
+        Math.min(820, viewportWidth - (sidebarOpen ? leftSidebarPane.size : getCollapsedSidebarWidth()) - 380),
       )
   const rightDockPane = useResizablePane(
     "ai4j:pane:right-dock",
