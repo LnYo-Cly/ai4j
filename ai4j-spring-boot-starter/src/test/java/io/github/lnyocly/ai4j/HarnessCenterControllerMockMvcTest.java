@@ -676,6 +676,18 @@ public class HarnessCenterControllerMockMvcTest {
                 .andReturn();
         Assert.assertEquals(Boolean.FALSE, readJsonMap(outFirst).get("idempotentReplay"));
 
+        // Verify N-01: sliceUsage.totalTokens=200 accumulated into task budgetUsage.tokensUsed!
+        MvcResult taskCheck = mockMvc.perform(MockMvcRequestBuilders.get("/api/harness/tasks")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminAToken)
+                        .param("scope", "repo/edge"))
+                .andExpect(MockMvcResultMatchers.status().isOk())
+                .andReturn();
+        List<Map<String, Object>> edgeTasks = (List<Map<String, Object>>) readJsonMap(taskCheck).get("items");
+        Assert.assertEquals(1, edgeTasks.size());
+        Map<String, Object> budgetUsage = (Map<String, Object>) edgeTasks.get(0).get("budgetUsage");
+        Assert.assertNotNull("Task budgetUsage must be updated after edge outcome", budgetUsage);
+        Assert.assertEquals(200L, ((Number) budgetUsage.get("totalTokens")).longValue());
+
         // Simulate center restart by instantiating a brand new HarnessCenterController on same DataSource!
         MockMvc restartedMvc = buildMockMvc(buildController());
         MvcResult outReplayAfterRestart = restartedMvc.perform(MockMvcRequestBuilders.post("/api/harness/edge/outcome")
@@ -722,6 +734,154 @@ public class HarnessCenterControllerMockMvcTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(HarnessJson.toJson(hbOk)))
                 .andExpect(MockMvcResultMatchers.status().isUnauthorized());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testMultiTenantJdbcBearerEdgeAuthWithoutTenantHeaderAndNodeLifecycleGates() throws Exception {
+        // Register an IdentityProvider-backed WORKER_NODE principal bound to edge-bearer-1 (e.g. Sa-Token / OIDC worker).
+        identityProvider.registerUser("tenant-a", "worker-bearer", "pass-wb", "worker-bearer-1",
+                Collections.singleton(TenantRole.WORKER_NODE), "edge-bearer-1");
+        String workerBearerToken = identityProvider.authenticate(AuthCredentials.builder()
+                .type(AuthCredentials.Type.PASSWORD).tenantId("tenant-a")
+                .username("worker-bearer").password("pass-wb").build()).getAccessToken();
+
+        // 1. Invite + enroll node -> PENDING_APPROVAL: Bearer-only call without X-Ai4j-Tenant-Id must fail with 403 NODE_PENDING_APPROVAL (not 400 TENANT_REQUIRED).
+        MvcResult inviteRes = mockMvc.perform(MockMvcRequestBuilders.post("/api/harness/nodes/invites")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminAToken)
+                        .header(HarnessControlPlaneProtocol.HEADER_IDEMPOTENCY_KEY, "idem-inv-bearer-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"preboundNodeId\":\"edge-bearer-1\"}"))
+                .andExpect(MockMvcResultMatchers.status().isOk())
+                .andReturn();
+        String inviteCode = (String) readJsonMap(inviteRes).get("inviteCode");
+
+        Map<String, Object> enrollBody = new LinkedHashMap<String, Object>();
+        enrollBody.put("inviteCode", inviteCode);
+        enrollBody.put("nodeId", "edge-bearer-1");
+        enrollBody.put("displayName", "Bearer Edge Worker");
+        enrollBody.put("tags", Collections.singletonList("bearer-pool"));
+        mockMvc.perform(MockMvcRequestBuilders.post("/api/harness/nodes/enroll")
+                        .header(HarnessControlPlaneProtocol.HEADER_PROTOCOL_VERSION, "1")
+                        .header(HarnessControlPlaneProtocol.HEADER_TENANT_ID, "tenant-a")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(HarnessJson.toJson(enrollBody)))
+                .andExpect(MockMvcResultMatchers.status().isOk());
+
+        MvcResult pendingDenied = mockMvc.perform(MockMvcRequestBuilders.post("/api/harness/edge/claim")
+                        .header(HarnessControlPlaneProtocol.HEADER_PROTOCOL_VERSION, "1")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + workerBearerToken)
+                        .header(HarnessControlPlaneProtocol.HEADER_NODE_ID, "edge-bearer-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"tags\":[\"bearer-pool\"]}"))
+                .andExpect(MockMvcResultMatchers.status().isForbidden())
+                .andReturn();
+        Assert.assertEquals(JdbcNodeOnboardingStore.ERROR_NODE_PENDING_APPROVAL,
+                readJsonMap(pendingDenied).get("errorCode"));
+
+        // 2. Approve node -> ACTIVE, create task + execution targeted to bearer-pool.
+        mockMvc.perform(MockMvcRequestBuilders.post("/api/harness/nodes/edge-bearer-1/approve")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminAToken)
+                        .header(HarnessControlPlaneProtocol.HEADER_IDEMPOTENCY_KEY, "idem-app-bearer-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{}"))
+                .andExpect(MockMvcResultMatchers.status().isOk());
+
+        mockMvc.perform(MockMvcRequestBuilders.post("/api/harness/tasks")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminAToken)
+                        .header(HarnessControlPlaneProtocol.HEADER_IDEMPOTENCY_KEY, "idem-tb-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"taskId\":\"task-bearer-1\",\"scopeKey\":\"repo/bearer\",\"title\":\"Bearer Edge Task\",\"requiredTags\":[\"bearer-pool\"]}"))
+                .andExpect(MockMvcResultMatchers.status().isOk());
+        mockMvc.perform(MockMvcRequestBuilders.post("/api/harness/executions")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminAToken)
+                        .header(HarnessControlPlaneProtocol.HEADER_IDEMPOTENCY_KEY, "idem-eb-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"executionId\":\"exe-bearer-1\",\"taskId\":\"task-bearer-1\",\"scopeKey\":\"repo/bearer\",\"requiredTags\":[\"bearer-pool\"]}"))
+                .andExpect(MockMvcResultMatchers.status().isOk());
+
+        // 3. Bearer /edge/claim WITHOUT X-Ai4j-Tenant-Id must succeed via IdentityProvider fallback!
+        MvcResult claimRes = mockMvc.perform(MockMvcRequestBuilders.post("/api/harness/edge/claim")
+                        .header(HarnessControlPlaneProtocol.HEADER_PROTOCOL_VERSION, "1")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + workerBearerToken)
+                        .header(HarnessControlPlaneProtocol.HEADER_NODE_ID, "edge-bearer-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"tags\":[\"bearer-pool\"]}"))
+                .andExpect(MockMvcResultMatchers.status().isOk())
+                .andReturn();
+        Map<String, Object> claimBody = readJsonMap(claimRes);
+        Assert.assertEquals(Boolean.TRUE, claimBody.get("claimed"));
+        Map<String, Object> claimedExec = (Map<String, Object>) claimBody.get("execution");
+        String leaseId = (String) claimedExec.get("leaseId");
+        long fencingToken = ((Number) claimedExec.get("fencingToken")).longValue();
+
+        // 4. Bearer /edge/heartbeat WITH mirrored X-Fleet-Token + X-Ai4j-Tenant-Id must still fall back to IdentityProvider!
+        Map<String, Object> hbBody = new LinkedHashMap<String, Object>();
+        hbBody.put("executionId", "exe-bearer-1");
+        hbBody.put("leaseId", leaseId);
+        hbBody.put("fencingToken", Long.valueOf(fencingToken));
+        mockMvc.perform(MockMvcRequestBuilders.post("/api/harness/edge/heartbeat")
+                        .header(HarnessControlPlaneProtocol.HEADER_PROTOCOL_VERSION, "1")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + workerBearerToken)
+                        .header(HarnessControlPlaneProtocol.HEADER_NODE_TOKEN, workerBearerToken)
+                        .header(HarnessControlPlaneProtocol.HEADER_NODE_ID, "edge-bearer-1")
+                        .header(HarnessControlPlaneProtocol.HEADER_TENANT_ID, "tenant-a")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(HarnessJson.toJson(hbBody)))
+                .andExpect(MockMvcResultMatchers.status().isOk());
+
+        // 5. Bearer /edge/outcome WITHOUT X-Ai4j-Tenant-Id must succeed!
+        Map<String, Object> outReq = new LinkedHashMap<String, Object>();
+        outReq.put("executionId", "exe-bearer-1");
+        outReq.put("leaseId", leaseId);
+        outReq.put("fencingToken", Long.valueOf(fencingToken));
+        outReq.put("status", "SUCCEEDED");
+        outReq.put("outputText", "Bearer edge done");
+        mockMvc.perform(MockMvcRequestBuilders.post("/api/harness/edge/outcome")
+                        .header(HarnessControlPlaneProtocol.HEADER_PROTOCOL_VERSION, "1")
+                        .header(HarnessControlPlaneProtocol.HEADER_IDEMPOTENCY_KEY, "idem-out-bearer-1")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + workerBearerToken)
+                        .header(HarnessControlPlaneProtocol.HEADER_NODE_ID, "edge-bearer-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(HarnessJson.toJson(outReq)))
+                .andExpect(MockMvcResultMatchers.status().isOk());
+
+        // 6. Drain -> Bearer /edge/claim without tenant header rejected 403 NODE_DRAINING.
+        mockMvc.perform(MockMvcRequestBuilders.post("/api/harness/nodes/edge-bearer-1/drain")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminAToken)
+                        .header(HarnessControlPlaneProtocol.HEADER_IDEMPOTENCY_KEY, "idem-drain-bearer-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"drain\"}"))
+                .andExpect(MockMvcResultMatchers.status().isOk());
+
+        MvcResult drainDenied = mockMvc.perform(MockMvcRequestBuilders.post("/api/harness/edge/claim")
+                        .header(HarnessControlPlaneProtocol.HEADER_PROTOCOL_VERSION, "1")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + workerBearerToken)
+                        .header(HarnessControlPlaneProtocol.HEADER_NODE_ID, "edge-bearer-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"tags\":[\"bearer-pool\"]}"))
+                .andExpect(MockMvcResultMatchers.status().isForbidden())
+                .andReturn();
+        Assert.assertEquals(JdbcNodeOnboardingStore.ERROR_NODE_DRAINING, readJsonMap(drainDenied).get("errorCode"));
+
+        // 7. Revoke -> Bearer /edge/heartbeat without tenant header rejected 401 AUTH_TOKEN_REVOKED.
+        mockMvc.perform(MockMvcRequestBuilders.post("/api/harness/nodes/edge-bearer-1/revoke")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminAToken)
+                        .header(HarnessControlPlaneProtocol.HEADER_IDEMPOTENCY_KEY, "idem-revoke-bearer-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"reason\":\"revoked\"}"))
+                .andExpect(MockMvcResultMatchers.status().isOk());
+
+        MvcResult revokeDenied = mockMvc.perform(MockMvcRequestBuilders.post("/api/harness/edge/heartbeat")
+                        .header(HarnessControlPlaneProtocol.HEADER_PROTOCOL_VERSION, "1")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + workerBearerToken)
+                        .header(HarnessControlPlaneProtocol.HEADER_NODE_ID, "edge-bearer-1")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(HarnessJson.toJson(hbBody)))
+                .andExpect(MockMvcResultMatchers.status().isUnauthorized())
+                .andReturn();
+        Assert.assertEquals(HarnessAuthorizationException.ERROR_TOKEN_REVOKED,
+                readJsonMap(revokeDenied).get("errorCode"));
     }
 
     @Test
@@ -922,8 +1082,14 @@ public class HarnessCenterControllerMockMvcTest {
         private final Map<String, AuthPrincipal> sessionsByToken = new ConcurrentHashMap<String, AuthPrincipal>();
 
         void registerUser(String tenantId, String username, String password, String principalId, Set<TenantRole> roles) {
+            registerUser(tenantId, username, password, principalId, roles, null);
+        }
+
+        void registerUser(String tenantId, String username, String password, String principalId,
+                          Set<TenantRole> roles, String nodeId) {
             String key = TenantContext.normalizeTenantId(tenantId) + ":" + username;
-            usersByKey.put(key, new UserRecord(TenantContext.normalizeTenantId(tenantId), username, password, principalId, roles));
+            usersByKey.put(key, new UserRecord(
+                    TenantContext.normalizeTenantId(tenantId), username, password, principalId, roles, nodeId));
         }
 
         @Override
@@ -961,6 +1127,7 @@ public class HarnessCenterControllerMockMvcTest {
                     .displayName(user.username)
                     .authProvider(providerId())
                     .roles(user.roles)
+                    .nodeId(user.nodeId)
                     .authenticatedAtEpochMs(now)
                     .expiresAtEpochMs(now + 3600_000L)
                     .build();
@@ -1013,13 +1180,16 @@ public class HarnessCenterControllerMockMvcTest {
             final String password;
             final String principalId;
             final Set<TenantRole> roles;
+            final String nodeId;
 
-            UserRecord(String tenantId, String username, String password, String principalId, Set<TenantRole> roles) {
+            UserRecord(String tenantId, String username, String password, String principalId,
+                       Set<TenantRole> roles, String nodeId) {
                 this.tenantId = tenantId;
                 this.username = username;
                 this.password = password;
                 this.principalId = principalId;
                 this.roles = roles;
+                this.nodeId = nodeId;
             }
         }
     }

@@ -164,19 +164,33 @@ final class HarnessCenterSupport {
         String explicitNodeToken = trimToNull(nodeTokenHeader);
         String bearerToken = extractBearerTokenOrNull(authorization);
 
-        // 1. Prefer JDBC onboarding node-token verification when nodeId + node token are supplied.
+        // 1. Prefer JDBC onboarding node-token verification when nodeId + node token are supplied
+        //    and a tenantId can be resolved without prematurely rejecting Bearer-only multi-tenant callers.
         if (nodeOnboardingStore != null && trimToNull(nodeId) != null) {
             String candidateToken = explicitNodeToken != null ? explicitNodeToken : bearerToken;
             if (candidateToken != null) {
-                try {
-                    String tenantId = resolveUnauthenticatedTenantId(requestedTenant);
-                    return nodeOnboardingStore.authenticateNodeToken(tenantId, nodeId, candidateToken, allowDraining);
-                } catch (HarnessAuthorizationException nodeAuthEx) {
-                    if (explicitNodeToken != null
-                            || HarnessAuthorizationException.ERROR_TOKEN_REVOKED.equals(nodeAuthEx.getErrorCode())
-                            || JdbcNodeOnboardingStore.ERROR_NODE_DRAINING.equals(nodeAuthEx.getErrorCode())
-                            || JdbcNodeOnboardingStore.ERROR_NODE_PENDING_APPROVAL.equals(nodeAuthEx.getErrorCode())) {
-                        throw nodeAuthEx;
+                String tenantId = resolveOptionalTenantId(requestedTenant);
+                if (tenantId == null && bearerToken == null) {
+                    // Explicit X-Fleet-Token without Authorization: Bearer requires tenantId in multi-tenant mode.
+                    tenantId = resolveUnauthenticatedTenantId(requestedTenant);
+                }
+                if (tenantId != null) {
+                    try {
+                        return nodeOnboardingStore.authenticateNodeToken(tenantId, nodeId, candidateToken, allowDraining);
+                    } catch (HarnessAuthorizationException nodeAuthEx) {
+                        // Fail-close immediately on explicit node lifecycle denials (revoked/draining/pending),
+                        // when no Bearer fallback is present, or when an explicit X-Fleet-Token differs from Bearer.
+                        boolean distinctExplicitNodeToken = explicitNodeToken != null
+                                && (bearerToken == null || !explicitNodeToken.equals(bearerToken));
+                        if (bearerToken == null
+                                || distinctExplicitNodeToken
+                                || HarnessAuthorizationException.ERROR_TOKEN_REVOKED.equals(nodeAuthEx.getErrorCode())
+                                || JdbcNodeOnboardingStore.ERROR_NODE_DRAINING.equals(nodeAuthEx.getErrorCode())
+                                || JdbcNodeOnboardingStore.ERROR_NODE_PENDING_APPROVAL.equals(nodeAuthEx.getErrorCode())) {
+                            throw nodeAuthEx;
+                        }
+                        // Otherwise (AUTH_INVALID_TOKEN / node not onboarded via invite) fall through to Step 2
+                        // IdentityProvider Bearer verification (e.g. Sa-Token / OIDC worker token).
                     }
                 }
             }
@@ -213,6 +227,18 @@ final class HarnessCenterSupport {
         throw new HarnessAuthorizationException(
                 HarnessAuthorizationException.ERROR_UNAUTHENTICATED,
                 "valid edge node token or Bearer token is required");
+    }
+
+    private String resolveOptionalTenantId(String requestedTenant) {
+        String explicit = trimToNull(requestedTenant);
+        if (explicit != null) {
+            return TenantContext.normalizeTenantId(explicit);
+        }
+        if (!properties.isMultiTenant()) {
+            return TenantContext.normalizeTenantId(
+                    trimOrDefault(properties.getDefaultTenantId(), TenantContext.DEFAULT_TENANT_ID));
+        }
+        return null;
     }
 
     VerifiedAuth authenticateBearer(String bearerToken) {
@@ -493,8 +519,9 @@ final class HarnessCenterSupport {
             return HarnessJson.convert(raw, HarnessSliceUsage.class);
         }
         Map<String, Object> map = (Map<String, Object>) raw;
+        long tokens = firstPositiveLong(map, "tokens", "totalTokens");
         return HarnessSliceUsage.builder()
-                .tokens(asLong(map.get("tokens"), 0L))
+                .tokens(tokens)
                 .costUsd(asDouble(map.get("costUsd"), 0.0d))
                 .toolCalls(asInt(map.get("toolCalls"), 0))
                 .wallTimeMs(asLong(map.get("wallTimeMs"), 0L))

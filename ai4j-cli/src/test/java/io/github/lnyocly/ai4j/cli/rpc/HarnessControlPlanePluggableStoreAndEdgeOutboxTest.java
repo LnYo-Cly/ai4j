@@ -468,8 +468,13 @@ public class HarnessControlPlanePluggableStoreAndEdgeOutboxTest {
             public void handle(HttpExchange exchange) throws IOException {
                 String pv = exchange.getRequestHeaders().getFirst(HarnessControlPlaneProtocol.HEADER_PROTOCOL_VERSION);
                 String ik = exchange.getRequestHeaders().getFirst(HarnessControlPlaneProtocol.HEADER_IDEMPOTENCY_KEY);
+                String authHeader = exchange.getRequestHeaders().getFirst("Authorization");
+                String fleetTokenHeader = exchange.getRequestHeaders().getFirst(HarnessControlPlaneProtocol.HEADER_NODE_TOKEN);
                 Assert.assertEquals("1", pv);
                 Assert.assertNotNull("Idempotency-Key header is required", ik);
+                Assert.assertEquals("Bearer tok-http-1", authHeader);
+                Assert.assertNull("HttpControlPlaneEdgeClient must not unconditionally mirror Bearer into X-Fleet-Token",
+                        fleetTokenHeader);
                 outcomeIdempotencyKeys.add(ik);
 
                 int status = return409OnOutcome.get() ? 409 : 200;
@@ -516,6 +521,93 @@ public class HarnessControlPlanePluggableStoreAndEdgeOutboxTest {
             Assert.assertEquals(Long.valueOf(1L), runner.statusSnapshot().get("fencedCount"));
         } finally {
             server.stop(0);
+        }
+    }
+
+    @Test
+    public void testOutboxPreservesStrictFifoOrderWhenHeadEntryIsInRetryBackoff() throws Exception {
+        Path stateDir = temporaryFolder.newFolder("edge-fifo-backoff").toPath();
+        final AtomicLong fakeClock = new AtomicLong(10_000L);
+        final AtomicBoolean failFirstEntry = new AtomicBoolean(true);
+        final AtomicInteger claimCalls = new AtomicInteger(0);
+        final List<String> deliveredOrder = new CopyOnWriteArrayList<String>();
+
+        FleetEdgeWorkerRunner.EdgeCenterClient client = new FleetEdgeWorkerRunner.EdgeCenterClient() {
+            @Override
+            public boolean ensureReady() {
+                return true;
+            }
+
+            @Override
+            public List<ExecutionRecord> claimExecutions(String nodeId, String workerId, List<String> tags,
+                                                         int maxCount, long leaseDurationMs, int protocolVersion) {
+                claimCalls.incrementAndGet();
+                return Collections.singletonList(ExecutionRecord.builder()
+                        .executionId("exe-fifo-new")
+                        .taskId("task-fifo-new")
+                        .leaseId("lease-fifo-new")
+                        .fencingToken(99L)
+                        .status(ExecutionStatus.RUNNING)
+                        .build());
+            }
+
+            @Override
+            public void heartbeat(String nodeId, String executionId, String leaseId,
+                                  long fencingToken, long leaseDurationMs, int protocolVersion) {
+            }
+
+            @Override
+            public void reportOutcome(String nodeId, String idempotencyKey,
+                                      HarnessExecutionOutcome outcome, int protocolVersion) throws Exception {
+                if ("exe-fifo-1".equals(outcome.getExecutionId()) && failFirstEntry.get()) {
+                    throw new IOException("transient center error on head entry");
+                }
+                deliveredOrder.add(outcome.getExecutionId());
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+
+        try (FleetEdgeWorkerRunner runner = new FleetEdgeWorkerRunner(
+                "http://center.test", "edge-fifo", "Edge FIFO", Collections.<String>emptyList(),
+                100L, 30_000L, 5_000L, 1, stateDir, 500L, 5_000L, client,
+                new FleetEdgeWorkerRunner.CancellableExecutionHandler() {
+                    @Override
+                    public FleetEdgeWorkerRunner.ExecutionOutput execute(
+                            ExecutionRecord execution, FleetEdgeWorkerRunner.ExecutionContext context) {
+                        return new FleetEdgeWorkerRunner.ExecutionOutput("ok", "ok", null);
+                    }
+                },
+                fakeClock::get)) {
+            // Seed seq=1 and seq=2 both initially due at T=10_000L.
+            runner.getOutbox().enqueue("edge-fifo", HarnessExecutionOutcome.builder()
+                    .executionId("exe-fifo-1").leaseId("l1").fencingToken(1L)
+                    .status(ExecutionStatus.SUCCEEDED).outputText("one").build(), fakeClock.get());
+            runner.getOutbox().enqueue("edge-fifo", HarnessExecutionOutcome.builder()
+                    .executionId("exe-fifo-2").leaseId("l2").fencingToken(2L)
+                    .status(ExecutionStatus.SUCCEEDED).outputText("two").build(), fakeClock.get());
+
+            // Tick 1 at T=10_000L: seq=1 fails transiently -> enters backoff until T=10_500L; seq=2 must NOT be sent.
+            Assert.assertEquals(0, runner.pollOnce());
+            Assert.assertTrue("No outcome should be delivered while head entry fails", deliveredOrder.isEmpty());
+            Assert.assertEquals("Must not claim new execution while outbox head failed", 0, claimCalls.get());
+
+            // Tick 2 at T=10_200L: seq=1 is in backoff (10_500L > 10_200L) while seq=2 is due (10_000L <= 10_200L).
+            // Strict FIFO requires holding BOTH seq=2 and any new claim until seq=1 is delivered first!
+            fakeClock.set(10_200L);
+            Assert.assertEquals(0, runner.flushOutboxOnce());
+            Assert.assertEquals(0, runner.pollOnce());
+            Assert.assertTrue("seq=2 must NOT overtake backing-off seq=1", deliveredOrder.isEmpty());
+            Assert.assertEquals("Must NOT claim new execution while seq=1 is in backoff", 0, claimCalls.get());
+
+            // Tick 3 at T=10_500L: center recovers and seq=1 becomes due -> delivers seq=1 THEN seq=2 strictly in FIFO order!
+            failFirstEntry.set(false);
+            fakeClock.set(10_500L);
+            Assert.assertEquals(2, runner.flushOutboxOnce());
+            Assert.assertEquals(java.util.Arrays.asList("exe-fifo-1", "exe-fifo-2"), deliveredOrder);
+            Assert.assertEquals(0, runner.getOutbox().size());
         }
     }
 }

@@ -134,12 +134,8 @@ public class RedisHarnessLeaseNotifier {
             return Collections.emptyList();
         }
         int consumed = rawItems.size();
-        List<String> remaining = client.lrange(queueKey, consumed, -1L);
-        if (remaining == null || remaining.isEmpty()) {
-            client.del(queueKey);
-        } else {
-            client.ltrim(queueKey, consumed, -1L);
-        }
+        // Use atomic LTRIM instead of LRANGE + DEL so concurrent RPUSH wake hints from other JVMs are never wiped.
+        client.ltrim(queueKey, consumed, -1L);
 
         List<WakeSignal> signals = new ArrayList<WakeSignal>(consumed);
         for (String raw : rawItems) {

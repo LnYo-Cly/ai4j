@@ -467,11 +467,17 @@ final class FleetEdgeWorkerRunner implements AutoCloseable {
     }
 
     private OutboxFlushResult flushOutboxInternal() {
-        List<EdgeOutcomeOutbox.OutboxEntry> due = outbox.listDue(clock.getAsLong());
+        long now = clock.getAsLong();
+        List<EdgeOutcomeOutbox.OutboxEntry> pending = outbox.listPending();
         int delivered = 0;
-        for (EdgeOutcomeOutbox.OutboxEntry entry : due) {
+        for (EdgeOutcomeOutbox.OutboxEntry entry : pending) {
             if (protocolUnsupported.get()) {
                 return new OutboxFlushResult(delivered, false);
+            }
+            if (entry.getNextRetryAtEpochMs() > now) {
+                // Head-of-line entry is still in retry backoff; hold later entries and
+                // avoid claiming new executions so strict FIFO delivery ordering is preserved.
+                return new OutboxFlushResult(delivered, true);
             }
             DeliveryOutcome delivery = deliverOutboxEntry(entry);
             if (delivery == DeliveryOutcome.DELIVERED) {

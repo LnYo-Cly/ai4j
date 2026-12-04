@@ -91,9 +91,9 @@ public class HarnessCenterSseHub implements DisposableBean {
             }
         });
 
-        bucket.add(subscriber);
-
-        // Send initial handshake frame or catch-up backlog strictly for this tenant.
+        // Send initial handshake frame or catch-up backlog strictly BEFORE registering in the live
+        // subscriber bucket so concurrent publishEvents calls cannot interleave ahead of catch-up frames.
+        boolean initialDelivered = true;
         if (catchUpEvents != null && !catchUpEvents.isEmpty()) {
             for (HarnessEventRecord event : catchUpEvents) {
                 if (event == null) {
@@ -102,6 +102,7 @@ public class HarnessCenterSseHub implements DisposableBean {
                 Map<String, Object> frame = toEventEnvelope(normTenant, event);
                 if (!deliverToSubscriber(subscriber, normTenant, String.valueOf(event.getSeq()),
                         resolveEventName(event.getEventType()), frame)) {
+                    initialDelivered = false;
                     break;
                 }
             }
@@ -110,7 +111,11 @@ public class HarnessCenterSseHub implements DisposableBean {
             hello.put("tenantId", normTenant);
             hello.put("eventType", "connected");
             hello.put("timestampEpochMs", Long.valueOf(System.currentTimeMillis()));
-            deliverToSubscriber(subscriber, normTenant, null, "connected", hello);
+            initialDelivered = deliverToSubscriber(subscriber, normTenant, null, "connected", hello);
+        }
+
+        if (initialDelivered) {
+            bucket.add(subscriber);
         }
 
         return emitter;

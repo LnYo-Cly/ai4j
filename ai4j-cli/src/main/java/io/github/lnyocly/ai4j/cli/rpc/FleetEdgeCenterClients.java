@@ -438,8 +438,9 @@ final class FleetEdgeCenterClients {
                     .post(RequestBody.create(JSON, json))
                     .header(HarnessControlPlaneProtocol.HEADER_PROTOCOL_VERSION, String.valueOf(protocolVersion));
             if (credentialToken != null && !credentialToken.trim().isEmpty()) {
+                // Send Authorization: Bearer so the Center accepts both onboarded JDBC node tokens
+                // and IdentityProvider Bearer tokens (Sa-Token / OIDC / Local) without forcing X-Fleet-Token-only auth.
                 req.header("Authorization", "Bearer " + credentialToken.trim());
-                req.header(HarnessControlPlaneProtocol.HEADER_NODE_TOKEN, credentialToken.trim());
             }
             if (nodeId != null && !nodeId.trim().isEmpty()) {
                 req.header(HarnessControlPlaneProtocol.HEADER_NODE_ID, nodeId.trim());
