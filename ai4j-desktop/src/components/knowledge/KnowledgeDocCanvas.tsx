@@ -83,6 +83,7 @@ export function KnowledgeDocCanvas({
   const [noteContent, setNoteContent] = useState("")
   const [noteTags, setNoteTags] = useState("")
   const [savingNote, setSavingNote] = useState(false)
+  const [noteError, setNoteError] = useState<string | null>(null)
   const sliceRefs = useRef<Record<string, HTMLDivElement | null>>({})
 
   const writable = canMutateDataset(dataset)
@@ -90,6 +91,7 @@ export function KnowledgeDocCanvas({
 
   useEffect(() => {
     setEditingNote(false)
+    setNoteError(null)
     if (document) {
       setNoteTitle(document.title || document.sourceName || "")
       setNoteContent(document.normalizedContent || "")
@@ -131,6 +133,7 @@ export function KnowledgeDocCanvas({
   const handleSaveNote = async () => {
     if (!noteContent.trim() || savingNote) return
     setSavingNote(true)
+    setNoteError(null)
     try {
       const tags = noteTags
         .split(/[,，]/)
@@ -142,6 +145,8 @@ export function KnowledgeDocCanvas({
         tags,
       })
       setEditingNote(false)
+    } catch (err) {
+      setNoteError(err instanceof Error ? err.message : String(err))
     } finally {
       setSavingNote(false)
     }
@@ -292,8 +297,23 @@ export function KnowledgeDocCanvas({
                   rows={16}
                   className="w-full rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] p-3.5 font-mono text-[12.5px] leading-relaxed text-[var(--ai4j-text-primary)] focus:border-[var(--ai4j-accent)] focus:outline-none"
                 />
+                {noteError && (
+                  <div
+                    role="alert"
+                    className="rounded-xl border border-[var(--ai4j-danger)] bg-[var(--ai4j-danger-soft)] px-3 py-2 text-[12px] text-[var(--ai4j-danger)]"
+                  >
+                    {noteError}
+                  </div>
+                )}
                 <div className="flex items-center justify-end gap-2">
-                  <Button variant="ghost" size="sm" onClick={() => setEditingNote(false)}>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      setNoteError(null)
+                      setEditingNote(false)
+                    }}
+                  >
                     {t("knowledge.actions.cancelEdit")}
                   </Button>
                   <Button

@@ -14,7 +14,63 @@ import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { useImeGuard } from "@/hooks/useImeGuard"
 import { cn } from "@/lib/utils"
-import type { CreateDatasetInput, KnowledgeProgressEvent } from "@/types/knowledge"
+import type {
+  CreateDatasetInput,
+  DatasetView,
+  KnowledgeDocumentSummary,
+  KnowledgeProgressEvent,
+} from "@/types/knowledge"
+
+export type KnowledgeDeleteTarget =
+  | { kind: "dataset"; dataset: DatasetView }
+  | { kind: "document"; dataset: DatasetView; doc: KnowledgeDocumentSummary }
+
+export function KnowledgeDeleteConfirmDialog({
+  target,
+  error,
+  busy,
+  onClose,
+  onConfirm,
+}: {
+  target: KnowledgeDeleteTarget | null
+  error?: string | null
+  busy?: boolean
+  onClose: () => void
+  onConfirm: () => Promise<void>
+}) {
+  const { t } = useTranslation()
+  const isRemote = target?.kind === "dataset" && target.dataset.scope === "REMOTE"
+  const title =
+    target?.kind === "dataset"
+      ? isRemote
+        ? t("knowledge.modals.disconnectRemoteTitle")
+        : t("knowledge.modals.deleteDatasetTitle")
+      : t("knowledge.modals.deleteDocTitle")
+  const description =
+    target?.kind === "dataset"
+      ? isRemote
+        ? t("knowledge.modals.disconnectRemoteDesc", { name: target.dataset.name })
+        : t("knowledge.modals.deleteDatasetDesc", { name: target.dataset.name })
+      : target?.kind === "document"
+        ? t("knowledge.modals.deleteDocDesc", {
+            name: target.doc.title || target.doc.sourceName || target.doc.documentId,
+          })
+        : ""
+  return (
+    <ConfirmDeleteDialog
+      open={target !== null}
+      title={title}
+      description={description}
+      confirmLabel={isRemote ? t("knowledge.actions.disconnectRemoteShort") : undefined}
+      error={error}
+      busy={busy}
+      onOpenChange={(open) => {
+        if (!open) onClose()
+      }}
+      onConfirm={onConfirm}
+    />
+  )
+}
 
 export function ConnectRemoteModal({
   open,
@@ -34,6 +90,7 @@ export function ConnectRemoteModal({
   const [bearerToken, setBearerToken] = useState("")
   const [readOnly, setReadOnly] = useState(true)
   const [submitting, setSubmitting] = useState(false)
+  const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
   useEffect(() => {
     if (open) {
@@ -43,12 +100,14 @@ export function ConnectRemoteModal({
       setAuthEnvVar("")
       setBearerToken("")
       setReadOnly(true)
+      setErrorMsg(null)
     }
   }, [open])
 
   const handleConfirm = async () => {
     if (!name.trim() || !endpointUrl.trim() || submitting) return
     setSubmitting(true)
+    setErrorMsg(null)
     try {
       await onSubmit({
         name: name.trim(),
@@ -64,6 +123,8 @@ export function ConnectRemoteModal({
         remoteBearerToken: bearerToken.trim() || undefined,
       })
       onOpenChange(false)
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err))
     } finally {
       setSubmitting(false)
     }
@@ -151,6 +212,14 @@ export function ConnectRemoteModal({
             </span>
             <Switch checked={readOnly} onCheckedChange={setReadOnly} />
           </label>
+          {errorMsg && (
+            <div
+              role="alert"
+              className="rounded-xl border border-[var(--ai4j-danger)] bg-[var(--ai4j-danger-soft)] px-3 py-2 text-[12px] text-[var(--ai4j-danger)]"
+            >
+              {errorMsg}
+            </div>
+          )}
         </div>
 
         <DialogFooter className="mt-5">
@@ -176,6 +245,8 @@ export function ConfirmDeleteDialog({
   open,
   title,
   description,
+  confirmLabel,
+  error,
   busy,
   onOpenChange,
   onConfirm,
@@ -183,11 +254,30 @@ export function ConfirmDeleteDialog({
   open: boolean
   title: string
   description: string
+  confirmLabel?: string
+  error?: string | null
   busy?: boolean
   onOpenChange: (open: boolean) => void
   onConfirm: () => Promise<void>
 }) {
   const { t } = useTranslation()
+  const [localError, setLocalError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (open) setLocalError(null)
+  }, [open])
+
+  const displayError = error || localError
+
+  const handleConfirm = async () => {
+    setLocalError(null)
+    try {
+      await onConfirm()
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : String(err))
+    }
+  }
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-md">
@@ -198,13 +288,21 @@ export function ConfirmDeleteDialog({
           </DialogTitle>
           <DialogDescription>{description}</DialogDescription>
         </DialogHeader>
+        {displayError && (
+          <div
+            role="alert"
+            className="mt-3 rounded-xl border border-[var(--ai4j-danger)] bg-[var(--ai4j-danger-soft)] px-3 py-2 text-[12px] text-[var(--ai4j-danger)]"
+          >
+            {displayError}
+          </div>
+        )}
         <DialogFooter className="mt-5">
           <Button variant="ghost" size="sm" disabled={busy} onClick={() => onOpenChange(false)}>
             {t("common.cancel")}
           </Button>
-          <Button variant="destructive" size="sm" disabled={busy} onClick={() => void onConfirm()}>
+          <Button variant="destructive" size="sm" disabled={busy} onClick={() => void handleConfirm()}>
             {busy && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-            <span>{t("common.delete")}</span>
+            <span>{confirmLabel || t("common.delete")}</span>
           </Button>
         </DialogFooter>
       </DialogContent>
@@ -217,6 +315,7 @@ export function ConfirmReindexDialog({
   documentCount,
   running,
   progress,
+  error,
   onOpenChange,
   onConfirm,
   onCancelStream,
@@ -225,17 +324,34 @@ export function ConfirmReindexDialog({
   documentCount: number
   running: boolean
   progress: KnowledgeProgressEvent | null
+  error?: string | null
   onOpenChange: (open: boolean) => void
   onConfirm: () => Promise<void>
   onCancelStream: () => void
 }) {
   const { t } = useTranslation()
+  const [localError, setLocalError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (open) setLocalError(null)
+  }, [open])
+
+  const displayError = error || localError
   const pct =
     progress && progress.total > 0
       ? Math.min(100, Math.round((progress.current / progress.total) * 100))
       : running
         ? 15
         : 0
+
+  const handleConfirm = async () => {
+    setLocalError(null)
+    try {
+      await onConfirm()
+    } catch (err) {
+      setLocalError(err instanceof Error ? err.message : String(err))
+    }
+  }
 
   return (
     <Dialog open={open} onOpenChange={(next) => !running && onOpenChange(next)}>
@@ -276,6 +392,15 @@ export function ConfirmReindexDialog({
           </div>
         )}
 
+        {displayError && !running && (
+          <div
+            role="alert"
+            className="mt-3 rounded-xl border border-[var(--ai4j-danger)] bg-[var(--ai4j-danger-soft)] px-3 py-2 text-[12px] text-[var(--ai4j-danger)]"
+          >
+            {displayError}
+          </div>
+        )}
+
         <DialogFooter className="mt-5">
           {running ? (
             <Button variant="destructive" size="sm" onClick={onCancelStream}>
@@ -286,7 +411,7 @@ export function ConfirmReindexDialog({
               <Button variant="ghost" size="sm" onClick={() => onOpenChange(false)}>
                 {t("common.cancel")}
               </Button>
-              <Button variant="primary" size="sm" onClick={() => void onConfirm()}>
+              <Button variant="primary" size="sm" onClick={() => void handleConfirm()}>
                 {t("knowledge.actions.confirmReindex")}
               </Button>
             </>

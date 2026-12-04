@@ -4,6 +4,7 @@ import ReactMarkdown, { defaultUrlTransform } from "react-markdown"
 import remarkGfm from "remark-gfm"
 import { extractDomain, InlineCitationPill, type CitationSource } from "@/components/ai/CitationBlocks"
 import { CitationPeekPopover } from "@/components/ai/CitationPeekPopover"
+import { buildKnowledgeCitationsSignature } from "@/lib/knowledgeCitations"
 import type { KnowledgeCitationItem } from "@/types/knowledge"
 import { GitHubRefPill, useGitHubPreviewContext } from "@/components/ai/GitHubRefCard"
 import { MarkdownTableBlock } from "@/components/ai/MarkdownTableBlock"
@@ -489,7 +490,7 @@ const MarkdownBlockItem = React.memo(
           )
         },
       }),
-      [unterminatedFenceLang, sourcesRef, resolveImageUrlRef, onOpenFileRef, onImageClickRef],
+      [unterminatedFenceLang, kbCitationsKey, sourcesRef, resolveImageUrlRef, onOpenFileRef, onImageClickRef],
     )
 
     return (
@@ -557,8 +558,7 @@ export const MarkdownRenderer = React.memo(
 
     const sourcesKey =
       sourceList.length === 0 ? "0" : `${sourceList.length}:${sourceList[sourceList.length - 1]?.id ?? ""}`
-    const kbCitationsKey =
-      kbList.length === 0 ? "0" : `${kbList.length}:${kbList[kbList.length - 1]?.citationId ?? ""}`
+    const kbCitationsKey = buildKnowledgeCitationsSignature(kbList)
     const defaultRepoKey = defaultRepo?.fullName ?? ""
 
     const blocks = useMemo(() => splitMarkdownBlocks(content, streaming), [content, streaming])
@@ -591,5 +591,6 @@ export const MarkdownRenderer = React.memo(
     prev.className === next.className &&
     Boolean(prev.streaming) === Boolean(next.streaming) &&
     (prev.sources?.length ?? 0) === (next.sources?.length ?? 0) &&
-    (prev.knowledgeCitations?.length ?? 0) === (next.knowledgeCitations?.length ?? 0),
+    buildKnowledgeCitationsSignature(prev.knowledgeCitations) ===
+      buildKnowledgeCitationsSignature(next.knowledgeCitations),
 )

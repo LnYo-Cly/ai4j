@@ -22,19 +22,19 @@ export interface KnowledgeHttpClient {
   request<T>(method: string, path: string, body?: unknown): Promise<T>
   getTarget(): { baseUrl: string; isLocal: boolean }
   getWorkspace(): string | null
-  getDeviceToken(): string
+  getAuthToken(): string
 }
 
 function enc(segment: string): string {
   return encodeURIComponent(segment)
 }
 
-function buildStreamHeaders(client: KnowledgeHttpClient): Record<string, string> {
+export function buildStreamHeaders(client: KnowledgeHttpClient): Record<string, string> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     Accept: "text/event-stream",
   }
-  const token = client.getDeviceToken()
+  const token = client.getAuthToken()
   if (token) headers.Authorization = `Bearer ${token}`
   const ws = client.getWorkspace()
   if (ws) headers["x-ai4j-workspace"] = ws
@@ -312,7 +312,7 @@ export class KnowledgeApiClient {
         : `${baseUrl}/${rawUrl}`
     const params = new URLSearchParams()
     const ws = this.client.getWorkspace()
-    const token = this.client.getDeviceToken()
+    const token = this.client.getAuthToken()
     if (ws) params.set("workspace", ws)
     if (token) params.set("token", token)
     const qs = params.toString()

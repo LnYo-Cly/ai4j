@@ -13,6 +13,7 @@ import {
   RefreshCw,
   StickyNote,
   Trash2,
+  Unlink,
   Upload,
 } from "lucide-react"
 import { useMemo, useRef, useState } from "react"
@@ -393,17 +394,31 @@ export function KnowledgeTreeSidebar({
                                 </button>
                               </Tip>
                             )}
-                            <Tip content={t("knowledge.actions.deleteDataset")}>
+                            <Tip
+                              content={
+                                ds.scope === "REMOTE"
+                                  ? t("knowledge.actions.disconnectRemote")
+                                  : t("knowledge.actions.deleteDataset")
+                              }
+                            >
                               <button
                                 type="button"
-                                aria-label={t("knowledge.actions.deleteDataset")}
+                                aria-label={
+                                  ds.scope === "REMOTE"
+                                    ? t("knowledge.actions.disconnectRemote")
+                                    : t("knowledge.actions.deleteDataset")
+                                }
                                 onClick={(e) => {
                                   e.stopPropagation()
                                   onRequestDeleteDataset(ds)
                                 }}
                                 className="rounded p-1 text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-danger-soft)] hover:text-[var(--ai4j-danger)] cursor-pointer"
                               >
-                                <Trash2 className="h-3 w-3" />
+                                {ds.scope === "REMOTE" ? (
+                                  <Unlink className="h-3 w-3" />
+                                ) : (
+                                  <Trash2 className="h-3 w-3" />
+                                )}
                               </button>
                             </Tip>
                           </div>

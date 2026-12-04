@@ -20,6 +20,8 @@ export {
   ConfirmDeleteDialog,
   ConfirmReindexDialog,
   ConnectRemoteModal,
+  KnowledgeDeleteConfirmDialog,
+  type KnowledgeDeleteTarget,
 } from "@/components/knowledge/KnowledgeConfirmModals"
 
 const PRESET_IDS: RagPresetId[] = ["AUTO_ROUTING", "TECH_DOC", "TABULAR_DATA", "MULTIMODAL_DOC"]
@@ -41,6 +43,7 @@ export function CreateDatasetModal({
   const [preset, setPreset] = useState<RagPresetId>("AUTO_ROUTING")
   const [persistToManifest, setPersistToManifest] = useState(false)
   const [submitting, setSubmitting] = useState(false)
+  const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
   useEffect(() => {
     if (open) {
@@ -49,12 +52,14 @@ export function CreateDatasetModal({
       setScope("PERSONAL")
       setPreset("AUTO_ROUTING")
       setPersistToManifest(false)
+      setErrorMsg(null)
     }
   }, [open])
 
   const handleConfirm = async () => {
     if (!name.trim() || submitting) return
     setSubmitting(true)
+    setErrorMsg(null)
     try {
       await onSubmit({
         name: name.trim(),
@@ -64,6 +69,8 @@ export function CreateDatasetModal({
         persistToManifest: scope === "WORKSPACE" ? persistToManifest : false,
       })
       onOpenChange(false)
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err))
     } finally {
       setSubmitting(false)
     }
@@ -169,6 +176,14 @@ export function CreateDatasetModal({
               <Switch checked={persistToManifest} onCheckedChange={setPersistToManifest} />
             </label>
           )}
+          {errorMsg && (
+            <div
+              role="alert"
+              className="rounded-xl border border-[var(--ai4j-danger)] bg-[var(--ai4j-danger-soft)] px-3 py-2 text-[12px] text-[var(--ai4j-danger)]"
+            >
+              {errorMsg}
+            </div>
+          )}
         </div>
 
         <DialogFooter className="mt-5">
@@ -208,6 +223,7 @@ export function LinkFolderModal({
   const [scope, setScope] = useState<DatasetScope>("WORKSPACE")
   const [autoSync, setAutoSync] = useState(false)
   const [submitting, setSubmitting] = useState(false)
+  const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const canPickNative = canUseNativeFolderPicker({ isLocalTarget })
 
   useEffect(() => {
@@ -216,6 +232,7 @@ export function LinkFolderModal({
       setFolderPath("")
       setScope("WORKSPACE")
       setAutoSync(false)
+      setErrorMsg(null)
     }
   }, [open])
 
@@ -236,6 +253,7 @@ export function LinkFolderModal({
     const resolvedName = name.trim() || inferFolderDisplayName(cleanPath)
     if (!cleanPath || !resolvedName || submitting) return
     setSubmitting(true)
+    setErrorMsg(null)
     try {
       await onSubmit({
         name: resolvedName,
@@ -246,6 +264,8 @@ export function LinkFolderModal({
         autoSync,
       })
       onOpenChange(false)
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err))
     } finally {
       setSubmitting(false)
     }
@@ -324,6 +344,14 @@ export function LinkFolderModal({
             <span>{t("knowledge.modals.autoSyncLabel")}</span>
             <Switch checked={autoSync} onCheckedChange={setAutoSync} />
           </label>
+          {errorMsg && (
+            <div
+              role="alert"
+              className="rounded-xl border border-[var(--ai4j-danger)] bg-[var(--ai4j-danger-soft)] px-3 py-2 text-[12px] text-[var(--ai4j-danger)]"
+            >
+              {errorMsg}
+            </div>
+          )}
         </div>
 
         <DialogFooter className="mt-5">
@@ -360,18 +388,21 @@ export function CreateNoteModal({
   const [tagsText, setTagsText] = useState("")
   const [content, setContent] = useState("")
   const [submitting, setSubmitting] = useState(false)
+  const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
   useEffect(() => {
     if (open) {
       setTitle("")
       setTagsText("")
       setContent("")
+      setErrorMsg(null)
     }
   }, [open])
 
   const handleConfirm = async () => {
     if (!content.trim() || submitting) return
     setSubmitting(true)
+    setErrorMsg(null)
     try {
       const tags = tagsText
         .split(/[,，]/)
@@ -379,6 +410,8 @@ export function CreateNoteModal({
         .filter(Boolean)
       await onSubmit({ title: title.trim() || "Note", content, tags })
       onOpenChange(false)
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err))
     } finally {
       setSubmitting(false)
     }
@@ -423,6 +456,14 @@ export function CreateNoteModal({
             placeholder={t("knowledge.canvas.noteContentPlaceholder")}
             className="w-full resize-y rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] p-3 font-mono text-[12.5px] leading-relaxed text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] focus:border-[var(--ai4j-accent)] focus:outline-none"
           />
+          {errorMsg && (
+            <div
+              role="alert"
+              className="rounded-xl border border-[var(--ai4j-danger)] bg-[var(--ai4j-danger-soft)] px-3 py-2 text-[12px] text-[var(--ai4j-danger)]"
+            >
+              {errorMsg}
+            </div>
+          )}
         </div>
 
         <DialogFooter className="mt-4">

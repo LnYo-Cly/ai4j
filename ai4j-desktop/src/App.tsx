@@ -1162,6 +1162,7 @@ export default function App() {
             setActiveSessionId(startedSessionId)
           }
           const turnId = String(data.turnId || "")
+          if (turnId) knowledge.handleTurnStarted(`${turnId}-a`, startedSessionId)
           const text = String(data.input || "")
           liveStatusSeqRef.current += 1
           setBusy(true)
@@ -1380,6 +1381,7 @@ export default function App() {
         }
         case "turn.completed": {
           const id = `${String(data.turnId || "")}-a`
+          knowledge.handleTurnFinished(id)
           const drained = streamingStore.drainTurn(id)
           const finalOutput = typeof data.output === "string" ? data.output : ""
           const rawUsage =
@@ -1470,6 +1472,7 @@ export default function App() {
         case "turn.failed": {
           const turnId = data.turnId ? String(data.turnId) : ""
           const id = turnId ? `${turnId}-a` : ""
+          knowledge.handleTurnFinished(id || null)
           const drained = id ? new Map([[id, streamingStore.drainTurn(id)]]) : streamingStore.drainAll()
           const msg = String(data.message || "执行失败")
           pendingOptRef.current = null
@@ -1551,8 +1554,8 @@ export default function App() {
         }
         case "knowledge.citations": {
           const payload = data as unknown as KnowledgeCitationsEventPayload
-          const turnId = typeof data.turnId === "string" && data.turnId ? `${data.turnId}-a` : "__latest__"
-          knowledge.recordTurnCitations(turnId, payload)
+          const explicitTurnId = typeof data.turnId === "string" && data.turnId ? `${data.turnId}-a` : null
+          knowledge.recordTurnCitations(payload, explicitTurnId)
           break
         }
         case "deliverable.presented": {
@@ -1657,6 +1660,8 @@ export default function App() {
       config?.provider,
       a2ui.handleA2uiSseEvent,
       knowledge.recordTurnCitations,
+      knowledge.handleTurnStarted,
+      knowledge.handleTurnFinished,
       model,
       sendDesktopNotification,
       showToast,
@@ -4895,9 +4900,15 @@ export default function App() {
               <RagModelsSection
                 value={ragModelsSettings}
                 onSave={async (next) => {
-                  await handleUpdateSettingsSection("ragModels", next as unknown as Record<string, unknown>)
-                  await knowledge.refreshDatasets()
-                  showToast(t("ragModels.savedToast"))
+                  try {
+                    await handleUpdateSettingsSection("ragModels", next as unknown as Record<string, unknown>)
+                    await knowledge.refreshDatasets()
+                    showToast(t("ragModels.savedToast"))
+                  } catch (err) {
+                    const message = err instanceof Error ? err.message : String(err)
+                    showToast(t("ragModels.saveFailed", { message }))
+                    throw err
+                  }
                 }}
               />
             }

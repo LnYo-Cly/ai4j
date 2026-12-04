@@ -409,10 +409,7 @@ export const ChatMessageStream = React.memo(function ChatMessageStream({
                     knowledgeCitations={
                       turn.role === "assistant"
                         ? knowledgeCitationsByTurn?.[turn.id] ||
-                          knowledgeCitationsByTurn?.[rawTurnId] ||
-                          (turn.id === latestCompletedAssistantId || turn.streaming
-                            ? knowledgeCitationsByTurn?.__latest__
-                            : undefined)
+                          knowledgeCitationsByTurn?.[rawTurnId]
                         : undefined
                     }
                     resolveKnowledgeMediaUrl={resolveKnowledgeMediaUrl}

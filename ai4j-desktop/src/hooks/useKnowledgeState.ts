@@ -1,10 +1,18 @@
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { DesktopDaemonClient } from "@/api/client"
 import { createKnowledgeClient } from "@/api/knowledgeClient"
+import {
+  applyKnowledgeCitationsEvent,
+  applyTurnFinished,
+  applyTurnStarted,
+  createCitationState,
+  normalizeCitationSessionKey,
+  syncCitationContext,
+  type KnowledgeCitationState,
+} from "@/lib/knowledgeCitations"
 import type {
   DatasetView,
   KnowledgeCitationFocusTarget,
-  KnowledgeCitationItem,
   KnowledgeCitationsEventPayload,
   SessionMountConfig,
   SessionRetrievalMode,
@@ -34,11 +42,13 @@ export function useKnowledgeState({
   const [loading, setLoading] = useState(false)
   const [sessionMount, setSessionMount] = useState<SessionMountConfig>(EMPTY_MOUNT)
   const [mountSaving, setMountSaving] = useState(false)
-  const [citationsByTurn, setCitationsByTurn] = useState<Record<string, KnowledgeCitationItem[]>>({})
+  const sessionKey = normalizeCitationSessionKey(activeSessionId)
+  const workspaceKey = workspacePath?.trim() || ""
+  const [citationState, setCitationState] = useState<KnowledgeCitationState>(() =>
+    createCitationState(sessionKey, workspaceKey),
+  )
   const [activeCitationTarget, setActiveCitationTarget] =
     useState<KnowledgeCitationFocusTarget | null>(null)
-
-  const sessionKey = activeSessionId?.trim() || "_default"
 
   const refreshDatasets = useCallback(async () => {
     if (!connected) return
@@ -67,6 +77,18 @@ export function useKnowledgeState({
       // ignore if daemon older or restarting
     }
   }, [connected, kbClient, sessionKey])
+
+  const prevCitationCtxRef = useRef({ sessionKey, workspaceKey })
+  useEffect(() => {
+    setCitationState((prev) => syncCitationContext(prev, sessionKey, workspaceKey))
+    if (
+      prevCitationCtxRef.current.sessionKey !== sessionKey ||
+      prevCitationCtxRef.current.workspaceKey !== workspaceKey
+    ) {
+      prevCitationCtxRef.current = { sessionKey, workspaceKey }
+      setActiveCitationTarget(null)
+    }
+  }, [sessionKey, workspaceKey])
 
   useEffect(() => {
     if (!connected) return
@@ -125,25 +147,22 @@ export function useKnowledgeState({
   )
 
   const recordTurnCitations = useCallback(
-    (turnId: string | null | undefined, payload: KnowledgeCitationsEventPayload) => {
-      if (!payload || !Array.isArray(payload.citations) || payload.citations.length === 0) return
-      const key = turnId || "__latest__"
-      setCitationsByTurn((prev) => {
-        const existing = prev[key] || []
-        const byId = new Map<string, KnowledgeCitationItem>()
-        for (const item of existing) {
-          byId.set(item.citationId, item)
-        }
-        for (const item of payload.citations) {
-          if (item && item.citationId) {
-            byId.set(item.citationId, item)
-          }
-        }
-        return { ...prev, [key]: Array.from(byId.values()) }
-      })
+    (payload: KnowledgeCitationsEventPayload, explicitTurnId?: string | null) => {
+      setCitationState((prev) => applyKnowledgeCitationsEvent(prev, payload, explicitTurnId))
     },
     [],
   )
+
+  const handleTurnStarted = useCallback(
+    (assistantTurnId: string, startedSessionId?: string | null) => {
+      setCitationState((prev) => applyTurnStarted(prev, assistantTurnId, startedSessionId))
+    },
+    [],
+  )
+
+  const handleTurnFinished = useCallback((assistantTurnId?: string | null) => {
+    setCitationState((prev) => applyTurnFinished(prev, assistantTurnId))
+  }, [])
 
   const totalDirtyCount = useMemo(
     () => datasets.reduce((sum, ds) => sum + (ds.dirtyCount || 0) + (ds.reindexRequired ? 1 : 0), 0),
@@ -157,7 +176,7 @@ export function useKnowledgeState({
     sessionMount,
     mountSaving,
     totalDirtyCount,
-    citationsByTurn,
+    citationsByTurn: citationState.byTurn,
     activeCitationTarget,
     setActiveCitationTarget,
     refreshDatasets,
@@ -167,5 +186,7 @@ export function useKnowledgeState({
     ensureDatasetMounted,
     setRetrievalMode,
     recordTurnCitations,
+    handleTurnStarted,
+    handleTurnFinished,
   }
 }

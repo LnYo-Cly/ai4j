@@ -9,7 +9,7 @@ import {
   X,
   Zap,
 } from "lucide-react"
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -68,10 +68,16 @@ export function KnowledgePipelineDrawer({
   const [draft, setDraft] = useState<RagPipelineProfile>(
     () => dataset.profile || getPresetDefaultProfile("AUTO_ROUTING"),
   )
+  const draftRef = useRef<RagPipelineProfile>(draft)
+  draftRef.current = draft
   const [builderOpen, setBuilderOpen] = useState(false)
+  const [applyError, setApplyError] = useState<string | null>(null)
 
   useEffect(() => {
-    setDraft(dataset.profile || getPresetDefaultProfile("AUTO_ROUTING"))
+    const next = dataset.profile || getPresetDefaultProfile("AUTO_ROUTING")
+    draftRef.current = next
+    setDraft(next)
+    setApplyError(null)
   }, [dataset.id, dataset.updatedAt])
 
   const baseline = dataset.indexedProfile ?? dataset.profile
@@ -79,32 +85,39 @@ export function KnowledgePipelineDrawer({
   const writable = canMutateDataset(dataset)
 
   const patchDraft = (patch: Partial<RagPipelineProfile>, triggerPreview: boolean) => {
-    setDraft((prev) => {
-      const next = { ...prev, ...patch }
-      if (triggerPreview) {
-        onPreviewChange(next)
-      }
-      return next
-    })
+    const next: RagPipelineProfile = { ...draftRef.current, ...patch }
+    draftRef.current = next
+    setDraft(next)
+    setApplyError(null)
+    if (triggerPreview) {
+      onPreviewChange(next)
+    }
   }
 
   const handleSelectPreset = (presetId: RagPresetId) => {
     const presetProfile = getPresetDefaultProfile(presetId)
     const merged: RagPipelineProfile = {
       ...presetProfile,
-      embeddingModel: draft.embeddingModel,
-      embeddingDimensions: draft.embeddingDimensions,
+      embeddingModel: draftRef.current.embeddingModel,
+      embeddingDimensions: draftRef.current.embeddingDimensions,
     }
+    draftRef.current = merged
     setDraft(merged)
+    setApplyError(null)
     onPreviewChange(merged)
   }
 
   const handleApply = async () => {
     if (!writable || saving) return
+    setApplyError(null)
     if (needsReindex) {
-      onRequestShadowReindex(draft)
-    } else {
-      await onApplyHot(draft)
+      onRequestShadowReindex(draftRef.current)
+      return
+    }
+    try {
+      await onApplyHot(draftRef.current)
+    } catch (err) {
+      setApplyError(err instanceof Error ? err.message : String(err))
     }
   }
 
@@ -407,7 +420,15 @@ export function KnowledgePipelineDrawer({
       </div>
 
       {/* Footer Apply CTA */}
-      <div className="border-t border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] p-3">
+      <div className="space-y-2 border-t border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] p-3">
+        {applyError && (
+          <div
+            role="alert"
+            className="rounded-lg border border-[var(--ai4j-danger)] bg-[var(--ai4j-danger-soft)] px-2.5 py-1.5 text-[11.5px] text-[var(--ai4j-danger)]"
+          >
+            {applyError}
+          </div>
+        )}
         <Button
           variant="primary"
           size="sm"

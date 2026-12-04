@@ -51,6 +51,7 @@ export function RagModelsSection({ value, onSave }: RagModelsSectionProps) {
 
   const [saving, setSaving] = useState(false)
   const [savedFlash, setSavedFlash] = useState(false)
+  const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
   useEffect(() => {
     setEmbProvider(value.embedding.provider || "openai")
@@ -65,12 +66,14 @@ export function RagModelsSection({ value, onSave }: RagModelsSectionProps) {
     setRrBaseUrl(value.reranker.baseUrl)
     setRrApiKeyRef(value.reranker.apiKeyRef)
     setRrApiKey(value.reranker.apiKey)
+    setErrorMsg(null)
   }, [value])
 
   const embeddingConfigured = embModel.trim().length > 0
 
   const handleSave = async () => {
     setSaving(true)
+    setErrorMsg(null)
     try {
       const parsedDim = /^\d+$/.test(embDimensions.trim()) ? Number(embDimensions.trim()) : null
       await onSave({
@@ -93,6 +96,9 @@ export function RagModelsSection({ value, onSave }: RagModelsSectionProps) {
       })
       setSavedFlash(true)
       window.setTimeout(() => setSavedFlash(false), 1800)
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      setErrorMsg(t("ragModels.saveFailed", { message }))
     } finally {
       setSaving(false)
     }
@@ -347,10 +353,20 @@ export function RagModelsSection({ value, onSave }: RagModelsSectionProps) {
         </div>
       </div>
 
+      {errorMsg && (
+        <div
+          role="alert"
+          data-testid="rag-models-error"
+          className="mt-4 rounded-xl border border-[var(--ai4j-danger)] bg-[var(--ai4j-danger-soft)] px-3.5 py-2.5 text-[12px] text-[var(--ai4j-danger)]"
+        >
+          {errorMsg}
+        </div>
+      )}
+
       <div className="mt-4 flex items-center justify-end gap-2">
         <Button variant="primary" size="sm" disabled={saving} onClick={() => void handleSave()}>
           {savedFlash ? <Check className="h-3.5 w-3.5" /> : <Save className="h-3.5 w-3.5" />}
-          <span>{savedFlash ? t("common.copied") : t("ragModels.saveButton")}</span>
+          <span>{savedFlash ? t("ragModels.savedButton") : t("ragModels.saveButton")}</span>
         </Button>
       </div>
     </section>

@@ -2,6 +2,7 @@ import type {
   DatasetView,
   KnowledgeChunkItem,
   KnowledgeDocumentSummary,
+  KnowledgeProgressEvent,
   RagModelsSettings,
   RagPipelineProfile,
   RagPresetId,
@@ -452,4 +453,90 @@ export function getPresetDefaultProfile(preset: RagPresetId): RagPipelineProfile
 
 export function isInlineNoteDocument(doc: { metadata?: Record<string, unknown> } | null | undefined): boolean {
   return doc?.metadata?.sourceKind === "note"
+}
+
+export async function fileToBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => {
+      const res = typeof reader.result === "string" ? reader.result : ""
+      const idx = res.indexOf("base64,")
+      resolve(idx >= 0 ? res.slice(idx + 7) : res)
+    }
+    reader.onerror = () => reject(new Error("Failed to read file"))
+    reader.readAsDataURL(file)
+  })
+}
+
+export function resolveDrawerModeForDataset(
+  current: "none" | "xray" | "pipeline",
+  dataset: DatasetView | null | undefined,
+): "none" | "xray" | "pipeline" {
+  if (dataset?.scope === "REMOTE" && current === "pipeline") {
+    return "xray"
+  }
+  return current
+}
+
+export interface ShadowReindexDeps {
+  updateDataset: (
+    datasetId: string,
+    patch: { preset?: RagPresetId; profile: RagPipelineProfile },
+  ) => Promise<unknown>
+  reindexDatasetStream: (
+    datasetId: string,
+    onProgress: (ev: KnowledgeProgressEvent) => void,
+    signal?: AbortSignal,
+  ) => Promise<unknown>
+  refreshDatasets: () => Promise<void>
+  refreshDocuments: (datasetId: string) => Promise<void>
+  refreshActiveDoc?: () => Promise<void>
+}
+
+export type ShadowReindexOutcome =
+  | { status: "completed" }
+  | { status: "cancelled" }
+  | { status: "failed"; message: string }
+
+/**
+ * Executes a two-step shadow rebuild (`updateDataset` followed by `reindexDatasetStream`).
+ * Guarantees `refreshDatasets()` ALWAYS runs whenever `updateDataset` succeeded even if
+ * the stream is cancelled or fails, so `reindexRequired = true` stays synchronized in UI.
+ */
+export async function executeShadowReindex(
+  deps: ShadowReindexDeps,
+  datasetId: string,
+  profile: RagPipelineProfile,
+  onProgress: (ev: KnowledgeProgressEvent) => void,
+  signal?: AbortSignal,
+): Promise<ShadowReindexOutcome> {
+  let profileUpdated = false
+  try {
+    await deps.updateDataset(datasetId, {
+      preset: profile.preset ?? undefined,
+      profile,
+    })
+    profileUpdated = true
+    await deps.reindexDatasetStream(datasetId, onProgress, signal)
+    await deps.refreshDatasets()
+    await deps.refreshDocuments(datasetId)
+    if (deps.refreshActiveDoc) {
+      await deps.refreshActiveDoc()
+    }
+    return { status: "completed" }
+  } catch (err) {
+    if (profileUpdated) {
+      await deps.refreshDatasets().catch(() => {})
+    }
+    const isAbort =
+      Boolean(signal?.aborted) ||
+      (typeof err === "object" && err !== null && (err as { name?: string }).name === "AbortError")
+    if (isAbort) {
+      return { status: "cancelled" }
+    }
+    return {
+      status: "failed",
+      message: err instanceof Error ? err.message : String(err),
+    }
+  }
 }

@@ -4,18 +4,24 @@ import type { KnowledgeApiClient } from "@/api/knowledgeClient"
 import { KnowledgeDocCanvas, type DocCanvasTab } from "@/components/knowledge/KnowledgeDocCanvas"
 import { KnowledgeHeaderBar, type RightDrawerMode } from "@/components/knowledge/KnowledgeHeaderBar"
 import {
-  ConfirmDeleteDialog,
   ConfirmReindexDialog,
   ConnectRemoteModal,
   CreateDatasetModal,
   CreateNoteModal,
+  KnowledgeDeleteConfirmDialog,
   LinkFolderModal,
+  type KnowledgeDeleteTarget,
 } from "@/components/knowledge/KnowledgeModals"
 import { KnowledgePipelineDrawer } from "@/components/knowledge/KnowledgePipelineDrawer"
 import { KnowledgeTreeSidebar } from "@/components/knowledge/KnowledgeTreeSidebar"
 import { KnowledgeXRayDrawer } from "@/components/knowledge/KnowledgeXRayDrawer"
 import { ResizeHandle, useResizablePane } from "@/components/ui/resize-handle"
-import { canMutateDataset } from "@/lib/knowledgeUtils"
+import {
+  canMutateDataset,
+  executeShadowReindex,
+  fileToBase64,
+  resolveDrawerModeForDataset,
+} from "@/lib/knowledgeUtils"
 import type {
   ChunkPreviewResponse,
   CreateDatasetInput,
@@ -39,19 +45,6 @@ export interface KnowledgeViewProps {
   onToggleMountDataset: (datasetId: string) => Promise<void>
   onToast: (msg: string) => void
   onZoomImage?: (img: { src: string; name: string }) => void
-}
-
-async function fileToBase64(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => {
-      const res = typeof reader.result === "string" ? reader.result : ""
-      const idx = res.indexOf("base64,")
-      resolve(idx >= 0 ? res.slice(idx + 7) : res)
-    }
-    reader.onerror = () => reject(new Error("Failed to read file"))
-    reader.readAsDataURL(file)
-  })
 }
 
 export function KnowledgeView({
@@ -100,6 +93,8 @@ export function KnowledgeView({
   )
   const [reindexing, setReindexing] = useState(false)
   const [reindexProgress, setReindexProgress] = useState<KnowledgeProgressEvent | null>(null)
+  const [reindexError, setReindexError] = useState<string | null>(null)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
   const reindexAbortRef = useRef<AbortController | null>(null)
 
   // Modals
@@ -107,11 +102,7 @@ export function KnowledgeView({
   const [linkFolderOpen, setLinkFolderOpen] = useState(false)
   const [connectRemoteOpen, setConnectRemoteOpen] = useState(false)
   const [noteDatasetId, setNoteDatasetId] = useState<string | null>(null)
-  const [deleteTarget, setDeleteTarget] = useState<
-    | { kind: "dataset"; dataset: DatasetView }
-    | { kind: "document"; dataset: DatasetView; doc: KnowledgeDocumentSummary }
-    | null
-  >(null)
+  const [deleteTarget, setDeleteTarget] = useState<KnowledgeDeleteTarget | null>(null)
   const [deleting, setDeleting] = useState(false)
   const hiddenUploadRef = useRef<HTMLInputElement | null>(null)
 
@@ -130,6 +121,10 @@ export function KnowledgeView({
       setActiveDatasetId(datasets[0].id)
     }
   }, [activeDatasetId, datasets])
+
+  useEffect(() => {
+    setRightDrawer((prev) => resolveDrawerModeForDataset(prev, activeDataset))
+  }, [activeDataset])
 
   const loadDocuments = useCallback(
     async (datasetId: string) => {
@@ -183,11 +178,16 @@ export function KnowledgeView({
   }, [activeDatasetId, activeDocumentId, activeDataset?.scope, kbClient])
 
   const handleCreateDataset = async (input: CreateDatasetInput) => {
-    const created = await kbClient.createDataset(input)
-    await onRefreshDatasets()
-    setActiveDatasetId(created.id)
-    if (created.linkedFolderPath && canMutateDataset(created)) {
-      void handleSyncDataset(created.id)
+    try {
+      const created = await kbClient.createDataset(input)
+      await onRefreshDatasets()
+      setActiveDatasetId(created.id)
+      if (created.linkedFolderPath && canMutateDataset(created)) {
+        void handleSyncDataset(created.id)
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : String(err))
+      throw err
     }
   }
 
@@ -231,24 +231,35 @@ export function KnowledgeView({
 
   const handleCreateNote = async (payload: { title: string; content: string; tags: string[] }) => {
     if (!noteDatasetId) return
-    await kbClient.createInlineNote(noteDatasetId, payload)
-    await onRefreshDatasets()
-    await loadDocuments(noteDatasetId)
-    onToast(t("knowledge.canvas.noteSaved"))
+    try {
+      await kbClient.createInlineNote(noteDatasetId, payload)
+      await onRefreshDatasets()
+      await loadDocuments(noteDatasetId)
+      onToast(t("knowledge.canvas.noteSaved"))
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : String(err))
+      throw err
+    }
   }
 
   const handleSaveInlineNote = async (payload: { title: string; content: string; tags: string[] }) => {
     if (!activeDatasetId || !activeDocumentId) return
-    await kbClient.updateInlineNote(activeDatasetId, activeDocumentId, payload)
-    const detail = await kbClient.getDocumentDetail(activeDatasetId, activeDocumentId)
-    setActiveDocDetail(detail)
-    await loadDocuments(activeDatasetId)
-    onToast(t("knowledge.canvas.noteSaved"))
+    try {
+      await kbClient.updateInlineNote(activeDatasetId, activeDocumentId, payload)
+      const detail = await kbClient.getDocumentDetail(activeDatasetId, activeDocumentId)
+      setActiveDocDetail(detail)
+      await loadDocuments(activeDatasetId)
+      onToast(t("knowledge.canvas.noteSaved"))
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : String(err))
+      throw err
+    }
   }
 
   const handleConfirmDelete = async () => {
     if (!deleteTarget) return
     setDeleting(true)
+    setDeleteError(null)
     try {
       if (deleteTarget.kind === "dataset") {
         await kbClient.deleteDataset(deleteTarget.dataset.id)
@@ -269,7 +280,9 @@ export function KnowledgeView({
       }
       setDeleteTarget(null)
     } catch (err) {
-      onToast(err instanceof Error ? err.message : String(err))
+      const msg = err instanceof Error ? err.message : String(err)
+      setDeleteError(msg)
+      onToast(msg)
     } finally {
       setDeleting(false)
     }
@@ -286,8 +299,8 @@ export function KnowledgeView({
         profile: draft,
       })
       setLivePreview(preview)
-    } catch {
-      // keep previous preview
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : String(err))
     } finally {
       setPreviewLoading(false)
     }
@@ -303,6 +316,7 @@ export function KnowledgeView({
       onToast(t("knowledge.pipeline.hotAppliedToast"))
     } catch (err) {
       onToast(err instanceof Error ? err.message : String(err))
+      throw err
     } finally {
       setSavingPipeline(false)
     }
@@ -312,25 +326,38 @@ export function KnowledgeView({
     if (!activeDatasetId || !pendingReindexProfile) return
     setReindexing(true)
     setReindexProgress(null)
+    setReindexError(null)
     const ctrl = new AbortController()
     reindexAbortRef.current = ctrl
     try {
-      await kbClient.updateDataset(activeDatasetId, {
-        preset: pendingReindexProfile.preset ?? undefined,
-        profile: pendingReindexProfile,
-      })
-      await kbClient.reindexDatasetStream(activeDatasetId, (ev) => setReindexProgress(ev), ctrl.signal)
-      await onRefreshDatasets()
-      await loadDocuments(activeDatasetId)
-      if (activeDocumentId) {
-        const refreshed = await kbClient.getDocumentDetail(activeDatasetId, activeDocumentId)
-        setActiveDocDetail(refreshed)
-      }
-      setLivePreview(null)
-      setPendingReindexProfile(null)
-    } catch (err) {
-      if ((err as { name?: string })?.name !== "AbortError") {
-        onToast(err instanceof Error ? err.message : String(err))
+      const outcome = await executeShadowReindex(
+        {
+          updateDataset: (id, patch) => kbClient.updateDataset(id, patch),
+          reindexDatasetStream: (id, onProg, sig) => kbClient.reindexDatasetStream(id, onProg, sig),
+          refreshDatasets: onRefreshDatasets,
+          refreshDocuments: loadDocuments,
+          refreshActiveDoc: activeDocumentId
+            ? async () => {
+                const refreshed = await kbClient.getDocumentDetail(activeDatasetId, activeDocumentId)
+                setActiveDocDetail(refreshed)
+              }
+            : undefined,
+        },
+        activeDatasetId,
+        pendingReindexProfile,
+        (ev) => setReindexProgress(ev),
+        ctrl.signal,
+      )
+      if (outcome.status === "completed") {
+        setLivePreview(null)
+        setPendingReindexProfile(null)
+      } else if (outcome.status === "cancelled") {
+        const msg = t("knowledge.modals.reindexCancelled")
+        setReindexError(msg)
+        onToast(msg)
+      } else {
+        setReindexError(outcome.message)
+        onToast(outcome.message)
       }
     } finally {
       setReindexing(false)
@@ -399,7 +426,10 @@ export function KnowledgeView({
         syncingDatasetId={syncingDatasetId}
         syncProgress={syncProgress}
         onToggleMount={(id) => void onToggleMountDataset(id)}
-        onRequestReindex={(ds) => setPendingReindexProfile(ds.profile)}
+        onRequestReindex={(ds) => {
+          setReindexError(null)
+          setPendingReindexProfile(ds.profile)
+        }}
         onToggleDrawer={(target) => setRightDrawer((prev) => (prev === target ? "none" : target))}
       />
 
@@ -426,10 +456,14 @@ export function KnowledgeView({
           onOpenConnectRemote={() => setConnectRemoteOpen(true)}
           onUploadFiles={(dsId, files) => void handleUploadFiles(dsId, files)}
           onSyncDataset={(dsId) => void handleSyncDataset(dsId)}
-          onRequestDeleteDataset={(ds) => setDeleteTarget({ kind: "dataset", dataset: ds })}
-          onRequestDeleteDocument={(ds, doc) =>
+          onRequestDeleteDataset={(ds) => {
+            setDeleteError(null)
+            setDeleteTarget({ kind: "dataset", dataset: ds })
+          }}
+          onRequestDeleteDocument={(ds, doc) => {
+            setDeleteError(null)
             setDeleteTarget({ kind: "document", dataset: ds, doc })
-          }
+          }}
         />
 
         <ResizeHandle
@@ -484,7 +518,7 @@ export function KnowledgeView({
                 onSelectHit={handleSelectHit}
                 onClose={() => setRightDrawer("none")}
               />
-            ) : activeDataset ? (
+            ) : activeDataset && activeDataset.scope !== "REMOTE" ? (
               <KnowledgePipelineDrawer
                 width={drawerPane.size}
                 dataset={activeDataset}
@@ -492,7 +526,10 @@ export function KnowledgeView({
                 saving={savingPipeline}
                 onPreviewChange={(draft) => void handlePreviewPipeline(draft)}
                 onApplyHot={handleApplyHotProfile}
-                onRequestShadowReindex={(draft) => setPendingReindexProfile(draft)}
+                onRequestShadowReindex={(draft) => {
+                  setReindexError(null)
+                  setPendingReindexProfile(draft)
+                }}
                 onClose={() => setRightDrawer("none")}
               />
             ) : null}
@@ -522,27 +559,14 @@ export function KnowledgeView({
         onOpenChange={setConnectRemoteOpen}
         onSubmit={handleCreateDataset}
       />
-      <ConfirmDeleteDialog
-        open={deleteTarget !== null}
-        title={
-          deleteTarget?.kind === "dataset"
-            ? t("knowledge.modals.deleteDatasetTitle")
-            : t("knowledge.modals.deleteDocTitle")
-        }
-        description={
-          deleteTarget?.kind === "dataset"
-            ? t("knowledge.modals.deleteDatasetDesc", { name: deleteTarget.dataset.name })
-            : deleteTarget?.kind === "document"
-              ? t("knowledge.modals.deleteDocDesc", {
-                  name:
-                    deleteTarget.doc.title ||
-                    deleteTarget.doc.sourceName ||
-                    deleteTarget.doc.documentId,
-                })
-              : ""
-        }
+      <KnowledgeDeleteConfirmDialog
+        target={deleteTarget}
+        error={deleteError}
         busy={deleting}
-        onOpenChange={(open) => !open && setDeleteTarget(null)}
+        onClose={() => {
+          setDeleteTarget(null)
+          setDeleteError(null)
+        }}
         onConfirm={handleConfirmDelete}
       />
       <ConfirmReindexDialog
@@ -550,7 +574,13 @@ export function KnowledgeView({
         documentCount={activeDataset?.documentCount ?? 0}
         running={reindexing}
         progress={reindexProgress}
-        onOpenChange={(open) => !open && setPendingReindexProfile(null)}
+        error={reindexError}
+        onOpenChange={(open) => {
+          if (!open) {
+            setPendingReindexProfile(null)
+            setReindexError(null)
+          }
+        }}
         onConfirm={handleConfirmShadowReindex}
         onCancelStream={() => reindexAbortRef.current?.abort()}
       />
