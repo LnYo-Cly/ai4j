@@ -10,6 +10,7 @@ import {
   type InlineTokenKind,
 } from "@/components/ai/inlineTokenDom"
 import { useImeGuard } from "@/hooks/useImeGuard"
+import { matchHashKnowledgeTrigger } from "@/lib/knowledgeUtils"
 import { cn } from "@/lib/utils"
 import type { QuotedSnippet } from "@/types"
 
@@ -32,9 +33,9 @@ export interface InlineTokenComposerHandle {
   focus: (atEnd?: boolean) => void
   clear: () => void
   setPlainText: (text: string, caretPos?: "start" | "end") => void
-  insertTokenAtCaret: (token: InlineTokenData, replaceTrigger?: "/" | "@") => void
+  insertTokenAtCaret: (token: InlineTokenData, replaceTrigger?: "/" | "@" | "#") => void
   insertQuoteToken: (quote: QuotedSnippet) => void
-  removeTriggerBeforeCaret: (trigger: "/" | "@") => void
+  removeTriggerBeforeCaret: (trigger: "/" | "@" | "#") => void
   getSnapshot: () => InlineComposerSnapshot
   isCaretOnFirstLine: () => boolean
   isCaretOnLastLine: () => boolean
@@ -211,7 +212,7 @@ export const InlineTokenComposer = forwardRef<InlineTokenComposerHandle, InlineT
     }, [])
 
     const findActiveTriggerRange = useCallback(
-      (trigger: "/" | "@"): { node: Text; start: number; end: number } | null => {
+      (trigger: "/" | "@" | "#"): { node: Text; start: number; end: number } | null => {
         const editor = editorRef.current
         if (!editor) return null
         const sel = window.getSelection()
@@ -220,15 +221,24 @@ export const InlineTokenComposer = forwardRef<InlineTokenComposerHandle, InlineT
             ? sel.getRangeAt(0)
             : lastRangeRef.current
 
-        const pattern = trigger === "/" ? /(?:^|[\s\u00A0])(\/[^\s\u00A0/]*)$/ : /(?:^|[\s\u00A0])(@[^\s\u00A0@]*)$/
+        const matchInText = (text: string): { start: number; end: number } | null => {
+          if (trigger === "#") {
+            const hm = matchHashKnowledgeTrigger(text)
+            return hm ? { start: hm.start, end: hm.end } : null
+          }
+          const pattern =
+            trigger === "/" ? /(?:^|[\s\u00A0])(\/[^\s\u00A0/]*)$/ : /(?:^|[\s\u00A0])(@[^\s\u00A0@]*)$/
+          const m = pattern.exec(text)
+          if (!m) return null
+          return { start: m.index + m[0].length - m[1].length, end: text.length }
+        }
 
         if (range && range.startContainer.nodeType === Node.TEXT_NODE && editor.contains(range.startContainer)) {
           const textNode = range.startContainer as Text
           const before = (textNode.textContent || "").slice(0, range.startOffset)
-          const m = pattern.exec(before)
-          if (m) {
-            const start = m.index + m[0].length - m[1].length
-            return { node: textNode, start, end: range.startOffset }
+          const hit = matchInText(before)
+          if (hit) {
+            return { node: textNode, start: hit.start, end: range.startOffset }
           }
         }
         // Fallback: check last text node inside editor
@@ -237,10 +247,9 @@ export const InlineTokenComposer = forwardRef<InlineTokenComposerHandle, InlineT
           if (child.nodeType === Node.TEXT_NODE) {
             const textNode = child as Text
             const content = textNode.textContent || ""
-            const m = pattern.exec(content)
-            if (m) {
-              const start = m.index + m[0].length - m[1].length
-              return { node: textNode, start, end: content.length }
+            const hit = matchInText(content)
+            if (hit) {
+              return { node: textNode, start: hit.start, end: content.length }
             }
           }
         }
@@ -289,7 +298,7 @@ export const InlineTokenComposer = forwardRef<InlineTokenComposerHandle, InlineT
           lastRangeRef.current = range.cloneRange()
           emitSnapshot()
         },
-        insertTokenAtCaret(token: InlineTokenData, replaceTrigger?: "/" | "@") {
+        insertTokenAtCaret(token: InlineTokenData, replaceTrigger?: "/" | "@" | "#") {
           const editor = editorRef.current
           if (!editor) return
 
@@ -402,7 +411,7 @@ export const InlineTokenComposer = forwardRef<InlineTokenComposerHandle, InlineT
           placeCaretAfterNode(trailingSpace)
           emitSnapshot()
         },
-        removeTriggerBeforeCaret(trigger: "/" | "@") {
+        removeTriggerBeforeCaret(trigger: "/" | "@" | "#") {
           const hit = findActiveTriggerRange(trigger)
           if (!hit) return
           hit.node.deleteData(hit.start, hit.end - hit.start)

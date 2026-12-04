@@ -1,4 +1,4 @@
-export type InlineTokenKind = "skill" | "mcp" | "file" | "quote"
+export type InlineTokenKind = "skill" | "mcp" | "file" | "quote" | "knowledge"
 
 export interface InlineTokenData {
   id: string
@@ -34,6 +34,9 @@ function createSvgIcon(kind: InlineTokenKind): SVGSVGElement {
   } else if (kind === "mcp") {
     svg.innerHTML =
       '<rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/>'
+  } else if (kind === "knowledge") {
+    svg.innerHTML =
+      '<path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/>'
   } else {
     svg.innerHTML =
       '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/>'
@@ -96,6 +99,15 @@ export function buildInlineTokenElement(token: InlineTokenData): HTMLSpanElement
     icon.setAttribute("class", "text-violet-600 dark:text-violet-300")
     const textEl = document.createElement("span")
     textEl.textContent = token.label
+    textEl.className = "truncate"
+    span.appendChild(icon)
+    span.appendChild(textEl)
+  } else if (token.kind === "knowledge") {
+    span.className =
+      "group/tok mx-0.5 inline-flex max-w-[240px] items-center gap-1 align-baseline rounded-md border border-[var(--ai4j-border-default)] bg-[var(--ai4j-accent-soft)] px-1.5 py-[1px] text-[12.5px] font-medium text-[var(--ai4j-accent)] transition-colors select-none"
+    const icon = createSvgIcon("knowledge")
+    const textEl = document.createElement("span")
+    textEl.textContent = `#${token.label}`
     textEl.className = "truncate"
     span.appendChild(icon)
     span.appendChild(textEl)

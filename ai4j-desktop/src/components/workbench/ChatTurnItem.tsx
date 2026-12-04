@@ -33,6 +33,7 @@ import type {
   ExternalAppTarget,
   SkillItem,
 } from "@/types"
+import type { KnowledgeCitationItem } from "@/types/knowledge"
 
 export interface ChatTurnItemProps {
   turn: ChatTurn
@@ -78,6 +79,9 @@ export interface ChatTurnItemProps {
   onPreviewDeliverable: (item: DeliverableItem) => void
   a2uiSurfaces?: A2uiSurfaceState[]
   a2uiCallbacks?: A2uiTurnCallbacks
+  knowledgeCitations?: KnowledgeCitationItem[]
+  resolveKnowledgeMediaUrl?: (url: string) => string
+  onOpenKnowledgeCitation?: (citation: KnowledgeCitationItem, all: KnowledgeCitationItem[]) => void
 }
 
 function buildOrderedTimeline(
@@ -181,6 +185,9 @@ export const ChatTurnItem = React.memo(function ChatTurnItem({
   onPreviewDeliverable,
   a2uiSurfaces,
   a2uiCallbacks,
+  knowledgeCitations,
+  resolveKnowledgeMediaUrl,
+  onOpenKnowledgeCitation,
 }: ChatTurnItemProps) {
   const liveOverlay = useStreamingTurnOverlay(
     streamingStore,
@@ -254,6 +261,9 @@ export const ChatTurnItem = React.memo(function ChatTurnItem({
         orderedTimeline={orderedTimeline}
         turnStreaming={effectiveTurn.streaming}
         turnSources={turnSources}
+        knowledgeCitations={knowledgeCitations}
+        resolveKnowledgeMediaUrl={resolveKnowledgeMediaUrl}
+        onOpenKnowledgeCitation={onOpenKnowledgeCitation}
         chatProcessMode={chatProcessMode}
         slotRegistry={slotRegistry}
         sharedSlotProps={sharedSlotProps}

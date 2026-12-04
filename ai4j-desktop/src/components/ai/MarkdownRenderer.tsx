@@ -2,11 +2,9 @@ import { Check, Copy, WrapText } from "lucide-react"
 import React, { useMemo, useRef, useState } from "react"
 import ReactMarkdown, { defaultUrlTransform } from "react-markdown"
 import remarkGfm from "remark-gfm"
-import {
-  extractDomain,
-  InlineCitationPill,
-  type CitationSource,
-} from "@/components/ai/CitationBlocks"
+import { extractDomain, InlineCitationPill, type CitationSource } from "@/components/ai/CitationBlocks"
+import { CitationPeekPopover } from "@/components/ai/CitationPeekPopover"
+import type { KnowledgeCitationItem } from "@/types/knowledge"
 import { GitHubRefPill, useGitHubPreviewContext } from "@/components/ai/GitHubRefCard"
 import { MarkdownTableBlock } from "@/components/ai/MarkdownTableBlock"
 import { MermaidDiagramBlock } from "@/components/ai/MermaidDiagramBlock"
@@ -153,6 +151,7 @@ function preprocessProseMarkdown(
   markdown: string,
   maxSourceIndex: number,
   defaultRepo?: GitHubWorkspaceRepo | null,
+  kbCitationIds?: Set<string>,
 ): string {
   if (!markdown) return markdown
   const segments = markdown.split(/(```[\s\S]*?```|~~~[\s\S]*?~~~|`[^`\n]+`)/g)
@@ -163,6 +162,22 @@ function preprocessProseMarkdown(
         /(?<!\\)==([^\n=](?:[^\n]*?[^\n=])?)==/g,
         (_m, inner: string) => `[${inner}](mark://amber)`,
       )
+      if (kbCitationIds && kbCitationIds.size > 0) {
+        out = out.replace(
+          /(?<!\\)(?<!\])((?:\[\s*S\d+(?:\s*,\s*S\d+)*\s*\])+)(?!\s*[\(:])/gi,
+          (fullMatch) => {
+            const ids: string[] = []
+            const idRegex = /S\d+/gi
+            let nm: RegExpExecArray | null
+            while ((nm = idRegex.exec(fullMatch)) !== null) {
+              const cid = nm[0].toUpperCase()
+              if (kbCitationIds.has(cid) && !ids.includes(cid)) ids.push(cid)
+            }
+            if (ids.length === 0) return fullMatch
+            return `[kbcite:${ids.join(",")}](kbcite://${ids.join(",")})`
+          },
+        )
+      }
       if (maxSourceIndex > 0) {
         out = out.replace(
           /(?<!\\)(?<!\])((?:\[\s*\d+(?:\s*,\s*\d+)*\s*\])+)(?!\s*[\(:])/g,
@@ -202,16 +217,16 @@ interface MarkdownBlockItemProps {
   raw: string
   isStreamingTail: boolean
   sourcesKey: string
+  kbCitationsKey: string
   defaultRepoKey: string
   sourcesRef: React.RefObject<CitationSource[]>
+  kbCitationsRef: React.RefObject<KnowledgeCitationItem[]>
   defaultRepoRef: React.RefObject<GitHubWorkspaceRepo | null | undefined>
   resolveImageUrlRef: React.RefObject<((src: string) => string) | undefined>
-  onOpenFileRef: React.RefObject<
-    ((path: string, opts?: { startLine?: number; endLine?: number; preferDownload?: boolean }) => void) | undefined
-  >
-  onImageClickRef: React.RefObject<
-    ((info: { src: string; name: string; path?: string }) => void) | undefined
-  >
+  resolveKbMediaUrlRef: React.RefObject<((src: string) => string) | undefined>
+  onOpenKbCitationRef: React.RefObject<((c: KnowledgeCitationItem, all: KnowledgeCitationItem[]) => void) | undefined>
+  onOpenFileRef: React.RefObject<((path: string, opts?: { startLine?: number; endLine?: number; preferDownload?: boolean }) => void) | undefined>
+  onImageClickRef: React.RefObject<((info: { src: string; name: string; path?: string }) => void) | undefined>
 }
 
 const MarkdownBlockItem = React.memo(
@@ -219,10 +234,14 @@ const MarkdownBlockItem = React.memo(
     raw,
     isStreamingTail,
     sourcesKey,
+    kbCitationsKey,
     defaultRepoKey,
     sourcesRef,
+    kbCitationsRef,
     defaultRepoRef,
     resolveImageUrlRef,
+    resolveKbMediaUrlRef,
+    onOpenKbCitationRef,
     onOpenFileRef,
     onImageClickRef,
   }: MarkdownBlockItemProps) {
@@ -235,12 +254,13 @@ const MarkdownBlockItem = React.memo(
     )
 
     const sourceList = sourcesRef.current
+    const kbList = kbCitationsRef.current
     const defaultRepo = defaultRepoRef.current
 
-    const processedContent = useMemo(
-      () => preprocessProseMarkdown(stabilized.content, sourceList.length, defaultRepo),
-      [stabilized.content, sourcesKey, defaultRepoKey],
-    )
+    const processedContent = useMemo(() => {
+      const kbIds = kbList.length > 0 ? new Set(kbList.map((c) => c.citationId.toUpperCase())) : undefined
+      return preprocessProseMarkdown(stabilized.content, sourceList.length, defaultRepo, kbIds)
+    }, [stabilized.content, sourcesKey, kbCitationsKey, defaultRepoKey])
 
     const unterminatedFenceLang = stabilized.unterminatedFenceLang
 
@@ -264,6 +284,23 @@ const MarkdownBlockItem = React.memo(
           const rawHref = typeof href === "string" ? href.trim() : ""
           if (rawHref.startsWith("mark://")) {
             return <Marker variant="amber">{children}</Marker>
+          }
+          if (rawHref.startsWith("kbcite://")) {
+            const ids = rawHref.slice(9).split(",").map((s) => s.trim().toUpperCase()).filter(Boolean)
+            const matched = ids
+              .map((id) => kbCitationsRef.current.find((c) => c.citationId.toUpperCase() === id))
+              .filter((c): c is KnowledgeCitationItem => Boolean(c))
+            if (matched.length > 0) {
+              return (
+                <CitationPeekPopover
+                  citations={matched}
+                  resolveMediaUrl={(u) => resolveKbMediaUrlRef.current?.(u) ?? u}
+                  onOpenCitation={(c, all) => onOpenKbCitationRef.current?.(c, all)}
+                  onZoomImage={(img) => onImageClickRef.current?.(img)}
+                />
+              )
+            }
+            return <span>[{ids.join(", ")}]</span>
           }
           if (rawHref.startsWith("cite://")) {
             const indices = rawHref
@@ -469,6 +506,7 @@ const MarkdownBlockItem = React.memo(
     prev.raw === next.raw &&
     prev.isStreamingTail === next.isStreamingTail &&
     prev.sourcesKey === next.sourcesKey &&
+    prev.kbCitationsKey === next.kbCitationsKey &&
     prev.defaultRepoKey === next.defaultRepoKey,
 )
 
@@ -477,16 +515,22 @@ export const MarkdownRenderer = React.memo(
     content,
     className,
     sources,
+    knowledgeCitations,
     streaming = false,
     resolveImageUrl,
+    resolveKnowledgeMediaUrl,
+    onOpenKnowledgeCitation,
     onImageClick,
     onOpenFile,
   }: {
     content: string
     className?: string
     sources?: CitationSource[]
+    knowledgeCitations?: KnowledgeCitationItem[]
     streaming?: boolean
     resolveImageUrl?: (src: string) => string
+    resolveKnowledgeMediaUrl?: (src: string) => string
+    onOpenKnowledgeCitation?: (citation: KnowledgeCitationItem, all: KnowledgeCitationItem[]) => void
     onImageClick?: (info: { src: string; name: string; path?: string }) => void
     onOpenFile?: (path: string, opts?: { startLine?: number; endLine?: number; preferDownload?: boolean }) => void
   }) {
@@ -496,24 +540,28 @@ export const MarkdownRenderer = React.memo(
     onImageClickRef.current = onImageClick
     const resolveImageUrlRef = useRef(resolveImageUrl)
     resolveImageUrlRef.current = resolveImageUrl
+    const resolveKbMediaUrlRef = useRef(resolveKnowledgeMediaUrl)
+    resolveKbMediaUrlRef.current = resolveKnowledgeMediaUrl
+    const onOpenKbCitationRef = useRef(onOpenKnowledgeCitation)
+    onOpenKbCitationRef.current = onOpenKnowledgeCitation
 
     const { defaultRepo } = useGitHubPreviewContext()
     const sourceList = sources || []
     const sourcesRef = useRef<CitationSource[]>(sourceList)
     sourcesRef.current = sourceList
+    const kbList = knowledgeCitations || []
+    const kbCitationsRef = useRef<KnowledgeCitationItem[]>(kbList)
+    kbCitationsRef.current = kbList
     const defaultRepoRef = useRef<GitHubWorkspaceRepo | null | undefined>(defaultRepo)
     defaultRepoRef.current = defaultRepo
 
     const sourcesKey =
-      sourceList.length === 0
-        ? "0"
-        : `${sourceList.length}:${sourceList[sourceList.length - 1]?.id ?? ""}`
+      sourceList.length === 0 ? "0" : `${sourceList.length}:${sourceList[sourceList.length - 1]?.id ?? ""}`
+    const kbCitationsKey =
+      kbList.length === 0 ? "0" : `${kbList.length}:${kbList[kbList.length - 1]?.citationId ?? ""}`
     const defaultRepoKey = defaultRepo?.fullName ?? ""
 
-    const blocks = useMemo(
-      () => splitMarkdownBlocks(content, streaming),
-      [content, streaming],
-    )
+    const blocks = useMemo(() => splitMarkdownBlocks(content, streaming), [content, streaming])
 
     return (
       <div className={cn("ai4j-prose", className)}>
@@ -523,10 +571,14 @@ export const MarkdownRenderer = React.memo(
             raw={block.raw}
             isStreamingTail={streaming && !block.closed}
             sourcesKey={sourcesKey}
+            kbCitationsKey={kbCitationsKey}
             defaultRepoKey={defaultRepoKey}
             sourcesRef={sourcesRef}
+            kbCitationsRef={kbCitationsRef}
             defaultRepoRef={defaultRepoRef}
             resolveImageUrlRef={resolveImageUrlRef}
+            resolveKbMediaUrlRef={resolveKbMediaUrlRef}
+            onOpenKbCitationRef={onOpenKbCitationRef}
             onOpenFileRef={onOpenFileRef}
             onImageClickRef={onImageClickRef}
           />
@@ -538,5 +590,6 @@ export const MarkdownRenderer = React.memo(
     prev.content === next.content &&
     prev.className === next.className &&
     Boolean(prev.streaming) === Boolean(next.streaming) &&
-    (prev.sources?.length ?? 0) === (next.sources?.length ?? 0),
+    (prev.sources?.length ?? 0) === (next.sources?.length ?? 0) &&
+    (prev.knowledgeCitations?.length ?? 0) === (next.knowledgeCitations?.length ?? 0),
 )
