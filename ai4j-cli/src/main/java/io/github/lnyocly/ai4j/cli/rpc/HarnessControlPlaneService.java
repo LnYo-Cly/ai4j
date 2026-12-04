@@ -24,8 +24,6 @@ import io.github.lnyocly.ai4j.harness.ExecutionReviewRecord;
 import io.github.lnyocly.ai4j.harness.ExecutionReviewSpec;
 import io.github.lnyocly.ai4j.harness.ExecutionStatus;
 import io.github.lnyocly.ai4j.harness.FactRecord;
-import io.github.lnyocly.ai4j.harness.FileHarnessConfig;
-import io.github.lnyocly.ai4j.harness.FileHarnessStore;
 import io.github.lnyocly.ai4j.harness.FindingDisposition;
 import io.github.lnyocly.ai4j.harness.HarnessActor;
 import io.github.lnyocly.ai4j.harness.HarnessCommandGateway;
@@ -61,12 +59,10 @@ import io.github.lnyocly.ai4j.harness.HarnessBlobStore;
 import io.github.lnyocly.ai4j.harness.HarnessState;
 import io.github.lnyocly.ai4j.harness.HarnessStateMutation;
 import io.github.lnyocly.ai4j.harness.HarnessStore;
-import io.github.lnyocly.ai4j.harness.JdbcHarnessStore;
 import io.github.lnyocly.ai4j.harness.ScheduleMode;
 import io.github.lnyocly.ai4j.harness.ScheduleRecord;
 import io.github.lnyocly.ai4j.harness.ScheduleRunRecord;
 import io.github.lnyocly.ai4j.harness.ScheduleSpec;
-import io.github.lnyocly.ai4j.harness.TenantContext;
 import io.github.lnyocly.ai4j.harness.fleet.EdgeJoinRequest;
 import io.github.lnyocly.ai4j.harness.fleet.EdgeJoinResponse;
 import io.github.lnyocly.ai4j.harness.fleet.FleetCenterService;
@@ -183,13 +179,7 @@ final class HarnessControlPlaneService implements Closeable {
         this.goalFile = this.storeDir.resolve("goal.json");
         loadSettingsAndGoal();
 
-        String harnessId = deriveHarnessId(this.scopeKey);
-        this.store = customStore != null
-                ? customStore
-                : new FileHarnessStore(FileHarnessConfig.builder()
-                        .directory(this.storeDir)
-                        .harnessId(harnessId)
-                        .build());
+        this.store = HarnessControlPlaneStoreSupport.resolveStore(this.storeDir, this.scopeKey, customStore);
         this.blobStore = blobStore;
         HarnessContract contract = new HarnessContract() {
             @Override
@@ -245,10 +235,6 @@ final class HarnessControlPlaneService implements Closeable {
                 workspacePath, sessionIdSupplier, actorIdSupplier, onStateChanged, store, blobStore);
     }
 
-    /**
-     * Creates a control-plane service backed by {@link JdbcHarnessStore} reusing the caller's
-     * {@link DataSource} (e.g. PostgreSQL or H2) and optional {@link HarnessBlobStore}.
-     */
     static HarnessControlPlaneService withJdbcStore(Path workspacePath,
                                                     DataSource dataSource,
                                                     String tenantId,
@@ -256,27 +242,10 @@ final class HarnessControlPlaneService implements Closeable {
                                                     Supplier<String> sessionIdSupplier,
                                                     Supplier<String> actorIdSupplier,
                                                     Runnable onStateChanged) {
-        if (dataSource == null) {
-            throw new IllegalArgumentException("dataSource must not be null");
-        }
         Path normalized = workspacePath.toAbsolutePath().normalize();
-        String scope = normalized.toString().replace('\\', '/');
-        String harnessId = deriveHarnessId(scope);
-        String effectiveTenant = TenantContext.normalizeTenantId(
-                (tenantId == null || tenantId.trim().isEmpty()) ? TenantContext.DEFAULT_TENANT_ID : tenantId.trim());
-        JdbcHarnessStore jdbcStore = JdbcHarnessStore.builder()
-                .dataSource(dataSource)
-                .tenantId(effectiveTenant)
-                .harnessId(harnessId)
-                .requireTenantContext(false)
-                .autoInitializeSchema(true)
-                .build();
+        HarnessStore jdbcStore = HarnessControlPlaneStoreSupport.createJdbcStore(normalized, dataSource, tenantId);
         return new HarnessControlPlaneService(
                 normalized, sessionIdSupplier, actorIdSupplier, onStateChanged, jdbcStore, blobStore);
-    }
-
-    private static String deriveHarnessId(String scopeKey) {
-        return "ws-" + Integer.toHexString(scopeKey.toLowerCase(Locale.ROOT).hashCode());
     }
 
     HarnessStore getStore() {
@@ -878,7 +847,8 @@ final class HarnessControlPlaneService implements Closeable {
 
         List<Map<String, Object>> enrichedTasks = enrichTasksForUi(tasks);
         List<Map<String, Object>> builtinPresets = BuiltinHarnessPresets.listSummaries();
-        List<Map<String, Object>> builtinVerticals = buildBuiltinVerticalCatalog();
+        List<Map<String, Object>> builtinVerticals =
+                HarnessControlPlaneStoreSupport.buildBuiltinVerticalCatalog(DEFAULT_VERTICALS);
 
         int activeTasks = 0;
         int inReviewTasks = 0;
@@ -2516,7 +2486,7 @@ final class HarnessControlPlaneService implements Closeable {
                     if (fn == null || fn.toString().startsWith(".")) {
                         return FileVisitResult.CONTINUE;
                     }
-                    if (isSupportedDocFile(fn.toString())) {
+                    if (HarnessControlPlaneStoreSupport.isSupportedDocFile(fn.toString())) {
                         discovered.add(file.toAbsolutePath().normalize());
                     }
                     return FileVisitResult.CONTINUE;
@@ -2530,8 +2500,8 @@ final class HarnessControlPlaneService implements Closeable {
             public int compare(Path a, Path b) {
                 String relA = taskDir.relativize(a).toString().replace('\\', '/');
                 String relB = taskDir.relativize(b).toString().replace('\\', '/');
-                int rankA = docSortRank(relA);
-                int rankB = docSortRank(relB);
+                int rankA = HarnessControlPlaneStoreSupport.docSortRank(relA);
+                int rankB = HarnessControlPlaneStoreSupport.docSortRank(relB);
                 if (rankA != rankB) {
                     return Integer.compare(rankA, rankB);
                 }
@@ -2546,7 +2516,7 @@ final class HarnessControlPlaneService implements Closeable {
             }
             try {
                 long totalSize = Files.size(docFile);
-                byte[] bytes = readPrefixBytes(docFile, maxBytesPerFile);
+                byte[] bytes = HarnessControlPlaneStoreSupport.readPrefixBytes(docFile, maxBytesPerFile);
                 boolean truncated = totalSize > maxBytesPerFile || bytes.length > maxBytesPerFile;
                 String content = new String(bytes, 0, Math.min(bytes.length, maxBytesPerFile), StandardCharsets.UTF_8);
                 String relInPkg = taskDir.relativize(docFile).toString().replace('\\', '/');
@@ -2557,7 +2527,7 @@ final class HarnessControlPlaneService implements Closeable {
                 d.put("name", baseName);
                 d.put("relativePath", relInPkg);
                 d.put("dir", dirPart);
-                d.put("kind", detectDocKind(baseName));
+                d.put("kind", HarnessControlPlaneStoreSupport.detectDocKind(baseName));
                 d.put("path", workspacePath.relativize(docFile).toString().replace('\\', '/'));
                 d.put("content", content);
                 d.put("truncated", Boolean.valueOf(truncated));
@@ -2567,63 +2537,6 @@ final class HarnessControlPlaneService implements Closeable {
             }
         }
         return out;
-    }
-
-    private static boolean isSupportedDocFile(String fileName) {
-        String lower = fileName.toLowerCase(Locale.ROOT);
-        return lower.endsWith(".md")
-                || lower.endsWith(".markdown")
-                || lower.endsWith(".html")
-                || lower.endsWith(".htm")
-                || lower.endsWith(".json")
-                || lower.endsWith(".yaml")
-                || lower.endsWith(".yml")
-                || lower.endsWith(".txt")
-                || lower.endsWith(".log")
-                || lower.endsWith(".csv")
-                || lower.endsWith(".xml");
-    }
-
-    private static String detectDocKind(String fileName) {
-        String lower = fileName.toLowerCase(Locale.ROOT);
-        if (lower.endsWith(".html") || lower.endsWith(".htm")) return "html";
-        if (lower.endsWith(".md") || lower.endsWith(".markdown")) return "markdown";
-        if (lower.endsWith(".json")) return "json";
-        if (lower.endsWith(".yaml") || lower.endsWith(".yml") || lower.endsWith(".xml")) return "code";
-        return "text";
-    }
-
-    private static int docSortRank(String relPath) {
-        String lower = relPath.toLowerCase(Locale.ROOT);
-        if (lower.startsWith("artifacts/")) {
-            return lower.endsWith(".html") || lower.endsWith(".htm") ? 10 : 12;
-        }
-        if (lower.startsWith("executions/")) return 20;
-        if (lower.contains("/")) return 25;
-        if ("closeout.md".equals(lower)) return 30;
-        if ("review.md".equals(lower)) return 32;
-        if ("task_plan.md".equals(lower)) return 34;
-        if ("progress.md".equals(lower)) return 36;
-        if ("facts.md".equals(lower)) return 38;
-        if (lower.endsWith(".html") || lower.endsWith(".htm")) return 28;
-        return 50;
-    }
-
-    private static byte[] readPrefixBytes(Path file, int maxBytes) throws IOException {
-        ByteArrayOutputStream baos = new ByteArrayOutputStream(Math.min(maxBytes, 4096));
-        byte[] buf = new byte[4096];
-        int remaining = maxBytes;
-        try (InputStream in = Files.newInputStream(file)) {
-            while (remaining > 0) {
-                int n = in.read(buf, 0, Math.min(buf.length, remaining));
-                if (n < 0) break;
-                if (n > 0) {
-                    baos.write(buf, 0, n);
-                    remaining -= n;
-                }
-            }
-        }
-        return baos.toByteArray();
     }
 
     Map<String, Object> inspectEntity(String kind, String id) {
@@ -2664,21 +2577,6 @@ final class HarnessControlPlaneService implements Closeable {
             }
         }
         return out;
-    }
-
-    private static List<Map<String, Object>> buildBuiltinVerticalCatalog() {
-        List<Map<String, Object>> list = new ArrayList<Map<String, Object>>();
-        for (String v : DEFAULT_VERTICALS) {
-            Map<String, Object> item = new LinkedHashMap<String, Object>();
-            item.put("id", v);
-            item.put("title", v);
-            item.put("version", "1.0.0");
-            item.put("layer", "builtin");
-            item.put("isDefault", Boolean.valueOf("coding".equals(v)));
-            item.put("valid", Boolean.TRUE);
-            list.add(item);
-        }
-        return list;
     }
 
     @Override
