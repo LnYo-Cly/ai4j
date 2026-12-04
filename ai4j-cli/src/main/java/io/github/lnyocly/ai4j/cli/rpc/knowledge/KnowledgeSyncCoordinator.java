@@ -203,8 +203,8 @@ final class KnowledgeSyncCoordinator {
         return out;
     }
 
-    private List<KnowledgeExecutionEngine.ReindexInput> collectReindexInputs(KnowledgeDatasetModels.DatasetRecord rec,
-                                                                             KnowledgeStorageContext.ScopeStores stores)
+    List<KnowledgeExecutionEngine.ReindexInput> collectReindexInputs(KnowledgeDatasetModels.DatasetRecord rec,
+                                                                     KnowledgeStorageContext.ScopeStores stores)
             throws IOException {
         List<KnowledgeExecutionEngine.ReindexInput> inputs = new ArrayList<KnowledgeExecutionEngine.ReindexInput>();
         for (LocalFileDocumentChunkStore.DocumentSummary summary : stores.chunkStore.listDocuments(rec.id)) {

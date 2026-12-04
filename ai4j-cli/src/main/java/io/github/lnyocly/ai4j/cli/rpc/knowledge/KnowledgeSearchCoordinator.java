@@ -9,6 +9,8 @@ import io.github.lnyocly.ai4j.rag.RagHit;
 import io.github.lnyocly.ai4j.rag.RagMediaRef;
 import io.github.lnyocly.ai4j.rag.RagPipelineProfile;
 import io.github.lnyocly.ai4j.rag.RagQuery;
+import io.github.lnyocly.ai4j.rag.RagQueryPlan;
+import io.github.lnyocly.ai4j.rag.RagQueryPlanner;
 import io.github.lnyocly.ai4j.rag.RagResult;
 import io.github.lnyocly.ai4j.rag.RagTrace;
 import io.github.lnyocly.ai4j.rag.ingestion.IngestionSource;
@@ -28,6 +30,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
 
 /**
  * Coordinates multi-dataset search (local + remote), full {@link RagTrace} X-ray aggregation,
@@ -57,6 +60,16 @@ final class KnowledgeSearchCoordinator {
                                                  String defaultEmbModel,
                                                  IRerankService rerank,
                                                  String rerankModel) {
+        return search(targets, req, emb, defaultEmbModel, rerank, rerankModel, null);
+    }
+
+    KnowledgeDatasetModels.SearchResponse search(List<KnowledgeDatasetModels.DatasetRecord> targets,
+                                                 KnowledgeDatasetModels.SearchRequest req,
+                                                 IEmbeddingService emb,
+                                                 String defaultEmbModel,
+                                                 IRerankService rerank,
+                                                 String rerankModel,
+                                                 Supplier<RagQueryPlanner> queryPlannerSupplier) {
         long startNs = System.nanoTime();
         KnowledgeDatasetModels.SearchResponse resp = new KnowledgeDatasetModels.SearchResponse();
         resp.query = req.query.trim();
@@ -71,6 +84,9 @@ final class KnowledgeSearchCoordinator {
         boolean anyAmbiguous = false;
         boolean anyLowConfidence = false;
         long sumPlanMs = 0L, sumRetMs = 0L, sumRerankMs = 0L, sumAsmMs = 0L, sumExpMs = 0L;
+        RagQueryPlan firstQueryPlan = null;
+        RagQueryPlanner resolvedPlanner = null;
+        boolean plannerResolved = false;
 
         for (KnowledgeDatasetModels.DatasetRecord rec : targets) {
             resp.searchedDatasetIds.add(rec.id);
@@ -92,8 +108,16 @@ final class KnowledgeSearchCoordinator {
                             KnowledgeDatasetRegistry.mergeRetrievalOverride(rec.profile, req.overrideProfile);
                     String embModel = !isBlank(effectiveProfile.getEmbeddingModel())
                             ? effectiveProfile.getEmbeddingModel().trim() : defaultEmbModel;
+                    RagQueryPlanner planner = null;
+                    if (Boolean.TRUE.equals(effectiveProfile.getEnableQueryPlanner()) && queryPlannerSupplier != null) {
+                        if (!plannerResolved) {
+                            resolvedPlanner = queryPlannerSupplier.get();
+                            plannerResolved = true;
+                        }
+                        planner = resolvedPlanner;
+                    }
                     KnowledgeExecutionEngine.LocalSearchOutcome local = engine.searchLocalDataset(
-                            storage.storesFor(rec.scope), rec, effectiveProfile, req, emb, embModel, rerank, rerankModel);
+                            storage.storesFor(rec.scope), rec, effectiveProfile, req, emb, embModel, rerank, rerankModel, planner);
                     result = local.result;
                     if (local.degradedToLexical) {
                         resp.degradedToLexical = true;
@@ -129,6 +153,9 @@ final class KnowledgeSearchCoordinator {
                     }
                     if (result.getTrace() != null) {
                         resp.perDatasetTraces.put(rec.id, result.getTrace());
+                        if (firstQueryPlan == null && result.getTrace().getQueryPlan() != null) {
+                            firstQueryPlan = result.getTrace().getQueryPlan();
+                        }
                         if (result.getTrace().getRetrievedHits() != null) {
                             allRetrieved.addAll(result.getTrace().getRetrievedHits());
                         }
@@ -207,6 +234,7 @@ final class KnowledgeSearchCoordinator {
         }
         if (!Boolean.FALSE.equals(req.includeTrace)) {
             resp.trace = RagTrace.builder()
+                    .queryPlan(firstQueryPlan)
                     .retrievedHits(allRetrieved)
                     .rerankedHits(allReranked)
                     .planningDurationMs(sumPlanMs)

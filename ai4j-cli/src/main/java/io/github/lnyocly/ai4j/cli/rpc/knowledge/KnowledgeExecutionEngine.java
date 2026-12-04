@@ -20,7 +20,9 @@ import io.github.lnyocly.ai4j.rag.RagMediaRef;
 import io.github.lnyocly.ai4j.rag.RagMetadataKeys;
 import io.github.lnyocly.ai4j.rag.RagPipelineProfile;
 import io.github.lnyocly.ai4j.rag.RagQuery;
+import io.github.lnyocly.ai4j.rag.RagQueryPlanner;
 import io.github.lnyocly.ai4j.rag.RagResult;
+import io.github.lnyocly.ai4j.rag.RagService;
 import io.github.lnyocly.ai4j.rag.RagTrace;
 import io.github.lnyocly.ai4j.rag.Reranker;
 import io.github.lnyocly.ai4j.rag.Retriever;
@@ -141,8 +143,91 @@ public final class KnowledgeExecutionEngine {
                                                  String embeddingModel,
                                                  IRerankService rerankService,
                                                  String rerankModel) throws Exception {
+        return searchLocalDataset(stores, dataset, effectiveProfile, req,
+                embeddingService, embeddingModel, rerankService, rerankModel, null);
+    }
+
+    public LocalSearchOutcome searchLocalDataset(KnowledgeStorageContext.ScopeStores stores,
+                                                 KnowledgeDatasetModels.DatasetRecord dataset,
+                                                 RagPipelineProfile effectiveProfile,
+                                                 KnowledgeDatasetModels.SearchRequest req,
+                                                 IEmbeddingService embeddingService,
+                                                 String embeddingModel,
+                                                 IRerankService rerankService,
+                                                 String rerankModel,
+                                                 RagQueryPlanner queryPlanner) throws Exception {
         RagPipelineProfile profile = effectiveProfile == null ? RagPipelineProfile.autoRouting() : effectiveProfile;
-        int vectorSize = stores.vectorStore.size(dataset.id);
+        LocalRagRuntime runtime = buildLocalRagRuntime(
+                stores, dataset.id, profile, embeddingService, embeddingModel, rerankService, rerankModel, queryPlanner);
+
+        int topK = req.topK != null && req.topK.intValue() > 0
+                ? req.topK.intValue()
+                : (profile.getTopK() != null && profile.getTopK().intValue() > 0 ? profile.getTopK().intValue() : 5);
+        int searchTopK = profile.getSearchTopK() != null && profile.getSearchTopK().intValue() > topK
+                ? profile.getSearchTopK().intValue()
+                : Math.max(topK * 3, 15);
+        Float confidenceThreshold = req.confidenceThreshold != null
+                ? req.confidenceThreshold
+                : profile.getConfidenceThreshold();
+
+        RagQuery ragQuery = RagQuery.builder()
+                .query(req.query)
+                .dataset(dataset.id)
+                .embeddingModel(runtime.embeddingReady ? embeddingModel : null)
+                .topK(Integer.valueOf(searchTopK))
+                .finalTopK(Integer.valueOf(topK))
+                .minScore(req.minScore)
+                .confidenceThreshold(confidenceThreshold)
+                .includeTrace(!Boolean.FALSE.equals(req.includeTrace))
+                .build();
+
+        RagResult result = applyAutoAbstainIfNeeded(runtime.ragService.search(ragQuery), profile);
+        if ((runtime.degradedNotice != null || !runtime.extraDegraded.isEmpty()) && result != null && result.getTrace() != null) {
+            List<String> degraded = new ArrayList<String>(
+                    result.getTrace().getDegradedSources() == null
+                            ? Collections.<String>emptyList()
+                            : result.getTrace().getDegradedSources());
+            if (runtime.degradedNotice != null && !degraded.contains(runtime.degradedNotice)) {
+                degraded.add(runtime.degradedNotice);
+            }
+            for (String item : runtime.extraDegraded) {
+                if (!degraded.contains(item)) {
+                    degraded.add(item);
+                }
+            }
+            result.getTrace().setDegradedSources(degraded);
+        }
+        return new LocalSearchOutcome(result, runtime.degradedToLexical);
+    }
+
+    static RagResult applyAutoAbstainIfNeeded(RagResult result, RagPipelineProfile profile) {
+        if (result == null || profile == null || !Boolean.TRUE.equals(profile.getAutoAbstain())
+                || result.getConfidenceStatus() != RagConfidenceStatus.LOW_CONFIDENCE) {
+            return result;
+        }
+        return RagResult.builder()
+                .query(result.getQuery())
+                .hits(Collections.<RagHit>emptyList())
+                .context("")
+                .citations(Collections.<RagCitation>emptyList())
+                .sources(Collections.<RagCitation>emptyList())
+                .mediaRefs(Collections.<RagMediaRef>emptyList())
+                .confidenceStatus(result.getConfidenceStatus())
+                .candidateEntities(result.getCandidateEntities())
+                .trace(result.getTrace())
+                .build();
+    }
+
+    LocalRagRuntime buildLocalRagRuntime(KnowledgeStorageContext.ScopeStores stores,
+                                         String datasetId,
+                                         RagPipelineProfile effectiveProfile,
+                                         IEmbeddingService embeddingService,
+                                         String embeddingModel,
+                                         IRerankService rerankService,
+                                         String rerankModel,
+                                         RagQueryPlanner queryPlanner) throws Exception {
+        RagPipelineProfile profile = effectiveProfile == null ? RagPipelineProfile.autoRouting() : effectiveProfile;
+        int vectorSize = stores.vectorStore.size(datasetId);
         boolean embeddingReady = embeddingService != null && !isBlank(embeddingModel) && vectorSize > 0;
         RagPipelineProfile.RetrievalMode requestedMode = profile.getRetrievalMode() == null
                 ? RagPipelineProfile.RetrievalMode.HYBRID
@@ -164,63 +249,29 @@ public final class KnowledgeExecutionEngine {
         } else {
             Retriever dense = new DenseRetriever(embeddingService, stores.vectorStore);
             Retriever lexical = Bm25Retriever.fromStore(stores.lexicalStore);
-            baseRetriever = new HybridRetriever(Arrays.asList(dense, lexical), new RrfFusionStrategy());
+            Double denseWeight = profile.getHybridVectorWeight();
+            if (denseWeight != null && Math.abs(denseWeight.doubleValue() - 0.5d) >= 0.01d) {
+                baseRetriever = KnowledgeModelClientAdapter.weightedHybridRetriever(dense, lexical, denseWeight.doubleValue());
+            } else {
+                baseRetriever = new HybridRetriever(Arrays.asList(dense, lexical), new RrfFusionStrategy());
+            }
         }
 
         Retriever effectiveRetriever = new ParentExpandingRetriever(baseRetriever, stores.chunkStore);
-
         List<String> extraDegraded = new ArrayList<String>();
         Reranker reranker = new NoopReranker();
         if (Boolean.TRUE.equals(profile.getEnableReranker()) && rerankService != null && !isBlank(rerankModel)) {
             reranker = new SafeFallbackReranker(new ModelReranker(rerankService, rerankModel), extraDegraded);
         }
-
+        RagQueryPlanner activePlanner = Boolean.TRUE.equals(profile.getEnableQueryPlanner()) ? queryPlanner : null;
         DefaultRagService ragService = new DefaultRagService(
                 effectiveRetriever,
                 reranker,
                 new DefaultRagContextAssembler(),
-                null,
+                activePlanner,
                 Boolean.TRUE.equals(profile.getEnableRedactor()) ? TextRedactor.standardPii() : TextRedactor.noop()
         );
-
-        int topK = req.topK != null && req.topK.intValue() > 0
-                ? req.topK.intValue()
-                : (profile.getTopK() != null && profile.getTopK().intValue() > 0 ? profile.getTopK().intValue() : 5);
-        int searchTopK = profile.getSearchTopK() != null && profile.getSearchTopK().intValue() > topK
-                ? profile.getSearchTopK().intValue()
-                : Math.max(topK * 3, 15);
-        Float confidenceThreshold = req.confidenceThreshold != null
-                ? req.confidenceThreshold
-                : profile.getConfidenceThreshold();
-
-        RagQuery ragQuery = RagQuery.builder()
-                .query(req.query)
-                .dataset(dataset.id)
-                .embeddingModel(embeddingReady ? embeddingModel : null)
-                .topK(Integer.valueOf(searchTopK))
-                .finalTopK(Integer.valueOf(topK))
-                .minScore(req.minScore)
-                .confidenceThreshold(confidenceThreshold)
-                .includeTrace(!Boolean.FALSE.equals(req.includeTrace))
-                .build();
-
-        RagResult result = ragService.search(ragQuery);
-        if ((degradedNotice != null || !extraDegraded.isEmpty()) && result != null && result.getTrace() != null) {
-            List<String> degraded = new ArrayList<String>(
-                    result.getTrace().getDegradedSources() == null
-                            ? Collections.<String>emptyList()
-                            : result.getTrace().getDegradedSources());
-            if (degradedNotice != null && !degraded.contains(degradedNotice)) {
-                degraded.add(degradedNotice);
-            }
-            for (String item : extraDegraded) {
-                if (!degraded.contains(item)) {
-                    degraded.add(item);
-                }
-            }
-            result.getTrace().setDegradedSources(degraded);
-        }
-        return new LocalSearchOutcome(result, degradedToLexical);
+        return new LocalRagRuntime(ragService, embeddingReady, degradedToLexical, degradedNotice, extraDegraded);
     }
 
     /**
@@ -675,6 +726,26 @@ public final class KnowledgeExecutionEngine {
         public LocalSearchOutcome(RagResult result, boolean degradedToLexical) {
             this.result = result;
             this.degradedToLexical = degradedToLexical;
+        }
+    }
+
+    static final class LocalRagRuntime {
+        final RagService ragService;
+        final boolean embeddingReady;
+        final boolean degradedToLexical;
+        final String degradedNotice;
+        final List<String> extraDegraded;
+
+        LocalRagRuntime(RagService ragService,
+                        boolean embeddingReady,
+                        boolean degradedToLexical,
+                        String degradedNotice,
+                        List<String> extraDegraded) {
+            this.ragService = ragService;
+            this.embeddingReady = embeddingReady;
+            this.degradedToLexical = degradedToLexical;
+            this.degradedNotice = degradedNotice;
+            this.extraDegraded = extraDegraded;
         }
     }
 

@@ -435,6 +435,7 @@ public class TuiBridgeService implements Closeable {
         this.skillSlashInjector = new SkillSlashInjector(this.workspacePath);
         this.documentParserService = new DocumentParserService(this.workspacePath);
         this.knowledgeBaseService = new io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeBaseService(this.workspacePath, this.documentParserService, this.env);
+        this.knowledgeBaseService.setLiveModelSupplier(this::resolveLiveModelClient, () -> { synchronized (stateLock) { return currentOptions == null ? null : trimToNull(currentOptions.getModel()); } });
         this.knowledgeSessionBinder = new io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeSessionBinder(this.knowledgeBaseService);
         this.harnessOrchestrator.setKnowledgeSessionBinder(this.knowledgeSessionBinder, this::currentSessionIdForKnowledge, this::emitEvent);
         this.secretMaskingService = new SecretMaskingService();

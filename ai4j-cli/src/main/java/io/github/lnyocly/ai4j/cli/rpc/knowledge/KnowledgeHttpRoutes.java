@@ -130,6 +130,11 @@ public final class KnowledgeHttpRoutes {
             }
         }
 
+        // V2 routes (/knowledge/distill/* and /knowledge/datasets/{id}/eval-dataset|auto-tune*)
+        if (KnowledgeV2HttpRoutes.handle(m, path, q, h, body, knowledgeService, responder)) {
+            return true;
+        }
+
         // /knowledge/datasets/{id}...
         if (path.startsWith("/knowledge/datasets/")) {
             return handleDatasetSubRoute(m, path.substring("/knowledge/datasets/".length()), q, h, body, knowledgeService, responder);

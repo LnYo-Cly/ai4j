@@ -1,5 +1,6 @@
 package io.github.lnyocly.ai4j.cli.rpc.knowledge;
 
+import io.github.lnyocly.ai4j.agent.model.AgentModelClient;
 import io.github.lnyocly.ai4j.cli.rpc.DocumentParserService;
 import io.github.lnyocly.ai4j.rag.RagDocument;
 import io.github.lnyocly.ai4j.rag.RagMetadataKeys;
@@ -7,6 +8,7 @@ import io.github.lnyocly.ai4j.rag.RagPipelineProfile;
 import io.github.lnyocly.ai4j.rag.ingestion.IngestionResult;
 import io.github.lnyocly.ai4j.rag.ingestion.IngestionSource;
 import io.github.lnyocly.ai4j.rag.ingestion.LocalFileDocumentChunkStore;
+import io.github.lnyocly.ai4j.service.IChatService;
 import io.github.lnyocly.ai4j.service.IEmbeddingService;
 import io.github.lnyocly.ai4j.service.IRerankService;
 import io.github.lnyocly.ai4j.vector.store.VectorDeleteRequest;
@@ -30,6 +32,8 @@ import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
  * Unified Knowledge Base runtime for {@code ai4j-cli} managing {@code PERSONAL}, {@code WORKSPACE},
@@ -47,10 +51,18 @@ public final class KnowledgeBaseService implements Closeable {
     private final RemoteRagConnector remoteConnector;
     private final Map<String, String> env;
     private final RagModelsConfig.ClientCache modelClientCache;
+    private final KnowledgeEvalDatasetStore evalDatasetStore;
+    private final KnowledgeAutoTuneService autoTuneService;
+    private final KnowledgeDistillService distillService;
 
     private volatile LinkedFolderScanner folderScanner = new LinkedFolderScanner();
     private volatile IEmbeddingService embeddingServiceOverride;
     private volatile IRerankService rerankServiceOverride;
+    private volatile IChatService chatServiceOverride;
+    private volatile String chatModelOverride;
+    private volatile Supplier<AgentModelClient> liveModelClientSupplier;
+    private volatile Supplier<String> activeModelNameSupplier;
+    private volatile Function<String, List<KnowledgeDistillModels.ConversationTurn>> sessionTurnLoader;
     private volatile KnowledgeExecutionEngine.ShadowFaultInjector shadowFaultInjector;
     private volatile ScheduledExecutorService autoSyncScheduler;
     private final AtomicBoolean closed = new AtomicBoolean(false);
@@ -74,11 +86,30 @@ public final class KnowledgeBaseService implements Closeable {
         this.modelClientCache = new RagModelsConfig.ClientCache(this.env);
         this.searchCoordinator = new KnowledgeSearchCoordinator(storage, engine, remoteConnector, this.env);
         this.syncCoordinator = new KnowledgeSyncCoordinator(storage, registry, engine);
+        this.evalDatasetStore = new KnowledgeEvalDatasetStore(this);
+        this.autoTuneService = new KnowledgeAutoTuneService(this, this.evalDatasetStore);
+        this.distillService = new KnowledgeDistillService(this);
         startAutoSyncSchedulerIfNeeded();
     }
 
-    public KnowledgeStorageContext getStorage() {
-        return storage;
+    public KnowledgeStorageContext getStorage() { return storage; }
+    public KnowledgeEvalDatasetStore getEvalDatasetStore() { return evalDatasetStore; }
+    public KnowledgeAutoTuneService getAutoTuneService() { return autoTuneService; }
+    public KnowledgeDistillService getDistillService() { return distillService; }
+    public void setLiveModelSupplier(Supplier<AgentModelClient> clientSup, Supplier<String> modelSup) { this.liveModelClientSupplier = clientSup; this.activeModelNameSupplier = modelSup; }
+    public void setChatServiceOverride(IChatService chatService, String modelName) { this.chatServiceOverride = chatService; this.chatModelOverride = modelName; }
+    public void setSessionTurnLoader(Function<String, List<KnowledgeDistillModels.ConversationTurn>> loader) { this.sessionTurnLoader = loader; }
+    KnowledgeDatasetRegistry getRegistry() { return registry; }
+    KnowledgeExecutionEngine getEngine() { return engine; }
+    KnowledgeSyncCoordinator getSyncCoordinator() { return syncCoordinator; }
+    KnowledgeModelClientAdapter.ResolvedLlm resolveLiveLlm() {
+        AgentModelClient live = liveModelClientSupplier == null ? null : liveModelClientSupplier.get();
+        String liveModel = activeModelNameSupplier == null ? null : activeModelNameSupplier.get();
+        return KnowledgeModelClientAdapter.resolve(chatServiceOverride, chatModelOverride, live, liveModel);
+    }
+    List<KnowledgeDistillModels.ConversationTurn> loadSessionTurns(String sessionId) {
+        Function<String, List<KnowledgeDistillModels.ConversationTurn>> loader = this.sessionTurnLoader;
+        return loader == null ? null : loader.apply(sessionId);
     }
 
     public void setFolderScanner(LinkedFolderScanner folderScanner) {
@@ -266,6 +297,7 @@ public final class KnowledgeBaseService implements Closeable {
             return false;
         }
         storage.getCredentialsStore().removeToken(removed.id);
+        evalDatasetStore.deleteDatasetArtifacts(removed.id);
         if (removed.scope != KnowledgeDatasetModels.DatasetScope.REMOTE) {
             KnowledgeStorageContext.ScopeStores stores = storage.storesFor(removed.scope);
             for (LocalFileDocumentChunkStore.DocumentSummary docSummary : stores.chunkStore.listDocuments(removed.id)) {
@@ -379,6 +411,18 @@ public final class KnowledgeBaseService implements Closeable {
                                             String title,
                                             String markdownContent,
                                             List<String> tags) throws Exception {
+        return upsertInlineNoteWithMetadata(datasetId, documentId, title, markdownContent, tags, null, null, null, null);
+    }
+
+    IngestionResult upsertInlineNoteWithMetadata(String datasetId,
+                                                 String documentId,
+                                                 String title,
+                                                 String markdownContent,
+                                                 List<String> tags,
+                                                 String knowledgeLayer,
+                                                 String version,
+                                                 List<String> entityKeys,
+                                                 Map<String, Object> extraMeta) throws Exception {
         if (markdownContent == null || markdownContent.trim().isEmpty()) {
             throw new IllegalArgumentException("Note content is required");
         }
@@ -413,9 +457,16 @@ public final class KnowledgeBaseService implements Closeable {
         if (tags != null && !tags.isEmpty()) {
             meta.put("tags", new ArrayList<String>(tags));
         }
+        if (extraMeta != null && !extraMeta.isEmpty()) {
+            meta.putAll(extraMeta);
+        }
 
         IngestionSource source = IngestionSource.builder().name(fileName).content(markdownContent).metadata(meta).build();
-        RagDocument ragDoc = RagDocument.builder().documentId(docId).title(resolvedTitle).sourceName(fileName).metadata(meta).build();
+        RagDocument ragDoc = RagDocument.builder().documentId(docId).title(resolvedTitle).sourceName(fileName)
+                .knowledgeLayer(trimToNull(knowledgeLayer)).version(trimToNull(version))
+                .entityKeys(entityKeys == null || entityKeys.isEmpty() ? null : new ArrayList<String>(entityKeys))
+                .entityLabel(entityKeys == null || entityKeys.isEmpty() ? null : entityKeys.get(0))
+                .metadata(meta).build();
 
         IEmbeddingService emb = resolveEmbeddingService();
         String embModel = resolveEmbeddingModel(rec.profile);
@@ -559,7 +610,8 @@ public final class KnowledgeBaseService implements Closeable {
                 resolveEmbeddingService(),
                 cfg != null && cfg.isEmbeddingConfigured() ? cfg.getEmbedding().getModel() : null,
                 resolveRerankService(),
-                cfg != null && cfg.getReranker() != null ? cfg.getReranker().getModel() : null);
+                cfg != null && cfg.getReranker() != null ? cfg.getReranker().getModel() : null,
+                () -> KnowledgeModelClientAdapter.buildQueryPlanner(resolveLiveLlm()));
     }
 
     public RemoteRagConnector.RemoteAsset loadAsset(String datasetId, String assetId) throws IOException {
@@ -629,7 +681,7 @@ public final class KnowledgeBaseService implements Closeable {
         return override != null ? override : modelClientCache.getRerankService();
     }
 
-    private String resolveEmbeddingModel(RagPipelineProfile profile) {
+    String resolveEmbeddingModel(RagPipelineProfile profile) {
         if (profile != null && !isBlank(profile.getEmbeddingModel())) {
             return profile.getEmbeddingModel().trim();
         }
