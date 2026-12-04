@@ -474,8 +474,111 @@ public class HarnessLeaseSchedulingAndBudgetTest {
             // Zero full-state load/update calls across all budget operations
             Assert.assertEquals(0, spy.getLoadCalls());
             Assert.assertEquals(0, spy.getUpdateCalls());
+
+            // Recovery (raise_budget_and_resume): raising Work budget clears BOTH Work & tripped-Task
+            // circuitBroken flags and immediately re-enqueues sibling task's READY execution.
+            WorkRecord raisedWork = gateway.setWorkBudgetPolicy("work-budget-1",
+                    HarnessBudgetPolicy.builder().maxTokens(5000L).maxCostUsd(20.0d).build(), human);
+            Assert.assertFalse(raisedWork.getBudgetUsage().isCircuitBroken());
+            TaskRecord afterWorkRaiseB = gateway.getTask("task-w-b");
+            Assert.assertFalse("raising Work budget must clear Work-tripped circuitBroken on member task",
+                    afterWorkRaiseB.getBudgetUsage().isCircuitBroken());
+            Assert.assertEquals("tripped task stays BLOCKED until explicitly resumed",
+                    TaskStatus.BLOCKED, afterWorkRaiseB.getStatus());
+
+            // Sibling A's existing READY execution is immediately claimable again
+            ExecutionRecord reclaimedA = gateway.claimNextExecution(LeaseClaimRequest.builder()
+                    .workerId("worker-recover-a").scopeKey("scope-b").leaseDurationMillis(30_000L).build());
+            Assert.assertNotNull("sibling READY execution must be re-enqueued after Work budget raise", reclaimedA);
+            Assert.assertEquals(eA.getExecutionId(), reclaimedA.getExecutionId());
+
+            // Resuming tripped task B -> ACTIVE immediately re-enqueues its existing READY execution
+            TaskRecord resumedB = gateway.transitionTask("task-w-b", TaskStatus.ACTIVE, "work budget raised", human);
+            Assert.assertEquals(TaskStatus.ACTIVE, resumedB.getStatus());
+            ExecutionRecord reclaimedB = gateway.claimNextExecution(LeaseClaimRequest.builder()
+                    .workerId("worker-recover-b").scopeKey("scope-b").leaseDurationMillis(30_000L).build());
+            Assert.assertNotNull("tripped task READY execution must be claimable after resume", reclaimedB);
+            Assert.assertEquals("exe-w-b", reclaimedB.getExecutionId());
+
+            // Zero full-state load/update calls across recovery as well
+            Assert.assertEquals(0, spy.getLoadCalls());
+            Assert.assertEquals(0, spy.getUpdateCalls());
         } finally {
             backing.close();
+        }
+    }
+
+    @Test
+    public void claimNextExecutionRequeuesSlotOnRecoverablePhase2SessionConflict() {
+        JdbcDataSource ds = newH2DataSource("phase2_requeue");
+        JdbcHarnessStore store = JdbcHarnessStore.forTenant(ds, "tenant-requeue", "h-requeue");
+        try {
+            HarnessCommandGateway gateway = new HarnessCommandGateway(store);
+            HarnessActor human = HarnessActor.human("op-req");
+            TaskRecord task1 = gateway.createTask(HarnessTaskSpec.builder()
+                    .taskId("task-shared-sess-1")
+                    .title("Shared session mutex task 1")
+                    .scopeKey("scope-s")
+                    .build(), human);
+            TaskRecord task2 = gateway.createTask(HarnessTaskSpec.builder()
+                    .taskId("task-shared-sess-2")
+                    .title("Shared session mutex task 2")
+                    .scopeKey("scope-s")
+                    .build(), human);
+
+            // Two unpinned READY executions across two tasks sharing the exact same sessionId
+            ExecutionRecord e1 = gateway.createExecution(HarnessExecutionSpec.builder()
+                    .executionId("exec-sess-1")
+                    .taskId(task1.getTaskId())
+                    .sessionId("shared-session-42")
+                    .priority(10)
+                    .build(), human);
+            ExecutionRecord e2 = gateway.createExecution(HarnessExecutionSpec.builder()
+                    .executionId("exec-sess-2")
+                    .taskId(task2.getTaskId())
+                    .sessionId("shared-session-42")
+                    .priority(5)
+                    .build(), human);
+
+            // Worker 1 claims e1 and holds shared-session-42 mutex
+            ExecutionRecord claimed1 = gateway.claimNextExecution(LeaseClaimRequest.builder()
+                    .workerId("worker-1").nodeId("node-1").scopeKey("scope-s").leaseDurationMillis(30_000L).build());
+            Assert.assertNotNull(claimed1);
+            Assert.assertEquals(e1.getExecutionId(), claimed1.getExecutionId());
+
+            // Worker 2 attempts to claim next READY slot (e2) while shared-session-42 is still held ->
+            // Phase 2 throws HarnessConflictException, but e2 MUST be re-enqueued (not stranded)
+            // without pinning e2 to node-2!
+            try {
+                gateway.claimNextExecution(LeaseClaimRequest.builder()
+                        .workerId("worker-2").nodeId("node-2").scopeKey("scope-s").leaseDurationMillis(30_000L).build());
+                Assert.fail("Expected session mutex conflict while e1 holds shared-session-42");
+            } catch (HarnessConflictException expected) {
+                Assert.assertTrue(expected.getMessage().contains("session is already leased"));
+            }
+
+            // Verify e2 remained READY in entity store
+            Assert.assertEquals(ExecutionStatus.READY, gateway.getExecution(e2.getExecutionId()).getStatus());
+
+            // Worker 1 completes e1, releasing shared-session-42
+            gateway.persistExecutionOutcome(HarnessExecutionOutcome.builder()
+                    .executionId(claimed1.getExecutionId())
+                    .leaseId(claimed1.getLeaseId())
+                    .fencingToken(claimed1.getFencingToken())
+                    .status(ExecutionStatus.SUCCEEDED)
+                    .outputText("e1 done")
+                    .build());
+
+            // Worker 3 on a DIFFERENT node (node-3) can now claim e2 cleanly with monotonic fencing_token >= 2
+            ExecutionRecord claimed2 = gateway.claimNextExecution(LeaseClaimRequest.builder()
+                    .workerId("worker-3").nodeId("node-3").scopeKey("scope-s").leaseDurationMillis(30_000L).build());
+            Assert.assertNotNull("e2 must NOT be stranded after recoverable Phase 2 conflict", claimed2);
+            Assert.assertEquals(e2.getExecutionId(), claimed2.getExecutionId());
+            Assert.assertEquals(ExecutionStatus.RUNNING, claimed2.getStatus());
+            Assert.assertTrue("fencing token must advance monotonically past the aborted claim",
+                    claimed2.getFencingToken() >= 2L);
+        } finally {
+            store.close();
         }
     }
 

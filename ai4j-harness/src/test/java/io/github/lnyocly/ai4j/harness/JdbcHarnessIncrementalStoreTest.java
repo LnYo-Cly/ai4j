@@ -868,6 +868,7 @@ public class JdbcHarnessIncrementalStoreTest {
         @Override public ClaimedLeaseSlot claimNextReadyLease(LeaseClaimRequest request) { return delegate.claimNextReadyLease(request); }
         @Override public List<ClaimedLeaseSlot> releaseExpiredActiveLeases(long nowEpochMs, int limit) { return delegate.releaseExpiredActiveLeases(nowEpochMs, limit); }
         @Override public void releaseLeaseRow(String leaseId, long releasedAtEpochMs) { delegate.releaseLeaseRow(leaseId, releasedAtEpochMs); }
+        @Override public void requeueClaimedLease(ClaimedLeaseSlot slot, long releasedAtEpochMs) { delegate.requeueClaimedLease(slot, releasedAtEpochMs); }
         @Override public HarnessBlobRecord getBlob(String blobId) { return delegate.getBlob(blobId); }
         @Override public HarnessBlobRecord findBlobBySha256(String sha256) { return delegate.findBlobBySha256(sha256); }
         @Override public List<HarnessBlobRecord> listBlobsByEntity(String entityType, String entityId) { return delegate.listBlobsByEntity(entityType, entityId); }

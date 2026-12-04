@@ -85,8 +85,16 @@ public interface HarnessIncrementalStore extends HarnessEventStore {
      */
     List<ClaimedLeaseSlot> releaseExpiredActiveLeases(long nowEpochMs, int limit);
 
-    /** Releases a single lease row by id (used to compensate if post-claim activation fails). */
+    /** Releases a single lease row by id (used to compensate if an ineligible slot was claimed). */
     void releaseLeaseRow(String leaseId, long releasedAtEpochMs);
+
+    /**
+     * Atomically marks a claimed lease row {@code RELEASED} (preserving its monotonic
+     * {@code fencing_token} history) and re-enqueues a fresh {@code READY} slot on
+     * {@code ai4j_harness_leases} so recoverable Phase 2 activation conflicts never strand
+     * a still-{@code READY} execution.
+     */
+    void requeueClaimedLease(ClaimedLeaseSlot slot, long releasedAtEpochMs);
 
     HarnessBlobRecord getBlob(String blobId);
 

@@ -852,7 +852,7 @@ public final class KnowledgeLedgerService {
                 String blobId = null;
                 String blobStorageKey = null;
                 if (offload) {
-                    String tenantId = TenantContext.currentTenantId();
+                    String tenantId = resolveBlobTenantId(store);
                     String harnessId = HarnessSupport.trimToNull(state.getHarnessId()) == null
                             ? "default" : state.getHarnessId().trim();
                     HarnessBlobRecord blob = activeBlobStore.put(
@@ -916,7 +916,7 @@ public final class KnowledgeLedgerService {
                 throw new HarnessConflictException("typed artifact payload is offloaded to blob "
                         + record.getBlobId() + " but no HarnessBlobStore is configured");
             }
-            byte[] raw = readBlobByStorageKey(activeBlobStore, record.getBlobStorageKey());
+            byte[] raw = readBlobByStorageKey(activeBlobStore, resolveBlobTenantId(store), record.getBlobStorageKey());
             record = record.toBuilder()
                     .payloadJson(new String(raw, StandardCharsets.UTF_8))
                     .build();
@@ -926,14 +926,22 @@ public final class KnowledgeLedgerService {
         return decoded;
     }
 
-    static byte[] readBlobByStorageKey(HarnessBlobStore blobStore, String storageKey) {
+    static String resolveBlobTenantId(HarnessStore store) {
+        if (store instanceof HarnessIncrementalStore) {
+            return ((HarnessIncrementalStore) store).resolveTenantId();
+        }
+        String current = TenantContext.currentTenantId();
+        return current == null ? TenantContext.DEFAULT_TENANT_ID : TenantContext.normalizeTenantId(current);
+    }
+
+    static byte[] readBlobByStorageKey(HarnessBlobStore blobStore, String expectedTenantId, String storageKey) {
         String key = HarnessSupport.requireText(storageKey, "blob storage key");
         String[] parts = key.split("/");
         if (parts.length != 3) {
             throw new HarnessConflictException(HarnessBlobKeys.ERROR_BLOB_PATH_TRAVERSAL,
                     "malformed blob storage key: " + storageKey);
         }
-        String callerTenant = HarnessBlobKeys.requireSafeTenantId(TenantContext.currentTenantId());
+        String callerTenant = HarnessBlobKeys.requireSafeTenantId(expectedTenantId);
         String keyTenant = HarnessBlobKeys.requireSafeTenantId(parts[0]);
         if (!callerTenant.equals(keyTenant)) {
             throw new HarnessConflictException(HarnessBlobKeys.ERROR_BLOB_TENANT_VIOLATION,

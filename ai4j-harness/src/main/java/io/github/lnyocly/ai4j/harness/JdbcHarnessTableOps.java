@@ -1616,6 +1616,7 @@ final class JdbcHarnessTableOps {
                 candidate.getScopeKey(),
                 workerId,
                 effectiveNode,
+                candidate.getNodeId(),
                 nextToken,
                 candidate.getPriority(),
                 candidate.getRequiredTags(),

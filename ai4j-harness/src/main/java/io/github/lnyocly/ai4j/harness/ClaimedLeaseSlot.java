@@ -17,6 +17,7 @@ public final class ClaimedLeaseSlot {
     private final String scopeKey;
     private final String workerId;
     private final String nodeId;
+    private final String targetNodeId;
     private final long fencingToken;
     private final int priority;
     private final List<String> requiredTags;
@@ -34,12 +35,29 @@ public final class ClaimedLeaseSlot {
                             List<String> requiredTags,
                             long acquiredAtEpochMs,
                             long expiresAtEpochMs) {
+        this(leaseId, executionId, taskId, scopeKey, workerId, nodeId, nodeId,
+                fencingToken, priority, requiredTags, acquiredAtEpochMs, expiresAtEpochMs);
+    }
+
+    public ClaimedLeaseSlot(String leaseId,
+                            String executionId,
+                            String taskId,
+                            String scopeKey,
+                            String workerId,
+                            String nodeId,
+                            String targetNodeId,
+                            long fencingToken,
+                            int priority,
+                            List<String> requiredTags,
+                            long acquiredAtEpochMs,
+                            long expiresAtEpochMs) {
         this.leaseId = leaseId;
         this.executionId = executionId;
         this.taskId = taskId;
         this.scopeKey = scopeKey;
         this.workerId = workerId;
         this.nodeId = nodeId;
+        this.targetNodeId = targetNodeId;
         this.fencingToken = fencingToken;
         this.priority = priority;
         this.requiredTags = requiredTags == null
@@ -71,6 +89,11 @@ public final class ClaimedLeaseSlot {
 
     public String getNodeId() {
         return nodeId;
+    }
+
+    /** Returns the original node-affinity constraint before claim assignment (may be {@code null}). */
+    public String getTargetNodeId() {
+        return targetNodeId;
     }
 
     public long getFencingToken() {

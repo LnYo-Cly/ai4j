@@ -108,7 +108,7 @@ public final class HarnessLeaseCoordinator {
                     inc.releaseLeaseRow(slot.getLeaseId(), HarnessSupport.now());
                 } catch (RuntimeException error) {
                     try {
-                        inc.releaseLeaseRow(slot.getLeaseId(), HarnessSupport.now());
+                        inc.requeueClaimedLease(slot, HarnessSupport.now());
                     } catch (RuntimeException ignored) {
                         // Preserve primary activation failure.
                     }

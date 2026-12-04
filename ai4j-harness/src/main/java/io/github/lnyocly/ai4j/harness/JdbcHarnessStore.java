@@ -598,6 +598,28 @@ public final class JdbcHarnessStore implements HarnessIncrementalStore {
     }
 
     @Override
+    public void requeueClaimedLease(final ClaimedLeaseSlot slot, final long releasedAtEpochMs) {
+        if (slot == null) {
+            return;
+        }
+        final String id = HarnessSupport.requireText(slot.getLeaseId(), "lease id");
+        final String executionId = HarnessSupport.requireText(slot.getExecutionId(), "execution id");
+        final long effectiveReleasedAt = releasedAtEpochMs <= 0L ? HarnessSupport.now() : releasedAtEpochMs;
+        TenantContext.executeInTransaction(dataSource, dialect, resolveTenantId(), false,
+                "JDBC Harness requeueClaimedLease failed",
+                new TenantContext.TenantConnectionAction<Void>() {
+                    @Override
+                    public Void run(Connection connection, String tenantId) throws SQLException {
+                        JdbcHarnessTableOps.releaseLeaseById(connection, tenantId, harnessId, id, effectiveReleasedAt);
+                        JdbcHarnessTableOps.enqueueReadyLease(connection, dialect, tenantId, harnessId,
+                                executionId, slot.getTaskId(), slot.getScopeKey(), slot.getTargetNodeId(),
+                                slot.getPriority(), slot.getRequiredTags());
+                        return null;
+                    }
+                });
+    }
+
+    @Override
     public HarnessBlobRecord getBlob(final String blobId) {
         final String id = HarnessSupport.requireText(blobId, "blob id");
         return inReadTransaction(new ReadTransactionAction<HarnessBlobRecord>() {

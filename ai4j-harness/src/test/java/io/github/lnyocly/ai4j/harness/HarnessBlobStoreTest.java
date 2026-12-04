@@ -331,6 +331,122 @@ public class HarnessBlobStoreTest {
         }
     }
 
+    @Test
+    public void pinnedTenantDefaultJdbcAndFileStoresResolveBlobTenantSafely() throws Exception {
+        Path blobRoot = tempDir.resolve("pinned-blobs");
+        LocalHarnessBlobStore localBlobStore = new LocalHarnessBlobStore(blobRoot);
+
+        // 1) JdbcHarnessStore.forTenant("tenant-pinned") works WITHOUT thread-local TenantContext
+        JdbcDataSource ds = new JdbcDataSource();
+        ds.setURL("jdbc:h2:mem:blob_pinned_" + UUID.randomUUID().toString().replace("-", "") + ";DB_CLOSE_DELAY=-1");
+        ds.setUser("sa");
+        ds.setPassword("");
+        JdbcHarnessStore pinnedStore = JdbcHarnessStore.forTenant(ds, "tenant-pinned", "h-pinned");
+        try {
+            final HarnessCommandGateway gateway = new HarnessCommandGateway(pinnedStore);
+            gateway.setBlobStore(localBlobStore);
+            gateway.setBlobOffloadThresholdBytes(32L);
+            Assert.assertNull("precondition: TenantContext unbound", TenantContext.currentTenantId());
+
+            HarnessActor human = HarnessActor.human("op-1");
+            TaskRecord task = gateway.createTask(HarnessTaskSpec.builder()
+                    .taskId("task-pinned").title("Pinned tenant blob test").build(), human);
+            ExecutionRecord exec = gateway.createExecution(HarnessExecutionSpec.builder()
+                    .executionId("exe-pinned").taskId(task.getTaskId()).build(), human);
+            ExecutionRecord claimed = gateway.claimExecution(exec.getExecutionId(), "w-1", 30_000L);
+
+            String hugeOut = "pinned-tenant-output-exceeding-32-bytes-threshold-0123456789";
+            ExecutionRecord finished = gateway.persistExecutionOutcome(HarnessExecutionOutcome.builder()
+                    .executionId(claimed.getExecutionId())
+                    .leaseId(claimed.getLeaseId())
+                    .fencingToken(claimed.getFencingToken())
+                    .status(ExecutionStatus.SUCCEEDED)
+                    .outputText(hugeOut)
+                    .build());
+            Assert.assertTrue(finished.getOutputText().startsWith(HarnessBlobStore.BLOB_URI_PREFIX + "tenant-pinned/"));
+            Assert.assertEquals(hugeOut, gateway.resolveOutputText(finished));
+
+            byte[] evData = "pinned-evidence-bytes".getBytes(StandardCharsets.UTF_8);
+            EvidenceRecord ev = gateway.recordBlobEvidence(HarnessEvidenceSpec.builder()
+                    .evidenceId("ev-pinned").taskId(task.getTaskId()).executionId(exec.getExecutionId())
+                    .kind("log").summary("pinned log").build(), evData, "text/plain", human);
+            Assert.assertTrue(ev.getContentRef().startsWith(HarnessBlobStore.BLOB_URI_PREFIX + "tenant-pinned/"));
+            HarnessBlobRecord evBlob = gateway.listBlobsByEntity("EVIDENCE", "ev-pinned").get(0);
+            Assert.assertArrayEquals(evData, gateway.readBlob(evBlob.getBlobId()));
+            Assert.assertArrayEquals(evData, gateway.readBlobBySha256(evBlob.getSha256()));
+
+            VerticalKind<LargeReport> kind = VerticalKind.of("pinned-report", 1, LargeReport.class);
+            gateway.registerVerticalKind(kind);
+            TypedArtifactRecord art = gateway.recordTypedArtifact(
+                    kind, task.getTaskId(), exec.getExecutionId(), null,
+                    new LargeReport("pinned", hugeOut), human);
+            Assert.assertEquals(hugeOut, gateway.readTypedArtifact(kind, art.getArtifactId()).getBody());
+
+            // Mismatched thread-local TenantContext must fail closed BEFORE writing any orphaned bytes
+            final String evSha = evBlob.getSha256();
+            final ExecutionRecord finalFinished = finished;
+            TenantContext.runWithTenant("tenant-other", new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        gateway.putBlob("orphan-attempt".getBytes(StandardCharsets.UTF_8),
+                                "text/plain", "TASK", "task-pinned", null, human);
+                        Assert.fail("mismatched thread tenant must fail closed with TENANT_MISMATCH");
+                    } catch (HarnessConflictException expected) {
+                        Assert.assertEquals(TenantContext.ERROR_TENANT_MISMATCH, expected.getErrorCode());
+                    }
+                    try {
+                        gateway.readBlobBySha256(evSha);
+                        Assert.fail("readBlobBySha256 must enforce pinned tenant fence");
+                    } catch (HarnessConflictException expected) {
+                        Assert.assertEquals(TenantContext.ERROR_TENANT_MISMATCH, expected.getErrorCode());
+                    }
+                    try {
+                        gateway.resolveOutputText(finalFinished);
+                        Assert.fail("resolveOutputText must enforce pinned tenant fence");
+                    } catch (HarnessConflictException expected) {
+                        Assert.assertEquals(TenantContext.ERROR_TENANT_MISMATCH, expected.getErrorCode());
+                    }
+                }
+            });
+            Assert.assertFalse("no orphaned blob directory must be written under tenant-other",
+                    Files.exists(blobRoot.resolve("tenant-other")));
+        } finally {
+            pinnedStore.close();
+        }
+
+        // 2) FileHarnessStore WITHOUT thread-local TenantContext resolves to default tenant cleanly
+        FileHarnessStore fileStore = new FileHarnessStore(
+                new FileHarnessConfig(tempDir.resolve("file-harness-store"), "h-file"));
+        HarnessCommandGateway fileGateway = new HarnessCommandGateway(fileStore);
+        fileGateway.setBlobStore(localBlobStore);
+        fileGateway.setBlobOffloadThresholdBytes(32L);
+        Assert.assertNull(TenantContext.currentTenantId());
+        HarnessActor human = HarnessActor.human("op-file");
+        TaskRecord fileTask = fileGateway.createTask(HarnessTaskSpec.builder()
+                .taskId("task-file").title("File store blob test").build(), human);
+        ExecutionRecord fileExec = fileGateway.createExecution(HarnessExecutionSpec.builder()
+                .executionId("exe-file").taskId(fileTask.getTaskId()).build(), human);
+        ExecutionRecord fileClaimed = fileGateway.claimExecution(fileExec.getExecutionId(), "w-f", 30_000L);
+        String fileOut = "file-harness-store-output-exceeding-32-bytes-threshold-9876543210";
+        ExecutionRecord fileFinished = fileGateway.persistExecutionOutcome(HarnessExecutionOutcome.builder()
+                .executionId(fileClaimed.getExecutionId())
+                .leaseId(fileClaimed.getLeaseId())
+                .fencingToken(fileClaimed.getFencingToken())
+                .status(ExecutionStatus.SUCCEEDED)
+                .outputText(fileOut)
+                .build());
+        Assert.assertTrue(fileFinished.getOutputText().startsWith(HarnessBlobStore.BLOB_URI_PREFIX + "default/"));
+        Assert.assertEquals(fileOut, fileGateway.resolveOutputText(fileFinished));
+
+        VerticalKind<LargeReport> fileKind = VerticalKind.of("file-report", 1, LargeReport.class);
+        fileGateway.registerVerticalKind(fileKind);
+        TypedArtifactRecord fileArt = fileGateway.recordTypedArtifact(
+                fileKind, fileTask.getTaskId(), fileExec.getExecutionId(), null,
+                new LargeReport("file", fileOut), human);
+        Assert.assertEquals(fileOut, fileGateway.readTypedArtifact(fileKind, fileArt.getArtifactId()).getBody());
+    }
+
     private static byte[] readAll(InputStream in) throws IOException {
         try (InputStream stream = in; ByteArrayOutputStream out = new ByteArrayOutputStream()) {
             byte[] buf = new byte[4096];
