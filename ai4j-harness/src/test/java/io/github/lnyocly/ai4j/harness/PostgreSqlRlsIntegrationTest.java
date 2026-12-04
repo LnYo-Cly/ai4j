@@ -765,6 +765,298 @@ public class PostgreSqlRlsIntegrationTest {
         }
     }
 
+    @Test
+    public void postgresSkipLockedConcurrentClaimZeroDoubleClaimsAndJsonbTagIsolation() throws Exception {
+        Assume.assumeTrue(skipReason == null ? "" : skipReason, skipReason == null);
+
+        String harnessId = "pg-sched-" + UUID.randomUUID().toString().substring(0, 8);
+        final JdbcHarnessStore store = JdbcHarnessStore.multiTenant(appDataSource, harnessId);
+        final HarnessCommandGateway gateway = new HarnessCommandGateway(store);
+        final String tenantA = "tenant-pg-sched-a";
+        final String tenantB = "tenant-pg-sched-b";
+
+        ExecutorService pool = Executors.newFixedThreadPool(16);
+        try {
+            // Seed 12 READY tasks in Tenant A (10 GPU+linux, 2 cpu-only) and 4 in Tenant B
+            TenantContext.runWithTenant(tenantA, new Runnable() {
+                @Override
+                public void run() {
+                    HarnessActor human = HarnessActor.human("pg-ops");
+                    for (int i = 1; i <= 10; i++) {
+                        gateway.createTask(HarnessTaskSpec.builder()
+                                .taskId("pg-gpu-" + i)
+                                .scopeKey("prod")
+                                .title("PG GPU " + i)
+                                .priority(i * 5)
+                                .requiredTags(Arrays.asList("gpu", "linux"))
+                                .build(), human);
+                        gateway.createExecution(HarnessExecutionSpec.builder()
+                                .executionId("pg-exe-gpu-" + i)
+                                .taskId("pg-gpu-" + i)
+                                .build(), human);
+                    }
+                    for (int i = 1; i <= 2; i++) {
+                        gateway.createTask(HarnessTaskSpec.builder()
+                                .taskId("pg-tpu-" + i)
+                                .scopeKey("prod")
+                                .title("PG TPU " + i)
+                                .priority(999)
+                                .requiredTags(Collections.singletonList("tpu"))
+                                .build(), human);
+                        gateway.createExecution(HarnessExecutionSpec.builder()
+                                .executionId("pg-exe-tpu-" + i)
+                                .taskId("pg-tpu-" + i)
+                                .build(), human);
+                    }
+                }
+            });
+            TenantContext.runWithTenant(tenantB, new Runnable() {
+                @Override
+                public void run() {
+                    HarnessActor human = HarnessActor.human("pg-ops-b");
+                    for (int i = 1; i <= 4; i++) {
+                        gateway.createTask(HarnessTaskSpec.builder()
+                                .taskId("pg-b-" + i)
+                                .scopeKey("prod")
+                                .title("Tenant B " + i)
+                                .priority(500)
+                                .requiredTags(Arrays.asList("gpu", "linux"))
+                                .build(), human);
+                        gateway.createExecution(HarnessExecutionSpec.builder()
+                                .executionId("pg-exe-b-" + i)
+                                .taskId("pg-b-" + i)
+                                .build(), human);
+                    }
+                }
+            });
+
+            // 16 threads race on Tenant A using PG native FOR UPDATE SKIP LOCKED + JSONB @>
+            final int workers = 16;
+            final CountDownLatch ready = new CountDownLatch(workers);
+            final CountDownLatch start = new CountDownLatch(1);
+            List<Future<ExecutionRecord>> futures = new ArrayList<Future<ExecutionRecord>>();
+            for (int w = 0; w < workers; w++) {
+                final String workerId = "pg-worker-" + w;
+                futures.add(pool.submit(new java.util.concurrent.Callable<ExecutionRecord>() {
+                    @Override
+                    public ExecutionRecord call() {
+                        ready.countDown();
+                        awaitLatch(start);
+                        return TenantContext.callWithTenant(tenantA, new TenantContext.TenantAction<ExecutionRecord>() {
+                            @Override
+                            public ExecutionRecord run() {
+                                return gateway.claimNextExecution(LeaseClaimRequest.builder()
+                                        .workerId(workerId)
+                                        .nodeId("pg-node-1")
+                                        .scopeKey("prod")
+                                        .workerTags(Arrays.asList("gpu", "linux", "nvme"))
+                                        .leaseDurationMillis(30_000L)
+                                        .build());
+                            }
+                        });
+                    }
+                }));
+            }
+            awaitLatch(ready);
+            start.countDown();
+
+            Set<String> claimed = new LinkedHashSet<String>();
+            for (Future<ExecutionRecord> future : futures) {
+                ExecutionRecord rec = future.get(30, TimeUnit.SECONDS);
+                if (rec != null) {
+                    Assert.assertTrue("PostgreSQL SKIP LOCKED double-claimed " + rec.getExecutionId(),
+                            claimed.add(rec.getExecutionId()));
+                    Assert.assertTrue("unexpected execution claimed: " + rec.getExecutionId(),
+                            rec.getExecutionId().startsWith("pg-exe-gpu-"));
+                    Assert.assertEquals(1L, rec.getFencingToken());
+                }
+            }
+            Assert.assertEquals("all 10 GPU tasks in tenant A should be claimed exactly once", 10, claimed.size());
+
+            // Tenant B's 4 tasks must still be completely untouched under FORCE RLS
+            TenantContext.runWithTenant(tenantB, new Runnable() {
+                @Override
+                public void run() {
+                    int claimedB = 0;
+                    while (true) {
+                        ExecutionRecord r = gateway.claimNextExecution(LeaseClaimRequest.builder()
+                                .workerId("pg-worker-b")
+                                .scopeKey("prod")
+                                .workerTags(Arrays.asList("gpu", "linux"))
+                                .leaseDurationMillis(30_000L)
+                                .build());
+                        if (r == null) {
+                            break;
+                        }
+                        claimedB++;
+                    }
+                    Assert.assertEquals(4, claimedB);
+                }
+            });
+        } finally {
+            pool.shutdownNow();
+            store.close();
+        }
+    }
+
+    @Test
+    public void postgresLightweightHeartbeatWritesZeroEventsAndReclaimsOrphans() throws Exception {
+        Assume.assumeTrue(skipReason == null ? "" : skipReason, skipReason == null);
+
+        final String harnessId = "pg-hb-" + UUID.randomUUID().toString().substring(0, 8);
+        final String tenant = "tenant-pg-hb";
+        final JdbcHarnessStore store = JdbcHarnessStore.forTenant(appDataSource, tenant, harnessId);
+        try {
+            HarnessCommandGateway gateway = new HarnessCommandGateway(store);
+            HarnessActor human = HarnessActor.human("pg-hb-ops");
+
+            gateway.createTask(HarnessTaskSpec.builder()
+                    .taskId("pg-hb-task").title("PG Heartbeat Task").build(), human);
+            gateway.createExecution(HarnessExecutionSpec.builder()
+                    .executionId("pg-hb-exe").taskId("pg-hb-task").build(), human);
+
+            ExecutionRecord claimed = gateway.claimNextExecution(LeaseClaimRequest.builder()
+                    .workerId("pg-hb-worker-1")
+                    .leaseDurationMillis(5_000L)
+                    .build());
+            Assert.assertNotNull(claimed);
+
+            long[] beforeCounts = queryPgEventCountAndHeadVersion(tenant, harnessId);
+            LeaseRecord beforeLease = store.getLease(claimed.getLeaseId());
+
+            Thread.sleep(20L);
+            LeaseHeartbeatResult hb = gateway.heartbeatLease(
+                    claimed.getExecutionId(), claimed.getLeaseId(),
+                    claimed.getFencingToken(), "pg-hb-worker-1", 60_000L);
+            Assert.assertTrue(hb.getExpiresAtEpochMs() > beforeLease.getExpiresAtEpochMs());
+
+            long[] afterCounts = queryPgEventCountAndHeadVersion(tenant, harnessId);
+            Assert.assertEquals("PG heartbeat must write 0 rows to ai4j_harness_events",
+                    beforeCounts[0], afterCounts[0]);
+            Assert.assertEquals("PG heartbeat must not touch ai4j_harness_heads.state_version",
+                    beforeCounts[1], afterCounts[1]);
+
+            // Shorten lease via heartbeat and let it expire, then verify EPOCH_FENCED + orphan reclaim
+            gateway.heartbeatLease(claimed.getExecutionId(), claimed.getLeaseId(),
+                    claimed.getFencingToken(), "pg-hb-worker-1", 100L);
+            Thread.sleep(220L);
+            try {
+                gateway.heartbeatLease(claimed.getExecutionId(), claimed.getLeaseId(),
+                        claimed.getFencingToken(), "pg-hb-worker-1", 30_000L);
+                Assert.fail("expired PG lease heartbeat must throw EPOCH_FENCED");
+            } catch (HarnessConflictException expected) {
+                Assert.assertEquals(HarnessLeaseCoordinator.ERROR_EPOCH_FENCED, expected.getErrorCode());
+            }
+
+            LeaseReclaimResult reclaimed = gateway.reclaimExpiredLeases(true, 10);
+            Assert.assertEquals(1, reclaimed.getReclaimedCount());
+            Assert.assertEquals(1, reclaimed.getRequeuedCount());
+
+            ExecutionRecord reclaimedExec = gateway.claimNextExecution(LeaseClaimRequest.builder()
+                    .workerId("pg-hb-worker-2")
+                    .leaseDurationMillis(30_000L)
+                    .build());
+            Assert.assertNotNull(reclaimedExec);
+            Assert.assertTrue(reclaimedExec.getFencingToken() > claimed.getFencingToken());
+        } finally {
+            store.close();
+        }
+    }
+
+    @Test
+    public void postgresFileToJdbcMigrationRoundTripWithForceRls() throws Exception {
+        Assume.assumeTrue(skipReason == null ? "" : skipReason, skipReason == null);
+
+        Path workspace = Files.createTempDirectory("ai4j-pg-mig-src-");
+        String harnessId = "pg-mig-" + UUID.randomUUID().toString().substring(0, 8);
+        try {
+            FileHarnessStore localStore = new FileHarnessStore(FileHarnessConfig.builder()
+                    .directory(workspace.resolve(".ai4j").resolve("harness"))
+                    .harnessId(harnessId)
+                    .build());
+            try {
+                HarnessCommandGateway localGw = new HarnessCommandGateway(localStore);
+                HarnessActor human = HarnessActor.human("pg-mig-user");
+                WorkRecord w = localGw.createWork("pg-mig-work", "s1", "PG Work", "Move to PG",
+                        HarnessBudgetPolicy.builder().maxTokens(2000L).build(), null, human);
+                TaskRecord t = localGw.createTask(HarnessTaskSpec.builder()
+                        .taskId("pg-mig-task").scopeKey("s1").title("PG Migrated Task").priority(7).build(), human);
+                localGw.attachTaskToWork(w.getWorkId(), t.getTaskId(), human);
+                localGw.createExecution(HarnessExecutionSpec.builder()
+                        .executionId("pg-mig-exe").taskId(t.getTaskId()).build(), human);
+            } finally {
+                localStore.close();
+            }
+
+            // Migrate directly into live PG 15 as non-superuser NOBYPASSRLS role under FORCE RLS
+            FileToJdbcHarnessMigrator.MigrationReport report = FileToJdbcHarnessMigrator.migrate(
+                    workspace, appDataSource, HarnessSqlDialect.POSTGRESQL, "tenant-pg-mig", null, false, true);
+            Assert.assertTrue("PG migration verification errors: " + report.getVerificationErrors(),
+                    report.isVerified());
+            Assert.assertTrue(report.isMigrated());
+            Assert.assertEquals("POSTGRESQL", report.getDialect());
+            Assert.assertEquals(1, report.getEnqueuedReadySlots());
+
+            // Second run must be idempotent no-op
+            FileToJdbcHarnessMigrator.MigrationReport second = FileToJdbcHarnessMigrator.migrate(
+                    workspace, appDataSource, HarnessSqlDialect.POSTGRESQL, "tenant-pg-mig", null, false, true);
+            Assert.assertTrue(second.isVerified());
+            Assert.assertTrue(second.isAlreadyMigrated());
+            Assert.assertEquals(0, second.getInsertedEntities());
+
+            // Different tenant under FORCE RLS sees ZERO migrated records
+            JdbcHarnessStore otherTenantStore = JdbcHarnessStore.forTenant(appDataSource, "tenant-pg-other", harnessId);
+            try {
+                Assert.assertTrue(otherTenantStore.load().getTasks().isEmpty());
+            } finally {
+                otherTenantStore.close();
+            }
+        } finally {
+            Files.walk(workspace)
+                    .sorted(Comparator.reverseOrder())
+                    .forEach(p -> {
+                        try {
+                            Files.deleteIfExists(p);
+                        } catch (Exception ignored) {
+                            // Best effort cleanup.
+                        }
+                    });
+        }
+    }
+
+    private static long[] queryPgEventCountAndHeadVersion(final String tenantId, final String harnessId) {
+        return TenantContext.executeInTransaction(appDataSource, HarnessSqlDialect.POSTGRESQL, tenantId, true,
+                "failed to query PG event count and head version",
+                new TenantContext.TenantConnectionAction<long[]>() {
+                    @Override
+                    public long[] run(Connection conn, String effectiveTenant) throws SQLException {
+                        long events = 0L;
+                        try (PreparedStatement ps = conn.prepareStatement(
+                                "SELECT COUNT(*) FROM ai4j_harness_events WHERE tenant_id = ? AND harness_id = ?")) {
+                            ps.setString(1, effectiveTenant);
+                            ps.setString(2, harnessId);
+                            try (ResultSet rs = ps.executeQuery()) {
+                                if (rs.next()) {
+                                    events = rs.getLong(1);
+                                }
+                            }
+                        }
+                        long stateVer = 0L;
+                        try (PreparedStatement ps = conn.prepareStatement(
+                                "SELECT state_version FROM ai4j_harness_heads WHERE tenant_id = ? AND harness_id = ?")) {
+                            ps.setString(1, effectiveTenant);
+                            ps.setString(2, harnessId);
+                            try (ResultSet rs = ps.executeQuery()) {
+                                if (rs.next()) {
+                                    stateVer = rs.getLong(1);
+                                }
+                            }
+                        }
+                        return new long[]{events, stateVer};
+                    }
+                });
+    }
+
     private static void awaitLatch(CountDownLatch latch) {
         try {
             if (!latch.await(10, TimeUnit.SECONDS)) {

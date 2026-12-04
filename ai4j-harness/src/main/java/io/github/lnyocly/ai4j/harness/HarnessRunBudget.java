@@ -27,8 +27,20 @@ public class HarnessRunBudget {
     @Builder.Default
     private long maxTokenBudget = -1L;
 
+    /** {@code <= 0.0} means no per-slice USD cost cap. */
+    private double maxCostUsd;
+
+    /** {@code <= 0} means no per-slice tool call count cap. */
+    private int maxToolCalls;
+
     @Builder.Default
     private long leaseDurationMillis = 60_000L;
 
     private String workerId;
+
+    /** Optional default Task-level cumulative budget & failure circuit breaker policy. */
+    private HarnessBudgetPolicy taskBudgetPolicy;
+
+    /** Optional default Work-level cumulative budget & failure circuit breaker policy. */
+    private HarnessBudgetPolicy workBudgetPolicy;
 }

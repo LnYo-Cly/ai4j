@@ -91,6 +91,12 @@ public final class AgentHarness implements AutoCloseable {
         this.acceptanceEvaluator = builder.acceptanceEvaluator;
         this.acceptanceContextFactory = builder.acceptanceContextFactory;
         this.gateway = new HarnessCommandGateway(store, contract, actor);
+        if (builder.blobStore != null) {
+            this.gateway.setBlobStore(builder.blobStore);
+        }
+        if (builder.blobOffloadThresholdBytes >= 0L) {
+            this.gateway.setBlobOffloadThresholdBytes(builder.blobOffloadThresholdBytes);
+        }
         this.heartbeatExecutor = Executors.newScheduledThreadPool(1);
         this.continuationExecutor = Executors.newCachedThreadPool();
         this.executionLocks = new ReentrantLock[EXECUTION_LOCK_STRIPES];
@@ -414,6 +420,7 @@ public final class AgentHarness implements AutoCloseable {
         }
 
         HarnessRunBudget effectiveBudget = budget == null ? HarnessRunBudget.builder().build() : budget;
+        applyBudgetPoliciesIfUnset(source, effectiveBudget);
         long leaseDuration = effectiveBudget.getLeaseDurationMillis() <= 0L
                 ? DEFAULT_LEASE_MILLIS : effectiveBudget.getLeaseDurationMillis();
         ExecutionRecord claimed = gateway.claimExecution(source.getExecutionId(),
@@ -462,6 +469,7 @@ public final class AgentHarness implements AutoCloseable {
         String errorText = null;
         String waitId = null;
         String operationId = null;
+        long sliceStartedAt = System.currentTimeMillis();
         try {
             HarnessAdapterState previousState = previousAdapterState(claimed);
             adapterSession = executionAdapter.open(
@@ -528,6 +536,23 @@ public final class AgentHarness implements AutoCloseable {
                 heartbeat.cancel(false);
             }
         }
+        long sliceElapsedMs = Math.max(0L, System.currentTimeMillis() - sliceStartedAt);
+        HarnessSliceUsage sliceUsage = buildSliceUsage(adapterExecution, executionStatus, errorText, sliceElapsedMs);
+        if (budget != null && executionStatus != ExecutionStatus.WAITING && executionStatus != ExecutionStatus.UNKNOWN) {
+            if (budget.getMaxCostUsd() > 0.0d && sliceUsage.getCostUsd() > budget.getMaxCostUsd() + 1e-9d) {
+                executionStatus = ExecutionStatus.FAILED;
+                errorText = "edge slice cost limit exceeded: " + sliceUsage.getCostUsd()
+                        + " > " + budget.getMaxCostUsd();
+                sliceUsage.setFailed(true);
+                sliceUsage.setErrorSummary(errorText);
+            } else if (budget.getMaxToolCalls() > 0 && sliceUsage.getToolCalls() > budget.getMaxToolCalls()) {
+                executionStatus = ExecutionStatus.FAILED;
+                errorText = "edge slice tool call limit exceeded: " + sliceUsage.getToolCalls()
+                        + " > " + budget.getMaxToolCalls();
+                sliceUsage.setFailed(true);
+                sliceUsage.setErrorSummary(errorText);
+            }
+        }
 
         Map<String, Object> checkpointState = adapterExecution == null
                 ? new LinkedHashMap<String, Object>()
@@ -557,6 +582,7 @@ public final class AgentHarness implements AutoCloseable {
                         ? checkpointSummary(executionStatus, outputText, errorText) : checkpointSummary)
                 .checkpointState(checkpointState)
                 .sessionSnapshot(legacySessionSnapshot)
+                .sliceUsage(sliceUsage)
                 .build();
         ExecutionRecord persisted;
         try {
@@ -586,8 +612,19 @@ public final class AgentHarness implements AutoCloseable {
         }
         activateAsyncCompletions(executionContext);
         String exposedOutput = persisted.getStatus() == ExecutionStatus.CANCELLED ? null : outputText;
-        HarnessRunResult completed = result(mapRunStatus(persisted.getStatus()), persisted, task(persisted),
-                exposedOutput, persisted.getWaitId(), persisted.getOperationId(), errorText);
+        TaskRecord persistedTask = task(persisted);
+        HarnessRunStatus runStatus = mapRunStatus(persisted.getStatus());
+        String effectiveError = errorText;
+        if (persistedTask != null && TaskStatus.BLOCKED.equals(persistedTask.getStatus())
+                && persistedTask.getBudgetUsage() != null
+                && persistedTask.getBudgetUsage().isCircuitBroken()) {
+            runStatus = HarnessRunStatus.BLOCKED;
+            if (effectiveError == null || effectiveError.trim().isEmpty()) {
+                effectiveError = persistedTask.getBlockedReason();
+            }
+        }
+        HarnessRunResult completed = result(runStatus, persisted, persistedTask,
+                exposedOutput, persisted.getWaitId(), persisted.getOperationId(), effectiveError);
         Object adapterResult = adapterExecution == null ? null : adapterExecution.getResult();
         completed.setAdapterResult(adapterResult);
         if (acceptanceEvaluator != null && ExecutionStatus.SUCCEEDED.equals(persisted.getStatus())) {
@@ -1285,6 +1322,47 @@ public final class AgentHarness implements AutoCloseable {
         }
     }
 
+    private void applyBudgetPoliciesIfUnset(ExecutionRecord execution, HarnessRunBudget budget) {
+        if (execution == null || budget == null || execution.getTaskId() == null) {
+            return;
+        }
+        if (budget.getTaskBudgetPolicy() == null && budget.getWorkBudgetPolicy() == null) {
+            return;
+        }
+        TaskRecord task = gateway.getTask(execution.getTaskId());
+        if (task == null) {
+            return;
+        }
+        if (budget.getTaskBudgetPolicy() != null && task.getBudgetPolicy() == null) {
+            gateway.setTaskBudgetPolicy(task.getTaskId(), budget.getTaskBudgetPolicy(), actor);
+        }
+        if (budget.getWorkBudgetPolicy() != null && task.getWorkId() != null) {
+            WorkRecord work = gateway.getWork(task.getWorkId());
+            if (work != null && work.getBudgetPolicy() == null) {
+                gateway.setWorkBudgetPolicy(work.getWorkId(), budget.getWorkBudgetPolicy(), actor);
+            }
+        }
+    }
+
+    private static HarnessSliceUsage buildSliceUsage(HarnessAdapterExecution adapterExecution,
+                                                     ExecutionStatus status,
+                                                     String errorText,
+                                                     long elapsedMs) {
+        HarnessSliceUsage usage = adapterExecution != null && adapterExecution.getSliceUsage() != null
+                ? adapterExecution.getSliceUsage().copy()
+                : HarnessSliceUsage.builder().build();
+        if (usage.getWallTimeMs() <= 0L) {
+            usage.setWallTimeMs(elapsedMs);
+        }
+        if (ExecutionStatus.FAILED.equals(status)) {
+            usage.setFailed(true);
+            if (usage.getErrorSummary() == null) {
+                usage.setErrorSummary(errorText);
+            }
+        }
+        return usage;
+    }
+
     public static final class Builder {
         private Agent agent;
         private HarnessExecutionAdapter executionAdapter;
@@ -1299,6 +1377,8 @@ public final class AgentHarness implements AutoCloseable {
         private HarnessAcceptanceEvaluator acceptanceEvaluator;
         private HarnessAcceptanceContextFactory acceptanceContextFactory;
         private AgentToolVisibility toolVisibility;
+        private HarnessBlobStore blobStore;
+        private long blobOffloadThresholdBytes = -1L;
 
         public Builder agent(Agent value) { this.agent = value; return this; }
         public Builder executionAdapter(HarnessExecutionAdapter value) { this.executionAdapter = value; return this; }
@@ -1317,6 +1397,10 @@ public final class AgentHarness implements AutoCloseable {
         public Builder acceptanceEvaluator(HarnessAcceptanceEvaluator value) { this.acceptanceEvaluator = value; return this; }
 
         public Builder acceptanceContextFactory(HarnessAcceptanceContextFactory value) { this.acceptanceContextFactory = value; return this; }
+
+        public Builder blobStore(HarnessBlobStore value) { this.blobStore = value; return this; }
+
+        public Builder blobOffloadThresholdBytes(long value) { this.blobOffloadThresholdBytes = value; return this; }
 
         public AgentHarness build() { return new AgentHarness(this); }
     }

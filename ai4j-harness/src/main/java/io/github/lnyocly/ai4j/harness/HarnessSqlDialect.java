@@ -611,6 +611,70 @@ public enum HarnessSqlDialect {
                     + "updated_at = ?, payload_json = ? "
                     + "WHERE tenant_id = ? AND harness_id = ? AND lease_id = ?";
 
+    private static final String LEASE_SLOT_COLS =
+            "lease_id, execution_id, task_id, scope_key, worker_id, node_id, status, "
+                    + "fencing_token, priority, required_tags_json, acquired_at, lease_expires_at, "
+                    + "released_at, entity_version, updated_at, payload_json";
+
+    private static final String PG_CLAIM_NEXT_LEASE_BASE =
+            "SELECT " + LEASE_SLOT_COLS + " FROM ai4j_harness_leases "
+                    + "WHERE tenant_id = ? AND harness_id = ? AND status = 'READY' AND released_at = 0 "
+                    + "AND (required_tags_json IS NULL OR CAST(? AS jsonb) @> required_tags_json)";
+
+    private static final String PG_CLAIM_NEXT_ORDER_LOCK =
+            " ORDER BY priority DESC, updated_at ASC, lease_id ASC LIMIT 1 FOR UPDATE SKIP LOCKED";
+
+    private static final String PG_CLAIM_NEXT_LEASE =
+            PG_CLAIM_NEXT_LEASE_BASE + " AND node_id IS NULL" + PG_CLAIM_NEXT_ORDER_LOCK;
+
+    private static final String PG_CLAIM_NEXT_LEASE_NODE =
+            PG_CLAIM_NEXT_LEASE_BASE + " AND (node_id IS NULL OR node_id = ?)" + PG_CLAIM_NEXT_ORDER_LOCK;
+
+    private static final String PG_CLAIM_NEXT_LEASE_SCOPE =
+            PG_CLAIM_NEXT_LEASE_BASE + " AND scope_key = ? AND node_id IS NULL" + PG_CLAIM_NEXT_ORDER_LOCK;
+
+    private static final String PG_CLAIM_NEXT_LEASE_SCOPE_NODE =
+            PG_CLAIM_NEXT_LEASE_BASE + " AND scope_key = ? AND (node_id IS NULL OR node_id = ?)"
+                    + PG_CLAIM_NEXT_ORDER_LOCK;
+
+    private static final String H2_LIST_READY_LEASES =
+            "SELECT " + LEASE_SLOT_COLS + " FROM ai4j_harness_leases "
+                    + "WHERE tenant_id = ? AND harness_id = ? AND status = 'READY' AND released_at = 0 "
+                    + "ORDER BY priority DESC, updated_at ASC, lease_id ASC";
+
+    private static final String H2_LIST_READY_LEASES_SCOPE =
+            "SELECT " + LEASE_SLOT_COLS + " FROM ai4j_harness_leases "
+                    + "WHERE tenant_id = ? AND harness_id = ? AND status = 'READY' AND released_at = 0 "
+                    + "AND scope_key = ? ORDER BY priority DESC, updated_at ASC, lease_id ASC";
+
+    private static final String PG_CLAIM_LEASE_ROW_CAS =
+            "UPDATE ai4j_harness_leases "
+                    + "SET status = 'ACTIVE', worker_id = ?, node_id = ?, fencing_token = ?, "
+                    + "acquired_at = ?, lease_expires_at = ?, entity_version = entity_version + 1, "
+                    + "updated_at = ?, payload_json = CAST(? AS jsonb) "
+                    + "WHERE tenant_id = ? AND harness_id = ? AND lease_id = ? "
+                    + "AND status = 'READY' AND released_at = 0";
+
+    private static final String H2_CLAIM_LEASE_ROW_CAS =
+            "UPDATE ai4j_harness_leases "
+                    + "SET status = 'ACTIVE', worker_id = ?, node_id = ?, fencing_token = ?, "
+                    + "acquired_at = ?, lease_expires_at = ?, entity_version = entity_version + 1, "
+                    + "updated_at = ?, payload_json = ? "
+                    + "WHERE tenant_id = ? AND harness_id = ? AND lease_id = ? "
+                    + "AND status = 'READY' AND released_at = 0";
+
+    private static final String PG_SELECT_EXPIRED_ACTIVE_LEASES =
+            "SELECT " + LEASE_SLOT_COLS + " FROM ai4j_harness_leases "
+                    + "WHERE tenant_id = ? AND harness_id = ? AND status = 'ACTIVE' "
+                    + "AND released_at = 0 AND lease_expires_at <= ? "
+                    + "ORDER BY lease_expires_at ASC, lease_id ASC LIMIT ? FOR UPDATE SKIP LOCKED";
+
+    private static final String H2_SELECT_EXPIRED_ACTIVE_LEASES =
+            "SELECT " + LEASE_SLOT_COLS + " FROM ai4j_harness_leases "
+                    + "WHERE tenant_id = ? AND harness_id = ? AND status = 'ACTIVE' "
+                    + "AND released_at = 0 AND lease_expires_at <= ? "
+                    + "ORDER BY lease_expires_at ASC, lease_id ASC LIMIT ?";
+
     private static final String PG_UPSERT_RELATION =
             "INSERT INTO ai4j_harness_relations "
                     + "(tenant_id, harness_id, relation_id, scope_key, relation_type, from_kind, from_id, "
@@ -1041,6 +1105,51 @@ public enum HarnessSqlDialect {
 
     PreparedStatement prepareUpdateLeaseH2(Connection connection) throws SQLException {
         return connection.prepareStatement(H2_UPDATE_LEASE);
+    }
+
+    PreparedStatement prepareClaimNextLeasePg(Connection connection,
+                                              boolean hasScope,
+                                              boolean hasNodeId) throws SQLException {
+        if (hasScope && hasNodeId) {
+            return connection.prepareStatement(PG_CLAIM_NEXT_LEASE_SCOPE_NODE);
+        }
+        if (hasScope) {
+            return connection.prepareStatement(PG_CLAIM_NEXT_LEASE_SCOPE);
+        }
+        if (hasNodeId) {
+            return connection.prepareStatement(PG_CLAIM_NEXT_LEASE_NODE);
+        }
+        return connection.prepareStatement(PG_CLAIM_NEXT_LEASE);
+    }
+
+    PreparedStatement prepareListReadyLeasesH2(Connection connection, boolean hasScope) throws SQLException {
+        return connection.prepareStatement(hasScope ? H2_LIST_READY_LEASES_SCOPE : H2_LIST_READY_LEASES);
+    }
+
+    PreparedStatement prepareClaimLeaseRowCas(Connection connection) throws SQLException {
+        return connection.prepareStatement(this == POSTGRESQL ? PG_CLAIM_LEASE_ROW_CAS : H2_CLAIM_LEASE_ROW_CAS);
+    }
+
+    PreparedStatement prepareSelectExpiredActiveLeases(Connection connection) throws SQLException {
+        return connection.prepareStatement(
+                this == POSTGRESQL ? PG_SELECT_EXPIRED_ACTIVE_LEASES : H2_SELECT_EXPIRED_ACTIVE_LEASES);
+    }
+
+    static boolean isRetryableLockError(SQLException error) {
+        Throwable current = error;
+        while (current != null) {
+            if (current instanceof SQLException) {
+                String sqlState = ((SQLException) current).getSQLState();
+                if ("50200".equals(sqlState)
+                        || "40001".equals(sqlState)
+                        || "40P01".equals(sqlState)
+                        || "55P03".equals(sqlState)) {
+                    return true;
+                }
+            }
+            current = current.getCause();
+        }
+        return false;
     }
 
     PreparedStatement prepareUpsertRelationPg(Connection connection) throws SQLException {

@@ -12,8 +12,11 @@ import java.sql.Types;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 
 /**
  * Package-private JDBC row operations and constant SQL queries for the 7 core
@@ -49,6 +52,11 @@ final class JdbcHarnessTableOps {
     private static final String SQL_HEAD_MARK_MIGRATED =
             "UPDATE ai4j_harness_heads SET state_version = ?, head_seq = ?, writer_epoch = ?, "
                     + "holder_node_id = ?, epoch_acquired_at = ?, legacy_migrated_at = ?, updated_at = ? "
+                    + "WHERE tenant_id = ? AND harness_id = ?";
+
+    private static final String SQL_HEAD_UPDATE_FULL =
+            "UPDATE ai4j_harness_heads SET state_version = ?, head_seq = ?, writer_epoch = ?, "
+                    + "holder_node_id = ?, epoch_acquired_at = ?, updated_at = ? "
                     + "WHERE tenant_id = ? AND harness_id = ?";
 
     // ---- Events ----
@@ -253,29 +261,79 @@ final class JdbcHarnessTableOps {
 
     // ---- Leases ----
 
+    private static final String LEASE_READ_COLS =
+            "lease_id, execution_id, worker_id, status, fencing_token, acquired_at, "
+                    + "lease_expires_at, released_at, entity_version, payload_json";
+
     private static final String SQL_LEASE_GET =
-            "SELECT payload_json FROM ai4j_harness_leases "
+            "SELECT " + LEASE_READ_COLS + " FROM ai4j_harness_leases "
                     + "WHERE tenant_id = ? AND harness_id = ? AND lease_id = ?";
 
     private static final String SQL_LEASE_GET_WITH_VER =
-            "SELECT entity_version, payload_json FROM ai4j_harness_leases "
+            "SELECT " + LEASE_READ_COLS + " FROM ai4j_harness_leases "
                     + "WHERE tenant_id = ? AND harness_id = ? AND lease_id = ?";
 
     private static final String SQL_LEASE_LIST_ALL =
-            "SELECT payload_json FROM ai4j_harness_leases "
-                    + "WHERE tenant_id = ? AND harness_id = ? ORDER BY lease_id ASC";
+            "SELECT " + LEASE_READ_COLS + " FROM ai4j_harness_leases "
+                    + "WHERE tenant_id = ? AND harness_id = ? AND status <> 'READY' ORDER BY lease_id ASC";
 
     private static final String SQL_LEASE_LIST_ALL_WITH_VER =
-            "SELECT entity_version, payload_json FROM ai4j_harness_leases "
-                    + "WHERE tenant_id = ? AND harness_id = ? ORDER BY lease_id ASC";
+            "SELECT " + LEASE_READ_COLS + " FROM ai4j_harness_leases "
+                    + "WHERE tenant_id = ? AND harness_id = ? AND status <> 'READY' ORDER BY lease_id ASC";
 
     private static final String SQL_LEASE_LIST_EXEC =
-            "SELECT payload_json FROM ai4j_harness_leases "
-                    + "WHERE tenant_id = ? AND harness_id = ? AND execution_id = ? ORDER BY fencing_token ASC";
+            "SELECT " + LEASE_READ_COLS + " FROM ai4j_harness_leases "
+                    + "WHERE tenant_id = ? AND harness_id = ? AND execution_id = ? AND status <> 'READY' "
+                    + "ORDER BY fencing_token ASC";
 
     private static final String SQL_LEASE_VERSIONS =
             "SELECT lease_id, entity_version FROM ai4j_harness_leases "
                     + "WHERE tenant_id = ? AND harness_id = ?";
+
+    private static final String SQL_LEASE_EXISTS =
+            "SELECT 1 FROM ai4j_harness_leases WHERE tenant_id = ? AND harness_id = ? AND lease_id = ?";
+
+    private static final String SQL_LEASE_HAS_OPEN_READY_EXEC =
+            "SELECT 1 FROM ai4j_harness_leases "
+                    + "WHERE tenant_id = ? AND harness_id = ? AND execution_id = ? "
+                    + "AND status = 'READY' AND released_at = 0 LIMIT 1";
+
+    private static final String SQL_LEASE_MAX_FENCING_EXEC =
+            "SELECT COALESCE(MAX(fencing_token), 0) FROM ai4j_harness_leases "
+                    + "WHERE tenant_id = ? AND harness_id = ? AND execution_id = ?";
+
+    private static final String SQL_LEASE_HEARTBEAT =
+            "UPDATE ai4j_harness_leases SET lease_expires_at = ?, updated_at = ? "
+                    + "WHERE tenant_id = ? AND harness_id = ? AND lease_id = ? AND worker_id = ? "
+                    + "AND fencing_token = ? AND released_at = 0 AND lease_expires_at > ?";
+
+    private static final String SQL_LEASE_HEARTBEAT_WITH_EXEC =
+            "UPDATE ai4j_harness_leases SET lease_expires_at = ?, updated_at = ? "
+                    + "WHERE tenant_id = ? AND harness_id = ? AND lease_id = ? AND worker_id = ? "
+                    + "AND fencing_token = ? AND released_at = 0 AND execution_id = ? AND lease_expires_at > ?";
+
+    private static final String SQL_LEASE_RELEASE_READY_EXEC =
+            "UPDATE ai4j_harness_leases SET status = 'RELEASED', released_at = ?, "
+                    + "entity_version = entity_version + 1, updated_at = ? "
+                    + "WHERE tenant_id = ? AND harness_id = ? AND execution_id = ? "
+                    + "AND status = 'READY' AND released_at = 0";
+
+    private static final String SQL_LEASE_RELEASE_READY_TASK =
+            "UPDATE ai4j_harness_leases SET status = 'RELEASED', released_at = ?, "
+                    + "entity_version = entity_version + 1, updated_at = ? "
+                    + "WHERE tenant_id = ? AND harness_id = ? AND task_id = ? "
+                    + "AND status = 'READY' AND released_at = 0";
+
+    private static final String SQL_LEASE_RELEASE_BY_ID =
+            "UPDATE ai4j_harness_leases SET status = 'RELEASED', released_at = ?, "
+                    + "entity_version = entity_version + 1, updated_at = ? "
+                    + "WHERE tenant_id = ? AND harness_id = ? AND lease_id = ? AND released_at = 0";
+
+    private static final String SQL_LEASE_RELEASE_EXPIRED_CAS =
+            "UPDATE ai4j_harness_leases SET status = 'RELEASED', released_at = ?, "
+                    + "entity_version = entity_version + 1, updated_at = ? "
+                    + "WHERE tenant_id = ? AND harness_id = ? AND lease_id = ? "
+                    + "AND status = 'ACTIVE' AND released_at = 0 AND lease_expires_at <= ?";
 
     private static final String SQL_LEASE_DELETE =
             "DELETE FROM ai4j_harness_leases WHERE tenant_id = ? AND harness_id = ? AND lease_id = ?";
@@ -297,7 +355,19 @@ final class JdbcHarnessTableOps {
             "SELECT " + BLOB_COLS + " FROM ai4j_harness_blobs "
                     + "WHERE tenant_id = ? AND harness_id = ? AND sha256 = ? ORDER BY created_at ASC LIMIT 1";
 
+    private static final String SQL_BLOB_LIST_ENTITY =
+            "SELECT " + BLOB_COLS + " FROM ai4j_harness_blobs "
+                    + "WHERE tenant_id = ? AND harness_id = ? AND entity_type = ? AND entity_id = ? "
+                    + "ORDER BY created_at ASC";
+
+    private static final String SQL_BLOB_LIST_ALL =
+            "SELECT " + BLOB_COLS + " FROM ai4j_harness_blobs "
+                    + "WHERE tenant_id = ? AND harness_id = ? ORDER BY created_at ASC";
+
     // ---- Nodes ----
+
+    private static final String SQL_NODE_EXISTS =
+            "SELECT 1 FROM ai4j_harness_nodes WHERE tenant_id = ? AND harness_id = ? AND node_id = ?";
 
     private static final String SQL_NODE_GET =
             "SELECT payload_json FROM ai4j_harness_nodes "
@@ -461,6 +531,28 @@ final class JdbcHarnessTableOps {
             statement.setLong(7, updatedAt);
             statement.setString(8, tenantId);
             statement.setString(9, harnessId);
+            statement.executeUpdate();
+        }
+    }
+
+    static void updateHeadRow(Connection connection,
+                              String tenantId,
+                              String harnessId,
+                              long stateVersion,
+                              long headSeq,
+                              long writerEpoch,
+                              String holderNodeId,
+                              long epochAcquiredAt,
+                              long updatedAt) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement(SQL_HEAD_UPDATE_FULL)) {
+            statement.setLong(1, stateVersion);
+            statement.setLong(2, headSeq);
+            statement.setLong(3, writerEpoch);
+            setNullableString(statement, 4, holderNodeId);
+            statement.setLong(5, epochAcquiredAt);
+            statement.setLong(6, updatedAt);
+            statement.setString(7, tenantId);
+            statement.setString(8, harnessId);
             statement.executeUpdate();
         }
     }
@@ -1287,7 +1379,49 @@ final class JdbcHarnessTableOps {
             st.setString(2, harnessId);
             st.setString(3, leaseId);
             try (ResultSet rs = st.executeQuery()) {
-                return rs.next() ? decodeStrict(rs.getString(1), LeaseRecord.class, harnessId, "LEASE") : null;
+                return rs.next() ? readLeaseRow(rs, harnessId) : null;
+            }
+        }
+    }
+
+    static boolean leaseExists(Connection connection,
+                               String tenantId,
+                               String harnessId,
+                               String leaseId) throws SQLException {
+        try (PreparedStatement st = connection.prepareStatement(SQL_LEASE_EXISTS)) {
+            st.setString(1, tenantId);
+            st.setString(2, harnessId);
+            st.setString(3, leaseId);
+            try (ResultSet rs = st.executeQuery()) {
+                return rs.next();
+            }
+        }
+    }
+
+    static boolean hasOpenReadyLease(Connection connection,
+                                     String tenantId,
+                                     String harnessId,
+                                     String executionId) throws SQLException {
+        try (PreparedStatement st = connection.prepareStatement(SQL_LEASE_HAS_OPEN_READY_EXEC)) {
+            st.setString(1, tenantId);
+            st.setString(2, harnessId);
+            st.setString(3, executionId);
+            try (ResultSet rs = st.executeQuery()) {
+                return rs.next();
+            }
+        }
+    }
+
+    static long selectMaxFencingTokenForExecution(Connection connection,
+                                                  String tenantId,
+                                                  String harnessId,
+                                                  String executionId) throws SQLException {
+        try (PreparedStatement st = connection.prepareStatement(SQL_LEASE_MAX_FENCING_EXEC)) {
+            st.setString(1, tenantId);
+            st.setString(2, harnessId);
+            st.setString(3, executionId);
+            try (ResultSet rs = st.executeQuery()) {
+                return rs.next() ? rs.getLong(1) : 0L;
             }
         }
     }
@@ -1312,6 +1446,327 @@ final class JdbcHarnessTableOps {
             st.setString(3, executionId);
             return readLeaseList(st, harnessId);
         }
+    }
+
+    static boolean enqueueReadyLease(Connection connection,
+                                     HarnessSqlDialect dialect,
+                                     String tenantId,
+                                     String harnessId,
+                                     String executionId,
+                                     String taskId,
+                                     String scopeKey,
+                                     String targetNodeId,
+                                     int priority,
+                                     List<String> requiredTags) throws SQLException {
+        if (hasOpenReadyLease(connection, tenantId, harnessId, executionId)) {
+            return false;
+        }
+        String leaseId = "lease_" + UUID.randomUUID().toString().replace("-", "");
+        long now = HarnessSupport.now();
+        LeaseRecord slot = LeaseRecord.builder()
+                .leaseId(leaseId)
+                .executionId(executionId)
+                .workerId(null)
+                .fencingToken(0L)
+                .acquiredAtEpochMs(0L)
+                .expiresAtEpochMs(0L)
+                .releasedAtEpochMs(0L)
+                .build();
+        List<String> normalizedTags = normalizeTags(requiredTags);
+        String tagsJson = HarnessJson.toJson(normalizedTags);
+        String payloadJson = HarnessJson.toJson(slot);
+        if (dialect == HarnessSqlDialect.POSTGRESQL) {
+            try (PreparedStatement st = dialect.prepareUpsertLeasePg(connection)) {
+                bindLeaseInsert(st, tenantId, harnessId, slot, taskId, scopeKey, targetNodeId,
+                        "READY", priority, tagsJson, 1L, now, payloadJson);
+                st.executeUpdate();
+            }
+            return true;
+        }
+        try (PreparedStatement st = dialect.prepareInsertLeaseH2(connection)) {
+            bindLeaseInsert(st, tenantId, harnessId, slot, taskId, scopeKey, targetNodeId,
+                    "READY", priority, tagsJson, 1L, now, payloadJson);
+            st.executeUpdate();
+        }
+        return true;
+    }
+
+    /**
+     * Atomically claims the highest-priority eligible {@code READY} lease slot from
+     * {@code ai4j_harness_leases} using PostgreSQL {@code FOR UPDATE SKIP LOCKED LIMIT 1}
+     * (with JSONB capability tag containment) or H2 atomic row-lock CAS.
+     *
+     * <p>Touches ONLY {@code ai4j_harness_leases} (never {@code ai4j_harness_heads})
+     * so concurrent claims cannot deadlock with {@code heads -> entities} writes.</p>
+     */
+    static ClaimedLeaseSlot claimNextReadyLease(Connection connection,
+                                                HarnessSqlDialect dialect,
+                                                String tenantId,
+                                                String harnessId,
+                                                String workerId,
+                                                String nodeId,
+                                                String scopeKey,
+                                                List<String> workerTags,
+                                                long leaseDurationMillis,
+                                                long nowEpochMs) throws SQLException {
+        String normalizedScope = HarnessSupport.normalizeScope(scopeKey);
+        String normalizedNode = HarnessSupport.trimToNull(nodeId);
+        List<String> normalizedWorkerTags = normalizeTags(workerTags);
+        long expiresAt = nowEpochMs + leaseDurationMillis;
+
+        if (dialect == HarnessSqlDialect.POSTGRESQL) {
+            String workerTagsJson = HarnessJson.toJson(normalizedWorkerTags);
+            try (PreparedStatement st = dialect.prepareClaimNextLeasePg(
+                    connection, normalizedScope != null, normalizedNode != null)) {
+                int idx = 1;
+                st.setString(idx++, tenantId);
+                st.setString(idx++, harnessId);
+                st.setString(idx++, workerTagsJson);
+                if (normalizedScope != null) {
+                    st.setString(idx++, normalizedScope);
+                }
+                if (normalizedNode != null) {
+                    st.setString(idx, normalizedNode);
+                }
+                try (ResultSet rs = st.executeQuery()) {
+                    if (!rs.next()) {
+                        return null;
+                    }
+                    ClaimedLeaseSlot candidate = readLeaseSlot(rs);
+                    return commitClaimedSlot(connection, dialect, tenantId, harnessId,
+                            candidate, workerId, normalizedNode, nowEpochMs, expiresAt);
+                }
+            }
+        }
+
+        // H2 fallback: read READY candidates in priority order, match node & tags in Java,
+        // and acquire an atomic row-level lock via conditional UPDATE ... WHERE status = 'READY'.
+        List<ClaimedLeaseSlot> candidates = new ArrayList<ClaimedLeaseSlot>();
+        try (PreparedStatement st = dialect.prepareListReadyLeasesH2(connection, normalizedScope != null)) {
+            st.setString(1, tenantId);
+            st.setString(2, harnessId);
+            if (normalizedScope != null) {
+                st.setString(3, normalizedScope);
+            }
+            try (ResultSet rs = st.executeQuery()) {
+                while (rs.next()) {
+                    candidates.add(readLeaseSlot(rs));
+                }
+            }
+        }
+        Set<String> workerTagSet = new LinkedHashSet<String>(normalizedWorkerTags);
+        for (ClaimedLeaseSlot candidate : candidates) {
+            if (!matchesNodeAffinity(candidate.getNodeId(), normalizedNode)) {
+                continue;
+            }
+            if (!matchesRequiredTags(candidate.getRequiredTags(), workerTagSet)) {
+                continue;
+            }
+            ClaimedLeaseSlot claimed = commitClaimedSlot(connection, dialect, tenantId, harnessId,
+                    candidate, workerId, normalizedNode, nowEpochMs, expiresAt);
+            if (claimed != null) {
+                return claimed;
+            }
+        }
+        return null;
+    }
+
+    private static ClaimedLeaseSlot commitClaimedSlot(Connection connection,
+                                                      HarnessSqlDialect dialect,
+                                                      String tenantId,
+                                                      String harnessId,
+                                                      ClaimedLeaseSlot candidate,
+                                                      String workerId,
+                                                      String normalizedNode,
+                                                      long nowEpochMs,
+                                                      long expiresAt) throws SQLException {
+        long maxToken = selectMaxFencingTokenForExecution(
+                connection, tenantId, harnessId, candidate.getExecutionId());
+        long nextToken = Math.max(candidate.getFencingToken(), maxToken) + 1L;
+        String effectiveNode = normalizedNode != null ? normalizedNode : candidate.getNodeId();
+        LeaseRecord updatedLease = LeaseRecord.builder()
+                .leaseId(candidate.getLeaseId())
+                .executionId(candidate.getExecutionId())
+                .workerId(workerId)
+                .fencingToken(nextToken)
+                .acquiredAtEpochMs(nowEpochMs)
+                .expiresAtEpochMs(expiresAt)
+                .releasedAtEpochMs(0L)
+                .build();
+        String payloadJson = HarnessJson.toJson(updatedLease);
+        try (PreparedStatement upd = dialect.prepareClaimLeaseRowCas(connection)) {
+            upd.setString(1, workerId);
+            setNullableString(upd, 2, effectiveNode);
+            upd.setLong(3, nextToken);
+            upd.setLong(4, nowEpochMs);
+            upd.setLong(5, expiresAt);
+            upd.setLong(6, nowEpochMs);
+            upd.setString(7, payloadJson);
+            upd.setString(8, tenantId);
+            upd.setString(9, harnessId);
+            upd.setString(10, candidate.getLeaseId());
+            if (upd.executeUpdate() != 1) {
+                return null;
+            }
+        }
+        return new ClaimedLeaseSlot(
+                candidate.getLeaseId(),
+                candidate.getExecutionId(),
+                candidate.getTaskId(),
+                candidate.getScopeKey(),
+                workerId,
+                effectiveNode,
+                nextToken,
+                candidate.getPriority(),
+                candidate.getRequiredTags(),
+                nowEpochMs,
+                expiresAt);
+    }
+
+    /**
+     * Lightweight heartbeat renewal: executes ONLY a single {@code UPDATE} on
+     * {@code ai4j_harness_leases} updating {@code lease_expires_at} and
+     * {@code updated_at}. Never writes {@code ai4j_harness_events} or locks
+     * {@code ai4j_harness_heads}.
+     */
+    static int heartbeatLease(Connection connection,
+                              String tenantId,
+                              String harnessId,
+                              String executionId,
+                              String leaseId,
+                              String workerId,
+                              long fencingToken,
+                              long newExpiresAtEpochMs,
+                              long nowEpochMs) throws SQLException {
+        String normalizedExec = HarnessSupport.trimToNull(executionId);
+        if (normalizedExec != null) {
+            try (PreparedStatement st = connection.prepareStatement(SQL_LEASE_HEARTBEAT_WITH_EXEC)) {
+                st.setLong(1, newExpiresAtEpochMs);
+                st.setLong(2, nowEpochMs);
+                st.setString(3, tenantId);
+                st.setString(4, harnessId);
+                st.setString(5, leaseId);
+                st.setString(6, workerId);
+                st.setLong(7, fencingToken);
+                st.setString(8, normalizedExec);
+                st.setLong(9, nowEpochMs);
+                return st.executeUpdate();
+            }
+        }
+        try (PreparedStatement st = connection.prepareStatement(SQL_LEASE_HEARTBEAT)) {
+            st.setLong(1, newExpiresAtEpochMs);
+            st.setLong(2, nowEpochMs);
+            st.setString(3, tenantId);
+            st.setString(4, harnessId);
+            st.setString(5, leaseId);
+            st.setString(6, workerId);
+            st.setLong(7, fencingToken);
+            st.setLong(8, nowEpochMs);
+            return st.executeUpdate();
+        }
+    }
+
+    /**
+     * Atomically locates and releases expired {@code ACTIVE} leases using
+     * {@code FOR UPDATE SKIP LOCKED} on PostgreSQL and CAS guards on both PG &amp; H2.
+     */
+    static List<ClaimedLeaseSlot> releaseExpiredActiveLeases(Connection connection,
+                                                             HarnessSqlDialect dialect,
+                                                             String tenantId,
+                                                             String harnessId,
+                                                             long nowEpochMs,
+                                                             int limit) throws SQLException {
+        int effectiveLimit = limit <= 0 ? 50 : limit;
+        List<ClaimedLeaseSlot> expiredCandidates = new ArrayList<ClaimedLeaseSlot>();
+        try (PreparedStatement st = dialect.prepareSelectExpiredActiveLeases(connection)) {
+            st.setString(1, tenantId);
+            st.setString(2, harnessId);
+            st.setLong(3, nowEpochMs);
+            st.setInt(4, effectiveLimit);
+            try (ResultSet rs = st.executeQuery()) {
+                while (rs.next()) {
+                    expiredCandidates.add(readLeaseSlot(rs));
+                }
+            }
+        }
+        List<ClaimedLeaseSlot> released = new ArrayList<ClaimedLeaseSlot>(expiredCandidates.size());
+        for (ClaimedLeaseSlot candidate : expiredCandidates) {
+            try (PreparedStatement upd = connection.prepareStatement(SQL_LEASE_RELEASE_EXPIRED_CAS)) {
+                upd.setLong(1, nowEpochMs);
+                upd.setLong(2, nowEpochMs);
+                upd.setString(3, tenantId);
+                upd.setString(4, harnessId);
+                upd.setString(5, candidate.getLeaseId());
+                upd.setLong(6, nowEpochMs);
+                if (upd.executeUpdate() == 1) {
+                    released.add(candidate);
+                }
+            }
+        }
+        return released;
+    }
+
+    static int releaseReadyLeasesForExecution(Connection connection,
+                                              String tenantId,
+                                              String harnessId,
+                                              String executionId,
+                                              long releasedAtEpochMs) throws SQLException {
+        try (PreparedStatement st = connection.prepareStatement(SQL_LEASE_RELEASE_READY_EXEC)) {
+            st.setLong(1, releasedAtEpochMs);
+            st.setLong(2, releasedAtEpochMs);
+            st.setString(3, tenantId);
+            st.setString(4, harnessId);
+            st.setString(5, executionId);
+            return st.executeUpdate();
+        }
+    }
+
+    static int releaseReadyLeasesForTask(Connection connection,
+                                         String tenantId,
+                                         String harnessId,
+                                         String taskId,
+                                         long releasedAtEpochMs) throws SQLException {
+        try (PreparedStatement st = connection.prepareStatement(SQL_LEASE_RELEASE_READY_TASK)) {
+            st.setLong(1, releasedAtEpochMs);
+            st.setLong(2, releasedAtEpochMs);
+            st.setString(3, tenantId);
+            st.setString(4, harnessId);
+            st.setString(5, taskId);
+            return st.executeUpdate();
+        }
+    }
+
+    static int releaseLeaseById(Connection connection,
+                                String tenantId,
+                                String harnessId,
+                                String leaseId,
+                                long releasedAtEpochMs) throws SQLException {
+        try (PreparedStatement st = connection.prepareStatement(SQL_LEASE_RELEASE_BY_ID)) {
+            st.setLong(1, releasedAtEpochMs);
+            st.setLong(2, releasedAtEpochMs);
+            st.setString(3, tenantId);
+            st.setString(4, harnessId);
+            st.setString(5, leaseId);
+            return st.executeUpdate();
+        }
+    }
+
+    static boolean insertLeaseIfAbsent(Connection connection,
+                                       HarnessSqlDialect dialect,
+                                       String tenantId,
+                                       String harnessId,
+                                       LeaseRecord lease,
+                                       String taskId,
+                                       String scopeKey,
+                                       String nodeId,
+                                       int priority,
+                                       List<String> requiredTags) throws SQLException {
+        if (leaseExists(connection, tenantId, harnessId, lease.getLeaseId())) {
+            return false;
+        }
+        upsertLease(connection, dialect, tenantId, harnessId, lease, taskId, scopeKey, nodeId,
+                priority, requiredTags, 1L);
+        return true;
     }
 
     static void upsertLease(Connection connection,
@@ -1418,10 +1873,9 @@ final class JdbcHarnessTableOps {
                 if (!rs.next()) {
                     return null;
                 }
-                long version = Math.max(1L, rs.getLong(1));
-                String json = rs.getString(2);
-                LeaseRecord r = decodeStrict(json, LeaseRecord.class, harnessId, "LEASE");
-                return toLeaseEntity(tenantId, harnessId, r, version, json);
+                long version = Math.max(1L, rs.getLong("entity_version"));
+                LeaseRecord r = readLeaseRow(rs, harnessId);
+                return toLeaseEntity(tenantId, harnessId, r, version, HarnessJson.toJson(r));
             }
         }
     }
@@ -1436,14 +1890,13 @@ final class JdbcHarnessTableOps {
             try (ResultSet rs = st.executeQuery()) {
                 List<HarnessEntityRecord> result = new ArrayList<HarnessEntityRecord>();
                 while (rs.next()) {
-                    long version = Math.max(1L, rs.getLong(1));
-                    String json = rs.getString(2);
-                    LeaseRecord r = decodeStrict(json, LeaseRecord.class, harnessId, "LEASE");
+                    long version = Math.max(1L, rs.getLong("entity_version"));
+                    LeaseRecord r = readLeaseRow(rs, harnessId);
                     String status = r.getReleasedAtEpochMs() > 0L ? "RELEASED" : "ACTIVE";
                     if (statusFilter != null && !statusFilter.equals(status)) {
                         continue;
                     }
-                    result.add(toLeaseEntity(tenantId, harnessId, r, version, json));
+                    result.add(toLeaseEntity(tenantId, harnessId, r, version, HarnessJson.toJson(r)));
                 }
                 return result;
             }
@@ -1547,6 +2000,42 @@ final class JdbcHarnessTableOps {
         }
     }
 
+    static List<HarnessBlobRecord> listBlobsByEntity(Connection connection,
+                                                     String tenantId,
+                                                     String harnessId,
+                                                     String entityType,
+                                                     String entityId) throws SQLException {
+        try (PreparedStatement st = connection.prepareStatement(SQL_BLOB_LIST_ENTITY)) {
+            st.setString(1, tenantId);
+            st.setString(2, harnessId);
+            st.setString(3, entityType);
+            st.setString(4, entityId);
+            try (ResultSet rs = st.executeQuery()) {
+                List<HarnessBlobRecord> result = new ArrayList<HarnessBlobRecord>();
+                while (rs.next()) {
+                    result.add(readBlobRow(rs));
+                }
+                return result;
+            }
+        }
+    }
+
+    static List<HarnessBlobRecord> listAllBlobs(Connection connection,
+                                                String tenantId,
+                                                String harnessId) throws SQLException {
+        try (PreparedStatement st = connection.prepareStatement(SQL_BLOB_LIST_ALL)) {
+            st.setString(1, tenantId);
+            st.setString(2, harnessId);
+            try (ResultSet rs = st.executeQuery()) {
+                List<HarnessBlobRecord> result = new ArrayList<HarnessBlobRecord>();
+                while (rs.next()) {
+                    result.add(readBlobRow(rs));
+                }
+                return result;
+            }
+        }
+    }
+
     static void upsertBlob(Connection connection,
                            HarnessSqlDialect dialect,
                            String tenantId,
@@ -1622,6 +2111,25 @@ final class JdbcHarnessTableOps {
                 return rs.next() ? decodeStrict(rs.getString(1), FleetNodeRecord.class, harnessId, "FLEET_NODE") : null;
             }
         }
+    }
+
+    static boolean insertNodeIfAbsent(Connection connection,
+                                      HarnessSqlDialect dialect,
+                                      String tenantId,
+                                      String harnessId,
+                                      FleetNodeRecord node) throws SQLException {
+        try (PreparedStatement check = connection.prepareStatement(SQL_NODE_EXISTS)) {
+            check.setString(1, tenantId);
+            check.setString(2, harnessId);
+            check.setString(3, node.getNodeId());
+            try (ResultSet rs = check.executeQuery()) {
+                if (rs.next()) {
+                    return false;
+                }
+            }
+        }
+        upsertNode(connection, dialect, tenantId, harnessId, node);
+        return true;
     }
 
     static List<FleetNodeRecord> listNodes(Connection connection,
@@ -1907,10 +2415,100 @@ final class JdbcHarnessTableOps {
         try (ResultSet rs = st.executeQuery()) {
             List<LeaseRecord> result = new ArrayList<LeaseRecord>();
             while (rs.next()) {
-                result.add(decodeStrict(rs.getString(1), LeaseRecord.class, harnessId, "LEASE"));
+                result.add(readLeaseRow(rs, harnessId));
             }
             return result;
         }
+    }
+
+    private static LeaseRecord readLeaseRow(ResultSet rs, String harnessId) throws SQLException {
+        LeaseRecord decoded = decodeStrict(rs.getString("payload_json"), LeaseRecord.class, harnessId, "LEASE");
+        decoded.setLeaseId(rs.getString("lease_id"));
+        decoded.setExecutionId(rs.getString("execution_id"));
+        decoded.setWorkerId(rs.getString("worker_id"));
+        decoded.setFencingToken(rs.getLong("fencing_token"));
+        decoded.setAcquiredAtEpochMs(rs.getLong("acquired_at"));
+        decoded.setExpiresAtEpochMs(rs.getLong("lease_expires_at"));
+        decoded.setReleasedAtEpochMs(rs.getLong("released_at"));
+        return decoded;
+    }
+
+    private static ClaimedLeaseSlot readLeaseSlot(ResultSet rs) throws SQLException {
+        List<String> tags = parseTagList(rs.getString("required_tags_json"));
+        return new ClaimedLeaseSlot(
+                rs.getString("lease_id"),
+                rs.getString("execution_id"),
+                rs.getString("task_id"),
+                rs.getString("scope_key"),
+                rs.getString("worker_id"),
+                rs.getString("node_id"),
+                rs.getLong("fencing_token"),
+                rs.getInt("priority"),
+                tags,
+                rs.getLong("acquired_at"),
+                rs.getLong("lease_expires_at"));
+    }
+
+    private static List<String> normalizeTags(List<String> raw) {
+        if (raw == null || raw.isEmpty()) {
+            return Collections.emptyList();
+        }
+        Set<String> unique = new LinkedHashSet<String>();
+        for (String tag : raw) {
+            String trimmed = HarnessSupport.trimToNull(tag);
+            if (trimmed != null) {
+                unique.add(trimmed);
+            }
+        }
+        return new ArrayList<String>(unique);
+    }
+
+    private static List<String> parseTagList(String json) {
+        if (json == null || json.trim().isEmpty()) {
+            return Collections.emptyList();
+        }
+        try {
+            List<?> raw = HarnessJson.fromJson(json, List.class);
+            if (raw == null || raw.isEmpty()) {
+                return Collections.emptyList();
+            }
+            List<String> result = new ArrayList<String>(raw.size());
+            for (Object item : raw) {
+                if (item != null) {
+                    String trimmed = HarnessSupport.trimToNull(String.valueOf(item));
+                    if (trimmed != null) {
+                        result.add(trimmed);
+                    }
+                }
+            }
+            return result;
+        } catch (RuntimeException ignored) {
+            return Collections.emptyList();
+        }
+    }
+
+    private static boolean matchesNodeAffinity(String requiredNodeId, String workerNodeId) {
+        String req = HarnessSupport.trimToNull(requiredNodeId);
+        if (req == null) {
+            return true;
+        }
+        String actual = HarnessSupport.trimToNull(workerNodeId);
+        return req.equals(actual);
+    }
+
+    private static boolean matchesRequiredTags(List<String> requiredTags, Set<String> workerTags) {
+        if (requiredTags == null || requiredTags.isEmpty()) {
+            return true;
+        }
+        if (workerTags == null || workerTags.isEmpty()) {
+            return false;
+        }
+        for (String tag : requiredTags) {
+            if (tag != null && !workerTags.contains(tag)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static List<FleetNodeRecord> readNodeList(PreparedStatement st, String harnessId) throws SQLException {

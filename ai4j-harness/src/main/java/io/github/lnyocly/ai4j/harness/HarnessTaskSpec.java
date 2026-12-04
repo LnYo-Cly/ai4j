@@ -29,6 +29,8 @@ public class HarnessTaskSpec {
     @Builder.Default
     private List<String> requiredTags = new ArrayList<String>();
     private String assignedAgentId;
+    private int priority;
+    private HarnessBudgetPolicy budgetPolicy;
     private String idempotencyKey;
 
     @Builder.Default

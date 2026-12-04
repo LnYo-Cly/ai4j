@@ -119,6 +119,12 @@
             <version>4.13.2</version>
             <scope>test</scope>
         </dependency>
+        <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
+            <version>2.2.224</version>
+            <scope>test</scope>
+        </dependency>
         <!-- GraalVM polyglot API：ai4j-agent optional=true 不传递，测试间接引用 -->
         <dependency>
             <groupId>org.graalvm.polyglot</groupId>

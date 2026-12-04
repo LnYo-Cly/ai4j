@@ -27,6 +27,7 @@ public class HarnessExecutionSpec {
     @Builder.Default
     private List<String> requiredTags = new ArrayList<String>();
     private String targetModel;
+    private int priority;
 
     /** Preserves the constructor signature from before parent execution lineage. */
     public HarnessExecutionSpec(String executionId,
@@ -37,7 +38,7 @@ public class HarnessExecutionSpec {
             String inputSummary,
             String idempotencyKey) {
         this(executionId, null, taskId, scopeKey, sessionId, runId, inputSummary, idempotencyKey,
-                null, new ArrayList<String>(), null);
+                null, new ArrayList<String>(), null, 0);
     }
 
     /** Preserves the 8-arg constructor signature from before node affinity fields. */
@@ -50,7 +51,7 @@ public class HarnessExecutionSpec {
             String inputSummary,
             String idempotencyKey) {
         this(executionId, parentExecutionId, taskId, scopeKey, sessionId, runId, inputSummary, idempotencyKey,
-                null, new ArrayList<String>(), null);
+                null, new ArrayList<String>(), null, 0);
     }
 
 }

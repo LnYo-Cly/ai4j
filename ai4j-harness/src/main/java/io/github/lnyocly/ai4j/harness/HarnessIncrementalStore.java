@@ -60,9 +60,39 @@ public interface HarnessIncrementalStore extends HarnessEventStore {
 
     List<LeaseRecord> listLeasesByExecution(String executionId);
 
+    /**
+     * Lightweight single-SQL heartbeat renewal on {@code ai4j_harness_leases}
+     * without locking {@code ai4j_harness_heads} or writing {@code ai4j_harness_events}.
+     * Throws {@link HarnessConflictException} with code {@code EPOCH_FENCED} if expired,
+     * released, or mismatched on worker / fencing token.
+     */
+    LeaseHeartbeatResult heartbeatLease(String executionId,
+                                        String leaseId,
+                                        long fencingToken,
+                                        String workerId,
+                                        long leaseDurationMillis);
+
+    /**
+     * Atomically claims the highest-priority eligible {@code READY} lease slot
+     * directly on {@code ai4j_harness_leases} ({@code FOR UPDATE SKIP LOCKED} on PG,
+     * atomic CAS on H2) without locking {@code ai4j_harness_heads}.
+     */
+    ClaimedLeaseSlot claimNextReadyLease(LeaseClaimRequest request);
+
+    /**
+     * Atomically locates and marks expired {@code ACTIVE} leases as {@code RELEASED}
+     * ({@code FOR UPDATE SKIP LOCKED} on PG, atomic CAS on H2).
+     */
+    List<ClaimedLeaseSlot> releaseExpiredActiveLeases(long nowEpochMs, int limit);
+
+    /** Releases a single lease row by id (used to compensate if post-claim activation fails). */
+    void releaseLeaseRow(String leaseId, long releasedAtEpochMs);
+
     HarnessBlobRecord getBlob(String blobId);
 
     HarnessBlobRecord findBlobBySha256(String sha256);
+
+    List<HarnessBlobRecord> listBlobsByEntity(String entityType, String entityId);
 
     void putBlob(HarnessBlobRecord blob);
 
@@ -133,6 +163,8 @@ public interface HarnessIncrementalStore extends HarnessEventStore {
 
         HarnessBlobRecord findBlobBySha256(String sha256);
 
+        List<HarnessBlobRecord> listBlobsByEntity(String entityType, String entityId);
+
         FleetNodeRecord getNode(String nodeId);
 
         List<FleetNodeRecord> listNodes(String statusFilter);
@@ -169,6 +201,19 @@ public interface HarnessIncrementalStore extends HarnessEventStore {
                          String nodeId,
                          int priority,
                          List<String> requiredTags);
+
+        void enqueueReadyLease(String executionId,
+                               String taskId,
+                               String scopeKey,
+                               String targetNodeId,
+                               int priority,
+                               List<String> requiredTags);
+
+        void releaseReadyLeasesForExecution(String executionId, long releasedAtEpochMs);
+
+        void releaseReadyLeasesForTask(String taskId, long releasedAtEpochMs);
+
+        long nextFencingTokenForExecution(String executionId);
 
         void putBlob(HarnessBlobRecord blob);
 

@@ -1,5 +1,6 @@
 package io.github.lnyocly.ai4j.harness;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -24,6 +25,8 @@ public final class KnowledgeLedgerService {
     private final HarnessActor defaultActor;
     private final VerticalKindRegistry verticalKinds;
     private final FactTypeRegistry factTypes;
+    private volatile HarnessBlobStore blobStore;
+    private volatile long blobOffloadThresholdBytes = 64L * 1024L;
 
     public KnowledgeLedgerService(HarnessStore store,
                                   HarnessContract contract,
@@ -35,6 +38,22 @@ public final class KnowledgeLedgerService {
         this.defaultActor = HarnessSupport.normalizeActor(defaultActor, HarnessActor.agent("harness-agent"));
         this.verticalKinds = new VerticalKindRegistry();
         this.factTypes = new FactTypeRegistry();
+    }
+
+    public void setBlobStore(HarnessBlobStore blobStore) {
+        this.blobStore = blobStore;
+    }
+
+    public HarnessBlobStore getBlobStore() {
+        return blobStore;
+    }
+
+    public void setBlobOffloadThresholdBytes(long thresholdBytes) {
+        this.blobOffloadThresholdBytes = Math.max(0L, thresholdBytes);
+    }
+
+    public long getBlobOffloadThresholdBytes() {
+        return blobOffloadThresholdBytes;
     }
 
     public VerticalKindRegistry getVerticalKinds() {
@@ -728,9 +747,12 @@ public final class KnowledgeLedgerService {
         verticalKinds.register(kind);
         kind.validate(payload);
         final String payloadJson = HarnessJson.toJson(payload);
+        final byte[] payloadBytes = payloadJson.getBytes(StandardCharsets.UTF_8);
         final String digest = HarnessDigests.sha256Hex(kind.schemaKey() + ":" + payloadJson);
         final HarnessActor effectiveActor = HarnessSupport.normalizeActor(actor, defaultActor);
         final String artifactId = HarnessSupport.valueOrGenerated(null, "art_");
+        final HarnessBlobStore activeBlobStore = this.blobStore;
+        final boolean offload = activeBlobStore != null && payloadBytes.length > this.blobOffloadThresholdBytes;
         if (store instanceof HarnessIncrementalStore) {
             return ((HarnessIncrementalStore) store).inWriteTransaction(
                     new HarnessIncrementalStore.WriteTransactionAction<TypedArtifactRecord>() {
@@ -762,6 +784,21 @@ public final class KnowledgeLedgerService {
                                     resolvedScope = exe.getScopeKey();
                                 }
                             }
+                            String storedPayloadJson = payloadJson;
+                            String blobId = null;
+                            String blobStorageKey = null;
+                            if (offload) {
+                                HarnessBlobRecord blob = activeBlobStore.put(
+                                        ctx.getTenantId(), ctx.getHarnessId(), payloadBytes,
+                                        "application/json", HarnessEntityIndex.TYPE_TYPED_ARTIFACT, artifactId,
+                                        HarnessSupport.actorKey(effectiveActor, defaultActor),
+                                        HarnessSupport.mapOf("kindId", kind.getKindId(),
+                                                "schemaVersion", kind.getSchemaVersion()));
+                                ctx.putBlob(blob);
+                                blobId = blob.getBlobId();
+                                blobStorageKey = blob.getStorageKey();
+                                storedPayloadJson = null;
+                            }
                             TypedArtifactRecord record = TypedArtifactRecord.builder()
                                     .artifactId(artifactId)
                                     .scopeKey(resolvedScope)
@@ -770,7 +807,9 @@ public final class KnowledgeLedgerService {
                                     .kindId(kind.getKindId())
                                     .schemaVersion(kind.getSchemaVersion())
                                     .payloadClass(kind.getPayloadType().getName())
-                                    .payloadJson(payloadJson)
+                                    .payloadJson(storedPayloadJson)
+                                    .blobId(blobId)
+                                    .blobStorageKey(blobStorageKey)
                                     .digest(digest)
                                     .createdBy(HarnessSupport.copyActor(effectiveActor))
                                     .createdAtEpochMs(HarnessSupport.now())
@@ -781,7 +820,7 @@ public final class KnowledgeLedgerService {
                             ctx.appendEvent("artifact.recorded", HarnessEntityIndex.TYPE_TYPED_ARTIFACT, artifactId, 1L,
                                     HarnessSupport.actorKey(effectiveActor, defaultActor),
                                     HarnessSupport.mapOf("kindId", kind.getKindId(), "schemaVersion", kind.getSchemaVersion(),
-                                            "digest", digest),
+                                            "digest", digest, "blobId", blobId),
                                     row.getPayloadJson(), null);
                             return record.copy();
                         }
@@ -809,6 +848,23 @@ public final class KnowledgeLedgerService {
                         resolvedScope = exe.getScopeKey();
                     }
                 }
+                String storedPayloadJson = payloadJson;
+                String blobId = null;
+                String blobStorageKey = null;
+                if (offload) {
+                    String tenantId = TenantContext.currentTenantId();
+                    String harnessId = HarnessSupport.trimToNull(state.getHarnessId()) == null
+                            ? "default" : state.getHarnessId().trim();
+                    HarnessBlobRecord blob = activeBlobStore.put(
+                            tenantId, harnessId, payloadBytes,
+                            "application/json", HarnessEntityIndex.TYPE_TYPED_ARTIFACT, artifactId,
+                            HarnessSupport.actorKey(effectiveActor, defaultActor),
+                            HarnessSupport.mapOf("kindId", kind.getKindId(),
+                                    "schemaVersion", kind.getSchemaVersion()));
+                    blobId = blob.getBlobId();
+                    blobStorageKey = blob.getStorageKey();
+                    storedPayloadJson = null;
+                }
                 TypedArtifactRecord record = TypedArtifactRecord.builder()
                         .artifactId(artifactId)
                         .scopeKey(resolvedScope)
@@ -817,7 +873,9 @@ public final class KnowledgeLedgerService {
                         .kindId(kind.getKindId())
                         .schemaVersion(kind.getSchemaVersion())
                         .payloadClass(kind.getPayloadType().getName())
-                        .payloadJson(payloadJson)
+                        .payloadJson(storedPayloadJson)
+                        .blobId(blobId)
+                        .blobStorageKey(blobStorageKey)
                         .digest(digest)
                         .createdBy(HarnessSupport.copyActor(effectiveActor))
                         .createdAtEpochMs(HarnessSupport.now())
@@ -825,7 +883,7 @@ public final class KnowledgeLedgerService {
                 state.getTypedArtifacts().put(artifactId, record);
                 eventJournal.addEvent(state, "artifact.recorded", artifactId, effectiveActor,
                         HarnessSupport.mapOf("kindId", kind.getKindId(), "schemaVersion", kind.getSchemaVersion(),
-                                "digest", digest));
+                                "digest", digest, "blobId", blobId));
                 return record.copy();
             }
         });
@@ -852,9 +910,36 @@ public final class KnowledgeLedgerService {
             throw new HarnessConflictException("typed artifact schema mismatch: expected "
                     + kind.schemaKey() + " but got " + record.getKindId() + "@v" + record.getSchemaVersion());
         }
+        if (record.getPayloadJson() == null && record.getBlobStorageKey() != null) {
+            HarnessBlobStore activeBlobStore = this.blobStore;
+            if (activeBlobStore == null) {
+                throw new HarnessConflictException("typed artifact payload is offloaded to blob "
+                        + record.getBlobId() + " but no HarnessBlobStore is configured");
+            }
+            byte[] raw = readBlobByStorageKey(activeBlobStore, record.getBlobStorageKey());
+            record = record.toBuilder()
+                    .payloadJson(new String(raw, StandardCharsets.UTF_8))
+                    .build();
+        }
         T decoded = record.decode(kind.getPayloadType());
         kind.validate(decoded);
         return decoded;
+    }
+
+    static byte[] readBlobByStorageKey(HarnessBlobStore blobStore, String storageKey) {
+        String key = HarnessSupport.requireText(storageKey, "blob storage key");
+        String[] parts = key.split("/");
+        if (parts.length != 3) {
+            throw new HarnessConflictException(HarnessBlobKeys.ERROR_BLOB_PATH_TRAVERSAL,
+                    "malformed blob storage key: " + storageKey);
+        }
+        String callerTenant = HarnessBlobKeys.requireSafeTenantId(TenantContext.currentTenantId());
+        String keyTenant = HarnessBlobKeys.requireSafeTenantId(parts[0]);
+        if (!callerTenant.equals(keyTenant)) {
+            throw new HarnessConflictException(HarnessBlobKeys.ERROR_BLOB_TENANT_VIOLATION,
+                    "cross-tenant blob access denied for key: " + storageKey);
+        }
+        return blobStore.get(keyTenant, parts[1], parts[2]);
     }
 
     public <T> FactRecord recordTypedFact(FactType<T> factType,
