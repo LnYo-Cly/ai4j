@@ -4,6 +4,31 @@ on:
   push:
     tags:
       - 'studio-v*'
+  workflow_call:
+    inputs:
+      release_tag:
+        description: 'Authoritative studio-vX.Y.Z tag to build and publish'
+        required: true
+        type: string
+      ref:
+        description: 'Git commit SHA or ref to build (defaults to release_tag or main)'
+        required: false
+        default: ''
+        type: string
+      notes_artifact:
+        description: 'Optional artifact name containing pre-generated Studio release notes'
+        required: false
+        default: ''
+        type: string
+    secrets:
+      NPM_TOKEN:
+        required: false
+      TAURI_SIGNING_PRIVATE_KEY:
+        required: false
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD:
+        required: false
+      RELEASE_AI_API_KEY:
+        required: false
   workflow_dispatch:
     inputs:
       release_tag:
@@ -16,7 +41,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: release-studio-${{ github.ref }}
+  group: release-studio-${{ github.event_name == 'workflow_call' && inputs.release_tag || github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -28,6 +53,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_call' && (inputs.ref || inputs.release_tag) || github.sha }}
 
       - name: Setup JDK 17 (Temurin)
         uses: actions/setup-java@v4
@@ -74,7 +101,7 @@ jobs:
           -Dai4j.cli.assembly.skip=false
           package
 
-      - name: Stage ai4j-cli.jar
+      - name: Stage and smoke-test ai4j-cli.jar
         shell: bash
         run: |
           set -euo pipefail
@@ -86,6 +113,8 @@ jobs:
           fi
           cp "${SHADED_JAR}" dist/ai4j-cli.jar
           ls -lh dist/ai4j-cli.jar
+          java -jar dist/ai4j-cli.jar --help >/dev/null
+          echo "ai4j-cli.jar --help smoke check PASSED"
 
       - name: Upload ai4j-cli.jar artifact
         uses: actions/upload-artifact@v4
@@ -118,6 +147,32 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_call' && (inputs.ref || inputs.release_tag) || github.sha }}
+
+      - name: Setup Python for manifest version sync
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Sync Studio manifest versions from release tag
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "workflow_call" || "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            RELEASE_TAG="${INPUT_TAG}"
+          else
+            RELEASE_TAG="${REF_NAME}"
+          fi
+          if [[ "$RELEASE_TAG" =~ ^studio-v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            python scripts/release/sync-studio-version.py --version "$RELEASE_TAG"
+          else
+            echo "Keeping checked-in Studio manifest versions for non-semver ref: ${RELEASE_TAG}"
+          fi
 
       - name: Install Linux Tauri system dependencies
         if: matrix.os == 'ubuntu-22.04'
@@ -246,11 +301,66 @@ jobs:
     timeout-minutes: 15
 
     steps:
-      - name: Download all built release artifacts
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_call' && (inputs.ref || inputs.release_tag) || github.sha }}
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Resolve release tag metadata
+        id: release_meta
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+          REF_FULL: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          PUBLISH="false"
+          TAG=""
+          if [[ "$EVENT_NAME" == "workflow_call" && "$INPUT_TAG" == studio-v* ]]; then
+            TAG="$INPUT_TAG"
+            PUBLISH="true"
+          elif [[ "$REF_FULL" == refs/tags/studio-v* || "$REF_FULL" == refs/tags/v* ]]; then
+            TAG="$REF_NAME"
+            PUBLISH="true"
+          fi
+          PRERELEASE="false"
+          if [[ "$TAG" == *-alpha* || "$TAG" == *-beta* || "$TAG" == *-rc* ]]; then
+            PRERELEASE="true"
+          fi
+          echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
+          echo "Resolved publish=$PUBLISH tag=${TAG:-none} prerelease=$PRERELEASE"
+
+      - name: Download built CLI JAR artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ai4j-cli-jar
+          path: release-artifacts
+
+      - name: Download built Studio desktop artifacts
         uses: actions/download-artifact@v4
         with:
           path: release-artifacts
+          pattern: 'studio-desktop-*'
           merge-multiple: true
+
+      - name: Download pre-generated Studio release notes (when provided)
+        if: github.event_name == 'workflow_call' && inputs.notes_artifact != ''
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.notes_artifact }}
+          path: ${{ runner.temp }}
 
       - name: Generate unified SHA256SUMS.txt
         shell: bash
@@ -267,37 +377,98 @@ jobs:
           name: ai4j-studio-release-assets
           path: release-artifacts/*
 
-      - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/studio-v') || startsWith(github.ref, 'refs/tags/v')
+      - name: Ensure Studio release tag exists (only after all builds succeeded)
+        if: steps.release_meta.outputs.publish == 'true'
+        shell: bash
+        env:
+          TAG: ${{ steps.release_meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+            echo "Tag ${TAG} already exists."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "${TAG}" -m "AI4J Studio ${TAG}"
+          git push origin "refs/tags/${TAG}"
+
+      - name: Prepare structured Studio release notes
+        if: steps.release_meta.outputs.publish == 'true'
+        shell: bash
+        env:
+          TAG: ${{ steps.release_meta.outputs.tag }}
+          RELEASE_AI_API_KEY: ${{ secrets.RELEASE_AI_API_KEY }}
+          RELEASE_AI_BASE_URL: ${{ vars.RELEASE_AI_BASE_URL }}
+          RELEASE_AI_MODEL: ${{ vars.RELEASE_AI_MODEL }}
+        run: |
+          set -euo pipefail
+          NOTES_FILE="${RUNNER_TEMP}/studio-release-notes.md"
+          if [[ ! -s "$NOTES_FILE" ]]; then
+            python3 scripts/release/detect-release.py plan \
+              --line studio \
+              --head HEAD \
+              --force \
+              --notes-out "$NOTES_FILE" >/dev/null || true
+          fi
+          if [[ ! -s "$NOTES_FILE" ]]; then
+            printf '## %s\n\n- Automated AI4J Studio release.\n' "$TAG" > "$NOTES_FILE"
+          fi
+
+      - name: Create draft GitHub Release and upload assets
+        if: steps.release_meta.outputs.publish == 'true'
         uses: softprops/action-gh-release@v2
         with:
-          generate_release_notes: true
-          draft: false
-          prerelease: ${{ contains(github.ref_name, '-alpha') || contains(github.ref_name, '-beta') || contains(github.ref_name, '-rc') }}
+          tag_name: ${{ steps.release_meta.outputs.tag }}
+          name: ${{ steps.release_meta.outputs.tag }}
+          body_path: ${{ runner.temp }}/studio-release-notes.md
+          draft: true
+          prerelease: ${{ steps.release_meta.outputs.prerelease == 'true' }}
           files: |
             release-artifacts/*
 
-      - name: Checkout repository for npm launcher publish
-        if: startsWith(github.ref, 'refs/tags/studio-v')
-        uses: actions/checkout@v4
+      - name: Publish Studio GitHub Release with race-safe Latest guard
+        if: steps.release_meta.outputs.publish == 'true'
+        shell: bash
+        env:
+          TAG: ${{ steps.release_meta.outputs.tag }}
+          PRERELEASE: ${{ steps.release_meta.outputs.prerelease }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ "$PRERELEASE" == "true" ]]; then
+            IS_NEWEST="false"
+          else
+            EXISTING_TAGS="$(gh release list -R "$GITHUB_REPOSITORY" -L 100 --exclude-drafts --exclude-pre-releases --json tagName -q '.[].tagName' || true)"
+            IS_NEWEST="$(printf '%s\n' "$EXISTING_TAGS" | python3 scripts/release/detect-release.py is-newest --prefix studio-v --tag "$TAG" --existing-tags -)"
+          fi
+          gh release edit "$TAG" -R "$GITHUB_REPOSITORY" \
+            --draft=false \
+            --latest="$IS_NEWEST"
+          echo "Published GitHub Release ${TAG} (latest=${IS_NEWEST}, prerelease=${PRERELEASE})"
 
       - name: Setup Node.js for @lnyocly/ai4j npm publish
-        if: startsWith(github.ref, 'refs/tags/studio-v')
+        if: steps.release_meta.outputs.publish == 'true' && startsWith(steps.release_meta.outputs.tag, 'studio-v')
         uses: actions/setup-node@v4
         with:
           node-version: '20'
           registry-url: 'https://registry.npmjs.org'
 
       - name: Publish @lnyocly/ai4j thin CLI launcher to npm
-        if: startsWith(github.ref, 'refs/tags/studio-v')
+        if: steps.release_meta.outputs.publish == 'true' && startsWith(steps.release_meta.outputs.tag, 'studio-v')
         working-directory: packages/ai4j-cli-npm
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          TAG: ${{ steps.release_meta.outputs.tag }}
         run: |
           if [[ -z "${NODE_AUTH_TOKEN:-}" ]]; then
             echo "NPM_TOKEN secret not configured; skipping npm publish for @lnyocly/ai4j."
             exit 0
           fi
-          PKG_VER="${GITHUB_REF_NAME#studio-v}"
+          PKG_VER="${TAG#studio-v}"
+          if npm view "@lnyocly/ai4j@${PKG_VER}" version >/dev/null 2>&1; then
+            echo "@lnyocly/ai4j@${PKG_VER} is already published on npm; skipping."
+            exit 0
+          fi
           npm version "${PKG_VER}" --no-git-tag-version --allow-same-version
           npm publish --access public

@@ -1,0 +1,332 @@
+#!/usr/bin/env python3
+"""Unit tests for scripts/release/detect-release.py and sync-studio-version.py."""
+
+from __future__ import annotations
+
+import importlib.util
+import io
+import json
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+RELEASE_DIR = Path(__file__).resolve().parent
+
+
+def load_module(name: str, filename: str):
+    spec = importlib.util.spec_from_file_location(name, RELEASE_DIR / filename)
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    import sys
+    sys.modules[name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+detect = load_module("detect_release", "detect-release.py")
+sync_studio = load_module("sync_studio_version", "sync-studio-version.py")
+set_maven = load_module("set_maven_version", "set-maven-version.py")
+
+
+def git(repo: Path, *args: str) -> str:
+    proc = subprocess.run(
+        ["git", "-C", str(repo), *args],
+        check=True,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+    )
+    return proc.stdout.strip()
+
+
+def init_fixture_repo(base_dir: Path) -> Path:
+    repo = base_dir / "repo"
+    repo.mkdir()
+    git(repo, "init", "-b", "main")
+    git(repo, "config", "user.name", "Test Bot")
+    git(repo, "config", "user.email", "bot@example.com")
+
+    pom = """<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>io.github.lnyo-cly</groupId>
+  <artifactId>ai4j-sdk</artifactId>
+  <version>2.8.2-SNAPSHOT</version>
+  <packaging>pom</packaging>
+  <modules>
+    <module>ai4j</module>
+    <module>ai4j-agent</module>
+    <module>ai4j-harness</module>
+    <module>ai4j-cli</module>
+    <module>ai4j-spring-boot-starter</module>
+    <module>ai4j-flowgram-demo</module>
+    <module>ai4j-bom</module>
+  </modules>
+</project>
+"""
+    (repo / "pom.xml").write_text(pom, encoding="utf-8")
+    for rel, content in {
+        "ai4j/src/A.java": "class A {}\n",
+        "ai4j-harness/src/H.java": "class H {}\n",
+        "ai4j-cli/src/C.java": "class C {}\n",
+        "ai4j-spring-boot-starter/src/S.java": "class S {}\n",
+        "ai4j-flowgram-demo/src/D.java": "class D {}\n",
+        "ai4j-desktop/package.json": json.dumps({"name": "ai4j-desktop", "version": "0.1.1"}, indent=2) + "\n",
+        "ai4j-desktop/src-tauri/tauri.conf.json": json.dumps({"productName": "AI4J Studio", "version": "0.1.1"}, indent=2) + "\n",
+        "ai4j-tui/package.json": json.dumps({"name": "@ai4j/tui", "version": "0.1.1"}, indent=2) + "\n",
+        "packages/ai4j-cli-npm/package.json": json.dumps({"name": "@lnyocly/ai4j", "version": "0.1.1"}, indent=2) + "\n",
+        "docs-site/intro.md": "# Intro\n",
+    }.items():
+        p = repo / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(content, encoding="utf-8")
+
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", "chore: initial fixture")
+    git(repo, "tag", "v2.8.1")
+    git(repo, "tag", "studio-v0.1.1")
+    return repo
+
+
+def commit_file(repo: Path, rel: str, content: str, message: str) -> str:
+    p = repo / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(content, encoding="utf-8")
+    git(repo, "add", rel)
+    git(repo, "commit", "-m", message)
+    return git(repo, "rev-parse", "HEAD")
+
+
+class ReleasePlannerTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.repo = init_fixture_repo(Path(self._tmp.name))
+        self._old_ai_key = os.environ.pop("RELEASE_AI_API_KEY", None)
+
+    def tearDown(self) -> None:
+        if self._old_ai_key is not None:
+            os.environ["RELEASE_AI_API_KEY"] = self._old_ai_key
+        else:
+            os.environ.pop("RELEASE_AI_API_KEY", None)
+        self._tmp.cleanup()
+
+    def test_pure_desktop_change_triggers_studio_only_not_sdk(self) -> None:
+        commit_file(self.repo, "ai4j-desktop/src/App.tsx", "export const v = 1;\n", "fix(desktop): prevent header flicker")
+
+        studio = detect.plan_release(self.repo, "studio")
+        sdk = detect.plan_release(self.repo, "sdk")
+
+        self.assertTrue(studio.should_release)
+        self.assertEqual(studio.next_version, "0.1.2")
+        self.assertEqual(studio.tag, "studio-v0.1.2")
+        self.assertEqual(studio.bump, "patch")
+
+        self.assertFalse(sdk.should_release)
+        self.assertEqual(sdk.reason, "no_matching_changes")
+
+    def test_pure_starter_change_triggers_sdk_only_not_studio(self) -> None:
+        commit_file(
+            self.repo,
+            "ai4j-spring-boot-starter/src/S.java",
+            "class S { int x = 1; }\n",
+            "fix(starter): fix auto-config condition",
+        )
+
+        sdk = detect.plan_release(self.repo, "sdk")
+        studio = detect.plan_release(self.repo, "studio")
+
+        self.assertTrue(sdk.should_release)
+        self.assertEqual(sdk.next_version, "2.8.2")
+        self.assertEqual(sdk.tag, "v2.8.2")
+        self.assertEqual(sdk.bump, "patch")
+
+        self.assertFalse(studio.should_release)
+        self.assertEqual(studio.reason, "no_matching_changes")
+
+    def test_docs_and_demo_changes_trigger_neither(self) -> None:
+        commit_file(self.repo, "docs-site/intro.md", "# Updated\n", "docs: update intro")
+        commit_file(self.repo, "ai4j-flowgram-demo/src/D.java", "class D { int v = 2; }\n", "fix(demo): tweak demo")
+        commit_file(self.repo, "ai4j/README.md", "# Readme\n", "docs(ai4j): clarify readme")
+
+        self.assertFalse(detect.plan_release(self.repo, "sdk").should_release)
+        self.assertFalse(detect.plan_release(self.repo, "studio").should_release)
+
+    def test_per_commit_isolation_prevents_desktop_feat_from_bumping_sdk_minor(self) -> None:
+        commit_file(self.repo, "ai4j-desktop/src/Panel.tsx", "export const p = 1;\n", "feat(desktop): add usage capsule")
+        commit_file(self.repo, "ai4j-harness/src/H.java", "class H { int x = 2; }\n", "fix(harness): fix lease lock")
+
+        sdk = detect.plan_release(self.repo, "sdk")
+        studio = detect.plan_release(self.repo, "studio")
+
+        self.assertTrue(sdk.should_release)
+        self.assertEqual(sdk.bump, "patch")
+        self.assertEqual(sdk.next_version, "2.8.2")
+        self.assertIn("fix lease lock", sdk.notes_markdown)
+        self.assertNotIn("add usage capsule", sdk.notes_markdown)
+
+        self.assertTrue(studio.should_release)
+        self.assertEqual(studio.bump, "minor")
+        self.assertEqual(studio.next_version, "0.2.0")
+        self.assertEqual(studio.tag, "studio-v0.2.0")
+
+    def test_breaking_change_promotes_sdk_major_but_keeps_studio_0x_minor(self) -> None:
+        commit_file(self.repo, "ai4j/src/A.java", "class A { int x = 3; }\n", "feat(ai4j)!: remove legacy v1 client")
+
+        sdk = detect.plan_release(self.repo, "sdk")
+        studio = detect.plan_release(self.repo, "studio")
+
+        self.assertEqual(sdk.bump, "major")
+        self.assertEqual(sdk.next_version, "3.0.0")
+        self.assertEqual(studio.bump, "major")
+        self.assertEqual(studio.next_version, "0.2.0")
+
+    def test_skip_release_marker_skips_auto_but_force_overrides(self) -> None:
+        commit_file(self.repo, "ai4j/src/A.java", "class A { int z = 1; }\n", "chore(ai4j): comment cleanup [skip release]")
+
+        skipped = detect.plan_release(self.repo, "sdk")
+        self.assertFalse(skipped.should_release)
+        self.assertEqual(skipped.reason, "skip_release_marker")
+
+        forced = detect.plan_release(self.repo, "sdk", force=True)
+        self.assertTrue(forced.should_release)
+        self.assertEqual(forced.next_version, "2.8.2")
+
+    def test_detached_release_commit_tag_uses_merge_base(self) -> None:
+        c1 = commit_file(self.repo, "ai4j/src/A.java", "class A { int step = 1; }\n", "fix(ai4j): first fix")
+        # Simulate release-sdk creating detached release commit off c1 and tagging v2.8.2
+        git(self.repo, "checkout", "--detach", c1)
+        pom_path = self.repo / "pom.xml"
+        pom_path.write_text(pom_path.read_text(encoding="utf-8").replace("2.8.2-SNAPSHOT", "2.8.2"), encoding="utf-8")
+        git(self.repo, "add", "pom.xml")
+        git(self.repo, "commit", "-m", "chore(release): sdk v2.8.2")
+        git(self.repo, "tag", "v2.8.2")
+        git(self.repo, "checkout", "main")
+
+        # No new commits on main after c1 -> should NOT release again
+        same = detect.plan_release(self.repo, "sdk")
+        self.assertFalse(same.should_release)
+        self.assertEqual(same.base_tag, "v2.8.2")
+
+        # Add a new fix on main -> should release 2.8.3 with only the new commit
+        commit_file(self.repo, "ai4j/src/A.java", "class A { int step = 2; }\n", "fix(ai4j): second fix")
+        nxt = detect.plan_release(self.repo, "sdk")
+        self.assertTrue(nxt.should_release)
+        self.assertEqual(nxt.next_version, "2.8.3")
+        self.assertEqual(len(nxt.qualifying_commits), 1)
+        self.assertIn("second fix", nxt.notes_markdown)
+        self.assertNotIn("first fix", nxt.notes_markdown)
+
+    def test_ai_classifier_guardrails_and_bilingual_notes(self) -> None:
+        commit_file(self.repo, "ai4j/src/A.java", "class A { int q = 1; }\n", "feat(ai4j): add small helper")
+        os.environ["RELEASE_AI_API_KEY"] = "fake-test-token"
+
+        fake_body = json.dumps(
+            {
+                "choices": [
+                    {
+                        "message": {
+                            "content": json.dumps(
+                                {
+                                    "bump": "major",  # Should be clamped because no BREAKING CHANGE exists
+                                    "reason": "small helper",
+                                    "en": {"features": ["Added small helper"], "improvements": [], "fixes": []},
+                                    "zh": {"features": ["新增辅助方法"], "improvements": [], "fixes": []},
+                                }
+                            )
+                        }
+                    }
+                ]
+            }
+        ).encode("utf-8")
+
+        class FakeResp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                return fake_body
+
+        with mock.patch.object(detect.urllib.request, "urlopen", return_value=FakeResp()):
+            plan = detect.plan_release(self.repo, "sdk")
+
+        # Clamped from hallucinated 'major' down to 'minor' (matching feat:)
+        self.assertEqual(plan.bump, "minor")
+        self.assertEqual(plan.next_version, "2.9.0")
+        self.assertIn("<!-- lang:zh -->", plan.notes_markdown)
+        self.assertIn("新增辅助方法", plan.notes_markdown)
+
+    def test_ai_classifier_error_falls_back_cleanly(self) -> None:
+        commit_file(self.repo, "ai4j/src/A.java", "class A { int q = 2; }\n", "fix(ai4j): repair retry")
+        os.environ["RELEASE_AI_API_KEY"] = "fake-test-token"
+
+        with mock.patch.object(
+            detect.urllib.request,
+            "urlopen",
+            side_effect=detect.urllib.error.URLError("offline"),
+        ):
+            plan = detect.plan_release(self.repo, "sdk")
+
+        self.assertTrue(plan.should_release)
+        self.assertEqual(plan.bump, "patch")
+        self.assertEqual(plan.next_version, "2.8.2")
+
+    def test_is_newest_tag_prevents_out_of_order_latest_override(self) -> None:
+        self.assertTrue(detect.is_newest_tag("v", "v2.8.10", ["v2.8.9", "v2.8.2", "studio-v9.9.9"]))
+        self.assertFalse(detect.is_newest_tag("v", "v2.8.2", ["v2.8.3", "v2.8.1"]))
+        self.assertTrue(detect.is_newest_tag("studio-v", "studio-v0.1.10", ["studio-v0.1.9", "v9.0.0"]))
+        self.assertFalse(detect.is_newest_tag("studio-v", "studio-v0.1.9", ["studio-v0.1.10"]))
+
+    def test_sync_studio_version_updates_all_manifests(self) -> None:
+        synced = sync_studio.sync_versions(self.repo, "studio-v0.2.3")
+        self.assertEqual(synced, "0.2.3")
+        for rel in sync_studio.MANIFEST_PATHS:
+            data = json.loads((self.repo / rel).read_text(encoding="utf-8"))
+            self.assertEqual(data["version"], "0.2.3", msg=f"Mismatch in {rel}")
+
+        with self.assertRaises(ValueError):
+            sync_studio.sync_versions(self.repo, "not-a-version")
+
+    def test_set_maven_version_updates_both_inherited_and_standalone_poms(self) -> None:
+        standalone_pom = """<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>io.github.lnyo-cly</groupId>
+  <artifactId>ai4j</artifactId>
+  <version>2.8.2-SNAPSHOT</version>
+</project>
+"""
+        child_pom_tpl = """<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <parent>
+    <groupId>io.github.lnyo-cly</groupId>
+    <artifactId>ai4j-sdk</artifactId>
+    <version>2.8.2-SNAPSHOT</version>
+  </parent>
+  <artifactId>{aid}</artifactId>
+</project>
+"""
+        (self.repo / "ai4j" / "pom.xml").write_text(standalone_pom, encoding="utf-8")
+        for mod in ("ai4j-agent", "ai4j-harness", "ai4j-cli", "ai4j-spring-boot-starter", "ai4j-flowgram-demo", "ai4j-bom"):
+            p = self.repo / mod / "pom.xml"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(child_pom_tpl.format(aid=mod), encoding="utf-8")
+
+        old_v, new_v, count = set_maven.set_reactor_version(self.repo, "2.9.0")
+        self.assertEqual(old_v, "2.8.2-SNAPSHOT")
+        self.assertEqual(new_v, "2.9.0")
+        self.assertEqual(count, 8)
+        for rel in ("pom.xml", "ai4j/pom.xml", "ai4j-spring-boot-starter/pom.xml", "ai4j-bom/pom.xml"):
+            text = (self.repo / rel).read_text(encoding="utf-8")
+            self.assertIn("<version>2.9.0</version>", text, msg=f"Missing 2.9.0 in {rel}")
+            self.assertNotIn("2.8.2-SNAPSHOT", text, msg=f"Leftover SNAPSHOT in {rel}")
+
+
+if __name__ == "__main__":
+    unittest.main()

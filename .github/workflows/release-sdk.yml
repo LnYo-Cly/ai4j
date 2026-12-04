@@ -1,0 +1,376 @@
+name: release-sdk
+
+# Publishes all publishable Java SDK modules in this monorepo to Maven Central
+# via Sonatype Central Portal (`central-publishing-maven-plugin`) and creates a
+# clean `vX.Y.Z` tag + GitHub Release.
+#
+# Triggered automatically by auto-release-sdk.yml after green main CI, or manually
+# via workflow_dispatch (including dry_run), or by pushing a `v*` tag.
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: 'Release version without v prefix (e.g., 2.8.2)'
+        required: true
+        type: string
+      ref:
+        description: 'Git commit SHA or ref to build and release'
+        required: false
+        default: 'main'
+        type: string
+      dry_run:
+        description: 'Run full release-profile verify + GPG sign without uploading to Maven Central'
+        required: false
+        default: false
+        type: boolean
+      notes_artifact:
+        description: 'Optional artifact name containing pre-generated release notes'
+        required: false
+        default: ''
+        type: string
+    secrets:
+      MAVEN_CENTRAL_USERNAME:
+        required: false
+      MAVEN_CENTRAL_PASSWORD:
+        required: false
+      GPG_PRIVATE_KEY:
+        required: false
+      GPG_PASSPHRASE:
+        required: false
+      RELEASE_AI_API_KEY:
+        required: false
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Explicit SDK version without v prefix (e.g., 2.9.0); leave blank to auto-detect'
+        required: false
+        default: ''
+        type: string
+      dry_run:
+        description: 'Run full release-profile verify + GPG sign without uploading to Maven Central'
+        required: false
+        default: false
+        type: boolean
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-sdk
+  cancel-in-progress: false
+
+jobs:
+  publish-maven-central:
+    name: publish-maven-central
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_call' && inputs.ref || github.sha }}
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Download pre-generated release notes artifact (when provided)
+        if: github.event_name == 'workflow_call' && inputs.notes_artifact != ''
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.notes_artifact }}
+          path: ${{ runner.temp }}
+
+      - name: Resolve SDK release version and notes
+        id: meta
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+          RELEASE_AI_API_KEY: ${{ secrets.RELEASE_AI_API_KEY }}
+          RELEASE_AI_BASE_URL: ${{ vars.RELEASE_AI_BASE_URL }}
+          RELEASE_AI_MODEL: ${{ vars.RELEASE_AI_MODEL }}
+        run: |
+          set -euo pipefail
+          DRY_RUN="false"
+          if [[ "${INPUT_DRY_RUN:-false}" == "true" ]]; then
+            DRY_RUN="true"
+          fi
+          NOTES_FILE="${RUNNER_TEMP}/sdk-release-notes.md"
+
+          if [[ "$EVENT_NAME" == "push" && "$GITHUB_REF" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+            if [[ ! -s "$NOTES_FILE" ]]; then
+              python3 scripts/release/detect-release.py plan \
+                --line sdk \
+                --head HEAD \
+                --force \
+                --notes-out "$NOTES_FILE" >/dev/null || true
+            fi
+          elif [[ -n "${INPUT_VERSION:-}" ]]; then
+            VERSION="${INPUT_VERSION#v}"
+            if [[ ! -s "$NOTES_FILE" ]]; then
+              if ! python3 scripts/release/detect-release.py plan \
+                --line sdk \
+                --head HEAD \
+                --override-version "$VERSION" \
+                --notes-out "$NOTES_FILE" >/dev/null 2>&1; then
+                python3 scripts/release/detect-release.py plan \
+                  --line sdk \
+                  --head HEAD \
+                  --force \
+                  --notes-out "$NOTES_FILE" >/dev/null
+              fi
+            fi
+          else
+            PLAN_OUT="${RUNNER_TEMP}/plan.env"
+            python3 scripts/release/detect-release.py plan \
+              --line sdk \
+              --head HEAD \
+              --force \
+              --notes-out "$NOTES_FILE" \
+              --github-output "$PLAN_OUT"
+            VERSION="$(awk -F= '$1=="version"{print $2}' "$PLAN_OUT")"
+          fi
+
+          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid SDK version: $VERSION"
+            exit 1
+          fi
+          if [[ "$VERSION" == *-SNAPSHOT ]]; then
+            echo "::error::Refusing to publish SNAPSHOT version via release-sdk: $VERSION"
+            exit 1
+          fi
+
+          if [[ ! -s "$NOTES_FILE" ]]; then
+            printf '## v%s\n\n- Automated SDK release.\n' "$VERSION" > "$NOTES_FILE"
+          fi
+
+          TARGET_SHA="$(git rev-parse HEAD)"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+          echo "dry_run=$DRY_RUN" >> "$GITHUB_OUTPUT"
+          echo "target_sha=$TARGET_SHA" >> "$GITHUB_OUTPUT"
+          echo "Resolved SDK release: v$VERSION (sha=$TARGET_SHA, dry_run=$DRY_RUN)"
+
+      - name: Guard against duplicate Maven Central release
+        if: steps.meta.outputs.dry_run != 'true'
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          POM_URL="https://repo1.maven.org/maven2/io/github/lnyo-cly/ai4j/${VERSION}/ai4j-${VERSION}.pom"
+          CODE="$(curl -s -o /dev/null -w '%{http_code}' "$POM_URL" || echo 000)"
+          if [[ "$CODE" == "200" ]]; then
+            echo "::error::ai4j ${VERSION} is already published on Maven Central (${POM_URL})."
+            exit 1
+          fi
+          echo "Maven Central check OK (HTTP $CODE for ${VERSION})"
+
+      - name: Validate release secrets
+        env:
+          DRY_RUN: ${{ steps.meta.outputs.dry_run }}
+          HAS_USER: ${{ secrets.MAVEN_CENTRAL_USERNAME != '' }}
+          HAS_PASS: ${{ secrets.MAVEN_CENTRAL_PASSWORD != '' }}
+          HAS_GPG: ${{ secrets.GPG_PRIVATE_KEY != '' }}
+        run: |
+          set -euo pipefail
+          if [[ "$HAS_GPG" != "true" ]]; then
+            echo "::error::Missing required secret GPG_PRIVATE_KEY."
+            exit 1
+          fi
+          if [[ "$DRY_RUN" != "true" && ( "$HAS_USER" != "true" || "$HAS_PASS" != "true" ) ]]; then
+            echo "::error::Missing required Maven Central secrets (MAVEN_CENTRAL_USERNAME / MAVEN_CENTRAL_PASSWORD)."
+            exit 1
+          fi
+
+      - name: Setup JDK 17 (Temurin) for Central Publishing Plugin & Java 8 target compilation
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      - name: Configure isolated GPG keyring and temporary Maven settings
+        env:
+          MAVEN_CENTRAL_USERNAME: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          MAVEN_CENTRAL_PASSWORD: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          GPG_DIR="${RUNNER_TEMP}/gnupg"
+          mkdir -p "$GPG_DIR"
+          chmod 700 "$GPG_DIR"
+          export GNUPGHOME="$GPG_DIR"
+          echo "GNUPGHOME=$GPG_DIR" >> "$GITHUB_ENV"
+
+          printf 'pinentry-mode loopback\nbatch\nyes\n' > "$GPG_DIR/gpg.conf"
+          printf 'allow-loopback-pinentry\n' > "$GPG_DIR/gpg-agent.conf"
+          chmod 600 "$GPG_DIR/gpg.conf" "$GPG_DIR/gpg-agent.conf"
+
+          KEY_FILE="${RUNNER_TEMP}/signing-key.asc"
+          PASS_FILE="${RUNNER_TEMP}/signing-pass.txt"
+          umask 077
+          printf '%s\n' "$GPG_PRIVATE_KEY" > "$KEY_FILE"
+          printf '%s' "${GPG_PASSPHRASE:-}" > "$PASS_FILE"
+
+          if [[ -s "$PASS_FILE" ]]; then
+            gpg --batch --yes --pinentry-mode loopback --passphrase-file "$PASS_FILE" --import "$KEY_FILE"
+          else
+            gpg --batch --yes --import "$KEY_FILE"
+          fi
+          rm -f "$KEY_FILE" "$PASS_FILE"
+
+          gpg --list-secret-keys --keyid-format LONG
+
+          SETTINGS_FILE="${RUNNER_TEMP}/maven-release-settings.xml"
+          echo "MAVEN_RELEASE_SETTINGS=$SETTINGS_FILE" >> "$GITHUB_ENV"
+          python3 - <<'PYEOF'
+          import os
+          from pathlib import Path
+          from xml.sax.saxutils import escape
+
+          user = escape(os.environ.get("MAVEN_CENTRAL_USERNAME", ""))
+          pwd = escape(os.environ.get("MAVEN_CENTRAL_PASSWORD", ""))
+          gpg_pass = escape(os.environ.get("GPG_PASSPHRASE", ""))
+          settings = Path(os.environ["RUNNER_TEMP"]) / "maven-release-settings.xml"
+
+          xml = f"""<?xml version="1.0" encoding="UTF-8"?>
+          <settings xmlns="http://maven.apache.org/SETTINGS/1.0.0"
+                    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                    xsi:schemaLocation="http://maven.apache.org/SETTINGS/1.0.0 https://maven.apache.org/xsd/settings-1.0.0.xsd">
+            <servers>
+              <server>
+                <id>LnYo-Cly</id>
+                <username>{user}</username>
+                <password>{pwd}</password>
+              </server>
+              <server>
+                <id>central</id>
+                <username>{user}</username>
+                <password>{pwd}</password>
+              </server>
+            </servers>
+            <profiles>
+              <profile>
+                <id>ci-gpg</id>
+                <activation>
+                  <activeByDefault>true</activeByDefault>
+                </activation>
+                <properties>
+                  <gpg.passphrase>{gpg_pass}</gpg.passphrase>
+                </properties>
+              </profile>
+            </profiles>
+          </settings>
+          """
+          settings.write_text(xml, encoding="utf-8")
+          os.chmod(settings, 0o600)
+          PYEOF
+
+      - name: Set Maven reactor version to release version
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 scripts/release/set-maven-version.py --version "${VERSION}"
+          # Verify no stale SNAPSHOT remains in module POMs
+          if git grep -n -- '-SNAPSHOT<' -- 'pom.xml' '*/pom.xml'; then
+            echo "::error::Found leftover -SNAPSHOT version after set-maven-version.py"
+            exit 1
+          fi
+
+      - name: Build, sign, and publish SDK modules to Maven Central
+        env:
+          DRY_RUN: ${{ steps.meta.outputs.dry_run }}
+          GNUPGHOME: ${{ env.GNUPGHOME }}
+        run: |
+          set -euo pipefail
+          GOAL="deploy"
+          if [[ "$DRY_RUN" == "true" ]]; then
+            GOAL="verify"
+            echo "Running in DRY_RUN mode (goal=verify; no upload to Maven Central)."
+          fi
+
+          mvn -B -ntp \
+            -s "${MAVEN_RELEASE_SETTINGS}" \
+            -Prelease \
+            -DskipTests \
+            -Djava.version=1.8 \
+            -Dmaven.compiler.source=1.8 \
+            -Dmaven.compiler.target=1.8 \
+            -Dspotbugs.skip=true \
+            -Djacoco.skip=true \
+            -Djapicmp.skip=true \
+            -Dai4j.cli.assembly.skip=true \
+            "$GOAL"
+
+      - name: Tag clean SDK release commit
+        if: steps.meta.outputs.dry_run != 'true'
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+            echo "Tag ${TAG} already exists; reusing existing tag."
+            exit 0
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add pom.xml '*/pom.xml'
+          if ! git diff --cached --quiet; then
+            git commit -m "chore(release): sdk ${TAG}"
+          fi
+          git tag -a "${TAG}" -m "AI4J Java SDK ${TAG}"
+          git push origin "refs/tags/${TAG}"
+
+      - name: Publish race-safe GitHub Release for SDK
+        if: steps.meta.outputs.dry_run != 'true'
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          EXISTING_TAGS="$(gh release list -R "$GITHUB_REPOSITORY" -L 100 --exclude-drafts --exclude-pre-releases --json tagName -q '.[].tagName' || true)"
+          IS_NEWEST="$(printf '%s\n' "$EXISTING_TAGS" | python3 scripts/release/detect-release.py is-newest --prefix v --tag "$TAG" --existing-tags -)"
+
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release edit "$TAG" -R "$GITHUB_REPOSITORY" \
+              --title "$TAG" \
+              --notes-file "${RUNNER_TEMP}/sdk-release-notes.md" \
+              --draft=false \
+              --latest="$IS_NEWEST"
+          else
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" \
+              --verify-tag \
+              --title "$TAG" \
+              --notes-file "${RUNNER_TEMP}/sdk-release-notes.md" \
+              --draft
+            gh release edit "$TAG" -R "$GITHUB_REPOSITORY" \
+              --draft=false \
+              --latest="$IS_NEWEST"
+          fi
+          echo "Published GitHub Release ${TAG} (latest=${IS_NEWEST})"
+
+      - name: Clean up temporary GPG keyring and Maven settings
+        if: always()
+        run: |
+          if [[ -n "${GNUPGHOME:-}" ]]; then
+            gpgconf --homedir "$GNUPGHOME" --kill all 2>/dev/null || true
+            rm -rf "$GNUPGHOME"
+          fi
+          rm -f "${MAVEN_RELEASE_SETTINGS:-}" "${RUNNER_TEMP}/signing-key.asc" "${RUNNER_TEMP}/signing-pass.txt"
