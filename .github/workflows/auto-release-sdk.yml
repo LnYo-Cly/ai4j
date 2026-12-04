@@ -102,8 +102,8 @@ jobs:
           OVERRIDE_VERSION: ${{ inputs.version }}
           FORCE_RELEASE: ${{ inputs.force }}
           RELEASE_AI_API_KEY: ${{ secrets.RELEASE_AI_API_KEY }}
-          RELEASE_AI_BASE_URL: ${{ vars.RELEASE_AI_BASE_URL }}
-          RELEASE_AI_MODEL: ${{ vars.RELEASE_AI_MODEL }}
+          RELEASE_AI_BASE_URL: ${{ secrets.RELEASE_AI_BASE_URL || vars.RELEASE_AI_BASE_URL }}
+          RELEASE_AI_MODEL: ${{ secrets.RELEASE_AI_MODEL || vars.RELEASE_AI_MODEL }}
         run: |
           set -euo pipefail
           ARGS=(plan --line sdk --head "${{ steps.target.outputs.sha }}" --notes-out "${RUNNER_TEMP}/sdk-release-notes.md" --github-output "$GITHUB_OUTPUT")

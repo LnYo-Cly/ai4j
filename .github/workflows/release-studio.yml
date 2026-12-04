@@ -34,6 +34,10 @@ on:
         required: false
       RELEASE_AI_API_KEY:
         required: false
+      RELEASE_AI_BASE_URL:
+        required: false
+      RELEASE_AI_MODEL:
+        required: false
   workflow_dispatch:
     inputs:
       release_tag:
@@ -399,8 +403,8 @@ jobs:
         env:
           TAG: ${{ steps.release_meta.outputs.tag }}
           RELEASE_AI_API_KEY: ${{ secrets.RELEASE_AI_API_KEY }}
-          RELEASE_AI_BASE_URL: ${{ vars.RELEASE_AI_BASE_URL }}
-          RELEASE_AI_MODEL: ${{ vars.RELEASE_AI_MODEL }}
+          RELEASE_AI_BASE_URL: ${{ secrets.RELEASE_AI_BASE_URL || vars.RELEASE_AI_BASE_URL }}
+          RELEASE_AI_MODEL: ${{ secrets.RELEASE_AI_MODEL || vars.RELEASE_AI_MODEL }}
         run: |
           set -euo pipefail
           NOTES_FILE="${RUNNER_TEMP}/studio-release-notes.md"
