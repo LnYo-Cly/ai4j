@@ -634,7 +634,7 @@ export function App(props: AppProps = {}) {
             },
           ]
         })
-        kbCtrl.flushPendingCitationsToLatestAssistant()
+        kbCtrl.flushPendingCitationsToLatestAssistant(turnId)
         break
       }
       case "daemon.reconnecting": {
@@ -646,6 +646,7 @@ export function App(props: AppProps = {}) {
       }
       case "daemon.reconnected": {
         setReconnectingLabel(null)
+        void kbCtrl.refresh()
         showToast("Reconnected to AI4J daemon")
         setLastNotice("Daemon reconnected & state synced")
         break
@@ -1276,6 +1277,7 @@ export function App(props: AppProps = {}) {
     }
     const res = await props.client.resumeSession(sessionId)
     pendingOptimisticTurn = null
+    kbCtrl.clearPendingCitations()
     if (res.session) applySessionSnapshot(res.session)
     if (Array.isArray(res.turns)) {
       setTurns(res.turns as ChatTurn[])
@@ -1504,11 +1506,15 @@ export function App(props: AppProps = {}) {
     }
     if (cmd === "/clear") {
       pendingOptimisticTurn = null
+      kbCtrl.clearPendingCitations()
       setPendingApprovals([])
       setTurns([])
       setFiles([])
       if (props.client) {
-        void props.client.clearSession().then(applySessionSnapshot).catch(() => {})
+        void props.client.clearSession().then((snap) => {
+          applySessionSnapshot(snap)
+          void kbCtrl.refresh()
+        }).catch(() => {})
       }
       return
     }
@@ -1810,10 +1816,16 @@ export function App(props: AppProps = {}) {
       ])
     } else if (action === "clear") {
       pendingOptimisticTurn = null
+      kbCtrl.clearPendingCitations()
       setPendingApprovals([])
       setTurns([])
       setFiles([])
-      if (props.client) void props.client.clearSession().then(applySessionSnapshot).catch(() => {})
+      if (props.client) {
+        void props.client.clearSession().then((snap) => {
+          applySessionSnapshot(snap)
+          void kbCtrl.refresh()
+        }).catch(() => {})
+      }
     } else if (action === "stop-daemon" && props.client?.shutdownDaemon) {
       void props.client.shutdownDaemon().then(() => setLastNotice("Shared Java daemon stopped"))
     } else if (action === "quit") {
@@ -2181,12 +2193,14 @@ export function App(props: AppProps = {}) {
         }
         onNewSession={async () => {
           pendingOptimisticTurn = null
+          kbCtrl.clearPendingCitations()
           setPendingApprovals([])
           setTurns([])
           setFiles([])
           if (props.client) {
             const snap = await props.client.clearSession()
             applySessionSnapshot(snap)
+            void kbCtrl.refresh()
           }
           showToast("Started fresh session", "success")
         }}

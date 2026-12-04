@@ -14,6 +14,7 @@ import {
   formatSearchHitHeader,
   formatTopBarKbBadge,
   isDatasetReadOnly,
+  normalizeSessionKey,
   resolveDatasetByRef,
   type KbProgressState,
 } from "./kbFormat.js"
@@ -25,6 +26,7 @@ export {
   formatSearchHitHeader,
   formatTopBarKbBadge,
   isDatasetReadOnly,
+  normalizeSessionKey,
   resolveDatasetByRef,
   type KbProgressState,
 }
@@ -234,6 +236,29 @@ function progressFromEvent(datasetLabel: string, ev: KnowledgeProgressEvent): Kb
   }
 }
 
+function normalizeComparablePath(rawPath: string, workspacePath: string): string {
+  const resolved = isAbsolute(rawPath) ? resolve(rawPath) : resolve(workspacePath, rawPath)
+  const stripped = resolved.replace(/[\\/]+$/, "") || resolved
+  return process.platform === "win32" ? stripped.toLowerCase() : stripped
+}
+
+async function resolveActiveSessionMount(ctx: KbCommandContext): Promise<KnowledgeSessionMount> {
+  const targetKey = normalizeSessionKey(ctx.sessionId)
+  const fallback: KnowledgeSessionMount =
+    normalizeSessionKey(ctx.mount.sessionId) === targetKey
+      ? ctx.mount
+      : { sessionId: targetKey, mountedDatasetIds: [], retrievalMode: "TOOL_AUTO" }
+  try {
+    const fresh = await ctx.client.getSessionMount(targetKey)
+    return {
+      ...fresh,
+      sessionId: normalizeSessionKey(fresh.sessionId || targetKey),
+    }
+  } catch {
+    return fallback
+  }
+}
+
 export async function executeKbCommand(
   parsed: ParsedKbCommand,
   ctx: KbCommandContext,
@@ -252,10 +277,11 @@ export async function executeKbCommand(
     }
   }
 
-  const datasets = ctx.datasets.length > 0 ? ctx.datasets : await ctx.client.listDatasets().catch(() => [])
+  const datasets = await ctx.client.listDatasets().catch(() => ctx.datasets)
+  const activeMount = await resolveActiveSessionMount(ctx)
 
   if (parsed.kind === "use") {
-    const resolvedIds: string[] = [...ctx.mount.mountedDatasetIds]
+    const resolvedIds: string[] = [...activeMount.mountedDatasetIds]
     const resolvedNames: string[] = []
     for (const ref of parsed.datasetRefs) {
       const ds = resolveDatasetByRef(datasets, ref)
@@ -269,7 +295,7 @@ export async function executeKbCommand(
       if (!resolvedIds.includes(ds.id)) resolvedIds.push(ds.id)
       resolvedNames.push(ds.name)
     }
-    const nextMount = await ctx.client.setSessionMount(ctx.sessionId, resolvedIds, ctx.mount.retrievalMode)
+    const nextMount = await ctx.client.setSessionMount(ctx.sessionId, resolvedIds, activeMount.retrievalMode)
     return {
       ok: true,
       message: `Mounted KB: ${resolvedNames.join(", ")} (${nextMount.mountedDatasetIds.length} active · ${nextMount.retrievalMode})`,
@@ -286,10 +312,10 @@ export async function executeKbCommand(
       if (!ds) {
         return { ok: false, message: `Knowledge dataset not found: "${parsed.datasetRef}"` }
       }
-      nextIds = ctx.mount.mountedDatasetIds.filter((id) => id !== ds.id)
+      nextIds = activeMount.mountedDatasetIds.filter((id) => id !== ds.id)
       label = ds.name
     }
-    const nextMount = await ctx.client.setSessionMount(ctx.sessionId, nextIds, ctx.mount.retrievalMode)
+    const nextMount = await ctx.client.setSessionMount(ctx.sessionId, nextIds, activeMount.retrievalMode)
     return {
       ok: true,
       message: `Unmounted KB: ${label} (${nextMount.mountedDatasetIds.length} remaining)`,
@@ -299,13 +325,14 @@ export async function executeKbCommand(
   }
 
   if (parsed.kind === "status") {
-    const mounted = ctx.mount.mountedDatasetIds
+    const mounted = activeMount.mountedDatasetIds
       .map((id) => datasets.find((d) => d.id === id))
       .filter((d): d is KnowledgeDatasetView => Boolean(d))
     if (mounted.length === 0) {
       return {
         ok: true,
-        message: `KB Status: 0 mounted (${datasets.length} available) · mode=${ctx.mount.retrievalMode} · run /kb or /kb use <dataset>`,
+        message: `KB Status: 0 mounted (${datasets.length} available) · mode=${activeMount.retrievalMode} · run /kb or /kb use <dataset>`,
+        mount: activeMount,
         datasets,
       }
     }
@@ -314,13 +341,14 @@ export async function executeKbCommand(
       .join(" + ")
     return {
       ok: true,
-      message: `KB Status (${mounted.length} mounted · ${ctx.mount.retrievalMode}): ${summary}`,
+      message: `KB Status (${mounted.length} mounted · ${activeMount.retrievalMode}): ${summary}`,
+      mount: activeMount,
       datasets,
     }
   }
 
   if (parsed.kind === "search") {
-    let targetIds = ctx.mount.mountedDatasetIds
+    let targetIds = activeMount.mountedDatasetIds
     if (parsed.datasetRef) {
       const ds = resolveDatasetByRef(datasets, parsed.datasetRef)
       if (!ds) {
@@ -409,7 +437,7 @@ export async function executeKbCommand(
   }
 
   // /kb add <path> [--dataset <id>] [--preset <name>]
-  const absPath = isAbsolute(parsed.path) ? parsed.path : resolve(ctx.workspacePath, parsed.path)
+  const absPath = isAbsolute(parsed.path) ? resolve(parsed.path) : resolve(ctx.workspacePath, parsed.path)
   if (!existsSync(absPath)) {
     return { ok: false, message: `Path not found: ${parsed.path}` }
   }
@@ -423,6 +451,32 @@ export async function executeKbCommand(
   }
 
   if (st.isDirectory()) {
+    if (existingTarget) {
+      const existingLinked = existingTarget.linkedFolderPath?.trim()
+      if (existingTarget.sourceType !== "LINKED_FOLDER" || !existingLinked) {
+        return {
+          ok: false,
+          message: `Cannot link directory "${parsed.path}" into existing ${existingTarget.sourceType} dataset "${existingTarget.name}" (${existingTarget.id}); omit --dataset or specify a new dataset name.`,
+        }
+      }
+      const existingNorm = normalizeComparablePath(existingLinked, ctx.workspacePath)
+      const targetNorm = normalizeComparablePath(absPath, ctx.workspacePath)
+      if (existingNorm !== targetNorm) {
+        return {
+          ok: false,
+          message: `Dataset "${existingTarget.name}" (${existingTarget.id}) is already linked to "${existingLinked}", not "${parsed.path}"; omit --dataset or specify a new dataset name.`,
+        }
+      }
+      const existingPreset = (existingTarget.profile?.preset ?? existingTarget.indexedProfile?.preset ?? "")
+        .trim()
+        .toUpperCase()
+      if (parsed.preset && existingPreset !== parsed.preset) {
+        return {
+          ok: false,
+          message: `Dataset "${existingTarget.name}" (${existingTarget.id}) already uses preset ${existingPreset || "custom"} (requested ${parsed.preset}); omit --preset to sync it or specify a new dataset name.`,
+        }
+      }
+    }
     const dsName = existingTarget?.name ?? parsed.datasetRef ?? (basename(absPath) || "linked-docs")
     ctx.onProgress?.({
       operation: "add",
@@ -448,7 +502,9 @@ export async function executeKbCommand(
       const refreshed = await ctx.client.listDatasets().catch(() => datasets)
       return {
         ok: true,
-        message: `Linked & indexed "${targetDs.name}" (${syncRes.indexedCount ?? 0} docs indexed)`,
+        message: existingTarget
+          ? `Synced linked folder "${targetDs.name}" (${syncRes.indexedCount ?? 0} docs indexed)`
+          : `Linked & indexed "${targetDs.name}" (${syncRes.indexedCount ?? 0} docs indexed)`,
         datasets: refreshed,
       }
     } finally {
@@ -466,7 +522,7 @@ export async function executeKbCommand(
       preset: parsed.preset,
     })
   } else if (!targetDs) {
-    const mountedTargets = ctx.mount.mountedDatasetIds
+    const mountedTargets = activeMount.mountedDatasetIds
       .map((id) => datasets.find((d) => d.id === id))
       .filter((d): d is KnowledgeDatasetView => Boolean(d))
     if (mountedTargets.length > 0) {

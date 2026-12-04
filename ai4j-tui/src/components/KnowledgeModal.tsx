@@ -14,6 +14,7 @@ import {
   formatSearchHitHeader,
   groupDatasetsByScope,
   isDatasetReadOnly,
+  sliceSlidingWindow,
   type DatasetScopeBucket,
   type KbProgressState,
 } from "../lib/kbFormat.js"
@@ -68,6 +69,9 @@ export function KnowledgeModal(props: KnowledgeModalProps) {
 
   const groupedBuckets = createMemo(() => groupDatasetsByScope(props.datasets))
   const orderedDatasets = createMemo(() => groupedBuckets().flatMap((b) => b.items))
+  const visibleSearchHits = createMemo(() =>
+    sliceSlidingWindow(searchResponse()?.hits ?? [], searchHitIdx(), 6),
+  )
   const selectedDataset = createMemo<KnowledgeDatasetView | null>(() => {
     const list = orderedDatasets()
     if (list.length === 0) return null
@@ -536,29 +540,24 @@ export function KnowledgeModal(props: KnowledgeModalProps) {
                       </text>
                     }
                   >
-                    <For each={(searchResponse()?.hits ?? []).slice(0, 6)}>
+                    <For each={visibleSearchHits().items}>
                       {(hit, idx) => {
-                        const active = () => searchFocus() === "results" && idx() === searchHitIdx()
+                        const active = () =>
+                          searchFocus() === "results" && visibleSearchHits().start + idx() === searchHitIdx()
                         const snippet = clipText(hit.displayContent || hit.content || "", rightClip())
                         return (
                           <box
                             flexDirection="column"
                             width="100%"
-                            backgroundColor={
-                              active() ? props.theme.backgroundElement : props.theme.backgroundOverlay
-                            }
+                            backgroundColor={active() ? props.theme.backgroundElement : props.theme.backgroundOverlay}
                             paddingLeft={1}
                             paddingRight={1}
                           >
                             <text fg={active() ? props.theme.primary : props.theme.info}>
-                              <b>
-                                {active() ? "▶ " : "  "}
-                                {formatSearchHitHeader(hit, searchResponse()?.degradedToLexical)}
-                              </b>
+                              <b>{active() ? "▶ " : "  "}{formatSearchHitHeader(hit, searchResponse()?.degradedToLexical)}</b>
                             </text>
                             <text fg={active() ? props.theme.text : props.theme.textMuted}>
-                              {"  "}
-                              {snippet}
+                              {"  "}{snippet}
                             </text>
                           </box>
                         )

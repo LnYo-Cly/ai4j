@@ -151,3 +151,33 @@ export function formatTopBarKbBadge(
   const clipped = rawName.length > maxNameLen ? `${rawName.slice(0, Math.max(1, maxNameLen - 1))}…` : rawName
   return `[KB: ${clipped} (${mountedIds.length})]`
 }
+
+export function normalizeSessionKey(sessionId?: string | null): string {
+  return sessionId && sessionId.trim() ? sessionId.trim() : "_default"
+}
+
+export interface SlidingWindowResult<T> {
+  items: T[]
+  start: number
+  end: number
+  total: number
+}
+
+export function sliceSlidingWindow<T>(
+  items: T[],
+  activeIdx: number,
+  windowSize = 6,
+): SlidingWindowResult<T> {
+  const total = items.length
+  if (total <= windowSize) {
+    return { items, start: 0, end: total, total }
+  }
+  const clamped = Math.max(0, Math.min(total - 1, activeIdx))
+  const half = Math.floor(windowSize / 2)
+  let start = Math.max(0, clamped - half)
+  if (start + windowSize > total) {
+    start = Math.max(0, total - windowSize)
+  }
+  const end = Math.min(total, start + windowSize)
+  return { items: items.slice(start, end), start, end, total }
+}
