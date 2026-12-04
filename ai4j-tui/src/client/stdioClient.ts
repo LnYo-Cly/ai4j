@@ -293,6 +293,10 @@ export class StdioBackendClient implements Ai4jBackendClient {
     await this.call("harness.runtime.probe", { id })
   }
 
+  async detectRuntimeClients(): Promise<void> {
+    await this.call("harness.runtime.detect", {})
+  }
+
   async approveAndCompleteHarnessTask(taskId: string, submissionId: string, submissionDigest?: string): Promise<void> {
     await this.call("harness.review.submit", {
       submissionId,

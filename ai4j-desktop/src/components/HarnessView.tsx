@@ -24,6 +24,7 @@ import {
 import { useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { DesktopDaemonClient } from "@/api/client"
+import { AcpPresetPicker } from "@/components/control-plane/AcpPresetPicker"
 import {
   HarnessApprovalsTab,
   HarnessLedgerTab,
@@ -690,25 +691,16 @@ export function HarnessView({
                 className="font-mono"
               />
               {rtType === "acp" && acpPresets.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
-                  {acpPresets.map((p) => {
-                    const label = p.name || p.label || p.id
-                    return (
-                      <button
-                        key={p.id}
-                        type="button"
-                        onClick={() => {
-                          setRtName(label)
-                          setRtCommand(p.command)
-                          setRtArgs((p.args ?? []).join(" "))
-                        }}
-                        className="rounded-lg border border-zinc-200 px-2.5 py-1 text-[11.5px] text-zinc-600 hover:border-blue-400 hover:text-blue-600 dark:hover:text-blue-300 dark:border-zinc-700 dark:text-zinc-300 cursor-pointer"
-                      >
-                        {label}
-                      </button>
-                    )
-                  })}
-                </div>
+                <AcpPresetPicker
+                  presets={acpPresets}
+                  detectedInstallations={overview?.detectedInstallations}
+                  currentCommand={rtCommand}
+                  onPick={(p) => {
+                    setRtName(p.name)
+                    setRtCommand(p.command)
+                    setRtArgs(p.args)
+                  }}
+                />
               )}
               <Input
                 type="text"

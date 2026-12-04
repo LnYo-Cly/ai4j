@@ -147,7 +147,18 @@ HarnessContract contract = HarnessContract.builder()
 
 这不会取消 checkpoint、lease、依赖、Evidence、UNKNOWN 和恢复能力；它只表示项目不要求每次 Submission 都有外部 review。相反，涉及 `git push`、生产发布、数据库迁移或密钥读取的项目可以把对应业务 Tool 设置为需要审批。
 
-管理工具通过 Function Call 暴露给 Agent，但完成权限仍在 Gateway/Contract。Agent 不应拥有批准自己的 Submission、完成自己的 Task 或确认未知外部副作用的权限。项目宿主可以在自己的 review 服务中以 human/system Actor 调用 Gateway。
+管理面向 Agent 的工具通过 Function Call 暴露，但完成权限仍在 Gateway/Contract。Agent 不应拥有批准自己的 Submission、完成自己的 Task 或确认未知外部副作用的权限。项目宿主可以在自己的 review 服务中以 human/system Actor 调用 Gateway。
+
+### 6.1 Owner Governance 与只读审计分工（Desktop GUI & TUI 对齐）
+
+为了把这条权限边界落到日常交互体验里，`ai4j-desktop` 的 **`HarnessView`** 与 `ai4j-tui` 的 **`HarnessModal`**（`Ctrl+H` / `Ctrl+G` 或 `/control`）统一采用 **Owner Governance & Read-Only Audit** 模型：
+
+| 角色 | 职责范围 | 典型动作 / 入口 |
+| :--- | :--- | :--- |
+| **Agent（执行侧）** | 负责任务创建、拆解 DAG、派发 Worker/Reviewer、持续执行、记录 Fact / Evidence / 提议 Decision，并提交交付物。 | `harness_task_manage`、`harness_dispatch_worker`、`harness_dispatch_reviewer`、`harness_fact_record`、`harness_decision_propose`、`harness_evidence_record`、`harness_submission_request` |
+| **Human Owner（治理侧）** | 只读审计任务全生命周期，处理待办审批、裁决提议决策、回复 Escalation、切换治理严格度，以及维护执行节点/运行时资源。 | **Desktop `HarnessView`**：Owner Action Inbox、5 阶段只读生命周期轨（`规划 → 执行 → 提交 → 评审 → 完成`）、Memory Ledger 直接 `Accept / Reject`、Execution Resources。<br />**TUI `HarnessModal`**（`Ctrl+H` / `Ctrl+G`）：顶部 Owner Action Banner、`1:Tasks` 5 阶段审计详情、`2:Reviews`（`y` 批准 / `x` 拒绝）、`3:Ledger`（`a` 接受 / `d` 拒绝决策）、`4:Fleet`（`p`）、`5:Runtimes`（`p`）、`s` 切换 `Standard / Strict`。 |
+
+因此，无论在 Desktop GUI 还是 TUI 中，Harness 控制面**都不提供手工建单表单**——人类只需在对话中下达目标，由 Agent 自主建单与推进，人类 Owner 在需要拍板的治理节点介入即可。
 
 ## 7. 与 Harness Anything 的关系
 
