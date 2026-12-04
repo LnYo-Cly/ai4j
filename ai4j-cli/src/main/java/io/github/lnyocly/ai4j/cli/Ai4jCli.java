@@ -12,6 +12,7 @@ import io.github.lnyocly.ai4j.cli.factory.CodingCliAgentFactory;
 import io.github.lnyocly.ai4j.cli.factory.DefaultCodingCliAgentFactory;
 import io.github.lnyocly.ai4j.cli.rpc.RpcCommand;
 import io.github.lnyocly.ai4j.cli.rpc.ServeCommand;
+import io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeMcpStdioBridge;
 
 import io.github.lnyocly.ai4j.tui.JlineTerminalIO;
 import io.github.lnyocly.ai4j.tui.StreamsTerminalIO;
@@ -98,6 +99,10 @@ public class Ai4jCli {
                 closeQuietly(terminal);
                 return serveCommand.run(arguments.subList(1, arguments.size()), out, err);
             }
+            if ("kb-mcp".equalsIgnoreCase(first)) {
+                closeQuietly(terminal);
+                return new KnowledgeMcpStdioBridge(env).run(arguments.subList(1, arguments.size()), in, out, err);
+            }
             if ("desktop".equalsIgnoreCase(first) || "web".equalsIgnoreCase(first)) {
                 closeQuietly(terminal);
                 List<String> desktopArgs = new ArrayList<String>();
@@ -145,6 +150,7 @@ public class Ai4jCli {
         terminal.println("  ai4j-cli acp --model <model> [options]");
         terminal.println("  ai4j-cli rpc [--workspace <dir>] [options]");
         terminal.println("  ai4j-cli serve [--host 127.0.0.1] [--port 0] [--open] [--web-dir <dir>] [options]");
+        terminal.println("  ai4j-cli kb-mcp [--url <daemonUrl>] [--token-env <ENV>] [--session-id <sid>]");
         terminal.println("  ai4j-cli desktop [--port 0] [--workspace <dir>]   # one-command daemon + Web/Desktop UI");
         terminal.println("  ai4j-cli plugin install <github-url|owner/repo|catalog-id|dir>");
         terminal.println("  ai4j-cli plugin list | search | enable | disable | reload | update | remove");

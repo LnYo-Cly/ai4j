@@ -32,6 +32,8 @@ import java.util.function.Consumer;
  *   <li>{@code POST /knowledge/datasets/{id}/auto-tune/apply}</li>
  *   <li>{@code POST /knowledge/distill/preview}</li>
  *   <li>{@code POST /knowledge/distill/commit}</li>
+ *   <li>{@code POST /knowledge/mcp} (Read-only Streamable HTTP JSON-RPC 2.0 MCP server)</li>
+ *   <li>{@code GET /knowledge/mcp/config} (Loopback MCP client config templates)</li>
  * </ul>
  * All endpoints inherit Daemon Token 401 enforcement from {@code Ai4jHttpDaemonServer}.
  */
@@ -47,10 +49,34 @@ public final class KnowledgeV2HttpRoutes {
                                  ObjectNode body,
                                  KnowledgeBaseService knowledgeService,
                                  KnowledgeHttpRoutes.HttpResponder responder) throws Exception {
+        return handle(method, path, query, headers, body, knowledgeService, null, responder);
+    }
+
+    public static boolean handle(String method,
+                                 String path,
+                                 Map<String, String> query,
+                                 Map<String, String> headers,
+                                 ObjectNode body,
+                                 KnowledgeBaseService knowledgeService,
+                                 KnowledgeSessionBinder sessionBinder,
+                                 KnowledgeHttpRoutes.HttpResponder responder) throws Exception {
         if (path == null) {
             return false;
         }
         String m = method == null ? "GET" : method.toUpperCase(Locale.ROOT);
+
+        // /knowledge/mcp (Streamable HTTP JSON-RPC 2.0 read-only MCP endpoint)
+        if ("POST".equals(m) && "/knowledge/mcp".equals(path)) {
+            KnowledgeMcpHandler.handleJsonRpc(body, query, headers, knowledgeService, sessionBinder, responder);
+            return true;
+        }
+
+        // /knowledge/mcp/config (Claude Code / Codex / Cursor HTTP + Stdio templates)
+        if ("GET".equals(m) && "/knowledge/mcp/config".equals(path)) {
+            responder.writeJson(200, "OK",
+                    KnowledgeMcpHandler.buildClientConfigPayload(query, headers, sessionBinder));
+            return true;
+        }
 
         // /knowledge/distill/preview
         if ("POST".equals(m) && "/knowledge/distill/preview".equals(path)) {

@@ -130,8 +130,8 @@ public final class KnowledgeHttpRoutes {
             }
         }
 
-        // V2 routes (/knowledge/distill/* and /knowledge/datasets/{id}/eval-dataset|auto-tune*)
-        if (KnowledgeV2HttpRoutes.handle(m, path, q, h, body, knowledgeService, responder)) {
+        // V2 routes (/knowledge/mcp*, /knowledge/distill/*, and /knowledge/datasets/{id}/eval-dataset|auto-tune*)
+        if (KnowledgeV2HttpRoutes.handle(m, path, q, h, body, knowledgeService, sessionBinder, responder)) {
             return true;
         }
 
