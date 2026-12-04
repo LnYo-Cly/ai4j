@@ -40,6 +40,10 @@ on:
         required: false
       RELEASE_AI_API_KEY:
         required: false
+      RELEASE_AI_BASE_URL:
+        required: false
+      RELEASE_AI_MODEL:
+        required: false
   workflow_dispatch:
     inputs:
       version:
@@ -96,8 +100,8 @@ jobs:
           INPUT_VERSION: ${{ inputs.version }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
           RELEASE_AI_API_KEY: ${{ secrets.RELEASE_AI_API_KEY }}
-          RELEASE_AI_BASE_URL: ${{ vars.RELEASE_AI_BASE_URL }}
-          RELEASE_AI_MODEL: ${{ vars.RELEASE_AI_MODEL }}
+          RELEASE_AI_BASE_URL: ${{ secrets.RELEASE_AI_BASE_URL || vars.RELEASE_AI_BASE_URL }}
+          RELEASE_AI_MODEL: ${{ secrets.RELEASE_AI_MODEL || vars.RELEASE_AI_MODEL }}
         run: |
           set -euo pipefail
           DRY_RUN="false"

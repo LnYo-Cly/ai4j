@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.lnyocly.ai4j.cli.ApprovalMode;
 import io.github.lnyocly.ai4j.cli.CliJson;
+import io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeHttpRoutes;
 import io.github.lnyocly.ai4j.cli.doctor.Ai4jDoctorService;
 import io.github.lnyocly.ai4j.cli.plugin.PluginManagerService;
 import io.github.lnyocly.ai4j.harness.HarnessConflictException;
@@ -757,6 +758,17 @@ public class Ai4jHttpDaemonServer implements Closeable {
             writeJsonResponse(out, a2uiResp.status, a2uiResp.statusText, a2uiResp.payload, origin);
             return;
         }
+        if ("/knowledge".equals(path) || path.startsWith("/knowledge/")) {
+            KnowledgeHttpRoutes.handle(method, path, req.query, req.headers, body,
+                    service.getKnowledgeBaseService(), service.getKnowledgeSessionBinder(),
+                    new KnowledgeHttpRoutes.HttpResponder() {
+                        @Override public void writeJson(int st, String r, Object p) throws IOException { writeJsonResponse(out, st, r, p, origin); }
+                        @Override public void writeError(int st, String r, String m) throws IOException { writeJsonError(out, st, r, m, origin); }
+                        @Override public void writeBinary(int st, String r, String ct, byte[] b) throws IOException { writeRawBytesResponse(out, st, r, ct, b); }
+                        @Override public OutputStream beginSseStream() throws IOException { return openSseHeaders(out, origin); }
+                    });
+            return;
+        }
         if ("GET".equals(method) && "/mcp/prompts".equals(path)) {
             writeJsonResponse(out, 200, "OK", service.handleRequest("mcp.prompts", null), origin);
             return;
@@ -1314,6 +1326,16 @@ public class Ai4jHttpDaemonServer implements Closeable {
         return false;
     }
 
+    private OutputStream openSseHeaders(OutputStream out, String origin) throws IOException {
+        StringBuilder headers = new StringBuilder();
+        headers.append("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=UTF-8\r\nCache-Control: no-cache, no-transform\r\nConnection: close\r\nX-Accel-Buffering: no\r\n");
+        appendCorsHeaders(headers, origin);
+        headers.append("\r\n");
+        out.write(headers.toString().getBytes(StandardCharsets.UTF_8));
+        out.flush();
+        return out;
+    }
+
     private void handleSideQuestionStream(final OutputStream out,
                                           HttpRequest req,
                                           TuiBridgeService service,
@@ -1808,6 +1830,8 @@ public class Ai4jHttpDaemonServer implements Closeable {
                 || "/config".equals(path)
                 || path.startsWith("/config/")
                 || path.startsWith("/mcp/")
+                || "/knowledge".equals(path)
+                || path.startsWith("/knowledge/")
                 || "/skills".equals(path)
                 || path.startsWith("/skills/")
                 || "/stats".equals(path)
@@ -2087,7 +2111,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
             headers.append("Access-Control-Allow-Origin: ").append(allowed).append("\r\n");
             headers.append("Vary: Origin\r\n");
         }
-        headers.append("Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n");
+        headers.append("Access-Control-Allow-Methods: GET, POST, PUT, PATCH, DELETE, OPTIONS\r\n");
         headers.append("Access-Control-Allow-Headers: Content-Type, Authorization, X-AI4J-Token, X-AI4J-Workspace, Last-Event-ID\r\n");
     }
 

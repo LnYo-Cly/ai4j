@@ -176,6 +176,8 @@ public class TuiBridgeService implements Closeable {
     private final TurnCheckpointService turnCheckpointService;
     private final CliMcpConfigManager mcpConfigManager;
     private final TuiA2uiBridge a2uiBridge;
+    private final io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeBaseService knowledgeBaseService;
+    private final io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeSessionBinder knowledgeSessionBinder;
     private volatile String activeMcpToolMode = "gateway";
     private volatile CliMcpRuntimeManager liveMcpRuntimeManager;
     private final CliUiEventBus uiEventBus = new CliUiEventBus();
@@ -426,6 +428,9 @@ public class TuiBridgeService implements Closeable {
         this.modelsDevRegistry = ModelsDevRegistry.sharedDefault();
         this.skillSlashInjector = new SkillSlashInjector(this.workspacePath);
         this.documentParserService = new DocumentParserService(this.workspacePath);
+        this.knowledgeBaseService = new io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeBaseService(this.workspacePath, this.documentParserService, this.env);
+        this.knowledgeSessionBinder = new io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeSessionBinder(this.knowledgeBaseService);
+        this.harnessOrchestrator.setKnowledgeSessionBinder(this.knowledgeSessionBinder, this::currentSessionIdForKnowledge, this::emitEvent);
         this.secretMaskingService = new SecretMaskingService();
         this.openInAppService = new OpenInAppService();
         this.dailyUsageStatsStore = new DailyUsageStatsStore();
@@ -537,6 +542,7 @@ public class TuiBridgeService implements Closeable {
                 settingsStore.getString("docParser", "mineruEndpoint", null),
                 settingsStore.getString("docParser", "mineruApiKey", null)
         );
+        knowledgeBaseService.updateRagModelsConfig(settingsStore.getRagModelsSection());
         secretMaskingService.configure(
                 settingsStore.getBoolean("security", "secretMaskEnabled", true),
                 settingsStore.getBoolean("security", "piiMaskEnabled", false)
@@ -601,6 +607,9 @@ public class TuiBridgeService implements Closeable {
     HarnessAmbientDaemon getHarnessAmbientDaemon() {
         return harnessAmbientDaemon;
     }
+
+    io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeBaseService getKnowledgeBaseService() { return knowledgeBaseService; }
+    io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeSessionBinder getKnowledgeSessionBinder() { return knowledgeSessionBinder; }
 
     private Map<String, Object> buildEnrichedHarnessOverview(String actorId) {
         Map<String, Object> ov = new LinkedHashMap<String, Object>(harnessControlPlane.overview(actorId));
@@ -2395,7 +2404,7 @@ public class TuiBridgeService implements Closeable {
                 return null;
             }
             return new String(buf.toByteArray(), StandardCharsets.UTF_8);
-        } catch (Exception ignored) {
+        } catch (IOException | InterruptedException | RuntimeException ignored) {
             if (process != null) {
                 process.destroyForcibly();
             }
@@ -2804,7 +2813,8 @@ public class TuiBridgeService implements Closeable {
         sysPrompt.append("You are an ephemeral Side Question assistant inside AI4J Desktop.\n");
         sysPrompt.append("Answer the user's side question concisely, accurately, and directly in the same language as the user's question.\n");
         sysPrompt.append("This side thread is strictly read-only and stateless with respect to the main conversation: do not claim to edit files or run tools.\n");
-        sysPrompt.append("Workspace: ").append(workspacePath.getFileName() != null ? workspacePath.getFileName().toString() : workspacePath.toString()).append('\n');
+        Path wsName = workspacePath.getFileName();
+        sysPrompt.append("Workspace: ").append(wsName != null ? wsName.toString() : workspacePath.toString()).append('\n');
         if (!isBlank(contextExcerpt)) {
             String trimmedCtx = contextExcerpt.length() > 4000
                     ? contextExcerpt.substring(contextExcerpt.length() - 4000)
@@ -3805,6 +3815,7 @@ public class TuiBridgeService implements Closeable {
                 if (skillInjection.hasInjections() && !isBlank(skillInjection.injectedXml)) {
                     promptBuilder.append(skillInjection.injectedXml).append("\n\n");
                 }
+                knowledgeSessionBinder.appendPreRetrievalContext(currentSessionIdForKnowledge(), expandedInput, promptBuilder, TuiBridgeService.this::emitEvent);
                 promptBuilder.append(expandedInput);
                 final String effectivePrompt = promptBuilder.toString();
 
@@ -5523,7 +5534,7 @@ public class TuiBridgeService implements Closeable {
                 if (!isBlank(activeSid) && !isBlank(snap.turnId)) {
                     turnCheckpointService.recordPreEditBackup(activeSid, snap.turnId, key);
                 }
-            } catch (Exception ignored) {
+            } catch (IOException | RuntimeException ignored) {
             }
         }
     }
@@ -6039,12 +6050,14 @@ public class TuiBridgeService implements Closeable {
                     composeToolRegistries(
                             hostTools.createToolRegistry(),
                             harnessControlPlane.getToolRegistry(),
-                            harnessOrchestrator.createToolRegistry()
+                            harnessOrchestrator.createToolRegistry(),
+                            knowledgeSessionBinder.createToolRegistry(this::currentSessionIdForKnowledge)
                     ),
                     composeToolExecutors(
                             hostTools.createToolExecutor(),
                             harnessControlPlane.getToolExecutor(),
-                            harnessOrchestrator.createToolExecutor()
+                            harnessOrchestrator.createToolExecutor(),
+                            knowledgeSessionBinder.createToolExecutor(this::currentSessionIdForKnowledge, this::emitEvent)
                     )
             );
             if (factory instanceof RpcAgentFactory) {
@@ -6082,6 +6095,7 @@ public class TuiBridgeService implements Closeable {
                 rpcFactory.setDocumentParserService(documentParserService);
                 rpcFactory.setSecretMaskingService(secretMaskingService);
                 rpcFactory.setHostToolsBridge(hostTools);
+                rpcFactory.setKnowledgeToolsActiveSupplier(() -> Boolean.valueOf(knowledgeSessionBinder.isToolAutoActive(currentSessionIdForKnowledge())));
                 rpcFactory.setExtraReadableRootsSupplier(new Supplier<java.util.Collection<Path>>() {
                     @Override
                     public java.util.Collection<Path> get() {
@@ -7143,6 +7157,7 @@ public class TuiBridgeService implements Closeable {
             return;
         }
         cancelPendingApprovals("shutdown");
+        knowledgeBaseService.close();
         cancelPendingQuestions("");
         synchronized (stateLock) {
             if (activePromptControl != null) {
@@ -7416,18 +7431,14 @@ public class TuiBridgeService implements Closeable {
         };
     }
 
-    private static ToolExecutor composeToolExecutors(final ToolExecutor hostExecutor,
-                                                     final ToolExecutor harnessExecutor,
-                                                     final ToolExecutor orchestratorExecutor) {
+    private String currentSessionIdForKnowledge() { synchronized (stateLock) { return activeSession == null ? io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeSessionBinder.DEFAULT_SESSION_KEY : activeSession.getSessionId(); } }
+    private static ToolExecutor composeToolExecutors(final ToolExecutor hostExecutor, final ToolExecutor harnessExecutor, final ToolExecutor orchestratorExecutor, final ToolExecutor knowledgeExecutor) {
         return new ToolExecutor() {
             @Override
             public String execute(AgentToolCall call) throws Exception {
-                if (call != null && HarnessRuntimeOrchestrator.isOrchestratorTool(call.getName()) && orchestratorExecutor != null) {
-                    return orchestratorExecutor.execute(call);
-                }
-                if (call != null && HarnessToolNames.isManagementTool(call.getName()) && harnessExecutor != null) {
-                    return harnessExecutor.execute(call);
-                }
+                if (call != null && io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeSessionBinder.KNOWLEDGE_TOOL_NAMES.contains(call.getName()) && knowledgeExecutor != null) return knowledgeExecutor.execute(call);
+                if (call != null && HarnessRuntimeOrchestrator.isOrchestratorTool(call.getName()) && orchestratorExecutor != null) return orchestratorExecutor.execute(call);
+                if (call != null && HarnessToolNames.isManagementTool(call.getName()) && harnessExecutor != null) return harnessExecutor.execute(call);
                 return hostExecutor == null ? null : hostExecutor.execute(call);
             }
         };

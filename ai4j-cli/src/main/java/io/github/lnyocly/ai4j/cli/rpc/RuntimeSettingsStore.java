@@ -3,6 +3,7 @@ package io.github.lnyocly.ai4j.cli.rpc;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.lnyocly.ai4j.cli.CliJson;
+import io.github.lnyocly.ai4j.cli.rpc.knowledge.RagModelsConfig;
 import io.github.lnyocly.ai4j.coding.shell.DefaultShellProfileProvider;
 import io.github.lnyocly.ai4j.coding.shell.ShellProfile;
 
@@ -120,6 +121,8 @@ final class RuntimeSettingsStore {
         models.put("effortByModel", new LinkedHashMap<String, Object>());
         values.put("models", models);
 
+        values.put("ragModels", RagModelsConfig.createDefaultSectionMap());
+
         Map<String, Object> plugins = new LinkedHashMap<String, Object>();
         values.put("plugins", plugins);
     }
@@ -157,6 +160,8 @@ final class RuntimeSettingsStore {
                         Map<String, Object> existing = values.get(e.getKey());
                         if ("appearance".equals(e.getKey()) && existing != null) {
                             AppearanceSettingsSupport.mergePatch(existing, parsed);
+                        } else if ("ragModels".equals(e.getKey()) && existing != null) {
+                            RagModelsConfig.mergePatch(existing, parsed);
                         } else if (existing != null) {
                             existing.putAll(parsed);
                         } else {
@@ -172,6 +177,7 @@ final class RuntimeSettingsStore {
                     shellSec.put("availableShells", detectAvailableShells());
                 }
                 sanitizeModelsSectionLocked(values.get("models"));
+                RagModelsConfig.ensureStructure(values.get("ragModels"));
             } catch (IOException | RuntimeException ignored) {
             }
         }
@@ -220,6 +226,8 @@ final class RuntimeSettingsStore {
             if (patch != null) {
                 if ("appearance".equals(ns)) {
                     AppearanceSettingsSupport.mergePatch(section, patch);
+                } else if ("ragModels".equals(ns)) {
+                    RagModelsConfig.mergePatch(section, patch);
                 } else {
                     for (Map.Entry<String, Object> e : patch.entrySet()) {
                         if (e.getKey() != null) {
@@ -584,6 +592,20 @@ final class RuntimeSettingsStore {
         }
     }
 
+    @SuppressWarnings("unchecked")
+    Map<String, Object> getRagModelsSection() {
+        synchronized (lock) {
+            Map<String, Object> sec = values.get("ragModels");
+            return sec == null
+                    ? RagModelsConfig.createDefaultSectionMap()
+                    : (Map<String, Object>) AppearanceSettingsSupport.deepCopy(sec);
+        }
+    }
+
+    RagModelsConfig getRagModelsConfig() {
+        return RagModelsConfig.fromSectionMap(getRagModelsSection());
+    }
+
     private void syncAppearanceAndGeneralThemeLocked(boolean preferGeneralTheme) {
         Map<String, Object> general = values.get("general");
         if (general == null) {
@@ -687,6 +709,9 @@ final class RuntimeSettingsStore {
                 boolField("modelsDevSyncEnabled", "启用 models.dev 后台同步", "每 24 小时使用 ETag 异步刷新模型上下文、推理能力与价格表"),
                 textField("modelsDevMirrorUrl", "models.dev 镜像地址", "默认 https://models.dev/api.json，可配置国内镜像地址", false)
         )));
+
+        sections.add(section("ragModels", "知识库向量与重排模型", "可选配置 Embedding 与 Reranker；未配置 Embedding 时本地知识库自动以纯 BM25 词法索引运行", "database", 75,
+                Collections.<Map<String, Object>>emptyList()));
 
         if (pluginSections != null && !pluginSections.isEmpty()) {
             sections.addAll(pluginSections);

@@ -482,7 +482,12 @@ def maybe_classify_with_ai(
             content = re.sub(r"\s*```$", "", content)
         parsed = json.loads(content)
     except (urllib.error.URLError, TimeoutError, KeyError, IndexError, ValueError, json.JSONDecodeError) as exc:
-        print(f"::warning::RELEASE_AI classification failed ({exc}); falling back to Conventional Commits", file=sys.stderr)
+        # Never echo raw exception strings (which may include private relay URLs/hosts) into public logs.
+        if isinstance(exc, urllib.error.HTTPError):
+            detail = f"HTTP {exc.code}"
+        else:
+            detail = type(exc).__name__
+        print(f"::warning::RELEASE_AI classification failed ({detail}); falling back to Conventional Commits", file=sys.stderr)
         return None
 
     ai_bump = str(parsed.get("bump", "")).strip().lower()
@@ -498,7 +503,7 @@ def maybe_classify_with_ai(
     elif ai_bump == "major":
         ai_bump = "minor" if deterministic_bump == "minor" else "patch"
 
-    reason = f"ai({model}): {str(parsed.get('reason', 'classified')).strip()}"
+    reason = f"ai: {str(parsed.get('reason', 'classified')).strip()}"
     notes = _render_bilingual_ai_notes(parsed)
     return (ai_bump, reason, notes)
 

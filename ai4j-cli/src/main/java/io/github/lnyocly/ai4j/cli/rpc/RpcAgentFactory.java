@@ -117,6 +117,7 @@ final class RpcAgentFactory extends DefaultCodingCliAgentFactory {
     private volatile Supplier<String> harnessContextSupplier;
     private volatile Supplier<String> a2uiPromptSupplier;
     private volatile Supplier<String> outputStyleSupplier;
+    private volatile Supplier<Boolean> knowledgeToolsActiveSupplier;
     private volatile ToolResultPruner toolResultPruner;
     private volatile BackgroundJobManager backgroundJobManager;
     private volatile DocumentParserService documentParserService;
@@ -139,6 +140,7 @@ final class RpcAgentFactory extends DefaultCodingCliAgentFactory {
     void setHarnessContextSupplier(Supplier<String> harnessContextSupplier) { this.harnessContextSupplier = harnessContextSupplier; }
     void setA2uiPromptSupplier(Supplier<String> a2uiPromptSupplier) { this.a2uiPromptSupplier = a2uiPromptSupplier; }
     void setOutputStyleSupplier(Supplier<String> outputStyleSupplier) { this.outputStyleSupplier = outputStyleSupplier; }
+    void setKnowledgeToolsActiveSupplier(Supplier<Boolean> knowledgeToolsActiveSupplier) { this.knowledgeToolsActiveSupplier = knowledgeToolsActiveSupplier; }
 
     @Override
     protected boolean flattenMcpToolsIntoTopLevelRegistry() {
@@ -274,6 +276,7 @@ final class RpcAgentFactory extends DefaultCodingCliAgentFactory {
         client.setHarnessContextSupplier(harnessContextSupplier);
         client.setA2uiPromptSupplier(a2uiPromptSupplier);
         client.setOutputStyleSupplier(outputStyleSupplier);
+        client.setKnowledgeToolsActiveSupplier(knowledgeToolsActiveSupplier);
         return client;
     }
 
@@ -940,12 +943,14 @@ final class RpcAgentFactory extends DefaultCodingCliAgentFactory {
         private volatile Supplier<String> harnessContextSupplier;
         private volatile Supplier<String> a2uiPromptSupplier;
         private volatile Supplier<String> outputStyleSupplier;
+        private volatile Supplier<Boolean> knowledgeToolsActiveSupplier;
 
         void setMcpToolModeSupplier(Supplier<String> mcpToolModeSupplier) { this.mcpToolModeSupplier = mcpToolModeSupplier; }
         void setPromptBudgetListener(PromptBudgetListener promptBudgetListener) { this.promptBudgetListener = promptBudgetListener; }
         void setHarnessContextSupplier(Supplier<String> harnessContextSupplier) { this.harnessContextSupplier = harnessContextSupplier; }
         void setA2uiPromptSupplier(Supplier<String> a2uiPromptSupplier) { this.a2uiPromptSupplier = a2uiPromptSupplier; }
         void setOutputStyleSupplier(Supplier<String> outputStyleSupplier) { this.outputStyleSupplier = outputStyleSupplier; }
+        void setKnowledgeToolsActiveSupplier(Supplier<Boolean> s) { this.knowledgeToolsActiveSupplier = s; }
 
         private RetryPolicy resolveRetryPolicy() {
             Supplier<RetryPolicy> sup = retryPolicySupplier;
@@ -1124,11 +1129,15 @@ final class RpcAgentFactory extends DefaultCodingCliAgentFactory {
             List<Object> filteredTools = filterToolsForMode(prompt.getTools(), normalizedMode, protocol, searchMode);
             String mcpMode = mcpToolModeSupplier == null ? "gateway" : mcpToolModeSupplier.get();
             boolean hideGatewayMetaTools = "eager".equalsIgnoreCase(mcpMode);
+            boolean kbToolsActive = knowledgeToolsActiveSupplier != null && Boolean.TRUE.equals(knowledgeToolsActiveSupplier.get());
             if (filteredTools != null && !filteredTools.isEmpty()) {
                 List<Object> adjusted = new ArrayList<Object>(filteredTools.size());
                 for (Object item : filteredTools) {
                     String name = extractToolName(item);
                     if (!teamCollabEnabled && name != null && TEAM_BOARD_TOOLS.contains(name)) {
+                        continue;
+                    }
+                    if (!kbToolsActive && name != null && io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeSessionBinder.KNOWLEDGE_TOOL_NAMES.contains(name)) {
                         continue;
                     }
                     if (hideGatewayMetaTools && (TuiHostTools.TOOL_MCP_LIST_TOOLS.equals(name)
