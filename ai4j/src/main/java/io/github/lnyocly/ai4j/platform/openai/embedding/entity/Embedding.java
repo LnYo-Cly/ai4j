@@ -57,6 +57,11 @@ public class Embedding {
             return this;
         }
 
+        public Embedding.EmbeddingBuilder multimodalInput(Object multimodalPayload){
+            this.input = multimodalPayload;
+            return this;
+        }
+
 
     }
 }

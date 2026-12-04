@@ -6,50 +6,86 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
+import java.util.function.Supplier;
 
 public class HybridRetriever implements Retriever {
 
     private final List<Retriever> retrievers;
     private final FusionStrategy fusionStrategy;
+    private final Executor executor;
+    private final ThreadLocal<List<String>> lastDegradedSources = new ThreadLocal<List<String>>();
 
     public HybridRetriever(List<Retriever> retrievers) {
-        this(retrievers, new RrfFusionStrategy());
+        this(retrievers, new RrfFusionStrategy(), null);
     }
 
     public HybridRetriever(List<Retriever> retrievers, int rankConstant) {
-        this(retrievers, new RrfFusionStrategy(rankConstant));
+        this(retrievers, new RrfFusionStrategy(rankConstant), null);
     }
 
     public HybridRetriever(List<Retriever> retrievers, FusionStrategy fusionStrategy) {
+        this(retrievers, fusionStrategy, null);
+    }
+
+    public HybridRetriever(List<Retriever> retrievers, FusionStrategy fusionStrategy, Executor executor) {
         this.retrievers = retrievers == null ? Collections.<Retriever>emptyList() : new ArrayList<Retriever>(retrievers);
         this.fusionStrategy = fusionStrategy == null ? new RrfFusionStrategy() : fusionStrategy;
+        this.executor = executor;
+    }
+
+    /**
+     * Returns the retriever source names that failed and degraded during the most recent
+     * {@link #retrieve(RagQuery)} call on the current thread.
+     */
+    public List<String> lastDegradedSources() {
+        List<String> sources = lastDegradedSources.get();
+        return sources == null || sources.isEmpty()
+                ? Collections.<String>emptyList()
+                : Collections.unmodifiableList(new ArrayList<String>(sources));
     }
 
     @Override
-    public List<RagHit> retrieve(RagQuery query) throws Exception {
+    public List<RagHit> retrieve(final RagQuery query) throws Exception {
+        lastDegradedSources.set(Collections.<String>emptyList());
         if (retrievers.isEmpty()) {
             return Collections.emptyList();
         }
+        List<Retriever> active = new ArrayList<Retriever>(retrievers.size());
+        for (Retriever retriever : retrievers) {
+            if (retriever != null) {
+                active.add(retriever);
+            }
+        }
+        if (active.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        final RetrievalDiagnostics diagnostics = RetrievalDiagnostics.current();
+        List<RetrieverOutcome> outcomes = executeSubRetrievers(active, query, diagnostics);
+
         Map<String, RankedHit> merged = new LinkedHashMap<String, RankedHit>();
+        List<String> degraded = new ArrayList<String>();
         Exception firstFailure = null;
         boolean anyRetrieverSucceeded = false;
-        for (Retriever retriever : retrievers) {
-            if (retriever == null) {
-                continue;
-            }
-            String source;
-            List<RagHit> hits;
-            try {
-                source = retriever.retrieverSource();
-                hits = RagHitSupport.prepareRetrievedHits(retriever.retrieve(query), source);
-                anyRetrieverSucceeded = true;
-            } catch (Exception e) {
+
+        for (RetrieverOutcome outcome : outcomes) {
+            if (outcome.failure != null) {
                 if (firstFailure == null) {
-                    firstFailure = e;
+                    firstFailure = outcome.failure;
+                }
+                if (outcome.source != null && !outcome.source.trim().isEmpty()) {
+                    degraded.add(outcome.source);
+                    if (diagnostics != null) {
+                        diagnostics.addDegradedSource(outcome.source);
+                    }
                 }
                 continue;
             }
-            if (hits == null) {
+            anyRetrieverSucceeded = true;
+            List<RagHit> hits = outcome.hits;
+            if (hits == null || hits.isEmpty()) {
                 continue;
             }
             List<Double> contributions = fusionStrategy.scoreContributions(hits);
@@ -66,12 +102,16 @@ public class HybridRetriever implements Retriever {
                 }
                 double contribution = contributionOf(contributions, i);
                 ranked.score += contribution;
-                ranked.addDetail(source, i + 1, retrievalScoreOf(hit), (float) contribution);
+                ranked.addDetail(outcome.source, i + 1, retrievalScoreOf(hit), (float) contribution);
                 if (ranked.hit.getScore() == null || (hit.getScore() != null && hit.getScore() > ranked.hit.getScore())) {
                     ranked.hit = RagHitSupport.copy(hit);
                 }
             }
         }
+        lastDegradedSources.set(degraded.isEmpty()
+                ? Collections.<String>emptyList()
+                : Collections.unmodifiableList(degraded));
+
         if (!anyRetrieverSucceeded && firstFailure != null) {
             throw firstFailure;
         }
@@ -102,6 +142,45 @@ public class HybridRetriever implements Retriever {
     @Override
     public String retrieverSource() {
         return "hybrid";
+    }
+
+    private List<RetrieverOutcome> executeSubRetrievers(List<Retriever> active,
+                                                        final RagQuery query,
+                                                        final RetrievalDiagnostics diagnostics) {
+        if (active.size() == 1) {
+            return Collections.singletonList(runSingle(active.get(0), query, diagnostics));
+        }
+        List<CompletableFuture<RetrieverOutcome>> futures =
+                new ArrayList<CompletableFuture<RetrieverOutcome>>(active.size());
+        for (final Retriever retriever : active) {
+            Supplier<RetrieverOutcome> task = new Supplier<RetrieverOutcome>() {
+                @Override
+                public RetrieverOutcome get() {
+                    return runSingle(retriever, query, diagnostics);
+                }
+            };
+            futures.add(executor == null
+                    ? CompletableFuture.supplyAsync(task)
+                    : CompletableFuture.supplyAsync(task, executor));
+        }
+        List<RetrieverOutcome> outcomes = new ArrayList<RetrieverOutcome>(active.size());
+        for (CompletableFuture<RetrieverOutcome> future : futures) {
+            outcomes.add(future.join());
+        }
+        return outcomes;
+    }
+
+    private RetrieverOutcome runSingle(Retriever retriever, RagQuery query, RetrievalDiagnostics diagnostics) {
+        String source = retriever.retrieverSource();
+        RetrievalDiagnostics previous = RetrievalDiagnostics.enter(diagnostics);
+        try {
+            List<RagHit> hits = RagHitSupport.prepareRetrievedHits(retriever.retrieve(query), source);
+            return new RetrieverOutcome(source, hits, null);
+        } catch (Exception e) {
+            return new RetrieverOutcome(source, null, e);
+        } finally {
+            RetrievalDiagnostics.restore(previous);
+        }
     }
 
     private double contributionOf(List<Double> contributions, int index) {
@@ -151,6 +230,18 @@ public class HybridRetriever implements Retriever {
             return hit.getRetrievalScore();
         }
         return hit.getScore();
+    }
+
+    private static final class RetrieverOutcome {
+        private final String source;
+        private final List<RagHit> hits;
+        private final Exception failure;
+
+        private RetrieverOutcome(String source, List<RagHit> hits, Exception failure) {
+            this.source = source;
+            this.hits = hits;
+            this.failure = failure;
+        }
     }
 
     private static class RankedHit {

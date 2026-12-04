@@ -33,4 +33,17 @@ public class IngestionTrace {
 
     /** 切块数量。 */
     private int chunkCount;
+
+    /** 父块数量（启用父子切分时非 0）。 */
+    private int parentChunkCount;
+
+    /** 媒体资产数量（提取保留的原图等）。 */
+    private int mediaAssetCount;
+
+    /** 视觉模型描述耗时，毫秒。 */
+    private long visionDurationMs;
+
+    /** 非致命告警信息（例如单图描述降级）。 */
+    @Builder.Default
+    private java.util.List<String> warnings = java.util.Collections.emptyList();
 }

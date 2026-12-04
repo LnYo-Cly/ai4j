@@ -8,6 +8,8 @@ import io.github.lnyocly.ai4j.vector.pinecone.PineconeQuery;
 import io.github.lnyocly.ai4j.vector.pinecone.PineconeQueryResponse;
 import io.github.lnyocly.ai4j.vector.pinecone.PineconeVectors;
 import io.github.lnyocly.ai4j.vector.service.PineconeService;
+import io.github.lnyocly.ai4j.vector.store.FilterEvaluator;
+import io.github.lnyocly.ai4j.vector.store.FilterExpression;
 import io.github.lnyocly.ai4j.vector.store.VectorDeleteRequest;
 import io.github.lnyocly.ai4j.vector.store.VectorExistsRequest;
 import io.github.lnyocly.ai4j.vector.store.VectorRecord;
@@ -75,11 +77,20 @@ public class PineconeVectorStore implements VectorStore {
         if (request == null || request.getVector() == null || request.getVector().isEmpty()) {
             return Collections.emptyList();
         }
+        int topK = request.getTopK() == null || request.getTopK() <= 0 ? 10 : request.getTopK().intValue();
+        boolean needPostFilter = FilterEvaluator.requiresPostFilter(request.getFilterExpression(), request.getFilter());
+        int fetchTopK = needPostFilter ? FilterEvaluator.oversampledTopK(topK) : topK;
+        Map<String, Object> pushdownFilter = FilterEvaluator.mergePushdownFilters(request.getFilterExpression(), request.getFilter());
+        FilterExpression combinedFilter = needPostFilter
+                ? FilterExpression.combine(request.getFilterExpression(), request.getFilter())
+                : null;
+        boolean includeMetadata = !Boolean.FALSE.equals(request.getIncludeMetadata());
+
         PineconeQueryResponse response = pineconeService.query(PineconeQuery.builder()
                 .namespace(dataset)
-                .topK(request.getTopK() == null || request.getTopK() <= 0 ? Integer.valueOf(10) : request.getTopK())
-                .filter(stringifyMetadata(request.getFilter()))
-                .includeMetadata(request.getIncludeMetadata() == null ? Boolean.TRUE : request.getIncludeMetadata())
+                .topK(Integer.valueOf(fetchTopK))
+                .filter(stringifyMetadata(pushdownFilter))
+                .includeMetadata(Boolean.valueOf(needPostFilter || includeMetadata))
                 .includeValues(request.getIncludeVector() == null ? Boolean.FALSE : request.getIncludeVector())
                 .vector(request.getVector())
                 .build());
@@ -92,14 +103,20 @@ public class PineconeVectorStore implements VectorStore {
                 continue;
             }
             Map<String, Object> metadata = objectMetadata(match.getMetadata());
+            if (needPostFilter && !FilterEvaluator.matches(metadata, combinedFilter)) {
+                continue;
+            }
             String content = metadata == null ? null : stringValue(metadata.get(Constants.METADATA_KEY));
             results.add(VectorSearchResult.builder()
                     .id(match.getId())
                     .score(match.getScore())
                     .content(content)
                     .vector(match.getValues())
-                    .metadata(metadata)
+                    .metadata(includeMetadata ? metadata : Collections.<String, Object>emptyMap())
                     .build());
+            if (needPostFilter && results.size() >= topK) {
+                break;
+            }
         }
         return results;
     }
@@ -120,11 +137,23 @@ public class PineconeVectorStore implements VectorStore {
         if (request == null) {
             return false;
         }
+        FilterEvaluator.requireFlatDeleteSupported("PineconeVectorStore", request);
+        Map<String, Object> pushdownFilter = FilterEvaluator.mergePushdownFilters(request.getFilterExpression(), request.getFilter());
+        Map<String, String> serializedFilter = stringifyMetadata(pushdownFilter);
+        boolean hasIds = request.getIds() != null && !request.getIds().isEmpty();
+        if (!request.isDeleteAll() && pushdownFilter != null && !pushdownFilter.isEmpty()
+                && (serializedFilter == null || serializedFilter.size() < pushdownFilter.size())) {
+            throw new UnsupportedOperationException(
+                    "PineconeVectorStore.delete() cannot drop blank/unserializable filter values");
+        }
+        if (!hasIds && !request.isDeleteAll() && (serializedFilter == null || serializedFilter.isEmpty())) {
+            return false;
+        }
         return pineconeService.delete(PineconeDelete.builder()
                 .ids(request.getIds())
                 .deleteAll(request.isDeleteAll())
                 .namespace(dataset)
-                .filter(stringifyMetadata(request.getFilter()))
+                .filter(serializedFilter)
                 .build());
     }
 

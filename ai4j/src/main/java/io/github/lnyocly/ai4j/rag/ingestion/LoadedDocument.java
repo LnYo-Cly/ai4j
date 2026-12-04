@@ -6,6 +6,7 @@ import lombok.Data;
 import lombok.NoArgsConstructor;
 
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 
 @Data
@@ -22,6 +23,14 @@ public class LoadedDocument {
 
     private String sourceUri;
 
+    private String mimeType;
+
     @Builder.Default
     private Map<String, Object> metadata = Collections.emptyMap();
+
+    @Builder.Default
+    private List<MediaAsset> assets = Collections.emptyList();
+
+    @Builder.Default
+    private List<LoadedLayoutBlock> layoutBlocks = Collections.emptyList();
 }

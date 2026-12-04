@@ -89,7 +89,8 @@ public class ModelRagQueryPlannerTest {
                         RagQueryVariantType.HYDE,
                         RagQueryVariantType.STEP_BACK),
                 6,
-                true);
+                true,
+                false);
 
         RagQueryPlan plan = planner.plan(RagQuery.builder()
                 .query("那怎么接？")

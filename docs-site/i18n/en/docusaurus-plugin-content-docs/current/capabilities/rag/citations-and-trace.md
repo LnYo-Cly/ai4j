@@ -49,31 +49,26 @@ It processes each entry in the final `hits` order:
 
 So citations are not a separate table; they are produced together with the final context text handed to the model, inside the same assembler.
 
-## 3. What `RagCitation` actually stores
+## 3. `RagCitation`, `RagBoundingBox`, and `RagMediaRef`
 
-The current `RagCitation` is lightweight:
+With enterprise layout parsing and multimodal ingestion in place, `RagCitation` has evolved from a lightweight text reference into a **structured evidence model that directly drives frontend PDF highlighting and diagram previews**:
 
-- `citationId`
-- `sourceName`
-- `sourcePath`
-- `sourceUri`
-- `pageNumber`
-- `sectionTitle`
-- `snippet`
+- **Identity & provenance**: `citationId` (`S1`/`S2`...), `documentId`, `chunkId`, `sourceName`, `sourcePath`, `sourceUri`, `previewUrl`, `version`, `entityLabel`, `knowledgeLayer`, `score`
+- **Structure & offsets**: `pageNumber`, `pageEnd`, `sectionTitle`, `sectionPath`, `charStart`, `charEnd`, `snippet`
+- **Normalized PDF coordinates (`RagBoundingBox`)**: page numbers are strictly **1-based** (`page >= 1`), and coordinates default to a **top-left `[0, 1]` normalized space** (`coordSpace = "NORMALIZED_0_1"`, `x1`/`y1`/`x2`/`y2`) so PDF.js or Canvas overlays can scale directly by rendered page width and height; `RagBoundingBox.fromNormalized1000(...)` normalizes `0..1000` coordinate spaces such as MinerU.
+- **Image / diagram references (`RagMediaRef`)**: carries `assetId`, `kind` (default `"image"`), safe preview `url` (never exposing server disk paths), `thumbnailUrl`, `mimeType`, `caption`, `visualDescription`, `pageNumber`, and `bbox`.
 
-It does not include:
+### 3.1 Post-Answer Citation Alignment: `CitationResolver`
 
-- exact character offset
-- chunkId
-- dataset
-- hit score
+After generating an answer, `rag/CitationResolver.java` extracts the exact citation markers the model **actually cited**, rather than highlighting every retrieved candidate in the UI:
 
-This shows that AI4J's current citation design targets lean toward:
+- `CitationResolver.extractUsedCitationIds(answerText)`: extracts `[S1]`, `[S2]`, etc. in order of first appearance and returns a deduplicated `List<String>`;
+- `CitationResolver.filterUsedCitations(allCitations, answerText)`: returns only the subset of `RagCitation` entries referenced in the answer;
+- `CitationResolver.collectMediaRefs(citations)`: collects deduplicated `RagMediaRef` assets across citations.
 
-- giving the model and the user a readable source label
-- providing basic source hints for troubleshooting
-
-rather than fine-grained, audit-grade citation localization.
+:::note
+`CitationResolver` maps explicit citation tags in the answer text to frontend highlights and evidence cards; it is citation alignment rather than formal causal proof — high-risk workflows should still pair it with `RagOnlineEvaluator` and human review.
+:::
 
 ## 4. How the citation prefix in the `context` text is assembled
 
@@ -242,6 +237,7 @@ Although the current `RagTrace` is lightweight, it at least helps you distinguis
 
 - `retrievedHits` to inspect the recall set
 - `rerankedHits` to inspect ranking changes
+- `hops` (`List<RagHopTrace>`): when `MultiHopRagService` is enabled, records each hop's `hop`, `queries`, `bridgeEntities`, `retrievedCount`, `newHitCount`, `documentIds`, `sufficient`, `rationale`, and `durationMs`, while `RagStageListener` / `askStream` emits live `hop_1`, `hop_1_gate`, `hop_2`, `rerank`, and `assemble` stage events and re-numbers unified cross-document citations (`[S1]`, `[S2]`, ...).
 
 This matters a great deal for tuning:
 
@@ -342,30 +338,65 @@ AI4J can provide citation material; that does not mean the model necessarily ans
 The LLM judge is an online quality signal, not audit proof. High-risk scenarios should still keep manual sampling or rule-based validation.
 :::
 
-## 13. Where the safest extension points are
+## 13. Dual-Channel Integration with Agent, MCP, and AG-UI
+
+In enterprise applications, RAG does not stop at single-turn `search -> chat`: it must integrate cleanly with Agent tool calling, standard MCP servers, and AG-UI streaming frontends while preserving three invariants: **never break Prompt KV-Cache**, **never expose tenant ACLs in LLM tool schemas**, and **never pollute LLM context with raw bounding-box JSON**.
+
+### 13.1 KV-Cache-Safe `RagToolset` and `RagPreRetrievalHook` (`ai4j-agent`)
+
+- **`RagToolset`**: packages enterprise knowledge-base operations into a **fixed-schema, deterministically sorted (alphabetical)** toolset (guaranteeing byte-identical tool JSON across turns so provider KV-Caches stay warm), exposing a unified `toolRegistry()` and sub-trace-propagating `CompositeRagToolExecutor`:
+  - `knowledge_search` (backed by `RagTool`): exposes only `query` and optional `entity_hint` to the LLM and returns compact `[S1]` citation text plus `[IMG:assetId]` anchors; the full `RagResult` (with `bboxes`, `mediaRefs`, and `trace`) stays on the `TraceableToolExecutor.lastTrace()` side channel.
+  - `knowledge_read_more` (enabled when `DocumentChunkStore` is configured): deep-reads surrounding pages (`document_id`, `page_number`/`page_window`) or sections (`section_title`), re-checking server-side ACLs via `FilterEvaluator.matches(...)`.
+  - `inspect_image` (enabled when a VLM `IChatService` + `visionModel` + `MediaAssetStore` are configured): lets a text-only primary model inspect original diagrams on demand by `[IMG:assetId]`.
+  - `tabular_query` (enabled when `TabularDataSource` is configured): pairs with `TabularSchemaChunker` for exact filtering and aggregation over large tables.
+  - **Dynamic server-side ACLs**: supports both static `filterExpression(FilterExpression)` and per-request dynamic `Supplier<FilterExpression>` (`filterExpressionSupplier`, resolving tenant/role filters from the active request or thread context); ACL parameters never appear in the LLM tool schema, and any model-supplied filter arguments are ignored.
+- **`RagPreRetrievalHook`**: an append-only pre-retrieval `PromptInterceptor` for low-latency deterministic QA; it appends `<retrieved_context>...</retrieved_context>` to the **latest user message** without mutating the static system-prompt prefix (preserving KV-Cache hits with zero extra tool-call round trips), while exposing the full `RagResult` via `lastResult()`.
+
+### 13.2 Dual-Channel MCP Exposure: `RagMcpServerAdapter` / `RagMcpServer` (`ai4j-mcp`)
+
+`mcp/rag/RagMcpServerAdapter.java` (and its standalone server wrapper `RagMcpServer`) exposes these fixed-schema tools (`knowledge_search`, `knowledge_read_more`, `inspect_image`, plus optional `tabular_query`) as a standard JSON-RPC 2.0 MCP Server:
+
+- **Server-side authenticated filtering**: maps trusted `McpRequestContext` identity (`principal`, `tenant`, `roles`, HTTP headers) to a `FilterExpression` via `TenantFilterResolver`; no tenant or permission fields appear in the tool schema.
+- **Dual-channel responses**: `content` carries only the compact `[S1]` + `[IMG:assetId]` text for the LLM, while `structuredContent` delivers complete `citations`, `bboxes`, `mediaRefs`, `confidenceStatus`, `candidateEntities`, and `trace` directly to MCP hosts and UIs.
+
+### 13.3 Standard AG-UI Streaming: `RagAguiAdapter` and `AguiAgentStreamListener` (`ai4j-web`)
+
+`web/rag/RagAguiAdapter.java` translates RAG retrieval, generation, Agent tool side channels, ingestion progress, and benchmark progress into standard AG-UI SSE events:
+
+| Stage / Scenario | Emitted AG-UI Events | Frontend State Path / Custom Event |
+| --- | --- | --- |
+| Retrieval stages | `STEP_STARTED` → `CUSTOM("rag.stage", {stage, elapsedMs, hitCount})` → `STEP_FINISHED` | Live progress for `plan`, `retrieve`, `rerank`, and `assemble` |
+| Pre-first-token evidence hydration | `STATE_SNAPSHOT` + `CUSTOM("rag.citations", ...)` + (on ambiguity) `CUSTOM("rag.disambiguation", ...)` | Writes `/rag` (`citations`, `mediaRefs`, `confidenceStatus`, `candidateEntities`, `traceSummary`) so citation sidebars and PDF previews render before the first answer token streams |
+| Streaming answer & citation alignment | `TEXT_MESSAGE_START` → `TEXT_MESSAGE_CONTENT` → `TEXT_MESSAGE_END` → `STATE_DELTA` | Calls `CitationResolver.extractUsedCitationIds(...)` on completion and patches `/rag/usedCitationIds` |
+| Agentic tool retrieval side channel | `TOOL_CALL_START/ARGS/END/RESULT` + `STATE_DELTA` | `TOOL_CALL_RESULT` keeps compact LLM text while the side channel patches `/rag/citations`, `/rag/mediaRefs`, and `/rag/confidenceStatus` |
+| Ingestion & eval progress | `STEP_*` + `STATE_DELTA` + `CUSTOM("rag.ingestion.progress" / "rag.eval.progress")` | Patches `/rag/ingestion` or `/rag/eval` to drive background progress bars |
+
+For multi-step Agent streaming, pair `AguiAgentStreamListener` with `RagAguiAdapter` to automatically bridge `AgentListener` callbacks and `TraceableToolExecutor` side-channel results into unified AG-UI streams covering reasoning, tool calls, RAG evidence cards, and the final answer.
+
+## 14. Where the safest extension points are
 
 If you want to enhance citation/trace, the current safest extension points are:
 
 - a custom `RagContextAssembler`
-- improving ingest metadata
-- backfilling `generationUsage` from the upper-layer runtime after the answer is generated
+- improving ingest metadata (pairing with `SelfHostedMinerUDocumentLoader` / `DoclingDocumentLoader` for real `RagBoundingBox` and `RagMediaRef` data)
+- backfilling `generationUsage` from the upper-layer runtime after the answer is generated and aligning used citations with `CitationResolver`
 - calling `RagOnlineEvaluator` after answer generation
+- integrating `RagToolset` / `RagMcpServerAdapter` / `RagAguiAdapter` in Agent/MCP/Web surfaces to preserve dual-channel isolation
 
 Do not push everything onto the retriever. The retriever is responsible for fetching chunks, not for deciding the final citation presentation format.
 
-## 14. The conclusion worth remembering from this page
+## 15. The conclusion worth remembering from this page
 
-AI4J's current citation and trace are not the same thing:
+AI4J's citation and observability architecture consists of four cooperating layers:
 
-- citations are generated by `DefaultRagContextAssembler` based on the final hits
-- trace is recorded by `DefaultRagService` across the retrieval / rerank stages
-- generation usage is backfilled into trace explicitly by the upper layer after generating the answer
-- judge evaluation is written into trace explicitly by `RagOnlineEvaluator` after the final answer
+- `RagCitation`, 1-based `[0, 1]` `RagBoundingBox`, and `RagMediaRef` carry frontend highlight and original-media payloads, while `CitationResolver` extracts the exact `[S1]` references cited in the answer;
+- `RagTrace` + `RagStageListener` capture retrieval/rerank/timing snapshots and live stage callbacks, with generation usage and judge scores backfilled explicitly after generation;
+- `RagToolset`, `RagPreRetrievalHook`, and `RagMcpServerAdapter` enforce KV-Cache safety, dynamic server-side ACLs, and dual-channel isolation;
+- `RagAguiAdapter` + `AguiAgentStreamListener` project the full evidence and progress stream onto standard AG-UI SSE events.
 
-The former targets "final citation and context presentation"; the latter targets "intermediate-process troubleshooting". Keeping these two layers distinct keeps RAG explainability analysis from getting muddled.
-
-## 15. Further reading
+## 16. Further reading
 
 - [Chunking Strategies](/docs/capabilities/rag/chunking-strategies)
 - [Hybrid Retrieval](/docs/capabilities/rag/hybrid-retrieval)
 - [Rerank](/docs/capabilities/rag/rerank)
+- [Web SSE Protocol Adapters and Boot 2/3/4 Actuator](/docs/integrations/spring-boot/web-sse-and-actuator)

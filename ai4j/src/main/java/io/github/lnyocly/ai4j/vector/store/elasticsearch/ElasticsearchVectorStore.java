@@ -9,6 +9,8 @@ import io.github.lnyocly.ai4j.config.ElasticsearchConfig;
 import io.github.lnyocly.ai4j.constant.Constants;
 import io.github.lnyocly.ai4j.network.UrlUtils;
 import io.github.lnyocly.ai4j.service.Configuration;
+import io.github.lnyocly.ai4j.vector.store.FilterEvaluator;
+import io.github.lnyocly.ai4j.vector.store.FilterExpression;
 import io.github.lnyocly.ai4j.vector.store.VectorDeleteRequest;
 import io.github.lnyocly.ai4j.vector.store.VectorExistsRequest;
 import io.github.lnyocly.ai4j.vector.store.VectorRecord;
@@ -123,19 +125,26 @@ public class ElasticsearchVectorStore implements VectorStore {
             return Collections.emptyList();
         }
 
-        int topK = request.getTopK() == null || request.getTopK() <= 0 ? 10 : request.getTopK();
+        int topK = request.getTopK() == null || request.getTopK() <= 0 ? 10 : request.getTopK().intValue();
+        boolean needPostFilter = FilterEvaluator.requiresPostFilter(request.getFilterExpression(), request.getFilter());
+        int fetchTopK = needPostFilter ? FilterEvaluator.oversampledTopK(topK) : topK;
+        Map<String, Object> pushdownFilter = FilterEvaluator.mergePushdownFilters(request.getFilterExpression(), request.getFilter());
+        FilterExpression combinedFilter = needPostFilter
+                ? FilterExpression.combine(request.getFilterExpression(), request.getFilter())
+                : null;
+
         ObjectNode knn = JsonCodec.createObjectNode();
         knn.put("field", "vector");
         knn.set("query_vector", JsonCodec.valueToTree(request.getVector()));
-        knn.put("k", topK);
-        knn.put("num_candidates", Math.max(topK * 4, NUM_CANDIDATES));
-        ArrayNode filters = filters(dataset, request.getFilter());
+        knn.put("k", fetchTopK);
+        knn.put("num_candidates", Math.max(fetchTopK * 4, NUM_CANDIDATES));
+        ArrayNode filters = filters(dataset, pushdownFilter);
         if (!filters.isEmpty()) {
             knn.set("filter", filters);
         }
 
         ObjectNode body = JsonCodec.createObjectNode();
-        body.put("size", topK);
+        body.put("size", fetchTopK);
         body.set("knn", knn);
         ArrayNode source = JsonCodec.createArrayNode();
         source.add("content");
@@ -163,6 +172,9 @@ public class ElasticsearchVectorStore implements VectorStore {
             Map<String, Object> metadata = metaNode != null && metaNode.isObject()
                     ? JsonCodec.mapper().convertValue(metaNode, MAP_TYPE)
                     : null;
+            if (needPostFilter && !FilterEvaluator.matches(metadata, combinedFilter)) {
+                continue;
+            }
             JsonNode idNode = hit.get("_id");
             JsonNode scoreNode = hit.get("_score");
             JsonNode contentNode = src == null ? null : src.get("content");
@@ -177,6 +189,9 @@ public class ElasticsearchVectorStore implements VectorStore {
                             ? vectorValue(src.get("vector"))
                             : null)
                     .build());
+            if (needPostFilter && results.size() >= topK) {
+                break;
+            }
         }
         return results;
     }
@@ -187,13 +202,15 @@ public class ElasticsearchVectorStore implements VectorStore {
         if (request == null) {
             return false;
         }
+        FilterEvaluator.requireFlatDeleteSupported("ElasticsearchVectorStore", request);
+        Map<String, Object> pushdownFilter = FilterEvaluator.mergePushdownFilters(request.getFilterExpression(), request.getFilter());
         boolean hasIds = request.getIds() != null && !request.getIds().isEmpty();
-        boolean hasFilter = request.getFilter() != null && !request.getFilter().isEmpty();
+        boolean hasFilter = pushdownFilter != null && !pushdownFilter.isEmpty();
         if (!request.isDeleteAll() && !hasIds && !hasFilter) {
             return false;
         }
 
-        ArrayNode filter = filters(dataset, request.getFilter());
+        ArrayNode filter = filters(dataset, pushdownFilter);
         if (hasIds) {
             ObjectNode ids = JsonCodec.createObjectNode();
             ids.set("_id", JsonCodec.valueToTree(request.getIds()));

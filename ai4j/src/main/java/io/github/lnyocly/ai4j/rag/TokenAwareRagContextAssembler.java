@@ -101,14 +101,27 @@ public class TokenAwareRagContextAssembler implements RagContextAssembler {
     }
 
     private RagCitation citation(RagHit hit, int index, String content) {
+        String displaySnippet = trimToNull(hit.getDisplayContent()) != null ? hit.getDisplayContent() : content;
         return RagCitation.builder()
                 .citationId("S" + index)
+                .documentId(hit.getDocumentId())
+                .chunkId(hit.getId())
                 .sourceName(hit.getSourceName())
                 .sourcePath(hit.getSourcePath())
                 .sourceUri(hit.getSourceUri())
                 .pageNumber(hit.getPageNumber())
+                .pageEnd(hit.getPageEnd())
                 .sectionTitle(hit.getSectionTitle())
-                .snippet(content)
+                .sectionPath(hit.getSectionPath() == null ? null : new ArrayList<String>(hit.getSectionPath()))
+                .charStart(hit.getCharStart())
+                .charEnd(hit.getCharEnd())
+                .bboxes(hit.getBboxes() == null ? null : new ArrayList<RagBoundingBox>(hit.getBboxes()))
+                .mediaRefs(hit.getMediaRefs() == null ? null : new ArrayList<RagMediaRef>(hit.getMediaRefs()))
+                .score(hit.getScore())
+                .entityLabel(hit.getEntityLabel())
+                .version(hit.getVersion())
+                .knowledgeLayer(hit.getKnowledgeLayer())
+                .snippet(displaySnippet)
                 .build();
     }
 
@@ -120,6 +133,18 @@ public class TokenAwareRagContextAssembler implements RagContextAssembler {
             segment.append("\n");
         }
         segment.append(content);
+        if (citation.getMediaRefs() != null && !citation.getMediaRefs().isEmpty()) {
+            for (RagMediaRef ref : citation.getMediaRefs()) {
+                if (ref == null || trimToNull(ref.getAssetId()) == null) {
+                    continue;
+                }
+                segment.append("\n[IMG:").append(ref.getAssetId().trim()).append("]");
+                String caption = trimToNull(ref.getCaption());
+                if (caption != null) {
+                    segment.append(" ").append(caption);
+                }
+            }
+        }
         return segment.toString();
     }
 

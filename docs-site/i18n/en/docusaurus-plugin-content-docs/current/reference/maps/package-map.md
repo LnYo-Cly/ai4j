@@ -117,16 +117,16 @@ This is the foundational session context of the base layer, not the full state m
 
 ### 4.7 `rag` + `vector` + `rerank` + `websearch` + `document`
 
-This is the knowledge-augmentation main line.
+This is the knowledge-augmentation main line (including self-hosted document parsing packages such as `document.mineru` and `document.docling`).
 
 If you trace the whole chain, you will typically see:
 
-- ingestion and chunking
-- embedding
-- vector store
-- rerank
+- ingestion, layout parsing (`document.mineru`, `document.docling`), and composable chunking
+- embedding (text and multimodal)
+- vector store (`FilterExpression` AST + `FilterEvaluator`) and distributed `LexicalIndexStore`
+- rerank (text and multimodal)
 - online search
-- citations / trace-related semantics
+- citations / normalized bounding boxes / trace-related semantics
 
 ## 5. Recommended order for reading the source
 
@@ -138,7 +138,7 @@ If you want to read the source, the suggestion is:
 4. `skill`
 5. `mcp`
 6. `memory`
-7. `rag` / `vector` / `rerank` / `websearch`
+7. `rag` / `vector` / `rerank` / `websearch` / `document`
 
 This lets you build the main line of "entry-point layer -> capability surface -> knowledge augmentation" first, so you do not conflate the `Core SDK` with the upper-layer runtime.
 
@@ -146,15 +146,15 @@ This lets you build the main line of "entry-point layer -> capability surface ->
 
 If, as you read, you start to see:
 
-- runtime step loop
-- subagent / team orchestration
-- workspace-aware tools
-- CLI / TUI / ACP
-- Flowgram node-graph execution
+- Enterprise RAG pipeline, evaluation, distillation, and tuning flywheel
+- runtime step loop, Agent RAG toolsets, and trajectory evaluation / SFT-DPO export
+- protocolized MCP RAG servers and dual-channel AG-UI SSE streaming
+- workspace-aware tools, CLI / TUI / ACP, or Flowgram node-graph execution
 
-that is usually no longer the `Core SDK` layer itself, but rather:
+that is usually no longer the `Core SDK` layer itself, but rather dedicated upper-layer modules and their packages:
 
-- `ai4j-agent`
-- `ai4j-coding`
-- `ai4j-cli`
-- `ai4j-flowgram-spring-boot-starter`
+- `ai4j-rag`: `rag.pipeline`, `rag.eval`, `rag.distill`, `rag.tuning`
+- `ai4j-agent`: `agent.rag`, `agent.eval` (plus runtime, workflow, and team orchestration)
+- `ai4j-mcp`: `mcp.rag` (plus MCP client, server, gateway, and transports)
+- `ai4j-web`: `web.rag`, `web.agent` (plus SSE codecs and Spring Web bridges)
+- `ai4j-coding`, `ai4j-cli`, `ai4j-spring-boot-starter`, `ai4j-flowgram-spring-boot-starter`
