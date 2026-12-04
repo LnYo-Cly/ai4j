@@ -1,6 +1,8 @@
 package io.github.lnyocly.ai4j.cli.rpc;
 
 import java.io.IOException;
+import java.io.UnsupportedEncodingException;
+import java.net.URLDecoder;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -33,6 +35,50 @@ final class DaemonWorkspaceSupport {
         String s = path.toAbsolutePath().normalize().toString();
         String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
         return os.contains("win") ? s.toLowerCase(Locale.ROOT) : s;
+    }
+
+    static String resolveWorkspaceParam(Map<String, String> query,
+                                        Map<String, String> headers,
+                                        Path defaultWorkspace) {
+        if (query != null) {
+            String fromQuery = trimToNull(query.get("workspace"));
+            if (fromQuery != null) {
+                return fromQuery;
+            }
+        }
+        if (headers != null) {
+            String fromUtf8Header = trimToNull(headers.get(Ai4jHttpDaemonServer.HEADER_WORKSPACE_UTF8));
+            if (fromUtf8Header != null) {
+                String decoded = decodePercentHeader(fromUtf8Header);
+                if (!isBlank(decoded)) {
+                    return decoded;
+                }
+            }
+            String fromHeader = trimToNull(headers.get(Ai4jHttpDaemonServer.HEADER_WORKSPACE));
+            if (fromHeader != null) {
+                return fromHeader;
+            }
+        }
+        return defaultWorkspace == null ? "" : defaultWorkspace.toString();
+    }
+
+    static String decodePercentHeader(String raw) {
+        if (isBlank(raw)) {
+            return null;
+        }
+        try {
+            return URLDecoder.decode(raw.trim().replace("+", "%2B"), "UTF-8").trim();
+        } catch (UnsupportedEncodingException | IllegalArgumentException ignored) {
+            return raw.trim();
+        }
+    }
+
+    private static String trimToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 
     static Map<String, Object> buildWorkspacesPayload(Map<String, TuiBridgeService> workspaces,

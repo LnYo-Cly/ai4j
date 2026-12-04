@@ -72,6 +72,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
 
     public static final String HEADER_TOKEN = "x-ai4j-token";
     public static final String HEADER_WORKSPACE = "x-ai4j-workspace";
+    public static final String HEADER_WORKSPACE_UTF8 = "x-ai4j-workspace-utf8";
     private static final int MAX_REQUEST_BODY_BYTES = 32 * 1024 * 1024;
     private static final int MAX_HEADER_LINE_BYTES = 16 * 1024;
 
@@ -1573,15 +1574,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
     }
 
     private String resolveWorkspaceParam(HttpRequest req) {
-        String fromQuery = trimToNull(req.query.get("workspace"));
-        if (!isBlank(fromQuery)) {
-            return fromQuery;
-        }
-        String fromHeader = trimToNull(req.headers.get(HEADER_WORKSPACE));
-        if (!isBlank(fromHeader)) {
-            return fromHeader;
-        }
-        return defaultWorkspace.toString();
+        return DaemonWorkspaceSupport.resolveWorkspaceParam(req.query, req.headers, defaultWorkspace);
     }
 
     private void writeDaemonInfoFile() {
@@ -2112,7 +2105,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
             headers.append("Vary: Origin\r\n");
         }
         headers.append("Access-Control-Allow-Methods: GET, POST, PUT, PATCH, DELETE, OPTIONS\r\n");
-        headers.append("Access-Control-Allow-Headers: Content-Type, Authorization, X-AI4J-Token, X-AI4J-Workspace, Last-Event-ID\r\n");
+        headers.append("Access-Control-Allow-Headers: Content-Type, Authorization, X-AI4J-Token, X-AI4J-Workspace, X-AI4J-Workspace-Utf8, Last-Event-ID\r\n");
     }
 
     private String resolveAllowedCorsOrigin(String origin) {

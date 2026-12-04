@@ -64,6 +64,7 @@ import type {
   UploadedFileResult,
   WorkspaceCreateResponse,
 } from "../types"
+import { appendWorkspaceQuery, applyWorkspaceHeaders } from "./workspaceTransport"
 
 export const DEVICE_TOKEN_STORAGE_KEY = "ai4j_studio_device_token"
 
@@ -217,16 +218,16 @@ export class DesktopDaemonClient {
   private headers(): Record<string, string> {
     const h: Record<string, string> = { "Content-Type": "application/json" }
     if (this.token) h.Authorization = `Bearer ${this.token}`
-    if (this.workspace) h["x-ai4j-workspace"] = this.workspace
-    return h
+    return applyWorkspaceHeaders(h, this.workspace)
   }
 
   async request<T>(method: string, path: string, body?: unknown): Promise<T> {
     const maxAttempts = method === "GET" ? 3 : 1
     let lastError: unknown = null
+    const requestUrl = appendWorkspaceQuery(`${this.baseUrl}${path}`, this.workspace)
     for (let attempt = 1; attempt <= maxAttempts; attempt++) {
       try {
-        const res = await fetch(`${this.baseUrl}${path}`, {
+        const res = await fetch(requestUrl, {
           method,
           headers: this.headers(),
           body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -397,7 +398,7 @@ export class DesktopDaemonClient {
     inputTokens?: number
     outputTokens?: number
   }> {
-    const res = await fetch(`${this.baseUrl}/session/sideQuestion/stream`, {
+    const res = await fetch(appendWorkspaceQuery(`${this.baseUrl}/session/sideQuestion/stream`, this.workspace), {
       method: "POST",
       headers: this.headers(),
       body: JSON.stringify(payload),

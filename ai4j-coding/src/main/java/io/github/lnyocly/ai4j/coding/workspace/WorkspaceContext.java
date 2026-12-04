@@ -12,7 +12,9 @@ import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 @Data
 @Builder(toBuilder = true)
@@ -20,11 +22,33 @@ import java.util.List;
 @AllArgsConstructor
 public class WorkspaceContext {
 
+    public enum WriteProtectionKind {
+        NONE,
+        CONTROL_PLANE,
+        CUSTOM_POLICY
+    }
+
+    private static final Set<String> DEFAULT_CONTROL_PLANE_DIRS = Collections.unmodifiableSet(
+            new HashSet<String>(Arrays.asList(".git", ".ai4j", ".harness", ".worktrees"))
+    );
+
+    private static final Set<String> DEFAULT_SEARCH_ONLY_EXCLUDES = Collections.unmodifiableSet(
+            new HashSet<String>(Arrays.asList("target", "node_modules", ".idea", ".tmp", "dist", "build"))
+    );
+
     @Builder.Default
     private String rootPath = Paths.get(".").toAbsolutePath().normalize().toString();
 
     @Builder.Default
     private List<String> excludedPaths = defaultExcludedPaths();
+
+    /**
+     * Optional explicit write-protection rules (segment names or globs).
+     * When {@code null} (default), writes are blocked only for internal control-plane
+     * directories ({@link #defaultProtectedWritePaths()}) plus any non-build-noise
+     * custom rules explicitly appended to {@link #excludedPaths}.
+     */
+    private List<String> protectedWritePaths;
 
     @Builder.Default
     private boolean allowOutsideWorkspace = false;
@@ -99,28 +123,87 @@ public class WorkspaceContext {
     }
 
     /**
-     * Write-policy check used by {@code WorkspacePathGuard}. A plain entry
-     * (no {@code *} / {@code ?}) keeps the historical behavior: it matches any
-     * single path segment with that name anywhere in the tree (e.g. {@code in}
-     * protects every {@code in/} directory). An entry containing {@code *} or
-     * {@code ?} is treated as a glob over the root-relative path with
-     * {@code /} separators, where {@code **} spans directories
-     * (e.g. a pattern like doublestar-slash-test_underscore-star-dot-py
-     * protects test files at any depth).
+     * Search/scan exclusion check used by {@code grep}, {@code glob}, and file listing.
+     * Matches plain segment names anywhere under the matched workspace root and globs
+     * over the root-relative {@code /}-separated path.
      */
     public boolean isExcluded(Path absolutePath) {
-        Path root = getRoot();
-        if (absolutePath == null || !absolutePath.startsWith(root)) {
+        Path relative = relativizeAgainstKnownRoot(absolutePath);
+        if (relative == null) {
             return false;
         }
-        Path relative = root.relativize(absolutePath);
+        return matchesPathPatterns(relative, excludedPaths);
+    }
+
+    /**
+     * Write-policy check used by {@code WorkspacePathGuard}.
+     * Decouples search noise exclusions ({@code dist}, {@code build}, {@code target},
+     * {@code node_modules}) from write protection (control-plane dirs and explicit policy rules).
+     */
+    public boolean isWriteProtected(Path absolutePath) {
+        return inspectWriteProtection(absolutePath) != WriteProtectionKind.NONE;
+    }
+
+    public WriteProtectionKind inspectWriteProtection(Path absolutePath) {
+        Path relative = relativizeAgainstKnownRoot(absolutePath);
+        if (relative == null) {
+            return WriteProtectionKind.NONE;
+        }
+        if (protectedWritePaths != null) {
+            if (!matchesPathPatterns(relative, protectedWritePaths)) {
+                return WriteProtectionKind.NONE;
+            }
+            return matchesPathPatterns(relative, defaultProtectedWritePaths())
+                    ? WriteProtectionKind.CONTROL_PLANE
+                    : WriteProtectionKind.CUSTOM_POLICY;
+        }
+        if (matchesPathPatterns(relative, defaultProtectedWritePaths())) {
+            return WriteProtectionKind.CONTROL_PLANE;
+        }
+        if (excludedPaths != null && !excludedPaths.isEmpty()) {
+            List<String> customPolicies = new ArrayList<String>();
+            for (String entry : excludedPaths) {
+                if (isBlank(entry)) {
+                    continue;
+                }
+                if (!DEFAULT_SEARCH_ONLY_EXCLUDES.contains(entry) && !DEFAULT_CONTROL_PLANE_DIRS.contains(entry)) {
+                    customPolicies.add(entry);
+                }
+            }
+            if (!customPolicies.isEmpty() && matchesPathPatterns(relative, customPolicies)) {
+                return WriteProtectionKind.CUSTOM_POLICY;
+            }
+        }
+        return WriteProtectionKind.NONE;
+    }
+
+    protected Path relativizeAgainstKnownRoot(Path absolutePath) {
+        if (absolutePath == null) {
+            return null;
+        }
+        Path root = getRoot();
+        if (absolutePath.startsWith(root)) {
+            return root.relativize(absolutePath);
+        }
+        for (Path allowedRoot : getAllowedReadRootPaths()) {
+            if (absolutePath.startsWith(allowedRoot)) {
+                return allowedRoot.relativize(absolutePath);
+            }
+        }
+        return null;
+    }
+
+    private static boolean matchesPathPatterns(Path relative, List<String> patterns) {
+        if (relative == null || patterns == null || patterns.isEmpty()) {
+            return false;
+        }
         for (Path part : relative) {
-            if (excludedPaths.contains(part.toString())) {
+            if (patterns.contains(part.toString())) {
                 return true;
             }
         }
         String relativePath = relative.toString().replace('\\', '/');
-        for (String pattern : excludedPaths) {
+        for (String pattern : patterns) {
             if (isGlobPattern(pattern) && globMatches(pattern, relativePath)) {
                 return true;
             }
@@ -199,14 +282,24 @@ public class WorkspaceContext {
     }
 
     /**
-     * The default write-policy entries (VCS/build/IDE areas). Exposed so
-     * callers extending {@code excludedPaths} (e.g. protected inputs) can
-     * append without losing these.
+     * Default search/scan exclusion entries (VCS/build/IDE noise areas).
+     * Build artifact directories such as {@code dist}, {@code build}, {@code target},
+     * and {@code node_modules} are excluded from search/indexing by default, while
+     * remaining writable unless explicitly added to {@link #protectedWritePaths}.
      */
     public static List<String> defaultExcludedPaths() {
         return new ArrayList<>(Arrays.asList(
                 ".git", "target", "node_modules", ".idea",
                 ".worktrees", ".tmp", ".harness", ".ai4j", "dist", "build"
+        ));
+    }
+
+    /**
+     * Default write-protected control-plane directories (aligned with Codex CLI / DeepSeek Harness).
+     */
+    public static List<String> defaultProtectedWritePaths() {
+        return new ArrayList<>(Arrays.asList(
+                ".git", ".ai4j", ".harness", ".worktrees"
         ));
     }
 

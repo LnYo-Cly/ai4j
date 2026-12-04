@@ -1,3 +1,7 @@
+import { DEFAULT_GUI_ZOOM, GUI_ZOOM_STEP, MAX_GUI_ZOOM, MIN_GUI_ZOOM } from "./zoomScale"
+
+export { DEFAULT_GUI_ZOOM, GUI_ZOOM_STEP, MAX_GUI_ZOOM, MIN_GUI_ZOOM }
+
 export type GuiColorMode = "light" | "dark" | "system"
 export type ResolvedColorMode = "light" | "dark"
 export type DensityMode = "compact" | "comfortable"
@@ -31,6 +35,7 @@ export interface GuiAppearanceConfig {
   preset: string
   density: DensityMode
   contrast: number
+  zoom: number
   reduceMotion: boolean
 }
 
@@ -132,6 +137,7 @@ export const DEFAULT_GUI_APPEARANCE: GuiAppearanceConfig = {
   preset: "ai4j-neutral",
   density: "compact",
   contrast: 50,
+  zoom: DEFAULT_GUI_ZOOM,
   reduceMotion: false,
 }
 

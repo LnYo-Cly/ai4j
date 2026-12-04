@@ -1,4 +1,5 @@
 import type { DesktopDaemonClient } from "./client"
+import { appendWorkspaceQuery, applyWorkspaceHeaders } from "./workspaceTransport"
 import type {
   ChunkPreviewResponse,
   CreateDatasetInput,
@@ -36,9 +37,7 @@ export function buildStreamHeaders(client: KnowledgeHttpClient): Record<string, 
   }
   const token = client.getAuthToken()
   if (token) headers.Authorization = `Bearer ${token}`
-  const ws = client.getWorkspace()
-  if (ws) headers["x-ai4j-workspace"] = ws
-  return headers
+  return applyWorkspaceHeaders(headers, client.getWorkspace())
 }
 
 async function readSseOperationStream<TResult>(
@@ -49,7 +48,7 @@ async function readSseOperationStream<TResult>(
 ): Promise<TResult> {
   const { baseUrl } = client.getTarget()
   const sep = path.includes("?") ? "&" : "?"
-  const url = `${baseUrl}${path}${sep}stream=true`
+  const url = appendWorkspaceQuery(`${baseUrl}${path}${sep}stream=true`, client.getWorkspace())
   const res = await fetch(url, {
     method: "POST",
     headers: buildStreamHeaders(client),

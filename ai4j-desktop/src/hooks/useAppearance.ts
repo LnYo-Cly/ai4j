@@ -4,6 +4,7 @@ import {
   DEFAULT_APPEARANCE_SETTINGS,
   LEGACY_THEME_STORAGE_KEY,
   applyAppearanceToDocument,
+  clampZoomPercent,
   normalizeAppearanceSettings,
   resolveGuiThemeSpec,
   type AppearanceSettings,
@@ -29,6 +30,7 @@ function readInitialAppearance(): AppearanceSettings {
           mode,
           preset: typeof boot.preset === "string" && boot.preset ? boot.preset : DEFAULT_APPEARANCE_SETTINGS.gui.preset,
           density: boot.density === "comfortable" ? "comfortable" : "compact",
+          zoom: clampZoomPercent(boot.zoom, DEFAULT_APPEARANCE_SETTINGS.gui.zoom),
           reduceMotion: Boolean(boot.reduceMotion),
         },
       }
@@ -56,6 +58,7 @@ export interface UseAppearanceResult {
   resolvedMode: ResolvedColorMode
   systemPrefersDark: boolean
   setLocalGuiMode: (nextMode: GuiColorMode) => void
+  setLocalGuiZoom: (nextZoom: number) => void
 }
 
 export function useAppearance(settings: SettingsSnapshot | null): UseAppearanceResult {
@@ -120,5 +123,13 @@ export function useAppearance(settings: SettingsSnapshot | null): UseAppearanceR
     }))
   }, [])
 
-  return { appearance, resolvedMode, systemPrefersDark, setLocalGuiMode }
+  const setLocalGuiZoom = useCallback((nextZoom: number) => {
+    const clamped = clampZoomPercent(nextZoom)
+    setFallbackAppearance((prev) => ({
+      ...prev,
+      gui: { ...prev.gui, zoom: clamped },
+    }))
+  }, [])
+
+  return { appearance, resolvedMode, systemPrefersDark, setLocalGuiMode, setLocalGuiZoom }
 }
