@@ -198,8 +198,9 @@ public class LocalFileLexicalIndexStore implements LexicalIndexStore {
                                   FilterExpression filterExpression,
                                   Map<String, Object> exactFilters) throws IOException {
         String datasetName = LocalFileStoreSupport.normalizeDataset(dataset);
-        boolean hasFilter = filterExpression != null || (exactFilters != null && !exactFilters.isEmpty());
-        if (!hasFilter) {
+        LocalFileStoreSupport.CompiledFilter compiledFilter =
+                LocalFileStoreSupport.compileFilter(filterExpression, exactFilters);
+        if (!compiledFilter.isActive() || compiledFilter.isMatchNone()) {
             return false;
         }
         String datasetKey = LocalFileStoreSupport.toDatasetKey(datasetName);
@@ -218,7 +219,7 @@ public class LocalFileLexicalIndexStore implements LexicalIndexStore {
                     continue;
                 }
                 Map<String, Object> metadata = RagHitSupport.effectiveMetadata(indexed.chunk, datasetName);
-                if (FilterEvaluator.matches(metadata, filterExpression, exactFilters)) {
+                if (compiledFilter.matchesForTargetedOp(metadata)) {
                     removed = true;
                 } else {
                     remaining.put(entry.getKey(), indexed);
@@ -268,6 +269,11 @@ public class LocalFileLexicalIndexStore implements LexicalIndexStore {
         if (state.chunks.isEmpty()) {
             return Collections.emptyList();
         }
+        LocalFileStoreSupport.CompiledFilter compiledFilter =
+                LocalFileStoreSupport.compileFilter(query.getFilterExpression(), query.getFilter());
+        if (compiledFilter.isMatchNone()) {
+            return Collections.emptyList();
+        }
         List<String> queryTerms = tokenizer.tokenize(query.getQuery());
         if (queryTerms.isEmpty()) {
             return Collections.emptyList();
@@ -296,7 +302,7 @@ public class LocalFileLexicalIndexStore implements LexicalIndexStore {
                 continue;
             }
             Map<String, Object> metadata = RagHitSupport.effectiveMetadata(indexed.chunk, datasetName);
-            if (!FilterEvaluator.matches(metadata, query.getFilterExpression(), query.getFilter())) {
+            if (!compiledFilter.matchesForSearch(metadata)) {
                 continue;
             }
             double score = scoreDocument(indexed, queryTerms, documentFrequencies, corpusSize, averageDocLength);

@@ -227,6 +227,29 @@ final class LocalFileDocumentChunkCodec {
         }
     }
 
+    static LocalFileDocumentChunkStore.StoredDocument buildReplacedDocument(
+            String datasetName,
+            String docId,
+            RagDocument document,
+            String normalizedContent,
+            List<RagChunk> orderedChunks) {
+        Map<String, Object> metadata = (document == null || document.getMetadata() == null)
+                ? null
+                : new LinkedHashMap<String, Object>(document.getMetadata());
+        return LocalFileDocumentChunkStore.StoredDocument.builder()
+                .dataset(datasetName)
+                .documentId(docId)
+                .title(trimToNull(document == null ? null : document.getTitle()))
+                .sourceName(trimToNull(document == null ? null : document.getSourceName()))
+                .sourcePath(trimToNull(document == null ? null : document.getSourcePath()))
+                .sourceUri(trimToNull(document == null ? null : document.getSourceUri()))
+                .normalizedContent(normalizedContent)
+                .metadata(metadata)
+                .updatedAt(System.currentTimeMillis())
+                .chunks(orderedChunks)
+                .build();
+    }
+
     static LocalFileDocumentChunkStore.StoredDocument buildUpdatedDocument(
             String datasetName,
             String docId,
@@ -255,10 +278,14 @@ final class LocalFileDocumentChunkCodec {
                 : (existing == null ? null : existing.getNormalizedContent());
 
         Map<String, Object> metadata = null;
-        if (document != null && document.getMetadata() != null) {
-            metadata = new LinkedHashMap<String, Object>(document.getMetadata());
-        } else if (existing != null && existing.getMetadata() != null) {
+        if (existing != null && existing.getMetadata() != null) {
             metadata = new LinkedHashMap<String, Object>(existing.getMetadata());
+        }
+        if (document != null && document.getMetadata() != null) {
+            if (metadata == null) {
+                metadata = new LinkedHashMap<String, Object>();
+            }
+            metadata.putAll(document.getMetadata());
         }
 
         return LocalFileDocumentChunkStore.StoredDocument.builder()
@@ -372,6 +399,10 @@ final class LocalFileDocumentChunkCodec {
             }
         }
         return null;
+    }
+
+    private static String trimToNull(String value) {
+        return isBlank(value) ? null : value.trim();
     }
 
     private static String firstNonBlank(String... values) {

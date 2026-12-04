@@ -125,7 +125,8 @@ public class LocalFileDocumentChunkStore implements DocumentChunkStore {
 
     /**
      * Persists a document's metadata, normalized source text, and complete ordered chunk list
-     * (replacing any previous chunks for the same {@code documentId}) atomically.
+     * (fully replacing any previous document fields and chunks for the same {@code documentId})
+     * atomically without leaking stale metadata from the previous version.
      */
     public void saveDocument(String dataset,
                              RagDocument document,
@@ -157,8 +158,72 @@ public class LocalFileDocumentChunkStore implements DocumentChunkStore {
             LocalFileDocumentChunkCodec.GenerationManifest manifest =
                     LocalFileDocumentChunkCodec.readManifest(gen.genDir, datasetName);
             StoredDocument existing = LocalFileDocumentChunkCodec.readDocumentFile(gen.genDir, docId);
-            StoredDocument updated = LocalFileDocumentChunkCodec.buildUpdatedDocument(
-                    datasetName, docId, existing, document, normalizedContent, copied);
+            StoredDocument updated = LocalFileDocumentChunkCodec.buildReplacedDocument(
+                    datasetName, docId, document, normalizedContent, copied);
+            LocalFileDocumentChunkCodec.writeDocumentFile(gen.genDir, docId, updated);
+            LocalFileDocumentChunkCodec.updateManifestForDocument(manifest, docId, existing, updated);
+            LocalFileDocumentChunkCodec.writeManifest(gen.genDir, manifest);
+        } finally {
+            lock.writeLock().unlock();
+        }
+    }
+
+    /**
+     * Non-destructively merges {@code chunks} (and document metadata / normalized content) into
+     * any existing stored document for {@code document.getDocumentId()}, preserving previously
+     * persisted chunks whose IDs are not overwritten.
+     */
+    public void mergeDocument(String dataset,
+                              RagDocument document,
+                              String normalizedContent,
+                              List<RagChunk> chunks) throws IOException {
+        if (document == null || LocalFileDocumentChunkCodec.isBlank(document.getDocumentId())) {
+            throw new IllegalArgumentException("document with non-blank documentId is required");
+        }
+        String datasetName = LocalFileStoreSupport.normalizeDataset(dataset);
+        String docId = LocalFileStoreSupport.validateSafeIdentifier("documentId", document.getDocumentId());
+        List<RagChunk> incoming = new ArrayList<RagChunk>();
+        if (chunks != null) {
+            for (RagChunk chunk : chunks) {
+                if (chunk != null && !LocalFileDocumentChunkCodec.isBlank(chunk.getChunkId())) {
+                    incoming.add(LocalFileDocumentChunkCodec.normalizeChunkForStorage(
+                            InMemoryDocumentChunkStore.copyChunk(chunk), docId));
+                }
+            }
+        }
+
+        String datasetKey = LocalFileStoreSupport.toDatasetKey(datasetName);
+        ReentrantReadWriteLock lock = lockFor(datasetKey);
+        lock.writeLock().lock();
+        try {
+            LocalFileDocumentChunkCodec.ActiveGeneration gen =
+                    LocalFileDocumentChunkCodec.ensureActiveGeneration(rootDir, datasetName, datasetKey);
+            LocalFileDocumentChunkCodec.GenerationManifest manifest =
+                    LocalFileDocumentChunkCodec.readManifest(gen.genDir, datasetName);
+            StoredDocument existing = LocalFileDocumentChunkCodec.readDocumentFile(gen.genDir, docId);
+            LinkedHashMap<String, RagChunk> mergedById = new LinkedHashMap<String, RagChunk>();
+            if (existing != null && existing.getChunks() != null) {
+                for (RagChunk oldChunk : existing.getChunks()) {
+                    if (oldChunk != null && !LocalFileDocumentChunkCodec.isBlank(oldChunk.getChunkId())) {
+                        mergedById.put(oldChunk.getChunkId().trim(), oldChunk);
+                    }
+                }
+            }
+            for (RagChunk chunk : incoming) {
+                mergedById.put(chunk.getChunkId(), chunk);
+            }
+            List<RagChunk> ordered = new ArrayList<RagChunk>(mergedById.values());
+            InMemoryDocumentChunkStore.sortChunks(ordered);
+            String effectiveContent = normalizedContent != null
+                    ? normalizedContent
+                    : (existing == null ? null : existing.getNormalizedContent());
+            ChunkOffsetLocator.locateAll(ordered, effectiveContent);
+
+            StoredDocument updated = existing == null
+                    ? LocalFileDocumentChunkCodec.buildReplacedDocument(
+                            datasetName, docId, document, effectiveContent, ordered)
+                    : LocalFileDocumentChunkCodec.buildUpdatedDocument(
+                            datasetName, docId, existing, document, effectiveContent, ordered);
             LocalFileDocumentChunkCodec.writeDocumentFile(gen.genDir, docId, updated);
             LocalFileDocumentChunkCodec.updateManifestForDocument(manifest, docId, existing, updated);
             LocalFileDocumentChunkCodec.writeManifest(gen.genDir, manifest);

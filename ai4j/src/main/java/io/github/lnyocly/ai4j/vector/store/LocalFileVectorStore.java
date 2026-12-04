@@ -151,6 +151,11 @@ public class LocalFileVectorStore implements VectorStore {
         if (state.records.isEmpty() || state.dimension != queryVector.length) {
             return Collections.emptyList();
         }
+        LocalFileStoreSupport.CompiledFilter compiledFilter =
+                LocalFileStoreSupport.compileFilter(request.getFilterExpression(), request.getFilter());
+        if (compiledFilter.isMatchNone()) {
+            return Collections.emptyList();
+        }
 
         boolean includeMetadata = !Boolean.FALSE.equals(request.getIncludeMetadata());
         boolean includeVector = Boolean.TRUE.equals(request.getIncludeVector());
@@ -159,7 +164,7 @@ public class LocalFileVectorStore implements VectorStore {
             if (record == null || record.vector.length != queryVector.length) {
                 continue;
             }
-            if (!FilterEvaluator.matches(record.metadata, request.getFilterExpression(), request.getFilter())) {
+            if (!compiledFilter.matchesForSearch(record.metadata)) {
                 continue;
             }
             float score = cosine(queryVector, queryNorm, record.vector, record.norm);
@@ -222,9 +227,10 @@ public class LocalFileVectorStore implements VectorStore {
                 }
             }
             boolean hasIds = !ids.isEmpty();
-            boolean hasFilter = request.getFilterExpression() != null
-                    || (request.getFilter() != null && !request.getFilter().isEmpty());
-            if (!hasIds && !hasFilter) {
+            LocalFileStoreSupport.CompiledFilter compiledFilter =
+                    LocalFileStoreSupport.compileFilter(request.getFilterExpression(), request.getFilter());
+            boolean hasUsableFilter = compiledFilter.isActive() && !compiledFilter.isMatchNone();
+            if (!hasIds && !hasUsableFilter) {
                 return false;
             }
 
@@ -235,8 +241,7 @@ public class LocalFileVectorStore implements VectorStore {
                     continue;
                 }
                 boolean matchId = hasIds && ids.contains(record.id);
-                boolean matchFilter = hasFilter
-                        && FilterEvaluator.matches(record.metadata, request.getFilterExpression(), request.getFilter());
+                boolean matchFilter = hasUsableFilter && compiledFilter.matchesForTargetedOp(record.metadata);
                 if (matchId || matchFilter) {
                     removed = true;
                 } else {
@@ -276,8 +281,10 @@ public class LocalFileVectorStore implements VectorStore {
             }
         }
         boolean hasIds = !ids.isEmpty();
-        boolean hasFilter = request.getFilter() != null && !request.getFilter().isEmpty();
-        if (!hasIds && !hasFilter) {
+        LocalFileStoreSupport.CompiledFilter compiledFilter =
+                LocalFileStoreSupport.compileFilter(null, request.getFilter());
+        boolean hasUsableFilter = compiledFilter.isActive() && !compiledFilter.isMatchNone();
+        if (!hasIds && !hasUsableFilter) {
             return false;
         }
         for (StoredRecord record : state.records.values()) {
@@ -285,7 +292,7 @@ public class LocalFileVectorStore implements VectorStore {
                 continue;
             }
             if ((hasIds && ids.contains(record.id))
-                    || (hasFilter && FilterEvaluator.matches(record.metadata, null, request.getFilter()))) {
+                    || (hasUsableFilter && compiledFilter.matchesForTargetedOp(record.metadata))) {
                 return true;
             }
         }
@@ -559,7 +566,11 @@ public class LocalFileVectorStore implements VectorStore {
                 Map<String, Object> metadata = null;
                 if (metaBytes != null && metaBytes.length > 0) {
                     String metaJson = new String(metaBytes, StandardCharsets.UTF_8);
-                    metadata = JsonCodec.fromJson(metaJson, METADATA_MAP_TYPE);
+                    try {
+                        metadata = JsonCodec.fromJson(metaJson, METADATA_MAP_TYPE);
+                    } catch (RuntimeException e) {
+                        throw new IOException("Corrupted vector metadata JSON for record '" + id + "' in " + file, e);
+                    }
                 }
                 records.put(id, new StoredRecord(id, vector, computeNorm(vector), content, metadata));
             }

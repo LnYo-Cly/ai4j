@@ -27,6 +27,7 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
+import java.io.DataOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -635,6 +636,274 @@ public class LocalFileRagStoresTest {
             pool.shutdownNow();
         }
         Assert.assertEquals(40, new LocalFileVectorStore(root).size("concurrent-ds"));
+    }
+
+    @Test
+    public void localFileStoresShouldFailClosedOnNullValueAndBlankKeyFilterMaps() throws Exception {
+        Path vecRoot = temporaryFolder.newFolder("f01-vec").toPath();
+        Path lexRoot = temporaryFolder.newFolder("f01-lex").toPath();
+        LocalFileVectorStore vec = new LocalFileVectorStore(vecRoot);
+        LocalFileLexicalIndexStore lex = new LocalFileLexicalIndexStore(lexRoot);
+
+        vec.upsert(VectorUpsertRequest.builder()
+                .dataset("kb-f01")
+                .records(Arrays.asList(
+                        VectorRecord.builder().id("v1").vector(Arrays.asList(1f, 0f)).content("acme one")
+                                .metadata(mapOf("tenant", "acme", "documentId", "doc-1")).build(),
+                        VectorRecord.builder().id("v2").vector(Arrays.asList(1f, 0f)).content("acme two")
+                                .metadata(mapOf("tenant", "acme", "documentId", "doc-2")).build(),
+                        VectorRecord.builder().id("v3").vector(Arrays.asList(1f, 0f)).content("beta one")
+                                .metadata(mapOf("tenant", "beta", "documentId", "doc-3")).build()
+                ))
+                .build());
+
+        lex.upsert("kb-f01", Arrays.asList(
+                RagChunk.builder().chunkId("l1").documentId("doc-1").content("shared keyword alpha")
+                        .metadata(mapOf("tenant", "acme", "documentId", "doc-1")).build(),
+                RagChunk.builder().chunkId("l2").documentId("doc-2").content("shared keyword beta")
+                        .metadata(mapOf("tenant", "acme", "documentId", "doc-2")).build(),
+                RagChunk.builder().chunkId("l3").documentId("doc-3").content("shared keyword gamma")
+                        .metadata(mapOf("tenant", "beta", "documentId", "doc-3")).build()
+        ));
+
+        Map<String, Object> nullOnlyMap = Collections.<String, Object>singletonMap("tenant", null);
+        Map<String, Object> blankKeyMap = Collections.<String, Object>singletonMap("   ", "acme");
+        Map<String, Object> nullKeyMap = Collections.<String, Object>singletonMap(null, "acme");
+        Map<String, Object> mixedNullMap = new LinkedHashMap<String, Object>();
+        mixedNullMap.put("tenant", "acme");
+        mixedNullMap.put("documentId", null);
+        Map<String, Object> mixedBlankKeyMap = new LinkedHashMap<String, Object>();
+        mixedBlankKeyMap.put("tenant", "acme");
+        mixedBlankKeyMap.put("  ", "ignored");
+
+        List<Map<String, Object>> unsafeMaps = Arrays.asList(
+                nullOnlyMap, blankKeyMap, nullKeyMap, mixedNullMap, mixedBlankKeyMap);
+
+        for (Map<String, Object> unsafe : unsafeMaps) {
+            Assert.assertFalse("Vector delete must fail-closed for filter map " + unsafe,
+                    vec.delete(VectorDeleteRequest.builder().dataset("kb-f01").filter(unsafe).build()));
+            Assert.assertEquals(3, vec.size("kb-f01"));
+            Assert.assertFalse("Vector exists must fail-closed for filter map " + unsafe,
+                    vec.exists(VectorExistsRequest.builder().dataset("kb-f01").filter(unsafe).build()));
+            Assert.assertTrue("Vector search must fail-closed for filter map " + unsafe,
+                    vec.search(VectorSearchRequest.builder()
+                            .dataset("kb-f01").vector(Arrays.asList(1f, 0f)).filter(unsafe).topK(10).build()).isEmpty());
+
+            Assert.assertFalse("Lexical deleteByFilter must fail-closed for filter map " + unsafe,
+                    lex.deleteByFilter("kb-f01", null, unsafe));
+            Assert.assertEquals(3, lex.size("kb-f01"));
+            Assert.assertTrue("Lexical search must fail-closed for filter map " + unsafe,
+                    lex.search(RagQuery.builder()
+                            .dataset("kb-f01").query("shared keyword").filter(unsafe).topK(10).build()).isEmpty());
+        }
+
+        // Combined FilterExpression + null-valued / blank-key exactFilters map must also fail-closed
+        FilterExpression acmeExpr = FilterExpression.eq("tenant", "acme");
+        Assert.assertFalse(vec.delete(VectorDeleteRequest.builder()
+                .dataset("kb-f01").filterExpression(acmeExpr).filter(Collections.<String, Object>singletonMap("documentId", null)).build()));
+        Assert.assertEquals(3, vec.size("kb-f01"));
+        Assert.assertTrue(vec.search(VectorSearchRequest.builder()
+                .dataset("kb-f01").vector(Arrays.asList(1f, 0f)).filterExpression(acmeExpr).filter(blankKeyMap).topK(10).build()).isEmpty());
+
+        Assert.assertFalse(lex.deleteByFilter("kb-f01", acmeExpr, Collections.<String, Object>singletonMap("documentId", null)));
+        Assert.assertEquals(3, lex.size("kb-f01"));
+        Assert.assertTrue(lex.search(RagQuery.builder()
+                .dataset("kb-f01").query("shared keyword").filterExpression(acmeExpr).filter(blankKeyMap).topK(10).build()).isEmpty());
+
+        // Delete with explicit IDs + null-valued filter map deletes ONLY the explicit ID, never broadening
+        Assert.assertTrue(vec.delete(VectorDeleteRequest.builder()
+                .dataset("kb-f01").ids(Collections.singletonList("v1")).filter(nullOnlyMap).build()));
+        Assert.assertEquals(2, new LocalFileVectorStore(vecRoot).size("kb-f01"));
+        Assert.assertFalse(new LocalFileVectorStore(vecRoot).exists(VectorExistsRequest.builder()
+                .dataset("kb-f01").ids(Collections.singletonList("v1")).build()));
+        Assert.assertTrue(new LocalFileVectorStore(vecRoot).exists(VectorExistsRequest.builder()
+                .dataset("kb-f01").ids(Collections.singletonList("v2")).build()));
+    }
+
+    @Test
+    public void localFileDocumentChunkStoreShouldPreserveChunksOnDedupReingestAndClearStaleFieldsOnFullReplace() throws Exception {
+        Path vecDir = temporaryFolder.newFolder("f02-vec").toPath();
+        Path lexDir = temporaryFolder.newFolder("f02-lex").toPath();
+        Path chunkDir = temporaryFolder.newFolder("f02-chunk").toPath();
+
+        LocalFileVectorStore vectorStore = new LocalFileVectorStore(vecDir);
+        LocalFileLexicalIndexStore lexicalStore = new LocalFileLexicalIndexStore(lexDir);
+        LocalFileDocumentChunkStore chunkStore = new LocalFileDocumentChunkStore(chunkDir);
+        IEmbeddingService fakeEmbedding = new FakeDeterministicEmbeddingService(4);
+
+        // (a1) Flat chunker idempotent re-ingest with skipExistingContentHash=true & replaceExisting=false
+        IngestionPipeline flatPipeline = IngestionPipeline.builder()
+                .embeddingService(fakeEmbedding)
+                .vectorStore(vectorStore)
+                .lexicalIndexStore(lexicalStore)
+                .documentChunkStore(chunkStore)
+                .defaultEmbeddingModel("fake-embed-v1")
+                .defaultChunker(new RecursiveTextChunker(80, 0))
+                .build();
+
+        String flatText = "Paragraph one explains local file persistence and atomic writes.\n\n"
+                + "Paragraph two describes content hash deduplication during incremental sync.";
+        RagDocument v1Doc = RagDocument.builder()
+                .documentId("doc-flat")
+                .title("V1 Title")
+                .sourceName("v1.md")
+                .sourcePath("/old/v1.md")
+                .sourceUri("file:///old/v1.md")
+                .metadata(mapOf("author", "alice", "legacyTag", "v1-only"))
+                .build();
+
+        IngestionResult firstFlat = flatPipeline.ingest(IngestionRequest.builder()
+                .dataset("kb-f02")
+                .document(v1Doc)
+                .source(IngestionSource.text(flatText))
+                .skipExistingContentHash(Boolean.TRUE)
+                .replaceExisting(Boolean.FALSE)
+                .build());
+        Assert.assertTrue(firstFlat.getUpsertedCount() >= 2);
+        int expectedFlatChunks = chunkStore.listByDocument("kb-f02", "doc-flat").size();
+        Assert.assertEquals(firstFlat.getUpsertedCount(), expectedFlatChunks);
+
+        // Re-ingest identical document: all chunks skipped by contentHash, toSave is empty -> stored chunks MUST remain intact
+        IngestionResult secondFlat = flatPipeline.ingest(IngestionRequest.builder()
+                .dataset("kb-f02")
+                .document(v1Doc)
+                .source(IngestionSource.text(flatText))
+                .skipExistingContentHash(Boolean.TRUE)
+                .replaceExisting(Boolean.FALSE)
+                .build());
+        Assert.assertEquals(0, secondFlat.getUpsertedCount());
+        Assert.assertEquals(expectedFlatChunks, secondFlat.getSkippedCount());
+
+        LocalFileDocumentChunkStore reopenedAfterFlat = new LocalFileDocumentChunkStore(chunkDir);
+        LocalFileDocumentChunkStore.StoredDocument flatStored = reopenedAfterFlat.getDocument("kb-f02", "doc-flat");
+        Assert.assertNotNull(flatStored);
+        Assert.assertEquals("Dedup re-ingest must preserve all stored chunks",
+                expectedFlatChunks, flatStored.getChunks().size());
+        Assert.assertNotNull(reopenedAfterFlat.getById("kb-f02", flatStored.getChunks().get(0).getChunkId()));
+
+        // (a2) ParentChild chunker idempotent re-ingest: toSave has only parents while children are skipped -> children MUST survive
+        IngestionPipeline parentChildPipeline = IngestionPipeline.builder()
+                .embeddingService(fakeEmbedding)
+                .vectorStore(vectorStore)
+                .lexicalIndexStore(lexicalStore)
+                .documentChunkStore(chunkStore)
+                .defaultEmbeddingModel("fake-embed-v1")
+                .defaultChunker(new ParentChildChunker(
+                        new MarkdownStructureChunker(300, 0),
+                        new RecursiveTextChunker(80, 0)))
+                .build();
+
+        String pcText = "# Section One\n\nFirst child paragraph about vector persistence and locking.\n\n"
+                + "Second child paragraph about lexical BM25 fallback without embeddings.";
+        RagDocument pcDoc = RagDocument.builder().documentId("doc-pc").title("PC Doc").sourceName("pc.md").build();
+        IngestionResult firstPc = parentChildPipeline.ingest(IngestionRequest.builder()
+                .dataset("kb-f02")
+                .document(pcDoc)
+                .source(IngestionSource.text(pcText))
+                .skipExistingContentHash(Boolean.TRUE)
+                .replaceExisting(Boolean.FALSE)
+                .build());
+        int initialPcCount = chunkStore.listByDocument("kb-f02", "doc-pc").size();
+        Assert.assertTrue(firstPc.getParentChunkCount() >= 1);
+        Assert.assertTrue(initialPcCount > firstPc.getParentChunkCount());
+
+        IngestionResult secondPc = parentChildPipeline.ingest(IngestionRequest.builder()
+                .dataset("kb-f02")
+                .document(pcDoc)
+                .source(IngestionSource.text(pcText))
+                .skipExistingContentHash(Boolean.TRUE)
+                .replaceExisting(Boolean.FALSE)
+                .build());
+        Assert.assertEquals(0, secondPc.getUpsertedCount());
+        Assert.assertEquals(firstPc.getUpsertedCount(), secondPc.getSkippedCount());
+        List<RagChunk> afterPc = new LocalFileDocumentChunkStore(chunkDir).listByDocument("kb-f02", "doc-pc");
+        Assert.assertEquals("ParentChild dedup re-ingest must preserve all parent and child chunks",
+                initialPcCount, afterPc.size());
+
+        // (b) Full replacement (replaceExisting=true) must clear removed optional fields & stale metadata
+        RagDocument v2Doc = RagDocument.builder()
+                .documentId("doc-flat")
+                .metadata(mapOf("author", "bob"))
+                .build();
+        flatPipeline.ingest(IngestionRequest.builder()
+                .dataset("kb-f02")
+                .document(v2Doc)
+                .source(IngestionSource.text("Brand new v2 replacement body."))
+                .replaceExisting(Boolean.TRUE)
+                .build());
+
+        LocalFileDocumentChunkStore.StoredDocument replaced =
+                new LocalFileDocumentChunkStore(chunkDir).getDocument("kb-f02", "doc-flat");
+        Assert.assertNotNull(replaced);
+        Assert.assertNull("Removed title must not leak from v1", replaced.getTitle());
+        Assert.assertNull("Removed sourceName must not leak from v1", replaced.getSourceName());
+        Assert.assertNull("Removed sourcePath must not leak from v1", replaced.getSourcePath());
+        Assert.assertNull("Removed sourceUri must not leak from v1", replaced.getSourceUri());
+        Assert.assertEquals("bob", replaced.getMetadata().get("author"));
+        Assert.assertFalse("Removed metadata key must not leak from v1", replaced.getMetadata().containsKey("legacyTag"));
+        Assert.assertEquals("Brand new v2 replacement body.", replaced.getNormalizedContent());
+        Assert.assertEquals(1, replaced.getChunks().size());
+
+        // Direct saveDocument replacement with null metadata must clear metadata cleanly
+        chunkStore.saveDocument("kb-f02",
+                RagDocument.builder().documentId("doc-flat").build(),
+                "Minimal v3 text",
+                Collections.singletonList(RagChunk.builder()
+                        .chunkId("doc-flat#v3").documentId("doc-flat").content("Minimal v3 text").chunkIndex(0).build()));
+        LocalFileDocumentChunkStore.StoredDocument v3 =
+                new LocalFileDocumentChunkStore(chunkDir).getDocument("kb-f02", "doc-flat");
+        Assert.assertNull(v3.getTitle());
+        Assert.assertNull(v3.getSourceName());
+        Assert.assertNull(v3.getSourcePath());
+        Assert.assertNull(v3.getSourceUri());
+        Assert.assertNull(v3.getMetadata());
+        Assert.assertEquals(1, v3.getChunks().size());
+        Assert.assertEquals("doc-flat#v3", v3.getChunks().get(0).getChunkId());
+    }
+
+    @Test
+    public void localFileVectorStoreShouldWrapCorruptedMetadataJsonAsIoException() throws Exception {
+        Path root = temporaryFolder.newFolder("n02-live").toPath();
+        LocalFileVectorStore live = new LocalFileVectorStore(root);
+        live.upsert(VectorUpsertRequest.builder()
+                .dataset("kb-n02")
+                .records(Collections.singletonList(VectorRecord.builder()
+                        .id("v1").vector(Arrays.asList(1f, 0f)).content("live").build()))
+                .build());
+
+        Path badShadow = temporaryFolder.newFolder("n02-shadow").toPath();
+        Path bin = badShadow.resolve("datasets")
+                .resolve(io.github.lnyocly.ai4j.vector.store.LocalFileStoreSupport.toDatasetKey("kb-n02"))
+                .resolve("vectors.bin");
+        Files.createDirectories(bin.getParent());
+        try (DataOutputStream out = new DataOutputStream(Files.newOutputStream(bin))) {
+            out.writeInt(0x41493456); // MAGIC "AI4V"
+            out.writeInt(1); // FORMAT_VERSION
+            byte[] ds = "kb-n02".getBytes(StandardCharsets.UTF_8);
+            out.writeInt(ds.length);
+            out.write(ds);
+            out.writeInt(2); // dimension
+            out.writeInt(1); // record count
+            byte[] id = "bad-rec".getBytes(StandardCharsets.UTF_8);
+            out.writeInt(id.length);
+            out.write(id);
+            out.writeFloat(1.0f);
+            out.writeFloat(0.0f);
+            out.writeInt(-1); // null content
+            byte[] badJson = "{corrupted-json".getBytes(StandardCharsets.UTF_8);
+            out.writeInt(badJson.length);
+            out.write(badJson);
+        }
+
+        try {
+            live.replaceDatasetFrom("kb-n02", badShadow);
+            Assert.fail("Expected IOException for corrupted vector metadata JSON");
+        } catch (IOException expected) {
+            Assert.assertTrue(expected.getMessage().contains("Corrupted vector metadata JSON"));
+        }
+        Assert.assertEquals(1, live.size("kb-n02"));
+        Assert.assertTrue(live.exists(VectorExistsRequest.builder()
+                .dataset("kb-n02").ids(Collections.singletonList("v1")).build()));
     }
 
     private static void assertThrowsIllegalArg(String label, ThrowingRunnable action) throws Exception {

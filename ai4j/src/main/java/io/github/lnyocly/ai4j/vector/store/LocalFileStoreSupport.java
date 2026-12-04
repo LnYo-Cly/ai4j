@@ -12,7 +12,11 @@ import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 
 /**
@@ -230,6 +234,92 @@ public final class LocalFileStoreSupport {
             return sb.toString();
         } catch (NoSuchAlgorithmException e) {
             throw new IllegalStateException("SHA-256 algorithm not available", e);
+        }
+    }
+
+    /**
+     * Compiles a {@link FilterExpression} and optional legacy {@code exactFilters} map into a
+     * strict fail-closed predicate. Unlike {@link FilterExpression#fromMap(Map)}, entries with
+     * {@code null} values are preserved as {@code EQ(key, null)} (fail-closed) and entries with
+     * null/blank keys mark the entire compiled filter as unsatisfiable so malformed maps never
+     * fail open or broaden deletes/queries.
+     */
+    public static CompiledFilter compileFilter(FilterExpression expression, Map<String, Object> exactFilters) {
+        boolean hasMap = exactFilters != null && !exactFilters.isEmpty();
+        if (expression == null && !hasMap) {
+            return CompiledFilter.UNFILTERED;
+        }
+        if (!hasMap) {
+            return new CompiledFilter(true, false, expression);
+        }
+        List<FilterExpression> clauses = new ArrayList<FilterExpression>(exactFilters.size() + 1);
+        if (expression != null) {
+            clauses.add(expression);
+        }
+        for (Map.Entry<String, Object> entry : exactFilters.entrySet()) {
+            if (entry == null || entry.getKey() == null || entry.getKey().trim().isEmpty()) {
+                return CompiledFilter.MATCH_NONE;
+            }
+            String key = entry.getKey().trim();
+            Object val = entry.getValue();
+            if (val == null) {
+                clauses.add(FilterExpression.eq(key, null));
+            } else if (val instanceof Collection) {
+                clauses.add(FilterExpression.containsAny(key, (Collection<?>) val));
+            } else if (val instanceof Object[]) {
+                clauses.add(FilterExpression.containsAny(key, (Object[]) val));
+            } else {
+                clauses.add(FilterExpression.eq(key, val));
+            }
+        }
+        FilterExpression combined = FilterExpression.and(clauses);
+        if (combined == null) {
+            return CompiledFilter.MATCH_NONE;
+        }
+        return new CompiledFilter(true, false, combined);
+    }
+
+    /**
+     * Pre-compiled fail-closed filter predicate for local file RAG stores.
+     */
+    public static final class CompiledFilter {
+
+        private static final CompiledFilter UNFILTERED = new CompiledFilter(false, false, null);
+        private static final CompiledFilter MATCH_NONE = new CompiledFilter(true, true, null);
+
+        private final boolean active;
+        private final boolean matchNone;
+        private final FilterExpression expression;
+
+        private CompiledFilter(boolean active, boolean matchNone, FilterExpression expression) {
+            this.active = active;
+            this.matchNone = matchNone;
+            this.expression = expression;
+        }
+
+        public boolean isActive() {
+            return active;
+        }
+
+        public boolean isMatchNone() {
+            return matchNone;
+        }
+
+        public boolean matchesForSearch(Map<String, Object> metadata) {
+            if (!active) {
+                return true;
+            }
+            if (matchNone || expression == null) {
+                return false;
+            }
+            return FilterEvaluator.matches(metadata, expression);
+        }
+
+        public boolean matchesForTargetedOp(Map<String, Object> metadata) {
+            if (!active || matchNone || expression == null) {
+                return false;
+            }
+            return FilterEvaluator.matches(metadata, expression);
         }
     }
 

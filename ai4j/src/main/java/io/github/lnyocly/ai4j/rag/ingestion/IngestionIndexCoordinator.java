@@ -190,11 +190,17 @@ final class IngestionIndexCoordinator {
                 toSave.addAll(parentChunks);
                 toSave.addAll(searchableChunks);
                 if (documentChunkStore instanceof LocalFileDocumentChunkStore && document != null && !isBlank(documentId)) {
+                    LocalFileDocumentChunkStore localChunkStore = (LocalFileDocumentChunkStore) documentChunkStore;
                     if (replaceExisting) {
                         chunkStoreDeleted = true;
+                        if (toSave.isEmpty()) {
+                            localChunkStore.deleteByDocument(trimmedDataset, documentId);
+                        } else {
+                            localChunkStore.saveDocument(trimmedDataset, document, normalizedContent, toSave);
+                        }
+                    } else if (!toSave.isEmpty()) {
+                        localChunkStore.mergeDocument(trimmedDataset, document, normalizedContent, toSave);
                     }
-                    ((LocalFileDocumentChunkStore) documentChunkStore)
-                            .saveDocument(trimmedDataset, document, normalizedContent, toSave);
                 } else {
                     if (replaceExisting && !isBlank(documentId)) {
                         documentChunkStore.deleteByDocument(trimmedDataset, documentId);
