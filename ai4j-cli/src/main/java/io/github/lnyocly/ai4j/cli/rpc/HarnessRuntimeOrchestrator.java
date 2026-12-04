@@ -123,6 +123,7 @@ final class HarnessRuntimeOrchestrator {
     private final Supplier<AgentModelClient> modelClientSupplier;
     private final Supplier<String> activeModelSupplier;
     private final Runnable onAgentsUpdated;
+    private volatile Runnable onAcpDetectionUpdated;
     private final SubcallListener subcallListener;
     private volatile HarnessDreamEngine dreamEngine;
 
@@ -130,6 +131,7 @@ final class HarnessRuntimeOrchestrator {
     private final List<Map<String, Object>> activities = new CopyOnWriteArrayList<Map<String, Object>>();
     private final List<Object> ceoTools;
     private final ExecutorService workerPool;
+    private final AcpClientDetector acpClientDetector;
     private final ConcurrentHashMap<String, Future<Map<String, Object>>> asyncWorkerFutures =
             new ConcurrentHashMap<String, Future<Map<String, Object>>>();
     private final ConcurrentHashMap<String, Map<String, Object>> asyncWorkerResults =
@@ -153,6 +155,15 @@ final class HarnessRuntimeOrchestrator {
         this.subcallListener = subcallListener;
 
         this.workerPool = DaemonRuntimeExecutors.newBoundedFallbackIoExecutor(4, "ai4j-harness-worker");
+        this.acpClientDetector = new AcpClientDetector(new Runnable() {
+            @Override
+            public void run() {
+                Runnable cb = onAcpDetectionUpdated;
+                if (cb != null) {
+                    cb.run();
+                }
+            }
+        });
 
         String userHome = System.getProperty("user.home", ".");
         this.runtimeInstancesFile = Paths.get(userHome, ".ai4j", "runtime-instances.json").toAbsolutePath().normalize();
@@ -168,6 +179,11 @@ final class HarnessRuntimeOrchestrator {
 
     void shutdown() {
         workerPool.shutdownNow();
+        acpClientDetector.shutdown();
+    }
+
+    void setOnAcpDetectionUpdated(Runnable callback) {
+        this.onAcpDetectionUpdated = callback;
     }
 
     /**
@@ -2061,6 +2077,9 @@ final class HarnessRuntimeOrchestrator {
         sdkDefault.put("source", "local");
         sdkDefault.put("model", activeModelSupplier == null ? "active" : activeModelSupplier.get());
         sdkDefault.put("health", "ready");
+        sdkDefault.put("clientKind", "ai4j");
+        sdkDefault.put("icon", "ai4j");
+        sdkDefault.put("version", AcpClientCatalog.resolveAi4jVersion());
         sdkDefault.put("liveSessions", countLiveForRuntime("sdk-default"));
         sdkDefault.put("description", "Default in-process ai4j-sdk CodingAgent runtime (zero setup, full TTFT/Trajectory telemetry)");
         out.add(sdkDefault);
@@ -2076,51 +2095,26 @@ final class HarnessRuntimeOrchestrator {
             }
             copy.put("source", "local");
             copy.put("liveSessions", countLiveForRuntime(String.valueOf(r.get("id"))));
+            acpClientDetector.enrichRuntimeEntry(copy);
             out.add(copy);
         }
         return out;
     }
 
     List<Map<String, Object>> listAcpPresets() {
-        List<Map<String, Object>> presets = new ArrayList<Map<String, Object>>();
-        presets.add(acpPreset("ai4j-acp", "AI4J Agent", "ai4j", "java",
-                Arrays.asList("-jar", "ai4j-cli/target/ai4j-cli-2.8.2-SNAPSHOT-jar-with-dependencies.jar", "acp"),
-                true, "AI4J 自研 Agent 客户端 (ACP STDIO)"));
-        presets.add(acpPreset("dsh-acp", "DeepSeek Harness", "deepseek-harness", "dsh",
-                Collections.singletonList("acp"),
-                isCommandOnPath("dsh"), "DeepSeek Harness CLI (dsh acp)"));
-        presets.add(acpPreset("claude-acp", "Claude Code", "claude", "claude-code-acp",
-                Collections.<String>emptyList(),
-                isCommandOnPath("claude-code-acp") || isCommandOnPath("claude"), "Claude Code ACP 桥接"));
-        presets.add(acpPreset("codex-acp", "Codex CLI", "codex", "codex-acp",
-                Collections.<String>emptyList(),
-                isCommandOnPath("codex-acp") || isCommandOnPath("codex"), "OpenAI Codex CLI ACP 桥接"));
-        presets.add(acpPreset("opencode-acp", "OpenCode", "opencode", "opencode",
-                Collections.singletonList("acp"),
-                isCommandOnPath("opencode"), "OpenCode ACP 原生模式"));
-        presets.add(acpPreset("gemini-acp", "Gemini CLI", "gemini", "gemini",
-                Collections.singletonList("--experimental-acp"),
-                isCommandOnPath("gemini"), "Gemini CLI 实验性 ACP 模式"));
-        return presets;
+        return acpClientDetector.listAcpPresets(false);
     }
 
-    private static Map<String, Object> acpPreset(String id,
-                                                 String label,
-                                                 String clientKind,
-                                                 String cmd,
-                                                 List<String> args,
-                                                 boolean installed,
-                                                 String description) {
-        Map<String, Object> m = new LinkedHashMap<String, Object>();
-        m.put("id", id);
-        m.put("name", label);
-        m.put("label", label);
-        m.put("clientKind", clientKind);
-        m.put("command", cmd);
-        m.put("args", args);
-        m.put("installed", Boolean.valueOf(installed));
-        m.put("description", description);
-        return m;
+    List<Map<String, Object>> listAcpPresets(boolean forceRefresh) {
+        return acpClientDetector.listAcpPresets(forceRefresh);
+    }
+
+    List<Map<String, Object>> listDetectedInstallations(boolean forceRefresh) {
+        return acpClientDetector.listDetectedInstallations(forceRefresh);
+    }
+
+    void enrichOverviewRuntimesAndInstallations(Map<String, Object> overview, List<Map<String, Object>> localInstalls) {
+        acpClientDetector.enrichOverview(overview, localInstalls);
     }
 
     Map<String, Object> createRuntimeInstance(ObjectNode params) {
@@ -2199,17 +2193,44 @@ final class HarnessRuntimeOrchestrator {
         }
         if (RUNTIME_ACP.equals(type)) {
             String cmd = safeTrim(entry.get("command") == null ? null : String.valueOf(entry.get("command")));
+            String nameHint = safeTrim(entry.get("name") == null ? null : String.valueOf(entry.get("name")));
             if (cmd == null) {
                 entry.put("health", "blocked");
                 entry.put("probeMessage", "Missing ACP executable command");
                 return;
             }
-            boolean exists = Files.isExecutable(Paths.get(cmd)) || isCommandOnPath(cmd);
-            entry.put("health", exists ? "ready" : "blocked");
-            entry.put("probeMessage", exists ? ("Executable found: " + cmd) : ("Executable not found in PATH: " + cmd));
+            AcpClientDetector.CommandProbeResult probe = acpClientDetector.probeCommand(cmd, nameHint);
+            if (probe.clientKind != null) {
+                entry.put("clientKind", probe.clientKind);
+            }
+            if (probe.icon != null) {
+                entry.put("icon", probe.icon);
+            }
+            if (!probe.exists) {
+                entry.remove("version");
+                entry.remove("rawVersion");
+                entry.remove("executablePath");
+                entry.put("health", "blocked");
+                entry.put("probeMessage", "Executable not found in PATH: " + cmd);
+                return;
+            }
+            entry.put("executablePath", probe.executablePath);
+            if (probe.version != null) {
+                entry.put("version", probe.version);
+            } else {
+                entry.remove("version");
+            }
+            if (probe.rawVersion != null) {
+                entry.put("rawVersion", probe.rawVersion);
+            }
+            entry.put("health", "ready");
+            entry.put("probeMessage", probe.version != null
+                    ? ("Executable found: " + cmd + " v" + probe.version + " (" + probe.executablePath + ")")
+                    : ("Executable found: " + cmd + " (" + probe.executablePath + ")"));
             return;
         }
         if (RUNTIME_A2A.equals(type)) {
+            entry.put("icon", "a2a");
             String baseUrl = safeTrim(entry.get("baseUrl") == null ? null : String.valueOf(entry.get("baseUrl")));
             if (baseUrl == null) {
                 entry.put("health", "blocked");
@@ -2230,28 +2251,6 @@ final class HarnessRuntimeOrchestrator {
                 entry.put("probeMessage", "A2A probe failed: " + ex.getMessage());
             }
         }
-    }
-
-    private static boolean isCommandOnPath(String command) {
-        String pathEnv = System.getenv("PATH");
-        if (pathEnv == null) {
-            return false;
-        }
-        String[] exts = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win")
-                ? new String[]{"", ".exe", ".cmd", ".bat", ".ps1"}
-                : new String[]{""};
-        for (String dir : pathEnv.split(java.io.File.pathSeparator)) {
-            if (dir == null || dir.trim().isEmpty()) {
-                continue;
-            }
-            for (String ext : exts) {
-                Path candidate = Paths.get(dir.trim(), command + ext);
-                if (Files.isRegularFile(candidate)) {
-                    return true;
-                }
-            }
-        }
-        return false;
     }
 
     // ---- Activity Tracking (Strictly Separated: subagent / team / worker) ----

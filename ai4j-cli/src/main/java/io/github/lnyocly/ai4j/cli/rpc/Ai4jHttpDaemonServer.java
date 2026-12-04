@@ -1180,7 +1180,12 @@ public class Ai4jHttpDaemonServer implements Closeable {
             return;
         }
         if ("GET".equals(method) && "/harness/runtimes".equals(path)) {
-            writeJsonResponse(out, 200, "OK", service.handleRequest("harness.runtime.list", null), origin);
+            ObjectNode params = CliJson.newObject();
+            String refresh = req.query.get("refresh");
+            if ("true".equalsIgnoreCase(refresh) || "1".equals(refresh)) {
+                params.put("refresh", true);
+            }
+            writeJsonResponse(out, 200, "OK", service.handleRequest("harness.runtime.list", params), origin);
             return;
         }
         if ("GET".equals(method) && "/harness/ambient/status".equals(path)) {
@@ -1210,6 +1215,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
         if ("/harness/runtime/create".equals(path)) return "harness.runtime.create";
         if ("/harness/runtime/remove".equals(path)) return "harness.runtime.remove";
         if ("/harness/runtime/probe".equals(path)) return "harness.runtime.probe";
+        if ("/harness/runtime/detect".equals(path)) return "harness.runtime.detect";
         if ("/harness/subagent/run".equals(path)) return "harness.subagent.run";
         if ("/harness/team/run".equals(path)) return "harness.team.run";
         if ("/harness/worker/dispatch".equals(path)) return "harness.worker.dispatch";

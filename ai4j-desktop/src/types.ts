@@ -1023,49 +1023,8 @@ export interface AgentsSnapshot {
   activities: AgentActivityItem[]
 }
 
-export interface RuntimeInstanceItem {
-  id: string
-  name: string
-  runtimeType: "ai4j-sdk" | "acp" | "a2a" | string
-  source?: "ha-cli" | "local" | string
-  builtin?: boolean
-  providerId?: string | null
-  authMode?: string | null
-  authState?: string | null
-  permissionMode?: string | null
-  isolationState?: string | null
-  apiKeyConfigured?: boolean
-  model?: string | null
-  models?: string[]
-  capabilities?: string[]
-  command?: string | null
-  args?: string[]
-  baseUrl?: string | null
-  description?: string
-  health: "ready" | "partial" | "blocked" | string
-  probeMessage?: string
-  agentCardName?: string | null
-  activeSessions?: number
-  totalRuns?: number
-  lastProbeAt?: number
-}
-
-export interface AcpPresetItem {
-  id: string
-  name?: string
-  label?: string
-  clientKind?: string
-  command: string
-  args: string[]
-  installed?: boolean
-  description?: string
-}
-
-export interface DetectedCliInstallation {
-  kindId: string
-  version: string
-  defaultModel?: string
-}
+import type { AcpPresetItem, DetectedCliInstallation, RuntimeInstanceItem } from "./runtimeTypes"
+export type { AcpPresetItem, DetectedCliInstallation, RuntimeInstanceItem }
 
 export interface HarnessPresetItem {
   id: string
