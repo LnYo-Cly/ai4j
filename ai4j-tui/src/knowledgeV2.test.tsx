@@ -13,11 +13,17 @@ import {
   AutoTuneCancelledError,
   HttpKnowledgeV2Client,
   createDemoKnowledgeV2Client,
+  type ApplyTuneRequest,
   type AutoTuneProgressEvent,
   type DistillCommitRequest,
+  type DistillPreviewRequest,
   type KnowledgeV2ApiClient,
 } from "./lib/kbV2Client.js"
-import { extractMcpCopyPayload, type McpCopyTarget } from "./lib/kbV2Commands.js"
+import {
+  extractConversationTurnsForDistill,
+  extractMcpCopyPayload,
+  type McpCopyTarget,
+} from "./lib/kbV2Commands.js"
 import { BUILTIN_THEMES } from "./theme/themes.js"
 
 function makeFakeV2HttpFetch() {
@@ -29,31 +35,13 @@ function makeFakeV2HttpFetch() {
     calls.push({ method, url, headers, body: typeof init?.body === "string" ? init.body : undefined })
 
     if (url.endsWith("/api/knowledge/datasets/kb-1/eval-dataset") && method === "GET") {
-      return new Response(
-        JSON.stringify({ datasetId: "kb-1", name: "KB1 Golden", version: "1.0", cases: [{ caseId: "c1", query: "Q1" }], updatedAt: 100 }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
-      )
+      return new Response(JSON.stringify({ datasetId: "kb-1", name: "KB1 Golden", version: "1.0", cases: [{ caseId: "c1", query: "Q1" }], updatedAt: 100 }), { status: 200, headers: { "Content-Type": "application/json" } })
     }
     if (url.endsWith("/api/knowledge/datasets/kb-1/eval-dataset/generate") && method === "POST") {
-      return new Response(
-        JSON.stringify({
-          datasetId: "kb-1", generatedCount: 2, totalCases: 2, overwritten: false, sampledChunkCount: 2, modelUsed: "gpt-4o",
-          evalDataset: { datasetId: "kb-1", name: "KB1 Golden", version: "1.0", cases: [{ caseId: "c1", query: "Q1" }, { caseId: "c2", query: "Q2" }], updatedAt: 200 },
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
-      )
+      return new Response(JSON.stringify({ datasetId: "kb-1", generatedCount: 2, totalCases: 2, overwritten: false, sampledChunkCount: 2, modelUsed: "gpt-4o", evalDataset: { datasetId: "kb-1", name: "KB1 Golden", version: "1.0", cases: [{ caseId: "c1", query: "Q1" }, { caseId: "c2", query: "Q2" }], updatedAt: 200 } }), { status: 200, headers: { "Content-Type": "application/json" } })
     }
     if (url.endsWith("/api/knowledge/datasets/kb-1/auto-tune/estimate") && method === "POST") {
-      return new Response(
-        JSON.stringify({
-          datasetId: "kb-1", datasetName: "KB1", mode: "FAST_RETRIEVAL", useLlmJudge: false,
-          caseCount: 2, documentCount: 3, variantCount: 4, reindexedVariantCount: 0,
-          estimatedEmbeddingCalls: 4, estimatedLlmCalls: 0, estimatedJudgeCalls: 0,
-          embeddingConfigured: true, rerankerConfigured: false, llmConfigured: true, restrictedToLexicalOnly: false,
-          candidateVariantNames: ["baseline", "fast-top8"], warnings: [],
-        }),
-        { status: 200, headers: { "Content-Type": "application/json" } },
-      )
+      return new Response(JSON.stringify({ datasetId: "kb-1", datasetName: "KB1", mode: "FAST_RETRIEVAL", useLlmJudge: false, caseCount: 2, documentCount: 3, variantCount: 4, reindexedVariantCount: 0, estimatedEmbeddingCalls: 4, estimatedLlmCalls: 0, estimatedJudgeCalls: 0, embeddingConfigured: true, rerankerConfigured: false, llmConfigured: true, restrictedToLexicalOnly: false, candidateVariantNames: ["baseline", "fast-top8"], warnings: [] }), { status: 200, headers: { "Content-Type": "application/json" } })
     }
     if (url.includes("/api/knowledge/datasets/kb-1/auto-tune?stream=true") && method === "POST") {
       const enc = new TextEncoder()
@@ -468,15 +456,7 @@ describe("V2 Slice 4: OpenTUI Knowledge V2 Commands (/kb tune|distill|mcp) & Key
     const cfg = await demoV2.getMcpConfig({ sessionId: "s-light" })
     let mcpClosed = false
     const lightMcp = await testRender(
-      () => (
-        <KnowledgeMcpModal
-          open={true}
-          theme={lightTheme}
-          config={cfg}
-          onCopyTarget={async () => "Copied"}
-          onClose={() => { mcpClosed = true }}
-        />
-      ),
+      () => <KnowledgeMcpModal open={true} theme={lightTheme} config={cfg} onCopyTarget={async () => "Copied"} onClose={() => { mcpClosed = true }} />,
       { width: 80, height: 26 },
     )
     await Bun.sleep(30)
@@ -486,10 +466,7 @@ describe("V2 Slice 4: OpenTUI Knowledge V2 Commands (/kb tune|distill|mcp) & Key
     lightMcp.renderer.destroy()
 
     // Distill modal Esc discard check (zero commits)
-    const preview = await demoV2.previewDistill({
-      datasetId: "project-docs",
-      turns: [{ role: "user", content: "Q" }, { role: "assistant", content: "A" }],
-    })
+    const preview = await demoV2.previewDistill({ datasetId: "project-docs", turns: [{ role: "user", content: "Q" }, { role: "assistant", content: "A" }] })
     let distillCommitted = false
     let distillClosed = false
     const lightDistill = await testRender(
@@ -497,15 +474,7 @@ describe("V2 Slice 4: OpenTUI Knowledge V2 Commands (/kb tune|distill|mcp) & Key
         <KnowledgeDistillModal
           open={true}
           theme={lightTheme}
-          state={{
-            dataset: { id: "project-docs", name: "Architecture Docs", scope: "WORKSPACE", sourceType: "LINKED_FOLDER", dirtyCount: 0, documentCount: 2, chunkCount: 8, vectorCount: 8 },
-            preview,
-            candidates: preview.candidates,
-            selectedIdx: 0,
-            committing: false,
-            statusMsg: null,
-            statusError: false,
-          }}
+          state={{ dataset: { id: "project-docs", name: "Architecture Docs", scope: "WORKSPACE", sourceType: "LINKED_FOLDER", dirtyCount: 0, documentCount: 2, chunkCount: 8, vectorCount: 8 }, preview, candidates: preview.candidates, selectedIdx: 0, committing: false, statusMsg: null, statusError: false }}
           onSelectIdx={() => {}}
           onToggleCandidate={() => {}}
           onEditCandidate={() => {}}
@@ -524,16 +493,99 @@ describe("V2 Slice 4: OpenTUI Knowledge V2 Commands (/kb tune|distill|mcp) & Key
 
     // Zero hardcoded hex colors in all new V2 production files
     const hexRe = /#[0-9a-fA-F]{3,8}\b/
-    for (const rel of [
-      "src/components/KnowledgeTuneModal.tsx",
-      "src/components/KnowledgeDistillModal.tsx",
-      "src/components/KnowledgeMcpModal.tsx",
-      "src/lib/kbV2Client.ts",
-      "src/lib/kbV2Commands.ts",
-      "src/lib/kbV2State.ts",
-    ]) {
-      const text = readFileSync(join(process.cwd(), rel), "utf8")
-      expect(hexRe.test(text)).toBe(false)
+    for (const rel of ["src/components/KnowledgeTuneModal.tsx", "src/components/KnowledgeDistillModal.tsx", "src/components/KnowledgeMcpModal.tsx", "src/lib/kbV2Client.ts", "src/lib/kbV2Commands.ts", "src/lib/kbV2State.ts"]) {
+      expect(hexRe.test(readFileSync(join(process.cwd(), rel), "utf8"))).toBe(false)
     }
+  })
+
+  test("F-01 regression: sequential apply of Variant A then requiresReindex Variant B always calls applyAutoTune(B) before reindex", async () => {
+    const baseKb = createDemoKnowledgeClient()
+    const timeline: string[] = []
+    const appliedReqs: ApplyTuneRequest[] = []
+    const kbClient: KnowledgeApiClient = {
+      ...baseKb,
+      reindexDataset: async (id) => {
+        timeline.push(`reindex:${id}`)
+        return { datasetId: id, documentCount: 12, chunkCount: 94, hasVectors: true, reindexRequired: false }
+      },
+    }
+    const datasets = await kbClient.listDatasets()
+    const baseV2 = createDemoKnowledgeV2Client({ getDatasets: () => datasets, stepDelayMs: 0 })
+    const v2Client: KnowledgeV2ApiClient = {
+      ...baseV2,
+      applyAutoTune: async (id, req) => {
+        timeline.push(`apply:${req.variantName}`)
+        appliedReqs.push(req)
+        return baseV2.applyAutoTune(id, req)
+      },
+    }
+    const { client } = makeFakeAppHarness(kbClient)
+    const setup = await testRender(() => <App client={client} knowledgeV2Client={v2Client} />, { width: 128, height: 36 })
+    await Bun.sleep(50)
+    setup.mockInput.typeText("/kb tune project-docs --deep")
+    await Bun.sleep(20)
+    setup.mockInput.pressEnter()
+    await Bun.sleep(90)
+
+    // Apply Variant A (deep-parent-child-512) via a -> y, then select Variant B (deep-markdown-400) -> a -> y
+    setup.mockInput.pressKey("a")
+    await Bun.sleep(30)
+    setup.mockInput.pressKey("y")
+    await Bun.sleep(70)
+    setup.mockInput.pressKey("j")
+    await Bun.sleep(20)
+    setup.mockInput.pressKey("a")
+    await Bun.sleep(30)
+    setup.mockInput.pressKey("y")
+    await Bun.sleep(70)
+
+    expect(timeline).toEqual(["apply:deep-parent-child-512", "reindex:project-docs", "apply:deep-markdown-400", "reindex:project-docs"])
+    expect(appliedReqs[1]?.profile?.chunker).toBe("MARKDOWN_STRUCTURE")
+    expect(appliedReqs[1]?.profile?.chunkSize).toBe(400)
+    setup.renderer.destroy()
+  })
+
+  test("F-02 regression: /kb distill --last N pairs completed Q&A exchanges before slicing and ignores trailing unanswered user turns", async () => {
+    const kbClient = createDemoKnowledgeClient()
+    const datasets = await kbClient.listDatasets()
+    const mount = await kbClient.getSessionMount("s1")
+    const baseV2 = createDemoKnowledgeV2Client({ getDatasets: () => datasets, stepDelayMs: 0 })
+    const previewReqs: DistillPreviewRequest[] = []
+    const v2Client: KnowledgeV2ApiClient = {
+      ...baseV2,
+      previewDistill: async (req) => {
+        previewReqs.push(req)
+        return baseV2.previewDistill(req)
+      },
+    }
+
+    const res = await executeKbCommand(parseKbCommand("/kb distill --last 1 --dataset project-docs")!, {
+      client: kbClient, workspacePath: process.cwd(), sessionId: "s1", datasets, mount,
+      v2: {
+        v2Client,
+        turns: [
+          { id: "u1", role: "user", timestamp: "10:00", text: "Q1" },
+          { id: "a1", role: "assistant", timestamp: "10:01", text: "A1" },
+          { id: "u2", role: "user", timestamp: "10:02", text: "Q2 unanswered" },
+        ],
+      },
+    })
+    expect(res.ok).toBe(true)
+    expect(previewReqs.length).toBe(1)
+    expect(previewReqs[0].turns?.map((t) => `${t.role}:${t.content}`)).toEqual(["user:Q1", "assistant:A1"])
+    expect(res.v2?.openDistill?.preview.analyzedTurnCount).toBe(1)
+    expect(res.v2?.openDistill?.preview.candidates[0].question).toBe("Q1")
+    expect(res.v2?.openDistill?.preview.candidates[0].canonicalAnswer).toBe("A1")
+
+    const multi = extractConversationTurnsForDistill([
+      { id: "a0", role: "assistant", timestamp: "09:59", text: "orphan" },
+      { id: "u1", role: "user", timestamp: "10:00", text: "Q1" },
+      { id: "a1", role: "assistant", timestamp: "10:01", text: "A1a" },
+      { id: "a2", role: "assistant", timestamp: "10:02", text: "A1b" },
+      { id: "u2", role: "user", timestamp: "10:03", text: "Q2" },
+      { id: "a3", role: "assistant", timestamp: "10:04", text: "A2" },
+      { id: "u3", role: "user", timestamp: "10:05", text: "Q3 unanswered" },
+    ], 1)
+    expect(multi.map((t) => `${t.role}:${t.content}`)).toEqual(["user:Q2", "assistant:A2"])
   })
 })

@@ -2,6 +2,7 @@ import type { KnowledgeDatasetView, RagPipelineProfile } from "../client/knowled
 import { isDatasetReadOnly } from "./kbFormat.js"
 import {
   AutoTuneCancelledError,
+  pairDistillExchanges,
   type ApplyTuneRequest,
   type ApplyTuneResponse,
   type AutoTuneEstimate,
@@ -367,10 +368,13 @@ export function createDemoKnowledgeV2Client(opts: DemoKnowledgeV2Options = {}): 
       const ds = assertLocalWritable(req.datasetId, "Knowledge distillation")
       const turns = req.turns ?? []
       if (turns.length === 0) throw new Error("No conversation turns found to distill.")
-      const firstUser = turns.find((t) => t.role === "user")?.content ?? "How should RAG retrieval be tuned?"
-      const firstAsst =
-        turns.find((t) => t.role === "assistant")?.content ??
-        "Use hybrid retrieval with shadow atomic reindex for chunker updates."
+      const exchanges = pairDistillExchanges(turns, req.lastNTurns)
+      if (exchanges.length === 0) {
+        throw new Error("No valid user/assistant Q&A exchanges found in the selected turns.")
+      }
+      const primary = exchanges[0]
+      const firstUser = primary.user.content
+      const firstAsst = primary.assistants.map((a) => a.content).join("\n\n")
 
       const candidates: DistillCandidateView[] = [
         {
@@ -431,7 +435,7 @@ export function createDemoKnowledgeV2Client(opts: DemoKnowledgeV2Options = {}): 
         sessionId: req.sessionId ?? "demo-session",
         datasetId: req.datasetId,
         datasetName: ds?.name ?? req.datasetId,
-        analyzedTurnCount: Math.max(1, Math.floor(turns.length / 2)),
+        analyzedTurnCount: exchanges.length,
         usedLlm: false,
         modelUsed: null,
         candidates,

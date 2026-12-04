@@ -2,12 +2,13 @@ import type { KnowledgeDatasetView, KnowledgeSessionMount } from "../client/know
 import type { ChatTurn } from "../data/demoSession.js"
 import { copyTextToClipboard, type CopyClipboardResult } from "../utils/clipboard.js"
 import { isDatasetReadOnly, resolveDatasetByRef } from "./kbFormat.js"
-import type {
-  DistillConversationTurn,
-  DistillPreviewResponse,
-  KnowledgeV2ApiClient,
-  McpConfigPayload,
-  TuneMode,
+import {
+  pairDistillExchanges,
+  type DistillConversationTurn,
+  type DistillPreviewResponse,
+  type KnowledgeV2ApiClient,
+  type McpConfigPayload,
+  type TuneMode,
 } from "./kbV2Client.js"
 
 export type McpCopyTarget = "http" | "stdio" | "claude" | "codex" | "cursor"
@@ -199,29 +200,20 @@ export function extractConversationTurnsForDistill(
   turns: ReadonlyArray<ChatTurn>,
   lastNTurns?: number,
 ): DistillConversationTurn[] {
-  const cleaned: DistillConversationTurn[] = []
+  const normalized: DistillConversationTurn[] = []
   for (const t of turns) {
     if (!t || (t.role !== "user" && t.role !== "assistant")) continue
     const text = typeof t.text === "string" ? t.text.trim() : ""
     if (!text) continue
-    cleaned.push({ role: t.role, content: text, timestamp: t.timestamp })
+    normalized.push({ role: t.role, content: text, timestamp: t.timestamp })
   }
-  // Verify at least one valid user -> assistant Q&A exchange exists
-  let seenUser = false
-  let exchangeCount = 0
-  for (const item of cleaned) {
-    if (item.role === "user") {
-      seenUser = true
-    } else if (item.role === "assistant" && seenUser) {
-      exchangeCount++
-      seenUser = false
-    }
+  const exchanges = pairDistillExchanges(normalized, lastNTurns)
+  if (exchanges.length === 0) return []
+  const flattened: DistillConversationTurn[] = []
+  for (const ex of exchanges) {
+    flattened.push(ex.user, ...ex.assistants)
   }
-  if (exchangeCount === 0) return []
-  if (lastNTurns && lastNTurns > 0 && cleaned.length > lastNTurns * 2) {
-    return cleaned.slice(-lastNTurns * 2)
-  }
-  return cleaned
+  return flattened
 }
 
 export function extractMcpCopyPayload(

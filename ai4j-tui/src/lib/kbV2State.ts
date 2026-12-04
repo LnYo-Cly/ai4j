@@ -44,6 +44,7 @@ export interface TuneModalState {
   report: AutoTuneReport | null
   selectedVariantIdx: number
   pendingApplyVariant: VariantOutcome | null
+  pendingApplySaved: boolean
   applyResult: ApplyTuneResponse | null
   statusMsg: string | null
   statusError: boolean
@@ -93,6 +94,8 @@ export function createTuiKnowledgeV2Controller(deps: CreateKnowledgeV2Controller
 
   const [tuneOpen, setTuneOpen] = createSignal(false)
   const [tuneState, setTuneState] = createSignal<TuneModalState | null>(null)
+  const patchTune = (patch: Partial<TuneModalState>) =>
+    setTuneState((prev) => (prev ? { ...prev, ...patch } : prev))
   const [distillOpen, setDistillOpen] = createSignal(false)
   const [distillState, setDistillState] = createSignal<DistillModalState | null>(null)
   const [mcpOpen, setMcpOpen] = createSignal(false)
@@ -139,6 +142,7 @@ export function createTuiKnowledgeV2Controller(deps: CreateKnowledgeV2Controller
       report: null,
       selectedVariantIdx: 0,
       pendingApplyVariant: null,
+      pendingApplySaved: false,
       applyResult: null,
       statusMsg: `Loading eval dataset & cost estimate (${mode})...`,
       statusError: false,
@@ -293,55 +297,56 @@ export function createTuiKnowledgeV2Controller(deps: CreateKnowledgeV2Controller
       variant.requiresReindex || (variant.recommended && st.report.reindexRequired),
     )
     if (needsReindex && st.phase !== "confirm_reindex") {
-      setTuneState((prev) =>
-        prev
-          ? {
-              ...prev,
-              phase: "confirm_reindex",
-              pendingApplyVariant: variant,
-              statusMsg: `Variant "${variant.label}" changes chunking/ingestion and requires shadow reindex. Press y/Enter to confirm, n/Esc to back.`,
-              statusError: false,
-            }
-          : prev,
-      )
+      patchTune({
+        phase: "confirm_reindex",
+        pendingApplyVariant: variant,
+        pendingApplySaved: false,
+        applyResult: null,
+        statusMsg: `Variant "${variant.label}" changes chunking/ingestion and requires shadow reindex. Press y/Enter to confirm, n/Esc to back.`,
+        statusError: false,
+      })
       return
     }
 
-    setTuneState((prev) =>
-      prev ? { ...prev, phase: "applying", statusMsg: `Applying ${variant.label}...`, statusError: false } : prev,
-    )
+    patchTune({
+      phase: "applying",
+      pendingApplyVariant: null,
+      pendingApplySaved: false,
+      applyResult: null,
+      statusMsg: `Applying ${variant.label}...`,
+      statusError: false,
+    })
     try {
       const res = await getV2Client().applyAutoTune(st.dataset.id, {
         profile: variant.profile,
         variantName: variant.variantName,
       })
       if (res.reindexRequired && !needsReindex) {
-        setTuneState((prev) =>
-          prev
-            ? {
-                ...prev,
-                phase: "confirm_reindex",
-                pendingApplyVariant: variant,
-                applyResult: res,
-                statusMsg: "Profile saved; shadow reindex required. Press y/Enter to start shadow reindex or n/Esc to skip.",
-                statusError: false,
-              }
-            : prev,
-        )
+        patchTune({
+          phase: "confirm_reindex",
+          pendingApplyVariant: variant,
+          pendingApplySaved: true,
+          applyResult: res,
+          statusMsg: "Profile saved; shadow reindex required. Press y/Enter to start shadow reindex or n/Esc to skip.",
+          statusError: false,
+        })
         return
       }
       await deps.refreshDatasets()
       const msg = res.message || `Hot-applied ${variant.label} with zero reindex`
-      setTuneState((prev) =>
-        prev ? { ...prev, phase: "report", applyResult: res, statusMsg: msg, statusError: false } : prev,
-      )
+      patchTune({
+        phase: "report",
+        pendingApplyVariant: null,
+        pendingApplySaved: false,
+        applyResult: res,
+        statusMsg: msg,
+        statusError: false,
+      })
       deps.setLastNotice(msg)
       deps.showToast(msg, "success", 4200)
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
-      setTuneState((prev) =>
-        prev ? { ...prev, phase: "report", statusMsg: msg, statusError: true } : prev,
-      )
+      patchTune({ phase: "report", pendingApplyVariant: null, pendingApplySaved: false, applyResult: null, statusMsg: msg, statusError: true })
       deps.showToast(msg, "error", 4800)
     }
   }
@@ -350,19 +355,11 @@ export function createTuiKnowledgeV2Controller(deps: CreateKnowledgeV2Controller
     const st = tuneState()
     if (!st || st.phase !== "confirm_reindex") return
     const variant = st.pendingApplyVariant ?? st.report?.variants[st.selectedVariantIdx]
-    setTuneState((prev) =>
-      prev
-        ? {
-            ...prev,
-            phase: "applying",
-            statusMsg: `Applying ${variant?.label ?? "profile"} & running shadow reindex...`,
-            statusError: false,
-          }
-        : prev,
-    )
+    const alreadySaved = st.pendingApplySaved && Boolean(st.applyResult)
+    patchTune({ phase: "applying", statusMsg: `Applying ${variant?.label ?? "profile"} & running shadow reindex...`, statusError: false })
     try {
-      let applyRes = st.applyResult
-      if (!applyRes && variant) {
+      let applyRes = alreadySaved ? st.applyResult : null
+      if (!alreadySaved && variant) {
         applyRes = await getV2Client().applyAutoTune(st.dataset.id, {
           profile: variant.profile,
           variantName: variant.variantName,
@@ -371,35 +368,26 @@ export function createTuiKnowledgeV2Controller(deps: CreateKnowledgeV2Controller
       await deps.reindexDataset(st.dataset.id)
       await deps.refreshDatasets()
       const msg = `Applied ${variant?.label ?? "recommended profile"} & completed shadow reindex`
-      setTuneState((prev) =>
-        prev
-          ? {
-              ...prev,
-              phase: "report",
-              pendingApplyVariant: null,
-              applyResult: applyRes,
-              statusMsg: msg,
-              statusError: false,
-            }
-          : prev,
-      )
+      patchTune({ phase: "report", pendingApplyVariant: null, pendingApplySaved: false, applyResult: applyRes, statusMsg: msg, statusError: false })
       deps.setLastNotice(msg)
       deps.showToast(msg, "success", 4500)
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
-      setTuneState((prev) =>
-        prev ? { ...prev, phase: "report", pendingApplyVariant: null, statusMsg: msg, statusError: true } : prev,
-      )
+      patchTune({ phase: "report", pendingApplyVariant: null, pendingApplySaved: false, applyResult: null, statusMsg: msg, statusError: true })
       deps.showToast(msg, "error", 4800)
     }
   }
 
   const cancelReindexConfirm = () => {
-    setTuneState((prev) =>
-      prev && prev.phase === "confirm_reindex"
-        ? { ...prev, phase: "report", pendingApplyVariant: null, statusMsg: "Cancelled reindex confirmation", statusError: false }
-        : prev,
-    )
+    if (tuneState()?.phase !== "confirm_reindex") return
+    patchTune({
+      phase: "report",
+      pendingApplyVariant: null,
+      pendingApplySaved: false,
+      applyResult: null,
+      statusMsg: "Cancelled reindex confirmation",
+      statusError: false,
+    })
   }
 
   // --- Distill Modal State ---

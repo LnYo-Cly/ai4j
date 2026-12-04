@@ -319,3 +319,40 @@ export class AutoTuneCancelledError extends Error {
     this.name = "AutoTuneCancelledError"
   }
 }
+
+export interface PairedDistillExchange {
+  user: DistillConversationTurn
+  assistants: DistillConversationTurn[]
+}
+
+export function pairDistillExchanges(
+  turns: ReadonlyArray<DistillConversationTurn>,
+  lastNTurns?: number,
+): PairedDistillExchange[] {
+  const exchanges: PairedDistillExchange[] = []
+  let pendingUser: DistillConversationTurn | null = null
+  let pendingAssistants: DistillConversationTurn[] = []
+
+  for (const item of turns) {
+    if (!item) continue
+    const text = typeof item.content === "string" ? item.content.trim() : ""
+    if (!text) continue
+    const role = typeof item.role === "string" ? item.role.trim().toLowerCase() : ""
+    if (role === "user") {
+      if (pendingUser && pendingAssistants.length > 0) {
+        exchanges.push({ user: pendingUser, assistants: pendingAssistants })
+        pendingAssistants = []
+      }
+      pendingUser = { role: "user", content: text, timestamp: item.timestamp }
+    } else if (role === "assistant" && pendingUser) {
+      pendingAssistants.push({ role: "assistant", content: text, timestamp: item.timestamp })
+    }
+  }
+  if (pendingUser && pendingAssistants.length > 0) {
+    exchanges.push({ user: pendingUser, assistants: pendingAssistants })
+  }
+  if (lastNTurns && lastNTurns > 0 && exchanges.length > lastNTurns) {
+    return exchanges.slice(-lastNTurns)
+  }
+  return exchanges
+}
