@@ -48,6 +48,7 @@ export interface CommandPaletteModalProps {
   onCompact: () => void
   onUndo: () => void
   onExportMarkdown: () => void
+  onOpenDistillKnowledge?: () => void
   onToggleTheme: () => void
   onToggleSidebar: () => void
   onToggleRightDock: () => void
@@ -129,6 +130,7 @@ export function CommandPaletteModal({
   onCompact,
   onUndo,
   onExportMarkdown,
+  onOpenDistillKnowledge,
   onToggleTheme,
   onToggleSidebar,
   onToggleRightDock,
@@ -210,6 +212,7 @@ export function CommandPaletteModal({
         icon: <Download className="h-4 w-4 text-emerald-500" />,
         run: onExportMarkdown,
       },
+      ...(onOpenDistillKnowledge ? [{ id: "quick:distill-kb", group: "quick" as const, title: t("knowledgeV2.palette.distillTitle"), subtitle: t("knowledgeV2.palette.distillSubtitle"), keywords: "distill knowledge card kb 提炼 沉淀 知识 卡片", icon: <Sparkles className="h-4 w-4 text-blue-500" />, run: onOpenDistillKnowledge }] : []),
       {
         id: "quick:theme",
         group: "quick",
@@ -423,6 +426,7 @@ export function CommandPaletteModal({
     onChangeMode,
     onCompact,
     onExportMarkdown,
+    onOpenDistillKnowledge,
     onNavigate,
     onNewSession,
     onOpenPreview,
