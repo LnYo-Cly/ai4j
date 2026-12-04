@@ -178,6 +178,9 @@ import {
 const CreateWorkspaceModal = lazy(() =>
   import("@/components/CreateWorkspaceModal").then((m) => ({ default: m.CreateWorkspaceModal })),
 )
+const EditWorkspaceModal = lazy(() =>
+  import("@/components/modals/EditWorkspaceModal").then((m) => ({ default: m.EditWorkspaceModal })),
+)
 import { useAppearance } from "@/hooks/useAppearance"
 import { useKnowledgeState } from "@/hooks/useKnowledgeState"
 import { KnowledgeMentionPopup } from "@/components/workbench/KnowledgeMentionPopup"
@@ -231,7 +234,9 @@ import type {
   DeliverableItem,
   ExternalAppTarget,
   FileReadResult,
+  FileSearchItem,
   HarnessOverview,
+  WorkspaceFolderItem,
   InterruptedTurnInfo,
   JobsSnapshot,
   MarketplaceItem,
@@ -346,6 +351,8 @@ export default function App() {
   const liveStatusSeqRef = useRef<number>(0)
   const [activeWorkspacePath, setActiveWorkspacePath] = useState<string | null>(() => client.getWorkspace())
   const [workspaceName, setWorkspaceName] = useState("默认工作区")
+  const [activeWorkspaceAdditionalFolders, setActiveWorkspaceAdditionalFolders] = useState<WorkspaceFolderItem[]>([])
+  const [editingWorkspace, setEditingWorkspace] = useState<SessionSnapshot | null>(null)
   const [workspaces, setWorkspaces] = useState<SessionSnapshot[]>([])
   const [sessions, setSessions] = useState<SessionListItem[]>([])
   const [sessionsLoading, setSessionsLoading] = useState(false)
@@ -608,7 +615,7 @@ export default function App() {
   const [modeSwitching, setModeSwitching] = useState(false)
   const [effortMenuOpen, setEffortMenuOpen] = useState(false)
   const [filesDrawerOpen, setFilesDrawerOpen] = useState(false)
-  const [atFiles, setAtFiles] = useState<Array<{ path: string; size: number }>>([])
+  const [atFiles, setAtFiles] = useState<FileSearchItem[]>([])
   const [atLoading, setAtLoading] = useState(false)
   const [popupIndex, setPopupIndex] = useState(0)
 
@@ -955,6 +962,7 @@ export default function App() {
   const applySnapshot = useCallback((snap: SessionSnapshot, options?: { syncBusy?: boolean }) => {
     if (snap.workspace) setActiveWorkspacePath(snap.workspace)
     if (snap.workspaceName) setWorkspaceName(snap.workspaceName)
+    setActiveWorkspaceAdditionalFolders(snap.additionalFolders ?? [])
     const nextSid = resolveSnapshotSessionId(snap, activeSessionIdRef.current)
     activeSessionIdRef.current = nextSid
     setActiveSessionId(nextSid)
@@ -4595,6 +4603,10 @@ export default function App() {
         if (isMobileViewport) setMobileDrawerOpen(false)
         setCreateWorkspaceOpen(true)
       }}
+      onEditWorkspace={(ws) => {
+        if (isMobileViewport) setMobileDrawerOpen(false)
+        setEditingWorkspace(ws)
+      }}
       onRemoveWorkspace={async (wsPath) => {
         try {
           const list = await client.removeWorkspace(wsPath)
@@ -5324,6 +5336,8 @@ export default function App() {
             previewFile={previewFile}
             modifiedFiles={files}
             workspaceName={workspaceName}
+            workspacePath={activeWorkspacePath}
+            additionalFolders={activeWorkspaceAdditionalFolders}
             openFileTabs={openFileTabs}
             sessionFileDiffs={sessionFileDiffs}
             onOpenFile={(p, opts) => void handleOpenWorkspaceFile(p, opts)}
@@ -5460,6 +5474,40 @@ export default function App() {
               showToast("工作区已创建并切换")
               if (createdPath) {
                 void handleSwitchWorkspace(createdPath)
+              }
+            }}
+          />
+        </Suspense>
+      )}
+
+      {editingWorkspace && (
+        <Suspense fallback={null}>
+          <EditWorkspaceModal
+            workspace={editingWorkspace}
+            client={client}
+            onClose={() => setEditingWorkspace(null)}
+            onSaved={(res, previousPath) => {
+              setWorkspaces(res.workspaces ?? [])
+              const updated = res.workspace
+              const currentKey = (activeWorkspacePath || "").replace(/\\/g, "/").toLowerCase()
+              const prevKey = previousPath.replace(/\\/g, "/").toLowerCase()
+              if (updated && currentKey && currentKey === prevKey) {
+                if (updated.path.replace(/\\/g, "/").toLowerCase() !== prevKey) {
+                  void handleSwitchWorkspace(updated.path)
+                } else {
+                  setWorkspaceName(updated.name)
+                  setActiveWorkspaceAdditionalFolders(updated.additionalFolders ?? [])
+                }
+              }
+              showToast(t("workspaceFolders.saveSuccess"))
+            }}
+            onRemoveWorkspace={async (wsPath) => {
+              const list = await client.removeWorkspace(wsPath)
+              setWorkspaces(list)
+              showToast("已移除工作区")
+              const currentKey = (activeWorkspacePath || "").replace(/\\/g, "/").toLowerCase()
+              if (currentKey === wsPath.replace(/\\/g, "/").toLowerCase() && list.length > 0 && list[0].workspace) {
+                void handleSwitchWorkspace(list[0].workspace)
               }
             }}
           />

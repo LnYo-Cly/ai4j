@@ -12,8 +12,7 @@ import type {
   DoctorReportResponse,
   DocumentPreviewPayload,
   ExternalAppTarget,
-  FileReadResult,
-  FileTreeEntry,
+  FileReadResult, FileSearchItem, FileTreeEntry, WorkspaceFolderItem,
   FsBrowseResult,
   HarnessBlockerExplanation,
   HarnessOverview,
@@ -274,8 +273,13 @@ export class DesktopDaemonClient {
     return res.workspaces ?? []
   }
 
-  async addWorkspace(path: string, name?: string): Promise<WorkspaceCreateResponse> {
-    return this.request<WorkspaceCreateResponse>("POST", "/workspaces/add", name ? { path, name } : { path })
+  async addWorkspace(path: string, name?: string, additionalFolders?: WorkspaceFolderItem[]): Promise<WorkspaceCreateResponse> {
+    const body: Record<string, unknown> = { path, ...(name ? { name } : {}), ...(additionalFolders?.length ? { additionalFolders } : {}) }
+    return this.request<WorkspaceCreateResponse>("POST", "/workspaces/add", body)
+  }
+
+  updateWorkspace(payload: { path: string; name?: string; primaryPath?: string; additionalFolders?: WorkspaceFolderItem[] }): Promise<WorkspaceCreateResponse> {
+    return this.request<WorkspaceCreateResponse>("POST", "/workspaces/update", payload)
   }
 
   async removeWorkspace(path: string): Promise<SessionSnapshot[]> {
@@ -284,31 +288,18 @@ export class DesktopDaemonClient {
   }
 
   browseDirectory(path?: string): Promise<FsBrowseResult> {
-    const qs = path ? `?path=${encodeURIComponent(path)}` : ""
-    return this.request<FsBrowseResult>("GET", `/fs/browse${qs}`)
+    return this.request<FsBrowseResult>("GET", `/fs/browse${path ? `?path=${encodeURIComponent(path)}` : ""}`)
   }
 
   createDirectory(parentPath: string, name: string): Promise<{ path: string; name: string }> {
     return this.request("POST", "/fs/mkdir", { parentPath, name })
   }
 
-  cloneWorkspace(payload: {
-    repoUrl: string
-    branch?: string
-    name?: string
-    targetDir?: string
-    shallow?: boolean
-    token?: string
-  }): Promise<WorkspaceCreateResponse> {
+  cloneWorkspace(payload: { repoUrl: string; branch?: string; name?: string; targetDir?: string; shallow?: boolean; token?: string }): Promise<WorkspaceCreateResponse> {
     return this.request<WorkspaceCreateResponse>("POST", "/workspaces/clone", payload)
   }
 
-  importCloudWorkspace(payload: {
-    provider: "gdrive" | "onedrive" | "dropbox" | "url"
-    url: string
-    name?: string
-    targetDir?: string
-  }): Promise<WorkspaceCreateResponse> {
+  importCloudWorkspace(payload: { provider: "gdrive" | "onedrive" | "dropbox" | "url"; url: string; name?: string; targetDir?: string }): Promise<WorkspaceCreateResponse> {
     return this.request<WorkspaceCreateResponse>("POST", "/workspaces/cloud", payload)
   }
 
@@ -549,14 +540,11 @@ export class DesktopDaemonClient {
     return this.request("POST", "/session/compact", trimmed ? { instructions: trimmed } : {})
   }
 
-  async searchFiles(query: string, limit = 12): Promise<Array<{ path: string; size: number }>> {
+  async searchFiles(query: string, limit = 12): Promise<FileSearchItem[]> {
     const params = new URLSearchParams()
     if (query) params.set("q", query)
     params.set("limit", String(limit))
-    const res = await this.request<{ files?: Array<{ path: string; size: number }> }>(
-      "GET",
-      `/files/search?${params.toString()}`,
-    )
+    const res = await this.request<{ files?: FileSearchItem[] }>("GET", `/files/search?${params.toString()}`)
     return res.files ?? []
   }
 
@@ -604,9 +592,10 @@ export class DesktopDaemonClient {
     return this.request("POST", "/session/queue/steer", { id })
   }
 
-  async listFileTree(dir = ""): Promise<{ dir: string; entries: FileTreeEntry[] }> {
+  async listFileTree(dir = "", root?: string): Promise<{ dir: string; root?: string; entries: FileTreeEntry[] }> {
     const params = new URLSearchParams()
     if (dir) params.set("dir", dir)
+    if (root) params.set("root", root)
     const qs = params.toString()
     return this.request("GET", `/files/tree${qs ? `?${qs}` : ""}`)
   }

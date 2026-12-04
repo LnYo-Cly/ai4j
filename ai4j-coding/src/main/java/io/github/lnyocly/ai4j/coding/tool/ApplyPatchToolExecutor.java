@@ -380,6 +380,9 @@ public class ApplyPatchToolExecutor implements ToolExecutor {
         if (resolved.equals(root)) {
             return ".";
         }
+        if (!resolved.startsWith(root)) {
+            return resolved.toString().replace('\\', '/');
+        }
         return root.relativize(resolved).toString().replace('\\', '/');
     }
 

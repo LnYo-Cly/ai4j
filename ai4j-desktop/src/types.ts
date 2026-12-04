@@ -242,6 +242,22 @@ export interface FileTreeEntry {
   path: string
   isDir: boolean
   size: number
+  rootPath?: string
+}
+
+export interface FileSearchItem {
+  path: string
+  size: number
+  displayPath?: string
+  rootName?: string
+  rootPath?: string
+  writable?: boolean
+}
+
+export interface WorkspaceFolderItem {
+  path: string
+  alias?: string
+  writable?: boolean
 }
 
 export interface FileReadResult {
@@ -581,6 +597,7 @@ export interface WorkspaceCreateResponse {
     branch?: string
     fileCount?: number
     ssh?: WorkspaceSshConfig
+    additionalFolders?: WorkspaceFolderItem[]
   }
   workspaces: SessionSnapshot[]
 }
@@ -589,6 +606,7 @@ export interface SessionSnapshot {
   sessionId?: string | null
   workspace: string
   workspaceName: string
+  additionalFolders?: WorkspaceFolderItem[]
   kind?: WorkspaceKind
   sourceType?: WorkspaceSourceType
   sourceUrl?: string

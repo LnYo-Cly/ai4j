@@ -712,7 +712,7 @@ export function FileMentionPopup({
   onPick,
 }: {
   token: string
-  files: Array<{ path: string; size: number }>
+  files: Array<{ path: string; size: number; displayPath?: string; rootName?: string; writable?: boolean }>
   mcpResources?: Array<{ name: string; description: string }>
   loading: boolean
   activeIndex: number
@@ -755,9 +755,9 @@ export function FileMentionPopup({
                   </div>
                 )}
                 {files.map((f, idx) => {
-                  const norm = f.path.replace(/\\/g, "/")
-                  const parts = norm.split("/")
-                  const basename = parts.pop() || norm
+                  const shown = (f.displayPath || f.path).replace(/\\/g, "/")
+                  const parts = shown.split("/")
+                  const basename = parts.pop() || shown
                   const dir = parts.join("/")
                   const isSelected = idx === activeIndex
                   return (
@@ -769,20 +769,13 @@ export function FileMentionPopup({
                       onClick={() => onPick(f.path)}
                       className={cn(
                         "flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-left transition-colors cursor-pointer",
-                        isSelected
-                          ? "bg-blue-50 text-blue-700 dark:bg-blue-500/16 dark:text-blue-300"
-                          : "text-zinc-700 hover:bg-zinc-100/80 dark:text-zinc-300 dark:hover:bg-zinc-800/70",
+                        isSelected ? "bg-blue-50 text-blue-700 dark:bg-blue-500/16 dark:text-blue-300" : "text-zinc-700 hover:bg-zinc-100/80 dark:text-zinc-300 dark:hover:bg-zinc-800/70",
                       )}
                     >
                       <WorkspaceFileIcon fileName={basename} className="h-4 w-4 shrink-0" />
-                      <span className="shrink-0 text-[12.5px] font-medium">
-                        <HighlightText text={basename} query={token} />
-                      </span>
-                      {dir && (
-                        <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-zinc-400">
-                          <HighlightText text={dir} query={token} />
-                        </span>
-                      )}
+                      <span className="shrink-0 text-[12.5px] font-medium"><HighlightText text={basename} query={token} /></span>
+                      {dir && <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-zinc-400"><HighlightText text={dir} query={token} /></span>}
+                      {f.rootName && <span className="shrink-0 rounded bg-zinc-200/75 px-1.5 py-0.5 text-[10px] font-medium text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">{f.rootName}</span>}
                     </button>
                   )
                 })}

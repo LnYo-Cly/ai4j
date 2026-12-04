@@ -4,9 +4,11 @@ import io.github.lnyocly.ai4j.coding.skill.CodingSkillDescriptor;
 import io.github.lnyocly.ai4j.coding.shell.ShellCommandSupport;
 import io.github.lnyocly.ai4j.coding.workspace.AgentsMdStore;
 import io.github.lnyocly.ai4j.coding.workspace.WorkspaceContext;
+import io.github.lnyocly.ai4j.coding.workspace.WorkspaceFolder;
 import io.github.lnyocly.ai4j.skill.SkillDescriptor;
 import io.github.lnyocly.ai4j.skill.Skills;
 
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
@@ -48,6 +50,22 @@ public final class CodingContextPromptAssembler {
         builder.append("Workspace root: ").append(workspaceContext.getRoot().toString()).append("\n");
         if (!isBlank(workspaceContext.getDescription())) {
             builder.append("Workspace description: ").append(workspaceContext.getDescription()).append("\n");
+        }
+        List<WorkspaceFolder> additionalFolders = workspaceContext.getAdditionalFolders();
+        if (additionalFolders != null && !additionalFolders.isEmpty()) {
+            builder.append("Additional workspace folders:\n");
+            for (WorkspaceFolder folder : additionalFolders) {
+                Path folderPath = folder == null ? null : folder.resolvePath();
+                if (folderPath == null) {
+                    continue;
+                }
+                builder.append("- ")
+                        .append(folder.displayName())
+                        .append(": ")
+                        .append(folderPath.toString())
+                        .append(folder.isWritable() ? " [read-write]\n" : " [read-only reference]\n");
+            }
+            builder.append("Use absolute paths when inspecting, searching, or (where read-write) editing files inside additional folders.\n");
         }
         if (!workspaceContext.isAllowOutsideWorkspace()) {
             builder.append("Do not rely on files outside the workspace root unless the user explicitly allows it.\n");

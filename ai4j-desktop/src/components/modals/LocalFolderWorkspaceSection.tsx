@@ -10,8 +10,10 @@ import {
   Loader2,
   RefreshCw,
 } from "lucide-react"
+import { useTranslation } from "react-i18next"
+import { WorkspaceFolderListEditor } from "@/components/modals/WorkspaceFolderListEditor"
 import { inferFolderDisplayName } from "@/lib/nativeDialog"
-import type { FsBrowseResult } from "@/types"
+import type { FsBrowseResult, WorkspaceFolderItem } from "@/types"
 
 export interface LocalFolderWorkspaceSectionProps {
   nativeAvailable: boolean
@@ -19,6 +21,13 @@ export interface LocalFolderWorkspaceSectionProps {
   onToggleManualBrowser: (useManual: boolean) => void
   pathInput: string
   onPathInputChange: (next: string) => void
+  additionalFolders: WorkspaceFolderItem[]
+  onPickNativeAddFolder: () => void
+  onAddManualFolderPath: (rawPath: string) => void
+  onRemovePrimaryFolder: () => void
+  onRemoveAdditionalFolder: (path: string) => void
+  onToggleAdditionalWritable: (path: string) => void
+  onPromotePrimaryFolder: (path: string) => void
   localDisplayName: string
   onLocalDisplayNameChange: (next: string) => void
   pickingNative: boolean
@@ -42,6 +51,13 @@ export const LocalFolderWorkspaceSection: React.FC<LocalFolderWorkspaceSectionPr
   onToggleManualBrowser,
   pathInput,
   onPathInputChange,
+  additionalFolders,
+  onPickNativeAddFolder,
+  onAddManualFolderPath,
+  onRemovePrimaryFolder,
+  onRemoveAdditionalFolder,
+  onToggleAdditionalWritable,
+  onPromotePrimaryFolder,
   localDisplayName,
   onLocalDisplayNameChange,
   pickingNative,
@@ -58,6 +74,7 @@ export const LocalFolderWorkspaceSection: React.FC<LocalFolderWorkspaceSectionPr
   onLoadDirectory,
   onCreateLocalFolder,
 }) => {
+  const { t } = useTranslation()
   const trimmedPath = pathInput.trim()
   const inferredName = inferFolderDisplayName(trimmedPath)
   const isCurrentActiveSelected = Boolean(currentWorkspace && trimmedPath && trimmedPath === currentWorkspace)
@@ -66,43 +83,46 @@ export const LocalFolderWorkspaceSection: React.FC<LocalFolderWorkspaceSectionPr
     return (
       <div className="space-y-3">
         {trimmedPath ? (
-          <div className="flex items-center justify-between gap-3 rounded-xl border border-blue-500/35 bg-blue-50/45 px-4 py-3.5 dark:border-blue-500/30 dark:bg-blue-500/10">
-            <div className="flex min-w-0 items-center gap-3">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-500/12 text-blue-600 dark:bg-blue-500/20 dark:text-blue-400">
-                <FolderOpen className="h-5 w-5" />
-              </div>
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <span className="truncate text-[13.5px] font-semibold text-zinc-900 dark:text-zinc-100">
-                    {inferredName}
+          <div className="space-y-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-[12px] font-medium text-zinc-700 dark:text-zinc-300">
+                <span>{t("workspaceFolders.selectFoldersLabel")}</span>
+                {isCurrentActiveSelected && (
+                  <span className="shrink-0 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
+                    当前
                   </span>
-                  {isCurrentActiveSelected && (
-                    <span className="shrink-0 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
-                      当前
-                    </span>
-                  )}
-                </div>
-                <div
-                  className="mt-0.5 truncate font-mono text-[11.5px] text-zinc-500 dark:text-zinc-400"
-                  title={trimmedPath}
-                >
-                  {trimmedPath}
-                </div>
+                )}
               </div>
+              <button
+                type="button"
+                disabled={pickingNative || busy}
+                onClick={onPickNativeFolder}
+                className="inline-flex items-center gap-1 text-[11.5px] font-medium text-blue-600 transition hover:underline disabled:opacity-50 dark:text-blue-400 cursor-pointer"
+              >
+                {pickingNative ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <RefreshCw className="h-3 w-3" />
+                )}
+                <span>{pickingNative ? "正在选择..." : "更换主目录..."}</span>
+              </button>
             </div>
-            <button
-              type="button"
-              disabled={pickingNative || busy}
-              onClick={onPickNativeFolder}
-              className="flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 text-[12px] font-medium text-zinc-700 shadow-2xs transition hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800 cursor-pointer"
-            >
-              {pickingNative ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <RefreshCw className="h-3.5 w-3.5" />
-              )}
-              <span>{pickingNative ? "正在选择..." : "重新选择..."}</span>
-            </button>
+            <WorkspaceFolderListEditor
+              primaryPath={trimmedPath}
+              additionalFolders={additionalFolders}
+              nativePickerAvailable={nativeAvailable}
+              pickingFolder={pickingNative}
+              disabled={busy}
+              onPickNativeAddFolder={onPickNativeAddFolder}
+              onAddManualFolderPath={onAddManualFolderPath}
+              onRemovePrimary={onRemovePrimaryFolder}
+              onRemoveAdditional={onRemoveAdditionalFolder}
+              onToggleWritable={onToggleAdditionalWritable}
+              onPromotePrimary={onPromotePrimaryFolder}
+            />
+            <p className="text-[11px] text-zinc-400 dark:text-zinc-500">
+              {t("workspaceFolders.sourceFoldersHint")}
+            </p>
           </div>
         ) : (
           <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-zinc-300/90 bg-zinc-50/70 px-5 py-7 text-center dark:border-zinc-700 dark:bg-zinc-900/40">
@@ -363,6 +383,27 @@ export const LocalFolderWorkspaceSection: React.FC<LocalFolderWorkspaceSectionPr
           )}
         </div>
       </div>
+
+      {(trimmedPath || additionalFolders.length > 0) && (
+        <div className="space-y-1.5">
+          <div className="text-[12px] font-medium text-zinc-700 dark:text-zinc-300">
+            {t("workspaceFolders.selectFoldersLabel")}
+          </div>
+          <WorkspaceFolderListEditor
+            primaryPath={trimmedPath || browseData?.currentPath || ""}
+            additionalFolders={additionalFolders}
+            nativePickerAvailable={nativeAvailable}
+            pickingFolder={pickingNative}
+            disabled={busy}
+            onPickNativeAddFolder={onPickNativeAddFolder}
+            onAddManualFolderPath={onAddManualFolderPath}
+            onRemovePrimary={onRemovePrimaryFolder}
+            onRemoveAdditional={onRemoveAdditionalFolder}
+            onToggleWritable={onToggleAdditionalWritable}
+            onPromotePrimary={onPromotePrimaryFolder}
+          />
+        </div>
+      )}
 
       <div className="flex items-center gap-2">
         <label className="w-24 shrink-0 text-[12px] text-zinc-500 dark:text-zinc-400">显示名称（可选）</label>

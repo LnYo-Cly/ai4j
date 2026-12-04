@@ -68,13 +68,14 @@ public final class WorkspacePathGuard {
             throw new AgentToolInputException("Write path is invalid: " + message(input), input);
         }
         Path canonical = resolveSymlinks(resolved);
-        // Re-check boundary after symlink resolution — a symlink may point outside the workspace.
-        if (!workspaceContext.isAllowOutsideWorkspace() && !canonical.startsWith(workspaceContext.getRoot())) {
+        // Re-check boundary after symlink resolution — a symlink may point outside writable roots.
+        Path containingRoot = workspaceContext.findContainingWritableRoot(canonical);
+        if (!workspaceContext.isAllowOutsideWorkspace() && containingRoot == null) {
             throw invalid(
                     "Resolved path escapes workspace root after symlink resolution: " + path
                             + " -> " + canonical);
         }
-        rejectBlacklisted(canonical, workspaceContext.getRoot(), path);
+        rejectBlacklisted(canonical, containingRoot != null ? containingRoot : workspaceContext.getRoot(), path);
         rejectExcluded(canonical, workspaceContext, path);
         return canonical;
     }
