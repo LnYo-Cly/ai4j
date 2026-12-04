@@ -192,8 +192,22 @@ class ReleasePlannerTests(unittest.TestCase):
         self.assertEqual(studio.next_version, "0.2.0")
         self.assertEqual(studio.tag, "studio-v0.2.0")
 
-    def test_breaking_change_promotes_sdk_major_but_keeps_studio_0x_minor(self) -> None:
+    def test_localized_breaking_change_routes_to_minor_with_breaking_notes_section(self) -> None:
         commit_file(self.repo, "ai4j/src/A.java", "class A { int x = 3; }\n", "feat(ai4j)!: remove legacy v1 client")
+
+        sdk = detect.plan_release(self.repo, "sdk")
+        studio = detect.plan_release(self.repo, "studio")
+
+        # Pragmatic SemVer: localized breaking change promotes to minor (not major) and highlights Breaking Changes
+        self.assertEqual(sdk.bump, "minor")
+        self.assertEqual(sdk.next_version, "2.9.0")
+        self.assertIn("### Breaking Changes", sdk.notes_markdown)
+        self.assertIn("remove legacy v1 client", sdk.notes_markdown)
+        self.assertEqual(studio.bump, "minor")
+        self.assertEqual(studio.next_version, "0.2.0")
+
+    def test_explicit_major_marker_promotes_sdk_major_but_keeps_studio_0x_minor(self) -> None:
+        commit_file(self.repo, "ai4j/src/A.java", "class A { int x = 4; }\n", "feat(ai4j): v3 architecture overhaul [major]")
 
         sdk = detect.plan_release(self.repo, "sdk")
         studio = detect.plan_release(self.repo, "studio")
@@ -297,7 +311,7 @@ class ReleasePlannerTests(unittest.TestCase):
         self.assertEqual(plan_clamped.bump, "patch")
         self.assertEqual(plan_clamped.next_version, "2.8.2")
 
-        # 3. AI certifying is_milestone=true with bump=minor promotes to minor
+        # 3. AI certifying is_milestone=true with bump=minor promotes to minor and renders Breaking Changes
         with mock.patch.object(
             detect.urllib.request,
             "urlopen",
@@ -306,14 +320,26 @@ class ReleasePlannerTests(unittest.TestCase):
                     "bump": "minor",
                     "is_milestone": True,
                     "reason": "Full Knowledge Base V1 milestone launch",
-                    "en": {"features": ["Launched Knowledge Base V1"], "improvements": [], "fixes": []},
-                    "zh": {"features": ["正式发布知识库 V1"], "improvements": [], "fixes": []},
+                    "en": {
+                        "breaking": ["Renamed `RagConfig.topK` to `maxResults`"],
+                        "features": ["Launched Knowledge Base V1"],
+                        "improvements": [],
+                        "fixes": [],
+                    },
+                    "zh": {
+                        "breaking": ["将 `RagConfig.topK` 重命名为 `maxResults`"],
+                        "features": ["正式发布知识库 V1"],
+                        "improvements": [],
+                        "fixes": [],
+                    },
                 }
             ),
         ):
             plan_milestone = detect.plan_release(self.repo, "sdk")
         self.assertEqual(plan_milestone.bump, "minor")
         self.assertEqual(plan_milestone.next_version, "2.9.0")
+        self.assertIn("### Breaking Changes", plan_milestone.notes_markdown)
+        self.assertIn("### 破坏性变更", plan_milestone.notes_markdown)
 
     def test_explicit_minor_marker_cannot_be_downgraded_by_ai(self) -> None:
         commit_file(

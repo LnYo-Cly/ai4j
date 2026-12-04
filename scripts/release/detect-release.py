@@ -316,25 +316,35 @@ def parse_git_log_with_files(raw: str) -> List[CommitInfo]:
 
 
 def classify_commits_deterministic(commits: Sequence[CommitInfo]) -> Tuple[str, bool, bool, str]:
-    """Return (bump, has_explicit_breaking, has_explicit_minor, reason).
+    """Return (bump, has_explicit_major, has_explicit_minor, reason).
 
-    Policy: default routine releases (including ordinary `feat:` commits and intermediate
-    slices) to `patch` so versions progress cleanly (`0.4.1`, `0.4.2`, ...). Promote to
-    `minor` deterministically only on explicit `[minor]` / `[milestone]` markers (or let
-    the optional AI classifier promote genuinely major milestones with `is_milestone=true`).
+    Pragmatic SemVer policy:
+    - `major` is strictly reserved for explicit `[major]` / `[release major]` markers
+      (or manual workflow_dispatch version overrides), never triggered automatically.
+    - Localized breaking changes (`!:` or `BREAKING CHANGE:`) promote to `minor` and are
+      surfaced prominently under `### Breaking Changes` at the top of Release Notes.
+    - Explicit `[minor]` / `[milestone]` markers also promote to `minor`.
+    - All other routine releases (including ordinary `feat:` commits and intermediate slices)
+      default to `patch`, unless the AI classifier certifies `is_milestone=true`.
     """
+    has_explicit_major = False
     has_breaking = False
     has_explicit_minor = False
     for c in commits:
         m = CONVENTIONAL_RE.match(c.subject)
         full_text = f"{c.subject}\n{c.body}"
-        if (m and m.group("bang")) or BREAKING_BODY_RE.search(c.body) or MAJOR_MARKER_RE.search(full_text):
+        if MAJOR_MARKER_RE.search(full_text):
+            has_explicit_major = True
+        if (m and m.group("bang")) or BREAKING_BODY_RE.search(c.body):
             has_breaking = True
+            has_explicit_minor = True
         if MINOR_MARKER_RE.search(full_text):
             has_explicit_minor = True
 
+    if has_explicit_major:
+        return ("major", True, has_explicit_minor, "explicit [major] marker detected")
     if has_breaking:
-        return ("major", True, has_explicit_minor, "explicit breaking/[major] marker detected")
+        return ("minor", False, True, "localized breaking change routed to minor")
     if has_explicit_minor:
         return ("minor", False, True, "explicit [minor]/[milestone] marker detected")
     return ("patch", False, False, "patch-default policy")
@@ -364,6 +374,7 @@ def build_deterministic_notes(
     base_tag: str,
     commits: Sequence[CommitInfo],
 ) -> str:
+    breaking: List[str] = []
     features: List[str] = []
     improvements: List[str] = []
     fixes: List[str] = []
@@ -371,12 +382,15 @@ def build_deterministic_notes(
     for c in commits:
         short = c.sha[:8]
         m = CONVENTIONAL_RE.match(c.subject)
+        is_breaking = bool((m and m.group("bang")) or BREAKING_BODY_RE.search(c.body))
         if m:
             ctype = m.group("type").lower()
             scope = m.group("scope")
             desc = sanitize_github_mentions(m.group("desc").strip())
             entry = f"- **{scope}**: {desc} (`{short}`)" if scope else f"- {desc} (`{short}`)"
-            if ctype == "feat":
+            if is_breaking:
+                breaking.append(entry)
+            elif ctype == "feat":
                 features.append(entry)
             elif ctype == "fix":
                 fixes.append(entry)
@@ -384,7 +398,11 @@ def build_deterministic_notes(
                 improvements.append(entry)
         else:
             subject_safe = sanitize_github_mentions(c.subject)
-            improvements.append(f"- {subject_safe} (`{short}`)")
+            entry = f"- {subject_safe} (`{short}`)"
+            if is_breaking:
+                breaking.append(entry)
+            else:
+                improvements.append(entry)
 
     label = f"studio-v{version}" if line == "studio" else f"v{version}"
     header = f"## {label}"
@@ -392,13 +410,15 @@ def build_deterministic_notes(
         header += f" (since `{base_tag}`)"
 
     sections: List[str] = [header, ""]
+    if breaking:
+        sections.extend(["### Breaking Changes", *breaking, ""])
     if features:
         sections.extend(["### New Features", *features, ""])
     if improvements:
         sections.extend(["### Improvements", *improvements, ""])
     if fixes:
         sections.extend(["### Bug Fixes", *fixes, ""])
-    if not (features or improvements or fixes):
+    if not (breaking or features or improvements or fixes):
         sections.extend(["### Changes", "- Maintenance release", ""])
 
     return "\n".join(sections).strip() + "\n"
@@ -452,20 +472,22 @@ def maybe_classify_with_ai(
         f"Diff stat:\n{diff_stat[:2500]}\n\n"
         "Respond with strict JSON only (no markdown fences) containing:\n"
         '{\n'
-        '  "bump": "patch" | "minor" | "major",\n'
+        '  "bump": "patch" | "minor",\n'
         '  "is_milestone": true | false,\n'
         '  "reason": "one-line explanation",\n'
-        '  "en": {"features": ["..."], "improvements": ["..."], "fixes": ["..."]},\n'
-        '  "zh": {"features": ["..."], "improvements": ["..."], "fixes": ["..."]}\n'
+        '  "en": {"breaking": ["..."], "features": ["..."], "improvements": ["..."], "fixes": ["..."]},\n'
+        '  "zh": {"breaking": ["..."], "features": ["..."], "improvements": ["..."], "fixes": ["..."]}\n'
         '}\n'
-        "Version bump rules (STRICT — default to 'patch'):\n"
+        "Version bump rules (STRICT — Pragmatic SemVer, default to 'patch'):\n"
+        "- NEVER propose 'major' (major bumps are strictly manual via explicit [major] markers).\n"
         "- Default to 'patch' with is_milestone=false for 90%+ of releases: bug fixes, refactors, "
         "internal tweaks, UI polish, single new commands/settings/widgets, helper APIs, incremental "
         "slices (e.g. Slice 1/2, Part 1/2), and ordinary feat(...) commits.\n"
-        "- ONLY set is_milestone=true and bump='minor' when this release ships a truly major, "
+        "- Set is_milestone=true and bump='minor' ONLY when this release ships a truly major, "
         "complete user-facing milestone (e.g. launching a major new subsystem, protocol, or flagship "
-        "end-to-end capability — NOT a routine feature PR or intermediate slice).\n"
-        "- Only use 'major' if commits contain an explicit breaking API change or [major] marker.\n"
+        "end-to-end capability — NOT a routine feature PR or intermediate slice) OR contains a "
+        "localized breaking API change (`!:` / `BREAKING CHANGE:`).\n"
+        "- Put any breaking API/behavior changes into the 'breaking' array (empty list if none).\n"
         "- Keep bullet points concise, accurate, and grounded strictly in the listed commits. "
         "Wrap annotations or scoped package names (e.g. `@Autowired`, `@ai4j/tui`) in backticks."
     )
@@ -541,9 +563,9 @@ def _render_bilingual_ai_notes(parsed: Dict[str, object]) -> Optional[str]:
     if not isinstance(en, dict):
         return None
 
-    def render_section(obj: Dict[str, object], titles: Tuple[str, str, str]) -> List[str]:
+    def render_section(obj: Dict[str, object], titles: Tuple[str, str, str, str]) -> List[str]:
         out: List[str] = []
-        for key, heading in zip(("features", "improvements", "fixes"), titles):
+        for key, heading in zip(("breaking", "features", "improvements", "fixes"), titles):
             items = obj.get(key)
             if isinstance(items, list):
                 cleaned = [
@@ -557,13 +579,13 @@ def _render_bilingual_ai_notes(parsed: Dict[str, object]) -> Optional[str]:
                     out.append("")
         return out
 
-    en_lines = render_section(en, ("New Features", "Improvements", "Bug Fixes"))
+    en_lines = render_section(en, ("Breaking Changes", "New Features", "Improvements", "Bug Fixes"))
     if not en_lines:
         return None
 
     lines = list(en_lines)
     if isinstance(zh, dict):
-        zh_lines = render_section(zh, ("新功能", "改进", "错误修复"))
+        zh_lines = render_section(zh, ("破坏性变更", "新功能", "改进", "错误修复"))
         if zh_lines:
             lines.append("<!-- lang:zh -->")
             lines.extend(zh_lines)
