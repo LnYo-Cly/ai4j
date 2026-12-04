@@ -3,6 +3,7 @@ package io.github.lnyocly.ai4j.harness;
 import io.github.lnyocly.ai4j.agent.tool.AgentToolCall;
 import io.github.lnyocly.ai4j.agent.tool.AgentToolExecution;
 import io.github.lnyocly.ai4j.agent.tool.AgentToolResult;
+import io.github.lnyocly.ai4j.platform.openai.tool.Tool;
 import org.junit.After;
 import org.junit.Assert;
 import org.junit.Before;
@@ -10,7 +11,11 @@ import org.junit.Test;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.Collections;
 import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
 
 public class HarnessManagementToolExecutorTest {
 
@@ -177,6 +182,184 @@ public class HarnessManagementToolExecutorTest {
         Assert.assertEquals(first.getTaskId(), repeated.getTaskId());
         Assert.assertEquals(1, gateway.listTasks("project-a").size());
         gateway.close();
+    }
+
+    @Test
+    public void taskManageSchemaExposesOptionalRoutingFields() {
+        List<Object> tools = new HarnessToolRegistry(null).getTools();
+        Tool taskTool = null;
+        for (Object candidate : tools) {
+            if (candidate instanceof Tool
+                    && HarnessToolNames.TASK_MANAGE.equals(((Tool) candidate).getFunction().getName())) {
+                taskTool = (Tool) candidate;
+                break;
+            }
+        }
+        Assert.assertNotNull(taskTool);
+        Tool.Function.Parameter parameters = taskTool.getFunction().getParameters();
+        Assert.assertNotNull(parameters);
+        Assert.assertEquals(Collections.singletonList("operation"), parameters.getRequired());
+
+        Map<String, Tool.Function.Property> properties = parameters.getProperties();
+        assertPropertyType(properties, "workId", "string");
+        assertPropertyType(properties, "verticalKind", "string");
+        assertPropertyType(properties, "targetNodeId", "string");
+        assertPropertyType(properties, "requiredTags", "array");
+        assertPropertyType(properties, "assignedAgentId", "string");
+    }
+
+    @Test
+    public void taskManageCreateForwardsOptionalRoutingFields() throws Exception {
+        HarnessCommandGateway gateway = gateway("task-create-routing");
+        ExecutionRecord execution = gateway.createExecution(HarnessExecutionSpec.builder()
+                .executionId("execution-routing")
+                .scopeKey("project-routing")
+                .sessionId("session-routing")
+                .build());
+        HarnessExecutionContext context = new HarnessExecutionContext(
+                gateway, execution.getExecutionId(), null, execution.getSessionId(),
+                execution.getScopeKey(), execution.getRunId(), HarnessActor.agent("ceo-agent"), null);
+        HarnessManagementToolExecutor tools = new HarnessManagementToolExecutor(context);
+
+        TaskRecord created = HarnessJson.fromJson(result(tools, "task-create-routing-call",
+                HarnessToolNames.TASK_MANAGE,
+                "{\"operation\":\"create\","
+                        + "\"taskId\":\"task-routed-1\","
+                        + "\"title\":\"Run GPU benchmark\","
+                        + "\"goal\":\"Verify throughput on target node\","
+                        + "\"workId\":\"work-perf-q4\","
+                        + "\"verticalKind\":\"research\","
+                        + "\"targetNodeId\":\"node-gpu-01\","
+                        + "\"requiredTags\":[\"gpu\",\"linux\",\" \"],"
+                        + "\"assignedAgentId\":\"agent-bench-worker\"}"), TaskRecord.class);
+
+        Assert.assertEquals("task-routed-1", created.getTaskId());
+        Assert.assertEquals("work-perf-q4", created.getWorkId());
+        Assert.assertEquals("research", created.getVerticalKind());
+        Assert.assertEquals("node-gpu-01", created.getTargetNodeId());
+        Assert.assertEquals(Arrays.asList("gpu", "linux"), created.getRequiredTags());
+        Assert.assertEquals("agent-bench-worker", created.getAssignedAgentId());
+
+        TaskRecord persisted = gateway.getTask("task-routed-1");
+        Assert.assertNotNull(persisted);
+        Assert.assertEquals("work-perf-q4", persisted.getWorkId());
+        Assert.assertEquals("research", persisted.getVerticalKind());
+        Assert.assertEquals("node-gpu-01", persisted.getTargetNodeId());
+        Assert.assertEquals(Arrays.asList("gpu", "linux"), persisted.getRequiredTags());
+        Assert.assertEquals("agent-bench-worker", persisted.getAssignedAgentId());
+        gateway.close();
+    }
+
+    @Test
+    public void taskManageCreateHandlesMissingAndEmptyRoutingFieldsSafely() throws Exception {
+        HarnessCommandGateway gateway = gateway("task-create-routing-defaults");
+        ExecutionRecord execution = gateway.createExecution(HarnessExecutionSpec.builder()
+                .executionId("execution-defaults")
+                .scopeKey("project-defaults")
+                .sessionId("session-defaults")
+                .build());
+        HarnessExecutionContext context = new HarnessExecutionContext(
+                gateway, execution.getExecutionId(), null, execution.getSessionId(),
+                execution.getScopeKey(), execution.getRunId(), HarnessActor.agent("ceo-agent"), null);
+        HarnessManagementToolExecutor tools = new HarnessManagementToolExecutor(context);
+
+        TaskRecord omitted = HarnessJson.fromJson(result(tools, "task-create-omitted",
+                HarnessToolNames.TASK_MANAGE,
+                "{\"operation\":\"create\",\"taskId\":\"task-omitted\",\"title\":\"Minimal task\"}"),
+                TaskRecord.class);
+        Assert.assertNull(omitted.getWorkId());
+        Assert.assertNull(omitted.getVerticalKind());
+        Assert.assertNull(omitted.getTargetNodeId());
+        Assert.assertNotNull(omitted.getRequiredTags());
+        Assert.assertTrue(omitted.getRequiredTags().isEmpty());
+        Assert.assertNull(omitted.getAssignedAgentId());
+
+        TaskRecord emptyValues = HarnessJson.fromJson(result(tools, "task-create-empty",
+                HarnessToolNames.TASK_MANAGE,
+                "{\"operation\":\"create\",\"taskId\":\"task-empty\",\"title\":\"Blank routing fields\","
+                        + "\"workId\":\"   \",\"verticalKind\":null,\"targetNodeId\":\"\","
+                        + "\"requiredTags\":[],\"assignedAgentId\":\" \"}"),
+                TaskRecord.class);
+        Assert.assertNull(emptyValues.getWorkId());
+        Assert.assertNull(emptyValues.getVerticalKind());
+        Assert.assertNull(emptyValues.getTargetNodeId());
+        Assert.assertNotNull(emptyValues.getRequiredTags());
+        Assert.assertTrue(emptyValues.getRequiredTags().isEmpty());
+        Assert.assertNull(emptyValues.getAssignedAgentId());
+        gateway.close();
+    }
+
+    @Test
+    public void contextViewIncludesScopedEscalationsAndExcludesForeignScope() throws Exception {
+        HarnessCommandGateway gateway = gateway("context-escalations");
+        TaskRecord taskA = gateway.createTask(HarnessTaskSpec.builder()
+                .taskId("task-esc-a")
+                .scopeKey("scope-a")
+                .title("Scope A task")
+                .build());
+        TaskRecord taskB = gateway.createTask(HarnessTaskSpec.builder()
+                .taskId("task-esc-b")
+                .scopeKey("scope-b")
+                .title("Scope B task")
+                .build());
+        ExecutionRecord execution = gateway.createExecution(HarnessExecutionSpec.builder()
+                .executionId("execution-esc-a")
+                .taskId(taskA.getTaskId())
+                .scopeKey("scope-a")
+                .sessionId("session-esc-a")
+                .build());
+        HarnessExecutionContext context = new HarnessExecutionContext(
+                gateway, execution.getExecutionId(), taskA.getTaskId(), execution.getSessionId(),
+                execution.getScopeKey(), execution.getRunId(), HarnessActor.agent("worker-a"), null);
+        HarnessManagementToolExecutor tools = new HarnessManagementToolExecutor(context);
+
+        Map<String, Object> emptySnapshot = HarnessJson.parseMap(
+                result(tools, HarnessToolNames.CONTEXT_GET, "{}"));
+        Assert.assertTrue(emptySnapshot.containsKey("escalations"));
+        Assert.assertTrue(emptySnapshot.get("escalations") instanceof List);
+        Assert.assertTrue(((List<?>) emptySnapshot.get("escalations")).isEmpty());
+
+        String escalateOutput = result(tools, "escalate-a-call",
+                HarnessToolNames.CONTROL_REQUEST,
+                "{\"operation\":\"escalate\","
+                        + "\"taskId\":\"task-esc-a\","
+                        + "\"question\":\"Approve production migration?\","
+                        + "\"options\":[\"Approve\",\"Defer\"],"
+                        + "\"recommend\":\"Approve\","
+                        + "\"reason\":\"Schema migration requires owner ruling\"}");
+        Assert.assertTrue(escalateOutput.startsWith("HARNESS_ESCALATED: "));
+
+        EscalationRecord foreignEscalation = gateway.escalate(HarnessEscalateSpec.builder()
+                .scopeKey("scope-b")
+                .taskId(taskB.getTaskId())
+                .question("Foreign scope question?")
+                .options(Arrays.asList("Yes", "No"))
+                .recommend("No")
+                .reason("Belongs to scope-b")
+                .build(), HarnessActor.agent("worker-b"));
+        Assert.assertNotNull(foreignEscalation);
+
+        String snapshotJson = result(tools, HarnessToolNames.CONTEXT_GET, "{}");
+        Map<String, Object> snapshot = HarnessJson.parseMap(snapshotJson);
+        Assert.assertTrue(snapshot.get("escalations") instanceof List);
+        List<?> escalations = (List<?>) snapshot.get("escalations");
+        Assert.assertEquals(1, escalations.size());
+        EscalationRecord exposed = HarnessJson.convert(escalations.get(0), EscalationRecord.class);
+        Assert.assertEquals("scope-a", exposed.getScopeKey());
+        Assert.assertEquals("task-esc-a", exposed.getTaskId());
+        Assert.assertEquals("Approve production migration?", exposed.getQuestion());
+        Assert.assertFalse(snapshotJson.contains("Foreign scope question?"));
+        gateway.close();
+    }
+
+    private void assertPropertyType(Map<String, Tool.Function.Property> properties,
+                                    String name,
+                                    String expectedType) {
+        Tool.Function.Property property = properties.get(name);
+        Assert.assertNotNull("Missing TASK_MANAGE schema property: " + name, property);
+        Assert.assertEquals(expectedType, property.getType());
+        Assert.assertNotNull(property.getDescription());
+        Assert.assertFalse(property.getDescription().trim().isEmpty());
     }
 
     private HarnessCommandGateway gateway(String harnessId) {

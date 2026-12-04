@@ -236,10 +236,12 @@ const sidebars: SidebarsConfig = {
       items: [
         {
           type: 'category',
-          label: 'Coding Agent',
+          label: 'Coding Agent & Harness Desktop',
           items: [
             'products/coding-agent/overview',
             'products/coding-agent/quickstart',
+            'products/coding-agent/desktop-gui-and-slots',
+            'products/coding-agent/presets-plan-and-tools',
             'products/coding-agent/install-and-release',
             'products/coding-agent/cli-and-tui',
             'products/coding-agent/provider-profiles',

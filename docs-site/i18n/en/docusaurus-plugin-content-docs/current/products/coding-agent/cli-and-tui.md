@@ -115,13 +115,13 @@ It wires up:
 
 - `TuiConfig`
 - `TuiTheme`
-- `TuiSessionView`
+- `ModernTuiSessionRenderer` (default modern component renderer; switch back to `TuiSessionView` via `ai4j.tui.renderer=legacy` or `AI4J_TUI_RENDERER=legacy`)
 - `TuiRuntime`
 
 And decides based on configuration:
 
-- Whether to use `AppendOnlyTuiRuntime`
-- or `AnsiTuiRuntime`
+- If `useAlternateScreen=false` and the terminal is `JlineTerminalIO`: `AppendOnlyTuiRuntime`
+- Otherwise defaults to `DifferentialTuiRuntime` with DEC Mode 2026 synchronized frames and row-level dirty updates (`AnsiTuiRuntime` in legacy mode)
 - Whether to enable the alternate screen
 
 This shows that TUI in AI4J is not "a few extra colors", but a separate rendering runtime layer.
@@ -241,7 +241,73 @@ This is critical for UX, because the user can immediately see:
 
 instead of finding out halfway through a task that the tool surface is incomplete.
 
-## 12. The real differences between `code` one-shot, persistent CLI, and TUI
+## 12. `ai4j-tui` UX Upgrades and Owner Governance Modal
+
+Alongside the JVM CLI rendering pipeline, the modern `ai4j-tui` client (connected to the `ai4j-cli serve` multi-workspace daemon) aligns directly with Desktop UX and the Owner Governance workflow:
+
+### 12.1 Fuzzy-Searchable Command Palette (`Ctrl+P`)
+
+- Instant fuzzy filtering with **multi-token ranking**;
+- Live match counter (**`N / M`**) shown in the palette header;
+- Includes high-frequency actions such as **`"Copy Last Assistant Response"`** (equivalent to `/copy`);
+- Keyboard controls: `↑` / `↓` to select, `Enter` to run, `Esc` to close.
+
+### 12.2 Shortcuts Overlay (`Ctrl+/` or `/shortcuts`)
+
+- Press `Ctrl+/` or run `/shortcuts` to open the dedicated **`ShortcutsModal`** overlay;
+- Replaces transcript-polluting help text dumps so the conversation stream stays clean and scannable.
+
+### 12.3 Owner Governance `HarnessModal` (`Ctrl+H` / `Ctrl+G`)
+
+Press `Ctrl+H`, `Ctrl+G`, or run `/control` to open the read-only audit + Owner Governance console aligned with Desktop `HarnessView`:
+
+- **Workspace Scope & Owner Action Banner**: Displays the active `@workspace` scope in the header and surfaces pending reviews, proposed decisions, and open escalations at a glance;
+- **`1:Tasks`**: Status-grouped read-only task list (`IN REVIEW → BLOCKED → IN PROGRESS → WAITING → PLANNED → DONE`) paired with a **5-stage lifecycle audit detail pane** (`Plan → Execute → Submit → Review → Complete`), with no manual ticket-creation forms;
+- **`2:Reviews`**: Inspect pending submissions and press **`y`** to approve or **`x`** to reject;
+- **`3:Ledger`**: Review memory/decision entries and press **`a`** (Accept) or **`d`** (Reject) directly on proposed decisions;
+- **`4:Fleet[G]`**: Inspect globally shared agent fleet & workers (`p` to probe);
+- **`5:Runtimes[G]`**: Inspect and manage globally shared runtime pools (`p` to probe);
+- **`s`**: Toggle between **`Standard`** and **`Strict`** governance modes.
+
+### 12.4 Aligned Keybindings
+
+| Shortcut | Action |
+| :--- | :--- |
+| `Tab` / `Shift+Tab` | Cycle preset modes forward / reverse: **`STANDARD` / `HARNESS` / `PTC` / `MINIMAL` / `CREATOR`** (Note: `/plan` is **not** a separate mode — it is a lightweight KV-cache-stable slash overlay and is never cycled via `Tab`) |
+| `Ctrl+P` | Open the Fuzzy-Searchable Command Palette (`N / M` match count, multi-token ranking, and `"Copy Last Assistant Response"`) |
+| `Ctrl+/` | Open the Shortcuts overlay (equivalent to `/shortcuts`) |
+| `Ctrl+H` / `Ctrl+G` | Open Owner Governance `HarnessModal` (equivalent to `/control`) |
+| `Ctrl+B` | Toggle the right sidebar |
+| `Ctrl+D` | Toggle unified / split diff view |
+| `Ctrl+O` | Toggle tool call details |
+| `↑` / `↓` / `j` / `k` | Unified vertical navigation across modals (`JobsAndSettingsModal` uses `j` / `k` to navigate and `x` to kill a running job) |
+| `Esc` | In filterable modals (such as `PluginHubModal`), clears the active `/` filter first; otherwise aborts the active turn or closes the current overlay |
+
+### 12.5 Sidebar Context Budget Thresholds
+
+The right sidebar tracks session context usage in real time with three color-coded thresholds:
+
+| Context Usage | Color State | Guidance |
+| :--- | :--- | :--- |
+| `< 70%` | Primary | Healthy headroom |
+| `70% – 89%` | Warning | Prompts `consider /compact` |
+| `≥ 90%` | Error | Prompts `run /compact` |
+
+### 12.6 `PluginHubModal` and the 4th `MCP` Tab
+
+The Plugin Hub modal now provides 4 dedicated tabs covering installed plugins, marketplace packages, MCP servers, and GitHub sources:
+
+- **4-Tab Layout**: `[1] Installed | [2] Marketplace | [3] MCP | [4] GitHub`;
+- **`MCP` Tab Controls**: Toggle MCP servers with **`Space` / `Enter`**, and press **`r`** to refresh server status;
+- **`/` Quick-Filter Search**: Press **`/`** to filter entries in place; pressing **`Esc`** clears the active filter first before closing the modal on a subsequent `Esc`.
+
+### 12.7 `/copy` Clipboard Copy, 80-Column Responsive Layout & Unified Modal Navigation
+
+- **Cross-Platform Clipboard Copy (`/copy`)**: Run **`/copy`** or select **`"Copy Last Assistant Response"`** from the `Ctrl+P` Command Palette to copy the latest assistant reply directly to the system clipboard using native platform tools (`clip` on Windows, `pbcopy` on macOS, and `wl-copy` / `xclip` / `xsel` on Linux).
+- **80-Column Narrow-Terminal Responsive Sizing**: Automatically adapts pane widths, modals, and truncation on 80-column narrow terminals to prevent border wrapping and overflow.
+- **Unified `↑` / `↓` / `j` / `k` Modal Navigation**: All TUI modals support consistent arrow-key and Vim-style `j` / `k` navigation; inside **`JobsAndSettingsModal`**, jobs are grouped by **`RUNNING / FAILED / COMPLETED`** (prioritizing active jobs with a selected output preview) and pressing **`x`** kills a running job; **`TrajectoryModal`** supports **5 lanes including `[THNK]`** with instant **`0`–`5`** lane filtering.
+
+## 13. The real differences between `code` one-shot, persistent CLI, and TUI
 
 ### one-shot
 
@@ -263,40 +329,40 @@ More like:
 More like:
 
 - A persistent state panel
-- transcript + palette + status + team board integrated
+- transcript + fuzzy palette + shortcuts overlay + Owner Governance `HarnessModal` + context budget sidebar integrated
 
 Architecturally, they share the underlying execution surface, but the host interaction complexity rises step by step.
 
-## 13. The 5 most common pitfalls
+## 14. The 5 most common pitfalls
 
-### 13.1 Treating `code` and `tui` as two different runtimes
+### 14.1 Treating `code` and `tui` as two different runtimes
 
 Currently they mainly share the same set of coding/session/model/MCP semantics.
 
-### 13.2 Assuming `--ui tui` must take the same backend implementation
+### 14.2 Assuming `--ui tui` must take the same backend implementation
 
 There is still a JLINE versus legacy backend split.
 
-### 13.3 Treating slash command as a model capability
+### 14.3 Treating slash command as a model capability
 
 They belong to the host command surface, not the agent core.
 
-### 13.4 Treating `/stream` as a pure display option
+### 14.4 Treating `/stream` as a pure display option
 
 It affects the model request mode.
 
-### 13.5 Treating session persistence as a built-in UI capability
+### 14.5 Treating session persistence as a built-in UI capability
 
 What actually decides it is the session manager/store configuration.
 
-## 14. The conclusion worth remembering from this page
+## 15. The conclusion worth remembering from this page
 
 AI4J's current `CLI / TUI` is not "one simplified, one beautified"; they are different host interaction surfaces that share the same coding runtime:
 
 - `CodeCommand` is the unified entry point
 - `DefaultCodingCliAgentFactory` uniformly assembles the model, workspace, MCP, and approval
 - `CodingSessionManager` uniformly governs the session lifecycle
-- JLINE / legacy / TUI runtime each handle different interaction and rendering paths
+- JLINE / legacy / TUI runtime and the `ai4j-tui` client each handle different interaction and rendering paths
 
 So when analyzing behavioral differences, first separate:
 
@@ -305,9 +371,10 @@ So when analyzing behavioral differences, first separate:
 
 That is more effective than only staring at the UI surface.
 
-## 15. Further reading
+## 16. Further reading
 
 1. [Runtime architecture](/docs/products/coding-agent/runtime-architecture)
-2. [Session, streaming, and process](/docs/products/coding-agent/session-runtime)
-3. [MCP and ACP](/docs/products/coding-agent/mcp-and-acp)
-4. [Command reference](/docs/products/coding-agent/command-reference)
+2. [Desktop Workbench, DockKit, and GUI Slot Bricks](/docs/products/coding-agent/desktop-gui-and-slots)
+3. [Session, streaming, and process](/docs/products/coding-agent/session-runtime)
+4. [MCP and ACP](/docs/products/coding-agent/mcp-and-acp)
+5. [Command reference](/docs/products/coding-agent/command-reference)

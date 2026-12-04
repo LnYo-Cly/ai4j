@@ -66,7 +66,7 @@ public final class HarnessToolRegistry implements AgentToolRegistry {
                 ),
                 Collections.<String>emptyList()));
         tools.add(tool(HarnessToolNames.TASK_MANAGE,
-                "Create, split, update, transition, list, or connect durable Tasks. Tasks are created at runtime; do not assume all work was declared in advance.",
+                "Create, split, update, transition, list, or connect durable Tasks across any domain vertical and optional fleet target node. Tasks are created at runtime; do not assume all work was declared in advance.",
                 properties(
                         property("operation", "string", "create, split, update, transition, add_dependency, get, list, or runnable."),
                         property("taskId", "string", "Task id; defaults to the current task where applicable."),
@@ -74,6 +74,11 @@ public final class HarnessToolRegistry implements AgentToolRegistry {
                         property("goal", "string", "Task goal."),
                         property("plan", "string", "Current plan or intended next steps."),
                         property("parentTaskId", "string", "Parent task id for a new task or split."),
+                        property("workId", "string", "Optional Workstream id grouping related tasks."),
+                        property("verticalKind", "string", "Optional domain vertical kind, e.g. coding, research, ops, governance, data, or general."),
+                        property("targetNodeId", "string", "Optional target Fleet node id for multi-machine affinity routing."),
+                        property("requiredTags", "array", "Optional Fleet node capability tags required to run this task."),
+                        property("assignedAgentId", "string", "Optional declared Agent Blueprint id assigned to this task."),
                         property("dependencyTaskId", "string", "Task that must finish before taskId can run."),
                         property("idempotencyKey", "string", "Stable retry key for create operations."),
                         property("status", "string", "PLANNED, ACTIVE, WAITING, BLOCKED, or CANCELLED."),
