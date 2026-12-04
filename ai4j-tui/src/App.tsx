@@ -51,15 +51,17 @@ import { ToastOverlay, type ToastLevel, type ToastMessage } from "./components/T
 import { TopBar } from "./components/TopBar.js"
 import { HarnessModal } from "./components/HarnessModal.js"
 import { HarnessCenterDualPane } from "./components/HarnessCenterDualPane.js"
-import { TuiCenterClient } from "./client/centerClient.js"
 import {
-  formatBlockersLookup,
-  formatCenterProfileStatus,
-  formatDecisionsLookup,
-  formatFactsLookup,
-  formatReadSetLookup,
-  parseCenterSlashCommand,
-} from "./client/centerCommands.js"
+  type DeviceCodeStartResult,
+  TuiCenterClient,
+  type TuiCenterExecution,
+  type TuiCenterTask,
+  type TuiCenterWork,
+  type TuiSseStatus,
+  type TuiSupervisoryAgenda,
+} from "./client/centerClient.js"
+import { parseCenterSlashCommand } from "./client/centerCommands.js"
+import { executeCenterSlashCommand } from "./client/centerRuntimeController.js"
 import type { TuiCenterProfile } from "./client/centerProfileStore.js"
 import {
   DEMO_MEMORIES_PAYLOAD,
@@ -93,6 +95,7 @@ export interface AppProps {
   demoMode?: boolean
   initialWorkspaceName?: string
   initialCenterProfile?: TuiCenterProfile
+  initialCenterOpen?: boolean
   centerClient?: TuiCenterClient
   onCopyClipboard?: (text: string) => Promise<CopyClipboardResult>
   onExportFile?: (filename: string, content: string) => Promise<string | null>
@@ -127,8 +130,19 @@ export function App(props: AppProps = {}) {
   const [pluginModalOpen, setPluginModalOpen] = createSignal(false)
   const [trajectoryModalOpen, setTrajectoryModalOpen] = createSignal(false)
   const [harnessModalOpen, setHarnessModalOpen] = createSignal(false)
-  const [centerDualPaneOpen, setCenterDualPaneOpen] = createSignal(false)
-  const [centerProfile] = createSignal<TuiCenterProfile | null>(props.initialCenterProfile ?? null)
+  const [centerDualPaneOpen, setCenterDualPaneOpen] = createSignal(Boolean(props.initialCenterOpen))
+  const [centerProfile, setCenterProfile] = createSignal<TuiCenterProfile | null>(props.initialCenterProfile ?? null)
+  const [centerSseState, setCenterSseState] = createSignal<{ status: TuiSseStatus; lastSeq: number }>({
+    status: "disconnected",
+    lastSeq: 0,
+  })
+  const [centerSnapshot, setCenterSnapshot] = createSignal<{
+    works: TuiCenterWork[]
+    tasks: TuiCenterTask[]
+    executions: TuiCenterExecution[]
+    agenda: TuiSupervisoryAgenda | null
+  }>({ works: [], tasks: [], executions: [], agenda: null })
+  const [pendingDeviceAuth, setPendingDeviceAuth] = createSignal<DeviceCodeStartResult | null>(null)
   const [harnessOverview, setHarnessOverview] = createSignal<HarnessOverviewPayload | null>(null)
   const activeCenterClient = createMemo(() => {
     if (props.centerClient) return props.centerClient
@@ -1440,23 +1454,23 @@ export function App(props: AppProps = {}) {
     }
     const centerCmd = parseCenterSlashCommand(raw)
     if (centerCmd) {
-      if (centerCmd.kind === "center" && (!centerCmd.subcommand || centerCmd.subcommand === "open")) {
-        setCenterDualPaneOpen(true)
-        return
-      }
-      const snap = { overview: harnessOverview(), activeProfile: centerProfile() }
-      const text =
-        centerCmd.kind === "decisions"
-          ? formatDecisionsLookup(snap, centerCmd.filter)
-          : centerCmd.kind === "readset"
-            ? formatReadSetLookup(snap, centerCmd.executionId)
-            : centerCmd.kind === "facts"
-              ? formatFactsLookup(snap, centerCmd.query)
-              : centerCmd.kind === "blockers"
-                ? formatBlockersLookup(snap, centerCmd.targetId)
-                : formatCenterProfileStatus(centerProfile())
-      setLastNotice(text.split("\n")[0] || text)
-      showToast(text, "info", 5000)
+      const live = centerSnapshot()
+      const sse = centerSseState()
+      void executeCenterSlashCommand(centerCmd, {
+        client: activeCenterClient(),
+        profile: centerProfile(),
+        overview: harnessOverview(),
+        liveState: { ...live, sseStatus: sse.status, lastSeq: sse.lastSeq },
+        pendingDeviceAuth: pendingDeviceAuth(),
+        onOpenDualPane: () => setCenterDualPaneOpen(true),
+        onSessionUpdated: (nextProfile) => setCenterProfile(nextProfile),
+        onPendingDeviceAuth: (pending) => setPendingDeviceAuth(pending),
+      }).then((res) => {
+        if (res.text) {
+          setLastNotice(res.text.split("\n")[0] || res.text)
+          showToast(res.text, res.level ?? "info", 5000)
+        }
+      })
       return
     }
     if (cmd === "/trajectory" || cmd === "/trace") {
@@ -2378,6 +2392,9 @@ export function App(props: AppProps = {}) {
         theme={theme()}
         profile={centerProfile()}
         client={activeCenterClient()}
+        onSseStateChange={(status, lastSeq) => setCenterSseState({ status, lastSeq })}
+        onSessionUpdated={(nextProfile) => setCenterProfile(nextProfile)}
+        onSnapshotUpdated={(snap) => setCenterSnapshot(snap)}
         onClose={() => setCenterDualPaneOpen(false)}
       />
 

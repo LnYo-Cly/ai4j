@@ -1,7 +1,9 @@
 import type { KeyEvent } from "@opentui/core"
 import { useKeyboard } from "@opentui/solid"
-import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js"
+import { Show, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js"
 import {
+  type DeviceCodeStartResult,
+  type TuiAuthCapabilityManifest,
   TuiCenterApiError,
   type TuiCenterClient,
   type TuiCenterExecution,
@@ -12,138 +14,36 @@ import {
   type TuiSseStatus,
   type TuiSupervisoryAgenda,
 } from "../client/centerClient.js"
-import type { TuiCenterProfile } from "../client/centerProfileStore.js"
+import {
+  type TuiCenterProfile,
+  upsertCenterProfileInFile,
+} from "../client/centerProfileStore.js"
+import { buildUpdatedSessionProfile } from "../client/centerRuntimeController.js"
 import type { ResolvedTheme } from "../theme/themes.js"
+import {
+  type CenterDualPaneKeyEffect,
+  type CenterDualPaneState,
+  type CenterPaneSection,
+  type CenterPromptMode,
+  type VisibleWindow,
+  computeVisibleWindow,
+  createCenterDualPaneState,
+  reduceCenterDualPaneKey,
+} from "./centerDualPaneState.js"
+import { CenterDualPaneInspector, CenterDualPaneList } from "./CenterDualPaneInspector.js"
 
-export type CenterPaneSection = "tasks" | "agenda" | "works" | "fleet"
-export type CenterPromptMode = null | "steer" | "escalation"
-
-export interface CenterDualPaneState {
-  fullscreen: boolean
-  section: CenterPaneSection
-  selectedIndex: number
-  pageIndex: number
-  cursorStack: Array<string | null>
-  nextCursor: string | null
-  hasMore: boolean
-  promptMode: CenterPromptMode
-  promptBuffer: string
+export {
+  computeVisibleWindow,
+  createCenterDualPaneState,
+  reduceCenterDualPaneKey,
+  type CenterDualPaneKeyEffect,
+  type CenterDualPaneState,
+  type CenterPaneSection,
+  type CenterPromptMode,
+  type VisibleWindow,
 }
 
-export interface CenterDualPaneKeyEffect {
-  state: CenterDualPaneState
-  action?:
-    | "close"
-    | "refresh"
-    | "next_page"
-    | "prev_page"
-    | "approve"
-    | "reject"
-    | "submit_steer"
-    | "submit_escalation"
-}
-
-export function createCenterDualPaneState(): CenterDualPaneState {
-  return {
-    fullscreen: true,
-    section: "tasks",
-    selectedIndex: 0,
-    pageIndex: 0,
-    cursorStack: [null],
-    nextCursor: null,
-    hasMore: false,
-    promptMode: null,
-    promptBuffer: "",
-  }
-}
-
-const SECTION_ORDER: CenterPaneSection[] = ["tasks", "agenda", "works", "fleet"]
-
-/**
- * Pure deterministic keyboard state machine for the OpenTUI Center Dual-Pane console:
- * - `f`: toggle fullscreen dual-pane vs split modal
- * - `1`-`4` / `tab`: switch section (`tasks` / `agenda` / `works` / `fleet`)
- * - `j`/`k` / `up`/`down`: navigate list
- * - `n`/`p`: server-side cursor pagination next/previous page
- * - `y`: single-key approve (submission or pending fleet node)
- * - `x`: single-key reject / request changes
- * - `s`: trigger inline `steer` prompt for selected task/execution
- * - `a`: trigger inline `escalation` answer prompt
- */
-export function reduceCenterDualPaneKey(
-  state: CenterDualPaneState,
-  key: { name?: string; sequence?: string; ctrl?: boolean },
-  listLength: number,
-): CenterDualPaneKeyEffect {
-  const name = (key.name || "").toLowerCase()
-
-  if (state.promptMode !== null) {
-    if (name === "escape") {
-      return { state: { ...state, promptMode: null, promptBuffer: "" } }
-    }
-    if (name === "return" || name === "enter") {
-      const action = state.promptMode === "steer" ? "submit_steer" : "submit_escalation"
-      return { state, action }
-    }
-    if (name === "backspace") {
-      return { state: { ...state, promptBuffer: state.promptBuffer.slice(0, -1) } }
-    }
-    if (key.sequence && key.sequence.length === 1 && !key.ctrl && key.sequence >= " ") {
-      return { state: { ...state, promptBuffer: state.promptBuffer + key.sequence } }
-    }
-    return { state }
-  }
-
-  if (name === "escape") return { state, action: "close" }
-  if (name === "f") return { state: { ...state, fullscreen: !state.fullscreen } }
-  if (name === "r") return { state, action: "refresh" }
-  if (name === "1") return { state: { ...state, section: "tasks", selectedIndex: 0 } }
-  if (name === "2") return { state: { ...state, section: "agenda", selectedIndex: 0 } }
-  if (name === "3") return { state: { ...state, section: "works", selectedIndex: 0 } }
-  if (name === "4") return { state: { ...state, section: "fleet", selectedIndex: 0 } }
-  if (name === "tab") {
-    const nextIdx = (SECTION_ORDER.indexOf(state.section) + 1) % SECTION_ORDER.length
-    return { state: { ...state, section: SECTION_ORDER[nextIdx], selectedIndex: 0 } }
-  }
-  if (name === "up" || name === "k") {
-    return { state: { ...state, selectedIndex: Math.max(0, state.selectedIndex - 1) } }
-  }
-  if (name === "down" || name === "j") {
-    return {
-      state: {
-        ...state,
-        selectedIndex: Math.min(Math.max(0, listLength - 1), state.selectedIndex + 1),
-      },
-    }
-  }
-  if (name === "n" && state.hasMore && state.nextCursor) {
-    return {
-      state: {
-        ...state,
-        pageIndex: state.pageIndex + 1,
-        cursorStack: [...state.cursorStack, state.nextCursor],
-        selectedIndex: 0,
-      },
-      action: "next_page",
-    }
-  }
-  if (name === "p" && state.pageIndex > 0) {
-    return {
-      state: {
-        ...state,
-        pageIndex: state.pageIndex - 1,
-        cursorStack: state.cursorStack.slice(0, -1),
-        selectedIndex: 0,
-      },
-      action: "prev_page",
-    }
-  }
-  if (name === "y") return { state, action: "approve" }
-  if (name === "x") return { state, action: "reject" }
-  if (name === "s") return { state: { ...state, promptMode: "steer", promptBuffer: "" } }
-  if (name === "a") return { state: { ...state, promptMode: "escalation", promptBuffer: "" } }
-  return { state }
-}
+const VIEWPORT_ROWS = 18
 
 export interface HarnessCenterDualPaneProps {
   open: boolean
@@ -155,6 +55,14 @@ export interface HarnessCenterDualPaneProps {
   initialExecutions?: TuiCenterExecution[]
   initialAgenda?: TuiSupervisoryAgenda | null
   initialNodes?: TuiFleetNode[]
+  onSseStateChange?: (status: TuiSseStatus, lastSeq: number) => void
+  onSessionUpdated?: (profile: TuiCenterProfile) => void
+  onSnapshotUpdated?: (snapshot: {
+    works: TuiCenterWork[]
+    tasks: TuiCenterTask[]
+    executions: TuiCenterExecution[]
+    agenda: TuiSupervisoryAgenda | null
+  }) => void
   onClose: () => void
 }
 
@@ -167,9 +75,18 @@ export function HarnessCenterDualPane(props: HarnessCenterDualPaneProps) {
   const [nodes, setNodes] = createSignal<TuiFleetNode[]>(props.initialNodes ?? [])
   const [sseStatus, setSseStatus] = createSignal<TuiSseStatus>("disconnected")
   const [lastSeq, setLastSeq] = createSignal(0)
+  const [authEpoch, setAuthEpoch] = createSignal(0)
+  const [authMethods, setAuthMethods] = createSignal<TuiAuthCapabilityManifest[]>([])
+  const [pendingDevice, setPendingDevice] = createSignal<DeviceCodeStartResult | null>(null)
   const [conflictBanner, setConflictBanner] = createSignal<string | null>(null)
   const [statusLine, setStatusLine] = createSignal<string | null>(null)
   const [loading, setLoading] = createSignal(false)
+
+  const updateSseState = (nextStatus: TuiSseStatus, nextSeq = lastSeq()) => {
+    setSseStatus(nextStatus)
+    setLastSeq(nextSeq)
+    props.onSseStateChange?.(nextStatus, nextSeq)
+  }
 
   const recordError = (err: unknown) => {
     if (err instanceof TuiCenterApiError) {
@@ -179,9 +96,50 @@ export function HarnessCenterDualPane(props: HarnessCenterDualPaneProps) {
     }
   }
 
+  const discoverAuth = async (client: TuiCenterClient) => {
+    try {
+      const disc = await client.discoverAuthMethods()
+      setAuthMethods(disc.methods ?? [])
+      const labels = (disc.methods ?? []).map((m) => `${m.providerId}[${m.authMode}]`).join(", ")
+      setStatusLine(
+        labels
+          ? `Auth required (${labels}) — press 'l' to sign in or run /center login`
+          : "Auth required — press 'l' to paste Bearer token or run /center login",
+      )
+    } catch (err) {
+      recordError(err)
+    }
+  }
+
+  const persistSignedInSession = (
+    client: TuiCenterClient,
+    session: Parameters<typeof buildUpdatedSessionProfile>[1],
+    providerId?: string,
+  ) => {
+    if (session.accessToken) {
+      client.setSession(session.accessToken, session.principal?.tenantId)
+    }
+    if (props.profile) {
+      const updated = buildUpdatedSessionProfile(props.profile, session, providerId)
+      props.onSessionUpdated?.(updated)
+      try {
+        upsertCenterProfileInFile(updated, { setActive: true })
+      } catch {
+        // Non-fatal in read-only test environments.
+      }
+    }
+    setPendingDevice(null)
+    setConflictBanner(null)
+    setAuthEpoch((n) => n + 1)
+  }
+
   const fetchCurrentPage = async (cursor?: string | null) => {
     const client = props.client
     if (!client) return
+    if (!client.token) {
+      await discoverAuth(client)
+      return
+    }
     setLoading(true)
     try {
       const [tasksPage, worksPage, execPage, ag, fleet] = await Promise.all([
@@ -191,11 +149,20 @@ export function HarnessCenterDualPane(props: HarnessCenterDualPaneProps) {
         client.getAgenda(),
         client.listNodes().catch(() => []),
       ])
-      setTasks(tasksPage.items ?? [])
-      setWorks(worksPage.items ?? [])
-      setExecutions(execPage.items ?? [])
+      const nextTasks = tasksPage.items ?? []
+      const nextWorks = worksPage.items ?? []
+      const nextExecs = execPage.items ?? []
+      setTasks(nextTasks)
+      setWorks(nextWorks)
+      setExecutions(nextExecs)
       setAgenda(ag)
       setNodes(fleet)
+      props.onSnapshotUpdated?.({
+        works: nextWorks,
+        tasks: nextTasks,
+        executions: nextExecs,
+        agenda: ag,
+      })
       setPane((prev) => ({
         ...prev,
         nextCursor: tasksPage.nextCursor ?? null,
@@ -204,13 +171,19 @@ export function HarnessCenterDualPane(props: HarnessCenterDualPaneProps) {
       setConflictBanner(null)
     } catch (err) {
       recordError(err)
+      if (err instanceof TuiCenterApiError && err.status === 401) {
+        await discoverAuth(client)
+      }
     } finally {
       setLoading(false)
     }
   }
 
   const applySseFrame = (frame: TuiCenterSseFrame) => {
-    if (frame.seq > lastSeq()) setLastSeq(frame.seq)
+    const nextSeq = frame.seq > lastSeq() ? frame.seq : lastSeq()
+    if (nextSeq !== lastSeq()) {
+      updateSseState(sseStatus(), nextSeq)
+    }
     if (frame.eventType === "connected") return
     const entity = (frame.entityType || "").toUpperCase()
     if (entity === "TASK" && frame.entityId) {
@@ -219,8 +192,7 @@ export function HarnessCenterDualPane(props: HarnessCenterDualPaneProps) {
           t.taskId === frame.entityId
             ? {
                 ...t,
-                status:
-                  typeof frame.payload.status === "string" ? frame.payload.status : t.status,
+                status: typeof frame.payload.status === "string" ? frame.payload.status : t.status,
                 version: frame.entityVersion ?? t.version,
               }
             : t,
@@ -232,8 +204,7 @@ export function HarnessCenterDualPane(props: HarnessCenterDualPaneProps) {
           n.nodeId === frame.entityId
             ? {
                 ...n,
-                status:
-                  typeof frame.payload.status === "string" ? frame.payload.status : n.status,
+                status: typeof frame.payload.status === "string" ? frame.payload.status : n.status,
               }
             : n,
         ),
@@ -242,6 +213,7 @@ export function HarnessCenterDualPane(props: HarnessCenterDualPaneProps) {
   }
 
   createEffect(() => {
+    void authEpoch()
     if (!props.open) return
     untrack(() => {
       if (props.initialTasks) setTasks(props.initialTasks)
@@ -253,10 +225,13 @@ export function HarnessCenterDualPane(props: HarnessCenterDualPaneProps) {
     })
 
     const client = props.client
-    if (!client || !client.token) return
+    if (!client || !client.token) {
+      updateSseState("disconnected", lastSeq())
+      return
+    }
     const sub = client.subscribeEvents({
       afterSeq: lastSeq(),
-      onStatus: setSseStatus,
+      onStatus: (st) => updateSseState(st, lastSeq()),
       onEvent: applySseFrame,
       onError: recordError,
     })
@@ -276,11 +251,72 @@ export function HarnessCenterDualPane(props: HarnessCenterDualPaneProps) {
     }
   })
 
+  const taskWindow = createMemo(() => computeVisibleWindow(tasks(), pane().selectedIndex, VIEWPORT_ROWS))
+  const agendaWindow = createMemo(() =>
+    computeVisibleWindow(agenda()?.awaitingRuling ?? [], pane().selectedIndex, VIEWPORT_ROWS),
+  )
+  const workWindow = createMemo(() => computeVisibleWindow(works(), pane().selectedIndex, VIEWPORT_ROWS))
+  const nodeWindow = createMemo(() => computeVisibleWindow(nodes(), pane().selectedIndex, VIEWPORT_ROWS))
+
   const selectedTask = createMemo(() => tasks()[pane().selectedIndex] ?? tasks()[0] ?? null)
   const selectedAgendaItem = createMemo(
     () => (agenda()?.awaitingRuling ?? [])[pane().selectedIndex] ?? agenda()?.awaitingRuling?.[0] ?? null,
   )
+  const selectedWork = createMemo(() => works()[pane().selectedIndex] ?? works()[0] ?? null)
   const selectedNode = createMemo(() => nodes()[pane().selectedIndex] ?? nodes()[0] ?? null)
+
+  const handleLoginKey = async (client: TuiCenterClient) => {
+    const existingDevice = pendingDevice()
+    if (existingDevice && existingDevice.mode === "device_code" && existingDevice.deviceCode) {
+      const session = await client.completeDeviceCodeExchange(existingDevice, {
+        tenantId: props.profile?.tenantId,
+      })
+      persistSignedInSession(client, session, existingDevice.providerId)
+      setStatusLine(`Signed in via Device Code (${session.principal.principalId})`)
+      return
+    }
+    let methods = authMethods()
+    if (methods.length === 0) {
+      const disc = await client.discoverAuthMethods()
+      methods = disc.methods ?? []
+      setAuthMethods(methods)
+    }
+    const primary =
+      methods.find((m) => m.authMode === "LOCAL_SINGLE_OWNER") ||
+      methods.find((m) => m.authMode === "OIDC_SSO") ||
+      methods.find((m) => m.authMode === "PASSWORD_TOKEN") ||
+      methods[0]
+
+    if (!primary) {
+      setPane((p) => ({ ...p, promptMode: "login_token", promptBuffer: "" }))
+      return
+    }
+    if (primary.authMode === "LOCAL_SINGLE_OWNER") {
+      const session = await client.login({
+        providerId: primary.providerId,
+        type: "LOCAL",
+        tenantId: props.profile?.tenantId,
+      })
+      persistSignedInSession(client, session, primary.providerId)
+      setStatusLine(`Signed in (${primary.providerId}: ${session.principal.principalId})`)
+      return
+    }
+    if (primary.authMode === "OIDC_SSO") {
+      const started = await client.startDeviceOrOidcLogin(primary)
+      setPendingDevice(started)
+      if (started.mode === "device_code") {
+        setStatusLine(
+          `Device Code: open ${started.verificationUriComplete || started.verificationUri} code=${started.userCode || "-"} then press 'l' again`,
+        )
+        return
+      }
+      setStatusLine(`OIDC: open ${started.verificationUri} then paste Bearer token below`)
+      setPane((p) => ({ ...p, promptMode: "login_token", promptBuffer: "" }))
+      return
+    }
+    setStatusLine(`Enter username:password or Bearer token for ${primary.providerId}`)
+    setPane((p) => ({ ...p, promptMode: "login_token", promptBuffer: "" }))
+  }
 
   const handleAction = async (
     action: NonNullable<CenterDualPaneKeyEffect["action"]>,
@@ -292,21 +328,47 @@ export function HarnessCenterDualPane(props: HarnessCenterDualPaneProps) {
     }
     const client = props.client
     if (action === "refresh") {
-      const curCursor = nextState.cursorStack[nextState.pageIndex] ?? null
-      await fetchCurrentPage(curCursor)
+      await fetchCurrentPage(nextState.cursorStack[nextState.pageIndex] ?? null)
       return
     }
     if (action === "next_page" || action === "prev_page") {
-      const curCursor = nextState.cursorStack[nextState.pageIndex] ?? null
       setStatusLine(`Loading page ${nextState.pageIndex + 1}...`)
-      await fetchCurrentPage(curCursor)
+      await fetchCurrentPage(nextState.cursorStack[nextState.pageIndex] ?? null)
       setStatusLine(`Page ${nextState.pageIndex + 1}`)
       return
     }
     if (!client) return
 
     try {
-      if (action === "approve") {
+      if (action === "login") {
+        await handleLoginKey(client)
+      } else if (action === "submit_login_token") {
+        const raw = nextState.promptBuffer.trim()
+        setPane((p) => ({ ...p, promptMode: null, promptBuffer: "" }))
+        if (!raw) return
+        const primary = authMethods()[0]
+        const colonIdx = raw.indexOf(":")
+        if (colonIdx > 0 && !raw.includes(".") && primary?.authMode === "PASSWORD_TOKEN") {
+          const session = await client.login({
+            providerId: primary.providerId,
+            type: "PASSWORD",
+            tenantId: props.profile?.tenantId,
+            username: raw.slice(0, colonIdx),
+            password: raw.slice(colonIdx + 1),
+          })
+          persistSignedInSession(client, session, primary.providerId)
+          setStatusLine(`Signed in as ${session.principal.principalId}`)
+        } else {
+          client.setSession(raw, props.profile?.tenantId)
+          const principal = await client.me()
+          persistSignedInSession(
+            client,
+            { principal, accessToken: raw, tokenType: "Bearer" },
+            primary?.providerId,
+          )
+          setStatusLine(`Authenticated as ${principal.displayName || principal.principalId}`)
+        }
+      } else if (action === "approve") {
         if (nextState.section === "fleet" && selectedNode()?.status === "PENDING_APPROVAL") {
           const n = selectedNode()!
           await client.approveNode(n.nodeId)
@@ -366,9 +428,19 @@ export function HarnessCenterDualPane(props: HarnessCenterDualPaneProps) {
     if (!props.open) return
     const res = reduceCenterDualPaneKey(pane(), key, activeItemsLen())
     setPane(res.state)
-    if (res.action) {
-      void handleAction(res.action, res.state)
-    }
+    if (res.action) void handleAction(res.action, res.state)
+  })
+
+  const activeWindowRange = createMemo(() => {
+    const win =
+      pane().section === "tasks"
+        ? taskWindow()
+        : pane().section === "agenda"
+          ? agendaWindow()
+          : pane().section === "works"
+            ? workWindow()
+            : nodeWindow()
+    return win.total > 0 ? `${win.start + 1}-${win.end}/${win.total}` : "0/0"
   })
 
   return (
@@ -399,7 +471,7 @@ export function HarnessCenterDualPane(props: HarnessCenterDualPaneProps) {
           </box>
           <text fg={sseStatus() === "connected" ? props.theme.success : props.theme.warning}>
             SSE:{sseStatus().toUpperCase()} #{lastSeq()} · Page {pane().pageIndex + 1}
-            {pane().hasMore ? "+" : ""}
+            {pane().hasMore ? "+" : ""} · Rows {activeWindowRange()}
             {loading() ? " · loading..." : ""}
           </text>
         </box>
@@ -431,142 +503,47 @@ export function HarnessCenterDualPane(props: HarnessCenterDualPaneProps) {
 
         {/* Dual-Pane Body */}
         <box flexDirection="row" flexGrow={1} gap={2}>
-          {/* Left Pane: Paginated List */}
-          <box flexDirection="column" width="52%" border={true} borderColor={props.theme.border} padding={1}>
-            <Show when={pane().section === "tasks"}>
-              <For each={tasks().slice(0, 18)}>
-                {(t, idx) => (
-                  <box
-                    flexDirection="row"
-                    gap={1}
-                    backgroundColor={idx() === pane().selectedIndex ? props.theme.backgroundElement : undefined}
-                  >
-                    <text fg={idx() === pane().selectedIndex ? props.theme.primary : props.theme.textDim}>
-                      {idx() === pane().selectedIndex ? "▶" : "·"}
-                    </text>
-                    <text fg={t.status === "BLOCKED" ? props.theme.error : props.theme.info}>
-                      [{t.status}]
-                    </text>
-                    <text fg={props.theme.text}>{(t.title || t.taskId).slice(0, 38)}</text>
-                  </box>
-                )}
-              </For>
-            </Show>
-            <Show when={pane().section === "agenda"}>
-              <For each={(agenda()?.awaitingRuling ?? []).slice(0, 18)}>
-                {(item, idx) => (
-                  <box
-                    flexDirection="row"
-                    gap={1}
-                    backgroundColor={idx() === pane().selectedIndex ? props.theme.backgroundElement : undefined}
-                  >
-                    <text fg={idx() === pane().selectedIndex ? props.theme.warning : props.theme.textDim}>
-                      {idx() === pane().selectedIndex ? "▶" : "·"}
-                    </text>
-                    <text fg={props.theme.warning}>[{item.kind}]</text>
-                    <text fg={props.theme.text}>
-                      {(item.title || item.question || item.itemId).slice(0, 38)}
-                    </text>
-                  </box>
-                )}
-              </For>
-            </Show>
-            <Show when={pane().section === "works"}>
-              <For each={works().slice(0, 18)}>
-                {(w, idx) => (
-                  <box
-                    flexDirection="row"
-                    gap={1}
-                    backgroundColor={idx() === pane().selectedIndex ? props.theme.backgroundElement : undefined}
-                  >
-                    <text fg={idx() === pane().selectedIndex ? props.theme.primary : props.theme.textDim}>
-                      {idx() === pane().selectedIndex ? "▶" : "·"}
-                    </text>
-                    <text fg={props.theme.success}>[{w.status}]</text>
-                    <text fg={props.theme.text}>{(w.title || w.workId).slice(0, 38)}</text>
-                  </box>
-                )}
-              </For>
-            </Show>
-            <Show when={pane().section === "fleet"}>
-              <For each={nodes().slice(0, 18)}>
-                {(n, idx) => (
-                  <box
-                    flexDirection="row"
-                    gap={1}
-                    backgroundColor={idx() === pane().selectedIndex ? props.theme.backgroundElement : undefined}
-                  >
-                    <text fg={idx() === pane().selectedIndex ? props.theme.primary : props.theme.textDim}>
-                      {idx() === pane().selectedIndex ? "▶" : "·"}
-                    </text>
-                    <text fg={n.status === "ACTIVE" ? props.theme.success : props.theme.warning}>
-                      [{n.status}]
-                    </text>
-                    <text fg={props.theme.text}>{n.nodeId}</text>
-                  </box>
-                )}
-              </For>
-            </Show>
-          </box>
+          {/* Left Pane: Sliding-Window Paginated List */}
+          <CenterDualPaneList
+            section={pane().section}
+            theme={props.theme}
+            selectedIndex={pane().selectedIndex}
+            taskWindow={taskWindow()}
+            agendaWindow={agendaWindow()}
+            workWindow={workWindow()}
+            nodeWindow={nodeWindow()}
+          />
 
           {/* Right Pane: Inspector & Actions */}
-          <box flexDirection="column" flexGrow={1} border={true} borderColor={props.theme.border} padding={1}>
-            <Show when={pane().section === "tasks" && selectedTask()}>
-              {(t) => (
-                <box flexDirection="column" gap={0}>
-                  <text fg={props.theme.text}><b>{t().title}</b></text>
-                  <text fg={props.theme.textDim}>
-                    ID: {t().taskId} · Work: {t().workId || "-"} · Status: {t().status}
-                  </text>
-                  <Show when={t().blockedReason}>
-                    <text fg={props.theme.error}>Blocker: {t().blockedReason}</text>
-                  </Show>
-                  <Show when={t().budgetUsage?.circuitBroken}>
-                    <text fg={props.theme.error}>
-                      Circuit Tripped: {t().budgetUsage?.trippedReason || "budget exceeded"}
-                    </text>
-                  </Show>
-                  <text fg={props.theme.textMuted} marginTop={1}>
-                    Submission: {t().submissionId || "none"} · Exec: {t().lastExecutionId || "none"}
-                  </text>
-                </box>
-              )}
-            </Show>
-            <Show when={pane().section === "agenda" && selectedAgendaItem()}>
-              {(a) => (
-                <box flexDirection="column">
-                  <text fg={props.theme.warning}><b>[{a().kind}] {a().title || a().itemId}</b></text>
-                  <text fg={props.theme.text}>Question: {a().question || a().reason || "-"}</text>
-                  <text fg={props.theme.success}>Recommend: {a().recommend || "-"}</text>
-                  <Show when={(a().options?.length ?? 0) > 0}>
-                    <text fg={props.theme.textMuted}>Options: {(a().options ?? []).join(" | ")}</text>
-                  </Show>
-                </box>
-              )}
-            </Show>
-            <Show when={pane().section === "fleet" && selectedNode()}>
-              {(n) => (
-                <box flexDirection="column">
-                  <text fg={props.theme.text}><b>Node {n().nodeId}</b></text>
-                  <text fg={props.theme.info}>
-                    Status: {n().status} · Active: {n().activeExecutions ?? 0}/{n().maxConcurrentExecutions ?? 4}
-                  </text>
-                  <text fg={props.theme.textDim}>
-                    Proto: v{n().protocolVersion || "1"} · Tags: {(n().tags ?? []).join(", ") || "none"}
-                  </text>
-                </box>
-              )}
-            </Show>
-          </box>
+          <CenterDualPaneInspector
+            section={pane().section}
+            theme={props.theme}
+            selectedTask={selectedTask()}
+            selectedAgendaItem={selectedAgendaItem()}
+            selectedWork={selectedWork()}
+            selectedNode={selectedNode()}
+            allTasks={tasks()}
+          />
         </box>
 
-        {/* Inline Prompt Bar for Steer (s) or Escalation Answer (a) */}
+        {/* Inline Prompt Bar for Steer (s), Escalation Answer (a), or Auth Login (l) */}
         <Show when={pane().promptMode !== null}>
           <box flexDirection="row" gap={1} marginTop={1} backgroundColor={props.theme.backgroundElement} paddingLeft={1}>
             <text fg={props.theme.warning}>
-              <b>{pane().promptMode === "steer" ? "Steer >" : "Answer Escalation >"}</b>
+              <b>
+                {pane().promptMode === "steer"
+                  ? "Steer >"
+                  : pane().promptMode === "escalation"
+                    ? "Answer Escalation >"
+                    : "Auth (token or user:pass) >"}
+              </b>
             </text>
-            <text fg={props.theme.text}>{pane().promptBuffer}_</text>
+            <text fg={props.theme.text}>
+              {pane().promptMode === "login_token"
+                ? "*".repeat(pane().promptBuffer.length)
+                : pane().promptBuffer}
+              _
+            </text>
             <text fg={props.theme.textDim}>(Enter submit · Esc cancel)</text>
           </box>
         </Show>
@@ -576,7 +553,7 @@ export function HarnessCenterDualPane(props: HarnessCenterDualPaneProps) {
         </Show>
 
         <text fg={props.theme.textDim} marginTop={1}>
-          f fullscreen · 1-4/Tab section · n/p cursor page · y approve · x reject · s steer · a answer · r refresh · Esc close
+          f fullscreen · 1-4/Tab · j/k scroll · n/p cursor page · y approve · x reject · s steer · a answer · l login · r refresh · Esc close
         </text>
       </box>
     </Show>

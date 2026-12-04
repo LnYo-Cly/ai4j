@@ -6,8 +6,9 @@ import {
   drainSseBuffer,
   resolveCenterBaseUrl,
 } from "../src/api/centerClient"
-import { CenterApiError, parseCenterApiError } from "../src/api/centerTypes"
-import { CenterAuthShell } from "../src/components/control-plane/CenterAuthShell"
+import { CenterApiError, isConflictErrorCode, parseCenterApiError } from "../src/api/centerTypes"
+import { CenterAuthShell, inferCredentialsType } from "../src/components/control-plane/CenterAuthShell"
+import { CenterLedgerPane } from "../src/components/control-plane/CenterLedgerPane"
 import i18n from "../src/i18n"
 import { en } from "../src/i18n/locales/en"
 import { centerEn, centerZh } from "../src/i18n/locales/viewsCenter"
@@ -472,4 +473,124 @@ test("centerZh and centerEn locales (and harness.nav.center) maintain strict 1:1
   expect(en.harness.nav.center.title).toBeTruthy()
   expect(zhCN.harness.nav.center.title).toBeTruthy()
   expect(collectLeafKeys(en.harness.nav)).toEqual(collectLeafKeys(zhCN.harness.nav))
+})
+
+test("F-04/F-05/N-01/N-02 regressions: valid AuthCredentials.Type, unclipped 100+ Work tasks, EventSource named events, and AUTH_SELF_REVIEW_DENIED", () => {
+  // F-04: inferCredentialsType never returns invalid 'OIDC' enum; only valid AuthCredentials.Type values
+  const VALID_ENUMS = new Set(["LOCAL", "PASSWORD", "BEARER_TOKEN", "OIDC_JWT", "NODE_TOKEN", "CUSTOM"])
+  const oidcManifest = {
+    providerId: "corp-oidc",
+    displayName: "Corp OIDC",
+    authMode: "OIDC_SSO",
+    loginSupported: true,
+    logoutSupported: true,
+    tokenRevocationSupported: true,
+    directorySupported: true,
+    multiTenantSupported: true,
+    loginFields: ["tenantId", "code"],
+    metadata: {},
+  }
+  const oidcWithToken = inferCredentialsType(oidcManifest, { token: "jwt-123" })
+  const oidcWithoutToken = inferCredentialsType(oidcManifest, { code: "abc" })
+  expect(oidcWithToken).toBe("OIDC_JWT")
+  expect(oidcWithoutToken).toBe("CUSTOM")
+  expect(oidcWithoutToken).not.toBe("OIDC")
+  expect(VALID_ENUMS.has(oidcWithToken)).toBe(true)
+  expect(VALID_ENUMS.has(oidcWithoutToken)).toBe(true)
+  expect(
+    inferCredentialsType({ ...oidcManifest, authMode: "LOCAL_SINGLE_OWNER" }, {}),
+  ).toBe("LOCAL")
+  expect(
+    inferCredentialsType({ ...oidcManifest, authMode: "NODE_TOKEN" }, { token: "ntok" }),
+  ).toBe("NODE_TOKEN")
+  expect(
+    inferCredentialsType({ ...oidcManifest, authMode: "PASSWORD_TOKEN" }, { username: "alice" }),
+  ).toBe("PASSWORD")
+
+  // F-05: CenterLedgerPane displays all 100 Page-1 tasks (not silently clipped at 60) and offers Show more / Show all for 125 tasks
+  const manyTasks = Array.from({ length: 125 }, (_, i) => ({
+    taskId: `t-${i + 1}`,
+    workId: "w-big",
+    title: `Task Item #${i + 1}`,
+    status: "ACTIVE",
+  }))
+  const tree = buildWorkBlockerTree(
+    [{ workId: "w-big", title: "Big Work", status: "ACTIVE" }],
+    manyTasks,
+    [],
+    null,
+  )
+  const html = renderToStaticMarkup(
+    <I18nextProvider i18n={i18n}>
+      <CenterLedgerPane
+        blockerTree={tree}
+        loadedTaskCount={125}
+        loadedPages={2}
+        hasMoreTasks={false}
+        loadingPage={false}
+        scopeFilter=""
+        statusFilter=""
+        selectedTask={null}
+        selectedTaskExecs={[]}
+        agenda={null}
+        busyAction={null}
+        onScopeChange={() => {}}
+        onStatusChange={() => {}}
+        onApplyFilters={() => {}}
+        onSelectTask={() => {}}
+        onLoadMoreTasks={() => {}}
+        onSendSteer={async () => {}}
+        onApproveSubmission={async () => {}}
+        onRequestChanges={async () => {}}
+        onAnswerEscalation={async () => {}}
+      />
+    </I18nextProvider>,
+  )
+  expect(html).toContain("Task Item #65")
+  expect(html).toContain("Task Item #100")
+  expect(html).toContain("125")
+
+  // N-01: EventSource mode subscribes to named Harness SSE events (task.created, fleet.node_approved)
+  const listeners = new Map()
+  const fakeEventSource = {
+    onopen: null,
+    onerror: null,
+    addEventListener(type, cb) {
+      listeners.set(type, cb)
+    },
+    close() {},
+  }
+  const received = []
+  const client = new HarnessCenterClient({
+    baseUrl: "https://center.example",
+    accessToken: "tok",
+    eventSourceFactory: () => fakeEventSource,
+  })
+  const sub = client.subscribeEvents({
+    preferEventSource: true,
+    onEvent: (f) => received.push(f),
+  })
+  expect(listeners.has("task.created")).toBe(true)
+  expect(listeners.has("fleet.node_approved")).toBe(true)
+  listeners.get("task.created")({
+    data: JSON.stringify({
+      tenantId: "t1",
+      seq: 7,
+      eventId: "e7",
+      entityType: "TASK",
+      entityId: "t-7",
+      eventType: "task.created",
+      payload: { status: "ACTIVE" },
+    }),
+    lastEventId: "7",
+  })
+  expect(received.length).toBe(1)
+  expect(received[0].eventType).toBe("task.created")
+  expect(received[0].seq).toBe(7)
+  sub.close()
+
+  // N-02: Backend AUTH_SELF_REVIEW_DENIED recognized as highlighted conflict with dedicated localized hint
+  expect(isConflictErrorCode("AUTH_SELF_REVIEW_DENIED")).toBe(true)
+  expect(centerZh.center.conflicts.AUTH_SELF_REVIEW_DENIED).toBeTruthy()
+  expect(centerEn.center.conflicts.AUTH_SELF_REVIEW_DENIED).toBeTruthy()
 })

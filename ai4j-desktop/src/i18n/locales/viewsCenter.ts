@@ -68,6 +68,7 @@ export const centerZh = {
       EPOCH_FENCED: "写入代际已被隔离 (EPOCH_FENCED)：当前租约已过期或被新 Worker 接管，已阻断陈旧写入。",
       ZERO_CREDENTIAL_VIOLATION: "触发零凭据红线 (ZERO_CREDENTIAL_VIOLATION)：中心拒绝接收模型 API Key、Git Token 或私钥。",
       PROTOCOL_VERSION_UNSUPPORTED: "协议版本过低 (426 PROTOCOL_VERSION_UNSUPPORTED)：请升级客户端或边缘节点协议版本。",
+      AUTH_SELF_REVIEW_DENIED: "禁止自审自批 (AUTH_SELF_REVIEW_DENIED)：提交人不得评审或签核自己的提交。",
       SELF_REVIEW_DENIED: "禁止自审自批 (SELF_REVIEW_DENIED)：提交人不得评审或签核自己的提交。",
       IDEMPOTENCY_KEY_CONFLICT: "幂等键冲突 (IDEMPOTENCY_KEY_CONFLICT)：相同 Idempotency-Key 被用于不同目标。",
       defaultHint: "中心控制面拒绝了当前操作，请根据错误详情处理后重试。",
@@ -108,6 +109,8 @@ export const centerZh = {
       selectTaskHint: "从左侧选择任务或阻塞节点查看执行租约、预算用量与裁决操作。",
       leaseInfo: "租约 {{leaseId}} · Epoch #{{epoch}}",
       budgetTokens: "Token 用量：{{tokens}}",
+      showMoreWorkTasks: "展开更多任务（+{{step}} / 剩余 {{remaining}}）",
+      showAllWorkTasks: "显示全部 {{count}} 条",
     },
     fleet: {
       title: "多机 Fleet 与边缘入网治理",
@@ -215,6 +218,7 @@ export const centerEn = {
       EPOCH_FENCED: "Writer Epoch Fenced (EPOCH_FENCED): lease expired or taken over by a newer worker; stale write blocked.",
       ZERO_CREDENTIAL_VIOLATION: "Zero-Credential Violation (ZERO_CREDENTIAL_VIOLATION): Center rejected model API key, Git token, or private key.",
       PROTOCOL_VERSION_UNSUPPORTED: "Protocol Version Unsupported (426): upgrade your client or edge worker protocol version.",
+      AUTH_SELF_REVIEW_DENIED: "Self-Review Denied (AUTH_SELF_REVIEW_DENIED): submitter cannot review or consent to their own submission.",
       SELF_REVIEW_DENIED: "Self-Review Denied (SELF_REVIEW_DENIED): submitter cannot review or consent to their own submission.",
       IDEMPOTENCY_KEY_CONFLICT: "Idempotency Key Conflict: the same Idempotency-Key was reused for a different target.",
       defaultHint: "Center Control Plane rejected the operation. Review details and retry.",
@@ -255,6 +259,8 @@ export const centerEn = {
       selectTaskHint: "Select a task or blocker node on the left to inspect leases, budget usage, and rulings.",
       leaseInfo: "Lease {{leaseId}} · Epoch #{{epoch}}",
       budgetTokens: "Tokens Used: {{tokens}}",
+      showMoreWorkTasks: "Show more tasks (+{{step}} / {{remaining}} remaining)",
+      showAllWorkTasks: "Show all {{count}}",
     },
     fleet: {
       title: "Fleet Leases & Edge Onboarding",

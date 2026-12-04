@@ -67,12 +67,15 @@ function defaultLoginFields(manifest: AuthCapabilityManifest): string[] {
   return []
 }
 
-function inferCredentialsType(manifest: AuthCapabilityManifest, values: Record<string, string>): string | undefined {
+export function inferCredentialsType(
+  manifest: AuthCapabilityManifest,
+  values: Record<string, string>,
+): "LOCAL" | "PASSWORD" | "BEARER_TOKEN" | "OIDC_JWT" | "NODE_TOKEN" | "CUSTOM" | undefined {
   if (manifest.authMode === "LOCAL_SINGLE_OWNER") return "LOCAL"
-  if (manifest.authMode === "OIDC_SSO") return values.token ? "BEARER_TOKEN" : "OIDC"
+  if (manifest.authMode === "OIDC_SSO") return values.token?.trim() ? "OIDC_JWT" : "CUSTOM"
   if (manifest.authMode === "NODE_TOKEN") return "NODE_TOKEN"
-  if (values.username) return "PASSWORD"
-  if (values.token) return "BEARER_TOKEN"
+  if (values.username?.trim()) return "PASSWORD"
+  if (values.token?.trim()) return "BEARER_TOKEN"
   return undefined
 }
 

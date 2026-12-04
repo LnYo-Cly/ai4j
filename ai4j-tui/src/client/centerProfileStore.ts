@@ -50,12 +50,21 @@ export interface TuiLaunchFlags {
   stdio: boolean
   attachUrl?: string
   attachToken?: string
+  centerUrl?: string
+  centerToken?: string
   profileName?: string
   tenantId?: string
   basePath?: string
   workspace: string
   jarPath?: string
   help: boolean
+}
+
+export interface TuiStartupTargets {
+  mode: "demo" | "daemon" | "center"
+  daemonAttachUrl?: string
+  daemonAttachToken?: string
+  centerProfile: TuiCenterProfile | null
 }
 
 export function defaultCenterProfilesPath(): string {
@@ -208,6 +217,8 @@ export function parseTuiLaunchArgs(
     else if (arg === "-h" || arg === "--help") flags.help = true
     else if (arg === "--attach" && i + 1 < argv.length) flags.attachUrl = argv[++i]
     else if (arg.startsWith("--attach=")) flags.attachUrl = arg.slice("--attach=".length)
+    else if (arg === "--center" && i + 1 < argv.length) flags.centerUrl = argv[++i]
+    else if (arg.startsWith("--center=")) flags.centerUrl = arg.slice("--center=".length)
     else if (arg === "--token" && i + 1 < argv.length) flags.attachToken = argv[++i]
     else if (arg.startsWith("--token=")) flags.attachToken = arg.slice("--token=".length)
     else if ((arg === "--profile" || arg === "-p") && i + 1 < argv.length) flags.profileName = argv[++i]
@@ -221,7 +232,9 @@ export function parseTuiLaunchArgs(
     else if (arg === "--jar" && i + 1 < argv.length) flags.jarPath = resolve(argv[++i])
   }
 
-  if (!flags.attachUrl) flags.attachUrl = env.AI4J_CENTER_URL || env.AI4J_SERVER_URL
+  if (!flags.centerUrl && env.AI4J_CENTER_URL) flags.centerUrl = env.AI4J_CENTER_URL
+  if (!flags.attachUrl && env.AI4J_SERVER_URL) flags.attachUrl = env.AI4J_SERVER_URL
+  if (!flags.centerToken && env.AI4J_CENTER_TOKEN) flags.centerToken = env.AI4J_CENTER_TOKEN
   if (!flags.attachToken) flags.attachToken = env.AI4J_CENTER_TOKEN || env.AI4J_SERVER_TOKEN
   if (!flags.profileName && env.AI4J_CENTER_PROFILE) flags.profileName = env.AI4J_CENTER_PROFILE
   if (!flags.tenantId && env.AI4J_CENTER_TENANT) flags.tenantId = env.AI4J_CENTER_TENANT
@@ -245,20 +258,115 @@ export function resolveCenterProfileFromFlags(
     base = store.profiles.find((p) => p.name === store.activeProfile)
   }
 
-  if (!base && !flags.attachUrl) {
+  const effectiveUrl = (flags.centerUrl || flags.attachUrl || base?.url || "").trim().replace(/\/+$/, "")
+  if (!base && !effectiveUrl) {
     return null
   }
 
   const merged: TuiCenterProfile = sanitizeTuiCenterProfile({
-    name: requestedName || base?.name || (flags.attachUrl ? "attached" : "default"),
-    url: (flags.attachUrl || base?.url || "").trim().replace(/\/+$/, ""),
+    name: requestedName || base?.name || (effectiveUrl ? "attached" : "default"),
+    url: effectiveUrl,
     basePath: normalizeCenterBasePath(flags.basePath || base?.basePath),
     tenantId: flags.tenantId || base?.tenantId,
     providerId: base?.providerId,
-    accessToken: flags.attachToken || base?.accessToken,
+    accessToken: flags.attachToken || flags.centerToken || base?.accessToken,
     principalId: base?.principalId,
     displayName: base?.displayName,
     roles: base?.roles,
   })
   return merged.url ? merged : null
+}
+
+/**
+ * Probes an ambiguous `--attach <url>` endpoint to distinguish a Spring Boot Harness Center
+ * (`/api/auth/methods` or `${basePath}/auth/methods` returning `{ methods: [...] }`) from a
+ * local `ai4j-cli serve` daemon (`/health`).
+ */
+export async function probeAttachTargetKind(
+  rawUrl: string,
+  basePath?: string,
+  fetchImpl: typeof fetch = globalThis.fetch.bind(globalThis),
+): Promise<"center" | "daemon"> {
+  const origin = rawUrl.trim().replace(/\/+$/, "")
+  if (!origin) return "daemon"
+  const normPath = normalizeCenterBasePath(basePath)
+  const candidates = [`${origin}/api/auth/methods`]
+  const alt = `${origin}${normPath}/auth/methods`
+  if (alt !== candidates[0]) candidates.push(alt)
+
+  for (const endpoint of candidates) {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 1500)
+    try {
+      const res = await fetchImpl(endpoint, {
+        method: "GET",
+        headers: { Accept: "application/json" },
+        signal: controller.signal,
+      })
+      if (res.ok) {
+        const body = (await res.json().catch(() => null)) as Record<string, unknown> | null
+        if (body && Array.isArray(body.methods)) {
+          return "center"
+        }
+      }
+    } catch {
+      // Fall through to daemon detection on timeout / connection error.
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  return "daemon"
+}
+
+/**
+ * Separates Harness Center attach targets from local `ai4j-cli` daemon targets so
+ * `DaemonBackendClient` never probes local `/health` or `/initialize` against a Harness Center.
+ */
+export async function resolveTuiStartupTargets(
+  flags: TuiLaunchFlags,
+  opts: { fetchImpl?: typeof fetch; profilesPath?: string } = {},
+): Promise<TuiStartupTargets> {
+  const profilesPath = opts.profilesPath ?? defaultCenterProfilesPath()
+  if (flags.demo) {
+    return {
+      mode: "demo",
+      centerProfile: resolveCenterProfileFromFlags(flags, profilesPath),
+    }
+  }
+
+  const explicitCenter =
+    Boolean(flags.centerUrl) ||
+    Boolean(flags.attachUrl && (flags.profileName || flags.tenantId || flags.basePath)) ||
+    Boolean(!flags.attachUrl && flags.profileName)
+
+  if (explicitCenter) {
+    const centerProfile = resolveCenterProfileFromFlags(flags, profilesPath)
+    if (centerProfile) {
+      return {
+        mode: "center",
+        centerProfile,
+      }
+    }
+  }
+
+  if (flags.attachUrl) {
+    const kind = await probeAttachTargetKind(flags.attachUrl, flags.basePath, opts.fetchImpl)
+    if (kind === "center") {
+      return {
+        mode: "center",
+        centerProfile: resolveCenterProfileFromFlags(flags, profilesPath),
+      }
+    }
+    return {
+      mode: "daemon",
+      daemonAttachUrl: flags.attachUrl,
+      daemonAttachToken: flags.attachToken,
+      centerProfile: resolveCenterProfileFromFlags({ ...flags, attachUrl: undefined }, profilesPath),
+    }
+  }
+
+  return {
+    mode: "daemon",
+    centerProfile: resolveCenterProfileFromFlags(flags, profilesPath),
+  }
 }

@@ -32,9 +32,13 @@ const KNOWN_CONFLICT_CODES = new Set([
   "EPOCH_FENCED",
   "ZERO_CREDENTIAL_VIOLATION",
   "PROTOCOL_VERSION_UNSUPPORTED",
+  "AUTH_SELF_REVIEW_DENIED",
   "SELF_REVIEW_DENIED",
   "IDEMPOTENCY_KEY_CONFLICT",
 ])
+
+const INITIAL_WORK_VISIBLE_TASKS = 100
+const WORK_EXPAND_STEP = 100
 
 export function CenterConflictBanners({
   conflicts,
@@ -148,6 +152,11 @@ export function CenterLedgerPane({
   const leftPane = useResizablePane("ai4j:pane:center-ops-left", 420, 280, 680)
   const [steerInput, setSteerInput] = useState("")
   const [escalationAnswers, setEscalationAnswers] = useState<Record<string, string>>({})
+  const [visibleLimitByWork, setVisibleLimitByWork] = useState<Record<string, number>>({})
+
+  const expandWorkTasks = (workId: string, nextLimit: number) => {
+    setVisibleLimitByWork((prev) => ({ ...prev, [workId]: nextLimit }))
+  }
 
   const submitSteer = async () => {
     const trimmed = steerInput.trim()
@@ -234,40 +243,74 @@ export function CenterLedgerPane({
                 </div>
 
                 <div className="space-y-1 pl-2">
-                  {workNode.tasks.slice(0, 60).map((tn) => {
-                    const meta = statusMeta(tn.task.status)
-                    const isSel = selectedTask?.taskId === tn.task.taskId
+                  {(() => {
+                    const visibleLimit = visibleLimitByWork[workNode.workId] ?? INITIAL_WORK_VISIBLE_TASKS
+                    const visibleTasks = workNode.tasks.slice(0, visibleLimit)
+                    const remaining = workNode.tasks.length - visibleTasks.length
                     return (
-                      <button
-                        key={tn.task.taskId}
-                        type="button"
-                        onClick={() => onSelectTask(tn.task.taskId)}
-                        className={`flex w-full flex-col gap-0.5 rounded-lg px-2 py-1.5 text-left transition-colors cursor-pointer ${
-                          isSel
-                            ? "bg-blue-50/85 ring-1 ring-blue-300 dark:bg-blue-500/15 dark:ring-blue-500/40"
-                            : "hover:bg-zinc-100/80 dark:hover:bg-zinc-800/70"
-                        }`}
-                      >
-                        <div className="flex items-center justify-between gap-1.5">
-                          <span className="flex min-w-0 items-center gap-1.5 text-[12px] font-medium text-zinc-800 dark:text-zinc-100">
-                            <ChevronRight className="h-3 w-3 shrink-0 text-zinc-400" />
-                            <span className="truncate">{tn.task.title}</span>
-                          </span>
-                          <div className="flex shrink-0 items-center gap-1">
-                            {tn.circuitBroken && (
-                              <Badge variant="rose">{t("center.ledger.circuitBrokenBadge")}</Badge>
-                            )}
-                            <Badge variant={meta.variant}>{meta.label}</Badge>
-                          </div>
-                        </div>
-                        {tn.isBlocked && tn.blockerReason && (
-                          <div className="truncate pl-4 text-[11px] text-rose-600 dark:text-rose-400">
-                            {tn.blockerReason}
+                      <>
+                        {visibleTasks.map((tn) => {
+                          const meta = statusMeta(tn.task.status)
+                          const isSel = selectedTask?.taskId === tn.task.taskId
+                          return (
+                            <button
+                              key={tn.task.taskId}
+                              type="button"
+                              onClick={() => onSelectTask(tn.task.taskId)}
+                              className={`flex w-full flex-col gap-0.5 rounded-lg px-2 py-1.5 text-left transition-colors cursor-pointer ${
+                                isSel
+                                  ? "bg-blue-50/85 ring-1 ring-blue-300 dark:bg-blue-500/15 dark:ring-blue-500/40"
+                                  : "hover:bg-zinc-100/80 dark:hover:bg-zinc-800/70"
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-1.5">
+                                <span className="flex min-w-0 items-center gap-1.5 text-[12px] font-medium text-zinc-800 dark:text-zinc-100">
+                                  <ChevronRight className="h-3 w-3 shrink-0 text-zinc-400" />
+                                  <span className="truncate">{tn.task.title}</span>
+                                </span>
+                                <div className="flex shrink-0 items-center gap-1">
+                                  {tn.circuitBroken && (
+                                    <Badge variant="rose">{t("center.ledger.circuitBrokenBadge")}</Badge>
+                                  )}
+                                  <Badge variant={meta.variant}>{meta.label}</Badge>
+                                </div>
+                              </div>
+                              {tn.isBlocked && tn.blockerReason && (
+                                <div className="truncate pl-4 text-[11px] text-rose-600 dark:text-rose-400">
+                                  {tn.blockerReason}
+                                </div>
+                              )}
+                            </button>
+                          )
+                        })}
+                        {remaining > 0 && (
+                          <div className="flex items-center gap-1.5 pt-1">
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="h-6 flex-1 text-[11px]"
+                              onClick={() =>
+                                expandWorkTasks(workNode.workId, visibleLimit + WORK_EXPAND_STEP)
+                              }
+                            >
+                              {t("center.ledger.showMoreWorkTasks", {
+                                step: Math.min(WORK_EXPAND_STEP, remaining),
+                                remaining,
+                              })}
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-6 text-[11px]"
+                              onClick={() => expandWorkTasks(workNode.workId, workNode.tasks.length)}
+                            >
+                              {t("center.ledger.showAllWorkTasks", { count: workNode.tasks.length })}
+                            </Button>
                           </div>
                         )}
-                      </button>
+                      </>
                     )
-                  })}
+                  })()}
                 </div>
               </div>
             ))

@@ -4,7 +4,7 @@ import { basename } from "node:path"
 import { App } from "./App.js"
 import {
   parseTuiLaunchArgs,
-  resolveCenterProfileFromFlags,
+  resolveTuiStartupTargets,
   upsertCenterProfileInFile,
 } from "./client/centerProfileStore.js"
 import { DaemonBackendClient } from "./client/daemonClient.js"
@@ -19,7 +19,8 @@ Usage:
 
 Options:
   --workspace, -w <dir>   Target project workspace (default: current directory)
-  --attach <url>          Attach to a running ai4j daemon or Harness Center URL
+  --attach <url>          Attach to a running ai4j daemon or Harness Center URL (auto-probed)
+  --center <url>          Explicitly attach to a Harness Center Control Plane URL
   --profile, -p <name>    Load or save a named Center profile in ~/.ai4j/center-profiles.json
   --tenant, -t <id>       Target multi-tenant Center tenantId (X-Ai4j-Tenant-Id)
   --base-path <path>      Center Control Plane base path (default: /api/harness)
@@ -41,11 +42,16 @@ Shortcuts inside TUI:
   Ctrl+C    Quit
 
 Center Slash Commands:
-  /center      Open Fullscreen Center Dual-Pane (f/n/p/y/x/s/a) or inspect profile status
-  /decisions   Inspect recorded architecture decisions
-  /readset     Inspect causal read-set freshness & STALE_READ_SET state
-  /facts       Inspect verified ledger facts
-  /blockers    Inspect Work-to-Task blocker tree & open escalations`)
+  /center              Open Fullscreen Center Dual-Pane (f/n/p/y/x/s/a/l)
+  /center status       Show attached profile, auth state, and live SSE sequence
+  /center methods      Discover backend /api/auth/methods providers
+  /center login        Sign in via Local / Password / OIDC / Device Code
+  /center device       Start OIDC Device Code flow (/center device-complete)
+  /center token <jwt>  Authenticate with an issued Bearer token
+  /decisions           Inspect recorded architecture decisions
+  /readset             Inspect causal read-set freshness & STALE_READ_SET state
+  /facts               Inspect verified ledger facts
+  /blockers            Inspect Work-to-Task blocker tree & open escalations`)
 }
 
 const flags = parseTuiLaunchArgs(process.argv.slice(2))
@@ -54,19 +60,24 @@ if (flags.help) {
   process.exit(0)
 }
 
-const resolvedCenterProfile = resolveCenterProfileFromFlags(flags)
-if (resolvedCenterProfile && flags.profileName && flags.attachUrl) {
-  upsertCenterProfileInFile(resolvedCenterProfile, { setActive: true })
+const startup = await resolveTuiStartupTargets(flags)
+if (
+  startup.mode === "center" &&
+  startup.centerProfile &&
+  flags.profileName &&
+  (flags.centerUrl || flags.attachUrl)
+) {
+  upsertCenterProfileInFile(startup.centerProfile, { setActive: true })
 }
 
 let client: Ai4jBackendClient | undefined
-if (!flags.demo) {
+if (startup.mode === "daemon") {
   client = flags.stdio
     ? new StdioBackendClient({ workspace: flags.workspace, jarPath: flags.jarPath })
     : new DaemonBackendClient({
         workspace: flags.workspace,
-        attachUrl: flags.attachUrl,
-        attachToken: flags.attachToken,
+        attachUrl: startup.daemonAttachUrl,
+        attachToken: startup.daemonAttachToken,
         jarPath: flags.jarPath,
       })
 }
@@ -77,7 +88,8 @@ await render(
       client={client}
       demoMode={flags.demo}
       initialWorkspaceName={basename(flags.workspace) || flags.workspace}
-      initialCenterProfile={resolvedCenterProfile ?? undefined}
+      initialCenterProfile={startup.centerProfile ?? undefined}
+      initialCenterOpen={startup.mode === "center"}
     />
   ),
   {

@@ -166,6 +166,31 @@ export function openCenterSseSubscription(
     es.addEventListener("message", (ev) => {
       if (ev.data) emitFrame("harness.event", ev.data, ev.lastEventId)
     })
+    for (const namedType of [
+      "harness.event",
+      "work.created",
+      "work.updated",
+      "task.created",
+      "task.updated",
+      "task.transitioned",
+      "task.completed",
+      "execution.created",
+      "execution.updated",
+      "execution.steered",
+      "escalation.created",
+      "escalation.answered",
+      "submission.created",
+      "review.recorded",
+      "consent.recorded",
+      "fleet.node_enrolled",
+      "fleet.node_approved",
+      "fleet.node_draining",
+      "fleet.node_revoked",
+    ]) {
+      es.addEventListener(namedType, (ev) => {
+        if (ev.data) emitFrame(namedType, ev.data, ev.lastEventId)
+      })
+    }
     es.onerror = () => {
       try {
         es.close()
