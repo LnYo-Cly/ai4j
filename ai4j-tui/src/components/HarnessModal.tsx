@@ -22,6 +22,7 @@ export interface HarnessModalProps {
   onProbeNode?: (nodeId: string) => Promise<void>
   onProbeRuntime?: (runtimeId: string) => Promise<void>
   onDetectRuntimes?: () => Promise<void>
+  onOpenCenterDualPane?: () => void
   onEnterHarnessMode?: () => void
   onClose: () => void
 }
@@ -235,6 +236,9 @@ export function HarnessModal(props: HarnessModalProps) {
       props.onEnterHarnessMode()
       props.onClose()
       return
+    }
+    if (key.name === "f" && props.onOpenCenterDualPane) {
+      props.onClose(); props.onOpenCenterDualPane(); return
     }
 
     const len = currentLen()
@@ -699,7 +703,7 @@ export function HarnessModal(props: HarnessModalProps) {
         </Show>
 
         <text fg={props.theme.textDim} marginTop={1}>
-          1-6 tabs · s std/strict · m HARNESS · r refresh · Esc close
+          1-6 tabs · f Center dual-pane · s std/strict · m HARNESS · r refresh · Esc close
         </text>
       </box>
     </Show>
