@@ -10,9 +10,11 @@ on:
 permissions:
   contents: read
 
+# Keep main runs alive so automated release triggers always observe a finished green run;
+# PR pushes still cancel superseded runs to save CI minutes.
 concurrency:
   group: studio-ci-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   detect-changes:

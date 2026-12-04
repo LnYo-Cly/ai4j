@@ -81,6 +81,7 @@ public class HeadlessCodingSessionRuntime {
             }
             String message = safeMessage(ex);
             appendEvent(session, SessionEventType.ERROR, turnId, null, message, payloadOf("error", message));
+            persistSession(session);
             effectiveObserver.onTurnError(session, turnId, null, message);
             throw ex;
         } finally {
