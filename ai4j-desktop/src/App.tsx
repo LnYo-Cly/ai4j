@@ -193,6 +193,7 @@ import { buildGuiModeChangePatch } from "@/lib/themeEngine"
 import { useTrayCheckUpdateListener } from "@/components/settings/AboutUpdatesPanel"
 const HarnessView = lazy(() => import("@/components/HarnessView").then((m) => ({ default: m.HarnessView })))
 const KnowledgeView = lazy(() => import("@/components/knowledge/KnowledgeView").then((m) => ({ default: m.KnowledgeView })))
+const KnowledgeDistillModal = lazy(() => import("@/components/knowledge/KnowledgeDistillModal").then((m) => ({ default: m.KnowledgeDistillModal })))
 const MemoryView = lazy(() => import("@/components/MemoryView").then((m) => ({ default: m.MemoryView })))
 const ModelsView = lazy(() => import("@/components/ModelsView").then((m) => ({ default: m.ModelsView })))
 const PluginsView = lazy(() => import("@/components/PluginsView").then((m) => ({ default: m.PluginsView })))
@@ -689,6 +690,7 @@ export default function App() {
     onToast: showToast,
   })
   const [knowledgeFocus, setKnowledgeFocus] = useState<{ datasetId?: string; documentId?: string } | null>(null)
+  const [distillModalOpen, setDistillModalOpen] = useState(false)
   const ragModelsSettings = useMemo(() => extractRagModelsSettings(settings?.values), [settings?.values])
 
   const sendDesktopNotification = useCallback((title: string, body: string) => {
@@ -4820,6 +4822,7 @@ export default function App() {
           onSetOverviewPopoverOpen={setOverviewPopoverOpen}
           onReconnectDaemon={() => void connectDaemon()}
           onExportMarkdown={() => void exportConversationMarkdown()}
+          onOpenDistillKnowledge={() => setDistillModalOpen(true)}
           onOpenCommandPalette={() => setCommandPaletteOpen(true)}
           onUndo={() => void handleUndo()}
           onSelectDeliverable={setSelectedDeliverable}
@@ -4873,6 +4876,8 @@ export default function App() {
         ) : navPage === "knowledge" ? (
           <KnowledgeView
             kbClient={knowledge.kbClient}
+            kbV2Client={knowledge.kbV2Client}
+            activeSessionId={activeSessionId}
             datasets={knowledge.datasets}
             mountedDatasetIds={knowledge.sessionMount.mountedDatasetIds}
             isLocalTarget={client.getTarget().isLocal}
@@ -5434,6 +5439,7 @@ export default function App() {
         onCompact={() => void handleCompact()}
         onUndo={() => void handleUndo()}
         onExportMarkdown={() => void exportConversationMarkdown()}
+        onOpenDistillKnowledge={turns.length > 0 ? () => setDistillModalOpen(true) : undefined}
         onToggleTheme={handleToggleTheme}
         onToggleSidebar={() => {
           if (isMobileViewport) setMobileDrawerOpen((v) => !v)
@@ -5492,6 +5498,22 @@ export default function App() {
           void commitTeamCollaboration(false)
         }}
       />
+
+      {distillModalOpen && (
+        <Suspense fallback={null}>
+          <KnowledgeDistillModal
+            open={distillModalOpen}
+            onOpenChange={setDistillModalOpen}
+            kbV2Client={knowledge.kbV2Client}
+            datasets={knowledge.datasets}
+            defaultDatasetId={knowledge.sessionMount.mountedDatasetIds[0] ?? null}
+            sessionId={activeSessionId}
+            turns={turns}
+            onRefreshDatasets={knowledge.refreshDatasets}
+            onToast={showToast}
+          />
+        </Suspense>
+      )}
 
       {createWorkspaceOpen && (
         <Suspense fallback={null}>

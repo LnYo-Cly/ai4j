@@ -469,10 +469,10 @@ export async function fileToBase64(file: File): Promise<string> {
 }
 
 export function resolveDrawerModeForDataset(
-  current: "none" | "xray" | "pipeline",
+  current: "none" | "xray" | "pipeline" | "autotune",
   dataset: DatasetView | null | undefined,
-): "none" | "xray" | "pipeline" {
-  if (dataset?.scope === "REMOTE" && current === "pipeline") {
+): "none" | "xray" | "pipeline" | "autotune" {
+  if (dataset?.scope === "REMOTE" && (current === "pipeline" || current === "autotune")) {
     return "xray"
   }
   return current

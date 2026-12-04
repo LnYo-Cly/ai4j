@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { KnowledgeApiClient } from "@/api/knowledgeClient"
+import type { KnowledgeV2ApiClient } from "@/api/knowledgeV2Client"
 import { KnowledgeDocCanvas, type DocCanvasTab } from "@/components/knowledge/KnowledgeDocCanvas"
 import { KnowledgeHeaderBar, type RightDrawerMode } from "@/components/knowledge/KnowledgeHeaderBar"
+import { KnowledgeMcpModal } from "@/components/knowledge/KnowledgeMcpModal"
 import {
   ConfirmReindexDialog,
   ConnectRemoteModal,
@@ -12,9 +14,8 @@ import {
   LinkFolderModal,
   type KnowledgeDeleteTarget,
 } from "@/components/knowledge/KnowledgeModals"
-import { KnowledgePipelineDrawer } from "@/components/knowledge/KnowledgePipelineDrawer"
+import { KnowledgeRightDrawerHost } from "@/components/knowledge/KnowledgeRightDrawerHost"
 import { KnowledgeTreeSidebar } from "@/components/knowledge/KnowledgeTreeSidebar"
-import { KnowledgeXRayDrawer } from "@/components/knowledge/KnowledgeXRayDrawer"
 import { ResizeHandle, useResizablePane } from "@/components/ui/resize-handle"
 import {
   canMutateDataset,
@@ -36,6 +37,8 @@ import type {
 
 export interface KnowledgeViewProps {
   kbClient: KnowledgeApiClient
+  kbV2Client?: KnowledgeV2ApiClient
+  activeSessionId?: string | null
   datasets: DatasetView[]
   mountedDatasetIds: string[]
   isLocalTarget: boolean
@@ -49,6 +52,8 @@ export interface KnowledgeViewProps {
 
 export function KnowledgeView({
   kbClient,
+  kbV2Client,
+  activeSessionId,
   datasets,
   mountedDatasetIds,
   isLocalTarget,
@@ -101,6 +106,7 @@ export function KnowledgeView({
   const [createOpen, setCreateOpen] = useState(false)
   const [linkFolderOpen, setLinkFolderOpen] = useState(false)
   const [connectRemoteOpen, setConnectRemoteOpen] = useState(false)
+  const [mcpModalOpen, setMcpModalOpen] = useState(false)
   const [noteDatasetId, setNoteDatasetId] = useState<string | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<KnowledgeDeleteTarget | null>(null)
   const [deleting, setDeleting] = useState(false)
@@ -431,6 +437,7 @@ export function KnowledgeView({
           setPendingReindexProfile(ds.profile)
         }}
         onToggleDrawer={(target) => setRightDrawer((prev) => (prev === target ? "none" : target))}
+        onOpenMcpModal={kbV2Client ? () => setMcpModalOpen(true) : undefined}
       />
 
       {/* 3-Pane Resizable Workspace */}
@@ -494,47 +501,33 @@ export function KnowledgeView({
           onZoomImage={onZoomImage}
         />
 
-        {rightDrawer !== "none" && (
-          <>
-            <ResizeHandle
-              direction="horizontal"
-              edge="grow-left"
-              currentSize={drawerPane.size}
-              minSize={290}
-              maxSize={560}
-              onResize={drawerPane.setSize}
-              onReset={drawerPane.resetSize}
-            />
-            {rightDrawer === "xray" ? (
-              <KnowledgeXRayDrawer
-                width={drawerPane.size}
-                activeDataset={activeDataset}
-                allDatasetIds={datasets.map((d) => d.id)}
-                selectedHitChunkId={highlightedChunkId}
-                searching={searching}
-                result={searchResult}
-                resolveMediaUrl={(url) => kbClient.resolveMediaUrl(url)}
-                onRunSearch={handleRunSearch}
-                onSelectHit={handleSelectHit}
-                onClose={() => setRightDrawer("none")}
-              />
-            ) : activeDataset && activeDataset.scope !== "REMOTE" ? (
-              <KnowledgePipelineDrawer
-                width={drawerPane.size}
-                dataset={activeDataset}
-                previewLoading={previewLoading}
-                saving={savingPipeline}
-                onPreviewChange={(draft) => void handlePreviewPipeline(draft)}
-                onApplyHot={handleApplyHotProfile}
-                onRequestShadowReindex={(draft) => {
-                  setReindexError(null)
-                  setPendingReindexProfile(draft)
-                }}
-                onClose={() => setRightDrawer("none")}
-              />
-            ) : null}
-          </>
-        )}
+        <KnowledgeRightDrawerHost
+          rightDrawer={rightDrawer}
+          width={drawerPane.size}
+          onResize={drawerPane.setSize}
+          onResetSize={drawerPane.resetSize}
+          activeDataset={activeDataset}
+          allDatasetIds={datasets.map((d) => d.id)}
+          selectedHitChunkId={highlightedChunkId}
+          searching={searching}
+          searchResult={searchResult}
+          previewLoading={previewLoading}
+          savingPipeline={savingPipeline}
+          kbV2Client={kbV2Client}
+          resolveMediaUrl={(url) => kbClient.resolveMediaUrl(url)}
+          onRunSearch={handleRunSearch}
+          onSelectHit={handleSelectHit}
+          onPreviewPipeline={(draft) => void handlePreviewPipeline(draft)}
+          onApplyHotProfile={handleApplyHotProfile}
+          onRequestShadowReindex={(draft) => {
+            setReindexError(null)
+            setPendingReindexProfile(draft)
+          }}
+          onRefreshDatasets={onRefreshDatasets}
+          onOpenAutoTune={() => setRightDrawer("autotune")}
+          onToast={onToast}
+          onClose={() => setRightDrawer("none")}
+        />
       </div>
 
       {/* Radix Dialog Modals */}
@@ -584,6 +577,14 @@ export function KnowledgeView({
         onConfirm={handleConfirmShadowReindex}
         onCancelStream={() => reindexAbortRef.current?.abort()}
       />
+      {kbV2Client && (
+        <KnowledgeMcpModal
+          open={mcpModalOpen}
+          onOpenChange={setMcpModalOpen}
+          kbV2Client={kbV2Client}
+          sessionId={activeSessionId}
+        />
+      )}
     </div>
   )
 }

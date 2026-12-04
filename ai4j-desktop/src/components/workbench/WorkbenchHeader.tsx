@@ -1,4 +1,5 @@
 import {
+  BookOpen,
   Download,
   FileCode2,
   LayoutList,
@@ -73,6 +74,7 @@ interface WorkbenchHeaderProps {
   onSetOverviewPopoverOpen: (open: boolean) => void
   onReconnectDaemon: () => void
   onExportMarkdown: () => void
+  onOpenDistillKnowledge?: () => void
   onOpenCommandPalette: () => void
   onUndo: () => void
   onSelectDeliverable: (d: DeliverableItem) => void
@@ -115,6 +117,7 @@ export function WorkbenchHeader({
   onSetOverviewPopoverOpen,
   onReconnectDaemon,
   onExportMarkdown,
+  onOpenDistillKnowledge,
   onOpenCommandPalette,
   onUndo,
   onSelectDeliverable,
@@ -291,6 +294,18 @@ export function WorkbenchHeader({
                   立即重连
                 </button>
               </div>
+            )}
+            {navPage === "workbench" && turnsCount > 0 && onOpenDistillKnowledge && (
+              <Button
+                variant="ghost"
+                size="sm"
+                data-testid="workbench-distill-kb-btn"
+                onClick={onOpenDistillKnowledge}
+                title={t("knowledgeV2.actions.distillCardsTip")}
+              >
+                <BookOpen className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">{t("knowledgeV2.actions.distillCards")}</span>
+              </Button>
             )}
             {navPage === "workbench" && turnsCount > 0 && (
               <Button
