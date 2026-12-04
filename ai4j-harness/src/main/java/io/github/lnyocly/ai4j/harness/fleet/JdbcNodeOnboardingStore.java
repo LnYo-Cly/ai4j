@@ -216,9 +216,12 @@ public final class JdbcNodeOnboardingStore {
                     @Override
                     public FleetNodeRecord run(Connection connection, String activeTenant) throws SQLException {
                         NodeRow existing = findNodeForUpdate(connection, activeTenant, slotNodeId);
-                        if (existing != null && existing.record.getStatus() == FleetNodeStatus.ACTIVE) {
+                        if (existing != null
+                                && (existing.record.getStatus() == FleetNodeStatus.ACTIVE
+                                    || existing.record.getStatus() == FleetNodeStatus.DRAINING)) {
                             throw new HarnessConflictException(ERROR_NODE_ALREADY_EXISTS,
-                                    "cannot issue invite for already ACTIVE node: " + slotNodeId);
+                                    "cannot issue invite for already " + existing.record.getStatus()
+                                            + " node: " + slotNodeId);
                         }
                         long nextVersion = existing == null ? 1L : Math.max(1L, existing.record.getVersion()) + 1L;
                         FleetNodeRecord record = FleetNodeRecord.builder()

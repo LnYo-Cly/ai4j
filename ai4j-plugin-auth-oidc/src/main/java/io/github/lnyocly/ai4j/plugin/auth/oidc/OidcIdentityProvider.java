@@ -100,7 +100,9 @@ public final class OidcIdentityProvider implements IdentityProvider {
                 .accessToken(rawJwt)
                 .tokenType("Bearer")
                 .sessionId(verified.getJti())
-                .issuedAtEpochMs(verified.getIssuedAtEpochMs())
+                .issuedAtEpochMs(verified.isIssuedAtClaimPresent()
+                        ? verified.getIssuedAtEpochMs()
+                        : config.getClock().getAsLong())
                 .expiresAtEpochMs(verified.getExpiresAtEpochMs())
                 .build();
     }
@@ -146,7 +148,8 @@ public final class OidcIdentityProvider implements IdentityProvider {
         OidcJwtVerifier.VerifiedOidcToken verified = verifier.verify(norm);
         String subjectKey = verified.getPrincipal().getTenantId() + "\u0000" + verified.getPrincipal().getPrincipalId();
         Long cutoff = subjectRevokedBeforeMs.get(subjectKey);
-        if (cutoff != null && verified.getIssuedAtEpochMs() <= cutoff.longValue()) {
+        if (cutoff != null
+                && (!verified.isIssuedAtClaimPresent() || verified.getIssuedAtEpochMs() <= cutoff.longValue())) {
             throw new HarnessAuthorizationException(
                     HarnessAuthorizationException.ERROR_TOKEN_REVOKED,
                     "OIDC sessions for principal have been revoked");

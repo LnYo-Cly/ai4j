@@ -1,7 +1,10 @@
 package io.github.lnyocly.ai4j.plugin.auth.satoken;
 
+import io.github.lnyocly.ai4j.extension.Ai4jExtension;
 import io.github.lnyocly.ai4j.extension.DiscoveredExtension;
 import io.github.lnyocly.ai4j.extension.ExtensionCapability;
+import io.github.lnyocly.ai4j.extension.ExtensionContext;
+import io.github.lnyocly.ai4j.extension.ExtensionManifest;
 import io.github.lnyocly.ai4j.extension.ExtensionRegistry;
 import io.github.lnyocly.ai4j.harness.auth.AuthAction;
 import io.github.lnyocly.ai4j.harness.auth.AuthCapabilityManifest;
@@ -154,6 +157,98 @@ public class SaTokenAuthPluginTest {
 
         registry.disable(SaTokenAuthExtension.EXTENSION_ID);
         Assert.assertFalse(registry.findService(HarnessAuthServiceKeys.IDENTITY_PROVIDER).isPresent());
+    }
+
+    @Test
+    public void tenantIdsWithDoubleColonAndLeadingDashAreInjectivelyIsolated() {
+        InMemorySaTokenAccountStore accounts = new InMemorySaTokenAccountStore();
+        accounts.registerAccount("alice", "pass-1", AuthPrincipal.builder()
+                .principalId("alice")
+                .tenantId("org::team-a")
+                .displayName("Alice Team A")
+                .role(TenantRole.MEMBER)
+                .build());
+        accounts.registerAccount("team-a::alice", "pass-2", AuthPrincipal.builder()
+                .principalId("team-a::alice")
+                .tenantId("org")
+                .displayName("Alice Org")
+                .role(TenantRole.MEMBER)
+                .build());
+        accounts.registerAccount("bob", "pass-3", AuthPrincipal.builder()
+                .principalId("bob")
+                .tenantId("-tenant-edge")
+                .displayName("Bob Edge")
+                .role(TenantRole.MEMBER)
+                .build());
+
+        SaTokenAuthConfig config = SaTokenAuthConfig.builder()
+                .loginType("ai4j-delim-" + UUID.randomUUID().toString().substring(0, 8))
+                .tokenTimeoutSeconds(3600L)
+                .accountStore(accounts)
+                .build();
+
+        try (SaTokenIdentityProvider provider = new SaTokenIdentityProvider(config)) {
+            AuthSession s1 = provider.authenticate(AuthCredentials.password("org::team-a", "alice", "pass-1", "web"));
+            AuthSession s2 = provider.authenticate(AuthCredentials.password("org", "team-a::alice", "pass-2", "web"));
+            AuthSession s3 = provider.authenticate(AuthCredentials.password("-tenant-edge", "bob", "pass-3", "web"));
+
+            AuthPrincipal p1 = provider.verifyToken(s1.getAccessToken());
+            AuthPrincipal p2 = provider.verifyToken(s2.getAccessToken());
+            AuthPrincipal p3 = provider.verifyToken(s3.getAccessToken());
+
+            Assert.assertEquals("org::team-a", p1.getTenantId());
+            Assert.assertEquals("alice", p1.getPrincipalId());
+            Assert.assertEquals("org", p2.getTenantId());
+            Assert.assertEquals("team-a::alice", p2.getPrincipalId());
+            Assert.assertEquals("-tenant-edge", p3.getTenantId());
+            Assert.assertEquals("bob", p3.getPrincipalId());
+
+            // Kickout (org::team-a, alice) must NOT affect (org, team-a::alice) or (-tenant-edge, bob)
+            provider.revokeSubjectSessions("org::team-a", "alice", null);
+            assertRevoked(provider, s1.getAccessToken());
+            Assert.assertEquals("org", provider.verifyToken(s2.getAccessToken()).getTenantId());
+            Assert.assertEquals("-tenant-edge", provider.verifyToken(s3.getAccessToken()).getTenantId());
+        }
+    }
+
+    @Test
+    public void extensionUsesHostProvidedConfigWithoutDuplicateServiceKeyError() {
+        InMemorySaTokenAccountStore accounts = new InMemorySaTokenAccountStore();
+        accounts.registerAccount("host-user", "host-pass", AuthPrincipal.builder()
+                .principalId("u-host")
+                .tenantId("tenant-host")
+                .displayName("Host User")
+                .role(TenantRole.TENANT_ADMIN)
+                .build());
+        final SaTokenAuthConfig hostConfig = SaTokenAuthConfig.builder()
+                .loginType("ai4j-host-" + UUID.randomUUID().toString().substring(0, 8))
+                .accountStore(accounts)
+                .build();
+        Ai4jExtension hostConfigExt = new Ai4jExtension() {
+            @Override
+            public ExtensionManifest manifest() {
+                return ExtensionManifest.builder()
+                        .id("host-satoken-config")
+                        .name("Host Sa-Token Config")
+                        .version("1.0.0")
+                        .capability(ExtensionCapability.AUTH)
+                        .build();
+            }
+
+            @Override
+            public void apply(ExtensionContext context) {
+                context.provide(SaTokenAuthExtension.CONFIG_SERVICE_KEY, hostConfig);
+            }
+        };
+
+        ExtensionRegistry registry = ExtensionRegistry.of(hostConfigExt, new SaTokenAuthExtension());
+        registry.enable("host-satoken-config");
+        registry.enable(SaTokenAuthExtension.EXTENSION_ID);
+
+        IdentityProvider provider = registry.service(HarnessAuthServiceKeys.IDENTITY_PROVIDER);
+        AuthSession session = provider.authenticate(AuthCredentials.password("tenant-host", "host-user", "host-pass", "web"));
+        Assert.assertEquals("u-host", provider.verifyToken(session.getAccessToken()).getPrincipalId());
+        registry.disable(SaTokenAuthExtension.EXTENSION_ID);
     }
 
     private static void assertRevoked(IdentityProvider provider, String token) {

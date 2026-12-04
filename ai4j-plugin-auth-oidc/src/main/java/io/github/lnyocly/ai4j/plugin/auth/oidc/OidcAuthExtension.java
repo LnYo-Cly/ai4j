@@ -53,11 +53,16 @@ public final class OidcAuthExtension implements Ai4jExtension {
             throw new IllegalArgumentException("extension context must not be null");
         }
         stopped.set(false);
-        OidcAuthConfig config = resolveConfig(context);
+        Optional<OidcAuthConfig> providedConfig = context.findService(CONFIG_SERVICE_KEY);
+        OidcAuthConfig config = providedConfig.isPresent()
+                ? providedConfig.get()
+                : (defaultConfig != null ? defaultConfig : OidcAuthConfig.builder().build());
         final OidcDirectoryResolver directoryResolver = new OidcDirectoryResolver();
         final OidcIdentityProvider identityProvider = new OidcIdentityProvider(config, directoryResolver);
 
-        context.provide(CONFIG_SERVICE_KEY, config);
+        if (!providedConfig.isPresent()) {
+            context.provide(CONFIG_SERVICE_KEY, config);
+        }
         context.provide(HarnessAuthServiceKeys.IDENTITY_PROVIDER, identityProvider);
         context.provide(HarnessAuthServiceKeys.DIRECTORY_RESOLVER, directoryResolver);
         context.provide(HarnessAuthServiceKeys.CAPABILITY_MANIFEST, identityProvider.capabilityManifest());
@@ -78,13 +83,5 @@ public final class OidcAuthExtension implements Ai4jExtension {
 
     public boolean isStopped() {
         return stopped.get();
-    }
-
-    private OidcAuthConfig resolveConfig(ExtensionContext context) {
-        Optional<OidcAuthConfig> provided = context.findService(CONFIG_SERVICE_KEY);
-        if (provided.isPresent()) {
-            return provided.get();
-        }
-        return defaultConfig != null ? defaultConfig : OidcAuthConfig.builder().build();
     }
 }

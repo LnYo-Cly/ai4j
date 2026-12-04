@@ -38,7 +38,8 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class SaTokenIdentityProvider implements IdentityProvider, AutoCloseable {
 
     public static final String PROVIDER_ID = "auth-satoken";
-    private static final String LOGIN_ID_SEPARATOR = "::";
+    /** Injective delimiter strictly outside {@link TenantContext} SAFE_TENANT_ID ([A-Za-z0-9._:-]+). */
+    private static final String LOGIN_ID_SEPARATOR = "|";
     private static final String ATTR_PRINCIPAL_JSON = "ai4j.principal.json";
     private static final String DEFAULT_DEVICE = "default";
 
@@ -182,7 +183,7 @@ public final class SaTokenIdentityProvider implements IdentityProvider, AutoClos
                     HarnessAuthorizationException.ERROR_TOKEN_REVOKED,
                     "Sa-Token session was kicked out or revoked");
         }
-        if (loginId.startsWith("-")) {
+        if ("-1".equals(loginId) || "-2".equals(loginId) || "-7".equals(loginId)) {
             throw new HarnessAuthorizationException(
                     HarnessAuthorizationException.ERROR_INVALID_TOKEN,
                     "Sa-Token is not active");

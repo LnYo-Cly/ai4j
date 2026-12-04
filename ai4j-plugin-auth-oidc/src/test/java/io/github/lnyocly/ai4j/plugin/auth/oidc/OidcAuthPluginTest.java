@@ -1,7 +1,10 @@
 package io.github.lnyocly.ai4j.plugin.auth.oidc;
 
+import io.github.lnyocly.ai4j.extension.Ai4jExtension;
 import io.github.lnyocly.ai4j.extension.DiscoveredExtension;
 import io.github.lnyocly.ai4j.extension.ExtensionCapability;
+import io.github.lnyocly.ai4j.extension.ExtensionContext;
+import io.github.lnyocly.ai4j.extension.ExtensionManifest;
 import io.github.lnyocly.ai4j.extension.ExtensionRegistry;
 import io.github.lnyocly.ai4j.harness.HarnessJson;
 import io.github.lnyocly.ai4j.harness.auth.AuthCapabilityManifest;
@@ -232,6 +235,76 @@ public class OidcAuthPluginTest {
 
         registry.disable(OidcAuthExtension.EXTENSION_ID);
         Assert.assertFalse(registry.findService(HarnessAuthServiceKeys.IDENTITY_PROVIDER).isPresent());
+    }
+
+    @Test
+    public void subjectRevocationFailsClosedWhenJwtOmitsIatEvenAfterClockAdvances() throws Exception {
+        final AtomicLong clockMs = new AtomicLong(1_760_000_000_000L);
+        long nowSec = clockMs.get() / 1000L;
+        OidcAuthConfig config = OidcAuthConfig.builder()
+                .issuer(ISSUER)
+                .audience(AUDIENCE)
+                .hs256Secret("test-only-hmac-secret-0123456789")
+                .clock(clockMs::get)
+                .build();
+        OidcIdentityProvider provider = new OidcIdentityProvider(config);
+
+        Map<String, Object> noIatClaims = baseClaims("emp-no-iat", "tenant-a", nowSec - 10, nowSec + 3600);
+        noIatClaims.remove("iat");
+        String noIatJwt = signHs256("test-only-hmac-secret-0123456789", noIatClaims);
+
+        // Before revocation, JWT without iat validates normally
+        Assert.assertEquals("emp-no-iat", provider.verifyToken(noIatJwt).getPrincipalId());
+
+        // Revoke subject sessions and advance clock well past the +1s cutoff margin
+        provider.revokeSubjectSessions("tenant-a", "emp-no-iat", null);
+        clockMs.addAndGet(10_000L);
+
+        // Must still fail closed with AUTH_TOKEN_REVOKED
+        assertVerifyFails(provider, noIatJwt, HarnessAuthorizationException.ERROR_TOKEN_REVOKED);
+
+        // A newly issued JWT carrying an iat strictly after cutoff succeeds
+        long afterCutoffSec = clockMs.get() / 1000L;
+        String freshJwt = signHs256("test-only-hmac-secret-0123456789",
+                baseClaims("emp-no-iat", "tenant-a", afterCutoffSec, afterCutoffSec + 3600));
+        Assert.assertEquals("emp-no-iat", provider.verifyToken(freshJwt).getPrincipalId());
+    }
+
+    @Test
+    public void extensionUsesHostProvidedConfigWithoutDuplicateServiceKeyError() throws Exception {
+        final AtomicLong clockMs = new AtomicLong(1_760_000_000_000L);
+        long nowSec = clockMs.get() / 1000L;
+        final OidcAuthConfig hostConfig = OidcAuthConfig.builder()
+                .issuer(ISSUER)
+                .audience(AUDIENCE)
+                .hs256Secret("host-provided-hmac-secret-0123456789")
+                .clock(clockMs::get)
+                .build();
+        Ai4jExtension hostConfigExt = new Ai4jExtension() {
+            @Override
+            public ExtensionManifest manifest() {
+                return ExtensionManifest.builder()
+                        .id("host-oidc-config")
+                        .name("Host OIDC Config")
+                        .version("1.0.0")
+                        .capability(ExtensionCapability.AUTH)
+                        .build();
+            }
+
+            @Override
+            public void apply(ExtensionContext context) {
+                context.provide(OidcAuthExtension.CONFIG_SERVICE_KEY, hostConfig);
+            }
+        };
+
+        ExtensionRegistry registry = ExtensionRegistry.of(hostConfigExt, new OidcAuthExtension());
+        registry.enable("host-oidc-config");
+        registry.enable(OidcAuthExtension.EXTENSION_ID);
+
+        IdentityProvider provider = registry.service(HarnessAuthServiceKeys.IDENTITY_PROVIDER);
+        String jwt = signHs256("host-provided-hmac-secret-0123456789",
+                baseClaims("emp-host", "tenant-a", nowSec - 5, nowSec + 600));
+        Assert.assertEquals("emp-host", provider.verifyToken(jwt).getPrincipalId());
     }
 
     private static void assertVerifyFails(IdentityProvider provider, String jwt, String expectedCode) {

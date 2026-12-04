@@ -54,12 +54,17 @@ public final class LocalAuthExtension implements Ai4jExtension {
             throw new IllegalArgumentException("extension context must not be null");
         }
         stopped.set(false);
-        LocalAuthConfig config = resolveConfig(context);
+        Optional<LocalAuthConfig> providedConfig = context.findService(CONFIG_SERVICE_KEY);
+        LocalAuthConfig config = providedConfig.isPresent()
+                ? providedConfig.get()
+                : (defaultConfig != null ? defaultConfig : LocalAuthConfig.defaults());
         final LocalIdentityProvider identityProvider = new LocalIdentityProvider(config);
         LocalDirectoryResolver directoryResolver = new LocalDirectoryResolver(config);
         SingleOwnerAuthorizer authorizer = new SingleOwnerAuthorizer(config.getTenantId());
 
-        context.provide(CONFIG_SERVICE_KEY, config);
+        if (!providedConfig.isPresent()) {
+            context.provide(CONFIG_SERVICE_KEY, config);
+        }
         context.provide(HarnessAuthServiceKeys.IDENTITY_PROVIDER, identityProvider);
         context.provide(HarnessAuthServiceKeys.DIRECTORY_RESOLVER, directoryResolver);
         context.provide(HarnessAuthServiceKeys.AUTHORIZER, authorizer);
@@ -80,13 +85,5 @@ public final class LocalAuthExtension implements Ai4jExtension {
 
     public boolean isStopped() {
         return stopped.get();
-    }
-
-    private LocalAuthConfig resolveConfig(ExtensionContext context) {
-        Optional<LocalAuthConfig> provided = context.findService(CONFIG_SERVICE_KEY);
-        if (provided.isPresent()) {
-            return provided.get();
-        }
-        return defaultConfig != null ? defaultConfig : LocalAuthConfig.defaults();
     }
 }

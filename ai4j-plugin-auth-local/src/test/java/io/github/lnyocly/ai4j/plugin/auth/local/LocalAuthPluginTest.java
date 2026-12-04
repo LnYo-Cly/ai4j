@@ -1,7 +1,10 @@
 package io.github.lnyocly.ai4j.plugin.auth.local;
 
+import io.github.lnyocly.ai4j.extension.Ai4jExtension;
 import io.github.lnyocly.ai4j.extension.DiscoveredExtension;
 import io.github.lnyocly.ai4j.extension.ExtensionCapability;
+import io.github.lnyocly.ai4j.extension.ExtensionContext;
+import io.github.lnyocly.ai4j.extension.ExtensionManifest;
 import io.github.lnyocly.ai4j.extension.ExtensionRegistry;
 import io.github.lnyocly.ai4j.harness.auth.AuthAction;
 import io.github.lnyocly.ai4j.harness.auth.AuthCapabilityManifest;
@@ -146,5 +149,41 @@ public class LocalAuthPluginTest {
         Assert.assertTrue(ownerOpt.isPresent());
         List<?> depts = new LocalDirectoryResolver().listDepartments("default");
         Assert.assertEquals(1, depts.size());
+    }
+
+    @Test
+    public void extensionUsesHostProvidedConfigWithoutDuplicateServiceKeyError() {
+        final LocalAuthConfig hostConfig = LocalAuthConfig.builder()
+                .tenantId("host-local-tenant")
+                .ownerPrincipalId("host-owner")
+                .ownerDisplayName("Host Owner")
+                .build();
+        Ai4jExtension hostConfigExt = new Ai4jExtension() {
+            @Override
+            public ExtensionManifest manifest() {
+                return ExtensionManifest.builder()
+                        .id("host-local-config")
+                        .name("Host Local Config")
+                        .version("1.0.0")
+                        .capability(ExtensionCapability.AUTH)
+                        .build();
+            }
+
+            @Override
+            public void apply(ExtensionContext context) {
+                context.provide(LocalAuthExtension.CONFIG_SERVICE_KEY, hostConfig);
+            }
+        };
+
+        ExtensionRegistry registry = ExtensionRegistry.of(hostConfigExt, new LocalAuthExtension());
+        registry.enable("host-local-config");
+        registry.enable(LocalAuthExtension.EXTENSION_ID);
+
+        IdentityProvider provider = registry.service(HarnessAuthServiceKeys.IDENTITY_PROVIDER);
+        AuthSession session = provider.authenticate(AuthCredentials.local());
+        AuthPrincipal verified = provider.verifyToken(session.getAccessToken());
+        Assert.assertEquals("host-local-tenant", verified.getTenantId());
+        Assert.assertEquals("host-owner", verified.getPrincipalId());
+        registry.disable(LocalAuthExtension.EXTENSION_ID);
     }
 }

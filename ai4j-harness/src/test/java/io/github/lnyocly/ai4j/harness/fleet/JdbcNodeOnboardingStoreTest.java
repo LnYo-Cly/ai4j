@@ -152,6 +152,14 @@ public class JdbcNodeOnboardingStoreTest {
                 "tenant-a", "edge-gpu-01", approved.getCredentialToken(), true);
         Assert.assertEquals("edge-gpu-01", drainingAuth.getNodeId());
 
+        // Cannot re-issue invite overwriting a DRAINING node
+        try {
+            onboarding.issueInvite("tenant-a", "edge-gpu-01", 60_000L, adminA);
+            Assert.fail("Expected NODE_ALREADY_EXISTS for DRAINING node");
+        } catch (HarnessConflictException ex) {
+            Assert.assertEquals(JdbcNodeOnboardingStore.ERROR_NODE_ALREADY_EXISTS, ex.getErrorCode());
+        }
+
         // WORKER_NODE cannot revoke other nodes
         try {
             onboarding.revokeNode("tenant-a", "edge-gpu-01", "hijack", workerA);

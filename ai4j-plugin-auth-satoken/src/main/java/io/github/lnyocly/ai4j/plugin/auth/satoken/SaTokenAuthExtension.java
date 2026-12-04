@@ -53,14 +53,19 @@ public final class SaTokenAuthExtension implements Ai4jExtension {
             throw new IllegalArgumentException("extension context must not be null");
         }
         stopped.set(false);
-        SaTokenAuthConfig config = resolveConfig(context);
+        Optional<SaTokenAuthConfig> providedConfig = context.findService(CONFIG_SERVICE_KEY);
+        SaTokenAuthConfig config = providedConfig.isPresent()
+                ? providedConfig.get()
+                : (defaultConfig != null ? defaultConfig : SaTokenAuthConfig.defaults());
         final SaTokenIdentityProvider identityProvider = new SaTokenIdentityProvider(config);
         SaTokenDirectoryResolver directoryResolver = new SaTokenDirectoryResolver(config.getAccountStore());
         for (DepartmentInfo department : config.getDepartments()) {
             directoryResolver.registerDepartment(department);
         }
 
-        context.provide(CONFIG_SERVICE_KEY, config);
+        if (!providedConfig.isPresent()) {
+            context.provide(CONFIG_SERVICE_KEY, config);
+        }
         context.provide(HarnessAuthServiceKeys.IDENTITY_PROVIDER, identityProvider);
         context.provide(HarnessAuthServiceKeys.DIRECTORY_RESOLVER, directoryResolver);
         context.provide(HarnessAuthServiceKeys.CAPABILITY_MANIFEST, identityProvider.capabilityManifest());
@@ -80,13 +85,5 @@ public final class SaTokenAuthExtension implements Ai4jExtension {
 
     public boolean isStopped() {
         return stopped.get();
-    }
-
-    private SaTokenAuthConfig resolveConfig(ExtensionContext context) {
-        Optional<SaTokenAuthConfig> provided = context.findService(CONFIG_SERVICE_KEY);
-        if (provided.isPresent()) {
-            return provided.get();
-        }
-        return defaultConfig != null ? defaultConfig : SaTokenAuthConfig.defaults();
     }
 }

@@ -233,7 +233,9 @@ public final class OidcJwtVerifier {
         EnumSet<TenantRole> roles = extractRoles(claims.get(config.getRolesClaim()));
         Long iat = longClaim(claims, "iat");
         Long exp = longClaim(claims, "exp");
-        long issuedAtMs = iat != null ? iat.longValue() * 1000L : config.getClock().getAsLong();
+        boolean issuedAtPresent = iat != null;
+        long issuedAtMs = issuedAtPresent ? iat.longValue() * 1000L : 0L;
+        long authenticatedAtMs = issuedAtPresent ? issuedAtMs : config.getClock().getAsLong();
         long expiresAtMs = exp != null ? exp.longValue() * 1000L : 0L;
 
         AuthPrincipal principal = AuthPrincipal.builder()
@@ -246,7 +248,7 @@ public final class OidcJwtVerifier {
                 .authProvider(OidcIdentityProvider.PROVIDER_ID)
                 .roles(roles)
                 .attributes(claims)
-                .authenticatedAtEpochMs(issuedAtMs)
+                .authenticatedAtEpochMs(authenticatedAtMs)
                 .expiresAtEpochMs(expiresAtMs)
                 .build();
 
@@ -260,7 +262,7 @@ public final class OidcJwtVerifier {
                     .build();
         }
 
-        return new VerifiedOidcToken(principal, jti, issuedAtMs, expiresAtMs, department, claims);
+        return new VerifiedOidcToken(principal, jti, issuedAtMs, issuedAtPresent, expiresAtMs, department, claims);
     }
 
     private EnumSet<TenantRole> extractRoles(Object rawRoles) {
@@ -517,6 +519,7 @@ public final class OidcJwtVerifier {
         private final AuthPrincipal principal;
         private final String jti;
         private final long issuedAtEpochMs;
+        private final boolean issuedAtClaimPresent;
         private final long expiresAtEpochMs;
         private final DepartmentInfo department;
         private final Map<String, Object> claims;
@@ -527,9 +530,20 @@ public final class OidcJwtVerifier {
                                  long expiresAtEpochMs,
                                  DepartmentInfo department,
                                  Map<String, Object> claims) {
+            this(principal, jti, issuedAtEpochMs, issuedAtEpochMs > 0L, expiresAtEpochMs, department, claims);
+        }
+
+        public VerifiedOidcToken(AuthPrincipal principal,
+                                 String jti,
+                                 long issuedAtEpochMs,
+                                 boolean issuedAtClaimPresent,
+                                 long expiresAtEpochMs,
+                                 DepartmentInfo department,
+                                 Map<String, Object> claims) {
             this.principal = principal;
             this.jti = jti;
             this.issuedAtEpochMs = issuedAtEpochMs;
+            this.issuedAtClaimPresent = issuedAtClaimPresent;
             this.expiresAtEpochMs = expiresAtEpochMs;
             this.department = department;
             this.claims = claims == null
@@ -547,6 +561,10 @@ public final class OidcJwtVerifier {
 
         public long getIssuedAtEpochMs() {
             return issuedAtEpochMs;
+        }
+
+        public boolean isIssuedAtClaimPresent() {
+            return issuedAtClaimPresent;
         }
 
         public long getExpiresAtEpochMs() {
