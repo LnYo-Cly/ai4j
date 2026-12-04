@@ -179,6 +179,7 @@ const CreateWorkspaceModal = lazy(() =>
   import("@/components/CreateWorkspaceModal").then((m) => ({ default: m.CreateWorkspaceModal })),
 )
 import { useAppearance } from "@/hooks/useAppearance"
+import { useAppZoom } from "@/hooks/useAppZoom"
 import { useKnowledgeState } from "@/hooks/useKnowledgeState"
 import { KnowledgeMentionPopup } from "@/components/workbench/KnowledgeMentionPopup"
 import { KnowledgeMountPill } from "@/components/workbench/KnowledgeMountPill"
@@ -458,7 +459,7 @@ export default function App() {
   } | null>(null)
   const [config, setConfig] = useState<ProviderConfigSnapshot | null>(null)
   const [settings, setSettings] = useState<SettingsSnapshot | null>(null)
-  const { appearance, resolvedMode: theme, setLocalGuiMode } = useAppearance(settings)
+  const { appearance, resolvedMode: theme, setLocalGuiMode, setLocalGuiZoom } = useAppearance(settings)
   const [webConfig, setWebConfig] = useState<WebConfigSnapshot | null>(null)
   const [webSearchSaving, setWebSearchSaving] = useState(false)
   const [jobs, setJobs] = useState<JobsSnapshot>({ jobs: [], runningCount: 0, totalCount: 0 })
@@ -3056,6 +3057,35 @@ export default function App() {
       void client.updateSettings("appearance", { gui: guiPatch }).then(setSettings).catch(() => {})
     }
   }, [appearance, client, connected, setLocalGuiMode, theme])
+
+  const zoomPersistTimerRef = useRef<number | null>(null)
+  const handleZoomChange = useCallback(
+    (nextZoom: number) => {
+      setLocalGuiZoom(nextZoom)
+      setSettings((cur) => {
+        if (!cur) return cur
+        const curApp = (cur.values.appearance ?? {}) as Record<string, unknown>
+        const curGui = (curApp.gui && typeof curApp.gui === "object" ? curApp.gui : {}) as Record<string, unknown>
+        return {
+          ...cur,
+          values: {
+            ...cur.values,
+            appearance: { ...curApp, gui: { ...curGui, zoom: nextZoom } },
+          },
+        }
+      })
+      if (!connected) return
+      if (zoomPersistTimerRef.current !== null) {
+        window.clearTimeout(zoomPersistTimerRef.current)
+      }
+      zoomPersistTimerRef.current = window.setTimeout(() => {
+        zoomPersistTimerRef.current = null
+        void client.updateSettings("appearance", { gui: { zoom: nextZoom } }).then(setSettings).catch(() => {})
+      }, 250)
+    },
+    [client, connected, setLocalGuiZoom],
+  )
+  useAppZoom({ zoom: appearance.gui.zoom, onZoomChange: handleZoomChange, onToast: showToast })
 
   const handleDeleteSession = async (sessionId: string) => {
     if (!connected) return

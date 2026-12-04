@@ -19,7 +19,13 @@ import {
   type ThemeSemanticColors,
 } from "./themePresets"
 
+import {
+  clampZoomPercent,
+  stepZoomPercent,
+} from "./zoomScale"
+
 export * from "./themePresets"
+export { clampZoomPercent, stepZoomPercent }
 
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/
 const MAX_IMPORT_BYTES = 16384
@@ -143,7 +149,14 @@ export function normalizeAppearanceSettings(values?: Record<string, Record<strin
     }
   }
   return {
-    gui: { mode, preset, density, contrast: clampContrast(rawGui.contrast, DEFAULT_GUI_APPEARANCE.contrast), reduceMotion: Boolean(rawGui.reduceMotion) },
+    gui: {
+      mode,
+      preset,
+      density,
+      contrast: clampContrast(rawGui.contrast, DEFAULT_GUI_APPEARANCE.contrast),
+      zoom: clampZoomPercent(rawGui.zoom, DEFAULT_GUI_APPEARANCE.zoom),
+      reduceMotion: Boolean(rawGui.reduceMotion),
+    },
     tui: { preset: tuiPreset, followGui: Boolean(rawTui.followGui) },
     customThemes,
   }
@@ -403,7 +416,7 @@ export function applyAppearanceToDocument(
       window.localStorage.setItem(LEGACY_THEME_STORAGE_KEY, resolvedMode)
       window.localStorage.setItem(
         APPEARANCE_BOOT_STORAGE_KEY,
-        JSON.stringify({ mode: appearance.gui.mode, resolvedMode, preset: spec.id, density: appearance.gui.density, reduceMotion: appearance.gui.reduceMotion, bg: tokens.surface0, fg: tokens.textPrimary }),
+        JSON.stringify({ mode: appearance.gui.mode, resolvedMode, preset: spec.id, density: appearance.gui.density, zoom: appearance.gui.zoom, reduceMotion: appearance.gui.reduceMotion, bg: tokens.surface0, fg: tokens.textPrimary }),
       )
     }
   } catch {

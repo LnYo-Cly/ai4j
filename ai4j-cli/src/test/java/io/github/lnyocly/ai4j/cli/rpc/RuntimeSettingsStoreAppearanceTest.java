@@ -44,6 +44,7 @@ public class RuntimeSettingsStoreAppearanceTest {
         assertEquals("ai4j-neutral", gui.get("preset"));
         assertEquals("compact", gui.get("density"));
         assertEquals(Integer.valueOf(50), gui.get("contrast"));
+        assertEquals(Integer.valueOf(100), gui.get("zoom"));
         assertEquals(Boolean.FALSE, gui.get("reduceMotion"));
 
         assertEquals("opencode", tui.get("preset"));
@@ -235,5 +236,31 @@ public class RuntimeSettingsStoreAppearanceTest {
         assertEquals(2, themes.size());
         assertEquals("ai4j-neutral-custom", themes.get(0).get("id"));
         assertEquals("midnight-rose-custom", themes.get(1).get("id"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void guiZoomPersistsAcrossReloadAndClampsBounds() throws Exception {
+        Path settingsFile = tmp.newFolder("zoom").toPath().resolve("settings.json");
+        RuntimeSettingsStore store = new RuntimeSettingsStore(settingsFile);
+
+        store.updateSection("appearance", Collections.<String, Object>singletonMap(
+                "gui", Collections.<String, Object>singletonMap("zoom", Integer.valueOf(120))));
+        RuntimeSettingsStore reloaded = new RuntimeSettingsStore(settingsFile);
+        Map<String, Object> gui = (Map<String, Object>) ((Map<String, Object>) ((Map<String, Object>) reloaded
+                .getSnapshot(null, Collections.<Map<String, Object>>emptyList()).get("values")).get("appearance")).get("gui");
+        assertEquals(Integer.valueOf(120), gui.get("zoom"));
+
+        store.updateSection("appearance", Collections.<String, Object>singletonMap(
+                "gui", Collections.<String, Object>singletonMap("zoom", Integer.valueOf(40))));
+        gui = (Map<String, Object>) ((Map<String, Object>) ((Map<String, Object>) store
+                .getSnapshot(null, Collections.<Map<String, Object>>emptyList()).get("values")).get("appearance")).get("gui");
+        assertEquals(Integer.valueOf(80), gui.get("zoom"));
+
+        store.updateSection("appearance", Collections.<String, Object>singletonMap(
+                "gui", Collections.<String, Object>singletonMap("zoom", Integer.valueOf(240))));
+        gui = (Map<String, Object>) ((Map<String, Object>) ((Map<String, Object>) store
+                .getSnapshot(null, Collections.<Map<String, Object>>emptyList()).get("values")).get("appearance")).get("gui");
+        assertEquals(Integer.valueOf(150), gui.get("zoom"));
     }
 }

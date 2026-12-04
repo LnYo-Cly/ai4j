@@ -1069,6 +1069,71 @@ public class TuiBridgeAndServeTest {
         }
     }
 
+    @Test
+    public void testDaemonHandlesChineseWorkspacePathViaQueryAndUtf8Header() throws Exception {
+        Path wsAscii = tempFolder.newFolder("ws-ascii-main").toPath().toRealPath();
+        Path wsChinese = tempFolder.newFolder("数据中心创新项目申请").toPath().toRealPath();
+        Path daemonFile = tempFolder.newFolder("daemon-utf8-home").toPath().resolve("daemon.json");
+        String token = "test-utf8-ws-token";
+
+        Ai4jHttpDaemonServer daemon = new Ai4jHttpDaemonServer(
+                "127.0.0.1",
+                0,
+                token,
+                wsAscii,
+                Collections.<String, String>emptyMap(),
+                new Properties(),
+                "ollama",
+                "chat",
+                "qwen3.5:4b",
+                null,
+                "http://127.0.0.1:11434/",
+                ApprovalMode.SAFE,
+                true,
+                false,
+                true,
+                daemonFile
+        );
+
+        try {
+            daemon.start();
+
+            // 1. Resolve via UTF-8 percent-encoded query parameter
+            String encodedWs = java.net.URLEncoder.encode(wsChinese.toString(), "UTF-8");
+            HttpResult initViaQuery = httpRequest(
+                    "GET",
+                    daemon.getUrl() + "/initialize?workspace=" + encodedWs,
+                    token,
+                    null,
+                    null
+            );
+            assertEquals(200, initViaQuery.status);
+            ObjectNode queryInitJson = CliJson.parseObject(initViaQuery.body);
+            assertEquals(wsChinese.toString(), CliJson.getString(CliJson.getObject(queryInitJson, "session"), "workspace"));
+
+            // 2. Resolve via ASCII-safe X-AI4J-Workspace-Utf8 header only (no query param)
+            HttpURLConnection conn = (HttpURLConnection) new URL(daemon.getUrl() + "/session/current").openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(3000);
+            conn.setReadTimeout(5000);
+            conn.setRequestProperty("Authorization", "Bearer " + token);
+            conn.setRequestProperty(Ai4jHttpDaemonServer.HEADER_WORKSPACE_UTF8, encodedWs.replace("+", "%20"));
+            assertEquals(200, conn.getResponseCode());
+            try (BufferedReader reader = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    sb.append(line);
+                }
+                assertEquals(wsChinese.toString(), CliJson.getString(CliJson.parseObject(sb.toString()), "workspace"));
+            } finally {
+                conn.disconnect();
+            }
+        } finally {
+            daemon.close();
+        }
+    }
+
     private String rawHttpExchange(String host, int port, String rawRequest) throws Exception {
         try (java.net.Socket sock = new java.net.Socket(host, port)) {
             sock.setSoTimeout(3000);

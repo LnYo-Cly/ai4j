@@ -30,6 +30,9 @@ final class AppearanceSettingsSupport {
     static final String DEFAULT_GUI_PRESET = "ai4j-neutral";
     static final String DEFAULT_GUI_DENSITY = "compact";
     static final int DEFAULT_GUI_CONTRAST = 50;
+    static final int DEFAULT_GUI_ZOOM = 100;
+    static final int MIN_GUI_ZOOM = 80;
+    static final int MAX_GUI_ZOOM = 150;
     static final String DEFAULT_TUI_PRESET = "opencode";
     private static final int MAX_CUSTOM_THEMES = 64;
     private static final Pattern HEX_COLOR_PATTERN = Pattern.compile("^#[0-9a-fA-F]{6}$");
@@ -55,6 +58,7 @@ final class AppearanceSettingsSupport {
         gui.put("preset", DEFAULT_GUI_PRESET);
         gui.put("density", DEFAULT_GUI_DENSITY);
         gui.put("contrast", Integer.valueOf(DEFAULT_GUI_CONTRAST));
+        gui.put("zoom", Integer.valueOf(DEFAULT_GUI_ZOOM));
         gui.put("reduceMotion", Boolean.FALSE);
 
         Map<String, Object> tui = new LinkedHashMap<String, Object>();
@@ -132,6 +136,8 @@ final class AppearanceSettingsSupport {
         cleanGui.put("density", normalizeDensity(rawGui == null ? null : rawGui.get("density")));
         cleanGui.put("contrast", Integer.valueOf(clampInt(parseIntOrDefault(
                 rawGui == null ? null : rawGui.get("contrast"), DEFAULT_GUI_CONTRAST), 0, 100)));
+        cleanGui.put("zoom", Integer.valueOf(clampInt(parseIntOrDefault(
+                rawGui == null ? null : rawGui.get("zoom"), DEFAULT_GUI_ZOOM), MIN_GUI_ZOOM, MAX_GUI_ZOOM)));
         cleanGui.put("reduceMotion", Boolean.valueOf(parseBooleanOrDefault(
                 rawGui == null ? null : rawGui.get("reduceMotion"), false)));
 

@@ -1,4 +1,4 @@
-import { Check, Monitor, Moon, Palette, RotateCcw, Sun, Terminal, Trash2 } from "lucide-react"
+import { Check, Minus, Monitor, Moon, Palette, Plus, RotateCcw, Sun, Terminal, Trash2 } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { AppearanceSkinBuilder } from "@/components/settings/AppearanceSkinBuilder"
@@ -8,11 +8,15 @@ import { Switch } from "@/components/ui/switch"
 import {
   BUILTIN_GUI_PRESETS,
   BUILTIN_TUI_PREVIEWS,
+  DEFAULT_GUI_ZOOM,
+  MAX_GUI_ZOOM,
+  MIN_GUI_ZOOM,
   buildGuiModeChangePatch,
   normalizeAppearanceSettings,
   resolveColorMode,
   resolveGuiThemeSpec,
   resolveTuiEffectivePreset,
+  stepZoomPercent,
   type DensityMode,
   type GuiColorMode,
 } from "@/lib/themeEngine"
@@ -171,6 +175,49 @@ export function AppearanceSettingsPanel({
                   { value: "comfortable", label: t("appearance.densityComfortable") },
                 ]}
               />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 px-[var(--ai4j-panel-px)] py-[var(--ai4j-row-py)]">
+              <div className="min-w-[180px] flex-1">
+                <div className="text-[length:var(--ai4j-font-size-body)] font-medium text-[var(--ai4j-text-primary)]">
+                  {t("appearance.zoom")}
+                </div>
+                <div className="mt-0.5 text-[length:var(--ai4j-font-size-meta)] text-[var(--ai4j-text-muted)]">
+                  {t("appearance.zoomDesc")}
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={busy || appearance.gui.zoom <= MIN_GUI_ZOOM}
+                  onClick={() => updateGui({ zoom: stepZoomPercent(appearance.gui.zoom, -1) })}
+                  title={t("appearance.zoomOut")}
+                >
+                  <Minus className="h-3.5 w-3.5" />
+                </Button>
+                <span className="w-12 text-center font-mono text-[12px] font-medium text-[var(--ai4j-text-primary)]">
+                  {appearance.gui.zoom}%
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={busy || appearance.gui.zoom >= MAX_GUI_ZOOM}
+                  onClick={() => updateGui({ zoom: stepZoomPercent(appearance.gui.zoom, 1) })}
+                  title={t("appearance.zoomIn")}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={busy || appearance.gui.zoom === DEFAULT_GUI_ZOOM}
+                  onClick={() => updateGui({ zoom: DEFAULT_GUI_ZOOM })}
+                >
+                  <RotateCcw className="h-3 w-3" />
+                  <span>{t("appearance.zoomReset")}</span>
+                </Button>
+              </div>
             </div>
 
             <div className="px-[var(--ai4j-panel-px)] py-[var(--ai4j-row-py)]">

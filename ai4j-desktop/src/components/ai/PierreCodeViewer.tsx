@@ -100,14 +100,30 @@ export function normalizeUnifiedPatch(rawPatch: string, filePath?: string): stri
   return `diff --git a/${safePath} b/${safePath}\n--- a/${safePath}\n+++ b/${safePath}\n@@ -1,${Math.max(1, oldCount)} +1,${Math.max(1, newCount)} @@\n${normalizedLines.join("\n")}\n`
 }
 
-const PIERRE_UNSAFE_CSS = `
+export const PIERRE_UNSAFE_CSS = `
   :host {
     --diffs-font-family: "JetBrains Mono", "Cascadia Code", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     --diffs-font-size: 12.5px;
     --diffs-line-height: 1.62;
+    --diffs-overflow-override: auto;
+    --diffs-gap-block: 10px;
   }
   pre {
     margin: 0 !important;
+  }
+  [data-code] {
+    overflow: auto clip;
+    scrollbar-gutter: auto;
+    padding-top: 10px;
+    padding-bottom: 10px;
+  }
+  [data-code]::-webkit-scrollbar {
+    width: 0;
+    height: 6px;
+  }
+  [data-code]::-webkit-scrollbar-track {
+    background: transparent;
+    border: 0;
   }
 `
 
