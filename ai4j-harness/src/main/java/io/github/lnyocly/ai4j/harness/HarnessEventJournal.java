@@ -34,6 +34,22 @@ public final class HarnessEventJournal {
         final String eventType = HarnessSupport.requireText(type, "event type");
         final String eventEntityId = HarnessSupport.trimToNull(entityId);
         final HarnessActor effectiveActor = HarnessSupport.normalizeActor(actor, defaultActor);
+        if (store instanceof HarnessIncrementalStore) {
+            final HarnessIncrementalStore incremental = (HarnessIncrementalStore) store;
+            return incremental.inWriteTransaction(new HarnessIncrementalStore.WriteTransactionAction<HarnessEventRecord>() {
+                @Override
+                public HarnessEventRecord execute(HarnessIncrementalStore.WriteContext ctx) {
+                    String entityType = HarnessProjectionEngine.inferEntityType(eventType);
+                    HarnessEntityRecord matched = eventEntityId == null
+                            ? null : ctx.getEntity(entityType, eventEntityId);
+                    long version = matched == null ? 1L : matched.getEntityVersion();
+                    String snapshotJson = matched == null ? null : matched.getPayloadJson();
+                    return ctx.appendEvent(eventType, entityType, eventEntityId, version,
+                            HarnessSupport.actorKey(effectiveActor, defaultActor),
+                            HarnessSupport.copyMap(payload), snapshotJson, null).copy();
+                }
+            });
+        }
         return HarnessSupport.write(store, new HarnessSupport.StateCommand<HarnessEventRecord>() {
             @Override
             public HarnessEventRecord apply(HarnessState state) {

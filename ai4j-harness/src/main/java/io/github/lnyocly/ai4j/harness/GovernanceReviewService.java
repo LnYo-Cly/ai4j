@@ -401,6 +401,66 @@ public final class GovernanceReviewService {
         return result;
     }
 
+    void validateCompletionGovernance(HarnessIncrementalStore.ReadContext ctx,
+                                      TaskRecord task,
+                                      SubmissionRecord submission) {
+        String submissionId = submission.getSubmissionId();
+        boolean hasExecReview = hasExecutionReviews(ctx, submissionId);
+        boolean hasConsents = hasConsents(ctx, submissionId);
+        boolean consentMode = contract.requiresContentPinnedConsent(task, submission)
+                || hasExecReview || hasConsents;
+
+        if (consentMode) {
+            ContentPinnedConsentRecord consent = latestConsentForSubmission(ctx, submissionId);
+            if (consent == null) {
+                throw new HarnessValidationException(
+                        "ContentPinnedConsent signed by a human/owner principal is required before completion");
+            }
+            if (!consent.isApproved()) {
+                throw new HarnessConflictException("latest ContentPinnedConsent rejected the submission");
+            }
+            String actualDigest = ensureSubmissionDigest(submission);
+            if (!HarnessSupport.safeEquals(actualDigest, consent.getSubmissionDigest())) {
+                throw new HarnessConflictException(ERROR_CONSENT_DIGEST_MISMATCH,
+                        "ContentPinnedConsent submissionDigest does not match current submission: expected "
+                                + actualDigest + " but consent pinned " + consent.getSubmissionDigest());
+            }
+            List<String> uncovered = findUncoveredFindings(ctx, submissionId, consent.getDispositions());
+            if (!uncovered.isEmpty()) {
+                throw new HarnessConflictException(ERROR_CONSENT_FINDINGS_UNCOVERED,
+                        "ContentPinnedConsent dispositions do not cover all review findings: " + uncovered);
+            }
+        } else if (contract.requiresApprovedReview(task, submission)
+                && !hasApprovedLegacyReview(ctx, submissionId)) {
+            throw new HarnessValidationException("an approved review is required before completion");
+        }
+
+        Set<String> requiredWitnesses = contract.requiredWitnessGates(task, submission);
+        if (requiredWitnesses != null && !requiredWitnesses.isEmpty()) {
+            for (String gateName : requiredWitnesses) {
+                String normalizedGate = HarnessSupport.trimToNull(gateName);
+                if (normalizedGate == null) {
+                    continue;
+                }
+                GateRunRecord latest = latestGateRun(ctx, task.getTaskId(),
+                        submission.getExecutionId(), submissionId, normalizedGate);
+                if (latest == null) {
+                    throw new HarnessConflictException(ERROR_WITNESS_FAILED,
+                            "required Witness gate run is missing: " + normalizedGate);
+                }
+                if (!latest.isPassed()) {
+                    throw new HarnessConflictException(ERROR_WITNESS_FAILED,
+                            "required Witness gate run failed: " + normalizedGate + " (" + latest.getSummary() + ")");
+                }
+                if (latest.getEvidenceId() == null
+                        || !ctx.entityExists(HarnessEntityIndex.TYPE_EVIDENCE, latest.getEvidenceId())) {
+                    throw new HarnessConflictException(ERROR_WITNESS_FAILED,
+                            "required Witness gate run evidence is missing for: " + normalizedGate);
+                }
+            }
+        }
+    }
+
     /**
      * Validates review vs content-pinned consent separation and required witness gate runs
      * before task completion. Preserves legacy 1.x reviewSubmission flow when neither
@@ -498,6 +558,142 @@ public final class GovernanceReviewService {
             }
         }
         return uncovered;
+    }
+
+    public static boolean hasExecutionReviews(HarnessIncrementalStore.ReadContext ctx, String submissionId) {
+        if (ctx == null || submissionId == null) {
+            return false;
+        }
+        for (HarnessEntityRecord row : ctx.listEntitiesByRef(
+                HarnessEntityIndex.TYPE_EXECUTION_REVIEW, submissionId)) {
+            ExecutionReviewRecord review = row == null ? null : row.decode(ExecutionReviewRecord.class);
+            if (review != null && HarnessSupport.safeEquals(submissionId, review.getSubmissionId())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static boolean hasConsents(HarnessIncrementalStore.ReadContext ctx, String submissionId) {
+        if (ctx == null || submissionId == null) {
+            return false;
+        }
+        for (HarnessEntityRecord row : ctx.listEntitiesByRef(HarnessEntityIndex.TYPE_CONSENT, submissionId)) {
+            ContentPinnedConsentRecord consent = row == null ? null : row.decode(ContentPinnedConsentRecord.class);
+            if (consent != null && HarnessSupport.safeEquals(submissionId, consent.getSubmissionId())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static ContentPinnedConsentRecord latestConsentForSubmission(HarnessIncrementalStore.ReadContext ctx,
+                                                                        String submissionId) {
+        if (ctx == null || submissionId == null) {
+            return null;
+        }
+        ContentPinnedConsentRecord latest = null;
+        for (HarnessEntityRecord row : ctx.listEntitiesByRef(HarnessEntityIndex.TYPE_CONSENT, submissionId)) {
+            ContentPinnedConsentRecord candidate = row == null ? null : row.decode(ContentPinnedConsentRecord.class);
+            if (candidate == null || !HarnessSupport.safeEquals(submissionId, candidate.getSubmissionId())) {
+                continue;
+            }
+            if (latest == null || candidate.getConsentedAtEpochMs() >= latest.getConsentedAtEpochMs()) {
+                latest = candidate;
+            }
+        }
+        return latest;
+    }
+
+    public static List<String> findUncoveredFindings(HarnessIncrementalStore.ReadContext ctx,
+                                                     String submissionId,
+                                                     List<FindingDisposition> dispositions) {
+        Map<String, FindingDisposition> dispositionMap = new LinkedHashMap<String, FindingDisposition>();
+        if (dispositions != null) {
+            for (FindingDisposition d : dispositions) {
+                if (d != null && HarnessSupport.trimToNull(d.getFindingId()) != null) {
+                    dispositionMap.put(d.getFindingId().trim(), d);
+                }
+            }
+        }
+        Set<String> requiredFindingIds = new LinkedHashSet<String>();
+        if (ctx != null && submissionId != null) {
+            for (HarnessEntityRecord row : ctx.listEntitiesByRef(
+                    HarnessEntityIndex.TYPE_EXECUTION_REVIEW, submissionId)) {
+                ExecutionReviewRecord review = row == null ? null : row.decode(ExecutionReviewRecord.class);
+                if (review == null || !HarnessSupport.safeEquals(submissionId, review.getSubmissionId())
+                        || review.getFindings() == null) {
+                    continue;
+                }
+                for (ReviewFinding finding : review.getFindings()) {
+                    if (finding != null && HarnessSupport.trimToNull(finding.getFindingId()) != null) {
+                        requiredFindingIds.add(finding.getFindingId().trim());
+                    }
+                }
+            }
+        }
+        List<String> uncovered = new ArrayList<String>();
+        for (String findingId : requiredFindingIds) {
+            FindingDisposition disposition = dispositionMap.get(findingId);
+            if (disposition == null || !disposition.isResolvedDisposition()) {
+                uncovered.add(findingId);
+            }
+        }
+        return uncovered;
+    }
+
+    public static boolean hasApprovedLegacyReview(HarnessIncrementalStore.ReadContext ctx, String submissionId) {
+        if (ctx == null || submissionId == null) {
+            return false;
+        }
+        ReviewRecord latest = null;
+        for (HarnessEntityRecord row : ctx.listEntitiesByRef(HarnessEntityIndex.TYPE_REVIEW, submissionId)) {
+            ReviewRecord review = row == null ? null : row.decode(ReviewRecord.class);
+            if (review == null || !HarnessSupport.safeEquals(submissionId, review.getSubmissionId())) {
+                continue;
+            }
+            if (latest == null || review.getCreatedAtEpochMs() >= latest.getCreatedAtEpochMs()) {
+                latest = review;
+            }
+        }
+        return latest != null && ReviewVerdict.APPROVED.equals(latest.getVerdict());
+    }
+
+    public static GateRunRecord latestGateRun(HarnessIncrementalStore.ReadContext ctx,
+                                              String taskId,
+                                              String executionId,
+                                              String submissionId,
+                                              String gateName) {
+        if (ctx == null || gateName == null) {
+            return null;
+        }
+        List<HarnessEntityRecord> candidates = new ArrayList<HarnessEntityRecord>();
+        if (taskId != null) {
+            candidates.addAll(ctx.listEntitiesByTask(HarnessEntityIndex.TYPE_GATE_RUN, taskId));
+        } else if (executionId != null) {
+            candidates.addAll(ctx.listEntitiesByExecution(HarnessEntityIndex.TYPE_GATE_RUN, executionId));
+        } else if (submissionId != null) {
+            candidates.addAll(ctx.listEntitiesByRef(HarnessEntityIndex.TYPE_GATE_RUN, submissionId));
+        }
+        GateRunRecord latest = null;
+        for (HarnessEntityRecord row : candidates) {
+            GateRunRecord candidate = row == null ? null : row.decode(GateRunRecord.class);
+            if (candidate == null || !gateName.equals(HarnessSupport.trimToNull(candidate.getGateName()))) {
+                continue;
+            }
+            boolean matchesSubmission = submissionId != null && submissionId.equals(candidate.getSubmissionId());
+            boolean matchesExecution = executionId != null && executionId.equals(candidate.getExecutionId())
+                    && candidate.getSubmissionId() == null;
+            boolean matchesTask = taskId != null && taskId.equals(candidate.getTaskId())
+                    && candidate.getExecutionId() == null && candidate.getSubmissionId() == null;
+            if (!matchesSubmission && !matchesExecution && !matchesTask) {
+                continue;
+            }
+            if (latest == null || candidate.getCreatedAtEpochMs() >= latest.getCreatedAtEpochMs()) {
+                latest = candidate;
+            }
+        }
+        return latest;
     }
 
     public static boolean hasExecutionReviews(HarnessState state, String submissionId) {

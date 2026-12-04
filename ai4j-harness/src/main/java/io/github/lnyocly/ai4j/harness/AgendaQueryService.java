@@ -45,6 +45,142 @@ public final class AgendaQueryService {
         final HarnessActor effectiveActor = HarnessSupport.normalizeActor(actor, defaultActor);
         final String escalationId = HarnessSupport.valueOrGenerated(spec.getEscalationId(), "esc_");
 
+        if (store instanceof HarnessIncrementalStore) {
+            return ((HarnessIncrementalStore) store).inWriteTransaction(
+                    new HarnessIncrementalStore.WriteTransactionAction<EscalationRecord>() {
+                        @Override
+                        public EscalationRecord execute(HarnessIncrementalStore.WriteContext ctx) {
+                            if (ctx.entityExists(HarnessEntityIndex.TYPE_ESCALATION, escalationId)) {
+                                throw new HarnessConflictException("escalation already exists: " + escalationId);
+                            }
+                            String taskId = HarnessSupport.trimToNull(spec.getTaskId());
+                            String executionId = HarnessSupport.trimToNull(spec.getExecutionId());
+                            String scopeKey = HarnessSupport.normalizeScope(spec.getScopeKey());
+
+                            HarnessEntityRecord taskRow = null;
+                            TaskRecord task = null;
+                            HarnessEntityRecord execRow = null;
+                            ExecutionRecord execution = null;
+                            if (executionId != null) {
+                                execRow = ctx.getEntity(HarnessEntityIndex.TYPE_EXECUTION, executionId);
+                                execution = execRow == null ? null : execRow.decode(ExecutionRecord.class);
+                                if (execution == null) {
+                                    throw new HarnessValidationException("execution not found: " + executionId);
+                                }
+                                if (taskId == null) {
+                                    taskId = execution.getTaskId();
+                                } else if (execution.getTaskId() != null && !taskId.equals(execution.getTaskId())) {
+                                    throw new HarnessConflictException("escalation task does not belong to execution: " + executionId);
+                                }
+                                HarnessSupport.assertCompatibleScope(scopeKey, execution.getScopeKey(),
+                                        "escalation and execution scopes must match");
+                                if (scopeKey == null) {
+                                    scopeKey = execution.getScopeKey();
+                                }
+                            }
+                            if (taskId != null) {
+                                taskRow = ctx.getEntity(HarnessEntityIndex.TYPE_TASK, taskId);
+                                task = taskRow == null ? null : taskRow.decode(TaskRecord.class);
+                                if (task == null) {
+                                    throw new HarnessValidationException("task not found: " + taskId);
+                                }
+                                HarnessSupport.assertCompatibleScope(scopeKey, task.getScopeKey(),
+                                        "escalation and task scopes must match");
+                                if (scopeKey == null) {
+                                    scopeKey = task.getScopeKey();
+                                }
+                            }
+
+                            long now = HarnessSupport.now();
+                            String waitId = null;
+                            if (spec.isCreateWait() && execution != null
+                                    && (execution.getStatus() == ExecutionStatus.READY
+                                    || execution.getStatus() == ExecutionStatus.RUNNING
+                                    || execution.getStatus() == ExecutionStatus.WAITING)
+                                    && (task == null || (!TaskStatus.DONE.equals(task.getStatus())
+                                    && !TaskStatus.CANCELLED.equals(task.getStatus())
+                                    && !TaskStatus.BLOCKED.equals(task.getStatus())
+                                    && !TaskStatus.IN_REVIEW.equals(task.getStatus())))) {
+                                waitId = HarnessSupport.valueOrGenerated(null, "wait_");
+                                Map<String, Object> waitPayload = new LinkedHashMap<String, Object>();
+                                waitPayload.put("escalationId", escalationId);
+                                waitPayload.put("question", question);
+                                waitPayload.put("options", HarnessSupport.copyList(spec.getOptions()));
+                                waitPayload.put("recommend", spec.getRecommend());
+                                waitPayload.put("reason", spec.getReason());
+                                waitPayload.put("targetActorId", HarnessSupport.trimToNull(spec.getTargetActorId()));
+                                WaitRecord wait = WaitRecord.builder()
+                                        .waitId(waitId)
+                                        .executionId(executionId)
+                                        .taskId(taskId)
+                                        .type(WaitType.ESCALATION)
+                                        .status(WaitStatus.OPEN)
+                                        .externalKey(escalationId)
+                                        .createdAtEpochMs(now)
+                                        .payload(waitPayload)
+                                        .build();
+                                ctx.insertEntity(HarnessEntityIndex.fromWait(ctx.getTenantId(), ctx.getHarnessId(), wait));
+                                long expectedExecVer = execRow.getEntityVersion();
+                                execution.setWaitId(waitId);
+                                execution.setUpdatedAtEpochMs(now);
+                                HarnessEntityRecord updatedExec = HarnessEntityIndex.fromExecution(
+                                        ctx.getTenantId(), ctx.getHarnessId(), execution);
+                                updatedExec.setEntityVersion(Math.max(execution.getVersion(), expectedExecVer));
+                                ctx.updateEntityOptimistic(updatedExec, expectedExecVer);
+                                if (task != null) {
+                                    long expectedTaskVer = taskRow.getEntityVersion();
+                                    task.setStatus(TaskStatus.WAITING);
+                                    task.setUpdatedAtEpochMs(now);
+                                    task.setVersion(task.getVersion() + 1L);
+                                    HarnessEntityRecord updatedTask = HarnessEntityIndex.fromTask(
+                                            ctx.getTenantId(), ctx.getHarnessId(), task);
+                                    updatedTask.setEntityVersion(Math.max(task.getVersion(), expectedTaskVer + 1L));
+                                    ctx.updateEntityOptimistic(updatedTask, expectedTaskVer);
+                                }
+                            } else if (task != null && (TaskStatus.PLANNED.equals(task.getStatus())
+                                    || TaskStatus.ACTIVE.equals(task.getStatus()))) {
+                                long expectedTaskVer = taskRow.getEntityVersion();
+                                task.setStatus(TaskStatus.BLOCKED);
+                                task.setBlockedReason("ESCALATION: " + question);
+                                task.setUpdatedAtEpochMs(now);
+                                task.setVersion(task.getVersion() + 1L);
+                                HarnessEntityRecord updatedTask = HarnessEntityIndex.fromTask(
+                                        ctx.getTenantId(), ctx.getHarnessId(), task);
+                                updatedTask.setEntityVersion(Math.max(task.getVersion(), expectedTaskVer + 1L));
+                                ctx.updateEntityOptimistic(updatedTask, expectedTaskVer);
+                            }
+
+                            EscalationRecord record = EscalationRecord.builder()
+                                    .escalationId(escalationId)
+                                    .scopeKey(scopeKey)
+                                    .taskId(taskId)
+                                    .executionId(executionId)
+                                    .waitId(waitId)
+                                    .targetActorId(HarnessSupport.trimToNull(spec.getTargetActorId()))
+                                    .requester(HarnessSupport.copyActor(effectiveActor))
+                                    .question(question)
+                                    .options(HarnessSupport.copyList(spec.getOptions()))
+                                    .recommend(spec.getRecommend())
+                                    .reason(spec.getReason())
+                                    .status(EscalationStatus.OPEN)
+                                    .createdAtEpochMs(now)
+                                    .version(1L)
+                                    .metadata(HarnessSupport.copyMap(spec.getMetadata()))
+                                    .build();
+                            HarnessEntityRecord escEntity = HarnessEntityIndex.fromEscalation(
+                                    ctx.getTenantId(), ctx.getHarnessId(), record);
+                            ctx.insertEntity(escEntity);
+                            ctx.appendEvent("escalation.created", HarnessEntityIndex.TYPE_ESCALATION, escalationId, 1L,
+                                    HarnessSupport.actorKey(effectiveActor, defaultActor),
+                                    HarnessSupport.mapOf("taskId", taskId, "executionId", executionId,
+                                            "waitId", waitId, "question", question,
+                                            "targetActorId", record.getTargetActorId()),
+                                    escEntity.getPayloadJson(), null);
+                            return record.copy();
+                        }
+                    });
+        }
+
         return HarnessSupport.write(store, new HarnessSupport.StateCommand<EscalationRecord>() {
             @Override
             public EscalationRecord apply(HarnessState state) {
@@ -162,6 +298,125 @@ public final class AgendaQueryService {
         if (HarnessSupport.trimToNull(answer) == null && HarnessSupport.trimToNull(selectedOption) == null) {
             throw new HarnessValidationException("escalation answer or selectedOption is required");
         }
+        if (store instanceof HarnessIncrementalStore) {
+            return ((HarnessIncrementalStore) store).inWriteTransaction(
+                    new HarnessIncrementalStore.WriteTransactionAction<EscalationRecord>() {
+                        @Override
+                        public EscalationRecord execute(HarnessIncrementalStore.WriteContext ctx) {
+                            HarnessEntityRecord escRow = ctx.getEntity(HarnessEntityIndex.TYPE_ESCALATION, id);
+                            EscalationRecord esc = escRow == null ? null : escRow.decode(EscalationRecord.class);
+                            if (esc == null) {
+                                throw new HarnessValidationException("escalation not found: " + id);
+                            }
+                            if (esc.getStatus() != EscalationStatus.OPEN) {
+                                throw new HarnessConflictException("escalation is not OPEN: " + id + " (" + esc.getStatus() + ")");
+                            }
+                            long now = HarnessSupport.now();
+                            long expectedEscVer = escRow.getEntityVersion();
+                            esc.setStatus(EscalationStatus.ANSWERED);
+                            esc.setAnswer(answer);
+                            esc.setSelectedOption(selectedOption);
+                            esc.setRulingRationale(rationale);
+                            esc.setAnsweredBy(HarnessSupport.copyActor(effectiveActor));
+                            esc.setAnsweredAtEpochMs(now);
+                            esc.setVersion(Math.max(1L, esc.getVersion()) + 1L);
+                            HarnessEntityRecord updatedEsc = HarnessEntityIndex.fromEscalation(
+                                    ctx.getTenantId(), ctx.getHarnessId(), esc);
+                            updatedEsc.setEntityVersion(Math.max(esc.getVersion(), expectedEscVer + 1L));
+                            ctx.updateEntityOptimistic(updatedEsc, expectedEscVer);
+
+                            if (esc.getWaitId() != null) {
+                                HarnessEntityRecord waitRow = ctx.getEntity(HarnessEntityIndex.TYPE_WAIT, esc.getWaitId());
+                                WaitRecord wait = waitRow == null ? null : waitRow.decode(WaitRecord.class);
+                                if (wait != null && WaitStatus.OPEN.equals(wait.getStatus())) {
+                                    wait.setStatus(WaitStatus.DELIVERED);
+                                    wait.setResolvedAtEpochMs(now);
+                                    Map<String, Object> waitPayload = wait.getPayload() == null
+                                            ? new LinkedHashMap<String, Object>() : wait.getPayload();
+                                    Map<String, Object> delivery = new LinkedHashMap<String, Object>();
+                                    delivery.put("escalationId", id);
+                                    delivery.put("answer", answer);
+                                    delivery.put("selectedOption", selectedOption);
+                                    delivery.put("rationale", rationale);
+                                    waitPayload.put("delivery", delivery);
+                                    wait.setPayload(waitPayload);
+                                    HarnessEntityRecord updatedWait = HarnessEntityIndex.fromWait(
+                                            ctx.getTenantId(), ctx.getHarnessId(), wait);
+                                    updatedWait.setEntityVersion(waitRow.getEntityVersion() + 1L);
+                                    ctx.updateEntityOptimistic(updatedWait, waitRow.getEntityVersion());
+
+                                    String wakeupId = HarnessSupport.valueOrGenerated(null, "wakeup_");
+                                    WakeupRecord wakeup = WakeupRecord.builder()
+                                            .wakeupId(wakeupId)
+                                            .waitId(wait.getWaitId())
+                                            .executionId(wait.getExecutionId())
+                                            .type(wait.getType())
+                                            .dueAtEpochMs(wait.getDueAtEpochMs())
+                                            .deliveredAtEpochMs(now)
+                                            .payload(HarnessSupport.copyMap(waitPayload))
+                                            .build();
+                                    ctx.insertEntity(HarnessEntityIndex.fromWakeup(
+                                            ctx.getTenantId(), ctx.getHarnessId(), wakeup));
+
+                                    HarnessEntityRecord execRow = wait.getExecutionId() == null
+                                            ? null : ctx.getEntity(HarnessEntityIndex.TYPE_EXECUTION, wait.getExecutionId());
+                                    ExecutionRecord execution = execRow == null ? null : execRow.decode(ExecutionRecord.class);
+                                    if (execution != null && (ExecutionStatus.WAITING.equals(execution.getStatus())
+                                            || ExecutionStatus.READY.equals(execution.getStatus()))) {
+                                        List<WaitRecord> remainingWaits = HarnessProjectionEngine.openWaits(
+                                                ctx, wait.getExecutionId());
+                                        WaitRecord representative = remainingWaits.isEmpty() ? null : remainingWaits.get(0);
+                                        if (representative == null) {
+                                            execution.setStatus(ExecutionStatus.READY);
+                                            execution.setWaitId(null);
+                                            execution.setOperationId(null);
+                                        } else {
+                                            execution.setStatus(ExecutionStatus.WAITING);
+                                            execution.setWaitId(representative.getWaitId());
+                                            execution.setOperationId(representative.getOperationId());
+                                        }
+                                        execution.setUpdatedAtEpochMs(now);
+                                        execution.setVersion(execution.getVersion() + 1L);
+                                        HarnessEntityRecord updatedExec = HarnessEntityIndex.fromExecution(
+                                                ctx.getTenantId(), ctx.getHarnessId(), execution);
+                                        updatedExec.setEntityVersion(Math.max(execution.getVersion(),
+                                                execRow.getEntityVersion() + 1L));
+                                        ctx.updateEntityOptimistic(updatedExec, execRow.getEntityVersion());
+                                    }
+                                }
+                            }
+
+                            if (esc.getTaskId() != null) {
+                                HarnessEntityRecord taskRow = ctx.getEntity(HarnessEntityIndex.TYPE_TASK, esc.getTaskId());
+                                TaskRecord task = taskRow == null ? null : taskRow.decode(TaskRecord.class);
+                                if (task != null && (TaskStatus.BLOCKED.equals(task.getStatus())
+                                        || TaskStatus.WAITING.equals(task.getStatus()))) {
+                                    boolean otherOpenEsc = hasOpenEscalationForTask(ctx, esc.getTaskId(), id);
+                                    boolean otherOpenWait = esc.getExecutionId() != null
+                                            && !HarnessProjectionEngine.openWaits(ctx, esc.getExecutionId()).isEmpty();
+                                    if (!otherOpenEsc && !otherOpenWait) {
+                                        task.setStatus(TaskStatus.ACTIVE);
+                                        task.setBlockedReason(null);
+                                        task.setUpdatedAtEpochMs(now);
+                                        task.setVersion(task.getVersion() + 1L);
+                                        HarnessEntityRecord updatedTask = HarnessEntityIndex.fromTask(
+                                                ctx.getTenantId(), ctx.getHarnessId(), task);
+                                        updatedTask.setEntityVersion(Math.max(task.getVersion(),
+                                                taskRow.getEntityVersion() + 1L));
+                                        ctx.updateEntityOptimistic(updatedTask, taskRow.getEntityVersion());
+                                    }
+                                }
+                            }
+
+                            ctx.appendEvent("escalation.answered", HarnessEntityIndex.TYPE_ESCALATION, id,
+                                    updatedEsc.getEntityVersion(),
+                                    HarnessSupport.actorKey(effectiveActor, defaultActor),
+                                    HarnessSupport.mapOf("selectedOption", selectedOption, "answer", answer),
+                                    updatedEsc.getPayloadJson(), null);
+                            return esc.copy();
+                        }
+                    });
+        }
         return HarnessSupport.write(store, new HarnessSupport.StateCommand<EscalationRecord>() {
             @Override
             public EscalationRecord apply(HarnessState state) {
@@ -257,6 +512,42 @@ public final class AgendaQueryService {
                                                HarnessActor actor) {
         final String id = HarnessSupport.requireText(escalationId, "escalation id");
         final HarnessActor effectiveActor = HarnessSupport.normalizeActor(actor, defaultActor);
+        if (store instanceof HarnessIncrementalStore) {
+            return ((HarnessIncrementalStore) store).inWriteTransaction(
+                    new HarnessIncrementalStore.WriteTransactionAction<EscalationRecord>() {
+                        @Override
+                        public EscalationRecord execute(HarnessIncrementalStore.WriteContext ctx) {
+                            HarnessEntityRecord row = ctx.getEntity(HarnessEntityIndex.TYPE_ESCALATION, id);
+                            EscalationRecord esc = row == null ? null : row.decode(EscalationRecord.class);
+                            if (esc == null) {
+                                throw new HarnessValidationException("escalation not found: " + id);
+                            }
+                            if (esc.getStatus() == EscalationStatus.RESOLVED) {
+                                return esc.copy();
+                            }
+                            if (esc.getStatus() != EscalationStatus.ANSWERED) {
+                                throw new HarnessConflictException("only ANSWERED escalations can be followed up: " + id);
+                            }
+                            long now = HarnessSupport.now();
+                            long expectedVer = row.getEntityVersion();
+                            esc.setStatus(EscalationStatus.RESOLVED);
+                            esc.setFollowUpNotes(followUpNotes);
+                            esc.setFollowedUpBy(HarnessSupport.copyActor(effectiveActor));
+                            esc.setFollowedUpAtEpochMs(now);
+                            esc.setVersion(Math.max(1L, esc.getVersion()) + 1L);
+                            HarnessEntityRecord updated = HarnessEntityIndex.fromEscalation(
+                                    ctx.getTenantId(), ctx.getHarnessId(), esc);
+                            updated.setEntityVersion(Math.max(esc.getVersion(), expectedVer + 1L));
+                            ctx.updateEntityOptimistic(updated, expectedVer);
+                            ctx.appendEvent("escalation.followed_up", HarnessEntityIndex.TYPE_ESCALATION, id,
+                                    updated.getEntityVersion(),
+                                    HarnessSupport.actorKey(effectiveActor, defaultActor),
+                                    HarnessSupport.mapOf("notes", followUpNotes),
+                                    updated.getPayloadJson(), null);
+                            return esc.copy();
+                        }
+                    });
+        }
         return HarnessSupport.write(store, new HarnessSupport.StateCommand<EscalationRecord>() {
             @Override
             public EscalationRecord apply(HarnessState state) {
@@ -285,12 +576,30 @@ public final class AgendaQueryService {
 
     public EscalationRecord getEscalation(String escalationId) {
         String id = HarnessSupport.requireText(escalationId, "escalation id");
+        if (store instanceof HarnessIncrementalStore) {
+            HarnessEntityRecord row = ((HarnessIncrementalStore) store)
+                    .getEntity(HarnessEntityIndex.TYPE_ESCALATION, id);
+            EscalationRecord esc = row == null ? null : row.decode(EscalationRecord.class);
+            return esc == null ? null : esc.copy();
+        }
         HarnessState state = store.load();
         EscalationRecord esc = state == null ? null : state.getEscalations().get(id);
         return esc == null ? null : esc.copy();
     }
 
     public List<EscalationRecord> listEscalations(String scopeKey) {
+        if (store instanceof HarnessIncrementalStore) {
+            List<HarnessEntityRecord> rows = ((HarnessIncrementalStore) store)
+                    .listEntitiesByType(HarnessEntityIndex.TYPE_ESCALATION, scopeKey, null);
+            List<EscalationRecord> result = new ArrayList<EscalationRecord>(rows.size());
+            for (HarnessEntityRecord row : rows) {
+                EscalationRecord esc = row == null ? null : row.decode(EscalationRecord.class);
+                if (esc != null && HarnessSupport.visibleScope(esc.getScopeKey(), scopeKey)) {
+                    result.add(esc.copy());
+                }
+            }
+            return result;
+        }
         HarnessState state = store.load();
         if (state == null || state.getEscalations() == null) {
             return Collections.emptyList();
@@ -305,8 +614,212 @@ public final class AgendaQueryService {
     }
 
     public SupervisoryAgenda projectAgenda(String actorId, String scopeKey) {
-        String normalizedActor = HarnessSupport.trimToNull(actorId);
-        String normalizedScope = HarnessSupport.normalizeScope(scopeKey);
+        final String normalizedActor = HarnessSupport.trimToNull(actorId);
+        final String normalizedScope = HarnessSupport.normalizeScope(scopeKey);
+        if (store instanceof HarnessIncrementalStore) {
+            return ((HarnessIncrementalStore) store).inReadTransaction(
+                    new HarnessIncrementalStore.ReadTransactionAction<SupervisoryAgenda>() {
+                        @Override
+                        public SupervisoryAgenda execute(HarnessIncrementalStore.ReadContext ctx) {
+                            List<AgendaItem> awaiting = new ArrayList<AgendaItem>();
+                            List<AgendaItem> answered = new ArrayList<AgendaItem>();
+                            Set<String> escalationWaitIds = new LinkedHashSet<String>();
+
+                            List<HarnessEntityRecord> escRows = new ArrayList<HarnessEntityRecord>();
+                            escRows.addAll(ctx.listEntitiesByType(
+                                    HarnessEntityIndex.TYPE_ESCALATION, normalizedScope, EscalationStatus.OPEN.name()));
+                            escRows.addAll(ctx.listEntitiesByType(
+                                    HarnessEntityIndex.TYPE_ESCALATION, normalizedScope, EscalationStatus.ANSWERED.name()));
+                            for (HarnessEntityRecord row : escRows) {
+                                EscalationRecord esc = row == null ? null : row.decode(EscalationRecord.class);
+                                if (esc == null || !HarnessSupport.visibleScope(esc.getScopeKey(), normalizedScope)) {
+                                    continue;
+                                }
+                                if (esc.getWaitId() != null) {
+                                    escalationWaitIds.add(esc.getWaitId());
+                                }
+                                if (!matchesActorTarget(normalizedActor, esc.getTargetActorId())) {
+                                    continue;
+                                }
+                                if (esc.getStatus() == EscalationStatus.OPEN) {
+                                    awaiting.add(AgendaItem.builder()
+                                            .itemId(esc.getEscalationId())
+                                            .kind(AgendaItemKind.ESCALATION)
+                                            .scopeKey(esc.getScopeKey())
+                                            .taskId(esc.getTaskId())
+                                            .executionId(esc.getExecutionId())
+                                            .waitId(esc.getWaitId())
+                                            .escalationId(esc.getEscalationId())
+                                            .targetActorId(esc.getTargetActorId())
+                                            .title("Escalation awaiting ruling")
+                                            .question(esc.getQuestion())
+                                            .options(HarnessSupport.copyList(esc.getOptions()))
+                                            .recommend(esc.getRecommend())
+                                            .reason(esc.getReason())
+                                            .status(esc.getStatus().name())
+                                            .createdAtEpochMs(esc.getCreatedAtEpochMs())
+                                            .updatedAtEpochMs(esc.getCreatedAtEpochMs())
+                                            .build());
+                                } else if (esc.getStatus() == EscalationStatus.ANSWERED) {
+                                    answered.add(AgendaItem.builder()
+                                            .itemId(esc.getEscalationId())
+                                            .kind(AgendaItemKind.ESCALATION)
+                                            .scopeKey(esc.getScopeKey())
+                                            .taskId(esc.getTaskId())
+                                            .executionId(esc.getExecutionId())
+                                            .waitId(esc.getWaitId())
+                                            .escalationId(esc.getEscalationId())
+                                            .targetActorId(esc.getTargetActorId())
+                                            .title("Escalation answered; pending follow-up")
+                                            .question(esc.getQuestion())
+                                            .options(HarnessSupport.copyList(esc.getOptions()))
+                                            .recommend(esc.getRecommend())
+                                            .reason(esc.getReason())
+                                            .answer(esc.getAnswer())
+                                            .selectedOption(esc.getSelectedOption())
+                                            .status(esc.getStatus().name())
+                                            .createdAtEpochMs(esc.getCreatedAtEpochMs())
+                                            .updatedAtEpochMs(esc.getAnsweredAtEpochMs())
+                                            .build());
+                                }
+                            }
+
+                            List<HarnessEntityRecord> waitRows = new ArrayList<HarnessEntityRecord>();
+                            waitRows.addAll(ctx.listEntitiesByType(
+                                    HarnessEntityIndex.TYPE_WAIT, null, WaitStatus.OPEN.name()));
+                            waitRows.addAll(ctx.listEntitiesByType(
+                                    HarnessEntityIndex.TYPE_WAIT, null, WaitStatus.DELIVERED.name()));
+                            for (HarnessEntityRecord row : waitRows) {
+                                WaitRecord wait = row == null ? null : row.decode(WaitRecord.class);
+                                if (wait == null || escalationWaitIds.contains(wait.getWaitId())) {
+                                    continue;
+                                }
+                                if (wait.getType() != WaitType.APPROVAL && wait.getType() != WaitType.USER_INPUT) {
+                                    continue;
+                                }
+                                ExecutionRecord execution = wait.getExecutionId() == null
+                                        ? null : ctx.getEntityAs(
+                                        HarnessEntityIndex.TYPE_EXECUTION, wait.getExecutionId(), ExecutionRecord.class);
+                                String waitScope = execution == null ? null : execution.getScopeKey();
+                                if (!HarnessSupport.visibleScope(waitScope, normalizedScope)) {
+                                    continue;
+                                }
+                                AgendaItemKind kind = wait.getType() == WaitType.APPROVAL
+                                        ? AgendaItemKind.APPROVAL_WAIT : AgendaItemKind.USER_INPUT_WAIT;
+                                if (wait.getStatus() == WaitStatus.OPEN) {
+                                    awaiting.add(AgendaItem.builder()
+                                            .itemId(wait.getWaitId())
+                                            .kind(kind)
+                                            .scopeKey(waitScope)
+                                            .taskId(wait.getTaskId())
+                                            .executionId(wait.getExecutionId())
+                                            .waitId(wait.getWaitId())
+                                            .title(wait.getType() == WaitType.APPROVAL
+                                                    ? "Tool approval requested" : "User input requested")
+                                            .question(wait.getExternalKey())
+                                            .status(wait.getStatus().name())
+                                            .createdAtEpochMs(wait.getCreatedAtEpochMs())
+                                            .updatedAtEpochMs(wait.getCreatedAtEpochMs())
+                                            .build());
+                                } else if (wait.getStatus() == WaitStatus.DELIVERED
+                                        && execution != null && execution.getStatus() == ExecutionStatus.READY) {
+                                    answered.add(AgendaItem.builder()
+                                            .itemId(wait.getWaitId())
+                                            .kind(kind)
+                                            .scopeKey(waitScope)
+                                            .taskId(wait.getTaskId())
+                                            .executionId(wait.getExecutionId())
+                                            .waitId(wait.getWaitId())
+                                            .title("Delivered wait pending execution resume")
+                                            .question(wait.getExternalKey())
+                                            .status(wait.getStatus().name())
+                                            .createdAtEpochMs(wait.getCreatedAtEpochMs())
+                                            .updatedAtEpochMs(wait.getResolvedAtEpochMs())
+                                            .build());
+                                }
+                            }
+
+                            List<HarnessEntityRecord> inReviewTasks = ctx.listEntitiesByType(
+                                    HarnessEntityIndex.TYPE_TASK, normalizedScope, TaskStatus.IN_REVIEW.name());
+                            for (HarnessEntityRecord row : inReviewTasks) {
+                                TaskRecord task = row == null ? null : row.decode(TaskRecord.class);
+                                if (task == null || task.getStatus() != TaskStatus.IN_REVIEW
+                                        || !HarnessSupport.visibleScope(task.getScopeKey(), normalizedScope)) {
+                                    continue;
+                                }
+                                SubmissionRecord submission = task.getSubmissionId() == null
+                                        ? null : ctx.getEntityAs(HarnessEntityIndex.TYPE_SUBMISSION,
+                                        task.getSubmissionId(), SubmissionRecord.class);
+                                if (submission == null) {
+                                    continue;
+                                }
+                                boolean needsConsent = contract.requiresContentPinnedConsent(task, submission)
+                                        || GovernanceReviewService.hasExecutionReviews(ctx, submission.getSubmissionId());
+                                if (!needsConsent) {
+                                    continue;
+                                }
+                                ContentPinnedConsentRecord consent = GovernanceReviewService.latestConsentForSubmission(
+                                        ctx, submission.getSubmissionId());
+                                if (consent == null || !consent.isApproved()) {
+                                    awaiting.add(AgendaItem.builder()
+                                            .itemId("consent_pending:" + submission.getSubmissionId())
+                                            .kind(AgendaItemKind.PENDING_CONSENT)
+                                            .scopeKey(task.getScopeKey())
+                                            .taskId(task.getTaskId())
+                                            .executionId(submission.getExecutionId())
+                                            .submissionId(submission.getSubmissionId())
+                                            .title("Submission awaiting ContentPinnedConsent: " + task.getTitle())
+                                            .question(submission.getCompletionClaim())
+                                            .status("PENDING_CONSENT")
+                                            .createdAtEpochMs(submission.getCreatedAtEpochMs())
+                                            .updatedAtEpochMs(task.getUpdatedAtEpochMs())
+                                            .build());
+                                }
+                            }
+
+                            List<HarnessEntityRecord> unknownExecs = ctx.listEntitiesByType(
+                                    HarnessEntityIndex.TYPE_EXECUTION, normalizedScope, ExecutionStatus.UNKNOWN.name());
+                            for (HarnessEntityRecord row : unknownExecs) {
+                                ExecutionRecord execution = row == null ? null : row.decode(ExecutionRecord.class);
+                                if (execution == null || execution.getStatus() != ExecutionStatus.UNKNOWN
+                                        || !HarnessSupport.visibleScope(execution.getScopeKey(), normalizedScope)) {
+                                    continue;
+                                }
+                                awaiting.add(AgendaItem.builder()
+                                        .itemId("unknown:" + execution.getExecutionId())
+                                        .kind(AgendaItemKind.UNKNOWN_EXECUTION)
+                                        .scopeKey(execution.getScopeKey())
+                                        .taskId(execution.getTaskId())
+                                        .executionId(execution.getExecutionId())
+                                        .title("Execution requires reconciliation")
+                                        .reason(execution.getError())
+                                        .status(ExecutionStatus.UNKNOWN.name())
+                                        .createdAtEpochMs(execution.getCreatedAtEpochMs())
+                                        .updatedAtEpochMs(execution.getUpdatedAtEpochMs())
+                                        .build());
+                            }
+
+                            Comparator<AgendaItem> order = new Comparator<AgendaItem>() {
+                                @Override
+                                public int compare(AgendaItem left, AgendaItem right) {
+                                    int byTime = Long.compare(left.getCreatedAtEpochMs(), right.getCreatedAtEpochMs());
+                                    return byTime != 0 ? byTime : String.valueOf(left.getItemId())
+                                            .compareTo(String.valueOf(right.getItemId()));
+                                }
+                            };
+                            Collections.sort(awaiting, order);
+                            Collections.sort(answered, order);
+
+                            return SupervisoryAgenda.builder()
+                                    .actorId(normalizedActor)
+                                    .scopeKey(normalizedScope)
+                                    .generatedAtEpochMs(HarnessSupport.now())
+                                    .awaitingRuling(awaiting)
+                                    .answeredPendingFollowUp(answered)
+                                    .build();
+                        }
+                    });
+        }
         HarnessState state = store.load();
         if (state == null) {
             state = HarnessState.empty("default");
@@ -1047,6 +1560,24 @@ public final class AgendaQueryService {
 
     private boolean hasOpenEscalationForTask(HarnessState state, String taskId, String excludeEscalationId) {
         for (EscalationRecord candidate : state.getEscalations().values()) {
+            if (candidate != null && !HarnessSupport.safeEquals(excludeEscalationId, candidate.getEscalationId())
+                    && HarnessSupport.safeEquals(taskId, candidate.getTaskId())
+                    && candidate.getStatus() == EscalationStatus.OPEN) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean hasOpenEscalationForTask(HarnessIncrementalStore.ReadContext ctx,
+                                             String taskId,
+                                             String excludeEscalationId) {
+        if (taskId == null) {
+            return false;
+        }
+        List<HarnessEntityRecord> rows = ctx.listEntitiesByTask(HarnessEntityIndex.TYPE_ESCALATION, taskId);
+        for (HarnessEntityRecord row : rows) {
+            EscalationRecord candidate = row == null ? null : row.decode(EscalationRecord.class);
             if (candidate != null && !HarnessSupport.safeEquals(excludeEscalationId, candidate.getEscalationId())
                     && HarnessSupport.safeEquals(taskId, candidate.getTaskId())
                     && candidate.getStatus() == EscalationStatus.OPEN) {
