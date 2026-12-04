@@ -33,9 +33,9 @@ import java.util.zip.Inflater;
  * Unified attachment upload, two-tier document parsing (Tier-1 MinerU HTTP + SHA-256 disk cache,
  * Tier-2 built-in Office/PDF fallback), and media-type classification for {@code read_file} bridging.
  */
-final class DocumentParserService {
+public final class DocumentParserService {
 
-    static final long MAX_UPLOAD_BYTES = 20L * 1024L * 1024L;
+    public static final long MAX_UPLOAD_BYTES = 20L * 1024L * 1024L;
     private static final int MAX_MARKDOWN_CHARS = 120_000;
 
     private static final Set<String> IMAGE_EXTS = Collections.unmodifiableSet(new HashSet<String>(
@@ -56,29 +56,29 @@ final class DocumentParserService {
     private volatile String mineruEndpoint;
     private volatile String mineruApiKey;
 
-    DocumentParserService(Path workspacePath) {
+    public DocumentParserService(Path workspacePath) {
         this.workspacePath = workspacePath.toAbsolutePath().normalize();
     }
 
-    void configure(boolean mineruEnabled, String mineruEndpoint, String mineruApiKey) {
+    public void configure(boolean mineruEnabled, String mineruEndpoint, String mineruApiKey) {
         this.mineruEnabled = mineruEnabled;
         this.mineruEndpoint = trimToNull(mineruEndpoint);
         this.mineruApiKey = trimToNull(mineruApiKey);
     }
 
-    static boolean isImageExtension(String ext) {
+    public static boolean isImageExtension(String ext) {
         return ext != null && IMAGE_EXTS.contains(ext.toLowerCase(Locale.ROOT));
     }
 
-    static boolean isDocumentExtension(String ext) {
+    public static boolean isDocumentExtension(String ext) {
         return ext != null && DOCUMENT_EXTS.contains(ext.toLowerCase(Locale.ROOT));
     }
 
-    static boolean isAudioExtension(String ext) {
+    public static boolean isAudioExtension(String ext) {
         return ext != null && AUDIO_EXTS.contains(ext.toLowerCase(Locale.ROOT));
     }
 
-    static boolean isVideoExtension(String ext) {
+    public static boolean isVideoExtension(String ext) {
         return ext != null && VIDEO_EXTS.contains(ext.toLowerCase(Locale.ROOT));
     }
 
@@ -138,7 +138,7 @@ final class DocumentParserService {
         return out;
     }
 
-    Map<String, Object> parseDocument(Path file) throws IOException {
+    public Map<String, Object> parseDocument(Path file) throws IOException {
         if (file == null || !Files.isRegularFile(file)) {
             throw new IllegalArgumentException("Document file not found: " + file);
         }
@@ -605,7 +605,7 @@ final class DocumentParserService {
         return md.substring(0, MAX_MARKDOWN_CHARS) + "\n\n... [truncated at " + MAX_MARKDOWN_CHARS + " chars]";
     }
 
-    static String sha256Hex(byte[] bytes) {
+    public static String sha256Hex(byte[] bytes) {
         try {
             MessageDigest md = MessageDigest.getInstance("SHA-256");
             byte[] digest = md.digest(bytes == null ? new byte[0] : bytes);
@@ -639,7 +639,7 @@ final class DocumentParserService {
         return safe;
     }
 
-    static String detectMimeType(String fileName) {
+    public static String detectMimeType(String fileName) {
         String ext = TuiHostTools.extractFileExtension(fileName);
         if ("pdf".equals(ext)) return "application/pdf";
         if ("docx".equals(ext)) return "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
