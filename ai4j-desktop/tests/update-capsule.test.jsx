@@ -3,6 +3,9 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { UpdateChangelogBody } from "../src/components/modals/UpdateAvailableModal"
 import { UpdateCapsule } from "../src/components/workbench/UpdateCapsule"
 import {
+  checkAppUpdateNow,
+  consumeTrayUpdateCheck,
+  requestTrayUpdateCheck,
   resetAppUpdateStoreForTests,
   setAppUpdateStateForTests,
 } from "../src/hooks/useAppUpdate"
@@ -179,5 +182,57 @@ describe("UpdateCapsule and UpdateChangelogBody SSR rendering", () => {
     expect(html).toContain("ai4j-cli")
     expect(html).toContain("@Autowired")
     expect(html).toContain("v0.2.0")
+  })
+
+  test("queued tray check-update request survives navigation until AboutUpdatesPanel consumes it (F-01)", async () => {
+    // 1. User clicks tray "检查更新" while on Workbench before AboutUpdatesPanel mounts
+    expect(consumeTrayUpdateCheck()).toBe(false)
+    requestTrayUpdateCheck()
+
+    // 2. SettingsView switches to About and consumes App's autoCheckUpdateToken -> 0;
+    //    the shared store still preserves the pending tray request until AboutUpdatesPanel consumes it.
+    expect(consumeTrayUpdateCheck()).toBe(true)
+    // Subsequent consume is a no-op so it only triggers once
+    expect(consumeTrayUpdateCheck()).toBe(false)
+
+    // 3. Verify checkAppUpdateNow({ openModalIfUpdate: true }) invokes Tauri check_app_update
+    //    and opens the update modal when a newer release exists.
+    const prevWindow = Object.getOwnPropertyDescriptor(globalThis, "window")
+    let invokedCmd = null
+    Object.defineProperty(globalThis, "window", {
+      value: {
+        __TAURI__: {
+          core: {
+            invoke: async (cmd) => {
+              invokedCmd = cmd
+              return {
+                currentVersion: "0.1.1",
+                latestVersion: "0.2.0",
+                hasUpdate: true,
+                releaseName: "AI4J Studio studio-v0.2.0",
+                releaseNotes: "### New Features\n- Added update capsule",
+                releaseUrl: "https://github.com/LnYo-Cly/ai4j/releases/tag/studio-v0.2.0",
+                downloadUrl: "https://github.com/LnYo-Cly/ai4j/releases/download/studio-v0.2.0/AI4J.Studio_0.2.0_x64-setup.exe",
+                source: "github-releases",
+                canAutoInstall: true,
+                releases: [],
+              }
+            },
+          },
+        },
+      },
+      configurable: true,
+      writable: true,
+    })
+    try {
+      const res = await checkAppUpdateNow({ silent: false, openModalIfUpdate: true })
+      expect(invokedCmd).toBe("check_app_update")
+      expect(res?.hasUpdate).toBe(true)
+      const capsuleHtml = renderToStaticMarkup(<UpdateCapsule />)
+      expect(capsuleHtml).toContain('data-update-capsule="true"')
+    } finally {
+      if (prevWindow) Object.defineProperty(globalThis, "window", prevWindow)
+      else delete globalThis.window
+    }
   })
 })

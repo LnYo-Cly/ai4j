@@ -497,18 +497,28 @@ class ReleasePlannerTests(unittest.TestCase):
             captured.append(req.full_url)
             return FakeResp()
 
-        with mock.patch.dict(
-            os.environ,
-            {
-                "RELEASE_AI_API_KEY": "fake-key",
-                "RELEASE_AI_BASE_URL": "",
-                "RELEASE_AI_MODEL": "",
-                "RELEASE_AI_TIMEOUT_SECONDS": "",
-            },
-            clear=False,
-        ):
+        # Save/restore only the four RELEASE_AI_* keys (N-01: avoids Windows
+        # mock.patch.dict clearing unrelated ambient empty-string env vars).
+        ai_keys = (
+            "RELEASE_AI_API_KEY",
+            "RELEASE_AI_BASE_URL",
+            "RELEASE_AI_MODEL",
+            "RELEASE_AI_TIMEOUT_SECONDS",
+        )
+        saved = {k: os.environ.get(k) for k in ai_keys}
+        try:
+            os.environ["RELEASE_AI_API_KEY"] = "fake-key"
+            os.environ["RELEASE_AI_BASE_URL"] = ""
+            os.environ["RELEASE_AI_MODEL"] = ""
+            os.environ["RELEASE_AI_TIMEOUT_SECONDS"] = ""
             with mock.patch.object(detect.urllib.request, "urlopen", side_effect=fake_urlopen):
                 plan = detect.plan_release(self.repo, "sdk")
+        finally:
+            for k, old in saved.items():
+                if old is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = old
 
         self.assertEqual(captured, ["https://api.deepseek.com/v1/chat/completions"])
         self.assertEqual(plan.bump, "patch")

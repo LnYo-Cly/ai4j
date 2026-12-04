@@ -30,6 +30,7 @@ export interface AppUpdateStoreState {
   installError: string | null
   installOutcome: InstallUpdateOutcome | null
   isDesktopApp: boolean
+  pendingTrayCheckToken: number
 }
 
 const STARTUP_CHECK_DELAY_MS = 5_000
@@ -63,6 +64,7 @@ function createInitialState(): AppUpdateStoreState {
     installError: null,
     installOutcome: null,
     isDesktopApp: detectDesktopApp(),
+    pendingTrayCheckToken: 0,
   }
 }
 
@@ -253,6 +255,16 @@ export function openUpdateModal() {
 
 export function closeUpdateModal() {
   setState({ modalOpen: false })
+}
+
+export function requestTrayUpdateCheck() {
+  setState({ pendingTrayCheckToken: state.pendingTrayCheckToken + 1 })
+}
+
+export function consumeTrayUpdateCheck(): boolean {
+  if (state.pendingTrayCheckToken <= 0) return false
+  setState({ pendingTrayCheckToken: 0 })
+  return true
 }
 
 export async function openUpdateReleasePage() {

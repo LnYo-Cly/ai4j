@@ -10,7 +10,11 @@ import {
 } from "lucide-react"
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
-import { useAppUpdate } from "@/hooks/useAppUpdate"
+import {
+  consumeTrayUpdateCheck,
+  requestTrayUpdateCheck,
+  useAppUpdate,
+} from "@/hooks/useAppUpdate"
 import { openExternalUrl } from "@/lib/externalLinks"
 import { aggregateReleaseNotes, type UpdateCheckResult } from "@/lib/updateNotes"
 import { cn } from "@/lib/utils"
@@ -41,7 +45,10 @@ export function useTrayCheckUpdateListener(onTrigger: () => void) {
     let unlisten: (() => void) | null = null
     let disposed = false
     void listen("studio://check-update", () => {
-      if (!disposed) onTrigger()
+      if (!disposed) {
+        requestTrayUpdateCheck()
+        onTrigger()
+      }
     }).then((fn) => {
       if (disposed) {
         fn()
@@ -76,6 +83,7 @@ export function AboutUpdatesPanel({
     update: updateResult,
     error: updateError,
     isDesktopApp,
+    pendingTrayCheckToken,
     checkNow,
     openModal,
   } = useAppUpdate()
@@ -97,10 +105,16 @@ export function AboutUpdatesPanel({
   )
 
   useEffect(() => {
+    if (pendingTrayCheckToken > 0) {
+      if (consumeTrayUpdateCheck()) {
+        void handleCheckUpdate(true)
+      }
+      return
+    }
     if (autoCheckToken > 0) {
       void handleCheckUpdate(true)
     }
-  }, [autoCheckToken, handleCheckUpdate])
+  }, [pendingTrayCheckToken, autoCheckToken, handleCheckUpdate])
 
   const changelog = useMemo(
     () =>
