@@ -547,6 +547,52 @@ class ReleasePlannerTests(unittest.TestCase):
         self.assertNotIn(" @Autowired ", plan.notes_markdown)
         self.assertNotIn(" @path ", plan.notes_markdown)
 
+    def test_release_workflows_prefer_secret_backed_ai_base_url_and_model(self) -> None:
+        wf_dir = RELEASE_DIR.parent.parent / ".github" / "workflows"
+        for name in ("auto-release-sdk.yml", "release-sdk.yml", "auto-release-studio.yml", "release-studio.yml"):
+            text = (wf_dir / name).read_text(encoding="utf-8")
+            self.assertIn(
+                "RELEASE_AI_BASE_URL: ${{ secrets.RELEASE_AI_BASE_URL || vars.RELEASE_AI_BASE_URL }}",
+                text,
+                msg=f"Missing secret-first RELEASE_AI_BASE_URL in {name}",
+            )
+            self.assertIn(
+                "RELEASE_AI_MODEL: ${{ secrets.RELEASE_AI_MODEL || vars.RELEASE_AI_MODEL }}",
+                text,
+                msg=f"Missing secret-first RELEASE_AI_MODEL in {name}",
+            )
+        for reusable in ("release-sdk.yml", "release-studio.yml"):
+            text = (wf_dir / reusable).read_text(encoding="utf-8")
+            self.assertIn("RELEASE_AI_BASE_URL:\n", text.replace("\r\n", "\n"), msg=f"Missing workflow_call secret in {reusable}")
+            self.assertIn("RELEASE_AI_MODEL:\n", text.replace("\r\n", "\n"), msg=f"Missing workflow_call secret in {reusable}")
+
+    def test_ai_classifier_error_warning_does_not_leak_endpoint_url(self) -> None:
+        commit_file(self.repo, "ai4j/src/A.java", "class A { int sec = 1; }\n", "fix(ai4j): keep relay secret")
+        ai_keys = ("RELEASE_AI_API_KEY", "RELEASE_AI_BASE_URL", "RELEASE_AI_MODEL")
+        saved = {k: os.environ.get(k) for k in ai_keys}
+        stderr_buf = io.StringIO()
+        try:
+            os.environ["RELEASE_AI_API_KEY"] = "fake-key"
+            os.environ["RELEASE_AI_BASE_URL"] = "https://private-relay.invalid/v1"
+            os.environ["RELEASE_AI_MODEL"] = "private-model-id"
+            with mock.patch.object(
+                detect.urllib.request,
+                "urlopen",
+                side_effect=detect.urllib.error.URLError("failed connecting to https://private-relay.invalid/v1/chat/completions"),
+            ):
+                with mock.patch("sys.stderr", stderr_buf):
+                    plan = detect.plan_release(self.repo, "sdk")
+        finally:
+            for k, old in saved.items():
+                if old is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = old
+
+        self.assertEqual(plan.bump, "patch")
+        self.assertNotIn("private-relay.invalid", stderr_buf.getvalue())
+        self.assertIn("URLError", stderr_buf.getvalue())
+
 
 if __name__ == "__main__":
     unittest.main()
