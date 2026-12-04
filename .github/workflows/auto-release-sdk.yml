@@ -1,0 +1,150 @@
+name: auto-release-sdk
+
+# Automatically publishes a new Java SDK release to Maven Central immediately
+# after `java-regression` completes green on `main`, scoped strictly to
+# publishable Maven SDK modules (pure GUI/TUI/docs/demo changes are skipped).
+#
+# Serialized concurrency (`cancel-in-progress: false`) provides immediate
+# release on single bugfixes while coalescing rapid bursts of PR merges into
+# a single queued release batch.
+
+on:
+  workflow_run:
+    workflows: [java-regression]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Optional explicit SDK version (e.g., 2.9.0); leave blank to auto-detect'
+        required: false
+        default: ''
+        type: string
+      dry_run:
+        description: 'Run full verify & GPG sign without uploading to Maven Central'
+        required: false
+        default: false
+        type: boolean
+      force:
+        description: 'Force release even if no SDK module files changed since last v* tag'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: auto-release-sdk
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: plan-sdk-release
+    if: >-
+      github.repository == 'LnYo-Cly/ai4j'
+      && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      should_release: ${{ steps.plan.outputs.should_release }}
+      version: ${{ steps.plan.outputs.version }}
+      tag: ${{ steps.plan.outputs.tag }}
+      head_sha: ${{ steps.plan.outputs.head_sha }}
+      bump: ${{ steps.plan.outputs.bump }}
+      reason: ${{ steps.plan.outputs.reason }}
+
+    steps:
+      - name: Checkout main with full history and tags
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Select newest green main commit
+        id: target
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          MAIN_SHA="$(git rev-parse HEAD)"
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            echo "sha=$MAIN_SHA" >> "$GITHUB_OUTPUT"
+            echo "Manual dispatch targeting main HEAD: $MAIN_SHA"
+            exit 0
+          fi
+
+          # Prefer main HEAD if java-regression already succeeded on it (coalesces queued merges);
+          # otherwise release the verified green commit that triggered this workflow_run.
+          HEAD_GREEN="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/java-regression.yml/runs?branch=main&head_sha=${MAIN_SHA}&status=completed&per_page=5" \
+            -q '[.workflow_runs[] | select(.conclusion == "success")] | length' 2>/dev/null || echo 0)"
+          if [[ "${HEAD_GREEN:-0}" -gt 0 ]]; then
+            TARGET_SHA="$MAIN_SHA"
+            echo "Coalescing to verified green main HEAD: $TARGET_SHA"
+          else
+            TARGET_SHA="$RUN_SHA"
+            echo "Using triggering green java-regression commit: $TARGET_SHA (main HEAD $MAIN_SHA not yet green)"
+          fi
+          echo "sha=$TARGET_SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Plan SDK release
+        id: plan
+        env:
+          OVERRIDE_VERSION: ${{ inputs.version }}
+          FORCE_RELEASE: ${{ inputs.force }}
+          RELEASE_AI_API_KEY: ${{ secrets.RELEASE_AI_API_KEY }}
+          RELEASE_AI_BASE_URL: ${{ vars.RELEASE_AI_BASE_URL }}
+          RELEASE_AI_MODEL: ${{ vars.RELEASE_AI_MODEL }}
+        run: |
+          set -euo pipefail
+          ARGS=(plan --line sdk --head "${{ steps.target.outputs.sha }}" --notes-out "${RUNNER_TEMP}/sdk-release-notes.md" --github-output "$GITHUB_OUTPUT")
+          if [[ -n "${OVERRIDE_VERSION:-}" ]]; then
+            ARGS+=(--override-version "$OVERRIDE_VERSION")
+          fi
+          if [[ "${FORCE_RELEASE:-false}" == "true" ]]; then
+            ARGS+=(--force)
+          fi
+          python3 scripts/release/detect-release.py "${ARGS[@]}"
+
+      - name: Upload planned SDK release notes
+        if: steps.plan.outputs.should_release == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: sdk-release-notes
+          path: ${{ runner.temp }}/sdk-release-notes.md
+          if-no-files-found: ignore
+          retention-days: 1
+
+      - name: Summary
+        run: |
+          {
+            echo "### Auto SDK Release Plan"
+            echo ""
+            echo "| Field | Value |"
+            echo "|---|---|"
+            echo "| Should release | \`${{ steps.plan.outputs.should_release }}\` |"
+            echo "| Reason | \`${{ steps.plan.outputs.reason }}\` |"
+            echo "| Target SHA | \`${{ steps.plan.outputs.head_sha }}\` |"
+            echo "| Next version | \`${{ steps.plan.outputs.version }}\` (\`${{ steps.plan.outputs.bump }}\`) |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  release:
+    name: release-sdk
+    needs: plan
+    if: needs.plan.outputs.should_release == 'true'
+    uses: ./.github/workflows/release-sdk.yml
+    with:
+      version: ${{ needs.plan.outputs.version }}
+      ref: ${{ needs.plan.outputs.head_sha }}
+      dry_run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+      notes_artifact: sdk-release-notes
+    secrets: inherit
