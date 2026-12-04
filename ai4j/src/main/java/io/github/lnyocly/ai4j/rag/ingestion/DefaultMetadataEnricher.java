@@ -51,9 +51,11 @@ public class DefaultMetadataEnricher implements MetadataEnricher {
         }
         if (chunk.getCharStart() != null) {
             metadata.put(RagMetadataKeys.CHAR_START, chunk.getCharStart());
+            metadata.put(RagMetadataKeys.START_OFFSET, chunk.getCharStart());
         }
         if (chunk.getCharEnd() != null) {
             metadata.put(RagMetadataKeys.CHAR_END, chunk.getCharEnd());
+            metadata.put(RagMetadataKeys.END_OFFSET, chunk.getCharEnd());
         }
         if (chunk.getSectionPath() != null && !chunk.getSectionPath().isEmpty()) {
             metadata.put(RagMetadataKeys.SECTION_PATH, new ArrayList<String>(chunk.getSectionPath()));

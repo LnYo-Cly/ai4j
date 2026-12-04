@@ -26,6 +26,8 @@ public final class RagMetadataKeys {
     public static final String SECTION_PATH = "sectionPath";
     public static final String CHAR_START = "charStart";
     public static final String CHAR_END = "charEnd";
+    public static final String START_OFFSET = "startOffset";
+    public static final String END_OFFSET = "endOffset";
     public static final String BBOXES = "bboxes";
     public static final String MEDIA_REFS = "mediaRefs";
     public static final String ENTITY_KEYS = "entityKeys";

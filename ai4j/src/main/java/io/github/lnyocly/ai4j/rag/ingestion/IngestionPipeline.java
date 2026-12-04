@@ -322,6 +322,8 @@ public class IngestionPipeline {
                                 mediaAssetStore,
                                 request.getDataset(),
                                 currentDocId,
+                                document,
+                                prepared.normalizedContent,
                                 replaceExisting,
                                 records,
                                 ingestableChunks,
@@ -438,6 +440,7 @@ public class IngestionPipeline {
 
         return new PreparedIngestion(
                 document,
+                cleanedLoaded.getContent(),
                 chunks,
                 warnings,
                 mediaResolution.totalMediaCount,
@@ -848,7 +851,6 @@ public class IngestionPipeline {
         List<RagChunk> normalized = new ArrayList<RagChunk>(chunks.size());
         Set<String> seenIds = new LinkedHashSet<String>();
         int ordinal = 0;
-        int searchCursor = 0;
         for (RagChunk chunk : chunks) {
             if (chunk == null || isBlank(chunk.getContent())) {
                 continue;
@@ -861,21 +863,6 @@ public class IngestionPipeline {
 
             String trimmedContent = chunk.getContent().trim();
             String displayContent = isBlank(chunk.getDisplayContent()) ? null : chunk.getDisplayContent().trim();
-
-            Integer charStart = chunk.getCharStart();
-            Integer charEnd = chunk.getCharEnd();
-            if ((charStart == null || charEnd == null) && !isBlank(fullContent)) {
-                String probe = displayContent != null ? displayContent : trimmedContent;
-                int found = fullContent.indexOf(probe, searchCursor);
-                if (found < 0) {
-                    found = fullContent.indexOf(probe);
-                }
-                if (found >= 0) {
-                    charStart = Integer.valueOf(found);
-                    charEnd = Integer.valueOf(found + probe.length());
-                    searchCursor = found + 1;
-                }
-            }
 
             normalized.add(RagChunk.builder()
                     .chunkId(chunkId)
@@ -890,8 +877,8 @@ public class IngestionPipeline {
                     .pageEnd(chunk.getPageEnd())
                     .sectionTitle(chunk.getSectionTitle())
                     .sectionPath(chunk.getSectionPath() == null ? null : new ArrayList<String>(chunk.getSectionPath()))
-                    .charStart(charStart)
-                    .charEnd(charEnd)
+                    .charStart(chunk.getCharStart())
+                    .charEnd(chunk.getCharEnd())
                     .bboxes(chunk.getBboxes() == null ? null : new ArrayList<RagBoundingBox>(chunk.getBboxes()))
                     .mediaRefs(chunk.getMediaRefs() == null ? null : new ArrayList<RagMediaRef>(chunk.getMediaRefs()))
                     .entityKeys(chunk.getEntityKeys() == null ? null : new ArrayList<String>(chunk.getEntityKeys()))
@@ -899,6 +886,7 @@ public class IngestionPipeline {
                     .build());
             ordinal++;
         }
+        ChunkOffsetLocator.locateAll(normalized, fullContent);
         return normalized;
     }
 
@@ -1269,6 +1257,7 @@ public class IngestionPipeline {
 
     private static final class PreparedIngestion {
         final RagDocument document;
+        final String normalizedContent;
         final List<RagChunk> chunks;
         final List<String> warnings;
         final int mediaAssetCount;
@@ -1280,6 +1269,7 @@ public class IngestionPipeline {
         final Set<String> currentAssetIds;
 
         PreparedIngestion(RagDocument document,
+                          String normalizedContent,
                           List<RagChunk> chunks,
                           List<String> warnings,
                           int mediaAssetCount,
@@ -1290,6 +1280,7 @@ public class IngestionPipeline {
                           Set<String> priorAssetIds,
                           Set<String> currentAssetIds) {
             this.document = document;
+            this.normalizedContent = normalizedContent;
             this.chunks = chunks;
             this.warnings = warnings;
             this.mediaAssetCount = mediaAssetCount;
