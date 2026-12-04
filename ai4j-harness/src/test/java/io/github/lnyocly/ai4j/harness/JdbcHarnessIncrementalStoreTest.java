@@ -815,7 +815,7 @@ public class JdbcHarnessIncrementalStoreTest {
     /**
      * Delegating spy proving incremental hot paths never invoke full-state {@code load()} or {@code update()}.
      */
-    private static final class NoFullStateStoreSpy implements HarnessIncrementalStore {
+    static final class NoFullStateStoreSpy implements HarnessIncrementalStore {
 
         private final HarnessIncrementalStore delegate;
         int loadCalls;
@@ -823,6 +823,14 @@ public class JdbcHarnessIncrementalStoreTest {
 
         NoFullStateStoreSpy(HarnessIncrementalStore delegate) {
             this.delegate = delegate;
+        }
+
+        int getLoadCalls() {
+            return loadCalls;
+        }
+
+        int getUpdateCalls() {
+            return updateCalls;
         }
 
         @Override
@@ -856,8 +864,14 @@ public class JdbcHarnessIncrementalStoreTest {
         @Override public List<RelationRecord> listRelationsTo(EntityKind toKind, String toId, RelationType type) { return delegate.listRelationsTo(toKind, toId, type); }
         @Override public LeaseRecord getLease(String leaseId) { return delegate.getLease(leaseId); }
         @Override public List<LeaseRecord> listLeasesByExecution(String executionId) { return delegate.listLeasesByExecution(executionId); }
+        @Override public LeaseHeartbeatResult heartbeatLease(String executionId, String leaseId, long fencingToken, String workerId, long leaseDurationMillis) { return delegate.heartbeatLease(executionId, leaseId, fencingToken, workerId, leaseDurationMillis); }
+        @Override public ClaimedLeaseSlot claimNextReadyLease(LeaseClaimRequest request) { return delegate.claimNextReadyLease(request); }
+        @Override public List<ClaimedLeaseSlot> releaseExpiredActiveLeases(long nowEpochMs, int limit) { return delegate.releaseExpiredActiveLeases(nowEpochMs, limit); }
+        @Override public void releaseLeaseRow(String leaseId, long releasedAtEpochMs) { delegate.releaseLeaseRow(leaseId, releasedAtEpochMs); }
+        @Override public void requeueClaimedLease(ClaimedLeaseSlot slot, long releasedAtEpochMs) { delegate.requeueClaimedLease(slot, releasedAtEpochMs); }
         @Override public HarnessBlobRecord getBlob(String blobId) { return delegate.getBlob(blobId); }
         @Override public HarnessBlobRecord findBlobBySha256(String sha256) { return delegate.findBlobBySha256(sha256); }
+        @Override public List<HarnessBlobRecord> listBlobsByEntity(String entityType, String entityId) { return delegate.listBlobsByEntity(entityType, entityId); }
         @Override public void putBlob(HarnessBlobRecord blob) { delegate.putBlob(blob); }
         @Override public FleetNodeRecord getNode(String nodeId) { return delegate.getNode(nodeId); }
         @Override public List<FleetNodeRecord> listNodes(String statusFilter) { return delegate.listNodes(statusFilter); }

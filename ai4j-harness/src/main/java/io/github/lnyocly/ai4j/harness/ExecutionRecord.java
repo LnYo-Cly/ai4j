@@ -38,6 +38,8 @@ public class ExecutionRecord {
     private String assignedNodeId;
     private String handoffId;
     private String targetModel;
+    private int priority;
+    private String outputBlobId;
     private long createdAtEpochMs;
     private long startedAtEpochMs;
     private long finishedAtEpochMs;
@@ -68,7 +70,7 @@ public class ExecutionRecord {
             long version) {
         this(executionId, null, taskId, scopeKey, sessionId, runId, status, attempt, workerId, leaseId, fencingToken,
                 waitId, operationId, checkpointId, outputText, error, inputSummary, null, new ArrayList<String>(),
-                null, null, null, createdAtEpochMs, startedAtEpochMs, finishedAtEpochMs, updatedAtEpochMs, version);
+                null, null, null, 0, null, createdAtEpochMs, startedAtEpochMs, finishedAtEpochMs, updatedAtEpochMs, version);
     }
 
     /** Preserves the 22-arg constructor signature from before fleet/affinity fields. */
@@ -96,7 +98,7 @@ public class ExecutionRecord {
             long version) {
         this(executionId, parentExecutionId, taskId, scopeKey, sessionId, runId, status, attempt, workerId, leaseId,
                 fencingToken, waitId, operationId, checkpointId, outputText, error, inputSummary, null,
-                new ArrayList<String>(), null, null, null, createdAtEpochMs, startedAtEpochMs,
+                new ArrayList<String>(), null, null, null, 0, null, createdAtEpochMs, startedAtEpochMs,
                 finishedAtEpochMs, updatedAtEpochMs, version);
     }
 

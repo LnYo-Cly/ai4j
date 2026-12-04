@@ -64,6 +64,21 @@ public final class HarnessProjectionEngine {
                 ? task : null;
     }
 
+    public WorkRecord getWork(String workId) {
+        String id = HarnessSupport.trimToNull(workId);
+        if (id == null) {
+            return null;
+        }
+        if (store instanceof HarnessIncrementalStore) {
+            HarnessEntityRecord entity = ((HarnessIncrementalStore) store)
+                    .getEntity(HarnessEntityIndex.TYPE_WORK, id);
+            WorkRecord work = entity == null ? null : entity.decode(WorkRecord.class);
+            return work == null ? null : work.copy();
+        }
+        WorkRecord work = getState().getWorks().get(id);
+        return work == null ? null : work.copy();
+    }
+
     public List<TaskRecord> listTasks(String scopeKey) {
         if (store instanceof HarnessIncrementalStore) {
             List<HarnessEntityRecord> rows = ((HarnessIncrementalStore) store)

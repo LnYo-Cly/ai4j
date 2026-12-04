@@ -31,6 +31,9 @@ public class TaskRecord {
     @Builder.Default
     private List<String> requiredTags = new ArrayList<String>();
     private String assignedAgentId;
+    private int priority;
+    private HarnessBudgetPolicy budgetPolicy;
+    private HarnessBudgetUsage budgetUsage;
     private String createdBy;
     private long createdAtEpochMs;
     private long updatedAtEpochMs;

@@ -3,6 +3,7 @@ package io.github.lnyocly.ai4j.harness;
 import io.github.lnyocly.ai4j.agent.session.AgentSessionSnapshot;
 import io.github.lnyocly.ai4j.agent.tool.AgentToolCall;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -24,16 +25,21 @@ import java.util.UUID;
  */
 public final class HarnessCommandGateway implements AutoCloseable {
 
+    public static final long DEFAULT_BLOB_OFFLOAD_THRESHOLD_BYTES = 64L * 1024L;
+
     private final HarnessStore store;
     private final HarnessContract contract;
     private final HarnessActor defaultActor;
     private final HarnessEventJournal eventJournal;
     private final HarnessProjectionEngine projectionEngine;
     private final HarnessLeaseCoordinator leaseCoordinator;
+    private final HarnessBudgetCoordinator budgetCoordinator;
     private final KnowledgeLedgerService knowledgeLedgerService;
     private final GovernanceReviewService governanceReviewService;
     private final AgendaQueryService agendaQueryService;
     private final ExecutionCoordinationService executionCoordinationService;
+    private volatile HarnessBlobStore blobStore;
+    private volatile long blobOffloadThresholdBytes = DEFAULT_BLOB_OFFLOAD_THRESHOLD_BYTES;
 
     public HarnessCommandGateway(HarnessStore store) {
         this(store, HarnessContract.builder().build(), HarnessActor.agent("harness-agent"));
@@ -52,6 +58,7 @@ public final class HarnessCommandGateway implements AutoCloseable {
         this.projectionEngine = new HarnessProjectionEngine(this.store, this.contract);
         this.leaseCoordinator = new HarnessLeaseCoordinator(
                 this.store, this.contract, this.eventJournal, this.defaultActor);
+        this.budgetCoordinator = new HarnessBudgetCoordinator(this.eventJournal, this.defaultActor);
         this.knowledgeLedgerService = new KnowledgeLedgerService(
                 this.store, this.contract, this.eventJournal, this.defaultActor);
         this.governanceReviewService = new GovernanceReviewService(
@@ -61,6 +68,25 @@ public final class HarnessCommandGateway implements AutoCloseable {
                 this.leaseCoordinator, this.defaultActor);
         this.executionCoordinationService = new ExecutionCoordinationService(
                 this.store, this.eventJournal, this.leaseCoordinator, this.defaultActor);
+    }
+
+    public void setBlobStore(HarnessBlobStore blobStore) {
+        this.blobStore = blobStore;
+        this.knowledgeLedgerService.setBlobStore(blobStore);
+    }
+
+    public HarnessBlobStore getBlobStore() {
+        return blobStore;
+    }
+
+    public void setBlobOffloadThresholdBytes(long thresholdBytes) {
+        long effective = Math.max(0L, thresholdBytes);
+        this.blobOffloadThresholdBytes = effective;
+        this.knowledgeLedgerService.setBlobOffloadThresholdBytes(effective);
+    }
+
+    public long getBlobOffloadThresholdBytes() {
+        return blobOffloadThresholdBytes;
     }
 
     public HarnessStore getStore() {
@@ -854,16 +880,39 @@ public final class HarnessCommandGateway implements AutoCloseable {
                                     && !HarnessProjectionEngine.dependenciesSatisfied(ctx, id)) {
                                 throw new HarnessConflictException("task dependencies are not complete: " + id);
                             }
+                            long now = HarnessSupport.now();
                             TaskStatus previousStatus = task.getStatus();
+                            WorkRecord work = task.getWorkId() == null ? null
+                                    : ctx.getEntityAs(HarnessEntityIndex.TYPE_WORK, task.getWorkId(), WorkRecord.class);
+                            if (TaskStatus.ACTIVE.equals(target)
+                                    && task.getBudgetUsage() != null
+                                    && task.getBudgetUsage().isCircuitBroken()
+                                    && HarnessBudgetCoordinator.SCOPE_WORK.equals(
+                                            task.getBudgetUsage().getTrippedScope())
+                                    && (work == null || work.getBudgetUsage() == null
+                                            || !work.getBudgetUsage().isCircuitBroken())
+                                    && HarnessBudgetCoordinator.evaluatePolicy(
+                                            HarnessBudgetCoordinator.SCOPE_TASK,
+                                            task.getBudgetPolicy(), task.getBudgetUsage()) == null) {
+                                HarnessBudgetCoordinator.clearCircuitBreaker(task.getBudgetUsage());
+                            }
                             task.setStatus(target);
                             task.setBlockedReason(TaskStatus.BLOCKED.equals(target) ? transitionReason : null);
-                            task.setUpdatedAtEpochMs(HarnessSupport.now());
+                            task.setUpdatedAtEpochMs(now);
                             task.setVersion(task.getVersion() + 1L);
                             HarnessEntityRecord updated = HarnessEntityIndex.fromTask(
                                     ctx.getTenantId(), ctx.getHarnessId(), task);
                             updated.setEntityVersion(Math.max(task.getVersion(), row.getEntityVersion() + 1L));
                             ctx.updateEntityOptimistic(updated, row.getEntityVersion());
+                            if (TaskStatus.ACTIVE.equals(target)
+                                    && isTaskClaimableForBudgetRecovery(task, work)) {
+                                reenqueueReadyExecutionsForTask(ctx, id);
+                            }
+                            if (TaskStatus.BLOCKED.equals(target)) {
+                                ctx.releaseReadyLeasesForTask(id, now);
+                            }
                             if (TaskStatus.CANCELLED.equals(target)) {
+                                ctx.releaseReadyLeasesForTask(id, now);
                                 cancelTaskActivity(ctx, id, transitionReason, effectiveActor);
                             }
                             ctx.appendEvent("task.transitioned", HarnessEntityIndex.TYPE_TASK, id,
@@ -891,6 +940,19 @@ public final class HarnessCommandGateway implements AutoCloseable {
                 if (TaskStatus.ACTIVE.equals(target)
                         && !HarnessProjectionEngine.dependenciesSatisfied(state, id)) {
                     throw new HarnessConflictException("task dependencies are not complete: " + id);
+                }
+                WorkRecord work = task.getWorkId() == null ? null : state.getWorks().get(task.getWorkId());
+                if (TaskStatus.ACTIVE.equals(target)
+                        && task.getBudgetUsage() != null
+                        && task.getBudgetUsage().isCircuitBroken()
+                        && HarnessBudgetCoordinator.SCOPE_WORK.equals(
+                                task.getBudgetUsage().getTrippedScope())
+                        && (work == null || work.getBudgetUsage() == null
+                                || !work.getBudgetUsage().isCircuitBroken())
+                        && HarnessBudgetCoordinator.evaluatePolicy(
+                                HarnessBudgetCoordinator.SCOPE_TASK,
+                                task.getBudgetPolicy(), task.getBudgetUsage()) == null) {
+                    HarnessBudgetCoordinator.clearCircuitBreaker(task.getBudgetUsage());
                 }
                 TaskStatus previousStatus = task.getStatus();
                 task.setStatus(target);
@@ -2109,8 +2171,22 @@ public final class HarnessCommandGateway implements AutoCloseable {
                                 }
                                 if (TaskStatus.BLOCKED.equals(task.getStatus())
                                         || TaskStatus.IN_REVIEW.equals(task.getStatus())) {
-                                    throw new HarnessConflictException("task cannot create an execution in status "
-                                            + task.getStatus() + ": " + executionTaskId);
+                                    String errCode = task.getBudgetUsage() != null
+                                            && task.getBudgetUsage().isCircuitBroken()
+                                            ? HarnessLeaseCoordinator.ERROR_BUDGET_EXCEEDED : null;
+                                    throw new HarnessConflictException(errCode,
+                                            "task cannot create an execution in status "
+                                                    + task.getStatus() + ": " + executionTaskId);
+                                }
+                                if (task.getWorkId() != null) {
+                                    WorkRecord work = ctx.getEntityAs(
+                                            HarnessEntityIndex.TYPE_WORK, task.getWorkId(), WorkRecord.class);
+                                    if (work != null && work.getBudgetUsage() != null
+                                            && work.getBudgetUsage().isCircuitBroken()) {
+                                        throw new HarnessConflictException(HarnessLeaseCoordinator.ERROR_BUDGET_EXCEEDED,
+                                                "work budget circuit breaker is active for work " + work.getWorkId()
+                                                        + ": " + work.getBudgetUsage().getTrippedReason());
+                                    }
                                 }
                                 if (!HarnessProjectionEngine.dependenciesSatisfied(ctx, executionTaskId)) {
                                     throw new HarnessConflictException(
@@ -2123,6 +2199,16 @@ public final class HarnessCommandGateway implements AutoCloseable {
                             }
                             int attempt = nextAttempt(ctx, executionTaskId);
                             long now = HarnessSupport.now();
+                            int effectivePriority = spec.getPriority() != 0
+                                    ? spec.getPriority() : (task == null ? 0 : task.getPriority());
+                            String effectiveTargetNode = HarnessSupport.trimToNull(spec.getTargetNodeId());
+                            if (effectiveTargetNode == null && task != null) {
+                                effectiveTargetNode = HarnessSupport.trimToNull(task.getTargetNodeId());
+                            }
+                            List<String> effectiveRequiredTags = HarnessSupport.copyList(spec.getRequiredTags());
+                            if (effectiveRequiredTags.isEmpty() && task != null) {
+                                effectiveRequiredTags = HarnessSupport.copyList(task.getRequiredTags());
+                            }
                             ExecutionRecord execution = ExecutionRecord.builder()
                                     .executionId(executionId)
                                     .parentExecutionId(parentId)
@@ -2132,9 +2218,10 @@ public final class HarnessCommandGateway implements AutoCloseable {
                                     .runId(resolveExecutionRunId(ctx, spec))
                                     .status(ExecutionStatus.READY)
                                     .attempt(attempt)
+                                    .priority(effectivePriority)
                                     .inputSummary(spec.getInputSummary())
-                                    .targetNodeId(HarnessSupport.trimToNull(spec.getTargetNodeId()))
-                                    .requiredTags(HarnessSupport.copyList(spec.getRequiredTags()))
+                                    .targetNodeId(effectiveTargetNode)
+                                    .requiredTags(effectiveRequiredTags)
                                     .targetModel(HarnessSupport.trimToNull(spec.getTargetModel()))
                                     .createdAtEpochMs(now)
                                     .updatedAtEpochMs(now)
@@ -2143,6 +2230,8 @@ public final class HarnessCommandGateway implements AutoCloseable {
                             HarnessEntityRecord execEntity = HarnessEntityIndex.fromExecution(
                                     ctx.getTenantId(), ctx.getHarnessId(), execution);
                             ctx.insertEntity(execEntity);
+                            ctx.enqueueReadyLease(executionId, executionTaskId, executionScope,
+                                    effectiveTargetNode, effectivePriority, effectiveRequiredTags);
                             if (task != null) {
                                 task.setLastExecutionId(executionId);
                                 task.setUpdatedAtEpochMs(now);
@@ -2158,7 +2247,8 @@ public final class HarnessCommandGateway implements AutoCloseable {
                             ctx.appendEvent("execution.created", HarnessEntityIndex.TYPE_EXECUTION, executionId, 1L,
                                     HarnessSupport.actorKey(effectiveActor, defaultActor),
                                     HarnessSupport.mapOf("taskId", execution.getTaskId(), "attempt", attempt,
-                                            "parentExecutionId", execution.getParentExecutionId()),
+                                            "parentExecutionId", execution.getParentExecutionId(),
+                                            "priority", effectivePriority),
                                     execEntity.getPayloadJson(), null);
                             return execution.copy();
                         }
@@ -2201,15 +2291,29 @@ public final class HarnessCommandGateway implements AutoCloseable {
                                 "parent execution must have succeeded or failed; resume or reconcile it first");
                     }
                 }
+                TaskRecord task = null;
                 if (executionTaskId != null) {
-                    TaskRecord task = HarnessSupport.requireTask(state, executionTaskId);
+                    task = HarnessSupport.requireTask(state, executionTaskId);
                     if (TaskStatus.DONE.equals(task.getStatus()) || TaskStatus.CANCELLED.equals(task.getStatus())) {
                         throw new HarnessValidationException("cannot execute a terminal task: " + executionTaskId);
                     }
                     if (TaskStatus.BLOCKED.equals(task.getStatus())
                             || TaskStatus.IN_REVIEW.equals(task.getStatus())) {
-                        throw new HarnessConflictException("task cannot create an execution in status "
-                                + task.getStatus() + ": " + executionTaskId);
+                        String errCode = task.getBudgetUsage() != null
+                                && task.getBudgetUsage().isCircuitBroken()
+                                ? HarnessLeaseCoordinator.ERROR_BUDGET_EXCEEDED : null;
+                        throw new HarnessConflictException(errCode,
+                                "task cannot create an execution in status "
+                                        + task.getStatus() + ": " + executionTaskId);
+                    }
+                    if (task.getWorkId() != null) {
+                        WorkRecord work = state.getWorks().get(task.getWorkId());
+                        if (work != null && work.getBudgetUsage() != null
+                                && work.getBudgetUsage().isCircuitBroken()) {
+                            throw new HarnessConflictException(HarnessLeaseCoordinator.ERROR_BUDGET_EXCEEDED,
+                                    "work budget circuit breaker is active for work " + work.getWorkId()
+                                            + ": " + work.getBudgetUsage().getTrippedReason());
+                        }
                     }
                     if (!HarnessProjectionEngine.dependenciesSatisfied(state, executionTaskId)) {
                         throw new HarnessConflictException("task dependencies are not complete: " + executionTaskId);
@@ -2220,6 +2324,16 @@ public final class HarnessCommandGateway implements AutoCloseable {
                     }
                 }
                 int attempt = nextAttempt(state, executionTaskId);
+                int effectivePriority = spec.getPriority() != 0
+                        ? spec.getPriority() : (task == null ? 0 : task.getPriority());
+                String effectiveTargetNode = HarnessSupport.trimToNull(spec.getTargetNodeId());
+                if (effectiveTargetNode == null && task != null) {
+                    effectiveTargetNode = HarnessSupport.trimToNull(task.getTargetNodeId());
+                }
+                List<String> effectiveRequiredTags = HarnessSupport.copyList(spec.getRequiredTags());
+                if (effectiveRequiredTags.isEmpty() && task != null) {
+                    effectiveRequiredTags = HarnessSupport.copyList(task.getRequiredTags());
+                }
                 ExecutionRecord execution = ExecutionRecord.builder()
                         .executionId(executionId)
                         .parentExecutionId(HarnessSupport.trimToNull(spec.getParentExecutionId()))
@@ -2229,22 +2343,20 @@ public final class HarnessCommandGateway implements AutoCloseable {
                         .runId(resolveExecutionRunId(state, spec))
                         .status(ExecutionStatus.READY)
                         .attempt(attempt)
+                        .priority(effectivePriority)
                         .inputSummary(spec.getInputSummary())
-                        .targetNodeId(HarnessSupport.trimToNull(spec.getTargetNodeId()))
-                        .requiredTags(HarnessSupport.copyList(spec.getRequiredTags()))
+                        .targetNodeId(effectiveTargetNode)
+                        .requiredTags(effectiveRequiredTags)
                         .targetModel(HarnessSupport.trimToNull(spec.getTargetModel()))
                         .createdAtEpochMs(HarnessSupport.now())
                         .updatedAtEpochMs(HarnessSupport.now())
                         .version(1L)
                         .build();
                 state.getExecutions().put(executionId, execution);
-                if (execution.getTaskId() != null) {
-                    TaskRecord task = state.getTasks().get(execution.getTaskId());
-                    if (task != null) {
-                        task.setLastExecutionId(executionId);
-                        task.setUpdatedAtEpochMs(HarnessSupport.now());
-                        task.setVersion(task.getVersion() + 1L);
-                    }
+                if (task != null) {
+                    task.setLastExecutionId(executionId);
+                    task.setUpdatedAtEpochMs(HarnessSupport.now());
+                    task.setVersion(task.getVersion() + 1L);
                 }
                 rememberIdempotency(state, HarnessSupport.IDEMPOTENCY_EXECUTION, executionScope,
                         spec.getIdempotencyKey(), executionId);
@@ -2272,6 +2384,10 @@ public final class HarnessCommandGateway implements AutoCloseable {
         });
     }
 
+    public ExecutionRecord claimNextExecution(LeaseClaimRequest request) {
+        return leaseCoordinator.claimNextExecution(request);
+    }
+
     public ExecutionRecord claimExecution(String executionId, String workerId, long leaseDurationMillis) {
         return leaseCoordinator.claimExecution(executionId, workerId, leaseDurationMillis);
     }
@@ -2285,12 +2401,31 @@ public final class HarnessCommandGateway implements AutoCloseable {
                 executionId, leaseId, fencingToken, workerId, reason);
     }
 
+    public LeaseHeartbeatResult heartbeatLease(String executionId,
+                                               String leaseId,
+                                               long fencingToken,
+                                               String workerId,
+                                               long leaseDurationMillis) {
+        return leaseCoordinator.heartbeatLease(executionId, leaseId, fencingToken, workerId, leaseDurationMillis);
+    }
+
     public ExecutionRecord heartbeat(String executionId,
                                      String leaseId,
                                      long fencingToken,
                                      String workerId,
                                      long leaseDurationMillis) {
         return leaseCoordinator.heartbeat(executionId, leaseId, fencingToken, workerId, leaseDurationMillis);
+    }
+
+    public LeaseReclaimResult reclaimExpiredLeases(boolean requeueReady, int limit) {
+        return leaseCoordinator.reclaimExpiredLeases(0L, requeueReady, limit, defaultActor);
+    }
+
+    public LeaseReclaimResult reclaimExpiredLeases(long nowEpochMs,
+                                                   boolean requeueReady,
+                                                   int limit,
+                                                   HarnessActor actor) {
+        return leaseCoordinator.reclaimExpiredLeases(nowEpochMs, requeueReady, limit, actor);
     }
 
     public ExecutionRecord releaseExecution(String executionId,
@@ -2321,7 +2456,282 @@ public final class HarnessCommandGateway implements AutoCloseable {
         return leaseCoordinator.reconcileExecution(executionId, resolution, reason, outputText, actor);
     }
 
-    public ExecutionRecord persistExecutionOutcome(HarnessExecutionOutcome outcome) {
+    // ---- Dual-Layer Budget & Consecutive-Failure Circuit Breaker ----
+
+    public TaskRecord setTaskBudgetPolicy(String taskId, HarnessBudgetPolicy policy) {
+        return setTaskBudgetPolicy(taskId, policy, defaultActor);
+    }
+
+    public TaskRecord setTaskBudgetPolicy(String taskId,
+                                          final HarnessBudgetPolicy policy,
+                                          HarnessActor actor) {
+        final String id = HarnessSupport.requireText(taskId, "task id");
+        final HarnessActor effectiveActor = HarnessSupport.normalizeActor(actor, defaultActor);
+        if (store instanceof HarnessIncrementalStore) {
+            return ((HarnessIncrementalStore) store).inWriteTransaction(
+                    new HarnessIncrementalStore.WriteTransactionAction<TaskRecord>() {
+                        @Override
+                        public TaskRecord execute(HarnessIncrementalStore.WriteContext ctx) {
+                            HarnessEntityRecord row = ctx.getEntity(HarnessEntityIndex.TYPE_TASK, id);
+                            TaskRecord task = row == null ? null : row.decode(TaskRecord.class);
+                            if (task == null) {
+                                throw new HarnessValidationException("task not found: " + id);
+                            }
+                            HarnessBudgetPolicy copy = policy == null ? null : policy.copy();
+                            task.setBudgetPolicy(copy);
+                            WorkRecord work = task.getWorkId() == null ? null
+                                    : ctx.getEntityAs(HarnessEntityIndex.TYPE_WORK, task.getWorkId(), WorkRecord.class);
+                            boolean workStillBroken = work != null
+                                    && work.getBudgetUsage() != null
+                                    && work.getBudgetUsage().isCircuitBroken();
+                            boolean trippedByWork = task.getBudgetUsage() != null
+                                    && HarnessBudgetCoordinator.SCOPE_WORK.equals(
+                                            task.getBudgetUsage().getTrippedScope());
+                            if ((!workStillBroken || !trippedByWork)
+                                    && HarnessBudgetCoordinator.shouldClearCircuitBreaker(copy, task.getBudgetUsage())) {
+                                HarnessBudgetCoordinator.clearCircuitBreaker(task.getBudgetUsage());
+                            }
+                            long now = HarnessSupport.now();
+                            long expectedVer = row.getEntityVersion();
+                            long nextVer = Math.max(Math.max(1L, task.getVersion()) + 1L, expectedVer + 1L);
+                            task.setUpdatedAtEpochMs(now);
+                            task.setVersion(nextVer);
+                            HarnessEntityRecord updated = HarnessEntityIndex.fromTask(
+                                    ctx.getTenantId(), ctx.getHarnessId(), task);
+                            updated.setEntityVersion(nextVer);
+                            ctx.updateEntityOptimistic(updated, expectedVer);
+                            if (isTaskClaimableForBudgetRecovery(task, work)) {
+                                reenqueueReadyExecutionsForTask(ctx, id);
+                            }
+                            ctx.appendEvent("task.budget_policy_updated", HarnessEntityIndex.TYPE_TASK, id,
+                                    nextVer, HarnessSupport.actorKey(effectiveActor, defaultActor),
+                                    HarnessSupport.mapOf("policy", copy), updated.getPayloadJson(), null);
+                            return task.copy();
+                        }
+                    });
+        }
+        return write(new HarnessSupport.StateCommand<TaskRecord>() {
+            @Override
+            public TaskRecord apply(HarnessState state) {
+                TaskRecord task = HarnessSupport.requireTask(state, id);
+                HarnessBudgetPolicy copy = policy == null ? null : policy.copy();
+                task.setBudgetPolicy(copy);
+                WorkRecord work = task.getWorkId() == null ? null : state.getWorks().get(task.getWorkId());
+                boolean workStillBroken = work != null
+                        && work.getBudgetUsage() != null
+                        && work.getBudgetUsage().isCircuitBroken();
+                boolean trippedByWork = task.getBudgetUsage() != null
+                        && HarnessBudgetCoordinator.SCOPE_WORK.equals(task.getBudgetUsage().getTrippedScope());
+                if ((!workStillBroken || !trippedByWork)
+                        && HarnessBudgetCoordinator.shouldClearCircuitBreaker(copy, task.getBudgetUsage())) {
+                    HarnessBudgetCoordinator.clearCircuitBreaker(task.getBudgetUsage());
+                }
+                task.setUpdatedAtEpochMs(HarnessSupport.now());
+                task.setVersion(Math.max(1L, task.getVersion()) + 1L);
+                eventJournal.addEvent(state, "task.budget_policy_updated", id, effectiveActor,
+                        HarnessSupport.mapOf("policy", copy));
+                return task.copy();
+            }
+        });
+    }
+
+    public WorkRecord setWorkBudgetPolicy(String workId, HarnessBudgetPolicy policy) {
+        return setWorkBudgetPolicy(workId, policy, defaultActor);
+    }
+
+    public WorkRecord setWorkBudgetPolicy(String workId,
+                                          final HarnessBudgetPolicy policy,
+                                          HarnessActor actor) {
+        final String id = HarnessSupport.requireText(workId, "work id");
+        final HarnessActor effectiveActor = HarnessSupport.normalizeActor(actor, defaultActor);
+        if (store instanceof HarnessIncrementalStore) {
+            return ((HarnessIncrementalStore) store).inWriteTransaction(
+                    new HarnessIncrementalStore.WriteTransactionAction<WorkRecord>() {
+                        @Override
+                        public WorkRecord execute(HarnessIncrementalStore.WriteContext ctx) {
+                            HarnessEntityRecord row = ctx.getEntity(HarnessEntityIndex.TYPE_WORK, id);
+                            WorkRecord work = row == null ? null : row.decode(WorkRecord.class);
+                            if (work == null) {
+                                throw new HarnessValidationException("work not found: " + id);
+                            }
+                            HarnessBudgetPolicy copy = policy == null ? null : policy.copy();
+                            work.setBudgetPolicy(copy);
+                            if (HarnessBudgetCoordinator.shouldClearCircuitBreaker(copy, work.getBudgetUsage())) {
+                                HarnessBudgetCoordinator.clearCircuitBreaker(work.getBudgetUsage());
+                            }
+                            long now = HarnessSupport.now();
+                            long expectedVer = row.getEntityVersion();
+                            long nextVer = Math.max(Math.max(1L, work.getVersion()) + 1L, expectedVer + 1L);
+                            work.setUpdatedAtEpochMs(now);
+                            work.setVersion(nextVer);
+                            HarnessEntityRecord updated = HarnessEntityIndex.fromWork(
+                                    ctx.getTenantId(), ctx.getHarnessId(), work);
+                            updated.setEntityVersion(nextVer);
+                            ctx.updateEntityOptimistic(updated, expectedVer);
+                            if ((work.getBudgetUsage() == null || !work.getBudgetUsage().isCircuitBroken())
+                                    && work.getTaskIds() != null) {
+                                for (String memberTaskId : work.getTaskIds()) {
+                                    if (memberTaskId == null) {
+                                        continue;
+                                    }
+                                    HarnessEntityRecord memberRow = ctx.getEntity(
+                                            HarnessEntityIndex.TYPE_TASK, memberTaskId);
+                                    TaskRecord memberTask = memberRow == null
+                                            ? null : memberRow.decode(TaskRecord.class);
+                                    if (memberTask == null) {
+                                        continue;
+                                    }
+                                    if (memberTask.getBudgetUsage() != null
+                                            && memberTask.getBudgetUsage().isCircuitBroken()
+                                            && HarnessBudgetCoordinator.SCOPE_WORK.equals(
+                                                    memberTask.getBudgetUsage().getTrippedScope())
+                                            && HarnessBudgetCoordinator.evaluatePolicy(
+                                                    HarnessBudgetCoordinator.SCOPE_TASK,
+                                                    memberTask.getBudgetPolicy(),
+                                                    memberTask.getBudgetUsage()) == null) {
+                                        HarnessBudgetCoordinator.clearCircuitBreaker(memberTask.getBudgetUsage());
+                                        long expectedMemberVer = memberRow.getEntityVersion();
+                                        long nextMemberVer = Math.max(
+                                                Math.max(1L, memberTask.getVersion()) + 1L,
+                                                expectedMemberVer + 1L);
+                                        memberTask.setUpdatedAtEpochMs(now);
+                                        memberTask.setVersion(nextMemberVer);
+                                        HarnessEntityRecord updatedMember = HarnessEntityIndex.fromTask(
+                                                ctx.getTenantId(), ctx.getHarnessId(), memberTask);
+                                        updatedMember.setEntityVersion(nextMemberVer);
+                                        ctx.updateEntityOptimistic(updatedMember, expectedMemberVer);
+                                    }
+                                    if (isTaskClaimableForBudgetRecovery(memberTask, work)) {
+                                        reenqueueReadyExecutionsForTask(ctx, memberTaskId);
+                                    }
+                                }
+                            }
+                            ctx.appendEvent("work.budget_policy_updated", HarnessEntityIndex.TYPE_WORK, id,
+                                    nextVer, HarnessSupport.actorKey(effectiveActor, defaultActor),
+                                    HarnessSupport.mapOf("policy", copy), updated.getPayloadJson(), null);
+                            return work.copy();
+                        }
+                    });
+        }
+        return write(new HarnessSupport.StateCommand<WorkRecord>() {
+            @Override
+            public WorkRecord apply(HarnessState state) {
+                WorkRecord work = state.getWorks().get(id);
+                if (work == null) {
+                    throw new HarnessValidationException("work not found: " + id);
+                }
+                HarnessBudgetPolicy copy = policy == null ? null : policy.copy();
+                work.setBudgetPolicy(copy);
+                if (HarnessBudgetCoordinator.shouldClearCircuitBreaker(copy, work.getBudgetUsage())) {
+                    HarnessBudgetCoordinator.clearCircuitBreaker(work.getBudgetUsage());
+                }
+                long now = HarnessSupport.now();
+                work.setUpdatedAtEpochMs(now);
+                work.setVersion(Math.max(1L, work.getVersion()) + 1L);
+                if ((work.getBudgetUsage() == null || !work.getBudgetUsage().isCircuitBroken())
+                        && work.getTaskIds() != null) {
+                    for (String memberTaskId : work.getTaskIds()) {
+                        TaskRecord memberTask = memberTaskId == null ? null : state.getTasks().get(memberTaskId);
+                        if (memberTask != null
+                                && memberTask.getBudgetUsage() != null
+                                && memberTask.getBudgetUsage().isCircuitBroken()
+                                && HarnessBudgetCoordinator.SCOPE_WORK.equals(
+                                        memberTask.getBudgetUsage().getTrippedScope())
+                                && HarnessBudgetCoordinator.evaluatePolicy(
+                                        HarnessBudgetCoordinator.SCOPE_TASK,
+                                        memberTask.getBudgetPolicy(),
+                                        memberTask.getBudgetUsage()) == null) {
+                            HarnessBudgetCoordinator.clearCircuitBreaker(memberTask.getBudgetUsage());
+                            memberTask.setUpdatedAtEpochMs(now);
+                            memberTask.setVersion(Math.max(1L, memberTask.getVersion()) + 1L);
+                        }
+                    }
+                }
+                eventJournal.addEvent(state, "work.budget_policy_updated", id, effectiveActor,
+                        HarnessSupport.mapOf("policy", copy));
+                return work.copy();
+            }
+        });
+    }
+
+    private static boolean isTaskClaimableForBudgetRecovery(TaskRecord task, WorkRecord work) {
+        if (task == null) {
+            return false;
+        }
+        TaskStatus status = task.getStatus();
+        if (TaskStatus.BLOCKED.equals(status)
+                || TaskStatus.DONE.equals(status)
+                || TaskStatus.CANCELLED.equals(status)
+                || TaskStatus.IN_REVIEW.equals(status)) {
+            return false;
+        }
+        if (task.getBudgetUsage() != null && task.getBudgetUsage().isCircuitBroken()) {
+            return false;
+        }
+        if (work != null && work.getBudgetUsage() != null && work.getBudgetUsage().isCircuitBroken()) {
+            return false;
+        }
+        return true;
+    }
+
+    private static void reenqueueReadyExecutionsForTask(HarnessIncrementalStore.WriteContext ctx, String taskId) {
+        List<HarnessEntityRecord> execRows = ctx.listEntitiesByTask(HarnessEntityIndex.TYPE_EXECUTION, taskId);
+        for (HarnessEntityRecord execRow : execRows) {
+            ExecutionRecord exec = execRow == null ? null : execRow.decode(ExecutionRecord.class);
+            if (exec != null && ExecutionStatus.READY.equals(exec.getStatus())) {
+                ctx.enqueueReadyLease(exec.getExecutionId(), taskId, exec.getScopeKey(),
+                        exec.getTargetNodeId(), exec.getPriority(), exec.getRequiredTags());
+            }
+        }
+    }
+
+    public HarnessBudgetReportResult reportSliceUsage(String taskId,
+                                                      String executionId,
+                                                      HarnessSliceUsage usage) {
+        return reportSliceUsage(taskId, executionId, usage, defaultActor);
+    }
+
+    public HarnessBudgetReportResult reportSliceUsage(String taskId,
+                                                      final String executionId,
+                                                      final HarnessSliceUsage usage,
+                                                      HarnessActor actor) {
+        final String id = HarnessSupport.requireText(taskId, "task id");
+        if (usage == null) {
+            throw new HarnessValidationException("slice usage is required");
+        }
+        final HarnessActor effectiveActor = HarnessSupport.normalizeActor(actor, defaultActor);
+        if (store instanceof HarnessIncrementalStore) {
+            return ((HarnessIncrementalStore) store).inWriteTransaction(
+                    new HarnessIncrementalStore.WriteTransactionAction<HarnessBudgetReportResult>() {
+                        @Override
+                        public HarnessBudgetReportResult execute(HarnessIncrementalStore.WriteContext ctx) {
+                            HarnessEntityRecord taskRow = ctx.getEntity(HarnessEntityIndex.TYPE_TASK, id);
+                            TaskRecord task = taskRow == null ? null : taskRow.decode(TaskRecord.class);
+                            if (task == null) {
+                                throw new HarnessValidationException("task not found: " + id);
+                            }
+                            return budgetCoordinator.applyAndEvaluateIncremental(
+                                    ctx, taskRow, task, HarnessSupport.trimToNull(executionId),
+                                    usage, effectiveActor, HarnessSupport.now(), true);
+                        }
+                    });
+        }
+        return write(new HarnessSupport.StateCommand<HarnessBudgetReportResult>() {
+            @Override
+            public HarnessBudgetReportResult apply(HarnessState state) {
+                TaskRecord task = HarnessSupport.requireTask(state, id);
+                long now = HarnessSupport.now();
+                HarnessBudgetReportResult result = budgetCoordinator.applyAndEvaluateState(
+                        state, task, HarnessSupport.trimToNull(executionId), usage, effectiveActor, now);
+                task.setUpdatedAtEpochMs(now);
+                task.setVersion(Math.max(1L, task.getVersion()) + 1L);
+                result.setTask(task.copy());
+                return result;
+            }
+        });
+    }
+
+    public ExecutionRecord persistExecutionOutcome(final HarnessExecutionOutcome outcome) {
         if (outcome == null) {
             throw new HarnessValidationException("execution outcome is required");
         }
@@ -2338,6 +2748,9 @@ public final class HarnessCommandGateway implements AutoCloseable {
                 || HarnessSupport.trimToNull(outcome.getOperationId()) != null)) {
             throw new HarnessValidationException(
                     "only a WAITING execution outcome may reference a wait or operation");
+        }
+        if (store instanceof HarnessIncrementalStore) {
+            return persistExecutionOutcomeIncremental((HarnessIncrementalStore) store, executionKey, outcome);
         }
         return write(new HarnessSupport.StateCommand<ExecutionRecord>() {
             @Override
@@ -2429,11 +2842,30 @@ public final class HarnessCommandGateway implements AutoCloseable {
                             .build();
                     state.getCheckpoints().put(checkpointId, checkpoint);
                 }
+                String storedOutputText = outcome.getOutputText();
+                String outputBlobId = execution.getOutputBlobId();
+                HarnessBlobStore activeBlobStore = blobStore;
+                if (activeBlobStore != null && storedOutputText != null
+                        && !storedOutputText.startsWith(HarnessBlobStore.BLOB_URI_PREFIX)) {
+                    byte[] outputBytes = storedOutputText.getBytes(StandardCharsets.UTF_8);
+                    if (outputBytes.length > blobOffloadThresholdBytes) {
+                        String tenantId = KnowledgeLedgerService.resolveBlobTenantId(store);
+                        String harnessId = HarnessSupport.trimToNull(state.getHarnessId()) == null
+                                ? "default" : state.getHarnessId().trim();
+                        HarnessBlobRecord blob = activeBlobStore.put(tenantId, harnessId, outputBytes,
+                                "text/plain; charset=utf-8", HarnessEntityIndex.TYPE_EXECUTION, executionKey,
+                                HarnessSupport.actorKey(HarnessActor.worker(workerId), defaultActor),
+                                HarnessSupport.mapOf("field", "outputText", "taskId", execution.getTaskId()));
+                        outputBlobId = blob.getBlobId();
+                        storedOutputText = HarnessBlobStore.BLOB_URI_PREFIX + blob.getStorageKey();
+                    }
+                }
                 execution.setStatus(persistedStatus);
                 execution.setWaitId(ExecutionStatus.WAITING.equals(persistedStatus) ? waitId : null);
                 execution.setOperationId(ExecutionStatus.WAITING.equals(persistedStatus) ? operationId : null);
                 execution.setCheckpointId(checkpointId);
-                execution.setOutputText(outcome.getOutputText());
+                execution.setOutputText(storedOutputText);
+                execution.setOutputBlobId(outputBlobId);
                 execution.setError(persistedError);
                 execution.setUpdatedAtEpochMs(currentTime);
                 execution.setFinishedAtEpochMs(HarnessLeaseCoordinator.isTerminalExecution(persistedStatus)
@@ -2463,6 +2895,15 @@ public final class HarnessCommandGateway implements AutoCloseable {
                         task.setStatus(TaskStatus.ACTIVE);
                         task.setBlockedReason(null);
                     }
+                    if (!cancelledByTask) {
+                        HarnessSliceUsage effectiveUsage = resolveEffectiveSliceUsage(
+                                outcome.getSliceUsage(), persistedStatus, persistedError, task,
+                                task.getWorkId() == null ? null : state.getWorks().get(task.getWorkId()));
+                        if (effectiveUsage != null) {
+                            budgetCoordinator.applyAndEvaluateState(state, task, executionKey,
+                                    effectiveUsage, HarnessActor.worker(workerId), currentTime);
+                        }
+                    }
                     task.setUpdatedAtEpochMs(currentTime);
                     task.setVersion(task.getVersion() + 1L);
                 }
@@ -2471,10 +2912,260 @@ public final class HarnessCommandGateway implements AutoCloseable {
                         HarnessActor.worker(workerId), HarnessSupport.mapOf(
                                 "taskId", execution.getTaskId(), "waitId", waitId,
                                 "checkpointId", checkpointId, "error", persistedError,
-                                "outcomeStatus", originalStatus));
+                                "outputBlobId", outputBlobId, "outcomeStatus", originalStatus));
                 return execution.copy();
             }
         });
+    }
+
+    private ExecutionRecord persistExecutionOutcomeIncremental(HarnessIncrementalStore inc,
+                                                               final String executionKey,
+                                                               final HarnessExecutionOutcome outcome) {
+        return inc.inWriteTransaction(new HarnessIncrementalStore.WriteTransactionAction<ExecutionRecord>() {
+            @Override
+            public ExecutionRecord execute(HarnessIncrementalStore.WriteContext ctx) {
+                HarnessEntityRecord execRow = ctx.getEntity(HarnessEntityIndex.TYPE_EXECUTION, executionKey);
+                ExecutionRecord execution = execRow == null ? null : execRow.decode(ExecutionRecord.class);
+                if (execution == null) {
+                    throw new HarnessValidationException("execution not found: " + executionKey);
+                }
+                LeaseRecord lease = leaseCoordinator.assertLeaseIncremental(ctx, execution, outcome.getLeaseId(),
+                        outcome.getFencingToken(), execution.getWorkerId());
+                assertSnapshotMatchesExecution(execution, outcome.getSessionSnapshot());
+                String workerId = execution.getWorkerId();
+                HarnessActor workerActor = HarnessActor.worker(workerId);
+                String workerActorKey = HarnessSupport.actorKey(workerActor, defaultActor);
+                long currentTime = HarnessSupport.now();
+
+                HarnessEntityRecord taskRow = execution.getTaskId() == null ? null
+                        : ctx.getEntity(HarnessEntityIndex.TYPE_TASK, execution.getTaskId());
+                TaskRecord task = taskRow == null ? null : taskRow.decode(TaskRecord.class);
+
+                ExecutionStatus originalStatus = outcome.getStatus();
+                ExecutionStatus persistedStatus = outcome.getStatus();
+                String persistedError = outcome.getError();
+                boolean cancelledByTask = task != null && TaskStatus.CANCELLED.equals(task.getStatus());
+                boolean quarantinedLateOutcome = cancelledByTask
+                        && !ExecutionStatus.CANCELLED.equals(persistedStatus);
+                if (quarantinedLateOutcome) {
+                    persistedStatus = ExecutionStatus.CANCELLED;
+                    String lateStatus = originalStatus == null ? "UNKNOWN" : originalStatus.name();
+                    String cancellationMessage = "task was cancelled while the execution was running; "
+                            + "late outcome was " + lateStatus
+                            + " and any external side effect requires reconciliation";
+                    if (persistedError == null || persistedError.trim().isEmpty()) {
+                        persistedError = cancellationMessage;
+                    } else {
+                        persistedError = cancellationMessage + ": " + persistedError;
+                    }
+                }
+                if (!cancelledByTask && outcome.getSessionSnapshot() != null
+                        && outcome.getSessionSnapshot().getSessionId() != null) {
+                    ctx.upsertEntity(HarnessEntityIndex.fromSession(ctx.getTenantId(), ctx.getHarnessId(),
+                            outcome.getSessionSnapshot().getSessionId(), outcome.getSessionSnapshot()));
+                }
+
+                String waitId = outcome.getWaitId();
+                String operationId = outcome.getOperationId();
+                if (!cancelledByTask && ExecutionStatus.WAITING.equals(persistedStatus)) {
+                    WaitRecord requestedWait = waitId == null || waitId.trim().isEmpty() ? null
+                            : ctx.getEntityAs(HarnessEntityIndex.TYPE_WAIT, waitId.trim(), WaitRecord.class);
+                    if (requestedWait != null && !executionKey.equals(requestedWait.getExecutionId())) {
+                        throw new HarnessConflictException("wait id is already bound to another execution: " + waitId);
+                    }
+                    List<WaitRecord> openWaitRecords = openWaitsIncremental(ctx, executionKey);
+                    if (openWaitRecords.isEmpty()) {
+                        String newWaitId = requestedWait == null
+                                ? (waitId == null || waitId.trim().isEmpty()
+                                ? HarnessSupport.valueOrGenerated(null, "wait_") : waitId.trim())
+                                : HarnessSupport.valueOrGenerated(null, "wait_");
+                        WaitRecord wait = WaitRecord.builder()
+                                .waitId(newWaitId)
+                                .executionId(executionKey)
+                                .taskId(execution.getTaskId())
+                                .type(WaitType.ASYNC_OPERATION)
+                                .status(WaitStatus.OPEN)
+                                .operationId(operationId)
+                                .createdAtEpochMs(currentTime)
+                                .payload(new LinkedHashMap<String, Object>())
+                                .build();
+                        ctx.insertEntity(HarnessEntityIndex.fromWait(ctx.getTenantId(), ctx.getHarnessId(), wait));
+                        openWaitRecords = Collections.singletonList(wait);
+                    }
+                    WaitRecord representative = openWaitRecords.get(0);
+                    waitId = representative.getWaitId();
+                    operationId = representative.getOperationId() == null
+                            ? operationId : representative.getOperationId();
+                } else {
+                    waitId = null;
+                    operationId = null;
+                    leaseCoordinator.cancelOpenWaitsIncremental(ctx, executionKey,
+                            "execution outcome no longer waits for external input",
+                            workerActor, currentTime);
+                }
+
+                String checkpointId = cancelledByTask ? execution.getCheckpointId() : null;
+                if (!cancelledByTask && (outcome.getSessionSnapshot() != null || outcome.getCheckpointSummary() != null
+                        || (outcome.getCheckpointState() != null && !outcome.getCheckpointState().isEmpty()))) {
+                    checkpointId = HarnessSupport.valueOrGenerated(null, "checkpoint_");
+                    Map<String, Object> checkpointState = HarnessSupport.copyMap(outcome.getCheckpointState());
+                    checkpointState.put("waitId", waitId);
+                    checkpointState.put("operationId", operationId);
+                    CheckpointRecord checkpoint = CheckpointRecord.builder()
+                            .checkpointId(checkpointId)
+                            .executionId(executionKey)
+                            .taskId(execution.getTaskId())
+                            .sessionId(execution.getSessionId())
+                            .runId(execution.getRunId())
+                            .summary(outcome.getCheckpointSummary())
+                            .createdAtEpochMs(currentTime)
+                            .state(checkpointState)
+                            .build();
+                    ctx.insertEntity(HarnessEntityIndex.fromCheckpoint(
+                            ctx.getTenantId(), ctx.getHarnessId(), checkpoint));
+                }
+
+                String storedOutputText = outcome.getOutputText();
+                String outputBlobId = execution.getOutputBlobId();
+                HarnessBlobStore activeBlobStore = blobStore;
+                if (activeBlobStore != null && storedOutputText != null
+                        && !storedOutputText.startsWith(HarnessBlobStore.BLOB_URI_PREFIX)) {
+                    byte[] outputBytes = storedOutputText.getBytes(StandardCharsets.UTF_8);
+                    if (outputBytes.length > blobOffloadThresholdBytes) {
+                        HarnessBlobRecord blob = activeBlobStore.put(
+                                ctx.getTenantId(), ctx.getHarnessId(), outputBytes,
+                                "text/plain; charset=utf-8", HarnessEntityIndex.TYPE_EXECUTION, executionKey,
+                                workerActorKey,
+                                HarnessSupport.mapOf("field", "outputText", "taskId", execution.getTaskId()));
+                        ctx.putBlob(blob);
+                        outputBlobId = blob.getBlobId();
+                        storedOutputText = HarnessBlobStore.BLOB_URI_PREFIX + blob.getStorageKey();
+                    }
+                }
+
+                lease.setReleasedAtEpochMs(currentTime);
+                ctx.upsertLease(lease, execution.getTaskId(), execution.getScopeKey(),
+                        execution.getAssignedNodeId(), execution.getPriority(), execution.getRequiredTags());
+                leaseCoordinator.releaseSessionLeaseIncremental(ctx, execution, outcome.getLeaseId(),
+                        outcome.getFencingToken(), workerId, currentTime);
+
+                long expectedExecVer = execRow.getEntityVersion();
+                long nextExecVer = Math.max(Math.max(1L, execution.getVersion()) + 1L, expectedExecVer + 1L);
+                execution.setStatus(persistedStatus);
+                execution.setWaitId(ExecutionStatus.WAITING.equals(persistedStatus) ? waitId : null);
+                execution.setOperationId(ExecutionStatus.WAITING.equals(persistedStatus) ? operationId : null);
+                execution.setCheckpointId(checkpointId);
+                execution.setOutputText(storedOutputText);
+                execution.setOutputBlobId(outputBlobId);
+                execution.setError(persistedError);
+                execution.setUpdatedAtEpochMs(currentTime);
+                execution.setFinishedAtEpochMs(HarnessLeaseCoordinator.isTerminalExecution(persistedStatus)
+                        ? currentTime : 0L);
+                execution.setVersion(nextExecVer);
+                execution.setWorkerId(null);
+                execution.setLeaseId(null);
+                execution.setFencingToken(0L);
+                HarnessEntityRecord updatedExec = HarnessEntityIndex.fromExecution(
+                        ctx.getTenantId(), ctx.getHarnessId(), execution);
+                updatedExec.setEntityVersion(nextExecVer);
+                ctx.updateEntityOptimistic(updatedExec, expectedExecVer);
+
+                boolean taskBlocked = false;
+                if (task != null) {
+                    task.setLastExecutionId(executionKey);
+                    if (cancelledByTask) {
+                        // Cancellation is a terminal handoff boundary.
+                    } else if (ExecutionStatus.WAITING.equals(persistedStatus)) {
+                        task.setStatus(TaskStatus.WAITING);
+                    } else if (ExecutionStatus.UNKNOWN.equals(persistedStatus)) {
+                        task.setStatus(TaskStatus.BLOCKED);
+                        task.setBlockedReason(persistedError);
+                    } else if (!TaskStatus.DONE.equals(task.getStatus())
+                            && !TaskStatus.CANCELLED.equals(task.getStatus())
+                            && !TaskStatus.IN_REVIEW.equals(task.getStatus())) {
+                        task.setStatus(TaskStatus.ACTIVE);
+                        task.setBlockedReason(null);
+                    }
+                    if (!cancelledByTask) {
+                        WorkRecord work = task.getWorkId() == null ? null
+                                : ctx.getEntityAs(HarnessEntityIndex.TYPE_WORK, task.getWorkId(), WorkRecord.class);
+                        HarnessSliceUsage effectiveUsage = resolveEffectiveSliceUsage(
+                                outcome.getSliceUsage(), persistedStatus, persistedError, task, work);
+                        if (effectiveUsage != null) {
+                            budgetCoordinator.applyAndEvaluateIncremental(
+                                    ctx, taskRow, task, executionKey, effectiveUsage,
+                                    workerActor, currentTime, false);
+                        }
+                    }
+                    long expectedTaskVer = taskRow.getEntityVersion();
+                    long nextTaskVer = Math.max(Math.max(1L, task.getVersion()) + 1L, expectedTaskVer + 1L);
+                    task.setUpdatedAtEpochMs(currentTime);
+                    task.setVersion(nextTaskVer);
+                    HarnessEntityRecord updatedTask = HarnessEntityIndex.fromTask(
+                            ctx.getTenantId(), ctx.getHarnessId(), task);
+                    updatedTask.setEntityVersion(nextTaskVer);
+                    ctx.updateEntityOptimistic(updatedTask, expectedTaskVer);
+                    taskBlocked = TaskStatus.BLOCKED.equals(task.getStatus())
+                            || TaskStatus.CANCELLED.equals(task.getStatus())
+                            || TaskStatus.DONE.equals(task.getStatus())
+                            || TaskStatus.IN_REVIEW.equals(task.getStatus());
+                }
+
+                if (ExecutionStatus.READY.equals(persistedStatus) && !taskBlocked) {
+                    ctx.enqueueReadyLease(executionKey, execution.getTaskId(), execution.getScopeKey(),
+                            execution.getTargetNodeId(), execution.getPriority(), execution.getRequiredTags());
+                } else if (taskBlocked && execution.getTaskId() != null) {
+                    ctx.releaseReadyLeasesForTask(execution.getTaskId(), currentTime);
+                }
+
+                ctx.appendEvent(quarantinedLateOutcome ? "execution.outcome_quarantined"
+                                : "execution." + persistedStatus.name().toLowerCase(),
+                        HarnessEntityIndex.TYPE_EXECUTION, executionKey, nextExecVer, workerActorKey,
+                        HarnessSupport.mapOf("taskId", execution.getTaskId(), "waitId", waitId,
+                                "checkpointId", checkpointId, "error", persistedError,
+                                "outputBlobId", outputBlobId, "outcomeStatus", originalStatus),
+                        updatedExec.getPayloadJson(), null);
+                return execution.copy();
+            }
+        });
+    }
+
+    private static HarnessSliceUsage resolveEffectiveSliceUsage(HarnessSliceUsage explicit,
+                                                                ExecutionStatus persistedStatus,
+                                                                String persistedError,
+                                                                TaskRecord task,
+                                                                WorkRecord work) {
+        if (explicit != null) {
+            return explicit;
+        }
+        boolean hasPolicy = (task != null && task.getBudgetPolicy() != null && task.getBudgetPolicy().hasAnyLimit())
+                || (work != null && work.getBudgetPolicy() != null && work.getBudgetPolicy().hasAnyLimit());
+        if (!hasPolicy) {
+            return null;
+        }
+        if (ExecutionStatus.FAILED.equals(persistedStatus)) {
+            return HarnessSliceUsage.builder()
+                    .failed(true)
+                    .errorSummary(persistedError)
+                    .build();
+        }
+        if (ExecutionStatus.SUCCEEDED.equals(persistedStatus) || ExecutionStatus.READY.equals(persistedStatus)) {
+            return HarnessSliceUsage.builder().failed(false).build();
+        }
+        return null;
+    }
+
+    private static List<WaitRecord> openWaitsIncremental(HarnessIncrementalStore.ReadContext ctx,
+                                                         String executionId) {
+        List<WaitRecord> open = new ArrayList<WaitRecord>();
+        for (HarnessEntityRecord row : ctx.listEntitiesByExecution(HarnessEntityIndex.TYPE_WAIT, executionId)) {
+            WaitRecord wait = row == null ? null : row.decode(WaitRecord.class);
+            if (wait != null && WaitStatus.OPEN.equals(wait.getStatus())
+                    && executionId.equals(wait.getExecutionId())) {
+                open.add(wait);
+            }
+        }
+        return open;
     }
 
     public CheckpointRecord recordCheckpoint(String executionId,
@@ -3055,12 +3746,182 @@ public final class HarnessCommandGateway implements AutoCloseable {
         return executionCoordinationService.createWork(workId, scopeKey, title, goal, metadata, actor);
     }
 
+    public WorkRecord createWork(String workId,
+                                 String scopeKey,
+                                 String title,
+                                 String goal,
+                                 HarnessBudgetPolicy budgetPolicy,
+                                 Map<String, Object> metadata,
+                                 HarnessActor actor) {
+        return executionCoordinationService.createWork(workId, scopeKey, title, goal, budgetPolicy, metadata, actor);
+    }
+
+    public WorkRecord getWork(String workId) {
+        return projectionEngine.getWork(workId);
+    }
+
     public WorkRecord attachTaskToWork(String workId, String taskId, HarnessActor actor) {
         return executionCoordinationService.attachTaskToWork(workId, taskId, actor);
     }
 
     public WorkProgress getWorkProgress(String workId) {
         return executionCoordinationService.getWorkProgress(workId);
+    }
+
+    // ---- Claim-Check External Blob Storage ----
+
+    public HarnessBlobRecord putBlob(byte[] content,
+                                     String contentType,
+                                     String entityType,
+                                     String entityId,
+                                     Map<String, Object> metadata,
+                                     HarnessActor actor) {
+        HarnessBlobStore activeBlobStore = requireBlobStore();
+        final HarnessActor effectiveActor = HarnessSupport.normalizeActor(actor, defaultActor);
+        final String actorKey = HarnessSupport.actorKey(effectiveActor, defaultActor);
+        if (store instanceof HarnessIncrementalStore) {
+            final HarnessIncrementalStore inc = (HarnessIncrementalStore) store;
+            final String tenantId = inc.resolveTenantId();
+            final String harnessId = inc.getHarnessId();
+            final HarnessBlobRecord stored = activeBlobStore.put(
+                    tenantId, harnessId, content, contentType, entityType, entityId, actorKey, metadata);
+            return inc.inWriteTransaction(new HarnessIncrementalStore.WriteTransactionAction<HarnessBlobRecord>() {
+                @Override
+                public HarnessBlobRecord execute(HarnessIncrementalStore.WriteContext ctx) {
+                    ctx.putBlob(stored);
+                    return stored.copy();
+                }
+            });
+        }
+        String tenantId = KnowledgeLedgerService.resolveBlobTenantId(store);
+        HarnessState state = getState();
+        String harnessId = HarnessSupport.trimToNull(state.getHarnessId()) == null
+                ? "default" : state.getHarnessId().trim();
+        return activeBlobStore.put(tenantId, harnessId, content, contentType,
+                entityType, entityId, actorKey, metadata).copy();
+    }
+
+    public byte[] readBlob(String blobId) {
+        HarnessBlobStore activeBlobStore = requireBlobStore();
+        String id = HarnessSupport.requireText(blobId, "blob id");
+        HarnessBlobRecord record = getBlobRecord(id);
+        if (record == null) {
+            throw new HarnessConflictException(HarnessBlobKeys.ERROR_BLOB_NOT_FOUND,
+                    "blob metadata not found: " + id);
+        }
+        return activeBlobStore.get(KnowledgeLedgerService.resolveBlobTenantId(store), record);
+    }
+
+    public byte[] readBlobBySha256(String sha256) {
+        HarnessBlobStore activeBlobStore = requireBlobStore();
+        String tenantId = KnowledgeLedgerService.resolveBlobTenantId(store);
+        String harnessId;
+        if (store instanceof HarnessIncrementalStore) {
+            harnessId = ((HarnessIncrementalStore) store).getHarnessId();
+        } else {
+            HarnessState state = getState();
+            harnessId = HarnessSupport.trimToNull(state.getHarnessId()) == null
+                    ? "default" : state.getHarnessId().trim();
+        }
+        return activeBlobStore.get(tenantId, harnessId, sha256);
+    }
+
+    public HarnessBlobRecord getBlobRecord(String blobId) {
+        String id = HarnessSupport.requireText(blobId, "blob id");
+        if (store instanceof HarnessIncrementalStore) {
+            HarnessBlobRecord record = ((HarnessIncrementalStore) store).getBlob(id);
+            return record == null ? null : record.copy();
+        }
+        return null;
+    }
+
+    public HarnessBlobRecord findBlobBySha256(String sha256) {
+        String safeSha = HarnessBlobKeys.requireSafeSha256(sha256);
+        if (store instanceof HarnessIncrementalStore) {
+            HarnessBlobRecord record = ((HarnessIncrementalStore) store).findBlobBySha256(safeSha);
+            return record == null ? null : record.copy();
+        }
+        return null;
+    }
+
+    public List<HarnessBlobRecord> listBlobsByEntity(String entityType, String entityId) {
+        String type = HarnessSupport.requireText(entityType, "entity type");
+        String id = HarnessSupport.requireText(entityId, "entity id");
+        if (store instanceof HarnessIncrementalStore) {
+            List<HarnessBlobRecord> rows = ((HarnessIncrementalStore) store).listBlobsByEntity(type, id);
+            List<HarnessBlobRecord> copies = new ArrayList<HarnessBlobRecord>(rows.size());
+            for (HarnessBlobRecord row : rows) {
+                if (row != null) {
+                    copies.add(row.copy());
+                }
+            }
+            return copies;
+        }
+        return Collections.emptyList();
+    }
+
+    /**
+     * Offloads an evidence payload to the configured {@link HarnessBlobStore},
+     * registers its metadata row in {@code ai4j_harness_blobs}, and records an
+     * {@link EvidenceRecord} referencing {@code harness-blob://<storageKey>}.
+     */
+    public EvidenceRecord recordBlobEvidence(HarnessEvidenceSpec spec,
+                                             byte[] payload,
+                                             String contentType,
+                                             HarnessActor actor) {
+        if (spec == null) {
+            throw new HarnessValidationException("evidence specification is required");
+        }
+        String evidenceId = HarnessSupport.valueOrGenerated(spec.getEvidenceId(), "evidence_");
+        HarnessBlobRecord blob = putBlob(payload, contentType,
+                HarnessEntityIndex.TYPE_EVIDENCE, evidenceId,
+                HarnessSupport.mapOf("taskId", spec.getTaskId(),
+                        "executionId", spec.getExecutionId(),
+                        "kind", spec.getKind()),
+                actor);
+        HarnessEvidenceSpec enriched = spec.toBuilder()
+                .evidenceId(evidenceId)
+                .location(HarnessSupport.trimToNull(spec.getLocation()) == null
+                        ? blob.getStorageBackend() + ":" + blob.getStorageKey()
+                        : spec.getLocation())
+                .contentRef(HarnessBlobStore.BLOB_URI_PREFIX + blob.getStorageKey())
+                .build();
+        return recordEvidence(enriched, actor);
+    }
+
+    /**
+     * Returns the full output text of {@code execution}, transparently loading
+     * it from {@link HarnessBlobStore} if it was offloaded via Claim-Check.
+     */
+    public String resolveOutputText(ExecutionRecord execution) {
+        if (execution == null) {
+            return null;
+        }
+        String raw = execution.getOutputText();
+        if (execution.getOutputBlobId() != null) {
+            HarnessBlobStore activeBlobStore = requireBlobStore();
+            String tenantId = KnowledgeLedgerService.resolveBlobTenantId(store);
+            HarnessBlobRecord record = getBlobRecord(execution.getOutputBlobId());
+            if (record != null) {
+                return new String(activeBlobStore.get(tenantId, record), StandardCharsets.UTF_8);
+            }
+        }
+        if (raw != null && raw.startsWith(HarnessBlobStore.BLOB_URI_PREFIX)) {
+            HarnessBlobStore activeBlobStore = requireBlobStore();
+            String tenantId = KnowledgeLedgerService.resolveBlobTenantId(store);
+            String key = raw.substring(HarnessBlobStore.BLOB_URI_PREFIX.length());
+            return new String(KnowledgeLedgerService.readBlobByStorageKey(activeBlobStore, tenantId, key),
+                    StandardCharsets.UTF_8);
+        }
+        return raw;
+    }
+
+    private HarnessBlobStore requireBlobStore() {
+        HarnessBlobStore active = this.blobStore;
+        if (active == null) {
+            throw new HarnessValidationException("HarnessBlobStore is not configured on this gateway");
+        }
+        return active;
     }
 
     public ScheduleRecord createSchedule(ScheduleSpec spec, HarnessActor actor) {
@@ -3157,7 +4018,8 @@ public final class HarnessCommandGateway implements AutoCloseable {
                                              HarnessActor actor) {
         final String id = HarnessSupport.requireText(waitId, "wait id");
         final HarnessActor effectiveActor = HarnessSupport.normalizeActor(actor, defaultActor);
-        return write(new HarnessSupport.StateCommand<WakeupRecord>() {
+        final ExecutionRecord[] requeuedExecution = new ExecutionRecord[1];
+        WakeupRecord wakeup = write(new HarnessSupport.StateCommand<WakeupRecord>() {
             @Override
             public WakeupRecord apply(HarnessState state) {
                 WaitRecord wait = state.getWaits().get(id);
@@ -3217,6 +4079,7 @@ public final class HarnessCommandGateway implements AutoCloseable {
                         execution.setStatus(ExecutionStatus.READY);
                         execution.setWaitId(null);
                         execution.setOperationId(null);
+                        requeuedExecution[0] = execution.copy();
                     } else {
                         execution.setStatus(ExecutionStatus.WAITING);
                         execution.setWaitId(representative.getWaitId());
@@ -3236,6 +4099,24 @@ public final class HarnessCommandGateway implements AutoCloseable {
                 return wakeup.copy();
             }
         });
+        if (requeuedExecution[0] != null && store instanceof HarnessIncrementalStore) {
+            final ExecutionRecord readyExec = requeuedExecution[0];
+            ((HarnessIncrementalStore) store).inWriteTransaction(
+                    new HarnessIncrementalStore.WriteTransactionAction<Void>() {
+                        @Override
+                        public Void execute(HarnessIncrementalStore.WriteContext ctx) {
+                            ExecutionRecord current = ctx.getEntityAs(
+                                    HarnessEntityIndex.TYPE_EXECUTION, readyExec.getExecutionId(), ExecutionRecord.class);
+                            if (current != null && ExecutionStatus.READY.equals(current.getStatus())) {
+                                ctx.enqueueReadyLease(current.getExecutionId(), current.getTaskId(),
+                                        current.getScopeKey(), current.getTargetNodeId(),
+                                        current.getPriority(), current.getRequiredTags());
+                            }
+                            return null;
+                        }
+                    });
+        }
+        return wakeup;
     }
 
     private SubmissionRecord validateCompletion(HarnessState state,
@@ -3365,11 +4246,13 @@ public final class HarnessCommandGateway implements AutoCloseable {
                 .goal(spec.getGoal())
                 .plan(spec.getPlan())
                 .status(TaskStatus.PLANNED)
+                .priority(spec.getPriority())
                 .workId(HarnessSupport.trimToNull(spec.getWorkId()))
                 .verticalKind(HarnessSupport.trimToNull(spec.getVerticalKind()))
                 .targetNodeId(HarnessSupport.trimToNull(spec.getTargetNodeId()))
                 .requiredTags(HarnessSupport.copyList(spec.getRequiredTags()))
                 .assignedAgentId(HarnessSupport.trimToNull(spec.getAssignedAgentId()))
+                .budgetPolicy(spec.getBudgetPolicy() == null ? null : spec.getBudgetPolicy().copy())
                 .createdBy(HarnessSupport.actorKey(actor, defaultActor))
                 .createdAtEpochMs(currentTime)
                 .updatedAtEpochMs(currentTime)
@@ -4051,11 +4934,13 @@ public final class HarnessCommandGateway implements AutoCloseable {
                 .goal(spec.getGoal())
                 .plan(spec.getPlan())
                 .status(TaskStatus.PLANNED)
+                .priority(spec.getPriority())
                 .workId(HarnessSupport.trimToNull(spec.getWorkId()))
                 .verticalKind(HarnessSupport.trimToNull(spec.getVerticalKind()))
                 .targetNodeId(HarnessSupport.trimToNull(spec.getTargetNodeId()))
                 .requiredTags(HarnessSupport.copyList(spec.getRequiredTags()))
                 .assignedAgentId(HarnessSupport.trimToNull(spec.getAssignedAgentId()))
+                .budgetPolicy(spec.getBudgetPolicy() == null ? null : spec.getBudgetPolicy().copy())
                 .createdBy(HarnessSupport.actorKey(actor, defaultActor))
                 .createdAtEpochMs(currentTime)
                 .updatedAtEpochMs(currentTime)

@@ -496,6 +496,130 @@ public final class JdbcHarnessStore implements HarnessIncrementalStore {
     }
 
     @Override
+    public LeaseHeartbeatResult heartbeatLease(final String executionId,
+                                               final String leaseId,
+                                               final long fencingToken,
+                                               final String workerId,
+                                               final long leaseDurationMillis) {
+        final String leaseKey = HarnessSupport.requireText(leaseId, "lease id");
+        final String worker = HarnessSupport.requireText(workerId, "worker id");
+        final String execKey = HarnessSupport.trimToNull(executionId);
+        final long duration = leaseDurationMillis <= 0L ? 60_000L : leaseDurationMillis;
+        return TenantContext.executeInTransaction(dataSource, dialect, resolveTenantId(), false,
+                "JDBC Harness heartbeat lease failed",
+                new TenantContext.TenantConnectionAction<LeaseHeartbeatResult>() {
+                    @Override
+                    public LeaseHeartbeatResult run(Connection connection, String tenantId) throws SQLException {
+                        long now = HarnessSupport.now();
+                        long newExpiresAt = now + duration;
+                        int updated = JdbcHarnessTableOps.heartbeatLease(
+                                connection, tenantId, harnessId, execKey, leaseKey, worker,
+                                fencingToken, newExpiresAt, now);
+                        if (updated != 1) {
+                            throw new HarnessConflictException(HarnessLeaseCoordinator.ERROR_EPOCH_FENCED,
+                                    "execution lease is expired or fenced (EPOCH_FENCED): "
+                                            + (execKey == null ? leaseKey : execKey));
+                        }
+                        return LeaseHeartbeatResult.builder()
+                                .leaseId(leaseKey)
+                                .executionId(execKey)
+                                .workerId(worker)
+                                .fencingToken(fencingToken)
+                                .expiresAtEpochMs(newExpiresAt)
+                                .updatedAtEpochMs(now)
+                                .build();
+                    }
+                });
+    }
+
+    @Override
+    public ClaimedLeaseSlot claimNextReadyLease(final LeaseClaimRequest request) {
+        if (request == null) {
+            throw new HarnessValidationException("lease claim request is required");
+        }
+        final String worker = HarnessSupport.requireText(request.getWorkerId(), "worker id");
+        final String nodeId = HarnessSupport.trimToNull(request.getNodeId());
+        final String scopeKey = HarnessSupport.normalizeScope(request.getScopeKey());
+        final List<String> workerTags = HarnessSupport.copyList(request.getWorkerTags());
+        final long duration = request.getLeaseDurationMillis() <= 0L ? 60_000L : request.getLeaseDurationMillis();
+        final String tenantId = resolveTenantId();
+        int maxAttempts = dialect == HarnessSqlDialect.POSTGRESQL ? 2 : 12;
+        for (int attempt = 0; attempt < maxAttempts; attempt++) {
+            try {
+                return TenantContext.executeInTransaction(dataSource, dialect, tenantId, false,
+                        "JDBC Harness claimNextReadyLease failed",
+                        new TenantContext.TenantConnectionAction<ClaimedLeaseSlot>() {
+                            @Override
+                            public ClaimedLeaseSlot run(Connection connection, String effectiveTenantId) throws SQLException {
+                                return JdbcHarnessTableOps.claimNextReadyLease(
+                                        connection, dialect, effectiveTenantId, harnessId,
+                                        worker, nodeId, scopeKey, workerTags, duration, HarnessSupport.now());
+                            }
+                        });
+            } catch (HarnessStoreException error) {
+                if (attempt + 1 < maxAttempts && error.getCause() instanceof SQLException
+                        && HarnessSqlDialect.isRetryableLockError((SQLException) error.getCause())) {
+                    continue;
+                }
+                throw error;
+            }
+        }
+        return null;
+    }
+
+    @Override
+    public List<ClaimedLeaseSlot> releaseExpiredActiveLeases(final long nowEpochMs, final int limit) {
+        final long effectiveNow = nowEpochMs <= 0L ? HarnessSupport.now() : nowEpochMs;
+        final int effectiveLimit = limit <= 0 ? 50 : limit;
+        return TenantContext.executeInTransaction(dataSource, dialect, resolveTenantId(), false,
+                "JDBC Harness releaseExpiredActiveLeases failed",
+                new TenantContext.TenantConnectionAction<List<ClaimedLeaseSlot>>() {
+                    @Override
+                    public List<ClaimedLeaseSlot> run(Connection connection, String tenantId) throws SQLException {
+                        return JdbcHarnessTableOps.releaseExpiredActiveLeases(
+                                connection, dialect, tenantId, harnessId, effectiveNow, effectiveLimit);
+                    }
+                });
+    }
+
+    @Override
+    public void releaseLeaseRow(final String leaseId, final long releasedAtEpochMs) {
+        final String id = HarnessSupport.requireText(leaseId, "lease id");
+        final long effectiveReleasedAt = releasedAtEpochMs <= 0L ? HarnessSupport.now() : releasedAtEpochMs;
+        TenantContext.executeInTransaction(dataSource, dialect, resolveTenantId(), false,
+                "JDBC Harness releaseLeaseRow failed",
+                new TenantContext.TenantConnectionAction<Void>() {
+                    @Override
+                    public Void run(Connection connection, String tenantId) throws SQLException {
+                        JdbcHarnessTableOps.releaseLeaseById(connection, tenantId, harnessId, id, effectiveReleasedAt);
+                        return null;
+                    }
+                });
+    }
+
+    @Override
+    public void requeueClaimedLease(final ClaimedLeaseSlot slot, final long releasedAtEpochMs) {
+        if (slot == null) {
+            return;
+        }
+        final String id = HarnessSupport.requireText(slot.getLeaseId(), "lease id");
+        final String executionId = HarnessSupport.requireText(slot.getExecutionId(), "execution id");
+        final long effectiveReleasedAt = releasedAtEpochMs <= 0L ? HarnessSupport.now() : releasedAtEpochMs;
+        TenantContext.executeInTransaction(dataSource, dialect, resolveTenantId(), false,
+                "JDBC Harness requeueClaimedLease failed",
+                new TenantContext.TenantConnectionAction<Void>() {
+                    @Override
+                    public Void run(Connection connection, String tenantId) throws SQLException {
+                        JdbcHarnessTableOps.releaseLeaseById(connection, tenantId, harnessId, id, effectiveReleasedAt);
+                        JdbcHarnessTableOps.enqueueReadyLease(connection, dialect, tenantId, harnessId,
+                                executionId, slot.getTaskId(), slot.getScopeKey(), slot.getTargetNodeId(),
+                                slot.getPriority(), slot.getRequiredTags());
+                        return null;
+                    }
+                });
+    }
+
+    @Override
     public HarnessBlobRecord getBlob(final String blobId) {
         final String id = HarnessSupport.requireText(blobId, "blob id");
         return inReadTransaction(new ReadTransactionAction<HarnessBlobRecord>() {
@@ -513,6 +637,18 @@ public final class JdbcHarnessStore implements HarnessIncrementalStore {
             @Override
             public HarnessBlobRecord execute(ReadContext ctx) {
                 return ctx.findBlobBySha256(hash);
+            }
+        });
+    }
+
+    @Override
+    public List<HarnessBlobRecord> listBlobsByEntity(final String entityType, final String entityId) {
+        final String type = HarnessSupport.requireText(entityType, "entity type");
+        final String id = HarnessSupport.requireText(entityId, "entity id");
+        return inReadTransaction(new ReadTransactionAction<List<HarnessBlobRecord>>() {
+            @Override
+            public List<HarnessBlobRecord> execute(ReadContext ctx) {
+                return ctx.listBlobsByEntity(type, id);
             }
         });
     }
@@ -1410,6 +1546,15 @@ public final class JdbcHarnessStore implements HarnessIncrementalStore {
         }
 
         @Override
+        public List<HarnessBlobRecord> listBlobsByEntity(String entityType, String entityId) {
+            try {
+                return JdbcHarnessTableOps.listBlobsByEntity(connection, tenantId, harnessId, entityType, entityId);
+            } catch (SQLException error) {
+                throw new HarnessStoreException("cannot list blobs for entity " + entityType + ":" + entityId, error);
+            }
+        }
+
+        @Override
         public FleetNodeRecord getNode(String nodeId) {
             try {
                 return JdbcHarnessTableOps.getNode(connection, tenantId, harnessId, nodeId);
@@ -1577,6 +1722,60 @@ public final class JdbcHarnessStore implements HarnessIncrementalStore {
                 wroteAnything = true;
             } catch (SQLException error) {
                 throw new HarnessStoreException("cannot upsert lease " + lease.getLeaseId(), error);
+            }
+        }
+
+        @Override
+        public void enqueueReadyLease(String executionId,
+                                      String taskId,
+                                      String scopeKey,
+                                      String targetNodeId,
+                                      int priority,
+                                      List<String> requiredTags) {
+            String execKey = HarnessSupport.requireText(executionId, "execution id");
+            try {
+                JdbcHarnessTableOps.enqueueReadyLease(connection, dialect, tenantId, harnessId,
+                        execKey, taskId, scopeKey, targetNodeId, priority, requiredTags);
+                wroteAnything = true;
+            } catch (SQLException error) {
+                throw new HarnessStoreException("cannot enqueue ready lease for execution " + execKey, error);
+            }
+        }
+
+        @Override
+        public void releaseReadyLeasesForExecution(String executionId, long releasedAtEpochMs) {
+            String execKey = HarnessSupport.requireText(executionId, "execution id");
+            try {
+                if (JdbcHarnessTableOps.releaseReadyLeasesForExecution(
+                        connection, tenantId, harnessId, execKey, releasedAtEpochMs) > 0) {
+                    wroteAnything = true;
+                }
+            } catch (SQLException error) {
+                throw new HarnessStoreException("cannot release ready leases for execution " + execKey, error);
+            }
+        }
+
+        @Override
+        public void releaseReadyLeasesForTask(String taskId, long releasedAtEpochMs) {
+            String taskKey = HarnessSupport.requireText(taskId, "task id");
+            try {
+                if (JdbcHarnessTableOps.releaseReadyLeasesForTask(
+                        connection, tenantId, harnessId, taskKey, releasedAtEpochMs) > 0) {
+                    wroteAnything = true;
+                }
+            } catch (SQLException error) {
+                throw new HarnessStoreException("cannot release ready leases for task " + taskKey, error);
+            }
+        }
+
+        @Override
+        public long nextFencingTokenForExecution(String executionId) {
+            String execKey = HarnessSupport.requireText(executionId, "execution id");
+            try {
+                return JdbcHarnessTableOps.selectMaxFencingTokenForExecution(
+                        connection, tenantId, harnessId, execKey) + 1L;
+            } catch (SQLException error) {
+                throw new HarnessStoreException("cannot compute next fencing token for execution " + execKey, error);
             }
         }
 
