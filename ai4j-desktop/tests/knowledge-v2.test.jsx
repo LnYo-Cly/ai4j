@@ -268,6 +268,27 @@ test("1. KnowledgeV2ApiClient propagates getAuthToken(), blocks localStorage lea
     const remoteCall = captured[captured.length - 1]
     expect(remoteCall.headers.Authorization).toBeUndefined()
     expect(JSON.stringify(remoteCall)).not.toContain("local-device-secret-do-not-leak")
+
+    // F-04: Pre-header AbortError (cancel clicked before HTTP response headers arrive) MUST resolve cleanly as cancelled
+    globalThis.fetch = (_url, init) =>
+      new Promise((_resolve, reject) => {
+        const sig = init?.signal
+        const abortNow = () => {
+          const err = new Error("The operation was aborted.")
+          err.name = "AbortError"
+          reject(err)
+        }
+        if (sig?.aborted) abortNow()
+        else sig?.addEventListener("abort", abortNow, { once: true })
+      })
+
+    const preHeaderCtrl = new AbortController()
+    const pendingStream = kbV2.runAutoTuneStream("kb-arch", { mode: "FAST_RETRIEVAL" }, undefined, preHeaderCtrl.signal)
+    preHeaderCtrl.abort()
+    expect(await pendingStream).toEqual({
+      status: "cancelled",
+      message: "Auto-tune cancelled",
+    })
   } finally {
     globalThis.window = origWindow
     globalThis.fetch = origFetch

@@ -5,7 +5,11 @@ import type { KnowledgeV2ApiClient } from "@/api/knowledgeV2Client"
 import { KnowledgeAutoTuneResults } from "@/components/knowledge/KnowledgeAutoTuneResults"
 import { KnowledgeAutoTuneRunPanel } from "@/components/knowledge/KnowledgeAutoTuneRunPanel"
 import { KnowledgeEvalEditor } from "@/components/knowledge/KnowledgeEvalEditor"
-import { canAutoTuneDataset, resolveAutoTuneApplyPlan } from "@/lib/knowledgeV2Utils"
+import {
+  canAutoTuneDataset,
+  createAutoTuneDatasetGuard,
+  resolveAutoTuneApplyPlan,
+} from "@/lib/knowledgeV2Utils"
 import { cn } from "@/lib/utils"
 import type { DatasetView, RagPipelineProfile } from "@/types/knowledge"
 import type {
@@ -70,11 +74,40 @@ export function KnowledgeAutoTuneDrawer({
   const [progress, setProgress] = useState<AutoTuneProgressEvent | null>(null)
   const [runError, setRunError] = useState<string | null>(null)
   const [cancelledNotice, setCancelledNotice] = useState<string | null>(null)
-  const abortRef = useRef<AbortController | null>(null)
-  const activeRunIdRef = useRef<string | null>(null)
+  const guardRef = useRef(createAutoTuneDatasetGuard(dataset.id))
 
   const [applying, setApplying] = useState(false)
   const [applyError, setApplyError] = useState<string | null>(null)
+
+  const cancelServerRun = useCallback(
+    (targetId: string, runId: string) => {
+      void kbV2Client.cancelAutoTune(targetId, runId).catch(() => {})
+    },
+    [kbV2Client],
+  )
+
+  useEffect(() => {
+    const guard = guardRef.current
+    if (guard.getDatasetId() !== dataset.id) {
+      guard.switchDataset(dataset.id, cancelServerRun)
+      setEvalDataset(null)
+      setEstimate(null)
+      setReport(null)
+      setProgress(null)
+      setRunning(false)
+      setCancelling(false)
+      setRunError(null)
+      setEstimateError(null)
+      setCancelledNotice(null)
+      setApplyError(null)
+      setApplying(false)
+      setEstimateLoading(false)
+      setEvalLoading(false)
+    }
+    return () => {
+      guard.dispose(cancelServerRun)
+    }
+  }, [dataset.id, cancelServerRun])
 
   const loadEstimate = useCallback(
     async (
@@ -84,6 +117,7 @@ export function KnowledgeAutoTuneDrawer({
       nextAutoGen: boolean,
     ) => {
       if (!tunable) return
+      const token = guardRef.current.beginEstimate(targetId)
       setEstimateLoading(true)
       setEstimateError(null)
       try {
@@ -92,11 +126,13 @@ export function KnowledgeAutoTuneDrawer({
           useLlmJudge: nextJudge,
           autoGenerateEvalIfEmpty: nextAutoGen,
         })
+        if (!token.isCurrent()) return
         setEstimate(est)
       } catch (err) {
+        if (!token.isCurrent()) return
         setEstimateError(err instanceof Error ? err.message : String(err))
       } finally {
-        setEstimateLoading(false)
+        if (token.isCurrent()) setEstimateLoading(false)
       }
     },
     [kbV2Client, tunable],
@@ -104,7 +140,7 @@ export function KnowledgeAutoTuneDrawer({
 
   useEffect(() => {
     if (!tunable) return
-    let cancelled = false
+    const token = guardRef.current.beginLoad(dataset.id)
     setEvalLoading(true)
     setRunError(null)
     setCancelledNotice(null)
@@ -115,7 +151,7 @@ export function KnowledgeAutoTuneDrawer({
       kbV2Client.getLastAutoTuneReport(dataset.id),
     ])
       .then(([evRes, lastRes]) => {
-        if (cancelled) return
+        if (!token.isCurrent()) return
         if (evRes.status === "fulfilled" && evRes.value) {
           setEvalDataset(evRes.value)
         } else if (evRes.status === "rejected") {
@@ -129,12 +165,8 @@ export function KnowledgeAutoTuneDrawer({
         }
       })
       .finally(() => {
-        if (!cancelled) setEvalLoading(false)
+        if (token.isCurrent()) setEvalLoading(false)
       })
-
-    return () => {
-      cancelled = true
-    }
   }, [dataset.id, kbV2Client, tunable, initialReport])
 
   useEffect(() => {
@@ -142,20 +174,18 @@ export function KnowledgeAutoTuneDrawer({
     void loadEstimate(dataset.id, mode, useLlmJudge, autoGenerateEvalIfEmpty)
   }, [dataset.id, mode, useLlmJudge, autoGenerateEvalIfEmpty, evalDataset?.updatedAt, loadEstimate, tunable])
 
-  useEffect(() => {
-    return () => {
-      abortRef.current?.abort()
-    }
-  }, [])
-
   const handleSaveEval = async (req: EvalDatasetSaveRequest) => {
-    const saved = await kbV2Client.saveEvalDataset(dataset.id, req)
+    const targetId = dataset.id
+    const saved = await kbV2Client.saveEvalDataset(targetId, req)
+    if (guardRef.current.getDatasetId() !== targetId) return
     setEvalDataset(saved)
     onToast(t("knowledgeV2.autoTune.eval.savedToast", { count: saved.cases.length }))
   }
 
   const handleGenerateEval = async (req: GenerateEvalRequest) => {
-    const res = await kbV2Client.generateEvalDataset(dataset.id, req)
+    const targetId = dataset.id
+    const res = await kbV2Client.generateEvalDataset(targetId, req)
+    if (guardRef.current.getDatasetId() !== targetId) return
     setEvalDataset(res.evalDataset)
     onToast(
       t("knowledgeV2.autoTune.eval.generatedToast", {
@@ -167,18 +197,17 @@ export function KnowledgeAutoTuneDrawer({
 
   const handleStartAutoTune = async () => {
     if (!tunable || running) return
+    const targetId = dataset.id
+    const runHandle = guardRef.current.beginRun(targetId)
     setRunning(true)
     setCancelling(false)
     setRunError(null)
     setCancelledNotice(null)
     setProgress(null)
-    activeRunIdRef.current = null
-    const ctrl = new AbortController()
-    abortRef.current = ctrl
 
     try {
       const outcome = await kbV2Client.runAutoTuneStream(
-        dataset.id,
+        targetId,
         {
           mode,
           useLlmJudge,
@@ -186,11 +215,13 @@ export function KnowledgeAutoTuneDrawer({
           locale: i18n.language,
         },
         (ev) => {
-          if (ev.runId) activeRunIdRef.current = ev.runId
+          if (!runHandle.isCurrent()) return
+          if (ev.runId) runHandle.setRunId(ev.runId)
           setProgress(ev)
         },
-        ctrl.signal,
+        runHandle.signal,
       )
+      if (!runHandle.isCurrent()) return
       if (outcome.status === "completed") {
         setReport(outcome.report)
         setTab("results")
@@ -198,30 +229,27 @@ export function KnowledgeAutoTuneDrawer({
         setCancelledNotice(outcome.message || t("knowledgeV2.autoTune.run.cancelledBanner"))
       }
     } catch (err) {
+      if (!runHandle.isCurrent()) return
       setRunError(err instanceof Error ? err.message : String(err))
     } finally {
-      setRunning(false)
-      setCancelling(false)
-      abortRef.current = null
-      activeRunIdRef.current = null
+      runHandle.clearIfCurrent()
+      if (runHandle.isCurrent()) {
+        setRunning(false)
+        setCancelling(false)
+      }
     }
   }
 
   const handleCancelAutoTune = async () => {
     if (!running || cancelling) return
     setCancelling(true)
-    const runId = activeRunIdRef.current
-    try {
-      if (runId) {
-        await kbV2Client.cancelAutoTune(dataset.id, runId).catch(() => {})
-      }
-    } finally {
-      abortRef.current?.abort()
-    }
+    guardRef.current.abortActiveRun(cancelServerRun)
   }
 
   const handleApplyVariant = async (variant: VariantOutcome | null) => {
     if (!report || applying) return
+    if (report.datasetId && report.datasetId !== dataset.id) return
+    const targetId = dataset.id
     setApplyError(null)
     const plan = resolveAutoTuneApplyPlan(dataset, report, variant)
     if (plan.requiresReindex) {
@@ -231,23 +259,26 @@ export function KnowledgeAutoTuneDrawer({
     }
     setApplying(true)
     try {
-      const resp = await kbV2Client.applyAutoTune(dataset.id, {
+      const resp = await kbV2Client.applyAutoTune(targetId, {
         profile: plan.profile,
         variantName: plan.variantName,
       })
+      if (guardRef.current.getDatasetId() !== targetId) return
       if (resp.reindexRequired) {
         onToast(t("knowledgeV2.autoTune.results.appliedReindexNotice"))
         onRequestShadowReindex(resp.appliedProfile || plan.profile)
         return
       }
       await onRefreshDatasets()
+      if (guardRef.current.getDatasetId() !== targetId) return
       onToast(t("knowledgeV2.autoTune.results.appliedHotToast"))
     } catch (err) {
+      if (guardRef.current.getDatasetId() !== targetId) return
       const msg = err instanceof Error ? err.message : String(err)
       setApplyError(msg)
       onToast(msg)
     } finally {
-      setApplying(false)
+      if (guardRef.current.getDatasetId() === targetId) setApplying(false)
     }
   }
 

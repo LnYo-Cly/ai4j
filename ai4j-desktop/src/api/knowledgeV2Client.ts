@@ -39,6 +39,15 @@ function parseErrorBody(raw: string, status: number): string {
   return trimmed
 }
 
+function isAbortError(err: unknown, signal?: AbortSignal): boolean {
+  if (signal?.aborted) return true
+  return (
+    typeof err === "object" &&
+    err !== null &&
+    (err as { name?: unknown }).name === "AbortError"
+  )
+}
+
 /**
  * Streams `POST /knowledge/datasets/{id}/auto-tune?stream=true` using `buildStreamHeaders`
  * (which exclusively propagates `client.getAuthToken()`, never leaking localStorage device tokens).
@@ -55,30 +64,10 @@ async function readAutoTuneSseStream(
   const path = `/knowledge/datasets/${enc(datasetId)}/auto-tune?stream=true`
   const url = appendWorkspaceQuery(`${baseUrl}${path}`, client.getWorkspace())
 
-  const res = await fetch(url, {
-    method: "POST",
-    headers: buildStreamHeaders(client),
-    body: JSON.stringify(req ?? {}),
-    signal,
-  })
-  if (!res.ok) {
-    const errText = await res.text().catch(() => "")
-    throw new Error(parseErrorBody(errText, res.status))
-  }
-
-  const contentType = (res.headers.get("content-type") || "").toLowerCase()
-  if (!contentType.includes("text/event-stream") || !res.body) {
-    const text = await res.text()
-    const parsed = (text.trim() ? JSON.parse(text) : {}) as AutoTuneReport
-    return { status: "completed", report: parsed }
-  }
-
-  const reader = res.body.getReader()
-  const decoder = new TextDecoder("utf-8")
-  let buffer = ""
   let completedReport: AutoTuneReport | null = null
   let cancelledMsg: string | null = null
   let streamError: string | null = null
+  let reader: ReadableStreamDefaultReader<Uint8Array> | null = null
 
   const processFrame = (frame: string) => {
     let eventName = "message"
@@ -118,6 +107,28 @@ async function readAutoTuneSseStream(
   }
 
   try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: buildStreamHeaders(client),
+      body: JSON.stringify(req ?? {}),
+      signal,
+    })
+    if (!res.ok) {
+      const errText = await res.text().catch(() => "")
+      throw new Error(parseErrorBody(errText, res.status))
+    }
+
+    const contentType = (res.headers.get("content-type") || "").toLowerCase()
+    if (!contentType.includes("text/event-stream") || !res.body) {
+      const text = await res.text()
+      const parsed = (text.trim() ? JSON.parse(text) : {}) as AutoTuneReport
+      return { status: "completed", report: parsed }
+    }
+
+    reader = res.body.getReader()
+    const decoder = new TextDecoder("utf-8")
+    let buffer = ""
+
     while (true) {
       const { value, done } = await reader.read()
       if (done) break
@@ -132,10 +143,10 @@ async function readAutoTuneSseStream(
     }
     if (buffer.trim()) processFrame(buffer)
   } catch (err) {
-    const isAbort =
-      Boolean(signal?.aborted) ||
-      (typeof err === "object" && err !== null && (err as { name?: string }).name === "AbortError")
-    if (isAbort) {
+    if (isAbortError(err, signal)) {
+      if (reader) {
+        void reader.cancel().catch(() => {})
+      }
       return { status: "cancelled", message: "Auto-tune cancelled" }
     }
     throw err
@@ -148,6 +159,9 @@ async function readAutoTuneSseStream(
     return { status: "cancelled", message: cancelledMsg }
   }
   if (!completedReport) {
+    if (signal?.aborted) {
+      return { status: "cancelled", message: "Auto-tune cancelled" }
+    }
     throw new Error("Auto-tune stream ended before returning a comparison report")
   }
   return { status: "completed", report: completedReport }

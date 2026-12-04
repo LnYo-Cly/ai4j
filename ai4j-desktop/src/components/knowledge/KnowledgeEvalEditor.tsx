@@ -5,35 +5,16 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { useImeGuard } from "@/hooks/useImeGuard"
-import { parseCommaList } from "@/lib/knowledgeV2Utils"
+import {
+  draftRowsToEvalCases,
+  type EvalDraftCaseRow,
+  toEvalDraftRows,
+} from "@/lib/knowledgeV2Utils"
 import type {
-  EvalCaseItem,
   EvalDatasetRecord,
   EvalDatasetSaveRequest,
   GenerateEvalRequest,
 } from "@/types/knowledgeV2"
-
-interface DraftCaseRow {
-  localKey: string
-  caseId?: string
-  query: string
-  referenceAnswer: string
-  expectedDocIdsText: string
-  mustContainText: string
-  difficulty: string
-}
-
-function toDraftRows(cases: EvalCaseItem[] | undefined): DraftCaseRow[] {
-  return (cases || []).map((c, idx) => ({
-    localKey: c.caseId || `row-${idx}`,
-    caseId: c.caseId,
-    query: c.query || "",
-    referenceAnswer: c.referenceAnswer || "",
-    expectedDocIdsText: (c.expectedDocIds || []).join(", "),
-    mustContainText: (c.mustContain || []).join(", "),
-    difficulty: c.difficulty || "medium",
-  }))
-}
 
 export interface KnowledgeEvalEditorProps {
   datasetId: string
@@ -55,7 +36,7 @@ export function KnowledgeEvalEditor({
   const { t } = useTranslation()
   const ime = useImeGuard()
 
-  const [rows, setRows] = useState<DraftCaseRow[]>(() => toDraftRows(evalDataset?.cases))
+  const [rows, setRows] = useState<EvalDraftCaseRow[]>(() => toEvalDraftRows(evalDataset?.cases))
   const [dirty, setDirty] = useState(false)
   const [maxCases, setMaxCases] = useState(6)
   const [overwrite, setOverwrite] = useState(false)
@@ -64,12 +45,12 @@ export function KnowledgeEvalEditor({
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
   useEffect(() => {
-    setRows(toDraftRows(evalDataset?.cases))
+    setRows(toEvalDraftRows(evalDataset?.cases))
     setDirty(false)
     setErrorMsg(null)
-  }, [datasetId, evalDataset?.updatedAt, evalDataset?.cases.length])
+  }, [datasetId, evalDataset])
 
-  const updateRow = (localKey: string, patch: Partial<DraftCaseRow>) => {
+  const updateRow = (localKey: string, patch: Partial<EvalDraftCaseRow>) => {
     setRows((prev) => prev.map((r) => (r.localKey === localKey ? { ...r, ...patch } : r)))
     setDirty(true)
     setErrorMsg(null)
@@ -103,17 +84,7 @@ export function KnowledgeEvalEditor({
     setSaving(true)
     setErrorMsg(null)
     try {
-      const cases: EvalCaseItem[] = rows
-        .filter((r) => r.query.trim().length > 0)
-        .map((r) => ({
-          caseId: r.caseId,
-          query: r.query.trim(),
-          dataset: datasetId,
-          referenceAnswer: r.referenceAnswer.trim() || undefined,
-          expectedDocIds: parseCommaList(r.expectedDocIdsText),
-          mustContain: parseCommaList(r.mustContainText),
-          difficulty: r.difficulty || "medium",
-        }))
+      const cases = draftRowsToEvalCases(rows, datasetId)
       await onSave({
         name: evalDataset?.name,
         version: evalDataset?.version || "1.0",

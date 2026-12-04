@@ -89,6 +89,7 @@ export function KnowledgeRightDrawerHost({
         />
       ) : rightDrawer === "autotune" && activeDataset && kbV2Client && canAutoTuneDataset(activeDataset) ? (
         <KnowledgeAutoTuneDrawer
+          key={activeDataset.id}
           width={width}
           dataset={activeDataset}
           kbV2Client={kbV2Client}

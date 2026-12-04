@@ -21,6 +21,8 @@ import {
 import { Input } from "@/components/ui/input"
 import { useImeGuard } from "@/hooks/useImeGuard"
 import {
+  applyDistillEntitiesDrafts,
+  buildDistillEntitiesDraftMap,
   chatTurnsToDistillTurns,
   filterSelectedDistillCandidates,
   filterWritableDatasets,
@@ -90,6 +92,11 @@ export function KnowledgeDistillBody({
   const [candidates, setCandidates] = useState<DistillCandidateView[]>(() =>
     initialPreview ? prepareDistillCandidatesForApproval(initialPreview.candidates) : [],
   )
+  const [entitiesDrafts, setEntitiesDrafts] = useState<Record<string, string>>(() =>
+    buildDistillEntitiesDraftMap(
+      initialPreview ? prepareDistillCandidatesForApproval(initialPreview.candidates) : [],
+    ),
+  )
   const [commitBanner, setCommitBanner] = useState<string | null>(null)
 
   useEffect(() => {
@@ -134,7 +141,9 @@ export function KnowledgeDistillBody({
         analyzedTurnCount: resp.analyzedTurnCount,
         datasetName: resp.datasetName,
       })
-      setCandidates(prepareDistillCandidatesForApproval(resp.candidates || []))
+      const prepared = prepareDistillCandidatesForApproval(resp.candidates || [])
+      setCandidates(prepared)
+      setEntitiesDrafts(buildDistillEntitiesDraftMap(prepared))
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err))
     } finally {
@@ -143,7 +152,10 @@ export function KnowledgeDistillBody({
   }
 
   const handleCommit = async () => {
-    if (!targetDatasetId || selectedCandidates.length === 0 || committing) return
+    const resolvedSelected = filterSelectedDistillCandidates(
+      applyDistillEntitiesDrafts(candidates, entitiesDrafts),
+    )
+    if (!targetDatasetId || resolvedSelected.length === 0 || committing) return
     setCommitting(true)
     setErrorMsg(null)
     try {
@@ -151,12 +163,12 @@ export function KnowledgeDistillBody({
         datasetId: targetDatasetId,
         sourceSessionId: sessionId || undefined,
         approvedBy: "user",
-        candidates: selectedCandidates,
+        candidates: resolvedSelected,
       })
       setCommitBanner(
         t("knowledgeV2.distill.commitDoneBanner", {
           committed: res.committedCount,
-          skipped: Math.max(0, candidates.length - selectedCandidates.length + (res.skippedCount || 0)),
+          skipped: Math.max(0, candidates.length - resolvedSelected.length + (res.skippedCount || 0)),
         }),
       )
       await onCommitted(res, activeDatasetName)
@@ -190,7 +202,14 @@ export function KnowledgeDistillBody({
               data-testid="distill-dataset-select"
               disabled={extracting || committing}
               value={targetDatasetId}
-              onChange={(e) => setTargetDatasetId(e.target.value)}
+              onChange={(e) => {
+                setTargetDatasetId(e.target.value)
+                setCandidates([])
+                setEntitiesDrafts({})
+                setPreviewMeta(null)
+                setCommitBanner(null)
+                setErrorMsg(null)
+              }}
               className="h-8 w-full rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2 text-[12px] text-[var(--ai4j-text-primary)]"
             >
               {writableDatasets.map((ds) => (
@@ -447,13 +466,21 @@ export function KnowledgeDistillBody({
                     {t("knowledgeV2.distill.fieldEntities")}
                   </label>
                   <Input
+                    data-testid={`distill-entities-${cand.candidateId}`}
                     disabled={committing}
-                    value={(cand.applicabilityEntities || []).join(", ")}
-                    onChange={(e) =>
-                      updateCandidate(cand.candidateId, {
-                        applicabilityEntities: parseCommaList(e.target.value),
-                      })
-                    }
+                    value={entitiesDrafts[cand.candidateId] ?? (cand.applicabilityEntities || []).join(", ")}
+                    onChange={(e) => {
+                      const raw = e.target.value
+                      setEntitiesDrafts((prev) => ({ ...prev, [cand.candidateId]: raw }))
+                      setErrorMsg(null)
+                    }}
+                    onBlur={() => {
+                      const raw = entitiesDrafts[cand.candidateId]
+                      if (raw === undefined) return
+                      const parsed = parseCommaList(raw)
+                      updateCandidate(cand.candidateId, { applicabilityEntities: parsed })
+                      setEntitiesDrafts((prev) => ({ ...prev, [cand.candidateId]: parsed.join(", ") }))
+                    }}
                     {...ime.compositionProps}
                     className="h-7 text-[11.5px]"
                   />

@@ -4,6 +4,7 @@ import type {
   AutoTuneReport,
   DistillCandidateView,
   DistillConversationTurn,
+  EvalCaseItem,
   VariantOutcome,
 } from "../types/knowledgeV2"
 import { canMutateDataset, profileRequiresReindex } from "./knowledgeUtils"
@@ -193,4 +194,199 @@ export function parseCommaList(raw: string): string[] {
     .split(/[,，\n]+/)
     .map((s) => s.trim())
     .filter(Boolean)
+}
+
+export interface EvalDraftCaseRow {
+  localKey: string
+  caseId?: string
+  query: string
+  referenceAnswer: string
+  expectedDocIdsText: string
+  mustContainText: string
+  difficulty: string
+  originalCase?: EvalCaseItem
+}
+
+/**
+ * Converts backend EvalCase items into editable raw-string draft rows while preserving
+ * the full original EvalCase payload so non-UI ground-truth fields are never dropped.
+ */
+export function toEvalDraftRows(cases: EvalCaseItem[] | undefined): EvalDraftCaseRow[] {
+  return (cases || []).map((c, idx) => ({
+    localKey: c.caseId || `row-${idx}`,
+    caseId: c.caseId,
+    query: c.query || "",
+    referenceAnswer: c.referenceAnswer || "",
+    expectedDocIdsText: (c.expectedDocIds || []).join(", "),
+    mustContainText: (c.mustContain || []).join(", "),
+    difficulty: c.difficulty || "medium",
+    originalCase: { ...c },
+  }))
+}
+
+/**
+ * Serializes draft rows back to EvalCaseItem[] for PUT /eval-dataset while preserving
+ * expectedChunkIds, targetEntities, mustNotContain, tags, metadata, and any extra fields.
+ */
+export function draftRowsToEvalCases(
+  rows: EvalDraftCaseRow[],
+  datasetId: string,
+): EvalCaseItem[] {
+  return rows
+    .filter((r) => r.query.trim().length > 0)
+    .map((r) => ({
+      ...(r.originalCase || {}),
+      caseId: r.caseId ?? r.originalCase?.caseId,
+      query: r.query.trim(),
+      dataset: datasetId,
+      referenceAnswer: r.referenceAnswer.trim() || undefined,
+      expectedDocIds: parseCommaList(r.expectedDocIdsText),
+      mustContain: parseCommaList(r.mustContainText),
+      difficulty: r.difficulty || "medium",
+    }))
+}
+
+/**
+ * Builds a raw-string draft map for candidate applicabilityEntities so typing commas,
+ * Chinese commas, and spaces inside multi-word entities is never stripped mid-edit.
+ */
+export function buildDistillEntitiesDraftMap(
+  candidates: DistillCandidateView[],
+): Record<string, string> {
+  const drafts: Record<string, string> = {}
+  for (const c of candidates) {
+    drafts[c.candidateId] = (c.applicabilityEntities || []).join(", ")
+  }
+  return drafts
+}
+
+/**
+ * Applies raw entities draft strings onto candidate DTOs right before blur/commit.
+ */
+export function applyDistillEntitiesDrafts(
+  candidates: DistillCandidateView[],
+  drafts: Record<string, string>,
+): DistillCandidateView[] {
+  return candidates.map((c) => {
+    if (!(c.candidateId in drafts)) return c
+    return {
+      ...c,
+      applicabilityEntities: parseCommaList(drafts[c.candidateId] ?? ""),
+    }
+  })
+}
+
+export interface AutoTuneRequestToken {
+  readonly seq: number
+  readonly datasetId: string
+  isCurrent: () => boolean
+}
+
+export interface AutoTuneRunHandle extends AutoTuneRequestToken {
+  readonly signal: AbortSignal
+  setRunId: (runId: string) => void
+  clearIfCurrent: () => void
+}
+
+export interface AutoTuneDatasetGuard {
+  getDatasetId: () => string
+  beginLoad: (datasetId: string) => AutoTuneRequestToken
+  beginEstimate: (datasetId: string) => AutoTuneRequestToken
+  beginRun: (datasetId: string) => AutoTuneRunHandle
+  abortActiveRun: (onCancelServerRun?: (datasetId: string, runId: string) => void) => void
+  switchDataset: (
+    nextDatasetId: string,
+    onCancelServerRun?: (prevDatasetId: string, runId: string) => void,
+  ) => void
+  dispose: (onCancelServerRun?: (datasetId: string, runId: string) => void) => void
+}
+
+/**
+ * Isolates per-dataset async requests and SSE streams inside KnowledgeAutoTuneDrawer:
+ * enforces monotonic sequence guards and aborts/cancels stale runs on dataset switch or unmount.
+ */
+export function createAutoTuneDatasetGuard(initialDatasetId: string): AutoTuneDatasetGuard {
+  let activeDatasetId = initialDatasetId
+  let loadSeq = 0
+  let estimateSeq = 0
+  let runSeq = 0
+  let activeController: AbortController | null = null
+  let activeRunId: string | null = null
+  let activeRunDatasetId: string | null = null
+
+  const abortActiveRun = (onCancelServerRun?: (datasetId: string, runId: string) => void) => {
+    const runId = activeRunId
+    const runDatasetId = activeRunDatasetId || activeDatasetId
+    const ctrl = activeController
+    activeRunId = null
+    activeRunDatasetId = null
+    activeController = null
+    if (runId && onCancelServerRun) {
+      onCancelServerRun(runDatasetId, runId)
+    }
+    ctrl?.abort()
+  }
+
+  return {
+    getDatasetId: () => activeDatasetId,
+    beginLoad(datasetId: string): AutoTuneRequestToken {
+      const seq = ++loadSeq
+      return {
+        seq,
+        datasetId,
+        isCurrent: () => seq === loadSeq && activeDatasetId === datasetId,
+      }
+    },
+    beginEstimate(datasetId: string): AutoTuneRequestToken {
+      const seq = ++estimateSeq
+      return {
+        seq,
+        datasetId,
+        isCurrent: () => seq === estimateSeq && activeDatasetId === datasetId,
+      }
+    },
+    beginRun(datasetId: string): AutoTuneRunHandle {
+      abortActiveRun()
+      const seq = ++runSeq
+      const ctrl = new AbortController()
+      activeController = ctrl
+      activeRunDatasetId = datasetId
+      activeRunId = null
+      return {
+        seq,
+        datasetId,
+        signal: ctrl.signal,
+        isCurrent: () => seq === runSeq && activeDatasetId === datasetId,
+        setRunId(runId: string) {
+          if (seq === runSeq && activeDatasetId === datasetId) {
+            activeRunId = runId
+          }
+        },
+        clearIfCurrent() {
+          if (seq === runSeq && activeController === ctrl) {
+            activeController = null
+            activeRunId = null
+            activeRunDatasetId = null
+          }
+        },
+      }
+    },
+    abortActiveRun,
+    switchDataset(
+      nextDatasetId: string,
+      onCancelServerRun?: (prevDatasetId: string, runId: string) => void,
+    ) {
+      abortActiveRun(onCancelServerRun)
+      loadSeq += 1
+      estimateSeq += 1
+      runSeq += 1
+      activeDatasetId = nextDatasetId
+    },
+    dispose(onCancelServerRun?: (datasetId: string, runId: string) => void) {
+      abortActiveRun(onCancelServerRun)
+      loadSeq += 1
+      estimateSeq += 1
+      runSeq += 1
+    },
+  }
 }
