@@ -18,6 +18,10 @@ import {
   resolveDatasetByRef,
   type KbProgressState,
 } from "./kbFormat.js"
+import {
+  executeKbV2Command, parseKbV2Subcommand,
+  type KbV2CommandExtras, type KbV2CommandPayload, type ParsedKbV2Command,
+} from "./kbV2Commands.js"
 
 export {
   formatInlineProgressBar,
@@ -40,7 +44,7 @@ export type ParsedKbCommand =
   | { kind: "search"; query: string; datasetRef?: string; topK?: number }
   | { kind: "status" }
   | { kind: "help" }
-  | { kind: "error"; message: string }
+  | ParsedKbV2Command
 
 export interface KbCommandResult {
   ok: boolean
@@ -51,6 +55,7 @@ export interface KbCommandResult {
   mount?: KnowledgeSessionMount
   datasets?: KnowledgeDatasetView[]
   lines?: string[]
+  v2?: KbV2CommandPayload
 }
 
 export interface KbCommandContext {
@@ -60,6 +65,7 @@ export interface KbCommandContext {
   datasets: KnowledgeDatasetView[]
   mount: KnowledgeSessionMount
   onProgress?: (state: KbProgressState | null) => void
+  v2?: KbV2CommandExtras
 }
 
 const VALID_PRESETS = new Set(["AUTO_ROUTING", "TECH_DOC", "TABULAR_DATA", "MULTIMODAL_DOC"])
@@ -204,9 +210,12 @@ export function parseKbCommand(raw: string): ParsedKbCommand | null {
     return { kind: "search", query, datasetRef, topK }
   }
 
+  const v2Parsed = parseKbV2Subcommand(sub, args)
+  if (v2Parsed) return v2Parsed
+
   return {
     kind: "error",
-    message: `Unknown /kb subcommand "${sub}". Supported: /kb [use|off|add|sync|search|status]`,
+    message: `Unknown /kb subcommand "${sub}". Supported: /kb [use|off|add|sync|search|tune|distill|mcp|status]`,
   }
 }
 
@@ -273,12 +282,17 @@ export async function executeKbCommand(
     return {
       ok: true,
       message:
-        "KB commands: /kb · /kb use <dataset> · /kb off [dataset] · /kb add <path> [--dataset <id>] [--preset <name>] · /kb sync [dataset] · /kb search <query> · /kb status",
+        "KB commands: /kb · /kb use <ds> · /kb off [ds] · /kb add <path> · /kb sync [ds] · /kb search <q> · /kb tune [ds] [--deep] · /kb distill [--last N] · /kb mcp [--copy ...] · /kb status",
     }
   }
 
   const datasets = await ctx.client.listDatasets().catch(() => ctx.datasets)
   const activeMount = await resolveActiveSessionMount(ctx)
+
+  if (parsed.kind === "tune" || parsed.kind === "distill" || parsed.kind === "mcp") {
+    if (!ctx.v2?.v2Client) return { ok: false, message: "Knowledge V2 service is unavailable in current context." }
+    return executeKbV2Command(parsed, { ...ctx.v2, workspacePath: ctx.workspacePath, sessionId: ctx.sessionId, datasets, mount: activeMount })
+  }
 
   if (parsed.kind === "use") {
     const resolvedIds: string[] = [...activeMount.mountedDatasetIds]

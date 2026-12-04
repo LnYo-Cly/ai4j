@@ -74,6 +74,7 @@ import {
 } from "./utils/sessionHelpers.js"
 import { JobsAndSettingsModal, type BackgroundJobRow } from "./components/JobsAndSettingsModal.js"
 import { KnowledgeModal } from "./components/KnowledgeModal.js"
+import { KnowledgeV2Modals } from "./components/KnowledgeMcpModal.js"
 import { TrajectoryModal } from "./components/TrajectoryModal.js"
 import {
   INITIAL_FILES,
@@ -85,6 +86,7 @@ import {
   type ToolCallItem,
 } from "./data/demoSession.js"
 import { createTuiKnowledgeController } from "./lib/kbState.js"
+import type { KnowledgeV2ApiClient } from "./lib/kbV2Client.js"
 import { createTuiAppearanceController } from "./theme/appearanceState.js"
 import { buildSyntaxStyle } from "./theme/themes.js"
 import { copyTextToClipboard, getLatestAssistantText, type CopyClipboardResult } from "./utils/clipboard.js"
@@ -98,6 +100,7 @@ function nowHHMM(): string {
 
 export interface AppProps {
   client?: Ai4jBackendClient
+  knowledgeV2Client?: KnowledgeV2ApiClient
   demoMode?: boolean
   initialWorkspaceName?: string
   initialCenterProfile?: TuiCenterProfile
@@ -249,8 +252,11 @@ export function App(props: AppProps = {}) {
   const appearanceCtrl = createTuiAppearanceController({ client: props.client, showToast })
   const kbCtrl = createTuiKnowledgeController({
     client: props.client,
+    v2Client: props.knowledgeV2Client,
     workspacePath,
     sessionId: currentSessionId,
+    turns,
+    onCopyClipboard: props.onCopyClipboard,
     setTurns,
     showToast,
     setLastNotice,
@@ -269,7 +275,7 @@ export function App(props: AppProps = {}) {
     pluginModalOpen() ||
     trajectoryModalOpen() ||
     harnessModalOpen() ||
-    kbCtrl.modalOpen() ||
+    kbCtrl.anyModalOpen() ||
     centerDualPaneOpen() ||
     jobsSettingsModalOpen() ||
     providerModalOpen() ||
@@ -1840,7 +1846,7 @@ export function App(props: AppProps = {}) {
       pluginModalOpen() ||
       trajectoryModalOpen() ||
       harnessModalOpen() ||
-      kbCtrl.modalOpen() ||
+      kbCtrl.anyModalOpen() ||
       centerDualPaneOpen() ||
       jobsSettingsModalOpen() ||
       rewindModalOpen() ||
@@ -2396,6 +2402,7 @@ export function App(props: AppProps = {}) {
         }}
         onClose={() => kbCtrl.closeModal()}
       />
+      <KnowledgeV2Modals theme={theme()} v2={kbCtrl.v2} />
 
       <HarnessCenterDualPane
         open={centerDualPaneOpen()}

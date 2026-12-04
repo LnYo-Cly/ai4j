@@ -13,6 +13,7 @@ import type { Ai4jBackendClient } from "../client/types.js"
 import type { KnowledgeModalInitialSearch } from "../components/KnowledgeModal.js"
 import type { ToastLevel } from "../components/ToastOverlay.js"
 import type { ChatTurn } from "../data/demoSession.js"
+import type { CopyClipboardResult } from "../utils/clipboard.js"
 import {
   executeKbCommand,
   formatTopBarKbBadge,
@@ -23,6 +24,8 @@ import {
   type KbProgressState,
 } from "./kbCommands.js"
 import { createDemoKnowledgeClient } from "./kbDemoClient.js"
+import type { KnowledgeV2ApiClient } from "./kbV2Client.js"
+import { createTuiKnowledgeV2Controller } from "./kbV2State.js"
 
 export { createDemoKnowledgeClient }
 
@@ -114,8 +117,11 @@ function emptyMountFor(sessionKey: string): KnowledgeSessionMount {
 
 export interface CreateKnowledgeControllerDeps {
   client?: Ai4jBackendClient
+  v2Client?: KnowledgeV2ApiClient
   workspacePath: Accessor<string>
   sessionId: Accessor<string | null>
+  turns?: Accessor<ChatTurn[]>
+  onCopyClipboard?: (text: string) => Promise<CopyClipboardResult>
   setTurns: Setter<ChatTurn[]>
   showToast: (text: string, level?: ToastLevel, durationMs?: number) => void
   setLastNotice: (notice: string) => void
@@ -320,6 +326,45 @@ export function createTuiKnowledgeController(deps: CreateKnowledgeControllerDeps
     return api.listDocuments(datasetId)
   }
 
+  const reindexDataset = async (datasetId: string): Promise<void> => {
+    const api = getApi()
+    if (!api) throw new Error("Knowledge service unavailable")
+    const ds = datasets().find((d) => d.id === datasetId)
+    const label = ds?.name ?? datasetId
+    setProgress({ operation: "reindex", datasetLabel: label, stage: "reindexing", current: 0, total: 1 })
+    try {
+      await api.reindexDataset(datasetId, (ev: KnowledgeProgressEvent) => {
+        setProgress({
+          operation: ev.operation || "reindex",
+          datasetLabel: label,
+          stage: ev.stage || "reindexing",
+          current: ev.current ?? 0,
+          total: ev.total ?? 0,
+          item: ev.currentItem ?? undefined,
+          message: ev.message ?? undefined,
+        })
+      })
+      await refresh()
+    } finally {
+      setProgress(null)
+    }
+  }
+
+  const v2 = createTuiKnowledgeV2Controller({
+    getKbApi: getApi,
+    v2ClientOverride: deps.v2Client,
+    datasets,
+    workspacePath: deps.workspacePath,
+    sessionId: deps.sessionId,
+    refreshDatasets: refresh,
+    reindexDataset,
+    onCopyClipboard: deps.onCopyClipboard,
+    showToast: deps.showToast,
+    setLastNotice: deps.setLastNotice,
+  })
+
+  const anyModalOpen = () => modalOpen() || v2.anyModalOpen()
+
   const handleKbCommand = (raw: string): boolean => {
     if (!isKbCommand(raw)) return false
     const parsed = parseKbCommand(raw)
@@ -341,6 +386,11 @@ export function createTuiKnowledgeController(deps: CreateKnowledgeControllerDeps
       datasets: datasets(),
       mount: mount(),
       onProgress: setProgress,
+      v2: {
+        v2Client: v2.getV2Client(),
+        turns: deps.turns?.() ?? [],
+        onCopyClipboard: deps.onCopyClipboard,
+      },
     })
       .then((res) => {
         if (res.datasets) setDatasets(res.datasets)
@@ -353,6 +403,9 @@ export function createTuiKnowledgeController(deps: CreateKnowledgeControllerDeps
               ? { query: res.searchQuery, response: res.searchResponse }
               : null,
           )
+        }
+        if (res.v2) {
+          v2.handleV2CommandPayload(res.v2)
         }
       })
       .catch((err) => {
@@ -405,9 +458,11 @@ export function createTuiKnowledgeController(deps: CreateKnowledgeControllerDeps
     datasets,
     mount,
     modalOpen,
+    anyModalOpen,
     modalInitialSearch,
     progress,
     topBarBadge,
+    v2,
     refresh,
     openModal,
     closeModal,

@@ -583,7 +583,7 @@ export function KnowledgeModal(props: KnowledgeModalProps) {
           <text fg={props.theme.textDim}>
             {searchMode()
               ? "Tab input/results · j/k hit · Enter insert citation · Esc browse"
-              : "j/k nav · Space mount · r sync · / search · m mode · Esc close"}
+              : "j/k nav · Space mount · r sync · / search · m mode · /kb tune|distill|mcp · Esc close"}
           </text>
           <text fg={props.theme.textDim}>/kb</text>
         </box>

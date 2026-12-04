@@ -243,6 +243,8 @@ export interface KnowledgeApiClient {
     mountedDatasetIds: string[],
     retrievalMode?: SessionRetrievalMode,
   ): Promise<KnowledgeSessionMount>
+  getHttpConnection?(): KnowledgeHttpConnection | null
+  getFetchImpl?(): typeof fetch
 }
 
 export interface KnowledgeHttpConnection {
@@ -343,6 +345,14 @@ export class HttpKnowledgeClient implements KnowledgeApiClient {
   constructor(options: HttpKnowledgeClientOptions) {
     this.getConnection = options.getConnection
     this.fetchImpl = options.fetchImpl ?? fetch
+  }
+
+  getHttpConnection(): KnowledgeHttpConnection | null {
+    return this.getConnection()
+  }
+
+  getFetchImpl(): typeof fetch {
+    return this.fetchImpl
   }
 
   private requireConnection(): KnowledgeHttpConnection {
