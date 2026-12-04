@@ -23,6 +23,7 @@ import io.github.lnyocly.ai4j.rag.TextRedactor;
 import io.github.lnyocly.ai4j.service.IChatService;
 import io.github.lnyocly.ai4j.service.IEmbeddingService;
 import io.github.lnyocly.ai4j.vector.store.VectorDeleteRequest;
+import io.github.lnyocly.ai4j.vector.store.VectorExistsRequest;
 import io.github.lnyocly.ai4j.vector.store.VectorRecord;
 import io.github.lnyocly.ai4j.vector.store.VectorSearchRequest;
 import io.github.lnyocly.ai4j.vector.store.VectorSearchResult;
@@ -795,6 +796,155 @@ public class EnterpriseIngestionPipelineTest {
         // Pipeline persisted the asset even though visionProcessor had no mediaAssetStore configured
         Assert.assertNotNull(mediaStore.load("chart-01"));
         Assert.assertEquals("/api/rag/assets/chart-01", result.getChunks().get(0).getMediaRefs().get(0).getUrl());
+    }
+
+    @Test
+    public void pipelineShouldScopeMediaDeletionByDatasetAndPreserveExistingDataOnFailedReplace() throws Exception {
+        InMemoryMediaAssetStore memStore = new InMemoryMediaAssetStore();
+        Path tempDir = Files.createTempDirectory("ai4j-media-ds-");
+        LocalFileMediaAssetStore fileStore = new LocalFileMediaAssetStore(tempDir);
+
+        // 1. Dataset-scoped media deletion must never touch another dataset sharing the same documentId
+        for (MediaAssetStore store : Arrays.<MediaAssetStore>asList(memStore, fileStore)) {
+            store.save(MediaAsset.builder()
+                    .assetId("asset-ds-a")
+                    .dataset("ds-a")
+                    .documentId("shared-doc")
+                    .mimeType("image/png")
+                    .bytes(new byte[]{1, 2})
+                    .build());
+            store.save(MediaAsset.builder()
+                    .assetId("asset-ds-b")
+                    .dataset("ds-b")
+                    .documentId("shared-doc")
+                    .mimeType("image/png")
+                    .bytes(new byte[]{3, 4})
+                    .build());
+            Assert.assertTrue(store.deleteByDocument("ds-a", "shared-doc"));
+            Assert.assertNull("ds-a asset should be deleted", store.load("asset-ds-a"));
+            Assert.assertNotNull("ds-b asset with same documentId must remain untouched", store.load("asset-ds-b"));
+        }
+
+        // 2. End-to-end IngestionPipeline.deleteDocument scopes media asset deletion by dataset
+        final AtomicBoolean failVectorUpsert = new AtomicBoolean(false);
+        final InMemoryVectorStore delegateVectorStore = new InMemoryVectorStore();
+        VectorStore toggleableVectorStore = new VectorStore() {
+            @Override
+            public int upsert(VectorUpsertRequest request) throws Exception {
+                if (failVectorUpsert.get()) {
+                    throw new IOException("Vector store outage during upsert");
+                }
+                return delegateVectorStore.upsert(request);
+            }
+
+            @Override
+            public List<VectorSearchResult> search(VectorSearchRequest request) throws Exception {
+                return delegateVectorStore.search(request);
+            }
+
+            @Override
+            public boolean delete(VectorDeleteRequest request) throws Exception {
+                return delegateVectorStore.delete(request);
+            }
+
+            @Override
+            public boolean exists(VectorExistsRequest request) throws Exception {
+                return delegateVectorStore.exists(request);
+            }
+
+            @Override
+            public VectorStoreCapabilities capabilities() {
+                return delegateVectorStore.capabilities();
+            }
+        };
+
+        InMemoryLexicalStore lexicalStore = new InMemoryLexicalStore();
+        InMemoryDocumentChunkStore chunkStore = new InMemoryDocumentChunkStore();
+        InMemoryMediaAssetStore pipelineMediaStore = new InMemoryMediaAssetStore();
+        RecordingEmbeddingService embeddingService = new RecordingEmbeddingService();
+
+        DocumentLoader assetLoader = new DocumentLoader() {
+            @Override
+            public boolean supports(IngestionSource source) {
+                return source != null && source.getName() != null && source.getName().startsWith("with-asset:");
+            }
+
+            @Override
+            public LoadedDocument load(IngestionSource source) {
+                String assetId = source.getName().substring("with-asset:".length());
+                return LoadedDocument.builder()
+                        .content("Document body referencing " + assetId)
+                        .assets(Collections.singletonList(MediaAsset.builder()
+                                .assetId(assetId)
+                                .mimeType("image/png")
+                                .bytes(new byte[]{7, 8, 9})
+                                .originalRef("images/" + assetId + ".png")
+                                .build()))
+                        .build();
+            }
+        };
+
+        IngestionPipeline pipeline = IngestionPipeline.builder()
+                .embeddingService(embeddingService)
+                .vectorStore(toggleableVectorStore)
+                .lexicalIndexStore(lexicalStore)
+                .documentChunkStore(chunkStore)
+                .mediaAssetStore(pipelineMediaStore)
+                .defaultEmbeddingModel("embed-v1")
+                .addDocumentLoader(assetLoader)
+                .addDocumentLoader(new TextDocumentLoader())
+                .defaultChunker(new RecursiveTextChunker(500, 0))
+                .build();
+
+        pipeline.ingest(IngestionRequest.builder()
+                .dataset("tenant-a")
+                .document(RagDocument.builder().documentId("doc-shared").build())
+                .source(IngestionSource.builder().name("with-asset:img-a-v1").build())
+                .build());
+        pipeline.ingest(IngestionRequest.builder()
+                .dataset("tenant-b")
+                .document(RagDocument.builder().documentId("doc-shared").build())
+                .source(IngestionSource.builder().name("with-asset:img-b-v1").build())
+                .build());
+
+        // 3. Failed replaceExisting=true MUST preserve old index records and old media assets, and clean up newly persisted media
+        failVectorUpsert.set(true);
+        try {
+            pipeline.reindex(IngestionRequest.builder()
+                    .dataset("tenant-a")
+                    .document(RagDocument.builder().documentId("doc-shared").build())
+                    .source(IngestionSource.builder().name("with-asset:img-a-v2-failed").build())
+                    .build());
+            Assert.fail("Expected vectorStore.upsert outage to propagate");
+        } catch (IOException expected) {
+            Assert.assertEquals("Vector store outage during upsert", expected.getMessage());
+        } finally {
+            failVectorUpsert.set(false);
+        }
+
+        // Old records in vector, lexical, chunk, and media stores MUST still be intact!
+        Assert.assertEquals(1, delegateVectorStore.search(VectorSearchRequest.builder()
+                .dataset("tenant-a").vector(Arrays.asList(1.0f, 1.0f)).topK(10).build()).size());
+        Assert.assertEquals(1, chunkStore.listByDocument("tenant-a", "doc-shared").size());
+        Assert.assertTrue(chunkStore.listByDocument("tenant-a", "doc-shared").get(0).getContent().contains("img-a-v1"));
+        Assert.assertNotNull("Original media asset must survive failed reindex", pipelineMediaStore.load("img-a-v1"));
+        Assert.assertNull("Newly persisted media asset from failed reindex must be rolled back",
+                pipelineMediaStore.load("img-a-v2-failed"));
+
+        // 4. Successful replaceExisting=true replaces content and cleans up stale old media asset
+        pipeline.reindex(IngestionRequest.builder()
+                .dataset("tenant-a")
+                .document(RagDocument.builder().documentId("doc-shared").build())
+                .source(IngestionSource.builder().name("with-asset:img-a-v2").build())
+                .build());
+        Assert.assertNull("Stale media asset should be removed after successful reindex", pipelineMediaStore.load("img-a-v1"));
+        Assert.assertNotNull(pipelineMediaStore.load("img-a-v2"));
+        Assert.assertNotNull("tenant-b asset must be unaffected by tenant-a reindex", pipelineMediaStore.load("img-b-v1"));
+
+        // 5. deleteDocument on tenant-a must not delete tenant-b's media asset with same documentId
+        Assert.assertTrue(pipeline.deleteDocument("tenant-a", "doc-shared"));
+        Assert.assertNull(pipelineMediaStore.load("img-a-v2"));
+        Assert.assertNotNull("tenant-b media asset must survive tenant-a deleteDocument", pipelineMediaStore.load("img-b-v1"));
     }
 
     private static byte[] buildMinerUZip(String markdown, String contentList, String imgName, byte[] imgBytes) throws IOException {

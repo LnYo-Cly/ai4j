@@ -555,7 +555,7 @@ public class RagPipeline {
                 if (ChatMessageType.SYSTEM.getRole().equalsIgnoreCase(item.getRole())) {
                     continue;
                 }
-                messages.add(item.toChatMessage());
+                messages.add(RagHistoryRedactor.redactItem(item, textRedactor).toChatMessage());
             }
         }
 
@@ -656,11 +656,9 @@ public class RagPipeline {
             }
         }
         return query.toBuilder()
-                .query(redactedQueryText)
-                .dataset(dataset)
-                .embeddingModel(embeddingModel)
-                .confidenceThreshold(confidenceThreshold)
-                .entityHints(entityHints)
+                .query(redactedQueryText).history(RagHistoryRedactor.redactHistory(query.getHistory(), textRedactor))
+                .dataset(dataset).embeddingModel(embeddingModel)
+                .confidenceThreshold(confidenceThreshold).entityHints(entityHints)
                 .build();
     }
 

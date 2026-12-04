@@ -5,6 +5,7 @@ import io.github.lnyocly.ai4j.config.ElasticsearchConfig;
 import io.github.lnyocly.ai4j.config.MilvusConfig;
 import io.github.lnyocly.ai4j.config.PgVectorConfig;
 import io.github.lnyocly.ai4j.config.QdrantConfig;
+import io.github.lnyocly.ai4j.config.RedisVectorConfig;
 import io.github.lnyocly.ai4j.service.Configuration;
 import io.github.lnyocly.ai4j.vector.pinecone.PineconeDelete;
 import io.github.lnyocly.ai4j.vector.pinecone.PineconeQuery;
@@ -16,6 +17,7 @@ import io.github.lnyocly.ai4j.vector.store.VectorDeleteRequest;
 import io.github.lnyocly.ai4j.vector.store.VectorRecord;
 import io.github.lnyocly.ai4j.vector.store.VectorSearchRequest;
 import io.github.lnyocly.ai4j.vector.store.VectorSearchResult;
+import io.github.lnyocly.ai4j.vector.store.VectorStore;
 import io.github.lnyocly.ai4j.vector.store.VectorUpsertRequest;
 import io.github.lnyocly.ai4j.vector.store.chroma.ChromaVectorStore;
 import io.github.lnyocly.ai4j.vector.store.elasticsearch.ElasticsearchVectorStore;
@@ -24,6 +26,7 @@ import io.github.lnyocly.ai4j.vector.store.milvus.MilvusVectorStore;
 import io.github.lnyocly.ai4j.vector.store.pgvector.PgVectorStore;
 import io.github.lnyocly.ai4j.vector.store.pinecone.PineconeVectorStore;
 import io.github.lnyocly.ai4j.vector.store.qdrant.QdrantVectorStore;
+import io.github.lnyocly.ai4j.vector.store.redis.RedisVectorStore;
 import okhttp3.OkHttpClient;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
@@ -559,6 +562,156 @@ public class FilterExpressionAndVectorStoreTest {
         @Override
         public Logger getParentLogger() {
             return Logger.getGlobal();
+        }
+    }
+
+    @Test
+    public void shouldFailClosedOnNonEqConflictingOrNullDeletesAcrossAllSevenRemoteVectorStores() throws Exception {
+        MockWebServer server = new MockWebServer();
+        server.start();
+        try {
+            String baseUrl = server.url("/").toString();
+            Configuration config = new Configuration();
+            config.setOkHttpClient(new OkHttpClient());
+
+            ChromaConfig chromaCfg = new ChromaConfig();
+            chromaCfg.setHost(baseUrl);
+            chromaCfg.setCollection("col1");
+            config.setChromaConfig(chromaCfg);
+
+            ElasticsearchConfig esCfg = new ElasticsearchConfig();
+            esCfg.setHost(baseUrl);
+            esCfg.setIndexName("idx1");
+            config.setElasticsearchConfig(esCfg);
+
+            MilvusConfig milvusCfg = new MilvusConfig();
+            milvusCfg.setHost(baseUrl);
+            config.setMilvusConfig(milvusCfg);
+
+            QdrantConfig qdrantCfg = new QdrantConfig();
+            qdrantCfg.setHost(baseUrl);
+            config.setQdrantConfig(qdrantCfg);
+
+            PgVectorConfig pgCfg = new PgVectorConfig();
+            pgCfg.setJdbcUrl("jdbc:ai4j-mockpg:fail-closed");
+            pgCfg.setTableName("ai4j_vectors");
+            config.setPgVectorConfig(pgCfg);
+
+            RedisVectorConfig redisCfg = new RedisVectorConfig();
+            redisCfg.setHost("127.0.0.1");
+            redisCfg.setPort(16379);
+            redisCfg.setIndexName("idx_redis");
+
+            final List<PineconeDelete> pineconeDeletes = new ArrayList<PineconeDelete>();
+            PineconeService recordingPinecone = new PineconeService(config) {
+                @Override
+                public Boolean delete(PineconeDelete pineconeDelete) {
+                    pineconeDeletes.add(pineconeDelete);
+                    return Boolean.TRUE;
+                }
+            };
+
+            List<VectorStore> stores = Arrays.<VectorStore>asList(
+                    new ChromaVectorStore(config),
+                    new ElasticsearchVectorStore(config),
+                    new MilvusVectorStore(config),
+                    new PgVectorStore(config),
+                    new PineconeVectorStore(recordingPinecone),
+                    new QdrantVectorStore(config),
+                    new RedisVectorStore(redisCfg)
+            );
+
+            List<FilterExpression> unsafeFilters = Arrays.asList(
+                    FilterExpression.and(FilterExpression.eq("tenant", "acme"), FilterExpression.lt("expiresAt", 100L)),
+                    FilterExpression.and(FilterExpression.eq("tenant", "acme"), FilterExpression.in("documentId", "d1", "d2")),
+                    FilterExpression.and(FilterExpression.eq("tenant", "A"), FilterExpression.eq("tenant", "B")),
+                    FilterExpression.eq("tenant", null)
+            );
+
+            for (VectorStore store : stores) {
+                for (FilterExpression unsafe : unsafeFilters) {
+                    try {
+                        store.delete(VectorDeleteRequest.builder()
+                                .dataset("ds1")
+                                .filterExpression(unsafe)
+                                .build());
+                        Assert.fail("Expected UnsupportedOperationException for " + store.getClass().getSimpleName());
+                    } catch (UnsupportedOperationException expected) {
+                        Assert.assertTrue(expected.getMessage().contains("delete()"));
+                    }
+                }
+            }
+
+            // Pinecone must also fail closed when a pushdown value is whitespace-only (would serialize to null)
+            PineconeVectorStore pineconeStore = new PineconeVectorStore(recordingPinecone);
+            try {
+                pineconeStore.delete(VectorDeleteRequest.builder()
+                        .dataset("ds1")
+                        .filterExpression(FilterExpression.eq("tenant", "   "))
+                        .build());
+                Assert.fail("Expected UnsupportedOperationException for blank Pinecone delete filter");
+            } catch (UnsupportedOperationException expected) {
+                Assert.assertTrue(expected.getMessage().contains("PineconeVectorStore"));
+            }
+
+            Assert.assertEquals("No HTTP delete calls must be issued on refused filters", 0, server.getRequestCount());
+            Assert.assertTrue("No Pinecone delete calls must be issued on refused filters", pineconeDeletes.isEmpty());
+        } finally {
+            server.shutdown();
+        }
+    }
+
+    @Test
+    public void shouldFailClosedOnNullEqAndPreserveExact64BitAndLeadingZeroIdEquality() throws Exception {
+        // 1. Null-valued EQ and collection exactFilters MUST require post-filter and fail closed
+        FilterExpression nullTenant = FilterExpression.eq("tenant", null);
+        Assert.assertTrue(FilterEvaluator.requiresPostFilter(nullTenant));
+        Assert.assertTrue(FilterEvaluator.requiresPostFilter(null, mapOf("allowedRoles", Arrays.asList("admin"))));
+        Assert.assertFalse(FilterEvaluator.matches(mapOf("tenant", "acme"), nullTenant));
+        Assert.assertFalse("Missing field must NOT match EQ(field, null) fail-closed",
+                FilterEvaluator.matches(Collections.<String, Object>emptyMap(), nullTenant));
+
+        // 2. 64-bit Snowflake IDs > 2^53 and leading-zero string IDs must never collide
+        long snowflake1 = 1800000000000000001L;
+        long snowflake2 = 1800000000000000002L;
+        Assert.assertTrue(FilterEvaluator.matches(mapOf("tenantId", snowflake1), FilterExpression.eq("tenantId", snowflake1)));
+        Assert.assertFalse("64-bit Long IDs must not collide via double coercion",
+                FilterEvaluator.matches(mapOf("tenantId", snowflake1), FilterExpression.eq("tenantId", snowflake2)));
+        Assert.assertFalse("64-bit numeric String IDs must not collide via double coercion",
+                FilterEvaluator.matches(mapOf("tenantId", "1800000000000000001"),
+                        FilterExpression.eq("tenantId", "1800000000000000002")));
+        Assert.assertFalse("Leading-zero string IDs must not collide with stripped string IDs",
+                FilterEvaluator.matches(mapOf("accountCode", "00123"), FilterExpression.eq("accountCode", "123")));
+        Assert.assertTrue(FilterEvaluator.matches(mapOf("accountCode", "00123"), FilterExpression.eq("accountCode", "00123")));
+        Assert.assertTrue("Long vs Integer numeric equality still works",
+                FilterEvaluator.matches(mapOf("version", Long.valueOf(2L)), FilterExpression.eq("version", Integer.valueOf(2))));
+
+        // 3. End-to-end remote store check: EQ("tenant", null) returns 0 hits instead of leaking all tenants
+        MockWebServer server = new MockWebServer();
+        server.enqueue(new MockResponse().setResponseCode(200).setBody("{"
+                + "\"hits\":{\"hits\":["
+                + "{\"_id\":\"t1\",\"_score\":0.95,\"_source\":{\"content\":\"tenant-a secret\",\"metadata\":{\"tenant\":\"alpha\"}}},"
+                + "{\"_id\":\"t2\",\"_score\":0.90,\"_source\":{\"content\":\"untagged\",\"metadata\":{}}}"
+                + "]}}"));
+        server.start();
+        try {
+            Configuration config = new Configuration();
+            config.setOkHttpClient(new OkHttpClient());
+            ElasticsearchConfig esCfg = new ElasticsearchConfig();
+            esCfg.setHost(server.url("/").toString());
+            esCfg.setIndexName("test_vec_null");
+            config.setElasticsearchConfig(esCfg);
+
+            ElasticsearchVectorStore store = new ElasticsearchVectorStore(config);
+            List<VectorSearchResult> hits = store.search(VectorSearchRequest.builder()
+                    .dataset("ds1")
+                    .vector(Arrays.asList(1f, 0f))
+                    .topK(5)
+                    .filterExpression(nullTenant)
+                    .build());
+            Assert.assertTrue("Null tenant ACL must return 0 hits fail-closed", hits.isEmpty());
+        } finally {
+            server.shutdown();
         }
     }
 }

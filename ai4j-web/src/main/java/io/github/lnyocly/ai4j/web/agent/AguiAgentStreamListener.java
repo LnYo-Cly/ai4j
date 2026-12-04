@@ -640,11 +640,19 @@ public class AguiAgentStreamListener implements AgentListener {
     }
 
     private static String citationKey(RagCitation citation) {
+        String docId = isBlank(citation.getDocumentId()) ? "" : citation.getDocumentId().trim();
+        if (!isBlank(citation.getChunkId())) {
+            return "chunk:" + docId + "|" + citation.getChunkId().trim();
+        }
+        if (!docId.isEmpty()) {
+            String page = citation.getPageNumber() == null ? "" : String.valueOf(citation.getPageNumber());
+            String snippet = isBlank(citation.getSnippet()) ? "" : citation.getSnippet().trim();
+            if (!page.isEmpty() || !snippet.isEmpty()) {
+                return "doc:" + docId + "|" + page + "|" + snippet;
+            }
+        }
         if (!isBlank(citation.getCitationId())) {
             return "cid:" + citation.getCitationId().trim();
-        }
-        if (!isBlank(citation.getChunkId())) {
-            return "chunk:" + citation.getChunkId().trim();
         }
         return null;
     }

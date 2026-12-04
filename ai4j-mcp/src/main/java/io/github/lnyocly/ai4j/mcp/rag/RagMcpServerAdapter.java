@@ -30,7 +30,6 @@ import lombok.NoArgsConstructor;
 
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Base64;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -200,7 +199,7 @@ public class RagMcpServerAdapter {
             if (!isVisionEnabled()) {
                 return errorResult("Tool not enabled: " + TOOL_INSPECT_IMAGE);
             }
-            return executeInspectImage(args);
+            return executeInspectImage(args, ctx);
         }
         if (TOOL_TABULAR_QUERY.equals(name)) {
             if (tabularQueryHandler == null) {
@@ -359,18 +358,23 @@ public class RagMcpServerAdapter {
                 .build();
     }
 
-    private McpRagToolCallResult executeInspectImage(Map<String, Object> args) throws Exception {
+    private McpRagToolCallResult executeInspectImage(Map<String, Object> args,
+                                                     McpRequestContext requestContext) throws Exception {
         String assetId = trimToNull(stringValue(args.get("asset_id")));
         String question = trimToNull(stringValue(args.get("question")));
         if (assetId == null || question == null) {
             return errorResult("asset_id and question are required");
         }
         MediaAsset asset = mediaAssetStore.load(assetId);
-        String mediaUrl = mediaAssetStore.resolveUrl(assetId);
         if (asset == null) {
             return errorResult("Media asset not found: " + assetId);
         }
-        String imageInput = resolveImageInput(asset, mediaUrl);
+        FilterExpression effectiveFilter = resolveEffectiveFilter(requestContext);
+        if (!RagMcpAssetAuthorizer.isAuthorized(asset, dataset, documentChunkStore, effectiveFilter)) {
+            return errorResult("Access denied for media asset: " + assetId);
+        }
+        String mediaUrl = mediaAssetStore.resolveUrl(assetId);
+        String imageInput = RagMcpAssetAuthorizer.resolveImageInput(asset, mediaUrl);
         if (imageInput == null) {
             return errorResult("Media asset has no image bytes or URL: " + assetId);
         }
@@ -916,25 +920,6 @@ public class RagMcpServerAdapter {
                 target.add(ref);
             }
         }
-    }
-
-    private static String resolveImageInput(MediaAsset asset, String resolvedUrl) {
-        byte[] bytes = asset.getBytes();
-        if (bytes != null && bytes.length > 0) {
-            String mime = isBlank(asset.getMimeType()) ? "image/png" : asset.getMimeType().trim();
-            return "data:" + mime + ";base64," + Base64.getEncoder().encodeToString(bytes);
-        }
-        String originalRef = asset.getOriginalRef();
-        if (!isBlank(originalRef)) {
-            String trimmed = originalRef.trim();
-            if (trimmed.startsWith("http://") || trimmed.startsWith("https://") || trimmed.startsWith("data:")) {
-                return trimmed;
-            }
-        }
-        if (!isBlank(resolvedUrl)) {
-            return resolvedUrl.trim();
-        }
-        return null;
     }
 
     private static String extractResponseText(ChatCompletionResponse response) {

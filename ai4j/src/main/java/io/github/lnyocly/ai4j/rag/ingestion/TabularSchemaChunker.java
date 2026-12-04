@@ -9,6 +9,8 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Emits a compact {@link ChunkRole#SCHEMA} summary chunk for large CSV, TSV, or Markdown tables
@@ -23,6 +25,7 @@ public class TabularSchemaChunker implements Chunker {
     public static final String STRATEGY = "tabular-schema";
     public static final int DEFAULT_ROW_THRESHOLD = 50;
     public static final int DEFAULT_SAMPLE_ROW_COUNT = 5;
+    private static final Pattern CODE_FENCE = Pattern.compile("^ {0,3}(`{3,}|~{3,}).*$");
 
     private final int rowThreshold;
     private final int sampleRowCount;
@@ -53,11 +56,124 @@ public class TabularSchemaChunker implements Chunker {
         if (content == null || content.trim().isEmpty()) {
             return Collections.emptyList();
         }
-        ParsedTable parsed = parseTabular(content);
-        if (parsed == null || parsed.rows.size() <= rowThreshold) {
+        List<MarkdownStructureChunker.LineSpan> lines = MarkdownStructureChunker.splitLines(content);
+        int nonBlankLines = countNonBlankLines(lines);
+
+        // 1. Check Markdown pipe tables outside code fences
+        List<ParsedTable> markdownTables = findMarkdownTables(lines);
+        if (!markdownTables.isEmpty()) {
+            if (markdownTables.size() == 1) {
+                ParsedTable single = markdownTables.get(0);
+                if (single.rows.size() > rowThreshold && isPredominantTable(single, nonBlankLines)) {
+                    return Collections.singletonList(buildSchemaChunk(
+                            document, single, 0, 0, content.length()));
+                }
+            }
+            List<ParsedTable> largeTables = new ArrayList<ParsedTable>();
+            for (ParsedTable table : markdownTables) {
+                if (table.rows.size() > rowThreshold) {
+                    largeTables.add(table);
+                }
+            }
+            if (!largeTables.isEmpty()) {
+                return chunkMixedMarkdownWithLargeTables(document, content, largeTables);
+            }
             return fallbackChunker.chunk(document, content);
         }
 
+        // 2. Check predominantly tabular TSV / CSV documents
+        ParsedTable delimited = parseDelimited(lines, '\t', "TSV");
+        if (delimited == null) {
+            delimited = parseDelimited(lines, ',', "CSV");
+        }
+        if (delimited == null || delimited.rows.size() <= rowThreshold) {
+            return fallbackChunker.chunk(document, content);
+        }
+        return Collections.singletonList(buildSchemaChunk(document, delimited, 0, 0, content.length()));
+    }
+
+    /**
+     * Returns true when {@code content} is a predominantly tabular CSV, TSV, or Markdown table
+     * document with more than {@code rowThreshold} data rows (ignoring fenced code blocks so mixed
+     * prose + table documents are never misrouted as pure tables).
+     */
+    public static boolean isLargeTable(String content, int rowThreshold) {
+        if (content == null || content.trim().isEmpty()) {
+            return false;
+        }
+        List<MarkdownStructureChunker.LineSpan> lines = MarkdownStructureChunker.splitLines(content);
+        int nonBlankLines = countNonBlankLines(lines);
+        List<ParsedTable> markdownTables = findMarkdownTables(lines);
+        if (!markdownTables.isEmpty()) {
+            if (markdownTables.size() == 1) {
+                ParsedTable single = markdownTables.get(0);
+                return single.rows.size() > rowThreshold && isPredominantTable(single, nonBlankLines);
+            }
+            return false;
+        }
+        ParsedTable tsv = parseDelimited(lines, '\t', "TSV");
+        if (tsv != null) {
+            return tsv.rows.size() > rowThreshold;
+        }
+        ParsedTable csv = parseDelimited(lines, ',', "CSV");
+        return csv != null && csv.rows.size() > rowThreshold;
+    }
+
+    private List<RagChunk> chunkMixedMarkdownWithLargeTables(RagDocument document,
+                                                             String content,
+                                                             List<ParsedTable> largeTables) throws Exception {
+        List<RagChunk> output = new ArrayList<RagChunk>();
+        int cursor = 0;
+        int nextIndex = 0;
+        for (ParsedTable table : largeTables) {
+            if (table.charStart > cursor) {
+                String before = content.substring(cursor, table.charStart);
+                nextIndex = appendFallbackChunks(document, before, cursor, output, nextIndex);
+            }
+            output.add(buildSchemaChunk(document, table, nextIndex++, table.charStart, table.charEnd));
+            cursor = Math.max(cursor, table.charEnd);
+        }
+        if (cursor < content.length()) {
+            String tail = content.substring(cursor);
+            appendFallbackChunks(document, tail, cursor, output, nextIndex);
+        }
+        return output;
+    }
+
+    private int appendFallbackChunks(RagDocument document,
+                                     String segment,
+                                     int baseOffset,
+                                     List<RagChunk> output,
+                                     int nextIndex) throws Exception {
+        if (segment == null || segment.trim().isEmpty()) {
+            return nextIndex;
+        }
+        List<RagChunk> subChunks = fallbackChunker.chunk(document, segment);
+        if (subChunks == null || subChunks.isEmpty()) {
+            return nextIndex;
+        }
+        for (RagChunk sub : subChunks) {
+            if (sub == null) {
+                continue;
+            }
+            RagChunk.RagChunkBuilder rb = sub.toBuilder()
+                    .chunkIndex(Integer.valueOf(nextIndex++));
+            if (sub.getCharStart() != null) {
+                rb.charStart(Integer.valueOf(baseOffset + sub.getCharStart().intValue()));
+            }
+            if (sub.getCharEnd() != null) {
+                rb.charEnd(Integer.valueOf(baseOffset + sub.getCharEnd().intValue()));
+            }
+            output.add(rb.build());
+        }
+        return nextIndex;
+    }
+
+    private RagChunk buildSchemaChunk(RagDocument document,
+                                      ParsedTable parsed,
+                                      int chunkIndex,
+                                      int charStart,
+                                      int charEnd) {
         String sourceName = resolveSourceName(document);
         String summary = formatSchemaSummary(sourceName, parsed, sampleRowCount);
         Map<String, Object> metadata = new LinkedHashMap<String, Object>();
@@ -66,29 +182,17 @@ public class TabularSchemaChunker implements Chunker {
         metadata.put("tabularColumns", new ArrayList<String>(parsed.headers));
         metadata.put("tabularRowCount", Integer.valueOf(parsed.rows.size()));
 
-        return Collections.singletonList(RagChunk.builder()
+        return RagChunk.builder()
                 .documentId(document == null ? null : document.getDocumentId())
                 .content(summary)
-                .chunkIndex(Integer.valueOf(0))
+                .chunkIndex(Integer.valueOf(chunkIndex))
                 .chunkRole(ChunkRole.SCHEMA)
                 .chunkStrategy(STRATEGY)
                 .sectionTitle(sourceName)
-                .charStart(Integer.valueOf(0))
-                .charEnd(Integer.valueOf(content.length()))
+                .charStart(Integer.valueOf(charStart))
+                .charEnd(Integer.valueOf(charEnd))
                 .metadata(metadata)
-                .build());
-    }
-
-    /**
-     * Returns true when {@code content} contains a CSV, TSV, or Markdown table with more than
-     * {@code rowThreshold} data rows.
-     */
-    public static boolean isLargeTable(String content, int rowThreshold) {
-        if (content == null || content.trim().isEmpty()) {
-            return false;
-        }
-        ParsedTable parsed = parseTabular(content);
-        return parsed != null && parsed.rows.size() > rowThreshold;
+                .build();
     }
 
     private static String formatSchemaSummary(String sourceName, ParsedTable table, int maxSamples) {
@@ -131,43 +235,64 @@ public class TabularSchemaChunker implements Chunker {
         }
     }
 
-    private static ParsedTable parseTabular(String content) {
-        List<MarkdownStructureChunker.LineSpan> lines = MarkdownStructureChunker.splitLines(content);
-        // 1. Try Markdown pipe table first (picks the largest Markdown table in content)
-        ParsedTable largestMarkdown = findLargestMarkdownTable(lines);
-        if (largestMarkdown != null) {
-            return largestMarkdown;
+    private static int countNonBlankLines(List<MarkdownStructureChunker.LineSpan> lines) {
+        int count = 0;
+        for (MarkdownStructureChunker.LineSpan line : lines) {
+            if (!line.text.trim().isEmpty()) {
+                count++;
+            }
         }
-        // 2. Try TSV (tab-separated)
-        ParsedTable tsv = parseDelimited(lines, '\t', "TSV");
-        if (tsv != null) {
-            return tsv;
-        }
-        // 3. Try CSV (comma-separated)
-        return parseDelimited(lines, ',', "CSV");
+        return count;
     }
 
-    private static ParsedTable findLargestMarkdownTable(List<MarkdownStructureChunker.LineSpan> lines) {
-        ParsedTable best = null;
+    private static boolean isPredominantTable(ParsedTable table, int totalNonBlankLines) {
+        return table != null && totalNonBlankLines > 0 && table.lineCount == totalNonBlankLines;
+    }
+
+    private static List<ParsedTable> findMarkdownTables(List<MarkdownStructureChunker.LineSpan> lines) {
+        List<ParsedTable> tables = new ArrayList<ParsedTable>();
         int i = 0;
         int n = lines.size();
+        boolean inFence = false;
+        char fenceChar = 0;
+        int fenceLength = 0;
         while (i < n) {
-            if (MarkdownStructureChunker.isTableStart(lines, i)) {
-                List<String> headers = parsePipeCells(lines.get(i).text);
+            String text = lines.get(i).text;
+            Matcher fenceMatcher = CODE_FENCE.matcher(text);
+            if (fenceMatcher.matches()) {
+                String marker = fenceMatcher.group(1);
+                if (!inFence) {
+                    inFence = true;
+                    fenceChar = marker.charAt(0);
+                    fenceLength = marker.length();
+                } else if (marker.charAt(0) == fenceChar && marker.length() >= fenceLength
+                        && text.trim().length() == marker.length()) {
+                    inFence = false;
+                }
+                i++;
+                continue;
+            }
+            if (!inFence && MarkdownStructureChunker.isTableStart(lines, i)) {
+                int startChar = lines.get(i).start;
+                int startLine = i;
+                List<String> headers = parsePipeCells(text);
                 List<List<String>> rows = new ArrayList<List<String>>();
                 i += 2;
-                while (i < n && MarkdownStructureChunker.isTableRow(lines.get(i).text)) {
+                while (i < n && !CODE_FENCE.matcher(lines.get(i).text).matches()
+                        && MarkdownStructureChunker.isTableRow(lines.get(i).text)) {
                     rows.add(parsePipeCells(lines.get(i).text));
                     i++;
                 }
-                if (!headers.isEmpty() && (best == null || rows.size() > best.rows.size())) {
-                    best = new ParsedTable("Markdown Table", headers, rows);
+                int endChar = lines.get(i - 1).end;
+                int lineCount = i - startLine;
+                if (!headers.isEmpty()) {
+                    tables.add(new ParsedTable("Markdown Table", headers, rows, startChar, endChar, lineCount));
                 }
             } else {
                 i++;
             }
         }
-        return best;
+        return tables;
     }
 
     private static List<String> parsePipeCells(String line) {
@@ -219,7 +344,7 @@ public class TabularSchemaChunker implements Chunker {
         if ((double) matchingCols / (double) rows.size() < 0.8d) {
             return null;
         }
-        return new ParsedTable(format, headers, rows);
+        return new ParsedTable(format, headers, rows, 0, 0, rows.size() + 1);
     }
 
     private static List<String> parseDelimitedLine(String line, char delimiter) {
@@ -278,11 +403,18 @@ public class TabularSchemaChunker implements Chunker {
         final String format;
         final List<String> headers;
         final List<List<String>> rows;
+        final int charStart;
+        final int charEnd;
+        final int lineCount;
 
-        ParsedTable(String format, List<String> headers, List<List<String>> rows) {
+        ParsedTable(String format, List<String> headers, List<List<String>> rows,
+                    int charStart, int charEnd, int lineCount) {
             this.format = format;
             this.headers = headers;
             this.rows = rows;
+            this.charStart = charStart;
+            this.charEnd = charEnd;
+            this.lineCount = lineCount;
         }
     }
 }

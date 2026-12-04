@@ -214,6 +214,44 @@ public class RagTool {
     }
 
     /**
+     * Returns a copy of this {@code RagTool} whose effective filter is AND-combined with the
+     * supplied additional static filter expression and/or dynamic filter supplier.
+     */
+    public RagTool withAdditionalFilter(FilterExpression extraFilterExpression,
+                                        final Supplier<FilterExpression> extraFilterSupplier) {
+        if (extraFilterExpression == null && extraFilterSupplier == null) {
+            return this;
+        }
+        FilterExpression mergedExpr = FilterExpression.and(this.filterExpression, extraFilterExpression);
+        final Supplier<FilterExpression> baseSupplier = this.filterExpressionSupplier;
+        Supplier<FilterExpression> mergedSupplier;
+        if (baseSupplier == null) {
+            mergedSupplier = extraFilterSupplier;
+        } else if (extraFilterSupplier == null) {
+            mergedSupplier = baseSupplier;
+        } else {
+            mergedSupplier = new Supplier<FilterExpression>() {
+                @Override
+                public FilterExpression get() {
+                    return FilterExpression.and(baseSupplier.get(), extraFilterSupplier.get());
+                }
+            };
+        }
+        return new RagTool(
+                ragService,
+                dataset,
+                embeddingModel,
+                topK,
+                name,
+                description,
+                filter,
+                mergedExpr,
+                mergedSupplier,
+                minRerankScore,
+                confidenceThreshold);
+    }
+
+    /**
      * 格式化面向 LLM 的精简工具文本输出：
      * <ul>
      *   <li>{@code LOW_CONFIDENCE} 前置 {@code [CONFIDENCE: LOW_CONFIDENCE]}</li>

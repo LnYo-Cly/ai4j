@@ -163,6 +163,8 @@ public final class FilterExpression {
             Object val = entry.getValue();
             if (val instanceof Collection) {
                 clauses.add(containsAny(entry.getKey().trim(), (Collection<?>) val));
+            } else if (val instanceof Object[]) {
+                clauses.add(containsAny(entry.getKey().trim(), (Object[]) val));
             } else {
                 clauses.add(eq(entry.getKey().trim(), val));
             }

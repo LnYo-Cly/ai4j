@@ -182,6 +182,7 @@ public class QdrantVectorStore implements VectorStore {
             return false;
         }
 
+        FilterEvaluator.requireFlatDeleteSupported("QdrantVectorStore", request);
         ObjectNode body = JsonCodec.createObjectNode();
         if (request.getIds() != null && !request.getIds().isEmpty()) {
             body.set("points", JsonCodec.valueToTree(request.getIds()));
@@ -191,12 +192,10 @@ public class QdrantVectorStore implements VectorStore {
             if (filter == null && request.isDeleteAll()) {
                 filter = JsonCodec.createObjectNode();
                 filter.set("must", JsonCodec.createArrayNode());
-            } else if (filter == null && request.getFilterExpression() != null) {
+            } else if (filter == null) {
                 return false;
             }
-            if (filter != null) {
-                body.set("filter", filter);
-            }
+            body.set("filter", filter);
         }
         executePost(url(config.getDelete(), dataset), body);
         return true;

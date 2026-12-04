@@ -1,5 +1,6 @@
 package io.github.lnyocly.ai4j.vector.store;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -122,32 +123,39 @@ public final class FilterEvaluator {
 
     /**
      * Returns true if combining {@code expression} and {@code exactFilters} cannot be fully
-     * represented by a single flat push-down equality map (either because of non-EQ operators
-     * or conflicting duplicate keys).
+     * represented by a single flat push-down equality map (because of non-EQ operators,
+     * null-valued EQ predicates, collection/array filter values, or conflicting duplicate keys).
      */
     public static boolean requiresPostFilter(FilterExpression expression, Map<String, Object> exactFilters) {
-        if (expression == null) {
-            return false;
-        }
-        if (hasNonEqOperator(expression)) {
-            return true;
-        }
         Map<String, Object> seen = new LinkedHashMap<String, Object>();
-        if (hasConflictingEq(expression, seen)) {
-            return true;
+        if (expression != null) {
+            if (hasNonEqOperator(expression)) {
+                return true;
+            }
+            if (hasConflictingEq(expression, seen)) {
+                return true;
+            }
         }
         if (exactFilters != null && !exactFilters.isEmpty()) {
             for (Map.Entry<String, Object> entry : exactFilters.entrySet()) {
-                if (entry == null || entry.getKey() == null || entry.getValue() == null) {
+                if (entry == null || entry.getKey() == null || entry.getKey().trim().isEmpty()) {
                     continue;
+                }
+                Object incoming = entry.getValue();
+                if (incoming == null) {
+                    continue;
+                }
+                if (incoming instanceof Collection || incoming instanceof Object[]) {
+                    return true;
                 }
                 String key = entry.getKey().trim();
                 if (seen.containsKey(key)) {
                     Object existing = seen.get(key);
-                    Object incoming = entry.getValue();
-                    if (incoming instanceof Collection || !valuesEqual(existing, incoming)) {
+                    if (!valuesEqual(existing, incoming)) {
                         return true;
                     }
+                } else {
+                    seen.put(key, incoming);
                 }
             }
         }
@@ -171,7 +179,16 @@ public final class FilterEvaluator {
             merged.putAll(pushdown);
         }
         if (hasExact) {
-            merged.putAll(exactFilters);
+            for (Map.Entry<String, Object> entry : exactFilters.entrySet()) {
+                if (entry == null || entry.getKey() == null || entry.getKey().trim().isEmpty()) {
+                    continue;
+                }
+                Object val = entry.getValue();
+                if (val == null || val instanceof Collection || val instanceof Object[]) {
+                    continue;
+                }
+                merged.put(entry.getKey().trim(), val);
+            }
         }
         return merged.isEmpty() ? null : merged;
     }
@@ -211,12 +228,27 @@ public final class FilterEvaluator {
         return filtered;
     }
 
+    /**
+     * Fails closed for remote vector stores whose native {@code delete()} endpoint only supports
+     * flat equality push-down filters, preventing partial push-down from executing a broadened delete.
+     */
+    public static void requireFlatDeleteSupported(String storeName, VectorDeleteRequest request) {
+        if (request == null || request.isDeleteAll()) {
+            return;
+        }
+        if (requiresPostFilter(request.getFilterExpression(), request.getFilter())) {
+            throw new UnsupportedOperationException(storeName
+                    + ".delete() does not support non-equality, null-valued, collection, or conflicting filter predicates");
+        }
+    }
+
     private static boolean hasNonEqOperator(FilterExpression expression) {
         if (expression == null) {
             return false;
         }
         if (expression.getOperator() == FilterExpression.Operator.EQ) {
-            return false;
+            Object val = expression.getValue();
+            return val == null || val instanceof Collection || val instanceof Object[];
         }
         if (expression.getOperator() == FilterExpression.Operator.AND) {
             for (FilterExpression child : expression.getChildren()) {
@@ -256,8 +288,11 @@ public final class FilterEvaluator {
         if (expr == null) {
             return;
         }
-        if (expr.getOperator() == FilterExpression.Operator.EQ && expr.getValue() != null) {
-            target.put(expr.getField(), expr.getValue());
+        if (expr.getOperator() == FilterExpression.Operator.EQ) {
+            Object val = expr.getValue();
+            if (val != null && !(val instanceof Collection) && !(val instanceof Object[])) {
+                target.put(expr.getField(), val);
+            }
         } else if (expr.getOperator() == FilterExpression.Operator.AND) {
             for (FilterExpression child : expr.getChildren()) {
                 collectPushdownEq(child, target);
@@ -300,7 +335,7 @@ public final class FilterEvaluator {
 
     private static boolean scalarOrMemberEquals(Object actual, Object expected) {
         if (actual == null || expected == null) {
-            return actual == null && expected == null;
+            return false;
         }
         if (actual instanceof Collection) {
             for (Object item : (Collection<?>) actual) {
@@ -328,10 +363,15 @@ public final class FilterEvaluator {
         if (left == null || right == null) {
             return false;
         }
-        Double leftNum = toDoubleOrNull(left);
-        Double rightNum = toDoubleOrNull(right);
-        if (leftNum != null && rightNum != null) {
-            return Double.compare(leftNum.doubleValue(), rightNum.doubleValue()) == 0;
+        if (left instanceof String && right instanceof String) {
+            return left.equals(right);
+        }
+        if (left instanceof Number || right instanceof Number) {
+            BigDecimal leftNum = toBigDecimalOrNull(left);
+            BigDecimal rightNum = toBigDecimalOrNull(right);
+            if (leftNum != null && rightNum != null) {
+                return leftNum.compareTo(rightNum) == 0;
+            }
         }
         return String.valueOf(left).equals(String.valueOf(right));
     }
@@ -340,17 +380,27 @@ public final class FilterEvaluator {
         if (actual == null || target == null) {
             return null;
         }
-        Double leftNum = toDoubleOrNull(actual);
-        Double rightNum = toDoubleOrNull(target);
+        BigDecimal leftNum = toBigDecimalOrNull(actual);
+        BigDecimal rightNum = toBigDecimalOrNull(target);
         if (leftNum != null && rightNum != null) {
-            return Integer.valueOf(Double.compare(leftNum.doubleValue(), rightNum.doubleValue()));
+            return Integer.valueOf(leftNum.compareTo(rightNum));
         }
         return Integer.valueOf(String.valueOf(actual).compareTo(String.valueOf(target)));
     }
 
-    private static Double toDoubleOrNull(Object value) {
+    private static BigDecimal toBigDecimalOrNull(Object value) {
+        if (value instanceof BigDecimal) {
+            return (BigDecimal) value;
+        }
+        if (value instanceof Byte || value instanceof Short || value instanceof Integer || value instanceof Long) {
+            return BigDecimal.valueOf(((Number) value).longValue());
+        }
         if (value instanceof Number) {
-            return Double.valueOf(((Number) value).doubleValue());
+            double d = ((Number) value).doubleValue();
+            if (Double.isNaN(d) || Double.isInfinite(d)) {
+                return null;
+            }
+            return BigDecimal.valueOf(d);
         }
         if (value instanceof String) {
             String trimmed = ((String) value).trim();
@@ -358,7 +408,7 @@ public final class FilterEvaluator {
                 return null;
             }
             try {
-                return Double.valueOf(Double.parseDouble(trimmed));
+                return new BigDecimal(trimmed);
             } catch (NumberFormatException ignored) {
                 return null;
             }

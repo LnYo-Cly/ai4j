@@ -196,6 +196,7 @@ public class ChromaVectorStore implements VectorStore {
         if (request == null) {
             return false;
         }
+        FilterEvaluator.requireFlatDeleteSupported("ChromaVectorStore", request);
         Map<String, Object> pushdownFilter = FilterEvaluator.mergePushdownFilters(request.getFilterExpression(), request.getFilter());
         boolean hasIds = request.getIds() != null && !request.getIds().isEmpty();
         boolean hasFilter = pushdownFilter != null && !pushdownFilter.isEmpty();

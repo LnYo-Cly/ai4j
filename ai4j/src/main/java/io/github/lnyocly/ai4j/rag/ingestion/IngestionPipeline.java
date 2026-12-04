@@ -207,7 +207,7 @@ public class IngestionPipeline {
             deletedAny = deletedAny || removed;
         }
         if (mediaAssetStore != null) {
-            boolean removed = mediaAssetStore.deleteByDocument(trimmedDocId);
+            boolean removed = mediaAssetStore.deleteByDocument(trimmedDataset, trimmedDocId);
             deletedAny = deletedAny || removed;
         }
         return deletedAny;
@@ -221,7 +221,7 @@ public class IngestionPipeline {
         if (request == null) {
             throw new IllegalArgumentException("request is required");
         }
-        PreparedIngestion prepared = prepareIngestion(request, false, request.getProgressListener());
+        PreparedIngestion prepared = prepareIngestion(request, false, request.getProgressListener(), null);
         return prepared.chunks;
     }
 
@@ -245,8 +245,9 @@ public class IngestionPipeline {
 
         IngestionProgressListener listener = request.getProgressListener();
         String currentDocId = request.getDocument() == null ? null : request.getDocument().getDocumentId();
+        List<String> newlyPersistedAssetIds = new ArrayList<String>();
         try {
-            PreparedIngestion prepared = prepareIngestion(request, true, listener);
+            PreparedIngestion prepared = prepareIngestion(request, true, listener, newlyPersistedAssetIds);
             RagDocument document = prepared.document;
             currentDocId = document.getDocumentId();
             List<RagChunk> chunks = prepared.chunks;
@@ -313,21 +314,23 @@ public class IngestionPipeline {
             int deletedCount = 0;
             int upsertedCount = 0;
             if (!Boolean.FALSE.equals(request.getUpsert())) {
-                if (replaceExisting) {
-                    deletedCount = deleteExistingForReplace(request.getDataset(), currentDocId);
-                }
-                if (!records.isEmpty()) {
-                    upsertedCount = vectorStore.upsert(VectorUpsertRequest.builder()
-                            .dataset(request.getDataset())
-                            .records(records)
-                            .build());
-                }
-                persistSecondaryStoresWithRollback(
-                        request.getDataset(),
-                        records,
-                        ingestableChunks,
-                        parentChunks
-                );
+                IngestionIndexCoordinator.IndexOutcome outcome =
+                        IngestionIndexCoordinator.indexWithSafeReplaceAndRollback(
+                                vectorStore,
+                                lexicalIndexStore,
+                                documentChunkStore,
+                                mediaAssetStore,
+                                request.getDataset(),
+                                currentDocId,
+                                replaceExisting,
+                                records,
+                                ingestableChunks,
+                                parentChunks,
+                                prepared.priorAssetIds,
+                                prepared.currentAssetIds
+                        );
+                upsertedCount = outcome.upsertedCount;
+                deletedCount = outcome.deletedCount;
             }
             emitProgress(listener, IngestionProgressEvent.Stage.INDEXING, currentDocId,
                     1, 1, "Indexed " + upsertedCount + " vector records");
@@ -362,6 +365,7 @@ public class IngestionPipeline {
                             .build())
                     .build();
         } catch (Exception failure) {
+            IngestionIndexCoordinator.cleanupMediaAssetsQuietly(mediaAssetStore, newlyPersistedAssetIds);
             emitProgress(listener, IngestionProgressEvent.Stage.FAILED, currentDocId,
                     0, 1, failure.getMessage() == null ? failure.getClass().getSimpleName() : failure.getMessage());
             throw failure;
@@ -370,7 +374,8 @@ public class IngestionPipeline {
 
     private PreparedIngestion prepareIngestion(IngestionRequest request,
                                                boolean persistMedia,
-                                               IngestionProgressListener listener) throws Exception {
+                                               IngestionProgressListener listener,
+                                               List<String> newlyPersistedAssetIds) throws Exception {
         long t0 = System.nanoTime();
         String initialDocId = request.getDocument() == null ? null : request.getDocument().getDocumentId();
         emitProgress(listener, IngestionProgressEvent.Stage.LOADING, initialDocId, 0, 1, "Loading source document");
@@ -378,7 +383,12 @@ public class IngestionPipeline {
         LoadedDocument loadedDocument = load(request.getSource());
         RagDocument preliminaryDoc = resolveDocument(request.getDocument(), request.getSource(), loadedDocument);
         String resolvedDocId = preliminaryDoc.getDocumentId();
-        loadedDocument = attachDocumentIdHint(loadedDocument, resolvedDocId);
+        String trimmedDataset = isBlank(request.getDataset()) ? null : request.getDataset().trim();
+        Set<String> priorAssetIds = persistMedia
+                ? IngestionIndexCoordinator.snapshotPriorAssetIds(mediaAssetStore, trimmedDataset, resolvedDocId)
+                : Collections.<String>emptySet();
+        loadedDocument = IngestionIndexCoordinator.attachDatasetAndDocumentIdHint(
+                loadedDocument, trimmedDataset, resolvedDocId);
 
         if (loadedDocument != null && loadedDocument.getAssets() != null && !loadedDocument.getAssets().isEmpty()) {
             int assetTotal = loadedDocument.getAssets().size();
@@ -400,7 +410,8 @@ public class IngestionPipeline {
         List<String> warnings = extractWarnings(loadedDocument.getMetadata());
         long visionDurationMs = extractLong(loadedDocument.getMetadata(), VisionDescriptionDocumentProcessor.VISION_DURATION_MS_KEY);
 
-        MediaResolution mediaResolution = resolveDocumentMedia(loadedDocument, resolvedDocId, persistMedia);
+        MediaResolution mediaResolution = resolveDocumentMedia(
+                loadedDocument, trimmedDataset, resolvedDocId, persistMedia, priorAssetIds, newlyPersistedAssetIds);
         LoadedDocument cleanedLoaded = stripTransientMetadata(loadedDocument);
         RagDocument document = resolveDocument(request.getDocument(), request.getSource(), cleanedLoaded);
         long t1 = System.nanoTime();
@@ -433,91 +444,18 @@ public class IngestionPipeline {
                 visionDurationMs,
                 t0,
                 t1,
-                t2
+                t2,
+                priorAssetIds,
+                mediaResolution.currentAssetIds
         );
     }
 
-    private int deleteExistingForReplace(String dataset, String documentId) throws Exception {
-        int knownCount = 0;
-        if (documentChunkStore != null) {
-            try {
-                List<RagChunk> existing = documentChunkStore.listByDocument(dataset, documentId);
-                if (existing != null) {
-                    knownCount = existing.size();
-                }
-            } catch (Exception ignored) {
-                // Best-effort count before deletion.
-            }
-        }
-        boolean vectorDeleted = vectorStore.delete(VectorDeleteRequest.builder()
-                .dataset(dataset)
-                .filter(Collections.<String, Object>singletonMap(RagMetadataKeys.DOCUMENT_ID, documentId))
-                .build());
-        boolean lexicalDeleted = lexicalIndexStore != null && lexicalIndexStore.deleteByDocument(dataset, documentId);
-        boolean chunkStoreDeleted = documentChunkStore != null && documentChunkStore.deleteByDocument(dataset, documentId);
-        if (knownCount > 0) {
-            return knownCount;
-        }
-        return (vectorDeleted || lexicalDeleted || chunkStoreDeleted) ? 1 : 0;
-    }
-
-    private void persistSecondaryStoresWithRollback(String dataset,
-                                                    List<VectorRecord> writtenRecords,
-                                                    List<RagChunk> searchableChunks,
-                                                    List<RagChunk> parentChunks) throws Exception {
-        boolean lexicalWritten = false;
-        try {
-            if (lexicalIndexStore != null && !searchableChunks.isEmpty()) {
-                lexicalIndexStore.upsert(dataset, searchableChunks);
-                lexicalWritten = true;
-            }
-            if (documentChunkStore != null) {
-                List<RagChunk> toSave = new ArrayList<RagChunk>(parentChunks.size() + searchableChunks.size());
-                toSave.addAll(parentChunks);
-                toSave.addAll(searchableChunks);
-                if (!toSave.isEmpty()) {
-                    documentChunkStore.save(dataset, toSave);
-                }
-            }
-        } catch (Exception writeFailure) {
-            List<String> writtenIds = extractRecordIds(writtenRecords);
-            if (!writtenIds.isEmpty()) {
-                try {
-                    vectorStore.delete(VectorDeleteRequest.builder()
-                            .dataset(dataset)
-                            .ids(writtenIds)
-                            .build());
-                } catch (Exception ignored) {
-                    // Preserve original writeFailure as the surfaced exception.
-                }
-                if (lexicalWritten && lexicalIndexStore != null) {
-                    try {
-                        lexicalIndexStore.deleteByIds(dataset, writtenIds);
-                    } catch (Exception ignored) {
-                        // Preserve original writeFailure as the surfaced exception.
-                    }
-                }
-            }
-            throw writeFailure;
-        }
-    }
-
-    private static List<String> extractRecordIds(List<VectorRecord> records) {
-        if (records == null || records.isEmpty()) {
-            return Collections.emptyList();
-        }
-        List<String> ids = new ArrayList<String>(records.size());
-        for (VectorRecord record : records) {
-            if (record != null && !isBlank(record.getId())) {
-                ids.add(record.getId());
-            }
-        }
-        return ids;
-    }
-
     private MediaResolution resolveDocumentMedia(LoadedDocument loadedDocument,
+                                                 String dataset,
                                                  String documentId,
-                                                 boolean persistMedia) throws Exception {
+                                                 boolean persistMedia,
+                                                 Set<String> priorAssetIds,
+                                                 List<String> newlyPersistedAssetIds) throws Exception {
         List<RagMediaRef> refs = new ArrayList<RagMediaRef>();
         Set<String> seenAssetIds = new LinkedHashSet<String>();
         Map<String, RagMediaRef> byOriginalRef = new LinkedHashMap<String, RagMediaRef>();
@@ -530,7 +468,12 @@ public class IngestionPipeline {
                         RagMediaRef ref = (RagMediaRef) item;
                         refs.add(ref);
                         if (!isBlank(ref.getAssetId())) {
-                            seenAssetIds.add(ref.getAssetId().trim());
+                            String id = ref.getAssetId().trim();
+                            seenAssetIds.add(id);
+                            if (persistMedia && newlyPersistedAssetIds != null
+                                    && !priorAssetIds.contains(id) && !newlyPersistedAssetIds.contains(id)) {
+                                newlyPersistedAssetIds.add(id);
+                            }
                         }
                     }
                 }
@@ -559,6 +502,7 @@ public class IngestionPipeline {
                 String resolvedAssetId = assetId == null ? UUID.randomUUID().toString() : assetId;
                 MediaAsset preparedAsset = asset.toBuilder()
                         .assetId(resolvedAssetId)
+                        .dataset(isBlank(asset.getDataset()) ? dataset : asset.getDataset())
                         .documentId(isBlank(asset.getDocumentId()) ? documentId : asset.getDocumentId())
                         .kind(isBlank(asset.getKind()) ? "image" : asset.getKind())
                         .visualDescription(firstNonBlank(asset.getVisualDescription(),
@@ -567,6 +511,10 @@ public class IngestionPipeline {
                 RagMediaRef ref;
                 if (persistMedia && mediaAssetStore != null) {
                     ref = mediaAssetStore.save(preparedAsset);
+                    if (newlyPersistedAssetIds != null && !priorAssetIds.contains(resolvedAssetId)
+                            && !newlyPersistedAssetIds.contains(resolvedAssetId)) {
+                        newlyPersistedAssetIds.add(resolvedAssetId);
+                    }
                 } else {
                     String previewUrl = mediaAssetStore != null
                             ? mediaAssetStore.resolveUrl(resolvedAssetId)
@@ -594,7 +542,7 @@ public class IngestionPipeline {
             }
         }
         int totalCount = Math.max(assets == null ? 0 : assets.size(), refs.size());
-        return new MediaResolution(refs, byOriginalRef, totalCount);
+        return new MediaResolution(refs, byOriginalRef, totalCount, seenAssetIds);
     }
 
     private static void indexOriginalRef(Map<String, RagMediaRef> map, String originalRef, RagMediaRef ref) {
@@ -814,21 +762,6 @@ public class IngestionPipeline {
             }
         }
         throw new IllegalArgumentException("No DocumentLoader can handle the provided source");
-    }
-
-    private LoadedDocument attachDocumentIdHint(LoadedDocument loadedDocument, String documentId) {
-        if (loadedDocument == null || isBlank(documentId)) {
-            return loadedDocument;
-        }
-        Map<String, Object> metadata = new LinkedHashMap<String, Object>();
-        if (loadedDocument.getMetadata() != null) {
-            metadata.putAll(loadedDocument.getMetadata());
-        }
-        if (!metadata.containsKey(RagMetadataKeys.DOCUMENT_ID)) {
-            metadata.put(RagMetadataKeys.DOCUMENT_ID, documentId);
-            return loadedDocument.toBuilder().metadata(metadata).build();
-        }
-        return loadedDocument;
     }
 
     private LoadedDocument stripTransientMetadata(LoadedDocument loadedDocument) {
@@ -1321,11 +1254,16 @@ public class IngestionPipeline {
         final List<RagMediaRef> refs;
         final Map<String, RagMediaRef> byOriginalRef;
         final int totalMediaCount;
+        final Set<String> currentAssetIds;
 
-        MediaResolution(List<RagMediaRef> refs, Map<String, RagMediaRef> byOriginalRef, int totalMediaCount) {
+        MediaResolution(List<RagMediaRef> refs,
+                        Map<String, RagMediaRef> byOriginalRef,
+                        int totalMediaCount,
+                        Set<String> currentAssetIds) {
             this.refs = refs;
             this.byOriginalRef = byOriginalRef;
             this.totalMediaCount = totalMediaCount;
+            this.currentAssetIds = currentAssetIds;
         }
     }
 
@@ -1338,6 +1276,8 @@ public class IngestionPipeline {
         final long t0;
         final long t1;
         final long t2;
+        final Set<String> priorAssetIds;
+        final Set<String> currentAssetIds;
 
         PreparedIngestion(RagDocument document,
                           List<RagChunk> chunks,
@@ -1346,7 +1286,9 @@ public class IngestionPipeline {
                           long visionDurationMs,
                           long t0,
                           long t1,
-                          long t2) {
+                          long t2,
+                          Set<String> priorAssetIds,
+                          Set<String> currentAssetIds) {
             this.document = document;
             this.chunks = chunks;
             this.warnings = warnings;
@@ -1355,6 +1297,8 @@ public class IngestionPipeline {
             this.t0 = t0;
             this.t1 = t1;
             this.t2 = t2;
+            this.priorAssetIds = priorAssetIds;
+            this.currentAssetIds = currentAssetIds;
         }
     }
 

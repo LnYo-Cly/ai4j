@@ -710,6 +710,65 @@ public class RagPipelineTest {
         registry.close();
     }
 
+    @Test
+    public void askAndSearchRedactPiiInConversationHistoryBeforeQueryPlannerAndChatService() throws Exception {
+        final AtomicReference<RagQuery> capturedSearchQuery = new AtomicReference<RagQuery>();
+        RagService capturingRagService = new RagService() {
+            @Override
+            public RagResult search(RagQuery query) {
+                capturedSearchQuery.set(query);
+                return RagResult.builder()
+                        .query(query.getQuery())
+                        .context("[S1] Policy context.")
+                        .confidenceStatus(RagConfidenceStatus.SUFFICIENT)
+                        .hits(Collections.singletonList(RagHit.builder()
+                                .id("c-1").documentId("d-1").score(Float.valueOf(0.95f))
+                                .content("Policy context.").build()))
+                        .citations(Collections.singletonList(RagCitation.builder()
+                                .citationId("S1").documentId("d-1").chunkId("c-1").snippet("Policy context.").build()))
+                        .build();
+            }
+        };
+        CapturingChatService chatService = new CapturingChatService("Confirmed [S1].", 20L, 5L);
+
+        RagPipeline pipeline = RagPipeline.builder()
+                .ragService(capturingRagService)
+                .chatService(chatService)
+                .defaultChatModel("gpt-4o-mini")
+                .textRedactor(TextRedactor.standardPii())
+                .build();
+
+        List<ChatMemoryItem> history = Arrays.asList(
+                ChatMemoryItem.user("Earlier I shared my email ceo@secret.com and key sk-1234567890abcdef123456"),
+                ChatMemoryItem.assistant("Got it, saved for ceo@secret.com.")
+        );
+        pipeline.ask(RagAskRequest.builder()
+                .query("What is the retention policy for ops@secret.com?")
+                .history(history)
+                .build());
+
+        // 1. History forwarded to RagService (query planner) MUST be redacted
+        Assert.assertNotNull(capturedSearchQuery.get());
+        Assert.assertEquals(2, capturedSearchQuery.get().getHistory().size());
+        for (ChatMemoryItem item : capturedSearchQuery.get().getHistory()) {
+            Assert.assertFalse("PII email leaked to query planner history", item.getText().contains("ceo@secret.com"));
+            Assert.assertFalse("API key leaked to query planner history", item.getText().contains("sk-1234567890abcdef123456"));
+            Assert.assertTrue(item.getText().contains("[REDACTED_EMAIL]"));
+        }
+
+        // 2. History forwarded to ChatService MUST also be redacted
+        Assert.assertEquals(1, chatService.capturedRequests.size());
+        List<ChatMessage> sentMessages = chatService.capturedRequests.get(0).getMessages();
+        Assert.assertEquals(4, sentMessages.size()); // system + 2 history + grounded user
+        String histUser = sentMessages.get(1).getContent().getText();
+        String histAssistant = sentMessages.get(2).getContent().getText();
+        Assert.assertFalse("PII email leaked to chat history", histUser.contains("ceo@secret.com"));
+        Assert.assertFalse("API key leaked to chat history", histUser.contains("sk-1234567890abcdef123456"));
+        Assert.assertTrue(histUser.contains("[REDACTED_EMAIL]") && histUser.contains("[REDACTED_KEY]"));
+        Assert.assertFalse("Assistant history email leaked", histAssistant.contains("ceo@secret.com"));
+        Assert.assertTrue(histAssistant.contains("[REDACTED_EMAIL]"));
+    }
+
     private static final class DeterministicEmbeddingService implements IEmbeddingService {
         private final AtomicInteger callCount = new AtomicInteger(0);
 

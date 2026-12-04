@@ -189,6 +189,7 @@ public class PgVectorStore implements VectorStore {
         List<Object> parameters = new ArrayList<Object>();
         parameters.add(dataset);
 
+        FilterEvaluator.requireFlatDeleteSupported("PgVectorStore", request);
         Map<String, Object> pushdownFilter = FilterEvaluator.mergePushdownFilters(request.getFilterExpression(), request.getFilter());
         if (request.getIds() != null && !request.getIds().isEmpty()) {
             sql.append(" and ").append(identifier(config.getIdColumn())).append(" in (");
@@ -202,7 +203,7 @@ public class PgVectorStore implements VectorStore {
             sql.append(")");
         } else if (pushdownFilter != null && !pushdownFilter.isEmpty()) {
             appendMetadataFilters(sql, parameters, pushdownFilter);
-        } else if (request.getFilterExpression() != null && !request.isDeleteAll()) {
+        } else if (!request.isDeleteAll()) {
             return false;
         }
 

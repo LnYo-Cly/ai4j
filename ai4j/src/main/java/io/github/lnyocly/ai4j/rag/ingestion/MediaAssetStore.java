@@ -16,7 +16,19 @@ public interface MediaAssetStore {
 
     List<RagMediaRef> listByDocument(String documentId) throws Exception;
 
+    default List<RagMediaRef> listByDocument(String dataset, String documentId) throws Exception {
+        return listByDocument(documentId);
+    }
+
     boolean deleteByDocument(String documentId) throws Exception;
+
+    default boolean deleteByDocument(String dataset, String documentId) throws Exception {
+        return deleteByDocument(documentId);
+    }
+
+    default boolean deleteByIds(List<String> assetIds) throws Exception {
+        return false;
+    }
 
     String resolveUrl(String assetId);
 }

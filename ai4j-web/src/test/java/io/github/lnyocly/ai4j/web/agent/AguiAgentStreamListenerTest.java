@@ -187,6 +187,72 @@ public class AguiAgentStreamListenerTest {
     }
 
     @Test
+    public void shouldPreserveDistinctCitationsAcrossMultipleKnowledgeSearchCallsWithOverlappingS1Ids() throws Exception {
+        RecordingSink sink = new RecordingSink();
+        AguiAgentStreamListener listener = new AguiAgentStreamListener(sink, "thread-multi", "run-multi");
+
+        RagCitation call1S1 = RagCitation.builder()
+                .citationId("S1")
+                .documentId("doc-alpha")
+                .chunkId("doc-alpha#0")
+                .sourceName("Alpha.pdf")
+                .pageNumber(Integer.valueOf(2))
+                .bboxes(Collections.singletonList(RagBoundingBox.fromNormalized1000(2, 100, 100, 500, 300)))
+                .snippet("Alpha voltage is 24V.")
+                .build();
+        RagCitation call2S1 = RagCitation.builder()
+                .citationId("S1")
+                .documentId("doc-beta")
+                .chunkId("doc-beta#0")
+                .sourceName("Beta.pdf")
+                .pageNumber(Integer.valueOf(7))
+                .bboxes(Collections.singletonList(RagBoundingBox.fromNormalized1000(7, 200, 400, 800, 600)))
+                .snippet("Beta voltage is 48V.")
+                .build();
+
+        listener.startRun("Compare Alpha and Beta voltage");
+        listener.onEvent(AgentEvent.builder().type(AgentEventType.STEP_START).step(Integer.valueOf(0)).build());
+        listener.onEvent(AgentEvent.builder()
+                .type(AgentEventType.TOOL_RESULT)
+                .step(Integer.valueOf(0))
+                .payload(AgentToolResult.builder()
+                        .callId("c1").name("knowledge_search").output("[S1] Alpha voltage is 24V.")
+                        .trace(RagResult.builder().query("Alpha voltage").citations(Collections.singletonList(call1S1)).build())
+                        .build())
+                .build());
+        listener.onEvent(AgentEvent.builder()
+                .type(AgentEventType.TOOL_RESULT)
+                .step(Integer.valueOf(1))
+                .payload(AgentToolResult.builder()
+                        .callId("c2").name("knowledge_search").output("[S1] Beta voltage is 48V.")
+                        .trace(RagResult.builder().query("Beta voltage").citations(Arrays.asList(call2S1, call1S1)).build())
+                        .build())
+                .build());
+        listener.finishRun();
+
+        List<JsonNode> events = parseEvents(sink.events);
+        JsonNode lastCitationsPatch = null;
+        for (JsonNode ev : events) {
+            if ("STATE_DELTA".equals(ev.get("type").asText())) {
+                for (JsonNode op : ev.get("delta")) {
+                    if ("/rag/citations".equals(op.get("path").asText())) {
+                        lastCitationsPatch = op.get("value");
+                    }
+                }
+            }
+        }
+        Assert.assertNotNull(lastCitationsPatch);
+        Assert.assertEquals("Both distinct S1 chunks must be preserved and duplicate call1S1 deduplicated",
+                2, lastCitationsPatch.size());
+        Assert.assertEquals("doc-alpha", lastCitationsPatch.get(0).get("documentId").asText());
+        Assert.assertEquals("Alpha voltage is 24V.", lastCitationsPatch.get(0).get("snippet").asText());
+        Assert.assertEquals(2, lastCitationsPatch.get(0).get("bboxes").get(0).get("page").asInt());
+        Assert.assertEquals("doc-beta", lastCitationsPatch.get(1).get("documentId").asText());
+        Assert.assertEquals("Beta voltage is 48V.", lastCitationsPatch.get(1).get("snippet").asText());
+        Assert.assertEquals(7, lastCitationsPatch.get(1).get("bboxes").get(0).get("page").asInt());
+    }
+
+    @Test
     public void shouldEmitDisambiguationCustomEventWhenEntitiesAreAmbiguous() throws Exception {
         RecordingSink sink = new RecordingSink();
         AguiAgentStreamListener listener = new AguiAgentStreamListener(sink, "thread-amb", "run-amb");

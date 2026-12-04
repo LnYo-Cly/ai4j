@@ -75,6 +75,7 @@ public class LocalFileMediaAssetStore implements MediaAssetStore {
 
         AssetSidecar sidecar = AssetSidecar.builder()
                 .assetId(assetId)
+                .dataset(isBlank(asset.getDataset()) ? null : asset.getDataset().trim())
                 .documentId(asset.getDocumentId())
                 .fileName(asset.getFileName())
                 .kind(isBlank(asset.getKind()) ? "image" : asset.getKind())
@@ -107,6 +108,7 @@ public class LocalFileMediaAssetStore implements MediaAssetStore {
         byte[] bytes = Files.isRegularFile(dataPath) ? Files.readAllBytes(dataPath) : new byte[0];
         return MediaAsset.builder()
                 .assetId(sidecar.getAssetId())
+                .dataset(sidecar.getDataset())
                 .documentId(sidecar.getDocumentId())
                 .fileName(sidecar.getFileName())
                 .kind(isBlank(sidecar.getKind()) ? "image" : sidecar.getKind())
@@ -122,15 +124,22 @@ public class LocalFileMediaAssetStore implements MediaAssetStore {
 
     @Override
     public List<RagMediaRef> listByDocument(String documentId) throws IOException {
+        return listByDocument(null, documentId);
+    }
+
+    @Override
+    public List<RagMediaRef> listByDocument(String dataset, String documentId) throws IOException {
         if (isBlank(documentId) || !Files.isDirectory(rootDir)) {
             return Collections.emptyList();
         }
         String targetDocId = documentId.trim();
+        String targetDataset = isBlank(dataset) ? null : dataset.trim();
         List<RagMediaRef> refs = new ArrayList<RagMediaRef>();
         try (DirectoryStream<Path> stream = Files.newDirectoryStream(rootDir, "*" + META_SUFFIX)) {
             for (Path metaPath : stream) {
                 AssetSidecar sidecar = readSidecar(metaPath);
-                if (sidecar != null && targetDocId.equals(sidecar.getDocumentId())) {
+                if (sidecar != null && targetDocId.equals(sidecar.getDocumentId())
+                        && matchesDataset(sidecar, targetDataset)) {
                     refs.add(toMediaRef(sidecar));
                 }
             }
@@ -160,15 +169,22 @@ public class LocalFileMediaAssetStore implements MediaAssetStore {
 
     @Override
     public boolean deleteByDocument(String documentId) throws IOException {
+        return deleteByDocument(null, documentId);
+    }
+
+    @Override
+    public boolean deleteByDocument(String dataset, String documentId) throws IOException {
         if (isBlank(documentId) || !Files.isDirectory(rootDir)) {
             return false;
         }
         String targetDocId = documentId.trim();
+        String targetDataset = isBlank(dataset) ? null : dataset.trim();
         List<Path> metasToDelete = new ArrayList<Path>();
         try (DirectoryStream<Path> stream = Files.newDirectoryStream(rootDir, "*" + META_SUFFIX)) {
             for (Path metaPath : stream) {
                 AssetSidecar sidecar = readSidecar(metaPath);
-                if (sidecar != null && targetDocId.equals(sidecar.getDocumentId())) {
+                if (sidecar != null && targetDocId.equals(sidecar.getDocumentId())
+                        && matchesDataset(sidecar, targetDataset)) {
                     metasToDelete.add(metaPath);
                 }
             }
@@ -191,6 +207,37 @@ public class LocalFileMediaAssetStore implements MediaAssetStore {
             }
         }
         return deletedAny;
+    }
+
+    @Override
+    public boolean deleteByIds(List<String> assetIds) throws IOException {
+        if (assetIds == null || assetIds.isEmpty() || !Files.isDirectory(rootDir)) {
+            return false;
+        }
+        boolean deletedAny = false;
+        for (String rawId : assetIds) {
+            if (isBlank(rawId)) {
+                continue;
+            }
+            String storageKey = toStorageKey(rawId.trim());
+            Path dataPath = safeResolve(storageKey + DATA_SUFFIX);
+            Path metaPath = safeResolve(storageKey + META_SUFFIX);
+            if (Files.deleteIfExists(dataPath)) {
+                deletedAny = true;
+            }
+            if (Files.deleteIfExists(metaPath)) {
+                deletedAny = true;
+            }
+        }
+        return deletedAny;
+    }
+
+    private static boolean matchesDataset(AssetSidecar sidecar, String targetDataset) {
+        if (targetDataset == null) {
+            return true;
+        }
+        String actual = isBlank(sidecar.getDataset()) ? null : sidecar.getDataset().trim();
+        return actual == null || targetDataset.equals(actual);
     }
 
     @Override
@@ -275,6 +322,7 @@ public class LocalFileMediaAssetStore implements MediaAssetStore {
     @JsonInclude(JsonInclude.Include.NON_NULL)
     static class AssetSidecar {
         private String assetId;
+        private String dataset;
         private String documentId;
         private String fileName;
         private String kind;

@@ -137,18 +137,23 @@ public class PineconeVectorStore implements VectorStore {
         if (request == null) {
             return false;
         }
+        FilterEvaluator.requireFlatDeleteSupported("PineconeVectorStore", request);
         Map<String, Object> pushdownFilter = FilterEvaluator.mergePushdownFilters(request.getFilterExpression(), request.getFilter());
-        if ((request.getIds() == null || request.getIds().isEmpty())
-                && !request.isDeleteAll()
-                && request.getFilterExpression() != null
-                && (pushdownFilter == null || pushdownFilter.isEmpty())) {
+        Map<String, String> serializedFilter = stringifyMetadata(pushdownFilter);
+        boolean hasIds = request.getIds() != null && !request.getIds().isEmpty();
+        if (!request.isDeleteAll() && pushdownFilter != null && !pushdownFilter.isEmpty()
+                && (serializedFilter == null || serializedFilter.size() < pushdownFilter.size())) {
+            throw new UnsupportedOperationException(
+                    "PineconeVectorStore.delete() cannot drop blank/unserializable filter values");
+        }
+        if (!hasIds && !request.isDeleteAll() && (serializedFilter == null || serializedFilter.isEmpty())) {
             return false;
         }
         return pineconeService.delete(PineconeDelete.builder()
                 .ids(request.getIds())
                 .deleteAll(request.isDeleteAll())
                 .namespace(dataset)
-                .filter(stringifyMetadata(pushdownFilter))
+                .filter(serializedFilter)
                 .build());
     }
 

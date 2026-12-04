@@ -69,9 +69,15 @@ public class InMemoryMediaAssetStore implements MediaAssetStore {
 
     @Override
     public List<RagMediaRef> listByDocument(String documentId) {
+        return listByDocument(null, documentId);
+    }
+
+    @Override
+    public List<RagMediaRef> listByDocument(String dataset, String documentId) {
         if (isBlank(documentId)) {
             return Collections.emptyList();
         }
+        String targetDataset = isBlank(dataset) ? null : dataset.trim();
         CopyOnWriteArrayList<String> ids = assetIdsByDocument.get(documentId.trim());
         if (ids == null || ids.isEmpty()) {
             return Collections.emptyList();
@@ -79,7 +85,7 @@ public class InMemoryMediaAssetStore implements MediaAssetStore {
         List<RagMediaRef> refs = new ArrayList<RagMediaRef>(ids.size());
         for (String id : ids) {
             MediaAsset asset = assetsById.get(id);
-            if (asset != null) {
+            if (asset != null && matchesDataset(asset, targetDataset)) {
                 refs.add(toMediaRef(asset));
             }
         }
@@ -88,20 +94,84 @@ public class InMemoryMediaAssetStore implements MediaAssetStore {
 
     @Override
     public boolean deleteByDocument(String documentId) {
+        return deleteByDocument(null, documentId);
+    }
+
+    @Override
+    public boolean deleteByDocument(String dataset, String documentId) {
         if (isBlank(documentId)) {
             return false;
         }
-        CopyOnWriteArrayList<String> ids = assetIdsByDocument.remove(documentId.trim());
+        String docKey = documentId.trim();
+        String targetDataset = isBlank(dataset) ? null : dataset.trim();
+        if (targetDataset == null) {
+            CopyOnWriteArrayList<String> ids = assetIdsByDocument.remove(docKey);
+            if (ids == null || ids.isEmpty()) {
+                return false;
+            }
+            boolean removed = false;
+            for (String id : ids) {
+                if (assetsById.remove(id) != null) {
+                    removed = true;
+                }
+            }
+            return removed;
+        }
+        CopyOnWriteArrayList<String> ids = assetIdsByDocument.get(docKey);
         if (ids == null || ids.isEmpty()) {
             return false;
         }
         boolean removed = false;
-        for (String id : ids) {
-            if (assetsById.remove(id) != null) {
+        for (String id : new ArrayList<String>(ids)) {
+            MediaAsset asset = assetsById.get(id);
+            if (asset != null && matchesDataset(asset, targetDataset)) {
+                if (assetsById.remove(id, asset)) {
+                    ids.remove(id);
+                    removed = true;
+                }
+            }
+        }
+        if (ids.isEmpty()) {
+            assetIdsByDocument.remove(docKey, ids);
+        }
+        return removed;
+    }
+
+    @Override
+    public boolean deleteByIds(List<String> assetIds) {
+        if (assetIds == null || assetIds.isEmpty()) {
+            return false;
+        }
+        boolean removed = false;
+        for (String rawId : assetIds) {
+            if (isBlank(rawId)) {
+                continue;
+            }
+            String id = rawId.trim();
+            MediaAsset asset = assetsById.remove(id);
+            if (asset != null) {
                 removed = true;
+                if (!isBlank(asset.getDocumentId())) {
+                    String docKey = asset.getDocumentId().trim();
+                    CopyOnWriteArrayList<String> ids = assetIdsByDocument.get(docKey);
+                    if (ids != null) {
+                        ids.remove(id);
+                        if (ids.isEmpty()) {
+                            assetIdsByDocument.remove(docKey, ids);
+                        }
+                    }
+                }
             }
         }
         return removed;
+    }
+
+    private static boolean matchesDataset(MediaAsset asset, String targetDataset) {
+        if (targetDataset == null) {
+            return true;
+        }
+        String actual = isBlank(asset.getDataset()) ? null : asset.getDataset().trim();
+        return actual == null || targetDataset.equals(actual);
     }
 
     @Override

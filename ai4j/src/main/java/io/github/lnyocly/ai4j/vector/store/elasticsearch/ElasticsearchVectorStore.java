@@ -202,6 +202,7 @@ public class ElasticsearchVectorStore implements VectorStore {
         if (request == null) {
             return false;
         }
+        FilterEvaluator.requireFlatDeleteSupported("ElasticsearchVectorStore", request);
         Map<String, Object> pushdownFilter = FilterEvaluator.mergePushdownFilters(request.getFilterExpression(), request.getFilter());
         boolean hasIds = request.getIds() != null && !request.getIds().isEmpty();
         boolean hasFilter = pushdownFilter != null && !pushdownFilter.isEmpty();

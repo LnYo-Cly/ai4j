@@ -11,9 +11,14 @@ import io.github.lnyocly.ai4j.platform.openai.chat.entity.ChatMessage;
 import io.github.lnyocly.ai4j.platform.openai.chat.entity.Choice;
 import io.github.lnyocly.ai4j.platform.openai.chat.entity.Content;
 import io.github.lnyocly.ai4j.platform.openai.tool.Tool;
+import io.github.lnyocly.ai4j.rag.DocumentChunkStore;
+import io.github.lnyocly.ai4j.rag.RagChunk;
+import io.github.lnyocly.ai4j.rag.RagMediaRef;
 import io.github.lnyocly.ai4j.rag.ingestion.MediaAsset;
 import io.github.lnyocly.ai4j.rag.ingestion.MediaAssetStore;
 import io.github.lnyocly.ai4j.service.IChatService;
+import io.github.lnyocly.ai4j.vector.store.FilterEvaluator;
+import io.github.lnyocly.ai4j.vector.store.FilterExpression;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -24,6 +29,7 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 
 /**
  * Standalone decoupled VLM inspection tool ({@code inspect_image}) so text-only flagship models
@@ -40,6 +46,11 @@ public class VisionInspectTool {
             "You are a precise document figure analyst. Answer the user's question based strictly on what is "
                     + "visible in the provided image. Extract exact numbers, labels, and relationships without inventing details.";
 
+    @FunctionalInterface
+    public interface AssetAuthorizer {
+        boolean isAllowed(MediaAsset asset) throws Exception;
+    }
+
     private final IChatService visionChatService;
     private final String visionModel;
     private final MediaAssetStore mediaAssetStore;
@@ -47,6 +58,11 @@ public class VisionInspectTool {
     private final Float temperature;
     private final String name;
     private final String description;
+    private final DocumentChunkStore documentChunkStore;
+    private final String dataset;
+    private final FilterExpression filterExpression;
+    private final Supplier<FilterExpression> filterExpressionSupplier;
+    private final AssetAuthorizer assetAuthorizer;
 
     public VisionInspectTool(IChatService visionChatService,
                              String visionModel,
@@ -62,6 +78,22 @@ public class VisionInspectTool {
                              Float temperature,
                              String name,
                              String description) {
+        this(visionChatService, visionModel, mediaAssetStore, systemPrompt, temperature, name, description,
+                null, null, null, null, null);
+    }
+
+    private VisionInspectTool(IChatService visionChatService,
+                              String visionModel,
+                              MediaAssetStore mediaAssetStore,
+                              String systemPrompt,
+                              Float temperature,
+                              String name,
+                              String description,
+                              DocumentChunkStore documentChunkStore,
+                              String dataset,
+                              FilterExpression filterExpression,
+                              Supplier<FilterExpression> filterExpressionSupplier,
+                              AssetAuthorizer assetAuthorizer) {
         if (visionChatService == null) {
             throw new IllegalArgumentException("visionChatService is required");
         }
@@ -78,6 +110,54 @@ public class VisionInspectTool {
         this.temperature = temperature == null ? Float.valueOf(0.1f) : temperature;
         this.name = isBlank(name) ? DEFAULT_TOOL_NAME : name.trim();
         this.description = isBlank(description) ? DEFAULT_DESCRIPTION : description;
+        this.documentChunkStore = documentChunkStore;
+        this.dataset = isBlank(dataset) ? null : dataset.trim();
+        this.filterExpression = filterExpression;
+        this.filterExpressionSupplier = filterExpressionSupplier;
+        this.assetAuthorizer = assetAuthorizer;
+    }
+
+    /**
+     * Returns a copy of this tool with additional fail-closed ACL filtering and chunk-store ownership
+     * context AND-combined with any existing filters.
+     */
+    public VisionInspectTool withAcl(DocumentChunkStore extraChunkStore,
+                                     String extraDataset,
+                                     FilterExpression extraFilter,
+                                     final Supplier<FilterExpression> extraSupplier) {
+        if (extraChunkStore == null && isBlank(extraDataset) && extraFilter == null && extraSupplier == null) {
+            return this;
+        }
+        DocumentChunkStore resolvedStore = this.documentChunkStore != null ? this.documentChunkStore : extraChunkStore;
+        String resolvedDataset = !isBlank(this.dataset) ? this.dataset : extraDataset;
+        FilterExpression mergedFilter = FilterExpression.and(this.filterExpression, extraFilter);
+        final Supplier<FilterExpression> baseSupplier = this.filterExpressionSupplier;
+        Supplier<FilterExpression> mergedSupplier;
+        if (baseSupplier == null) {
+            mergedSupplier = extraSupplier;
+        } else if (extraSupplier == null) {
+            mergedSupplier = baseSupplier;
+        } else {
+            mergedSupplier = new Supplier<FilterExpression>() {
+                @Override
+                public FilterExpression get() {
+                    return FilterExpression.and(baseSupplier.get(), extraSupplier.get());
+                }
+            };
+        }
+        return new VisionInspectTool(
+                visionChatService,
+                visionModel,
+                mediaAssetStore,
+                systemPrompt,
+                temperature,
+                name,
+                description,
+                resolvedStore,
+                resolvedDataset,
+                mergedFilter,
+                mergedSupplier,
+                assetAuthorizer);
     }
 
     public String getName() {
@@ -139,10 +219,11 @@ public class VisionInspectTool {
         String trimmedQuestion = question.trim();
 
         MediaAsset asset = mediaAssetStore.load(trimmedAssetId);
-        String mediaUrl = mediaAssetStore.resolveUrl(trimmedAssetId);
         if (asset == null) {
             throw new IllegalArgumentException("Media asset not found: " + trimmedAssetId);
         }
+        authorizeAssetOrThrow(asset, trimmedAssetId);
+        String mediaUrl = mediaAssetStore.resolveUrl(trimmedAssetId);
 
         String imageInput = resolveImageInput(asset, mediaUrl);
         if (imageInput == null) {
@@ -175,6 +256,60 @@ public class VisionInspectTool {
                 .mediaUrl(mediaUrl)
                 .mimeType(asset.getMimeType())
                 .build();
+    }
+
+    private void authorizeAssetOrThrow(MediaAsset asset, String assetId) throws Exception {
+        if (assetAuthorizer != null && !assetAuthorizer.isAllowed(asset)) {
+            throw new IllegalArgumentException("Access denied for media asset: " + assetId);
+        }
+        FilterExpression dynamicFilter = filterExpressionSupplier == null ? null : filterExpressionSupplier.get();
+        FilterExpression effectiveFilter = FilterExpression.and(filterExpression, dynamicFilter);
+        if (effectiveFilter == null) {
+            return;
+        }
+        if (documentChunkStore == null || isBlank(dataset) || isBlank(asset.getDocumentId())) {
+            throw new IllegalArgumentException("Access denied for media asset: " + assetId);
+        }
+        if (!isBlank(asset.getDataset()) && !dataset.equals(asset.getDataset().trim())) {
+            throw new IllegalArgumentException("Access denied for media asset: " + assetId);
+        }
+        List<RagChunk> chunks = documentChunkStore.listByDocument(dataset, asset.getDocumentId().trim());
+        if (chunks == null || chunks.isEmpty()) {
+            throw new IllegalArgumentException("Access denied for media asset: " + assetId);
+        }
+        boolean sawExplicitRef = false;
+        boolean matchedExplicitRef = false;
+        boolean matchedAny = false;
+        for (RagChunk chunk : chunks) {
+            if (chunk == null) {
+                continue;
+            }
+            boolean refsAsset = chunkReferencesAsset(chunk, assetId);
+            if (refsAsset) {
+                sawExplicitRef = true;
+            }
+            if (FilterEvaluator.matches(chunk.getMetadata(), effectiveFilter)) {
+                matchedAny = true;
+                if (refsAsset) {
+                    matchedExplicitRef = true;
+                }
+            }
+        }
+        if (!(sawExplicitRef ? matchedExplicitRef : matchedAny)) {
+            throw new IllegalArgumentException("Access denied for media asset: " + assetId);
+        }
+    }
+
+    private static boolean chunkReferencesAsset(RagChunk chunk, String assetId) {
+        if (chunk.getMediaRefs() == null || chunk.getMediaRefs().isEmpty()) {
+            return false;
+        }
+        for (RagMediaRef ref : chunk.getMediaRefs()) {
+            if (ref != null && !isBlank(ref.getAssetId()) && assetId.equals(ref.getAssetId().trim())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static String buildUserPrompt(String question, MediaAsset asset) {
@@ -293,6 +428,11 @@ public class VisionInspectTool {
         private Float temperature = Float.valueOf(0.1f);
         private String name = DEFAULT_TOOL_NAME;
         private String description = DEFAULT_DESCRIPTION;
+        private DocumentChunkStore documentChunkStore;
+        private String dataset;
+        private FilterExpression filterExpression;
+        private Supplier<FilterExpression> filterExpressionSupplier;
+        private AssetAuthorizer assetAuthorizer;
 
         public Builder(IChatService visionChatService) {
             this.visionChatService = visionChatService;
@@ -328,6 +468,31 @@ public class VisionInspectTool {
             return this;
         }
 
+        public Builder documentChunkStore(DocumentChunkStore documentChunkStore) {
+            this.documentChunkStore = documentChunkStore;
+            return this;
+        }
+
+        public Builder dataset(String dataset) {
+            this.dataset = dataset;
+            return this;
+        }
+
+        public Builder filterExpression(FilterExpression filterExpression) {
+            this.filterExpression = filterExpression;
+            return this;
+        }
+
+        public Builder filterExpressionSupplier(Supplier<FilterExpression> filterExpressionSupplier) {
+            this.filterExpressionSupplier = filterExpressionSupplier;
+            return this;
+        }
+
+        public Builder assetAuthorizer(AssetAuthorizer assetAuthorizer) {
+            this.assetAuthorizer = assetAuthorizer;
+            return this;
+        }
+
         public VisionInspectTool build() {
             return new VisionInspectTool(
                     visionChatService,
@@ -336,7 +501,12 @@ public class VisionInspectTool {
                     systemPrompt,
                     temperature,
                     name,
-                    description);
+                    description,
+                    documentChunkStore,
+                    dataset,
+                    filterExpression,
+                    filterExpressionSupplier,
+                    assetAuthorizer);
         }
     }
 }

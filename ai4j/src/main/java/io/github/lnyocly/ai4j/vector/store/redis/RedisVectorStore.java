@@ -205,6 +205,7 @@ public class RedisVectorStore implements VectorStore {
         if (request == null) {
             return false;
         }
+        FilterEvaluator.requireFlatDeleteSupported("RedisVectorStore", request);
         try (UnifiedJedis jedis = connect()) {
             if (request.getIds() != null && !request.getIds().isEmpty()) {
                 for (String id : request.getIds()) {
@@ -212,9 +213,7 @@ public class RedisVectorStore implements VectorStore {
                 }
             } else {
                 Map<String, Object> pushdownFilter = FilterEvaluator.mergePushdownFilters(request.getFilterExpression(), request.getFilter());
-                if (request.getFilterExpression() != null
-                        && (pushdownFilter == null || pushdownFilter.isEmpty())
-                        && !request.isDeleteAll()) {
+                if ((pushdownFilter == null || pushdownFilter.isEmpty()) && !request.isDeleteAll()) {
                     return false;
                 }
                 // ponytail: single bounded search; paginate if delete-by-filter ever needs >1000 docs.

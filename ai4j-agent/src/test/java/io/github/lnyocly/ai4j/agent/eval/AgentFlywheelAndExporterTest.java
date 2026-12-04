@@ -26,6 +26,7 @@ import org.junit.Test;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
@@ -317,6 +318,37 @@ public class AgentFlywheelAndExporterTest {
         Assert.assertEquals("How do I reset my MFA?", dpo1.get("prompt").asText());
         Assert.assertEquals("Open Security Settings -> MFA -> Reset [S1].", dpo1.get("chosen").asText());
         Assert.assertEquals("Just email anyone on Slack.", dpo1.get("rejected").asText());
+    }
+
+    @Test
+    public void ioCaptureEvalBridgeCapturesLatestTurnUserInputInMultiTurnConversation() {
+        List<Object> multiTurnItems = new ArrayList<Object>();
+        multiTurnItems.add(AgentInputItem.userMessage("Turn 1: What is the refund window?"));
+        Map<String, Object> turn1Assistant = new LinkedHashMap<String, Object>();
+        turn1Assistant.put("role", "assistant");
+        turn1Assistant.put("content", "Refund window is 30 days.");
+        multiTurnItems.add(turn1Assistant);
+        multiTurnItems.add(AgentInputItem.userMessage("Turn 2: What about enterprise annual contracts?"));
+
+        AgentPrompt turn2Prompt = AgentPrompt.builder()
+                .model("gpt-4o-mini")
+                .systemPrompt("Cite sources.")
+                .items(multiTurnItems)
+                .build();
+
+        InMemoryIoCaptureSink sink = new InMemoryIoCaptureSink();
+        IoCaptureAgentListener capture = new IoCaptureAgentListener(sink);
+        capture.onEvent(ev("run-turn-2", AgentEventType.MODEL_REQUEST, 1, turn2Prompt, null));
+        capture.onEvent(ev("run-turn-2", AgentEventType.MODEL_RESPONSE, 1,
+                Collections.<String, Object>emptyMap(),
+                "Enterprise annual contracts have a 60-day notice period."));
+        capture.onEvent(ev("run-turn-2", AgentEventType.STEP_END, 1, null, null));
+
+        List<AgentEvalCase> evalCases = new IoCaptureEvalBridge().extract(sink);
+        Assert.assertEquals(1, evalCases.size());
+        AgentEvalCase evalCase = evalCases.get(0);
+        Assert.assertEquals("Turn 2: What about enterprise annual contracts?", evalCase.getUserInput());
+        Assert.assertEquals("Enterprise annual contracts have a 60-day notice period.", evalCase.getFinalAnswer());
     }
 
     private static AgentEvent ev(String runId, AgentEventType type, int step, Object payload, String message) {

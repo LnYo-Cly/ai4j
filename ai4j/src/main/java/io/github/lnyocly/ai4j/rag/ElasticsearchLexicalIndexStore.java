@@ -19,6 +19,8 @@ import okhttp3.ResponseBody;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
@@ -80,7 +82,7 @@ public class ElasticsearchLexicalIndexStore implements LexicalIndexStore {
             String chunkId = resolveChunkId(chunk);
             ObjectNode action = JsonCodec.createObjectNode();
             ObjectNode meta = JsonCodec.createObjectNode();
-            meta.put("_id", chunkId);
+            meta.put("_id", esDocumentId(safeDataset, chunkId));
             action.set("index", meta);
             ndjson.append(JsonCodec.toJson(action)).append('\n');
             ndjson.append(JsonCodec.toJson(toDocument(safeDataset, chunkId, chunk))).append('\n');
@@ -89,7 +91,8 @@ public class ElasticsearchLexicalIndexStore implements LexicalIndexStore {
         if (count == 0) {
             return 0;
         }
-        execute(url("/_bulk?refresh=true"), ndjson.toString(), NDJSON_MEDIA_TYPE);
+        String bulkResponse = execute(url("/_bulk?refresh=true"), ndjson.toString(), NDJSON_MEDIA_TYPE);
+        verifyBulkResponse(bulkResponse);
         return count;
     }
 
@@ -111,10 +114,19 @@ public class ElasticsearchLexicalIndexStore implements LexicalIndexStore {
         if (chunkIds == null || chunkIds.isEmpty()) {
             return false;
         }
+        List<String> scopedIds = new ArrayList<String>(chunkIds.size());
+        for (String chunkId : chunkIds) {
+            if (!isBlank(chunkId)) {
+                scopedIds.add(esDocumentId(safeDataset, chunkId.trim()));
+            }
+        }
+        if (scopedIds.isEmpty()) {
+            return false;
+        }
         ArrayNode filter = JsonCodec.createArrayNode();
         filter.add(termClause("dataset", safeDataset));
         ObjectNode idsBody = JsonCodec.createObjectNode();
-        idsBody.set("_id", JsonCodec.valueToTree(chunkIds));
+        idsBody.set("_id", JsonCodec.valueToTree(scopedIds));
         ObjectNode terms = JsonCodec.createObjectNode();
         terms.set("terms", idsBody);
         filter.add(terms);
@@ -219,6 +231,9 @@ public class ElasticsearchLexicalIndexStore implements LexicalIndexStore {
                     should.add(toEsQuery(child));
                 }
             }
+            if (should.isEmpty()) {
+                return matchNone();
+            }
             ObjectNode bool = JsonCodec.createObjectNode();
             bool.set("should", should);
             bool.put("minimum_should_match", 1);
@@ -227,10 +242,11 @@ public class ElasticsearchLexicalIndexStore implements LexicalIndexStore {
             return wrapper;
         }
         if (op == FilterExpression.Operator.NOT) {
-            ArrayNode mustNot = JsonCodec.createArrayNode();
-            if (!expr.getChildren().isEmpty() && expr.getChildren().get(0) != null) {
-                mustNot.add(toEsQuery(expr.getChildren().get(0)));
+            if (expr.getChildren().isEmpty() || expr.getChildren().get(0) == null) {
+                return matchNone();
             }
+            ArrayNode mustNot = JsonCodec.createArrayNode();
+            mustNot.add(toEsQuery(expr.getChildren().get(0)));
             ObjectNode bool = JsonCodec.createObjectNode();
             bool.set("must_not", mustNot);
             ObjectNode wrapper = JsonCodec.createObjectNode();
@@ -240,12 +256,21 @@ public class ElasticsearchLexicalIndexStore implements LexicalIndexStore {
 
         String field = "metadata." + expr.getField();
         if (op == FilterExpression.Operator.EQ) {
+            if (expr.getValue() == null) {
+                return matchNone();
+            }
             return termClause(field, expr.getValue());
         }
         if (op == FilterExpression.Operator.NE) {
+            if (expr.getValue() == null) {
+                return existsClause(field);
+            }
+            ArrayNode filter = JsonCodec.createArrayNode();
+            filter.add(existsClause(field));
             ArrayNode mustNot = JsonCodec.createArrayNode();
             mustNot.add(termClause(field, expr.getValue()));
             ObjectNode bool = JsonCodec.createObjectNode();
+            bool.set("filter", filter);
             bool.set("must_not", mustNot);
             ObjectNode wrapper = JsonCodec.createObjectNode();
             wrapper.set("bool", bool);
@@ -259,10 +284,7 @@ public class ElasticsearchLexicalIndexStore implements LexicalIndexStore {
                 }
             }
             if (values.isEmpty()) {
-                // Fail-closed: empty IN / CONTAINS_ANY matches nothing.
-                ObjectNode matchNone = JsonCodec.createObjectNode();
-                matchNone.set("match_none", JsonCodec.createObjectNode());
-                return matchNone;
+                return matchNone();
             }
             ObjectNode fieldObj = JsonCodec.createObjectNode();
             fieldObj.set(field, values);
@@ -274,6 +296,9 @@ public class ElasticsearchLexicalIndexStore implements LexicalIndexStore {
                 || op == FilterExpression.Operator.GTE
                 || op == FilterExpression.Operator.LT
                 || op == FilterExpression.Operator.LTE) {
+            if (expr.getValue() == null) {
+                return matchNone();
+            }
             String boundKey;
             if (op == FilterExpression.Operator.GT) {
                 boundKey = "gt";
@@ -292,9 +317,21 @@ public class ElasticsearchLexicalIndexStore implements LexicalIndexStore {
             range.set("range", fieldObj);
             return range;
         }
+        return matchNone();
+    }
+
+    private ObjectNode matchNone() {
         ObjectNode matchNone = JsonCodec.createObjectNode();
         matchNone.set("match_none", JsonCodec.createObjectNode());
         return matchNone;
+    }
+
+    private ObjectNode existsClause(String field) {
+        ObjectNode body = JsonCodec.createObjectNode();
+        body.put("field", field);
+        ObjectNode exists = JsonCodec.createObjectNode();
+        exists.set("exists", body);
+        return exists;
     }
 
     private ObjectNode termClause(String field, Object value) {
@@ -379,9 +416,9 @@ public class ElasticsearchLexicalIndexStore implements LexicalIndexStore {
         Map<String, Object> metadata = metaNode != null && metaNode.isObject()
                 ? JsonCodec.mapper().convertValue(metaNode, MAP_TYPE)
                 : Collections.<String, Object>emptyMap();
-        String id = textOrNull(item.get("_id"));
+        String id = textOrNull(src.get("chunkId"));
         if (id == null) {
-            id = textOrNull(src.get("chunkId"));
+            id = textOrNull(item.get("_id"));
         }
         RagChunk chunk = RagChunk.builder()
                 .chunkId(id)
@@ -422,6 +459,7 @@ public class ElasticsearchLexicalIndexStore implements LexicalIndexStore {
         }
 
         ObjectNode properties = JsonCodec.createObjectNode();
+        properties.set("chunkId", typedField("keyword"));
         properties.set("dataset", typedField("keyword"));
         properties.set("documentId", typedField("keyword"));
         properties.set("parentChunkId", typedField("keyword"));
@@ -437,7 +475,17 @@ public class ElasticsearchLexicalIndexStore implements LexicalIndexStore {
         properties.set("mediaRefs", disabledObjectField());
         properties.set("metadata", typedField("object"));
 
+        ArrayNode dynamicTemplates = JsonCodec.createArrayNode();
+        ObjectNode stringTemplateRule = JsonCodec.createObjectNode();
+        stringTemplateRule.put("path_match", "metadata.*");
+        stringTemplateRule.put("match_mapping_type", "string");
+        stringTemplateRule.set("mapping", typedField("keyword"));
+        ObjectNode stringTemplate = JsonCodec.createObjectNode();
+        stringTemplate.set("metadata_strings_as_keyword", stringTemplateRule);
+        dynamicTemplates.add(stringTemplate);
+
         ObjectNode mappings = JsonCodec.createObjectNode();
+        mappings.set("dynamic_templates", dynamicTemplates);
         mappings.set("properties", properties);
         ObjectNode body = JsonCodec.createObjectNode();
         body.set("mappings", mappings);
@@ -510,6 +558,58 @@ public class ElasticsearchLexicalIndexStore implements LexicalIndexStore {
                         + " " + abbreviate(text));
             }
             return text;
+        }
+    }
+
+    private void verifyBulkResponse(String responseText) throws IOException {
+        if (isBlank(responseText)) {
+            return;
+        }
+        JsonNode root = JsonCodec.readTree(responseText);
+        if (root == null || !root.path("errors").asBoolean(false)) {
+            return;
+        }
+        String detail = abbreviate(responseText);
+        JsonNode items = root.get("items");
+        if (items != null && items.isArray()) {
+            for (int i = 0; i < items.size(); i++) {
+                JsonNode entry = items.get(i);
+                if (entry != null && entry.isObject() && entry.fields().hasNext()) {
+                    JsonNode opNode = entry.fields().next().getValue();
+                    JsonNode errNode = opNode == null ? null : opNode.get("error");
+                    if (errNode != null && !errNode.isNull()) {
+                        detail = abbreviate(errNode.toString());
+                        break;
+                    }
+                }
+            }
+        }
+        throw new IOException("Elasticsearch lexical bulk upsert reported item errors: " + detail);
+    }
+
+    static String esDocumentId(String dataset, String chunkId) {
+        String scoped = dataset.length() + ":" + dataset + ":" + chunkId;
+        if (scoped.getBytes(StandardCharsets.UTF_8).length <= 512) {
+            return scoped;
+        }
+        return "sha256:" + sha256Hex(scoped);
+    }
+
+    private static String sha256Hex(String value) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] hash = digest.digest(value.getBytes(StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder(hash.length * 2);
+            for (byte b : hash) {
+                String hex = Integer.toHexString(b & 0xff);
+                if (hex.length() == 1) {
+                    sb.append('0');
+                }
+                sb.append(hex);
+            }
+            return sb.toString();
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 algorithm not available", e);
         }
     }
 

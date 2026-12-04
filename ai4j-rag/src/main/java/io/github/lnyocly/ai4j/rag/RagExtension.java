@@ -199,7 +199,7 @@ public final class RagExtension implements Ai4jExtension {
         context.provide(RAG_SERVICE_KEY, ragService);
         context.provide(VECTOR_STORE_KEY, vectorStore);
         context.provide(CONTEXT_PROJECTOR_KEY, projector);
-        RagPipeline pipeline = ragPipelineFactory != null
+        final RagPipeline pipeline = ragPipelineFactory != null
                 ? ragPipelineFactory.get()
                 : RagPipeline.builder().ragService(ragService).build();
         if (pipeline != null) {
@@ -236,7 +236,9 @@ public final class RagExtension implements Ai4jExtension {
                     queryBuilder.maxHops(maxHops);
                 }
 
-                RagResult result = ragService.search(queryBuilder.build());
+                RagResult result = pipeline != null
+                        ? pipeline.search(queryBuilder.build())
+                        : ragService.search(queryBuilder.build());
                 Map<String, Object> response = new LinkedHashMap<String, Object>();
                 response.put("query", result == null ? queryText : result.getQuery());
                 response.put("context", result == null ? "" : result.getContext());
@@ -288,11 +290,12 @@ public final class RagExtension implements Ai4jExtension {
                     if (chunks == null) {
                         chunks = Collections.emptyList();
                     }
+                    List<RagChunk> readableChunks = selectSingleReadableLayer(chunks);
 
                     StringBuilder content = new StringBuilder();
                     int included = 0;
                     boolean truncated = false;
-                    for (RagChunk chunk : chunks) {
+                    for (RagChunk chunk : readableChunks) {
                         if (chunk == null || chunk.getContent() == null) {
                             continue;
                         }
@@ -320,7 +323,7 @@ public final class RagExtension implements Ai4jExtension {
                     response.put("documentId", documentId);
                     response.put("dataset", dataset);
                     response.put("chunkCount", Integer.valueOf(included));
-                    response.put("totalChunks", Integer.valueOf(chunks.size()));
+                    response.put("totalChunks", Integer.valueOf(readableChunks.size()));
                     response.put("truncated", Boolean.valueOf(truncated));
                     response.put("content", content.toString());
                     return JsonCodec.toJson(response);
@@ -356,6 +359,29 @@ public final class RagExtension implements Ai4jExtension {
                         + "\"maxChars\":{\"type\":\"integer\",\"description\":\"Optional maximum characters to return (default 12000)\"}"
                         + "},\"required\":[\"documentId\"]}")
                 .build();
+    }
+
+    private static List<RagChunk> selectSingleReadableLayer(List<RagChunk> chunks) {
+        if (chunks == null || chunks.isEmpty()) {
+            return Collections.emptyList();
+        }
+        boolean hasParent = false;
+        for (RagChunk chunk : chunks) {
+            if (chunk != null && chunk.getChunkRole() == ChunkRole.PARENT) {
+                hasParent = true;
+                break;
+            }
+        }
+        if (!hasParent) {
+            return chunks;
+        }
+        List<RagChunk> selected = new ArrayList<RagChunk>(chunks.size());
+        for (RagChunk chunk : chunks) {
+            if (chunk != null && chunk.getChunkRole() != ChunkRole.CHILD) {
+                selected.add(chunk);
+            }
+        }
+        return selected;
     }
 
     private static RagService resolveServiceFromPipeline(RagPipeline pipeline) {

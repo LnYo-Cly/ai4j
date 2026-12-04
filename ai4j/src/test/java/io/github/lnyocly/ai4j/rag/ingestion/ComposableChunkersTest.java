@@ -378,4 +378,88 @@ public class ComposableChunkersTest {
         Assert.assertTrue(chunks.get(1).getContent().contains("Topic B"));
         Assert.assertEquals(SemanticTextChunker.STRATEGY, chunks.get(0).getChunkStrategy());
     }
+
+    @Test
+    public void mixedMarkdownDocumentWithLargeTableMustPreserveAllProseHeadingsAndOtherTables() throws Exception {
+        StringBuilder mixed = new StringBuilder();
+        mixed.append("# Annual Operations Report\n\n");
+        mixed.append("Executive summary prose before the large table explaining Q4 growth drivers.\n\n");
+        mixed.append("## Full SKU Ledger\n\n");
+        mixed.append("| sku | region | revenue |\n");
+        mixed.append("| --- | --- | --- |\n");
+        for (int i = 1; i <= 55; i++) {
+            mixed.append("| SKU-").append(i).append(" | APAC | ").append(i * 100).append(" |\n");
+        }
+        mixed.append("\n## Regional Highlights\n\n");
+        mixed.append("| region | status |\n| --- | --- |\n| APAC | Strong |\n| EMEA | Stable |\n\n");
+        mixed.append("Closing governance notes that must never be dropped during chunking.\n");
+
+        RagDocument doc = RagDocument.builder()
+                .documentId("doc-mixed-md")
+                .sourceName("ops-report.md")
+                .title("Annual Operations Report")
+                .build();
+
+        // 1. RoutingChunker.byLargeTable() must NOT hijack a mixed prose+table document
+        Assert.assertFalse("Mixed Markdown doc must not be classified as pure large table",
+                TabularSchemaChunker.isLargeTable(mixed.toString(), 50));
+
+        RoutingChunker router = new RoutingChunker(new RecursiveTextChunker(500, 0))
+                .addRule(RoutingChunker.byLargeTable(), new TabularSchemaChunker())
+                .addRule(RoutingChunker.byMarkdownHeadings(), new MarkdownStructureChunker(1000, 0));
+        List<RagChunk> routed = router.chunk(doc, mixed.toString());
+        StringBuilder routedAll = new StringBuilder();
+        for (RagChunk c : routed) {
+            routedAll.append(c.getContent()).append('\n');
+        }
+        Assert.assertTrue(routedAll.toString().contains("Executive summary prose before the large table"));
+        Assert.assertTrue(routedAll.toString().contains("Regional Highlights"));
+        Assert.assertTrue(routedAll.toString().contains("Closing governance notes"));
+
+        // 2. Direct TabularSchemaChunker on mixed Markdown replaces ONLY the large table with SCHEMA and preserves all prose + small table
+        TabularSchemaChunker direct = new TabularSchemaChunker(50, 3, new MarkdownStructureChunker(1000, 0));
+        List<RagChunk> mixedChunks = direct.chunk(doc, mixed.toString());
+        boolean sawSchema = false;
+        boolean sawIntroProse = false;
+        boolean sawSmallTable = false;
+        boolean sawClosingProse = false;
+        for (RagChunk c : mixedChunks) {
+            if (c.getChunkRole() == ChunkRole.SCHEMA) {
+                sawSchema = true;
+                Assert.assertEquals(Integer.valueOf(55), c.getMetadata().get("tabularRowCount"));
+            }
+            if (c.getContent().contains("Executive summary prose before the large table")) {
+                sawIntroProse = true;
+            }
+            if (c.getContent().contains("APAC") && c.getContent().contains("Strong")) {
+                sawSmallTable = true;
+            }
+            if (c.getContent().contains("Closing governance notes")) {
+                sawClosingProse = true;
+            }
+        }
+        Assert.assertTrue("Expected SCHEMA chunk for >50-row table", sawSchema);
+        Assert.assertTrue("Expected intro prose preserved", sawIntroProse);
+        Assert.assertTrue("Expected secondary small table preserved", sawSmallTable);
+        Assert.assertTrue("Expected closing prose preserved", sawClosingProse);
+
+        // 3. Large table inside a fenced code block must be ignored
+        StringBuilder fenced = new StringBuilder("```markdown\n| a | b |\n| --- | --- |\n");
+        for (int i = 1; i <= 55; i++) {
+            fenced.append("| ").append(i).append(" | val |\n");
+        }
+        fenced.append("```\n");
+        Assert.assertFalse("Fenced code block pipe table must be ignored",
+                TabularSchemaChunker.isLargeTable(fenced.toString(), 50));
+
+        // 4. Pure standalone >50-row Markdown table still classifies as large table and emits 1 SCHEMA chunk
+        StringBuilder pureTable = new StringBuilder("| sku | revenue |\n| --- | --- |\n");
+        for (int i = 1; i <= 55; i++) {
+            pureTable.append("| SKU-").append(i).append(" | ").append(i * 10).append(" |\n");
+        }
+        Assert.assertTrue(TabularSchemaChunker.isLargeTable(pureTable.toString(), 50));
+        List<RagChunk> pureChunks = new TabularSchemaChunker(50, 3).chunk(doc, pureTable.toString());
+        Assert.assertEquals(1, pureChunks.size());
+        Assert.assertEquals(ChunkRole.SCHEMA, pureChunks.get(0).getChunkRole());
+    }
 }

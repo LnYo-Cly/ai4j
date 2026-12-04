@@ -861,6 +861,72 @@ public class EnterpriseRetrievalAndAntiConfusionTest {
                 events);
     }
 
+    @Test
+    public void elasticsearchLexicalStoreShouldScopeIdsMapMetadataStringsAsKeywordTranslateNeNullAndRejectBulkErrors() throws Exception {
+        MockWebServer esServer = new MockWebServer();
+        esServer.enqueue(new MockResponse().setResponseCode(404)); // HEAD missing
+        esServer.enqueue(new MockResponse().setResponseCode(200).setBody("{\"acknowledged\":true}")); // PUT mapping
+        esServer.enqueue(new MockResponse().setResponseCode(200).setBody("{\"errors\":false}")); // upsert dataset-a
+        esServer.enqueue(new MockResponse().setResponseCode(200).setBody("{\"errors\":false}")); // upsert dataset-b
+        esServer.enqueue(new MockResponse().setResponseCode(200).setBody("{\"deleted\":1}")); // deleteByIds dataset-a
+        esServer.enqueue(new MockResponse().setResponseCode(200).setBody(
+                "{\"errors\":true,\"items\":[{\"index\":{\"status\":400,\"error\":{\"type\":\"mapper_parsing_exception\",\"reason\":\"bad field\"}}}]}")); // bulk error
+        esServer.start();
+        try {
+            ElasticsearchConfig cfg = new ElasticsearchConfig();
+            cfg.setHost(esServer.url("/").toString());
+            cfg.setIndexName("ai4j_lexical_f05");
+            ElasticsearchLexicalIndexStore esStore = new ElasticsearchLexicalIndexStore(new OkHttpClient(), cfg);
+
+            RagChunk chunk = RagChunk.builder().chunkId("doc1#0").documentId("doc1").content("Enterprise guide").build();
+            esStore.upsert("dataset-a", Collections.singletonList(chunk));
+            esStore.upsert("dataset-b", Collections.singletonList(chunk));
+            esStore.deleteByIds("dataset-a", Collections.singletonList("doc1#0"));
+
+            esServer.takeRequest(); // HEAD
+            RecordedRequest mappingReq = esServer.takeRequest();
+            String mappingJson = mappingReq.getBody().readUtf8();
+            Assert.assertTrue("Mapping must declare dynamic_templates for metadata.* strings as keyword",
+                    mappingJson.contains("dynamic_templates")
+                            && mappingJson.contains("metadata.*")
+                            && mappingJson.contains("\"type\":\"keyword\""));
+            Assert.assertTrue("Mapping must declare chunkId as keyword", mappingJson.contains("\"chunkId\":{\"type\":\"keyword\"}"));
+
+            String bulkA = esServer.takeRequest().getBody().readUtf8();
+            String bulkB = esServer.takeRequest().getBody().readUtf8();
+            String expectedIdA = ElasticsearchLexicalIndexStore.esDocumentId("dataset-a", "doc1#0");
+            String expectedIdB = ElasticsearchLexicalIndexStore.esDocumentId("dataset-b", "doc1#0");
+            Assert.assertNotEquals("Same chunkId across datasets must produce distinct ES _id values", expectedIdA, expectedIdB);
+            Assert.assertTrue(bulkA.contains("\"_id\":\"" + expectedIdA + "\""));
+            Assert.assertTrue(bulkB.contains("\"_id\":\"" + expectedIdB + "\""));
+
+            String deleteIdsBody = esServer.takeRequest().getBody().readUtf8();
+            Assert.assertTrue(deleteIdsBody.contains(expectedIdA));
+            Assert.assertFalse(deleteIdsBody.contains(expectedIdB));
+
+            // toEsQuery semantics for NE, NE(null), and EQ(null)
+            String neJson = esStore.toEsQuery(FilterExpression.ne("tenant", "Tenant-A")).toString();
+            Assert.assertTrue("NE must require field existence", neJson.contains("\"exists\":{\"field\":\"metadata.tenant\"}"));
+            Assert.assertTrue("NE must exclude matching term", neJson.contains("\"must_not\"") && neJson.contains("Tenant-A"));
+
+            String neNullJson = esStore.toEsQuery(FilterExpression.ne("tenant", null)).toString();
+            Assert.assertTrue(neNullJson.contains("\"exists\":{\"field\":\"metadata.tenant\"}"));
+
+            String eqNullJson = esStore.toEsQuery(FilterExpression.eq("tenant", null)).toString();
+            Assert.assertTrue("EQ(field, null) must translate to match_none", eqNullJson.contains("match_none"));
+
+            // HTTP 200 _bulk with errors:true MUST throw IOException
+            try {
+                esStore.upsert("dataset-a", Collections.singletonList(chunk));
+                Assert.fail("Expected IOException on _bulk errors:true");
+            } catch (java.io.IOException expected) {
+                Assert.assertTrue(expected.getMessage().contains("mapper_parsing_exception"));
+            }
+        } finally {
+            esServer.shutdown();
+        }
+    }
+
     private static Map<String, Object> mapOf(Object... keyValues) {
         Map<String, Object> map = new LinkedHashMap<String, Object>();
         for (int i = 0; i < keyValues.length; i += 2) {

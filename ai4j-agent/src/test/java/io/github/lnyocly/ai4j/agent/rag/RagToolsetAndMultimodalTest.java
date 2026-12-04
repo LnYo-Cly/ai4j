@@ -877,6 +877,194 @@ public class RagToolsetAndMultimodalTest {
         Assert.assertFalse(FilterEvaluator.matches(docA, capturedQueries.get(1).getFilterExpression()));
     }
 
+    @Test
+    public void ragToolsetEnforcesAclOnInspectImageAndCombinesFiltersConsistentlyWithPreBuiltRagTool() throws Exception {
+        InMemoryDocumentChunkStore chunkStore = new InMemoryDocumentChunkStore();
+        chunkStore.save("kb-acl", Arrays.asList(
+                RagChunk.builder()
+                        .chunkId("doc-ok#0")
+                        .documentId("doc-ok")
+                        .content("Tenant A prod chart")
+                        .metadata(mapOf("tenant", "tenant-a", "env", "prod"))
+                        .build(),
+                RagChunk.builder()
+                        .chunkId("doc-staging#0")
+                        .documentId("doc-staging")
+                        .content("Tenant A staging secret")
+                        .metadata(mapOf("tenant", "tenant-a", "env", "staging"))
+                        .build(),
+                RagChunk.builder()
+                        .chunkId("doc-other#0")
+                        .documentId("doc-other")
+                        .content("Tenant B prod secret")
+                        .metadata(mapOf("tenant", "tenant-b", "env", "prod"))
+                        .build()
+        ));
+
+        InMemoryMediaAssetStore mediaStore = new InMemoryMediaAssetStore("/api/rag/assets/");
+        mediaStore.save(MediaAsset.builder()
+                .assetId("img-ok")
+                .dataset("kb-acl")
+                .documentId("doc-ok")
+                .mimeType("image/png")
+                .bytes("OK".getBytes(StandardCharsets.UTF_8))
+                .build());
+        mediaStore.save(MediaAsset.builder()
+                .assetId("img-staging")
+                .dataset("kb-acl")
+                .documentId("doc-staging")
+                .mimeType("image/png")
+                .bytes("STG".getBytes(StandardCharsets.UTF_8))
+                .build());
+        mediaStore.save(MediaAsset.builder()
+                .assetId("img-other")
+                .dataset("kb-acl")
+                .documentId("doc-other")
+                .mimeType("image/png")
+                .bytes("OTHER".getBytes(StandardCharsets.UTF_8))
+                .build());
+
+        StubRagService ragService = new StubRagService(RagResult.builder().context("ok").build());
+        StubVisionChatService visionChat = new StubVisionChatService("Visible chart details");
+
+        RagTool preBuiltRagTool = RagTool.builder(ragService)
+                .dataset("kb-acl")
+                .embeddingModel("embed-v1")
+                .filterExpression(FilterExpression.eq("tenant", "tenant-a"))
+                .build();
+
+        VisionInspectTool preBuiltVisionTool = VisionInspectTool.builder(visionChat)
+                .visionModel("qwen-vl-max")
+                .mediaAssetStore(mediaStore)
+                .build();
+
+        // Combine pre-built RagTool (tenant=tenant-a) + builder filter (env=prod) + pre-built VisionInspectTool
+        RagToolset toolset = RagToolset.builder()
+                .ragTool(preBuiltRagTool)
+                .filterExpression(FilterExpression.eq("env", "prod"))
+                .documentChunkStore(chunkStore)
+                .visionInspectTool(preBuiltVisionTool)
+                .build();
+
+        // 1. knowledge_search MUST enforce AND(tenant=tenant-a, env=prod)
+        toolset.executor().execute(AgentToolCall.builder()
+                .name("knowledge_search")
+                .arguments("{\"query\":\"chart\"}")
+                .build());
+        FilterExpression searchFilter = ragService.lastQuery.getFilterExpression();
+        Assert.assertNotNull(searchFilter);
+        Assert.assertTrue(FilterEvaluator.matches(mapOf("tenant", "tenant-a", "env", "prod"), searchFilter));
+        Assert.assertFalse("Builder filter env=prod must not be ignored on pre-built RagTool",
+                FilterEvaluator.matches(mapOf("tenant", "tenant-a", "env", "staging"), searchFilter));
+        Assert.assertFalse("Pre-built RagTool filter tenant=tenant-a must not be lost",
+                FilterEvaluator.matches(mapOf("tenant", "tenant-b", "env", "prod"), searchFilter));
+
+        // 2. knowledge_read_more MUST enforce AND(tenant=tenant-a, env=prod)
+        String readOk = toolset.executor().execute(AgentToolCall.builder()
+                .name("knowledge_read_more")
+                .arguments("{\"document_id\":\"doc-ok\"}")
+                .build());
+        Assert.assertTrue(readOk.contains("Tenant A prod chart"));
+
+        String readStaging = toolset.executor().execute(AgentToolCall.builder()
+                .name("knowledge_read_more")
+                .arguments("{\"document_id\":\"doc-staging\"}")
+                .build());
+        Assert.assertTrue(readStaging.contains("Access denied"));
+
+        String readOther = toolset.executor().execute(AgentToolCall.builder()
+                .name("knowledge_read_more")
+                .arguments("{\"document_id\":\"doc-other\"}")
+                .build());
+        Assert.assertTrue(readOther.contains("Access denied"));
+
+        // 3. inspect_image MUST enforce AND(tenant=tenant-a, env=prod) even on pre-built VisionInspectTool
+        String inspectOther = toolset.executor().execute(AgentToolCall.builder()
+                .name("inspect_image")
+                .arguments("{\"asset_id\":\"img-other\",\"question\":\"Describe\"}")
+                .build());
+        Assert.assertTrue(inspectOther.contains("Access denied"));
+        Assert.assertNull("VLM must NOT be called for cross-tenant asset", visionChat.lastCompletion);
+
+        String inspectStaging = toolset.executor().execute(AgentToolCall.builder()
+                .name("inspect_image")
+                .arguments("{\"asset_id\":\"img-staging\",\"question\":\"Describe\"}")
+                .build());
+        Assert.assertTrue(inspectStaging.contains("Access denied"));
+        Assert.assertNull("VLM must NOT be called for staging asset", visionChat.lastCompletion);
+
+        String inspectOk = toolset.executor().execute(AgentToolCall.builder()
+                .name("inspect_image")
+                .arguments("{\"asset_id\":\"img-ok\",\"question\":\"Describe\"}")
+                .build());
+        Assert.assertEquals("Visible chart details", inspectOk);
+        Assert.assertNotNull(visionChat.lastCompletion);
+    }
+
+    @Test
+    public void inMemoryTabularDataSourceHandlesMixedNumericAndStringColumnsWithTotalOrderWithoutTimSortCrash() {
+        StringBuilder csv = new StringBuilder("id,metric\n");
+        String[] pattern = new String[]{"10", "15x", "2", "N/A", "100", "-", "3.5", "0"};
+        for (int i = 0; i < 64; i++) {
+            csv.append("row-").append(i).append(',').append(pattern[i % pattern.length]).append('\n');
+        }
+
+        InMemoryTabularDataSource ds = new InMemoryTabularDataSource().registerCsv("mixed", csv.toString());
+
+        // Sorting 64 rows (>= 32 triggers TimSort) MUST NOT throw IllegalArgumentException
+        TabularDataSource.TabularQueryResult sorted = ds.query(TabularDataSource.TabularQuery.builder()
+                .table("mixed")
+                .sortBy("metric")
+                .build());
+        Assert.assertEquals(64, sorted.getRows().size());
+        // Numeric values are strictly ordered before non-numeric strings: 0, 2, 3.5, 10, 100, then "-", "15x", "N/A"
+        Assert.assertEquals("0", String.valueOf(sorted.getRows().get(0).get("metric")));
+        Assert.assertEquals("N/A", String.valueOf(sorted.getRows().get(63).get("metric")));
+
+        // Range filter metric > 5 must match only numeric rows > 5 (10 and 100), NOT "N/A" or "15x"
+        TabularDataSource.TabularQueryResult gt5 = ds.query(TabularDataSource.TabularQuery.builder()
+                .table("mixed")
+                .filters(Collections.singletonList(TabularDataSource.FilterCondition.builder()
+                        .column("metric")
+                        .op("gt")
+                        .value(Integer.valueOf(5))
+                        .build()))
+                .build());
+        Assert.assertEquals(16, gt5.getRows().size());
+        for (Map<String, Object> row : gt5.getRows()) {
+            String v = String.valueOf(row.get("metric"));
+            Assert.assertTrue("Expected numeric value 10 or 100 but got " + v, "10".equals(v) || "100".equals(v));
+        }
+
+        // min / max must be order-independent across permutations
+        InMemoryTabularDataSource ds1 = new InMemoryTabularDataSource()
+                .registerCsv("p1", "v\n10\n15x\n2\n");
+        InMemoryTabularDataSource ds2 = new InMemoryTabularDataSource()
+                .registerCsv("p2", "v\n2\n10\n15x\n");
+        TabularDataSource.TabularQueryResult agg1 = ds1.query(TabularDataSource.TabularQuery.builder()
+                .table("p1")
+                .aggregations(Arrays.asList(
+                        TabularDataSource.AggregationSpec.builder().op("min").column("v").alias("mn").build(),
+                        TabularDataSource.AggregationSpec.builder().op("max").column("v").alias("mx").build()))
+                .build());
+        TabularDataSource.TabularQueryResult agg2 = ds2.query(TabularDataSource.TabularQuery.builder()
+                .table("p2")
+                .aggregations(Arrays.asList(
+                        TabularDataSource.AggregationSpec.builder().op("min").column("v").alias("mn").build(),
+                        TabularDataSource.AggregationSpec.builder().op("max").column("v").alias("mx").build()))
+                .build());
+        Assert.assertEquals(agg1.getRows().get(0).get("mn"), agg2.getRows().get(0).get("mn"));
+        Assert.assertEquals(agg1.getRows().get(0).get("mx"), agg2.getRows().get(0).get("mx"));
+    }
+
+    private static Map<String, Object> mapOf(Object... kv) {
+        Map<String, Object> m = new LinkedHashMap<String, Object>();
+        for (int i = 0; i < kv.length; i += 2) {
+            m.put(String.valueOf(kv[i]), kv[i + 1]);
+        }
+        return m;
+    }
+
     private static final class StubRagService implements RagService {
         RagResult resultToReturn;
         RagQuery lastQuery;

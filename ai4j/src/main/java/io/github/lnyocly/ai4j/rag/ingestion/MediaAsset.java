@@ -17,6 +17,8 @@ public class MediaAsset {
 
     private String assetId;
 
+    private String dataset;
+
     private String documentId;
 
     private String fileName;

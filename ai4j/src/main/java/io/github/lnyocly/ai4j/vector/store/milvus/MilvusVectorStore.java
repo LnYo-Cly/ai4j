@@ -184,6 +184,7 @@ public class MilvusVectorStore implements VectorStore {
         if (request == null) {
             return false;
         }
+        FilterEvaluator.requireFlatDeleteSupported("MilvusVectorStore", request);
         ObjectNode body = JsonCodec.createObjectNode();
         applyCollectionScope(body, dataset);
         if (request.getIds() != null && !request.getIds().isEmpty()) {
@@ -193,12 +194,10 @@ public class MilvusVectorStore implements VectorStore {
             String filter = toFilterExpression(pushdownFilter);
             if (filter == null && request.isDeleteAll()) {
                 filter = config.getIdField() + " != \"\"";
-            } else if (filter == null && request.getFilterExpression() != null) {
+            } else if (filter == null) {
                 return false;
             }
-            if (filter != null) {
-                body.put("filter", filter);
-            }
+            body.put("filter", filter);
         }
         executePost(config.getDelete(), body);
         return true;

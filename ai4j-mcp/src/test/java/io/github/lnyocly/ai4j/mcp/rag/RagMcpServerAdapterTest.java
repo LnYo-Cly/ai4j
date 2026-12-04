@@ -277,6 +277,96 @@ public class RagMcpServerAdapterTest {
     }
 
     @Test
+    public void inspectImageMustEnforceTenantAclAndFailClosedWhenUnauthorizedOrMissingContext() throws Exception {
+        InMemoryDocumentChunkStore chunkStore = new InMemoryDocumentChunkStore();
+        chunkStore.save("sec-kb", Arrays.asList(
+                RagChunk.builder()
+                        .chunkId("doc-alpha#0")
+                        .documentId("doc-alpha")
+                        .content("Alpha public chart")
+                        .metadata(Collections.<String, Object>singletonMap("tenant", "alpha"))
+                        .build(),
+                RagChunk.builder()
+                        .chunkId("doc-beta#0")
+                        .documentId("doc-beta")
+                        .content("Beta confidential chart")
+                        .metadata(Collections.<String, Object>singletonMap("tenant", "beta"))
+                        .build()
+        ));
+
+        InMemoryMediaAssetStore mediaStore = new InMemoryMediaAssetStore("/api/rag/assets/");
+        mediaStore.save(MediaAsset.builder()
+                .assetId("fig-alpha")
+                .dataset("sec-kb")
+                .documentId("doc-alpha")
+                .mimeType("image/png")
+                .bytes("ALPHAPNG".getBytes(StandardCharsets.UTF_8))
+                .build());
+        mediaStore.save(MediaAsset.builder()
+                .assetId("fig-beta-secret")
+                .dataset("sec-kb")
+                .documentId("doc-beta")
+                .mimeType("image/png")
+                .bytes("BETAPNG".getBytes(StandardCharsets.UTF_8))
+                .build());
+
+        StubVisionChatService visionChat = new StubVisionChatService("SECRET BETA NUMBERS");
+        CapturingRagService ragService = new CapturingRagService(RagResult.builder().context("ok").build());
+
+        RagMcpServerAdapter adapter = RagMcpServerAdapter.builder(ragService)
+                .dataset("sec-kb")
+                .embeddingModel("embed")
+                .documentChunkStore(chunkStore)
+                .visionChatService(visionChat)
+                .visionModel("qwen-vl-plus")
+                .mediaAssetStore(mediaStore)
+                .tenantFilterResolver(ctx -> FilterExpression.eq("tenant", ctx.getTenantId()))
+                .build();
+
+        RagMcpServerAdapter.McpRequestContext alphaCtx = RagMcpServerAdapter.McpRequestContext.builder()
+                .tenantId("alpha")
+                .build();
+
+        // Cross-tenant inspect_image MUST fail closed before invoking VLM or exposing mediaUrl/bbox
+        Map<String, Object> betaArgs = new LinkedHashMap<String, Object>();
+        betaArgs.put("asset_id", "fig-beta-secret");
+        betaArgs.put("question", "Read all numbers");
+        RagMcpServerAdapter.McpRagToolCallResult denied = adapter.callTool("inspect_image", betaArgs, alphaCtx);
+        Assert.assertTrue("Cross-tenant inspect_image must return error", denied.isError());
+        Assert.assertTrue(denied.getTextContent().contains("Access denied"));
+        Assert.assertNull("VLM must NOT be called for unauthorized asset", visionChat.lastCompletion);
+
+        // Missing tenantId (null) MUST also fail closed
+        RagMcpServerAdapter.McpRagToolCallResult noTenantDenied =
+                adapter.callTool("inspect_image", betaArgs, RagMcpServerAdapter.McpRequestContext.empty());
+        Assert.assertTrue(noTenantDenied.isError());
+        Assert.assertNull(visionChat.lastCompletion);
+
+        // Without documentChunkStore, an ACL-protected adapter MUST fail closed on inspect_image
+        RagMcpServerAdapter noChunkStoreAdapter = RagMcpServerAdapter.builder(ragService)
+                .dataset("sec-kb")
+                .embeddingModel("embed")
+                .visionChatService(visionChat)
+                .visionModel("qwen-vl-plus")
+                .mediaAssetStore(mediaStore)
+                .tenantFilterResolver(ctx -> FilterExpression.eq("tenant", ctx.getTenantId()))
+                .build();
+        Map<String, Object> alphaArgs = new LinkedHashMap<String, Object>();
+        alphaArgs.put("asset_id", "fig-alpha");
+        alphaArgs.put("question", "Read chart");
+        RagMcpServerAdapter.McpRagToolCallResult noStoreDenied =
+                noChunkStoreAdapter.callTool("inspect_image", alphaArgs, alphaCtx);
+        Assert.assertTrue(noStoreDenied.isError());
+        Assert.assertTrue(noStoreDenied.getTextContent().contains("Access denied"));
+        Assert.assertNull(visionChat.lastCompletion);
+
+        // Authorized own-tenant inspect_image succeeds
+        RagMcpServerAdapter.McpRagToolCallResult allowed = adapter.callTool("inspect_image", alphaArgs, alphaCtx);
+        Assert.assertFalse(allowed.isError());
+        Assert.assertNotNull(visionChat.lastCompletion);
+    }
+
+    @Test
     public void tabularQueryToolRegistersInAlphabeticalOrderWithDualChannelAndRequestContext() throws Exception {
         CapturingRagService ragService = new CapturingRagService(RagResult.builder().context("ok").build());
         InMemoryDocumentChunkStore chunkStore = new InMemoryDocumentChunkStore();

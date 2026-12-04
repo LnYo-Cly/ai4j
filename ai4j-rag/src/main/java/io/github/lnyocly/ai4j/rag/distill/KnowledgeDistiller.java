@@ -512,7 +512,11 @@ public class KnowledgeDistiller {
 
     private static KnowledgeLayer parseLayer(String value, KnowledgeLayer fallback) {
         try {
-            return KnowledgeLayer.valueOf(value.trim().toUpperCase(Locale.ROOT));
+            KnowledgeLayer parsed = KnowledgeLayer.valueOf(value.trim().toUpperCase(Locale.ROOT));
+            if (parsed == KnowledgeLayer.VERIFIED_QA || parsed == KnowledgeLayer.EXPERIENCE) {
+                return parsed;
+            }
+            return fallback;
         } catch (IllegalArgumentException ignored) {
             return fallback;
         }

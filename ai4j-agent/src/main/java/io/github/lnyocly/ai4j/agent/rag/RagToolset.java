@@ -511,6 +511,8 @@ public class RagToolset {
             List<Tool> tools = new ArrayList<Tool>();
             Map<String, TraceableToolExecutor> executors = new LinkedHashMap<String, TraceableToolExecutor>();
 
+            FilterExpression builderStaticFilter = FilterExpression.combine(this.filterExpression, this.filter);
+
             RagTool resolvedRagTool = this.ragTool;
             if (resolvedRagTool == null && this.ragService != null) {
                 resolvedRagTool = RagTool.builder(this.ragService)
@@ -525,6 +527,10 @@ public class RagToolset {
                         .name(this.searchToolName)
                         .description(this.searchToolDescription)
                         .build();
+            } else if (resolvedRagTool != null
+                    && (builderStaticFilter != null || this.filterExpressionSupplier != null)) {
+                resolvedRagTool = resolvedRagTool.withAdditionalFilter(
+                        builderStaticFilter, this.filterExpressionSupplier);
             }
 
             if (resolvedRagTool != null) {
@@ -532,29 +538,29 @@ public class RagToolset {
                 executors.put(resolvedRagTool.getName(), resolvedRagTool.traceableExecutor());
             }
 
+            FilterExpression ragToolStaticFilter = resolvedRagTool == null
+                    ? null
+                    : FilterExpression.combine(resolvedRagTool.getFilterExpression(), resolvedRagTool.getFilter());
+            FilterExpression combinedStaticFilter = resolvedRagTool != null
+                    ? ragToolStaticFilter
+                    : builderStaticFilter;
+            Supplier<FilterExpression> combinedSupplier = resolvedRagTool != null
+                    ? resolvedRagTool.getFilterExpressionSupplier()
+                    : this.filterExpressionSupplier;
+
+            String effectiveDataset = !isBlank(this.dataset)
+                    ? this.dataset.trim()
+                    : (resolvedRagTool != null ? resolvedRagTool.getDataset() : null);
+
             if (this.documentChunkStore != null) {
-                String effectiveDataset = !isBlank(this.dataset)
-                        ? this.dataset.trim()
-                        : (resolvedRagTool != null ? resolvedRagTool.getDataset() : null);
                 if (isBlank(effectiveDataset)) {
                     throw new IllegalArgumentException("dataset is required when documentChunkStore is configured");
                 }
-                FilterExpression baseExpr = this.filterExpression != null
-                        ? this.filterExpression
-                        : (resolvedRagTool != null ? resolvedRagTool.getFilterExpression() : null);
-                Map<String, Object> baseMap = this.filter != null
-                        ? this.filter
-                        : (resolvedRagTool != null ? resolvedRagTool.getFilter() : null);
-                FilterExpression combined = FilterExpression.combine(baseExpr, baseMap);
-                Supplier<FilterExpression> effectiveSupplier = this.filterExpressionSupplier != null
-                        ? this.filterExpressionSupplier
-                        : (resolvedRagTool != null ? resolvedRagTool.getFilterExpressionSupplier() : null);
-
                 String rmName = isBlank(this.readMoreToolName) ? READ_MORE_TOOL_NAME : this.readMoreToolName.trim();
                 String rmDesc = isBlank(this.readMoreDescription) ? READ_MORE_DESCRIPTION : this.readMoreDescription;
                 tools.add(buildReadMoreTool(rmName, rmDesc));
                 executors.put(rmName, new ReadMoreToolExecutor(
-                        this.documentChunkStore, effectiveDataset, combined, effectiveSupplier, this.maxReadMoreChars));
+                        this.documentChunkStore, effectiveDataset, combinedStaticFilter, combinedSupplier, this.maxReadMoreChars));
             }
 
             VisionInspectTool resolvedVisionTool = this.visionInspectTool;
@@ -565,7 +571,15 @@ public class RagToolset {
                 resolvedVisionTool = VisionInspectTool.builder(this.visionChatService)
                         .visionModel(this.visionModel)
                         .mediaAssetStore(this.mediaAssetStore)
+                        .documentChunkStore(this.documentChunkStore)
+                        .dataset(effectiveDataset)
+                        .filterExpression(combinedStaticFilter)
+                        .filterExpressionSupplier(combinedSupplier)
                         .build();
+            } else if (resolvedVisionTool != null
+                    && (combinedStaticFilter != null || combinedSupplier != null || this.documentChunkStore != null)) {
+                resolvedVisionTool = resolvedVisionTool.withAcl(
+                        this.documentChunkStore, effectiveDataset, combinedStaticFilter, combinedSupplier);
             }
             if (resolvedVisionTool != null) {
                 tools.add(resolvedVisionTool.tool());

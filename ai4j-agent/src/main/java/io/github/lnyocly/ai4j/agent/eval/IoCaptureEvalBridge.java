@@ -346,7 +346,7 @@ public class IoCaptureEvalBridge {
             if (!isBlank(prompt.getInstructions())) {
                 return prompt.getInstructions();
             }
-            return extractMessageByRole(prompt.getItems(), "system");
+            return extractMessageByRole(prompt.getItems(), "system", false);
         }
         if (inputs instanceof Map) {
             Map<?, ?> map = (Map<?, ?>) inputs;
@@ -360,7 +360,7 @@ public class IoCaptureEvalBridge {
             }
             Object items = map.get("items");
             if (items instanceof List) {
-                return extractMessageByRole((List<?>) items, "system");
+                return extractMessageByRole((List<?>) items, "system", false);
             }
         }
         return null;
@@ -368,12 +368,12 @@ public class IoCaptureEvalBridge {
 
     private static String extractUserInput(Object inputs) {
         if (inputs instanceof AgentPrompt) {
-            return extractMessageByRole(((AgentPrompt) inputs).getItems(), "user");
+            return extractMessageByRole(((AgentPrompt) inputs).getItems(), "user", true);
         }
         if (inputs instanceof Map) {
             Object items = ((Map<?, ?>) inputs).get("items");
             if (items instanceof List) {
-                return extractMessageByRole((List<?>) items, "user");
+                return extractMessageByRole((List<?>) items, "user", true);
             }
             String text = stringValue(((Map<?, ?>) inputs).get("user"));
             if (!isBlank(text)) {
@@ -396,11 +396,15 @@ public class IoCaptureEvalBridge {
         return null;
     }
 
-    private static String extractMessageByRole(List<?> items, String targetRole) {
+    private static String extractMessageByRole(List<?> items, String targetRole, boolean latest) {
         if (items == null || items.isEmpty()) {
             return null;
         }
-        for (Object item : items) {
+        int start = latest ? items.size() - 1 : 0;
+        int end = latest ? -1 : items.size();
+        int step = latest ? -1 : 1;
+        for (int i = start; i != end; i += step) {
+            Object item = items.get(i);
             if (item instanceof Map) {
                 Map<?, ?> map = (Map<?, ?>) item;
                 if (targetRole.equals(map.get("role"))) {

@@ -312,7 +312,14 @@ public class InMemoryTabularDataSource implements TabularDataSource {
             if (actual == null || expected == null) {
                 return false;
             }
-            int cmp = compareNonNull(actual, expected);
+            BigDecimal actualNum = toBigDecimalOrNull(actual);
+            BigDecimal expectedNum = toBigDecimalOrNull(expected);
+            if ((actualNum == null) != (expectedNum == null)) {
+                return false;
+            }
+            int cmp = actualNum != null
+                    ? actualNum.compareTo(expectedNum)
+                    : String.valueOf(actual).compareTo(String.valueOf(expected));
             if ("gt".equals(op) || ">".equals(op)) {
                 return cmp > 0;
             }
@@ -498,6 +505,12 @@ public class InMemoryTabularDataSource implements TabularDataSource {
         BigDecimal rightNum = toBigDecimalOrNull(right);
         if (leftNum != null && rightNum != null) {
             return leftNum.compareTo(rightNum);
+        }
+        if (leftNum != null) {
+            return -1;
+        }
+        if (rightNum != null) {
+            return 1;
         }
         return String.valueOf(left).compareTo(String.valueOf(right));
     }
