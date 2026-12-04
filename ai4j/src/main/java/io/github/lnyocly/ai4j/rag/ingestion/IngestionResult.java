@@ -36,6 +36,15 @@ public class IngestionResult {
     @Builder.Default
     private int skippedCount = 0;
 
+    @Builder.Default
+    private int deletedCount = 0;
+
+    @Builder.Default
+    private int parentChunkCount = 0;
+
+    @Builder.Default
+    private List<String> warnings = Collections.emptyList();
+
     /** 摄入各步耗时统计（可选，便于排障：定位是解析/切块/embed/upsert 哪步慢）。 */
     private IngestionTrace trace;
 
@@ -46,6 +55,20 @@ public class IngestionResult {
                            List<RagChunk> chunks,
                            List<VectorRecord> records,
                            int upsertedCount) {
-        this(dataset, embeddingModel, source, document, chunks, records, upsertedCount, 0, null);
+        this(dataset, embeddingModel, source, document, chunks, records, upsertedCount, 0, 0, 0,
+                Collections.<String>emptyList(), null);
+    }
+
+    public IngestionResult(String dataset,
+                           String embeddingModel,
+                           IngestionSource source,
+                           RagDocument document,
+                           List<RagChunk> chunks,
+                           List<VectorRecord> records,
+                           int upsertedCount,
+                           int skippedCount,
+                           IngestionTrace trace) {
+        this(dataset, embeddingModel, source, document, chunks, records, upsertedCount, skippedCount, 0, 0,
+                Collections.<String>emptyList(), trace);
     }
 }

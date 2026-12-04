@@ -25,14 +25,27 @@ public class DefaultRagContextAssembler implements RagContextAssembler {
             if (hit == null || hit.getContent() == null || hit.getContent().trim().isEmpty()) {
                 continue;
             }
+            String displaySnippet = trimToNull(hit.getDisplayContent()) != null ? hit.getDisplayContent() : hit.getContent();
             RagCitation citation = RagCitation.builder()
                     .citationId("S" + index)
+                    .documentId(hit.getDocumentId())
+                    .chunkId(hit.getId())
                     .sourceName(hit.getSourceName())
                     .sourcePath(hit.getSourcePath())
                     .sourceUri(hit.getSourceUri())
                     .pageNumber(hit.getPageNumber())
+                    .pageEnd(hit.getPageEnd())
                     .sectionTitle(hit.getSectionTitle())
-                    .snippet(hit.getContent())
+                    .sectionPath(hit.getSectionPath() == null ? null : new ArrayList<String>(hit.getSectionPath()))
+                    .charStart(hit.getCharStart())
+                    .charEnd(hit.getCharEnd())
+                    .bboxes(hit.getBboxes() == null ? null : new ArrayList<RagBoundingBox>(hit.getBboxes()))
+                    .mediaRefs(hit.getMediaRefs() == null ? null : new ArrayList<RagMediaRef>(hit.getMediaRefs()))
+                    .score(hit.getScore())
+                    .entityLabel(hit.getEntityLabel())
+                    .version(hit.getVersion())
+                    .knowledgeLayer(hit.getKnowledgeLayer())
+                    .snippet(displaySnippet)
                     .build();
             citations.add(citation);
 
@@ -45,6 +58,7 @@ public class DefaultRagContextAssembler implements RagContextAssembler {
                 context.append("\n");
             }
             context.append(hit.getContent());
+            appendMediaHints(context, citation.getMediaRefs());
             index++;
         }
 
@@ -70,6 +84,26 @@ public class DefaultRagContextAssembler implements RagContextAssembler {
         String sectionTitle = trimToNull(citation.getSectionTitle());
         if (sectionTitle != null) {
             builder.append(" / ").append(sectionTitle);
+        }
+        String entityLabel = trimToNull(citation.getEntityLabel());
+        if (entityLabel != null) {
+            builder.append(" / ").append(entityLabel);
+        }
+    }
+
+    private void appendMediaHints(StringBuilder builder, List<RagMediaRef> mediaRefs) {
+        if (mediaRefs == null || mediaRefs.isEmpty()) {
+            return;
+        }
+        for (RagMediaRef ref : mediaRefs) {
+            if (ref == null || trimToNull(ref.getAssetId()) == null) {
+                continue;
+            }
+            builder.append("\n[IMG:").append(ref.getAssetId().trim()).append("]");
+            String caption = trimToNull(ref.getCaption());
+            if (caption != null) {
+                builder.append(" ").append(caption);
+            }
         }
     }
 

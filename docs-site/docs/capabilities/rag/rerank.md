@@ -50,10 +50,11 @@ Reranker reranker = new ModelReranker(rerankService, "rerank-model");
 1. `retriever.retrieve(query)`
 2. `RagHitSupport.prepareRetrievedHits(...)`
 3. 拷贝一份 hits 作为 `rerankInput`
-4. `reranker.rerank(query.getQuery(), rerankInput)`
+4. `reranker.rerank(query, rerankInput)`（`ModelReranker` 可按需透传多模态图片）
 5. `RagHitSupport.prepareRerankedHits(...)`
-6. `trim(..., query.finalTopK)`
-7. `contextAssembler.assemble(query, finalHits)`
+6. 若配置了 `query.minRerankScore`，先剔除低于阈值的低相关命中
+7. `trim(..., query.finalTopK)`
+8. `contextAssembler.assemble(query, finalHits)`
 
 这条顺序很重要，因为它说明：
 
@@ -221,7 +222,31 @@ copy.setContent(result.getDocument().getContent());
 
 所以默认值是 `false`，是合理的保守策略。
 
-## 8. Trace 到底能看到什么
+## 8. 多模态重排与重排后相关性阈值（`minRerankScore`）
+
+### 8.1 `ModelReranker` 多模态重排与自动降级
+
+当知识库包含图表、截图等图文混排块，或用户问题本身携带参考图（`RagQuery.queryImages`）时，可以开启 `ModelReranker` 的多模态模式：
+
+```java
+Reranker reranker = new ModelReranker(rerankService, "jina-reranker-m0", true);
+```
+
+在 Spring Boot Starter 中对应配置项 `ai.rag.rerank.multimodal=true`。开启后：
+
+- `DefaultRagService` 调用 `reranker.rerank(query, rerankInput)`，`ModelReranker` 会自动把 `RagHit.mediaRefs` 中的图片地址写入 `RerankDocument.image`，并把 `RagQuery.queryImages` 一并组装进重排请求；
+- **自动纯文本降级**：如果目标重排端点拒绝多模态负载且当前存在 query 文本，`ModelReranker` 不会直接让检索失败，而是自动回退为纯文本重排，并在 `RetrievalDiagnostics` 中记录一条降级告警，保证线上可用性。
+
+### 8.2 重排后相关性阈值：`RagQuery.minRerankScore`
+
+即使完成了重排，如果所有候选文档都与问题弱相关，强行截取 `finalTopK` 塞进上下文仍会诱发模型幻觉。因此 `DefaultRagService` 支持配置重排后相关性阈值：
+
+- 请求级：`RagQuery.builder().minRerankScore(0.35).confidenceThreshold(0.55)...`
+- 全局配置（Spring Boot）：`ai.rag.retrieval.min-rerank-score` 与 `ai.rag.retrieval.confidence-threshold`
+
+`minRerankScore` 精确生效在 **rerank 完成之后、`finalTopK` 裁剪之前**：低于该分数的噪声命中会被直接过滤，不进入后续上下文拼装。当过滤后结果为空或最高分仍低于 `confidenceThreshold` 时，`RagResult` 会被标记为 `RagConfidenceStatus.LOW_CONFIDENCE`，与上层 `RagPipeline` 的低置信度自动拒答/澄清机制形成闭环。
+
+## 9. Trace 到底能看到什么
 
 当 `query.includeTrace = true` 时，`DefaultRagService` 会把：
 
@@ -244,41 +269,40 @@ copy.setContent(result.getDocument().getContent());
 - provider 内部是怎么算 rerank 的
 - prompt 阶段发生了什么
 
-## 9. 当前这一层没有替你做什么
+## 10. 当前这一层没有替你做什么
 
 AI4J 的 rerank 层当前没有直接替你做：
 
 - query rewrite
 - 业务规则过滤
 - 按 source 白名单/黑名单打分
-- 失败自动降级重试
 - 并行比较多个 rerank provider
 
 它提供的是一个很清楚的框架位点，让你把“二次相关性排序”插进 RAG 主链。
 
-## 10. 最容易踩坑的 5 个点
+## 11. 最容易踩坑的 5 个点
 
-### 10.1 把 rerank 当成 retriever
+### 11.1 把 rerank 当成 retriever
 
 Rerank 不负责召回新文档，它只重新排列已经召回出来的 hits。
 
-### 10.2 忘了 `embedding` / `hybrid` 质量仍然是上游前提
+### 11.2 忘了 `embedding` / `hybrid` 质量仍然是上游前提
 
 如果召回集合本身就错了，rerank 也救不回来。
 
-### 10.3 只开 rerank，不设 `finalTopK`
+### 11.3 只开 rerank，不设 `finalTopK`
 
 这样尾部未重排命中可能仍会一路进入 context。
 
-### 10.4 误读 `score`
+### 11.4 误读 `score`
 
 Rerank 生效后，`score` 通常已经不是原始检索分。
 
-### 10.5 以为默认链路已经“自动接了大模型重排”
+### 11.5 以为默认链路已经“自动接了大模型重排”
 
 默认其实是 `NoopReranker`，没有任何远端重排服务。
 
-## 11. 什么时候值得引入 rerank
+## 12. 什么时候值得引入 rerank
 
 下面这些场景，通常值得上 rerank：
 
@@ -289,18 +313,18 @@ Rerank 生效后，`score` 通常已经不是原始检索分。
 
 反过来，如果你的语料很小、query 很简单、召回本身已经稳定，默认 `NoopReranker` 也是完全合理的起点。
 
-## 12. 这页最该记住的结论
+## 13. 这页最该记住的结论
 
 AI4J 当前的 rerank，不是另一套检索框架，而是 `DefaultRagService` 中 retrieval 与 context assembly 之间的一层排序修正：
 
 - 默认不开启远程重排，走 `NoopReranker`
-- 真正的模型重排由 `ModelReranker + IRerankService` 完成
+- 真正的模型重排由 `ModelReranker + IRerankService` 完成，并支持多模态重排与纯文本自动降级
 - `score` 会在这一层被改写成 rerank 有效分
-- `finalTopK` 是在 rerank 之后才生效
+- `minRerankScore` 过滤与 `finalTopK` 裁剪均在 rerank 之后生效，并协同 `confidenceThreshold` 触发 `RagConfidenceStatus.LOW_CONFIDENCE`
 
 把这一层看清楚之后，你再调 dense、hybrid、citation 才不会混层。
 
-## 13. 继续阅读
+## 14. 继续阅读
 
 - [混合检索](/docs/capabilities/rag/hybrid-retrieval)
 - [引用与 Trace](/docs/capabilities/rag/citations-and-trace)

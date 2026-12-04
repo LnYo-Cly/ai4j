@@ -132,7 +132,31 @@ List<List<Float>> vectors = embed(contents, request.getEmbeddingModel(), request
 
 这种设计的好处是层次清楚；代价是 embedding 模型一致性要由你自己治理。
 
-## 6. 为什么“同一模型一致性”在这里不是建议，而是约束
+## 6. 多模态嵌入：`Embedding.multimodalInput` 与 `EmbeddingInputAdapter`
+
+传统纯文本嵌入只能编码文字，面对包含图表、截图、扫描页的图文文档时，往往需要二选一：要么先用 VLM 转成文字描述再走纯文本嵌入，要么直接使用原生多模态向量模型（如 Qwen3-VL / Jina-v4 / Doubao）。
+
+AI4J 通过 `Embedding.multimodalInput` 与策略接口 `EmbeddingInputAdapter` 让这两条路径无缝切换，而不需要改动 `IngestionPipeline`、`DenseRetriever` 或 `VectorStore` 主链：
+
+| 适配器工厂 | 编码行为 | 适用场景 |
+| --- | --- | --- |
+| `EmbeddingInputAdapter.textOnly()`（默认） | 仅编码 `RagChunk.content` 与 `RagQuery.query` 到标准 `Embedding.input` | 主流纯文本企业级嵌入模型；配合 `VisionDescriptionDocumentProcessor` 生成的 VLM 图文描述，同样可检索图表内容 |
+| `EmbeddingInputAdapter.multimodal()` | 当 chunk 含 `RagMediaRef` 图片引用或 query 含 `queryImages` 时，编码为 `Embedding.multimodalInput`（`{text, image}` 结构化条目）；若当前批次/查询不含图片，自动退回普通文本 `input` | 原生多模态嵌入模型，实现“文搜图 / 图搜文 / 图文联合向量检索” |
+
+```java
+EmbeddingInputAdapter adapter = EmbeddingInputAdapter.multimodal();
+
+IngestionPipeline pipeline = new IngestionPipeline(
+        embeddingService, vectorStore, loaders, chunker, processors, enrichers,
+        "jina-embeddings-v4", adapter);
+
+DenseRetriever retriever = new DenseRetriever(
+        embeddingService, vectorStore, "jina-embeddings-v4", adapter);
+```
+
+在 Spring Boot Starter 中，开启 `ai.rag.multimodal.multimodal-embedding=true` 即可把 `IngestionPipeline` 与 `DenseRetriever` 统一切换为 `EmbeddingInputAdapter.multimodal()`。注意多模态嵌入同样受下一节的“同一模型一致性”约束：ingest 与 query 必须配套使用同一模型与适配模式。
+
+## 7. 为什么“同一模型一致性”在这里不是建议，而是约束
 
 从当前实现看，ingest 和 query 侧都只认你传入的 embedding model 名称。  
 框架不会自动检查：
@@ -152,7 +176,7 @@ List<List<Float>> vectors = embed(contents, request.getEmbeddingModel(), request
 
 **索引级协议的一部分。**
 
-## 7. embedding 和 `dataset` 为什么不在同一层
+## 8. embedding 和 `dataset` 为什么不在同一层
 
 这个结构设计也值得说透。
 
@@ -170,29 +194,29 @@ List<List<Float>> vectors = embed(contents, request.getEmbeddingModel(), request
 这种分层是合理的。  
 因为一旦让 embedding 层感知 dataset，它就开始和存储策略耦合了。
 
-## 8. 当前实现最容易踩的 5 个点
+## 9. 当前实现最容易踩的 5 个点
 
-### 8.1 以为聊天模型可用，embedding 也一定可用
+### 9.1 以为聊天模型可用，embedding 也一定可用
 
 当前 `AiService` 对 embedding 的 provider 支持明显更窄。
 
-### 8.2 ingest 和 query 用不同 embedding model
+### 9.2 ingest 和 query 用不同 embedding model
 
 这是最常见、也最隐蔽的 RAG 质量问题来源。
 
-### 8.3 忽略 batch 行为
+### 9.3 忽略 batch 行为
 
 `IngestionPipeline` 默认按 32 条分批，不同 provider 的吞吐、限流、超时特征都可能在这里暴露。
 
-### 8.4 只看 provider 返回成功，不校验向量数量和顺序
+### 9.4 只看 provider 返回成功，不校验向量数量和顺序
 
 AI4J 当前实现是严格校验的，这一点不要在上层包装时给“优化掉”。
 
-### 8.5 把 embedding 当成 RAG 质量的唯一决定因素
+### 9.5 把 embedding 当成 RAG 质量的唯一决定因素
 
 chunking、metadata、dataset、retrieval、rerank 都同样重要。
 
-## 9. 当前这一层没有替你做什么
+## 10. 当前这一层没有替你做什么
 
 Embedding 层当前没有直接替你解决：
 
@@ -205,7 +229,7 @@ Embedding 层当前没有直接替你解决：
 
 它的职责非常克制，就是统一 provider 调用与结果承接。
 
-## 10. 从当前源码看，最稳的使用建议
+## 11. 从当前源码看，最稳的使用建议
 
 如果你要在 AI4J 上做稳定 RAG，embedding 层最稳的做法是：
 
@@ -218,17 +242,18 @@ Embedding 层当前没有直接替你解决：
 不要一边沿用旧向量，一边改查询模型。在当前架构下，这种混用不会被自动阻止。
 :::
 
-## 11. 这页最该记住的结论
+## 12. 这页最该记住的结论
 
 AI4J 当前的 embedding，是离线 RAG 的共享底层变换层：
 
 - ingest 侧靠它把 chunk 批量转成向量
 - query 侧靠它把问题转成向量后再交给 `VectorStore`
+- 通过 `EmbeddingInputAdapter` 在纯文本（含 VLM 描述）与原生多模态（`Embedding.multimodalInput`）之间平滑切换
 
 接口本身很薄，真正重要的是它在主链里的位置和一致性约束。  
 把它看成“索引协议的一部分”，比把它看成“随时可切换的小配置”更准确。
 
-## 12. 继续阅读
+## 13. 继续阅读
 
 - [摄取管线](/docs/capabilities/rag/ingestion-pipeline)
 - [向量存储与后端](/docs/capabilities/rag/vector-store-and-backends)

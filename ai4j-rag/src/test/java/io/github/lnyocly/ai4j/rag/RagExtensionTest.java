@@ -11,14 +11,18 @@ import io.github.lnyocly.ai4j.extension.tool.ExtensionToolCall;
 import io.github.lnyocly.ai4j.extension.tool.ExtensionToolExecutor;
 import io.github.lnyocly.ai4j.extension.validation.ExtensionValidationReport;
 import io.github.lnyocly.ai4j.extension.validation.ExtensionValidator;
+import io.github.lnyocly.ai4j.rag.ingestion.InMemoryDocumentChunkStore;
+import io.github.lnyocly.ai4j.rag.pipeline.RagPipeline;
 import io.github.lnyocly.ai4j.vector.store.memory.InMemoryVectorStore;
 import org.junit.Assert;
 import org.junit.Test;
 
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 public class RagExtensionTest {
 
@@ -91,6 +95,89 @@ public class RagExtensionTest {
         registry.close();
         Assert.assertEquals(1, serviceCloses.get());
         Assert.assertEquals(1, storeCloses.get());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void ragSearchRoutesThroughPipelineRedactorAndReadDocumentDeduplicatesParentChildLayers() throws Exception {
+        final AtomicReference<RagQuery> capturedQuery = new AtomicReference<RagQuery>();
+        RagService capturingService = new RagService() {
+            @Override
+            public RagResult search(RagQuery query) {
+                capturedQuery.set(query);
+                return RagResult.builder()
+                        .query(query.getQuery())
+                        .context("Redacted context")
+                        .hits(Collections.<RagHit>emptyList())
+                        .citations(Collections.<RagCitation>emptyList())
+                        .build();
+            }
+        };
+
+        InMemoryDocumentChunkStore chunkStore = new InMemoryDocumentChunkStore();
+        chunkStore.save("ent-kb", Arrays.asList(
+                RagChunk.builder()
+                        .chunkId("doc-pc#parent-0")
+                        .documentId("doc-pc")
+                        .chunkIndex(Integer.valueOf(0))
+                        .chunkRole(ChunkRole.PARENT)
+                        .content("Full Section 1 paragraph A and paragraph B.")
+                        .build(),
+                RagChunk.builder()
+                        .chunkId("doc-pc#child-0")
+                        .documentId("doc-pc")
+                        .parentChunkId("doc-pc#parent-0")
+                        .chunkIndex(Integer.valueOf(0))
+                        .chunkRole(ChunkRole.CHILD)
+                        .content("Full Section 1 paragraph A")
+                        .build(),
+                RagChunk.builder()
+                        .chunkId("doc-pc#child-1")
+                        .documentId("doc-pc")
+                        .parentChunkId("doc-pc#parent-0")
+                        .chunkIndex(Integer.valueOf(1))
+                        .chunkRole(ChunkRole.CHILD)
+                        .content("and paragraph B.")
+                        .build()
+        ));
+
+        RagPipeline pipeline = RagPipeline.builder()
+                .ragService(capturingService)
+                .documentChunkStore(chunkStore)
+                .defaultDataset("ent-kb")
+                .textRedactor(TextRedactor.standardPii())
+                .build();
+
+        RagExtension extension = new RagExtension(pipeline, new InMemoryVectorStore());
+        ExtensionRegistry registry = ExtensionRegistry.of(extension)
+                .enable(RagExtension.EXTENSION_ID)
+                .exposeTool(RagExtension.NAMESPACED_SEARCH_TOOL_NAME)
+                .exposeTool(RagExtension.NAMESPACED_READ_DOCUMENT_TOOL_NAME);
+        try {
+            // 1. rag_search must go through pipeline.search() -> applies TextRedactor and defaultDataset
+            ExtensionToolExecutor searchExec = registry.snapshot().getToolExecutors().get(RagExtension.NAMESPACED_SEARCH_TOOL_NAME);
+            searchExec.execute(new ExtensionToolCall(
+                    RagExtension.NAMESPACED_SEARCH_TOOL_NAME,
+                    "{\"query\":\"Check user alice@corp.com key sk-1234567890abcdef123456\"}"));
+            Assert.assertNotNull(capturedQuery.get());
+            Assert.assertEquals("ent-kb", capturedQuery.get().getDataset());
+            Assert.assertFalse(capturedQuery.get().getQuery().contains("alice@corp.com"));
+            Assert.assertFalse(capturedQuery.get().getQuery().contains("sk-1234567890abcdef123456"));
+            Assert.assertTrue(capturedQuery.get().getQuery().contains("[REDACTED_EMAIL]"));
+
+            // 2. rag_read_document must select a single non-overlapping chunk layer (PARENT only, no 2x CHILD duplication)
+            ExtensionToolExecutor readExec = registry.snapshot().getToolExecutors().get(RagExtension.NAMESPACED_READ_DOCUMENT_TOOL_NAME);
+            String readJson = readExec.execute(new ExtensionToolCall(
+                    RagExtension.NAMESPACED_READ_DOCUMENT_TOOL_NAME,
+                    "{\"documentId\":\"doc-pc\"}"));
+            Map<String, Object> readPayload = JsonCodec.fromJson(readJson, new TypeReference<Map<String, Object>>() {
+            });
+            Assert.assertEquals(Integer.valueOf(1), readPayload.get("chunkCount"));
+            Assert.assertEquals(Integer.valueOf(1), readPayload.get("totalChunks"));
+            Assert.assertEquals("Full Section 1 paragraph A and paragraph B.", readPayload.get("content"));
+        } finally {
+            registry.close();
+        }
     }
 
     private static final class CloseableRagService implements RagService, AutoCloseable {

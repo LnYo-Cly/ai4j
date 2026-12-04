@@ -410,38 +410,106 @@ RagQuery.builder().query("...").dataset("hr-docs")
 - hybrid 融合后又裁掉了
 - rerank 后 `finalTopK` 再裁了一次
 
-## 9. 当前实现没有做什么
+## 9. 企业级检索治理与扩展链
 
-AI4J 这层 hybrid 很实用，但边界也很明确。它当前没有直接做：
+在基础 `DenseRetriever` + `Bm25Retriever` + `HybridRetriever` 之上，AI4J 为多租户、分布式、防串台与高可靠场景补充了一组可自由插拔的检索治理组件。
 
-- 并行执行多个子检索器
-- 查询改写或查询扩展（这类检索前处理归到 `RagQueryPlanner`）
-- 重试、超时控制或熔断
-- 基于业务规则的二次过滤
-- rerank
-- context 拼装
+### 9.1 `FilterExpression` AST 与全向量库 ACL 过滤
 
-也就是说，它只解决“多路检索结果如何合并”，不解决“查询如何变聪明”。
+传统 `Map<String, Object>` 只能表达扁平的等值过滤。企业级多角色 ACL（如 `allowedRoles` 命中任意角色）、文档生效/过期时间窗与复合布尔条件统一使用 `vector/store/FilterExpression.java` AST：
 
-## 10. 最容易踩坑的 4 个点
+- 支持操作符：`eq`、`ne`、`in`、`containsAny`、`gt`、`gte`、`lt`、`lte`、`range(field, min, max)`、`and`、`or`、`not`
+- 兼容迁移：`FilterExpression.fromMap(exactFilters)` 与 `FilterExpression.combine(expr, map)` 自动将旧等值 Map 与新表达式取交集（AND）
+- 全后端覆盖：全部 8 种 `VectorStore`（`InMemory`、`Qdrant`、`Milvus`、`PgVector`、`Redis`、`Pinecone`、`Elasticsearch`、`Chroma`）均支持 `FilterExpression` 下推，并在本地或后端不支持特定嵌套谓词时通过 `FilterEvaluator.matches(metadata, expr)` 做 **fail-closed** 兜底过滤，杜绝越权泄漏
 
-### 10.1 把默认 RRF 当成分数融合
+```java
+FilterExpression aclFilter = FilterExpression.and(
+        FilterExpression.eq(RagMetadataKeys.TENANT, "acme"),
+        FilterExpression.containsAny(RagMetadataKeys.ALLOWED_ROLES, Arrays.asList("hr", "manager")),
+        FilterExpression.lte(RagMetadataKeys.EFFECTIVE_FROM, nowEpochMs),
+        FilterExpression.or(
+                FilterExpression.eq(RagMetadataKeys.STATUS, "PUBLISHED"),
+                FilterExpression.eq(RagMetadataKeys.KNOWLEDGE_LAYER, "VERIFIED_QA")
+        )
+);
+
+RagResult result = ragService.search(RagQuery.builder()
+        .query("年假结转规则")
+        .dataset("hr-docs")
+        .filterExpression(aclFilter)
+        .build());
+```
+
+### 9.2 分布式词法检索：`LexicalIndexStore`
+
+单 JVM 内存列表只适合小语料或原型验证。生产环境的多租户、多副本词法召回通过 `rag/LexicalIndexStore.java` SPI 解耦，统一支持 `upsert`、`deleteByDocument`、`deleteByIds`、`deleteDataset` 与带 `FilterExpression` 的 `search`：
+
+| 实现类 | 底层引擎 | 过滤与打分机制 | 适用场景 |
+| --- | --- | --- | --- |
+| `InMemoryLexicalIndexStore` | 进程内倒排索引 | 线程安全增量 BM25 + `FilterEvaluator` | 单机测试、小型私域知识库、Spring Boot 默认 `memory` 模式 |
+| `ElasticsearchLexicalIndexStore` | Elasticsearch `_bulk` / `_search` / `_delete_by_query` | 原生 BM25，并将 `FilterExpression` 翻译为 ES `bool`（`term`/`terms`/`range`/`must_not`/`should`） | 大规模分布式混合检索 |
+| `PostgresLexicalIndexStore` | PostgreSQL `ai4j_lexical_chunks` 表 | `to_tsvector('simple', content)` + `plainto_tsquery` + `ts_rank_cd`，结合 JSONB `metadata @>` 下推与 `FilterEvaluator` fail-closed 二次校验 | 已有 PostgreSQL / PgVector 基础设施，免额外 ES 集群 |
+
+通过 `Bm25Retriever.fromStore(lexicalIndexStore)` 即可将任意 `LexicalIndexStore` 接入 `HybridRetriever`，并由 `IngestionPipeline` 在入库与删改时自动双写同步。
+
+### 9.3 防跨实体/型号串台：`EntityAliasRegistry` + `EntityAwareRetrievalRouter`
+
+在设备手册、商品参数、法规版本等知识库中，`XR-3000` 与 `XR-3000 Pro` 的文本语义极度接近，纯向量检索极易发生“问 A 答 B”。AI4J 提供两级防串台组件：
+
+1. **`EntityAliasRegistry`**：线程安全的口语别名到规范实体映射表（例如 `"三千专业版" -> "XR-3000 Pro"`），支持**最长匹配优先**（带 span 追踪，避免在 `XR-3000 Pro` 中重复匹配出前缀 `XR-3000`），同时内置未注册字母数字型号/标准号正则抽取（如 `XR-3000S`、`STM32F407`、`GB/T-1234`）。
+2. **`EntityAwareRetrievalRouter`**：装饰任意 `Retriever`，自动识别 `RagQuery.entityHints` 与 query 中的规范实体：
+   - **单实体**：`Mode.BOOST_AND_PENALIZE`（默认）对匹配实体的 chunk 加权（默认 `1.35f`）、对异实体 chunk 降权（默认 `0.45f`）；`Mode.STRICT_FILTER` 直接追加 `containsAny("entityKeys", entities)` 硬过滤。
+   - **多实体对比**（如 `"对比 XR-3000 和 XR-3000 Pro"`）：按实体并发执行多路受限检索并做轮询交错合并（round-robin），确保每个被对比型号都能公平进入上下文。
+   - **未指明实体但命中多型号**：配合 `DefaultRagService` 检测跨实体歧义，返回 `RagConfidenceStatus.AMBIGUOUS_ENTITIES` 与 `candidateEntities` 列表，触发澄清提问而非胡乱拼接。
+
+### 9.4 父块展开：`ParentExpandingRetriever`
+
+当入库阶段使用 `ParentChildChunker` 时，向量库和词法库中检索命中细粒度 `CHILD` 块。在外层包一层 `ParentExpandingRetriever(delegate, documentChunkStore)` 后（需 `RagQuery.expandParent = true`）：
+
+1. 按 `parentChunkId` 从 `DocumentChunkStore` 批量加载对应 `PARENT` 块；
+2. 同一父块下的多个兄弟子块自动去重，保留最高分并重排 rank；
+3. **合并所有命中子块的 `bboxes` 与 `mediaRefs`** 到展开后的父块命中上，确保前端 PDF 高亮框精确落在命中的细粒度段落而非整章，同时模型获得完整上下文。
+
+### 9.5 置信度护栏、外发脱敏与阶段监听
+
+- **`RagConfidenceStatus`**：每次检索结果都会给出结构化置信度状态：
+  - `SUFFICIENT`：存在满足阈值的有效证据且无未消解的多实体歧义；
+  - `LOW_CONFIDENCE`：无命中或最高分低于 `confidenceThreshold` / `minRerankScore`，供 `RagPipeline` 自动拒答（`autoAbstainOnLowConfidence`）或供 Agent 换词重试；
+  - `AMBIGUOUS_ENTITIES`：未指明实体但召回了多个不同型号/主体，附带 `candidateEntities` 供 `RagPipeline` 或 AG-UI 前端触发反问澄清。
+- **`TextRedactor`**：在将文档文本或用户 query 发往外部 Embedding / VLM / LLM 供应商前执行可插拔脱敏；内置 `TextRedactor.standardPii()` 覆盖常见 API Key（`sk-` / `AIza`）、邮箱、中国大陆手机号与 18 位身份证号，默认 `TextRedactor.noop()`。
+- **`RagStageListener`**：挂接在 `RagQuery` / `DefaultRagService` 上，在 `plan`、`retrieve`、`rerank`、`assemble` 各阶段开始/结束时回调 `onStageStarted(stage)` 与 `onStageFinished(stage, elapsedMs, hitCount)`，便于后端监控与 AG-UI 实时进度推送。
+
+## 10. 当前实现没有做什么
+
+AI4J 的 `HybridRetriever` 本身仍然保持单一职责，它只负责多路 `Retriever` 融合，不把查询改写、重试熔断或上下文拼装塞进融合器：
+
+- 查询改写与扩展由 `RagQueryPlanner` 负责
+- 实体防串台由 `EntityAwareRetrievalRouter` 负责
+- 父块还原由 `ParentExpandingRetriever` 负责
+- 相关性精排由 `Reranker` 负责
+- Token 预算裁剪与引用组装由 `RagContextAssembler` 负责
+
+通过这种显式装饰器分层，你可以按需组合，而不是被迫接受一个不可拆分的黑盒。
+
+## 11. 最容易踩坑的 4 个点
+
+### 11.1 把默认 RRF 当成分数融合
 
 默认实现主要吃 rank，不是吃原始 score 幅度。不要误以为 dense 的 0.91 和 bm25 的 17.4 会被直接做数值比较。
 
-### 10.2 命中没有稳定 id
+### 11.2 命中没有稳定 id
 
 没有稳定标识，hybrid 的去重质量会明显下降，`scoreDetails` 也会变得难解释。
 
-### 10.3 只看最终 `score`
+### 11.3 只看最终 `score`
 
 融合后的 `score` 已经不是底层检索分。排障时一定要把 `scoreDetails` 一起看。
 
-### 10.4 以为 hybrid 之后就不需要 rerank
+### 11.4 以为 hybrid 之后就不需要 rerank
 
 hybrid 解决的是“多源召回融合”，不是“面向 query 的最终相关性排序”。这两层不是互斥关系。
 
-## 11. 什么时候该扩展它
+## 12. 什么时候该扩展它
 
 如果你遇到下面这些情况，就应该考虑扩展而不是硬用默认值：
 
@@ -450,25 +518,23 @@ hybrid 解决的是“多源召回融合”，不是“面向 query 的最终相
 - 你的命中 key 需要更稳定的业务主键
 - 你想让 hybrid 兼容不止 dense/bm25 两路
 
-扩展点主要有两个：
+扩展点主要有三个：
 
 - 自定义 `Retriever`
 - 自定义 `FusionStrategy`
+- 自定义 `LexicalIndexStore` / `EntityAliasRegistry`
 
 而不是去改 `DefaultRagService`。
 
-## 12. 这页最该记住的结论
+## 13. 这页最该记住的结论
 
-AI4J 当前的 hybrid retrieval，本质上是一个 **`Retriever` 级结果融合器**：
+AI4J 的混合检索体系以 **`HybridRetriever`** 为多路融合中枢，并向外延伸出一整套可组合的企业级检索治理层：
 
-- 它接收多个子检索器
-- 默认用 RRF 按排名贡献做融合
-- 用稳定 key 去重
-- 把融合后的分数和细节写回 `RagHit`
+- 多路融合：`DenseRetriever` + `Bm25Retriever`（支持内存 / Elasticsearch / PostgreSQL `LexicalIndexStore`），RRF / RSF / DBSF 可切换
+- 权限与过滤：`FilterExpression` AST 覆盖全部 8 种 `VectorStore` 并由 `FilterEvaluator` fail-closed 兜底
+- 质量与护栏：`EntityAwareRetrievalRouter` 防串台、`ParentExpandingRetriever` 父块还原、`RagConfidenceStatus` 护栏、`TextRedactor` 脱敏与 `RagStageListener` 实时观测
 
-理解这一点后，你就不会把 hybrid、rerank、context assembly、online search 误写成同一层能力。
-
-## 13. 继续阅读
+## 14. 继续阅读
 
 - [RAG 评测](/docs/capabilities/rag/evaluation)
 - [查询规划](/docs/capabilities/rag/query-planning)

@@ -11,19 +11,35 @@ import io.github.lnyocly.ai4j.vector.store.VectorStore;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
-import java.util.Map;
 
 public class DenseRetriever implements Retriever {
 
     private final IEmbeddingService embeddingService;
     private final VectorStore vectorStore;
     private final String defaultEmbeddingModel;
+    private final EmbeddingInputAdapter embeddingInputAdapter;
+    private final TextRedactor textRedactor;
 
     public DenseRetriever(IEmbeddingService embeddingService, VectorStore vectorStore) {
-        this(embeddingService, vectorStore, null);
+        this(embeddingService, vectorStore, null, EmbeddingInputAdapter.textOnly(), TextRedactor.noop());
     }
 
     public DenseRetriever(IEmbeddingService embeddingService, VectorStore vectorStore, String defaultEmbeddingModel) {
+        this(embeddingService, vectorStore, defaultEmbeddingModel, EmbeddingInputAdapter.textOnly(), TextRedactor.noop());
+    }
+
+    public DenseRetriever(IEmbeddingService embeddingService,
+                          VectorStore vectorStore,
+                          String defaultEmbeddingModel,
+                          EmbeddingInputAdapter embeddingInputAdapter) {
+        this(embeddingService, vectorStore, defaultEmbeddingModel, embeddingInputAdapter, TextRedactor.noop());
+    }
+
+    public DenseRetriever(IEmbeddingService embeddingService,
+                          VectorStore vectorStore,
+                          String defaultEmbeddingModel,
+                          EmbeddingInputAdapter embeddingInputAdapter,
+                          TextRedactor textRedactor) {
         if (embeddingService == null) {
             throw new IllegalArgumentException("embeddingService is required");
         }
@@ -33,22 +49,30 @@ public class DenseRetriever implements Retriever {
         this.embeddingService = embeddingService;
         this.vectorStore = vectorStore;
         this.defaultEmbeddingModel = defaultEmbeddingModel;
+        this.embeddingInputAdapter = embeddingInputAdapter == null ? EmbeddingInputAdapter.textOnly() : embeddingInputAdapter;
+        this.textRedactor = textRedactor == null ? TextRedactor.noop() : textRedactor;
     }
 
     @Override
     public List<RagHit> retrieve(RagQuery query) throws Exception {
-        if (query == null || query.getQuery() == null || query.getQuery().trim().isEmpty()) {
+        if (query == null) {
             return Collections.emptyList();
         }
-        String embeddingModel = firstNonBlank(query.getEmbeddingModel(), defaultEmbeddingModel);
+        boolean hasText = query.getQuery() != null && !query.getQuery().trim().isEmpty();
+        boolean hasMultimodalImages = embeddingInputAdapter.supportsMultimodal()
+                && query.getQueryImages() != null
+                && !query.getQueryImages().isEmpty();
+        if (!hasText && !hasMultimodalImages) {
+            return Collections.emptyList();
+        }
+        String embeddingModel = RagHitSupport.firstNonBlank(query.getEmbeddingModel(), defaultEmbeddingModel);
         if (embeddingModel == null) {
             throw new IllegalArgumentException("embeddingModel is required");
         }
 
-        EmbeddingResponse response = embeddingService.embedding(Embedding.builder()
-                .model(embeddingModel)
-                .input(query.getQuery())
-                .build());
+        RagQuery effectiveQuery = redactQuery(query);
+        Embedding embeddingRequest = embeddingInputAdapter.buildQueryRequest(embeddingModel, effectiveQuery);
+        EmbeddingResponse response = embeddingService.embedding(embeddingRequest);
         List<EmbeddingObject> data = response == null ? null : response.getData();
         if (data == null || data.isEmpty() || data.get(0) == null || data.get(0).getEmbedding() == null) {
             throw new IllegalStateException("Failed to generate query embedding");
@@ -59,13 +83,14 @@ public class DenseRetriever implements Retriever {
                 .vector(data.get(0).getEmbedding())
                 .topK(query.getTopK())
                 .filter(query.getFilter())
+                .filterExpression(query.getFilterExpression())
                 .includeMetadata(Boolean.TRUE)
                 .includeVector(Boolean.FALSE)
                 .build());
         if (searchResults == null || searchResults.isEmpty()) {
             return Collections.emptyList();
         }
-        List<RagHit> hits = new ArrayList<RagHit>();
+        List<RagHit> hits = new ArrayList<RagHit>(searchResults.size());
         for (VectorSearchResult result : searchResults) {
             if (result == null) {
                 continue;
@@ -73,24 +98,10 @@ public class DenseRetriever implements Retriever {
             if (query.getMinScore() != null && result.getScore() != null && result.getScore() < query.getMinScore()) {
                 continue;
             }
-            Map<String, Object> metadata = result.getMetadata();
-            hits.add(RagHit.builder()
-                    .id(result.getId())
-                    .score(result.getScore())
-                    .retrievalScore(result.getScore())
-                    .content(firstNonBlank(result.getContent(), metadataValue(metadata, RagMetadataKeys.CONTENT)))
-                    .metadata(metadata)
-                    .documentId(metadataValue(metadata, RagMetadataKeys.DOCUMENT_ID))
-                    .sourceName(firstNonBlank(
-                            metadataValue(metadata, RagMetadataKeys.SOURCE_NAME),
-                            metadataValue(metadata, "source"),
-                            metadataValue(metadata, "fileName")))
-                    .sourcePath(metadataValue(metadata, RagMetadataKeys.SOURCE_PATH))
-                    .sourceUri(metadataValue(metadata, RagMetadataKeys.SOURCE_URI))
-                    .pageNumber(intValue(metadata == null ? null : metadata.get(RagMetadataKeys.PAGE_NUMBER)))
-                    .sectionTitle(metadataValue(metadata, RagMetadataKeys.SECTION_TITLE))
-                    .chunkIndex(intValue(metadata == null ? null : metadata.get(RagMetadataKeys.CHUNK_INDEX)))
-                    .build());
+            RagHit hit = RagHitSupport.fromVectorSearchResult(result);
+            if (hit != null) {
+                hits.add(hit);
+            }
         }
         return RagHitSupport.prepareRetrievedHits(hits, retrieverSource());
     }
@@ -100,41 +111,14 @@ public class DenseRetriever implements Retriever {
         return "dense";
     }
 
-    private String metadataValue(Map<String, Object> metadata, String key) {
-        if (metadata == null || key == null) {
-            return null;
+    private RagQuery redactQuery(RagQuery query) {
+        if (query == null || query.getQuery() == null) {
+            return query;
         }
-        Object value = metadata.get(key);
-        if (value == null) {
-            return null;
+        String redacted = textRedactor.redact(query.getQuery());
+        if (query.getQuery().equals(redacted)) {
+            return query;
         }
-        String text = String.valueOf(value).trim();
-        return text.isEmpty() ? null : text;
-    }
-
-    private Integer intValue(Object value) {
-        if (value == null) {
-            return null;
-        }
-        if (value instanceof Number) {
-            return ((Number) value).intValue();
-        }
-        try {
-            return Integer.parseInt(String.valueOf(value).trim());
-        } catch (Exception ignore) {
-            return null;
-        }
-    }
-
-    private String firstNonBlank(String... values) {
-        if (values == null) {
-            return null;
-        }
-        for (String value : values) {
-            if (value != null && !value.trim().isEmpty()) {
-                return value.trim();
-            }
-        }
-        return null;
+        return query.toBuilder().query(redacted).build();
     }
 }

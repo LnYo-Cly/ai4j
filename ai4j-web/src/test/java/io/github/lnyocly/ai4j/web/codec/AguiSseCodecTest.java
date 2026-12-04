@@ -9,6 +9,7 @@ import org.junit.Test;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -163,5 +164,78 @@ public class AguiSseCodecTest {
         Assert.assertEquals("Unknown error", fallbackError.get("message").asText());
         Assert.assertFalse(fallbackError.has("code"));
         Assert.assertTrue(recordingSink.isClosed());
+    }
+
+    @Test
+    public void shouldSerializeStateDeltaJsonPatchOperationsAndCustomEvents() throws Exception {
+        AguiSseCodec codec = new AguiSseCodec(new ObjectMapper(), true);
+
+        List<Map<String, Object>> ops = Arrays.asList(
+                AguiSseCodec.patchAdd("/rag/citations/-", Collections.<String, Object>singletonMap("citationId", "S1")),
+                AguiSseCodec.patchReplace("/rag/usedCitationIds", Arrays.asList("S1", "S2")),
+                AguiSseCodec.patchReplace("/rag/error", null),
+                AguiSseCodec.patchRemove("/rag/temp")
+        );
+
+        AiSseEvent deltaFrame = codec.stateDelta(ops);
+        Assert.assertEquals(AguiSseCodec.TYPE_STATE_DELTA, deltaFrame.getEvent());
+
+        JsonNode deltaRoot = MAPPER.readTree(deltaFrame.getData());
+        Assert.assertEquals("STATE_DELTA", deltaRoot.get("type").asText());
+        JsonNode deltaArray = deltaRoot.get("delta");
+        Assert.assertTrue(deltaArray.isArray());
+        Assert.assertEquals(4, deltaArray.size());
+
+        Assert.assertEquals("add", deltaArray.get(0).get("op").asText());
+        Assert.assertEquals("/rag/citations/-", deltaArray.get(0).get("path").asText());
+        Assert.assertEquals("S1", deltaArray.get(0).get("value").get("citationId").asText());
+
+        Assert.assertEquals("replace", deltaArray.get(1).get("op").asText());
+        Assert.assertEquals("/rag/usedCitationIds", deltaArray.get(1).get("path").asText());
+        Assert.assertEquals(2, deltaArray.get(1).get("value").size());
+        Assert.assertEquals("S1", deltaArray.get(1).get("value").get(0).asText());
+        Assert.assertEquals("S2", deltaArray.get(1).get("value").get(1).asText());
+
+        Assert.assertEquals("replace", deltaArray.get(2).get("op").asText());
+        Assert.assertEquals("/rag/error", deltaArray.get(2).get("path").asText());
+        Assert.assertTrue(deltaArray.get(2).get("value").isNull());
+
+        Assert.assertEquals("remove", deltaArray.get(3).get("op").asText());
+        Assert.assertEquals("/rag/temp", deltaArray.get(3).get("path").asText());
+        Assert.assertFalse(deltaArray.get(3).has("value"));
+
+        Map<String, Object> customPayload = new LinkedHashMap<String, Object>();
+        customPayload.put("stage", "rerank");
+        customPayload.put("hitCount", Integer.valueOf(5));
+        AiSseEvent customFrame = codec.custom("rag.stage", customPayload);
+        Assert.assertEquals(AguiSseCodec.TYPE_CUSTOM, customFrame.getEvent());
+
+        JsonNode customRoot = MAPPER.readTree(customFrame.getData());
+        Assert.assertEquals("CUSTOM", customRoot.get("type").asText());
+        Assert.assertEquals("rag.stage", customRoot.get("name").asText());
+        Assert.assertEquals("rerank", customRoot.get("value").get("stage").asText());
+        Assert.assertEquals(5, customRoot.get("value").get("hitCount").asInt());
+
+        AiSseEvent nullValueCustom = codec.custom("rag.ping", null);
+        JsonNode nullCustomRoot = MAPPER.readTree(nullValueCustom.getData());
+        Assert.assertEquals("CUSTOM", nullCustomRoot.get("type").asText());
+        Assert.assertEquals("rag.ping", nullCustomRoot.get("name").asText());
+        Assert.assertTrue(nullCustomRoot.has("value"));
+        Assert.assertTrue(nullCustomRoot.get("value").isNull());
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void shouldRejectJsonPatchPathWithoutLeadingSlash() {
+        AguiSseCodec.patchReplace("rag/usedCitationIds", Collections.<String>emptyList());
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void shouldRejectNullStateDeltaList() {
+        new AguiSseCodec().stateDelta(null);
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void shouldRejectBlankCustomEventName() {
+        new AguiSseCodec().custom("   ", Collections.<String, Object>emptyMap());
     }
 }

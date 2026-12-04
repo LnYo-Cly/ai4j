@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.lnyocly.ai4j.codec.JsonCodec;
+import io.github.lnyocly.ai4j.vector.store.FilterEvaluator;
 import io.github.lnyocly.ai4j.vector.store.VectorDeleteRequest;
 import io.github.lnyocly.ai4j.vector.store.VectorExistsRequest;
 import io.github.lnyocly.ai4j.vector.store.VectorSearchRequest;
@@ -99,7 +100,7 @@ public class InMemoryVectorStore implements VectorStore {
                     || record.getVector().size() != request.getVector().size()) {
                 continue;
             }
-            if (!matches(record, request.getFilter())) {
+            if (!FilterEvaluator.matches(record.getMetadata(), request.getFilterExpression(), request.getFilter())) {
                 continue;
             }
             scored.add(VectorSearchResult.builder()
@@ -137,14 +138,16 @@ public class InMemoryVectorStore implements VectorStore {
         Set<String> ids = request.getIds() == null
                 ? Collections.<String>emptySet()
                 : new HashSet<String>(request.getIds());
-        boolean hasFilter = request.getFilter() != null && !request.getFilter().isEmpty();
+        boolean hasFilter = (request.getFilter() != null && !request.getFilter().isEmpty())
+                || request.getFilterExpression() != null;
         boolean removed = false;
         for (int i = records.size() - 1; i >= 0; i--) {
             VectorRecord record = records.get(i);
             if (record == null) {
                 continue;
             }
-            if (ids.contains(record.getId()) || (hasFilter && matches(record, request.getFilter()))) {
+            if (ids.contains(record.getId())
+                    || (hasFilter && FilterEvaluator.matches(record.getMetadata(), request.getFilterExpression(), request.getFilter()))) {
                 records.remove(i);
                 removed = true;
             }

@@ -166,19 +166,35 @@ import useBaseUrl from '@docusaurus/useBaseUrl';
 
 ## 7. 当前默认链路里哪些能力是“可选增强”
 
-从代码看，下面这些都不是默认主线的一部分，而是你显式接入才有：
+从代码看，下面这些都不是默认主线的一部分，而是你显式接入或启用企业级自动装配才有：
 
-- `HybridRetriever`
-- `RagQueryPlanner`
-- `ModelReranker`
-- 自定义 `Chunker`
-- 自定义 `MetadataEnricher`
-- 自定义 `RagContextAssembler`，例如 `TokenAwareRagContextAssembler` 用 token budget 控制注入上下文长度
+- `HybridRetriever`（结合 `LexicalIndexStore` 实现分布式 BM25 / 全文混合召回）
+- `RagQueryPlanner`（`ModelRagQueryPlanner` / `ModelClientRagQueryPlanner`）与跨文档多跳检索 `MultiHopRagService`（CRAG 早停 + 桥接迭代 + `ai.rag.multi-hop.*` 自动装配）
+- `ModelReranker`（支持文本与多模态重排）
+- 组合式 `Chunker`（Markdown 结构、表格感知、大表 Schema、FAQ、Parent-Child、Contextual Prefix、规则路由、分批语义切分）
+- `EntityAwareRetrievalRouter` + `ParentExpandingRetriever` + `TextRedactor` + `RagStageListener`
+- `TokenAwareRagContextAssembler`（按 token budget 裁剪上下文）
 
 这点很重要，因为很多文档会把它们写成“RAG 默认就有的完整能力”。
 AI4J 当前不是这么设计的，它更像一个：
 
-**先给你稳定骨架，再允许你逐层替换和增强。**
+**先给你稳定骨架，再允许你逐层替换和增强（并通过 `ai.rag.*` Starter 在需要时一键装配企业级默认组合）。**
+
+## 7.5 企业级 RAG 全景架构（M1–M4）
+
+围绕上述核心骨架，AI4J 在 `ai4j`、`ai4j-rag`、`ai4j-agent`、`ai4j-mcp`、`ai4j-web` 与 `ai4j-spring-boot-starter` 中分层落地了完整的企业级 RAG 能力矩阵：
+
+| 阶段 / 层级 | 核心模块与对象 | 解决的工程问题 |
+| --- | --- | --- |
+| **M1 · 数据底座与检索治理** | `FilterExpression` + `FilterEvaluator`（覆盖全部 8 种 `VectorStore`）、`LexicalIndexStore`（`InMemory` / `Elasticsearch` / `Postgres`）、7+ 组合式 `Chunker`、`EntityAliasRegistry` + `EntityAwareRetrievalRouter`、`ParentExpandingRetriever`、`RagConfidenceStatus`、`TextRedactor`、`RagStageListener` | 服务端多角色 ACL 与有效期过滤、跨节点分布式词法索引、防同名型号串台（如 `XR-3000` vs `XR-3000 Pro`）、小块召回大块还原、低置信度/实体歧义护栏、外发脱敏与实时阶段观测 |
+| **M2 · 企业摄取与多模态双轨** | `IngestionPipeline.Builder`（`reindex` / `deleteDocument` / `previewChunks` / `IngestionProgressListener` / 有界指数退避重试）、`SelfHostedMinerUDocumentLoader`、`DoclingDocumentLoader`、`VisionDescriptionDocumentProcessor`、`DocumentChunkStore`、`MediaAssetStore`、`EmbeddingInputAdapter` | 私有化版面解析、PDF 1-based 归一化 `[0, 1]` `RagBoundingBox` 与原图 `RagMediaRef` 留存、双轨多模态（文本视觉描述检索 + 原图 VLM 精读 / 多模态向量）、原子替换与多存储同步删除 |
+| **M3 · Agent / MCP / AG-UI 协同** | `RagPipeline`、`RagToolset`（`knowledge_search` / `knowledge_read_more` / `inspect_image` / `tabular_query`）+ 动态 `Supplier<FilterExpression>`、`RagPreRetrievalHook`、`RagMcpServerAdapter` / `RagMcpServer` 双通道 `structuredContent`、`RagAguiAdapter` + `AguiAgentStreamListener` | **KV-Cache 友好**的固定字母序 Tool Schema 与追加式预检索、LLM 侧极简 `[S1]`/`[IMG:assetId]` 文本 vs 前端侧完整坐标/媒体/引用双通道隔离、标准 AG-UI SSE 流式联动 |
+| **M4 · 评测、标注、蒸馏与微调飞轮 + Spring Boot 自动装配** | `EvalDataset`（JSONL）、`SyntheticQaGenerator`、`FailureAttributionClassifier`（6 类根因）、`RagBenchmarkRunner`、`RagExperimentRunner` + `BenchmarkDiffReport`、`AuditSampler` + `HumanJudgeAgreement`、`OnlineCaseHarvester`、`KnowledgeDistiller`、`HardNegativeTripletExporter`、`IoCaptureEvalBridge` / `AgentReplayExperiment` / `SftDpoExporter`、`RagAutoConfiguration` + `RagWebAutoConfiguration`（`ai.rag.*`） | 离线回归与多变体 A/B Diff、线上反馈收割与人工抽检校准、三层知识蒸馏（`OFFICIAL_DOC` / `VERIFIED_QA` / `EXPERIENCE`）冲突门禁、检索难负样本与 Agent SFT/DPO 微调导出、零样板 Spring Boot 装配与 opt-in REST/AG-UI 接口 |
+
+深入细节可直接跳转到：
+- [摄取管线](/docs/capabilities/rag/ingestion-pipeline) 与 [分块策略](/docs/capabilities/rag/chunking-strategies)
+- [混合检索](/docs/capabilities/rag/hybrid-retrieval) 与 [引用与 Trace](/docs/capabilities/rag/citations-and-trace)
+- [RAG 评测](/docs/capabilities/rag/evaluation) 与 [Web SSE 协议适配与 Boot 2/3/4 Actuator](/docs/integrations/spring-boot/web-sse-and-actuator)
 
 ## 8. 读这一章时最该抓住哪几个边界
 
