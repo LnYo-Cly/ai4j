@@ -57,12 +57,16 @@ import io.github.lnyocly.ai4j.harness.WorkProgress;
 import io.github.lnyocly.ai4j.harness.WorkRecord;
 import io.github.lnyocly.ai4j.harness.WriterEpochFence;
 import io.github.lnyocly.ai4j.harness.HarnessRule;
+import io.github.lnyocly.ai4j.harness.HarnessBlobStore;
 import io.github.lnyocly.ai4j.harness.HarnessState;
 import io.github.lnyocly.ai4j.harness.HarnessStateMutation;
+import io.github.lnyocly.ai4j.harness.HarnessStore;
+import io.github.lnyocly.ai4j.harness.JdbcHarnessStore;
 import io.github.lnyocly.ai4j.harness.ScheduleMode;
 import io.github.lnyocly.ai4j.harness.ScheduleRecord;
 import io.github.lnyocly.ai4j.harness.ScheduleRunRecord;
 import io.github.lnyocly.ai4j.harness.ScheduleSpec;
+import io.github.lnyocly.ai4j.harness.TenantContext;
 import io.github.lnyocly.ai4j.harness.fleet.EdgeJoinRequest;
 import io.github.lnyocly.ai4j.harness.fleet.EdgeJoinResponse;
 import io.github.lnyocly.ai4j.harness.fleet.FleetCenterService;
@@ -71,6 +75,8 @@ import io.github.lnyocly.ai4j.harness.fleet.FleetTopology;
 import io.github.lnyocly.ai4j.harness.fleet.OrphanHandoffExport;
 import io.github.lnyocly.ai4j.harness.fleet.UnregisterNodeRequest;
 import io.github.lnyocly.ai4j.harness.fleet.UnregisterNodeResult;
+
+import javax.sql.DataSource;
 
 import java.io.ByteArrayOutputStream;
 import java.io.Closeable;
@@ -126,7 +132,8 @@ final class HarnessControlPlaneService implements Closeable {
     private final Path settingsFile;
     private final Path goalFile;
     private final Path remoteNodesFile;
-    private final FileHarnessStore store;
+    private final HarnessStore store;
+    private final HarnessBlobStore blobStore;
     private final HarnessCommandGateway gateway;
     private final FleetCenterService fleetCenter;
     private final HarnessToolRegistry toolRegistry;
@@ -151,6 +158,20 @@ final class HarnessControlPlaneService implements Closeable {
                                Supplier<String> sessionIdSupplier,
                                Supplier<String> actorIdSupplier,
                                Runnable onStateChanged) {
+        this(workspacePath, sessionIdSupplier, actorIdSupplier, onStateChanged, null, null);
+    }
+
+    /**
+     * Pluggable-storage constructor allowing callers to inject any {@link HarnessStore}
+     * (such as {@link JdbcHarnessStore} backed by PostgreSQL/H2) and optional {@link HarnessBlobStore}
+     * while falling back to the legacy local {@link FileHarnessStore} when {@code customStore == null}.
+     */
+    HarnessControlPlaneService(Path workspacePath,
+                               Supplier<String> sessionIdSupplier,
+                               Supplier<String> actorIdSupplier,
+                               Runnable onStateChanged,
+                               HarnessStore customStore,
+                               HarnessBlobStore blobStore) {
         this.workspacePath = workspacePath.toAbsolutePath().normalize();
         this.scopeKey = this.workspacePath.toString().replace('\\', '/');
         this.sessionIdSupplier = sessionIdSupplier;
@@ -162,11 +183,14 @@ final class HarnessControlPlaneService implements Closeable {
         this.goalFile = this.storeDir.resolve("goal.json");
         loadSettingsAndGoal();
 
-        String harnessId = "ws-" + Integer.toHexString(this.scopeKey.toLowerCase(Locale.ROOT).hashCode());
-        this.store = new FileHarnessStore(FileHarnessConfig.builder()
-                .directory(this.storeDir)
-                .harnessId(harnessId)
-                .build());
+        String harnessId = deriveHarnessId(this.scopeKey);
+        this.store = customStore != null
+                ? customStore
+                : new FileHarnessStore(FileHarnessConfig.builder()
+                        .directory(this.storeDir)
+                        .harnessId(harnessId)
+                        .build());
+        this.blobStore = blobStore;
         HarnessContract contract = new HarnessContract() {
             @Override
             public boolean requiresApprovedReview(TaskRecord task, SubmissionRecord submission) {
@@ -194,7 +218,10 @@ final class HarnessControlPlaneService implements Closeable {
                 return HarnessContract.super.mayComplete(actor, submission);
             }
         };
-        this.gateway = new HarnessCommandGateway(store, contract, HarnessActor.agent("ai4j-agent"));
+        this.gateway = new HarnessCommandGateway(this.store, contract, HarnessActor.agent("ai4j-agent"));
+        if (this.blobStore != null) {
+            this.gateway.setBlobStore(this.blobStore);
+        }
         this.fleetCenter = new FleetCenterService(this.gateway);
         this.toolRegistry = new HarnessToolRegistry(null);
 
@@ -202,6 +229,62 @@ final class HarnessControlPlaneService implements Closeable {
         this.remoteNodesFile = Paths.get(userHome, ".ai4j", "fleet-nodes.json").toAbsolutePath().normalize();
         loadRemoteNodes();
         ensureDefaultBlueprintAndLocalNode();
+    }
+
+    /** Creates a control-plane service backed by a custom {@link HarnessStore} and optional {@link HarnessBlobStore}. */
+    static HarnessControlPlaneService withStore(Path workspacePath,
+                                                HarnessStore store,
+                                                HarnessBlobStore blobStore,
+                                                Supplier<String> sessionIdSupplier,
+                                                Supplier<String> actorIdSupplier,
+                                                Runnable onStateChanged) {
+        if (store == null) {
+            throw new IllegalArgumentException("store must not be null");
+        }
+        return new HarnessControlPlaneService(
+                workspacePath, sessionIdSupplier, actorIdSupplier, onStateChanged, store, blobStore);
+    }
+
+    /**
+     * Creates a control-plane service backed by {@link JdbcHarnessStore} reusing the caller's
+     * {@link DataSource} (e.g. PostgreSQL or H2) and optional {@link HarnessBlobStore}.
+     */
+    static HarnessControlPlaneService withJdbcStore(Path workspacePath,
+                                                    DataSource dataSource,
+                                                    String tenantId,
+                                                    HarnessBlobStore blobStore,
+                                                    Supplier<String> sessionIdSupplier,
+                                                    Supplier<String> actorIdSupplier,
+                                                    Runnable onStateChanged) {
+        if (dataSource == null) {
+            throw new IllegalArgumentException("dataSource must not be null");
+        }
+        Path normalized = workspacePath.toAbsolutePath().normalize();
+        String scope = normalized.toString().replace('\\', '/');
+        String harnessId = deriveHarnessId(scope);
+        String effectiveTenant = TenantContext.normalizeTenantId(
+                (tenantId == null || tenantId.trim().isEmpty()) ? TenantContext.DEFAULT_TENANT_ID : tenantId.trim());
+        JdbcHarnessStore jdbcStore = JdbcHarnessStore.builder()
+                .dataSource(dataSource)
+                .tenantId(effectiveTenant)
+                .harnessId(harnessId)
+                .requireTenantContext(false)
+                .autoInitializeSchema(true)
+                .build();
+        return new HarnessControlPlaneService(
+                normalized, sessionIdSupplier, actorIdSupplier, onStateChanged, jdbcStore, blobStore);
+    }
+
+    private static String deriveHarnessId(String scopeKey) {
+        return "ws-" + Integer.toHexString(scopeKey.toLowerCase(Locale.ROOT).hashCode());
+    }
+
+    HarnessStore getStore() {
+        return store;
+    }
+
+    HarnessBlobStore getBlobStore() {
+        return blobStore;
     }
 
     String getScopeKey() {

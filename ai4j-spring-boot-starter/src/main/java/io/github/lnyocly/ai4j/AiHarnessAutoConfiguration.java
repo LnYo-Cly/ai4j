@@ -1,0 +1,276 @@
+package io.github.lnyocly.ai4j;
+
+import io.github.lnyocly.ai4j.extension.ExtensionRegistry;
+import io.github.lnyocly.ai4j.harness.FileHarnessConfig;
+import io.github.lnyocly.ai4j.harness.FileHarnessStore;
+import io.github.lnyocly.ai4j.harness.HarnessActor;
+import io.github.lnyocly.ai4j.harness.HarnessBlobStore;
+import io.github.lnyocly.ai4j.harness.HarnessCommandGateway;
+import io.github.lnyocly.ai4j.harness.HarnessContract;
+import io.github.lnyocly.ai4j.harness.HarnessSqlDialect;
+import io.github.lnyocly.ai4j.harness.HarnessStore;
+import io.github.lnyocly.ai4j.harness.JdbcHarnessStore;
+import io.github.lnyocly.ai4j.harness.LocalHarnessBlobStore;
+import io.github.lnyocly.ai4j.harness.S3HarnessBlobStore;
+import io.github.lnyocly.ai4j.harness.TenantContext;
+import io.github.lnyocly.ai4j.harness.auth.HarnessAuthServiceKeys;
+import io.github.lnyocly.ai4j.harness.auth.HarnessAuthorizer;
+import io.github.lnyocly.ai4j.harness.auth.JdbcRbacAuthorizer;
+import io.github.lnyocly.ai4j.harness.auth.KernelGovernanceGuard;
+import io.github.lnyocly.ai4j.harness.auth.SingleOwnerAuthorizer;
+import io.github.lnyocly.ai4j.harness.fleet.FleetCenterService;
+import io.github.lnyocly.ai4j.harness.fleet.JdbcNodeOnboardingStore;
+import io.github.lnyocly.ai4j.plugin.redis.JedisClientAdapter;
+import io.github.lnyocly.ai4j.plugin.redis.RedisClientAdapter;
+import io.github.lnyocly.ai4j.plugin.redis.RedisConfig;
+import io.github.lnyocly.ai4j.plugin.redis.RedisHarnessLeaseNotifier;
+import io.github.lnyocly.ai4j.plugin.redis.RedisWakeablePollCoordinator;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+import javax.sql.DataSource;
+import java.nio.file.Paths;
+import java.util.Optional;
+
+/**
+ * Boot 2/3/4-compatible auto-configuration for {@code ai4j-harness} supporting both
+ * standalone Center Control Plane deployments and embedded Spring Boot host applications
+ * (reusing the host {@link DataSource} when present, with {@link FileHarnessStore} fallback).
+ */
+@Configuration(proxyBeanMethods = false)
+@ConditionalOnClass(HarnessCommandGateway.class)
+@ConditionalOnProperty(prefix = "ai4j.harness", name = "enabled", havingValue = "true", matchIfMissing = true)
+@EnableConfigurationProperties(AiHarnessProperties.class)
+public class AiHarnessAutoConfiguration {
+
+    private static final Logger log = LoggerFactory.getLogger(AiHarnessAutoConfiguration.class);
+
+    @Bean
+    @ConditionalOnMissingBean(HarnessStore.class)
+    public HarnessStore harnessStore(AiHarnessProperties properties,
+                                     ObjectProvider<DataSource> dataSourceProvider) {
+        AiHarnessProperties effective = properties == null ? new AiHarnessProperties() : properties;
+        String harnessId = trimOrDefault(effective.getHarnessId(), "default");
+        String defaultTenantId = TenantContext.normalizeTenantId(
+                trimOrDefault(effective.getDefaultTenantId(), TenantContext.DEFAULT_TENANT_ID));
+        DataSource dataSource = dataSourceProvider == null ? null : dataSourceProvider.getIfAvailable();
+
+        if (dataSource != null) {
+            if (effective.isMultiTenant()) {
+                return JdbcHarnessStore.builder()
+                        .dataSource(dataSource)
+                        .harnessId(harnessId)
+                        .requireTenantContext(true)
+                        .autoInitializeSchema(effective.isAutoInitializeSchema())
+                        .autoMigrateLegacyState(false)
+                        .build();
+            }
+            return JdbcHarnessStore.builder()
+                    .dataSource(dataSource)
+                    .tenantId(defaultTenantId)
+                    .harnessId(harnessId)
+                    .requireTenantContext(false)
+                    .autoInitializeSchema(effective.isAutoInitializeSchema())
+                    .autoMigrateLegacyState(effective.isAutoMigrateLegacyState())
+                    .legacyMigrationTargetTenantId(defaultTenantId)
+                    .build();
+        }
+
+        String localDir = trimOrDefault(effective.getLocalDirectory(), ".ai4j/harness");
+        return new FileHarnessStore(FileHarnessConfig.builder()
+                .directory(Paths.get(localDir))
+                .harnessId(harnessId)
+                .build());
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(HarnessBlobStore.class)
+    @ConditionalOnProperty(prefix = "ai4j.harness.blob", name = "enabled", havingValue = "true", matchIfMissing = true)
+    public HarnessBlobStore harnessBlobStore(AiHarnessProperties properties) {
+        AiHarnessProperties.Blob blob = properties == null || properties.getBlob() == null
+                ? new AiHarnessProperties.Blob() : properties.getBlob();
+        String type = trimOrDefault(blob.getType(), "local");
+        if ("s3".equalsIgnoreCase(type)) {
+            return S3HarnessBlobStore.builder()
+                    .endpoint(blob.getEndpoint())
+                    .bucket(blob.getBucket())
+                    .region(trimOrDefault(blob.getRegion(), "us-east-1"))
+                    .accessKey(blob.getAccessKey())
+                    .secretKey(blob.getSecretKey())
+                    .sessionToken(blob.getSessionToken())
+                    .keyPrefix(blob.getKeyPrefix())
+                    .pathStyleAccess(blob.isPathStyleAccess())
+                    .connectTimeoutMs(blob.getConnectTimeoutMs())
+                    .readTimeoutMs(blob.getReadTimeoutMs())
+                    .build();
+        }
+        String localDir = trimOrDefault(blob.getLocalDir(), ".ai4j/harness-blobs");
+        return new LocalHarnessBlobStore(Paths.get(localDir));
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(HarnessCommandGateway.class)
+    public HarnessCommandGateway harnessCommandGateway(HarnessStore store,
+                                                       ObjectProvider<HarnessContract> contractProvider,
+                                                       ObjectProvider<HarnessBlobStore> blobStoreProvider,
+                                                       AiHarnessProperties properties) {
+        HarnessContract contract = contractProvider == null ? null : contractProvider.getIfAvailable();
+        HarnessCommandGateway gateway = new HarnessCommandGateway(
+                store,
+                contract == null ? HarnessContract.builder().build() : contract,
+                HarnessActor.agent("harness-center"));
+        HarnessBlobStore blobStore = blobStoreProvider == null ? null : blobStoreProvider.getIfAvailable();
+        if (blobStore != null) {
+            gateway.setBlobStore(blobStore);
+        }
+        if (properties != null && properties.getBlobOffloadThresholdBytes() >= 0L) {
+            gateway.setBlobOffloadThresholdBytes(properties.getBlobOffloadThresholdBytes());
+        }
+        return gateway;
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(FleetCenterService.class)
+    public FleetCenterService fleetCenterService(HarnessCommandGateway gateway) {
+        return new FleetCenterService(gateway);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(HarnessAuthorizer.class)
+    public HarnessAuthorizer harnessAuthorizer(AiHarnessProperties properties,
+                                               ObjectProvider<DataSource> dataSourceProvider,
+                                               ObjectProvider<ExtensionRegistry> extensionRegistryProvider) {
+        AiHarnessProperties effective = properties == null ? new AiHarnessProperties() : properties;
+        ExtensionRegistry registry = extensionRegistryProvider == null
+                ? null : extensionRegistryProvider.getIfAvailable();
+        if (registry != null) {
+            Optional<HarnessAuthorizer> fromExt = registry.findService(HarnessAuthServiceKeys.AUTHORIZER);
+            if (fromExt.isPresent()) {
+                return KernelGovernanceGuard.wrap(fromExt.get());
+            }
+        }
+        DataSource dataSource = dataSourceProvider == null ? null : dataSourceProvider.getIfAvailable();
+        boolean centerOrMultiTenant = effective.isMultiTenant()
+                || "center".equalsIgnoreCase(trimOrDefault(effective.getMode(), "standalone"));
+        if (dataSource != null && centerOrMultiTenant) {
+            HarnessSqlDialect dialect = HarnessSqlDialect.detect(dataSource);
+            return KernelGovernanceGuard.wrap(
+                    new JdbcRbacAuthorizer(dataSource, dialect, effective.isAutoInitializeSchema(), true));
+        }
+        String tenantId = TenantContext.normalizeTenantId(
+                trimOrDefault(effective.getDefaultTenantId(), TenantContext.DEFAULT_TENANT_ID));
+        return KernelGovernanceGuard.wrap(new SingleOwnerAuthorizer(tenantId));
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnBean(DataSource.class)
+    static class JdbcNodeOnboardingConfiguration {
+
+        @Bean
+        @ConditionalOnMissingBean(JdbcNodeOnboardingStore.class)
+        public JdbcNodeOnboardingStore jdbcNodeOnboardingStore(DataSource dataSource,
+                                                               HarnessStore harnessStore,
+                                                               AiHarnessProperties properties,
+                                                               ObjectProvider<HarnessAuthorizer> authorizerProvider) {
+            // harnessStore parameter guarantees ai4j_harness_nodes DDL & FORCE RLS are initialized first.
+            if (harnessStore == null) {
+                throw new IllegalStateException("HarnessStore must be initialized before JdbcNodeOnboardingStore");
+            }
+            AiHarnessProperties effective = properties == null ? new AiHarnessProperties() : properties;
+            String harnessId = trimOrDefault(effective.getHarnessId(), "default");
+            HarnessAuthorizer authorizer = authorizerProvider == null ? null : authorizerProvider.getIfAvailable();
+            HarnessAuthorizer guarded = authorizer == null ? null : KernelGovernanceGuard.wrap(authorizer);
+            return new JdbcNodeOnboardingStore(
+                    dataSource,
+                    HarnessSqlDialect.detect(dataSource),
+                    harnessId,
+                    guarded);
+        }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass(name = "io.github.lnyocly.ai4j.plugin.redis.RedisHarnessLeaseNotifier")
+    @ConditionalOnProperty(prefix = "ai4j.harness.redis", name = "enabled", havingValue = "true", matchIfMissing = false)
+    static class RedisWakeConfiguration {
+
+        @Bean
+        @ConditionalOnMissingBean(RedisClientAdapter.class)
+        public RedisClientAdapter harnessRedisClientAdapter(AiHarnessProperties properties) {
+            AiHarnessProperties.Redis cfg = properties == null || properties.getRedis() == null
+                    ? new AiHarnessProperties.Redis() : properties.getRedis();
+            RedisConfig redisConfig = RedisConfig.builder()
+                    .host(trimOrDefault(cfg.getHost(), "127.0.0.1"))
+                    .port(cfg.getPort())
+                    .password(cfg.getPassword())
+                    .database(cfg.getDatabase())
+                    .ssl(cfg.isSsl())
+                    .keyPrefix(trimOrDefault(cfg.getKeyPrefix(), RedisHarnessLeaseNotifier.DEFAULT_KEY_PREFIX))
+                    .defaultTtlSeconds(cfg.getTtlSeconds())
+                    .build();
+            return new JedisClientAdapter(redisConfig);
+        }
+
+        @Bean
+        @ConditionalOnMissingBean(RedisHarnessLeaseNotifier.class)
+        public RedisHarnessLeaseNotifier redisHarnessLeaseNotifier(RedisClientAdapter clientAdapter,
+                                                                   AiHarnessProperties properties) {
+            AiHarnessProperties.Redis cfg = properties == null || properties.getRedis() == null
+                    ? new AiHarnessProperties.Redis() : properties.getRedis();
+            return new RedisHarnessLeaseNotifier(
+                    clientAdapter,
+                    trimOrDefault(cfg.getKeyPrefix(), RedisHarnessLeaseNotifier.DEFAULT_KEY_PREFIX),
+                    cfg.getTtlSeconds());
+        }
+
+        @Bean
+        @ConditionalOnMissingBean(RedisWakeablePollCoordinator.class)
+        public RedisWakeablePollCoordinator redisWakeablePollCoordinator(RedisHarnessLeaseNotifier notifier,
+                                                                         AiHarnessProperties properties) {
+            AiHarnessProperties effective = properties == null ? new AiHarnessProperties() : properties;
+            AiHarnessProperties.Redis cfg = effective.getRedis() == null
+                    ? new AiHarnessProperties.Redis() : effective.getRedis();
+            String defaultTenantId = TenantContext.normalizeTenantId(
+                    trimOrDefault(effective.getDefaultTenantId(), TenantContext.DEFAULT_TENANT_ID));
+            return new RedisWakeablePollCoordinator(
+                    notifier,
+                    defaultTenantId,
+                    cfg.getFallbackPollIntervalMs(),
+                    cfg.getRecoveryProbeIntervalMs());
+        }
+
+        @Bean
+        @ConditionalOnMissingBean(HarnessTenantWakePublisher.class)
+        public HarnessTenantWakePublisher harnessTenantWakePublisher(final RedisHarnessLeaseNotifier notifier) {
+            return new HarnessTenantWakePublisher() {
+                @Override
+                public void publishWake(String tenantId,
+                                        String executionId,
+                                        String scopeKey,
+                                        String targetNodeId,
+                                        String eventType) {
+                    try {
+                        notifier.publishWake(tenantId, executionId, scopeKey, targetNodeId, eventType);
+                    } catch (RuntimeException ex) {
+                        log.warn("Redis wake publish failed for tenant '{}' (DB remains authoritative): {}",
+                                tenantId, ex.getMessage());
+                    }
+                }
+            };
+        }
+    }
+
+    private static String trimOrDefault(String value, String fallback) {
+        if (value == null || value.trim().isEmpty()) {
+            return fallback;
+        }
+        return value.trim();
+    }
+}
