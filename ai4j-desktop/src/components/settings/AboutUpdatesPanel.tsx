@@ -1,17 +1,21 @@
 import {
   AlertCircle,
+  ArrowUp,
   CheckCircle2,
-  Download,
   ExternalLink,
   FolderOpen,
   Info,
   RefreshCw,
   RotateCcw,
 } from "lucide-react"
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
+import { useAppUpdate } from "@/hooks/useAppUpdate"
 import { openExternalUrl } from "@/lib/externalLinks"
+import { aggregateReleaseNotes, type UpdateCheckResult } from "@/lib/updateNotes"
 import { cn } from "@/lib/utils"
+
+export type { UpdateCheckResult }
 
 interface TauriGlobal {
   core?: {
@@ -26,19 +30,8 @@ interface TauriGlobal {
 }
 
 function getTauriGlobal(): TauriGlobal | undefined {
+  if (typeof window === "undefined") return undefined
   return (window as unknown as { __TAURI__?: TauriGlobal }).__TAURI__
-}
-
-export interface UpdateCheckResult {
-  currentVersion: string
-  latestVersion: string
-  hasUpdate: boolean
-  releaseName: string
-  releaseNotes: string
-  releaseUrl: string
-  downloadUrl: string
-  publishedAt?: string | null
-  source: string
 }
 
 export function useTrayCheckUpdateListener(onTrigger: () => void) {
@@ -73,53 +66,51 @@ export function AboutUpdatesPanel({
   onToast,
 }: AboutUpdatesPanelProps) {
   const { i18n } = useTranslation()
-  const isEn = i18n.language?.startsWith("en")
-  const [checking, setChecking] = useState(false)
+  const locale = i18n.language || "zh-CN"
+  const isEn = locale.toLowerCase().startsWith("en")
   const [restarting, setRestarting] = useState(false)
-  const [updateResult, setUpdateResult] = useState<UpdateCheckResult | null>(null)
-  const [updateError, setUpdateError] = useState<string | null>(null)
+
+  const {
+    currentVersion,
+    checking,
+    update: updateResult,
+    error: updateError,
+    isDesktopApp,
+    checkNow,
+    openModal,
+  } = useAppUpdate()
 
   const tauriInvoke = getTauriGlobal()?.core?.invoke
-  const isDesktopApp = typeof tauriInvoke === "function"
 
-  const handleCheckUpdate = useCallback(async () => {
-    setChecking(true)
-    setUpdateError(null)
-    try {
-      if (typeof tauriInvoke === "function") {
-        const res = await tauriInvoke<UpdateCheckResult>("check_app_update")
-        setUpdateResult(res)
-        if (!res.hasUpdate) {
-          onToast?.(
-            isEn
-              ? `AI4J Studio v${res.currentVersion} is up to date`
-              : `AI4J Studio v${res.currentVersion} 已是最新版本`,
-          )
-        }
-      } else {
-        setUpdateResult({
-          currentVersion: "0.1.1",
-          latestVersion: "0.1.1",
-          hasUpdate: false,
-          releaseName: "AI4J Studio",
-          releaseNotes: "",
-          releaseUrl: "https://github.com/LnYo-Cly/ai4j/releases",
-          downloadUrl: "https://github.com/LnYo-Cly/ai4j/releases",
-          source: "web-preview",
-        })
+  const handleCheckUpdate = useCallback(
+    async (openModalIfUpdate = false) => {
+      const res = await checkNow({ silent: false, openModalIfUpdate })
+      if (res && !res.hasUpdate) {
+        onToast?.(
+          isEn
+            ? `AI4J Studio v${res.currentVersion} is up to date`
+            : `AI4J Studio v${res.currentVersion} 已是最新版本`,
+        )
       }
-    } catch (err) {
-      setUpdateError(err instanceof Error ? err.message : String(err))
-    } finally {
-      setChecking(false)
-    }
-  }, [isEn, onToast, tauriInvoke])
+    },
+    [checkNow, isEn, onToast],
+  )
 
   useEffect(() => {
     if (autoCheckToken > 0) {
-      void handleCheckUpdate()
+      void handleCheckUpdate(true)
     }
   }, [autoCheckToken, handleCheckUpdate])
+
+  const changelog = useMemo(
+    () =>
+      aggregateReleaseNotes(updateResult?.releases, {
+        locale,
+        fallbackReleaseNotes: updateResult?.releaseNotes,
+        latestVersion: updateResult?.latestVersion,
+      }),
+    [locale, updateResult?.latestVersion, updateResult?.releaseNotes, updateResult?.releases],
+  )
 
   const handleOpenUrl = async (url: string) => {
     await openExternalUrl(url)
@@ -148,7 +139,7 @@ export function AboutUpdatesPanel({
     }
   }
 
-  const currentVersion = updateResult?.currentVersion ?? "0.1.1"
+  const displayVersion = updateResult?.currentVersion || currentVersion
 
   return (
     <div className="mx-auto max-w-2xl space-y-4">
@@ -160,20 +151,20 @@ export function AboutUpdatesPanel({
                 AI4J Studio
               </h2>
               <span className="rounded-full bg-zinc-100 px-2 py-0.5 font-mono text-[11px] font-medium text-zinc-600 dark:bg-white/[0.08] dark:text-zinc-300">
-                v{currentVersion}
+                v{displayVersion}
               </span>
             </div>
             <p className="mt-1 text-[12px] text-zinc-500 dark:text-zinc-400">
               {isEn
-                ? "AI4J Desktop Agent & Engineering Studio."
-                : "AI4J 桌面端智能体与研发工作空间。"}
+                ? "AI4J Desktop Agent & Engineering Studio. Checks for new versions automatically in the background."
+                : "AI4J 桌面端智能体与研发工作空间，支持后台自动检测新版本并一键升级。"}
             </p>
           </div>
 
           <button
             type="button"
             disabled={checking}
-            onClick={() => void handleCheckUpdate()}
+            onClick={() => void handleCheckUpdate(false)}
             className="inline-flex h-9 items-center gap-2 rounded-xl bg-zinc-900 px-4 text-[12.5px] font-medium text-white shadow-xs transition-colors hover:bg-zinc-800 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-white cursor-pointer"
           >
             <RefreshCw className={cn("h-3.5 w-3.5", checking && "animate-spin")} />
@@ -215,38 +206,42 @@ export function AboutUpdatesPanel({
             )}
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 font-medium">
-                {updateResult.hasUpdate ? (
-                  <Download className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
-                ) : (
-                  <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+              <div className="space-y-0.5">
+                <div className="flex items-center gap-2 font-medium">
+                  {updateResult.hasUpdate ? (
+                    <ArrowUp className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+                  ) : (
+                    <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                  )}
+                  <span>
+                    {updateResult.hasUpdate
+                      ? isEn
+                        ? `New version available: v${updateResult.latestVersion}`
+                        : `发现新版本：v${updateResult.latestVersion}`
+                      : isEn
+                        ? `You are on the latest version (v${updateResult.currentVersion}).`
+                        : `当前已是最新版本（v${updateResult.currentVersion}）。`}
+                  </span>
+                </div>
+                {updateResult.hasUpdate && changelog.versionCount > 0 && (
+                  <p className="pl-6 text-[11.5px] text-indigo-700/80 dark:text-indigo-300/80">
+                    {isEn
+                      ? `${changelog.versionCount} release(s) · ${changelog.features.length} features, ${changelog.improvements.length} improvements, ${changelog.fixes.length} fixes`
+                      : `包含 ${changelog.versionCount} 个版本更新 · ${changelog.features.length} 项新功能、${changelog.improvements.length} 项改进、${changelog.fixes.length} 项修复`}
+                  </p>
                 )}
-                <span>
-                  {updateResult.hasUpdate
-                    ? isEn
-                      ? `New version available: v${updateResult.latestVersion}`
-                      : `发现新版本：v${updateResult.latestVersion}`
-                    : isEn
-                      ? `You are on the latest version (v${updateResult.currentVersion}).`
-                      : `当前已是最新版本（v${updateResult.currentVersion}）。`}
-                </span>
               </div>
               {updateResult.hasUpdate && (
                 <button
                   type="button"
-                  onClick={() => void handleOpenUrl(updateResult.downloadUrl)}
-                  className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-indigo-600 px-3 text-[11.5px] font-medium text-white hover:bg-indigo-500 cursor-pointer"
+                  onClick={openModal}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-indigo-600 px-3 text-[12px] font-medium text-white shadow-xs transition-colors hover:bg-indigo-500 cursor-pointer"
                 >
-                  <Download className="h-3.5 w-3.5" />
-                  <span>{isEn ? "Download Installer" : "下载新版安装器"}</span>
+                  <ArrowUp className="h-3.5 w-3.5" />
+                  <span>{isEn ? "View & Update" : "查看更新并升级"}</span>
                 </button>
               )}
             </div>
-            {updateResult.hasUpdate && updateResult.releaseNotes && (
-              <pre className="mt-2 max-h-36 overflow-y-auto whitespace-pre-wrap rounded-lg bg-white/70 p-2.5 font-sans text-[11.5px] text-zinc-700 dark:bg-black/25 dark:text-zinc-300">
-                {updateResult.releaseNotes.slice(0, 800)}
-              </pre>
-            )}
           </div>
         )}
       </div>
@@ -257,8 +252,8 @@ export function AboutUpdatesPanel({
         </div>
         <p className="mt-1 text-[12px] leading-relaxed text-zinc-500 dark:text-zinc-400">
           {isEn
-            ? "Closing the window keeps AI4J Studio in the system tray. Right-click the tray icon to open or quit."
-            : "关闭窗口时 AI4J Studio 会最小化到系统托盘；左键托盘图标可快速唤出，右键可打开或退出。"}
+            ? "Closing the window keeps AI4J Studio in the system tray. Right-click the tray icon to open, check for updates, or quit."
+            : "关闭窗口时 AI4J Studio 会最小化到系统托盘；左键托盘图标可快速唤出，右键可打开、检查更新或退出。"}
         </p>
 
         <div className="mt-3.5 flex flex-wrap items-center gap-2">

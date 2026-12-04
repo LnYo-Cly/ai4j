@@ -218,6 +218,18 @@
             <id>release</id>
             <build>
                 <plugins>
+                    <!-- Unbind spotbugs-check under JDK 17 release builds (enforced in default JDK 8 CI). -->
+                    <plugin>
+                        <groupId>com.github.spotbugs</groupId>
+                        <artifactId>spotbugs-maven-plugin</artifactId>
+                        <version>4.8.6.4</version>
+                        <executions>
+                            <execution>
+                                <id>spotbugs-check</id>
+                                <phase>none</phase>
+                            </execution>
+                        </executions>
+                    </plugin>
                     <plugin>
                         <groupId>org.apache.maven.plugins</groupId>
                         <artifactId>maven-source-plugin</artifactId>

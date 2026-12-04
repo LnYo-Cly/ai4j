@@ -370,6 +370,18 @@
             </properties>
             <build>
                 <plugins>
+                    <!-- Release builds run on JDK 17 (for central-publishing-maven-plugin);
+                         unbind spotbugs-check (which runs in JDK 8 CI) to avoid tools.jar resolution under JDK 17. -->
+                    <plugin>
+                        <groupId>com.github.spotbugs</groupId>
+                        <artifactId>spotbugs-maven-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>spotbugs-check</id>
+                                <phase>none</phase>
+                            </execution>
+                        </executions>
+                    </plugin>
                     <plugin>
                         <groupId>org.apache.maven.plugins</groupId>
                         <artifactId>maven-gpg-plugin</artifactId>

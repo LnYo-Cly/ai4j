@@ -1,0 +1,183 @@
+import { afterEach, describe, expect, test } from "bun:test"
+import { renderToStaticMarkup } from "react-dom/server"
+import { UpdateChangelogBody } from "../src/components/modals/UpdateAvailableModal"
+import { UpdateCapsule } from "../src/components/workbench/UpdateCapsule"
+import {
+  resetAppUpdateStoreForTests,
+  setAppUpdateStateForTests,
+} from "../src/hooks/useAppUpdate"
+import {
+  aggregateReleaseNotes,
+  extractLocalizedReleaseBody,
+  formatBytes,
+} from "../src/lib/updateNotes"
+
+afterEach(() => {
+  resetAppUpdateStoreForTests()
+})
+
+describe("updateNotes parser and aggregator", () => {
+  test("extracts Chinese section after <!-- lang:zh --> for zh locales and English otherwise", () => {
+    const bilingual = [
+      "### New Features",
+      "- Added update capsule",
+      "",
+      "<!-- lang:zh -->",
+      "### 新功能",
+      "- 新增更新胶囊",
+    ].join("\n")
+
+    expect(extractLocalizedReleaseBody(bilingual, "zh-CN")).toContain("新增更新胶囊")
+    expect(extractLocalizedReleaseBody(bilingual, "zh-CN")).not.toContain("Added update capsule")
+    expect(extractLocalizedReleaseBody(bilingual, "en-US")).toContain("Added update capsule")
+    expect(extractLocalizedReleaseBody(bilingual, "en-US")).not.toContain("新增更新胶囊")
+  })
+
+  test("aggregates multi-version releases newest-first with per-item version tags and dedup", () => {
+    const releases = [
+      {
+        version: "0.2.2",
+        tagName: "studio-v0.2.2",
+        name: "AI4J Studio studio-v0.2.2",
+        htmlUrl: "https://github.com/LnYo-Cly/ai4j/releases/tag/studio-v0.2.2",
+        body: [
+          "### New Features",
+          "- **desktop**: add Magpie-style update capsule (`abc12345`)",
+          "### Bug Fixes",
+          "- **cli**: fix reconnect race (`def67890`)",
+          "",
+          "<!-- lang:zh -->",
+          "### 新功能",
+          "- 新增 Magpie 风格顶部更新胶囊",
+          "### 错误修复",
+          "- 修复 `ai4j-cli` 重连竞态问题",
+        ].join("\n"),
+      },
+      {
+        version: "0.2.1",
+        tagName: "studio-v0.2.1",
+        name: "AI4J Studio studio-v0.2.1",
+        htmlUrl: "https://github.com/LnYo-Cly/ai4j/releases/tag/studio-v0.2.1",
+        body: [
+          "## What's Changed",
+          "- feat(studio): add keyboard shortcut badge by @LnYo-Cly in https://github.com/LnYo-Cly/ai4j/pull/399",
+          "- fix(desktop): resolve dark mode header contrast by @LnYo-Cly in https://github.com/LnYo-Cly/ai4j/pull/400",
+          "- refactor(desktop): simplify sidebar spacing by @LnYo-Cly in https://github.com/LnYo-Cly/ai4j/pull/401",
+          "**Full Changelog**: https://github.com/LnYo-Cly/ai4j/compare/studio-v0.2.0...studio-v0.2.1",
+        ].join("\n"),
+      },
+      {
+        version: "0.2.0",
+        tagName: "studio-v0.2.0",
+        name: "AI4J Studio studio-v0.2.0",
+        htmlUrl: "https://github.com/LnYo-Cly/ai4j/releases/tag/studio-v0.2.0",
+        body: [
+          "### New Features",
+          "- **desktop**: add Magpie-style update capsule (`11111111`)",
+          "### Improvements",
+          "- **studio**: speed up cold start (`22222222`)",
+        ].join("\n"),
+      },
+    ]
+
+    const zhAgg = aggregateReleaseNotes(releases, { locale: "zh-CN" })
+    expect(zhAgg.versionCount).toBe(3)
+    expect(zhAgg.newestVersion).toBe("0.2.2")
+    expect(zhAgg.oldestVersion).toBe("0.2.0")
+    expect(zhAgg.features.map((i) => i.version)).toEqual(["0.2.2", "0.2.1", "0.2.0"])
+    expect(zhAgg.features[0].text).toBe("新增 Magpie 风格顶部更新胶囊")
+    expect(zhAgg.features[1].text).toBe("studio: add keyboard shortcut badge (#399)")
+    expect(zhAgg.improvements.map((i) => i.version)).toEqual(["0.2.1", "0.2.0"])
+    expect(zhAgg.fixes.map((i) => i.version)).toEqual(["0.2.2", "0.2.1"])
+    expect(zhAgg.fixes[0].text).toContain("`ai4j-cli`")
+
+    const enAgg = aggregateReleaseNotes(releases, { locale: "en-US" })
+    // Duplicate English bullet across 0.2.2 and 0.2.0 is deduplicated keeping newest (0.2.2)
+    expect(enAgg.features).toEqual([
+      { text: "desktop: add Magpie-style update capsule", version: "0.2.2" },
+      { text: "studio: add keyboard shortcut badge (#399)", version: "0.2.1" },
+    ])
+  })
+
+  test("formatBytes renders readable sizes", () => {
+    expect(formatBytes(0)).toBe("0 B")
+    expect(formatBytes(512)).toBe("512 B")
+    expect(formatBytes(1536)).toBe("1.5 KB")
+    expect(formatBytes(26 * 1024 * 1024)).toBe("26.0 MB")
+  })
+})
+
+describe("UpdateCapsule and UpdateChangelogBody SSR rendering", () => {
+  test("UpdateCapsule renders nothing when no update is available", () => {
+    const html = renderToStaticMarkup(<UpdateCapsule />)
+    expect(html).toBe("")
+  })
+
+  test("UpdateCapsule renders update pill when a newer Studio release exists", () => {
+    setAppUpdateStateForTests({
+      currentVersion: "0.1.1",
+      update: {
+        currentVersion: "0.1.1",
+        latestVersion: "0.2.0",
+        hasUpdate: true,
+        releaseName: "AI4J Studio studio-v0.2.0",
+        releaseNotes: "### New Features\n- Added capsule",
+        releaseUrl: "https://github.com/LnYo-Cly/ai4j/releases/tag/studio-v0.2.0",
+        downloadUrl: "https://github.com/LnYo-Cly/ai4j/releases/download/studio-v0.2.0/AI4J.Studio_0.2.0_x64-setup.exe",
+        source: "github-releases",
+        canAutoInstall: true,
+        releases: [],
+      },
+    })
+
+    const html = renderToStaticMarkup(<UpdateCapsule />)
+    expect(html).toContain('data-update-capsule="true"')
+    expect(html).toContain('data-no-drag="true"')
+    expect(html).toContain("v0.2.0")
+  })
+
+  test("UpdateCapsule displays download percentage while installing", () => {
+    setAppUpdateStateForTests({
+      installing: true,
+      progress: { stage: "downloading", downloadedBytes: 4200, totalBytes: 10000, percent: 42 },
+      update: {
+        currentVersion: "0.1.1",
+        latestVersion: "0.2.0",
+        hasUpdate: true,
+        releaseName: "AI4J Studio studio-v0.2.0",
+        releaseNotes: "",
+        releaseUrl: "https://github.com/LnYo-Cly/ai4j/releases/tag/studio-v0.2.0",
+        downloadUrl: "https://github.com/LnYo-Cly/ai4j/releases/download/studio-v0.2.0/AI4J.Studio_0.2.0_x64-setup.exe",
+        source: "github-releases",
+        canAutoInstall: true,
+        releases: [],
+      },
+    })
+
+    const html = renderToStaticMarkup(<UpdateCapsule />)
+    expect(html).toContain("42%")
+  })
+
+  test("UpdateChangelogBody renders categorized counts, inline code chips, and version tags", () => {
+    const agg = aggregateReleaseNotes(
+      [
+        {
+          version: "0.2.0",
+          tagName: "studio-v0.2.0",
+          name: "AI4J Studio studio-v0.2.0",
+          htmlUrl: "",
+          body: "### 新功能\n- 新增 `ai4j-cli` 一键更新\n### 错误修复\n- 修复 `@Autowired` 转义",
+        },
+      ],
+      { locale: "zh-CN" },
+    )
+
+    const html = renderToStaticMarkup(<UpdateChangelogBody changelog={agg} isEn={false} />)
+    expect(html).toContain("新功能")
+    expect(html).toContain("错误修复")
+    expect(html).toContain("<code")
+    expect(html).toContain("ai4j-cli")
+    expect(html).toContain("@Autowired")
+    expect(html).toContain("v0.2.0")
+  })
+})

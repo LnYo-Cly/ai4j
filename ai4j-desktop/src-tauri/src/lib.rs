@@ -10,12 +10,21 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, RunEvent, State, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
 use tauri_plugin_dialog::{DialogExt, FilePath};
 
 mod updater;
 
 static QUITTING: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn mark_quitting() {
+    QUITTING.store(true, Ordering::SeqCst);
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn clear_quitting() {
+    QUITTING.store(false, Ordering::SeqCst);
+}
 
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
@@ -853,9 +862,11 @@ async fn save_download_url(
 
 fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
     let show_item = MenuItem::with_id(app, "show", "打开 AI4J Studio", true, None::<&str>)?;
+    let check_update_item =
+        MenuItem::with_id(app, "check-update", "检查更新", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
     let quit_item = MenuItem::with_id(app, "quit", "退出 AI4J Studio", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show_item, &sep, &quit_item])?;
+    let menu = Menu::with_items(app, &[&show_item, &check_update_item, &sep, &quit_item])?;
 
     let mut tray_builder = TrayIconBuilder::with_id("ai4j-studio-tray")
         .tooltip("AI4J Studio")
@@ -863,8 +874,12 @@ fn setup_tray(app: &tauri::App) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "show" => focus_main_window(app),
+            "check-update" => {
+                focus_main_window(app);
+                let _ = app.emit("studio://check-update", ());
+            }
             "quit" => {
-                QUITTING.store(true, Ordering::SeqCst);
+                mark_quitting();
                 if let Some(state) = app.try_state::<DaemonProcessState>() {
                     state.stop();
                 }
@@ -911,7 +926,9 @@ pub fn run() {
             window_start_dragging,
             pick_folder,
             save_download_url,
+            updater::get_app_version,
             updater::check_app_update,
+            updater::download_and_install_update,
             updater::open_external_url,
             updater::open_logs_dir
         ])
