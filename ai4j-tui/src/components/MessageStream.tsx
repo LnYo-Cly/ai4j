@@ -366,6 +366,48 @@ export function MessageStream(props: MessageStreamProps) {
                     </box>
                   </Show>
 
+                  {/* Concise [S1] knowledge citation sources */}
+                  <Show when={turn.citations && turn.citations.length > 0}>
+                    <box
+                      flexDirection="column"
+                      width="100%"
+                      backgroundColor={props.theme.backgroundPanel}
+                      border={["left"]}
+                      borderColor={props.theme.info}
+                      paddingLeft={2}
+                      paddingRight={2}
+                      gap={0}
+                    >
+                      <text fg={props.theme.info}>
+                        <b>Sources</b>
+                      </text>
+                      <For each={turn.citations!.slice(0, 6)}>
+                        {(cite) => {
+                          const doc = cite.sourceName || cite.documentId || cite.datasetName || "source"
+                          const sec = cite.sectionTitle?.trim() ? `#${cite.sectionTitle.trim()}` : ""
+                          const page = cite.pageNumber != null ? ` (p.${cite.pageNumber})` : ""
+                          const score =
+                            typeof cite.score === "number" ? ` · ${cite.score.toFixed(2)}` : ""
+                          return (
+                            <box flexDirection="row" gap={1} width="100%">
+                              <text fg={props.theme.info} flexShrink={0}>
+                                <b>[{cite.citationId}]</b>
+                              </text>
+                              <text fg={props.theme.textMuted}>
+                                {truncateLabel(`${doc}${sec}${page}`, 64)}
+                              </text>
+                              <Show when={cite.datasetName || score}>
+                                <text fg={props.theme.textDim}>
+                                  {cite.datasetName ? `(${cite.datasetName}${score})` : score}
+                                </text>
+                              </Show>
+                            </box>
+                          )
+                        }}
+                      </For>
+                    </box>
+                  </Show>
+
                   {/* Error card if this turn failed */}
                   <Show when={turn.error}>
                     {(err) => (

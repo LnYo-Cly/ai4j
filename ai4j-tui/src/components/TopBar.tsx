@@ -7,6 +7,7 @@ export interface TopBarProps {
   theme: ResolvedTheme
   mode: AgentMode
   planMode?: boolean
+  kbBadge?: string | null
   runningJobsCount?: number
   reconnectingLabel?: string | null
   sessionTitle: string
@@ -28,9 +29,19 @@ function clipTitle(title: string, maxLen: number): string {
 
 export function TopBar(props: TopBarProps) {
   const dims = useTerminalDimensions()
-  const isCompact = () => dims().width < 100
+  const effectiveWidth = () => dims().width - (props.sidebarOpen ? 34 : 0)
+  const isCompact = () => effectiveWidth() < 96
   const barWidth = () => (isCompact() ? 6 : 10)
-  const displayTitle = () => clipTitle(props.sessionTitle, isCompact() ? 14 : 36)
+  const displayTitle = () =>
+    clipTitle(props.sessionTitle, isCompact() ? (props.kbBadge ? 8 : 14) : props.kbBadge ? 20 : 36)
+  const displayKbBadge = () => {
+    const raw = props.kbBadge
+    if (!raw) return null
+    if (!isCompact() || raw.length <= 21) return raw
+    const match = /^\[KB:\s+(.+?)\s+(\(\d+\))\]$/.exec(raw)
+    if (!match) return clipTitle(raw, 21)
+    return `[KB: ${clipTitle(match[1], 10)} ${match[2]}]`
+  }
   const modeColor = () =>
     props.mode === "harness"
       ? props.theme.success
@@ -88,6 +99,13 @@ export function TopBar(props: TopBarProps) {
           <text fg={props.theme.background} bg={props.theme.accent} flexShrink={0}>
             <b> PLAN </b>
           </text>
+        </Show>
+        <Show when={displayKbBadge()}>
+          {(badge) => (
+            <text fg={props.theme.info} bg={props.theme.backgroundElement} flexShrink={0}>
+              {badge()}
+            </text>
+          )}
         </Show>
         <Show when={(props.runningJobsCount ?? 0) > 0}>
           <text fg={props.theme.warning} flexShrink={0}>

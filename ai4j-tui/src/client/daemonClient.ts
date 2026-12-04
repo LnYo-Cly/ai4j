@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs"
 import { defaultDaemonInfoPath, findJavaExecutable, locateAi4jCliJar } from "./jarLocator.js"
+import { HttpKnowledgeClient, type KnowledgeApiClient } from "./knowledgeClient.js"
 import type {
   Ai4jBackendClient,
   BackendEvent,
@@ -56,17 +57,17 @@ export class DaemonBackendClient implements Ai4jBackendClient {
   private disposed = false
 
   public transportLabel = "Daemon · shared JVM"
+  public readonly knowledgeClient: KnowledgeApiClient
 
   constructor(options: DaemonClientOptions) {
     this.options = options
-    if (options.attachUrl) {
-      this.transportLabel = "Attach · HTTP/SSE"
-    }
+    if (options.attachUrl) this.transportLabel = "Attach · HTTP/SSE"
+    this.knowledgeClient = new HttpKnowledgeClient({
+      getConnection: () => (this.url ? { baseUrl: this.url, workspace: this.options.workspace, token: this.token } : null),
+    })
   }
 
-  get daemonUrl(): string {
-    return this.url
-  }
+  get daemonUrl(): string { return this.url }
 
   onEvent(handler: (event: BackendEvent) => void): () => void {
     this.listeners.add(handler)

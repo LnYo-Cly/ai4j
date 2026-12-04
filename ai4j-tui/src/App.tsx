@@ -65,12 +65,15 @@ import { executeCenterSlashCommand } from "./client/centerRuntimeController.js"
 import type { TuiCenterProfile } from "./client/centerProfileStore.js"
 import {
   DEMO_MEMORIES_PAYLOAD,
+  buildDemoTurnPair,
+  completeDemoAssistantTurn,
   formatTurnsAsMarkdown,
   isNotFoundError,
   summarizeMemoryPayload,
+  truncateTurnsAtCheckpoint,
 } from "./utils/sessionHelpers.js"
-export { formatTurnsAsMarkdown, summarizeMemoryPayload }
 import { JobsAndSettingsModal, type BackgroundJobRow } from "./components/JobsAndSettingsModal.js"
+import { KnowledgeModal } from "./components/KnowledgeModal.js"
 import { TrajectoryModal } from "./components/TrajectoryModal.js"
 import {
   INITIAL_FILES,
@@ -81,9 +84,12 @@ import {
   type TodoItem,
   type ToolCallItem,
 } from "./data/demoSession.js"
+import { createTuiKnowledgeController } from "./lib/kbState.js"
 import { createTuiAppearanceController } from "./theme/appearanceState.js"
 import { buildSyntaxStyle } from "./theme/themes.js"
 import { copyTextToClipboard, getLatestAssistantText, type CopyClipboardResult } from "./utils/clipboard.js"
+
+export { formatTurnsAsMarkdown, summarizeMemoryPayload }
 
 function nowHHMM(): string {
   const d = new Date()
@@ -213,6 +219,8 @@ export function App(props: AppProps = {}) {
   const [workspaceName, setWorkspaceName] = createSignal(
     props.initialWorkspaceName ?? (isDemo() ? "ai4j-sdk · modern-tui" : "connecting..."),
   )
+  const [workspacePath, setWorkspacePath] = createSignal(process.cwd())
+  const [currentSessionId, setCurrentSessionId] = createSignal<string | null>(null)
   const [providerName, setProviderName] = createSignal(isDemo() ? "openai/chat" : "connecting")
   const [protocolName, setProtocolName] = createSignal("chat")
   const [modelName, setModelName] = createSignal(isDemo() ? "qwen3.5:4b" : "not configured")
@@ -239,6 +247,14 @@ export function App(props: AppProps = {}) {
   const [reconnectingLabel, setReconnectingLabel] = createSignal<string | null>(null)
 
   const appearanceCtrl = createTuiAppearanceController({ client: props.client, showToast })
+  const kbCtrl = createTuiKnowledgeController({
+    client: props.client,
+    workspacePath,
+    sessionId: currentSessionId,
+    setTurns,
+    showToast,
+    setLastNotice,
+  })
   const theme = appearanceCtrl.theme
   const syntaxStyle = createMemo(() => buildSyntaxStyle(theme(), renderer))
   const showSidebar = createMemo(() => sidebarPref() && dims().width >= 106)
@@ -253,6 +269,7 @@ export function App(props: AppProps = {}) {
     pluginModalOpen() ||
     trajectoryModalOpen() ||
     harnessModalOpen() ||
+    kbCtrl.modalOpen() ||
     centerDualPaneOpen() ||
     jobsSettingsModalOpen() ||
     providerModalOpen() ||
@@ -452,6 +469,8 @@ export function App(props: AppProps = {}) {
   }
 
   const applySessionSnapshot = (snap: SessionSnapshot) => {
+    if (snap.workspace) setWorkspacePath(snap.workspace)
+    if (snap.sessionId !== undefined) setCurrentSessionId(snap.sessionId ?? null)
     if (snap.workspaceName) setWorkspaceName(snap.workspaceName)
     if (
       snap.mode === "standard" ||
@@ -527,11 +546,13 @@ export function App(props: AppProps = {}) {
 
   const applyInit = (init: InitializeResult) => {
     setConfigured(Boolean(init.configured))
+    if (init.workspace) setWorkspacePath(init.workspace)
     if (init.workspaceName) setWorkspaceName(init.workspaceName)
     if (init.config) setCurrentConfig(init.config)
     if (Array.isArray(init.presets) && init.presets.length > 0) setPresets(init.presets)
     if (init.session) applySessionSnapshot(init.session)
     appearanceCtrl.hydrateFromSettings()
+    void kbCtrl.refresh()
     refreshSkills()
     refreshRecentSessions()
 
@@ -653,6 +674,7 @@ export function App(props: AppProps = {}) {
             },
           ]
         })
+        kbCtrl.flushPendingCitationsToLatestAssistant(turnId)
         break
       }
       case "daemon.reconnecting": {
@@ -664,6 +686,7 @@ export function App(props: AppProps = {}) {
       }
       case "daemon.reconnected": {
         setReconnectingLabel(null)
+        void kbCtrl.refresh()
         showToast("Reconnected to AI4J daemon")
         setLastNotice("Daemon reconnected & state synced")
         break
@@ -869,6 +892,7 @@ export function App(props: AppProps = {}) {
         break
       }
       case "harness.updated": { setHarnessOverview(d as unknown as HarnessOverviewPayload); break }
+      case "knowledge.citations": { kbCtrl.handleKnowledgeCitationsEvent(d); break }
       case "error": {
         flushPendingDeltas()
         pendingOptimisticTurn = null
@@ -992,27 +1016,6 @@ export function App(props: AppProps = {}) {
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err), "error")
     }
-  }
-
-  const truncateTurnsAtCheckpoint = (prev: ChatTurn[], checkpoint: SessionCheckpointItem): ChatTurn[] => {
-    const byIdIdx = prev.findIndex(
-      (t) => t.role === "user" && (t.id === checkpoint.turnId || t.id === `u-${checkpoint.turnId}`),
-    )
-    if (byIdIdx >= 0) {
-      return prev.slice(0, byIdIdx)
-    }
-    if (checkpoint.index > 0) {
-      let userSeen = 0
-      for (let i = 0; i < prev.length; i++) {
-        if (prev[i].role === "user") {
-          userSeen += 1
-          if (userSeen === checkpoint.index) {
-            return prev.slice(0, i)
-          }
-        }
-      }
-    }
-    return prev
   }
 
   const handleRewindCheckpoint = async (checkpoint: SessionCheckpointItem, rewindMode: RewindMode) => {
@@ -1293,6 +1296,7 @@ export function App(props: AppProps = {}) {
     }
     const res = await props.client.resumeSession(sessionId)
     pendingOptimisticTurn = null
+    kbCtrl.clearPendingCitations()
     if (res.session) applySessionSnapshot(res.session)
     if (Array.isArray(res.turns)) {
       setTurns(res.turns as ChatTurn[])
@@ -1326,57 +1330,12 @@ export function App(props: AppProps = {}) {
 
   const runDemoTurn = (prompt: string) => {
     const idBase = String(Date.now())
-    const userTurn: ChatTurn = {
-      id: `u-${idBase}`,
-      role: "user",
-      timestamp: nowHHMM(),
-      text: prompt,
-    }
-    const assistantId = `a-${idBase}`
-    const initialAssistant: ChatTurn = {
-      id: assistantId,
-      role: "assistant",
-      timestamp: nowHHMM(),
-      thinking: `Analyzing "${prompt.slice(0, 48)}" in ${mode().toUpperCase()} mode...`,
-      tools: [
-        {
-          id: `tool-${idBase}`,
-          verb: "Grep",
-          target: "ai4j-cli/src/main/java",
-          status: "running",
-          summary: "Scanning RPC & daemon handlers...",
-          durationMs: 0,
-        },
-      ],
-      text: "",
-      streaming: true,
-    }
-
+    const { userTurn, initialAssistant, assistantId } = buildDemoTurnPair(idBase, nowHHMM(), prompt, mode())
     setBusy(true)
     setTurns((prev) => [...prev, userTurn, initialAssistant])
-
     setTimeout(() => {
       setTurns((prev) =>
-        prev.map((t) =>
-          t.id === assistantId
-            ? {
-                ...t,
-                tools: [
-                  {
-                    id: `tool-${idBase}`,
-                    verb: "Grep",
-                    target: "ai4j-cli/src/main/java",
-                    status: "success",
-                    summary: "Matched 4 files in 22ms",
-                    durationMs: 22,
-                  },
-                ],
-                text: `已收到指令：**${prompt}**\n\n当前处于 \`${mode().toUpperCase()}\` 模式（主题 \`${theme().label}\`）。去掉 \`--demo\` 启动即可直连共享 JVM 后端。`,
-                streaming: false,
-                meta: `${modelName()} · 0.6s · demo stream`,
-              }
-            : t,
-        ),
+        prev.map((t) => (t.id === assistantId ? completeDemoAssistantTurn(t, idBase, prompt, mode(), theme().label, modelName()) : t)),
       )
       setContextTokens((c) => Math.min(contextLimit(), c + 1250))
       setBusy(false)
@@ -1385,6 +1344,9 @@ export function App(props: AppProps = {}) {
 
   const handleSubmit = (raw: string) => {
     const cmd = raw.trim().toLowerCase()
+    if (kbCtrl.handleKbCommand(raw)) {
+      return
+    }
     if (cmd === "/theme" || cmd.startsWith("/theme ")) {
       appearanceCtrl.handleThemeCommand(raw)
       return
@@ -1539,11 +1501,15 @@ export function App(props: AppProps = {}) {
     }
     if (cmd === "/clear") {
       pendingOptimisticTurn = null
+      kbCtrl.clearPendingCitations()
       setPendingApprovals([])
       setTurns([])
       setFiles([])
       if (props.client) {
-        void props.client.clearSession().then(applySessionSnapshot).catch(() => {})
+        void props.client.clearSession().then((snap) => {
+          applySessionSnapshot(snap)
+          void kbCtrl.refresh()
+        }).catch(() => {})
       }
       return
     }
@@ -1653,6 +1619,11 @@ export function App(props: AppProps = {}) {
         name: `Plugin Hub & Marketplace (${plugins().length} installed)`,
         description: "Install from GitHub URL, browse Marketplace, or manage global Cordis plugins (/plugins, Ctrl+E)",
         value: "plugins",
+      },
+      {
+        name: `Knowledge Base (${kbCtrl.mount().mountedDatasetIds.length} mounted)`,
+        description: "Browse Personal/Workspace/Remote datasets, toggle mounts, sync & inline search (/kb)",
+        value: "knowledge",
       },
       {
         name: "Enter Creator Mode (AI Self-Extension)",
@@ -1793,6 +1764,8 @@ export function App(props: AppProps = {}) {
     }
     if (action === "models") {
       setModelModalOpen(true)
+    } else if (action === "knowledge") {
+      kbCtrl.openModal()
     } else if (action === "plugins") {
       setPluginModalOpen(true)
     } else if (action === "harness") {
@@ -1838,10 +1811,16 @@ export function App(props: AppProps = {}) {
       ])
     } else if (action === "clear") {
       pendingOptimisticTurn = null
+      kbCtrl.clearPendingCitations()
       setPendingApprovals([])
       setTurns([])
       setFiles([])
-      if (props.client) void props.client.clearSession().then(applySessionSnapshot).catch(() => {})
+      if (props.client) {
+        void props.client.clearSession().then((snap) => {
+          applySessionSnapshot(snap)
+          void kbCtrl.refresh()
+        }).catch(() => {})
+      }
     } else if (action === "stop-daemon" && props.client?.shutdownDaemon) {
       void props.client.shutdownDaemon().then(() => setLastNotice("Shared Java daemon stopped"))
     } else if (action === "quit") {
@@ -1861,6 +1840,7 @@ export function App(props: AppProps = {}) {
       pluginModalOpen() ||
       trajectoryModalOpen() ||
       harnessModalOpen() ||
+      kbCtrl.modalOpen() ||
       centerDualPaneOpen() ||
       jobsSettingsModalOpen() ||
       rewindModalOpen() ||
@@ -1974,6 +1954,7 @@ export function App(props: AppProps = {}) {
           theme={theme()}
           mode={mode()}
           planMode={planMode()}
+          kbBadge={kbCtrl.topBarBadge()}
           runningJobsCount={runningJobsCount()}
           reconnectingLabel={reconnectingLabel()}
           sessionTitle={workspaceName()}
@@ -2012,6 +1993,12 @@ export function App(props: AppProps = {}) {
                   focused={!anyModalOpen()}
                   busy={busy()}
                   commands={mergedSlashCommands()}
+                  knowledgeDatasets={kbCtrl.datasets()}
+                  mountedKnowledgeIds={kbCtrl.mount().mountedDatasetIds}
+                  knowledgeProgress={kbCtrl.progress()}
+                  onSelectKnowledgeDataset={(ds) => {
+                    void kbCtrl.mountDataset(ds)
+                  }}
                   onSearchFiles={props.client ? (q) => props.client!.searchFiles(q, 16) : undefined}
                   onPopupOpenChange={setComposerPopupOpen}
                   onDraftChange={setComposerDraft}
@@ -2202,12 +2189,14 @@ export function App(props: AppProps = {}) {
         }
         onNewSession={async () => {
           pendingOptimisticTurn = null
+          kbCtrl.clearPendingCitations()
           setPendingApprovals([])
           setTurns([])
           setFiles([])
           if (props.client) {
             const snap = await props.client.clearSession()
             applySessionSnapshot(snap)
+            void kbCtrl.refresh()
           }
           showToast("Started fresh session", "success")
         }}
@@ -2385,6 +2374,27 @@ export function App(props: AppProps = {}) {
         onOpenCenterDualPane={() => setCenterDualPaneOpen(true)}
         onEnterHarnessMode={() => setAgentMode("harness")}
         onClose={() => setHarnessModalOpen(false)}
+      />
+
+      <KnowledgeModal
+        open={kbCtrl.modalOpen()}
+        theme={theme()}
+        datasets={kbCtrl.datasets()}
+        mountedDatasetIds={kbCtrl.mount().mountedDatasetIds}
+        retrievalMode={kbCtrl.mount().retrievalMode}
+        progress={kbCtrl.progress()}
+        initialSearch={kbCtrl.modalInitialSearch()}
+        onRefresh={() => kbCtrl.refresh()}
+        onLoadDocuments={(id) => kbCtrl.loadDocuments(id)}
+        onToggleMount={(id) => kbCtrl.toggleDatasetMount(id)}
+        onToggleRetrievalMode={() => kbCtrl.toggleRetrievalMode()}
+        onSyncDataset={(id) => kbCtrl.syncDataset(id)}
+        onSearch={(q, ids) => kbCtrl.searchKnowledge(q, ids)}
+        onInsertCitation={(text) => {
+          insertIntoComposer?.(`${text} `)
+          showToast("Inserted citation into composer", "info")
+        }}
+        onClose={() => kbCtrl.closeModal()}
       />
 
       <HarnessCenterDualPane

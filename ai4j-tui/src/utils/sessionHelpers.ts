@@ -3,7 +3,7 @@
  * to keep App.tsx strictly below its code-health line ceiling.
  */
 
-import type { MemoryListPayload } from "../client/types.js"
+import type { AgentMode, MemoryListPayload, SessionCheckpointItem } from "../client/types.js"
 import type { ChatTurn } from "../data/demoSession.js"
 
 export const DEMO_MEMORIES_PAYLOAD: MemoryListPayload = {
@@ -109,5 +109,86 @@ export function formatTurnsAsMarkdown(
   return {
     markdown: lines.join("\n").trimEnd() + "\n",
     filename: `ai4j-session-${stamp}.md`,
+  }
+}
+
+export function truncateTurnsAtCheckpoint(prev: ChatTurn[], checkpoint: SessionCheckpointItem): ChatTurn[] {
+  const byIdIdx = prev.findIndex(
+    (t) => t.role === "user" && (t.id === checkpoint.turnId || t.id === `u-${checkpoint.turnId}`),
+  )
+  if (byIdIdx >= 0) {
+    return prev.slice(0, byIdIdx)
+  }
+  if (checkpoint.index > 0) {
+    let userSeen = 0
+    for (let i = 0; i < prev.length; i++) {
+      if (prev[i].role === "user") {
+        userSeen += 1
+        if (userSeen === checkpoint.index) {
+          return prev.slice(0, i)
+        }
+      }
+    }
+  }
+  return prev
+}
+
+export function buildDemoTurnPair(
+  idBase: string,
+  timestamp: string,
+  prompt: string,
+  mode: AgentMode,
+): { userTurn: ChatTurn; initialAssistant: ChatTurn; assistantId: string } {
+  const userTurn: ChatTurn = {
+    id: `u-${idBase}`,
+    role: "user",
+    timestamp,
+    text: prompt,
+  }
+  const assistantId = `a-${idBase}`
+  const initialAssistant: ChatTurn = {
+    id: assistantId,
+    role: "assistant",
+    timestamp,
+    thinking: `Analyzing "${prompt.slice(0, 48)}" in ${mode.toUpperCase()} mode...`,
+    tools: [
+      {
+        id: `tool-${idBase}`,
+        verb: "Grep",
+        target: "ai4j-cli/src/main/java",
+        status: "running",
+        summary: "Scanning RPC & daemon handlers...",
+        durationMs: 0,
+      },
+    ],
+    text: "",
+    streaming: true,
+  }
+  return { userTurn, initialAssistant, assistantId }
+}
+
+export function completeDemoAssistantTurn(
+  turn: ChatTurn,
+  idBase: string,
+  prompt: string,
+  mode: AgentMode,
+  themeLabel: string,
+  model: string,
+): ChatTurn {
+  return {
+    ...turn,
+    tools: [
+      {
+        id: `tool-${idBase}`,
+        verb: "Grep",
+        target: "ai4j-cli/src/main/java",
+        status: "success",
+        summary: "Matched 4 files in 22ms",
+        durationMs: 22,
+      },
+    ],
+    text: `已收到指令：**${prompt}**\n\n当前处于 \`${mode.toUpperCase()}\` 模式（主题 \`${themeLabel}\`）。去掉 \`--demo\` 启动即可直连共享 JVM 后端。`,
+    streaming: false,
+    meta: `${model} · 0.6s · demo stream`,
   }
 }
