@@ -8,6 +8,9 @@ import io.github.lnyocly.ai4j.rag.RagChunk;
 import io.github.lnyocly.ai4j.rag.ingestion.LocalFileDocumentChunkStore;
 
 import java.io.IOException;
+import java.io.UnsupportedEncodingException;
+import java.net.URLEncoder;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -70,6 +73,23 @@ public final class KnowledgeMcpHandler {
         return "http://" + h + ":" + port;
     }
 
+    /**
+     * RFC 3986 UTF-8 percent-encoding compatible with both URL query decoding and
+     * {@code DaemonWorkspaceSupport.decodePercentHeader} ({@code X-AI4J-Workspace-Utf8}),
+     * encoding spaces as {@code %20} so {@code +} preservation in header decoding never
+     * corrupts paths containing spaces or non-ASCII characters.
+     */
+    public static String encodePercentUtf8(String value) {
+        if (value == null || value.isEmpty()) {
+            return "";
+        }
+        try {
+            return URLEncoder.encode(value, "UTF-8").replace("+", "%20");
+        } catch (UnsupportedEncodingException ignored) {
+            return value;
+        }
+    }
+
     public static void handleJsonRpc(ObjectNode request,
                                      Map<String, String> query,
                                      Map<String, String> headers,
@@ -126,14 +146,33 @@ public final class KnowledgeMcpHandler {
     public static Map<String, Object> buildClientConfigPayload(Map<String, String> query,
                                                                Map<String, String> headers,
                                                                KnowledgeSessionBinder sessionBinder) {
+        return buildClientConfigPayload(query, headers, null, sessionBinder);
+    }
+
+    public static Map<String, Object> buildClientConfigPayload(Map<String, String> query,
+                                                               Map<String, String> headers,
+                                                               KnowledgeBaseService knowledgeService,
+                                                               KnowledgeSessionBinder sessionBinder) {
         String daemonUrl = sessionBinder == null ? null : sessionBinder.resolveLocalDaemonUrl();
         if (isBlank(daemonUrl)) {
             String hostHeader = headers == null ? null : headers.get("host");
             daemonUrl = !isBlank(hostHeader) ? ("http://" + hostHeader.trim()) : "http://127.0.0.1:41234";
         }
         String sessionId = resolveSessionId(query, headers);
+        String workspacePath = resolveOwningWorkspacePath(knowledgeService, sessionBinder);
         boolean authRequired = sessionBinder != null && sessionBinder.isLocalDaemonAuthRequired();
-        return KnowledgeMcpConfigSupport.buildClientConfigPayload(daemonUrl, sessionId, authRequired);
+        return KnowledgeMcpConfigSupport.buildClientConfigPayload(daemonUrl, sessionId, workspacePath, authRequired);
+    }
+
+    private static String resolveOwningWorkspacePath(KnowledgeBaseService knowledgeService,
+                                                     KnowledgeSessionBinder sessionBinder) {
+        if (knowledgeService != null && knowledgeService.getStorage() != null) {
+            Path wsPath = knowledgeService.getStorage().getWorkspacePath();
+            if (wsPath != null) {
+                return wsPath.toString();
+            }
+        }
+        return sessionBinder == null ? null : sessionBinder.resolveWorkspacePath();
     }
 
     private static void handleToolCall(JsonNode idNode,

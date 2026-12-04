@@ -27,8 +27,6 @@ import io.github.lnyocly.ai4j.rag.ingestion.LocalFileDocumentChunkStore;
 import io.github.lnyocly.ai4j.rag.ingestion.MediaAsset;
 
 import java.io.IOException;
-import java.io.UnsupportedEncodingException;
-import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -119,6 +117,11 @@ public final class KnowledgeSessionBinder {
         return !isBlank(this.localDaemonAuthToken);
     }
 
+    public String resolveWorkspacePath() {
+        Path ws = knowledgeService.getStorage().getWorkspacePath();
+        return ws == null ? null : ws.toString();
+    }
+
     public void emitMcpSearchCitations(String sessionId,
                                        String query,
                                        KnowledgeDatasetModels.SearchResponse response) {
@@ -145,12 +148,23 @@ public final class KnowledgeSessionBinder {
             return Collections.emptyList();
         }
         String sid = normalizeSessionKey(sessionId);
-        String endpointUrl = daemonUrl + "/api/knowledge/mcp?sessionId=" + encodeQueryValue(sid);
+        String workspacePath = resolveWorkspacePath();
+        String encodedWorkspace = isBlank(workspacePath) ? null : KnowledgeMcpHandler.encodePercentUtf8(workspacePath);
+        String endpointUrl = daemonUrl + "/api/knowledge/mcp?sessionId=" + KnowledgeMcpHandler.encodePercentUtf8(sid);
+        if (!isBlank(encodedWorkspace)) {
+            endpointUrl = endpointUrl + "&workspace=" + encodedWorkspace;
+        }
         List<Map<String, Object>> headers = new ArrayList<Map<String, Object>>();
         Map<String, Object> sessionHeader = new LinkedHashMap<String, Object>();
         sessionHeader.put("name", "X-AI4J-Session-Id");
         sessionHeader.put("value", sid);
         headers.add(sessionHeader);
+        if (!isBlank(encodedWorkspace)) {
+            Map<String, Object> workspaceHeader = new LinkedHashMap<String, Object>();
+            workspaceHeader.put("name", "X-AI4J-Workspace-Utf8");
+            workspaceHeader.put("value", encodedWorkspace);
+            headers.add(workspaceHeader);
+        }
         String token = this.localDaemonAuthToken;
         if (!isBlank(token)) {
             Map<String, Object> tokenHeader = new LinkedHashMap<String, Object>();
@@ -557,14 +571,6 @@ public final class KnowledgeSessionBinder {
             }
             Files.write(mountsFile, CliJson.toPrettyJsonBytes(mounts));
         } catch (IOException ignored) {
-        }
-    }
-
-    private static String encodeQueryValue(String value) {
-        try {
-            return URLEncoder.encode(value == null ? "" : value, "UTF-8");
-        } catch (UnsupportedEncodingException ignored) {
-            return value == null ? "" : value;
         }
     }
 

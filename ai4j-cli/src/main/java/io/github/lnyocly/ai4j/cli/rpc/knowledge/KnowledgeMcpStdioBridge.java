@@ -215,17 +215,43 @@ public final class KnowledgeMcpStdioBridge {
             return null;
         }
         String u = rawUrl.trim();
+        String queryPart = null;
+        int qIdx = u.indexOf('?');
+        if (qIdx >= 0) {
+            queryPart = u.substring(qIdx);
+            u = u.substring(0, qIdx);
+        }
         while (u.endsWith("/")) {
             u = u.substring(0, u.length() - 1);
         }
-        if (u.endsWith("/api/knowledge/mcp") || u.endsWith("/knowledge/mcp")) {
-            return u;
+        if (!u.endsWith("/api/knowledge/mcp") && !u.endsWith("/knowledge/mcp")) {
+            u = u + "/api/knowledge/mcp";
         }
-        return u + "/api/knowledge/mcp";
+        return queryPart == null ? u : (u + queryPart);
+    }
+
+    private static String appendWorkspaceQueryIfAbsent(String endpointUrl, String encodedWorkspace) {
+        if (isBlank(endpointUrl) || isBlank(encodedWorkspace)) {
+            return endpointUrl;
+        }
+        int qIdx = endpointUrl.indexOf('?');
+        if (qIdx >= 0) {
+            String query = endpointUrl.substring(qIdx + 1);
+            for (String pair : query.split("&")) {
+                if (pair.equals("workspace") || pair.startsWith("workspace=")) {
+                    return endpointUrl;
+                }
+            }
+            return endpointUrl + (query.isEmpty() ? "" : "&") + "workspace=" + encodedWorkspace;
+        }
+        return endpointUrl + "?workspace=" + encodedWorkspace;
     }
 
     private HttpResult postJsonRpc(BridgeConfig config, String jsonBody) throws IOException {
-        HttpURLConnection conn = (HttpURLConnection) new URL(config.endpointUrl).openConnection();
+        String encodedWorkspace = isBlank(config.workspace)
+                ? null : KnowledgeMcpHandler.encodePercentUtf8(config.workspace);
+        String targetUrl = appendWorkspaceQueryIfAbsent(config.endpointUrl, encodedWorkspace);
+        HttpURLConnection conn = (HttpURLConnection) new URL(targetUrl).openConnection();
         conn.setConnectTimeout(config.timeoutMs);
         conn.setReadTimeout(config.timeoutMs);
         conn.setRequestMethod("POST");
@@ -238,8 +264,8 @@ public final class KnowledgeMcpStdioBridge {
         if (!isBlank(config.sessionId)) {
             conn.setRequestProperty("X-AI4J-Session-Id", config.sessionId);
         }
-        if (!isBlank(config.workspace)) {
-            conn.setRequestProperty("X-AI4J-Workspace", config.workspace);
+        if (!isBlank(encodedWorkspace)) {
+            conn.setRequestProperty("X-AI4J-Workspace-Utf8", encodedWorkspace);
         }
         try {
             byte[] payload = jsonBody.getBytes(StandardCharsets.UTF_8);
@@ -301,6 +327,7 @@ public final class KnowledgeMcpStdioBridge {
         writeErr(errWriter, "  AI4J_DAEMON_URL    Loopback daemon URL (e.g. http://127.0.0.1:41234)");
         writeErr(errWriter, "  AI4J_DAEMON_TOKEN  Daemon auth token (preferred over --token to avoid argv exposure)");
         writeErr(errWriter, "  AI4J_SESSION_ID    Optional Studio session ID to bind dataset mounts and [S1] citations");
+        writeErr(errWriter, "  AI4J_WORKSPACE     Optional Studio workspace path to scope dataset discovery and search");
     }
 
     private static Map<String, Object> buildEmptyResultResponse(JsonNode idNode) {

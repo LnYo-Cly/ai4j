@@ -18,10 +18,38 @@ final class KnowledgeMcpConfigSupport {
 
     static Map<String, Object> buildClientConfigPayload(String daemonUrl,
                                                         String sessionId,
+                                                        String workspacePath,
                                                         boolean authRequired) {
-        String endpointUrl = daemonUrl + "/api/knowledge/mcp";
-        List<String> stdioArgs = Arrays.asList(
-                "kb-mcp", "--url", daemonUrl, "--token-env", KnowledgeMcpHandler.TOKEN_ENV_VAR);
+        String cleanSessionId = trimToNull(sessionId);
+        String cleanWorkspace = trimToNull(workspacePath);
+        String encodedWorkspace = cleanWorkspace == null ? null : KnowledgeMcpHandler.encodePercentUtf8(cleanWorkspace);
+
+        StringBuilder ep = new StringBuilder(daemonUrl).append("/api/knowledge/mcp");
+        boolean hasQuery = false;
+        if (encodedWorkspace != null) {
+            ep.append("?workspace=").append(encodedWorkspace);
+            hasQuery = true;
+        }
+        if (cleanSessionId != null) {
+            ep.append(hasQuery ? "&sessionId=" : "?sessionId=")
+                    .append(KnowledgeMcpHandler.encodePercentUtf8(cleanSessionId));
+        }
+        String endpointUrl = ep.toString();
+
+        List<String> stdioArgs = new ArrayList<String>();
+        stdioArgs.add("kb-mcp");
+        stdioArgs.add("--url");
+        stdioArgs.add(daemonUrl);
+        stdioArgs.add("--token-env");
+        stdioArgs.add(KnowledgeMcpHandler.TOKEN_ENV_VAR);
+        if (cleanWorkspace != null) {
+            stdioArgs.add("--workspace");
+            stdioArgs.add(cleanWorkspace);
+        }
+        if (cleanSessionId != null) {
+            stdioArgs.add("--session-id");
+            stdioArgs.add(cleanSessionId);
+        }
 
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         out.put("serverName", KnowledgeMcpHandler.SERVER_NAME);
@@ -29,8 +57,11 @@ final class KnowledgeMcpConfigSupport {
         out.put("protocolVersion", KnowledgeMcpHandler.DEFAULT_PROTOCOL_VERSION);
         out.put("daemonUrl", daemonUrl);
         out.put("endpointUrl", endpointUrl);
-        if (sessionId != null && !sessionId.trim().isEmpty()) {
-            out.put("sessionId", sessionId.trim());
+        if (cleanWorkspace != null) {
+            out.put("workspace", cleanWorkspace);
+        }
+        if (cleanSessionId != null) {
+            out.put("sessionId", cleanSessionId);
         }
         out.put("transport", Arrays.asList("http", "stdio"));
         out.put("readOnly", Boolean.TRUE);
@@ -41,7 +72,8 @@ final class KnowledgeMcpConfigSupport {
         out.put("stdioCommand", "ai4j-cli");
         out.put("stdioArgs", stdioArgs);
         out.put("tools", buildToolSummaryList());
-        out.put("clients", buildClientTemplates(daemonUrl, endpointUrl, stdioArgs));
+        out.put("clients", buildClientTemplates(
+                daemonUrl, endpointUrl, cleanWorkspace, encodedWorkspace, cleanSessionId, stdioArgs));
         return out;
     }
 
@@ -98,6 +130,9 @@ final class KnowledgeMcpConfigSupport {
 
     private static Map<String, Object> buildClientTemplates(String daemonUrl,
                                                             String endpointUrl,
+                                                            String workspacePath,
+                                                            String encodedWorkspace,
+                                                            String sessionId,
                                                             List<String> stdioArgs) {
         String tokenVar = KnowledgeMcpHandler.TOKEN_ENV_VAR;
         String urlVar = KnowledgeMcpHandler.URL_ENV_VAR;
@@ -105,6 +140,12 @@ final class KnowledgeMcpConfigSupport {
 
         Map<String, String> httpHeaders = new LinkedHashMap<String, String>();
         httpHeaders.put("X-AI4J-Token", "${" + tokenVar + "}");
+        if (encodedWorkspace != null) {
+            httpHeaders.put("X-AI4J-Workspace-Utf8", encodedWorkspace);
+        }
+        if (sessionId != null) {
+            httpHeaders.put("X-AI4J-Session-Id", sessionId);
+        }
 
         Map<String, Object> httpEntry = new LinkedHashMap<String, Object>();
         httpEntry.put("type", "http");
@@ -126,27 +167,63 @@ final class KnowledgeMcpConfigSupport {
         Map<String, Object> stdioMcpServers = new LinkedHashMap<String, Object>();
         stdioMcpServers.put("mcpServers", Collections.singletonMap(serverName, stdioEntry));
 
+        StringBuilder claudeHttpCmd = new StringBuilder();
+        claudeHttpCmd.append("claude mcp add --transport http ").append(serverName)
+                .append(" \"").append(escapeDoubleQuoted(endpointUrl)).append("\"")
+                .append(" --header \"X-AI4J-Token: ${").append(tokenVar).append("}\"");
+        if (encodedWorkspace != null) {
+            claudeHttpCmd.append(" --header \"X-AI4J-Workspace-Utf8: ").append(encodedWorkspace).append("\"");
+        }
+        if (sessionId != null) {
+            claudeHttpCmd.append(" --header \"X-AI4J-Session-Id: ")
+                    .append(escapeDoubleQuoted(sessionId)).append("\"");
+        }
         Map<String, Object> claudeHttp = new LinkedHashMap<String, Object>();
-        claudeHttp.put("cliCommand", "claude mcp add --transport http " + serverName + " " + endpointUrl
-                + " --header \"X-AI4J-Token: ${" + tokenVar + "}\"");
+        claudeHttp.put("cliCommand", claudeHttpCmd.toString());
         claudeHttp.put("config", httpMcpServers);
 
+        StringBuilder claudeStdioCmd = new StringBuilder();
+        claudeStdioCmd.append("claude mcp add --transport stdio ").append(serverName)
+                .append(" -- ai4j-cli kb-mcp --url ").append(daemonUrl)
+                .append(" --token-env ").append(tokenVar);
+        if (workspacePath != null) {
+            claudeStdioCmd.append(" --workspace \"").append(escapeDoubleQuoted(workspacePath)).append("\"");
+        }
+        if (sessionId != null) {
+            claudeStdioCmd.append(" --session-id \"").append(escapeDoubleQuoted(sessionId)).append("\"");
+        }
         Map<String, Object> claudeStdio = new LinkedHashMap<String, Object>();
-        claudeStdio.put("cliCommand", "claude mcp add --transport stdio " + serverName
-                + " -- ai4j-cli kb-mcp --url " + daemonUrl + " --token-env " + tokenVar);
+        claudeStdio.put("cliCommand", claudeStdioCmd.toString());
         claudeStdio.put("config", stdioMcpServers);
 
         Map<String, Object> claudeCode = new LinkedHashMap<String, Object>();
         claudeCode.put("http", claudeHttp);
         claudeCode.put("stdio", claudeStdio);
 
+        StringBuilder codexHttpHeaders = new StringBuilder();
+        codexHttpHeaders.append("\"X-AI4J-Token\" = \"${").append(tokenVar).append("}\"");
+        if (encodedWorkspace != null) {
+            codexHttpHeaders.append(", \"X-AI4J-Workspace-Utf8\" = \"").append(encodedWorkspace).append("\"");
+        }
+        if (sessionId != null) {
+            codexHttpHeaders.append(", \"X-AI4J-Session-Id\" = \"").append(escapeTomlString(sessionId)).append("\"");
+        }
         String codexHttpToml = "[mcp_servers." + serverName + "]\n"
-                + "url = \"" + endpointUrl + "\"\n"
-                + "http_headers = { \"X-AI4J-Token\" = \"${" + tokenVar + "}\" }\n";
+                + "url = \"" + escapeTomlString(endpointUrl) + "\"\n"
+                + "http_headers = { " + codexHttpHeaders.toString() + " }\n";
+
+        StringBuilder codexArgs = new StringBuilder();
+        for (int i = 0; i < stdioArgs.size(); i++) {
+            if (i > 0) {
+                codexArgs.append(", ");
+            }
+            codexArgs.append('"').append(escapeTomlString(stdioArgs.get(i))).append('"');
+        }
         String codexStdioToml = "[mcp_servers." + serverName + "]\n"
                 + "command = \"ai4j-cli\"\n"
-                + "args = [\"kb-mcp\", \"--url\", \"" + daemonUrl + "\", \"--token-env\", \"" + tokenVar + "\"]\n"
-                + "env = { \"" + urlVar + "\" = \"" + daemonUrl + "\", \"" + tokenVar + "\" = \"${" + tokenVar + "}\" }\n";
+                + "args = [" + codexArgs.toString() + "]\n"
+                + "env = { \"" + urlVar + "\" = \"" + escapeTomlString(daemonUrl)
+                + "\", \"" + tokenVar + "\" = \"${" + tokenVar + "}\" }\n";
 
         Map<String, Object> codexHttp = new LinkedHashMap<String, Object>();
         codexHttp.put("toml", codexHttpToml);
@@ -167,6 +244,28 @@ final class KnowledgeMcpConfigSupport {
         clients.put("codex", codex);
         clients.put("cursor", cursor);
         return clients;
+    }
+
+    private static String trimToNull(String v) {
+        if (v == null) {
+            return null;
+        }
+        String t = v.trim();
+        return t.isEmpty() ? null : t;
+    }
+
+    private static String escapeTomlString(String v) {
+        if (v == null) {
+            return "";
+        }
+        return v.replace("\\", "\\\\").replace("\"", "\\\"");
+    }
+
+    private static String escapeDoubleQuoted(String v) {
+        if (v == null) {
+            return "";
+        }
+        return v.replace("\"", "\\\"");
     }
 
     private static Map<String, Object> toolSchema(String name,

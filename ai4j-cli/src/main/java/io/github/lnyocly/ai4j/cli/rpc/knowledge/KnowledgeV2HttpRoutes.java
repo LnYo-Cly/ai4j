@@ -74,7 +74,7 @@ public final class KnowledgeV2HttpRoutes {
         // /knowledge/mcp/config (Claude Code / Codex / Cursor HTTP + Stdio templates)
         if ("GET".equals(m) && "/knowledge/mcp/config".equals(path)) {
             responder.writeJson(200, "OK",
-                    KnowledgeMcpHandler.buildClientConfigPayload(query, headers, sessionBinder));
+                    KnowledgeMcpHandler.buildClientConfigPayload(query, headers, knowledgeService, sessionBinder));
             return true;
         }
 

@@ -255,18 +255,24 @@ public class KnowledgeMcpHttpAndAcpTest {
             HttpResp checkDs = getHttp(base + "/api/knowledge/datasets/" + dsId, secretToken);
             assertEquals(200, checkDs.status);
 
-            // 10. GET /api/knowledge/mcp/config returns client templates without leaking secret token
+            // 10. GET /api/knowledge/mcp/config returns client templates with workspace propagation and without leaking secret token
             HttpResp cfgResp = getHttp(base + "/api/knowledge/mcp/config", secretToken);
             assertEquals(200, cfgResp.status);
             assertFalse("Config payload MUST NOT leak raw daemon token", cfgResp.body.contains(secretToken));
             ObjectNode cfgJson = CliJson.parseObject(cfgResp.body.getBytes(StandardCharsets.UTF_8));
-            assertEquals(base + "/api/knowledge/mcp", cfgJson.path("endpointUrl").asText());
+            String expectedCanonicalWs = DaemonWorkspaceSupport.resolveCanonicalWorkspacePath(workspace).toString();
+            String expectedEncodedWs = KnowledgeMcpHandler.encodePercentUtf8(expectedCanonicalWs);
+            assertEquals(expectedCanonicalWs, cfgJson.path("workspace").asText());
+            assertEquals(base + "/api/knowledge/mcp?workspace=" + expectedEncodedWs, cfgJson.path("endpointUrl").asText());
             assertTrue(cfgJson.path("readOnly").asBoolean(false));
             assertEquals("AI4J_DAEMON_TOKEN", cfgJson.path("tokenEnvVar").asText());
             assertEquals(4, cfgJson.path("tools").size());
             assertTrue(cfgJson.path("clients").has("claudeCode"));
             assertTrue(cfgJson.path("clients").has("codex"));
             assertTrue(cfgJson.path("clients").has("cursor"));
+            assertEquals(expectedEncodedWs, cfgJson.path("clients").path("claudeCode").path("http")
+                    .path("config").path("mcpServers").path(KnowledgeMcpHandler.SERVER_NAME)
+                    .path("headers").path("X-AI4J-Workspace-Utf8").asText());
 
             // Verify CliJson.toNameValueMap supports both ACP [{name,value}] headers and object headers
             Map<String, String> fromArr = CliJson.toNameValueMap(
@@ -469,6 +475,179 @@ public class KnowledgeMcpHttpAndAcpTest {
         }
     }
 
+    @Test
+    public void testMultiWorkspaceNonAsciiAcpMcpRoutingStdioBridgeAndConfig() throws Exception {
+        Path kbHome = temp.newFolder("kb-mcp-multi-ws-home").toPath();
+        Path wsA = temp.newFolder("ws-default-a").toPath();
+        Path wsB = temp.newFolder("工作区 B 项目").toPath();
+        Path canonicalWsB = DaemonWorkspaceSupport.resolveCanonicalWorkspacePath(wsB);
+        String encodedWsB = KnowledgeMcpHandler.encodePercentUtf8(canonicalWsB.toString());
+        String prevProp = System.getProperty("ai4j.knowledge.home");
+        System.setProperty("ai4j.knowledge.home", kbHome.toString());
+
+        String secretToken = "multi-ws-secret-token-408";
+        try (Ai4jHttpDaemonServer server = createDaemon(wsA, secretToken)) {
+            server.start();
+            String base = "http://127.0.0.1:" + server.getPort();
+
+            // Seed WORKSPACE-scoped dataset in default Workspace A and mount on sess-multi-1
+            HttpResp createdA = postHttp(base + "/api/knowledge/datasets", secretToken, null,
+                    "{\"name\":\"Workspace A Docs\",\"scope\":\"WORKSPACE\"}");
+            assertEquals(201, createdA.status);
+            String dsA = CliJson.parseObject(createdA.body.getBytes(StandardCharsets.UTF_8)).get("id").asText();
+            HttpResp noteA = postHttp(base + "/api/knowledge/datasets/" + dsA + "/notes", secretToken, null,
+                    "{\"documentId\":\"note-a\",\"title\":\"Alpha\",\"content\":\"Alpha workspace protocol uses port 8111.\"}");
+            assertEquals(201, noteA.status);
+            HttpResp mountA = putHttp(base + "/api/knowledge/sessions/sess-multi-1/mount", secretToken,
+                    CliJson.toJson(mapOf(
+                            "mountedDatasetIds", Collections.singletonList(dsA),
+                            "retrievalMode", "TOOL_AUTO"
+                    )));
+            assertEquals(200, mountA.status);
+
+            // Seed WORKSPACE-scoped dataset in non-default non-ASCII Workspace B and mount on same sess-multi-1
+            HttpResp createdB = sendHttpWithWorkspace("POST", base + "/api/knowledge/datasets",
+                    secretToken, null, encodedWsB,
+                    "{\"name\":\"Workspace B Docs\",\"scope\":\"WORKSPACE\"}");
+            assertEquals(201, createdB.status);
+            String dsB = CliJson.parseObject(createdB.body.getBytes(StandardCharsets.UTF_8)).get("id").asText();
+            HttpResp noteB = sendHttpWithWorkspace("POST", base + "/api/knowledge/datasets/" + dsB + "/notes",
+                    secretToken, null, encodedWsB,
+                    "{\"documentId\":\"note-b\",\"title\":\"Beta\",\"content\":\"Beta workspace protocol uses port 9443 exclusively.\"}");
+            assertEquals(201, noteB.status);
+            HttpResp mountB = sendHttpWithWorkspace("PUT", base + "/api/knowledge/sessions/sess-multi-1/mount",
+                    secretToken, null, encodedWsB,
+                    CliJson.toJson(mapOf(
+                            "mountedDatasetIds", Collections.singletonList(dsB),
+                            "retrievalMode", "TOOL_AUTO"
+                    )));
+            assertEquals(200, mountB.status);
+
+            // Attach SSE collectors on BOTH Workspace A (default) and Workspace B (non-default)
+            final List<Map<String, Object>> citationsA = new CopyOnWriteArrayList<Map<String, Object>>();
+            final CountDownLatch latchA = new CountDownLatch(1);
+            Thread sseA = startSseCitationCollector(base + "/api/event", secretToken, citationsA, latchA);
+
+            final List<Map<String, Object>> citationsB = new CopyOnWriteArrayList<Map<String, Object>>();
+            final CountDownLatch latchB = new CountDownLatch(1);
+            Thread sseB = startSseCitationCollector(
+                    base + "/api/event?workspace=" + encodedWsB, secretToken, citationsB, latchB);
+
+            // 1. F-01: External ACP session in Workspace B injects workspace-scoped MCP server & isolates SSE bus
+            TuiBridgeService wsBService = new TuiBridgeService(
+                    canonicalWsB, Collections.<String, String>emptyMap(), new Properties(),
+                    null, null, null, null, null, ApprovalMode.SAFE, true, false, null, null);
+            try {
+                KnowledgeSessionBinder binderB = wsBService.getKnowledgeSessionBinder();
+                binderB.bindLocalDaemonEndpoint(() -> base, secretToken);
+                HarnessRuntimeOrchestrator orchestratorB = wsBService.getHarnessOrchestrator();
+                orchestratorB.setKnowledgeSessionBinder(binderB, () -> "sess-multi-1", null);
+
+                Map<String, Object> multiWsRuntime = buildMockAcpRuntime("accept-and-verify-ws-b");
+                String outB = orchestratorB.invokeAcpRuntime(
+                        multiWsRuntime, "What port does Beta workspace protocol use?", null, canonicalWsB);
+                assertTrue("Expected Workspace B mcpServer attached: " + outB, outB.contains("MCP_ATTACHED=true"));
+                assertTrue("Expected workspace query param in injected URL: " + outB, outB.contains("HAS_WS_QUERY=true"));
+                assertTrue("Expected X-AI4J-Workspace-Utf8 header in injected headers: " + outB, outB.contains("HAS_WS_HEADER=true"));
+                assertTrue("Expected Workspace B dataset visible and Workspace A hidden: " + outB, outB.contains("WS_B_LIST_ISOLATED=true"));
+                assertTrue("Expected header-only UTF-8 routing to isolate Workspace B: " + outB, outB.contains("WS_B_HEADER_ONLY_OK=true"));
+                assertTrue("Expected Workspace B kb_search to hit port 9443 with [S1]: " + outB, outB.contains("WS_B_SEARCH_9443=true"));
+                assertTrue("Expected prompt not to duplicate V1 pre-retrieval: " + outB, outB.contains("PROMPT_HAS_V1_CONTEXT=false"));
+
+                assertTrue("Expected Workspace B SSE bus to receive knowledge.citations", latchB.await(5, TimeUnit.SECONDS));
+                assertEquals("ACP_MCP", citationsB.get(0).get("mode"));
+                assertEquals("sess-multi-1", citationsB.get(0).get("sessionId"));
+                assertFalse("Default Workspace A SSE bus MUST NOT receive Workspace B citations",
+                        latchA.await(300, TimeUnit.MILLISECONDS));
+                assertTrue("Default Workspace A citation list must remain empty", citationsA.isEmpty());
+            } finally {
+                sseA.interrupt();
+                sseB.interrupt();
+                wsBService.close();
+            }
+
+            // 2. N-01: KnowledgeMcpStdioBridge with non-ASCII + space --workspace routes cleanly to Workspace B
+            final PipedOutputStream stdinFeed = new PipedOutputStream();
+            final PipedInputStream stdinPipe = new PipedInputStream(stdinFeed);
+            final ByteArrayOutputStream stdoutBuf = new ByteArrayOutputStream();
+            final ByteArrayOutputStream stderrBuf = new ByteArrayOutputStream();
+            final Map<String, String> env = new LinkedHashMap<String, String>();
+            env.put("AI4J_DAEMON_TOKEN", secretToken);
+
+            final AtomicInteger exitCode = new AtomicInteger(-1);
+            Thread bridgeThread = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    KnowledgeMcpStdioBridge bridge = new KnowledgeMcpStdioBridge(env, null);
+                    int rc = bridge.run(
+                            Arrays.asList("--url", base, "--token-env", "AI4J_DAEMON_TOKEN",
+                                    "--workspace", canonicalWsB.toString(), "--session-id", "sess-multi-1"),
+                            stdinPipe, stdoutBuf, stderrBuf);
+                    exitCode.set(rc);
+                }
+            }, "test-kb-mcp-bridge-ws-b");
+            bridgeThread.start();
+            try (BufferedWriter feed = new BufferedWriter(new OutputStreamWriter(stdinFeed, StandardCharsets.UTF_8))) {
+                feed.write("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"kb_list_datasets\",\"arguments\":{}}}\n");
+                feed.write("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"kb_search\",\"arguments\":{\"query\":\"Beta workspace protocol port 9443\"}}}\n");
+                feed.flush();
+            }
+            bridgeThread.join(10000L);
+            assertEquals(0, exitCode.get());
+
+            String bridgeOut = new String(stdoutBuf.toByteArray(), StandardCharsets.UTF_8);
+            String bridgeErr = new String(stderrBuf.toByteArray(), StandardCharsets.UTF_8);
+            assertFalse("stderr must not leak token", bridgeErr.contains(secretToken));
+            String[] bridgeLines = bridgeOut.trim().split("\\r?\\n");
+            assertEquals("Expected 2 NDJSON lines from stdio bridge: " + bridgeOut, 2, bridgeLines.length);
+            assertTrue("Stdio bridge list must see Workspace B Docs: " + bridgeLines[0],
+                    bridgeLines[0].contains("Workspace B Docs") && !bridgeLines[0].contains("Workspace A Docs"));
+            assertTrue("Stdio bridge search must hit Workspace B 9443 with [S1]: " + bridgeLines[1],
+                    bridgeLines[1].contains("[S1]") && bridgeLines[1].contains("9443"));
+
+            // 3. N-02: GET /api/knowledge/mcp/config on Workspace B propagates workspace into HTTP & Stdio templates
+            HttpResp cfgB = sendHttpWithWorkspace("GET", base + "/api/knowledge/mcp/config",
+                    secretToken, null, encodedWsB, null);
+            assertEquals(200, cfgB.status);
+            assertFalse("Config must not leak raw daemon token", cfgB.body.contains(secretToken));
+            ObjectNode cfgBJson = CliJson.parseObject(cfgB.body.getBytes(StandardCharsets.UTF_8));
+            assertEquals(canonicalWsB.toString(), cfgBJson.path("workspace").asText());
+            String expectedEndpointB = base + "/api/knowledge/mcp?workspace=" + encodedWsB;
+            assertEquals(expectedEndpointB, cfgBJson.path("endpointUrl").asText());
+
+            ArrayNode stdioArgsNode = (ArrayNode) cfgBJson.path("stdioArgs");
+            List<String> stdioArgsList = new ArrayList<String>();
+            for (int i = 0; i < stdioArgsNode.size(); i++) {
+                stdioArgsList.add(stdioArgsNode.get(i).asText());
+            }
+            int wsFlagIdx = stdioArgsList.indexOf("--workspace");
+            assertTrue("stdioArgs must include --workspace: " + stdioArgsList, wsFlagIdx >= 0 && wsFlagIdx + 1 < stdioArgsList.size());
+            assertEquals(canonicalWsB.toString(), stdioArgsList.get(wsFlagIdx + 1));
+
+            JsonNode claudeHttpCfg = cfgBJson.path("clients").path("claudeCode").path("http").path("config")
+                    .path("mcpServers").path(KnowledgeMcpHandler.SERVER_NAME);
+            assertEquals(expectedEndpointB, claudeHttpCfg.path("url").asText());
+            assertEquals(encodedWsB, claudeHttpCfg.path("headers").path("X-AI4J-Workspace-Utf8").asText());
+            assertTrue(cfgBJson.path("clients").path("claudeCode").path("stdio").path("cliCommand").asText()
+                    .contains("--workspace \"" + canonicalWsB.toString() + "\""));
+            assertTrue(cfgBJson.path("clients").path("codex").path("http").path("toml").asText()
+                    .contains("\"X-AI4J-Workspace-Utf8\" = \"" + encodedWsB + "\""));
+            assertTrue(cfgBJson.path("clients").path("codex").path("stdio").path("toml").asText()
+                    .contains("\"--workspace\", \"" + canonicalWsB.toString().replace("\\", "\\\\") + "\""));
+            assertEquals(expectedEndpointB, cfgBJson.path("clients").path("cursor").path("http").path("config")
+                    .path("mcpServers").path(KnowledgeMcpHandler.SERVER_NAME).path("url").asText());
+
+            // Verify calling the generated endpointUrl directly routes to Workspace B with no extra workspace header
+            HttpResp directCfgCall = postHttp(expectedEndpointB, secretToken, null,
+                    "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"kb_list_datasets\",\"arguments\":{}}}");
+            assertEquals(200, directCfgCall.status);
+            assertTrue("Calling config endpointUrl must route directly to Workspace B: " + directCfgCall.body,
+                    directCfgCall.body.contains("Workspace B Docs") && !directCfgCall.body.contains("Workspace A Docs"));
+        } finally {
+            restoreProp("ai4j.knowledge.home", prevProp);
+        }
+    }
+
     /**
      * Cross-platform mock external ACP STDIO server used by {@link #testExternalAcpToolAutoMcpInjectionAndSeamlessFallback()}.
      */
@@ -481,6 +660,7 @@ public class KnowledgeMcpHttpAndAcpTest {
             boolean rejectedOnce = false;
             boolean retriedEmpty = false;
             boolean mcpSearchHasS1 = false;
+            String extraSummary = "";
             String line;
             while ((line = in.readLine()) != null) {
                 String trimmed = line.trim();
@@ -511,6 +691,8 @@ public class KnowledgeMcpHttpAndAcpTest {
                             mcpAttached = true;
                             if ("accept-and-call-mcp".equals(mode)) {
                                 mcpSearchHasS1 = invokeMcpSearchFromChild(srv);
+                            } else if ("accept-and-verify-ws-b".equals(mode)) {
+                                extraSummary = verifyWorkspaceBFromChild(srv);
                             }
                         }
                     }
@@ -522,12 +704,71 @@ public class KnowledgeMcpHttpAndAcpTest {
                     String summary = "MCP_ATTACHED=" + mcpAttached
                             + ";RETRIED_EMPTY_MCP=" + retriedEmpty
                             + ";PROMPT_HAS_V1_CONTEXT=" + hasV1
-                            + ";MCP_SEARCH_HAS_S1=" + mcpSearchHasS1;
+                            + ";MCP_SEARCH_HAS_S1=" + mcpSearchHasS1
+                            + extraSummary;
                     writeRpc(out, mapOf("jsonrpc", "2.0", "id", Integer.valueOf(id),
                             "result", mapOf("output", summary)));
                     return;
                 }
             }
+        }
+
+        private static String verifyWorkspaceBFromChild(JsonNode srv) throws Exception {
+            String url = srv.path("url").asText("");
+            boolean hasWsQuery = url.contains("workspace=");
+            boolean hasWsHeader = false;
+            JsonNode headers = srv.path("headers");
+            if (headers.isArray()) {
+                for (int i = 0; i < headers.size(); i++) {
+                    if ("X-AI4J-Workspace-Utf8".equals(headers.get(i).path("name").asText(""))) {
+                        hasWsHeader = !headers.get(i).path("value").asText("").isEmpty();
+                    }
+                }
+            }
+            String listBody = "{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"tools/call\","
+                    + "\"params\":{\"name\":\"kb_list_datasets\",\"arguments\":{}}}";
+            String listResp = postMcpFromChild(url, headers, listBody);
+            boolean listIsolated = listResp.contains("Workspace B Docs") && !listResp.contains("Workspace A Docs");
+
+            String baseUrlNoQuery = url.indexOf('?') >= 0 ? url.substring(0, url.indexOf('?')) : url;
+            String headerOnlyResp = postMcpFromChild(baseUrlNoQuery, headers, listBody);
+            boolean headerOnlyOk = headerOnlyResp.contains("Workspace B Docs") && !headerOnlyResp.contains("Workspace A Docs");
+
+            String searchBody = "{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"tools/call\","
+                    + "\"params\":{\"name\":\"kb_search\",\"arguments\":{\"query\":\"Beta workspace protocol port 9443\"}}}";
+            String searchResp = postMcpFromChild(url, headers, searchBody);
+            boolean search9443 = searchResp.contains("[S1]") && searchResp.contains("9443") && !searchResp.contains("8111");
+
+            return ";HAS_WS_QUERY=" + hasWsQuery
+                    + ";HAS_WS_HEADER=" + hasWsHeader
+                    + ";WS_B_LIST_ISOLATED=" + listIsolated
+                    + ";WS_B_HEADER_ONLY_OK=" + headerOnlyOk
+                    + ";WS_B_SEARCH_9443=" + search9443;
+        }
+
+        private static String postMcpFromChild(String url, JsonNode headers, String reqBody) throws Exception {
+            HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
+            conn.setRequestMethod("POST");
+            conn.setDoOutput(true);
+            conn.setConnectTimeout(5000);
+            conn.setReadTimeout(5000);
+            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+            if (headers != null && headers.isArray()) {
+                for (int i = 0; i < headers.size(); i++) {
+                    String name = headers.get(i).path("name").asText("");
+                    String value = headers.get(i).path("value").asText("");
+                    if (!name.isEmpty()) {
+                        conn.setRequestProperty(name, value);
+                    }
+                }
+            }
+            try (OutputStream os = conn.getOutputStream()) {
+                os.write(reqBody.getBytes(StandardCharsets.UTF_8));
+            }
+            int code = conn.getResponseCode();
+            String resp = readAll(code >= 400 ? conn.getErrorStream() : conn.getInputStream());
+            conn.disconnect();
+            return code == 200 ? resp : ("HTTP_" + code + ":" + resp);
         }
 
         private static boolean invokeMcpSearchFromChild(JsonNode srv) throws Exception {
@@ -659,6 +900,15 @@ public class KnowledgeMcpHttpAndAcpTest {
     }
 
     private static HttpResp sendHttp(String method, String url, String token, String sessionId, String body) throws IOException {
+        return sendHttpWithWorkspace(method, url, token, sessionId, null, body);
+    }
+
+    private static HttpResp sendHttpWithWorkspace(String method,
+                                                  String url,
+                                                  String token,
+                                                  String sessionId,
+                                                  String encodedWorkspaceUtf8,
+                                                  String body) throws IOException {
         HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
         conn.setRequestMethod(method);
         conn.setConnectTimeout(5000);
@@ -668,6 +918,9 @@ public class KnowledgeMcpHttpAndAcpTest {
         }
         if (sessionId != null) {
             conn.setRequestProperty("X-AI4J-Session-Id", sessionId);
+        }
+        if (encodedWorkspaceUtf8 != null) {
+            conn.setRequestProperty("X-AI4J-Workspace-Utf8", encodedWorkspaceUtf8);
         }
         if (body != null) {
             conn.setDoOutput(true);
