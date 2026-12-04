@@ -121,11 +121,14 @@ public final class AgendaQueryService {
                                         .build();
                                 ctx.insertEntity(HarnessEntityIndex.fromWait(ctx.getTenantId(), ctx.getHarnessId(), wait));
                                 long expectedExecVer = execRow.getEntityVersion();
+                                long nextExecVer = Math.max(Math.max(1L, execution.getVersion()) + 1L,
+                                        expectedExecVer + 1L);
                                 execution.setWaitId(waitId);
                                 execution.setUpdatedAtEpochMs(now);
+                                execution.setVersion(nextExecVer);
                                 HarnessEntityRecord updatedExec = HarnessEntityIndex.fromExecution(
                                         ctx.getTenantId(), ctx.getHarnessId(), execution);
-                                updatedExec.setEntityVersion(Math.max(execution.getVersion(), expectedExecVer));
+                                updatedExec.setEntityVersion(nextExecVer);
                                 ctx.updateEntityOptimistic(updatedExec, expectedExecVer);
                                 if (task != null) {
                                     long expectedTaskVer = taskRow.getEntityVersion();
@@ -246,6 +249,7 @@ public final class AgendaQueryService {
                     state.getWaits().put(waitId, wait);
                     execution.setWaitId(waitId);
                     execution.setUpdatedAtEpochMs(now);
+                    execution.setVersion(Math.max(1L, execution.getVersion()) + 1L);
                     if (task != null) {
                         task.setStatus(TaskStatus.WAITING);
                         task.setUpdatedAtEpochMs(now);

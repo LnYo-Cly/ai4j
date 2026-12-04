@@ -33,6 +33,11 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Live PostgreSQL non-superuser {@code FORCE ROW LEVEL SECURITY} integration tests.
@@ -59,6 +64,7 @@ public class PostgreSqlRlsIntegrationTest {
 
     private static DataSource adminDataSource;
     private static DataSource appDataSource;
+    private static String baseJdbcUrlForTests;
     private static String testSchema;
     private static String skipReason;
 
@@ -176,6 +182,7 @@ public class PostgreSqlRlsIntegrationTest {
         // Bind appDataSource to the isolated schema as the non-superuser NOBYPASSRLS role.
         // Because APP_ROLE owns the tables too, FORCE ROW LEVEL SECURITY is genuinely tested
         // (plain ENABLE RLS alone would be bypassed by a table owner!).
+        baseJdbcUrlForTests = baseJdbcUrl;
         appDataSource = buildPgDataSource(baseJdbcUrl, APP_ROLE, APP_PASSWORD, testSchema);
         adminDataSource = buildPgDataSource(baseJdbcUrl, adminUser, adminPassword, testSchema);
 
@@ -511,6 +518,7 @@ public class PostgreSqlRlsIntegrationTest {
                     .requireTenantContext(true)
                     .autoInitializeSchema(false)
                     .autoMigrateLegacyState(true)
+                    .legacyMigrationTargetTenantId("tenant-mig-pg")
                     .build();
             try {
                 HarnessCommandGateway gw = new HarnessCommandGateway(store);
@@ -529,6 +537,242 @@ public class PostgreSqlRlsIntegrationTest {
             } finally {
                 store.close();
             }
+        }
+
+        // F-01 negative check on live PG: second tenant opening same harnessId MUST see 0 legacy rows
+        // and explicit migrateLegacyState() MUST fail closed with TENANT_MISMATCH.
+        JdbcHarnessStore secondTenantStore = JdbcHarnessStore.builder()
+                .dataSource(appDataSource)
+                .tenantId("tenant-second-pg")
+                .harnessId(harnessId)
+                .autoInitializeSchema(false)
+                .autoMigrateLegacyState(true)
+                .legacyMigrationTargetTenantId("tenant-mig-pg")
+                .build();
+        try {
+            HarnessCommandGateway gw2 = new HarnessCommandGateway(secondTenantStore);
+            Assert.assertEquals(0, gw2.listTasks().size());
+            Assert.assertEquals(0, gw2.listDecisionsInScope(null).size());
+            Assert.assertEquals(0, gw2.listFactsInScope(null).size());
+            Assert.assertEquals(0, gw2.listRelations().size());
+            Assert.assertEquals(0, secondTenantStore.listEventsSince(0L, 20).size());
+            try {
+                secondTenantStore.migrateLegacyState();
+                Assert.fail("second tenant must not be allowed to migrate legacy backup");
+            } catch (HarnessConflictException expected) {
+                Assert.assertEquals(TenantContext.ERROR_TENANT_MISMATCH, expected.getErrorCode());
+            }
+        } finally {
+            secondTenantStore.close();
+        }
+    }
+
+    @Test
+    public void preExistingTablesWithoutRlsFailClosedOrReceiveForceRlsAtomicallyOnStartup() throws Exception {
+        Assume.assumeTrue(skipReason == null ? "" : skipReason, skipReason == null);
+
+        String freshSchema = "ai4j_rls_pre_" + UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+        try (Connection adminConn = adminDataSource.getConnection(); Statement st = adminConn.createStatement()) {
+            st.execute("CREATE SCHEMA " + freshSchema + " AUTHORIZATION " + APP_ROLE);
+            st.execute("GRANT USAGE, CREATE ON SCHEMA " + freshSchema + " TO " + APP_ROLE);
+        }
+        try {
+            DataSource freshAppDs = buildPgDataSource(baseJdbcUrlForTests, APP_ROLE, APP_PASSWORD, freshSchema);
+
+            // Pre-create all 7 tables WITHOUT applying RLS policies (simulates partial init or operator pre-DDL).
+            try (Connection conn = freshAppDs.getConnection()) {
+                HarnessSqlDialect.POSTGRESQL.executeCoreSchemaDdl(conn);
+                Assert.assertTrue(HarnessSqlDialect.POSTGRESQL.allCoreTablesExist(conn));
+                Assert.assertFalse("RLS must not be active yet",
+                        HarnessSqlDialect.POSTGRESQL.allRlsPoliciesEnforced(conn));
+                // N-02 check: legacy table check must be scoped strictly to current_schema().
+                Assert.assertFalse("fresh schema must not detect legacy table from another schema",
+                        HarnessSqlDialect.POSTGRESQL.legacyStateTableExists(conn));
+            }
+
+            // autoInitializeSchema=false MUST fail closed when RLS is missing on pre-existing PG tables.
+            try {
+                JdbcHarnessStore.builder()
+                        .dataSource(freshAppDs)
+                        .harnessId("pre-rls-fc")
+                        .requireTenantContext(true)
+                        .autoInitializeSchema(false)
+                        .autoMigrateLegacyState(false)
+                        .build();
+                Assert.fail("PostgreSQL store with autoInitializeSchema=false must fail closed when RLS is missing");
+            } catch (HarnessStoreException expected) {
+                Assert.assertTrue(expected.getMessage().contains("FORCE ROW LEVEL SECURITY"));
+            }
+
+            // autoInitializeSchema=true MUST detect missing RLS even when all 7 tables exist and enforce FORCE RLS.
+            JdbcHarnessStore store = JdbcHarnessStore.builder()
+                    .dataSource(freshAppDs)
+                    .harnessId("pre-rls-auto")
+                    .requireTenantContext(true)
+                    .autoInitializeSchema(true)
+                    .autoMigrateLegacyState(false)
+                    .build();
+            try {
+                try (Connection conn = freshAppDs.getConnection()) {
+                    Assert.assertTrue("autoInitializeSchema=true must enforce ENABLE+FORCE RLS and all 7 policies",
+                            HarnessSqlDialect.POSTGRESQL.allRlsPoliciesEnforced(conn));
+                }
+                HarnessCommandGateway gw = new HarnessCommandGateway(store);
+                TenantContext.runWithTenant("tenant-pre-a", new Runnable() {
+                    @Override
+                    public void run() {
+                        gw.createTask(HarnessTaskSpec.builder().taskId("t-pre-a").title("Pre A").build());
+                    }
+                });
+                TenantContext.runWithTenant("tenant-pre-b", new Runnable() {
+                    @Override
+                    public void run() {
+                        gw.createTask(HarnessTaskSpec.builder().taskId("t-pre-b").title("Pre B").build());
+                    }
+                });
+                // Verify raw SQL without WHERE tenant_id sees only tenant-pre-a.
+                try (Connection conn = freshAppDs.getConnection()) {
+                    conn.setAutoCommit(false);
+                    try {
+                        HarnessSqlDialect.POSTGRESQL.applyTenantContext(conn, "tenant-pre-a");
+                        try (PreparedStatement ps = conn.prepareStatement(
+                                "SELECT entity_id FROM ai4j_harness_entities WHERE harness_id = 'pre-rls-auto'");
+                             ResultSet rs = ps.executeQuery()) {
+                            List<String> ids = new ArrayList<String>();
+                            while (rs.next()) {
+                                ids.add(rs.getString(1));
+                            }
+                            Assert.assertEquals(Collections.singletonList("t-pre-a"), ids);
+                        }
+                    } finally {
+                        conn.rollback();
+                    }
+                }
+            } finally {
+                store.close();
+            }
+        } finally {
+            try (Connection adminConn = adminDataSource.getConnection(); Statement st = adminConn.createStatement()) {
+                st.execute("DROP SCHEMA IF EXISTS " + freshSchema + " CASCADE");
+            } catch (Exception ignored) {
+                // Best effort schema cleanup.
+            }
+        }
+    }
+
+    @Test
+    public void concurrentPostgresqlUpdateInWriteTransactionAndAppendEventDoNotDeadlock() throws Exception {
+        Assume.assumeTrue(skipReason == null ? "" : skipReason, skipReason == null);
+
+        final String harnessId = "pg-conc-" + UUID.randomUUID().toString().substring(0, 8);
+        final JdbcHarnessStore store = JdbcHarnessStore.builder()
+                .dataSource(appDataSource)
+                .harnessId(harnessId)
+                .requireTenantContext(true)
+                .autoInitializeSchema(false)
+                .autoMigrateLegacyState(false)
+                .build();
+        ExecutorService pool = Executors.newFixedThreadPool(3);
+        try {
+            final HarnessCommandGateway gateway = new HarnessCommandGateway(store);
+            TenantContext.runWithTenant("tenant-conc-pg", new Runnable() {
+                @Override
+                public void run() {
+                    gateway.createTask(HarnessTaskSpec.builder().taskId("task-pg-conc").title("PG Init").build());
+                }
+            });
+
+            final int iterations = 15;
+            final CountDownLatch startGate = new CountDownLatch(1);
+            List<Future<?>> futures = new ArrayList<Future<?>>();
+
+            futures.add(pool.submit(new Runnable() {
+                @Override
+                public void run() {
+                    awaitLatch(startGate);
+                    TenantContext.runWithTenant("tenant-conc-pg", new Runnable() {
+                        @Override
+                        public void run() {
+                            for (int i = 0; i < iterations; i++) {
+                                final int idx = i;
+                                store.update(new HarnessStateMutation() {
+                                    @Override
+                                    public HarnessState apply(HarnessState state) {
+                                        TaskRecord t = state.getTasks().get("task-pg-conc");
+                                        if (t != null) {
+                                            t.setGoal("pg-compat-" + idx);
+                                        }
+                                        return state;
+                                    }
+                                });
+                            }
+                        }
+                    });
+                }
+            }));
+
+            futures.add(pool.submit(new Runnable() {
+                @Override
+                public void run() {
+                    awaitLatch(startGate);
+                    TenantContext.runWithTenant("tenant-conc-pg", new Runnable() {
+                        @Override
+                        public void run() {
+                            for (int i = 0; i < iterations; i++) {
+                                gateway.updateTask("task-pg-conc", "pg-inc-" + i, null, null, null);
+                            }
+                        }
+                    });
+                }
+            }));
+
+            futures.add(pool.submit(new Runnable() {
+                @Override
+                public void run() {
+                    awaitLatch(startGate);
+                    TenantContext.runWithTenant("tenant-conc-pg", new Runnable() {
+                        @Override
+                        public void run() {
+                            for (int i = 0; i < iterations; i++) {
+                                MutationReceipt receipt = store.appendEventAndProject(HarnessEventRecord.builder()
+                                        .entityType(HarnessEntityIndex.TYPE_TASK)
+                                        .entityId("task-pg-conc")
+                                        .eventType("task.note")
+                                        .payloadJson("{\"plan\":\"pg-evt-" + i + "\"}")
+                                        .build());
+                                Assert.assertEquals(MutationReceipt.Outcome.APPLIED, receipt.getOutcome());
+                            }
+                        }
+                    });
+                }
+            }));
+
+            startGate.countDown();
+            for (Future<?> future : futures) {
+                future.get(30, TimeUnit.SECONDS);
+            }
+
+            TenantContext.runWithTenant("tenant-conc-pg", new Runnable() {
+                @Override
+                public void run() {
+                    Assert.assertNotNull(gateway.getTask("task-pg-conc"));
+                    Assert.assertTrue(store.listEventsSince(0L, 100).size() >= iterations * 2);
+                }
+            });
+        } finally {
+            pool.shutdownNow();
+            store.close();
+        }
+    }
+
+    private static void awaitLatch(CountDownLatch latch) {
+        try {
+            if (!latch.await(10, TimeUnit.SECONDS)) {
+                throw new AssertionError("timed out waiting for start latch");
+            }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError(interrupted);
         }
     }
 

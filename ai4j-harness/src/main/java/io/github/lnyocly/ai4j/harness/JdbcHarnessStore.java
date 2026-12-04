@@ -36,6 +36,7 @@ public final class JdbcHarnessStore implements HarnessIncrementalStore {
     private final HarnessSqlDialect dialect;
     private final boolean autoInitializeSchema;
     private final boolean autoMigrateLegacyState;
+    private final String legacyMigrationTargetTenantId;
     private final int journalRetentionVersions;
 
     public JdbcHarnessStore(DataSource dataSource, String harnessId) {
@@ -63,6 +64,10 @@ public final class JdbcHarnessStore implements HarnessIncrementalStore {
         this.dialect = builder.dialect == null ? HarnessSqlDialect.detect(this.dataSource) : builder.dialect;
         this.autoInitializeSchema = builder.autoInitializeSchema;
         this.autoMigrateLegacyState = builder.autoMigrateLegacyState;
+        this.legacyMigrationTargetTenantId = builder.legacyMigrationTargetTenantId == null
+                || builder.legacyMigrationTargetTenantId.trim().isEmpty()
+                ? TenantContext.DEFAULT_TENANT_ID
+                : TenantContext.normalizeTenantId(builder.legacyMigrationTargetTenantId);
         this.journalRetentionVersions = builder.journalRetentionVersions;
         initializeOnStartup();
     }
@@ -77,6 +82,7 @@ public final class JdbcHarnessStore implements HarnessIncrementalStore {
                 .dataSource(dataSource)
                 .harnessId(harnessId)
                 .requireTenantContext(true)
+                .autoMigrateLegacyState(false)
                 .build();
     }
 
@@ -86,6 +92,7 @@ public final class JdbcHarnessStore implements HarnessIncrementalStore {
                 .dataSource(dataSource)
                 .tenantId(tenantId)
                 .harnessId(harnessId)
+                .autoMigrateLegacyState(false)
                 .build();
     }
 
@@ -93,28 +100,40 @@ public final class JdbcHarnessStore implements HarnessIncrementalStore {
         if (autoInitializeSchema) {
             try (Connection connection = dataSource.getConnection()) {
                 synchronized (SCHEMA_INIT_LOCK) {
-                    if (!dialect.allCoreTablesExist(connection)) {
-                        dialect.executeCoreSchemaDdl(connection);
-                        dialect.executeRlsPolicyDdl(connection);
+                    if (!dialect.allCoreTablesExist(connection) || !dialect.allRlsPoliciesEnforced(connection)) {
+                        executeSchemaAndRlsAtomically(connection);
                     }
                 }
             } catch (SQLException error) {
                 throw new HarnessStoreException("cannot initialize JDBC Harness schema", error);
             }
+        } else if (dialect == HarnessSqlDialect.POSTGRESQL) {
+            try (Connection connection = dataSource.getConnection()) {
+                if (!dialect.allRlsPoliciesEnforced(connection)) {
+                    throw new HarnessStoreException(
+                            "PostgreSQL FORCE ROW LEVEL SECURITY and tenant isolation policies "
+                                    + "are not enforced on all 7 core tables in current schema");
+                }
+            } catch (SQLException error) {
+                throw new HarnessStoreException("cannot verify PostgreSQL FORCE RLS schema readiness", error);
+            }
         }
         if (autoMigrateLegacyState && canResolveTenantNow()) {
             String tenantId = resolveTenantId();
-            TenantContext.executeInTransaction(dataSource, dialect, tenantId, false,
-                    "cannot initialize JDBC Harness head/migration",
-                    new TenantContext.TenantConnectionAction<Void>() {
-                        @Override
-                        public Void run(Connection connection, String effectiveTenantId) throws SQLException {
-                            JdbcHarnessTableOps.ensureHeadRow(connection, dialect, effectiveTenantId, harnessId);
-                            LegacyStateMigrator.migrateInTransaction(
-                                    connection, dialect, effectiveTenantId, harnessId);
-                            return null;
-                        }
-                    });
+            if (isLegacyMigrationAllowedFor(tenantId)) {
+                TenantContext.executeInTransaction(dataSource, dialect, tenantId, false,
+                        "cannot initialize JDBC Harness head/migration",
+                        new TenantContext.TenantConnectionAction<Void>() {
+                            @Override
+                            public Void run(Connection connection, String effectiveTenantId) throws SQLException {
+                                JdbcHarnessTableOps.ensureHeadRow(connection, dialect, effectiveTenantId, harnessId);
+                                LegacyStateMigrator.migrateInTransaction(
+                                        connection, dialect, effectiveTenantId, harnessId,
+                                        legacyMigrationTargetTenantId);
+                                return null;
+                            }
+                        });
+            }
         }
     }
 
@@ -122,17 +141,76 @@ public final class JdbcHarnessStore implements HarnessIncrementalStore {
     public void initializeSchema() {
         try (Connection connection = dataSource.getConnection()) {
             synchronized (SCHEMA_INIT_LOCK) {
-                dialect.executeCoreSchemaDdl(connection);
-                dialect.executeRlsPolicyDdl(connection);
+                executeSchemaAndRlsAtomically(connection);
             }
         } catch (SQLException error) {
             throw new HarnessStoreException("cannot initialize JDBC Harness schema", error);
         }
     }
 
+    private void executeSchemaAndRlsAtomically(Connection connection) throws SQLException {
+        if (dialect == HarnessSqlDialect.POSTGRESQL) {
+            boolean originalAutoCommit = connection.getAutoCommit();
+            connection.setAutoCommit(false);
+            try {
+                dialect.executeCoreSchemaDdl(connection);
+                dialect.executeRlsPolicyDdl(connection);
+                if (!dialect.allRlsPoliciesEnforced(connection)) {
+                    throw new HarnessStoreException(
+                            "PostgreSQL FORCE ROW LEVEL SECURITY verification failed after schema initialization");
+                }
+                connection.commit();
+            } catch (SQLException error) {
+                rollbackQuietly(connection);
+                throw error;
+            } catch (RuntimeException error) {
+                rollbackQuietly(connection);
+                throw error;
+            } finally {
+                restoreAutoCommitQuietly(connection, originalAutoCommit);
+            }
+            return;
+        }
+        dialect.executeCoreSchemaDdl(connection);
+        dialect.executeRlsPolicyDdl(connection);
+    }
+
+    private static void rollbackQuietly(Connection connection) {
+        try {
+            connection.rollback();
+        } catch (SQLException ignored) {
+            // Preserve primary failure.
+        }
+    }
+
+    private static void restoreAutoCommitQuietly(Connection connection, boolean originalAutoCommit) {
+        try {
+            if (connection.getAutoCommit() != originalAutoCommit) {
+                connection.setAutoCommit(originalAutoCommit);
+            }
+        } catch (SQLException ignored) {
+            // Preserve primary outcome.
+        }
+    }
+
     /** Explicitly runs one-time idempotent migration from legacy {@code ai4j_harness_state}. */
     public LegacyStateMigrator.MigrationReport migrateLegacyState() {
-        return LegacyStateMigrator.migrateIfNeeded(dataSource, dialect, resolveTenantId(), harnessId);
+        String tenantId = resolveTenantId();
+        if (!isLegacyMigrationAllowedFor(tenantId)) {
+            throw new HarnessConflictException(TenantContext.ERROR_TENANT_MISMATCH,
+                    "legacy ai4j_harness_state migration is restricted to designated target tenant "
+                            + legacyMigrationTargetTenantId + " (attempted by tenant " + tenantId + ")");
+        }
+        return LegacyStateMigrator.migrateIfNeeded(
+                dataSource, dialect, tenantId, harnessId, legacyMigrationTargetTenantId);
+    }
+
+    public String getLegacyMigrationTargetTenantId() {
+        return legacyMigrationTargetTenantId;
+    }
+
+    private boolean isLegacyMigrationAllowedFor(String tenantId) {
+        return legacyMigrationTargetTenantId.equals(tenantId);
     }
 
     public DataSource getDataSource() {
@@ -212,11 +290,16 @@ public final class JdbcHarnessStore implements HarnessIncrementalStore {
                 new TenantContext.TenantConnectionAction<T>() {
                     @Override
                     public T run(Connection connection, String tenantId) throws SQLException {
-                        JdbcWriteContext ctx = new JdbcWriteContext(connection, tenantId);
+                        // Total lock order: lock ai4j_harness_heads FIRST before touching entity/dedicated tables
+                        // so concurrent inWriteTransaction, update(), and appendEventAndProject() cannot AB-BA deadlock.
+                        JdbcHarnessTableOps.HeadRow lockedHead = JdbcHarnessTableOps.lockHeadRow(
+                                connection, dialect, tenantId, harnessId);
+                        JdbcWriteContext ctx = new JdbcWriteContext(connection, tenantId, lockedHead);
                         T result = action.execute(ctx);
                         if (ctx.wroteAnything) {
-                            JdbcHarnessTableOps.bumpHeadStateVersion(
-                                    connection, dialect, tenantId, harnessId, HarnessSupport.now());
+                            JdbcHarnessTableOps.updateHeadCounters(
+                                    connection, tenantId, harnessId,
+                                    lockedHead.stateVersion + 1L, ctx.headSeq, HarnessSupport.now());
                         }
                         return result;
                     }
@@ -553,10 +636,11 @@ public final class JdbcHarnessStore implements HarnessIncrementalStore {
                 new TenantContext.TenantConnectionAction<MutationReceipt>() {
                     @Override
                     public MutationReceipt run(Connection connection, String tenantId) throws SQLException {
-                        JdbcHarnessTableOps.ensureHeadRow(connection, dialect, tenantId, harnessId);
-                        JdbcHarnessTableOps.HeadRow currentHead = JdbcHarnessTableOps.selectHead(
-                                connection, tenantId, harnessId, false);
-                        long currentEpoch = currentHead == null ? 0L : currentHead.writerEpoch;
+                        // Total lock order: lock ai4j_harness_heads FIRST to match update() and inWriteTransaction()
+                        // and validate writer_epoch before touching any entity/dedicated table.
+                        JdbcHarnessTableOps.HeadRow lockedHead = JdbcHarnessTableOps.lockHeadRow(
+                                connection, dialect, tenantId, harnessId);
+                        long currentEpoch = lockedHead.writerEpoch;
                         if (event.getWriterEpoch() < currentEpoch) {
                             return MutationReceipt.builder()
                                     .outcome(MutationReceipt.Outcome.EPOCH_FENCED)
@@ -585,9 +669,11 @@ public final class JdbcHarnessStore implements HarnessIncrementalStore {
                             }
                         }
 
-                        // Single-entity row lock + optimistic CAS (zero ai4j_harness_state lock!)
-                        HarnessEntityRecord currentEntity = JdbcHarnessTableOps.getEntity(
-                                connection, tenantId, harnessId, entityType, entityId, true);
+                        boolean dedicated = HarnessEntityIndex.isDedicatedTableType(entityType);
+                        HarnessEntityRecord currentEntity = dedicated
+                                ? getDedicatedTableEntity(connection, tenantId, entityType, entityId)
+                                : JdbcHarnessTableOps.getEntity(
+                                        connection, tenantId, harnessId, entityType, entityId, true);
                         long currentEntityVersion = currentEntity == null ? 0L : currentEntity.getEntityVersion();
                         if (event.getExpectedVersion() != null
                                 && event.getExpectedVersion().longValue() != currentEntityVersion) {
@@ -634,8 +720,11 @@ public final class JdbcHarnessStore implements HarnessIncrementalStore {
                                 harnessId, currentEntity, draftEvent, entityStatus, entityPayloadJson);
                         nextEntity.setTenantId(tenantId);
 
-                        // Apply entity write atomically with CAS before allocating head seq.
-                        if (currentEntity == null) {
+                        // Single authoritative table per entity type: dedicated-table entities write ONLY
+                        // to their dedicated table (never shadow rows in ai4j_harness_entities).
+                        if (dedicated) {
+                            writeDedicatedTableEntity(connection, tenantId, nextEntity, true);
+                        } else if (currentEntity == null) {
                             boolean inserted = JdbcHarnessTableOps.insertEntityIfAbsent(
                                     connection, dialect, tenantId, harnessId, nextEntity);
                             if (!inserted) {
@@ -671,24 +760,6 @@ public final class JdbcHarnessStore implements HarnessIncrementalStore {
                             }
                         }
 
-                        syncDedicatedTableIfApplicable(connection, tenantId, nextEntity);
-
-                        // Lock head briefly to re-verify writer_epoch and allocate seq + state_version.
-                        JdbcHarnessTableOps.HeadRow lockedHead = JdbcHarnessTableOps.lockHeadRow(
-                                connection, dialect, tenantId, harnessId);
-                        if (event.getWriterEpoch() < lockedHead.writerEpoch) {
-                            // Roll back by throwing? No — returning EPOCH_FENCED must NOT commit the entity write!
-                            connection.rollback();
-                            return MutationReceipt.builder()
-                                    .outcome(MutationReceipt.Outcome.EPOCH_FENCED)
-                                    .entityType(entityType)
-                                    .entityId(entityId)
-                                    .writerEpoch(lockedHead.writerEpoch)
-                                    .idempotencyKey(idempotencyKey)
-                                    .message("writer epoch " + event.getWriterEpoch()
-                                            + " is fenced by current epoch " + lockedHead.writerEpoch)
-                                    .build();
-                        }
                         long nextSeq = lockedHead.headSeq + 1L;
                         long nextStateVersion = lockedHead.stateVersion + 1L;
                         HarnessEventRecord storedEvent = draftEvent.toBuilder().seq(nextSeq).build();
@@ -733,6 +804,9 @@ public final class JdbcHarnessStore implements HarnessIncrementalStore {
                     public Integer run(Connection connection, String tenantId) throws SQLException {
                         JdbcHarnessTableOps.lockHeadRow(connection, dialect, tenantId, harnessId);
                         JdbcHarnessTableOps.deleteAllDomainEntities(connection, tenantId, harnessId);
+                        JdbcHarnessTableOps.deleteAllRelations(connection, tenantId, harnessId);
+                        JdbcHarnessTableOps.deleteAllLeases(connection, tenantId, harnessId);
+                        JdbcHarnessTableOps.deleteAllNodes(connection, tenantId, harnessId);
                         List<HarnessEventRecord> events = JdbcHarnessTableOps.listAllEvents(
                                 connection, tenantId, harnessId);
                         Map<HarnessProjectionEngine.EntityKey, HarnessEntityRecord> rebuilt =
@@ -740,7 +814,7 @@ public final class JdbcHarnessStore implements HarnessIncrementalStore {
                         for (HarnessEntityRecord entity : rebuilt.values()) {
                             entity.setTenantId(tenantId);
                             if (HarnessEntityIndex.isDedicatedTableType(entity.getEntityType())) {
-                                syncDedicatedTableIfApplicable(connection, tenantId, entity);
+                                writeDedicatedTableEntity(connection, tenantId, entity, false);
                             } else {
                                 JdbcHarnessTableOps.upsertEntity(connection, dialect, tenantId, harnessId, entity);
                             }
@@ -811,6 +885,9 @@ public final class JdbcHarnessStore implements HarnessIncrementalStore {
 
         List<HarnessEntityRecord> entities = JdbcHarnessTableOps.listAllEntities(connection, tenantId, harnessId);
         for (HarnessEntityRecord entity : entities) {
+            if (entity != null && HarnessEntityIndex.isDedicatedTableType(entity.getEntityType())) {
+                continue;
+            }
             HarnessEntityIndex.applyEntityStrict(state, entity, harnessId);
         }
         for (RelationRecord relation : JdbcHarnessTableOps.listRelations(connection, tenantId, harnessId, null)) {
@@ -854,7 +931,7 @@ public final class JdbcHarnessStore implements HarnessIncrementalStore {
                 Long storedVer = existingVersions.get(entry.getKey());
                 long resolvedVersion = storedVer == null
                         ? nextEntity.getEntityVersion()
-                        : Math.max(nextEntity.getEntityVersion(), storedVer.longValue());
+                        : Math.max(nextEntity.getEntityVersion(), storedVer.longValue() + 1L);
                 nextEntity.setEntityVersion(resolvedVersion);
                 JdbcHarnessTableOps.upsertEntity(connection, dialect, tenantId, harnessId, nextEntity);
             }
@@ -868,11 +945,16 @@ public final class JdbcHarnessStore implements HarnessIncrementalStore {
         // Relations delta
         Map<String, RelationRecord> prevRels = previous.getRelations();
         Map<String, RelationRecord> nextRels = next.getRelations();
+        Map<String, Long> existingRelVersions = nextRels.isEmpty()
+                ? Collections.<String, Long>emptyMap()
+                : JdbcHarnessTableOps.selectRelationVersions(connection, tenantId, harnessId);
         for (Map.Entry<String, RelationRecord> entry : nextRels.entrySet()) {
             RelationRecord prev = prevRels.get(entry.getKey());
             RelationRecord curr = entry.getValue();
             if (curr != null && (prev == null || !HarnessJson.toJson(prev).equals(HarnessJson.toJson(curr)))) {
-                JdbcHarnessTableOps.upsertRelation(connection, dialect, tenantId, harnessId, curr);
+                Long storedVer = existingRelVersions.get(entry.getKey());
+                long resolvedVersion = storedVer == null ? 1L : storedVer.longValue() + 1L;
+                JdbcHarnessTableOps.upsertRelation(connection, dialect, tenantId, harnessId, curr, resolvedVersion);
             }
         }
         for (String relId : prevRels.keySet()) {
@@ -884,18 +966,24 @@ public final class JdbcHarnessStore implements HarnessIncrementalStore {
         // Leases delta
         Map<String, LeaseRecord> prevLeases = previous.getLeases();
         Map<String, LeaseRecord> nextLeases = next.getLeases();
+        Map<String, Long> existingLeaseVersions = nextLeases.isEmpty()
+                ? Collections.<String, Long>emptyMap()
+                : JdbcHarnessTableOps.selectLeaseVersions(connection, tenantId, harnessId);
         for (Map.Entry<String, LeaseRecord> entry : nextLeases.entrySet()) {
             LeaseRecord prev = prevLeases.get(entry.getKey());
             LeaseRecord curr = entry.getValue();
             if (curr != null && (prev == null || !HarnessJson.toJson(prev).equals(HarnessJson.toJson(curr)))) {
                 ExecutionRecord exec = curr.getExecutionId() == null
                         ? null : next.getExecutions().get(curr.getExecutionId());
+                Long storedVer = existingLeaseVersions.get(entry.getKey());
+                long resolvedVersion = storedVer == null ? 1L : storedVer.longValue() + 1L;
                 JdbcHarnessTableOps.upsertLease(connection, dialect, tenantId, harnessId, curr,
                         exec == null ? null : exec.getTaskId(),
                         exec == null ? null : exec.getScopeKey(),
                         exec == null ? null : exec.getAssignedNodeId(),
                         0,
-                        exec == null ? null : exec.getRequiredTags());
+                        exec == null ? null : exec.getRequiredTags(),
+                        resolvedVersion);
             }
         }
         for (String leaseId : prevLeases.keySet()) {
@@ -907,10 +995,17 @@ public final class JdbcHarnessStore implements HarnessIncrementalStore {
         // Fleet nodes delta
         Map<String, FleetNodeRecord> prevNodes = previous.getFleetNodes();
         Map<String, FleetNodeRecord> nextNodes = next.getFleetNodes();
+        Map<String, Long> existingNodeVersions = nextNodes.isEmpty()
+                ? Collections.<String, Long>emptyMap()
+                : JdbcHarnessTableOps.selectNodeVersions(connection, tenantId, harnessId);
         for (Map.Entry<String, FleetNodeRecord> entry : nextNodes.entrySet()) {
             FleetNodeRecord prev = prevNodes.get(entry.getKey());
             FleetNodeRecord curr = entry.getValue();
             if (curr != null && (prev == null || !HarnessJson.toJson(prev).equals(HarnessJson.toJson(curr)))) {
+                Long storedVer = existingNodeVersions.get(entry.getKey());
+                if (storedVer != null && curr.getVersion() <= storedVer.longValue()) {
+                    curr.setVersion(storedVer.longValue() + 1L);
+                }
                 JdbcHarnessTableOps.upsertNode(connection, dialect, tenantId, harnessId, curr);
             }
         }
@@ -942,50 +1037,110 @@ public final class JdbcHarnessStore implements HarnessIncrementalStore {
         return maxSeq;
     }
 
-    private void syncDedicatedTableIfApplicable(Connection connection,
-                                                String tenantId,
-                                                HarnessEntityRecord entity) throws SQLException {
+    private HarnessEntityRecord getDedicatedTableEntity(Connection connection,
+                                                        String tenantId,
+                                                        String entityType,
+                                                        String entityId) throws SQLException {
+        if (HarnessEntityIndex.TYPE_RELATION.equals(entityType)) {
+            return JdbcHarnessTableOps.getRelationEntity(connection, tenantId, harnessId, entityId);
+        }
+        if (HarnessEntityIndex.TYPE_LEASE.equals(entityType)) {
+            return JdbcHarnessTableOps.getLeaseEntity(connection, tenantId, harnessId, entityId);
+        }
+        if (HarnessEntityIndex.TYPE_FLEET_NODE.equals(entityType)) {
+            return JdbcHarnessTableOps.getNodeEntity(connection, tenantId, harnessId, entityId);
+        }
+        return null;
+    }
+
+    private void writeDedicatedTableEntity(Connection connection,
+                                           String tenantId,
+                                           HarnessEntityRecord entity,
+                                           boolean strict) throws SQLException {
         if (entity == null || entity.getPayloadJson() == null) {
+            if (strict) {
+                throw new HarnessValidationException("dedicated entity payload is required");
+            }
             return;
         }
         String type = entity.getEntityType();
+        long version = Math.max(1L, entity.getEntityVersion());
         if (HarnessEntityIndex.TYPE_RELATION.equals(type)) {
             try {
                 RelationRecord rel = HarnessJson.fromJson(entity.getPayloadJson(), RelationRecord.class);
-                if (rel != null && rel.getType() != null && rel.getFromKind() != null && rel.getToKind() != null
-                        && rel.getFromId() != null && rel.getToId() != null) {
-                    if (rel.getRelationId() == null) {
-                        rel.setRelationId(entity.getEntityId());
+                if (rel == null || rel.getType() == null || rel.getFromKind() == null || rel.getToKind() == null
+                        || rel.getFromId() == null || rel.getToId() == null) {
+                    if (strict) {
+                        throw new HarnessValidationException(
+                                "RELATION event payload must include type, fromKind, fromId, toKind, and toId");
                     }
-                    JdbcHarnessTableOps.upsertRelation(connection, dialect, tenantId, harnessId, rel);
+                    return;
                 }
-            } catch (RuntimeException ignored) {
-                // Raw partial event payload; leave entity projection row intact.
+                if (rel.getRelationId() == null) {
+                    rel.setRelationId(entity.getEntityId());
+                }
+                if (rel.getCreatedAtEpochMs() <= 0L) {
+                    rel.setCreatedAtEpochMs(entity.getUpdatedAtEpochMs() > 0L
+                            ? entity.getUpdatedAtEpochMs() : HarnessSupport.now());
+                }
+                JdbcHarnessTableOps.upsertRelation(connection, dialect, tenantId, harnessId, rel, version);
+            } catch (HarnessValidationException error) {
+                throw error;
+            } catch (RuntimeException error) {
+                if (strict) {
+                    HarnessValidationException wrapped = new HarnessValidationException(
+                            "invalid RELATION event payload: " + error.getMessage());
+                    wrapped.initCause(error);
+                    throw wrapped;
+                }
             }
         } else if (HarnessEntityIndex.TYPE_LEASE.equals(type)) {
             try {
                 LeaseRecord lease = HarnessJson.fromJson(entity.getPayloadJson(), LeaseRecord.class);
-                if (lease != null && lease.getExecutionId() != null) {
-                    if (lease.getLeaseId() == null) {
-                        lease.setLeaseId(entity.getEntityId());
+                if (lease == null || lease.getExecutionId() == null) {
+                    if (strict) {
+                        throw new HarnessValidationException("LEASE event payload must include executionId");
                     }
-                    JdbcHarnessTableOps.upsertLease(connection, dialect, tenantId, harnessId, lease,
-                            null, null, null, 0, null);
+                    return;
                 }
-            } catch (RuntimeException ignored) {
-                // Raw partial event payload.
+                if (lease.getLeaseId() == null) {
+                    lease.setLeaseId(entity.getEntityId());
+                }
+                JdbcHarnessTableOps.upsertLease(connection, dialect, tenantId, harnessId, lease,
+                        null, null, null, 0, null, version);
+            } catch (HarnessValidationException error) {
+                throw error;
+            } catch (RuntimeException error) {
+                if (strict) {
+                    HarnessValidationException wrapped = new HarnessValidationException(
+                            "invalid LEASE event payload: " + error.getMessage());
+                    wrapped.initCause(error);
+                    throw wrapped;
+                }
             }
         } else if (HarnessEntityIndex.TYPE_FLEET_NODE.equals(type)) {
             try {
                 FleetNodeRecord node = HarnessJson.fromJson(entity.getPayloadJson(), FleetNodeRecord.class);
-                if (node != null) {
-                    if (node.getNodeId() == null) {
-                        node.setNodeId(entity.getEntityId());
+                if (node == null) {
+                    if (strict) {
+                        throw new HarnessValidationException("FLEET_NODE event payload is invalid");
                     }
-                    JdbcHarnessTableOps.upsertNode(connection, dialect, tenantId, harnessId, node);
+                    return;
                 }
-            } catch (RuntimeException ignored) {
-                // Raw partial event payload.
+                if (node.getNodeId() == null) {
+                    node.setNodeId(entity.getEntityId());
+                }
+                node.setVersion(Math.max(version, node.getVersion()));
+                JdbcHarnessTableOps.upsertNode(connection, dialect, tenantId, harnessId, node);
+            } catch (HarnessValidationException error) {
+                throw error;
+            } catch (RuntimeException error) {
+                if (strict) {
+                    HarnessValidationException wrapped = new HarnessValidationException(
+                            "invalid FLEET_NODE event payload: " + error.getMessage());
+                    wrapped.initCause(error);
+                    throw wrapped;
+                }
             }
         }
     }
@@ -995,59 +1150,17 @@ public final class JdbcHarnessStore implements HarnessIncrementalStore {
                                                                    String entityType,
                                                                    String scopeKey,
                                                                    String statusFilter) throws SQLException {
-        List<HarnessEntityRecord> result = new ArrayList<HarnessEntityRecord>();
         if (HarnessEntityIndex.TYPE_RELATION.equals(entityType)) {
-            for (RelationRecord r : JdbcHarnessTableOps.listRelations(connection, tenantId, harnessId, scopeKey)) {
-                String st = r.getType() == null ? null : r.getType().name();
-                if (statusFilter != null && !statusFilter.equals(st)) {
-                    continue;
-                }
-                result.add(HarnessEntityRecord.builder()
-                        .tenantId(tenantId)
-                        .harnessId(harnessId)
-                        .entityType(HarnessEntityIndex.TYPE_RELATION)
-                        .entityId(r.getRelationId())
-                        .entityVersion(1L)
-                        .scopeKey(r.getScopeKey())
-                        .status(st)
-                        .updatedAtEpochMs(r.getCreatedAtEpochMs())
-                        .payloadJson(HarnessJson.toJson(r))
-                        .build());
-            }
-        } else if (HarnessEntityIndex.TYPE_LEASE.equals(entityType)) {
-            for (LeaseRecord r : JdbcHarnessTableOps.listAllLeases(connection, tenantId, harnessId)) {
-                String st = r.getReleasedAtEpochMs() > 0L ? "RELEASED" : "ACTIVE";
-                if (statusFilter != null && !statusFilter.equals(st)) {
-                    continue;
-                }
-                result.add(HarnessEntityRecord.builder()
-                        .tenantId(tenantId)
-                        .harnessId(harnessId)
-                        .entityType(HarnessEntityIndex.TYPE_LEASE)
-                        .entityId(r.getLeaseId())
-                        .entityVersion(1L)
-                        .executionId(r.getExecutionId())
-                        .status(st)
-                        .updatedAtEpochMs(Math.max(r.getAcquiredAtEpochMs(), r.getReleasedAtEpochMs()))
-                        .payloadJson(HarnessJson.toJson(r))
-                        .build());
-            }
-        } else if (HarnessEntityIndex.TYPE_FLEET_NODE.equals(entityType)) {
-            for (FleetNodeRecord r : JdbcHarnessTableOps.listNodes(connection, tenantId, harnessId, statusFilter)) {
-                String st = r.getStatus() == null ? null : r.getStatus().name();
-                result.add(HarnessEntityRecord.builder()
-                        .tenantId(tenantId)
-                        .harnessId(harnessId)
-                        .entityType(HarnessEntityIndex.TYPE_FLEET_NODE)
-                        .entityId(r.getNodeId())
-                        .entityVersion(Math.max(1L, r.getVersion()))
-                        .status(st)
-                        .updatedAtEpochMs(Math.max(r.getJoinedAtEpochMs(), r.getLastHeartbeatEpochMs()))
-                        .payloadJson(HarnessJson.toJson(r))
-                        .build());
-            }
+            return JdbcHarnessTableOps.listRelationEntities(
+                    connection, tenantId, harnessId, scopeKey, statusFilter);
         }
-        return result;
+        if (HarnessEntityIndex.TYPE_LEASE.equals(entityType)) {
+            return JdbcHarnessTableOps.listLeaseEntities(connection, tenantId, harnessId, statusFilter);
+        }
+        if (HarnessEntityIndex.TYPE_FLEET_NODE.equals(entityType)) {
+            return JdbcHarnessTableOps.listNodeEntities(connection, tenantId, harnessId, statusFilter);
+        }
+        return Collections.emptyList();
     }
 
     // ---- Transaction Context implementations ----
@@ -1115,37 +1228,8 @@ public final class JdbcHarnessStore implements HarnessIncrementalStore {
         @Override
         public HarnessEntityRecord getEntity(String entityType, String entityId) {
             try {
-                if (HarnessEntityIndex.TYPE_RELATION.equals(entityType)) {
-                    RelationRecord r = JdbcHarnessTableOps.getRelation(connection, tenantId, harnessId, entityId);
-                    if (r == null) return null;
-                    return HarnessEntityRecord.builder()
-                            .tenantId(tenantId).harnessId(harnessId)
-                            .entityType(HarnessEntityIndex.TYPE_RELATION).entityId(r.getRelationId())
-                            .entityVersion(1L).scopeKey(r.getScopeKey())
-                            .status(r.getType() == null ? null : r.getType().name())
-                            .updatedAtEpochMs(r.getCreatedAtEpochMs()).payloadJson(HarnessJson.toJson(r)).build();
-                }
-                if (HarnessEntityIndex.TYPE_LEASE.equals(entityType)) {
-                    LeaseRecord r = JdbcHarnessTableOps.getLease(connection, tenantId, harnessId, entityId);
-                    if (r == null) return null;
-                    return HarnessEntityRecord.builder()
-                            .tenantId(tenantId).harnessId(harnessId)
-                            .entityType(HarnessEntityIndex.TYPE_LEASE).entityId(r.getLeaseId())
-                            .entityVersion(1L).executionId(r.getExecutionId())
-                            .status(r.getReleasedAtEpochMs() > 0L ? "RELEASED" : "ACTIVE")
-                            .updatedAtEpochMs(Math.max(r.getAcquiredAtEpochMs(), r.getReleasedAtEpochMs()))
-                            .payloadJson(HarnessJson.toJson(r)).build();
-                }
-                if (HarnessEntityIndex.TYPE_FLEET_NODE.equals(entityType)) {
-                    FleetNodeRecord r = JdbcHarnessTableOps.getNode(connection, tenantId, harnessId, entityId);
-                    if (r == null) return null;
-                    return HarnessEntityRecord.builder()
-                            .tenantId(tenantId).harnessId(harnessId)
-                            .entityType(HarnessEntityIndex.TYPE_FLEET_NODE).entityId(r.getNodeId())
-                            .entityVersion(Math.max(1L, r.getVersion()))
-                            .status(r.getStatus() == null ? null : r.getStatus().name())
-                            .updatedAtEpochMs(Math.max(r.getJoinedAtEpochMs(), r.getLastHeartbeatEpochMs()))
-                            .payloadJson(HarnessJson.toJson(r)).build();
+                if (HarnessEntityIndex.isDedicatedTableType(entityType)) {
+                    return getDedicatedTableEntity(connection, tenantId, entityType, entityId);
                 }
                 return JdbcHarnessTableOps.getEntity(connection, tenantId, harnessId, entityType, entityId, false);
             } catch (SQLException error) {
@@ -1346,10 +1430,32 @@ public final class JdbcHarnessStore implements HarnessIncrementalStore {
 
     private final class JdbcWriteContext extends JdbcReadContext implements WriteContext {
 
+        final long lockedStateVersion;
+        final WriterEpochFence lockedWriterEpoch;
+        long headSeq;
         boolean wroteAnything;
 
-        JdbcWriteContext(Connection connection, String tenantId) {
+        JdbcWriteContext(Connection connection, String tenantId, JdbcHarnessTableOps.HeadRow lockedHead) {
             super(connection, tenantId);
+            this.lockedStateVersion = lockedHead.stateVersion;
+            this.headSeq = lockedHead.headSeq;
+            this.lockedWriterEpoch = new WriterEpochFence(
+                    lockedHead.writerEpoch, lockedHead.holderNodeId, lockedHead.epochAcquiredAt);
+        }
+
+        @Override
+        public long currentStateVersion() {
+            return lockedStateVersion;
+        }
+
+        @Override
+        public long currentHeadSeq() {
+            return headSeq;
+        }
+
+        @Override
+        public WriterEpochFence currentWriterEpoch() {
+            return lockedWriterEpoch;
         }
 
         @Override
@@ -1357,6 +1463,7 @@ public final class JdbcHarnessStore implements HarnessIncrementalStore {
             if (entity == null) {
                 throw new HarnessValidationException("entity is required");
             }
+            rejectDedicatedTableEntityWrite(entity.getEntityType());
             try {
                 boolean inserted = JdbcHarnessTableOps.insertEntityIfAbsent(
                         connection, dialect, tenantId, harnessId, entity);
@@ -1376,6 +1483,7 @@ public final class JdbcHarnessStore implements HarnessIncrementalStore {
             if (entity == null) {
                 throw new HarnessValidationException("entity is required");
             }
+            rejectDedicatedTableEntityWrite(entity.getEntityType());
             try {
                 int updated = JdbcHarnessTableOps.updateEntityOptimistic(
                         connection, dialect, tenantId, harnessId, entity, expectedVersion);
@@ -1396,6 +1504,7 @@ public final class JdbcHarnessStore implements HarnessIncrementalStore {
             if (entity == null) {
                 throw new HarnessValidationException("entity is required");
             }
+            rejectDedicatedTableEntityWrite(entity.getEntityType());
             try {
                 JdbcHarnessTableOps.upsertEntity(connection, dialect, tenantId, harnessId, entity);
                 wroteAnything = true;
@@ -1408,10 +1517,26 @@ public final class JdbcHarnessStore implements HarnessIncrementalStore {
         @Override
         public void deleteEntity(String entityType, String entityId) {
             try {
-                JdbcHarnessTableOps.deleteEntity(connection, tenantId, harnessId, entityType, entityId);
+                if (HarnessEntityIndex.TYPE_RELATION.equals(entityType)) {
+                    JdbcHarnessTableOps.deleteRelation(connection, tenantId, harnessId, entityId);
+                } else if (HarnessEntityIndex.TYPE_LEASE.equals(entityType)) {
+                    JdbcHarnessTableOps.deleteLease(connection, tenantId, harnessId, entityId);
+                } else if (HarnessEntityIndex.TYPE_FLEET_NODE.equals(entityType)) {
+                    JdbcHarnessTableOps.deleteNode(connection, tenantId, harnessId, entityId);
+                } else {
+                    JdbcHarnessTableOps.deleteEntity(connection, tenantId, harnessId, entityType, entityId);
+                }
                 wroteAnything = true;
             } catch (SQLException error) {
                 throw new HarnessStoreException("cannot delete entity " + entityType + ":" + entityId, error);
+            }
+        }
+
+        private void rejectDedicatedTableEntityWrite(String entityType) {
+            if (HarnessEntityIndex.isDedicatedTableType(entityType)) {
+                throw new HarnessValidationException(
+                        "dedicated-table entity type " + entityType
+                                + " must be written through its typed relation/lease/node API");
             }
         }
 
@@ -1492,7 +1617,7 @@ public final class JdbcHarnessStore implements HarnessIncrementalStore {
                                               String idempotencyKey) {
             try {
                 long now = HarnessSupport.now();
-                long seq = JdbcHarnessTableOps.allocateNextSeq(connection, dialect, tenantId, harnessId, now);
+                long seq = ++headSeq;
                 String resolvedEntityType = HarnessSupport.trimToNull(entityType);
                 if (resolvedEntityType == null) {
                     resolvedEntityType = HarnessProjectionEngine.inferEntityType(eventType);
@@ -1514,7 +1639,7 @@ public final class JdbcHarnessStore implements HarnessIncrementalStore {
                         .entityId(resolvedEntityId)
                         .eventType(HarnessSupport.requireText(eventType, "event type"))
                         .entityVersion(Math.max(1L, entityVersion))
-                        .writerEpoch(readCurrentWriterEpoch().getEpoch())
+                        .writerEpoch(lockedWriterEpoch.getEpoch())
                         .actor(HarnessSupport.trimToNull(actor))
                         .idempotencyKey(HarnessSupport.trimToNull(idempotencyKey))
                         .timestampEpochMs(now)
@@ -1539,6 +1664,7 @@ public final class JdbcHarnessStore implements HarnessIncrementalStore {
         private HarnessSqlDialect dialect;
         private boolean autoInitializeSchema = true;
         private boolean autoMigrateLegacyState = true;
+        private String legacyMigrationTargetTenantId = TenantContext.DEFAULT_TENANT_ID;
         private int journalRetentionVersions = DEFAULT_JOURNAL_RETENTION_VERSIONS;
 
         private Builder() {
@@ -1576,6 +1702,15 @@ public final class JdbcHarnessStore implements HarnessIncrementalStore {
 
         public Builder autoMigrateLegacyState(boolean autoMigrateLegacyState) {
             this.autoMigrateLegacyState = autoMigrateLegacyState;
+            return this;
+        }
+
+        /**
+         * Designates the single tenant permitted to migrate the read-only legacy
+         * {@code ai4j_harness_state} backup table (defaults to {@link TenantContext#DEFAULT_TENANT_ID}).
+         */
+        public Builder legacyMigrationTargetTenantId(String legacyMigrationTargetTenantId) {
+            this.legacyMigrationTargetTenantId = legacyMigrationTargetTenantId;
             return this;
         }
 

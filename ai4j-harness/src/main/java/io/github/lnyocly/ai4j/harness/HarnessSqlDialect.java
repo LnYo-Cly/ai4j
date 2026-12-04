@@ -45,13 +45,35 @@ public enum HarnessSqlDialect {
 
     private static final String PG_SET_TENANT_SQL = "SELECT set_config('app.tenant_id', ?, true)";
 
-    private static final String PG_TABLE_EXISTS_STATE = "SELECT to_regclass('ai4j_harness_state') IS NOT NULL";
-    private static final String PG_TABLE_EXISTS_EPOCH = "SELECT to_regclass('ai4j_harness_writer_epoch') IS NOT NULL";
+    private static final String PG_TABLE_EXISTS_STATE =
+            "SELECT COUNT(*) FROM information_schema.tables "
+                    + "WHERE table_schema = current_schema() AND table_name = 'ai4j_harness_state'";
+    private static final String PG_TABLE_EXISTS_EPOCH =
+            "SELECT COUNT(*) FROM information_schema.tables "
+                    + "WHERE table_schema = current_schema() AND table_name = 'ai4j_harness_writer_epoch'";
     private static final String PG_CORE_TABLE_COUNT =
             "SELECT COUNT(*) FROM information_schema.tables "
                     + "WHERE table_schema = current_schema() "
                     + "AND table_name IN ('ai4j_harness_heads','ai4j_harness_events','ai4j_harness_entities',"
                     + "'ai4j_harness_leases','ai4j_harness_relations','ai4j_harness_blobs','ai4j_harness_nodes')";
+    private static final String PG_FORCE_RLS_TABLE_COUNT =
+            "SELECT COUNT(*) FROM pg_class c "
+                    + "JOIN pg_namespace n ON n.oid = c.relnamespace "
+                    + "WHERE n.nspname = current_schema() "
+                    + "AND c.relname IN ('ai4j_harness_heads','ai4j_harness_events','ai4j_harness_entities',"
+                    + "'ai4j_harness_leases','ai4j_harness_relations','ai4j_harness_blobs','ai4j_harness_nodes') "
+                    + "AND c.relrowsecurity = true AND c.relforcerowsecurity = true";
+    private static final String PG_RLS_POLICY_COUNT =
+            "SELECT COUNT(*) FROM pg_policies "
+                    + "WHERE schemaname = current_schema() "
+                    + "AND ("
+                    + "(tablename = 'ai4j_harness_heads' AND policyname = 'p_ai4j_harness_heads_tenant_isolation') OR "
+                    + "(tablename = 'ai4j_harness_events' AND policyname = 'p_ai4j_harness_events_tenant_isolation') OR "
+                    + "(tablename = 'ai4j_harness_entities' AND policyname = 'p_ai4j_harness_entities_tenant_isolation') OR "
+                    + "(tablename = 'ai4j_harness_leases' AND policyname = 'p_ai4j_harness_leases_tenant_isolation') OR "
+                    + "(tablename = 'ai4j_harness_relations' AND policyname = 'p_ai4j_harness_relations_tenant_isolation') OR "
+                    + "(tablename = 'ai4j_harness_blobs' AND policyname = 'p_ai4j_harness_blobs_tenant_isolation') OR "
+                    + "(tablename = 'ai4j_harness_nodes' AND policyname = 'p_ai4j_harness_nodes_tenant_isolation'))";
 
     private static final String H2_TABLE_EXISTS_STATE =
             "SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES "
@@ -209,6 +231,7 @@ public enum HarnessSqlDialect {
                     + "acquired_at BIGINT NOT NULL DEFAULT 0, "
                     + "lease_expires_at BIGINT NOT NULL DEFAULT 0, "
                     + "released_at BIGINT NOT NULL DEFAULT 0, "
+                    + "entity_version BIGINT NOT NULL DEFAULT 1, "
                     + "updated_at BIGINT NOT NULL DEFAULT 0, "
                     + "payload_json JSONB NOT NULL, "
                     + "PRIMARY KEY (tenant_id, harness_id, lease_id))";
@@ -230,6 +253,7 @@ public enum HarnessSqlDialect {
                     + "acquired_at BIGINT NOT NULL DEFAULT 0, "
                     + "lease_expires_at BIGINT NOT NULL DEFAULT 0, "
                     + "released_at BIGINT NOT NULL DEFAULT 0, "
+                    + "entity_version BIGINT NOT NULL DEFAULT 1, "
                     + "updated_at BIGINT NOT NULL DEFAULT 0, "
                     + "payload_json TEXT NOT NULL, "
                     + "PRIMARY KEY (tenant_id, harness_id, lease_id))";
@@ -264,6 +288,7 @@ public enum HarnessSqlDialect {
                     + "to_id VARCHAR(255) NOT NULL, "
                     + "created_by VARCHAR(255), "
                     + "created_at BIGINT NOT NULL, "
+                    + "entity_version BIGINT NOT NULL DEFAULT 1, "
                     + "metadata_json JSONB, "
                     + "payload_json JSONB NOT NULL, "
                     + "PRIMARY KEY (tenant_id, harness_id, relation_id))";
@@ -281,6 +306,7 @@ public enum HarnessSqlDialect {
                     + "to_id VARCHAR(255) NOT NULL, "
                     + "created_by VARCHAR(255), "
                     + "created_at BIGINT NOT NULL, "
+                    + "entity_version BIGINT NOT NULL DEFAULT 1, "
                     + "metadata_json TEXT, "
                     + "payload_json TEXT NOT NULL, "
                     + "PRIMARY KEY (tenant_id, harness_id, relation_id))";
@@ -552,8 +578,8 @@ public enum HarnessSqlDialect {
             "INSERT INTO ai4j_harness_leases "
                     + "(tenant_id, harness_id, lease_id, execution_id, task_id, scope_key, worker_id, node_id, "
                     + "status, fencing_token, priority, required_tags_json, acquired_at, lease_expires_at, "
-                    + "released_at, updated_at, payload_json) "
-                    + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS jsonb), ?, ?, ?, ?, CAST(? AS jsonb)) "
+                    + "released_at, entity_version, updated_at, payload_json) "
+                    + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS jsonb), ?, ?, ?, ?, ?, CAST(? AS jsonb)) "
                     + "ON CONFLICT (tenant_id, harness_id, lease_id) DO UPDATE SET "
                     + "execution_id = EXCLUDED.execution_id, "
                     + "task_id = EXCLUDED.task_id, "
@@ -567,6 +593,7 @@ public enum HarnessSqlDialect {
                     + "acquired_at = EXCLUDED.acquired_at, "
                     + "lease_expires_at = EXCLUDED.lease_expires_at, "
                     + "released_at = EXCLUDED.released_at, "
+                    + "entity_version = EXCLUDED.entity_version, "
                     + "updated_at = EXCLUDED.updated_at, "
                     + "payload_json = EXCLUDED.payload_json";
 
@@ -574,20 +601,21 @@ public enum HarnessSqlDialect {
             "INSERT INTO ai4j_harness_leases "
                     + "(tenant_id, harness_id, lease_id, execution_id, task_id, scope_key, worker_id, node_id, "
                     + "status, fencing_token, priority, required_tags_json, acquired_at, lease_expires_at, "
-                    + "released_at, updated_at, payload_json) "
-                    + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+                    + "released_at, entity_version, updated_at, payload_json) "
+                    + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
     private static final String H2_UPDATE_LEASE =
             "UPDATE ai4j_harness_leases SET execution_id = ?, task_id = ?, scope_key = ?, worker_id = ?, "
                     + "node_id = ?, status = ?, fencing_token = ?, priority = ?, required_tags_json = ?, "
-                    + "acquired_at = ?, lease_expires_at = ?, released_at = ?, updated_at = ?, payload_json = ? "
+                    + "acquired_at = ?, lease_expires_at = ?, released_at = ?, entity_version = ?, "
+                    + "updated_at = ?, payload_json = ? "
                     + "WHERE tenant_id = ? AND harness_id = ? AND lease_id = ?";
 
     private static final String PG_UPSERT_RELATION =
             "INSERT INTO ai4j_harness_relations "
                     + "(tenant_id, harness_id, relation_id, scope_key, relation_type, from_kind, from_id, "
-                    + "to_kind, to_id, created_by, created_at, metadata_json, payload_json) "
-                    + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS jsonb), CAST(? AS jsonb)) "
+                    + "to_kind, to_id, created_by, created_at, entity_version, metadata_json, payload_json) "
+                    + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS jsonb), CAST(? AS jsonb)) "
                     + "ON CONFLICT (tenant_id, harness_id, relation_id) DO UPDATE SET "
                     + "scope_key = EXCLUDED.scope_key, "
                     + "relation_type = EXCLUDED.relation_type, "
@@ -597,25 +625,27 @@ public enum HarnessSqlDialect {
                     + "to_id = EXCLUDED.to_id, "
                     + "created_by = EXCLUDED.created_by, "
                     + "created_at = EXCLUDED.created_at, "
+                    + "entity_version = EXCLUDED.entity_version, "
                     + "metadata_json = EXCLUDED.metadata_json, "
                     + "payload_json = EXCLUDED.payload_json";
 
     private static final String PG_INSERT_RELATION_IF_ABSENT =
             "INSERT INTO ai4j_harness_relations "
                     + "(tenant_id, harness_id, relation_id, scope_key, relation_type, from_kind, from_id, "
-                    + "to_kind, to_id, created_by, created_at, metadata_json, payload_json) "
-                    + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS jsonb), CAST(? AS jsonb)) "
+                    + "to_kind, to_id, created_by, created_at, entity_version, metadata_json, payload_json) "
+                    + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS jsonb), CAST(? AS jsonb)) "
                     + "ON CONFLICT DO NOTHING";
 
     private static final String H2_INSERT_RELATION =
             "INSERT INTO ai4j_harness_relations "
                     + "(tenant_id, harness_id, relation_id, scope_key, relation_type, from_kind, from_id, "
-                    + "to_kind, to_id, created_by, created_at, metadata_json, payload_json) "
-                    + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+                    + "to_kind, to_id, created_by, created_at, entity_version, metadata_json, payload_json) "
+                    + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
     private static final String H2_UPDATE_RELATION =
             "UPDATE ai4j_harness_relations SET scope_key = ?, relation_type = ?, from_kind = ?, from_id = ?, "
-                    + "to_kind = ?, to_id = ?, created_by = ?, created_at = ?, metadata_json = ?, payload_json = ? "
+                    + "to_kind = ?, to_id = ?, created_by = ?, created_at = ?, entity_version = ?, "
+                    + "metadata_json = ?, payload_json = ? "
                     + "WHERE tenant_id = ? AND harness_id = ? AND relation_id = ?";
 
     private static final String PG_UPSERT_BLOB =
@@ -797,15 +827,31 @@ public enum HarnessSqlDialect {
         }
     }
 
-    /** Returns true if legacy {@code ai4j_harness_state} exists in the current schema. */
-    public boolean legacyStateTableExists(Connection connection) throws SQLException {
-        if (this == POSTGRESQL) {
-            try (PreparedStatement statement = connection.prepareStatement(PG_TABLE_EXISTS_STATE);
-                 ResultSet result = statement.executeQuery()) {
-                return result.next() && result.getBoolean(1);
+    /**
+     * Returns true if PostgreSQL {@code ENABLE + FORCE ROW LEVEL SECURITY} and all
+     * 7 tenant-isolation policies are active in {@code current_schema()}.
+     * Always returns {@code true} for H2 where RLS is not supported.
+     */
+    public boolean allRlsPoliciesEnforced(Connection connection) throws SQLException {
+        if (!rowLevelSecuritySupported) {
+            return true;
+        }
+        try (PreparedStatement statement = connection.prepareStatement(PG_FORCE_RLS_TABLE_COUNT);
+             ResultSet result = statement.executeQuery()) {
+            if (!result.next() || result.getInt(1) < CORE_TABLES.size()) {
+                return false;
             }
         }
-        try (PreparedStatement statement = connection.prepareStatement(H2_TABLE_EXISTS_STATE);
+        try (PreparedStatement statement = connection.prepareStatement(PG_RLS_POLICY_COUNT);
+             ResultSet result = statement.executeQuery()) {
+            return result.next() && result.getInt(1) >= CORE_TABLES.size();
+        }
+    }
+
+    /** Returns true if legacy {@code ai4j_harness_state} exists in the current schema. */
+    public boolean legacyStateTableExists(Connection connection) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement(
+                this == POSTGRESQL ? PG_TABLE_EXISTS_STATE : H2_TABLE_EXISTS_STATE);
              ResultSet result = statement.executeQuery()) {
             return result.next() && result.getInt(1) > 0;
         }
@@ -813,13 +859,8 @@ public enum HarnessSqlDialect {
 
     /** Returns true if legacy {@code ai4j_harness_writer_epoch} exists in the current schema. */
     public boolean legacyWriterEpochTableExists(Connection connection) throws SQLException {
-        if (this == POSTGRESQL) {
-            try (PreparedStatement statement = connection.prepareStatement(PG_TABLE_EXISTS_EPOCH);
-                 ResultSet result = statement.executeQuery()) {
-                return result.next() && result.getBoolean(1);
-            }
-        }
-        try (PreparedStatement statement = connection.prepareStatement(H2_TABLE_EXISTS_EPOCH);
+        try (PreparedStatement statement = connection.prepareStatement(
+                this == POSTGRESQL ? PG_TABLE_EXISTS_EPOCH : H2_TABLE_EXISTS_EPOCH);
              ResultSet result = statement.executeQuery()) {
             return result.next() && result.getInt(1) > 0;
         }

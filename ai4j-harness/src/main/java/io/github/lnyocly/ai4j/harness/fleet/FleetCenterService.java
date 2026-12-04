@@ -475,6 +475,8 @@ public class FleetCenterService implements FleetTransport {
                                     exec.setTargetNodeId(null);
                                 }
                                 exec.setAssignedNodeId(null);
+                                exec.setUpdatedAtEpochMs(now);
+                                exec.setVersion(Math.max(1L, exec.getVersion()) + 1L);
                             }
 
                             String exportId = HarnessSupport.valueOrGenerated(null, "orphan_");
@@ -624,6 +626,8 @@ public class FleetCenterService implements FleetTransport {
                         ExecutionRecord exe = s.getExecutions().get(export.getExecutionId());
                         if (exe != null) {
                             exe.setAssignedNodeId(targetNode.getNodeId());
+                            exe.setUpdatedAtEpochMs(now);
+                            exe.setVersion(Math.max(1L, exe.getVersion()) + 1L);
                         }
                         recomputeNodeActiveCountInState(s, targetNode.getNodeId(), now);
                         return exe == null ? null : exe.copy();
@@ -689,6 +693,7 @@ public class FleetCenterService implements FleetTransport {
                 if (stored != null) {
                     stored.setAssignedNodeId(node.getNodeId());
                     stored.setUpdatedAtEpochMs(now);
+                    stored.setVersion(Math.max(1L, stored.getVersion()) + 1L);
                 }
                 recomputeNodeActiveCountInState(s, node.getNodeId(), now);
                 return stored == null ? claimed : stored.copy();

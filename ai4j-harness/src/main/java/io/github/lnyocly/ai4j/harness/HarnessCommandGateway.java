@@ -2515,12 +2515,16 @@ public final class HarnessCommandGateway implements AutoCloseable {
                             HarnessEntityRecord cpEntity = HarnessEntityIndex.fromCheckpoint(
                                     ctx.getTenantId(), ctx.getHarnessId(), checkpoint);
                             ctx.insertEntity(cpEntity);
+                            long expectedExecVer = execRow.getEntityVersion();
+                            long nextExecVer = Math.max(Math.max(1L, execution.getVersion()) + 1L,
+                                    expectedExecVer + 1L);
                             execution.setCheckpointId(checkpointId);
                             execution.setUpdatedAtEpochMs(now);
+                            execution.setVersion(nextExecVer);
                             HarnessEntityRecord updatedExec = HarnessEntityIndex.fromExecution(
                                     ctx.getTenantId(), ctx.getHarnessId(), execution);
-                            updatedExec.setEntityVersion(Math.max(execution.getVersion(), execRow.getEntityVersion()));
-                            ctx.updateEntityOptimistic(updatedExec, execRow.getEntityVersion());
+                            updatedExec.setEntityVersion(nextExecVer);
+                            ctx.updateEntityOptimistic(updatedExec, expectedExecVer);
                             ctx.appendEvent("checkpoint.created", HarnessEntityIndex.TYPE_CHECKPOINT, checkpointId, 1L,
                                     HarnessSupport.actorKey(effectiveActor, defaultActor),
                                     HarnessSupport.mapOf("executionId", executionKey),
@@ -2547,6 +2551,7 @@ public final class HarnessCommandGateway implements AutoCloseable {
                 state.getCheckpoints().put(checkpointId, checkpoint);
                 execution.setCheckpointId(checkpointId);
                 execution.setUpdatedAtEpochMs(HarnessSupport.now());
+                execution.setVersion(Math.max(1L, execution.getVersion()) + 1L);
                 eventJournal.addEvent(state, "checkpoint.created", checkpointId, effectiveActor,
                         HarnessSupport.mapOf("executionId", executionKey));
                 return checkpoint.copy();
@@ -3130,6 +3135,7 @@ public final class HarnessCommandGateway implements AutoCloseable {
         execution.setWaitId(representative == null ? requestedWaitId : representative.getWaitId());
         execution.setOperationId(representative == null ? operationId : representative.getOperationId());
         execution.setUpdatedAtEpochMs(currentTime);
+        execution.setVersion(Math.max(1L, execution.getVersion()) + 1L);
         if (effectiveTaskId != null) {
             TaskRecord task = state.getTasks().get(effectiveTaskId);
             if (task != null && !TaskStatus.DONE.equals(task.getStatus())

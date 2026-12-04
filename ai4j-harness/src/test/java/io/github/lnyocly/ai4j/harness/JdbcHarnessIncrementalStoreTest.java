@@ -11,12 +11,18 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.Statement;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Verifies incremental 7-table JDBC persistence, single-entity optimistic locking,
@@ -420,6 +426,353 @@ public class JdbcHarnessIncrementalStoreTest {
             Assert.assertEquals(4, store2.listEventsSince(0L, 50).size());
         } finally {
             store2.close();
+        }
+
+        // F-01 negative check: a second tenant opening the same harnessId MUST receive zero legacy rows
+        // and explicit migrateLegacyState() MUST fail closed with TENANT_MISMATCH.
+        JdbcHarnessStore otherForTenant = JdbcHarnessStore.forTenant(ds, "tenant-other", harnessId);
+        try {
+            HarnessCommandGateway otherGw = new HarnessCommandGateway(otherForTenant);
+            Assert.assertEquals(0, otherGw.listTasks().size());
+            Assert.assertEquals(0, otherGw.listDecisionsInScope(null).size());
+            Assert.assertEquals(0, otherGw.listFactsInScope(null).size());
+            Assert.assertEquals(0, otherGw.listRelations().size());
+            Assert.assertEquals(0, otherForTenant.listNodes(null).size());
+            Assert.assertEquals(0, otherForTenant.listEventsSince(0L, 50).size());
+            try {
+                otherForTenant.migrateLegacyState();
+                Assert.fail("non-owner tenant migrateLegacyState() must fail closed");
+            } catch (HarnessConflictException expected) {
+                Assert.assertEquals(TenantContext.ERROR_TENANT_MISMATCH, expected.getErrorCode());
+            }
+        } finally {
+            otherForTenant.close();
+        }
+
+        try (TenantContext.Scope ignored = TenantContext.open("tenant-other-2")) {
+            JdbcHarnessStore multiOther = JdbcHarnessStore.multiTenant(ds, harnessId);
+            try {
+                Assert.assertEquals(0, new HarnessCommandGateway(multiOther).listTasks().size());
+                Assert.assertEquals(0, multiOther.listEventsSince(0L, 50).size());
+            } finally {
+                multiOther.close();
+            }
+            JdbcHarnessStore builderOther = JdbcHarnessStore.builder()
+                    .dataSource(ds)
+                    .tenantId("tenant-other-2")
+                    .harnessId(harnessId)
+                    .autoMigrateLegacyState(true)
+                    .build();
+            try {
+                Assert.assertEquals(0, new HarnessCommandGateway(builderOther).listTasks().size());
+                Assert.assertEquals(0, builderOther.listEventsSince(0L, 50).size());
+            } finally {
+                builderOther.close();
+            }
+        }
+    }
+
+    @Test
+    public void optimisticLockAdvancesEntityVersionOnCheckpointEscalateAndCompatUpdate() {
+        JdbcDataSource ds = newH2("inc_opt_advance");
+        JdbcHarnessStore store = new JdbcHarnessStore(ds, "opt-advance-harness");
+        try {
+            HarnessCommandGateway gateway = new HarnessCommandGateway(store);
+            HarnessActor human = HarnessActor.human("owner-1");
+            gateway.createTask(HarnessTaskSpec.builder().taskId("t-opt").title("Opt Task").build(), human);
+            gateway.transitionTask("t-opt", TaskStatus.ACTIVE, null, human);
+            ExecutionRecord exe = gateway.createExecution(HarnessExecutionSpec.builder()
+                    .executionId("exe-opt").taskId("t-opt").build(), human);
+            Assert.assertEquals(1L, exe.getVersion());
+            Assert.assertEquals(1L, store.getEntity(HarnessEntityIndex.TYPE_EXECUTION, "exe-opt").getEntityVersion());
+
+            // recordCheckpoint MUST strictly advance ExecutionRecord version & entity_version (1 -> 2).
+            gateway.recordCheckpoint("exe-opt", "cp-1", Collections.<String, Object>singletonMap("step", 1), human);
+            HarnessEntityRecord afterCp = store.getEntity(HarnessEntityIndex.TYPE_EXECUTION, "exe-opt");
+            Assert.assertEquals(2L, afterCp.getEntityVersion());
+            Assert.assertEquals(2L, afterCp.decode(ExecutionRecord.class).getVersion());
+            assertStaleOptimisticUpdateRejected(store, afterCp, 1L);
+
+            // escalate(createWait=true) MUST strictly advance ExecutionRecord version & entity_version (2 -> 3).
+            EscalationRecord esc = gateway.escalate(HarnessEscalateSpec.builder()
+                    .escalationId("esc-opt")
+                    .taskId("t-opt")
+                    .executionId("exe-opt")
+                    .question("Approve?")
+                    .createWait(true)
+                    .build(), human);
+            Assert.assertNotNull(esc.getWaitId());
+            HarnessEntityRecord afterEsc = store.getEntity(HarnessEntityIndex.TYPE_EXECUTION, "exe-opt");
+            Assert.assertEquals(3L, afterEsc.getEntityVersion());
+            Assert.assertEquals(3L, afterEsc.decode(ExecutionRecord.class).getVersion());
+            assertStaleOptimisticUpdateRejected(store, afterEsc, 2L);
+
+            // syncIncrementalDelta via store.update() MUST advance entity_version on unversioned POJOs (WaitRecord 1 -> 2).
+            final String waitId = esc.getWaitId();
+            HarnessEntityRecord waitBefore = store.getEntity(HarnessEntityIndex.TYPE_WAIT, waitId);
+            Assert.assertEquals(1L, waitBefore.getEntityVersion());
+            store.update(new HarnessStateMutation() {
+                @Override
+                public HarnessState apply(HarnessState state) {
+                    WaitRecord w = state.getWaits().get(waitId);
+                    w.setStatus(WaitStatus.DELIVERED);
+                    w.setResolvedAtEpochMs(HarnessSupport.now());
+                    return state;
+                }
+            });
+            HarnessEntityRecord waitAfter = store.getEntity(HarnessEntityIndex.TYPE_WAIT, waitId);
+            Assert.assertEquals(2L, waitAfter.getEntityVersion());
+            assertStaleOptimisticUpdateRejected(store, waitAfter, 1L);
+        } finally {
+            store.close();
+        }
+    }
+
+    @Test
+    public void dedicatedTableEntitiesClearOnRebuildAndNeverResurrectFromShadowRows() throws Exception {
+        JdbcDataSource ds = newH2("inc_dedicated");
+        JdbcHarnessStore store = new JdbcHarnessStore(ds, "ded-harness");
+        try {
+            RelationRecord rel = RelationRecord.builder()
+                    .relationId("rel-ev-1")
+                    .type(RelationType.DEPENDS_ON)
+                    .fromKind(EntityKind.TASK).fromId("task-b")
+                    .toKind(EntityKind.TASK).toId("task-a")
+                    .createdAtEpochMs(1700000001000L)
+                    .build();
+            LeaseRecord lease = LeaseRecord.builder()
+                    .leaseId("lease-ev-1")
+                    .executionId("exe-1")
+                    .workerId("worker-1")
+                    .fencingToken(1L)
+                    .acquiredAtEpochMs(1700000002000L)
+                    .expiresAtEpochMs(1700000062000L)
+                    .build();
+            FleetNodeRecord node = FleetNodeRecord.builder()
+                    .nodeId("node-ev-1")
+                    .displayName("Edge 1")
+                    .topology(FleetTopology.FLEET_EDGE)
+                    .status(FleetNodeStatus.ACTIVE)
+                    .joinedAtEpochMs(1700000003000L)
+                    .build();
+
+            MutationReceipt r1 = store.appendEventAndProject(HarnessEventRecord.builder()
+                    .entityType(HarnessEntityIndex.TYPE_RELATION)
+                    .entityId("rel-ev-1")
+                    .eventType("relation.created")
+                    .expectedVersion(0L)
+                    .payloadJson(HarnessJson.toJson(rel))
+                    .build());
+            Assert.assertEquals(MutationReceipt.Outcome.APPLIED, r1.getOutcome());
+            Assert.assertEquals(1L, r1.getEntityVersion());
+
+            // Update lease v1 -> v2 via appendEventAndProject with CAS expectedVersion=1.
+            MutationReceipt l1 = store.appendEventAndProject(HarnessEventRecord.builder()
+                    .entityType(HarnessEntityIndex.TYPE_LEASE)
+                    .entityId("lease-ev-1")
+                    .eventType("lease.acquired")
+                    .expectedVersion(0L)
+                    .payloadJson(HarnessJson.toJson(lease))
+                    .build());
+            Assert.assertEquals(MutationReceipt.Outcome.APPLIED, l1.getOutcome());
+            lease.setFencingToken(2L);
+            MutationReceipt l2 = store.appendEventAndProject(HarnessEventRecord.builder()
+                    .entityType(HarnessEntityIndex.TYPE_LEASE)
+                    .entityId("lease-ev-1")
+                    .eventType("lease.renewed")
+                    .expectedVersion(1L)
+                    .payloadJson(HarnessJson.toJson(lease))
+                    .build());
+            Assert.assertEquals(MutationReceipt.Outcome.APPLIED, l2.getOutcome());
+            Assert.assertEquals(2L, l2.getEntityVersion());
+            // Stale expectedVersion=1 on dedicated lease table must return VERSION_CONFLICT.
+            MutationReceipt lStale = store.appendEventAndProject(HarnessEventRecord.builder()
+                    .entityType(HarnessEntityIndex.TYPE_LEASE)
+                    .entityId("lease-ev-1")
+                    .eventType("lease.renewed")
+                    .expectedVersion(1L)
+                    .payloadJson(HarnessJson.toJson(lease))
+                    .build());
+            Assert.assertEquals(MutationReceipt.Outcome.VERSION_CONFLICT, lStale.getOutcome());
+
+            MutationReceipt n1 = store.appendEventAndProject(HarnessEventRecord.builder()
+                    .entityType(HarnessEntityIndex.TYPE_FLEET_NODE)
+                    .entityId("node-ev-1")
+                    .eventType("fleet.node_joined")
+                    .expectedVersion(0L)
+                    .payloadJson(HarnessJson.toJson(node))
+                    .build());
+            Assert.assertEquals(MutationReceipt.Outcome.APPLIED, n1.getOutcome());
+
+            // Verify ZERO shadow rows exist in ai4j_harness_entities for dedicated types.
+            try (Connection conn = ds.getConnection();
+                 PreparedStatement ps = conn.prepareStatement(
+                         "SELECT COUNT(*) FROM ai4j_harness_entities "
+                                 + "WHERE entity_type IN ('RELATION','LEASE','FLEET_NODE')")) {
+                try (ResultSet rs = ps.executeQuery()) {
+                    Assert.assertTrue(rs.next());
+                    Assert.assertEquals("dedicated types must never create shadow rows in ai4j_harness_entities",
+                            0, rs.getInt(1));
+                }
+            }
+
+            // Delete all three via store.update() and confirm load() does NOT resurrect any of them.
+            store.update(new HarnessStateMutation() {
+                @Override
+                public HarnessState apply(HarnessState state) {
+                    state.getRelations().remove("rel-ev-1");
+                    state.getLeases().remove("lease-ev-1");
+                    state.getFleetNodes().remove("node-ev-1");
+                    return state;
+                }
+            });
+            HarnessState afterDelete = store.load();
+            Assert.assertTrue("deleted relation must not resurrect", afterDelete.getRelations().isEmpty());
+            Assert.assertTrue("deleted lease must not resurrect", afterDelete.getLeases().isEmpty());
+            Assert.assertTrue("deleted node must not resurrect", afterDelete.getFleetNodes().isEmpty());
+            Assert.assertNull(store.getRelation("rel-ev-1"));
+            Assert.assertNull(store.getLease("lease-ev-1"));
+            Assert.assertNull(store.getNode("node-ev-1"));
+
+            // Seed stale rows in dedicated tables that have NO backing events, then run rebuildEntitiesFromEvents().
+            store.inWriteTransaction(new HarnessIncrementalStore.WriteTransactionAction<Void>() {
+                @Override
+                public Void execute(HarnessIncrementalStore.WriteContext ctx) {
+                    ctx.insertRelation(RelationRecord.builder()
+                            .relationId("rel-stale")
+                            .type(RelationType.DEPENDS_ON)
+                            .fromKind(EntityKind.TASK).fromId("x")
+                            .toKind(EntityKind.TASK).toId("y")
+                            .createdAtEpochMs(HarnessSupport.now())
+                            .build());
+                    ctx.upsertLease(LeaseRecord.builder()
+                            .leaseId("lease-stale").executionId("exe-stale").workerId("w-stale")
+                            .fencingToken(9L).acquiredAtEpochMs(HarnessSupport.now())
+                            .expiresAtEpochMs(HarnessSupport.now() + 60_000L).build(),
+                            null, null, null, 0, null);
+                    ctx.upsertNode(FleetNodeRecord.builder()
+                            .nodeId("node-stale").displayName("Stale Node")
+                            .topology(FleetTopology.FLEET_EDGE).status(FleetNodeStatus.ACTIVE)
+                            .joinedAtEpochMs(HarnessSupport.now()).build());
+                    return null;
+                }
+            });
+            Assert.assertNotNull(store.getRelation("rel-stale"));
+            Assert.assertNotNull(store.getLease("lease-stale"));
+            Assert.assertNotNull(store.getNode("node-stale"));
+
+            store.rebuildEntitiesFromEvents();
+            Assert.assertNull("rebuild must clear stale relation row", store.getRelation("rel-stale"));
+            Assert.assertNull("rebuild must clear stale lease row", store.getLease("lease-stale"));
+            Assert.assertNull("rebuild must clear stale node row", store.getNode("node-stale"));
+            Assert.assertNotNull("rebuild must restore event-backed relation", store.getRelation("rel-ev-1"));
+            Assert.assertNotNull("rebuild must restore event-backed lease", store.getLease("lease-ev-1"));
+            Assert.assertEquals(2L, store.getLease("lease-ev-1").getFencingToken());
+            Assert.assertNotNull("rebuild must restore event-backed node", store.getNode("node-ev-1"));
+        } finally {
+            store.close();
+        }
+    }
+
+    @Test
+    public void concurrentStoreUpdateInWriteTransactionAndAppendEventDoNotDeadlock() throws Exception {
+        JdbcDataSource ds = newH2("inc_conc");
+        final JdbcHarnessStore store = new JdbcHarnessStore(ds, "conc-harness");
+        ExecutorService pool = Executors.newFixedThreadPool(3);
+        try {
+            final HarnessCommandGateway gateway = new HarnessCommandGateway(store);
+            gateway.createTask(HarnessTaskSpec.builder().taskId("task-conc").title("Init").build());
+
+            final int iterations = 20;
+            final CountDownLatch startGate = new CountDownLatch(1);
+            List<Future<?>> futures = new ArrayList<Future<?>>();
+
+            futures.add(pool.submit(new Runnable() {
+                @Override
+                public void run() {
+                    awaitLatch(startGate);
+                    for (int i = 0; i < iterations; i++) {
+                        final int idx = i;
+                        store.update(new HarnessStateMutation() {
+                            @Override
+                            public HarnessState apply(HarnessState state) {
+                                TaskRecord t = state.getTasks().get("task-conc");
+                                if (t != null) {
+                                    t.setGoal("compat-" + idx);
+                                }
+                                return state;
+                            }
+                        });
+                    }
+                }
+            }));
+
+            futures.add(pool.submit(new Runnable() {
+                @Override
+                public void run() {
+                    awaitLatch(startGate);
+                    for (int i = 0; i < iterations; i++) {
+                        gateway.updateTask("task-conc", "inc-" + i, null, null, null);
+                    }
+                }
+            }));
+
+            futures.add(pool.submit(new Runnable() {
+                @Override
+                public void run() {
+                    awaitLatch(startGate);
+                    for (int i = 0; i < iterations; i++) {
+                        MutationReceipt receipt = store.appendEventAndProject(HarnessEventRecord.builder()
+                                .entityType(HarnessEntityIndex.TYPE_TASK)
+                                .entityId("task-conc")
+                                .eventType("task.note")
+                                .payloadJson("{\"plan\":\"evt-" + i + "\"}")
+                                .build());
+                        Assert.assertEquals(MutationReceipt.Outcome.APPLIED, receipt.getOutcome());
+                    }
+                }
+            }));
+
+            startGate.countDown();
+            for (Future<?> future : futures) {
+                future.get(30, TimeUnit.SECONDS);
+            }
+            Assert.assertNotNull(gateway.getTask("task-conc"));
+            Assert.assertTrue("expected events from concurrent writers",
+                    store.listEventsSince(0L, 100).size() >= iterations * 2);
+        } finally {
+            pool.shutdownNow();
+            store.close();
+        }
+    }
+
+    private static void assertStaleOptimisticUpdateRejected(JdbcHarnessStore store,
+                                                            final HarnessEntityRecord current,
+                                                            final long staleExpectedVersion) {
+        try {
+            store.inWriteTransaction(new HarnessIncrementalStore.WriteTransactionAction<Void>() {
+                @Override
+                public Void execute(HarnessIncrementalStore.WriteContext ctx) {
+                    HarnessEntityRecord staleCopy = current.copy();
+                    staleCopy.setEntityVersion(staleExpectedVersion + 1L);
+                    ctx.updateEntityOptimistic(staleCopy, staleExpectedVersion);
+                    return null;
+                }
+            });
+            Assert.fail("expected VERSION_CONFLICT for stale expectedVersion=" + staleExpectedVersion);
+        } catch (HarnessConflictException expected) {
+            Assert.assertEquals("VERSION_CONFLICT", expected.getErrorCode());
+        }
+    }
+
+    private static void awaitLatch(CountDownLatch latch) {
+        try {
+            if (!latch.await(10, TimeUnit.SECONDS)) {
+                throw new AssertionError("timed out waiting for start latch");
+            }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError(interrupted);
         }
     }
 

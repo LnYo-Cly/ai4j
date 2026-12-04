@@ -35,25 +35,47 @@ public final class LegacyStateMigrator {
     /**
      * Migrates legacy {@code ai4j_harness_state} data for {@code (tenantId, harnessId)}
      * inside a tenant-fenced ACID transaction if not already migrated.
+     * Restricted by default to {@link TenantContext#DEFAULT_TENANT_ID}.
      */
     public static MigrationReport migrateIfNeeded(DataSource dataSource,
                                                   HarnessSqlDialect dialect,
                                                   String tenantId,
                                                   final String harnessId) {
+        return migrateIfNeeded(dataSource, dialect, tenantId, harnessId, TenantContext.DEFAULT_TENANT_ID);
+    }
+
+    /**
+     * Migrates legacy {@code ai4j_harness_state} data for {@code (tenantId, harnessId)}
+     * only when {@code tenantId} matches {@code allowedTargetTenantId}, preventing
+     * any second tenant from reading the un-fenced legacy backup table.
+     */
+    public static MigrationReport migrateIfNeeded(DataSource dataSource,
+                                                  HarnessSqlDialect dialect,
+                                                  String tenantId,
+                                                  final String harnessId,
+                                                  String allowedTargetTenantId) {
         if (dataSource == null) {
             throw new IllegalArgumentException("dataSource is required");
         }
         if (dialect == null) {
             throw new IllegalArgumentException("dialect is required");
         }
+        final String targetTenant = normalizeAllowedTargetTenant(allowedTargetTenantId);
+        final String normalizedCaller = TenantContext.normalizeTenantId(tenantId);
+        if (!targetTenant.equals(normalizedCaller)) {
+            throw new HarnessConflictException(TenantContext.ERROR_TENANT_MISMATCH,
+                    "legacy ai4j_harness_state migration is restricted to designated target tenant "
+                            + targetTenant + " (attempted by tenant " + normalizedCaller + ")");
+        }
         final String effectiveHarnessId = harnessId == null || harnessId.trim().isEmpty()
                 ? "default" : harnessId.trim();
-        return TenantContext.executeInTransaction(dataSource, dialect, tenantId, false,
+        return TenantContext.executeInTransaction(dataSource, dialect, normalizedCaller, false,
                 "legacy ai4j_harness_state migration failed",
                 new TenantContext.TenantConnectionAction<MigrationReport>() {
                     @Override
                     public MigrationReport run(Connection connection, String effectiveTenantId) throws SQLException {
-                        return migrateInTransaction(connection, dialect, effectiveTenantId, effectiveHarnessId);
+                        return migrateInTransaction(
+                                connection, dialect, effectiveTenantId, effectiveHarnessId, targetTenant);
                     }
                 });
     }
@@ -61,7 +83,15 @@ public final class LegacyStateMigrator {
     static MigrationReport migrateInTransaction(Connection connection,
                                                 HarnessSqlDialect dialect,
                                                 String tenantId,
-                                                String harnessId) throws SQLException {
+                                                String harnessId,
+                                                String allowedTargetTenantId) throws SQLException {
+        String targetTenant = normalizeAllowedTargetTenant(allowedTargetTenantId);
+        String normalizedCaller = TenantContext.normalizeTenantId(tenantId);
+        if (!targetTenant.equals(normalizedCaller)) {
+            throw new HarnessConflictException(TenantContext.ERROR_TENANT_MISMATCH,
+                    "legacy ai4j_harness_state migration is restricted to designated target tenant "
+                            + targetTenant + " (attempted by tenant " + normalizedCaller + ")");
+        }
         if (!dialect.legacyStateTableExists(connection)) {
             return MigrationReport.builder()
                     .tenantId(tenantId)
@@ -219,6 +249,13 @@ public final class LegacyStateMigrator {
                 .migratedEvents(eventCount)
                 .migratedEntities(entityCount)
                 .build();
+    }
+
+    private static String normalizeAllowedTargetTenant(String allowedTargetTenantId) {
+        if (allowedTargetTenantId == null || allowedTargetTenantId.trim().isEmpty()) {
+            return TenantContext.DEFAULT_TENANT_ID;
+        }
+        return TenantContext.normalizeTenantId(allowedTargetTenantId);
     }
 
     private static HarnessState decodeLegacyState(String json, String harnessId) {
