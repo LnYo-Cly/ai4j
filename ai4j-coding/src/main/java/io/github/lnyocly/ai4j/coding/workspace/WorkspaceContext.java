@@ -13,6 +13,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -62,6 +63,12 @@ public class WorkspaceContext {
     private List<String> allowedReadRoots = new ArrayList<String>();
 
     @Builder.Default
+    private List<String> additionalWritableRoots = new ArrayList<String>();
+
+    @Builder.Default
+    private List<WorkspaceFolder> additionalFolders = new ArrayList<WorkspaceFolder>();
+
+    @Builder.Default
     private List<CodingSkillDescriptor> availableSkills = new ArrayList<CodingSkillDescriptor>();
 
     @Builder.Default
@@ -81,10 +88,16 @@ public class WorkspaceContext {
             candidate = root.resolve(path);
         }
         candidate = candidate.toAbsolutePath().normalize();
-        if (!allowOutsideWorkspace && !candidate.startsWith(root)) {
-            throw new IllegalArgumentException("Path escapes workspace root: " + path);
+        if (allowOutsideWorkspace || findContainingWritableRoot(candidate) != null) {
+            return candidate;
         }
-        return candidate;
+        WorkspaceFolder readOnlyFolder = findReadOnlyAdditionalFolder(candidate);
+        if (readOnlyFolder != null) {
+            throw new IllegalArgumentException(
+                    "Path is inside a read-only reference folder (" + readOnlyFolder.displayName() + "): " + path
+                            + ". Inspect it for reference, or enable write access for this folder in workspace settings.");
+        }
+        throw new IllegalArgumentException("Path escapes workspace root: " + path);
     }
 
     public Path resolveReadablePath(String path) {
@@ -97,29 +110,110 @@ public class WorkspaceContext {
             candidate = root.resolve(path);
         }
         candidate = candidate.toAbsolutePath().normalize();
-        if (allowOutsideWorkspace || candidate.startsWith(root)) {
+        if (allowOutsideWorkspace || findContainingRoot(candidate) != null) {
             return candidate;
-        }
-        for (Path allowedRoot : getAllowedReadRootPaths()) {
-            if (candidate.startsWith(allowedRoot)) {
-                return candidate;
-            }
         }
         throw new IllegalArgumentException("Path escapes workspace root: " + path);
     }
 
     public List<Path> getAllowedReadRootPaths() {
-        if (allowedReadRoots == null || allowedReadRoots.isEmpty()) {
-            return Collections.emptyList();
+        Set<Path> unique = new LinkedHashSet<Path>();
+        if (allowedReadRoots != null) {
+            for (String allowedReadRoot : allowedReadRoots) {
+                if (!isBlank(allowedReadRoot)) {
+                    unique.add(Paths.get(allowedReadRoot).toAbsolutePath().normalize());
+                }
+            }
         }
-        List<Path> paths = new ArrayList<Path>();
-        for (String allowedReadRoot : allowedReadRoots) {
-            if (isBlank(allowedReadRoot)) {
+        if (additionalFolders != null) {
+            for (WorkspaceFolder folder : additionalFolders) {
+                Path resolved = folder == null ? null : folder.resolvePath();
+                if (resolved != null) {
+                    unique.add(resolved);
+                }
+            }
+        }
+        if (additionalWritableRoots != null) {
+            for (String writableRoot : additionalWritableRoots) {
+                if (!isBlank(writableRoot)) {
+                    unique.add(Paths.get(writableRoot).toAbsolutePath().normalize());
+                }
+            }
+        }
+        return unique.isEmpty() ? Collections.<Path>emptyList() : new ArrayList<Path>(unique);
+    }
+
+    public List<Path> getAdditionalWritableRootPaths() {
+        Set<Path> unique = new LinkedHashSet<Path>();
+        if (additionalWritableRoots != null) {
+            for (String writableRoot : additionalWritableRoots) {
+                if (!isBlank(writableRoot)) {
+                    unique.add(Paths.get(writableRoot).toAbsolutePath().normalize());
+                }
+            }
+        }
+        if (additionalFolders != null) {
+            for (WorkspaceFolder folder : additionalFolders) {
+                if (folder != null && folder.isWritable()) {
+                    Path resolved = folder.resolvePath();
+                    if (resolved != null) {
+                        unique.add(resolved);
+                    }
+                }
+            }
+        }
+        return unique.isEmpty() ? Collections.<Path>emptyList() : new ArrayList<Path>(unique);
+    }
+
+    public Path findContainingWritableRoot(Path absolutePath) {
+        if (absolutePath == null) {
+            return null;
+        }
+        Path normalized = absolutePath.toAbsolutePath().normalize();
+        Path root = getRoot();
+        if (normalized.startsWith(root)) {
+            return root;
+        }
+        for (Path writableRoot : getAdditionalWritableRootPaths()) {
+            if (normalized.startsWith(writableRoot)) {
+                return writableRoot;
+            }
+        }
+        return null;
+    }
+
+    public Path findContainingRoot(Path absolutePath) {
+        if (absolutePath == null) {
+            return null;
+        }
+        Path normalized = absolutePath.toAbsolutePath().normalize();
+        Path writable = findContainingWritableRoot(normalized);
+        if (writable != null) {
+            return writable;
+        }
+        for (Path allowedRoot : getAllowedReadRootPaths()) {
+            if (normalized.startsWith(allowedRoot)) {
+                return allowedRoot;
+            }
+        }
+        return null;
+    }
+
+    public WorkspaceFolder findReadOnlyAdditionalFolder(Path absolutePath) {
+        if (absolutePath == null || additionalFolders == null || additionalFolders.isEmpty()) {
+            return null;
+        }
+        Path normalized = absolutePath.toAbsolutePath().normalize();
+        for (WorkspaceFolder folder : additionalFolders) {
+            if (folder == null || folder.isWritable()) {
                 continue;
             }
-            paths.add(Paths.get(allowedReadRoot).toAbsolutePath().normalize());
+            Path resolved = folder.resolvePath();
+            if (resolved != null && normalized.startsWith(resolved)) {
+                return folder;
+            }
         }
-        return paths;
+        return null;
     }
 
     /**
@@ -178,19 +272,11 @@ public class WorkspaceContext {
     }
 
     protected Path relativizeAgainstKnownRoot(Path absolutePath) {
-        if (absolutePath == null) {
+        Path matchedRoot = findContainingRoot(absolutePath);
+        if (absolutePath == null || matchedRoot == null) {
             return null;
         }
-        Path root = getRoot();
-        if (absolutePath.startsWith(root)) {
-            return root.relativize(absolutePath);
-        }
-        for (Path allowedRoot : getAllowedReadRootPaths()) {
-            if (absolutePath.startsWith(allowedRoot)) {
-                return allowedRoot.relativize(absolutePath);
-            }
-        }
-        return null;
+        return matchedRoot.relativize(absolutePath.toAbsolutePath().normalize());
     }
 
     private static boolean matchesPathPatterns(Path relative, List<String> patterns) {

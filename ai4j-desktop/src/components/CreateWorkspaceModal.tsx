@@ -24,12 +24,20 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { Switch } from "@/components/ui/switch"
 import { Tip } from "@/components/ui/tooltip"
 import { canUseNativeFolderPicker, pickNativeFolder } from "@/lib/nativeDialog"
+import {
+  addAdditionalFolder,
+  promoteFolderToPrimary,
+  removeAdditionalFolder,
+  removePrimaryFolder,
+  toggleAdditionalFolderWritable,
+} from "@/lib/workspaceFolders"
 import type {
   FsBrowseResult,
   SessionSnapshot,
   SshPresetsResult,
   SshTestResult,
   WorkspaceCreateResponse,
+  WorkspaceFolderItem,
 } from "@/types"
 
 type PrimaryMode = "project" | "ssh"
@@ -90,6 +98,7 @@ export const CreateWorkspaceModal: React.FC<CreateWorkspaceModalProps> = ({
   const [browseData, setBrowseData] = useState<FsBrowseResult | null>(null)
   const [browseLoading, setBrowseLoading] = useState(false)
   const [pathInput, setPathInput] = useState("")
+  const [additionalFolders, setAdditionalFolders] = useState<WorkspaceFolderItem[]>([])
   const [localDisplayName, setLocalDisplayName] = useState("")
   const [showNewFolder, setShowNewFolder] = useState(false)
   const [newFolderName, setNewFolderName] = useState("")
@@ -152,6 +161,7 @@ export const CreateWorkspaceModal: React.FC<CreateWorkspaceModalProps> = ({
     setError(null)
     setSshTestResult(null)
     setLocalDisplayName("")
+    setAdditionalFolders([])
     setShowNewFolder(false)
     setNewFolderName("")
     setUseManualBrowser(false)
@@ -236,6 +246,30 @@ export const CreateWorkspaceModal: React.FC<CreateWorkspaceModalProps> = ({
     }
   }
 
+  const handlePickNativeAddFolder = useCallback(async () => {
+    if (pickingNative || busy) return
+    setPickingNative(true)
+    setError(null)
+    try {
+      const picked = await pickNativeFolder({
+        defaultPath: pathInput.trim() || currentWorkspace,
+        title: "添加附加源文件夹",
+      })
+      if (picked) {
+        const primary = pathInput.trim() || browseData?.currentPath || ""
+        if (!primary) {
+          setPathInput(picked)
+        } else {
+          setAdditionalFolders((prev) => addAdditionalFolder(primary, prev, picked, false))
+        }
+      }
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "打开系统文件夹选择器失败")
+    } finally {
+      setPickingNative(false)
+    }
+  }, [browseData?.currentPath, busy, currentWorkspace, pathInput, pickingNative])
+
   const handleSubmitLocal = async () => {
     const fallbackBrowsePath = !nativeFolderPickerAvailable || useManualBrowser ? browseData?.currentPath || "" : ""
     const target = pathInput.trim() || fallbackBrowsePath
@@ -246,7 +280,7 @@ export const CreateWorkspaceModal: React.FC<CreateWorkspaceModalProps> = ({
     setBusy(true)
     setError(null)
     try {
-      const res = await client.addWorkspace(target, localDisplayName.trim() || undefined)
+      const res = await client.addWorkspace(target, localDisplayName.trim() || undefined, additionalFolders)
       finishCreation(res, target)
     } catch (e) {
       setError(e instanceof Error ? e.message : "添加本地工作区失败")
@@ -565,6 +599,27 @@ export const CreateWorkspaceModal: React.FC<CreateWorkspaceModalProps> = ({
                   onToggleManualBrowser={handleToggleManualBrowser}
                   pathInput={pathInput}
                   onPathInputChange={setPathInput}
+                  additionalFolders={additionalFolders}
+                  onPickNativeAddFolder={() => void handlePickNativeAddFolder()}
+                  onAddManualFolderPath={(raw) => {
+                    const primary = pathInput.trim() || browseData?.currentPath || ""
+                    if (!primary) setPathInput(raw)
+                    else setAdditionalFolders((prev) => addAdditionalFolder(primary, prev, raw, false))
+                  }}
+                  onRemovePrimaryFolder={() => {
+                    const next = removePrimaryFolder(pathInput.trim() || browseData?.currentPath || "", additionalFolders)
+                    if (next) {
+                      setPathInput(next.primaryPath)
+                      setAdditionalFolders(next.additionalFolders)
+                    }
+                  }}
+                  onRemoveAdditionalFolder={(p) => setAdditionalFolders((prev) => removeAdditionalFolder(prev, p))}
+                  onToggleAdditionalWritable={(p) => setAdditionalFolders((prev) => toggleAdditionalFolderWritable(prev, p))}
+                  onPromotePrimaryFolder={(p) => {
+                    const next = promoteFolderToPrimary(pathInput.trim() || browseData?.currentPath || "", additionalFolders, p)
+                    setPathInput(next.primaryPath)
+                    setAdditionalFolders(next.additionalFolders)
+                  }}
                   localDisplayName={localDisplayName}
                   onLocalDisplayNameChange={setLocalDisplayName}
                   pickingNative={pickingNative}

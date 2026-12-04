@@ -630,19 +630,27 @@ public class Ai4jHttpDaemonServer implements Closeable {
                 ObjectNode addBody = parseJsonBody(req.body);
                 String rawWsPath = addBody == null ? null : CliJson.getString(addBody, "path");
                 String customName = addBody == null ? null : CliJson.getString(addBody, "name");
-                if (rawWsPath == null || rawWsPath.trim().isEmpty()) {
-                    writeJsonError(rawOut, 400, "Bad Request", "Workspace path is required", requestOrigin);
-                    return;
-                }
+                if (rawWsPath == null || rawWsPath.trim().isEmpty()) { writeJsonError(rawOut, 400, "Bad Request", "Workspace path is required", requestOrigin); return; }
                 Path dir = Paths.get(rawWsPath.trim()).toAbsolutePath().normalize();
-                if (!Files.isDirectory(dir)) {
-                    writeJsonError(rawOut, 400, "Bad Request", "Directory does not exist: " + dir, requestOrigin);
-                    return;
-                }
-                WorkspaceProvisioningService.WorkspaceRecord rec = workspaceProvisioner.registerLocal(dir, customName);
-                getOrCreateWorkspaceService(dir.toString());
+                if (!Files.isDirectory(dir)) { writeJsonError(rawOut, 400, "Bad Request", "Directory does not exist: " + dir, requestOrigin); return; }
+                List<WorkspaceFolderSupport.FolderEntry> extra = WorkspaceFolderSupport.parseFolders(addBody.get("additionalFolders"), dir, true);
+                WorkspaceProvisioningService.WorkspaceRecord rec = workspaceProvisioner.registerLocal(dir, customName, extra);
+                TuiBridgeService wsSvc = getOrCreateWorkspaceService(dir.toString());
+                wsSvc.updateWorkspaceFolders(rec.name, WorkspaceFolderSupport.toCodingFolders(rec.additionalFolders));
                 Map<String, Object> out = buildWorkspacesPayload();
                 out.put("workspace", rec.toMap());
+                writeJsonResponse(rawOut, 200, "OK", out, requestOrigin);
+                return;
+            }
+            if ("POST".equalsIgnoreCase(req.method) && "/workspaces/update".equals(req.path)) {
+                WorkspaceFolderSupport.UpdateOutcome upd = WorkspaceFolderSupport.updateWorkspace(
+                        parseJsonBody(req.body), workspaceProvisioner, workspaces, this.defaultWorkspace, resolveBuiltinDefaultWorkspace());
+                if (upd.hasError()) { writeJsonError(rawOut, upd.errorStatus, upd.errorReason, upd.errorMessage, requestOrigin); return; }
+                if (upd.replacementDefaultWorkspace != null) this.defaultWorkspace = upd.replacementDefaultWorkspace;
+                if (upd.staleService != null) upd.staleService.close();
+                getOrCreateWorkspaceService(upd.updatedRecord.path).updateWorkspaceFolders(upd.updatedRecord.name, upd.codingFolders);
+                Map<String, Object> out = buildWorkspacesPayload();
+                out.put("workspace", upd.updatedRecord.toMap());
                 writeJsonResponse(rawOut, 200, "OK", out, requestOrigin);
                 return;
             }
@@ -651,16 +659,9 @@ public class Ai4jHttpDaemonServer implements Closeable {
                 String rawWsPath = rmBody == null ? null : CliJson.getString(rmBody, "path");
                 DaemonWorkspaceSupport.RemoveOutcome outcome = DaemonWorkspaceSupport.removeWorkspace(
                         rawWsPath, workspaces, workspaceProvisioner, this.defaultWorkspace, resolveBuiltinDefaultWorkspace());
-                if (outcome.hasError()) {
-                    writeJsonError(rawOut, outcome.errorStatus, outcome.errorReason, outcome.errorMessage, requestOrigin);
-                    return;
-                }
-                if (outcome.replacementDefaultWorkspace != null) {
-                    this.defaultWorkspace = outcome.replacementDefaultWorkspace;
-                }
-                if (outcome.removedService != null) {
-                    outcome.removedService.close();
-                }
+                if (outcome.hasError()) { writeJsonError(rawOut, outcome.errorStatus, outcome.errorReason, outcome.errorMessage, requestOrigin); return; }
+                if (outcome.replacementDefaultWorkspace != null) this.defaultWorkspace = outcome.replacementDefaultWorkspace;
+                if (outcome.removedService != null) outcome.removedService.close();
                 writeJsonResponse(rawOut, 200, "OK", buildWorkspacesPayload(), requestOrigin);
                 return;
             }
@@ -866,10 +867,8 @@ public class Ai4jHttpDaemonServer implements Closeable {
         }
         if ("GET".equals(method) && "/files/tree".equals(path)) {
             ObjectNode params = CliJson.newObject();
-            String dir = req.query.get("dir");
-            if (dir != null) {
-                params.put("dir", dir);
-            }
+            if (req.query.get("dir") != null) params.put("dir", req.query.get("dir"));
+            if (req.query.get("root") != null) params.put("root", req.query.get("root"));
             writeJsonResponse(out, 200, "OK", service.handleRequest("files.tree", params), origin);
             return;
         }
@@ -1521,6 +1520,8 @@ public class Ai4jHttpDaemonServer implements Closeable {
             created.close();
             return race;
         }
+        WorkspaceProvisioningService.WorkspaceRecord savedRec = workspaceProvisioner.getRecord(normalized.toString());
+        if (savedRec != null) { created.updateWorkspaceFolders(savedRec.name, WorkspaceFolderSupport.toCodingFolders(savedRec.additionalFolders)); }
         created.warmUpAsync();
         return created;
     }

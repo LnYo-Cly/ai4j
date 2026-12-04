@@ -126,17 +126,39 @@ final class WorkspaceProvisioningService {
     }
 
     WorkspaceRecord registerLocal(Path dir, String customName) {
+        return registerLocal(dir, customName, null);
+    }
+
+    WorkspaceRecord registerLocal(Path dir, String customName, List<WorkspaceFolderSupport.FolderEntry> additionalFolders) {
         Path normalized = dir.toAbsolutePath().normalize();
-        String key = normalized.toString();
         long now = System.currentTimeMillis();
         WorkspaceRecord rec = new WorkspaceRecord();
-        rec.path = key;
+        rec.path = normalized.toString();
         rec.name = trimToNull(customName) != null ? customName.trim() : folderDisplayName(normalized);
-        rec.kind = KIND_PROJECT;
-        rec.sourceType = SOURCE_LOCAL;
-        rec.createdAt = now;
-        rec.lastOpenedAt = now;
+        rec.kind = KIND_PROJECT; rec.sourceType = SOURCE_LOCAL; rec.createdAt = now; rec.lastOpenedAt = now;
+        rec.additionalFolders = WorkspaceFolderSupport.copyEntries(additionalFolders);
         return putRecord(rec);
+    }
+
+    WorkspaceRecord updateWorkspace(Path currentDir, Path nextPrimaryDir, String customName, List<WorkspaceFolderSupport.FolderEntry> folders) {
+        String oldKey = canonicalKey(currentDir.toString());
+        Path normalizedNext = nextPrimaryDir.toAbsolutePath().normalize();
+        String newKey = canonicalKey(normalizedNext.toString());
+        long now = System.currentTimeMillis();
+        synchronized (lock) {
+            WorkspaceRecord existing = records.get(oldKey);
+            if (existing == null) existing = records.get(newKey);
+            WorkspaceRecord rec = existing == null ? new WorkspaceRecord() : existing.copy();
+            rec.path = normalizedNext.toString();
+            rec.name = trimToNull(customName) != null ? customName.trim() : (trimToNull(rec.name) != null ? rec.name : folderDisplayName(normalizedNext));
+            if (rec.kind == null) rec.kind = KIND_PROJECT; if (rec.sourceType == null) rec.sourceType = SOURCE_LOCAL;
+            if (rec.createdAt <= 0L) rec.createdAt = now; rec.lastOpenedAt = now;
+            rec.additionalFolders = WorkspaceFolderSupport.copyEntries(folders);
+            if (oldKey != null && !oldKey.equals(newKey)) records.remove(oldKey);
+            records.put(newKey, rec);
+            saveRegistryLocked();
+            return rec.copy();
+        }
     }
 
     /**
@@ -1534,36 +1556,23 @@ final class WorkspaceProvisioningService {
     // =========================================================================
 
     static final class WorkspaceRecord {
-        String path;
-        String name;
-        String kind;
-        String sourceType;
-        String sourceUrl;
-        String branch;
-        int fileCount;
-        long createdAt;
-        long lastOpenedAt;
-        SshConfig ssh;
+        String path; String name; String kind; String sourceType; String sourceUrl; String branch;
+        int fileCount; long createdAt; long lastOpenedAt; SshConfig ssh;
+        List<WorkspaceFolderSupport.FolderEntry> additionalFolders = new ArrayList<WorkspaceFolderSupport.FolderEntry>();
 
         WorkspaceRecord copy() {
             WorkspaceRecord c = new WorkspaceRecord();
-            c.path = this.path;
-            c.name = this.name;
-            c.kind = this.kind;
-            c.sourceType = this.sourceType;
-            c.sourceUrl = this.sourceUrl;
-            c.branch = this.branch;
-            c.fileCount = this.fileCount;
-            c.createdAt = this.createdAt;
-            c.lastOpenedAt = this.lastOpenedAt;
+            c.path = this.path; c.name = this.name; c.kind = this.kind; c.sourceType = this.sourceType;
+            c.sourceUrl = this.sourceUrl; c.branch = this.branch; c.fileCount = this.fileCount;
+            c.createdAt = this.createdAt; c.lastOpenedAt = this.lastOpenedAt;
             c.ssh = this.ssh == null ? null : this.ssh.copy();
+            c.additionalFolders = WorkspaceFolderSupport.copyEntries(this.additionalFolders);
             return c;
         }
 
         Map<String, Object> toMap() {
             Map<String, Object> m = new LinkedHashMap<String, Object>();
-            m.put("path", path);
-            m.put("name", name);
+            m.put("path", path); m.put("name", name);
             m.put("kind", kind == null ? KIND_PROJECT : kind);
             m.put("sourceType", sourceType == null ? SOURCE_LOCAL : sourceType);
             if (sourceUrl != null) m.put("sourceUrl", sourceUrl);
@@ -1572,6 +1581,9 @@ final class WorkspaceProvisioningService {
             if (createdAt > 0L) m.put("createdAt", Long.valueOf(createdAt));
             if (lastOpenedAt > 0L) m.put("lastOpenedAt", Long.valueOf(lastOpenedAt));
             if (ssh != null) m.put("ssh", ssh.toMap());
+            if (additionalFolders != null && !additionalFolders.isEmpty()) {
+                m.put("additionalFolders", WorkspaceFolderSupport.toMapList(additionalFolders));
+            }
             return m;
         }
 
@@ -1589,42 +1601,27 @@ final class WorkspaceProvisioningService {
             r.createdAt = obj.has("createdAt") ? obj.get("createdAt").asLong(0L) : 0L;
             r.lastOpenedAt = obj.has("lastOpenedAt") ? obj.get("lastOpenedAt").asLong(0L) : 0L;
             JsonNode sshNode = obj.get("ssh");
-            if (sshNode != null && sshNode.isObject()) {
-                r.ssh = SshConfig.fromJson((ObjectNode) sshNode);
-            }
+            if (sshNode != null && sshNode.isObject()) r.ssh = SshConfig.fromJson((ObjectNode) sshNode);
+            r.additionalFolders = WorkspaceFolderSupport.parseFolders(obj.get("additionalFolders"), Paths.get(r.path), false);
             return r;
         }
     }
 
     static final class SshConfig {
-        String host;
-        int port = 22;
-        String username;
-        String remotePath = "~";
-        String authType = "key";
-        String identityFile;
-        boolean passwordSaved;
-        transient String password;
+        String host; int port = 22; String username; String remotePath = "~"; String authType = "key";
+        String identityFile; boolean passwordSaved; transient String password;
 
         SshConfig copy() {
             SshConfig c = new SshConfig();
-            c.host = this.host;
-            c.port = this.port;
-            c.username = this.username;
-            c.remotePath = this.remotePath;
-            c.authType = this.authType;
-            c.identityFile = this.identityFile;
-            c.passwordSaved = this.passwordSaved;
+            c.host = this.host; c.port = this.port; c.username = this.username; c.remotePath = this.remotePath;
+            c.authType = this.authType; c.identityFile = this.identityFile; c.passwordSaved = this.passwordSaved;
             return c;
         }
 
         Map<String, Object> toMap() {
             Map<String, Object> m = new LinkedHashMap<String, Object>();
-            m.put("host", host);
-            m.put("port", Integer.valueOf(port));
-            m.put("username", username);
-            m.put("remotePath", remotePath);
-            m.put("authType", authType);
+            m.put("host", host); m.put("port", Integer.valueOf(port)); m.put("username", username);
+            m.put("remotePath", remotePath); m.put("authType", authType);
             if (identityFile != null) m.put("identityFile", identityFile);
             if (passwordSaved) m.put("passwordSaved", Boolean.TRUE);
             return m;
