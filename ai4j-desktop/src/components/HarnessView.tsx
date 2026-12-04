@@ -7,6 +7,7 @@ import {
   ChevronDown,
   Cpu,
   Folder,
+  Globe,
   Kanban,
   Languages,
   LayoutGrid,
@@ -25,6 +26,7 @@ import { useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { DesktopDaemonClient } from "@/api/client"
 import { AcpPresetPicker } from "@/components/control-plane/AcpPresetPicker"
+import { CenterOpsPanel } from "@/components/control-plane/CenterOpsPanel"
 import {
   HarnessApprovalsTab,
   HarnessLedgerTab,
@@ -246,6 +248,7 @@ export function HarnessView({
         label: t("harness.groups.workspace"),
         items: [
           { id: "overview", label: t("harness.nav.overview.title"), icon: LayoutGrid },
+          { id: "center", label: t("harness.nav.center.title"), icon: Globe },
           { id: "work", label: t("harness.nav.work.title"), icon: Kanban, count: overview?.tasks?.length ?? 0 },
           {
             id: "live",
@@ -359,7 +362,7 @@ export function HarnessView({
 
   const pageTitle = t(`harness.nav.${nav}.title`)
   const pageSubtitle = t(`harness.nav.${nav}.subtitle`)
-  const showSkeleton = loading && !overview
+  const showSkeleton = loading && !overview && nav !== "center"
 
   return (
     <div className="flex h-full min-h-0 w-full overflow-hidden bg-[#FAFAFB] dark:bg-[#0B0B0D]">
@@ -648,6 +651,7 @@ export function HarnessView({
         ) : (
           <>
             {nav === "overview" && <HarnessOverviewTab ctx={subCtx} />}
+            {nav === "center" && <CenterOpsPanel onToast={onToast} />}
             {nav === "work" && (
               <HarnessWorkBoardTab
                 ctx={subCtx}

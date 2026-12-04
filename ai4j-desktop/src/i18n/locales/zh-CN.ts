@@ -1,3 +1,4 @@
+import { centerZh } from "./viewsCenter"
 import { dockTrajectoryZh } from "./viewsDockTrajectory"
 import { pluginsStatsZh } from "./viewsPluginsStats"
 import { settingsModelsZh } from "./viewsSettingsModels"
@@ -294,6 +295,7 @@ export const zhCN = {
     },
     nav: {
       overview: { title: "总览", subtitle: "项目进展、待审事项与工作流概览" },
+      center: { title: "中心控制面", subtitle: "强多租户游标分页台账、SSE 实时流、统一登录壳与多机运维" },
       work: { title: "工作与看板", subtitle: "追踪任务进度、关联工作流与任务文档" },
       live: { title: "现场与编排", subtitle: "查看编排拓扑、实时会话步进与文件改动" },
       approvals: { title: "审批与签核", subtitle: "集中处理提问、决策草案与任务验收" },
@@ -827,10 +829,6 @@ export const zhCN = {
     saving: "保存中…",
     countSummary: "共 {{count}} 条记忆",
   },
-  palette: {
-    placeholder: "搜索命令、页面、会话或切换语言 / 主题…",
-    switchLanguage: "切换显示语言 (中文 / English)",
-  },
   mobile: {
     openMenu: "打开导航菜单",
     closeMenu: "关闭导航菜单",
@@ -851,6 +849,7 @@ export const zhCN = {
     twoStepConfirm: "确认执行",
     twoStepCancel: "返回取消",
   },
+  ...centerZh,
   ...settingsModelsZh,
   ...pluginsStatsZh,
   ...dockTrajectoryZh,

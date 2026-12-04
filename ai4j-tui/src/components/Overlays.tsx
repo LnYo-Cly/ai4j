@@ -267,6 +267,7 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: "Ctrl+H / Ctrl+G", label: "Harness Owner Governance overlay" },
       { keys: "Ctrl+Y", label: "Trajectory & Context-Delta inspector" },
       { keys: "Ctrl+K", label: "Connect / configure Model Provider" },
+      { keys: "/kb", label: "Knowledge Base dual-pane modal & /kb commands" },
       { keys: "Ctrl+B / Ctrl+T", label: "Toggle Sidebar · Cycle Theme" },
       { keys: "Ctrl+/", label: "Open this Keyboard Shortcuts modal (/shortcuts)" },
     ],
@@ -275,7 +276,7 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
     title: "Editing & Context",
     rows: [
       { keys: "Tab / Shift+Tab", label: "Cycle Agent Preset (forward / reverse)" },
-      { keys: "/cmd · @file", label: "Slash command & workspace file autocomplete" },
+      { keys: "/cmd · @file · #kb", label: "Slash command, file, and #knowledge autocomplete" },
       { keys: "↑ / ↓", label: "Navigate prompt history (single-line draft)" },
       { keys: "Shift+Enter", label: "Insert multiline newline" },
       { keys: "Esc Esc", label: "Open Rewind / Fork checkpoint picker (empty composer)" },
