@@ -16,6 +16,7 @@ import io.github.lnyocly.ai4j.cli.command.CodeCommandOptions;
 import io.github.lnyocly.ai4j.cli.session.DefaultCodingSessionManager;
 import io.github.lnyocly.ai4j.cli.session.InMemoryCodingSessionStore;
 import io.github.lnyocly.ai4j.cli.session.InMemorySessionEventStore;
+import io.github.lnyocly.ai4j.cli.session.StoredCodingSession;
 import io.github.lnyocly.ai4j.coding.CodingAgent;
 import io.github.lnyocly.ai4j.coding.CodingAgentOptions;
 import io.github.lnyocly.ai4j.coding.CodingAgents;
@@ -43,6 +44,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 public class HeadlessCodingSessionRuntimeTest {
 
@@ -131,7 +133,58 @@ public class HeadlessCodingSessionRuntimeTest {
         }
     }
 
+    @Test
+    public void shouldPersistSessionWhenTurnFailsWithUncancelledException() throws Exception {
+        InMemoryCodingSessionStore sessionStore = new InMemoryCodingSessionStore(Paths.get("(memory-sessions)"));
+        DefaultCodingSessionManager sessionManager = new DefaultCodingSessionManager(
+                sessionStore,
+                new InMemorySessionEventStore()
+        );
+        CodeCommandOptions options = testOptions(true);
+        HeadlessCodingSessionRuntime runtime = new HeadlessCodingSessionRuntime(options, sessionManager);
+        CollectingObserver observer = new CollectingObserver();
+
+        AgentModelClient failingAfterToolClient = new AgentModelClient() {
+            private int calls = 0;
+
+            @Override
+            public AgentModelResult create(AgentPrompt prompt) {
+                if (calls++ == 0) {
+                    return toolCallResult(STUB_TOOL, "call-before-error");
+                }
+                throw new IllegalStateException("simulated runtime failure after tool step");
+            }
+
+            @Override
+            public AgentModelResult createStream(AgentPrompt prompt, AgentModelStreamListener listener) {
+                return create(prompt);
+            }
+        };
+
+        try (ManagedCodingSession session = managedSession(newAgent(failingAfterToolClient, okToolExecutor()), options)) {
+            try {
+                runtime.runPrompt(session, "Run tool then fail.", null, observer);
+                fail("Expected turn failure to be rethrown");
+            } catch (IllegalStateException expected) {
+                assertTrue(expected.getMessage().contains("simulated runtime failure"));
+            }
+
+            StoredCodingSession persisted = sessionStore.load(session.getSessionId());
+            assertNotNull("Session must be persisted even when turn throws an exception", persisted);
+            assertTrue("Persisted session should retain progress from completed steps",
+                    persisted.getMemoryItemCount() > 0);
+            List<SessionEvent> events = sessionManager.listEvents(session.getSessionId(), null, null);
+            assertTrue(hasEvent(events, SessionEventType.ERROR));
+            assertEquals(1, observer.errorMessages.size());
+            assertTrue(observer.errorMessages.get(0).contains("simulated runtime failure"));
+        }
+    }
+
     private CodeCommandOptions testOptions() {
+        return testOptions(false);
+    }
+
+    private CodeCommandOptions testOptions(boolean autoSaveSession) {
         return new CodeCommandOptions(
                 false,
                 CliUiMode.CLI,
@@ -158,7 +211,7 @@ public class HeadlessCodingSessionRuntimeTest {
                 null,
                 ApprovalMode.AUTO,
                 true,
-                false,
+                autoSaveSession,
                 false,
                 128000,
                 16384,
@@ -188,7 +241,7 @@ public class HeadlessCodingSessionRuntimeTest {
         );
     }
 
-    private CodingAgent newAgent(InspectableQueueModelClient modelClient, ToolExecutor toolExecutor) throws Exception {
+    private CodingAgent newAgent(AgentModelClient modelClient, ToolExecutor toolExecutor) throws Exception {
         Path workspaceRoot = temporaryFolder.newFolder("headless-agent-workspace").toPath();
         WorkspaceContext workspaceContext = WorkspaceContext.builder()
                 .rootPath(workspaceRoot.toString())
@@ -268,11 +321,19 @@ public class HeadlessCodingSessionRuntimeTest {
     private static final class CollectingObserver extends HeadlessTurnObserver.Adapter {
 
         private final List<SessionEvent> sessionEvents = new ArrayList<SessionEvent>();
+        private final List<String> errorMessages = new ArrayList<String>();
 
         @Override
         public void onSessionEvent(ManagedCodingSession session, SessionEvent event) {
             if (event != null) {
                 sessionEvents.add(event);
+            }
+        }
+
+        @Override
+        public void onTurnError(ManagedCodingSession session, String turnId, Integer step, String message) {
+            if (message != null) {
+                errorMessages.add(message);
             }
         }
     }

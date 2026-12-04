@@ -29,6 +29,8 @@ public class AgentRuntimeGuardrailsTest {
     @Test
     public void agentOptions_defaults() {
         AgentOptions opts = AgentOptions.builder().build();
+        Assert.assertEquals(0, AgentOptions.DEFAULT_MAX_STEPS);
+        Assert.assertEquals(0L, AgentOptions.DEFAULT_WALL_CLOCK_TIMEOUT_MS);
         Assert.assertEquals(AgentOptions.DEFAULT_MAX_STEPS, opts.getMaxSteps());
         Assert.assertEquals(AgentOptions.DEFAULT_WALL_CLOCK_TIMEOUT_MS, opts.getWallClockTimeoutMillis());
         Assert.assertEquals(AgentOptions.UNLIMITED_TOKEN_BUDGET, opts.getMaxTokenBudget());
@@ -176,6 +178,174 @@ public class AgentRuntimeGuardrailsTest {
         Assert.assertEquals(3, result.getSteps().intValue());
         Assert.assertEquals(3, executor.count);
         Assert.assertEquals(AgentExecutionStatus.CONTINUATION_REQUIRED, result.getExecutionStatus());
+    }
+
+    @Test
+    public void nestedSameThreadRun_preservesOuterCancelRegistration() throws Exception {
+        final ReActRuntime sharedRuntime = new ReActRuntime();
+        final CountDownLatch nestedFinishedAndOuterResumed = new CountDownLatch(1);
+        final CountDownLatch allowOuterContinue = new CountDownLatch(1);
+        final AtomicReference<Throwable> errorRef = new AtomicReference<Throwable>();
+
+        AgentModelClient outerClient = new AgentModelClient() {
+            private int step = 0;
+
+            @Override
+            public AgentModelResult create(AgentPrompt prompt) {
+                if (step++ == 0) {
+                    return AgentModelResult.builder()
+                            .toolCalls(Arrays.asList(AgentToolCall.builder()
+                                    .callId("call_delegate")
+                                    .name("delegate")
+                                    .arguments("{}")
+                                    .type("function_call")
+                                    .build()))
+                            .memoryItems(new ArrayList<Object>())
+                            .build();
+                }
+                nestedFinishedAndOuterResumed.countDown();
+                try {
+                    allowOuterContinue.await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+                return AgentModelResult.builder()
+                        .outputText("should-not-complete")
+                        .toolCalls(new ArrayList<AgentToolCall>())
+                        .memoryItems(new ArrayList<Object>())
+                        .build();
+            }
+
+            @Override
+            public AgentModelResult createStream(AgentPrompt prompt, AgentModelStreamListener listener) {
+                return create(prompt);
+            }
+        };
+
+        ToolExecutor nestedExecutor = new ToolExecutor() {
+            @Override
+            public String execute(AgentToolCall call) throws Exception {
+                AgentContext childContext = AgentContext.builder()
+                        .modelClient(new FiniteToolCallClient(0))
+                        .toolExecutor(new CountingToolExecutor())
+                        .memory(new InMemoryAgentMemory())
+                        .options(AgentOptions.builder().build())
+                        .model("test-model")
+                        .build();
+                AgentResult childResult = sharedRuntime.run(childContext, AgentRequest.builder().input("child").build());
+                return childResult.getOutputText();
+            }
+        };
+
+        final AgentContext outerContext = AgentContext.builder()
+                .modelClient(outerClient)
+                .toolExecutor(nestedExecutor)
+                .memory(new InMemoryAgentMemory())
+                .options(AgentOptions.builder().build())
+                .model("test-model")
+                .build();
+
+        Thread agentThread = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    sharedRuntime.run(outerContext, AgentRequest.builder().input("outer").build());
+                } catch (Throwable t) {
+                    errorRef.set(t);
+                }
+            }
+        });
+        agentThread.setDaemon(true);
+        agentThread.start();
+
+        Assert.assertTrue("Outer run should resume after nested run",
+                nestedFinishedAndOuterResumed.await(5, TimeUnit.SECONDS));
+        sharedRuntime.cancel();
+        allowOuterContinue.countDown();
+        agentThread.join(5000);
+
+        Throwable error = errorRef.get();
+        Assert.assertNotNull("Expected outer run to remain cancellable after nested run", error);
+        Assert.assertTrue("Expected InterruptedException, got: " + error.getClass().getName(),
+                error instanceof InterruptedException);
+    }
+
+    @Test
+    public void nestedSameThreadRun_preservesCancelFlagWhenInnerSwallowsInterrupt() throws Exception {
+        final ReActRuntime sharedRuntime = new ReActRuntime();
+        final CountDownLatch insideChild = new CountDownLatch(1);
+        final AtomicReference<Throwable> errorRef = new AtomicReference<Throwable>();
+
+        ToolExecutor nestedSwallowingExecutor = new ToolExecutor() {
+            @Override
+            public String execute(AgentToolCall call) {
+                AgentModelClient blockingChildClient = new AgentModelClient() {
+                    @Override
+                    public AgentModelResult create(AgentPrompt prompt) {
+                        insideChild.countDown();
+                        try {
+                            Thread.sleep(5000L);
+                        } catch (InterruptedException ignored) {
+                            // Deliberately clear interrupt status to mirror a delegate wrapper
+                            // that catches child InterruptedException and returns a failed payload.
+                        }
+                        return AgentModelResult.builder()
+                                .outputText("child-swallowed-cancel")
+                                .toolCalls(new ArrayList<AgentToolCall>())
+                                .memoryItems(new ArrayList<Object>())
+                                .build();
+                    }
+
+                    @Override
+                    public AgentModelResult createStream(AgentPrompt prompt, AgentModelStreamListener listener) {
+                        return create(prompt);
+                    }
+                };
+                AgentContext childContext = AgentContext.builder()
+                        .modelClient(blockingChildClient)
+                        .toolExecutor(new CountingToolExecutor())
+                        .memory(new InMemoryAgentMemory())
+                        .options(AgentOptions.builder().build())
+                        .model("test-model")
+                        .build();
+                try {
+                    sharedRuntime.run(childContext, AgentRequest.builder().input("child").build());
+                } catch (Exception ignored) {
+                    // Simulate DefaultCodingRuntime.runTask() catching child exception and returning JSON
+                }
+                return "{\"status\":\"failed\"}";
+            }
+        };
+
+        final AgentContext outerContext = AgentContext.builder()
+                .modelClient(new LoopingToolCallClient())
+                .toolExecutor(nestedSwallowingExecutor)
+                .memory(new InMemoryAgentMemory())
+                .options(AgentOptions.builder().build())
+                .model("test-model")
+                .build();
+
+        Thread agentThread = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    sharedRuntime.run(outerContext, AgentRequest.builder().input("outer").build());
+                } catch (Throwable t) {
+                    errorRef.set(t);
+                }
+            }
+        });
+        agentThread.setDaemon(true);
+        agentThread.start();
+
+        Assert.assertTrue("Child run should start", insideChild.await(5, TimeUnit.SECONDS));
+        sharedRuntime.cancel();
+        agentThread.join(5000);
+
+        Throwable error = errorRef.get();
+        Assert.assertNotNull("Expected outer run to abort on preserved cancel flag", error);
+        Assert.assertTrue("Expected InterruptedException, got: " + error.getClass().getName(),
+                error instanceof InterruptedException);
     }
 
     // ---- helpers ----
