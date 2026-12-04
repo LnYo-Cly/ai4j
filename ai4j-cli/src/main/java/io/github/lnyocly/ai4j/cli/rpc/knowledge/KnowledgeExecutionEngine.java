@@ -143,9 +143,22 @@ public final class KnowledgeExecutionEngine {
                                                  String embeddingModel,
                                                  IRerankService rerankService,
                                                  String rerankModel) throws Exception {
+        return searchLocalDataset(stores, dataset, effectiveProfile, req,
+                embeddingService, embeddingModel, rerankService, rerankModel, null);
+    }
+
+    public LocalSearchOutcome searchLocalDataset(KnowledgeStorageContext.ScopeStores stores,
+                                                 KnowledgeDatasetModels.DatasetRecord dataset,
+                                                 RagPipelineProfile effectiveProfile,
+                                                 KnowledgeDatasetModels.SearchRequest req,
+                                                 IEmbeddingService embeddingService,
+                                                 String embeddingModel,
+                                                 IRerankService rerankService,
+                                                 String rerankModel,
+                                                 RagQueryPlanner queryPlanner) throws Exception {
         RagPipelineProfile profile = effectiveProfile == null ? RagPipelineProfile.autoRouting() : effectiveProfile;
         LocalRagRuntime runtime = buildLocalRagRuntime(
-                stores, dataset.id, profile, embeddingService, embeddingModel, rerankService, rerankModel, null);
+                stores, dataset.id, profile, embeddingService, embeddingModel, rerankService, rerankModel, queryPlanner);
 
         int topK = req.topK != null && req.topK.intValue() > 0
                 ? req.topK.intValue()
@@ -168,7 +181,7 @@ public final class KnowledgeExecutionEngine {
                 .includeTrace(!Boolean.FALSE.equals(req.includeTrace))
                 .build();
 
-        RagResult result = runtime.ragService.search(ragQuery);
+        RagResult result = applyAutoAbstainIfNeeded(runtime.ragService.search(ragQuery), profile);
         if ((runtime.degradedNotice != null || !runtime.extraDegraded.isEmpty()) && result != null && result.getTrace() != null) {
             List<String> degraded = new ArrayList<String>(
                     result.getTrace().getDegradedSources() == null
@@ -185,6 +198,24 @@ public final class KnowledgeExecutionEngine {
             result.getTrace().setDegradedSources(degraded);
         }
         return new LocalSearchOutcome(result, runtime.degradedToLexical);
+    }
+
+    static RagResult applyAutoAbstainIfNeeded(RagResult result, RagPipelineProfile profile) {
+        if (result == null || profile == null || !Boolean.TRUE.equals(profile.getAutoAbstain())
+                || result.getConfidenceStatus() != RagConfidenceStatus.LOW_CONFIDENCE) {
+            return result;
+        }
+        return RagResult.builder()
+                .query(result.getQuery())
+                .hits(Collections.<RagHit>emptyList())
+                .context("")
+                .citations(Collections.<RagCitation>emptyList())
+                .sources(Collections.<RagCitation>emptyList())
+                .mediaRefs(Collections.<RagMediaRef>emptyList())
+                .confidenceStatus(result.getConfidenceStatus())
+                .candidateEntities(result.getCandidateEntities())
+                .trace(result.getTrace())
+                .build();
     }
 
     LocalRagRuntime buildLocalRagRuntime(KnowledgeStorageContext.ScopeStores stores,

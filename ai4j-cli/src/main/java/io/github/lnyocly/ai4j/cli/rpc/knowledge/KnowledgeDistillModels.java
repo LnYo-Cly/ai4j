@@ -93,7 +93,7 @@ public final class KnowledgeDistillModels {
         public String matchedKnowledgeLayer;
         public String matchedSnippet;
         public String conflictReason;
-        public boolean selected = true;
+        public Boolean selected = Boolean.TRUE;
     }
 
     @Getter
@@ -144,6 +144,7 @@ public final class KnowledgeDistillModels {
     public static class DistillCommitResponse {
         public String datasetId;
         public int committedCount;
+        public int skippedCount;
         public List<CommittedDocument> documents = new ArrayList<CommittedDocument>();
     }
 }

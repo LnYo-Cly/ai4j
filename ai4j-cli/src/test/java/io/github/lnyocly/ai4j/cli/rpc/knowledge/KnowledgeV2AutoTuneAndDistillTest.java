@@ -299,6 +299,8 @@ public class KnowledgeV2AutoTuneAndDistillTest {
                         sawCancelledEvent.set(true);
                     }
                     if (progressCount.incrementAndGet() == 2 && activeRunId.get() != null) {
+                        assertFalse("Cancel with mismatched datasetId must not cancel active run",
+                                kb.getAutoTuneService().cancel("wrong-dataset-id", activeRunId.get()));
                         assertTrue(kb.getAutoTuneService().cancel(dsId, activeRunId.get()));
                     }
                 }, new AtomicBoolean(false));
@@ -391,16 +393,16 @@ public class KnowledgeV2AutoTuneAndDistillTest {
             assertEquals("doc-official-sla", conflictCand.matchedDocumentId);
             assertEquals(KnowledgeLayer.OFFICIAL_DOC.name(), conflictCand.matchedKnowledgeLayer);
             assertNotNull(conflictCand.matchedSnippet);
-            assertFalse("Conflicting candidate should default to unselected", conflictCand.selected);
+            assertEquals("Conflicting candidate should default to unselected", Boolean.FALSE, conflictCand.selected);
 
             assertNotNull(dupCand);
             assertEquals(KnowledgeDistillModels.ConflictStatus.DUPLICATE, dupCand.conflictStatus);
             assertEquals("distill-existing-maven", dupCand.matchedDocumentId);
-            assertFalse("Duplicate candidate should default to unselected", dupCand.selected);
+            assertEquals("Duplicate candidate should default to unselected", Boolean.FALSE, dupCand.selected);
 
             assertNotNull(freshCand);
             assertEquals(KnowledgeDistillModels.ConflictStatus.NONE, freshCand.conflictStatus);
-            assertTrue("Fresh non-conflicting candidate should default to selected", freshCand.selected);
+            assertEquals("Fresh non-conflicting candidate should default to selected", Boolean.TRUE, freshCand.selected);
 
             // Commit ONLY user-approved & edited freshCand (skipping duplicate and conflict)
             freshCand.title = "SpotBugs UTF-8 Encoding Fix";

@@ -1,9 +1,6 @@
 package io.github.lnyocly.ai4j.cli.rpc.knowledge;
 
 import io.github.lnyocly.ai4j.rag.ModelClientRagJudge;
-import io.github.lnyocly.ai4j.rag.ModelClientRagQueryPlanner;
-import io.github.lnyocly.ai4j.rag.RagConfidenceStatus;
-import io.github.lnyocly.ai4j.rag.RagHit;
 import io.github.lnyocly.ai4j.rag.RagJudge;
 import io.github.lnyocly.ai4j.rag.RagPipelineProfile;
 import io.github.lnyocly.ai4j.rag.RagQuery;
@@ -52,7 +49,7 @@ public final class KnowledgeAutoTuneService {
 
     private final KnowledgeBaseService knowledgeService;
     private final KnowledgeEvalDatasetStore evalDatasetStore;
-    private final ConcurrentMap<String, AtomicBoolean> activeRuns = new ConcurrentHashMap<String, AtomicBoolean>();
+    private final ConcurrentMap<String, ActiveRun> activeRuns = new ConcurrentHashMap<String, ActiveRun>();
 
     public KnowledgeAutoTuneService(KnowledgeBaseService knowledgeService,
                                     KnowledgeEvalDatasetStore evalDatasetStore) {
@@ -71,14 +68,14 @@ public final class KnowledgeAutoTuneService {
     }
 
     public boolean cancel(String datasetId, String runId) {
-        if (isBlank(runId)) {
+        if (isBlank(datasetId) || isBlank(runId)) {
             return false;
         }
-        AtomicBoolean flag = activeRuns.get(runId.trim());
-        if (flag == null) {
+        ActiveRun active = activeRuns.get(runId.trim());
+        if (active == null || !datasetId.trim().equals(active.datasetId)) {
             return false;
         }
-        flag.set(true);
+        active.cancelled.set(true);
         return true;
     }
 
@@ -190,8 +187,9 @@ public final class KnowledgeAutoTuneService {
         KnowledgeAutoTuneModels.TuneMode mode = req.mode == null ? KnowledgeAutoTuneModels.TuneMode.FAST_RETRIEVAL : req.mode;
 
         String runId = "tune-" + UUID.randomUUID().toString().substring(0, 8);
-        AtomicBoolean runCancelled = new AtomicBoolean(false);
-        activeRuns.put(runId, runCancelled);
+        ActiveRun activeRun = new ActiveRun(ds.id);
+        AtomicBoolean runCancelled = activeRun.cancelled;
+        activeRuns.put(runId, activeRun);
 
         List<Path> tempDirsToClean = new ArrayList<Path>();
         try {
@@ -231,9 +229,7 @@ public final class KnowledgeAutoTuneService {
             }
             RagJudge judge = (req.useLlmJudge && llmReady)
                     ? ModelClientRagJudge.builder().modelClient(llm.modelClient).model(llm.modelName).build() : null;
-            RagQueryPlanner queryPlanner = llmReady
-                    ? ModelClientRagQueryPlanner.builder().modelClient(llm.modelClient).model(llm.modelName)
-                            .rewriteEnabled(true).multiQueryEnabled(false).build() : null;
+            RagQueryPlanner queryPlanner = KnowledgeModelClientAdapter.buildQueryPlanner(llm);
 
             final List<KnowledgeAutoTunePlanner.CandidateSpec> specs = KnowledgeAutoTunePlanner.buildCandidateSpecs(
                     ds.profile, mode, embeddingReady, embeddingConfigured, rerankerReady, llmReady, req.maxVariants);
@@ -278,12 +274,14 @@ public final class KnowledgeAutoTuneService {
                         : new RagBenchmarkRunner.AnswerGenerator() {
                             @Override
                             public String generate(EvalCase evalCase, RagResult ragResult) {
-                                String ctx = ragResult == null || ragResult.getContext() == null ? "" : ragResult.getContext().trim();
-                                if (!ctx.isEmpty()) {
-                                    return ctx.length() > 1600 ? ctx.substring(0, 1600) : ctx;
+                                if (ragResult == null || ragResult.getHits() == null || ragResult.getHits().isEmpty()) {
+                                    return "";
                                 }
-                                return evalCase == null || evalCase.getReferenceAnswer() == null
-                                        ? "No relevant context found." : evalCase.getReferenceAnswer();
+                                String ctx = ragResult.getContext() == null ? "" : ragResult.getContext().trim();
+                                if (ctx.isEmpty()) {
+                                    return "";
+                                }
+                                return ctx.length() > 1600 ? ctx.substring(0, 1600) : ctx;
                             }
                         };
 
@@ -410,7 +408,6 @@ public final class KnowledgeAutoTuneService {
         final int searchTopK = spec.profile.getSearchTopK() != null && spec.profile.getSearchTopK().intValue() > topK
                 ? spec.profile.getSearchTopK().intValue() : Math.max(topK * 3, 15);
         final Float confidenceThreshold = spec.profile.getConfidenceThreshold();
-        final boolean autoAbstain = Boolean.TRUE.equals(spec.profile.getAutoAbstain());
 
         return new RagService() {
             @Override
@@ -425,18 +422,7 @@ public final class KnowledgeAutoTuneService {
                         .includeCitations(true)
                         .includeTrace(true)
                         .build();
-                RagResult result = runtime.ragService.search(tunedQuery);
-                if (autoAbstain && result != null && result.getConfidenceStatus() == RagConfidenceStatus.LOW_CONFIDENCE) {
-                    return RagResult.builder()
-                            .query(result.getQuery())
-                            .hits(Collections.<RagHit>emptyList())
-                            .context("")
-                            .confidenceStatus(result.getConfidenceStatus())
-                            .candidateEntities(result.getCandidateEntities())
-                            .trace(result.getTrace())
-                            .build();
-                }
-                return result;
+                return KnowledgeExecutionEngine.applyAutoAbstainIfNeeded(runtime.ragService.search(tunedQuery), spec.profile);
             }
         };
     }
@@ -498,6 +484,15 @@ public final class KnowledgeAutoTuneService {
 
     private static boolean isBlank(String v) {
         return v == null || v.trim().isEmpty();
+    }
+
+    private static final class ActiveRun {
+        final String datasetId;
+        final AtomicBoolean cancelled = new AtomicBoolean(false);
+
+        ActiveRun(String datasetId) {
+            this.datasetId = datasetId;
+        }
     }
 
     public static final class AutoTuneCancelledException extends RuntimeException {

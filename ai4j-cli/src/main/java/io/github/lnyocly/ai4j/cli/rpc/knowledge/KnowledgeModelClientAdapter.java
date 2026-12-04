@@ -22,8 +22,10 @@ import io.github.lnyocly.ai4j.platform.openai.chat.entity.Choice;
 import io.github.lnyocly.ai4j.protocol.Capabilities;
 import io.github.lnyocly.ai4j.protocol.Capability;
 import io.github.lnyocly.ai4j.protocol.Endpoint;
+import io.github.lnyocly.ai4j.rag.ModelClientRagQueryPlanner;
 import io.github.lnyocly.ai4j.rag.RagHit;
 import io.github.lnyocly.ai4j.rag.RagQuery;
+import io.github.lnyocly.ai4j.rag.RagQueryPlanner;
 import io.github.lnyocly.ai4j.rag.Retriever;
 import io.github.lnyocly.ai4j.service.IChatService;
 
@@ -79,6 +81,18 @@ final class KnowledgeModelClientAdapter {
             );
         }
         return new ResolvedLlm(null, null, model);
+    }
+
+    static RagQueryPlanner buildQueryPlanner(ResolvedLlm llm) {
+        if (llm == null || !llm.isAvailable()) {
+            return null;
+        }
+        return ModelClientRagQueryPlanner.builder()
+                .modelClient(llm.modelClient)
+                .model(llm.modelName)
+                .rewriteEnabled(true)
+                .multiQueryEnabled(false)
+                .build();
     }
 
     static IChatService adaptAgentClientToChatService(final AgentModelClient agentClient, final String defaultModel) {

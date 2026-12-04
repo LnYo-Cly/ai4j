@@ -61,7 +61,7 @@ final class KnowledgeDistillConflictAnalyzer {
         v.version = isBlank(candidate.getVersion()) ? "1.0" : candidate.getVersion();
         v.conflictStatus = KnowledgeDistillModels.ConflictStatus.NONE;
         v.conflictScore = 0.0d;
-        v.selected = true;
+        v.selected = Boolean.TRUE;
 
         String entityText = v.applicabilityEntities.isEmpty() ? "" : (" " + String.join(" ", v.applicabilityEntities));
         String combinedQuery = (v.question == null ? "" : v.question)
@@ -104,15 +104,18 @@ final class KnowledgeDistillConflictAnalyzer {
             double qOverlap = containmentOverlap(candQuestionTokens, hitTokens);
             double aOverlap = containmentOverlap(candAnswerTokens, hitTokens);
             Set<String> hitNumbers = extractNumbers(hit.getContent());
-            boolean numericDivergence = !candNumbers.isEmpty() && !hitNumbers.isEmpty() && !candNumbers.equals(hitNumbers);
+            boolean numericDivergence = !candNumbers.isEmpty() && !hitNumbers.isEmpty() && !hitNumbers.containsAll(candNumbers);
             double simScore = Math.max(containment, jaccard);
 
             KnowledgeDistillModels.ConflictStatus status = KnowledgeDistillModels.ConflictStatus.NONE;
             String reason = null;
-            if (jaccard >= 0.72d || (containment >= 0.85d && aOverlap >= 0.80d && !numericDivergence)) {
+            if (isOfficial && numericDivergence && (qOverlap >= 0.45d || containment >= 0.40d || jaccard >= 0.40d)) {
+                status = KnowledgeDistillModels.ConflictStatus.CONFLICT;
+                reason = "Value mismatch against authoritative OFFICIAL_DOC passage.";
+            } else if (!numericDivergence && (jaccard >= 0.72d || (containment >= 0.85d && aOverlap >= 0.80d))) {
                 status = KnowledgeDistillModels.ConflictStatus.DUPLICATE;
                 reason = "High content overlap with existing document (" + Math.round(simScore * 100.0d) + "%).";
-            } else if (!isOfficial && (containment >= 0.65d || jaccard >= 0.55d)) {
+            } else if (!isOfficial && !numericDivergence && (containment >= 0.65d || jaccard >= 0.55d)) {
                 status = KnowledgeDistillModels.ConflictStatus.DUPLICATE;
                 reason = "Overlaps existing distilled note (" + hitLayer + ").";
             } else if (isOfficial && (qOverlap >= 0.45d || containment >= 0.40d) && (numericDivergence || aOverlap < 0.75d)) {
@@ -146,7 +149,7 @@ final class KnowledgeDistillConflictAnalyzer {
             v.matchedKnowledgeLayer = firstNonBlank(cit.getKnowledgeLayer(), KnowledgeLayer.OFFICIAL_DOC.name());
             v.matchedSnippet = clip(cit.getSnippet(), 320);
             v.conflictReason = "Overlaps authoritative OFFICIAL_DOC passage.";
-            v.selected = false;
+            v.selected = Boolean.FALSE;
         } else if (bestHit != null) {
             v.conflictStatus = bestStatus;
             v.conflictScore = round4(Math.min(1.0d, Math.max(0.0d, bestScore)));
@@ -155,7 +158,7 @@ final class KnowledgeDistillConflictAnalyzer {
             v.matchedKnowledgeLayer = bestLayer;
             v.matchedSnippet = clip(bestHit.getContent(), 320);
             v.conflictReason = bestReason;
-            v.selected = bestStatus == KnowledgeDistillModels.ConflictStatus.NONE;
+            v.selected = Boolean.valueOf(bestStatus == KnowledgeDistillModels.ConflictStatus.NONE);
         }
         return v;
     }

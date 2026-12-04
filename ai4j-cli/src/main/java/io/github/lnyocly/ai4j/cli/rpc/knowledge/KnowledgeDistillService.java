@@ -72,11 +72,11 @@ public final class KnowledgeDistillService {
         int maxCandidates = request.maxCandidates == null || request.maxCandidates.intValue() <= 0
                 ? DEFAULT_MAX_CANDIDATES
                 : Math.max(1, Math.min(DEFAULT_MAX_CANDIDATES, request.maxCandidates.intValue()));
-        List<KnowledgeDistillModels.ConversationTurn> slicedTurns = sliceLastNTurns(turns, request.lastNTurns);
-        List<QaExchange> exchanges = pairExchanges(slicedTurns);
-        if (exchanges.isEmpty()) {
+        List<QaExchange> allExchanges = pairExchanges(turns);
+        if (allExchanges.isEmpty()) {
             throw new IllegalArgumentException("No valid user/assistant Q&A exchanges found in the selected turns.");
         }
+        List<QaExchange> exchanges = sliceLastNExchanges(allExchanges, request.lastNTurns);
 
         KnowledgeModelClientAdapter.ResolvedLlm llm = knowledgeService.resolveLiveLlm();
         boolean usedLlm = false;
@@ -114,7 +114,7 @@ public final class KnowledgeDistillService {
         resp.sessionId = trimToNull(request.sessionId);
         resp.datasetId = ds.id;
         resp.datasetName = ds.name;
-        resp.analyzedTurnCount = slicedTurns.size();
+        resp.analyzedTurnCount = exchanges.size();
         resp.usedLlm = usedLlm;
         resp.modelUsed = usedLlm && llm != null ? llm.modelName : null;
         resp.candidates = candidateViews;
@@ -134,9 +134,17 @@ public final class KnowledgeDistillService {
         String approvedBy = isBlank(request.approvedBy) ? "user" : request.approvedBy.trim();
         long now = System.currentTimeMillis();
         List<KnowledgeDistillModels.CommittedDocument> committed = new ArrayList<KnowledgeDistillModels.CommittedDocument>();
+        int skippedUnselected = 0;
 
         for (KnowledgeDistillModels.DistillCandidateView item : request.candidates) {
-            if (item == null || isBlank(item.question) || isBlank(item.canonicalAnswer)) {
+            if (item == null) {
+                continue;
+            }
+            if (Boolean.FALSE.equals(item.getSelected())) {
+                skippedUnselected++;
+                continue;
+            }
+            if (isBlank(item.question) || isBlank(item.canonicalAnswer)) {
                 continue;
             }
             String candId = isBlank(item.candidateId)
@@ -196,12 +204,21 @@ public final class KnowledgeDistillService {
         }
 
         if (committed.isEmpty()) {
+            if (skippedUnselected > 0) {
+                KnowledgeDistillModels.DistillCommitResponse skippedResp = new KnowledgeDistillModels.DistillCommitResponse();
+                skippedResp.datasetId = ds.id;
+                skippedResp.committedCount = 0;
+                skippedResp.skippedCount = skippedUnselected;
+                skippedResp.documents = committed;
+                return skippedResp;
+            }
             throw new IllegalArgumentException("No valid approved candidates with non-blank question and canonicalAnswer were supplied.");
         }
 
         KnowledgeDistillModels.DistillCommitResponse resp = new KnowledgeDistillModels.DistillCommitResponse();
         resp.datasetId = ds.id;
         resp.committedCount = committed.size();
+        resp.skippedCount = skippedUnselected;
         resp.documents = committed;
         return resp;
     }
@@ -318,13 +335,11 @@ public final class KnowledgeDistillService {
         return ds;
     }
 
-    private static List<KnowledgeDistillModels.ConversationTurn> sliceLastNTurns(
-            List<KnowledgeDistillModels.ConversationTurn> turns, Integer lastNTurns) {
-        if (lastNTurns == null || lastNTurns.intValue() <= 0 || turns.size() <= lastNTurns.intValue() * 2) {
-            return turns;
+    private static List<QaExchange> sliceLastNExchanges(List<QaExchange> exchanges, Integer lastNTurns) {
+        if (lastNTurns == null || lastNTurns.intValue() <= 0 || exchanges.size() <= lastNTurns.intValue()) {
+            return exchanges;
         }
-        int keepMessages = lastNTurns.intValue() * 2;
-        return new ArrayList<KnowledgeDistillModels.ConversationTurn>(turns.subList(turns.size() - keepMessages, turns.size()));
+        return new ArrayList<QaExchange>(exchanges.subList(exchanges.size() - lastNTurns.intValue(), exchanges.size()));
     }
 
     private static List<QaExchange> pairExchanges(List<KnowledgeDistillModels.ConversationTurn> turns) {

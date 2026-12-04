@@ -125,12 +125,16 @@ public class KnowledgeV2HttpRoutesTest {
 
             String distillCommitBody = "{\"datasetId\":\"" + dsId + "\",\"sourceSessionId\":\"sess-http-1\",\"candidates\":["
                     + "{\"candidateId\":\"kc-utf8\",\"title\":\"UTF-8 Encoding\",\"question\":\"How to enable UTF-8 in javac?\","
-                    + "\"canonicalAnswer\":\"Set project.build.sourceEncoding to UTF-8 in pom.xml.\",\"layer\":\"VERIFIED_QA\",\"version\":\"1.0\"}"
+                    + "\"canonicalAnswer\":\"Set project.build.sourceEncoding to UTF-8 in pom.xml.\",\"layer\":\"VERIFIED_QA\",\"version\":\"1.0\",\"selected\":true},"
+                    + "{\"candidateId\":\"kc-skipped\",\"title\":\"Unchecked Conflict\",\"question\":\"What is the circuit breaker cooldown?\","
+                    + "\"canonicalAnswer\":\"The circuit breaker cooldown is 90 seconds after 5 timeouts.\",\"layer\":\"EXPERIENCE\",\"version\":\"1.0\",\"selected\":false}"
                     + "]}";
             HttpResp commitResp = http("POST", base + "/api/knowledge/distill/commit", "v2-secret-token", distillCommitBody);
             assertEquals(200, commitResp.status);
             assertTrue(commitResp.body.contains("\"committedCount\":1"));
+            assertTrue(commitResp.body.contains("\"skippedCount\":1"));
             assertTrue(commitResp.body.contains("\"sourceSessionId\":\"sess-http-1\""));
+            assertTrue(!commitResp.body.contains("kc-skipped"));
 
             // 10. REMOTE dataset MUST be rejected with HTTP 400 on auto-tune & distill
             HttpResp remoteCreated = http("POST", base + "/api/knowledge/datasets", "v2-secret-token",

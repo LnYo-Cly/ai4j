@@ -610,7 +610,8 @@ public final class KnowledgeBaseService implements Closeable {
                 resolveEmbeddingService(),
                 cfg != null && cfg.isEmbeddingConfigured() ? cfg.getEmbedding().getModel() : null,
                 resolveRerankService(),
-                cfg != null && cfg.getReranker() != null ? cfg.getReranker().getModel() : null);
+                cfg != null && cfg.getReranker() != null ? cfg.getReranker().getModel() : null,
+                () -> KnowledgeModelClientAdapter.buildQueryPlanner(resolveLiveLlm()));
     }
 
     public RemoteRagConnector.RemoteAsset loadAsset(String datasetId, String assetId) throws IOException {
