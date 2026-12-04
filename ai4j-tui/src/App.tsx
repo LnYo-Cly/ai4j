@@ -925,6 +925,7 @@ export function App(props: AppProps = {}) {
         )
         break
       }
+      case "harness.updated": { setHarnessOverview(d as unknown as HarnessOverviewPayload); break }
       case "error": {
         flushPendingDeltas()
         pendingOptimisticTurn = null
@@ -2415,6 +2416,7 @@ export function App(props: AppProps = {}) {
             ? (rtId) => props.client!.probeRuntimeInstance!(rtId)
             : undefined
         }
+        onDetectRuntimes={props.client?.detectRuntimeClients ? () => props.client!.detectRuntimeClients!() : undefined}
         onEnterHarnessMode={() => setAgentMode("harness")}
         onClose={() => setHarnessModalOpen(false)}
       />

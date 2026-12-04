@@ -379,6 +379,7 @@ public class TuiBridgeService implements Closeable {
                     }
                 }
         );
+        this.harnessOrchestrator.setOnAcpDetectionUpdated(this::emitHarnessUpdated);
         this.harnessAmbientDaemon = new HarnessAmbientDaemon(
                 this.workspacePath,
                 this.harnessControlPlane,
@@ -603,12 +604,16 @@ public class TuiBridgeService implements Closeable {
 
     private Map<String, Object> buildEnrichedHarnessOverview(String actorId) {
         Map<String, Object> ov = new LinkedHashMap<String, Object>(harnessControlPlane.overview(actorId));
+        List<Map<String, Object>> localInstalls = harnessOrchestrator.listDetectedInstallations(false);
         ov.put("agents", harnessOrchestrator.agentsSnapshot());
         ov.put("runtimes", harnessOrchestrator.listRuntimeInstances());
-        ov.put("acpPresets", harnessOrchestrator.listAcpPresets());
+        ov.put("acpPresets", harnessOrchestrator.listAcpPresets(false));
+        ov.put("detectedInstallations", localInstalls);
         ov.put("ambient", harnessAmbientDaemon.statusSnapshot());
         if (haCliBridge.isProxyActive()) {
-            return haCliBridge.buildProxiedOverview(ov);
+            Map<String, Object> proxied = haCliBridge.buildProxiedOverview(ov);
+            harnessOrchestrator.enrichOverviewRuntimesAndInstallations(proxied, localInstalls);
+            return proxied;
         }
         ov.putAll(haCliBridge.buildStatusMetadata());
         return ov;
@@ -7184,10 +7189,16 @@ public class TuiBridgeService implements Closeable {
         if ("harness.agents.snapshot".equals(method)) {
             return harnessOrchestrator.agentsSnapshot();
         }
-        if ("harness.runtime.list".equals(method)) {
+        if ("harness.runtime.list".equals(method) || "harness.runtime.detect".equals(method)) {
+            boolean forceRefresh = "harness.runtime.detect".equals(method)
+                    || (params != null && params.path("refresh").asBoolean(false));
             Map<String, Object> out = new LinkedHashMap<String, Object>();
+            out.put("acpPresets", harnessOrchestrator.listAcpPresets(forceRefresh));
+            out.put("detectedInstallations", harnessOrchestrator.listDetectedInstallations(forceRefresh));
             out.put("runtimes", harnessOrchestrator.listRuntimeInstances());
-            out.put("acpPresets", harnessOrchestrator.listAcpPresets());
+            if ("harness.runtime.detect".equals(method)) {
+                emitHarnessUpdated();
+            }
             return out;
         }
         if ("harness.runtime.create".equals(method)) {

@@ -1,3 +1,6 @@
+import type { HarnessAcpPresetItem, HarnessDetectedCliItem, HarnessRuntimeInstanceItem } from "./harnessTypes.js"
+export type { HarnessAcpPresetItem, HarnessDetectedCliItem, HarnessRuntimeInstanceItem }
+
 export interface ProviderPreset {
   provider: string
   label: string
@@ -242,14 +245,9 @@ export interface HarnessOverviewPayload {
       durationMs?: number
     }>
   }
-  runtimes?: Array<{
-    id: string
-    name: string
-    runtimeType: string
-    health: string
-    probeMessage?: string
-    totalRuns?: number
-  }>
+  runtimes?: HarnessRuntimeInstanceItem[]
+  acpPresets?: HarnessAcpPresetItem[]
+  detectedInstallations?: HarnessDetectedCliItem[]
 }
 
 export interface TrajectoryEntryItem {
@@ -648,6 +646,7 @@ export interface Ai4jBackendClient {
   getHarnessOverview?(): Promise<HarnessOverviewPayload>
   setCloseoutProfile?(profile: "standard" | "strict"): Promise<void>
   probeRuntimeInstance?(id: string): Promise<void>
+  detectRuntimeClients?(): Promise<void>
   approveAndCompleteHarnessTask?(taskId: string, submissionId: string, submissionDigest?: string): Promise<void>
   reworkHarnessSubmission?(submissionId: string): Promise<void>
   resolveHarnessDecision?(decisionId: string, status: "ACCEPTED" | "REJECTED", rationale?: string): Promise<void>
