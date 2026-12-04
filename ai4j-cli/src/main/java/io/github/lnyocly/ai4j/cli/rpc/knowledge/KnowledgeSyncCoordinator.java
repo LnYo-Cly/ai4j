@@ -16,6 +16,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
@@ -87,6 +88,7 @@ final class KnowledgeSyncCoordinator {
         int deletedCount = 0;
         List<String> errors = new ArrayList<String>();
         KnowledgeStorageContext.ScopeStores stores = storage.storesFor(rec.scope);
+        IncrementalIngestPlan ingestPlan = resolveIncrementalIngestPlan(stores, rec, emb, embModel);
 
         for (String delRel : diff.deleted) {
             KnowledgeDatasetModels.FileFingerprint old = rec.fileManifest.get(delRel);
@@ -123,7 +125,8 @@ final class KnowledgeSyncCoordinator {
                 RagDocument doc = RagDocument.builder()
                         .documentId(docId).title(sf.relativePath).sourceName(fileName).sourcePath(sf.relativePath).metadata(meta).build();
 
-                engine.ingestDocument(stores, rec.id, doc, source, rec.profile, emb, embModel, true);
+                engine.ingestDocument(stores, rec.id, doc, source,
+                        ingestPlan.profile, ingestPlan.embeddingService, ingestPlan.embeddingModel, true);
                 synchronized (registry.lock()) {
                     rec.fileManifest.put(sf.relativePath,
                             new KnowledgeDatasetModels.FileFingerprint(sf.relativePath, docId, sf.mtimeMs, sf.sizeBytes, sf.sha256));
@@ -149,7 +152,11 @@ final class KnowledgeSyncCoordinator {
         synchronized (registry.lock()) {
             rec.lastSyncedAt = System.currentTimeMillis();
             rec.updatedAt = rec.lastSyncedAt;
-            rec.indexedProfile = effectiveIndexedProfile(rec.profile, emb, embModel);
+            if (!ingestPlan.preserveIndexedBaseline) {
+                rec.indexedProfile = effectiveIndexedProfile(
+                        ingestPlan.profile, ingestPlan.embeddingService, ingestPlan.embeddingModel);
+                rec.reindexRequired = false;
+            }
             registry.saveLocked();
         }
         emit(progressSink, KnowledgeDatasetModels.ProgressEvent.of(
@@ -236,11 +243,68 @@ final class KnowledgeSyncCoordinator {
         return inputs;
     }
 
-    private static RagPipelineProfile effectiveIndexedProfile(RagPipelineProfile profile,
-                                                              IEmbeddingService emb,
-                                                              String embModel) {
+    static IncrementalIngestPlan resolveIncrementalIngestPlan(KnowledgeStorageContext.ScopeStores stores,
+                                                              KnowledgeDatasetModels.DatasetRecord rec,
+                                                              IEmbeddingService configuredEmbeddingService,
+                                                              String configuredEmbeddingModel) {
+        boolean hasExistingDocs = hasExistingDocuments(stores, rec);
+        boolean preserveBaseline = rec.reindexRequired && hasExistingDocs;
+        if (!preserveBaseline) {
+            return new IncrementalIngestPlan(rec.profile, configuredEmbeddingService, configuredEmbeddingModel, false);
+        }
+        RagPipelineProfile liveProfile = rec.indexedProfile != null ? rec.indexedProfile : rec.profile;
+        String liveEmbModel = liveProfile == null ? null : trimToNull(liveProfile.getEmbeddingModel());
+        String pendingEmbModel = rec.profile == null ? null : trimToNull(rec.profile.getEmbeddingModel());
+        Integer liveDim = liveProfile == null ? null : liveProfile.getEmbeddingDimensions();
+        Integer pendingDim = rec.profile == null ? null : rec.profile.getEmbeddingDimensions();
+        String configuredTrimmed = trimToNull(configuredEmbeddingModel);
+        boolean embeddingChanged = !Objects.equals(liveEmbModel, pendingEmbModel)
+                || !Objects.equals(liveDim, pendingDim)
+                || (configuredTrimmed != null && !Objects.equals(liveEmbModel, configuredTrimmed));
+        if (liveEmbModel == null || embeddingChanged) {
+            return new IncrementalIngestPlan(liveProfile, null, null, true);
+        }
+        return new IncrementalIngestPlan(liveProfile, configuredEmbeddingService, liveEmbModel, true);
+    }
+
+    private static boolean hasExistingDocuments(KnowledgeStorageContext.ScopeStores stores,
+                                                KnowledgeDatasetModels.DatasetRecord rec) {
+        if (rec.sources != null && !rec.sources.isEmpty()) {
+            return true;
+        }
+        try {
+            return stores != null && !stores.chunkStore.listDocuments(rec.id).isEmpty();
+        } catch (IOException ignored) {
+            return false;
+        }
+    }
+
+    static RagPipelineProfile effectiveIndexedProfile(RagPipelineProfile profile,
+                                                      IEmbeddingService emb,
+                                                      String embModel) {
         RagPipelineProfile base = profile == null ? RagPipelineProfile.autoRouting() : profile;
         return base.toBuilder().embeddingModel(emb != null && !isBlank(embModel) ? embModel : null).build();
+    }
+
+    private static String trimToNull(String v) {
+        return isBlank(v) ? null : v.trim();
+    }
+
+    static final class IncrementalIngestPlan {
+        final RagPipelineProfile profile;
+        final IEmbeddingService embeddingService;
+        final String embeddingModel;
+        final boolean preserveIndexedBaseline;
+
+        IncrementalIngestPlan(RagPipelineProfile profile,
+                              IEmbeddingService embeddingService,
+                              String embeddingModel,
+                              boolean preserveIndexedBaseline) {
+            this.profile = profile;
+            this.embeddingService = embeddingService;
+            this.embeddingModel = embeddingModel;
+            this.preserveIndexedBaseline = preserveIndexedBaseline;
+        }
     }
 
     private static String documentIdForRelativePath(String relativePath) {

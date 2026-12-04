@@ -40,7 +40,7 @@ public final class WorkspaceKnowledgeManifest {
     public static final int CURRENT_SCHEMA_VERSION = 1;
 
     private static final Pattern ENV_PLACEHOLDER_PATTERN = Pattern.compile("^\\$\\{[A-Z_][A-Z0-9_]*\\}$");
-    private static final Pattern WINDOWS_ABS_PATH_PATTERN = Pattern.compile("^[A-Za-z]:[\\\\/].*");
+    private static final Pattern WINDOWS_ABS_PATH_PATTERN = Pattern.compile("^[A-Za-z]:.*");
     private static final Pattern UNC_ABS_PATH_PATTERN = Pattern.compile("^\\\\\\\\[^\\\\]+\\\\.*");
     private static final Pattern SECRET_TOKEN_PATTERN = Pattern.compile(
             "(?i)(?:^|[\\s\"'=:])(?:sk-[a-z0-9_-]{4,}|sk_[a-z0-9_-]{4,}|ghp_[a-z0-9]{6,}|gho_[a-z0-9]{6,}|"
@@ -89,6 +89,7 @@ public final class WorkspaceKnowledgeManifest {
         if (text.trim().isEmpty()) {
             return new ManifestDocument();
         }
+        validateRawManifestJson(text);
         ManifestDocument doc = JsonCodec.fromJson(text, ManifestDocument.class);
         if (doc == null) {
             return new ManifestDocument();
@@ -96,6 +97,7 @@ public final class WorkspaceKnowledgeManifest {
         if (doc.datasets == null) {
             doc.datasets = new ArrayList<ManifestDatasetEntry>();
         }
+        validateDocument(doc);
         return doc;
     }
 
@@ -281,7 +283,7 @@ public final class WorkspaceKnowledgeManifest {
         if (UNC_ABS_PATH_PATTERN.matcher(trimmed).matches()) {
             return true;
         }
-        if (trimmed.startsWith("/") || trimmed.startsWith("~/") || trimmed.startsWith("~\\")) {
+        if (trimmed.startsWith("/") || trimmed.startsWith("\\") || trimmed.startsWith("~/") || trimmed.startsWith("~\\")) {
             return true;
         }
         return false;

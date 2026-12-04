@@ -278,7 +278,7 @@ public final class KnowledgeHttpRoutes {
         if (parts.length == 2 && "reindex".equals(parts[1]) && "POST".equals(method)) {
             final AtomicBoolean cancelled = new AtomicBoolean(false);
             if (wantsSse(query, headers)) {
-                streamProgressOperation(responder, new ProgressOperation() {
+                streamProgressOperation(responder, cancelled, new ProgressOperation() {
                     @Override
                     public Object run(Consumer<KnowledgeDatasetModels.ProgressEvent> sink) throws Exception {
                         return service.reindexDatasetShadow(datasetId, sink, cancelled);
@@ -299,29 +299,38 @@ public final class KnowledgeHttpRoutes {
     }
 
     private static void streamProgressOperation(HttpResponder responder, ProgressOperation operation) throws IOException {
+        streamProgressOperation(responder, null, operation);
+    }
+
+    private static void streamProgressOperation(HttpResponder responder,
+                                                final AtomicBoolean cancelled,
+                                                ProgressOperation operation) throws IOException {
         final OutputStream out = responder.beginSseStream();
         try {
             Object finalResult = operation.run(new Consumer<KnowledgeDatasetModels.ProgressEvent>() {
                 @Override
                 public void accept(KnowledgeDatasetModels.ProgressEvent ev) {
-                    writeSseFrameQuietly(out, "progress", ev);
+                    writeSseFrameQuietly(out, "progress", ev, cancelled);
                 }
             });
-            writeSseFrameQuietly(out, "done", finalResult);
+            writeSseFrameQuietly(out, "done", finalResult, cancelled);
         } catch (Exception ex) {
             Map<String, Object> err = new LinkedHashMap<String, Object>();
             err.put("error", ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage());
-            writeSseFrameQuietly(out, "error", err);
+            writeSseFrameQuietly(out, "error", err, cancelled);
         }
     }
 
-    private static void writeSseFrameQuietly(OutputStream out, String eventName, Object data) {
+    private static void writeSseFrameQuietly(OutputStream out, String eventName, Object data, AtomicBoolean cancelled) {
         String frame = "event: " + eventName + "\ndata: " + CliJson.toJson(data) + "\n\n";
         synchronized (out) {
             try {
                 out.write(frame.getBytes(StandardCharsets.UTF_8));
                 out.flush();
             } catch (IOException ignored) {
+                if (cancelled != null) {
+                    cancelled.set(true);
+                }
             }
         }
     }

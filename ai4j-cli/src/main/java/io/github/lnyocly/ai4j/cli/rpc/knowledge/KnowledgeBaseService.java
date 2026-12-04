@@ -46,9 +46,9 @@ public final class KnowledgeBaseService implements Closeable {
     private final KnowledgeSyncCoordinator syncCoordinator;
     private final RemoteRagConnector remoteConnector;
     private final Map<String, String> env;
+    private final RagModelsConfig.ClientCache modelClientCache;
 
     private volatile LinkedFolderScanner folderScanner = new LinkedFolderScanner();
-    private volatile RagModelsConfig ragModelsConfig = RagModelsConfig.empty();
     private volatile IEmbeddingService embeddingServiceOverride;
     private volatile IRerankService rerankServiceOverride;
     private volatile KnowledgeExecutionEngine.ShadowFaultInjector shadowFaultInjector;
@@ -71,8 +71,10 @@ public final class KnowledgeBaseService implements Closeable {
         this.engine = new KnowledgeExecutionEngine(new DocumentParserLoaderAdapter(parserService));
         this.remoteConnector = new RemoteRagConnector();
         this.env = env == null ? Collections.<String, String>emptyMap() : new LinkedHashMap<String, String>(env);
+        this.modelClientCache = new RagModelsConfig.ClientCache(this.env);
         this.searchCoordinator = new KnowledgeSearchCoordinator(storage, engine, remoteConnector, this.env);
         this.syncCoordinator = new KnowledgeSyncCoordinator(storage, registry, engine);
+        startAutoSyncSchedulerIfNeeded();
     }
 
     public KnowledgeStorageContext getStorage() {
@@ -103,22 +105,16 @@ public final class KnowledgeBaseService implements Closeable {
 
     public void updateRagModelsConfig(RagModelsConfig nextConfig) {
         RagModelsConfig resolved = nextConfig == null ? RagModelsConfig.empty() : nextConfig;
-        RagModelsConfig previous = this.ragModelsConfig;
-        this.ragModelsConfig = resolved;
-
-        String prevModel = previous == null || previous.getEmbedding() == null ? "" : previous.getEmbedding().getModel();
-        String nextModel = resolved.getEmbedding() == null ? "" : resolved.getEmbedding().getModel();
-        Integer prevDim = previous == null || previous.getEmbedding() == null ? null : previous.getEmbedding().getDimensions();
-        Integer nextDim = resolved.getEmbedding() == null ? null : resolved.getEmbedding().getDimensions();
-        boolean changed = !prevModel.equals(nextModel)
-                || (prevDim == null ? nextDim != null : !prevDim.equals(nextDim));
+        boolean changed = modelClientCache.updateConfig(resolved);
         if (changed) {
+            String nextModel = resolved.getEmbedding() == null ? "" : resolved.getEmbedding().getModel();
+            Integer nextDim = resolved.getEmbedding() == null ? null : resolved.getEmbedding().getDimensions();
             registry.onEmbeddingConfigChanged(nextModel, nextDim);
         }
     }
 
     public RagModelsConfig getRagModelsConfig() {
-        return ragModelsConfig;
+        return modelClientCache.getConfig();
     }
 
     public List<Map<String, Object>> listPresets() {
@@ -135,7 +131,7 @@ public final class KnowledgeBaseService implements Closeable {
     }
 
     public List<KnowledgeDatasetModels.DatasetView> listDatasets(KnowledgeDatasetModels.DatasetScope filterScope) {
-        boolean embReady = resolveEmbeddingService() != null;
+        boolean embReady = isEmbeddingConfiguredOrOverridden();
         List<KnowledgeDatasetModels.DatasetView> out = new ArrayList<KnowledgeDatasetModels.DatasetView>();
         for (KnowledgeDatasetModels.DatasetRecord rec : registry.snapshotAll()) {
             if (filterScope != null && rec.scope != filterScope) {
@@ -147,7 +143,7 @@ public final class KnowledgeBaseService implements Closeable {
     }
 
     public KnowledgeDatasetModels.DatasetView getDataset(String datasetId) {
-        return registry.buildView(registry.require(datasetId), true, resolveEmbeddingService() != null, folderScanner);
+        return registry.buildView(registry.require(datasetId), true, isEmbeddingConfiguredOrOverridden(), folderScanner);
     }
 
     public KnowledgeDatasetModels.DatasetView createDataset(CreateDatasetRequest req) throws IOException {
@@ -168,7 +164,7 @@ public final class KnowledgeBaseService implements Closeable {
                 ? KnowledgeDatasetRegistry.sanitizeId(req.id)
                 : ("kb-" + UUID.randomUUID().toString().substring(0, 8));
         RagPipelineProfile profile = KnowledgeDatasetRegistry.resolveProfileForCreate(
-                req.preset, req.profile, ragModelsConfig);
+                req.preset, req.profile, getRagModelsConfig());
 
         KnowledgeDatasetModels.DatasetRecord rec = new KnowledgeDatasetModels.DatasetRecord();
         rec.id = id;
@@ -177,7 +173,9 @@ public final class KnowledgeBaseService implements Closeable {
         rec.scope = scope;
         rec.sourceType = sourceType;
         rec.profile = profile;
-        rec.indexedProfile = profile.toBuilder().build();
+        rec.indexedProfile = profile.toBuilder()
+                .embeddingModel(isEmbeddingConfiguredOrOverridden() ? resolveEmbeddingModel(profile) : null)
+                .build();
         rec.autoSync = req.autoSync;
         rec.readOnly = scope == KnowledgeDatasetModels.DatasetScope.REMOTE
                 ? (req.remote == null || req.remote.readOnly) : req.readOnly;
@@ -203,10 +201,10 @@ public final class KnowledgeBaseService implements Closeable {
                     WorkspaceKnowledgeManifest.fromDatasetRecord(rec, storage.getWorkspacePath()));
         }
         registry.putAndPersist(rec);
-        if (rec.autoSync) {
+        if (rec.autoSync && !isBlank(rec.linkedFolderPath) && rec.scope != KnowledgeDatasetModels.DatasetScope.REMOTE) {
             ensureAutoSyncScheduler();
         }
-        return registry.buildView(rec, true, resolveEmbeddingService() != null, folderScanner);
+        return registry.buildView(rec, true, isEmbeddingConfiguredOrOverridden(), folderScanner);
     }
 
     public KnowledgeDatasetModels.DatasetView updateDataset(String datasetId, UpdateDatasetRequest req) throws IOException {
@@ -256,10 +254,10 @@ public final class KnowledgeBaseService implements Closeable {
                 registry.syncWorkspaceManifestLocked();
             }
         }
-        if (rec.autoSync) {
+        if (rec.autoSync && !isBlank(rec.linkedFolderPath) && rec.scope != KnowledgeDatasetModels.DatasetScope.REMOTE) {
             ensureAutoSyncScheduler();
         }
-        return registry.buildView(rec, true, resolveEmbeddingService() != null, folderScanner);
+        return registry.buildView(rec, true, isEmbeddingConfiguredOrOverridden(), folderScanner);
     }
 
     public boolean deleteDataset(String datasetId) throws IOException {
@@ -270,13 +268,21 @@ public final class KnowledgeBaseService implements Closeable {
         storage.getCredentialsStore().removeToken(removed.id);
         if (removed.scope != KnowledgeDatasetModels.DatasetScope.REMOTE) {
             KnowledgeStorageContext.ScopeStores stores = storage.storesFor(removed.scope);
+            for (LocalFileDocumentChunkStore.DocumentSummary docSummary : stores.chunkStore.listDocuments(removed.id)) {
+                stores.mediaStore.deleteByDocument(removed.id, docSummary.getDocumentId());
+            }
             stores.vectorStore.delete(VectorDeleteRequest.builder().dataset(removed.id).deleteAll(true).build());
             stores.lexicalStore.deleteDataset(removed.id);
             stores.chunkStore.deleteDataset(removed.id);
             if (removed.sources != null) {
                 for (KnowledgeDatasetModels.SourceRecord sr : removed.sources.values()) {
-                    if (sr != null && !isBlank(sr.storedSourceFile)) {
-                        KnowledgeStorageContext.deleteSourceCopyQuietly(Paths.get(sr.storedSourceFile));
+                    if (sr != null) {
+                        if (!isBlank(sr.documentId)) {
+                            stores.mediaStore.deleteByDocument(removed.id, sr.documentId);
+                        }
+                        if (!isBlank(sr.storedSourceFile)) {
+                            KnowledgeStorageContext.deleteSourceCopyQuietly(Paths.get(sr.storedSourceFile));
+                        }
                     }
                 }
             }
@@ -342,7 +348,10 @@ public final class KnowledgeBaseService implements Closeable {
 
         IEmbeddingService emb = resolveEmbeddingService();
         String embModel = resolveEmbeddingModel(rec.profile);
-        IngestionResult result = engine.ingestDocument(stores, rec.id, ragDoc, sb.build(), rec.profile, emb, embModel, true);
+        KnowledgeSyncCoordinator.IncrementalIngestPlan ingestPlan =
+                KnowledgeSyncCoordinator.resolveIncrementalIngestPlan(stores, rec, emb, embModel);
+        IngestionResult result = engine.ingestDocument(stores, rec.id, ragDoc, sb.build(),
+                ingestPlan.profile, ingestPlan.embeddingService, ingestPlan.embeddingModel, true);
 
         synchronized (registry.lock()) {
             KnowledgeDatasetModels.SourceRecord sr = new KnowledgeDatasetModels.SourceRecord();
@@ -354,7 +363,11 @@ public final class KnowledgeBaseService implements Closeable {
             sr.mimeType = firstNonBlank(mimeType, DocumentParserService.detectMimeType(safeFile));
             sr.updatedAt = System.currentTimeMillis();
             rec.sources.put(docId, sr);
-            rec.indexedProfile = effectiveIndexedProfile(rec.profile, emb, embModel);
+            if (!ingestPlan.preserveIndexedBaseline) {
+                rec.indexedProfile = KnowledgeSyncCoordinator.effectiveIndexedProfile(
+                        ingestPlan.profile, ingestPlan.embeddingService, ingestPlan.embeddingModel);
+                rec.reindexRequired = false;
+            }
             rec.updatedAt = sr.updatedAt;
             registry.saveLocked();
         }
@@ -406,7 +419,10 @@ public final class KnowledgeBaseService implements Closeable {
 
         IEmbeddingService emb = resolveEmbeddingService();
         String embModel = resolveEmbeddingModel(rec.profile);
-        IngestionResult result = engine.ingestDocument(stores, rec.id, ragDoc, source, rec.profile, emb, embModel, true);
+        KnowledgeSyncCoordinator.IncrementalIngestPlan ingestPlan =
+                KnowledgeSyncCoordinator.resolveIncrementalIngestPlan(stores, rec, emb, embModel);
+        IngestionResult result = engine.ingestDocument(stores, rec.id, ragDoc, source,
+                ingestPlan.profile, ingestPlan.embeddingService, ingestPlan.embeddingModel, true);
 
         synchronized (registry.lock()) {
             KnowledgeDatasetModels.SourceRecord sr = new KnowledgeDatasetModels.SourceRecord();
@@ -419,7 +435,11 @@ public final class KnowledgeBaseService implements Closeable {
             sr.tags = tags == null ? null : new ArrayList<String>(tags);
             sr.updatedAt = System.currentTimeMillis();
             rec.sources.put(docId, sr);
-            rec.indexedProfile = effectiveIndexedProfile(rec.profile, emb, embModel);
+            if (!ingestPlan.preserveIndexedBaseline) {
+                rec.indexedProfile = KnowledgeSyncCoordinator.effectiveIndexedProfile(
+                        ingestPlan.profile, ingestPlan.embeddingService, ingestPlan.embeddingModel);
+                rec.reindexRequired = false;
+            }
             rec.updatedAt = sr.updatedAt;
             registry.saveLocked();
         }
@@ -532,13 +552,14 @@ public final class KnowledgeBaseService implements Closeable {
             throw new IllegalArgumentException("query is required");
         }
         List<KnowledgeDatasetModels.DatasetRecord> targets = registry.resolveTargets(req.datasetIds);
+        RagModelsConfig cfg = getRagModelsConfig();
         return searchCoordinator.search(
                 targets,
                 req,
                 resolveEmbeddingService(),
-                ragModelsConfig != null && ragModelsConfig.isEmbeddingConfigured() ? ragModelsConfig.getEmbedding().getModel() : null,
+                cfg != null && cfg.isEmbeddingConfigured() ? cfg.getEmbedding().getModel() : null,
                 resolveRerankService(),
-                ragModelsConfig != null && ragModelsConfig.getReranker() != null ? ragModelsConfig.getReranker().getModel() : null);
+                cfg != null && cfg.getReranker() != null ? cfg.getReranker().getModel() : null);
     }
 
     public RemoteRagConnector.RemoteAsset loadAsset(String datasetId, String assetId) throws IOException {
@@ -578,33 +599,54 @@ public final class KnowledgeBaseService implements Closeable {
         if (sched != null) {
             sched.shutdownNow();
         }
+        modelClientCache.close();
     }
 
-    private IEmbeddingService resolveEmbeddingService() {
-        return embeddingServiceOverride != null
-                ? embeddingServiceOverride
-                : (ragModelsConfig == null ? null : ragModelsConfig.createEmbeddingService(env));
+    boolean isAutoSyncSchedulerActive() {
+        ScheduledExecutorService sched = this.autoSyncScheduler;
+        return sched != null && !sched.isShutdown();
     }
 
-    private IRerankService resolveRerankService() {
-        return rerankServiceOverride != null
-                ? rerankServiceOverride
-                : (ragModelsConfig == null ? null : ragModelsConfig.createRerankService(env));
+    RagModelsConfig.ManagedService<IEmbeddingService> peekCachedEmbeddingService() {
+        return modelClientCache.peekCachedEmbedding();
+    }
+
+    RagModelsConfig.ManagedService<IRerankService> peekCachedRerankService() {
+        return modelClientCache.peekCachedRerank();
+    }
+
+    private boolean isEmbeddingConfiguredOrOverridden() {
+        return embeddingServiceOverride != null || modelClientCache.isEmbeddingConfigured();
+    }
+
+    IEmbeddingService resolveEmbeddingService() {
+        IEmbeddingService override = this.embeddingServiceOverride;
+        return override != null ? override : modelClientCache.getEmbeddingService();
+    }
+
+    IRerankService resolveRerankService() {
+        IRerankService override = this.rerankServiceOverride;
+        return override != null ? override : modelClientCache.getRerankService();
     }
 
     private String resolveEmbeddingModel(RagPipelineProfile profile) {
         if (profile != null && !isBlank(profile.getEmbeddingModel())) {
             return profile.getEmbeddingModel().trim();
         }
-        return ragModelsConfig != null && ragModelsConfig.isEmbeddingConfigured()
-                ? ragModelsConfig.getEmbedding().getModel() : null;
+        RagModelsConfig cfg = getRagModelsConfig();
+        return cfg != null && cfg.isEmbeddingConfigured() ? cfg.getEmbedding().getModel() : null;
     }
 
-    private static RagPipelineProfile effectiveIndexedProfile(RagPipelineProfile profile,
-                                                              IEmbeddingService emb,
-                                                              String embModel) {
-        RagPipelineProfile base = profile == null ? RagPipelineProfile.autoRouting() : profile;
-        return base.toBuilder().embeddingModel(emb != null && !isBlank(embModel) ? embModel : null).build();
+    private void startAutoSyncSchedulerIfNeeded() {
+        for (KnowledgeDatasetModels.DatasetRecord rec : registry.snapshotAll()) {
+            if (rec != null
+                    && rec.autoSync
+                    && !isBlank(rec.linkedFolderPath)
+                    && rec.scope != KnowledgeDatasetModels.DatasetScope.REMOTE) {
+                ensureAutoSyncScheduler();
+                return;
+            }
+        }
     }
 
     private synchronized void ensureAutoSyncScheduler() {

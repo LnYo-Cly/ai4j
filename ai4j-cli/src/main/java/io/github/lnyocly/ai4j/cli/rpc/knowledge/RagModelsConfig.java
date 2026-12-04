@@ -10,10 +10,15 @@ import io.github.lnyocly.ai4j.service.IEmbeddingService;
 import io.github.lnyocly.ai4j.service.IRerankService;
 import okhttp3.OkHttpClient;
 
+import java.io.Closeable;
+import java.io.IOException;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -55,7 +60,58 @@ public final class RagModelsConfig {
         return reranker != null && reranker.isEnabled() && !isBlank(reranker.getModel());
     }
 
+    public boolean sameEmbeddingConfig(RagModelsConfig other) {
+        if (this == other) {
+            return true;
+        }
+        if (other == null) {
+            return false;
+        }
+        EmbeddingConfig a = this.embedding;
+        EmbeddingConfig b = other.embedding;
+        if (a == b) {
+            return true;
+        }
+        if (a == null || b == null) {
+            return false;
+        }
+        return Objects.equals(a.provider, b.provider)
+                && Objects.equals(a.model, b.model)
+                && Objects.equals(a.baseUrl, b.baseUrl)
+                && Objects.equals(a.apiKeyRef, b.apiKeyRef)
+                && Objects.equals(a.apiKey, b.apiKey)
+                && Objects.equals(a.dimensions, b.dimensions);
+    }
+
+    public boolean sameRerankerConfig(RagModelsConfig other) {
+        if (this == other) {
+            return true;
+        }
+        if (other == null) {
+            return false;
+        }
+        RerankerConfig a = this.reranker;
+        RerankerConfig b = other.reranker;
+        if (a == b) {
+            return true;
+        }
+        if (a == null || b == null) {
+            return false;
+        }
+        return a.enabled == b.enabled
+                && Objects.equals(a.provider, b.provider)
+                && Objects.equals(a.model, b.model)
+                && Objects.equals(a.baseUrl, b.baseUrl)
+                && Objects.equals(a.apiKeyRef, b.apiKeyRef)
+                && Objects.equals(a.apiKey, b.apiKey);
+    }
+
     public IEmbeddingService createEmbeddingService(Map<String, String> env) {
+        ManagedService<IEmbeddingService> managed = createManagedEmbeddingService(env);
+        return managed == null ? null : managed.service;
+    }
+
+    ManagedService<IEmbeddingService> createManagedEmbeddingService(Map<String, String> env) {
         if (!isEmbeddingConfigured()) {
             return null;
         }
@@ -76,16 +132,21 @@ public final class RagModelsConfig {
                 ollama.setApiKey(apiKey);
             }
             cfg.setOllamaConfig(ollama);
-            return new OllamaEmbeddingService(cfg, ollama);
+            return new ManagedService<IEmbeddingService>(new OllamaEmbeddingService(cfg, ollama), client);
         }
         OpenAiConfig openAi = new OpenAiConfig();
         openAi.setApiHost(baseUrl);
         openAi.setApiKey(apiKey == null ? "" : apiKey);
         cfg.setOpenAiConfig(openAi);
-        return new OpenAiEmbeddingService(cfg, openAi);
+        return new ManagedService<IEmbeddingService>(new OpenAiEmbeddingService(cfg, openAi), client);
     }
 
     public IRerankService createRerankService(Map<String, String> env) {
+        ManagedService<IRerankService> managed = createManagedRerankService(env);
+        return managed == null ? null : managed.service;
+    }
+
+    ManagedService<IRerankService> createManagedRerankService(Map<String, String> env) {
         if (!isRerankerConfigured()) {
             return null;
         }
@@ -98,7 +159,173 @@ public final class RagModelsConfig {
                 .readTimeout(45L, TimeUnit.SECONDS)
                 .writeTimeout(45L, TimeUnit.SECONDS)
                 .build();
-        return new StandardRerankService(client, baseUrl, apiKey, rerankPath);
+        return new ManagedService<IRerankService>(new StandardRerankService(client, baseUrl, apiKey, rerankPath), client);
+    }
+
+    static void shutdownOkHttpClientQuietly(OkHttpClient client) {
+        if (client == null) {
+            return;
+        }
+        try {
+            client.dispatcher().executorService().shutdown();
+        } catch (RuntimeException ignored) {
+        }
+        try {
+            client.connectionPool().evictAll();
+        } catch (RuntimeException ignored) {
+        }
+        okhttp3.Cache cache = client.cache();
+        if (cache != null) {
+            try {
+                cache.close();
+            } catch (IOException | RuntimeException ignored) {
+            }
+        }
+    }
+
+    static final class ManagedService<T> implements Closeable {
+        final T service;
+        final OkHttpClient client;
+
+        ManagedService(T service, OkHttpClient client) {
+            this.service = service;
+            this.client = client;
+        }
+
+        @Override
+        public void close() {
+            shutdownOkHttpClientQuietly(client);
+        }
+    }
+
+    /**
+     * Thread-safe cache for active Embedding and Reranker service clients.
+     * Reuses underlying {@link OkHttpClient} instances until configuration changes,
+     * avoids client allocation on read-only metadata queries, and cleanly shuts down
+     * evicted/closed HTTP connection pools and dispatchers.
+     */
+    static final class ClientCache implements Closeable {
+        private final Map<String, String> env;
+        private final Object lock = new Object();
+        private final AtomicBoolean closed = new AtomicBoolean(false);
+        private volatile RagModelsConfig activeConfig = RagModelsConfig.empty();
+        private ManagedService<IEmbeddingService> cachedEmbedding;
+        private RagModelsConfig cachedEmbeddingConfig;
+        private ManagedService<IRerankService> cachedRerank;
+        private RagModelsConfig cachedRerankConfig;
+
+        ClientCache(Map<String, String> env) {
+            this.env = env == null
+                    ? Collections.<String, String>emptyMap()
+                    : new LinkedHashMap<String, String>(env);
+        }
+
+        RagModelsConfig getConfig() {
+            return activeConfig;
+        }
+
+        boolean isEmbeddingConfigured() {
+            RagModelsConfig cfg = this.activeConfig;
+            return cfg != null && cfg.isEmbeddingConfigured();
+        }
+
+        boolean updateConfig(RagModelsConfig nextConfig) {
+            RagModelsConfig resolved = nextConfig == null ? RagModelsConfig.empty() : nextConfig;
+            RagModelsConfig previous = this.activeConfig;
+            this.activeConfig = resolved;
+            synchronized (lock) {
+                if (cachedEmbedding != null && !resolved.sameEmbeddingConfig(cachedEmbeddingConfig)) {
+                    cachedEmbedding.close();
+                    cachedEmbedding = null;
+                    cachedEmbeddingConfig = null;
+                }
+                if (cachedRerank != null && !resolved.sameRerankerConfig(cachedRerankConfig)) {
+                    cachedRerank.close();
+                    cachedRerank = null;
+                    cachedRerankConfig = null;
+                }
+            }
+            String prevModel = previous == null || previous.getEmbedding() == null ? "" : previous.getEmbedding().getModel();
+            String nextModel = resolved.getEmbedding() == null ? "" : resolved.getEmbedding().getModel();
+            Integer prevDim = previous == null || previous.getEmbedding() == null ? null : previous.getEmbedding().getDimensions();
+            Integer nextDim = resolved.getEmbedding() == null ? null : resolved.getEmbedding().getDimensions();
+            return !prevModel.equals(nextModel) || !Objects.equals(prevDim, nextDim);
+        }
+
+        IEmbeddingService getEmbeddingService() {
+            RagModelsConfig cfg = this.activeConfig;
+            if (cfg == null || !cfg.isEmbeddingConfigured() || closed.get()) {
+                return null;
+            }
+            synchronized (lock) {
+                if (closed.get()) {
+                    return null;
+                }
+                if (cachedEmbedding != null && cfg.sameEmbeddingConfig(cachedEmbeddingConfig)) {
+                    return cachedEmbedding.service;
+                }
+                ManagedService<IEmbeddingService> old = cachedEmbedding;
+                cachedEmbedding = cfg.createManagedEmbeddingService(env);
+                cachedEmbeddingConfig = cfg;
+                if (old != null) {
+                    old.close();
+                }
+                return cachedEmbedding == null ? null : cachedEmbedding.service;
+            }
+        }
+
+        IRerankService getRerankService() {
+            RagModelsConfig cfg = this.activeConfig;
+            if (cfg == null || !cfg.isRerankerConfigured() || closed.get()) {
+                return null;
+            }
+            synchronized (lock) {
+                if (closed.get()) {
+                    return null;
+                }
+                if (cachedRerank != null && cfg.sameRerankerConfig(cachedRerankConfig)) {
+                    return cachedRerank.service;
+                }
+                ManagedService<IRerankService> old = cachedRerank;
+                cachedRerank = cfg.createManagedRerankService(env);
+                cachedRerankConfig = cfg;
+                if (old != null) {
+                    old.close();
+                }
+                return cachedRerank == null ? null : cachedRerank.service;
+            }
+        }
+
+        ManagedService<IEmbeddingService> peekCachedEmbedding() {
+            synchronized (lock) {
+                return cachedEmbedding;
+            }
+        }
+
+        ManagedService<IRerankService> peekCachedRerank() {
+            synchronized (lock) {
+                return cachedRerank;
+            }
+        }
+
+        @Override
+        public void close() {
+            if (!closed.compareAndSet(false, true)) {
+                return;
+            }
+            synchronized (lock) {
+                if (cachedEmbedding != null) {
+                    cachedEmbedding.close();
+                    cachedEmbedding = null;
+                    cachedEmbeddingConfig = null;
+                }
+                if (cachedRerank != null) {
+                    cachedRerank.close();
+                    cachedRerank = null;
+                    cachedRerankConfig = null;
+                }
+            }
+        }
     }
 
     public static Map<String, Object> createDefaultSectionMap() {

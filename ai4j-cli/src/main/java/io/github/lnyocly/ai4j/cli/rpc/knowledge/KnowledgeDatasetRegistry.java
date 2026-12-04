@@ -241,8 +241,15 @@ final class KnowledgeDatasetRegistry {
                                       String rawManifestRelPath) {
         if (!isBlank(rawManifestRelPath)) {
             WorkspaceKnowledgeManifest.validateRelativeWorkspacePath("relativePath", rawManifestRelPath);
-            rec.manifestRelativePath = rawManifestRelPath.trim().replace('\\', '/');
-            rec.linkedFolderPath = storage.getWorkspacePath().resolve(rec.manifestRelativePath).normalize().toString();
+            Path wsRoot = storage.getWorkspacePath().toAbsolutePath().normalize();
+            String rel = rawManifestRelPath.trim().replace('\\', '/');
+            Path resolved = wsRoot.resolve(rel).normalize();
+            if (!resolved.startsWith(wsRoot)) {
+                throw new IllegalArgumentException(
+                        "Rejected .ai4j/knowledge.json: relativePath escapes workspace root: " + rawManifestRelPath);
+            }
+            rec.manifestRelativePath = rel;
+            rec.linkedFolderPath = resolved.toString();
             rec.sourceType = KnowledgeDatasetModels.DatasetSourceType.LINKED_FOLDER;
         } else if (!isBlank(rawLinkedPath)) {
             Path p = Paths.get(rawLinkedPath.trim());
@@ -360,8 +367,14 @@ final class KnowledgeDatasetRegistry {
             if (doc == null || doc.datasets == null) {
                 return;
             }
+            Path wsRoot = storage.getWorkspacePath().toAbsolutePath().normalize();
             for (WorkspaceKnowledgeManifest.ManifestDatasetEntry entry : doc.datasets) {
                 if (entry == null || isBlank(entry.id) || datasets.containsKey(entry.id.trim())) {
+                    continue;
+                }
+                try {
+                    WorkspaceKnowledgeManifest.validateEntry(entry);
+                } catch (IllegalArgumentException invalid) {
                     continue;
                 }
                 KnowledgeDatasetModels.DatasetRecord rec = new KnowledgeDatasetModels.DatasetRecord();
@@ -378,8 +391,18 @@ final class KnowledgeDatasetRegistry {
                 rec.persistToManifest = true;
                 rec.remote = entry.remote == null ? null : entry.remote.copy();
                 if (!isBlank(entry.relativePath)) {
-                    rec.manifestRelativePath = entry.relativePath.trim();
-                    rec.linkedFolderPath = storage.getWorkspacePath().resolve(entry.relativePath.trim()).normalize().toString();
+                    String rel = entry.relativePath.trim();
+                    try {
+                        WorkspaceKnowledgeManifest.validateRelativeWorkspacePath("relativePath", rel);
+                    } catch (IllegalArgumentException invalidPath) {
+                        continue;
+                    }
+                    Path resolved = wsRoot.resolve(rel).normalize();
+                    if (!resolved.startsWith(wsRoot)) {
+                        continue;
+                    }
+                    rec.manifestRelativePath = rel.replace('\\', '/');
+                    rec.linkedFolderPath = resolved.toString();
                 }
                 rec.createdAt = System.currentTimeMillis();
                 rec.updatedAt = rec.createdAt;

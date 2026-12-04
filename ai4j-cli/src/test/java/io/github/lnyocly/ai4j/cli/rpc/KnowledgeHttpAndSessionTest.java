@@ -16,6 +16,7 @@ import io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeSessionBinder;
 import io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeStorageContext;
 import io.github.lnyocly.ai4j.cli.rpc.knowledge.RagModelsConfig;
 import io.github.lnyocly.ai4j.cli.rpc.knowledge.RemoteRagConnector;
+import io.github.lnyocly.ai4j.rag.RagConfidenceStatus;
 import io.github.lnyocly.ai4j.rag.ingestion.MediaAsset;
 import org.junit.Rule;
 import org.junit.Test;
@@ -47,6 +48,7 @@ import static org.junit.Assert.assertArrayEquals;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.fail;
 
@@ -256,7 +258,7 @@ public class KnowledgeHttpAndSessionTest {
                             OutputStream out = client.getOutputStream();
                             if (reqLine.startsWith("POST /api/rag/search")) {
                                 seenSearchAuth.set(auth);
-                                String respJson = "{\"query\":\"sla\",\"hits\":[{\"id\":\"r-c1\",\"documentId\":\"corp-doc-1\",\"sourceName\":\"CorpSLA.pdf\",\"score\":0.92,\"content\":\"Enterprise SLA guarantees 99.95% uptime.\",\"charStart\":0,\"charEnd\":40}],\"trace\":{\"retrieveDurationMs\":12,\"totalDurationMs\":15}}";
+                                String respJson = "{\"query\":\"sla\",\"hits\":[{\"id\":\"r-c1\",\"documentId\":\"corp-doc-1\",\"sourceName\":\"CorpSLA.pdf\",\"score\":0.92,\"content\":\"Enterprise SLA guarantees 99.95% uptime.\",\"charStart\":0,\"charEnd\":40}],\"confidenceStatus\":\"AMBIGUOUS_ENTITIES\",\"candidateEntities\":[\"SLA-Gold\",\"SLA-Silver\"],\"trace\":{\"retrieveDurationMs\":12,\"totalDurationMs\":15}}";
                                 byte[] b = respJson.getBytes(StandardCharsets.UTF_8);
                                 out.write(("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: " + b.length + "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
                                 out.write(b);
@@ -307,6 +309,10 @@ public class KnowledgeHttpAndSessionTest {
                 assertEquals(1, res.hits.size());
                 assertEquals("S1", res.hits.get(0).citationId);
                 assertTrue(res.hits.get(0).content.contains("99.95%"));
+                assertEquals(RagConfidenceStatus.AMBIGUOUS_ENTITIES, res.confidenceStatus);
+                assertEquals(2, res.candidateEntities.size());
+                assertTrue(res.candidateEntities.contains("SLA-Gold"));
+                assertTrue(res.candidateEntities.contains("SLA-Silver"));
                 assertNotNull(res.trace);
 
                 // Proxy remote asset
@@ -408,6 +414,82 @@ public class KnowledgeHttpAndSessionTest {
                 System.clearProperty("ai4j.knowledge.home");
             } else {
                 System.setProperty("ai4j.knowledge.home", prevProp);
+            }
+        }
+    }
+
+    /**
+     * Regression test for F-02 & N-01:
+     * HarnessRuntimeOrchestrator MUST resolve external ACP pre-retrieval mounts and citation event
+     * sessionId from the active Studio session supplier (NOT an ephemeral ACP subprocess session ID),
+     * and local media assets MUST NOT leak across different datasets in the same scope.
+     */
+    @Test
+    public void testHarnessOrchestratorAcpUsesActiveStudioSessionAndAssetIsolation() throws Exception {
+        Path kbHome = temp.newFolder("kb-f02").toPath();
+        Path workspace = temp.newFolder("ws-f02").toPath();
+        KnowledgeStorageContext storage = new KnowledgeStorageContext(kbHome, workspace);
+        DocumentParserService parser = new DocumentParserService(workspace);
+        try (KnowledgeBaseService kb = new KnowledgeBaseService(storage, parser, Collections.<String, String>emptyMap())) {
+            KnowledgeBaseService.CreateDatasetRequest reqA = new KnowledgeBaseService.CreateDatasetRequest();
+            reqA.name = "Studio Mounted KB";
+            reqA.scope = KnowledgeDatasetModels.DatasetScope.PERSONAL;
+            KnowledgeDatasetModels.DatasetView dsA = kb.createDataset(reqA);
+
+            KnowledgeBaseService.CreateDatasetRequest reqB = new KnowledgeBaseService.CreateDatasetRequest();
+            reqB.name = "Other KB";
+            reqB.scope = KnowledgeDatasetModels.DatasetScope.PERSONAL;
+            KnowledgeDatasetModels.DatasetView dsB = kb.createDataset(reqB);
+
+            kb.upsertInlineNote(dsA.id, "note-failover", "Failover Guide",
+                    "# Failover\n\nPrimary failover requires draining traffic for 45 seconds before promotion.", null);
+            storage.getPersonalStores().mediaStore.save(MediaAsset.builder()
+                    .assetId("img-only-a")
+                    .dataset(dsA.id)
+                    .documentId("note-failover")
+                    .mimeType("image/png")
+                    .bytes(new byte[]{1, 2, 3, 4})
+                    .build());
+
+            // N-01: asset belonging to dsA is readable from dsA, NOT from dsB
+            assertNotNull(kb.loadAsset(dsA.id, "img-only-a"));
+            assertNull(kb.loadAsset(dsB.id, "img-only-a"));
+
+            // F-02: Mount dsA strictly on the active Studio session ID (no _default mount!)
+            KnowledgeSessionBinder binder = new KnowledgeSessionBinder(kb);
+            binder.setMount("studio-session-42", Collections.singletonList(dsA.id),
+                    KnowledgeDatasetModels.SessionRetrievalMode.TOOL_AUTO);
+
+            final AtomicReference<String> activeStudioSession = new AtomicReference<String>("studio-session-42");
+            final List<Map<String, Object>> emitted = new ArrayList<Map<String, Object>>();
+            HarnessRuntimeOrchestrator orchestrator = new HarnessRuntimeOrchestrator(
+                    workspace, null, () -> null, () -> "gpt-4o", null, null);
+            try {
+                orchestrator.setKnowledgeSessionBinder(binder, activeStudioSession::get, (type, data) -> {
+                    Map<String, Object> ev = new LinkedHashMap<String, Object>();
+                    ev.put("type", type);
+                    ev.put("data", data);
+                    emitted.add(ev);
+                });
+
+                String enriched = orchestrator.enrichExternalAcpPromptForKnowledge("How long must failover drain traffic?");
+                assertTrue(enriched.contains("<knowledge_context mode=\"acp_pre_retrieve\""));
+                assertTrue(enriched.contains("[S1]"));
+                assertTrue(enriched.contains("45 seconds"));
+                assertEquals(1, emitted.size());
+                assertEquals(KnowledgeSessionBinder.EVENT_KNOWLEDGE_CITATIONS, emitted.get(0).get("type"));
+                @SuppressWarnings("unchecked")
+                Map<String, Object> payload = (Map<String, Object>) emitted.get(0).get("data");
+                assertEquals("studio-session-42", payload.get("sessionId"));
+
+                // Switching active Studio session to an unmounted session must NOT inject dsA
+                emitted.clear();
+                activeStudioSession.set("studio-session-unmounted");
+                String untouched = orchestrator.enrichExternalAcpPromptForKnowledge("How long must failover drain traffic?");
+                assertEquals("How long must failover drain traffic?", untouched);
+                assertTrue(emitted.isEmpty());
+            } finally {
+                orchestrator.shutdown();
             }
         }
     }

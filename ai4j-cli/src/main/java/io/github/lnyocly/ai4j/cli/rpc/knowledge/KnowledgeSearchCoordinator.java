@@ -24,8 +24,10 @@ import java.util.Base64;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Coordinates multi-dataset search (local + remote), full {@link RagTrace} X-ray aggregation,
@@ -64,6 +66,10 @@ final class KnowledgeSearchCoordinator {
         List<RagHit> allReranked = new ArrayList<RagHit>();
         List<String> allDegraded = new ArrayList<String>();
         List<String> allWarnings = new ArrayList<String>();
+        Set<String> allCandidateEntities = new LinkedHashSet<String>();
+        boolean anySufficient = false;
+        boolean anyAmbiguous = false;
+        boolean anyLowConfidence = false;
         long sumPlanMs = 0L, sumRetMs = 0L, sumRerankMs = 0L, sumAsmMs = 0L, sumExpMs = 0L;
 
         for (KnowledgeDatasetModels.DatasetRecord rec : targets) {
@@ -94,11 +100,31 @@ final class KnowledgeSearchCoordinator {
                     }
                 }
                 if (result != null) {
-                    if (result.getHits() != null) {
+                    boolean datasetHasHits = result.getHits() != null && !result.getHits().isEmpty();
+                    if (datasetHasHits) {
                         for (RagHit hit : result.getHits()) {
                             if (hit != null) {
                                 allHits.add(KnowledgeExecutionEngine.toHitView(rec, hit, null));
                             }
+                        }
+                    }
+                    if (result.getCandidateEntities() != null) {
+                        for (String entity : result.getCandidateEntities()) {
+                            if (!isBlank(entity)) {
+                                allCandidateEntities.add(entity.trim());
+                            }
+                        }
+                    }
+                    RagConfidenceStatus st = result.getConfidenceStatus();
+                    if (st == RagConfidenceStatus.AMBIGUOUS_ENTITIES) {
+                        anyAmbiguous = true;
+                    } else if (st == RagConfidenceStatus.LOW_CONFIDENCE) {
+                        anyLowConfidence = true;
+                    } else if (st == RagConfidenceStatus.SUFFICIENT) {
+                        if (datasetHasHits) {
+                            anySufficient = true;
+                        } else {
+                            anyLowConfidence = true;
                         }
                     }
                     if (result.getTrace() != null) {
@@ -165,7 +191,20 @@ final class KnowledgeSearchCoordinator {
         resp.hits = allHits;
         resp.context = ctx.toString();
         resp.elapsedMs = Math.max(0L, (System.nanoTime() - startNs) / 1_000_000L);
-        resp.confidenceStatus = allHits.isEmpty() ? RagConfidenceStatus.LOW_CONFIDENCE : RagConfidenceStatus.SUFFICIENT;
+        resp.candidateEntities = new ArrayList<String>(allCandidateEntities);
+        if (allHits.isEmpty()) {
+            resp.confidenceStatus = RagConfidenceStatus.LOW_CONFIDENCE;
+        } else if (req.confidenceThreshold != null && !meetsThreshold(allHits, req.confidenceThreshold)) {
+            resp.confidenceStatus = RagConfidenceStatus.LOW_CONFIDENCE;
+        } else if (anyAmbiguous) {
+            resp.confidenceStatus = RagConfidenceStatus.AMBIGUOUS_ENTITIES;
+        } else if (anySufficient) {
+            resp.confidenceStatus = RagConfidenceStatus.SUFFICIENT;
+        } else if (anyLowConfidence) {
+            resp.confidenceStatus = RagConfidenceStatus.LOW_CONFIDENCE;
+        } else {
+            resp.confidenceStatus = RagConfidenceStatus.SUFFICIENT;
+        }
         if (!Boolean.FALSE.equals(req.includeTrace)) {
             resp.trace = RagTrace.builder()
                     .retrievedHits(allRetrieved)
@@ -299,9 +338,25 @@ final class KnowledgeSearchCoordinator {
         if (asset == null || asset.getBytes() == null) {
             return null;
         }
+        if (!isBlank(asset.getDataset()) && !rec.id.equals(asset.getDataset())) {
+            return null;
+        }
         return new RemoteRagConnector.RemoteAsset(
                 asset.getBytes(),
                 isBlank(asset.getMimeType()) ? "application/octet-stream" : asset.getMimeType());
+    }
+
+    private static boolean meetsThreshold(List<KnowledgeDatasetModels.SearchHitView> hits, Float threshold) {
+        if (threshold == null) {
+            return true;
+        }
+        Float best = null;
+        for (KnowledgeDatasetModels.SearchHitView hit : hits) {
+            if (hit != null && hit.score != null && (best == null || hit.score.floatValue() > best.floatValue())) {
+                best = hit.score;
+            }
+        }
+        return best != null && best.floatValue() >= threshold.floatValue();
     }
 
     static Map<String, Object> toChunkMap(String datasetId, RagChunk chunk) {

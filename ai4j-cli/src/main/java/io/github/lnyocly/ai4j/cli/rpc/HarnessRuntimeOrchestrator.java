@@ -127,6 +127,7 @@ final class HarnessRuntimeOrchestrator {
     private final SubcallListener subcallListener;
     private volatile HarnessDreamEngine dreamEngine;
     private volatile io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeSessionBinder knowledgeSessionBinder;
+    private volatile Supplier<String> knowledgeSessionIdSupplier;
     private volatile java.util.function.BiConsumer<String, Map<String, Object>> knowledgeEventEmitter;
 
     private final List<Map<String, Object>> runtimeInstances = new CopyOnWriteArrayList<Map<String, Object>>();
@@ -185,7 +186,8 @@ final class HarnessRuntimeOrchestrator {
     }
 
     void setOnAcpDetectionUpdated(Runnable callback) { this.onAcpDetectionUpdated = callback; }
-    void setKnowledgeSessionBinder(io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeSessionBinder b, java.util.function.BiConsumer<String, Map<String, Object>> e) { this.knowledgeSessionBinder = b; this.knowledgeEventEmitter = e; }
+    void setKnowledgeSessionBinder(io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeSessionBinder b, Supplier<String> s, java.util.function.BiConsumer<String, Map<String, Object>> e) { this.knowledgeSessionBinder = b; this.knowledgeSessionIdSupplier = s; this.knowledgeEventEmitter = e; }
+    String enrichExternalAcpPromptForKnowledge(String promptText) { io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeSessionBinder b = this.knowledgeSessionBinder; Supplier<String> s = this.knowledgeSessionIdSupplier; return b == null ? promptText : b.enrichExternalAcpPrompt(s == null ? null : s.get(), promptText, this.knowledgeEventEmitter); }
 
     /**
      * Executes a Fleet Edge claimed {@link io.github.lnyocly.ai4j.harness.ExecutionRecord} locally using
@@ -1769,8 +1771,7 @@ final class HarnessRuntimeOrchestrator {
             String sessionId = sessResp.path("result").path("sessionId").asText("acp-session-1");
 
             // 3. ACP session/prompt
-            String effectivePromptText = knowledgeSessionBinder == null ? promptText
-                    : knowledgeSessionBinder.enrichExternalAcpPrompt(sessionId, promptText, knowledgeEventEmitter);
+            String effectivePromptText = enrichExternalAcpPromptForKnowledge(promptText);
             Map<String, Object> contentBlock = new LinkedHashMap<String, Object>();
             contentBlock.put("type", "text");
             contentBlock.put("text", effectivePromptText);

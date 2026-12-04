@@ -332,7 +332,7 @@ public final class KnowledgeSessionBinder {
             }
             if (rec.scope != KnowledgeDatasetModels.DatasetScope.REMOTE) {
                 MediaAsset asset = knowledgeService.getStorage().storesFor(rec.scope).mediaStore.load(assetId);
-                if (asset != null) {
+                if (asset != null && (isBlank(asset.getDataset()) || dsId.equals(asset.getDataset()))) {
                     Map<String, Object> out = new LinkedHashMap<String, Object>();
                     out.put("datasetId", dsId);
                     out.put("assetId", asset.getAssetId());
