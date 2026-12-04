@@ -1,0 +1,204 @@
+package io.github.lnyocly.ai4j;
+
+import io.github.lnyocly.ai4j.harness.ExecutionRecord;
+import io.github.lnyocly.ai4j.harness.HarnessConflictException;
+import io.github.lnyocly.ai4j.harness.HarnessControlPlaneProtocol;
+import io.github.lnyocly.ai4j.harness.HarnessExecutionOutcome;
+import io.github.lnyocly.ai4j.harness.HarnessLeaseCoordinator;
+import io.github.lnyocly.ai4j.harness.HarnessValidationException;
+import io.github.lnyocly.ai4j.harness.LeaseClaimRequest;
+import io.github.lnyocly.ai4j.harness.LeaseHeartbeatResult;
+import io.github.lnyocly.ai4j.harness.auth.AuthAction;
+import io.github.lnyocly.ai4j.harness.auth.AuthContext;
+import io.github.lnyocly.ai4j.harness.auth.AuthPrincipal;
+import io.github.lnyocly.ai4j.harness.auth.AuthorizationRequest;
+import org.springframework.http.ResponseEntity;
+
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * Handles Edge worker scheduling endpoints ({@code /edge/claim}, {@code /edge/heartbeat},
+ * {@code /edge/outcome}) with minimum protocol version gating, fencing, and durable idempotency
+ * on behalf of {@link HarnessCenterController}.
+ */
+final class HarnessCenterEdgeHandler {
+
+    private final HarnessCenterSupport support;
+
+    HarnessCenterEdgeHandler(HarnessCenterSupport support) {
+        this.support = support;
+    }
+
+    Map<String, Object> edgeClaim(String protocolVersionHeader,
+                                  String authorization,
+                                  String nodeIdHeader,
+                                  String nodeTokenHeader,
+                                  String tenantHeader,
+                                  Map<String, Object> body) {
+        support.requireEdgeProtocolVersion(protocolVersionHeader);
+        final Map<String, Object> payload = body == null ? Collections.<String, Object>emptyMap() : body;
+        ZeroCredentialGuard.validatePayload(payload);
+
+        final String requestedNodeId = HarnessCenterSupport.firstNonBlank(
+                nodeIdHeader, HarnessCenterSupport.asString(payload.get("nodeId")));
+        final String requestedTenant = HarnessCenterSupport.firstNonBlank(
+                HarnessCenterSupport.asString(payload.get("tenantId")), tenantHeader);
+        AuthPrincipal principal = support.authenticateEdgePrincipal(
+                authorization, requestedNodeId, nodeTokenHeader, requestedTenant, false);
+
+        try (AuthContext.Scope ignored = AuthContext.open(principal)) {
+            String effectiveNodeId = HarnessCenterSupport.firstNonBlank(principal.getNodeId(), requestedNodeId);
+            String targetTenant = HarnessCenterSupport.resolveTargetTenant(requestedTenant, principal);
+            support.authorizer.check(AuthorizationRequest.builder()
+                    .principal(principal)
+                    .targetTenantId(targetTenant)
+                    .action(AuthAction.CLAIM_EXECUTION)
+                    .resourceType("execution")
+                    .targetNodeId(effectiveNodeId)
+                    .build());
+
+            String workerId = HarnessCenterSupport.firstNonBlank(HarnessCenterSupport.asString(payload.get("workerId")),
+                    effectiveNodeId == null ? principal.getPrincipalId() : "edge-worker:" + effectiveNodeId);
+            List<String> tags = payload.containsKey("workerTags")
+                    ? HarnessCenterSupport.asStringList(payload.get("workerTags"))
+                    : HarnessCenterSupport.asStringList(payload.get("tags"));
+            long leaseDuration = HarnessCenterSupport.asLong(
+                    payload.get("leaseDurationMillis"), HarnessCenterSupport.DEFAULT_EDGE_LEASE_MILLIS);
+
+            long seqBefore = support.currentHeadSeq();
+            ExecutionRecord claimed = support.gateway.claimNextExecution(LeaseClaimRequest.builder()
+                    .workerId(workerId)
+                    .nodeId(effectiveNodeId)
+                    .scopeKey(HarnessCenterSupport.trimToNull(HarnessCenterSupport.asString(payload.get("scopeKey"))))
+                    .workerTags(tags)
+                    .leaseDurationMillis(leaseDuration)
+                    .build());
+            if (claimed != null) {
+                support.publishNewTenantEvents(principal.getTenantId(), seqBefore);
+            }
+
+            Map<String, Object> out = new LinkedHashMap<String, Object>();
+            out.put("claimed", Boolean.valueOf(claimed != null));
+            out.put("execution", claimed);
+            out.put("protocolVersion", Integer.valueOf(HarnessControlPlaneProtocol.CURRENT_EDGE_PROTOCOL_VERSION));
+            return out;
+        }
+    }
+
+    LeaseHeartbeatResult edgeHeartbeat(String protocolVersionHeader,
+                                       String authorization,
+                                       String nodeIdHeader,
+                                       String nodeTokenHeader,
+                                       String tenantHeader,
+                                       Map<String, Object> body) {
+        support.requireEdgeProtocolVersion(protocolVersionHeader);
+        if (body == null) {
+            throw new HarnessValidationException("heartbeat payload is required");
+        }
+        ZeroCredentialGuard.validatePayload(body);
+
+        final String requestedNodeId = HarnessCenterSupport.firstNonBlank(
+                nodeIdHeader, HarnessCenterSupport.asString(body.get("nodeId")));
+        final String requestedTenant = HarnessCenterSupport.firstNonBlank(
+                HarnessCenterSupport.asString(body.get("tenantId")), tenantHeader);
+        AuthPrincipal principal = support.authenticateEdgePrincipal(
+                authorization, requestedNodeId, nodeTokenHeader, requestedTenant, true);
+
+        try (AuthContext.Scope ignored = AuthContext.open(principal)) {
+            String effectiveNodeId = HarnessCenterSupport.firstNonBlank(principal.getNodeId(), requestedNodeId);
+            String targetTenant = HarnessCenterSupport.resolveTargetTenant(requestedTenant, principal);
+            support.authorizer.check(AuthorizationRequest.builder()
+                    .principal(principal)
+                    .targetTenantId(targetTenant)
+                    .action(AuthAction.CLAIM_EXECUTION)
+                    .resourceType("execution")
+                    .resourceId(HarnessCenterSupport.trimToNull(HarnessCenterSupport.asString(body.get("executionId"))))
+                    .targetNodeId(effectiveNodeId)
+                    .build());
+
+            String executionId = HarnessCenterSupport.trimToNull(HarnessCenterSupport.asString(body.get("executionId")));
+            String leaseId = HarnessCenterSupport.trimToNull(HarnessCenterSupport.asString(body.get("leaseId")));
+            long fencingToken = HarnessCenterSupport.asLong(body.get("fencingToken"), -1L);
+            String workerId = HarnessCenterSupport.firstNonBlank(HarnessCenterSupport.asString(body.get("workerId")),
+                    effectiveNodeId == null ? principal.getPrincipalId() : "edge-worker:" + effectiveNodeId);
+            long leaseDuration = HarnessCenterSupport.asLong(
+                    body.get("leaseDurationMillis"), HarnessCenterSupport.DEFAULT_EDGE_LEASE_MILLIS);
+
+            // Lightweight single-SQL heartbeat renewal; expired/stale fencingToken throws EPOCH_FENCED (HTTP 409).
+            return support.gateway.heartbeatLease(executionId, leaseId, fencingToken, workerId, leaseDuration);
+        }
+    }
+
+    ResponseEntity<Map<String, Object>> edgeOutcome(String protocolVersionHeader,
+                                                    String idemHeader,
+                                                    String authorization,
+                                                    String nodeIdHeader,
+                                                    String nodeTokenHeader,
+                                                    String tenantHeader,
+                                                    Map<String, Object> body) {
+        support.requireEdgeProtocolVersion(protocolVersionHeader);
+        if (body == null) {
+            throw new HarnessValidationException("edge outcome payload is required");
+        }
+        ZeroCredentialGuard.validatePayload(body);
+
+        final String idempotencyKey = support.requireIdempotencyKey(
+                idemHeader, HarnessCenterSupport.asString(body.get("idempotencyKey")));
+        final String requestedNodeId = HarnessCenterSupport.firstNonBlank(
+                nodeIdHeader, HarnessCenterSupport.asString(body.get("nodeId")));
+        final String requestedTenant = HarnessCenterSupport.firstNonBlank(
+                HarnessCenterSupport.asString(body.get("tenantId")), tenantHeader);
+        AuthPrincipal principal = support.authenticateEdgePrincipal(
+                authorization, requestedNodeId, nodeTokenHeader, requestedTenant, true);
+
+        final HarnessExecutionOutcome outcome = HarnessCenterSupport.parseExecutionOutcome(body);
+        if (HarnessCenterSupport.trimToNull(outcome.getExecutionId()) == null) {
+            throw new HarnessValidationException("executionId is required");
+        }
+        if (HarnessCenterSupport.trimToNull(outcome.getLeaseId()) == null || outcome.getFencingToken() <= 0L) {
+            throw new HarnessValidationException(HarnessLeaseCoordinator.ERROR_EPOCH_FENCED,
+                    "leaseId and positive fencingToken are required to report edge execution outcome");
+        }
+
+        try (AuthContext.Scope ignored = AuthContext.open(principal)) {
+            String effectiveNodeId = HarnessCenterSupport.firstNonBlank(principal.getNodeId(), requestedNodeId);
+            String targetTenant = HarnessCenterSupport.resolveTargetTenant(requestedTenant, principal);
+            support.authorizer.check(AuthorizationRequest.builder()
+                    .principal(principal)
+                    .targetTenantId(targetTenant)
+                    .action(AuthAction.REPORT_EXECUTION_OUTCOME)
+                    .resourceType("execution")
+                    .resourceId(outcome.getExecutionId())
+                    .targetNodeId(effectiveNodeId)
+                    .build());
+
+            // Durable idempotency check BEFORE lease verification so post-commit replays across
+            // center restarts return 200 OK instead of false EPOCH_FENCED or duplicate events.
+            HarnessCenterIdempotencyStore.StoredReceipt cached =
+                    support.idempotencyStore.find(principal.getTenantId(), "edge:outcome", idempotencyKey);
+            if (cached != null) {
+                if (cached.getTargetId() != null && !outcome.getExecutionId().equals(cached.getTargetId())) {
+                    throw new HarnessConflictException(
+                            HarnessControlPlaneProtocol.ERROR_IDEMPOTENCY_KEY_CONFLICT,
+                            "Idempotency-Key already bound to execution " + cached.getTargetId());
+                }
+                Map<String, Object> replay = HarnessCenterIdempotencyStore.decodeMapResponse(cached);
+                replay.put("idempotentReplay", Boolean.TRUE);
+                return ResponseEntity.status(cached.getStatusCode()).body(replay);
+            }
+
+            long seqBefore = support.currentHeadSeq();
+            ExecutionRecord updated = support.gateway.persistExecutionOutcome(outcome);
+            Map<String, Object> response = new LinkedHashMap<String, Object>();
+            response.put("execution", updated);
+            response.put("idempotentReplay", Boolean.FALSE);
+            support.idempotencyStore.save(principal.getTenantId(), "edge:outcome", idempotencyKey,
+                    updated.getExecutionId(), 200, response);
+            support.publishNewTenantEvents(principal.getTenantId(), seqBefore);
+            return ResponseEntity.ok(response);
+        }
+    }
+}

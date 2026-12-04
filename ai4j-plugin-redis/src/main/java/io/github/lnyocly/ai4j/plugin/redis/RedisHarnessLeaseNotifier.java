@@ -3,6 +3,7 @@ package io.github.lnyocly.ai4j.plugin.redis;
 import io.github.lnyocly.ai4j.codec.JsonCodec;
 import io.github.lnyocly.ai4j.harness.HarnessConflictException;
 import io.github.lnyocly.ai4j.harness.LeaseRecord;
+import io.github.lnyocly.ai4j.harness.TenantContext;
 import io.github.lnyocly.ai4j.harness.WriterEpochFence;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
@@ -23,6 +24,7 @@ import java.util.UUID;
 public class RedisHarnessLeaseNotifier {
 
     public static final String DEFAULT_KEY_PREFIX = "ai4j:harness:lease:";
+    private static final int MAX_TENANT_WAKE_QUEUE_SIZE = 256;
 
     private final RedisClientAdapter client;
     private final String keyPrefix;
@@ -47,6 +49,115 @@ public class RedisHarnessLeaseNotifier {
 
     public String getChannelName() {
         return keyPrefix + "channel";
+    }
+
+    /**
+     * Returns the strictly tenant-isolated Redis Pub/Sub wake channel:
+     * {@code <keyPrefix>tenant:<tenantId>:wake}. Fails closed if {@code tenantId} is missing or invalid.
+     */
+    public String getTenantWakeChannel(String tenantId) {
+        String normalizedTenant = TenantContext.normalizeTenantId(tenantId);
+        return keyPrefix + "tenant:" + normalizedTenant + ":wake";
+    }
+
+    /**
+     * Returns the strictly tenant-isolated Redis list key buffering recent non-authoritative
+     * wake signals for {@code tenantId}.
+     */
+    public String getTenantWakeQueueKey(String tenantId) {
+        return getTenantWakeChannel(tenantId) + ":queue";
+    }
+
+    /**
+     * Publishes a pure, non-authoritative wake-up signal scoped strictly to {@code tenantId}.
+     * Authoritative lease ownership and fencing tokens remain exclusively in PostgreSQL.
+     */
+    public WakeSignal publishWake(String tenantId,
+                                  String executionId,
+                                  String scopeKey,
+                                  String targetNodeId,
+                                  String eventType) {
+        return publishWake(tenantId, WakeSignal.builder()
+                .tenantId(tenantId)
+                .executionId(executionId)
+                .scopeKey(scopeKey)
+                .targetNodeId(targetNodeId)
+                .eventType(hasText(eventType) ? eventType.trim() : "lease.wake")
+                .timestampEpochMs(System.currentTimeMillis())
+                .build());
+    }
+
+    /**
+     * Publishes a pure, non-authoritative wake-up signal scoped strictly to {@code tenantId}.
+     * Rejects null/blank/invalid tenant identifiers via {@link TenantContext#normalizeTenantId(String)}
+     * and enforces that the signal tenant matches the target tenant bucket.
+     */
+    public synchronized WakeSignal publishWake(String tenantId, WakeSignal source) {
+        String normalizedTenant = TenantContext.normalizeTenantId(tenantId);
+        if (source != null && hasText(source.getTenantId())) {
+            String signalTenant = TenantContext.normalizeTenantId(source.getTenantId());
+            if (!normalizedTenant.equals(signalTenant)) {
+                throw new IllegalArgumentException("wake signal tenantId '" + signalTenant
+                        + "' does not match target tenantId '" + normalizedTenant + "'");
+            }
+        }
+        WakeSignal normalized = normalizeWakeForPublish(normalizedTenant, source);
+        String json = JsonCodec.toJson(normalized);
+        String queueKey = getTenantWakeQueueKey(normalizedTenant);
+        String channel = getTenantWakeChannel(normalizedTenant);
+
+        long size = client.rpush(queueKey, json);
+        if (size > MAX_TENANT_WAKE_QUEUE_SIZE) {
+            client.ltrim(queueKey, size - MAX_TENANT_WAKE_QUEUE_SIZE, -1L);
+        }
+        if (ttlSeconds > 0L) {
+            client.expire(queueKey, ttlSeconds);
+        }
+        client.publish(channel, json);
+        return normalized;
+    }
+
+    /** Polls and consumes buffered wake signals strictly for {@code tenantId}. */
+    public List<WakeSignal> pollWakes(String tenantId) {
+        return pollWakes(tenantId, MAX_TENANT_WAKE_QUEUE_SIZE);
+    }
+
+    /** Polls and consumes up to {@code limit} buffered wake signals strictly for {@code tenantId}. */
+    public synchronized List<WakeSignal> pollWakes(String tenantId, int limit) {
+        String normalizedTenant = TenantContext.normalizeTenantId(tenantId);
+        if (limit <= 0) {
+            return Collections.emptyList();
+        }
+        String queueKey = getTenantWakeQueueKey(normalizedTenant);
+        List<String> rawItems = client.lrange(queueKey, 0L, (long) limit - 1L);
+        if (rawItems == null || rawItems.isEmpty()) {
+            return Collections.emptyList();
+        }
+        int consumed = rawItems.size();
+        // Use atomic LTRIM instead of LRANGE + DEL so concurrent RPUSH wake hints from other JVMs are never wiped.
+        client.ltrim(queueKey, consumed, -1L);
+
+        List<WakeSignal> signals = new ArrayList<WakeSignal>(consumed);
+        for (String raw : rawItems) {
+            if (!hasText(raw)) {
+                continue;
+            }
+            WakeSignal parsed = JsonCodec.fromJson(raw, WakeSignal.class);
+            if (parsed == null || !normalizedTenant.equals(parsed.getTenantId())) {
+                continue;
+            }
+            signals.add(parsed);
+        }
+        return signals;
+    }
+
+    /** Non-throwing health probe for wake-layer degradation detection. */
+    public boolean isHealthy() {
+        try {
+            return client.ping();
+        } catch (RuntimeException ignored) {
+            return false;
+        }
     }
 
     public synchronized WriterEpochFence currentWriterEpoch() {
@@ -309,6 +420,21 @@ public class RedisHarnessLeaseNotifier {
         }
     }
 
+    private WakeSignal normalizeWakeForPublish(String normalizedTenant, WakeSignal source) {
+        WakeSignal copy = source == null ? new WakeSignal() : source.copy();
+        copy.setTenantId(normalizedTenant);
+        if (!hasText(copy.getSignalId())) {
+            copy.setSignalId("wake_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12));
+        }
+        if (!hasText(copy.getEventType())) {
+            copy.setEventType("lease.wake");
+        }
+        if (copy.getTimestampEpochMs() <= 0L) {
+            copy.setTimestampEpochMs(System.currentTimeMillis());
+        }
+        return copy;
+    }
+
     private LeaseNotification normalizeForPublish(LeaseNotification source) {
         LeaseNotification copy = source.copy();
         if (!hasText(copy.getNotificationId())) {
@@ -403,6 +529,40 @@ public class RedisHarnessLeaseNotifier {
 
         public boolean isFenced() {
             return Outcome.STALE_EPOCH == outcome || Outcome.STALE_FENCE == outcome;
+        }
+    }
+
+    /**
+     * Pure non-authoritative tenant-scoped wake signal carrying only scheduling hints.
+     */
+    @Data
+    @Builder(toBuilder = true)
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class WakeSignal {
+        private String signalId;
+        private String tenantId;
+        private String harnessId;
+        private String executionId;
+        private String scopeKey;
+        private String targetNodeId;
+        private String eventType;
+        private long timestampEpochMs;
+        private Map<String, Object> metadata;
+
+        public WakeSignal copy() {
+            Map<String, Object> metadataCopy = metadata == null ? null : new LinkedHashMap<String, Object>(metadata);
+            return WakeSignal.builder()
+                    .signalId(signalId)
+                    .tenantId(tenantId)
+                    .harnessId(harnessId)
+                    .executionId(executionId)
+                    .scopeKey(scopeKey)
+                    .targetNodeId(targetNodeId)
+                    .eventType(eventType)
+                    .timestampEpochMs(timestampEpochMs)
+                    .metadata(metadataCopy)
+                    .build();
         }
     }
 }

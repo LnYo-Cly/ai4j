@@ -50,6 +50,9 @@
         <spring-boot.version>2.3.12.RELEASE</spring-boot.version>
         <spring-webmvc.version>5.2.15.RELEASE</spring-webmvc.version>
         <spring-boot-actuator.version>2.7.18</spring-boot-actuator.version>
+        <test.servlet-api.groupId>javax.servlet</test.servlet-api.groupId>
+        <test.servlet-api.artifactId>javax.servlet-api</test.servlet-api.artifactId>
+        <test.servlet-api.version>4.0.1</test.servlet-api.version>
         <gpg.executable>gpg</gpg.executable>
         <skipTests>true</skipTests>
     </properties>
@@ -105,6 +108,22 @@
         <dependency>
             <groupId>io.github.lnyo-cly</groupId>
             <artifactId>ai4j-rag</artifactId>
+            <version>${project.version}</version>
+            <optional>true</optional>
+        </dependency>
+
+        <!-- Optional: enables Harness Center Control Plane & embedded ledger auto-configuration when ai4j-harness is on the classpath -->
+        <dependency>
+            <groupId>io.github.lnyo-cly</groupId>
+            <artifactId>ai4j-harness</artifactId>
+            <version>${project.version}</version>
+            <optional>true</optional>
+        </dependency>
+
+        <!-- Optional: enables tenant-isolated Redis wake acceleration when ai4j-plugin-redis is on the classpath -->
+        <dependency>
+            <groupId>io.github.lnyo-cly</groupId>
+            <artifactId>ai4j-plugin-redis</artifactId>
             <version>${project.version}</version>
             <optional>true</optional>
         </dependency>
@@ -167,6 +186,24 @@
             <groupId>org.assertj</groupId>
             <artifactId>assertj-core</artifactId>
             <version>3.24.2</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-test</artifactId>
+            <version>${spring-webmvc.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>${test.servlet-api.groupId}</groupId>
+            <artifactId>${test.servlet-api.artifactId}</artifactId>
+            <version>${test.servlet-api.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
+            <version>2.2.224</version>
             <scope>test</scope>
         </dependency>
 
@@ -386,6 +423,9 @@
                 <spring-boot.version>3.4.5</spring-boot.version>
                 <spring-webmvc.version>6.2.6</spring-webmvc.version>
                 <spring-boot-actuator.version>3.4.5</spring-boot-actuator.version>
+                <test.servlet-api.groupId>jakarta.servlet</test.servlet-api.groupId>
+                <test.servlet-api.artifactId>jakarta.servlet-api</test.servlet-api.artifactId>
+                <test.servlet-api.version>6.0.0</test.servlet-api.version>
             </properties>
         </profile>
 
@@ -397,6 +437,9 @@
                 <spring-boot.version>4.2.0</spring-boot.version>
                 <spring-webmvc.version>7.1.0</spring-webmvc.version>
                 <spring-boot-actuator.version>4.2.0</spring-boot-actuator.version>
+                <test.servlet-api.groupId>jakarta.servlet</test.servlet-api.groupId>
+                <test.servlet-api.artifactId>jakarta.servlet-api</test.servlet-api.artifactId>
+                <test.servlet-api.version>6.0.0</test.servlet-api.version>
             </properties>
         </profile>
     </profiles>

@@ -170,6 +170,32 @@ public final class HarnessCommandGateway implements AutoCloseable {
         return projectionEngine.listEntitiesPage(entityType, statusFilter, cursor, limit);
     }
 
+    public CursorPage<HarnessEntityRecord> listEntitiesPage(String entityType,
+                                                            String scopeKey,
+                                                            String statusFilter,
+                                                            String cursor,
+                                                            int limit) {
+        return projectionEngine.listEntitiesPage(entityType, scopeKey, statusFilter, cursor, limit);
+    }
+
+    public CursorPage<WorkRecord> listWorksPage(String scopeKey,
+                                                WorkStatus status,
+                                                String cursor,
+                                                int limit) {
+        return projectionEngine.listWorksPage(scopeKey, status, cursor, limit);
+    }
+
+    public CursorPage<ExecutionRecord> listExecutionsPage(String scopeKey,
+                                                          ExecutionStatus status,
+                                                          String cursor,
+                                                          int limit) {
+        return projectionEngine.listExecutionsPage(scopeKey, status, cursor, limit);
+    }
+
+    public SubmissionRecord getSubmission(String submissionId) {
+        return projectionEngine.getSubmission(submissionId);
+    }
+
     public List<TaskRecord> listRunnableTasks() {
         return listRunnableTasks(null);
     }

@@ -126,6 +126,107 @@ public final class HarnessProjectionEngine {
         return paginateEntities(projected.values(), entityType, statusFilter, cursor, limit);
     }
 
+    public CursorPage<HarnessEntityRecord> listEntitiesPage(String entityType,
+                                                            String scopeKey,
+                                                            String statusFilter,
+                                                            String cursor,
+                                                            int limit) {
+        String normalizedScope = HarnessSupport.normalizeScope(scopeKey);
+        if (store instanceof HarnessIncrementalStore) {
+            return ((HarnessIncrementalStore) store).listEntitiesPage(
+                    entityType, normalizedScope, statusFilter, cursor, limit);
+        }
+        if (normalizedScope == null) {
+            return listEntitiesPage(entityType, statusFilter, cursor, limit);
+        }
+        HarnessState state = getState();
+        String harnessId = HarnessSupport.trimToNull(state.getHarnessId()) == null
+                ? "default" : state.getHarnessId().trim();
+        Map<EntityKey, HarnessEntityRecord> projected = extractEntitiesFromState(harnessId, state);
+        List<HarnessEntityRecord> scoped = new ArrayList<HarnessEntityRecord>();
+        for (HarnessEntityRecord row : projected.values()) {
+            if (row == null) {
+                continue;
+            }
+            if (entityType != null && !entityType.trim().isEmpty()
+                    && !entityType.trim().equals(row.getEntityType())) {
+                continue;
+            }
+            if (statusFilter != null && !statusFilter.trim().isEmpty()
+                    && !statusFilter.trim().equals(row.getStatus())) {
+                continue;
+            }
+            HarnessEntityRecord enriched = HarnessEntityIndex.enrichIndexes(null, harnessId, row);
+            if (enriched != null && HarnessSupport.visibleScope(enriched.getScopeKey(), normalizedScope)) {
+                scoped.add(enriched);
+            }
+        }
+        return paginateEntities(scoped, entityType, statusFilter, cursor, limit);
+    }
+
+    public CursorPage<WorkRecord> listWorksPage(String scopeKey,
+                                                WorkStatus status,
+                                                String cursor,
+                                                int limit) {
+        String statusFilter = status == null ? null : status.name();
+        CursorPage<HarnessEntityRecord> page = listEntitiesPage(
+                HarnessEntityIndex.TYPE_WORK, scopeKey, statusFilter, cursor, limit);
+        List<WorkRecord> works = new ArrayList<WorkRecord>(page.size());
+        if (page.getItems() != null) {
+            for (HarnessEntityRecord entity : page.getItems()) {
+                WorkRecord decoded = entity == null ? null : entity.decode(WorkRecord.class);
+                if (decoded != null) {
+                    works.add(decoded);
+                }
+            }
+        }
+        return CursorPage.<WorkRecord>builder()
+                .items(works)
+                .nextCursor(page.getNextCursor())
+                .hasMore(page.isHasMore())
+                .totalCount(page.getTotalCount())
+                .build();
+    }
+
+    public CursorPage<ExecutionRecord> listExecutionsPage(String scopeKey,
+                                                          ExecutionStatus status,
+                                                          String cursor,
+                                                          int limit) {
+        String statusFilter = status == null ? null : status.name();
+        CursorPage<HarnessEntityRecord> page = listEntitiesPage(
+                HarnessEntityIndex.TYPE_EXECUTION, scopeKey, statusFilter, cursor, limit);
+        List<ExecutionRecord> executions = new ArrayList<ExecutionRecord>(page.size());
+        if (page.getItems() != null) {
+            for (HarnessEntityRecord entity : page.getItems()) {
+                ExecutionRecord decoded = entity == null ? null : entity.decode(ExecutionRecord.class);
+                if (decoded != null) {
+                    executions.add(decoded);
+                }
+            }
+        }
+        return CursorPage.<ExecutionRecord>builder()
+                .items(executions)
+                .nextCursor(page.getNextCursor())
+                .hasMore(page.isHasMore())
+                .totalCount(page.getTotalCount())
+                .build();
+    }
+
+    public SubmissionRecord getSubmission(String submissionId) {
+        String id = HarnessSupport.trimToNull(submissionId);
+        if (id == null) {
+            return null;
+        }
+        if (store instanceof HarnessIncrementalStore) {
+            HarnessEntityRecord entity = ((HarnessIncrementalStore) store)
+                    .getEntity(HarnessEntityIndex.TYPE_SUBMISSION, id);
+            SubmissionRecord submission = entity == null ? null : entity.decode(SubmissionRecord.class);
+            return submission == null ? null : submission.copy();
+        }
+        SubmissionRecord submission = getState().getSubmissions().get(id);
+        return submission == null ? null : submission.copy();
+    }
+
     public CursorPage<TaskRecord> listTasksPage(TaskStatus status, String cursor, int limit) {
         String statusFilter = status == null ? null : status.name();
         CursorPage<HarnessEntityRecord> page = listEntitiesPage("TASK", statusFilter, cursor, limit);
