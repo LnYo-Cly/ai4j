@@ -50,6 +50,26 @@ import { Sidebar, formatContextTokensCompact } from "./components/Sidebar.js"
 import { ToastOverlay, type ToastLevel, type ToastMessage } from "./components/ToastOverlay.js"
 import { TopBar } from "./components/TopBar.js"
 import { HarnessModal } from "./components/HarnessModal.js"
+import { HarnessCenterDualPane } from "./components/HarnessCenterDualPane.js"
+import {
+  type DeviceCodeStartResult,
+  TuiCenterClient,
+  type TuiCenterExecution,
+  type TuiCenterTask,
+  type TuiCenterWork,
+  type TuiSseStatus,
+  type TuiSupervisoryAgenda,
+} from "./client/centerClient.js"
+import { parseCenterSlashCommand } from "./client/centerCommands.js"
+import { executeCenterSlashCommand } from "./client/centerRuntimeController.js"
+import type { TuiCenterProfile } from "./client/centerProfileStore.js"
+import {
+  DEMO_MEMORIES_PAYLOAD,
+  formatTurnsAsMarkdown,
+  isNotFoundError,
+  summarizeMemoryPayload,
+} from "./utils/sessionHelpers.js"
+export { formatTurnsAsMarkdown, summarizeMemoryPayload }
 import { JobsAndSettingsModal, type BackgroundJobRow } from "./components/JobsAndSettingsModal.js"
 import { TrajectoryModal } from "./components/TrajectoryModal.js"
 import {
@@ -70,116 +90,13 @@ function nowHHMM(): string {
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`
 }
 
-const DEMO_MEMORIES_PAYLOAD: MemoryListPayload = {
-  memories: [
-    {
-      id: "demo-user-1",
-      name: "Java 8 & Maven preference",
-      description: "Keep Java modules compatible with Java 8 baseline",
-      type: "user",
-      scope: "user",
-      modified: "today",
-    },
-    {
-      id: "demo-feedback-1",
-      name: "Targeted regression tests",
-      description: "Run smallest relevant module test suite after edits",
-      type: "feedback",
-      scope: "project",
-      modified: "today",
-    },
-    {
-      id: "demo-project-1",
-      name: "OpenTUI daemon architecture",
-      description: "Shared JVM daemon on loopback HTTP/SSE",
-      type: "project",
-      scope: "project",
-      modified: "today",
-    },
-    {
-      id: "demo-ref-1",
-      name: "Regression SSoT",
-      description: "docs/05-TEST-QA/Regression-SSoT.md",
-      type: "reference",
-      scope: "project",
-      modified: "today",
-    },
-  ],
-  indexLines: 24,
-}
-
-function isNotFoundError(err: unknown): boolean {
-  if (!err || typeof err !== "object") return false
-  const status = (err as { status?: unknown }).status
-  if (status === 404) return true
-  const msg = err instanceof Error ? err.message : String(err)
-  return /\b404\b|not found/i.test(msg)
-}
-
-export function summarizeMemoryPayload(payload: MemoryListPayload): string {
-  const counts = { user: 0, feedback: 0, project: 0, reference: 0, other: 0 }
-  const items = Array.isArray(payload.memories) ? payload.memories : []
-  for (const item of items) {
-    const t = (item.type ?? "").trim().toLowerCase()
-    if (t === "user") counts.user += 1
-    else if (t === "feedback") counts.feedback += 1
-    else if (t === "project") counts.project += 1
-    else if (t === "reference") counts.reference += 1
-    else counts.other += 1
-  }
-  const extra = counts.other > 0 ? ` · other:${counts.other}` : ""
-  const lines = typeof payload.indexLines === "number" ? payload.indexLines : 0
-  return `Memory (${items.length}): user:${counts.user} · feedback:${counts.feedback} · project:${counts.project} · reference:${counts.reference}${extra} · MEMORY.md ${lines} lines`
-}
-
-export function formatTurnsAsMarkdown(
-  turns: ChatTurn[],
-  opts: { workspaceName?: string; model?: string; includeTools?: boolean } = {},
-): { markdown: string; filename: string } {
-  const now = new Date()
-  const stamp = [
-    now.getFullYear(),
-    String(now.getMonth() + 1).padStart(2, "0"),
-    String(now.getDate()).padStart(2, "0"),
-    "-",
-    String(now.getHours()).padStart(2, "0"),
-    String(now.getMinutes()).padStart(2, "0"),
-    String(now.getSeconds()).padStart(2, "0"),
-  ].join("")
-  const lines: string[] = [
-    "# AI4J Studio Session Export",
-    "",
-    `- Workspace: ${opts.workspaceName || "ai4j-sdk"}`,
-    `- Model: ${opts.model || "unknown"}`,
-    `- Turns: ${turns.length}`,
-    "",
-  ]
-  for (const turn of turns) {
-    const roleTitle = turn.role === "user" ? "User" : "Assistant"
-    lines.push(`## ${roleTitle}${turn.timestamp ? ` (${turn.timestamp})` : ""}`)
-    lines.push("")
-    if (turn.text) {
-      lines.push(turn.text)
-      lines.push("")
-    }
-    if (opts.includeTools && Array.isArray(turn.tools) && turn.tools.length > 0) {
-      lines.push("### Tool Calls")
-      for (const tool of turn.tools) {
-        lines.push(`- **${tool.verb}** \`${tool.target}\` (${tool.status}): ${tool.summary}`)
-      }
-      lines.push("")
-    }
-  }
-  return {
-    markdown: lines.join("\n").trimEnd() + "\n",
-    filename: `ai4j-session-${stamp}.md`,
-  }
-}
-
 export interface AppProps {
   client?: Ai4jBackendClient
   demoMode?: boolean
   initialWorkspaceName?: string
+  initialCenterProfile?: TuiCenterProfile
+  initialCenterOpen?: boolean
+  centerClient?: TuiCenterClient
   onCopyClipboard?: (text: string) => Promise<CopyClipboardResult>
   onExportFile?: (filename: string, content: string) => Promise<string | null>
 }
@@ -213,7 +130,32 @@ export function App(props: AppProps = {}) {
   const [pluginModalOpen, setPluginModalOpen] = createSignal(false)
   const [trajectoryModalOpen, setTrajectoryModalOpen] = createSignal(false)
   const [harnessModalOpen, setHarnessModalOpen] = createSignal(false)
+  const [centerDualPaneOpen, setCenterDualPaneOpen] = createSignal(Boolean(props.initialCenterOpen))
+  const [centerProfile, setCenterProfile] = createSignal<TuiCenterProfile | null>(props.initialCenterProfile ?? null)
+  const [centerSseState, setCenterSseState] = createSignal<{ status: TuiSseStatus; lastSeq: number }>({
+    status: "disconnected",
+    lastSeq: 0,
+  })
+  const [centerSnapshot, setCenterSnapshot] = createSignal<{
+    works: TuiCenterWork[]
+    tasks: TuiCenterTask[]
+    executions: TuiCenterExecution[]
+    agenda: TuiSupervisoryAgenda | null
+  }>({ works: [], tasks: [], executions: [], agenda: null })
+  const [pendingDeviceAuth, setPendingDeviceAuth] = createSignal<DeviceCodeStartResult | null>(null)
   const [harnessOverview, setHarnessOverview] = createSignal<HarnessOverviewPayload | null>(null)
+  const activeCenterClient = createMemo(() => {
+    if (props.centerClient) return props.centerClient
+    const prof = centerProfile()
+    return prof?.url
+      ? new TuiCenterClient({
+          baseUrl: prof.url,
+          basePath: prof.basePath,
+          accessToken: prof.accessToken,
+          tenantId: prof.tenantId,
+        })
+      : null
+  })
   const [providerModalOpen, setProviderModalOpen] = createSignal(false)
   const [rewindModalOpen, setRewindModalOpen] = createSignal(false)
   const [rewindModalIntent, setRewindModalIntent] = createSignal<RewindForkIntent>("rewind")
@@ -311,6 +253,7 @@ export function App(props: AppProps = {}) {
     pluginModalOpen() ||
     trajectoryModalOpen() ||
     harnessModalOpen() ||
+    centerDualPaneOpen() ||
     jobsSettingsModalOpen() ||
     providerModalOpen() ||
     rewindModalOpen() ||
@@ -1509,6 +1452,27 @@ export function App(props: AppProps = {}) {
       setHarnessModalOpen(true)
       return
     }
+    const centerCmd = parseCenterSlashCommand(raw)
+    if (centerCmd) {
+      const live = centerSnapshot()
+      const sse = centerSseState()
+      void executeCenterSlashCommand(centerCmd, {
+        client: activeCenterClient(),
+        profile: centerProfile(),
+        overview: harnessOverview(),
+        liveState: { ...live, sseStatus: sse.status, lastSeq: sse.lastSeq },
+        pendingDeviceAuth: pendingDeviceAuth(),
+        onOpenDualPane: () => setCenterDualPaneOpen(true),
+        onSessionUpdated: (nextProfile) => setCenterProfile(nextProfile),
+        onPendingDeviceAuth: (pending) => setPendingDeviceAuth(pending),
+      }).then((res) => {
+        if (res.text) {
+          setLastNotice(res.text.split("\n")[0] || res.text)
+          showToast(res.text, res.level ?? "info", 5000)
+        }
+      })
+      return
+    }
     if (cmd === "/trajectory" || cmd === "/trace") {
       setTrajectoryModalOpen(true)
       return
@@ -1897,6 +1861,7 @@ export function App(props: AppProps = {}) {
       pluginModalOpen() ||
       trajectoryModalOpen() ||
       harnessModalOpen() ||
+      centerDualPaneOpen() ||
       jobsSettingsModalOpen() ||
       rewindModalOpen() ||
       activeApproval() !== null ||
@@ -2417,8 +2382,20 @@ export function App(props: AppProps = {}) {
             : undefined
         }
         onDetectRuntimes={props.client?.detectRuntimeClients ? () => props.client!.detectRuntimeClients!() : undefined}
+        onOpenCenterDualPane={() => setCenterDualPaneOpen(true)}
         onEnterHarnessMode={() => setAgentMode("harness")}
         onClose={() => setHarnessModalOpen(false)}
+      />
+
+      <HarnessCenterDualPane
+        open={centerDualPaneOpen()}
+        theme={theme()}
+        profile={centerProfile()}
+        client={activeCenterClient()}
+        onSseStateChange={(status, lastSeq) => setCenterSseState({ status, lastSeq })}
+        onSessionUpdated={(nextProfile) => setCenterProfile(nextProfile)}
+        onSnapshotUpdated={(snap) => setCenterSnapshot(snap)}
+        onClose={() => setCenterDualPaneOpen(false)}
       />
 
       <ProviderSetupModal
