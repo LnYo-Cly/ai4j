@@ -154,8 +154,28 @@ class ReleasePlannerTests(unittest.TestCase):
         self.assertFalse(detect.plan_release(self.repo, "sdk").should_release)
         self.assertFalse(detect.plan_release(self.repo, "studio").should_release)
 
-    def test_per_commit_isolation_prevents_desktop_feat_from_bumping_sdk_minor(self) -> None:
+    def test_routine_feat_defaults_to_patch_on_both_tracks(self) -> None:
         commit_file(self.repo, "ai4j-desktop/src/Panel.tsx", "export const p = 1;\n", "feat(desktop): add usage capsule")
+        commit_file(self.repo, "ai4j-harness/src/H.java", "class H { int x = 2; }\n", "feat(harness): add helper endpoint")
+
+        sdk = detect.plan_release(self.repo, "sdk")
+        studio = detect.plan_release(self.repo, "studio")
+
+        self.assertTrue(sdk.should_release)
+        self.assertEqual(sdk.bump, "patch")
+        self.assertEqual(sdk.next_version, "2.8.2")
+
+        self.assertTrue(studio.should_release)
+        self.assertEqual(studio.bump, "patch")
+        self.assertEqual(studio.next_version, "0.1.2")
+
+    def test_per_commit_isolation_prevents_desktop_milestone_from_bumping_sdk_minor(self) -> None:
+        commit_file(
+            self.repo,
+            "ai4j-desktop/src/Panel.tsx",
+            "export const p = 1;\n",
+            "feat(desktop): launch full canvas workbench [milestone]",
+        )
         commit_file(self.repo, "ai4j-harness/src/H.java", "class H { int x = 2; }\n", "fix(harness): fix lease lock")
 
         sdk = detect.plan_release(self.repo, "sdk")
@@ -165,7 +185,7 @@ class ReleasePlannerTests(unittest.TestCase):
         self.assertEqual(sdk.bump, "patch")
         self.assertEqual(sdk.next_version, "2.8.2")
         self.assertIn("fix lease lock", sdk.notes_markdown)
-        self.assertNotIn("add usage capsule", sdk.notes_markdown)
+        self.assertNotIn("launch full canvas workbench", sdk.notes_markdown)
 
         self.assertTrue(studio.should_release)
         self.assertEqual(studio.bump, "minor")
@@ -223,6 +243,86 @@ class ReleasePlannerTests(unittest.TestCase):
         commit_file(self.repo, "ai4j/src/A.java", "class A { int q = 1; }\n", "feat(ai4j): add small helper")
         os.environ["RELEASE_AI_API_KEY"] = "fake-test-token"
 
+        def make_resp(obj: dict):
+            fake_body = json.dumps({"choices": [{"message": {"content": json.dumps(obj)}}]}).encode("utf-8")
+
+            class FakeResp:
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *a):
+                    return False
+
+                def read(self):
+                    return fake_body
+
+            return FakeResp()
+
+        # 1. Hallucinated major without breaking or is_milestone=true clamps all the way down to patch
+        with mock.patch.object(
+            detect.urllib.request,
+            "urlopen",
+            return_value=make_resp(
+                {
+                    "bump": "major",
+                    "is_milestone": False,
+                    "reason": "small helper",
+                    "en": {"features": ["Added small helper"], "improvements": [], "fixes": []},
+                    "zh": {"features": ["新增辅助方法"], "improvements": [], "fixes": []},
+                }
+            ),
+        ):
+            plan = detect.plan_release(self.repo, "sdk")
+
+        self.assertEqual(plan.bump, "patch")
+        self.assertEqual(plan.next_version, "2.8.2")
+        self.assertIn("<!-- lang:zh -->", plan.notes_markdown)
+        self.assertIn("新增辅助方法", plan.notes_markdown)
+
+        # 2. AI returning minor WITHOUT is_milestone=true is also clamped to patch
+        with mock.patch.object(
+            detect.urllib.request,
+            "urlopen",
+            return_value=make_resp(
+                {
+                    "bump": "minor",
+                    "is_milestone": False,
+                    "reason": "routine feature",
+                    "en": {"features": ["Added small helper"], "improvements": [], "fixes": []},
+                    "zh": {"features": ["新增辅助方法"], "improvements": [], "fixes": []},
+                }
+            ),
+        ):
+            plan_clamped = detect.plan_release(self.repo, "sdk")
+        self.assertEqual(plan_clamped.bump, "patch")
+        self.assertEqual(plan_clamped.next_version, "2.8.2")
+
+        # 3. AI certifying is_milestone=true with bump=minor promotes to minor
+        with mock.patch.object(
+            detect.urllib.request,
+            "urlopen",
+            return_value=make_resp(
+                {
+                    "bump": "minor",
+                    "is_milestone": True,
+                    "reason": "Full Knowledge Base V1 milestone launch",
+                    "en": {"features": ["Launched Knowledge Base V1"], "improvements": [], "fixes": []},
+                    "zh": {"features": ["正式发布知识库 V1"], "improvements": [], "fixes": []},
+                }
+            ),
+        ):
+            plan_milestone = detect.plan_release(self.repo, "sdk")
+        self.assertEqual(plan_milestone.bump, "minor")
+        self.assertEqual(plan_milestone.next_version, "2.9.0")
+
+    def test_explicit_minor_marker_cannot_be_downgraded_by_ai(self) -> None:
+        commit_file(
+            self.repo,
+            "ai4j/src/A.java",
+            "class A { int m = 1; }\n",
+            "feat(ai4j): ship knowledge milestone [minor]",
+        )
+        os.environ["RELEASE_AI_API_KEY"] = "fake-test-token"
         fake_body = json.dumps(
             {
                 "choices": [
@@ -230,10 +330,11 @@ class ReleasePlannerTests(unittest.TestCase):
                         "message": {
                             "content": json.dumps(
                                 {
-                                    "bump": "major",  # Should be clamped because no BREAKING CHANGE exists
-                                    "reason": "small helper",
-                                    "en": {"features": ["Added small helper"], "improvements": [], "fixes": []},
-                                    "zh": {"features": ["新增辅助方法"], "improvements": [], "fixes": []},
+                                    "bump": "patch",
+                                    "is_milestone": False,
+                                    "reason": "conservative",
+                                    "en": {"features": ["Shipped knowledge milestone"], "improvements": [], "fixes": []},
+                                    "zh": {"features": ["发布知识库里程碑"], "improvements": [], "fixes": []},
                                 }
                             )
                         }
@@ -254,12 +355,8 @@ class ReleasePlannerTests(unittest.TestCase):
 
         with mock.patch.object(detect.urllib.request, "urlopen", return_value=FakeResp()):
             plan = detect.plan_release(self.repo, "sdk")
-
-        # Clamped from hallucinated 'major' down to 'minor' (matching feat:)
         self.assertEqual(plan.bump, "minor")
         self.assertEqual(plan.next_version, "2.9.0")
-        self.assertIn("<!-- lang:zh -->", plan.notes_markdown)
-        self.assertIn("新增辅助方法", plan.notes_markdown)
 
     def test_ai_classifier_error_falls_back_cleanly(self) -> None:
         commit_file(self.repo, "ai4j/src/A.java", "class A { int q = 2; }\n", "fix(ai4j): repair retry")
@@ -403,7 +500,8 @@ class ReleasePlannerTests(unittest.TestCase):
         commit_file(self.repo, "ai4j-desktop/src/更新胶囊.tsx", "export const pill = 1;\n", "feat(desktop): add zh component")
         studio = detect.plan_release(self.repo, "studio")
         self.assertTrue(studio.should_release)
-        self.assertEqual(studio.next_version, "0.2.0")
+        self.assertEqual(studio.bump, "patch")
+        self.assertEqual(studio.next_version, "0.1.2")
 
     def test_dynamic_studio_java_closure_matches_real_reactor_poms(self) -> None:
         # F-03 regression: real ai4j-cli compile/runtime closure includes ai4j-testing and excludes unrelated modules
@@ -415,6 +513,7 @@ class ReleasePlannerTests(unittest.TestCase):
             "ai4j-a2ui",
             "ai4j",
             "ai4j-mcp",
+            "ai4j-rag",
             "ai4j-sandbox",
             "ai4j-agent",
             "ai4j-testing",
@@ -425,7 +524,7 @@ class ReleasePlannerTests(unittest.TestCase):
             "ai4j-cli",
         }
         self.assertEqual(closure, expected)
-        for excluded in ("ai4j-plugin-ask-user", "ai4j-rag", "ai4j-a2a", "ai4j-spring-boot-starter", "ai4j-web"):
+        for excluded in ("ai4j-plugin-ask-user", "ai4j-a2a", "ai4j-spring-boot-starter", "ai4j-web"):
             self.assertNotIn(excluded, closure)
 
     def test_reusable_workflows_never_check_event_name_workflow_call(self) -> None:

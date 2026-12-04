@@ -35,6 +35,8 @@ from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 SEMVER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?$")
 SKIP_MARKER_RE = re.compile(r"\[(?:skip\s+release|release\s+skip)\]", re.IGNORECASE)
+MINOR_MARKER_RE = re.compile(r"\[(?:minor|milestone|release\s+minor)\]", re.IGNORECASE)
+MAJOR_MARKER_RE = re.compile(r"\[(?:major|release\s+major)\]", re.IGNORECASE)
 CONVENTIONAL_RE = re.compile(
     r"^(?P<type>[a-zA-Z]+)(?:\((?P<scope>[^)]+)\))?(?P<bang>!)?:\s*(?P<desc>.+)$"
 )
@@ -50,6 +52,7 @@ FALLBACK_STUDIO_JAVA_UPSTREAM_MODULES: Set[str] = {
     "ai4j-a2ui",
     "ai4j",
     "ai4j-mcp",
+    "ai4j-rag",
     "ai4j-sandbox",
     "ai4j-agent",
     "ai4j-testing",
@@ -312,22 +315,29 @@ def parse_git_log_with_files(raw: str) -> List[CommitInfo]:
     return commits
 
 
-def classify_commits_deterministic(commits: Sequence[CommitInfo]) -> Tuple[str, bool, str]:
-    """Return (bump, has_explicit_breaking, reason)."""
+def classify_commits_deterministic(commits: Sequence[CommitInfo]) -> Tuple[str, bool, bool, str]:
+    """Return (bump, has_explicit_breaking, has_explicit_minor, reason).
+
+    Policy: default routine releases (including ordinary `feat:` commits and intermediate
+    slices) to `patch` so versions progress cleanly (`0.4.1`, `0.4.2`, ...). Promote to
+    `minor` deterministically only on explicit `[minor]` / `[milestone]` markers (or let
+    the optional AI classifier promote genuinely major milestones with `is_milestone=true`).
+    """
     has_breaking = False
-    has_feat = False
+    has_explicit_minor = False
     for c in commits:
         m = CONVENTIONAL_RE.match(c.subject)
-        if (m and m.group("bang")) or BREAKING_BODY_RE.search(c.body):
+        full_text = f"{c.subject}\n{c.body}"
+        if (m and m.group("bang")) or BREAKING_BODY_RE.search(c.body) or MAJOR_MARKER_RE.search(full_text):
             has_breaking = True
-        if m and m.group("type").lower() == "feat":
-            has_feat = True
+        if MINOR_MARKER_RE.search(full_text):
+            has_explicit_minor = True
 
     if has_breaking:
-        return ("major", True, "conventional-commits: breaking change detected")
-    if has_feat:
-        return ("minor", False, "conventional-commits: feature commit(s) detected")
-    return ("patch", False, "conventional-commits: fix/maintenance commit(s) only")
+        return ("major", True, has_explicit_minor, "explicit breaking/[major] marker detected")
+    if has_explicit_minor:
+        return ("minor", False, True, "explicit [minor]/[milestone] marker detected")
+    return ("patch", False, False, "patch-default policy")
 
 
 # Match inline code spans (`...`) OR bare @mentions (Java annotations like @Autowired,
@@ -413,11 +423,13 @@ def maybe_classify_with_ai(
     deterministic_bump: str,
     has_explicit_breaking: bool,
     diff_stat: str,
+    has_explicit_minor: bool = False,
 ) -> Optional[Tuple[str, str, Optional[str]]]:
-    """Optional OpenAI-compatible LLM classifier + bilingual notes generator.
+    """Optional OpenAI-compatible LLM milestone classifier + bilingual notes generator.
 
-    Activated only when RELEASE_AI_API_KEY is present. Returns
-    (bump, reason, optional_notes_markdown) or None on fallback.
+    Activated only when RELEASE_AI_API_KEY is present. Defaults to `patch` unless an
+    explicit marker is present or the model certifies `is_milestone=true` for a major
+    user-facing milestone. Returns (bump, reason, optional_notes_markdown) or None.
     """
     api_key = (os.environ.get("RELEASE_AI_API_KEY") or "").strip()
     if not api_key:
@@ -433,7 +445,7 @@ def maybe_classify_with_ai(
         for c in commits[:60]
     ]
     prompt = (
-        "You are a release manager for the ai4j-sdk project.\n"
+        "You are a conservative release manager for the ai4j-sdk project.\n"
         f"Release track: {line}\n"
         f"Current version: {current_version}\n"
         f"Commits since last release:\n{chr(10).join(commit_lines)}\n\n"
@@ -441,15 +453,21 @@ def maybe_classify_with_ai(
         "Respond with strict JSON only (no markdown fences) containing:\n"
         '{\n'
         '  "bump": "patch" | "minor" | "major",\n'
+        '  "is_milestone": true | false,\n'
         '  "reason": "one-line explanation",\n'
         '  "en": {"features": ["..."], "improvements": ["..."], "fixes": ["..."]},\n'
         '  "zh": {"features": ["..."], "improvements": ["..."], "fixes": ["..."]}\n'
         '}\n'
-        "Rules:\n"
-        "- Use 'patch' for bug fixes, refactors, internal tweaks, small UI polish.\n"
-        "- Use 'minor' for meaningful new user-facing capabilities, new modules/APIs/commands.\n"
-        "- Only use 'major' if commits contain an explicit breaking API change.\n"
-        "- Keep bullet points concise, accurate, and grounded strictly in the listed commits."
+        "Version bump rules (STRICT — default to 'patch'):\n"
+        "- Default to 'patch' with is_milestone=false for 90%+ of releases: bug fixes, refactors, "
+        "internal tweaks, UI polish, single new commands/settings/widgets, helper APIs, incremental "
+        "slices (e.g. Slice 1/2, Part 1/2), and ordinary feat(...) commits.\n"
+        "- ONLY set is_milestone=true and bump='minor' when this release ships a truly major, "
+        "complete user-facing milestone (e.g. launching a major new subsystem, protocol, or flagship "
+        "end-to-end capability — NOT a routine feature PR or intermediate slice).\n"
+        "- Only use 'major' if commits contain an explicit breaking API change or [major] marker.\n"
+        "- Keep bullet points concise, accurate, and grounded strictly in the listed commits. "
+        "Wrap annotations or scoped package names (e.g. `@Autowired`, `@ai4j/tui`) in backticks."
     )
 
     payload = json.dumps(
@@ -495,13 +513,22 @@ def maybe_classify_with_ai(
         print(f"::warning::RELEASE_AI returned invalid bump '{ai_bump}'; falling back", file=sys.stderr)
         return None
 
+    is_milestone = parsed.get("is_milestone") is True
+
     # Safety guardrails:
-    # 1. Never downgrade an explicit breaking change.
+    # 1. Never downgrade an explicit breaking/[major] change.
     # 2. Never allow AI to invent a major bump without an explicit breaking marker.
+    # 3. Never downgrade an explicit [minor]/[milestone] marker.
+    # 4. Require explicit is_milestone=true for AI-driven minor promotion (otherwise clamp to patch).
     if has_explicit_breaking:
         ai_bump = "major"
-    elif ai_bump == "major":
-        ai_bump = "minor" if deterministic_bump == "minor" else "patch"
+    else:
+        if ai_bump == "major":
+            ai_bump = "minor" if (has_explicit_minor or is_milestone) else "patch"
+        if has_explicit_minor and ai_bump == "patch":
+            ai_bump = "minor"
+        elif ai_bump == "minor" and not (has_explicit_minor or is_milestone):
+            ai_bump = "patch"
 
     reason = f"ai: {str(parsed.get('reason', 'classified')).strip()}"
     notes = _render_bilingual_ai_notes(parsed)
@@ -613,7 +640,7 @@ def generate_notes_for_tag(
     )
     active = non_skipped if non_skipped else qualifying
 
-    det_bump, has_breaking, _ = classify_commits_deterministic(active)
+    det_bump, has_breaking, has_explicit_minor, _ = classify_commits_deterministic(active)
     diff_stat = run_git(repo, ["diff", "--stat", base_sha, head_sha]) if base_sha else ""
     ai_result = maybe_classify_with_ai(
         line=line,
@@ -622,6 +649,7 @@ def generate_notes_for_tag(
         deterministic_bump=det_bump,
         has_explicit_breaking=has_breaking,
         diff_stat=diff_stat,
+        has_explicit_minor=has_explicit_minor,
     )
     if ai_result is not None and ai_result[2]:
         header = f"## {clean_tag}" + (f" (since `{prev_tag}`)" if prev_tag else "")
@@ -749,7 +777,7 @@ def plan_release(
             )
 
     active_commits = non_skipped if non_skipped else qualifying
-    det_bump, has_breaking, det_reason = classify_commits_deterministic(active_commits)
+    det_bump, has_breaking, has_explicit_minor, det_reason = classify_commits_deterministic(active_commits)
     diff_stat = run_git(repo, ["diff", "--stat", base_sha, head_sha]) if base_sha else ""
 
     ai_result = maybe_classify_with_ai(
@@ -759,6 +787,7 @@ def plan_release(
         deterministic_bump=det_bump,
         has_explicit_breaking=has_breaking,
         diff_stat=diff_stat,
+        has_explicit_minor=has_explicit_minor,
     )
     if ai_result is not None:
         bump, bump_source, ai_notes = ai_result
