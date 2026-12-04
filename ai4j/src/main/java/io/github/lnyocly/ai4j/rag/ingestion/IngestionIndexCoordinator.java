@@ -4,6 +4,7 @@ import io.github.lnyocly.ai4j.rag.ChunkRole;
 import io.github.lnyocly.ai4j.rag.DocumentChunkStore;
 import io.github.lnyocly.ai4j.rag.LexicalIndexStore;
 import io.github.lnyocly.ai4j.rag.RagChunk;
+import io.github.lnyocly.ai4j.rag.RagDocument;
 import io.github.lnyocly.ai4j.rag.RagMediaRef;
 import io.github.lnyocly.ai4j.rag.RagMetadataKeys;
 import io.github.lnyocly.ai4j.vector.store.VectorDeleteRequest;
@@ -120,6 +121,8 @@ final class IngestionIndexCoordinator {
                                                         MediaAssetStore mediaAssetStore,
                                                         String dataset,
                                                         String documentId,
+                                                        RagDocument document,
+                                                        String normalizedContent,
                                                         boolean replaceExisting,
                                                         List<VectorRecord> records,
                                                         List<RagChunk> searchableChunks,
@@ -128,13 +131,24 @@ final class IngestionIndexCoordinator {
                                                         Set<String> currentAssetIds) throws Exception {
         String trimmedDataset = dataset.trim();
         List<RagChunk> priorChunks = Collections.emptyList();
+        LocalFileDocumentChunkStore.StoredDocument priorStoredDoc = null;
         Set<String> priorChunkIds = new LinkedHashSet<String>();
         List<RagChunk> priorSearchableChunks = new ArrayList<RagChunk>();
 
         if (replaceExisting && !isBlank(documentId)) {
+            if (documentChunkStore instanceof LocalFileDocumentChunkStore) {
+                try {
+                    priorStoredDoc = ((LocalFileDocumentChunkStore) documentChunkStore)
+                            .getDocument(trimmedDataset, documentId);
+                } catch (Exception ignored) {
+                    // Best-effort snapshot before replacement.
+                }
+            }
             if (documentChunkStore != null) {
                 try {
-                    List<RagChunk> existing = documentChunkStore.listByDocument(trimmedDataset, documentId);
+                    List<RagChunk> existing = priorStoredDoc != null && priorStoredDoc.getChunks() != null
+                            ? priorStoredDoc.getChunks()
+                            : documentChunkStore.listByDocument(trimmedDataset, documentId);
                     if (existing != null && !existing.isEmpty()) {
                         priorChunks = existing;
                         for (RagChunk chunk : existing) {
@@ -175,18 +189,39 @@ final class IngestionIndexCoordinator {
                 List<RagChunk> toSave = new ArrayList<RagChunk>(parentChunks.size() + searchableChunks.size());
                 toSave.addAll(parentChunks);
                 toSave.addAll(searchableChunks);
-                if (replaceExisting && !isBlank(documentId)) {
-                    documentChunkStore.deleteByDocument(trimmedDataset, documentId);
-                    chunkStoreDeleted = true;
-                }
-                if (!toSave.isEmpty()) {
-                    documentChunkStore.save(trimmedDataset, toSave);
+                if (documentChunkStore instanceof LocalFileDocumentChunkStore && document != null && !isBlank(documentId)) {
+                    if (replaceExisting) {
+                        chunkStoreDeleted = true;
+                    }
+                    ((LocalFileDocumentChunkStore) documentChunkStore)
+                            .saveDocument(trimmedDataset, document, normalizedContent, toSave);
+                } else {
+                    if (replaceExisting && !isBlank(documentId)) {
+                        documentChunkStore.deleteByDocument(trimmedDataset, documentId);
+                        chunkStoreDeleted = true;
+                    }
+                    if (!toSave.isEmpty()) {
+                        documentChunkStore.save(trimmedDataset, toSave);
+                    }
                 }
             }
         } catch (Exception writeFailure) {
-            if (chunkStoreDeleted && documentChunkStore != null && !priorChunks.isEmpty()) {
+            if (chunkStoreDeleted && documentChunkStore != null) {
                 try {
-                    documentChunkStore.save(trimmedDataset, priorChunks);
+                    if (documentChunkStore instanceof LocalFileDocumentChunkStore && priorStoredDoc != null) {
+                        RagDocument restoreDoc = RagDocument.builder()
+                                .documentId(priorStoredDoc.getDocumentId())
+                                .title(priorStoredDoc.getTitle())
+                                .sourceName(priorStoredDoc.getSourceName())
+                                .sourcePath(priorStoredDoc.getSourcePath())
+                                .sourceUri(priorStoredDoc.getSourceUri())
+                                .metadata(priorStoredDoc.getMetadata())
+                                .build();
+                        ((LocalFileDocumentChunkStore) documentChunkStore).saveDocument(
+                                trimmedDataset, restoreDoc, priorStoredDoc.getNormalizedContent(), priorStoredDoc.getChunks());
+                    } else if (!priorChunks.isEmpty()) {
+                        documentChunkStore.save(trimmedDataset, priorChunks);
+                    }
                 } catch (Exception ignored) {
                     // Preserve original writeFailure.
                 }

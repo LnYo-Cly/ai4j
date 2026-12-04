@@ -361,8 +361,12 @@ final class RagHitSupport {
                 .pageEnd(chunk.getPageEnd() != null ? chunk.getPageEnd() : parseInteger(metadata == null ? null : metadata.get(RagMetadataKeys.PAGE_END)))
                 .sectionTitle(firstNonBlank(chunk.getSectionTitle(), metadataString(metadata, RagMetadataKeys.SECTION_TITLE)))
                 .sectionPath(sectionPath)
-                .charStart(chunk.getCharStart() != null ? chunk.getCharStart() : parseInteger(metadata == null ? null : metadata.get(RagMetadataKeys.CHAR_START)))
-                .charEnd(chunk.getCharEnd() != null ? chunk.getCharEnd() : parseInteger(metadata == null ? null : metadata.get(RagMetadataKeys.CHAR_END)))
+                .charStart(chunk.getCharStart() != null
+                        ? chunk.getCharStart()
+                        : firstInteger(metadata, RagMetadataKeys.CHAR_START, RagMetadataKeys.START_OFFSET))
+                .charEnd(chunk.getCharEnd() != null
+                        ? chunk.getCharEnd()
+                        : firstInteger(metadata, RagMetadataKeys.CHAR_END, RagMetadataKeys.END_OFFSET))
                 .chunkIndex(chunk.getChunkIndex() != null ? chunk.getChunkIndex() : parseInteger(metadata == null ? null : metadata.get(RagMetadataKeys.CHUNK_INDEX)))
                 .bboxes(bboxes)
                 .mediaRefs(mediaRefs)
@@ -398,8 +402,8 @@ final class RagHitSupport {
                 .pageEnd(parseInteger(metadata == null ? null : metadata.get(RagMetadataKeys.PAGE_END)))
                 .sectionTitle(metadataString(metadata, RagMetadataKeys.SECTION_TITLE))
                 .sectionPath(parseStringList(metadata == null ? null : metadata.get(RagMetadataKeys.SECTION_PATH)))
-                .charStart(parseInteger(metadata == null ? null : metadata.get(RagMetadataKeys.CHAR_START)))
-                .charEnd(parseInteger(metadata == null ? null : metadata.get(RagMetadataKeys.CHAR_END)))
+                .charStart(firstInteger(metadata, RagMetadataKeys.CHAR_START, RagMetadataKeys.START_OFFSET))
+                .charEnd(firstInteger(metadata, RagMetadataKeys.CHAR_END, RagMetadataKeys.END_OFFSET))
                 .chunkIndex(parseInteger(metadata == null ? null : metadata.get(RagMetadataKeys.CHUNK_INDEX)))
                 .bboxes(parseBoundingBoxes(metadata == null ? null : metadata.get(RagMetadataKeys.BBOXES)))
                 .mediaRefs(parseMediaRefs(metadata == null ? null : metadata.get(RagMetadataKeys.MEDIA_REFS)))
@@ -476,11 +480,21 @@ final class RagHitSupport {
             if (chunk.getSectionPath() != null && !chunk.getSectionPath().isEmpty() && !merged.containsKey(RagMetadataKeys.SECTION_PATH)) {
                 merged.put(RagMetadataKeys.SECTION_PATH, new ArrayList<String>(chunk.getSectionPath()));
             }
-            if (chunk.getCharStart() != null && !merged.containsKey(RagMetadataKeys.CHAR_START)) {
-                merged.put(RagMetadataKeys.CHAR_START, chunk.getCharStart());
+            if (chunk.getCharStart() != null) {
+                if (!merged.containsKey(RagMetadataKeys.CHAR_START)) {
+                    merged.put(RagMetadataKeys.CHAR_START, chunk.getCharStart());
+                }
+                if (!merged.containsKey(RagMetadataKeys.START_OFFSET)) {
+                    merged.put(RagMetadataKeys.START_OFFSET, chunk.getCharStart());
+                }
             }
-            if (chunk.getCharEnd() != null && !merged.containsKey(RagMetadataKeys.CHAR_END)) {
-                merged.put(RagMetadataKeys.CHAR_END, chunk.getCharEnd());
+            if (chunk.getCharEnd() != null) {
+                if (!merged.containsKey(RagMetadataKeys.CHAR_END)) {
+                    merged.put(RagMetadataKeys.CHAR_END, chunk.getCharEnd());
+                }
+                if (!merged.containsKey(RagMetadataKeys.END_OFFSET)) {
+                    merged.put(RagMetadataKeys.END_OFFSET, chunk.getCharEnd());
+                }
             }
             if (chunk.getEntityKeys() != null && !chunk.getEntityKeys().isEmpty() && !merged.containsKey(RagMetadataKeys.ENTITY_KEYS)) {
                 merged.put(RagMetadataKeys.ENTITY_KEYS, new ArrayList<String>(chunk.getEntityKeys()));
@@ -499,6 +513,17 @@ final class RagHitSupport {
         }
         String text = String.valueOf(value).trim();
         return text.isEmpty() ? null : text;
+    }
+
+    static Integer firstInteger(Map<String, Object> metadata, String primaryKey, String fallbackKey) {
+        if (metadata == null) {
+            return null;
+        }
+        Integer primary = parseInteger(metadata.get(primaryKey));
+        if (primary != null) {
+            return primary;
+        }
+        return parseInteger(metadata.get(fallbackKey));
     }
 
     static Integer parseInteger(Object value) {
