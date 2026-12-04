@@ -1,0 +1,69 @@
+package io.github.lnyocly.ai4j;
+
+import io.github.lnyocly.ai4j.extension.ExtensionRegistry;
+import io.github.lnyocly.ai4j.harness.HarnessCommandGateway;
+import io.github.lnyocly.ai4j.harness.auth.DirectoryResolver;
+import io.github.lnyocly.ai4j.harness.auth.HarnessAuthorizer;
+import io.github.lnyocly.ai4j.harness.auth.IdentityProvider;
+import io.github.lnyocly.ai4j.harness.fleet.FleetCenterService;
+import io.github.lnyocly.ai4j.harness.fleet.JdbcNodeOnboardingStore;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.AutoConfigureAfter;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+
+import java.util.List;
+
+/**
+ * Strictly opt-in Boot 2/3/4-compatible auto-configuration exposing
+ * {@link HarnessCenterController} and {@link HarnessCenterSseHub} when
+ * {@code ai4j.harness.web.enabled=true} and Spring WebMVC + {@code ai4j-harness}
+ * are present on the classpath (zero {@code javax.servlet}/{@code jakarta.servlet} references).
+ */
+@Configuration(proxyBeanMethods = false)
+@AutoConfigureAfter(AiHarnessAutoConfiguration.class)
+@ConditionalOnClass({RestController.class, SseEmitter.class, HarnessCommandGateway.class})
+@ConditionalOnBean(HarnessCommandGateway.class)
+@ConditionalOnProperty(prefix = "ai4j.harness.web", name = "enabled", havingValue = "true", matchIfMissing = false)
+public class AiHarnessWebAutoConfiguration {
+
+    @Bean
+    @ConditionalOnMissingBean(HarnessCenterSseHub.class)
+    public HarnessCenterSseHub harnessCenterSseHub(ObjectProvider<AiHarnessProperties> propertiesProvider) {
+        AiHarnessProperties props = propertiesProvider == null ? null : propertiesProvider.getIfAvailable();
+        long timeout = (props == null || props.getWeb() == null) ? 0L : props.getWeb().getSseTimeoutMillis();
+        return new HarnessCenterSseHub(timeout);
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(HarnessCenterController.class)
+    public HarnessCenterController harnessCenterController(
+            HarnessCommandGateway gateway,
+            ObjectProvider<FleetCenterService> fleetCenterProvider,
+            ObjectProvider<AiHarnessProperties> propertiesProvider,
+            HarnessCenterSseHub sseHub,
+            ObjectProvider<JdbcNodeOnboardingStore> nodeOnboardingStoreProvider,
+            ObjectProvider<HarnessAuthorizer> authorizerProvider,
+            ObjectProvider<List<IdentityProvider>> identityProvidersProvider,
+            ObjectProvider<List<DirectoryResolver>> directoryResolversProvider,
+            ObjectProvider<ExtensionRegistry> extensionRegistryProvider,
+            ObjectProvider<HarnessTenantWakePublisher> wakePublisherProvider) {
+        return new HarnessCenterController(
+                gateway,
+                fleetCenterProvider == null ? null : fleetCenterProvider.getIfAvailable(),
+                propertiesProvider == null ? null : propertiesProvider.getIfAvailable(),
+                sseHub,
+                nodeOnboardingStoreProvider == null ? null : nodeOnboardingStoreProvider.getIfAvailable(),
+                authorizerProvider == null ? null : authorizerProvider.getIfAvailable(),
+                identityProvidersProvider == null ? null : identityProvidersProvider.getIfAvailable(),
+                directoryResolversProvider == null ? null : directoryResolversProvider.getIfAvailable(),
+                extensionRegistryProvider == null ? null : extensionRegistryProvider.getIfAvailable(),
+                wakePublisherProvider == null ? null : wakePublisherProvider.getIfAvailable());
+    }
+}

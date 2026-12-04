@@ -330,6 +330,24 @@ def classify_commits_deterministic(commits: Sequence[CommitInfo]) -> Tuple[str, 
     return ("patch", False, "conventional-commits: fix/maintenance commit(s) only")
 
 
+# Match inline code spans (`...`) OR bare @mentions (Java annotations like @Autowired,
+# @path, or scoped npm packages like @ai4j/tui) outside emails so GitHub Releases
+# never interprets them as @user pings or false Contributors.
+INLINE_CODE_OR_MENTION_RE = re.compile(
+    r"(`[^`]+`)|(?<![\w`])(@[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_.-]+)?)"
+)
+
+
+def sanitize_github_mentions(text: str) -> str:
+    """Wrap bare @tokens (e.g. @Autowired, @path, @ai4j/tui) in inline code backticks."""
+    def _replace(match: re.Match[str]) -> str:
+        if match.group(1) is not None:
+            return match.group(1)
+        return f"`{match.group(2)}`"
+
+    return INLINE_CODE_OR_MENTION_RE.sub(_replace, text)
+
+
 def build_deterministic_notes(
     line: str,
     version: str,
@@ -346,7 +364,7 @@ def build_deterministic_notes(
         if m:
             ctype = m.group("type").lower()
             scope = m.group("scope")
-            desc = m.group("desc").strip()
+            desc = sanitize_github_mentions(m.group("desc").strip())
             entry = f"- **{scope}**: {desc} (`{short}`)" if scope else f"- {desc} (`{short}`)"
             if ctype == "feat":
                 features.append(entry)
@@ -355,7 +373,8 @@ def build_deterministic_notes(
             else:
                 improvements.append(entry)
         else:
-            improvements.append(f"- {c.subject} (`{short}`)")
+            subject_safe = sanitize_github_mentions(c.subject)
+            improvements.append(f"- {subject_safe} (`{short}`)")
 
     label = f"studio-v{version}" if line == "studio" else f"v{version}"
     header = f"## {label}"
@@ -375,6 +394,18 @@ def build_deterministic_notes(
     return "\n".join(sections).strip() + "\n"
 
 
+DEFAULT_AI_BASE_URL = "https://api.deepseek.com/v1"
+DEFAULT_AI_MODEL = "deepseek-chat"
+
+
+def resolve_ai_chat_completions_url(raw_base_url: Optional[str]) -> str:
+    """Normalize RELEASE_AI_BASE_URL (including empty GitHub Actions vars) to a chat completions endpoint."""
+    base = (raw_base_url or "").strip().rstrip("/") or DEFAULT_AI_BASE_URL
+    if base.endswith("/chat/completions"):
+        return base
+    return f"{base}/chat/completions"
+
+
 def maybe_classify_with_ai(
     line: str,
     current_version: str,
@@ -388,13 +419,14 @@ def maybe_classify_with_ai(
     Activated only when RELEASE_AI_API_KEY is present. Returns
     (bump, reason, optional_notes_markdown) or None on fallback.
     """
-    api_key = os.environ.get("RELEASE_AI_API_KEY", "").strip()
+    api_key = (os.environ.get("RELEASE_AI_API_KEY") or "").strip()
     if not api_key:
         return None
 
-    base_url = os.environ.get("RELEASE_AI_BASE_URL", "https://api.deepseek.com/v1").rstrip("/")
-    model = os.environ.get("RELEASE_AI_MODEL", "deepseek-chat").strip() or "deepseek-chat"
-    timeout_s = float(os.environ.get("RELEASE_AI_TIMEOUT_SECONDS", "25"))
+    endpoint_url = resolve_ai_chat_completions_url(os.environ.get("RELEASE_AI_BASE_URL"))
+    model = (os.environ.get("RELEASE_AI_MODEL") or "").strip() or DEFAULT_AI_MODEL
+    timeout_raw = (os.environ.get("RELEASE_AI_TIMEOUT_SECONDS") or "").strip()
+    timeout_s = float(timeout_raw) if timeout_raw else 25.0
 
     commit_lines = [
         f"- {c.sha[:8]} {c.subject}" + (f" | {c.body[:160]}" if c.body else "")
@@ -432,7 +464,7 @@ def maybe_classify_with_ai(
     ).encode("utf-8")
 
     req = urllib.request.Request(
-        f"{base_url}/chat/completions",
+        endpoint_url,
         data=payload,
         headers={
             "Authorization": f"Bearer {api_key}",
@@ -450,7 +482,12 @@ def maybe_classify_with_ai(
             content = re.sub(r"\s*```$", "", content)
         parsed = json.loads(content)
     except (urllib.error.URLError, TimeoutError, KeyError, IndexError, ValueError, json.JSONDecodeError) as exc:
-        print(f"::warning::RELEASE_AI classification failed ({exc}); falling back to Conventional Commits", file=sys.stderr)
+        # Never echo raw exception strings (which may include private relay URLs/hosts) into public logs.
+        if isinstance(exc, urllib.error.HTTPError):
+            detail = f"HTTP {exc.code}"
+        else:
+            detail = type(exc).__name__
+        print(f"::warning::RELEASE_AI classification failed ({detail}); falling back to Conventional Commits", file=sys.stderr)
         return None
 
     ai_bump = str(parsed.get("bump", "")).strip().lower()
@@ -466,7 +503,7 @@ def maybe_classify_with_ai(
     elif ai_bump == "major":
         ai_bump = "minor" if deterministic_bump == "minor" else "patch"
 
-    reason = f"ai({model}): {str(parsed.get('reason', 'classified')).strip()}"
+    reason = f"ai: {str(parsed.get('reason', 'classified')).strip()}"
     notes = _render_bilingual_ai_notes(parsed)
     return (ai_bump, reason, notes)
 
@@ -482,7 +519,11 @@ def _render_bilingual_ai_notes(parsed: Dict[str, object]) -> Optional[str]:
         for key, heading in zip(("features", "improvements", "fixes"), titles):
             items = obj.get(key)
             if isinstance(items, list):
-                cleaned = [str(x).strip().lstrip("- ").strip() for x in items if str(x).strip()]
+                cleaned = [
+                    sanitize_github_mentions(str(x).strip().lstrip("- ").strip())
+                    for x in items
+                    if str(x).strip()
+                ]
                 if cleaned:
                     out.append(f"### {heading}")
                     out.extend(f"- {item}" for item in cleaned)
