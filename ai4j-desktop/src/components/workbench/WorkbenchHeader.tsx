@@ -23,6 +23,7 @@ import {
 import { Button } from "@/components/ui/button"
 import { Kbd } from "@/components/ui/kbd"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
+import { UpdateCapsule } from "@/components/workbench/UpdateCapsule"
 import { cn } from "@/lib/utils"
 import type { KeyedSlotEntry } from "@/slots/UiSlotRegistry"
 import type {
@@ -379,6 +380,7 @@ export function WorkbenchHeader({
                 {t("chat.backToWorkbench")}
               </Button>
             )}
+            <UpdateCapsule />
           </div>
         </header>
       )}

@@ -438,6 +438,115 @@ class ReleasePlannerTests(unittest.TestCase):
             self.assertNotIn('event_name == "workflow_call"', text, msg=f"Forbidden workflow_call event check in {name}")
             self.assertNotIn('"$EVENT_NAME" == "workflow_call"', text, msg=f"Forbidden EVENT_NAME check in {name}")
 
+    def test_resolve_ai_base_url_handles_empty_and_custom_endpoints(self) -> None:
+        self.assertEqual(
+            detect.resolve_ai_chat_completions_url(None),
+            "https://api.deepseek.com/v1/chat/completions",
+        )
+        self.assertEqual(
+            detect.resolve_ai_chat_completions_url(""),
+            "https://api.deepseek.com/v1/chat/completions",
+        )
+        self.assertEqual(
+            detect.resolve_ai_chat_completions_url("   "),
+            "https://api.deepseek.com/v1/chat/completions",
+        )
+        self.assertEqual(
+            detect.resolve_ai_chat_completions_url("https://api.openai.com/v1/"),
+            "https://api.openai.com/v1/chat/completions",
+        )
+        self.assertEqual(
+            detect.resolve_ai_chat_completions_url("https://gateway.example.com/v1/chat/completions"),
+            "https://gateway.example.com/v1/chat/completions",
+        )
+
+    def test_ai_classifier_empty_env_vars_use_defaults(self) -> None:
+        commit_file(self.repo, "ai4j/src/A.java", "class A { int e = 1; }\n", "fix(ai4j): handle blank base url")
+        captured: list[str] = []
+
+        fake_body = json.dumps(
+            {
+                "choices": [
+                    {
+                        "message": {
+                            "content": json.dumps(
+                                {
+                                    "bump": "patch",
+                                    "reason": "bugfix",
+                                    "en": {"features": [], "improvements": [], "fixes": ["Fixed blank base URL"]},
+                                    "zh": {"features": [], "improvements": [], "fixes": ["修复空 Base URL"]},
+                                }
+                            )
+                        }
+                    }
+                ]
+            }
+        ).encode("utf-8")
+
+        class FakeResp:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def read(self):
+                return fake_body
+
+        def fake_urlopen(req, timeout=0):
+            captured.append(req.full_url)
+            return FakeResp()
+
+        # Save/restore only the four RELEASE_AI_* keys (N-01: avoids Windows
+        # mock.patch.dict clearing unrelated ambient empty-string env vars).
+        ai_keys = (
+            "RELEASE_AI_API_KEY",
+            "RELEASE_AI_BASE_URL",
+            "RELEASE_AI_MODEL",
+            "RELEASE_AI_TIMEOUT_SECONDS",
+        )
+        saved = {k: os.environ.get(k) for k in ai_keys}
+        try:
+            os.environ["RELEASE_AI_API_KEY"] = "fake-key"
+            os.environ["RELEASE_AI_BASE_URL"] = ""
+            os.environ["RELEASE_AI_MODEL"] = ""
+            os.environ["RELEASE_AI_TIMEOUT_SECONDS"] = ""
+            with mock.patch.object(detect.urllib.request, "urlopen", side_effect=fake_urlopen):
+                plan = detect.plan_release(self.repo, "sdk")
+        finally:
+            for k, old in saved.items():
+                if old is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = old
+
+        self.assertEqual(captured, ["https://api.deepseek.com/v1/chat/completions"])
+        self.assertEqual(plan.bump, "patch")
+        self.assertIn("<!-- lang:zh -->", plan.notes_markdown)
+
+    def test_sanitize_github_mentions_wraps_annotations_and_scoped_packages_without_touching_emails(self) -> None:
+        self.assertEqual(
+            detect.sanitize_github_mentions(
+                "add @Autowired to AiA2uiRestController and recurse array @path bindings"
+            ),
+            "add `@Autowired` to AiA2uiRestController and recurse array `@path` bindings",
+        )
+        self.assertEqual(
+            detect.sanitize_github_mentions("publish @ai4j/tui and `@Bean` contact dev@example.com"),
+            "publish `@ai4j/tui` and `@Bean` contact dev@example.com",
+        )
+        commit_file(
+            self.repo,
+            "ai4j/src/A.java",
+            "class A { int m = 1; }\n",
+            "fix(a2ui): add @Autowired and recurse @path bindings",
+        )
+        plan = detect.plan_release(self.repo, "sdk")
+        self.assertIn("`@Autowired`", plan.notes_markdown)
+        self.assertIn("`@path`", plan.notes_markdown)
+        self.assertNotIn(" @Autowired ", plan.notes_markdown)
+        self.assertNotIn(" @path ", plan.notes_markdown)
+
 
 if __name__ == "__main__":
     unittest.main()
