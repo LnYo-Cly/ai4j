@@ -240,6 +240,9 @@ final class DaemonWorkspaceSupport {
         if (rec.ssh != null) {
             row.put("ssh", rec.ssh.toMap());
         }
+        if (rec.additionalFolders != null && !rec.additionalFolders.isEmpty()) {
+            row.put("additionalFolders", WorkspaceFolderSupport.toMapList(rec.additionalFolders));
+        }
     }
 
     private static boolean isBlank(String value) {

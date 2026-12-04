@@ -51,6 +51,7 @@ import io.github.lnyocly.ai4j.coding.session.CodingSessionDescriptor;
 import io.github.lnyocly.ai4j.coding.session.ManagedCodingSession;
 import io.github.lnyocly.ai4j.coding.session.SessionEvent;
 import io.github.lnyocly.ai4j.coding.session.SessionEventType;
+import io.github.lnyocly.ai4j.coding.workspace.WorkspaceFolder;
 import io.github.lnyocly.ai4j.harness.HarnessToolNames;
 import io.github.lnyocly.ai4j.service.PlatformType;
 
@@ -170,6 +171,11 @@ public class TuiBridgeService implements Closeable {
     private final OpenInAppService openInAppService;
     private final DailyUsageStatsStore dailyUsageStatsStore;
     private final Set<Path> extraReadableRoots = Collections.newSetFromMap(new ConcurrentHashMap<Path, Boolean>());
+    private final Set<Path> attachedFolderReadableRoots = Collections.newSetFromMap(new ConcurrentHashMap<Path, Boolean>());
+    private volatile String customWorkspaceName;
+    private volatile List<WorkspaceFolder> additionalFolders = Collections.emptyList();
+    private boolean pendingWorkspaceContextRebuild;
+    private String pendingWorkspaceResumeSessionId;
     private final TeamTaskBoardService teamTaskBoard;
     private final SessionMetadataStore sessionMetadataStore;
     private final DualScopeMemoryService dualScopeMemoryService;
@@ -909,8 +915,83 @@ public class TuiBridgeService implements Closeable {
         if (isBuiltinDefaultWorkspace()) {
             return "默认工作区";
         }
+        String custom = trimToNull(customWorkspaceName);
+        if (custom != null) {
+            return custom;
+        }
         Path fileName = workspacePath.getFileName();
         return fileName == null ? workspacePath.toString() : fileName.toString();
+    }
+
+    public List<WorkspaceFolder> getAdditionalFolders() {
+        return additionalFolders;
+    }
+
+    boolean isBusy() {
+        synchronized (stateLock) {
+            return busy;
+        }
+    }
+
+    public void updateWorkspaceFolders(String displayName, List<WorkspaceFolder> folders) {
+        String nextCustomName = isBuiltinDefaultWorkspace() ? null : trimToNull(displayName);
+        List<WorkspaceFolder> nextFolders = folders == null || folders.isEmpty()
+                ? Collections.<WorkspaceFolder>emptyList()
+                : Collections.unmodifiableList(new ArrayList<WorkspaceFolder>(folders));
+        boolean nameChanged = !java.util.Objects.equals(this.customWorkspaceName, nextCustomName);
+        boolean foldersChanged = !sameWorkspaceFolders(this.additionalFolders, nextFolders);
+        this.customWorkspaceName = nextCustomName;
+        this.additionalFolders = nextFolders;
+
+        Set<Path> nextRoots = new java.util.LinkedHashSet<Path>();
+        for (WorkspaceFolder folder : nextFolders) {
+            Path fp = folder == null ? null : folder.resolvePath();
+            if (fp != null) {
+                nextRoots.add(fp);
+            }
+        }
+        for (Path stale : new ArrayList<Path>(attachedFolderReadableRoots)) {
+            if (!nextRoots.contains(stale)) {
+                attachedFolderReadableRoots.remove(stale);
+                extraReadableRoots.remove(stale);
+            }
+        }
+        for (Path root : nextRoots) {
+            attachedFolderReadableRoots.add(root);
+            extraReadableRoots.add(root);
+        }
+
+        if (foldersChanged) {
+            synchronized (stateLock) {
+                if (busy) {
+                    pendingWorkspaceContextRebuild = true;
+                } else {
+                    String prevSid = activeSession != null ? activeSession.getSessionId() : pendingWorkspaceResumeSessionId;
+                    resetPreparedRuntimeLocked();
+                    if (!isBlank(prevSid) && sessionManager != null) {
+                        pendingWorkspaceResumeSessionId = prevSid;
+                    }
+                }
+            }
+        }
+        if (nameChanged || foldersChanged) {
+            emitEvent("session.status", buildSessionSnapshot());
+        }
+    }
+
+    private static boolean sameWorkspaceFolders(List<WorkspaceFolder> a, List<WorkspaceFolder> b) {
+        if (a == b) return true;
+        if (a == null || b == null || a.size() != b.size()) return false;
+        for (int i = 0; i < a.size(); i++) {
+            WorkspaceFolder fa = a.get(i);
+            WorkspaceFolder fb = b.get(i);
+            if (fa == fb) continue;
+            if (fa == null || fb == null) return false;
+            if (fa.isWritable() != fb.isWritable()) return false;
+            if (!java.util.Objects.equals(fa.getPath(), fb.getPath())) return false;
+            if (!java.util.Objects.equals(fa.getAlias(), fb.getAlias())) return false;
+        }
+        return true;
     }
 
     public boolean isConfigured() {
@@ -1735,9 +1816,13 @@ public class TuiBridgeService implements Closeable {
             TrajectoryLedger.ContextBreakdownInput breakdownInput = buildContextBreakdownInputLocked(opts);
 
             Map<String, Object> map = new LinkedHashMap<String, Object>();
-            map.put("sessionId", activeSession == null ? "" : activeSession.getSessionId());
+            String snapSessionId = activeSession != null ? activeSession.getSessionId() : pendingWorkspaceResumeSessionId;
+            map.put("sessionId", snapSessionId == null ? "" : snapSessionId);
             map.put("workspace", workspacePath.toString());
             map.put("workspaceName", resolveDisplayWorkspaceName());
+            if (additionalFolders != null && !additionalFolders.isEmpty()) {
+                map.put("additionalFolders", WorkspaceFolderSupport.codingFoldersToMaps(additionalFolders));
+            }
             if (isBuiltinDefaultWorkspace()) {
                 map.put("kind", "default");
                 map.put("sourceType", "default");
@@ -1784,7 +1869,7 @@ public class TuiBridgeService implements Closeable {
             map.put("pendingApprovals", snapshotPendingApprovals());
             map.put("pendingQuestions", snapshotPendingQuestions());
             map.put("undoAvailable", Boolean.valueOf(!undoStack.isEmpty()));
-            String sidForSnap = activeSession == null ? null : activeSession.getSessionId();
+            String sidForSnap = snapSessionId;
             map.put("canRedo", Boolean.valueOf(sidForSnap != null && turnCheckpointService.canRedo(sidForSnap)));
             map.put("shellProfile", settingsStore.getString("shell", "profile", "auto"));
             map.put("availableShells", RuntimeSettingsStore.detectAvailableShells());
@@ -2154,90 +2239,7 @@ public class TuiBridgeService implements Closeable {
     )));
 
     private Map<String, Object> handleSearchFiles(ObjectNode params) throws IOException {
-        final String query = params == null ? "" : (CliJson.getString(params, "query") == null ? "" : CliJson.getString(params, "query").trim().toLowerCase(Locale.ROOT));
-        int requestedLimit = params == null ? 0 : CliJson.getIntValue(params, "limit");
-        final int limit = requestedLimit > 0 ? Math.min(50, requestedLimit) : 20;
-        final int maxScan = 4000;
-        final List<FileSearchCandidate> candidates = new ArrayList<FileSearchCandidate>();
-        final AtomicInteger scanned = new AtomicInteger(0);
-
-        if (Files.isDirectory(workspacePath)) {
-            Files.walkFileTree(workspacePath, new SimpleFileVisitor<Path>() {
-                @Override
-                public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
-                    if (scanned.get() >= maxScan) {
-                        return FileVisitResult.TERMINATE;
-                    }
-                    if (!dir.equals(workspacePath)) {
-                        Path name = dir.getFileName();
-                        if (name != null && IGNORED_DIRS.contains(name.toString())) {
-                            return FileVisitResult.SKIP_SUBTREE;
-                        }
-                        int depth = workspacePath.relativize(dir).getNameCount();
-                        if (depth > 10) {
-                            return FileVisitResult.SKIP_SUBTREE;
-                        }
-                    }
-                    return FileVisitResult.CONTINUE;
-                }
-
-                @Override
-                public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
-                    if (scanned.incrementAndGet() > maxScan) {
-                        return FileVisitResult.TERMINATE;
-                    }
-                    String rel = workspacePath.relativize(file).toString().replace('\\', '/');
-                    String lowerRel = rel.toLowerCase(Locale.ROOT);
-                    int slash = lowerRel.lastIndexOf('/');
-                    String baseName = slash >= 0 ? lowerRel.substring(slash + 1) : lowerRel;
-                    int score;
-                    if (query.isEmpty()) {
-                        score = 10;
-                    } else if (baseName.startsWith(query)) {
-                        score = 100;
-                    } else if (baseName.contains(query)) {
-                        score = 70;
-                    } else if (lowerRel.contains(query)) {
-                        score = 40;
-                    } else {
-                        return FileVisitResult.CONTINUE;
-                    }
-                    candidates.add(new FileSearchCandidate(rel, attrs == null ? 0L : attrs.size(), score));
-                    return FileVisitResult.CONTINUE;
-                }
-
-                @Override
-                public FileVisitResult visitFileFailed(Path file, IOException exc) {
-                    return FileVisitResult.CONTINUE;
-                }
-            });
-        }
-
-        Collections.sort(candidates, new Comparator<FileSearchCandidate>() {
-            @Override
-            public int compare(FileSearchCandidate a, FileSearchCandidate b) {
-                if (b.score != a.score) {
-                    return Integer.compare(b.score, a.score);
-                }
-                if (a.path.length() != b.path.length()) {
-                    return Integer.compare(a.path.length(), b.path.length());
-                }
-                return a.path.compareTo(b.path);
-            }
-        });
-
-        List<Map<String, Object>> files = new ArrayList<Map<String, Object>>();
-        for (int i = 0; i < candidates.size() && i < limit; i++) {
-            FileSearchCandidate c = candidates.get(i);
-            Map<String, Object> item = new LinkedHashMap<String, Object>();
-            item.put("path", c.path);
-            item.put("size", Long.valueOf(c.size));
-            files.add(item);
-        }
-        Map<String, Object> result = new LinkedHashMap<String, Object>();
-        result.put("query", query);
-        result.put("files", files);
-        return result;
+        return WorkspaceFolderSupport.searchFiles(workspacePath, additionalFolders, IGNORED_DIRS, params);
     }
 
     private Map<String, Object> handleListFileTree(ObjectNode params) throws IOException {
@@ -2251,41 +2253,7 @@ public class TuiBridgeService implements Closeable {
                 throw new IOException("Interrupted while listing remote SSH directory", ex);
             }
         }
-        Path baseDir = relDir == null ? workspacePath : workspacePath.resolve(relDir).normalize();
-        if (!baseDir.startsWith(workspacePath) || !Files.isDirectory(baseDir)) {
-            throw new IllegalArgumentException("Invalid directory inside workspace: " + relDir);
-        }
-        List<Map<String, Object>> entries = new ArrayList<Map<String, Object>>();
-        try (java.nio.file.DirectoryStream<Path> stream = Files.newDirectoryStream(baseDir)) {
-            for (Path child : stream) {
-                Path fn = child.getFileName();
-                if (fn == null) continue;
-                String name = fn.toString();
-                boolean isDir = Files.isDirectory(child);
-                if (isDir && IGNORED_DIRS.contains(name)) {
-                    continue;
-                }
-                Map<String, Object> item = new LinkedHashMap<String, Object>();
-                item.put("name", name);
-                item.put("path", workspacePath.relativize(child).toString().replace('\\', '/'));
-                item.put("isDir", Boolean.valueOf(isDir));
-                item.put("size", isDir ? Long.valueOf(0L) : Long.valueOf(Files.size(child)));
-                entries.add(item);
-            }
-        }
-        Collections.sort(entries, new Comparator<Map<String, Object>>() {
-            @Override
-            public int compare(Map<String, Object> a, Map<String, Object> b) {
-                boolean ad = Boolean.TRUE.equals(a.get("isDir"));
-                boolean bd = Boolean.TRUE.equals(b.get("isDir"));
-                if (ad != bd) return ad ? -1 : 1;
-                return String.valueOf(a.get("name")).compareToIgnoreCase(String.valueOf(b.get("name")));
-            }
-        });
-        Map<String, Object> out = new LinkedHashMap<String, Object>();
-        out.put("dir", relDir == null ? "" : relDir);
-        out.put("entries", entries);
-        return out;
+        return WorkspaceFolderSupport.listFileTree(workspacePath, additionalFolders, IGNORED_DIRS, params);
     }
 
     private Map<String, Object> handleReadWorkspaceFile(ObjectNode params) throws IOException {
@@ -2302,22 +2270,7 @@ public class TuiBridgeService implements Closeable {
                 throw new IOException("Interrupted while reading remote SSH file", ex);
             }
         }
-        Path candidate = Paths.get(relPath);
-        Path target = candidate.isAbsolute() ? candidate.normalize() : workspacePath.resolve(candidate).normalize();
-        if (!target.startsWith(workspacePath) || !Files.isRegularFile(target)) {
-            throw new IllegalArgumentException("File not found in workspace: " + relPath);
-        }
-        long size = Files.size(target);
-        int maxBytes = 256 * 1024;
-        byte[] all = Files.readAllBytes(target);
-        boolean truncated = all.length > maxBytes;
-        String content = new String(all, 0, Math.min(all.length, maxBytes), StandardCharsets.UTF_8);
-        Map<String, Object> out = new LinkedHashMap<String, Object>();
-        out.put("path", workspacePath.relativize(target).toString().replace('\\', '/'));
-        out.put("size", Long.valueOf(size));
-        out.put("truncated", Boolean.valueOf(truncated));
-        out.put("content", content);
-        return out;
+        return WorkspaceFolderSupport.readWorkspaceFile(workspacePath, additionalFolders, params);
     }
 
     private Map<String, Object> handleReadWorkspaceFileDiff(ObjectNode params) throws IOException {
@@ -3823,13 +3776,33 @@ public class TuiBridgeService implements Closeable {
                 ManagedCodingSession sessionForTurn;
                 CodingSessionManager managerForTurn;
                 try {
+                    synchronized (stateLock) {
+                        if (pendingWorkspaceContextRebuild) {
+                            pendingWorkspaceContextRebuild = false;
+                            String prevSid = activeSession != null ? activeSession.getSessionId() : pendingWorkspaceResumeSessionId;
+                            resetPreparedRuntimeLocked();
+                            if (!isBlank(prevSid) && sessionManager != null) {
+                                pendingWorkspaceResumeSessionId = prevSid;
+                            }
+                        }
+                    }
                     CodingCliAgentFactory.PreparedCodingAgent readyAgent = ensurePreparedAgent();
                     synchronized (stateLock) {
                         if (sessionManager == null) {
                             sessionManager = createSessionManager(currentOptions);
                         }
                         if (activeSession == null) {
-                            activeSession = sessionManager.create(readyAgent.getAgent(), readyAgent.getProtocol(), currentOptions);
+                            String resumeSid = pendingWorkspaceResumeSessionId;
+                            pendingWorkspaceResumeSessionId = null;
+                            if (!isBlank(resumeSid)) {
+                                try {
+                                    activeSession = sessionManager.resume(readyAgent.getAgent(), readyAgent.getProtocol(), currentOptions, resumeSid);
+                                } catch (Exception ignored) {
+                                    activeSession = sessionManager.create(readyAgent.getAgent(), readyAgent.getProtocol(), currentOptions);
+                                }
+                            } else {
+                                activeSession = sessionManager.create(readyAgent.getAgent(), readyAgent.getProtocol(), currentOptions);
+                            }
                         }
                         sessionForTurn = activeSession;
                         managerForTurn = sessionManager;
@@ -6103,6 +6076,12 @@ public class TuiBridgeService implements Closeable {
                         return extraReadableRoots;
                     }
                 });
+                rpcFactory.setAttachedFoldersSupplier(new Supplier<List<WorkspaceFolder>>() {
+                    @Override
+                    public List<WorkspaceFolder> get() {
+                        return additionalFolders;
+                    }
+                });
                 rpcFactory.setActiveModelModalitiesSupplier(new Supplier<List<String>>() {
                     @Override
                     public List<String> get() {
@@ -6637,6 +6616,7 @@ public class TuiBridgeService implements Closeable {
     }
 
     private void closeSessionLocked() {
+        pendingWorkspaceResumeSessionId = null;
         a2uiBridge.expirePendingBlockingSurfaces("Session closed");
         a2uiBridge.archiveActiveSurfaces("session_closed");
         if (activeSession != null) {
@@ -7432,7 +7412,7 @@ public class TuiBridgeService implements Closeable {
         };
     }
 
-    private String currentSessionIdForKnowledge() { synchronized (stateLock) { return activeSession == null ? io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeSessionBinder.DEFAULT_SESSION_KEY : activeSession.getSessionId(); } }
+    private String currentSessionIdForKnowledge() { synchronized (stateLock) { String sid = activeSession != null ? activeSession.getSessionId() : pendingWorkspaceResumeSessionId; return isBlank(sid) ? io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeSessionBinder.DEFAULT_SESSION_KEY : sid; } }
     private static ToolExecutor composeToolExecutors(final ToolExecutor hostExecutor, final ToolExecutor harnessExecutor, final ToolExecutor orchestratorExecutor, final ToolExecutor knowledgeExecutor) {
         return new ToolExecutor() {
             @Override
@@ -7546,18 +7526,6 @@ public class TuiBridgeService implements Closeable {
             return text;
         }
         return text.substring(0, Math.max(0, maxLen - 14)) + "\n...(truncated)";
-    }
-
-    private static final class FileSearchCandidate {
-        final String path;
-        final long size;
-        final int score;
-
-        FileSearchCandidate(String path, long size, int score) {
-            this.path = path;
-            this.size = size;
-            this.score = score;
-        }
     }
 
     private static final class FileChangeStats {

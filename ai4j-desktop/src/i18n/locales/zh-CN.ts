@@ -2,6 +2,7 @@ import { centerZh } from "./viewsCenter"
 import { dockTrajectoryZh } from "./viewsDockTrajectory"
 import { pluginsStatsZh } from "./viewsPluginsStats"
 import { settingsModelsZh } from "./viewsSettingsModels"
+import { workspaceFoldersZh } from "./viewsWorkspace"
 
 export const zhCN = {
   common: {
@@ -852,7 +853,7 @@ export const zhCN = {
   ...centerZh,
   ...settingsModelsZh,
   ...pluginsStatsZh,
-  ...dockTrajectoryZh,
+  ...dockTrajectoryZh, ...workspaceFoldersZh,
 } as const
 
 export type TranslationSchema = typeof zhCN

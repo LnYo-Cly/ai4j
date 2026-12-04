@@ -65,6 +65,7 @@ import {
 } from "@/components/WindowControls"
 import { KnowledgeNavItem } from "@/components/workbench/KnowledgeNavItem"
 import { SessionAttentionDot, SessionAttentionMeta, WorkspaceAttentionIndicator } from "@/components/workbench/SessionAttentionBadge"
+import { WorkspaceRowActions } from "@/components/workbench/WorkspaceRowActions"
 import { useImeGuard } from "@/hooks/useImeGuard"
 import { useSessionAttention } from "@/hooks/useSessionAttention"
 import { toggleAppLanguage } from "@/i18n"
@@ -103,6 +104,7 @@ interface LeftSidebarProps {
   onRefresh: () => void
   onSwitchWorkspace: (path: string) => void
   onOpenCreateWorkspace: () => void
+  onEditWorkspace?: (workspace: SessionSnapshot) => void
   onRemoveWorkspace: (path: string) => Promise<void>
   onResumeSession: (sessionId: string) => void
   onRenameSession: (sessionId: string, title: string) => Promise<void>
@@ -208,6 +210,7 @@ export function LeftSidebar({
   onRefresh,
   onSwitchWorkspace,
   onOpenCreateWorkspace,
+  onEditWorkspace,
   onRemoveWorkspace,
   onResumeSession,
   onRenameSession,
@@ -987,36 +990,14 @@ export function LeftSidebar({
                       )}
                     </button>
 
-                    {active ? (
-                      <Tip content={t("sidebar.newSessionIn", { name: displayName })}>
-                        <button
-                          type="button"
-                          onClick={onNewSession}
-                          className="hidden shrink-0 rounded p-0.5 text-zinc-400 hover:bg-zinc-300/60 hover:text-zinc-800 group-hover:inline-flex dark:hover:bg-zinc-700 dark:hover:text-zinc-100 cursor-pointer"
-                        >
-                          <Plus className="h-3.5 w-3.5" />
-                        </button>
-                      </Tip>
-                    ) : (
-                      w.workspace &&
-                      w.sourceType !== "default" &&
-                      displayName !== "默认工作区" && (
-                        <Tip content={t("sidebar.removeWorkspace")}>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setRemoveModalWorkspace({
-                                path: w.workspace!,
-                                name: displayName,
-                              })
-                            }
-                            className="hidden shrink-0 rounded p-0.5 text-zinc-400 hover:bg-zinc-300/60 hover:text-rose-600 dark:hover:text-rose-300 group-hover:inline-flex dark:hover:bg-zinc-700 cursor-pointer"
-                          >
-                            <X className="h-3 w-3" />
-                          </button>
-                        </Tip>
-                      )
-                    )}
+                    <WorkspaceRowActions
+                      workspace={w}
+                      displayName={displayName}
+                      active={active}
+                      onNewSession={onNewSession}
+                      onEditWorkspace={onEditWorkspace}
+                      onRequestRemove={setRemoveModalWorkspace}
+                    />
                   </div>
 
                   {expanded && (

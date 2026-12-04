@@ -111,8 +111,11 @@ public class GlobToolExecutor implements ToolExecutor {
         if (matcher.matches(relativeSegment)) {
             return true;
         }
-        Path relativeFromWorkspace = workspaceContext.getRoot().relativize(fullPath);
-        return matcher.matches(relativeFromWorkspace);
+        Path matchedRoot = workspaceContext.findContainingRoot(fullPath);
+        if (matchedRoot != null && fullPath.startsWith(matchedRoot)) {
+            return matcher.matches(matchedRoot.relativize(fullPath));
+        }
+        return false;
     }
 
     private String toRelativeForwardSlash(Path path, Path searchBase) {
@@ -120,7 +123,7 @@ public class GlobToolExecutor implements ToolExecutor {
         if (path.startsWith(root)) {
             return toForwardSlash(root.relativize(path).toString());
         }
-        return toForwardSlash(searchBase.relativize(path).toString());
+        return toForwardSlash(path.toAbsolutePath().normalize().toString());
     }
 
     private static String toForwardSlash(String path) {

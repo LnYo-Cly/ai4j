@@ -17,6 +17,7 @@ import io.github.lnyocly.ai4j.cli.CliJson;
 import io.github.lnyocly.ai4j.cli.CliProtocol;
 import io.github.lnyocly.ai4j.cli.acp.AcpToolApprovalDecorator;
 import io.github.lnyocly.ai4j.cli.command.CodeCommandOptions;
+import io.github.lnyocly.ai4j.cli.config.CliWorkspaceConfig;
 import io.github.lnyocly.ai4j.cli.factory.DefaultCodingCliAgentFactory;
 import io.github.lnyocly.ai4j.coding.CodingAgentOptions;
 import io.github.lnyocly.ai4j.coding.compact.CodingSessionCompactor;
@@ -26,6 +27,7 @@ import io.github.lnyocly.ai4j.coding.shell.ShellProfile;
 import io.github.lnyocly.ai4j.coding.shell.ShellProfileProvider;
 import io.github.lnyocly.ai4j.coding.tool.ToolExecutorDecorator;
 import io.github.lnyocly.ai4j.coding.workspace.WorkspaceContext;
+import io.github.lnyocly.ai4j.coding.workspace.WorkspaceFolder;
 import io.github.lnyocly.ai4j.harness.HarnessPrompts;
 import io.github.lnyocly.ai4j.harness.HarnessToolNames;
 import io.github.lnyocly.ai4j.platform.openai.tool.Tool;
@@ -124,6 +126,7 @@ final class RpcAgentFactory extends DefaultCodingCliAgentFactory {
     private volatile SecretMaskingService secretMaskingService;
     private volatile TuiHostTools hostToolsBridge;
     private volatile Supplier<Collection<Path>> extraReadableRootsSupplier;
+    private volatile Supplier<List<WorkspaceFolder>> attachedFoldersSupplier;
     private volatile Supplier<List<String>> activeModelModalitiesSupplier;
     private volatile Supplier<String> shellProfileSupplier;
     private final ShellProfileProvider shellProfileProvider = new DefaultShellProfileProvider();
@@ -154,7 +157,15 @@ final class RpcAgentFactory extends DefaultCodingCliAgentFactory {
     void setSecretMaskingService(SecretMaskingService secretMaskingService) { this.secretMaskingService = secretMaskingService; }
     void setHostToolsBridge(TuiHostTools hostToolsBridge) { this.hostToolsBridge = hostToolsBridge; }
     void setExtraReadableRootsSupplier(Supplier<Collection<Path>> extraReadableRootsSupplier) { this.extraReadableRootsSupplier = extraReadableRootsSupplier; }
+    void setAttachedFoldersSupplier(Supplier<List<WorkspaceFolder>> attachedFoldersSupplier) { this.attachedFoldersSupplier = attachedFoldersSupplier; }
     void setActiveModelModalitiesSupplier(Supplier<List<String>> activeModelModalitiesSupplier) { this.activeModelModalitiesSupplier = activeModelModalitiesSupplier; }
+
+    @Override
+    protected WorkspaceContext buildWorkspaceContext(CodeCommandOptions options, CliWorkspaceConfig workspaceConfig) {
+        WorkspaceContext base = super.buildWorkspaceContext(options, workspaceConfig);
+        Supplier<List<WorkspaceFolder>> sup = attachedFoldersSupplier;
+        return WorkspaceFolderSupport.applyFoldersToContext(base, sup == null ? null : sup.get());
+    }
     void setShellProfileSupplier(Supplier<String> shellProfileSupplier) { this.shellProfileSupplier = shellProfileSupplier; }
 
     ShellProfileProvider getShellProfileProvider() {

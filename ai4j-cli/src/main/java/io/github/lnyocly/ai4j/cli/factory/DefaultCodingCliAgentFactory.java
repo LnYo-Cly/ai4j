@@ -258,7 +258,7 @@ public class DefaultCodingCliAgentFactory implements CodingCliAgentFactory {
         return buildWorkspaceContext(options, loadWorkspaceConfig(workspace));
     }
 
-    WorkspaceContext buildWorkspaceContext(CodeCommandOptions options, CliWorkspaceConfig workspaceConfig) {
+    protected WorkspaceContext buildWorkspaceContext(CodeCommandOptions options, CliWorkspaceConfig workspaceConfig) {
         String workspace = options == null ? "." : defaultIfBlank(options.getWorkspace(), ".");
         return WorkspaceContext.builder()
                 .rootPath(workspace)

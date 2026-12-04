@@ -38,7 +38,7 @@ import {
   X,
   XCircle,
 } from "lucide-react"
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { DesktopDaemonClient } from "@/api/client"
 import type { KnowledgeApiClient } from "@/api/knowledgeClient"
@@ -83,6 +83,7 @@ import type {
   DocumentPreviewPayload,
   ExternalAppTarget,
   FileReadResult,
+  FileSearchItem,
   FileTreeEntry,
   HarnessBlueprint,
   HarnessSquadRun,
@@ -91,7 +92,9 @@ import type {
   RightDockTab,
   SideQuestionTurn,
   TeamBoardSnapshot,
+  WorkspaceFolderItem,
 } from "@/types"
+import { WorkspaceRootTabs } from "@/components/workbench/WorkspaceRootTabs"
 import type { KnowledgeCitationFocusTarget } from "@/types/knowledge"
 
 interface RightDockPanelProps {
@@ -117,6 +120,8 @@ interface RightDockPanelProps {
     opts?: { startLine?: number; endLine?: number; diffPatch?: string; preferDiff?: boolean },
   ) => void
   workspaceName?: string
+  workspacePath?: string | null
+  additionalFolders?: WorkspaceFolderItem[]
   openFileTabs?: OpenFileTabItem[]
   sessionFileDiffs?: Record<string, string>
   onCloseFileTab?: (path: string) => void
@@ -182,6 +187,8 @@ export function RightDockPanel({
   modifiedFiles = [],
   onOpenFile,
   workspaceName,
+  workspacePath,
+  additionalFolders = [],
   openFileTabs = [],
   sessionFileDiffs = {},
   onCloseFileTab,
@@ -227,8 +234,9 @@ export function RightDockPanel({
     return () => window.removeEventListener("resize", onResize)
   }, [])
   const [omniboxQuery, setOmniboxQuery] = useState("")
-  const [omniboxFiles, setOmniboxFiles] = useState<Array<{ path: string; size: number }>>([])
+  const [omniboxFiles, setOmniboxFiles] = useState<FileSearchItem[]>([])
   const [omniboxSearching, setOmniboxSearching] = useState(false)
+  const [activeTreeRoot, setActiveTreeRoot] = useState("")
   const [treeEntries, setTreeEntries] = useState<FileTreeEntry[]>([])
   const [expandedDirs, setExpandedDirs] = useState<Record<string, FileTreeEntry[]>>({})
   const [fileFilter, setFileFilter] = useState("")
@@ -313,17 +321,41 @@ export function RightDockPanel({
     }
   }, [client, selectedDeliverable?.id, selectedDeliverable?.path])
 
-  const loadRootTree = useCallback(async () => {
-    setTreeLoading(true)
-    try {
-      const res = await client.listFileTree("")
-      setTreeEntries(res.entries)
-    } catch {
-      // ignore offline
-    } finally {
-      setTreeLoading(false)
+  const loadRootTree = useCallback(
+    async (rootOverride?: string) => {
+      const targetRoot = rootOverride !== undefined ? rootOverride : activeTreeRoot
+      setTreeLoading(true)
+      try {
+        const res = await client.listFileTree("", targetRoot || undefined)
+        setTreeEntries(res.entries)
+      } catch {
+        // ignore offline
+      } finally {
+        setTreeLoading(false)
+      }
+    },
+    [client, activeTreeRoot],
+  )
+
+  const prevWorkspacePathRef = useRef<string | null | undefined>(workspacePath)
+  useEffect(() => {
+    if (prevWorkspacePathRef.current === workspacePath) return
+    prevWorkspacePathRef.current = workspacePath
+    setActiveTreeRoot("")
+    setExpandedDirs({})
+    setTreeEntries([])
+    if (open && activeTab === "files") {
+      void loadRootTree("")
     }
-  }, [client])
+  }, [workspacePath, open, activeTab, loadRootTree])
+
+  useEffect(() => {
+    if (activeTreeRoot && !additionalFolders.some((f) => f.path === activeTreeRoot)) {
+      setActiveTreeRoot("")
+      setExpandedDirs({})
+      setTreeEntries([])
+    }
+  }, [activeTreeRoot, additionalFolders])
 
   useEffect(() => {
     if (open && activeTab === "files" && treeEntries.length === 0) {
@@ -369,7 +401,7 @@ export function RightDockPanel({
       return
     }
     try {
-      const res = await client.listFileTree(dirPath)
+      const res = await client.listFileTree(dirPath, activeTreeRoot || undefined)
       setExpandedDirs((prev) => ({ ...prev, [dirPath]: res.entries }))
     } catch {
       // ignore
@@ -1013,10 +1045,15 @@ export function RightDockPanel({
                             }}
                             className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] text-zinc-700 transition-colors hover:bg-zinc-100/90 dark:text-zinc-200 dark:hover:bg-zinc-800/75 cursor-pointer"
                           >
-                            <WorkspaceFileIcon fileName={f.path} className="h-3.5 w-3.5 shrink-0" />
+                            <WorkspaceFileIcon fileName={f.displayPath || f.path} className="h-3.5 w-3.5 shrink-0" />
                             <span className="min-w-0 flex-1 truncate font-mono text-[11.5px]">
-                              <HighlightText text={f.path} query={q} />
+                              <HighlightText text={f.displayPath || f.path} query={q} />
                             </span>
+                            {f.rootName && (
+                              <span className="shrink-0 rounded bg-zinc-200/75 px-1.5 py-0.5 text-[10px] text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">
+                                {f.rootName}
+                              </span>
+                            )}
                           </button>
                         ))}
                       </div>
@@ -1451,6 +1488,17 @@ export function RightDockPanel({
               </div>
               )
             })()}
+            <WorkspaceRootTabs
+              primaryPath={workspacePath}
+              primaryName={workspaceName}
+              additionalFolders={additionalFolders}
+              activeRoot={activeTreeRoot}
+              onSelectRoot={(nextRoot) => {
+                setActiveTreeRoot(nextRoot)
+                setExpandedDirs({})
+                void loadRootTree(nextRoot)
+              }}
+            />
             <div className="flex items-center gap-1.5 border-b border-zinc-100 px-2.5 py-2 dark:border-zinc-800/80">
               <Search className="h-3.5 w-3.5 text-zinc-400" />
               <input
