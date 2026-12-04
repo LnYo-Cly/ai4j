@@ -126,6 +126,8 @@ final class HarnessRuntimeOrchestrator {
     private volatile Runnable onAcpDetectionUpdated;
     private final SubcallListener subcallListener;
     private volatile HarnessDreamEngine dreamEngine;
+    private volatile io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeSessionBinder knowledgeSessionBinder;
+    private volatile java.util.function.BiConsumer<String, Map<String, Object>> knowledgeEventEmitter;
 
     private final List<Map<String, Object>> runtimeInstances = new CopyOnWriteArrayList<Map<String, Object>>();
     private final List<Map<String, Object>> activities = new CopyOnWriteArrayList<Map<String, Object>>();
@@ -182,9 +184,8 @@ final class HarnessRuntimeOrchestrator {
         acpClientDetector.shutdown();
     }
 
-    void setOnAcpDetectionUpdated(Runnable callback) {
-        this.onAcpDetectionUpdated = callback;
-    }
+    void setOnAcpDetectionUpdated(Runnable callback) { this.onAcpDetectionUpdated = callback; }
+    void setKnowledgeSessionBinder(io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeSessionBinder b, java.util.function.BiConsumer<String, Map<String, Object>> e) { this.knowledgeSessionBinder = b; this.knowledgeEventEmitter = e; }
 
     /**
      * Executes a Fleet Edge claimed {@link io.github.lnyocly.ai4j.harness.ExecutionRecord} locally using
@@ -1349,7 +1350,7 @@ final class HarnessRuntimeOrchestrator {
             out.put("path", String.valueOf(created.get("path")));
             out.put("branch", String.valueOf(created.get("branch")));
             return out;
-        } catch (Exception ignored) {
+        } catch (IOException | InterruptedException | RuntimeException ignored) {
             return null;
         }
     }
@@ -1407,7 +1408,7 @@ final class HarnessRuntimeOrchestrator {
             result.put("stat", statText);
             result.put("preview", diffText.trim().isEmpty() ? statusText : diffText);
             return result;
-        } catch (Exception ignored) {
+        } catch (RuntimeException ignored) {
             return result;
         }
     }
@@ -1768,9 +1769,11 @@ final class HarnessRuntimeOrchestrator {
             String sessionId = sessResp.path("result").path("sessionId").asText("acp-session-1");
 
             // 3. ACP session/prompt
+            String effectivePromptText = knowledgeSessionBinder == null ? promptText
+                    : knowledgeSessionBinder.enrichExternalAcpPrompt(sessionId, promptText, knowledgeEventEmitter);
             Map<String, Object> contentBlock = new LinkedHashMap<String, Object>();
             contentBlock.put("type", "text");
-            contentBlock.put("text", promptText);
+            contentBlock.put("text", effectivePromptText);
             sendJsonRpc(stdin, 3, "session/prompt", mapOf(
                     "sessionId", sessionId,
                     "prompt", Collections.singletonList(contentBlock)
