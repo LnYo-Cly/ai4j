@@ -12,6 +12,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -326,6 +327,36 @@ public final class CliJson {
             return null;
         }
         return value.isArray() ? (ArrayNode) value : null;
+    }
+
+    public static Map<String, String> toNameValueMap(JsonNode node) {
+        if (node == null || node.isNull() || node.isMissingNode()) {
+            return null;
+        }
+        Map<String, String> map = new LinkedHashMap<String, String>();
+        if (node.isObject()) {
+            Iterator<Map.Entry<String, JsonNode>> fields = node.fields();
+            while (fields.hasNext()) {
+                Map.Entry<String, JsonNode> entry = fields.next();
+                String key = entry.getKey() == null ? null : entry.getKey().trim();
+                if (!isBlank(key)) {
+                    JsonNode value = entry.getValue();
+                    map.put(key, value == null || value.isNull() ? null : value.asText());
+                }
+            }
+        } else if (node.isArray()) {
+            for (int i = 0; i < node.size(); i++) {
+                JsonNode item = node.get(i);
+                if (item != null && item.isObject()) {
+                    String name = getString(item, "name");
+                    if (!isBlank(name)) {
+                        JsonNode val = item.get("value");
+                        map.put(name.trim(), val == null || val.isNull() ? null : val.asText());
+                    }
+                }
+            }
+        }
+        return map.isEmpty() ? null : map;
     }
 
     private static boolean isBlank(String value) {

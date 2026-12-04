@@ -76,6 +76,9 @@ public final class KnowledgeSessionBinder {
     private final Object lock = new Object();
     private final Map<String, KnowledgeDatasetModels.SessionMountConfig> mounts =
             new LinkedHashMap<String, KnowledgeDatasetModels.SessionMountConfig>();
+    private volatile BiConsumer<String, Map<String, Object>> eventEmitter;
+    private volatile Supplier<String> localDaemonUrlSupplier;
+    private volatile String localDaemonAuthToken;
 
     public KnowledgeSessionBinder(KnowledgeBaseService knowledgeService) {
         if (knowledgeService == null) {
@@ -84,6 +87,97 @@ public final class KnowledgeSessionBinder {
         this.knowledgeService = knowledgeService;
         this.mountsFile = knowledgeService.getStorage().getSessionMountsFile();
         loadFromDisk();
+    }
+
+    public void setEventEmitter(BiConsumer<String, Map<String, Object>> eventEmitter) {
+        this.eventEmitter = eventEmitter;
+    }
+
+    public void bindLocalDaemonEndpoint(Supplier<String> daemonUrlSupplier, String daemonAuthToken) {
+        this.localDaemonUrlSupplier = daemonUrlSupplier;
+        this.localDaemonAuthToken = trimToNull(daemonAuthToken);
+    }
+
+    public String resolveLocalDaemonUrl() {
+        Supplier<String> supplier = this.localDaemonUrlSupplier;
+        if (supplier == null) {
+            return null;
+        }
+        String raw = trimToNull(supplier.get());
+        if (raw == null) {
+            return null;
+        }
+        while (raw.endsWith("/")) {
+            raw = raw.substring(0, raw.length() - 1);
+        }
+        return raw.isEmpty() ? null : raw;
+    }
+
+    public boolean isLocalDaemonAuthRequired() {
+        return !isBlank(this.localDaemonAuthToken);
+    }
+
+    public String resolveWorkspacePath() {
+        Path ws = knowledgeService.getStorage().getWorkspacePath();
+        return ws == null ? null : ws.toString();
+    }
+
+    public void emitMcpSearchCitations(String sessionId,
+                                       String query,
+                                       KnowledgeDatasetModels.SearchResponse response) {
+        BiConsumer<String, Map<String, Object>> emitter = this.eventEmitter;
+        if (emitter == null || isBlank(sessionId) || response == null
+                || response.hits == null || response.hits.isEmpty()) {
+            return;
+        }
+        Map<String, Object> payload = buildCitationEventPayload(
+                normalizeSessionKey(sessionId),
+                query == null ? "" : query.trim(),
+                true,
+                response);
+        payload.put("mode", "ACP_MCP");
+        emitter.accept(EVENT_KNOWLEDGE_CITATIONS, payload);
+    }
+
+    public List<Map<String, Object>> buildExternalAcpMcpServers(String sessionId) {
+        if (!isToolAutoActive(sessionId)) {
+            return Collections.emptyList();
+        }
+        String daemonUrl = resolveLocalDaemonUrl();
+        if (isBlank(daemonUrl)) {
+            return Collections.emptyList();
+        }
+        String sid = normalizeSessionKey(sessionId);
+        String workspacePath = resolveWorkspacePath();
+        String encodedWorkspace = isBlank(workspacePath) ? null : KnowledgeMcpHandler.encodePercentUtf8(workspacePath);
+        String endpointUrl = daemonUrl + "/api/knowledge/mcp?sessionId=" + KnowledgeMcpHandler.encodePercentUtf8(sid);
+        if (!isBlank(encodedWorkspace)) {
+            endpointUrl = endpointUrl + "&workspace=" + encodedWorkspace;
+        }
+        List<Map<String, Object>> headers = new ArrayList<Map<String, Object>>();
+        Map<String, Object> sessionHeader = new LinkedHashMap<String, Object>();
+        sessionHeader.put("name", "X-AI4J-Session-Id");
+        sessionHeader.put("value", sid);
+        headers.add(sessionHeader);
+        if (!isBlank(encodedWorkspace)) {
+            Map<String, Object> workspaceHeader = new LinkedHashMap<String, Object>();
+            workspaceHeader.put("name", "X-AI4J-Workspace-Utf8");
+            workspaceHeader.put("value", encodedWorkspace);
+            headers.add(workspaceHeader);
+        }
+        String token = this.localDaemonAuthToken;
+        if (!isBlank(token)) {
+            Map<String, Object> tokenHeader = new LinkedHashMap<String, Object>();
+            tokenHeader.put("name", "X-AI4J-Token");
+            tokenHeader.put("value", token);
+            headers.add(tokenHeader);
+        }
+        Map<String, Object> server = new LinkedHashMap<String, Object>();
+        server.put("name", KnowledgeMcpHandler.SERVER_NAME);
+        server.put("type", "http");
+        server.put("url", endpointUrl);
+        server.put("headers", headers);
+        return Collections.singletonList(server);
     }
 
     public KnowledgeDatasetModels.SessionMountConfig getMount(String sessionId) {

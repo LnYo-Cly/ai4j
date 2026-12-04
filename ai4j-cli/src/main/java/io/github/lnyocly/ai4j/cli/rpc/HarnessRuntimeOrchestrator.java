@@ -186,8 +186,9 @@ final class HarnessRuntimeOrchestrator {
     }
 
     void setOnAcpDetectionUpdated(Runnable callback) { this.onAcpDetectionUpdated = callback; }
-    void setKnowledgeSessionBinder(io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeSessionBinder b, Supplier<String> s, java.util.function.BiConsumer<String, Map<String, Object>> e) { this.knowledgeSessionBinder = b; this.knowledgeSessionIdSupplier = s; this.knowledgeEventEmitter = e; }
+    void setKnowledgeSessionBinder(io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeSessionBinder b, Supplier<String> s, java.util.function.BiConsumer<String, Map<String, Object>> e) { this.knowledgeSessionBinder = b; this.knowledgeSessionIdSupplier = s; this.knowledgeEventEmitter = e; if (b != null && e != null) { b.setEventEmitter(e); } }
     String enrichExternalAcpPromptForKnowledge(String promptText) { io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeSessionBinder b = this.knowledgeSessionBinder; Supplier<String> s = this.knowledgeSessionIdSupplier; return b == null ? promptText : b.enrichExternalAcpPrompt(s == null ? null : s.get(), promptText, this.knowledgeEventEmitter); }
+    List<Map<String, Object>> buildExternalAcpKnowledgeMcpServers() { io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeSessionBinder b = this.knowledgeSessionBinder; Supplier<String> s = this.knowledgeSessionIdSupplier; return b == null ? Collections.<Map<String, Object>>emptyList() : b.buildExternalAcpMcpServers(s == null ? null : s.get()); }
 
     /**
      * Executes a Fleet Edge claimed {@link io.github.lnyocly.ai4j.harness.ExecutionRecord} locally using
@@ -1765,22 +1766,24 @@ final class HarnessRuntimeOrchestrator {
                     mapOf("name", "ai4j-harness-ceo", "version", "2.8.2")));
             readJsonRpcResponse(stdout, 1, null);
 
-            // 2. ACP session/new
-            sendJsonRpc(stdin, 2, "session/new", mapOf("cwd", effectiveDir.toString(), "mcpServers", Collections.emptyList()));
-            ObjectNode sessResp = readJsonRpcResponse(stdout, 2, null);
+            // 2. ACP session/new (prefer local read-only knowledge MCP in TOOL_AUTO; fallback on RPC rejection)
+            List<Map<String, Object>> mcpServers = buildExternalAcpKnowledgeMcpServers();
+            boolean knowledgeMcpAttached = !mcpServers.isEmpty();
+            int nextRpcId = 3;
+            ObjectNode sessResp;
+            sendJsonRpc(stdin, 2, "session/new", mapOf("cwd", effectiveDir.toString(), "mcpServers", mcpServers));
+            try { sessResp = readJsonRpcResponse(stdout, 2, null); } catch (IOException mcpEx) {
+                if (!knowledgeMcpAttached || mcpEx.getMessage() == null || !mcpEx.getMessage().startsWith("ACP RPC error:")) { throw mcpEx; }
+                knowledgeMcpAttached = false;
+                sendJsonRpc(stdin, nextRpcId, "session/new", mapOf("cwd", effectiveDir.toString(), "mcpServers", Collections.emptyList()));
+                sessResp = readJsonRpcResponse(stdout, nextRpcId++, null);
+            }
             String sessionId = sessResp.path("result").path("sessionId").asText("acp-session-1");
-
-            // 3. ACP session/prompt
-            String effectivePromptText = enrichExternalAcpPromptForKnowledge(promptText);
-            Map<String, Object> contentBlock = new LinkedHashMap<String, Object>();
-            contentBlock.put("type", "text");
-            contentBlock.put("text", effectivePromptText);
-            sendJsonRpc(stdin, 3, "session/prompt", mapOf(
-                    "sessionId", sessionId,
-                    "prompt", Collections.singletonList(contentBlock)
-            ));
+            // 3. ACP session/prompt (skip redundant V1 pre-retrieval when knowledge MCP is attached)
+            String effectivePromptText = knowledgeMcpAttached ? promptText : enrichExternalAcpPromptForKnowledge(promptText);
+            sendJsonRpc(stdin, nextRpcId, "session/prompt", mapOf("sessionId", sessionId, "prompt", Collections.singletonList(mapOf("type", "text", "text", effectivePromptText))));
             StringBuilder collected = new StringBuilder();
-            ObjectNode promptResp = readJsonRpcResponse(stdout, 3, collected, activity);
+            ObjectNode promptResp = readJsonRpcResponse(stdout, nextRpcId, collected, activity);
             String finalText = collected.toString().trim();
             if (finalText.isEmpty()) {
                 String fallback = promptResp.path("result").path("output").asText("");

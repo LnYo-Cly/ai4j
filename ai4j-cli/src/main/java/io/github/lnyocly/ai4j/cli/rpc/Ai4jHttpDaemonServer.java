@@ -749,7 +749,9 @@ public class Ai4jHttpDaemonServer implements Closeable {
         String method = req.method.toUpperCase(Locale.ROOT);
         String path = req.path;
         String origin = req.headers.get("origin");
-        ObjectNode body = parseJsonBody(req.body);
+        ObjectNode body = "/knowledge/mcp".equals(path)
+                ? CliJson.parseObjectOrNull(req.body == null ? null : new String(req.body, StandardCharsets.UTF_8))
+                : parseJsonBody(req.body);
 
         if ("GET".equals(method) && "/mcp/gateway".equals(path)) {
             writeJsonResponse(out, 200, "OK", service.buildMcpGatewaySnapshot(), origin);
@@ -1522,6 +1524,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
         }
         WorkspaceProvisioningService.WorkspaceRecord savedRec = workspaceProvisioner.getRecord(normalized.toString());
         if (savedRec != null) { created.updateWorkspaceFolders(savedRec.name, WorkspaceFolderSupport.toCodingFolders(savedRec.additionalFolders)); }
+        created.bindLocalDaemonEndpoint(() -> io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeMcpHandler.normalizeLoopbackUrl(host, boundPort), authToken);
         created.warmUpAsync();
         return created;
     }
@@ -2106,7 +2109,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
             headers.append("Vary: Origin\r\n");
         }
         headers.append("Access-Control-Allow-Methods: GET, POST, PUT, PATCH, DELETE, OPTIONS\r\n");
-        headers.append("Access-Control-Allow-Headers: Content-Type, Authorization, X-AI4J-Token, X-AI4J-Workspace, X-AI4J-Workspace-Utf8, Last-Event-ID\r\n");
+        headers.append("Access-Control-Allow-Headers: Content-Type, Authorization, X-AI4J-Token, X-AI4J-Session-Id, X-AI4J-Workspace, X-AI4J-Workspace-Utf8, Last-Event-ID\r\n");
     }
 
     private String resolveAllowedCorsOrigin(String origin) {

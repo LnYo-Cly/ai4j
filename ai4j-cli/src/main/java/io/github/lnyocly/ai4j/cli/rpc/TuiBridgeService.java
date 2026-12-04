@@ -437,6 +437,7 @@ public class TuiBridgeService implements Closeable {
         this.knowledgeBaseService = new io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeBaseService(this.workspacePath, this.documentParserService, this.env);
         this.knowledgeBaseService.setLiveModelSupplier(this::resolveLiveModelClient, () -> { synchronized (stateLock) { return currentOptions == null ? null : trimToNull(currentOptions.getModel()); } });
         this.knowledgeSessionBinder = new io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeSessionBinder(this.knowledgeBaseService);
+        this.knowledgeSessionBinder.setEventEmitter(this::emitEvent);
         this.harnessOrchestrator.setKnowledgeSessionBinder(this.knowledgeSessionBinder, this::currentSessionIdForKnowledge, this::emitEvent);
         this.secretMaskingService = new SecretMaskingService();
         this.openInAppService = new OpenInAppService();
@@ -617,6 +618,7 @@ public class TuiBridgeService implements Closeable {
 
     io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeBaseService getKnowledgeBaseService() { return knowledgeBaseService; }
     io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeSessionBinder getKnowledgeSessionBinder() { return knowledgeSessionBinder; }
+    void bindLocalDaemonEndpoint(java.util.function.Supplier<String> urlSupplier, String token) { this.knowledgeSessionBinder.bindLocalDaemonEndpoint(urlSupplier, token); }
 
     private Map<String, Object> buildEnrichedHarnessOverview(String actorId) {
         Map<String, Object> ov = new LinkedHashMap<String, Object>(harnessControlPlane.overview(actorId));
