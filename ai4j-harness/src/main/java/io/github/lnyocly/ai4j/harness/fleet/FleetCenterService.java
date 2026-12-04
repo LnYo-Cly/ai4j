@@ -8,6 +8,7 @@ import io.github.lnyocly.ai4j.harness.HandoffRecord;
 import io.github.lnyocly.ai4j.harness.HarnessActor;
 import io.github.lnyocly.ai4j.harness.HarnessCommandGateway;
 import io.github.lnyocly.ai4j.harness.HarnessConflictException;
+import io.github.lnyocly.ai4j.harness.HarnessDigests;
 import io.github.lnyocly.ai4j.harness.HarnessEntityRecord;
 import io.github.lnyocly.ai4j.harness.HarnessEventRecord;
 import io.github.lnyocly.ai4j.harness.HarnessJson;
@@ -22,6 +23,8 @@ import io.github.lnyocly.ai4j.harness.TaskRecord;
 import io.github.lnyocly.ai4j.harness.TaskStatus;
 import io.github.lnyocly.ai4j.harness.WriterEpochFence;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -42,6 +45,9 @@ import java.util.concurrent.atomic.AtomicLong;
 public class FleetCenterService implements FleetTransport {
 
     public static final String ERROR_NODE_UNREGISTERED = "NODE_UNREGISTERED";
+    public static final String ERROR_NODE_PENDING_APPROVAL = "NODE_PENDING_APPROVAL";
+    public static final String ERROR_NODE_DRAINING = "NODE_DRAINING";
+    public static final String ERROR_NODE_REVOKED = "NODE_REVOKED";
     public static final String ERROR_UNAUTHORIZED = "UNAUTHORIZED";
     public static final String ERROR_EPOCH_FENCED = "EPOCH_FENCED";
     public static final String ERROR_SCOPE_DENIED = "SCOPE_DENIED";
@@ -323,7 +329,7 @@ public class FleetCenterService implements FleetTransport {
         if (request == null || request.getOutcome() == null) {
             throw new HarnessValidationException("execution outcome request is required");
         }
-        final FleetNodeRecord node = authenticateActiveNode(request.getNodeId(), request.getCredentialToken(), null);
+        final FleetNodeRecord node = authenticateNode(request.getNodeId(), request.getCredentialToken(), null, true);
         ExecutionRecord updated = gateway.persistExecutionOutcome(request.getOutcome());
         recalculateActiveExecutions(node.getNodeId());
         return updated;
@@ -659,6 +665,67 @@ public class FleetCenterService implements FleetTransport {
         return node == null ? null : node.copy();
     }
 
+    /** Transitions an ACTIVE node to DRAINING so it stops claiming new executions while finishing in-flight work. */
+    public FleetNodeRecord drainNode(String nodeId, String reason, HarnessActor actor) {
+        final String key = HarnessSupport.requireText(nodeId, "nodeId");
+        final String drainReason = HarnessSupport.trimToNull(reason) == null ? "draining" : reason.trim();
+        final HarnessActor effectiveActor = HarnessSupport.normalizeActor(actor, gateway.getDefaultActor());
+        FleetNodeRecord drained = HarnessSupport.write(gateway.getStore(), new HarnessSupport.StateCommand<FleetNodeRecord>() {
+            @Override
+            public FleetNodeRecord apply(HarnessState state) {
+                FleetNodeRecord node = state.getFleetNodes().get(key);
+                if (node == null) {
+                    throw new HarnessValidationException("fleet node not found: " + key);
+                }
+                if (node.getStatus() != FleetNodeStatus.ACTIVE && node.getStatus() != FleetNodeStatus.DRAINING) {
+                    throw new HarnessConflictException(ERROR_NODE_UNREGISTERED,
+                            "only ACTIVE node can enter DRAINING (" + node.getStatus() + "): " + key);
+                }
+                long now = HarnessSupport.now();
+                node.setStatus(FleetNodeStatus.DRAINING);
+                node.setDrainingAtEpochMs(now);
+                node.setUnregisterReason(drainReason);
+                node.setVersion(Math.max(1L, node.getVersion()) + 1L);
+                return node.copy();
+            }
+        });
+        gateway.recordEvent("fleet.node_draining", key,
+                HarnessSupport.mapOf("reason", drainReason),
+                effectiveActor);
+        return drained;
+    }
+
+    /** Immediately revokes a node and clears its credentials so all subsequent token calls are rejected. */
+    public FleetNodeRecord revokeNode(String nodeId, String reason, HarnessActor actor) {
+        final String key = HarnessSupport.requireText(nodeId, "nodeId");
+        final String revokeReason = HarnessSupport.trimToNull(reason) == null ? "revoked" : reason.trim();
+        final HarnessActor effectiveActor = HarnessSupport.normalizeActor(actor, gateway.getDefaultActor());
+        FleetNodeRecord revoked = HarnessSupport.write(gateway.getStore(), new HarnessSupport.StateCommand<FleetNodeRecord>() {
+            @Override
+            public FleetNodeRecord apply(HarnessState state) {
+                FleetNodeRecord node = state.getFleetNodes().get(key);
+                if (node == null) {
+                    throw new HarnessValidationException("fleet node not found: " + key);
+                }
+                long now = HarnessSupport.now();
+                node.setStatus(FleetNodeStatus.REVOKED);
+                node.setCredentialToken(null);
+                node.setCredentialTokenHash(null);
+                node.setRevokedAtEpochMs(now);
+                node.setRevokedBy(effectiveActor == null ? null : effectiveActor.getId());
+                node.setUnregisteredAtEpochMs(now);
+                node.setUnregisterReason(revokeReason);
+                node.setActiveExecutions(0);
+                node.setVersion(Math.max(1L, node.getVersion()) + 1L);
+                return node.copy();
+            }
+        });
+        gateway.recordEvent("fleet.node_revoked", key,
+                HarnessSupport.mapOf("reason", revokeReason),
+                effectiveActor);
+        return revoked;
+    }
+
     private ExecutionRecord claimExecutionForNode(final FleetNodeRecord node,
                                                   String executionId,
                                                   String workerId,
@@ -702,6 +769,13 @@ public class FleetCenterService implements FleetTransport {
     }
 
     private FleetNodeRecord authenticateActiveNode(String nodeId, String credentialToken, Long writerEpoch) {
+        return authenticateNode(nodeId, credentialToken, writerEpoch, false);
+    }
+
+    private FleetNodeRecord authenticateNode(String nodeId,
+                                             String credentialToken,
+                                             Long writerEpoch,
+                                             boolean allowDraining) {
         String key = HarnessSupport.requireText(nodeId, "nodeId");
         HarnessState state = gateway.getState();
         FleetNodeRecord node = state.getFleetNodes().get(key);
@@ -709,11 +783,24 @@ public class FleetCenterService implements FleetTransport {
             throw new HarnessConflictException(ERROR_NODE_UNREGISTERED,
                     "fleet node is not registered: " + key);
         }
-        if (node.getStatus() != FleetNodeStatus.ACTIVE) {
-            throw new HarnessConflictException(ERROR_NODE_UNREGISTERED,
-                    "fleet node is fenced/unregistered (" + node.getStatus() + "): " + key);
+        FleetNodeStatus status = node.getStatus();
+        if (status == FleetNodeStatus.REVOKED) {
+            throw new HarnessConflictException(ERROR_NODE_REVOKED,
+                    "fleet node has been revoked: " + key);
         }
-        if (node.getCredentialToken() == null || !node.getCredentialToken().equals(credentialToken)) {
+        if (status == FleetNodeStatus.PENDING_APPROVAL) {
+            throw new HarnessConflictException(ERROR_NODE_PENDING_APPROVAL,
+                    "fleet node is pending approval: " + key);
+        }
+        if (status == FleetNodeStatus.DRAINING && !allowDraining) {
+            throw new HarnessConflictException(ERROR_NODE_DRAINING,
+                    "fleet node is draining and cannot claim new work: " + key);
+        }
+        if (status != FleetNodeStatus.ACTIVE && !(allowDraining && status == FleetNodeStatus.DRAINING)) {
+            throw new HarnessConflictException(ERROR_NODE_UNREGISTERED,
+                    "fleet node is fenced/unregistered (" + status + "): " + key);
+        }
+        if (!matchesCredential(node, credentialToken)) {
             throw new HarnessValidationException(ERROR_UNAUTHORIZED,
                     "invalid fleet credential token for node: " + key);
         }
@@ -722,6 +809,26 @@ public class FleetCenterService implements FleetTransport {
                     "stale writer epoch " + writerEpoch + " < node join epoch " + node.getWriterEpochAtJoin());
         }
         return node.copy();
+    }
+
+    private static boolean matchesCredential(FleetNodeRecord node, String presentedToken) {
+        if (presentedToken == null || presentedToken.isEmpty()) {
+            return false;
+        }
+        String storedPlain = node.getCredentialToken();
+        if (storedPlain != null && !storedPlain.isEmpty()) {
+            return MessageDigest.isEqual(
+                    storedPlain.getBytes(StandardCharsets.UTF_8),
+                    presentedToken.getBytes(StandardCharsets.UTF_8));
+        }
+        String storedHash = HarnessSupport.trimToNull(node.getCredentialTokenHash());
+        if (storedHash != null) {
+            String presentedHash = HarnessDigests.sha256Hex(presentedToken);
+            return MessageDigest.isEqual(
+                    storedHash.getBytes(StandardCharsets.UTF_8),
+                    presentedHash.getBytes(StandardCharsets.UTF_8));
+        }
+        return false;
     }
 
     private void recalculateActiveExecutions(final String nodeId) {

@@ -103,6 +103,9 @@
         <module>ai4j-plugin-sandbox-docker</module>
         <module>ai4j-testing</module>
         <module>ai4j-harness</module>
+        <module>ai4j-plugin-auth-local</module>
+        <module>ai4j-plugin-auth-satoken</module>
+        <module>ai4j-plugin-auth-oidc</module>
         <module>ai4j-plugin-redis</module>
         <module>ai4j-ambient</module>
         <module>ai4j-plugin-channel</module>
