@@ -50,16 +50,35 @@ import { Sidebar, formatContextTokensCompact } from "./components/Sidebar.js"
 import { ToastOverlay, type ToastLevel, type ToastMessage } from "./components/ToastOverlay.js"
 import { TopBar } from "./components/TopBar.js"
 import { HarnessModal } from "./components/HarnessModal.js"
+import { HarnessCenterDualPane } from "./components/HarnessCenterDualPane.js"
+import {
+  type DeviceCodeStartResult,
+  TuiCenterClient,
+  type TuiCenterExecution,
+  type TuiCenterTask,
+  type TuiCenterWork,
+  type TuiSseStatus,
+  type TuiSupervisoryAgenda,
+} from "./client/centerClient.js"
+import { parseCenterSlashCommand } from "./client/centerCommands.js"
+import { executeCenterSlashCommand } from "./client/centerRuntimeController.js"
+import type { TuiCenterProfile } from "./client/centerProfileStore.js"
+import {
+  DEMO_MEMORIES_PAYLOAD,
+  buildDemoTurnPair,
+  completeDemoAssistantTurn,
+  formatTurnsAsMarkdown,
+  isNotFoundError,
+  summarizeMemoryPayload,
+  truncateTurnsAtCheckpoint,
+} from "./utils/sessionHelpers.js"
 import { JobsAndSettingsModal, type BackgroundJobRow } from "./components/JobsAndSettingsModal.js"
 import { KnowledgeModal } from "./components/KnowledgeModal.js"
 import { TrajectoryModal } from "./components/TrajectoryModal.js"
 import {
-  DEMO_MEMORIES_PAYLOAD,
   INITIAL_FILES,
   INITIAL_TODOS,
   INITIAL_TURNS,
-  formatTurnsAsMarkdown,
-  summarizeMemoryPayload,
   type ChatTurn,
   type ModifiedFile,
   type TodoItem,
@@ -77,18 +96,13 @@ function nowHHMM(): string {
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`
 }
 
-function isNotFoundError(err: unknown): boolean {
-  if (!err || typeof err !== "object") return false
-  const status = (err as { status?: unknown }).status
-  if (status === 404) return true
-  const msg = err instanceof Error ? err.message : String(err)
-  return /\b404\b|not found/i.test(msg)
-}
-
 export interface AppProps {
   client?: Ai4jBackendClient
   demoMode?: boolean
   initialWorkspaceName?: string
+  initialCenterProfile?: TuiCenterProfile
+  initialCenterOpen?: boolean
+  centerClient?: TuiCenterClient
   onCopyClipboard?: (text: string) => Promise<CopyClipboardResult>
   onExportFile?: (filename: string, content: string) => Promise<string | null>
 }
@@ -122,7 +136,32 @@ export function App(props: AppProps = {}) {
   const [pluginModalOpen, setPluginModalOpen] = createSignal(false)
   const [trajectoryModalOpen, setTrajectoryModalOpen] = createSignal(false)
   const [harnessModalOpen, setHarnessModalOpen] = createSignal(false)
+  const [centerDualPaneOpen, setCenterDualPaneOpen] = createSignal(Boolean(props.initialCenterOpen))
+  const [centerProfile, setCenterProfile] = createSignal<TuiCenterProfile | null>(props.initialCenterProfile ?? null)
+  const [centerSseState, setCenterSseState] = createSignal<{ status: TuiSseStatus; lastSeq: number }>({
+    status: "disconnected",
+    lastSeq: 0,
+  })
+  const [centerSnapshot, setCenterSnapshot] = createSignal<{
+    works: TuiCenterWork[]
+    tasks: TuiCenterTask[]
+    executions: TuiCenterExecution[]
+    agenda: TuiSupervisoryAgenda | null
+  }>({ works: [], tasks: [], executions: [], agenda: null })
+  const [pendingDeviceAuth, setPendingDeviceAuth] = createSignal<DeviceCodeStartResult | null>(null)
   const [harnessOverview, setHarnessOverview] = createSignal<HarnessOverviewPayload | null>(null)
+  const activeCenterClient = createMemo(() => {
+    if (props.centerClient) return props.centerClient
+    const prof = centerProfile()
+    return prof?.url
+      ? new TuiCenterClient({
+          baseUrl: prof.url,
+          basePath: prof.basePath,
+          accessToken: prof.accessToken,
+          tenantId: prof.tenantId,
+        })
+      : null
+  })
   const [providerModalOpen, setProviderModalOpen] = createSignal(false)
   const [rewindModalOpen, setRewindModalOpen] = createSignal(false)
   const [rewindModalIntent, setRewindModalIntent] = createSignal<RewindForkIntent>("rewind")
@@ -231,6 +270,7 @@ export function App(props: AppProps = {}) {
     trajectoryModalOpen() ||
     harnessModalOpen() ||
     kbCtrl.modalOpen() ||
+    centerDualPaneOpen() ||
     jobsSettingsModalOpen() ||
     providerModalOpen() ||
     rewindModalOpen() ||
@@ -978,27 +1018,6 @@ export function App(props: AppProps = {}) {
     }
   }
 
-  const truncateTurnsAtCheckpoint = (prev: ChatTurn[], checkpoint: SessionCheckpointItem): ChatTurn[] => {
-    const byIdIdx = prev.findIndex(
-      (t) => t.role === "user" && (t.id === checkpoint.turnId || t.id === `u-${checkpoint.turnId}`),
-    )
-    if (byIdIdx >= 0) {
-      return prev.slice(0, byIdIdx)
-    }
-    if (checkpoint.index > 0) {
-      let userSeen = 0
-      for (let i = 0; i < prev.length; i++) {
-        if (prev[i].role === "user") {
-          userSeen += 1
-          if (userSeen === checkpoint.index) {
-            return prev.slice(0, i)
-          }
-        }
-      }
-    }
-    return prev
-  }
-
   const handleRewindCheckpoint = async (checkpoint: SessionCheckpointItem, rewindMode: RewindMode) => {
     const snapshotBefore = turns()
     let restoredUserText = rewindMode === "code_only" ? "" : checkpoint.userText
@@ -1311,57 +1330,12 @@ export function App(props: AppProps = {}) {
 
   const runDemoTurn = (prompt: string) => {
     const idBase = String(Date.now())
-    const userTurn: ChatTurn = {
-      id: `u-${idBase}`,
-      role: "user",
-      timestamp: nowHHMM(),
-      text: prompt,
-    }
-    const assistantId = `a-${idBase}`
-    const initialAssistant: ChatTurn = {
-      id: assistantId,
-      role: "assistant",
-      timestamp: nowHHMM(),
-      thinking: `Analyzing "${prompt.slice(0, 48)}" in ${mode().toUpperCase()} mode...`,
-      tools: [
-        {
-          id: `tool-${idBase}`,
-          verb: "Grep",
-          target: "ai4j-cli/src/main/java",
-          status: "running",
-          summary: "Scanning RPC & daemon handlers...",
-          durationMs: 0,
-        },
-      ],
-      text: "",
-      streaming: true,
-    }
-
+    const { userTurn, initialAssistant, assistantId } = buildDemoTurnPair(idBase, nowHHMM(), prompt, mode())
     setBusy(true)
     setTurns((prev) => [...prev, userTurn, initialAssistant])
-
     setTimeout(() => {
       setTurns((prev) =>
-        prev.map((t) =>
-          t.id === assistantId
-            ? {
-                ...t,
-                tools: [
-                  {
-                    id: `tool-${idBase}`,
-                    verb: "Grep",
-                    target: "ai4j-cli/src/main/java",
-                    status: "success",
-                    summary: "Matched 4 files in 22ms",
-                    durationMs: 22,
-                  },
-                ],
-                text: `已收到指令：**${prompt}**\n\n当前处于 \`${mode().toUpperCase()}\` 模式（主题 \`${theme().label}\`）。去掉 \`--demo\` 启动即可直连共享 JVM 后端。`,
-                streaming: false,
-                meta: `${modelName()} · 0.6s · demo stream`,
-              }
-            : t,
-        ),
+        prev.map((t) => (t.id === assistantId ? completeDemoAssistantTurn(t, idBase, prompt, mode(), theme().label, modelName()) : t)),
       )
       setContextTokens((c) => Math.min(contextLimit(), c + 1250))
       setBusy(false)
@@ -1438,6 +1412,27 @@ export function App(props: AppProps = {}) {
     }
     if (cmd === "/control" || cmd === "/fleet") {
       setHarnessModalOpen(true)
+      return
+    }
+    const centerCmd = parseCenterSlashCommand(raw)
+    if (centerCmd) {
+      const live = centerSnapshot()
+      const sse = centerSseState()
+      void executeCenterSlashCommand(centerCmd, {
+        client: activeCenterClient(),
+        profile: centerProfile(),
+        overview: harnessOverview(),
+        liveState: { ...live, sseStatus: sse.status, lastSeq: sse.lastSeq },
+        pendingDeviceAuth: pendingDeviceAuth(),
+        onOpenDualPane: () => setCenterDualPaneOpen(true),
+        onSessionUpdated: (nextProfile) => setCenterProfile(nextProfile),
+        onPendingDeviceAuth: (pending) => setPendingDeviceAuth(pending),
+      }).then((res) => {
+        if (res.text) {
+          setLastNotice(res.text.split("\n")[0] || res.text)
+          showToast(res.text, res.level ?? "info", 5000)
+        }
+      })
       return
     }
     if (cmd === "/trajectory" || cmd === "/trace") {
@@ -1846,6 +1841,7 @@ export function App(props: AppProps = {}) {
       trajectoryModalOpen() ||
       harnessModalOpen() ||
       kbCtrl.modalOpen() ||
+      centerDualPaneOpen() ||
       jobsSettingsModalOpen() ||
       rewindModalOpen() ||
       activeApproval() !== null ||
@@ -2375,6 +2371,7 @@ export function App(props: AppProps = {}) {
             : undefined
         }
         onDetectRuntimes={props.client?.detectRuntimeClients ? () => props.client!.detectRuntimeClients!() : undefined}
+        onOpenCenterDualPane={() => setCenterDualPaneOpen(true)}
         onEnterHarnessMode={() => setAgentMode("harness")}
         onClose={() => setHarnessModalOpen(false)}
       />
@@ -2398,6 +2395,17 @@ export function App(props: AppProps = {}) {
           showToast("Inserted citation into composer", "info")
         }}
         onClose={() => kbCtrl.closeModal()}
+      />
+
+      <HarnessCenterDualPane
+        open={centerDualPaneOpen()}
+        theme={theme()}
+        profile={centerProfile()}
+        client={activeCenterClient()}
+        onSseStateChange={(status, lastSeq) => setCenterSseState({ status, lastSeq })}
+        onSessionUpdated={(nextProfile) => setCenterProfile(nextProfile)}
+        onSnapshotUpdated={(snap) => setCenterSnapshot(snap)}
+        onClose={() => setCenterDualPaneOpen(false)}
       />
 
       <ProviderSetupModal

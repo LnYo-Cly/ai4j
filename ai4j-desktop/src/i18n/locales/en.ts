@@ -1,3 +1,4 @@
+import { centerEn } from "./viewsCenter"
 import { dockTrajectoryEn } from "./viewsDockTrajectory"
 import { pluginsStatsEn } from "./viewsPluginsStats"
 import { settingsModelsEn } from "./viewsSettingsModels"
@@ -294,6 +295,7 @@ export const en = {
     },
     nav: {
       overview: { title: "Overview", subtitle: "Project progress, pending reviews, and active workflows" },
+      center: { title: "Center Control", subtitle: "Multi-tenant cursor ledger, SSE stream, auth shell, and fleet governance" },
       work: { title: "Work & Board", subtitle: "Track tasks, linked workflows, and task package docs" },
       live: { title: "Live & Topology", subtitle: "Orchestration canvas, live steps, and file changes" },
       approvals: { title: "Approvals", subtitle: "Questions, decision drafts, and task sign-offs" },
@@ -827,10 +829,6 @@ export const en = {
     saving: "Saving…",
     countSummary: "{{count}} memories",
   },
-  palette: {
-    placeholder: "Search commands, views, sessions, or switch language / theme…",
-    switchLanguage: "Switch Language (中文 / English)",
-  },
   mobile: {
     openMenu: "Open navigation menu",
     closeMenu: "Close navigation menu",
@@ -851,6 +849,7 @@ export const en = {
     twoStepConfirm: "Confirm & Execute",
     twoStepCancel: "Cancel",
   },
+  ...centerEn,
   ...settingsModelsEn,
   ...pluginsStatsEn,
   ...dockTrajectoryEn,

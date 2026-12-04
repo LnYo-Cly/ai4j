@@ -4,6 +4,7 @@ import type { HarnessOverview, ProviderConfigSnapshot, RemoteNodeConnection } fr
 
 export type HarnessNavId =
   | "overview"
+  | "center"
   | "work"
   | "live"
   | "approvals"
