@@ -63,11 +63,8 @@ import {
   isMacPlatform,
   isMacTauriDesktop,
 } from "@/components/WindowControls"
-import {
-  SessionAttentionDot,
-  SessionAttentionMeta,
-  WorkspaceAttentionIndicator,
-} from "@/components/workbench/SessionAttentionBadge"
+import { KnowledgeNavItem } from "@/components/workbench/KnowledgeNavItem"
+import { SessionAttentionDot, SessionAttentionMeta, WorkspaceAttentionIndicator } from "@/components/workbench/SessionAttentionBadge"
 import { useImeGuard } from "@/hooks/useImeGuard"
 import { useSessionAttention } from "@/hooks/useSessionAttention"
 import { toggleAppLanguage } from "@/i18n"
@@ -88,6 +85,7 @@ interface LeftSidebarProps {
   pluginMainPanels: KeyedSlotEntry[]
   enabledPluginCount: number
   harnessAlertCount: number
+  knowledgeDirtyCount?: number
   workspaceName: string
   workspacePath?: string | null
   switchingWorkspacePath?: string | null
@@ -192,6 +190,7 @@ export function LeftSidebar({
   pluginMainPanels,
   enabledPluginCount,
   harnessAlertCount,
+  knowledgeDirtyCount = 0,
   workspaceName,
   workspacePath,
   switchingWorkspacePath = null,
@@ -697,6 +696,8 @@ export function LeftSidebar({
             )}
           </button>
         </Tip>
+
+        <KnowledgeNavItem open={open} active={navPage === "knowledge"} dirtyCount={knowledgeDirtyCount} onSelect={() => onSelectNav("knowledge")} />
 
         <Tip
           content={`${t("sidebar.pluginsAndSkills")}${enabledPluginCount > 0 ? ` (${enabledPluginCount})` : ""}`}

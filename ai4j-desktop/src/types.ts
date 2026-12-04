@@ -1,8 +1,8 @@
 export type AgentMode = "standard" | "build" | "plan" | "minimal" | "ptc" | "creator" | "harness"
 export type ApprovalMode = "manual" | "safe" | "auto"
-export type NavPage = "workbench" | "harness" | "memory" | "plugins" | "models" | "settings" | string
+export type NavPage = "workbench" | "harness" | "memory" | "knowledge" | "plugins" | "models" | "settings" | string
 export type WorkbenchTab = "chat" | "trajectory" | "stats" | string
-export type RightDockTab = "overview" | "side-question" | "files" | "deliverables" | "preview" | "jobs" | "agents" | string
+export type RightDockTab = "overview" | "side-question" | "files" | "deliverables" | "preview" | "jobs" | "agents" | "knowledge" | string
 
 export interface QuotedSnippet {
   id: string

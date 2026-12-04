@@ -179,9 +179,16 @@ const CreateWorkspaceModal = lazy(() =>
   import("@/components/CreateWorkspaceModal").then((m) => ({ default: m.CreateWorkspaceModal })),
 )
 import { useAppearance } from "@/hooks/useAppearance"
+import { useKnowledgeState } from "@/hooks/useKnowledgeState"
+import { KnowledgeMentionPopup } from "@/components/workbench/KnowledgeMentionPopup"
+import { KnowledgeMountPill } from "@/components/workbench/KnowledgeMountPill"
+import { RagModelsSection } from "@/components/settings/RagModelsSection"
+import { extractRagModelsSettings, filterDatasetsByHashQuery, matchHashKnowledgeTrigger } from "@/lib/knowledgeUtils"
+import type { DatasetView, KnowledgeCitationsEventPayload } from "@/types/knowledge"
 import { buildGuiModeChangePatch } from "@/lib/themeEngine"
 import { useTrayCheckUpdateListener } from "@/components/settings/AboutUpdatesPanel"
 const HarnessView = lazy(() => import("@/components/HarnessView").then((m) => ({ default: m.HarnessView })))
+const KnowledgeView = lazy(() => import("@/components/knowledge/KnowledgeView").then((m) => ({ default: m.KnowledgeView })))
 const MemoryView = lazy(() => import("@/components/MemoryView").then((m) => ({ default: m.MemoryView })))
 const ModelsView = lazy(() => import("@/components/ModelsView").then((m) => ({ default: m.ModelsView })))
 const PluginsView = lazy(() => import("@/components/PluginsView").then((m) => ({ default: m.PluginsView })))
@@ -666,6 +673,16 @@ export default function App() {
   const a2uiTurnCallbacks = useMemo<A2uiTurnCallbacks>(() => ({ busyAction: a2ui.busyAction, onUpdatePath: a2ui.handleUpdatePath, onAction: a2ui.handleAction, onRpc: a2ui.handleRpc }), [a2ui.busyAction, a2ui.handleUpdatePath, a2ui.handleAction, a2ui.handleRpc])
   useEffect(() => { a2ui.resetSurfaces(); void a2ui.hydrateSurfaces() }, [activeWorkspacePath, activeSessionId, a2ui.hydrateSurfaces, a2ui.resetSurfaces])
 
+  const knowledge = useKnowledgeState({
+    client,
+    connected,
+    activeSessionId,
+    workspacePath: activeWorkspacePath,
+    onToast: showToast,
+  })
+  const [knowledgeFocus, setKnowledgeFocus] = useState<{ datasetId?: string; documentId?: string } | null>(null)
+  const ragModelsSettings = useMemo(() => extractRagModelsSettings(settings?.values), [settings?.values])
+
   const sendDesktopNotification = useCallback((title: string, body: string) => {
     if (!desktopNotificationsRef.current) return
     if (typeof window === "undefined" || typeof document === "undefined") return
@@ -1145,6 +1162,7 @@ export default function App() {
             setActiveSessionId(startedSessionId)
           }
           const turnId = String(data.turnId || "")
+          if (turnId) knowledge.handleTurnStarted(`${turnId}-a`, startedSessionId)
           const text = String(data.input || "")
           liveStatusSeqRef.current += 1
           setBusy(true)
@@ -1363,6 +1381,7 @@ export default function App() {
         }
         case "turn.completed": {
           const id = `${String(data.turnId || "")}-a`
+          knowledge.handleTurnFinished(id)
           const drained = streamingStore.drainTurn(id)
           const finalOutput = typeof data.output === "string" ? data.output : ""
           const rawUsage =
@@ -1453,6 +1472,7 @@ export default function App() {
         case "turn.failed": {
           const turnId = data.turnId ? String(data.turnId) : ""
           const id = turnId ? `${turnId}-a` : ""
+          knowledge.handleTurnFinished(id || null)
           const drained = id ? new Map([[id, streamingStore.drainTurn(id)]]) : streamingStore.drainAll()
           const msg = String(data.message || "执行失败")
           pendingOptRef.current = null
@@ -1530,6 +1550,12 @@ export default function App() {
         case "settings.updated": {
           const nextSettings = data as unknown as SettingsSnapshot
           setSettings(nextSettings)
+          break
+        }
+        case "knowledge.citations": {
+          const payload = data as unknown as KnowledgeCitationsEventPayload
+          const explicitTurnId = typeof data.turnId === "string" && data.turnId ? `${data.turnId}-a` : null
+          knowledge.recordTurnCitations(payload, explicitTurnId)
           break
         }
         case "deliverable.presented": {
@@ -1633,6 +1659,9 @@ export default function App() {
       config?.activeProfile,
       config?.provider,
       a2ui.handleA2uiSseEvent,
+      knowledge.recordTurnCitations,
+      knowledge.handleTurnStarted,
+      knowledge.handleTurnFinished,
       model,
       sendDesktopNotification,
       showToast,
@@ -2020,6 +2049,16 @@ export default function App() {
     const m = /(?:^|\s)@([^\s@]*)$/.exec(textBeforeCaret)
     return m ? m[1] : null
   }, [textBeforeCaret, slashQuery])
+
+  const hashMatch = useMemo(() => {
+    if (slashQuery !== null || atToken !== null || knowledge.datasets.length === 0) return null
+    return matchHashKnowledgeTrigger(textBeforeCaret)
+  }, [textBeforeCaret, slashQuery, atToken, knowledge.datasets.length])
+
+  const hashDatasets = useMemo(
+    () => (hashMatch !== null ? filterDatasetsByHashQuery(knowledge.datasets, hashMatch.query) : []),
+    [hashMatch, knowledge.datasets],
+  )
 
   const atMcpResources = useMemo(() => {
     if (atToken === null) return []
@@ -3988,6 +4027,20 @@ export default function App() {
     void handleSendRef.current("请继续完成上一轮未完成的步骤")
   }, [])
 
+  const pickKnowledgeDataset = (ds: DatasetView) => {
+    composerRef.current?.insertTokenAtCaret(
+      {
+        id: `kb-${ds.id}-${Date.now()}`,
+        kind: "knowledge",
+        label: ds.name,
+        value: `#${ds.name}`,
+        desc: ds.description || ds.id,
+      },
+      "#",
+    )
+    void knowledge.ensureDatasetMounted(ds.id)
+  }
+
   const pickMentionedFile = (filePath: string) => {
     const isMcp = filePath.startsWith("mcp:")
     const basename = isMcp ? filePath : filePath.replace(/\\/g, "/").split("/").pop() || filePath
@@ -4142,6 +4195,18 @@ export default function App() {
         />
       )}
 
+      {/* `#` Knowledge Dataset Quick Mount Popup (strictly suppressed on `# ` space for Markdown headings) */}
+      {hashMatch !== null && hashDatasets.length > 0 && (
+        <KnowledgeMentionPopup
+          query={hashMatch.query}
+          datasets={hashDatasets}
+          mountedDatasetIds={knowledge.sessionMount.mountedDatasetIds}
+          activeIndex={Math.min(popupIndex, Math.max(0, hashDatasets.length - 1))}
+          onHoverIndex={setPopupIndex}
+          onPick={pickKnowledgeDataset}
+        />
+      )}
+
       {/* Unified Context Chip Tray (/ Skills + @ files + Quoted Snippets + Folded Pastes + Rich Attachments) */}
       <ComposerContextTray
         selectedSkills={selectedSkills}
@@ -4193,7 +4258,9 @@ export default function App() {
               ? filteredSlashCmds.length
               : atToken !== null
                 ? atPopupLen
-                : 0
+                : hashMatch !== null
+                  ? hashDatasets.length
+                  : 0
           if (activePopupLen > 0) {
             if (e.key === "ArrowDown") {
               e.preventDefault()
@@ -4212,6 +4279,8 @@ export default function App() {
                 composerRef.current?.removeTriggerBeforeCaret("/")
               } else if (atToken !== null) {
                 composerRef.current?.removeTriggerBeforeCaret("@")
+              } else if (hashMatch !== null) {
+                composerRef.current?.removeTriggerBeforeCaret("#")
               }
               return
             }
@@ -4229,6 +4298,8 @@ export default function App() {
                   const res = atMcpResources[clamped - atFiles.length]
                   if (res) pickMentionedFile(`mcp:${res.name}`)
                 }
+              } else if (hashMatch !== null && hashDatasets.length > 0) {
+                pickKnowledgeDataset(hashDatasets[Math.min(popupIndex, hashDatasets.length - 1)])
               }
               return
             }
@@ -4322,6 +4393,19 @@ export default function App() {
             connected={connected}
             saving={webSearchSaving}
             onToggle={(next) => void handleToggleWebSearch(next)}
+          />
+
+          <KnowledgeMountPill
+            datasets={knowledge.datasets}
+            mount={knowledge.sessionMount}
+            connected={connected}
+            saving={knowledge.mountSaving}
+            onToggleDataset={knowledge.toggleDatasetMount}
+            onChangeMode={knowledge.setRetrievalMode}
+            onOpenKnowledgeWorkspace={() => {
+              setNavPage("knowledge")
+              void knowledge.refreshDatasets()
+            }}
           />
 
           {planMode && (
@@ -4472,10 +4556,12 @@ export default function App() {
         if (tab) setWorkbenchTab(tab)
         else if (page === "workbench") setWorkbenchTab("chat")
         if (page === "harness") void refreshHarnessOverview()
+        if (page === "knowledge") void knowledge.refreshDatasets()
         if (isMobileViewport) setMobileDrawerOpen(false)
       }}
       pluginMainPanels={slotRegistry.getKeyedEntries("main.panel")}
       enabledPluginCount={plugins.filter((p) => p.enabled).length}
+      knowledgeDirtyCount={knowledge.totalDirtyCount}
       harnessAlertCount={
         harnessOverview
           ? (harnessOverview.escalations?.filter((e) => e.status === "OPEN").length ?? 0) +
@@ -4741,6 +4827,19 @@ export default function App() {
             activeSessionId={activeSessionId}
             onToast={showToast}
           />
+        ) : navPage === "knowledge" ? (
+          <KnowledgeView
+            kbClient={knowledge.kbClient}
+            datasets={knowledge.datasets}
+            mountedDatasetIds={knowledge.sessionMount.mountedDatasetIds}
+            isLocalTarget={client.getTarget().isLocal}
+            initialDatasetId={knowledgeFocus?.datasetId}
+            initialDocumentId={knowledgeFocus?.documentId}
+            onRefreshDatasets={knowledge.refreshDatasets}
+            onToggleMountDataset={knowledge.toggleDatasetMount}
+            onToast={showToast}
+            onZoomImage={(img) => setLightboxImage(img)}
+          />
         ) : navPage === "harness" ? (
           <HarnessView
             client={client}
@@ -4797,6 +4896,22 @@ export default function App() {
               if (matched) setActiveModelMeta(matched)
               showToast(`已切换模型至 ${inp.model}`)
             }}
+            ragModelsSection={
+              <RagModelsSection
+                value={ragModelsSettings}
+                onSave={async (next) => {
+                  try {
+                    await handleUpdateSettingsSection("ragModels", next as unknown as Record<string, unknown>)
+                    await knowledge.refreshDatasets()
+                    showToast(t("ragModels.savedToast"))
+                  } catch (err) {
+                    const message = err instanceof Error ? err.message : String(err)
+                    showToast(t("ragModels.saveFailed", { message }))
+                    throw err
+                  }
+                }}
+              />
+            }
           />
         ) : navPage === "plugins" ? (
           <PluginsView
@@ -5062,6 +5177,13 @@ export default function App() {
               onPreviewDeliverable={handlePreviewDeliverable}
               a2uiInlineSurfacesByTurn={a2ui.inlineSurfacesByTurn}
               a2uiCallbacks={a2uiTurnCallbacks}
+              knowledgeCitationsByTurn={knowledge.citationsByTurn}
+              resolveKnowledgeMediaUrl={(url) => knowledge.kbClient.resolveMediaUrl(url)}
+              onOpenKnowledgeCitation={(citation, all) => {
+                knowledge.setActiveCitationTarget({ citation, allCitations: all })
+                setRightDockTab("knowledge")
+                setRightDockOpen(true)
+              }}
             />
 
             {/* INLINE APPROVAL / QUESTION DOCK + COLLAPSIBLE TASK TRAY + ACTIVE GOAL BAR + FLOATING COMPOSER CARD */}
@@ -5187,6 +5309,12 @@ export default function App() {
             onResizeWidth={(w) => setRightDockWidth(Math.min(w, maxRightDockWidth))}
             onResetWidth={rightDockPane.resetSize}
             client={client}
+            kbClient={knowledge.kbClient}
+            knowledgeCitationTarget={knowledge.activeCitationTarget}
+            onOpenInKnowledge={(datasetId, documentId) => {
+              setKnowledgeFocus({ datasetId, documentId })
+              setNavPage("knowledge")
+            }}
             jobs={jobs}
             agents={agentsSnapshot}
             teamBoard={teamBoard}

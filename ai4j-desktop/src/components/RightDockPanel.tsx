@@ -41,6 +41,8 @@ import {
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { DesktopDaemonClient } from "@/api/client"
+import type { KnowledgeApiClient } from "@/api/knowledgeClient"
+import { KnowledgeCitationDockPane } from "@/components/knowledge/KnowledgeCitationDockPane"
 import { formatFileSize, resolveArtifactMeta } from "@/components/ai/DeliverableCard"
 import { MarkdownRenderer } from "@/components/ai/MarkdownRenderer"
 import { MermaidDiagramBlock } from "@/components/ai/MermaidDiagramBlock"
@@ -90,6 +92,7 @@ import type {
   SideQuestionTurn,
   TeamBoardSnapshot,
 } from "@/types"
+import type { KnowledgeCitationFocusTarget } from "@/types/knowledge"
 
 interface RightDockPanelProps {
   open: boolean
@@ -145,6 +148,9 @@ interface RightDockPanelProps {
   harnessBlueprints?: HarnessBlueprint[]
   harnessSquadRuns?: HarnessSquadRun[]
   ledgerBackend?: string
+  kbClient?: KnowledgeApiClient
+  knowledgeCitationTarget?: KnowledgeCitationFocusTarget | null
+  onOpenInKnowledge?: (datasetId: string, documentId: string) => void
 }
 
 type AgentStatusFilter = "all" | "running" | "completed" | "failed"
@@ -207,6 +213,9 @@ export function RightDockPanel({
   harnessBlueprints = [],
   harnessSquadRuns = [],
   ledgerBackend,
+  kbClient,
+  knowledgeCitationTarget = null,
+  onOpenInKnowledge,
 }: RightDockPanelProps) {
   const { t } = useTranslation()
   const [isNarrowOverlay, setIsNarrowOverlay] = useState(
@@ -429,6 +438,10 @@ export function RightDockPanel({
     },
     jobs: { label: t("dock.jobs"), icon: <Terminal className="h-3.5 w-3.5 text-amber-500" /> },
     agents: { label: t("dock.agents"), icon: <Users className="h-3.5 w-3.5 text-violet-500" /> },
+    knowledge: {
+      label: t("knowledge.chat.citationDockTitle"),
+      icon: <FileText className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />,
+    },
   }
   const hasSecondaryPanelActive =
     activeTab !== "overview" && activeTab !== "files" && !activeTab.startsWith("file:")
@@ -821,7 +834,7 @@ export function RightDockPanel({
       <div
         className={cn(
           "min-h-0 flex-1",
-          activeFileTab || activeTab === "side-question" || (activeTab === "agents" && agentsViewMode === "canvas")
+          activeFileTab || activeTab === "side-question" || activeTab === "knowledge" || (activeTab === "agents" && agentsViewMode === "canvas")
             ? "flex flex-col overflow-hidden"
             : "ai4j-scroll-fade-b overflow-y-auto",
         )}
@@ -853,6 +866,15 @@ export function RightDockPanel({
             slotRegistry={slotRegistry}
             slotProps={slotProps}
             onDisablePlugin={onDisablePlugin}
+          />
+        )}
+
+        {activeTab === "knowledge" && kbClient && (
+          <KnowledgeCitationDockPane
+            kbClient={kbClient}
+            target={knowledgeCitationTarget}
+            onOpenInKnowledge={onOpenInKnowledge}
+            onZoomImage={(img) => onZoomImage?.(img)}
           />
         )}
 

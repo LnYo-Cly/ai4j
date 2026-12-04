@@ -185,9 +185,8 @@ export class DesktopDaemonClient {
     }
   }
 
-  getDeviceToken(): string {
-    return readStoredDeviceToken()
-  }
+  getAuthToken(): string { return this.token || "" }
+  getDeviceToken(): string { return readStoredDeviceToken() }
 
   hasPairedDeviceToken(): boolean {
     return Boolean(readStoredDeviceToken())

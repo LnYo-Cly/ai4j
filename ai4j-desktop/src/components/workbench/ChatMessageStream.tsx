@@ -29,6 +29,7 @@ import type {
   ExternalAppTarget,
   SkillItem,
 } from "@/types"
+import type { KnowledgeCitationItem } from "@/types/knowledge"
 
 export interface TurnRetryBannerState {
   turnId: string
@@ -99,6 +100,9 @@ export interface ChatMessageStreamProps {
   onPreviewDeliverable: (item: DeliverableItem) => void
   a2uiInlineSurfacesByTurn?: Record<string, A2uiSurfaceState[]>
   a2uiCallbacks?: A2uiTurnCallbacks
+  knowledgeCitationsByTurn?: Record<string, KnowledgeCitationItem[]>
+  resolveKnowledgeMediaUrl?: (url: string) => string
+  onOpenKnowledgeCitation?: (citation: KnowledgeCitationItem, all: KnowledgeCitationItem[]) => void
 }
 
 const REATTACH_BOTTOM_PX = 24
@@ -163,6 +167,9 @@ export const ChatMessageStream = React.memo(function ChatMessageStream({
   onPreviewDeliverable,
   a2uiInlineSurfacesByTurn,
   a2uiCallbacks,
+  knowledgeCitationsByTurn,
+  resolveKnowledgeMediaUrl,
+  onOpenKnowledgeCitation,
 }: ChatMessageStreamProps) {
   const [chatScrollEdge, setChatScrollEdge] = useState<{ top: boolean; bottom: boolean }>({
     top: false,
@@ -399,6 +406,14 @@ export const ChatMessageStream = React.memo(function ChatMessageStream({
                         : undefined
                     }
                     a2uiCallbacks={a2uiCallbacks}
+                    knowledgeCitations={
+                      turn.role === "assistant"
+                        ? knowledgeCitationsByTurn?.[turn.id] ||
+                          knowledgeCitationsByTurn?.[rawTurnId]
+                        : undefined
+                    }
+                    resolveKnowledgeMediaUrl={resolveKnowledgeMediaUrl}
+                    onOpenKnowledgeCitation={onOpenKnowledgeCitation}
                   />
                 )
               })}

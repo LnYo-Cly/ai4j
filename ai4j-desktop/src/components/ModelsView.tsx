@@ -25,11 +25,8 @@ export interface ModelsViewProps {
     contextWindow?: number
     maxOutputTokens?: number
   }) => Promise<void>
-  onFetchModels: (input: {
-    provider?: string
-    baseUrl: string
-    apiKey?: string
-  }) => Promise<{ models: string[]; items?: ModelDescriptor[] }>
+  onFetchModels: (input: { provider?: string; baseUrl: string; apiKey?: string }) => Promise<{ models: string[]; items?: ModelDescriptor[] }>
+  ragModelsSection?: React.ReactNode
 }
 
 interface ProviderGroup {
@@ -86,14 +83,7 @@ function makeDescriptor(id: string, protocol: string, reasoning?: boolean): Mode
   }
 }
 
-export function ModelsView({
-  config,
-  activeModel,
-  activeProtocol,
-  activeEffort,
-  onSelectModel,
-  onFetchModels,
-}: ModelsViewProps) {
+export function ModelsView({ config, activeModel, activeProtocol, activeEffort, onSelectModel, onFetchModels, ragModelsSection }: ModelsViewProps) {
   const { t } = useTranslation()
   const [fetchedModels, setFetchedModels] = useState<Record<string, ModelDescriptor[]>>({})
   const [fetchingId, setFetchingId] = useState<string | null>(null)
@@ -631,6 +621,7 @@ export function ModelsView({
             </div>
           )}
         </section>
+        {ragModelsSection}
       </div>
 
       {/* Add / Edit Connection Modal */}

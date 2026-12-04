@@ -15,6 +15,7 @@ import { cn } from "@/lib/utils"
 import { groupTimelineSegments, isWebToolVerb } from "@/lib/webSearchParser"
 import { SlotKeyedView, type UiSlotRegistry } from "@/slots/UiSlotRegistry"
 import type { ChatTimelineItem, ChatToolCall } from "@/types"
+import type { KnowledgeCitationItem } from "@/types/knowledge"
 
 export interface LightboxImageInfo {
   src: string
@@ -27,6 +28,9 @@ export const AssistantTimelineBlocks = React.memo(function AssistantTimelineBloc
   orderedTimeline,
   turnStreaming,
   turnSources,
+  knowledgeCitations,
+  resolveKnowledgeMediaUrl,
+  onOpenKnowledgeCitation,
   chatProcessMode,
   slotRegistry,
   sharedSlotProps,
@@ -38,6 +42,9 @@ export const AssistantTimelineBlocks = React.memo(function AssistantTimelineBloc
   orderedTimeline: ChatTimelineItem[]
   turnStreaming?: boolean
   turnSources: CitationSource[]
+  knowledgeCitations?: KnowledgeCitationItem[]
+  resolveKnowledgeMediaUrl?: (url: string) => string
+  onOpenKnowledgeCitation?: (citation: KnowledgeCitationItem, all: KnowledgeCitationItem[]) => void
   chatProcessMode: ChatProcessMode
   slotRegistry: UiSlotRegistry
   sharedSlotProps: Record<string, unknown>
@@ -182,6 +189,9 @@ export const AssistantTimelineBlocks = React.memo(function AssistantTimelineBloc
             <MarkdownRenderer
               content={item.text}
               sources={turnSources}
+              knowledgeCitations={knowledgeCitations}
+              resolveKnowledgeMediaUrl={resolveKnowledgeMediaUrl}
+              onOpenKnowledgeCitation={onOpenKnowledgeCitation}
               streaming={Boolean(turnStreaming && isLastSeg)}
               resolveImageUrl={(src) => resolveRawFileUrl(src, false)}
               onOpenFile={onOpenFile}
