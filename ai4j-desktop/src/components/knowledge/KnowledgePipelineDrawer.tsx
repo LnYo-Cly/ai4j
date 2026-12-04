@@ -50,6 +50,7 @@ export interface KnowledgePipelineDrawerProps {
   onPreviewChange: (draft: RagPipelineProfile) => void
   onApplyHot: (draft: RagPipelineProfile) => Promise<void>
   onRequestShadowReindex: (draft: RagPipelineProfile) => void
+  onOpenAutoTune?: () => void
   onClose: () => void
 }
 
@@ -61,6 +62,7 @@ export function KnowledgePipelineDrawer({
   onPreviewChange,
   onApplyHot,
   onRequestShadowReindex,
+  onOpenAutoTune,
   onClose,
 }: KnowledgePipelineDrawerProps) {
   const { t } = useTranslation()
@@ -146,6 +148,17 @@ export function KnowledgePipelineDrawer({
 
       {/* Body */}
       <div className="min-h-0 flex-1 overflow-y-auto p-3.5 space-y-4">
+        {onOpenAutoTune && writable && (
+          <Button
+            variant="secondary"
+            size="sm"
+            className="w-full justify-center"
+            onClick={onOpenAutoTune}
+          >
+            <Sparkles className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />
+            <span>{t("knowledgeV2.actions.openAutoTuneFromPipeline")}</span>
+          </Button>
+        )}
         {/* Step 1: 4 Curated Human-Readable Presets */}
         <div className="space-y-2">
           <div className="flex items-center justify-between">

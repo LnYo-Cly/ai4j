@@ -1,10 +1,11 @@
-import { Activity, Check, Database, Lock, Pin, RefreshCw, Sliders } from "lucide-react"
+import { Activity, Check, Database, Lock, Pin, Plug, RefreshCw, Sliders, Sparkles } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import { canMutateDataset } from "@/lib/knowledgeUtils"
+import { canAutoTuneDataset } from "@/lib/knowledgeV2Utils"
 import type { DatasetView, KnowledgeProgressEvent } from "@/types/knowledge"
 
-export type RightDrawerMode = "none" | "xray" | "pipeline"
+export type RightDrawerMode = "none" | "xray" | "pipeline" | "autotune"
 
 export function KnowledgeHeaderBar({
   activeDataset,
@@ -15,6 +16,7 @@ export function KnowledgeHeaderBar({
   onToggleMount,
   onRequestReindex,
   onToggleDrawer,
+  onOpenMcpModal,
 }: {
   activeDataset: DatasetView | null
   isMounted: boolean
@@ -23,9 +25,11 @@ export function KnowledgeHeaderBar({
   syncProgress: KnowledgeProgressEvent | null
   onToggleMount: (datasetId: string) => void
   onRequestReindex: (dataset: DatasetView) => void
-  onToggleDrawer: (target: "xray" | "pipeline") => void
+  onToggleDrawer: (target: "xray" | "pipeline" | "autotune") => void
+  onOpenMcpModal?: () => void
 }) {
   const { t } = useTranslation()
+  const canAutoTune = canAutoTuneDataset(activeDataset)
   const effectiveModeBadge =
     activeDataset?.effectiveRetrievalMode === "HYBRID"
       ? t("knowledge.modes.hybrid")
@@ -87,6 +91,26 @@ export function KnowledgeHeaderBar({
             </span>
           </Button>
         )}
+        {activeDataset && (
+          <span
+            title={
+              canAutoTune
+                ? t("knowledgeV2.actions.aiAutoTune")
+                : t("knowledgeV2.actions.aiAutoTuneRemoteDisabled")
+            }
+          >
+            <Button
+              variant={rightDrawer === "autotune" ? "primary" : "secondary"}
+              size="sm"
+              disabled={!canAutoTune}
+              data-testid="kb-header-autotune-btn"
+              onClick={() => canAutoTune && onToggleDrawer("autotune")}
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>{t("knowledgeV2.actions.aiAutoTune")}</span>
+            </Button>
+          </span>
+        )}
         {activeDataset && activeDataset.scope !== "REMOTE" && (
           <Button
             variant={rightDrawer === "pipeline" ? "primary" : "secondary"}
@@ -105,6 +129,17 @@ export function KnowledgeHeaderBar({
           <Activity className="h-3.5 w-3.5" />
           <span>{t("knowledge.actions.xrayPlayground")}</span>
         </Button>
+        {onOpenMcpModal && (
+          <Button
+            variant="secondary"
+            size="sm"
+            data-testid="kb-header-mcp-btn"
+            onClick={onOpenMcpModal}
+          >
+            <Plug className="h-3.5 w-3.5" />
+            <span>{t("knowledgeV2.actions.mcpConnect")}</span>
+          </Button>
+        )}
       </div>
     </header>
   )

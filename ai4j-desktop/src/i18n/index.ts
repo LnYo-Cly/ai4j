@@ -4,6 +4,8 @@ import { en } from "./locales/en"
 import { appearanceEn, appearanceZh } from "./locales/viewsAppearance"
 import { chatAiEn, chatAiZh } from "./locales/viewsChatAi"
 import { viewsKnowledgeEn } from "./locales/viewsKnowledgeEn"
+import { viewsKnowledgeV2En } from "./locales/viewsKnowledgeV2En"
+import { viewsKnowledgeV2Zh } from "./locales/viewsKnowledgeV2Zh"
 import { viewsKnowledgeZh } from "./locales/viewsKnowledgeZh"
 import { zhCN } from "./locales/zh-CN"
 
@@ -27,8 +29,12 @@ const initialLocale = typeof window !== "undefined" ? detectInitialLocale() : "z
 
 void i18n.use(initReactI18next).init({
   resources: {
-    "zh-CN": { translation: { ...zhCN, ...chatAiZh, ...appearanceZh, ...viewsKnowledgeZh } },
-    en: { translation: { ...en, ...chatAiEn, ...appearanceEn, ...viewsKnowledgeEn } },
+    "zh-CN": {
+      translation: { ...zhCN, ...chatAiZh, ...appearanceZh, ...viewsKnowledgeZh, ...viewsKnowledgeV2Zh },
+    },
+    en: {
+      translation: { ...en, ...chatAiEn, ...appearanceEn, ...viewsKnowledgeEn, ...viewsKnowledgeV2En },
+    },
   },
   lng: initialLocale,
   fallbackLng: "zh-CN",
