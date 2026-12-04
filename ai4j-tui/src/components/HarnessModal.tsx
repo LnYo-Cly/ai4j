@@ -3,6 +3,7 @@ import { useKeyboard } from "@opentui/solid"
 import { For, Show, createEffect, createMemo, createSignal, untrack } from "solid-js"
 import type { HarnessOverviewPayload } from "../client/types.js"
 import type { ResolvedTheme } from "../theme/themes.js"
+import { HarnessRuntimesTab } from "./HarnessRuntimesTab.js"
 
 type HarnessModalTab = "tasks" | "reviews" | "knowledge" | "fleet" | "runtimes" | "assets"
 
@@ -20,6 +21,7 @@ export interface HarnessModalProps {
   onToggleCloseoutProfile?: (nextProfile: "standard" | "strict") => Promise<void>
   onProbeNode?: (nodeId: string) => Promise<void>
   onProbeRuntime?: (runtimeId: string) => Promise<void>
+  onDetectRuntimes?: () => Promise<void>
   onEnterHarnessMode?: () => void
   onClose: () => void
 }
@@ -310,6 +312,15 @@ export function HarnessModal(props: HarnessModalProps) {
           })
           .catch((err) => setStatusMsg(`Error: ${err instanceof Error ? err.message : String(err)}`))
       }
+    } else if (tab() === "runtimes" && key.name === "d" && props.onDetectRuntimes) {
+      setStatusMsg("Detecting local ACP agent CLIs & versions...")
+      void props
+        .onDetectRuntimes()
+        .then(() => {
+          setStatusMsg("Updated local ACP agent CLI detection")
+          refresh()
+        })
+        .catch((err) => setStatusMsg(`Error: ${err instanceof Error ? err.message : String(err)}`))
     }
   })
 
@@ -637,29 +648,13 @@ export function HarnessModal(props: HarnessModalProps) {
           </Show>
 
           <Show when={tab() === "runtimes"}>
-            <text fg={props.theme.success} marginBottom={1}>
-              <b>Pluggable Runtime Instances — SDK / ACP / A2A (Press 'p' to self-test probe)</b>
-            </text>
-            <For each={runtimes().slice(0, 10)}>
-              {(rt, idx) => (
-                <box
-                  flexDirection="row"
-                  gap={1}
-                  backgroundColor={idx() === selectedIdx() ? props.theme.backgroundElement : undefined}
-                  paddingLeft={1}
-                  paddingRight={1}
-                >
-                  <text fg={rt.health === "ready" ? props.theme.success : rt.health === "partial" ? props.theme.warning : props.theme.error}>
-                    [{(rt.health || "unknown").toUpperCase().padEnd(7)}]
-                  </text>
-                  <text fg={props.theme.accent}>[{rt.runtimeType}]</text>
-                  <text fg={props.theme.text}>{rt.name}</text>
-                  <text fg={props.theme.textDim}>
-                    runs:{rt.totalRuns ?? 0} · {(rt.probeMessage || "").slice(0, 42)}
-                  </text>
-                </box>
-              )}
-            </For>
+            <HarnessRuntimesTab
+              theme={props.theme}
+              runtimes={runtimes()}
+              acpPresets={props.overview?.acpPresets ?? []}
+              detectedInstallations={props.overview?.detectedInstallations ?? []}
+              selectedIdx={selectedIdx()}
+            />
           </Show>
           <Show when={tab() === "assets"}>
             <text fg={props.theme.info}>

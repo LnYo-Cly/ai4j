@@ -149,6 +149,17 @@ This does not disable checkpoints, leases, dependencies, Evidence, UNKNOWN handl
 
 Management tools are exposed to the Agent as Function Calls, but completion authority stays at the Gateway/Contract. The Agent must not hold the authority to approve its own Submission, complete its own Task, or confirm unknown external side effects. The project host can call the Gateway as a human/system Actor inside its own review service.
 
+### 6.1 Owner Governance & Read-Only Audit (Aligned Across Desktop GUI and TUI)
+
+To enforce this authority boundary directly in daily workflows, both **`HarnessView`** in `ai4j-desktop` and **`HarnessModal`** in `ai4j-tui` (`Ctrl+H` / `Ctrl+G` or `/control`) share the same **Owner Governance & Read-Only Audit** model:
+
+| Role | Scope of Responsibility | Concrete Actions / Surfaces |
+| :--- | :--- | :--- |
+| **Agent (Execution Side)** | Creates tasks, splits DAG dependencies, dispatches Workers/Reviewers, runs executions, records Facts/Evidence/proposed Decisions, and submits deliverables. | `harness_task_manage`, `harness_dispatch_worker`, `harness_dispatch_reviewer`, `harness_fact_record`, `harness_decision_propose`, `harness_evidence_record`, `harness_submission_request` |
+| **Human Owner (Governance Side)** | Performs read-only lifecycle auditing, approves/rejects pending Submissions, accepts/rejects proposed Decisions, replies to Escalations, toggles governance strictness, and manages runtime/node infrastructure. | **Desktop `HarnessView`**: Owner Action Inbox, read-only 5-stage lifecycle rail (`Plan → Execute → Submit → Review → Complete`), Memory Ledger direct `Accept / Reject`, and Execution Resources.<br />**TUI `HarnessModal`** (`Ctrl+H` / `Ctrl+G`): top Owner Action Banner, `1:Tasks` 5-stage audit detail pane, `2:Reviews` (`y` approve / `x` reject), `3:Ledger` (`a` accept / `d` reject decisions), `4:Fleet` (`p`), `5:Runtimes` (`p`), and `s` to toggle `Standard / Strict`. |
+
+Accordingly, neither Desktop `HarnessView` nor TUI `HarnessModal` exposes manual ticket-creation forms: the user states the goal in conversation, the Agent handles task creation and execution, and the Human Owner steps in at governance gates.
+
 ## 7. Relationship to Harness Anything
 
 When using Harness Anything with external Coding Agents, the `ha` CLI, the governance directory, and `AGENTS.md` form the project-management surface visible outside the Agent. The SDK integration does not duplicate that CLI — it puts the same core behaviors inside the Java runtime:

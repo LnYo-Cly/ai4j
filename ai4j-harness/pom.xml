@@ -57,6 +57,13 @@
             <version>2.2.224</version>
             <scope>test</scope>
         </dependency>
+        <!-- PostgreSQL JDBC driver for FORCE RLS integration tests (test scope only) -->
+        <dependency>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
+            <version>42.7.3</version>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>

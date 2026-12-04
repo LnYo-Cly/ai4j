@@ -1,0 +1,63 @@
+export interface RuntimeInstanceItem {
+  id: string
+  name: string
+  runtimeType: "ai4j-sdk" | "acp" | "a2a" | string
+  clientKind?: string | null
+  icon?: string | null
+  version?: string | null
+  rawVersion?: string | null
+  executablePath?: string | null
+  source?: "ha-cli" | "local" | string
+  builtin?: boolean
+  providerId?: string | null
+  authMode?: string | null
+  authState?: string | null
+  permissionMode?: string | null
+  isolationState?: string | null
+  apiKeyConfigured?: boolean
+  model?: string | null
+  models?: string[]
+  capabilities?: string[]
+  command?: string | null
+  args?: string[]
+  baseUrl?: string | null
+  description?: string
+  health: "ready" | "partial" | "blocked" | string
+  probeMessage?: string
+  agentCardName?: string | null
+  activeSessions?: number
+  totalRuns?: number
+  lastProbeAt?: number
+}
+
+export interface AcpPresetItem {
+  id: string
+  name?: string
+  label?: string
+  clientKind?: string
+  icon?: string
+  command: string
+  cliCommand?: string
+  detectedCommand?: string
+  executablePath?: string
+  version?: string
+  rawVersion?: string
+  args: string[]
+  builtin?: boolean
+  installed?: boolean
+  acpAvailable?: boolean
+  cliInstalled?: boolean
+  detectionStatus?: "ready" | "cli-only" | "missing" | string
+  description?: string
+}
+
+export interface DetectedCliInstallation {
+  kindId: string
+  version: string
+  rawVersion?: string
+  icon?: string
+  command?: string
+  executablePath?: string
+  source?: string
+  defaultModel?: string
+}

@@ -665,7 +665,7 @@ tags: [reference]
 
 ---
 
-## 5. TUI / Palette
+## 5. TUI / Desktop GUI / Governance 与 Palette
 
 ### `/help`
 
@@ -673,6 +673,71 @@ tags: [reference]
 
 ```text
 /help
+```
+
+---
+
+### `/shortcuts`
+
+打开独立的快捷键速查浮层（TUI 中为 **`ShortcutsModal`**，等价于 `Ctrl+/`；Desktop GUI 中对应 **Keyboard Shortcuts Cheat-Sheet**，等价于 `Ctrl/⌘ + /` 或非输入态 `?`），不向对话记录刷屏输出大段帮助文本。
+
+```text
+/shortcuts
+```
+
+---
+
+### `/control`
+
+打开 **Owner Governance & Read-Only Audit** 控制面：
+
+- 在 `ai4j-tui` 中打开 **`HarnessModal`**（等价于快捷键 **`Ctrl+H` / `Ctrl+G`**），包含顶部 Owner Action Banner、`1:Tasks`（5 阶段审计详情）、`2:Reviews`（`y`/`x`）、`3:Ledger`（`a`/`d` 决策裁决）、`4:Fleet`（`p`）、`5:Runtimes`（`p`）与 `s`（`Standard / Strict` 切换）；
+- 在 `ai4j-desktop` 中切换到 **`HarnessView`**（Owner Action Inbox、5 阶段生命周期轨、Memory Ledger 直接 Accept/Reject、Execution Resources）。
+
+```text
+/control
+```
+
+---
+
+### `/plan`
+
+开启或关闭轻量级、KV 缓存稳定的只读规划覆盖层。**`/plan` 不是独立预设模式**——五大预设模式严格为 `STANDARD / HARNESS / PTC / MINIMAL / CREATOR`，`/plan` 仅在当前预设上叠加只读保护与 `exit_plan_mode` 审批门禁，不会令工具 Schema 前缀缓存失效。
+
+```text
+/plan
+/plan <任务描述>
+/plan off
+```
+
+---
+
+### `/copy`（TUI）
+
+将当前会话最近一条 Assistant 回复复制到系统剪贴板（亦可在 `Ctrl+P` 命令面板执行 **`"Copy Last Assistant Response"`**）。跨平台自动探测并调用 `clip`（Windows）、`pbcopy`（macOS）或 `wl-copy` / `xclip` / `xsel`（Linux）。
+
+```text
+/copy
+```
+
+---
+
+### `/preview`（Desktop GUI）
+
+打开右侧 DockKit 的 **`预览 (Preview)` Tab**，用于实时预览本地 Web 服务（`http://127.0.0.1:PORT`）或工作区 `.html` 文件（含 `da report` 离线 HTML 报告），支持视口宽度切换（`自适应` / `1280` / `860` / `390`）、重载与新窗口打开；亦可通过 `Ctrl/⌘ + K` → **`打开实时预览`** 或点击 `.html` 交付物上的 **`在预览中打开`** 触发。
+
+```text
+/preview
+```
+
+---
+
+### `/export`（Desktop GUI）
+
+将当前完整对话一键导出为结构化 Markdown 文件（Desktop GUI 专属，亦可通过会话顶栏 **Export** 按钮或 `Ctrl/⌘ + K` 全局命令面板触发）。
+
+```text
+/export
 ```
 
 ---
@@ -765,17 +830,22 @@ tags: [reference]
 
 ---
 
-## 6. 补全与交互约定
+## 6. 补全、快捷键与交互约定
 
-当前 TUI shell 下：
+### TUI 与 Desktop GUI 快捷键对照
 
-- `/`：打开命令面板
-- `Tab`：应用当前补全项
-- `Ctrl+P`：打开 command palette
-- `Ctrl+R`：打开 replay
-- `/team`：打开当前 team board
-- `Enter`：提交输入
-- `Esc`：活跃 turn 时中断当前任务；空闲时关闭面板或清空输入
+| 能力 | TUI (`ai4j-tui`) | Desktop GUI (`ai4j-desktop`) |
+| :--- | :--- | :--- |
+| **全局命令面板** | **`Ctrl+P`**（模糊搜索 + `N / M` 计数 + 多词元排序，含 `"Copy Last Assistant Response"`；`↑/↓` 选择、`Enter` 执行、`Esc` 关闭） | **`Ctrl/⌘ + K`**（模糊搜索 Quick Actions 含 `打开实时预览` / 页面导航 / 5 大预设 / 最近会话） |
+| **快捷键速查浮层** | **`Ctrl+/`**（或 `/shortcuts`，打开 `ShortcutsModal`） | **`Ctrl/⌘ + /`** 或 **`?`**（打开 Shortcuts Cheat-Sheet） |
+| **Owner Governance 控制面** | **`Ctrl+H` / `Ctrl+G`**（或 `/control`，打开 `HarnessModal`） | 左侧边栏 **Harness 控制面** 或 `/control`（打开 `HarnessView`；多智能体抽屉 `MultiAgentDrawer` 同步为只读观察） |
+| **预设模式轮切** | **`Tab` / `Shift+Tab`** 正向 / 反向循环切换 `STANDARD / HARNESS / PTC / MINIMAL / CREATOR`（不切换 `/plan`） | 状态头预设选择器或 `Ctrl/⌘ + K` 快速切换 |
+| **侧边栏 / Right Dock** | **`Ctrl+B`**（切换右侧边栏与 Context Budget，80 列窄终端自动适配） | **`Ctrl/⌘ + B`**（切换右侧 DockKit；`/preview` 打开实时预览 Tab） |
+| **复制回复 / 导出** | **`/copy`** 或 `Ctrl+P` → `"Copy Last Assistant Response"`（跨平台 `clip` / `pbcopy` / `wl-copy` / `xclip` / `xsel`） | 消息悬停 **Copy / Copy Markdown**、`/export` 导出 Markdown |
+| **弹窗导航与插件/任务操作** | 全弹窗统一 **`↑/↓/j/k`**；`PluginHubModal` 四栏（`[1] Installed \| [2] Marketplace \| [3] MCP \| [4] GitHub`，`Space`/`Enter` 切换、`r` 刷新、`/` 快捷过滤且 `Esc` 优先清空过滤）；`JobsAndSettingsModal` 用 `j`/`k` 导航 + `x` 终止运行中任务 | `PluginsView` 实时搜索 + MCP 快捷预设胶囊（`da mcp` / `do-anything`）；`RightDockPanel` 任务停止与 `预览 (Preview)` Tab |
+| **Diff / 工具详情** | **`Ctrl+D`**（unified / split Diff）、**`Ctrl+O`**（工具详情） | 右侧 DockKit 预览与消息折叠控制 |
+| **中断活跃回合** | **`Esc`**（活跃时中断；有过滤条件时优先清空过滤，空闲时关闭浮层） | **双击 `Esc`**（流式安全中断） |
+| **补全与历史** | `/` 触发命令补全（补全态下 `Tab` 应用补全项）、`Ctrl+R` 打开 replay | `/` 斜杠补全、`@` 文件引用补全、`↑`/`↓` Prompt 历史 |
 
 当前状态栏文案含义：
 

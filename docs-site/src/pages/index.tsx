@@ -15,24 +15,29 @@ const quickRoutes = [
     to: '/docs/getting-started/quickstart-java',
   },
   {
-    title: '接入 Agent',
-    description: '了解运行时、工具、权限、状态与观测边界。',
+    title: 'Desktop 工作台与 GUI 积木插槽',
+    description: '三栏 AppFrame、Right DockKit、统一设置中心与 5 原语动态插件插槽。',
+    to: '/docs/products/coding-agent/desktop-gui-and-slots',
+  },
+  {
+    title: '五大预设与默认工具体系',
+    description: 'Standard / Harness CEO / PTC / Minimal / Creator、Plan 覆盖层与原生优先联网。',
+    to: '/docs/products/coding-agent/presets-plan-and-tools',
+  },
+  {
+    title: 'Harness 2.0 治理与 Fleet',
+    description: 'CQRS 账本、三类多智能体、SDK/ACP/A2A 可插拔 Runtime 与多节点协同。',
+    to: '/docs/agent/harness-governance-and-fleet',
+  },
+  {
+    title: '接入 Agent 与 Skills',
+    description: '了解运行时、按需渐进披露 Skill、权限、压缩与轨迹观测边界。',
     to: '/docs/agent/overview',
   },
   {
-    title: '使用 Skills',
-    description: '按需发现工作说明，并保持读取权限受限。',
-    to: '/docs/agent/skills',
-  },
-  {
-    title: '连接 MCP',
-    description: '选择 transport，或从 Streamable HTTP 服务接入。',
+    title: '连接 MCP 与查 Javadoc',
+    description: '接入 Streamable HTTP MCP 网关，或按模块查阅官方 Java API 文档。',
     to: '/docs/capabilities/mcp/streamable-http',
-  },
-  {
-    title: '查 Java API',
-    description: '按已发布模块和版本打开渲染后的 Javadoc。',
-    to: '/docs/reference/api',
   },
 ];
 

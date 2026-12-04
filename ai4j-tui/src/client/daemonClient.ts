@@ -581,9 +581,8 @@ export class DaemonBackendClient implements Ai4jBackendClient {
     await this.requestJson("POST", "/harness/settings", { profile })
   }
 
-  async probeRuntimeInstance(id: string): Promise<void> {
-    await this.requestJson("POST", "/harness/runtime/probe", { id })
-  }
+  async probeRuntimeInstance(id: string): Promise<void> { await this.requestJson("POST", "/harness/runtime/probe", { id }) }
+  async detectRuntimeClients(): Promise<void> { await this.requestJson("POST", "/harness/runtime/detect", {}) }
 
   async approveAndCompleteHarnessTask(taskId: string, submissionId: string, submissionDigest?: string): Promise<void> {
     await this.requestJson("POST", "/harness/review/submit", {

@@ -31,6 +31,8 @@ import { SegmentedControl } from "@/components/ui/segmented-control"
 import { Tip } from "@/components/ui/tooltip"
 import { cn, formatDuration } from "@/lib/utils"
 import type { HarnessInspectResponse } from "@/types"
+import { AcpClientDetectionBar } from "./AcpClientDetectionBar"
+import { RuntimeCliIcon } from "./AgentCliIcon"
 import {
   activityStatusLabel,
   formatCapabilityLabel,
@@ -726,14 +728,6 @@ export function HarnessProvidersTab({ ctx }: { ctx: HarnessSubViewContext }) {
     setConfirmRemoveId(null)
   }, [selectedRuntime?.id])
 
-  const installationByKind = useMemo(() => {
-    const map = new Map<string, { version: string; defaultModel?: string }>()
-    for (const inst of detectedInstallations) {
-      if (inst.kindId) map.set(inst.kindId.toLowerCase(), { version: inst.version, defaultModel: inst.defaultModel })
-    }
-    return map
-  }, [detectedInstallations])
-
   const haRuntimes = useMemo(
     () => runtimes.filter((r) => r.source === "ha-cli" || r.id.startsWith("ha:")),
     [runtimes],
@@ -797,48 +791,20 @@ export function HarnessProvidersTab({ ctx }: { ctx: HarnessSubViewContext }) {
           </div>
         </div>
 
-        {/* 6 Supported Clients Live Detection Pills */}
-        {acpPresets.length > 0 && (
-          <div className="mt-3 flex flex-wrap items-center gap-1.5">
-            <span className="mr-1 text-[11px] text-zinc-400">{t("harness.runtime.localClients")}</span>
-            {acpPresets.map((p) => {
-              const label = p.name || p.label || p.id
-              const detected = p.clientKind ? installationByKind.get(p.clientKind.toLowerCase()) : undefined
-              const isReady = Boolean(p.installed || detected)
-              const ver = formatShortVersion(detected?.version)
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  onClick={() =>
-                    onOpenRuntimeModal({
-                      runtimeType: "acp",
-                      name: label,
-                      command: p.command,
-                      args: (p.args ?? []).join(" "),
-                    })
-                  }
-                  className={cn(
-                    "inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11.5px] transition-colors cursor-pointer",
-                    isReady
-                      ? "border-zinc-200/90 bg-[#FAFAFB] text-zinc-800 hover:border-blue-400 hover:text-blue-700 dark:hover:text-blue-300 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-100"
-                      : "border-zinc-200/60 bg-zinc-50/50 text-zinc-400 hover:border-zinc-300 dark:border-white/[0.07] dark:bg-[#141417] dark:hover:border-white/[0.16]",
-                  )}
-                >
-                  <span className={cn("h-1.5 w-1.5 rounded-full", isReady ? "bg-emerald-500" : "bg-zinc-300")} />
-                  <span>{label}</span>
-                  {ver ? (
-                    <span className="font-mono text-[10px] text-zinc-400">{ver}</span>
-                  ) : p.id === "ai4j-acp" ? (
-                    <span className="font-mono text-[10px] text-emerald-600 dark:text-emerald-400">
-                      {t("harness.runtime.builtinBadge")}
-                    </span>
-                  ) : null}
-                </button>
-              )
-            })}
-          </div>
-        )}
+        {/* Local ACP Agent CLI Detection Pills (Existence + Local Version + Agent Brand Icon) */}
+        <AcpClientDetectionBar
+          presets={acpPresets}
+          detectedInstallations={detectedInstallations}
+          isScanning={busyAction === "detect-acp"}
+          onRescan={() =>
+            void runAction(
+              "detect-acp",
+              async () => { await client.listRuntimeInstances(true) },
+              t("harness.refreshedState"),
+            )
+          }
+          onSelectPreset={(prefill) => onOpenRuntimeModal(prefill)}
+        />
       </div>
 
       {/* CatalogSplit: Left Instance Rail + Right Instance Detail */}
@@ -865,11 +831,12 @@ export function HarnessProvidersTab({ ctx }: { ctx: HarnessSubViewContext }) {
                       )}
                     >
                       <div className="flex min-w-0 items-center gap-2">
-                        <span className={cn("h-2 w-2 shrink-0 rounded-full", healthDot(rt.health))} />
+                        <RuntimeCliIcon runtime={rt} />
                         <span className="truncate">{rt.name}</span>
                       </div>
-                      <span className="shrink-0 font-mono text-[10px] text-zinc-400">
-                        {rt.runtimeType.replace(/^ha:/, "")}
+                      <span className="flex shrink-0 items-center gap-1.5 font-mono text-[10px] text-zinc-400">
+                        {formatShortVersion(rt.version) ? `v${formatShortVersion(rt.version)}` : rt.runtimeType.replace(/^ha:/, "")}
+                        <span className={cn("h-1.5 w-1.5 rounded-full", healthDot(rt.health))} />
                       </span>
                     </button>
                   ))}
@@ -896,10 +863,13 @@ export function HarnessProvidersTab({ ctx }: { ctx: HarnessSubViewContext }) {
                     )}
                   >
                     <div className="flex min-w-0 items-center gap-2">
-                      <span className={cn("h-2 w-2 shrink-0 rounded-full", healthDot(rt.health))} />
+                      <RuntimeCliIcon runtime={rt} />
                       <span className="truncate">{rt.name}</span>
                     </div>
-                    <span className="shrink-0 font-mono text-[10px] text-zinc-400">{rt.runtimeType}</span>
+                    <span className="flex shrink-0 items-center gap-1.5 font-mono text-[10px] text-zinc-400">
+                      {formatShortVersion(rt.version) ? `v${formatShortVersion(rt.version)}` : rt.runtimeType}
+                      <span className={cn("h-1.5 w-1.5 rounded-full", healthDot(rt.health))} />
+                    </span>
                   </button>
                 ))}
               </div>
@@ -926,10 +896,15 @@ export function HarnessProvidersTab({ ctx }: { ctx: HarnessSubViewContext }) {
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className={cn("h-2.5 w-2.5 shrink-0 rounded-full", healthDot(selectedRuntime.health))} />
+                    <RuntimeCliIcon runtime={selectedRuntime} className="h-5 w-5 shrink-0" />
                     <h2 className="truncate text-[16px] font-semibold text-zinc-900 dark:text-zinc-100">
                       {selectedRuntime.name}
                     </h2>
+                    {formatShortVersion(selectedRuntime.version) && (
+                      <Badge variant="outline" className="font-mono">
+                        v{formatShortVersion(selectedRuntime.version)}
+                      </Badge>
+                    )}
                     <Badge variant="outline">{selectedRuntime.runtimeType.replace(/^ha:/, "")}</Badge>
                     {(selectedRuntime.source === "ha-cli" || selectedRuntime.id.startsWith("ha:")) && (
                       <Badge variant="blue">{t("harness.runtime.haManaged")}</Badge>
@@ -937,6 +912,7 @@ export function HarnessProvidersTab({ ctx }: { ctx: HarnessSubViewContext }) {
                   </div>
                   <div className="mt-1 truncate font-mono text-[11px] text-zinc-400">
                     {selectedRuntime.id}
+                    {selectedRuntime.executablePath ? ` · ${selectedRuntime.executablePath}` : ""}
                   </div>
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">

@@ -39,6 +39,28 @@ public final class HarnessPersistence implements AutoCloseable {
                 journalRetentionVersions), normalized);
     }
 
+    /** Creates a JDBC persistence wrapper pinned to an explicit tenant id. */
+    public static HarnessPersistence jdbcForTenant(DataSource dataSource,
+                                                   String tenantId,
+                                                   String harnessId) {
+        String normalized = normalizeHarnessId(harnessId);
+        return new HarnessPersistence(JdbcHarnessStore.forTenant(dataSource, tenantId, normalized), normalized);
+    }
+
+    /** Creates a multi-tenant JDBC persistence wrapper requiring {@link TenantContext} per call. */
+    public static HarnessPersistence jdbcMultiTenant(DataSource dataSource, String harnessId) {
+        String normalized = normalizeHarnessId(harnessId);
+        return new HarnessPersistence(JdbcHarnessStore.multiTenant(dataSource, normalized), normalized);
+    }
+
+    /** Wraps a pre-configured {@link JdbcHarnessStore}. */
+    public static HarnessPersistence jdbc(JdbcHarnessStore store) {
+        if (store == null) {
+            throw new IllegalArgumentException("JdbcHarnessStore is required");
+        }
+        return new HarnessPersistence(store, store.getHarnessId());
+    }
+
     public HarnessStore getStore() {
         return store;
     }

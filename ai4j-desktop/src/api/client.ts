@@ -1068,8 +1068,8 @@ export class DesktopDaemonClient {
     return this.request("GET", "/harness/agents")
   }
 
-  listRuntimeInstances(): Promise<{ runtimes: RuntimeInstanceItem[]; acpPresets: AcpPresetItem[] }> {
-    return this.request("GET", "/harness/runtimes")
+  listRuntimeInstances(refresh = false): Promise<{ runtimes: RuntimeInstanceItem[]; acpPresets: AcpPresetItem[]; detectedInstallations?: import("@/types").DetectedCliInstallation[] }> {
+    return this.request("GET", refresh ? "/harness/runtimes?refresh=true" : "/harness/runtimes")
   }
 
   createRuntimeInstance(input: {

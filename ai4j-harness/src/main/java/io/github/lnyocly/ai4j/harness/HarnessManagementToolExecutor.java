@@ -95,6 +95,11 @@ public final class HarnessManagementToolExecutor implements AsyncToolExecutor {
                     .goal(string(arguments, "goal"))
                     .plan(string(arguments, "plan"))
                     .parentTaskId(string(arguments, "parentTaskId"))
+                    .workId(string(arguments, "workId"))
+                    .verticalKind(string(arguments, "verticalKind"))
+                    .targetNodeId(string(arguments, "targetNodeId"))
+                    .requiredTags(stringList(arguments.get("requiredTags")))
+                    .assignedAgentId(string(arguments, "assignedAgentId"))
                     .idempotencyKey(idempotencyKey)
                     .tags(stringList(arguments.get("tags")))
                     .metadata(objectMap(arguments.get("metadata")))
@@ -314,6 +319,7 @@ public final class HarnessManagementToolExecutor implements AsyncToolExecutor {
         result.put("tasks", gateway.listTasks(context.getScopeKey()));
         result.put("runnableTasks", gateway.listRunnableTasks(context.getScopeKey()));
         result.put("openWaits", gateway.listOpenWaitsInScope(context.getScopeKey()));
+        result.put("escalations", gateway.listEscalations(context.getScopeKey()));
         result.put("facts", gateway.listFactsInScope(context.getScopeKey()));
         result.put("decisions", gateway.listDecisionsInScope(context.getScopeKey()));
         result.put("evidence", gateway.listEvidenceInScope(context.getScopeKey()));
