@@ -73,7 +73,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'workflow_call' && inputs.ref || github.sha }}
+          ref: ${{ inputs.ref || github.sha }}
           fetch-depth: 0
           fetch-tags: true
 
@@ -83,7 +83,7 @@ jobs:
           python-version: '3.12'
 
       - name: Download pre-generated release notes artifact (when provided)
-        if: github.event_name == 'workflow_call' && inputs.notes_artifact != ''
+        if: inputs.notes_artifact != ''
         continue-on-error: true
         uses: actions/download-artifact@v4
         with:
@@ -93,7 +93,6 @@ jobs:
       - name: Resolve SDK release version and notes
         id: meta
         env:
-          EVENT_NAME: ${{ github.event_name }}
           INPUT_VERSION: ${{ inputs.version }}
           INPUT_DRY_RUN: ${{ inputs.dry_run }}
           RELEASE_AI_API_KEY: ${{ secrets.RELEASE_AI_API_KEY }}
@@ -107,29 +106,23 @@ jobs:
           fi
           NOTES_FILE="${RUNNER_TEMP}/sdk-release-notes.md"
 
-          if [[ "$EVENT_NAME" == "push" && "$GITHUB_REF" == refs/tags/v* ]]; then
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
             VERSION="${GITHUB_REF_NAME#v}"
             if [[ ! -s "$NOTES_FILE" ]]; then
-              python3 scripts/release/detect-release.py plan \
+              python3 scripts/release/detect-release.py notes \
                 --line sdk \
+                --tag "v${VERSION}" \
                 --head HEAD \
-                --force \
-                --notes-out "$NOTES_FILE" >/dev/null || true
+                --notes-out "$NOTES_FILE" || true
             fi
           elif [[ -n "${INPUT_VERSION:-}" ]]; then
             VERSION="${INPUT_VERSION#v}"
             if [[ ! -s "$NOTES_FILE" ]]; then
-              if ! python3 scripts/release/detect-release.py plan \
+              python3 scripts/release/detect-release.py notes \
                 --line sdk \
+                --tag "v${VERSION}" \
                 --head HEAD \
-                --override-version "$VERSION" \
-                --notes-out "$NOTES_FILE" >/dev/null 2>&1; then
-                python3 scripts/release/detect-release.py plan \
-                  --line sdk \
-                  --head HEAD \
-                  --force \
-                  --notes-out "$NOTES_FILE" >/dev/null
-              fi
+                --notes-out "$NOTES_FILE" || true
             fi
           else
             PLAN_OUT="${RUNNER_TEMP}/plan.env"

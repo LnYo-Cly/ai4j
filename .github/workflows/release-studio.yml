@@ -20,6 +20,11 @@ on:
         required: false
         default: ''
         type: string
+      publish:
+        description: 'Publish GitHub Release and npm package for release_tag (true for automated workflow_call)'
+        required: false
+        default: true
+        type: boolean
     secrets:
       NPM_TOKEN:
         required: false
@@ -41,7 +46,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: release-studio-${{ github.event_name == 'workflow_call' && inputs.release_tag || github.ref }}
+  group: release-studio-${{ inputs.release_tag || github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -54,7 +59,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'workflow_call' && (inputs.ref || inputs.release_tag) || github.sha }}
+          ref: ${{ inputs.ref || (inputs.publish && inputs.release_tag) || github.sha }}
 
       - name: Setup JDK 17 (Temurin)
         uses: actions/setup-java@v4
@@ -148,7 +153,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'workflow_call' && (inputs.ref || inputs.release_tag) || github.sha }}
+          ref: ${{ inputs.ref || (inputs.publish && inputs.release_tag) || github.sha }}
 
       - name: Setup Python for manifest version sync
         uses: actions/setup-python@v5
@@ -158,16 +163,11 @@ jobs:
       - name: Sync Studio manifest versions from release tag
         shell: bash
         env:
-          EVENT_NAME: ${{ github.event_name }}
           INPUT_TAG: ${{ inputs.release_tag }}
           REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
-          if [[ "$EVENT_NAME" == "workflow_call" || "$EVENT_NAME" == "workflow_dispatch" ]]; then
-            RELEASE_TAG="${INPUT_TAG}"
-          else
-            RELEASE_TAG="${REF_NAME}"
-          fi
+          RELEASE_TAG="${INPUT_TAG:-$REF_NAME}"
           if [[ "$RELEASE_TAG" =~ ^studio-v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
             python scripts/release/sync-studio-version.py --version "$RELEASE_TAG"
           else
@@ -304,7 +304,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
-          ref: ${{ github.event_name == 'workflow_call' && (inputs.ref || inputs.release_tag) || github.sha }}
+          ref: ${{ inputs.ref || (inputs.publish && inputs.release_tag) || github.sha }}
           fetch-depth: 0
           fetch-tags: true
 
@@ -317,7 +317,7 @@ jobs:
         id: release_meta
         shell: bash
         env:
-          EVENT_NAME: ${{ github.event_name }}
+          INPUT_PUBLISH: ${{ inputs.publish }}
           INPUT_TAG: ${{ inputs.release_tag }}
           REF_FULL: ${{ github.ref }}
           REF_NAME: ${{ github.ref_name }}
@@ -325,7 +325,7 @@ jobs:
           set -euo pipefail
           PUBLISH="false"
           TAG=""
-          if [[ "$EVENT_NAME" == "workflow_call" && "$INPUT_TAG" == studio-v* ]]; then
+          if [[ "${INPUT_PUBLISH:-false}" == "true" && "$INPUT_TAG" == studio-v* ]]; then
             TAG="$INPUT_TAG"
             PUBLISH="true"
           elif [[ "$REF_FULL" == refs/tags/studio-v* || "$REF_FULL" == refs/tags/v* ]]; then
@@ -355,7 +355,7 @@ jobs:
           merge-multiple: true
 
       - name: Download pre-generated Studio release notes (when provided)
-        if: github.event_name == 'workflow_call' && inputs.notes_artifact != ''
+        if: inputs.notes_artifact != ''
         continue-on-error: true
         uses: actions/download-artifact@v4
         with:
@@ -405,11 +405,11 @@ jobs:
           set -euo pipefail
           NOTES_FILE="${RUNNER_TEMP}/studio-release-notes.md"
           if [[ ! -s "$NOTES_FILE" ]]; then
-            python3 scripts/release/detect-release.py plan \
+            python3 scripts/release/detect-release.py notes \
               --line studio \
+              --tag "$TAG" \
               --head HEAD \
-              --force \
-              --notes-out "$NOTES_FILE" >/dev/null || true
+              --notes-out "$NOTES_FILE" || true
           fi
           if [[ ! -s "$NOTES_FILE" ]]; then
             printf '## %s\n\n- Automated AI4J Studio release.\n' "$TAG" > "$NOTES_FILE"

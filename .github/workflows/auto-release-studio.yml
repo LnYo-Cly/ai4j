@@ -176,4 +176,5 @@ jobs:
       release_tag: ${{ needs.plan.outputs.tag }}
       ref: ${{ needs.plan.outputs.head_sha }}
       notes_artifact: studio-release-notes
+      publish: true
     secrets: inherit

@@ -7,10 +7,13 @@
 Features:
 - Path-scoped commit detection (pure GUI/TUI/docs commits never trigger SDK releases;
   pure starter/web/demo/docs commits never trigger Studio releases).
-- Dynamic discovery of publishable Maven modules from root pom.xml.
+- Dynamic discovery of publishable Maven modules from root pom.xml and dynamic
+  compile/runtime reactor dependency closure of `ai4j-cli` for Studio builds.
 - Automatic SemVer bump classification via Conventional Commits, with optional
   LLM-assisted classification and bilingual release notes when RELEASE_AI_API_KEY
   is configured (guarded against accidental major jumps; always falls back cleanly).
+- Dedicated `notes` command for tagged/explicit releases (excludes the target tag
+  and newer tags when selecting the previous baseline tag).
 - [skip release] / [release skip] opt-out support.
 - Semantic version comparison helper (`is-newest`) to prevent out-of-order Latest overwrites.
 """
@@ -40,17 +43,16 @@ BREAKING_BODY_RE = re.compile(r"^BREAKING[ -]CHANGE:\s*", re.MULTILINE)
 # Modules excluded from Maven Central deployment in root pom.xml (<excludeArtifacts>)
 NON_PUBLISHABLE_MAVEN_MODULES: Set[str] = {"ai4j-flowgram-demo"}
 
-# Java modules compiled into ai4j-cli.jar (`mvn -pl ai4j-cli -am`)
-STUDIO_JAVA_UPSTREAM_MODULES: Set[str] = {
+# Fallback closure matching `ai4j-cli`'s compile/runtime reactor dependencies
+# (used only when ai4j-cli/pom.xml is absent, e.g. minimal fixture repos).
+FALLBACK_STUDIO_JAVA_UPSTREAM_MODULES: Set[str] = {
     "ai4j-extension-api",
     "ai4j-a2ui",
-    "ai4j-plugin-ask-user",
     "ai4j",
     "ai4j-mcp",
-    "ai4j-rag",
     "ai4j-sandbox",
     "ai4j-agent",
-    "ai4j-a2a",
+    "ai4j-testing",
     "ai4j-harness",
     "ai4j-ambient",
     "ai4j-plugin-channel",
@@ -99,7 +101,7 @@ class ReleasePlan:
 
 def run_git(repo: Path, args: Sequence[str], check: bool = True) -> str:
     proc = subprocess.run(
-        ["git", "-C", str(repo), *args],
+        ["git", "-c", "core.quotePath=false", "-C", str(repo), *args],
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -112,6 +114,14 @@ def run_git(repo: Path, args: Sequence[str], check: bool = True) -> str:
 
 def parse_semver(version: str) -> Optional[Tuple[int, int, int]]:
     m = re.match(r"^(\d+)\.(\d+)\.(\d+)$", version.strip())
+    if not m:
+        return None
+    return (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+
+
+def parse_semver_base(version: str) -> Optional[Tuple[int, int, int]]:
+    """Parse X.Y.Z base triple even if a prerelease suffix (e.g. -rc.1) is attached."""
+    m = SEMVER_RE.match(version.strip())
     if not m:
         return None
     return (int(m.group(1)), int(m.group(2)), int(m.group(3)))
@@ -133,25 +143,87 @@ def apply_bump(current: Tuple[int, int, int], bump: str) -> Tuple[int, int, int]
     return (major, minor, patch + 1)
 
 
-def read_pom_info(repo: Path) -> Tuple[str, Set[str]]:
+def _xml_ns(root: ET.Element) -> str:
+    if root.tag.startswith("{"):
+        return root.tag.split("}", 1)[0] + "}"
+    return ""
+
+
+def read_pom_info(repo: Path) -> Tuple[str, Set[str], Set[str]]:
+    """Return (root_version, publishable_sdk_modules, all_reactor_modules)."""
     pom_path = repo / "pom.xml"
     if not pom_path.exists():
-        return ("0.0.0", set())
+        return ("0.0.0", set(), set())
     tree = ET.parse(pom_path)
     root = tree.getroot()
-    ns = ""
-    if root.tag.startswith("{"):
-        ns = root.tag.split("}", 1)[0] + "}"
+    ns = _xml_ns(root)
     version_el = root.find(f"{ns}version")
     version_text = (version_el.text or "").strip() if version_el is not None else "0.0.0"
-    modules: Set[str] = set()
+    all_modules: Set[str] = set()
+    sdk_modules: Set[str] = set()
     modules_el = root.find(f"{ns}modules")
     if modules_el is not None:
         for mod in modules_el.findall(f"{ns}module"):
             name = (mod.text or "").strip()
-            if name and name not in NON_PUBLISHABLE_MAVEN_MODULES:
-                modules.add(name)
-    return (version_text, modules)
+            if name:
+                all_modules.add(name)
+                if name not in NON_PUBLISHABLE_MAVEN_MODULES:
+                    sdk_modules.add(name)
+    return (version_text, sdk_modules, all_modules)
+
+
+def resolve_studio_java_modules(repo: Path, all_reactor_modules: Set[str]) -> Set[str]:
+    """Resolve the transitive compile/runtime reactor dependency closure of `ai4j-cli`.
+
+    Falls back to FALLBACK_STUDIO_JAVA_UPSTREAM_MODULES only when `ai4j-cli/pom.xml`
+    is missing (e.g. minimal test fixture repos).
+    """
+    cli_pom = repo / "ai4j-cli" / "pom.xml"
+    if not cli_pom.exists():
+        return set(FALLBACK_STUDIO_JAVA_UPSTREAM_MODULES)
+
+    # Read root groupId for accurate internal dependency matching
+    root_group_id = "io.github.lnyo-cly"
+    root_pom = repo / "pom.xml"
+    if root_pom.exists():
+        r_root = ET.parse(root_pom).getroot()
+        r_ns = _xml_ns(r_root)
+        gid_el = r_root.find(f"{r_ns}groupId")
+        if gid_el is not None and (gid_el.text or "").strip():
+            root_group_id = gid_el.text.strip()
+
+    internal_groups = {root_group_id, "${project.groupId}", "${project.parent.groupId}"}
+    closure: Set[str] = {"ai4j-cli"}
+    queue: List[str] = ["ai4j-cli"]
+
+    while queue:
+        mod = queue.pop()
+        pom_path = repo / mod / "pom.xml"
+        if not pom_path.exists():
+            continue
+        root = ET.parse(pom_path).getroot()
+        ns = _xml_ns(root)
+        deps_el = root.find(f"{ns}dependencies")
+        if deps_el is None:
+            continue
+        for dep in deps_el.findall(f"{ns}dependency"):
+            gid = (dep.findtext(f"{ns}groupId") or "").strip()
+            aid = (dep.findtext(f"{ns}artifactId") or "").strip()
+            scope = (dep.findtext(f"{ns}scope") or "compile").strip().lower()
+            optional = (dep.findtext(f"{ns}optional") or "false").strip().lower()
+            if gid not in internal_groups:
+                continue
+            if aid not in all_reactor_modules:
+                continue
+            if scope not in ("compile", "runtime"):
+                continue
+            if optional == "true":
+                continue
+            if aid not in closure:
+                closure.add(aid)
+                queue.append(aid)
+
+    return closure
 
 
 def is_doc_only_path(path: str) -> bool:
@@ -159,7 +231,12 @@ def is_doc_only_path(path: str) -> bool:
     return lower.endswith(".md") or lower.endswith(".mdx")
 
 
-def path_matches_line(path: str, line: str, sdk_modules: Set[str]) -> bool:
+def path_matches_line(
+    path: str,
+    line: str,
+    sdk_modules: Set[str],
+    studio_java_modules: Optional[Set[str]] = None,
+) -> bool:
     norm = path.replace("\\", "/").lstrip("./")
     if not norm or is_doc_only_path(norm):
         return False
@@ -176,21 +253,29 @@ def path_matches_line(path: str, line: str, sdk_modules: Set[str]) -> bool:
         if any(norm.startswith(prefix) for prefix in STUDIO_SURFACE_PREFIXES):
             return True
         top = norm.split("/", 1)[0]
-        return top in STUDIO_JAVA_UPSTREAM_MODULES
+        java_mods = studio_java_modules if studio_java_modules is not None else FALLBACK_STUDIO_JAVA_UPSTREAM_MODULES
+        return top in java_mods
 
     raise ValueError(f"Unsupported line: {line}")
 
 
-def find_latest_tag(tags: Iterable[str], line: str) -> Tuple[str, Tuple[int, int, int]]:
+def find_latest_tag(
+    tags: Iterable[str],
+    line: str,
+    before_version: Optional[Tuple[int, int, int]] = None,
+    exclude_tag: str = "",
+) -> Tuple[str, Tuple[int, int, int]]:
     prefix = "studio-v" if line == "studio" else "v"
     best_tag = ""
     best_ver: Tuple[int, int, int] = (0, 0, 0)
     for raw in tags:
         t = raw.strip()
-        if not t.startswith(prefix):
+        if not t.startswith(prefix) or (exclude_tag and t == exclude_tag):
             continue
         ver = parse_semver(t[len(prefix):])
         if ver is None:
+            continue
+        if before_version is not None and ver >= before_version:
             continue
         if not best_tag or ver > best_ver:
             best_tag = t
@@ -212,7 +297,6 @@ def parse_git_log_with_files(raw: str) -> List[CommitInfo]:
         sha = parts[0].strip()
         subject = parts[1].strip()
         rest = parts[2]
-        # Body and file list are separated by a second field_sep if present.
         if len(parts) >= 4:
             body = parts[2].strip()
             file_block = parts[3]
@@ -361,7 +445,6 @@ def maybe_classify_with_ai(
         with urllib.request.urlopen(req, timeout=timeout_s) as resp:
             data = json.loads(resp.read().decode("utf-8", errors="replace"))
         content = data["choices"][0]["message"]["content"].strip()
-        # Strip optional markdown code fences if model ignored instruction
         if content.startswith("```"):
             content = re.sub(r"^```(?:json)?\s*", "", content)
             content = re.sub(r"\s*```$", "", content)
@@ -420,30 +503,15 @@ def _render_bilingual_ai_notes(parsed: Dict[str, object]) -> Optional[str]:
     return "\n".join(lines).strip() + "\n"
 
 
-def plan_release(
+def _collect_qualifying_commits(
     repo: Path,
     line: str,
-    head_ref: str = "HEAD",
-    override_version: str = "",
-    force: bool = False,
-) -> ReleasePlan:
-    prefix = "studio-v" if line == "studio" else "v"
-    pom_version_raw, sdk_modules = read_pom_info(repo)
-    head_sha = run_git(repo, ["rev-parse", head_ref]).strip()
-    all_tags = [t.strip() for t in run_git(repo, ["tag", "--list"]).splitlines() if t.strip()]
-    base_tag, base_ver = find_latest_tag(all_tags, line)
-
-    if base_tag:
-        base_sha = run_git(repo, ["merge-base", base_tag, head_sha]).strip()
-        rev_range = f"{base_sha}..{head_sha}"
-    else:
-        base_sha = ""
-        rev_range = head_sha
-
-    # Check top-level merge commit skip marker on head
-    head_msg = run_git(repo, ["show", "-s", "--format=%B", head_sha])
-    head_has_skip = bool(SKIP_MARKER_RE.search(head_msg))
-
+    base_sha: str,
+    head_sha: str,
+    sdk_modules: Set[str],
+    studio_java_modules: Set[str],
+) -> Tuple[List[CommitInfo], List[CommitInfo]]:
+    rev_range = f"{base_sha}..{head_sha}" if base_sha else head_sha
     raw_log = run_git(
         repo,
         [
@@ -455,16 +523,97 @@ def plan_release(
         ],
     )
     commits = parse_git_log_with_files(raw_log)
-
     qualifying: List[CommitInfo] = []
     non_skipped: List[CommitInfo] = []
     for c in commits:
-        if any(path_matches_line(f, line, sdk_modules) for f in c.files):
+        if any(path_matches_line(f, line, sdk_modules, studio_java_modules) for f in c.files):
             qualifying.append(c)
             if not SKIP_MARKER_RE.search(f"{c.subject}\n{c.body}"):
                 non_skipped.append(c)
+    return (qualifying, non_skipped)
 
-    # Also inspect net diff in case a commit touched files via merge-only conflict resolution
+
+def generate_notes_for_tag(
+    repo: Path,
+    line: str,
+    target_tag: str,
+    head_ref: str = "HEAD",
+) -> str:
+    """Generate categorized release notes for a specific target tag (even if already tagged on HEAD)."""
+    prefix = "studio-v" if line == "studio" else "v"
+    clean_tag = target_tag.strip()
+    if clean_tag.startswith("refs/tags/"):
+        clean_tag = clean_tag[len("refs/tags/"):]
+    if clean_tag.startswith(prefix):
+        version = clean_tag[len(prefix):]
+    else:
+        version = clean_tag.lstrip("v")
+        clean_tag = f"{prefix}{version}"
+
+    target_ver = parse_semver_base(version)
+    if target_ver is None:
+        raise ValueError(f"Invalid target tag/version for {line}: {target_tag!r}")
+
+    _, sdk_modules, all_reactor_modules = read_pom_info(repo)
+    studio_java_modules = resolve_studio_java_modules(repo, all_reactor_modules)
+    head_sha = run_git(repo, ["rev-parse", head_ref]).strip()
+    all_tags = [t.strip() for t in run_git(repo, ["tag", "--list"]).splitlines() if t.strip()]
+
+    # Find highest previous tag strictly below target_ver (ignoring target_tag itself)
+    prev_tag, prev_ver = find_latest_tag(
+        all_tags,
+        line,
+        before_version=target_ver,
+        exclude_tag=clean_tag,
+    )
+    base_sha = run_git(repo, ["merge-base", prev_tag, head_sha]).strip() if prev_tag else ""
+    qualifying, non_skipped = _collect_qualifying_commits(
+        repo, line, base_sha, head_sha, sdk_modules, studio_java_modules
+    )
+    active = non_skipped if non_skipped else qualifying
+
+    det_bump, has_breaking, _ = classify_commits_deterministic(active)
+    diff_stat = run_git(repo, ["diff", "--stat", base_sha, head_sha]) if base_sha else ""
+    ai_result = maybe_classify_with_ai(
+        line=line,
+        current_version=format_semver(prev_ver),
+        commits=active,
+        deterministic_bump=det_bump,
+        has_explicit_breaking=has_breaking,
+        diff_stat=diff_stat,
+    )
+    if ai_result is not None and ai_result[2]:
+        header = f"## {clean_tag}" + (f" (since `{prev_tag}`)" if prev_tag else "")
+        return f"{header}\n\n{ai_result[2]}"
+    return build_deterministic_notes(line, version, prev_tag, active)
+
+
+def plan_release(
+    repo: Path,
+    line: str,
+    head_ref: str = "HEAD",
+    override_version: str = "",
+    force: bool = False,
+) -> ReleasePlan:
+    prefix = "studio-v" if line == "studio" else "v"
+    pom_version_raw, sdk_modules, all_reactor_modules = read_pom_info(repo)
+    studio_java_modules = resolve_studio_java_modules(repo, all_reactor_modules)
+    head_sha = run_git(repo, ["rev-parse", head_ref]).strip()
+    all_tags = [t.strip() for t in run_git(repo, ["tag", "--list"]).splitlines() if t.strip()]
+    base_tag, base_ver = find_latest_tag(all_tags, line)
+
+    if base_tag:
+        base_sha = run_git(repo, ["merge-base", base_tag, head_sha]).strip()
+    else:
+        base_sha = ""
+
+    head_msg = run_git(repo, ["show", "-s", "--format=%B", head_sha])
+    head_has_skip = bool(SKIP_MARKER_RE.search(head_msg))
+
+    qualifying, non_skipped = _collect_qualifying_commits(
+        repo, line, base_sha, head_sha, sdk_modules, studio_java_modules
+    )
+
     if base_sha:
         net_files = [
             f.strip()
@@ -477,11 +626,13 @@ def plan_release(
             for f in run_git(repo, ["ls-tree", "-r", "--name-only", head_sha]).splitlines()
             if f.strip()
         ]
-    net_matches = [f for f in net_files if path_matches_line(f, line, sdk_modules)]
+    net_matches = [f for f in net_files if path_matches_line(f, line, sdk_modules, studio_java_modules)]
 
-    override = override_version.strip().lstrip("v")
+    override = override_version.strip()
     if override.startswith("studio-v"):
         override = override[len("studio-v"):]
+    elif override.startswith("v"):
+        override = override[1:]
 
     if override:
         if not SEMVER_RE.match(override):
@@ -489,7 +640,7 @@ def plan_release(
         candidate_tag = f"{prefix}{override}"
         if candidate_tag in set(all_tags):
             raise ValueError(f"Tag {candidate_tag} already exists")
-        notes = build_deterministic_notes(line, override, base_tag, qualifying)
+        notes = generate_notes_for_tag(repo, line, candidate_tag, head_ref=head_sha)
         return ReleasePlan(
             line=line,
             should_release=True,
@@ -574,7 +725,6 @@ def plan_release(
         bump, bump_source, ai_notes = det_bump, det_reason, None
 
     if not base_tag:
-        # Bootstrap fallback if no tag exists yet
         if line == "sdk":
             pom_base = parse_semver(pom_version_raw.replace("-SNAPSHOT", "")) or (0, 1, 0)
             next_ver_tuple = pom_base
@@ -582,7 +732,6 @@ def plan_release(
             next_ver_tuple = (0, 1, 0)
     else:
         next_ver_tuple = apply_bump(base_ver, bump)
-        # If developer explicitly pre-bumped pom.xml higher (e.g. 3.0.0-SNAPSHOT), honor it for SDK.
         if line == "sdk":
             pom_base = parse_semver(pom_version_raw.replace("-SNAPSHOT", ""))
             if pom_base is not None and pom_base > next_ver_tuple:
@@ -592,7 +741,6 @@ def plan_release(
     next_ver = format_semver(next_ver_tuple)
     tag = f"{prefix}{next_ver}"
 
-    # Ensure unique tag even if a pre-existing tag collides
     tag_set = set(all_tags)
     while tag in tag_set:
         next_ver_tuple = (next_ver_tuple[0], next_ver_tuple[1], next_ver_tuple[2] + 1)
@@ -659,6 +807,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     p_plan.add_argument("--github-output", default="")
     p_plan.add_argument("--json", action="store_true")
 
+    p_notes = sub.add_parser("notes", help="Generate release notes for an explicit or already-created tag")
+    p_notes.add_argument("--line", choices=("studio", "sdk"), required=True)
+    p_notes.add_argument("--tag", required=True, help="Target tag, e.g. v2.8.2 or studio-v0.2.0")
+    p_notes.add_argument("--repo", default=".")
+    p_notes.add_argument("--head", default="HEAD")
+    p_notes.add_argument("--notes-out", default="")
+
     p_newest = sub.add_parser("is-newest", help="Check if candidate tag is highest semver for prefix")
     p_newest.add_argument("--prefix", required=True, help="Tag prefix, e.g. 'v' or 'studio-v'")
     p_newest.add_argument("--tag", required=True)
@@ -671,6 +826,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         existing = [x.strip() for x in re.split(r"[\r\n,]+", raw) if x.strip()]
         result = is_newest_tag(args.prefix, args.tag, existing)
         print("true" if result else "false")
+        return 0
+
+    if args.cmd == "notes":
+        md = generate_notes_for_tag(
+            repo=Path(args.repo).resolve(),
+            line=args.line,
+            target_tag=args.tag,
+            head_ref=args.head,
+        )
+        if args.notes_out:
+            notes_path = Path(args.notes_out)
+            notes_path.parent.mkdir(parents=True, exist_ok=True)
+            notes_path.write_text(md, encoding="utf-8")
+        else:
+            print(md, end="")
         return 0
 
     plan = plan_release(

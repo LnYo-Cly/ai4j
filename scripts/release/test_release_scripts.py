@@ -327,6 +327,117 @@ class ReleasePlannerTests(unittest.TestCase):
             self.assertIn("<version>2.9.0</version>", text, msg=f"Missing 2.9.0 in {rel}")
             self.assertNotIn("2.8.2-SNAPSHOT", text, msg=f"Leftover SNAPSHOT in {rel}")
 
+    def test_set_maven_version_preserves_colliding_third_party_dependency_version(self) -> None:
+        # N-02 regression: if old_version == 2.8.0, third-party dependency 2.8.0 must NOT be rewritten
+        root_pom = (self.repo / "pom.xml").read_text(encoding="utf-8").replace("2.8.2-SNAPSHOT", "2.8.0")
+        (self.repo / "pom.xml").write_text(root_pom, encoding="utf-8")
+        tika_like_pom = """<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <parent>
+    <groupId>io.github.lnyo-cly</groupId>
+    <artifactId>ai4j-sdk</artifactId>
+    <version>2.8.0</version>
+  </parent>
+  <artifactId>ai4j-agent</artifactId>
+  <dependencies>
+    <dependency>
+      <groupId>org.apache.tika</groupId>
+      <artifactId>tika-parsers-standard-package</artifactId>
+      <version>2.8.0</version>
+    </dependency>
+    <dependency>
+      <groupId>io.github.lnyo-cly</groupId>
+      <artifactId>ai4j</artifactId>
+      <version>2.8.0</version>
+    </dependency>
+  </dependencies>
+</project>
+"""
+        simple_child = """<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <parent>
+    <groupId>io.github.lnyo-cly</groupId>
+    <artifactId>ai4j-sdk</artifactId>
+    <version>2.8.0</version>
+  </parent>
+  <artifactId>{aid}</artifactId>
+</project>
+"""
+        for mod in ("ai4j", "ai4j-harness", "ai4j-cli", "ai4j-spring-boot-starter", "ai4j-flowgram-demo", "ai4j-bom"):
+            p = self.repo / mod / "pom.xml"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(simple_child.format(aid=mod), encoding="utf-8")
+        agent_pom = self.repo / "ai4j-agent" / "pom.xml"
+        agent_pom.parent.mkdir(parents=True, exist_ok=True)
+        agent_pom.write_text(tika_like_pom, encoding="utf-8")
+
+        set_maven.set_reactor_version(self.repo, "2.9.0")
+        updated = agent_pom.read_text(encoding="utf-8")
+        self.assertIn("<artifactId>ai4j-sdk</artifactId>\n    <version>2.9.0</version>", updated)
+        self.assertIn("<artifactId>ai4j</artifactId>\n      <version>2.9.0</version>", updated)
+        self.assertIn("<artifactId>tika-parsers-standard-package</artifactId>\n      <version>2.8.0</version>", updated)
+
+    def test_notes_for_already_tagged_head_uses_previous_tag_and_real_commits(self) -> None:
+        # F-02 regression: tag push & post-tag fallback must emit notes for the current tag since previous tag
+        commit_file(self.repo, "ai4j/src/A.java", "class A { int tagged = 1; }\n", "fix(ai4j): fix streaming flush")
+        commit_file(self.repo, "ai4j-desktop/src/App.tsx", "export const x = 2;\n", "feat(desktop): add update pill")
+        git(self.repo, "tag", "v2.8.2")
+        git(self.repo, "tag", "studio-v0.2.0")
+
+        sdk_notes = detect.generate_notes_for_tag(self.repo, "sdk", "v2.8.2", "HEAD")
+        self.assertIn("## v2.8.2 (since `v2.8.1`)", sdk_notes)
+        self.assertNotIn("v2.8.3", sdk_notes)
+        self.assertIn("fix streaming flush", sdk_notes)
+        self.assertNotIn("add update pill", sdk_notes)
+
+        studio_notes = detect.generate_notes_for_tag(self.repo, "studio", "studio-v0.2.0", "HEAD")
+        self.assertIn("## studio-v0.2.0 (since `studio-v0.1.1`)", studio_notes)
+        self.assertNotIn("studio-v0.2.1", studio_notes)
+        self.assertIn("add update pill", studio_notes)
+        self.assertIn("fix streaming flush", studio_notes)
+
+    def test_non_ascii_filepath_is_detected_without_git_quoting(self) -> None:
+        # N-03 regression: git -c core.quotePath=false allows non-ASCII paths to match prefixes
+        commit_file(self.repo, "ai4j-desktop/src/更新胶囊.tsx", "export const pill = 1;\n", "feat(desktop): add zh component")
+        studio = detect.plan_release(self.repo, "studio")
+        self.assertTrue(studio.should_release)
+        self.assertEqual(studio.next_version, "0.2.0")
+
+    def test_dynamic_studio_java_closure_matches_real_reactor_poms(self) -> None:
+        # F-03 regression: real ai4j-cli compile/runtime closure includes ai4j-testing and excludes unrelated modules
+        real_repo = RELEASE_DIR.parent.parent
+        _, _, all_modules = detect.read_pom_info(real_repo)
+        closure = detect.resolve_studio_java_modules(real_repo, all_modules)
+        expected = {
+            "ai4j-extension-api",
+            "ai4j-a2ui",
+            "ai4j",
+            "ai4j-mcp",
+            "ai4j-sandbox",
+            "ai4j-agent",
+            "ai4j-testing",
+            "ai4j-harness",
+            "ai4j-ambient",
+            "ai4j-plugin-channel",
+            "ai4j-coding",
+            "ai4j-cli",
+        }
+        self.assertEqual(closure, expected)
+        for excluded in ("ai4j-plugin-ask-user", "ai4j-rag", "ai4j-a2a", "ai4j-spring-boot-starter", "ai4j-web"):
+            self.assertNotIn(excluded, closure)
+
+    def test_reusable_workflows_never_check_event_name_workflow_call(self) -> None:
+        # F-01 regression: in GitHub Actions reusable workflows, github.event_name is the caller's trigger,
+        # never 'workflow_call'. Ensure workflows rely on explicit inputs instead.
+        wf_dir = RELEASE_DIR.parent.parent / ".github" / "workflows"
+        for name in ("release-sdk.yml", "release-studio.yml", "auto-release-sdk.yml", "auto-release-studio.yml"):
+            text = (wf_dir / name).read_text(encoding="utf-8")
+            self.assertNotIn("event_name == 'workflow_call'", text, msg=f"Forbidden workflow_call event check in {name}")
+            self.assertNotIn('event_name == "workflow_call"', text, msg=f"Forbidden workflow_call event check in {name}")
+            self.assertNotIn('"$EVENT_NAME" == "workflow_call"', text, msg=f"Forbidden EVENT_NAME check in {name}")
+
 
 if __name__ == "__main__":
     unittest.main()
