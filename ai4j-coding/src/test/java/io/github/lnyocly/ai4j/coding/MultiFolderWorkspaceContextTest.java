@@ -112,7 +112,7 @@ public class MultiFolderWorkspaceContextTest {
             assertTrue(expected.getMessage().contains("sensitive directory") || expected.getMessage().contains("blocked"));
         }
 
-        // ApplyPatch inside writable additional folder works and returns clean path without ../ prefix
+        // ApplyPatch inside writable additional folder works (both Update and Add) without ../ prefix
         Files.write(targetFile, "x = 1\n".getBytes(StandardCharsets.UTF_8));
         ApplyPatchToolExecutor patchExecutor = new ApplyPatchToolExecutor(context);
         String patchText = "*** Begin Patch\n*** Update File: " + targetFile.toString().replace('\\', '/')
@@ -124,6 +124,19 @@ public class MultiFolderWorkspaceContextTest {
                 .build());
         assertFalse(patchResult.contains(".."));
         assertEquals("x = 2", new String(Files.readAllBytes(targetFile), StandardCharsets.UTF_8).trim());
+
+        Path addedInAlgo = algo.resolve("src").resolve("Helper.py");
+        String addPatch = "*** Begin Patch\n*** Add File: " + addedInAlgo.toString().replace('\\', '/')
+                + "\n+def helper():\n+    return 1\n*** End Patch";
+        String addJson = "{\"patch\":\"" + addPatch.replace("\\", "\\\\").replace("\n", "\\n") + "\"}";
+        patchExecutor.execute(AgentToolCall.builder().name("apply_patch").arguments(addJson).build());
+        assertTrue(Files.exists(addedInAlgo));
+
+        // Leading-slash workspace-relative shorthand still targets primary workspace root
+        String relSlashPatch = "*** Begin Patch\n*** Add File: /primary-note.txt\n+ok\n*** End Patch";
+        String relSlashJson = "{\"patch\":\"" + relSlashPatch.replace("\n", "\\n") + "\"}";
+        patchExecutor.execute(AgentToolCall.builder().name("apply_patch").arguments(relSlashJson).build());
+        assertTrue(Files.exists(primary.resolve("primary-note.txt")));
 
         // System prompt lists additional folders with access badges
         String prompt = CodingContextPromptAssembler.mergeSystemPrompt("Base", context);

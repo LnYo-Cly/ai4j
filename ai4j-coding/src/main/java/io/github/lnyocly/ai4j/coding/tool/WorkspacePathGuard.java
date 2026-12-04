@@ -176,13 +176,20 @@ public final class WorkspacePathGuard {
     }
 
     /**
-     * Reject writes inside directories listed in {@link WorkspaceContext#getExcludedPaths()}.
-     * The message doubles as model guidance: excluded entries are the caller's
-     * write policy (defaults like {@code .git}, or declared inputs/tests), so the
-     * model is told to redirect instead of retrying.
+     * Reject writes inside write-protected directories or explicit policy rules in
+     * {@link WorkspaceContext#inspectWriteProtection(Path)}.
+     * Control-plane areas ({@code .git}, {@code .ai4j}, {@code .harness}, {@code .worktrees})
+     * emit a clear control-plane message; caller-supplied write policies (such as protected
+     * benchmark inputs or tests) emit policy redirection guidance.
      */
     static void rejectExcluded(Path canonical, WorkspaceContext workspaceContext, String originalPath) {
-        if (workspaceContext.isExcluded(canonical)) {
+        WorkspaceContext.WriteProtectionKind kind = workspaceContext.inspectWriteProtection(canonical);
+        if (kind == WorkspaceContext.WriteProtectionKind.CONTROL_PLANE) {
+            throw invalid(
+                    "Write to protected workspace control path is blocked: " + originalPath
+                            + ". Internal version-control and harness metadata directories cannot be modified directly.");
+        }
+        if (kind == WorkspaceContext.WriteProtectionKind.CUSTOM_POLICY) {
             throw invalid(
                     "Write to excluded path is blocked by workspace write policy: " + originalPath
                             + ". This location is protected (task input, tests, or system area) —"

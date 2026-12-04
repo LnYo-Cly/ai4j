@@ -199,7 +199,7 @@ public class MultiFolderWorkspaceTest {
             assertEquals(primary.toString(), promWs.get("additionalFolders").get(0).get("path").asText());
             assertTrue(promWs.get("additionalFolders").get(0).get("writable").asBoolean());
 
-            // 9. Built-in default workspace rejects primaryPath change with 409
+            // 9. Built-in default workspace rejects primaryPath change (both as source and as target) with 409
             Path builtin = Ai4jHttpDaemonServer.resolveBuiltinDefaultWorkspace();
             Files.createDirectories(builtin);
             ObjectNode badDefault = CliJson.newObject();
@@ -207,8 +207,63 @@ public class MultiFolderWorkspaceTest {
             badDefault.put("primaryPath", algoDir.toString());
             HttpRes badDefRes = request("POST", base + "/workspaces/update", token, null, CliJson.toJson(badDefault));
             assertEquals(409, badDefRes.status);
+
+            ObjectNode badTargetDefault = CliJson.newObject();
+            badTargetDefault.put("path", refLib.toString());
+            badTargetDefault.put("primaryPath", builtin.toString());
+            HttpRes badTargetDefRes = request("POST", base + "/workspaces/update", token, null, CliJson.toJson(badTargetDefault));
+            assertEquals(409, badTargetDefRes.status);
+
+            // 10. Promoting an already-registered separate workspace as primary returns 409 and preserves both records
+            Path separateWs = tempFolder.newFolder("separate-registered").toPath().toAbsolutePath().normalize();
+            ObjectNode regSep = CliJson.newObject();
+            regSep.put("path", separateWs.toString());
+            regSep.put("name", "Separate Registered Repo");
+            assertEquals(200, request("POST", base + "/workspaces/add", token, null, CliJson.toJson(regSep)).status);
+
+            ObjectNode collidePromote = CliJson.newObject();
+            collidePromote.put("path", refLib.toString());
+            collidePromote.put("primaryPath", separateWs.toString());
+            collidePromote.put("name", "Would Overwrite");
+            HttpRes collideRes = request("POST", base + "/workspaces/update", token, null, CliJson.toJson(collidePromote));
+            assertEquals(409, collideRes.status);
+
+            WorkspaceProvisioningService afterCollide = new WorkspaceProvisioningService();
+            assertEquals("Separate Registered Repo", afterCollide.getRecord(separateWs.toString()).name);
+            assertEquals("Risk Core Workspace", afterCollide.getRecord(refLib.toString()).name);
         } finally {
             daemon.close();
+        }
+    }
+
+    @Test
+    public void testPrimaryPromotionRejectedWith409WhenWorkspaceIsBusy() throws Exception {
+        Path wsBusy = tempFolder.newFolder("busy-primary").toPath().toAbsolutePath().normalize();
+        Path altDir = tempFolder.newFolder("busy-alt").toPath().toAbsolutePath().normalize();
+        WorkspaceProvisioningService provisioner = new WorkspaceProvisioningService();
+        provisioner.registerLocal(wsBusy, "Busy WS", Collections.singletonList(
+                new WorkspaceFolderSupport.FolderEntry(altDir.toString(), null, false)));
+
+        try (TuiBridgeService svc = new TuiBridgeService(
+                wsBusy, Collections.<String, String>emptyMap(), new Properties(),
+                null, null, null, null, null, ApprovalMode.SAFE, true, false)) {
+            java.lang.reflect.Field busyField = TuiBridgeService.class.getDeclaredField("busy");
+            busyField.setAccessible(true);
+            busyField.setBoolean(svc, true);
+
+            java.util.Map<String, TuiBridgeService> liveMap = new java.util.HashMap<String, TuiBridgeService>();
+            liveMap.put(DaemonWorkspaceSupport.canonicalWorkspaceKey(wsBusy), svc);
+
+            ObjectNode body = CliJson.newObject();
+            body.put("path", wsBusy.toString());
+            body.put("primaryPath", altDir.toString());
+            WorkspaceFolderSupport.UpdateOutcome outcome = WorkspaceFolderSupport.updateWorkspace(
+                    body, provisioner, liveMap, wsBusy, Ai4jHttpDaemonServer.resolveBuiltinDefaultWorkspace());
+            assertTrue(outcome.hasError());
+            assertEquals(409, outcome.errorStatus);
+            assertTrue(outcome.errorMessage.contains("running"));
+            assertTrue(svc.isBusy());
+            assertNotNull(provisioner.getRecord(wsBusy.toString()));
         }
     }
 

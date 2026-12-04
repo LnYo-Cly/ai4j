@@ -504,10 +504,42 @@ public class ApplyPatchToolExecutor implements ToolExecutor {
 
     private String normalizePatchPath(String rawPath) {
         String path = rawPath == null ? "" : rawPath.trim();
+        if (isPreservedAbsolutePath(path)) {
+            return path;
+        }
         while ((path.startsWith("/") || path.startsWith("\\")) && !looksLikeAbsolutePath(path)) {
             path = path.substring(1).trim();
         }
         return path;
+    }
+
+    private boolean isPreservedAbsolutePath(String path) {
+        if (path == null || path.isEmpty()) {
+            return false;
+        }
+        if (looksLikeAbsolutePath(path)) {
+            return true;
+        }
+        if (path.startsWith("/") && workspaceContext != null) {
+            try {
+                Path candidate = java.nio.file.Paths.get(path);
+                if (candidate.isAbsolute()) {
+                    Path normalized = candidate.toAbsolutePath().normalize();
+                    if (workspaceContext.findContainingRoot(normalized) != null) {
+                        return true;
+                    }
+                    if (workspaceContext.isAllowOutsideWorkspace() && normalized.getNameCount() >= 2) {
+                        Path parent = normalized.getParent();
+                        if (Files.exists(normalized) || (parent != null && Files.exists(parent))) {
+                            return true;
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+                return false;
+            }
+        }
+        return false;
     }
 
     private boolean looksLikeAbsolutePath(String path) {

@@ -29,6 +29,9 @@ export function ShortcutsModal({ open, isMac, onClose }: ShortcutsModalProps) {
         { label: "打开快捷键速查", keys: [mod, "/"] },
         { label: "展开 / 收起右侧 Dock", keys: [mod, "B"] },
         { label: "新建对话", keys: [mod, "Shift", "N"] },
+        { label: "放大界面缩放", keys: [mod, "+"] },
+        { label: "缩小界面缩放", keys: [mod, "-"] },
+        { label: "重置界面缩放 (100%)", keys: [mod, "0"] },
       ],
     },
     {

@@ -711,6 +711,21 @@ fn window_start_dragging(window: tauri::WebviewWindow) -> Result<(), String> {
     window.start_dragging().map_err(|e| e.to_string())
 }
 
+fn clamp_zoom_factor(factor: f64) -> f64 {
+    if !factor.is_finite() {
+        1.0
+    } else {
+        factor.clamp(0.8, 1.5)
+    }
+}
+
+#[tauri::command]
+fn window_set_zoom(window: tauri::WebviewWindow, factor: f64) -> Result<f64, String> {
+    let clamped = clamp_zoom_factor(factor);
+    window.set_zoom(clamped).map_err(|e| e.to_string())?;
+    Ok(clamped)
+}
+
 fn resolve_picker_initial_dir(default_path: Option<&str>) -> Option<PathBuf> {
     let trimmed = default_path.map(str::trim).filter(|s| !s.is_empty())?;
     let candidate: PathBuf = PathBuf::from(trimmed).components().collect();
@@ -924,6 +939,7 @@ pub fn run() {
             window_is_maximized,
             window_close,
             window_start_dragging,
+            window_set_zoom,
             pick_folder,
             save_download_url,
             updater::get_app_version,
@@ -1035,5 +1051,15 @@ mod tests {
         assert!(!updater::is_allowed_external_http_url("javascript:alert(1)"));
         assert!(!updater::is_allowed_external_http_url("file:///etc/passwd"));
         assert!(!updater::is_allowed_external_http_url("   "));
+    }
+
+    #[test]
+    fn clamp_zoom_factor_bounds_and_handles_non_finite() {
+        assert!((clamp_zoom_factor(1.0) - 1.0).abs() < 1e-9);
+        assert!((clamp_zoom_factor(1.2) - 1.2).abs() < 1e-9);
+        assert!((clamp_zoom_factor(0.4) - 0.8).abs() < 1e-9);
+        assert!((clamp_zoom_factor(2.5) - 1.5).abs() < 1e-9);
+        assert!((clamp_zoom_factor(f64::NAN) - 1.0).abs() < 1e-9);
+        assert!((clamp_zoom_factor(f64::INFINITY) - 1.0).abs() < 1e-9);
     }
 }

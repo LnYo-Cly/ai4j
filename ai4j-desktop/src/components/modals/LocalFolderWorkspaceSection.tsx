@@ -15,19 +15,21 @@ import { WorkspaceFolderListEditor } from "@/components/modals/WorkspaceFolderLi
 import { inferFolderDisplayName } from "@/lib/nativeDialog"
 import type { FsBrowseResult, WorkspaceFolderItem } from "@/types"
 
+const noop = () => {}
+
 export interface LocalFolderWorkspaceSectionProps {
   nativeAvailable: boolean
   useManualBrowser: boolean
   onToggleManualBrowser: (useManual: boolean) => void
   pathInput: string
   onPathInputChange: (next: string) => void
-  additionalFolders: WorkspaceFolderItem[]
-  onPickNativeAddFolder: () => void
-  onAddManualFolderPath: (rawPath: string) => void
-  onRemovePrimaryFolder: () => void
-  onRemoveAdditionalFolder: (path: string) => void
-  onToggleAdditionalWritable: (path: string) => void
-  onPromotePrimaryFolder: (path: string) => void
+  additionalFolders?: WorkspaceFolderItem[]
+  onPickNativeAddFolder?: () => void
+  onAddManualFolderPath?: (rawPath: string) => void
+  onRemovePrimaryFolder?: () => void
+  onRemoveAdditionalFolder?: (path: string) => void
+  onToggleAdditionalWritable?: (path: string) => void
+  onPromotePrimaryFolder?: (path: string) => void
   localDisplayName: string
   onLocalDisplayNameChange: (next: string) => void
   pickingNative: boolean
@@ -51,13 +53,13 @@ export const LocalFolderWorkspaceSection: React.FC<LocalFolderWorkspaceSectionPr
   onToggleManualBrowser,
   pathInput,
   onPathInputChange,
-  additionalFolders,
-  onPickNativeAddFolder,
-  onAddManualFolderPath,
+  additionalFolders = [],
+  onPickNativeAddFolder = noop,
+  onAddManualFolderPath = noop,
   onRemovePrimaryFolder,
-  onRemoveAdditionalFolder,
-  onToggleAdditionalWritable,
-  onPromotePrimaryFolder,
+  onRemoveAdditionalFolder = noop,
+  onToggleAdditionalWritable = noop,
+  onPromotePrimaryFolder = noop,
   localDisplayName,
   onLocalDisplayNameChange,
   pickingNative,
@@ -86,7 +88,7 @@ export const LocalFolderWorkspaceSection: React.FC<LocalFolderWorkspaceSectionPr
           <div className="space-y-1.5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-[12px] font-medium text-zinc-700 dark:text-zinc-300">
-                <span>{t("workspaceFolders.selectFoldersLabel")}</span>
+                <span>{t("workspaceFolders.selectFoldersLabel", "源文件夹（可多选）")}</span>
                 {isCurrentActiveSelected && (
                   <span className="shrink-0 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
                     当前
@@ -104,7 +106,7 @@ export const LocalFolderWorkspaceSection: React.FC<LocalFolderWorkspaceSectionPr
                 ) : (
                   <RefreshCw className="h-3 w-3" />
                 )}
-                <span>{pickingNative ? "正在选择..." : "更换主目录..."}</span>
+                <span>{pickingNative ? "正在选择..." : "重新选择..."}</span>
               </button>
             </div>
             <WorkspaceFolderListEditor
@@ -121,7 +123,7 @@ export const LocalFolderWorkspaceSection: React.FC<LocalFolderWorkspaceSectionPr
               onPromotePrimary={onPromotePrimaryFolder}
             />
             <p className="text-[11px] text-zinc-400 dark:text-zinc-500">
-              {t("workspaceFolders.sourceFoldersHint")}
+              {t("workspaceFolders.sourceFoldersHint", "主目录始终可读写；附加目录默认仅作只读参考，可按目录单独开启可写权限")}
             </p>
           </div>
         ) : (

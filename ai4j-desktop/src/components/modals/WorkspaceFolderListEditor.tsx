@@ -5,34 +5,36 @@ import { Tip } from "@/components/ui/tooltip"
 import { folderBasename } from "@/lib/workspaceFolders"
 import type { WorkspaceFolderItem } from "@/types"
 
+const noop = () => {}
+
 export interface WorkspaceFolderListEditorProps {
   primaryPath: string
-  additionalFolders: WorkspaceFolderItem[]
+  additionalFolders?: WorkspaceFolderItem[]
   allowChangePrimary?: boolean
   nativePickerAvailable: boolean
   pickingFolder?: boolean
   disabled?: boolean
-  onPickNativeAddFolder: () => void
-  onAddManualFolderPath: (rawPath: string) => void
+  onPickNativeAddFolder?: () => void
+  onAddManualFolderPath?: (rawPath: string) => void
   onRemovePrimary?: () => void
-  onRemoveAdditional: (path: string) => void
-  onToggleWritable: (path: string) => void
-  onPromotePrimary: (path: string) => void
+  onRemoveAdditional?: (path: string) => void
+  onToggleWritable?: (path: string) => void
+  onPromotePrimary?: (path: string) => void
 }
 
 export const WorkspaceFolderListEditor: React.FC<WorkspaceFolderListEditorProps> = ({
   primaryPath,
-  additionalFolders,
+  additionalFolders = [],
   allowChangePrimary = true,
   nativePickerAvailable,
   pickingFolder = false,
   disabled = false,
-  onPickNativeAddFolder,
-  onAddManualFolderPath,
+  onPickNativeAddFolder = noop,
+  onAddManualFolderPath = noop,
   onRemovePrimary,
-  onRemoveAdditional,
-  onToggleWritable,
-  onPromotePrimary,
+  onRemoveAdditional = noop,
+  onToggleWritable = noop,
+  onPromotePrimary = noop,
 }) => {
   const { t } = useTranslation()
   const [manualInputOpen, setManualInputOpen] = useState(false)

@@ -926,6 +926,12 @@ public class TuiBridgeService implements Closeable {
         return additionalFolders;
     }
 
+    boolean isBusy() {
+        synchronized (stateLock) {
+            return busy;
+        }
+    }
+
     public void updateWorkspaceFolders(String displayName, List<WorkspaceFolder> folders) {
         String nextCustomName = isBuiltinDefaultWorkspace() ? null : trimToNull(displayName);
         List<WorkspaceFolder> nextFolders = folders == null || folders.isEmpty()
@@ -1862,7 +1868,7 @@ public class TuiBridgeService implements Closeable {
             map.put("pendingApprovals", snapshotPendingApprovals());
             map.put("pendingQuestions", snapshotPendingQuestions());
             map.put("undoAvailable", Boolean.valueOf(!undoStack.isEmpty()));
-            String sidForSnap = activeSession == null ? null : activeSession.getSessionId();
+            String sidForSnap = snapSessionId;
             map.put("canRedo", Boolean.valueOf(sidForSnap != null && turnCheckpointService.canRedo(sidForSnap)));
             map.put("shellProfile", settingsStore.getString("shell", "profile", "auto"));
             map.put("availableShells", RuntimeSettingsStore.detectAvailableShells());
@@ -7405,7 +7411,7 @@ public class TuiBridgeService implements Closeable {
         };
     }
 
-    private String currentSessionIdForKnowledge() { synchronized (stateLock) { return activeSession == null ? io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeSessionBinder.DEFAULT_SESSION_KEY : activeSession.getSessionId(); } }
+    private String currentSessionIdForKnowledge() { synchronized (stateLock) { String sid = activeSession != null ? activeSession.getSessionId() : pendingWorkspaceResumeSessionId; return isBlank(sid) ? io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeSessionBinder.DEFAULT_SESSION_KEY : sid; } }
     private static ToolExecutor composeToolExecutors(final ToolExecutor hostExecutor, final ToolExecutor harnessExecutor, final ToolExecutor orchestratorExecutor, final ToolExecutor knowledgeExecutor) {
         return new ToolExecutor() {
             @Override

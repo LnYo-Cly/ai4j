@@ -239,8 +239,20 @@ final class WorkspaceFolderSupport {
         }
         String nextKey = DaemonWorkspaceSupport.canonicalWorkspaceKey(nextPrimaryDir);
         boolean primaryChanged = !currentKey.equals(nextKey);
-        if (primaryChanged && !builtinKey.isEmpty() && currentKey.equals(builtinKey)) {
-            return UpdateOutcome.error(409, "Conflict", "Built-in default workspace primary folder cannot be changed");
+        if (primaryChanged) {
+            if (!builtinKey.isEmpty() && currentKey.equals(builtinKey)) {
+                return UpdateOutcome.error(409, "Conflict", "Built-in default workspace primary folder cannot be changed");
+            }
+            if (!builtinKey.isEmpty() && nextKey.equals(builtinKey)) {
+                return UpdateOutcome.error(409, "Conflict", "Built-in default workspace cannot be promoted as another workspace's primary folder");
+            }
+            if (provisioner.getRecord(nextPrimaryDir.toString()) != null || workspaces.containsKey(nextKey)) {
+                return UpdateOutcome.error(409, "Conflict", "Target primary folder is already registered as a separate workspace: " + nextPrimaryDir);
+            }
+            TuiBridgeService currentLive = workspaces.get(currentKey);
+            if (currentLive != null && currentLive.isBusy()) {
+                return UpdateOutcome.error(409, "Conflict", "Cannot change primary folder while a turn is currently running in this workspace");
+            }
         }
 
         List<FolderEntry> folders;

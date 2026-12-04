@@ -38,7 +38,7 @@ import {
   X,
   XCircle,
 } from "lucide-react"
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { DesktopDaemonClient } from "@/api/client"
 import type { KnowledgeApiClient } from "@/api/knowledgeClient"
@@ -336,6 +336,18 @@ export function RightDockPanel({
     },
     [client, activeTreeRoot],
   )
+
+  const prevWorkspacePathRef = useRef<string | null | undefined>(workspacePath)
+  useEffect(() => {
+    if (prevWorkspacePathRef.current === workspacePath) return
+    prevWorkspacePathRef.current = workspacePath
+    setActiveTreeRoot("")
+    setExpandedDirs({})
+    setTreeEntries([])
+    if (open && activeTab === "files") {
+      void loadRootTree("")
+    }
+  }, [workspacePath, open, activeTab, loadRootTree])
 
   useEffect(() => {
     if (activeTreeRoot && !additionalFolders.some((f) => f.path === activeTreeRoot)) {
