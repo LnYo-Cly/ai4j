@@ -30,6 +30,7 @@ import {
   type CenterTaskRecord,
   type CenterWorkRecord,
   type CursorPage,
+  type PublicHarnessBoardResponse,
   parseCenterApiError,
 } from "./centerTypes"
 
@@ -188,6 +189,28 @@ export class HarnessCenterClient {
         return this.request<AuthMethodsDiscoveryResponse>("GET", "/auth/methods", undefined, {
           skipAuth: true,
         })
+      }
+      throw err
+    }
+  }
+
+  /**
+   * Fetches the optional Scenario 4 read-only public progress board (`GET /api/public/harness/board`).
+   * Returns `null` cleanly when disabled (HTTP 404 or `enabled === false`).
+   */
+  async fetchPublicBoard(): Promise<PublicHarnessBoardResponse | null> {
+    const boardUrl = `${this.endpoint.origin}/api/public/harness/board`
+    try {
+      const data = await this.requestAbsolute<PublicHarnessBoardResponse>("GET", boardUrl, undefined, {
+        skipAuth: true,
+      })
+      if (!data || data.enabled !== true) {
+        return null
+      }
+      return data
+    } catch (err) {
+      if (err instanceof CenterApiError && err.status === 404) {
+        return null
       }
       throw err
     }

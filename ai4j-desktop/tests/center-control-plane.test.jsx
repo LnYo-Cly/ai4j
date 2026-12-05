@@ -594,3 +594,85 @@ test("F-04/F-05/N-01/N-02 regressions: valid AuthCredentials.Type, unclipped 100
   expect(centerZh.center.conflicts.AUTH_SELF_REVIEW_DENIED).toBeTruthy()
   expect(centerEn.center.conflicts.AUTH_SELF_REVIEW_DENIED).toBeTruthy()
 })
+
+test("centerSse subscribes to steer.injected (not execution.steered) and patches target execution live", () => {
+  const listeners = new Map()
+  const fakeEventSource = {
+    onopen: null,
+    onerror: null,
+    addEventListener(type, cb) {
+      listeners.set(type, cb)
+    },
+    close() {},
+  }
+  const received = []
+  const client = new HarnessCenterClient({
+    baseUrl: "https://hub.example",
+    accessToken: "tok",
+    tenantId: "tenant-alpha",
+    eventSourceFactory: () => fakeEventSource,
+  })
+  const sub = client.subscribeEvents({
+    preferEventSource: true,
+    onEvent: (frame) => received.push(frame),
+  })
+
+  expect(listeners.has("steer.injected")).toBe(true)
+  expect(listeners.has("execution.steered")).toBe(false)
+
+  listeners.get("steer.injected")({
+    data: JSON.stringify({
+      tenantId: "tenant-alpha",
+      seq: 18,
+      eventId: "evt_steer_18",
+      entityType: "STEER",
+      entityId: "steer_001",
+      eventType: "steer.injected",
+      entityVersion: 0,
+      timestampEpochMs: 1730000180000,
+      payload: {
+        executionId: "exec_99",
+        taskId: "task_42",
+        expectedVersion: 3,
+        instructions: "Focus on Java 8 compatibility",
+      },
+    }),
+    lastEventId: "18",
+  })
+
+  expect(received.length).toBe(1)
+  expect(received[0].eventType).toBe("steer.injected")
+  expect(received[0].seq).toBe(18)
+
+  let state = createInitialCenterState("tenant-alpha")
+  state = {
+    ...state,
+    executions: mergeCursorPage(
+      state.executions,
+      {
+        items: [
+          {
+            executionId: "exec_99",
+            taskId: "task_42",
+            status: "RUNNING",
+            version: 3,
+            updatedAtEpochMs: 1730000100000,
+          },
+        ],
+        nextCursor: null,
+        hasMore: false,
+      },
+      (e) => e.executionId,
+      false,
+    ),
+  }
+
+  state = applyCenterSseEvent(state, received[0])
+  expect(state.lastEventSeq).toBe(18)
+  expect(state.recentEvents[0].eventType).toBe("steer.injected")
+  expect(state.executions.items.length).toBe(1)
+  expect(state.executions.items[0].executionId).toBe("exec_99")
+  expect(state.executions.items[0].version).toBe(4)
+  expect(state.executions.items[0].updatedAtEpochMs).toBe(1730000180000)
+  sub.close()
+})

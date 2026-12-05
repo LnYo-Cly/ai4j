@@ -207,9 +207,22 @@ export function applyCenterSseEvent(
         updatedAtEpochMs: frame.timestampEpochMs ?? Date.now(),
       }))
     }
-  } else if (entityType === "EXECUTION" || eventType.startsWith("execution.")) {
-    const targetId = frame.entityId || asString(payload.executionId)
+  } else if (
+    entityType === "EXECUTION" ||
+    eventType.startsWith("execution.") ||
+    eventType.startsWith("steer.")
+  ) {
+    const isSteerEvent = eventType.startsWith("steer.")
+    const targetId = isSteerEvent
+      ? asString(payload.executionId) || frame.entityId
+      : frame.entityId || asString(payload.executionId)
     if (targetId) {
+      const nextVersion =
+        typeof frame.entityVersion === "number" && frame.entityVersion > 0
+          ? frame.entityVersion
+          : eventType === "steer.injected" && typeof payload.expectedVersion === "number"
+            ? payload.expectedVersion + 1
+            : undefined
       executions = patchItemInSlice(executions, targetId, (e) => e.executionId, (existing) => ({
         ...(existing || {
           executionId: targetId,
@@ -221,7 +234,11 @@ export function applyCenterSseEvent(
         assignedNodeId: asString(payload.nodeId) ?? existing?.assignedNodeId,
         fencingToken:
           typeof payload.fencingToken === "number" ? payload.fencingToken : existing?.fencingToken,
-        version: frame.entityVersion ?? existing?.version,
+        version:
+          nextVersion ??
+          (eventType === "steer.injected" && typeof existing?.version === "number"
+            ? existing.version + 1
+            : existing?.version),
         updatedAtEpochMs: frame.timestampEpochMs ?? Date.now(),
       }))
     }
