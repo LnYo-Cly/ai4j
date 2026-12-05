@@ -132,6 +132,7 @@ final class HarnessControlPlaneService implements Closeable {
     private final HarnessBlobStore blobStore;
     private final HarnessCommandGateway gateway;
     private final FleetCenterService fleetCenter;
+    private final HarnessDecisionsRuntimeService decisionsRuntime;
     private final HarnessToolRegistry toolRegistry;
     private final Supplier<String> sessionIdSupplier;
     private final Supplier<String> actorIdSupplier;
@@ -207,12 +208,19 @@ final class HarnessControlPlaneService implements Closeable {
                 }
                 return HarnessContract.super.mayComplete(actor, submission);
             }
+
+            @Override
+            public boolean mayPromoteLesson(HarnessActor actor) {
+                return actor != null && (actor.isHumanOrOwner()
+                        || (actor.isSystem() && "decisions-gate".equals(actor.getId()) && decisionsRuntime != null && decisionsRuntime.isAutoPromoteGateEnabled()));
+            }
         };
         this.gateway = new HarnessCommandGateway(this.store, contract, HarnessActor.agent("ai4j-agent"));
         if (this.blobStore != null) {
             this.gateway.setBlobStore(this.blobStore);
         }
         this.fleetCenter = new FleetCenterService(this.gateway);
+        this.decisionsRuntime = new HarnessDecisionsRuntimeService(this);
         this.toolRegistry = new HarnessToolRegistry(null);
 
         String userHome = System.getProperty("user.home", ".");
@@ -255,6 +263,8 @@ final class HarnessControlPlaneService implements Closeable {
     HarnessBlobStore getBlobStore() {
         return blobStore;
     }
+
+    HarnessDecisionsRuntimeService getDecisionsRuntime() { return decisionsRuntime; }
 
     String getScopeKey() {
         return scopeKey;
@@ -936,6 +946,7 @@ final class HarnessControlPlaneService implements Closeable {
         out.put("orphans", toPlainObject(orphans));
         out.put("remoteNodes", listAllNodesWithLocal());
         out.put("events", projectedEvents);
+        decisionsRuntime.enrichOverview(out, state, rawEvents);
         return out;
     }
 
@@ -1074,6 +1085,7 @@ final class HarnessControlPlaneService implements Closeable {
         finalizeExecutionAfterSubmission(executionId);
         materializeTaskPackage(taskId, "Submitted for review: " + claim);
         notifyChanged();
+        decisionsRuntime.triggerPostSubmissionAsync(sub, actor);
         Map<String, Object> res = new LinkedHashMap<String, Object>();
         res.put("submission", toPlainObject(sub));
         res.put("task", toPlainObject(gateway.getTask(taskId)));
@@ -1227,6 +1239,7 @@ final class HarnessControlPlaneService implements Closeable {
         TaskRecord completed = gateway.completeTask(taskId, submissionId, actor);
         materializeTaskPackage(taskId, "Task completed and closed out.");
         notifyChanged();
+        decisionsRuntime.triggerPostCompletionAsync(completed, submissionId, actor);
         Map<String, Object> res = new LinkedHashMap<String, Object>();
         res.put("task", toPlainObject(completed));
         res.put("deliveryCertificate", buildDeliveryCertificate(taskId, submissionId));
@@ -2581,6 +2594,7 @@ final class HarnessControlPlaneService implements Closeable {
 
     @Override
     public void close() {
+        decisionsRuntime.close();
         gateway.close();
     }
 }

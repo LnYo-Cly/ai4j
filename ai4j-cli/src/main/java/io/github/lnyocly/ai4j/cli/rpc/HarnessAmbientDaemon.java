@@ -639,7 +639,7 @@ final class HarnessAmbientDaemon implements Closeable {
 
     Map<String, Object> adoptDreamProposal(ObjectNode params) {
         String proposalId = params == null ? null : CliJson.getString(params, "proposalId");
-        return dreamEngine.adoptProposal(proposalId, HarnessActor.human("owner"));
+        return dreamEngine.adoptProposal(proposalId, HarnessActor.human("owner"), params != null && params.path("bypassGate").asBoolean(false));
     }
 
     Map<String, Object> dismissDreamProposal(ObjectNode params) {

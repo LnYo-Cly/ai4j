@@ -13,17 +13,12 @@ import io.github.lnyocly.ai4j.ambient.memory.DreamingConsolidator;
 import io.github.lnyocly.ai4j.ambient.memory.MemoryProvenanceGate;
 import io.github.lnyocly.ai4j.ambient.memory.TrustLevel;
 import io.github.lnyocly.ai4j.cli.CliJson;
-import io.github.lnyocly.ai4j.harness.DecisionRecord;
-import io.github.lnyocly.ai4j.harness.DecisionStatus;
 import io.github.lnyocly.ai4j.harness.FactRecord;
 import io.github.lnyocly.ai4j.harness.HarnessActor;
 import io.github.lnyocly.ai4j.harness.HarnessCommandGateway;
-import io.github.lnyocly.ai4j.harness.HarnessDecisionSpec;
 import io.github.lnyocly.ai4j.harness.HarnessJson;
 import io.github.lnyocly.ai4j.harness.HarnessRule;
-import io.github.lnyocly.ai4j.harness.HarnessRuleSpec;
 import io.github.lnyocly.ai4j.harness.HarnessState;
-import io.github.lnyocly.ai4j.harness.RuleKind;
 import io.github.lnyocly.ai4j.harness.TaskRecord;
 import io.github.lnyocly.ai4j.harness.TaskStatus;
 
@@ -330,7 +325,8 @@ final class HarnessDreamEngine {
                 allTrajectories,
                 "dream-v1");
 
-        List<Map<String, Object>> addedProposals = new ArrayList<Map<String, Object>>();
+        List<Map<String, Object>> addedSnapshots = new ArrayList<Map<String, Object>>();
+        Map<String, Map<String, Object>> addedLiveById = new LinkedHashMap<String, Map<String, Object>>();
         synchronized (lock) {
             Set<String> existingDigests = new LinkedHashSet<String>();
             for (Map<String, Object> p : proposals) {
@@ -359,7 +355,8 @@ final class HarnessDreamEngine {
                     }
                     row.put("createdAtEpochMs", Long.valueOf(nowMs));
                     proposals.add(0, row);
-                    addedProposals.add(row);
+                    addedSnapshots.add(new LinkedHashMap<String, Object>(row));
+                    addedLiveById.put(rp.getCandidateId(), row);
                 }
             }
             if (mining != null && mining.getSkillPatches() != null) {
@@ -378,7 +375,8 @@ final class HarnessDreamEngine {
                     row.put("markdownContent", sp.getMarkdownContent());
                     row.put("createdAtEpochMs", Long.valueOf(nowMs));
                     proposals.add(0, row);
-                    addedProposals.add(row);
+                    addedSnapshots.add(new LinkedHashMap<String, Object>(row));
+                    addedLiveById.put(sp.getCandidateId(), row);
                 }
             }
             while (proposals.size() > 30) {
@@ -402,9 +400,18 @@ final class HarnessDreamEngine {
             summary.put("realityInvalidatedCount", Integer.valueOf(realityInvalidated));
             summary.put("quarantinedCount", Integer.valueOf(report.getQuarantinedIds().size()));
             summary.put("trajectoriesMined", Integer.valueOf(pendingTrajectories.size()));
-            summary.put("newProposalsCount", Integer.valueOf(addedProposals.size()));
+            summary.put("newProposalsCount", Integer.valueOf(addedSnapshots.size()));
             summary.put("usedLlmExtractor", Boolean.valueOf(liveClient != null));
             this.lastConsolidationSummary = summary;
+        }
+
+        HarnessDreamProposalSupport.GateBatchStats gateStats = HarnessDreamProposalSupport.evaluateNewProposals(
+                addedSnapshots, addedLiveById, lock, controlPlane, workspacePath, memoryDir);
+        synchronized (lock) {
+            if (this.lastConsolidationSummary != null) {
+                this.lastConsolidationSummary.put("autoPromotedProposalsCount", Integer.valueOf(gateStats.autoPromotedCount));
+                this.lastConsolidationSummary.put("gateBlockedProposalsCount", Integer.valueOf(gateStats.blockedCount));
+            }
         }
 
         // 5. Project MEMORY.md index, consolidate dual-scope categorized memories & generate Morning Brief
@@ -436,76 +443,19 @@ final class HarnessDreamEngine {
     }
 
     Map<String, Object> adoptProposal(String proposalId, HarnessActor actor) {
-        String id = trimToNull(proposalId);
-        if (id == null) {
-            throw new IllegalArgumentException("proposalId is required");
-        }
-        HarnessActor effectiveActor = actor == null ? HarnessActor.human("owner") : actor;
-        if (effectiveActor.isAgent()) {
-            throw new IllegalArgumentException("Adopting a Dream proposal requires a non-Agent owner.");
-        }
-        Map<String, Object> target = null;
-        synchronized (lock) {
-            for (Map<String, Object> p : proposals) {
-                if (id.equals(p.get("proposalId"))) {
-                    target = p;
-                    break;
-                }
-            }
-        }
-        if (target == null) {
-            throw new IllegalArgumentException("Dream proposal not found: " + id);
-        }
-        String tier = String.valueOf(target.get("tier"));
-        if ("L1_HARNESS_RULE".equals(tier)) {
-            HarnessCommandGateway gw = controlPlane.getGateway();
-            DecisionRecord dec = gw.proposeDecision(HarnessDecisionSpec.builder()
-                    .scopeKey(controlPlane.getScopeKey())
-                    .question("Adopt Dream L1 Rule: " + target.get("title"))
-                    .chosenOption("Promote learned rule")
-                    .rationale(String.valueOf(target.get("rationale")))
-                    .build(), effectiveActor);
-            gw.resolveDecision(dec.getDecisionId(), DecisionStatus.ACCEPTED,
-                    "Adopted from Dream proposal " + id, effectiveActor);
-            RuleKind rk = RuleKind.valueOf(String.valueOf(target.get("ruleKind")));
-            HarnessRule rule = gw.promoteLesson(dec.getDecisionId(), HarnessRuleSpec.builder()
-                    .kind(rk)
-                    .payload(String.valueOf(target.get("rulePayload")))
-                    .preset(target.get("preset") == null ? null : String.valueOf(target.get("preset")))
-                    .build(), effectiveActor);
-            synchronized (lock) {
-                target.put("status", "PROMOTED");
-                target.put("promotedRuleId", rule.getRuleId());
-                target.put("decisionId", dec.getDecisionId());
-                target.put("resolvedAtEpochMs", Long.valueOf(System.currentTimeMillis()));
-            }
-        } else {
-            // L2 Skill patch -> persist under .ai4j/memory/skill-patch-<name>.md
-            String skillName = trimToNull(String.valueOf(target.get("skillName")));
-            if (skillName == null) skillName = id;
-            String safeName = skillName.replaceAll("[^a-zA-Z0-9._-]+", "-");
-            Path patchFile = memoryDir.resolve("skill-patch-" + safeName + ".md");
-            try {
-                Files.createDirectories(memoryDir);
-                Files.write(patchFile, String.valueOf(target.get("markdownContent")).getBytes(StandardCharsets.UTF_8));
-            } catch (IOException ex) {
-                throw new IllegalStateException("Failed to write skill patch file: " + ex.getMessage(), ex);
-            }
-            synchronized (lock) {
-                target.put("status", "PROMOTED");
-                target.put("patchPath", workspacePath.relativize(patchFile).toString().replace('\\', '/'));
-                target.put("resolvedAtEpochMs", Long.valueOf(System.currentTimeMillis()));
-            }
-        }
-        projectMemoryMarkdown(Instant.now());
-        synchronized (lock) {
-            if (latestMorningBrief != null) {
-                refreshBriefProposalsLocked();
-            }
-            saveStateLocked();
-        }
-        controlPlane.notifyExternalStateChanged();
-        return Collections.<String, Object>singletonMap("proposal", new LinkedHashMap<String, Object>(target));
+        return adoptProposal(proposalId, actor, false);
+    }
+
+    Map<String, Object> adoptProposal(String proposalId, HarnessActor actor, boolean bypassGate) {
+        return HarnessDreamProposalSupport.adoptProposal(
+                proposalId, actor, bypassGate, proposals, lock, controlPlane, workspacePath, memoryDir,
+                () -> {
+                    if (latestMorningBrief != null) {
+                        refreshBriefProposalsLocked();
+                    }
+                    saveStateLocked();
+                },
+                () -> projectMemoryMarkdown(Instant.now()));
     }
 
     Map<String, Object> dismissProposal(String proposalId) {
