@@ -81,10 +81,14 @@ javadoc-ai4j.log
 harness/
 /harness.pre-migration-*/
 
-# The ai4j-harness module uses a package named "harness"; keep its source
+# The ai4j-harness and ai4j-harness-hub modules use a package named "harness"; keep their source
 # and tests trackable even though the private HA ledger is also named harness.
 !/ai4j-harness/src/main/java/io/github/lnyocly/ai4j/harness/
 !/ai4j-harness/src/main/java/io/github/lnyocly/ai4j/harness/**
 !/ai4j-harness/src/test/java/io/github/lnyocly/ai4j/harness/
 !/ai4j-harness/src/test/java/io/github/lnyocly/ai4j/harness/**
+!/ai4j-harness-hub/src/main/java/io/github/lnyocly/ai4j/harness/
+!/ai4j-harness-hub/src/main/java/io/github/lnyocly/ai4j/harness/**
+!/ai4j-harness-hub/src/test/java/io/github/lnyocly/ai4j/harness/
+!/ai4j-harness-hub/src/test/java/io/github/lnyocly/ai4j/harness/**
 /.harness/

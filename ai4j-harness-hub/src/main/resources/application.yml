@@ -1,0 +1,91 @@
+spring:
+  application:
+    name: ai4j-harness-hub
+  # Automatically enables JDK 21+ Virtual Threads on Spring Boot 3.2+/4.x; safely ignored on Boot 2.x
+  threads:
+    virtual:
+      enabled: true
+  # Static UI serving is explicitly controlled by HarnessHubWebUiConfiguration (honors --no-ui)
+  web:
+    resources:
+      add-mappings: false
+
+server:
+  port: ${AI4J_HARNESS_HUB_PORT:8080}
+
+ai4j:
+  harness:
+    enabled: true
+    mode: ${AI4J_HARNESS_MODE:center}
+    harness-id: ${AI4J_HARNESS_ID:default}
+    default-tenant-id: ${AI4J_HARNESS_DEFAULT_TENANT_ID:default}
+    multi-tenant: ${AI4J_HARNESS_MULTI_TENANT:false}
+    auto-initialize-schema: ${AI4J_HARNESS_AUTO_INITIALIZE_SCHEMA:true}
+    web:
+      enabled: true
+      base-path: ${AI4J_HARNESS_WEB_BASE_PATH:/api/harness}
+    blob:
+      enabled: true
+      type: ${AI4J_HARNESS_BLOB_TYPE:local}
+      local-dir: ${AI4J_HARNESS_BLOB_LOCAL_DIR:${ai4j.harness.hub.data-dir}/blobs}
+      endpoint: ${AI4J_HARNESS_BLOB_ENDPOINT:}
+      bucket: ${AI4J_HARNESS_BLOB_BUCKET:}
+      region: ${AI4J_HARNESS_BLOB_REGION:us-east-1}
+      access-key: ${AI4J_HARNESS_BLOB_ACCESS_KEY:}
+      secret-key: ${AI4J_HARNESS_BLOB_SECRET_KEY:}
+      path-style-access: ${AI4J_HARNESS_BLOB_PATH_STYLE:true}
+    redis:
+      enabled: ${AI4J_HARNESS_REDIS_ENABLED:false}
+      host: ${AI4J_HARNESS_REDIS_HOST:127.0.0.1}
+      port: ${AI4J_HARNESS_REDIS_PORT:6379}
+      password: ${AI4J_HARNESS_REDIS_PASSWORD:}
+      database: ${AI4J_HARNESS_REDIS_DATABASE:0}
+      ssl: ${AI4J_HARNESS_REDIS_SSL:false}
+    hub:
+      data-dir: ${AI4J_HARNESS_HUB_DATA_DIR:${user.home}/.ai4j/harness-hub}
+      db:
+        url: ${AI4J_HARNESS_DB_URL:}
+        username: ${AI4J_HARNESS_DB_USERNAME:}
+        password: ${AI4J_HARNESS_DB_PASSWORD:}
+        max-pool-size: ${AI4J_HARNESS_DB_MAX_POOL_SIZE:16}
+        min-idle: ${AI4J_HARNESS_DB_MIN_IDLE:2}
+        connection-timeout-ms: ${AI4J_HARNESS_DB_CONNECTION_TIMEOUT_MS:10000}
+      auth:
+        local-enabled: ${AI4J_HARNESS_HUB_LOCAL_AUTH_ENABLED:true}
+        static-token: ${AI4J_HARNESS_HUB_LOCAL_TOKEN:}
+        owner-principal-id: ${AI4J_HARNESS_HUB_OWNER_ID:local-owner}
+        owner-display-name: ${AI4J_HARNESS_HUB_OWNER_NAME:Local Owner}
+      ui:
+        enabled: ${AI4J_HARNESS_HUB_UI_ENABLED:true}
+        static-dir: ${AI4J_HARNESS_HUB_UI_DIR:}
+      public-board:
+        enabled: ${AI4J_HARNESS_PUBLIC_BOARD_ENABLED:false}
+        tenant-id: ${AI4J_HARNESS_PUBLIC_BOARD_TENANT_ID:default}
+        title: ${AI4J_HARNESS_PUBLIC_BOARD_TITLE:AI4J Harness Public Board}
+        max-items: ${AI4J_HARNESS_PUBLIC_BOARD_MAX_ITEMS:100}
+      migrate:
+        enabled: false
+        from-h2: ""
+        to-pg: ""
+        h2-user: sa
+        h2-password: ""
+        pg-user: ${AI4J_HARNESS_DB_USERNAME:postgres}
+        pg-password: ${AI4J_HARNESS_DB_PASSWORD:}
+        dry-run: false
+        auto-initialize-target-schema: true
+
+management:
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      show-details: never
+  health:
+    livenessstate:
+      enabled: true
+    readinessstate:
+      enabled: true
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
