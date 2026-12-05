@@ -98,6 +98,9 @@ public class AcpToolApprovalDecorator implements ToolExecutorDecorator {
     }
 
     private boolean requiresApproval(ApprovalMode currentMode, String toolName, AgentToolCall call) {
+        if ("todo_write".equals(toolName)) {
+            return false;
+        }
         if (currentMode == ApprovalMode.AUTO) {
             return false;
         }

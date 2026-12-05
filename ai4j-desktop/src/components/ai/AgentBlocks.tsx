@@ -25,8 +25,10 @@ import { useMemo, useState } from "react"
 import { MarkdownRenderer } from "@/components/ai/MarkdownRenderer"
 import { PierreDiffSurface } from "@/components/ai/PierreCodeViewer"
 import { Shimmer } from "@/components/ai/Shimmer"
+import { TodoToolCard } from "@/components/ai/TodoToolCard"
 import { WebSearchToolCard } from "@/components/ai/WebSearchToolCard"
 import { parseFileRef, WorkspaceFileIcon } from "@/components/ui/file-icon"
+import { isTodoToolVerb } from "@/lib/todoHelpers"
 import { cn, formatDuration } from "@/lib/utils"
 import { isWebToolVerb } from "@/lib/webSearchParser"
 import type { ChatToolCall } from "@/types"
@@ -44,10 +46,7 @@ export interface ParsedContextBlock {
   supersedes: boolean
 }
 
-/**
- * Extracts `<context source="...">...</context>` system injections from raw user messages
- * so they render as quiet collapsible ContextInjectionBlocks instead of polluting user bubbles.
- */
+/** Extracts `<context source="...">...</context>` blocks so they render as quiet collapsible panels. */
 export function splitContextInjections(rawText: string): {
   contexts: ParsedContextBlock[]
   cleanText: string
@@ -659,7 +658,7 @@ export function ToolCallCard({
 
   const isError = tool.status === "error"
   if (isWebToolVerb(tool.verb)) return <WebSearchToolCard tool={tool} processMode={processMode} />
-
+  if (isTodoToolVerb(tool.verb)) return <TodoToolCard tool={tool} processMode={processMode} />
   return (
     <div className="my-0.5">
       <div
