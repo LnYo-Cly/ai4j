@@ -57,6 +57,7 @@ export interface RagEmbeddingModelConfig {
   apiKeyRef: string
   apiKey: string
   dimensions: number | null
+  reuseProviderProfile?: string
 }
 
 export interface RagRerankerModelConfig {
@@ -71,6 +72,7 @@ export interface RagRerankerModelConfig {
 export interface RagModelsSettings {
   embedding: RagEmbeddingModelConfig
   reranker: RagRerankerModelConfig
+  wikiCompilerModel?: string
 }
 
 export interface RemoteDatasetConfig {
@@ -95,6 +97,16 @@ export interface DatasetView {
   autoSync: boolean
   readOnly: boolean
   reindexRequired: boolean
+  obsidianVault?: boolean
+  wikiMirrorDir?: string | null
+  autoCompileWikiOnSync?: boolean
+  autoMountWorkspace?: boolean
+  totalChars?: number
+  hasWiki?: boolean
+  wikiRevision?: number
+  wikiPageCount?: number
+  recommendedStrategy?: string | null
+  starterQuestions?: string[]
   dirtyCount: number
   documentCount: number
   chunkCount: number
@@ -120,6 +132,9 @@ export interface CreateDatasetInput {
   manifestRelativePath?: string
   persistToManifest?: boolean
   autoSync?: boolean
+  wikiMirrorDir?: string
+  autoCompileWikiOnSync?: boolean
+  autoMountWorkspace?: boolean
   readOnly?: boolean
   remote?: RemoteDatasetConfig
   remoteBearerToken?: string
@@ -134,6 +149,9 @@ export interface UpdateDatasetInput {
   manifestRelativePath?: string
   persistToManifest?: boolean
   autoSync?: boolean
+  wikiMirrorDir?: string | null
+  autoCompileWikiOnSync?: boolean
+  autoMountWorkspace?: boolean
   readOnly?: boolean
   remote?: RemoteDatasetConfig
   remoteBearerToken?: string

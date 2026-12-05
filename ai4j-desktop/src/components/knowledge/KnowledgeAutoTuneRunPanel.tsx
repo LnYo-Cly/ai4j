@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   FlaskConical,
+  HeartPulse,
   Loader2,
   Play,
   Square,
@@ -32,6 +33,7 @@ export interface KnowledgeAutoTuneRunPanelProps {
   onChangeUseLlmJudge: (v: boolean) => void
   onChangeAutoGenerateEvalIfEmpty: (v: boolean) => void
   onStart: () => void
+  onOneClickHealthCheck?: () => void
   onCancel: () => void
 }
 
@@ -51,6 +53,7 @@ export function KnowledgeAutoTuneRunPanel({
   onChangeUseLlmJudge,
   onChangeAutoGenerateEvalIfEmpty,
   onStart,
+  onOneClickHealthCheck,
   onCancel,
 }: KnowledgeAutoTuneRunPanelProps) {
   const { t } = useTranslation()
@@ -58,6 +61,35 @@ export function KnowledgeAutoTuneRunPanel({
 
   return (
     <div className="space-y-3.5" data-testid="kb-autotune-run-panel">
+      {/* V3 1-Click Health Check & Optimize Shortcut */}
+      <div className="rounded-xl border border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] p-3 space-y-2">
+        <div className="flex items-center gap-1.5 text-[12px] font-semibold text-[var(--ai4j-text-primary)]">
+          <HeartPulse className="h-4 w-4 shrink-0 text-[var(--ai4j-accent)]" />
+          <span>{t("knowledgeV3.autoTune.healthCheckTitle")}</span>
+        </div>
+        <p className="text-[11px] leading-relaxed text-[var(--ai4j-text-secondary)]">
+          {t("knowledgeV3.autoTune.healthCheckDesc")}
+        </p>
+        <Button
+          variant="primary"
+          size="sm"
+          className="w-full"
+          disabled={running}
+          data-testid="kb-health-check-btn"
+          onClick={() => (onOneClickHealthCheck ? onOneClickHealthCheck() : onStart())}
+        >
+          {running ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <HeartPulse className="h-3.5 w-3.5" />
+          )}
+          <span>
+            {running
+              ? t("knowledgeV3.autoTune.healthCheckRunning")
+              : t("knowledgeV3.autoTune.healthCheckBtn")}
+          </span>
+        </Button>
+      </div>
       <div className="space-y-2">
         <div className="text-[11.5px] font-semibold text-[var(--ai4j-text-secondary)]">
           {t("knowledgeV2.autoTune.run.modeHeading")}

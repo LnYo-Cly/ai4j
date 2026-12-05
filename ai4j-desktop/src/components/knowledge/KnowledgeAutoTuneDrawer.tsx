@@ -195,8 +195,17 @@ export function KnowledgeAutoTuneDrawer({
     )
   }
 
-  const handleStartAutoTune = async () => {
+  const handleStartAutoTune = async (overrides?: {
+    mode?: TuneMode
+    autoGenerateEvalIfEmpty?: boolean
+  }) => {
     if (!tunable || running) return
+    const effectiveMode = overrides?.mode ?? mode
+    const effectiveAutoGen = overrides?.autoGenerateEvalIfEmpty ?? autoGenerateEvalIfEmpty
+    if (overrides?.mode) setMode(overrides.mode)
+    if (overrides?.autoGenerateEvalIfEmpty !== undefined) {
+      setAutoGenerateEvalIfEmpty(overrides.autoGenerateEvalIfEmpty)
+    }
     const targetId = dataset.id
     const runHandle = guardRef.current.beginRun(targetId)
     setRunning(true)
@@ -209,9 +218,9 @@ export function KnowledgeAutoTuneDrawer({
       const outcome = await kbV2Client.runAutoTuneStream(
         targetId,
         {
-          mode,
+          mode: effectiveMode,
           useLlmJudge,
-          autoGenerateEvalIfEmpty,
+          autoGenerateEvalIfEmpty: effectiveAutoGen,
           locale: i18n.language,
         },
         (ev) => {
@@ -378,6 +387,12 @@ export function KnowledgeAutoTuneDrawer({
                 onChangeUseLlmJudge={setUseLlmJudge}
                 onChangeAutoGenerateEvalIfEmpty={setAutoGenerateEvalIfEmpty}
                 onStart={() => void handleStartAutoTune()}
+                onOneClickHealthCheck={() =>
+                  void handleStartAutoTune({
+                    mode: "FAST_RETRIEVAL",
+                    autoGenerateEvalIfEmpty: true,
+                  })
+                }
                 onCancel={() => void handleCancelAutoTune()}
               />
             )}

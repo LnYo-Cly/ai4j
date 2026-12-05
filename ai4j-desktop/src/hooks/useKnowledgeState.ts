@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import type { DesktopDaemonClient } from "@/api/client"
 import { createKnowledgeClient } from "@/api/knowledgeClient"
 import { createKnowledgeV2Client } from "@/api/knowledgeV2Client"
+import { createKnowledgeV3Client } from "@/api/knowledgeV3Client"
 import {
   applyKnowledgeCitationsEvent,
   applyTurnFinished,
@@ -40,6 +41,7 @@ export function useKnowledgeState({
 }) {
   const kbClient = useMemo(() => createKnowledgeClient(client), [client])
   const kbV2Client = useMemo(() => createKnowledgeV2Client(client), [client])
+  const kbV3Client = useMemo(() => createKnowledgeV3Client(client), [client])
   const [datasets, setDatasets] = useState<DatasetView[]>([])
   const [loading, setLoading] = useState(false)
   const [sessionMount, setSessionMount] = useState<SessionMountConfig>(EMPTY_MOUNT)
@@ -174,6 +176,7 @@ export function useKnowledgeState({
   return {
     kbClient,
     kbV2Client,
+    kbV3Client,
     datasets,
     loading,
     sessionMount,

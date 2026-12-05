@@ -160,13 +160,29 @@ export function KnowledgeMcpBody({
                 {config.endpointUrl}
               </div>
             </div>
-            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--ai4j-surface-2)] px-2.5 py-1 text-[10.5px] font-semibold text-[var(--ai4j-success)]">
+            <span
+              data-testid="kb-mcp-readonly-badge"
+              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--ai4j-surface-2)] px-2.5 py-1 text-[10.5px] font-semibold text-[var(--ai4j-success)]"
+            >
               <ShieldCheck className="h-3.5 w-3.5" />
-              {t("knowledgeV2.mcp.readOnlyBadge")}
+              {t("knowledgeV3.mcp.readOnlyBadgeDynamic", { count: config.tools.length })}
             </span>
           </div>
 
-          {/* 4 Read-Only Tools Grid */}
+          {/* KV-Cache-Safe Notice (V3 7-tool Read-Only MCP) */}
+          <div
+            data-testid="kb-mcp-kv-cache-note"
+            className="rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-2 text-[11px] space-y-0.5"
+          >
+            <div className="font-semibold text-[var(--ai4j-text-primary)]">
+              {t("knowledgeV3.mcp.kvCacheSafeTitle")}
+            </div>
+            <p className="leading-relaxed text-[var(--ai4j-text-muted)]">
+              {t("knowledgeV3.mcp.kvCacheSafeDesc")}
+            </p>
+          </div>
+
+          {/* Read-Only Tools Grid (dynamically renders all exposed tools from /mcp/config) */}
           <div className="space-y-1.5" data-testid="kb-mcp-tools">
             <div className="text-[11.5px] font-semibold text-[var(--ai4j-text-secondary)]">
               {t("knowledgeV2.mcp.toolsHeading")}

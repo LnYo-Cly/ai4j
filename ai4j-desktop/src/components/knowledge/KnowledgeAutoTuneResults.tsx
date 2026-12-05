@@ -16,6 +16,7 @@ import {
   formatSignedRatioDelta,
   resolveAutoTuneApplyPlan,
 } from "@/lib/knowledgeV2Utils"
+import { buildPlainHealthCheckSummary } from "@/lib/knowledgeV3Utils"
 import { cn } from "@/lib/utils"
 import type { DatasetView } from "@/types/knowledge"
 import type { AutoTuneReport, VariantOutcome } from "@/types/knowledgeV2"
@@ -97,9 +98,24 @@ export function KnowledgeAutoTuneResults({
   const summaryText = isEn
     ? report.summaryEn || report.summaryZh
     : report.summaryZh || report.summaryEn
+  const plainSummary = buildPlainHealthCheckSummary(report, i18n.language)
 
   return (
     <div className="space-y-3.5" data-testid="kb-autotune-results">
+      {/* V3 Plain-Language Health Check Summary */}
+      {plainSummary && (
+        <div
+          data-testid="kb-autotune-plain-summary"
+          className="rounded-xl border border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] px-3 py-2.5 space-y-1"
+        >
+          <div className="text-[11px] font-semibold text-[var(--ai4j-accent)]">
+            {t("knowledgeV3.autoTune.plainSummaryTitle")}
+          </div>
+          <p className="text-[11.5px] leading-relaxed text-[var(--ai4j-text-primary)]">
+            {plainSummary}
+          </p>
+        </div>
+      )}
       {/* Summary Header Card */}
       <div className="rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] p-3 space-y-1.5">
         <div className="flex flex-wrap items-center justify-between gap-1.5">
