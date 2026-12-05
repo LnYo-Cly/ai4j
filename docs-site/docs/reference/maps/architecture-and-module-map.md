@@ -38,6 +38,7 @@ ai4j-sdk
 ├─ Web、Spring Boot 与可视化工作流
 │  ├─ ai4j-web                  # 轻量非阻塞 SSE（AguiSseCodec、OpenAiSseCodec、AiWebStreams）
 │  ├─ ai4j-spring-boot-starter  # Spring Boot 2/3/4 单包双栈自动配置、Web SSE 与 /actuator/ai4j
+│  ├─ ai4j-harness-hub          # 官方独立纯中心控制面（零本地执行边界、H2/PG FORCE RLS 双模迁移、内置 Web GUI、Actuator/Prometheus）
 │  ├─ ai4j-flowgram-spring-boot-starter
 │  ├─ ai4j-flowgram-demo
 │  └─ ai4j-bom                  # 多模块版本对齐 BOM

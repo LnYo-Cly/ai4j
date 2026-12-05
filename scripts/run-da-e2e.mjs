@@ -2,20 +2,23 @@
 /**
  * Cross-platform (Windows & Linux Ubuntu CI) `do-anything` (`da`) cross-layer E2E runner.
  *
- * Orchestrates:
- *   1. `da --version` & `da update --check` preflight (records exact version; warns without failing on updates)
- *   2. `da lint e2e/da/cases` static schema/locator/secret validation
- *   3. Builds or reuses `ai4j-desktop/dist`, launches the SQLite-backed Harness Center E2E server on `127.0.0.1:0`
- *      (unless `AI4J_DA_CENTER_URL` and `AI4J_DA_DB_URL` are provided to target a live Spring Boot + PG Center)
- *   4. Waits for `/api/auth/methods` readiness via HTTP polling (zero blind sleep)
- *   5. Runs `da run e2e/da/cases --output json --record <tmp> --bundle-dir <tmp> --trace-steps`
- *      with credentials injected strictly via `${env:...}`
- *   6. Optional failure HTML report & bundle export (`--failure-artifact-dir <dir>`) for CI upload on failure
- *   7. Guaranteed process & temp-directory cleanup in `finally` (zero `.da/` or evidence residue in git)
+ * Modes:
+ *   1. Default (`--mode sqlite`):
+ *      Zero-dependency SQLite Harness Center E2E server + compiled `ai4j-desktop/dist`
+ *      running `01-center-auth-and-ledger.yaml` & `02-center-governance-and-db.yaml` (< 1 min PR gate).
+ *   2. Real Hub + PostgreSQL (`--mode hub`):
+ *      Starts the real executable `ai4j-harness-hub` Fat JAR (hosting real `ai4j-desktop/dist`)
+ *      connected to a real PostgreSQL 15/17 database with non-superuser `NOBYPASSRLS` role
+ *      enforcing `FORCE ROW LEVEL SECURITY` (via local `AI4J_TEST_PG_BIN` ephemeral cluster
+ *      or external `AI4J_TEST_PG_URL` service container) and runs `03-hub-real-pg-e2e.yaml`.
+ *   3. External Center override (`AI4J_DA_CENTER_URL` + `AI4J_DA_DB_URL`):
+ *      Targets an already-running Harness Center + SQLite/PostgreSQL database directly.
  *
  * Usage:
  *   node scripts/run-da-e2e.mjs
  *   node scripts/run-da-e2e.mjs --skip-build
+ *   node scripts/run-da-e2e.mjs --mode hub
+ *   node scripts/run-da-e2e.mjs --mode hub --skip-build --hub-jar ai4j-harness-hub/target/ai4j-harness-hub-2.8.2-SNAPSHOT-exec.jar
  *   node scripts/run-da-e2e.mjs --failure-artifact-dir /tmp/da-failure-artifacts
  */
 
@@ -25,32 +28,69 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
+import {
+  ensureHubFatJar,
+  provisionPostgres,
+  startRealHubProcess,
+} from "../e2e/da/server/hub-pg-harness.mjs"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(__dirname, "..")
 const DESKTOP_DIR = path.join(REPO_ROOT, "ai4j-desktop")
 const DIST_INDEX = path.join(DESKTOP_DIR, "dist", "index.html")
 const CASES_DIR = path.join(REPO_ROOT, "e2e", "da", "cases")
+const HUB_CASE_FILE = path.join(CASES_DIR, "03-hub-real-pg-e2e.yaml")
 const SERVER_SCRIPT = path.join(REPO_ROOT, "e2e", "da", "server", "center-e2e-server.mjs")
+
+function resolveDefaultSqliteCases() {
+  if (!fs.existsSync(CASES_DIR)) return [CASES_DIR]
+  const files = fs
+    .readdirSync(CASES_DIR)
+    .filter((name) => /\.ya?ml$/i.test(name) && !/hub-real-pg/i.test(name))
+    .sort()
+    .map((name) => path.join(CASES_DIR, name))
+  return files.length > 0 ? files : [CASES_DIR]
+}
 
 export function parseArgs(argv) {
   const opts = {
+    mode: "sqlite",
     skipBuild: false,
+    skipHubBuild: false,
+    hubJar: "",
     failureArtifactDir: "",
-    casesPath: CASES_DIR,
+    casesPaths: [],
+    explicitCases: false,
     repeat: 1,
   }
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]
-    if (arg === "--skip-build") {
+    if (arg === "--mode" && argv[i + 1]) {
+      opts.mode = String(argv[++i]).trim().toLowerCase()
+    } else if (arg.startsWith("--mode=")) {
+      opts.mode = arg.slice("--mode=".length).trim().toLowerCase()
+    } else if (arg === "--skip-build") {
       opts.skipBuild = true
+    } else if (arg === "--skip-hub-build") {
+      opts.skipHubBuild = true
+    } else if (arg === "--hub-jar" && argv[i + 1]) {
+      opts.hubJar = path.resolve(argv[++i])
+    } else if (arg.startsWith("--hub-jar=")) {
+      opts.hubJar = path.resolve(arg.slice("--hub-jar=".length))
     } else if (arg === "--failure-artifact-dir" && argv[i + 1]) {
       opts.failureArtifactDir = path.resolve(argv[++i])
     } else if (arg === "--cases" && argv[i + 1]) {
-      opts.casesPath = path.resolve(argv[++i])
+      opts.casesPaths.push(path.resolve(argv[++i]))
+      opts.explicitCases = true
     } else if (arg === "--repeat" && argv[i + 1]) {
       opts.repeat = Math.max(1, Number(argv[++i]) || 1)
     }
+  }
+  if (opts.mode !== "sqlite" && opts.mode !== "hub") {
+    throw new Error(`Unsupported --mode '${opts.mode}'. Expected 'sqlite' or 'hub'.`)
+  }
+  if (opts.casesPaths.length === 0) {
+    opts.casesPaths = opts.mode === "hub" ? [HUB_CASE_FILE] : resolveDefaultSqliteCases()
   }
   return opts
 }
@@ -107,21 +147,22 @@ function resolveBunBinary() {
 }
 
 function nodeSupportsBuiltinSqlite() {
-  const probe = spawnSync(process.execPath, ["-e", "import('node:sqlite').then(() => process.exit(0)).catch(() => process.exit(1))"], {
-    encoding: "utf8",
-  })
+  const probe = spawnSync(
+    process.execPath,
+    ["-e", "import('node:sqlite').then(() => process.exit(0)).catch(() => process.exit(1))"],
+    { encoding: "utf8" },
+  )
   return probe.status === 0
 }
 
 function runSyncChecked(bin, args, options = {}) {
-  const res = spawnSync(bin, args, {
+  return spawnSync(bin, args, {
     cwd: options.cwd || REPO_ROOT,
     env: options.env || process.env,
     encoding: "utf8",
     maxBuffer: 32 * 1024 * 1024,
     timeout: options.timeoutMs || undefined,
   })
-  return res
 }
 
 function ensureDesktopDist(skipBuild) {
@@ -360,10 +401,11 @@ function summarizeParsedReport(parsedReport, exitCode, wallMs) {
 
 function runDaSuitePass({
   daBin,
-  casesPath,
+  casesPaths,
   baseUrl,
-  dbUrl,
+  dbUrl = "",
   tenantId,
+  filterArgs = [],
   recordDir,
   bundleDir,
   daEnv,
@@ -373,15 +415,16 @@ function runDaSuitePass({
   label = "",
 }) {
   const prefix = label ? `[da-e2e] [${label}]` : "[da-e2e]"
-  const commonVars = [
-    "--var", `base=${baseUrl}`,
-    "--var", `db_url=${dbUrl}`,
-    "--var", `tenant_id=${tenantId}`,
-  ]
+  const targetList = Array.isArray(casesPaths) ? casesPaths : [casesPaths]
+  const displayTargets = targetList.map((p) => path.relative(REPO_ROOT, p)).join(", ")
+  const commonVars = ["--var", `base=${baseUrl}`, "--var", `tenant_id=${tenantId}`]
+  if (dbUrl) {
+    commonVars.push("--var", `db_url=${dbUrl}`)
+  }
 
   if (runLint) {
-    console.log(`${prefix} Running da lint on ${path.relative(REPO_ROOT, casesPath)}...`)
-    const lintRes = runSyncChecked(daBin, ["lint", casesPath, ...commonVars], { env: daEnv })
+    console.log(`${prefix} Running da lint on ${displayTargets}...`)
+    const lintRes = runSyncChecked(daBin, ["lint", ...targetList, ...filterArgs, ...commonVars], { env: daEnv })
     if (lintRes.stdout) process.stdout.write(lintRes.stdout)
     if (lintRes.stderr) process.stderr.write(lintRes.stderr)
     if (lintRes.status !== 0) {
@@ -394,10 +437,14 @@ function runDaSuitePass({
 
   const runArgs = [
     "run",
-    casesPath,
-    "--output", "json",
-    "--record", recordDir,
-    "--bundle-dir", bundleDir,
+    ...targetList,
+    ...filterArgs,
+    "--output",
+    "json",
+    "--record",
+    recordDir,
+    "--bundle-dir",
+    bundleDir,
     "--trace-steps",
     ...commonVars,
   ]
@@ -444,6 +491,166 @@ function runDaSuitePass({
   }
 }
 
+function printSummary({ mode, daVersion, repeat, exitCode, totalWallMs, iterationSummaries }) {
+  if (repeat === 1 && iterationSummaries.length === 1) {
+    const only = iterationSummaries[0]
+    console.log(
+      JSON.stringify(
+        {
+          mode,
+          daVersion,
+          repeat: 1,
+          exitCode: only.exitCode,
+          wallMs: only.wallMs,
+          casesTotal: only.casesTotal,
+          casesPassed: only.casesPassed,
+          totalSteps: only.totalSteps,
+          cases: only.cases,
+        },
+        null,
+        2,
+      ),
+    )
+    return
+  }
+  const iterationsPassed = iterationSummaries.filter((it) => it.exitCode === 0).length
+  const casesTotal = iterationSummaries.reduce((sum, it) => sum + it.casesTotal, 0)
+  const casesPassed = iterationSummaries.reduce((sum, it) => sum + it.casesPassed, 0)
+  const totalSteps = iterationSummaries.reduce((sum, it) => sum + it.totalSteps, 0)
+  console.log(
+    JSON.stringify(
+      {
+        mode,
+        daVersion,
+        repeat,
+        iterationsCompleted: iterationSummaries.length,
+        iterationsPassed,
+        exitCode,
+        wallMs: totalWallMs,
+        casesTotal,
+        casesPassed,
+        totalSteps,
+        iterations: iterationSummaries,
+      },
+      null,
+      2,
+    ),
+  )
+}
+
+async function runRealHubMode({ opts, daBin, daVersion, tmpRoot }) {
+  ensureDesktopDist(opts.skipBuild)
+  const hubJar = ensureHubFatJar({
+    repoRoot: REPO_ROOT,
+    explicitJar: opts.hubJar,
+    skipBuild: opts.skipHubBuild,
+  })
+
+  const tenantId = process.env.AI4J_DA_TENANT_ID || "tenant-hub-e2e"
+  const staticToken =
+    process.env.AI4J_HUB_LOCAL_TOKEN || `hub-e2e-tok-${crypto.randomBytes(12).toString("hex")}`
+  const distDir = path.join(DESKTOP_DIR, "dist")
+
+  const iterationSummaries = []
+  let totalWallMs = 0
+  let exitCode = 0
+
+  for (let iter = 1; iter <= opts.repeat; iter++) {
+    const iterLabel = opts.repeat > 1 ? `hub iter ${iter}/${opts.repeat}` : "hub"
+    const iterRoot = path.join(tmpRoot, `hub-iter-${iter}`)
+    const hubDataDir = path.join(iterRoot, "hub-data")
+    const iterRecordDir = path.join(iterRoot, "evidence")
+    const iterBundleDir = path.join(iterRoot, "bundles")
+    const iterFailureDir = opts.failureArtifactDir
+      ? opts.repeat > 1
+        ? path.join(opts.failureArtifactDir, `iter-${iter}`)
+        : opts.failureArtifactDir
+      : ""
+    fs.mkdirSync(iterRoot, { recursive: true })
+
+    let pgHandle = null
+    let hubHandle = null
+    try {
+      pgHandle = await provisionPostgres({ tmpRoot: iterRoot, tenantId })
+      hubHandle = await startRealHubProcess({
+        jarPath: hubJar,
+        dataDir: hubDataDir,
+        distDir,
+        tenantId,
+        jdbcUrl: pgHandle.jdbcUrl,
+        dbUser: pgHandle.appRole,
+        dbPassword: pgHandle.appPassword,
+        staticToken,
+        stopChildProcess,
+      })
+
+      console.log(
+        `[da-e2e] [${iterLabel}] Real ai4j-harness-hub ready at ${hubHandle.url} (pg=${pgHandle.mode}, schema=${pgHandle.schema})`,
+      )
+
+      const daEnv = {
+        ...process.env,
+        AI4J_HUB_LOCAL_TOKEN: staticToken,
+        AI4J_DA_PG_DB_URL: pgHandle.roPgUrl,
+        AI4J_DA_PG_UNBOUND_URL: pgHandle.unboundAppPgUrl,
+      }
+
+      const pass = runDaSuitePass({
+        daBin,
+        casesPaths: opts.casesPaths,
+        baseUrl: hubHandle.url,
+        tenantId,
+        recordDir: iterRecordDir,
+        bundleDir: iterBundleDir,
+        daEnv,
+        runLint: iter === 1,
+        forwardRepeat: 1,
+        failureArtifactDir: iterFailureDir,
+        label: iterLabel,
+      })
+
+      totalWallMs += pass.wallMs
+      exitCode = pass.exitCode
+      if (exitCode !== 0 && iterFailureDir && hubHandle) {
+        fs.mkdirSync(iterFailureDir, { recursive: true })
+        fs.writeFileSync(path.join(iterFailureDir, "hub-tail.log"), hubHandle.getLogTail(), "utf8")
+      }
+
+      iterationSummaries.push({
+        iteration: iter,
+        ...(pass.summary || {
+          exitCode: pass.exitCode,
+          wallMs: pass.wallMs,
+          casesTotal: 0,
+          casesPassed: 0,
+          totalSteps: 0,
+          cases: [],
+        }),
+      })
+      if (exitCode !== 0) {
+        break
+      }
+    } finally {
+      if (hubHandle) {
+        await hubHandle.stop()
+      }
+      if (pgHandle) {
+        await pgHandle.cleanup()
+      }
+    }
+  }
+
+  printSummary({
+    mode: "hub",
+    daVersion,
+    repeat: opts.repeat,
+    exitCode,
+    totalWallMs,
+    iterationSummaries,
+  })
+  return exitCode
+}
+
 async function main() {
   const opts = parseArgs(process.argv.slice(2))
   const daBin = resolveDaBinary()
@@ -462,162 +669,136 @@ async function main() {
     `[da-e2e] da update --check (exit ${updRes.status ?? "timeout"}): ${updateOutput || "(timed out / offline)"}`,
   )
 
-  // Ephemeral credentials injected ONLY through process env for `${env:...}` redaction
-  const tenantId = process.env.AI4J_DA_TENANT_ID || "tenant-e2e"
-  const loginUser = process.env.AI4J_DA_LOGIN_USER || "e2e-operator"
-  const loginPassword = process.env.AI4J_DA_LOGIN_PASSWORD || `e2e-pw-${crypto.randomBytes(8).toString("hex")}`
-  const daEnv = {
-    ...process.env,
-    AI4J_DA_LOGIN_USER: loginUser,
-    AI4J_DA_LOGIN_PASSWORD: loginPassword,
-  }
-
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ai4j-da-e2e-"))
   let exitCode = 1
 
   try {
-    const externalBaseUrl = (process.env.AI4J_DA_CENTER_URL || "").trim().replace(/\/+$/, "")
-    const externalDbUrl = (process.env.AI4J_DA_DB_URL || "").trim()
-
-    if (externalBaseUrl) {
-      if (!externalDbUrl) {
-        throw new Error("AI4J_DA_DB_URL must be provided whenever AI4J_DA_CENTER_URL is set.")
-      }
-      console.log(`[da-e2e] Using external Center target: ${externalBaseUrl}`)
-      if (opts.repeat > 1) {
-        console.log(
-          `[da-e2e] External Center target does not support per-iteration local DB reset; forwarding --repeat ${opts.repeat} directly to da run.`,
-        )
-      }
-      await waitForHttpReady(`${externalBaseUrl}/api/auth/methods`, 15000)
-
-      const pass = runDaSuitePass({
-        daBin,
-        casesPath: opts.casesPath,
-        baseUrl: externalBaseUrl,
-        dbUrl: externalDbUrl,
-        tenantId,
-        recordDir: path.join(tmpRoot, "evidence"),
-        bundleDir: path.join(tmpRoot, "bundles"),
-        daEnv,
-        runLint: true,
-        forwardRepeat: opts.repeat,
-        failureArtifactDir: opts.failureArtifactDir,
-      })
-      exitCode = pass.exitCode
-      if (pass.summary) {
-        console.log(JSON.stringify({ daVersion, repeat: opts.repeat, ...pass.summary }, null, 2))
-      } else {
-        console.log(`[da-e2e] da run finished with exitCode=${exitCode} in ${pass.wallMs}ms`)
-      }
+    if (opts.mode === "hub") {
+      exitCode = await runRealHubMode({ opts, daBin, daVersion, tmpRoot })
     } else {
-      ensureDesktopDist(opts.skipBuild)
+      // Ephemeral credentials injected ONLY through process env for `${env:...}` redaction
+      const tenantId = process.env.AI4J_DA_TENANT_ID || "tenant-e2e"
+      const loginUser = process.env.AI4J_DA_LOGIN_USER || "e2e-operator"
+      const loginPassword =
+        process.env.AI4J_DA_LOGIN_PASSWORD || `e2e-pw-${crypto.randomBytes(8).toString("hex")}`
+      const daEnv = {
+        ...process.env,
+        AI4J_DA_LOGIN_USER: loginUser,
+        AI4J_DA_LOGIN_PASSWORD: loginPassword,
+      }
+      const sqliteFilterArgs = []
 
-      const iterationSummaries = []
-      let totalWallMs = 0
-      exitCode = 0
+      const externalBaseUrl = (process.env.AI4J_DA_CENTER_URL || "").trim().replace(/\/+$/, "")
+      const externalDbUrl = (process.env.AI4J_DA_DB_URL || "").trim()
 
-      for (let iter = 1; iter <= opts.repeat; iter++) {
-        const iterLabel = opts.repeat > 1 ? `iter ${iter}/${opts.repeat}` : ""
-        const iterRoot = path.join(tmpRoot, `iter-${iter}`)
-        const iterDbPath = path.join(iterRoot, "center-e2e.sqlite")
-        const iterRecordDir = path.join(iterRoot, "evidence")
-        const iterBundleDir = path.join(iterRoot, "bundles")
-        const iterFailureDir = opts.failureArtifactDir
-          ? opts.repeat > 1
-            ? path.join(opts.failureArtifactDir, `iter-${iter}`)
-            : opts.failureArtifactDir
-          : ""
+      if (externalBaseUrl) {
+        if (!externalDbUrl) {
+          throw new Error("AI4J_DA_DB_URL must be provided whenever AI4J_DA_CENTER_URL is set.")
+        }
+        console.log(`[da-e2e] Using external Center target: ${externalBaseUrl}`)
+        if (opts.repeat > 1) {
+          console.log(
+            `[da-e2e] External Center target does not support per-iteration local DB reset; forwarding --repeat ${opts.repeat} directly to da run.`,
+          )
+        }
+        await waitForHttpReady(`${externalBaseUrl}/api/auth/methods`, 15000)
 
-        let serverHandle = null
-        try {
-          serverHandle = await startLocalCenterServer({
-            dbPath: iterDbPath,
-            tenantId,
-            loginUser,
-            loginPassword,
-          })
-          const prefix = iterLabel ? `[da-e2e] [${iterLabel}]` : "[da-e2e]"
-          console.log(`${prefix} Local Center E2E server ready at ${serverHandle.url} (db=${serverHandle.dbUrl})`)
+        const pass = runDaSuitePass({
+          daBin,
+          casesPaths: opts.casesPaths,
+          baseUrl: externalBaseUrl,
+          dbUrl: externalDbUrl,
+          tenantId,
+          filterArgs: sqliteFilterArgs,
+          recordDir: path.join(tmpRoot, "evidence"),
+          bundleDir: path.join(tmpRoot, "bundles"),
+          daEnv,
+          runLint: true,
+          forwardRepeat: opts.repeat,
+          failureArtifactDir: opts.failureArtifactDir,
+        })
+        exitCode = pass.exitCode
+        if (pass.summary) {
+          console.log(JSON.stringify({ mode: "external", daVersion, repeat: opts.repeat, ...pass.summary }, null, 2))
+        } else {
+          console.log(`[da-e2e] da run finished with exitCode=${exitCode} in ${pass.wallMs}ms`)
+        }
+      } else {
+        ensureDesktopDist(opts.skipBuild)
 
-          const pass = runDaSuitePass({
-            daBin,
-            casesPath: opts.casesPath,
-            baseUrl: serverHandle.url,
-            dbUrl: serverHandle.dbUrl,
-            tenantId,
-            recordDir: iterRecordDir,
-            bundleDir: iterBundleDir,
-            daEnv,
-            runLint: iter === 1,
-            forwardRepeat: 1,
-            failureArtifactDir: iterFailureDir,
-            label: iterLabel,
-          })
-          totalWallMs += pass.wallMs
-          exitCode = pass.exitCode
-          iterationSummaries.push({
-            iteration: iter,
-            ...(pass.summary || {
-              exitCode: pass.exitCode,
-              wallMs: pass.wallMs,
-              casesTotal: 0,
-              casesPassed: 0,
-              totalSteps: 0,
-              cases: [],
-            }),
-          })
-          if (exitCode !== 0) {
-            break
-          }
-        } finally {
-          if (serverHandle?.child) {
-            await stopChildProcess(serverHandle.child)
+        const iterationSummaries = []
+        let totalWallMs = 0
+        exitCode = 0
+
+        for (let iter = 1; iter <= opts.repeat; iter++) {
+          const iterLabel = opts.repeat > 1 ? `iter ${iter}/${opts.repeat}` : ""
+          const iterRoot = path.join(tmpRoot, `iter-${iter}`)
+          const iterDbPath = path.join(iterRoot, "center-e2e.sqlite")
+          const iterRecordDir = path.join(iterRoot, "evidence")
+          const iterBundleDir = path.join(iterRoot, "bundles")
+          const iterFailureDir = opts.failureArtifactDir
+            ? opts.repeat > 1
+              ? path.join(opts.failureArtifactDir, `iter-${iter}`)
+              : opts.failureArtifactDir
+            : ""
+
+          let serverHandle = null
+          try {
+            serverHandle = await startLocalCenterServer({
+              dbPath: iterDbPath,
+              tenantId,
+              loginUser,
+              loginPassword,
+            })
+            const prefix = iterLabel ? `[da-e2e] [${iterLabel}]` : "[da-e2e]"
+            console.log(`${prefix} Local Center E2E server ready at ${serverHandle.url} (db=${serverHandle.dbUrl})`)
+
+            const pass = runDaSuitePass({
+              daBin,
+              casesPaths: opts.casesPaths,
+              baseUrl: serverHandle.url,
+              dbUrl: serverHandle.dbUrl,
+              tenantId,
+              filterArgs: sqliteFilterArgs,
+              recordDir: iterRecordDir,
+              bundleDir: iterBundleDir,
+              daEnv,
+              runLint: iter === 1,
+              forwardRepeat: 1,
+              failureArtifactDir: iterFailureDir,
+              label: iterLabel,
+            })
+            totalWallMs += pass.wallMs
+            exitCode = pass.exitCode
+            iterationSummaries.push({
+              iteration: iter,
+              ...(pass.summary || {
+                exitCode: pass.exitCode,
+                wallMs: pass.wallMs,
+                casesTotal: 0,
+                casesPassed: 0,
+                totalSteps: 0,
+                cases: [],
+              }),
+            })
+            if (exitCode !== 0) {
+              break
+            }
+          } finally {
+            if (serverHandle?.child) {
+              await stopChildProcess(serverHandle.child)
+            }
           }
         }
-      }
 
-      if (opts.repeat === 1 && iterationSummaries.length === 1) {
-        const only = iterationSummaries[0]
-        console.log(
-          JSON.stringify(
-            {
-              daVersion,
-              repeat: 1,
-              exitCode: only.exitCode,
-              wallMs: only.wallMs,
-              casesTotal: only.casesTotal,
-              casesPassed: only.casesPassed,
-              totalSteps: only.totalSteps,
-              cases: only.cases,
-            },
-            null,
-            2,
-          ),
-        )
-      } else {
-        const iterationsPassed = iterationSummaries.filter((it) => it.exitCode === 0).length
-        const casesTotal = iterationSummaries.reduce((sum, it) => sum + it.casesTotal, 0)
-        const casesPassed = iterationSummaries.reduce((sum, it) => sum + it.casesPassed, 0)
-        const totalSteps = iterationSummaries.reduce((sum, it) => sum + it.totalSteps, 0)
-        console.log(
-          JSON.stringify(
-            {
-              daVersion,
-              repeat: opts.repeat,
-              iterationsCompleted: iterationSummaries.length,
-              iterationsPassed,
-              exitCode,
-              wallMs: totalWallMs,
-              casesTotal,
-              casesPassed,
-              totalSteps,
-              iterations: iterationSummaries,
-            },
-            null,
-            2,
-          ),
-        )
+        printSummary({
+          mode: "sqlite",
+          daVersion,
+          repeat: opts.repeat,
+          exitCode,
+          totalWallMs,
+          iterationSummaries,
+        })
       }
     }
   } finally {

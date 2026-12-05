@@ -10,8 +10,9 @@ tags: [concept, harness, postgresql, multi-tenant, deployment]
 
 本指南基于当前 `main` 主线代码，完整覆盖 V1 中心增量台账与 V1.5 协同扩展的数据库架构、安全红线、外部存储、唤醒加速、Spring Boot 装配以及存量迁移流程。
 
-:::tip 先决背景
-如果你尚未了解单机外循环状态机与基础治理原语，建议先阅读 [Durable Agent Harness 运行时](/docs/agent/harness-runtime)、[Harness Tools 与持久化](/docs/agent/harness-tools-and-persistence) 与 [Harness 2.0 治理、自解释引擎与多节点 Fleet](/docs/agent/harness-governance-and-fleet)。
+:::tip 先决背景与独立中枢选择
+- 如果你尚未了解单机外循环状态机与基础治理原语，建议先阅读 [Durable Agent Harness 运行时](/docs/agent/harness-runtime)、[Harness Tools 与持久化](/docs/agent/harness-tools-and-persistence) 与 [Harness 2.0 治理、自解释引擎与多节点 Fleet](/docs/agent/harness-governance-and-fleet)。
+- 如果你希望**开箱即用独立部署**纯中心控制面（内置单文件 H2 零安装起步、H2 → PostgreSQL 13 表迁移命令、JDK 21 虚拟线程 Docker Compose、同源 Web GUI 与可选公开只读看板），请直接阅读 [**`ai4j-harness-hub` 独立控制面部署与四场景演进指南**](/docs/agent/harness-hub-deployment)。
 :::
 
 ---

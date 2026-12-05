@@ -1,0 +1,489 @@
+name: Real ai4j-harness-hub + PostgreSQL FORCE RLS + Same-Origin Web GUI 4-layer E2E
+project: ai4j-studio
+suite: hub-real-pg-e2e
+layer: e2e
+tags:
+  - hub
+  - postgresql
+  - rls
+  - public-board
+  - actuator
+  - sse
+
+vars:
+  base: "http://127.0.0.1:8080"
+  tenant_id: "tenant-hub-e2e"
+
+observe:
+  net:
+    browser.network: {}
+
+steps:
+  # 1. Verify Actuator readiness probe and Prometheus runtime metadata gauge
+  - http.request:
+      method: GET
+      url: ${base}/actuator/health/readiness
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.status
+        equals: "UP"
+
+  - http.request:
+      method: GET
+      url: ${base}/actuator/prometheus
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body
+        contains: "ai4j_harness_hub_status"
+      - path: $.body
+        contains: 'storage_mode="postgresql"'
+      - path: $.body
+        contains: 'dialect="POSTGRESQL"'
+      - path: $.body
+        contains: 'ui_enabled="true"'
+      - path: $.body
+        contains: 'public_board_enabled="true"'
+
+  # 2. Verify /api/auth/methods discovery and LocalIdentityProvider static-token enforcement
+  - http.request:
+      method: GET
+      url: ${base}/api/auth/methods
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.multiTenant
+        equals: false
+      - path: $.body.methods[0].providerId
+        equals: "auth-local"
+      - path: $.body.methods[0].authMode
+        equals: "LOCAL_SINGLE_OWNER"
+      - path: $.body.methods[0].loginFields[0]
+        equals: "token"
+
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/auth/login
+      json:
+        providerId: "auth-local"
+        type: "LOCAL"
+        tenantId: ${tenant_id}
+        token: "invalid-token-negative-probe"
+    expect:
+      - path: $.status
+        equals: 401
+
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/auth/login
+      json:
+        providerId: "auth-local"
+        type: "LOCAL"
+        tenantId: ${tenant_id}
+        token: ${env:AI4J_HUB_LOCAL_TOKEN}
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.principal.tenantId
+        equals: "tenant-hub-e2e"
+      - path: $.body.principal.displayName
+        equals: "Hub E2E Owner"
+      - path: $.body.accessToken
+        exists: true
+    save:
+      api_token: $.body.accessToken
+
+  # 3. Seed Work, Task, Execution, and Pending Edge Node through the real Java Hub REST API
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/works
+      headers:
+        Authorization: "Bearer ${api_token}"
+        X-Ai4j-Tenant-Id: ${tenant_id}
+        Idempotency-Key: "idem-hub-pg-work-1"
+      json:
+        workId: "work-hub-pg-1"
+        scopeKey: "repo/ai4j-sdk"
+        title: "Hub PG E2E Milestone"
+        goal: "Verify 4-layer Hub + PostgreSQL FORCE RLS parity"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.work.workId
+        equals: "work-hub-pg-1"
+
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/tasks
+      headers:
+        Authorization: "Bearer ${api_token}"
+        X-Ai4j-Tenant-Id: ${tenant_id}
+        Idempotency-Key: "idem-hub-pg-task-1"
+      json:
+        taskId: "task-hub-pg-active"
+        workId: "work-hub-pg-1"
+        scopeKey: "repo/ai4j-sdk"
+        title: "Verify Real PG FORCE RLS"
+        priority: 10
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.task.taskId
+        equals: "task-hub-pg-active"
+
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/tasks/task-hub-pg-active/transition
+      headers:
+        Authorization: "Bearer ${api_token}"
+        X-Ai4j-Tenant-Id: ${tenant_id}
+        Idempotency-Key: "idem-hub-pg-trans-1"
+      json:
+        targetStatus: "ACTIVE"
+        reason: "Activate for real Hub PG E2E"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.task.status
+        equals: "ACTIVE"
+
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/executions
+      headers:
+        Authorization: "Bearer ${api_token}"
+        X-Ai4j-Tenant-Id: ${tenant_id}
+        Idempotency-Key: "idem-hub-pg-exec-1"
+      json:
+        executionId: "exec-hub-pg-1"
+        taskId: "task-hub-pg-active"
+        scopeKey: "repo/ai4j-sdk"
+        inputSummary: "Real Hub PG execution for steer and SSE test"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.execution.executionId
+        equals: "exec-hub-pg-1"
+
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/nodes/invites
+      headers:
+        Authorization: "Bearer ${api_token}"
+        X-Ai4j-Tenant-Id: ${tenant_id}
+        Idempotency-Key: "idem-hub-pg-inv-1"
+      json:
+        preboundNodeId: "edge-hub-pg-01"
+        ttlMillis: 300000
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.nodeId
+        equals: "edge-hub-pg-01"
+      - path: $.body.inviteCode
+        exists: true
+    save:
+      node_invite_code: $.body.inviteCode
+
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/nodes/enroll
+      headers:
+        X-Ai4j-Protocol-Version: "1"
+        X-Ai4j-Tenant-Id: ${tenant_id}
+      json:
+        inviteCode: ${node_invite_code}
+        nodeId: "edge-hub-pg-01"
+        displayName: "PG Edge Worker 01"
+        topology: "FLEET_EDGE"
+        tags: ["pg-e2e"]
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.nodeId
+        equals: "edge-hub-pg-01"
+      - path: $.body.status
+        equals: "PENDING_APPROVAL"
+
+  # 4. Verify Scenario 4 opt-in public read-only board JSON contract & strict sanitization
+  - http.request:
+      method: GET
+      url: ${base}/api/public/harness/board
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.enabled
+        equals: true
+      - path: $.body.tenantId
+        equals: "tenant-hub-e2e"
+      - path: $.body.title
+        equals: "AI4J Real Hub PG Board"
+      - path: $.body.summary.totalWorks
+        equals: 1
+      - path: $.body.summary.activeTasks
+        equals: 1
+      - path: $.body.works[0].id
+        equals: "work-hub-pg-1"
+      - path: $.body.tasks[0].id
+        equals: "task-hub-pg-active"
+      - path: $.body.tasks[0].metadata
+        exists: false
+      - path: $.body.nodes
+        exists: false
+      - path: $.body.escalations
+        exists: false
+      - path: $.body.peerInbox
+        exists: false
+
+  # 5. Open same-origin compiled ai4j-desktop/dist hosted by the real Java Hub in headless Chromium
+  - browser.open:
+      url: ${base}
+      width: 1440
+      height: 900
+      locale: en-US
+  - browser.wait:
+      testid: web-hosted-hub-shell
+      timeout_ms: 15000
+  - browser.wait:
+      testid: public-board-view
+      timeout_ms: 15000
+  - browser.read:
+      testid: public-board-title
+    expect:
+      - path: $.text
+        contains: "AI4J Real Hub PG Board"
+  - browser.read:
+      testid: public-board-metric-works
+    expect:
+      - path: $.text
+        contains: "1"
+  - browser.read:
+      testid: public-board-metric-active
+    expect:
+      - path: $.text
+        contains: "1"
+  - browser.wait:
+      testid: public-board-work-work-hub-pg-1
+      timeout_ms: 10000
+  - browser.wait:
+      testid: public-board-task-task-hub-pg-active
+      timeout_ms: 10000
+
+  # 6. Transition from public board to Unified Sign-In Shell and sign in via env-redacted static token
+  - browser.click:
+      testid: public-board-sign-in-btn
+  - browser.wait:
+      testid: center-auth-shell
+      timeout_ms: 15000
+  - browser.wait:
+      testid: center-auth-provider-auth-local
+      timeout_ms: 10000
+  - browser.click:
+      testid: center-auth-provider-auth-local
+  - browser.wait:
+      testid: center-auth-field-token
+      timeout_ms: 10000
+  - browser.type:
+      testid: center-auth-field-token
+      text: ${env:AI4J_HUB_LOCAL_TOKEN}
+  - browser.click:
+      testid: center-auth-submit
+  - browser.wait:
+      testid: center-auth-principal
+      timeout_ms: 15000
+  - browser.read:
+      testid: center-auth-principal
+    expect:
+      - path: $.text
+        contains: "Hub E2E Owner"
+      - path: $.text
+        contains: "tenant-hub-e2e"
+  - browser.read:
+      testid: center-sse-badge
+    retry:
+      timeout_ms: 15000
+      interval_ms: 250
+      until:
+        - path: $.text
+          contains: "SSE Live Connected"
+
+  # 7. Send Steer instruction from real browser UI -> verify steer.injected in real PostgreSQL
+  - browser.wait:
+      testid: center-work-work-hub-pg-1
+      timeout_ms: 10000
+  - browser.click:
+      testid: center-task-task-hub-pg-active
+  - browser.wait:
+      testid: center-steer-input
+      timeout_ms: 10000
+  - browser.type:
+      testid: center-steer-input
+      text: "Real Hub PG safe-point steer via da E2E"
+  - browser.click:
+      testid: center-steer-send
+  - browser.wait:
+      testid: web-hosted-hub-toast
+      timeout_ms: 10000
+
+  - db.query:
+      url: ${env:AI4J_DA_PG_DB_URL}
+      sql: SELECT execution_id, status FROM ai4j_harness_entities WHERE tenant_id = '${tenant_id}' AND entity_type = 'STEER' AND execution_id = 'exec-hub-pg-1'
+    retry:
+      timeout_ms: 10000
+      interval_ms: 250
+      until:
+        - path: $.row_count
+          equals: 1
+    expect:
+      - path: $.rows[0].status
+        equals: "PENDING"
+
+  # 8. Real live SSE push from Java Hub -> real browser DOM without page reload
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/tasks
+      headers:
+        Authorization: "Bearer ${api_token}"
+        X-Ai4j-Tenant-Id: ${tenant_id}
+        Idempotency-Key: "idem-hub-pg-task-sse-1"
+      json:
+        taskId: "task-hub-pg-sse"
+        workId: "work-hub-pg-1"
+        scopeKey: "repo/ai4j-sdk"
+        title: "Live PG SSE Task"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.task.taskId
+        equals: "task-hub-pg-sse"
+  - browser.wait:
+      testid: center-task-task-hub-pg-sse
+      timeout_ms: 15000
+  - browser.read:
+      testid: center-task-task-hub-pg-sse
+    expect:
+      - path: $.text
+        contains: "Live PG SSE Task"
+
+  # 9. Approve pending Edge node in real browser UI -> verify ACTIVE in real PostgreSQL
+  - browser.click:
+      testid: center-subtab-fleet
+  - browser.wait:
+      testid: center-fleet-tab
+      timeout_ms: 10000
+  - browser.wait:
+      testid: center-fleet-approve-edge-hub-pg-01
+      timeout_ms: 10000
+  - browser.click:
+      testid: center-fleet-approve-edge-hub-pg-01
+  - browser.read:
+      testid: center-fleet-node-edge-hub-pg-01
+    retry:
+      timeout_ms: 10000
+      interval_ms: 250
+      until:
+        - path: $.text
+          contains: "ACTIVE"
+
+  # 10. Verify Task submission -> IN_REVIEW + Kernel Iron Law 2 (no self-review) + Public Board live reflection
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/tasks/task-hub-pg-active/submit
+      headers:
+        Authorization: "Bearer ${api_token}"
+        X-Ai4j-Tenant-Id: ${tenant_id}
+        Idempotency-Key: "idem-hub-pg-submit-1"
+      json:
+        executionId: "exec-hub-pg-1"
+        completionClaim: "Verified real Hub + PostgreSQL FORCE RLS execution slice"
+        verificationNotes: "da 4-layer E2E submission check"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.submission.submissionId
+        exists: true
+    save:
+      hub_submission_id: $.body.submission.submissionId
+
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/submissions/${hub_submission_id}/reviews
+      headers:
+        Authorization: "Bearer ${api_token}"
+        X-Ai4j-Tenant-Id: ${tenant_id}
+        Idempotency-Key: "idem-hub-pg-self-review-probe"
+      json:
+        verdict: "APPROVED"
+        findingsSummary: "Negative probe: submitter must never self-review"
+    expect:
+      - path: $.status
+        equals: 403
+      - path: $.body.errorCode
+        equals: "AUTH_SELF_REVIEW_DENIED"
+
+  - http.request:
+      method: GET
+      url: ${base}/api/public/harness/board
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.summary.totalWorks
+        equals: 1
+      - path: $.body.summary.inReviewTasks
+        equals: 1
+
+  # 11. Real PostgreSQL FORCE RLS fail-closed negative probe + 4-layer strong consistency checks
+  - db.query:
+      url: ${env:AI4J_DA_PG_UNBOUND_URL}
+      sql: SELECT COUNT(*) AS visible_without_tenant FROM ai4j_harness_entities
+    expect:
+      - path: $.row_count
+        equals: 1
+      - path: $.rows[0].visible_without_tenant
+        equals: 0
+
+  - db.query:
+      url: ${env:AI4J_DA_PG_DB_URL}
+      sql: SELECT COUNT(*) AS forced_tables FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = current_schema() AND c.relname IN ('ai4j_harness_heads','ai4j_harness_events','ai4j_harness_entities','ai4j_harness_leases','ai4j_harness_relations','ai4j_harness_blobs','ai4j_harness_nodes') AND c.relrowsecurity = true AND c.relforcerowsecurity = true
+    expect:
+      - path: $.row_count
+        equals: 1
+      - path: $.rows[0].forced_tables
+        equals: 7
+
+  - db.query:
+      url: ${env:AI4J_DA_PG_DB_URL}
+      sql: SELECT entity_id, status FROM ai4j_harness_entities WHERE tenant_id = '${tenant_id}' AND entity_type = 'TASK' AND entity_id = 'task-hub-pg-active'
+    expect:
+      - path: $.row_count
+        equals: 1
+      - path: $.rows[0].status
+        equals: "IN_REVIEW"
+
+  - db.query:
+      url: ${env:AI4J_DA_PG_DB_URL}
+      sql: SELECT COUNT(*) AS task_count FROM ai4j_harness_entities WHERE tenant_id = '${tenant_id}' AND entity_type = 'TASK'
+    expect:
+      - path: $.row_count
+        equals: 1
+      - path: $.rows[0].task_count
+        equals: 2
+
+  - db.query:
+      url: ${env:AI4J_DA_PG_DB_URL}
+      sql: SELECT COUNT(DISTINCT event_type) AS event_type_count FROM ai4j_harness_events WHERE tenant_id = '${tenant_id}' AND event_type IN ('work.created', 'task.created', 'execution.created', 'steer.injected', 'submission.created')
+    expect:
+      - path: $.row_count
+        equals: 1
+      - path: $.rows[0].event_type_count
+        equals: 5
+
+  - db.query:
+      url: ${env:AI4J_DA_PG_DB_URL}
+      sql: SELECT node_id, status FROM ai4j_harness_nodes WHERE tenant_id = '${tenant_id}' AND node_id = 'edge-hub-pg-01'
+    expect:
+      - path: $.row_count
+        equals: 1
+      - path: $.rows[0].status
+        equals: "ACTIVE"

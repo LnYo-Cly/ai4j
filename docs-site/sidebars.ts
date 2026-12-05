@@ -137,6 +137,7 @@ const sidebars: SidebarsConfig = {
         'agent/harness-runtime',
         'agent/harness-tools-and-persistence',
         'agent/harness-governance-and-fleet',
+        'agent/harness-hub-deployment',
         'agent/harness-center-postgresql-deployment',
         'agent/harness-distillation-and-cold-archive',
         'agent/harness-peer-inbox-and-a2a-bridge',
