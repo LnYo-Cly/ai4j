@@ -29,6 +29,7 @@ public final class KnowledgeWikiMarkdownCodec {
 
     public static final String PROPOSED_UPDATE_START = "<!-- ai4j:wiki-proposed-update-start -->";
     public static final String PROPOSED_UPDATE_END = "<!-- ai4j:wiki-proposed-update-end -->";
+    public static final String STRUCTURAL_SKELETON_MARKER = "<!-- ai4j:wiki-structural-skeleton -->";
 
     private static final Pattern SOURCE_LINE_PATTERN = Pattern.compile(
             "^-\\s*\\[(S\\d+)\\]\\s*`([^`]*)`\\s*\\(doc:\\s*`([^`]*)`(?:,\\s*offset:\\s*(\\d+)\\.\\.(\\d+))?\\)(?:\\s*[—-]\\s*(.*))?$");
@@ -112,11 +113,18 @@ public final class KnowledgeWikiMarkdownCodec {
         sb.append("---\n\n");
 
         String body = page.getMarkdownBody() == null ? "" : page.getMarkdownBody().replace("\r\n", "\n").trim();
-        if (!startsWithH1(body)) {
-            sb.append("# ").append(title).append("\n\n");
+        List<WikiSourceCitation> citations = page.getCitations();
+        boolean bodyHasSourcesHeading = hasSourcesHeading(body);
+        if (citations != null && !citations.isEmpty() && bodyHasSourcesHeading) {
+            body = appendMissingCitationsToSourcesSection(body, citations);
         }
-        if (!isBlank(page.getSummary()) && !body.contains(page.getSummary().trim())) {
-            sb.append("> ").append(page.getSummary().trim().replace('\n', ' ')).append("\n\n");
+
+        boolean hasLeadingH1 = startsWithH1(body);
+        if (!hasLeadingH1) {
+            sb.append("# ").append(title).append("\n\n");
+            if (!isBlank(page.getSummary()) && !body.contains(page.getSummary().trim())) {
+                sb.append("> ").append(page.getSummary().trim().replace('\n', ' ')).append("\n\n");
+            }
         }
         if (!body.isEmpty()) {
             sb.append(body).append("\n");
@@ -139,26 +147,14 @@ public final class KnowledgeWikiMarkdownCodec {
             }
         }
 
-        List<WikiSourceCitation> citations = page.getCitations();
-        if (citations != null && !citations.isEmpty() && !body.contains("## Sources")) {
+        if (citations != null && !citations.isEmpty() && !bodyHasSourcesHeading) {
             sb.append("\n## Sources\n\n");
             for (int i = 0; i < citations.size(); i++) {
                 WikiSourceCitation citation = citations.get(i);
                 if (citation == null) {
                     continue;
                 }
-                String cid = isBlank(citation.getCitationId()) ? "S" + (i + 1) : citation.getCitationId().trim();
-                String sourceName = isBlank(citation.getSourceName()) ? "unknown" : citation.getSourceName().trim();
-                String docId = isBlank(citation.getDocumentId()) ? "unknown" : citation.getDocumentId().trim();
-                sb.append("- [").append(cid).append("] `").append(sourceName).append("` (doc: `").append(docId).append('`');
-                if (citation.getStartOffset() != null && citation.getEndOffset() != null) {
-                    sb.append(", offset: ").append(citation.getStartOffset()).append("..").append(citation.getEndOffset());
-                }
-                sb.append(')');
-                if (!isBlank(citation.getExcerpt())) {
-                    sb.append(" — ").append(singleLine(citation.getExcerpt(), 160));
-                }
-                sb.append('\n');
+                sb.append(formatCitationLine(citation, i)).append('\n');
             }
         }
         return sb.toString().trim() + "\n";
@@ -403,20 +399,150 @@ public final class KnowledgeWikiMarkdownCodec {
             return null;
         }
         String[] lines = body.replace("\r\n", "\n").split("\n");
+        boolean inCallout = false;
         for (String line : lines) {
             String trimmed = line.trim();
-            if (trimmed.isEmpty() || trimmed.startsWith("#") || trimmed.startsWith("<!--")) {
+            if (trimmed.isEmpty()) {
+                inCallout = false;
                 continue;
             }
-            if (trimmed.startsWith(">") && !trimmed.toLowerCase(Locale.ROOT).startsWith("> [!")) {
+            if (trimmed.startsWith("#") || trimmed.startsWith("<!--")) {
+                inCallout = false;
+                continue;
+            }
+            if (trimmed.toLowerCase(Locale.ROOT).startsWith("> [!")) {
+                inCallout = true;
+                continue;
+            }
+            if (inCallout) {
+                if (trimmed.startsWith(">")) {
+                    continue;
+                }
+                inCallout = false;
+            }
+            if (trimmed.startsWith(">")) {
                 String text = trimmed.substring(1).trim();
                 if (!text.isEmpty()) {
                     return singleLine(text, 200);
                 }
+                continue;
             }
             return singleLine(trimmed, 200);
         }
         return null;
+    }
+
+    private static boolean hasSourcesHeading(String body) {
+        if (isBlank(body)) {
+            return false;
+        }
+        String[] lines = body.split("\n", -1);
+        for (String line : lines) {
+            if ("## Sources".equalsIgnoreCase(line.trim())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String appendMissingCitationsToSourcesSection(String body, List<WikiSourceCitation> citations) {
+        List<WikiSourceCitation> existing = extractSourceCitations(body);
+        Set<String> existingDocIds = new LinkedHashSet<String>();
+        Set<String> existingCitationIds = new LinkedHashSet<String>();
+        for (WikiSourceCitation c : existing) {
+            if (c != null) {
+                if (!isBlank(c.getDocumentId())) {
+                    existingDocIds.add(c.getDocumentId().trim());
+                }
+                if (!isBlank(c.getCitationId())) {
+                    existingCitationIds.add(c.getCitationId().trim().toUpperCase(Locale.ROOT));
+                }
+            }
+        }
+
+        List<String> missingLines = new ArrayList<String>();
+        for (int i = 0; i < citations.size(); i++) {
+            WikiSourceCitation citation = citations.get(i);
+            if (citation == null) {
+                continue;
+            }
+            String docId = isBlank(citation.getDocumentId()) ? null : citation.getDocumentId().trim();
+            String cid = isBlank(citation.getCitationId())
+                    ? "S" + (i + 1)
+                    : citation.getCitationId().trim().toUpperCase(Locale.ROOT);
+            boolean alreadyPresent = (docId != null && existingDocIds.contains(docId))
+                    || existingCitationIds.contains(cid);
+            if (!alreadyPresent) {
+                missingLines.add(formatCitationLine(citation, i));
+                if (docId != null) {
+                    existingDocIds.add(docId);
+                }
+                existingCitationIds.add(cid);
+            }
+        }
+
+        if (missingLines.isEmpty()) {
+            return body;
+        }
+
+        String[] lines = body.split("\n", -1);
+        int sourcesHeadingIdx = -1;
+        for (int i = 0; i < lines.length; i++) {
+            if ("## Sources".equalsIgnoreCase(lines[i].trim())) {
+                sourcesHeadingIdx = i;
+                break;
+            }
+        }
+        if (sourcesHeadingIdx < 0) {
+            return body;
+        }
+
+        int sectionEnd = sourcesHeadingIdx;
+        int cursor = sourcesHeadingIdx + 1;
+        while (cursor < lines.length) {
+            String trimmed = lines[cursor].trim();
+            if (trimmed.startsWith("#") || trimmed.startsWith(PROPOSED_UPDATE_START)) {
+                break;
+            }
+            if (!trimmed.isEmpty()) {
+                sectionEnd = cursor;
+            }
+            cursor++;
+        }
+
+        StringBuilder rebuilt = new StringBuilder();
+        for (int i = 0; i <= sectionEnd; i++) {
+            if (i > 0) {
+                rebuilt.append('\n');
+            }
+            rebuilt.append(lines[i]);
+        }
+        if (sectionEnd == sourcesHeadingIdx) {
+            rebuilt.append('\n');
+        }
+        for (String missingLine : missingLines) {
+            rebuilt.append('\n').append(missingLine);
+        }
+        for (int i = sectionEnd + 1; i < lines.length; i++) {
+            rebuilt.append('\n').append(lines[i]);
+        }
+        return rebuilt.toString();
+    }
+
+    private static String formatCitationLine(WikiSourceCitation citation, int fallbackIndex) {
+        String cid = isBlank(citation.getCitationId()) ? "S" + (fallbackIndex + 1) : citation.getCitationId().trim();
+        String sourceName = isBlank(citation.getSourceName()) ? "unknown" : citation.getSourceName().trim();
+        String docId = isBlank(citation.getDocumentId()) ? "unknown" : citation.getDocumentId().trim();
+        StringBuilder sb = new StringBuilder();
+        sb.append("- [").append(cid).append("] `").append(sourceName).append("` (doc: `").append(docId).append('`');
+        if (citation.getStartOffset() != null && citation.getEndOffset() != null) {
+            sb.append(", offset: ").append(citation.getStartOffset()).append("..").append(citation.getEndOffset());
+        }
+        sb.append(')');
+        if (!isBlank(citation.getExcerpt())) {
+            sb.append(" — ").append(singleLine(citation.getExcerpt(), 160));
+        }
+        return sb.toString();
     }
 
     private static void appendYamlList(StringBuilder sb, String key, List<String> values) {
@@ -451,11 +577,23 @@ public final class KnowledgeWikiMarkdownCodec {
         if (isBlank(raw)) {
             return Collections.emptyList();
         }
-        String[] parts = raw.split(",");
+        String trimmed = raw.trim();
+        if (trimmed.startsWith("[") && trimmed.endsWith("]") && trimmed.length() >= 2) {
+            trimmed = trimmed.substring(1, trimmed.length() - 1);
+        }
+        String[] parts = trimmed.split(",");
         List<String> result = new ArrayList<String>();
         for (String part : parts) {
             if (!isBlank(part)) {
-                result.add(part.trim());
+                String cleaned = part.trim();
+                if (cleaned.length() >= 2
+                        && ((cleaned.startsWith("\"") && cleaned.endsWith("\""))
+                        || (cleaned.startsWith("'") && cleaned.endsWith("'")))) {
+                    cleaned = cleaned.substring(1, cleaned.length() - 1).trim();
+                }
+                if (!isBlank(cleaned)) {
+                    result.add(cleaned);
+                }
             }
         }
         return result;

@@ -30,6 +30,7 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
+import io.github.lnyocly.ai4j.rag.wiki.KnowledgeWikiCompileSupport.CitationMergeResult;
 import static io.github.lnyocly.ai4j.rag.wiki.KnowledgeWikiCompileSupport.buildCancelledResult;
 import static io.github.lnyocly.ai4j.rag.wiki.KnowledgeWikiCompileSupport.buildManifest;
 import static io.github.lnyocly.ai4j.rag.wiki.KnowledgeWikiCompileSupport.buildStructuralBody;
@@ -43,6 +44,7 @@ import static io.github.lnyocly.ai4j.rag.wiki.KnowledgeWikiCompileSupport.format
 import static io.github.lnyocly.ai4j.rag.wiki.KnowledgeWikiCompileSupport.isBlank;
 import static io.github.lnyocly.ai4j.rag.wiki.KnowledgeWikiCompileSupport.isCancelled;
 import static io.github.lnyocly.ai4j.rag.wiki.KnowledgeWikiCompileSupport.isEffectivelyHumanEdited;
+import static io.github.lnyocly.ai4j.rag.wiki.KnowledgeWikiCompileSupport.mergeCitationsWithRemap;
 import static io.github.lnyocly.ai4j.rag.wiki.KnowledgeWikiCompileSupport.mergeCompiledPage;
 import static io.github.lnyocly.ai4j.rag.wiki.KnowledgeWikiCompileSupport.mergeUniqueStrings;
 import static io.github.lnyocly.ai4j.rag.wiki.KnowledgeWikiCompileSupport.partitionBatches;
@@ -85,6 +87,9 @@ public class KnowledgeWikiCompiler {
         List<WikiSourceDoc> safeSources = sources == null ? Collections.<WikiSourceDoc>emptyList() : sources;
         Map<String, WikiPage> pages = new LinkedHashMap<String, WikiPage>();
         Map<String, String> sourceShaMap = new LinkedHashMap<String, String>();
+        if (existing != null && existing.getSourceSha256ByDocId() != null) {
+            sourceShaMap.putAll(existing.getSourceSha256ByDocId());
+        }
         int nextRevision = existing == null ? 1 : Math.max(1, existing.getWikiRevision());
 
         for (int i = 0; i < safeSources.size(); i++) {
@@ -93,7 +98,6 @@ public class KnowledgeWikiCompiler {
                 continue;
             }
             String docId = resolveDocId(doc, i);
-            sourceShaMap.put(docId, resolveSourceSha(doc));
 
             ObsidianMarkdownParser.ParsedDocument parsed = ObsidianMarkdownParser.parse(doc.getContent());
             String title = firstNonBlank(doc.getTitle(), parsed.getTitle(), stripExtension(doc.getSourceName()), docId);
@@ -323,6 +327,7 @@ public class KnowledgeWikiCompiler {
         List<String> warnings = new ArrayList<String>();
 
         int processedDocs = 0;
+        int attemptedDocs = 0;
         int createdPages = 0;
         int updatedPages = 0;
         int preservedHumanPages = 0;
@@ -346,13 +351,25 @@ public class KnowledgeWikiCompiler {
                 requestBuilder.providerOption("response_format", Collections.singletonMap("type", "json_object"));
             }
 
-            ModelResult modelResult = modelClient.create(requestBuilder.build());
-            String rawText = KnowledgeWikiPrompts.extractAssistantText(modelResult);
-            List<WikiPage> synthesized = KnowledgeWikiPrompts.parseCompileResponse(rawText, batch);
-            if (synthesized.isEmpty()) {
-                warnings.add("Batch " + (b + 1) + " returned no parseable wiki pages.");
+            List<WikiPage> synthesized = Collections.emptyList();
+            boolean batchSucceeded = false;
+            try {
+                ModelResult modelResult = modelClient.create(requestBuilder.build());
+                String rawText = KnowledgeWikiPrompts.extractAssistantText(modelResult);
+                synthesized = KnowledgeWikiPrompts.parseCompileResponse(rawText, batch);
+                if (synthesized.isEmpty()) {
+                    warnings.add("Batch " + (b + 1) + " returned no parseable wiki pages; source documents were not marked compiled.");
+                } else {
+                    batchSucceeded = true;
+                }
+            } catch (RuntimeException e) {
+                String msg = e.getMessage();
+                warnings.add("Batch " + (b + 1) + " failed during LLM compilation ("
+                        + e.getClass().getSimpleName() + (isBlank(msg) ? "" : ": " + msg)
+                        + "); source documents were not marked compiled.");
             }
 
+            int batchAppliedPages = 0;
             for (WikiPage candidate : synthesized) {
                 if (candidate == null || isBlank(candidate.getSlug())) {
                     continue;
@@ -366,21 +383,27 @@ public class KnowledgeWikiCompiler {
                     }
                     workingPages.put(slug, finalizeCompiledPage(candidate, nextRevision, now));
                     createdPages++;
+                    batchAppliedPages++;
                 } else if (isEffectivelyHumanEdited(current, existing)) {
                     workingPages.put(slug, preserveHumanEditedPage(current, candidate, nextRevision, now));
                     preservedHumanPages++;
+                    batchAppliedPages++;
                 } else {
                     workingPages.put(slug, mergeCompiledPage(current, candidate, nextRevision, now));
                     updatedPages++;
+                    batchAppliedPages++;
                 }
             }
 
-            for (WikiSourceDoc doc : batch) {
-                sourceShaMap.put(doc.getDocumentId(), doc.getContentSha256());
-                processedDocs++;
+            attemptedDocs += batch.size();
+            if (batchSucceeded && batchAppliedPages > 0) {
+                for (WikiSourceDoc doc : batch) {
+                    sourceShaMap.put(doc.getDocumentId(), doc.getContentSha256());
+                    processedDocs++;
+                }
             }
 
-            int percent = totalDocs == 0 ? 100 : Math.min(95, ((skippedDocs + processedDocs) * 100) / Math.max(1, totalDocs));
+            int percent = totalDocs == 0 ? 100 : Math.min(95, ((skippedDocs + attemptedDocs) * 100) / Math.max(1, totalDocs));
             emitProgress(progressSink, WikiCompileProgress.builder()
                     .phase(CompilePhase.SYNTHESIZING)
                     .processedDocs(processedDocs)
@@ -389,13 +412,18 @@ public class KnowledgeWikiCompiler {
                     .compiledPages(workingPages.size())
                     .preservedHumanPages(preservedHumanPages)
                     .currentDocName(firstDocName)
-                    .message("Compiled batch " + (b + 1) + "/" + batches.size())
+                    .message(batchSucceeded && batchAppliedPages > 0
+                            ? "Compiled batch " + (b + 1) + "/" + batches.size()
+                            : "Batch " + (b + 1) + "/" + batches.size() + " produced no compiled output (eligible for retry)")
                     .progressPercent(percent)
                     .build());
         }
 
+        int finalRevision = (processedDocs > 0 || createdPages > 0 || updatedPages > 0 || preservedHumanPages > 0)
+                ? nextRevision
+                : (existing == null ? 0 : existing.getWikiRevision());
         WikiManifest manifest = buildManifest(
-                req.getDatasetId(), req.getDatasetName(), nextRevision, now, sourceShaMap, workingPages);
+                req.getDatasetId(), req.getDatasetName(), finalRevision, now, sourceShaMap, workingPages);
         String indexMd = KnowledgeWikiMarkdownCodec.renderIndexMarkdown(
                 req.getDatasetId(), req.getDatasetName(), manifest, workingPages.values());
 
@@ -406,7 +434,7 @@ public class KnowledgeWikiCompiler {
                 .skippedDocs(skippedDocs)
                 .compiledPages(workingPages.size())
                 .preservedHumanPages(preservedHumanPages)
-                .message("Wiki compilation finished (rev " + nextRevision + ").")
+                .message("Wiki compilation finished (rev " + finalRevision + ").")
                 .progressPercent(100)
                 .build());
 
@@ -455,13 +483,23 @@ public class KnowledgeWikiCompiler {
                     continue;
                 }
                 WikiPage matched = findMatchingPage(workingPages, candidate);
-                String entryBlock = formatDistilledEntry(candidate, now);
-                String candidateSourceId = "distill:" + (isBlank(candidate.getCandidateId()) ? "kc" : candidate.getCandidateId().trim());
+                String candidateKey = isBlank(candidate.getCandidateId()) ? "kc" : candidate.getCandidateId().trim();
+                String candidateSourceId = "distill:" + candidateKey;
+                WikiSourceCitation distillCitation = WikiSourceCitation.builder()
+                        .citationId("S1")
+                        .documentId(candidateSourceId)
+                        .sourceName("distill/" + candidateKey)
+                        .excerpt(singleLine(firstNonBlank(candidate.getCanonicalAnswer(), candidate.getQuestion()), 160))
+                        .build();
 
                 if (matched != null) {
                     String slug = matched.getSlug();
                     String existingBody = matched.getMarkdownBody() == null ? "" : matched.getMarkdownBody().trim();
                     boolean humanProtected = isEffectivelyHumanEdited(matched, manifest);
+                    CitationMergeResult citMerge = mergeCitationsWithRemap(
+                            matched.getCitations(), Collections.singletonList(distillCitation));
+                    String assignedCitationId = citMerge.incomingIdRemap.get("S1");
+                    String entryBlock = formatDistilledEntry(candidate, now, assignedCitationId);
                     String nextBody;
                     if (humanProtected) {
                         String timestampHeader = "## Distilled Knowledge Updates (" + Instant.ofEpochMilli(now).toString() + ")";
@@ -486,6 +524,7 @@ public class KnowledgeWikiCompiler {
 
                     WikiPage updated = matched.toBuilder()
                             .markdownBody(nextBody)
+                            .citations(citMerge.citations)
                             .sourceDocIds(mergeUniqueStrings(matched.getSourceDocIds(), Collections.singletonList(candidateSourceId)))
                             .humanEdited(humanProtected)
                             .updatedAt(Long.valueOf(now))
@@ -499,6 +538,7 @@ public class KnowledgeWikiCompiler {
                 } else {
                     String topicTitle = resolveDistillTitle(candidate);
                     String slug = uniqueSlug(KnowledgeWikiMarkdownCodec.slugify(topicTitle), candidateSourceId, workingPages);
+                    String entryBlock = formatDistilledEntry(candidate, now, "S1");
                     WikiPage created = WikiPage.builder()
                             .slug(slug)
                             .title(topicTitle)
@@ -509,7 +549,7 @@ public class KnowledgeWikiCompiler {
                             .summary(singleLine(firstNonBlank(candidate.getQuestion(), candidate.getCanonicalAnswer()), 140))
                             .markdownBody("## Distilled Knowledge\n\n" + entryBlock)
                             .outboundLinks(Collections.<String>emptyList())
-                            .citations(Collections.<WikiSourceCitation>emptyList())
+                            .citations(Collections.singletonList(distillCitation))
                             .sourceDocIds(Collections.singletonList(candidateSourceId))
                             .conflicts(Collections.<String>emptyList())
                             .humanEdited(false)

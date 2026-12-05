@@ -23,6 +23,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Package-private helper utilities for {@link KnowledgeWikiCompiler}: batching, structural
@@ -30,7 +32,20 @@ import java.util.function.Consumer;
  */
 final class KnowledgeWikiCompileSupport {
 
+    private static final Pattern INLINE_CITATION_PATTERN = Pattern.compile("\\[(S\\d+)\\]", Pattern.CASE_INSENSITIVE);
+    private static final Pattern CITATION_ID_PATTERN = Pattern.compile("^S(\\d+)$", Pattern.CASE_INSENSITIVE);
+
     private KnowledgeWikiCompileSupport() {
+    }
+
+    static final class CitationMergeResult {
+        final List<WikiSourceCitation> citations;
+        final Map<String, String> incomingIdRemap;
+
+        CitationMergeResult(List<WikiSourceCitation> citations, Map<String, String> incomingIdRemap) {
+            this.citations = citations;
+            this.incomingIdRemap = incomingIdRemap;
+        }
     }
 
     static WikiPage finalizeCompiledPage(WikiPage page, int revision, long now) {
@@ -45,16 +60,45 @@ final class KnowledgeWikiCompileSupport {
     }
 
     static WikiPage mergeCompiledPage(WikiPage current, WikiPage incoming, int revision, long now) {
+        if (isStructuralSkeleton(current) && !isBlank(incoming.getMarkdownBody())) {
+            List<WikiSourceCitation> skeletonReplacementCitations =
+                    incoming.getCitations() != null && !incoming.getCitations().isEmpty()
+                            ? new ArrayList<WikiSourceCitation>(incoming.getCitations())
+                            : current.getCitations();
+            WikiPage replaced = current.toBuilder()
+                    .title(firstNonBlank(incoming.getTitle(), current.getTitle()))
+                    .aliases(mergeUniqueStrings(current.getAliases(), incoming.getAliases()))
+                    .tags(mergeUniqueStrings(current.getTags(), incoming.getTags()))
+                    .summary(firstNonBlank(incoming.getSummary(), current.getSummary()))
+                    .markdownBody(incoming.getMarkdownBody().trim())
+                    .outboundLinks(mergeUniqueStrings(current.getOutboundLinks(), incoming.getOutboundLinks()))
+                    .citations(skeletonReplacementCitations)
+                    .sourceDocIds(mergeUniqueStrings(current.getSourceDocIds(), incoming.getSourceDocIds()))
+                    .conflicts(mergeUniqueStrings(current.getConflicts(), incoming.getConflicts()))
+                    .humanEdited(false)
+                    .wikiRevision(Integer.valueOf(revision))
+                    .updatedAt(Long.valueOf(now))
+                    .build();
+            String rendered = KnowledgeWikiMarkdownCodec.renderPageMarkdown(replaced);
+            replaced.setContentSha256(KnowledgeWikiMarkdownCodec.sha256Hex(rendered));
+            return replaced;
+        }
+
+        CitationMergeResult citMerge = mergeCitationsWithRemap(current.getCitations(), incoming.getCitations());
+        String remappedIncomingBody = remapInlineCitations(incoming.getMarkdownBody(), citMerge.incomingIdRemap);
+        List<String> remappedIncomingConflicts = remapConflicts(incoming.getConflicts(), citMerge.incomingIdRemap);
+        String mergedBody = mergeCompiledBodies(current.getMarkdownBody(), remappedIncomingBody, revision);
+
         WikiPage merged = current.toBuilder()
                 .title(firstNonBlank(incoming.getTitle(), current.getTitle()))
                 .aliases(mergeUniqueStrings(current.getAliases(), incoming.getAliases()))
                 .tags(mergeUniqueStrings(current.getTags(), incoming.getTags()))
                 .summary(firstNonBlank(incoming.getSummary(), current.getSummary()))
-                .markdownBody(firstNonBlank(incoming.getMarkdownBody(), current.getMarkdownBody()))
+                .markdownBody(mergedBody)
                 .outboundLinks(mergeUniqueStrings(current.getOutboundLinks(), incoming.getOutboundLinks()))
-                .citations(mergeCitations(current.getCitations(), incoming.getCitations()))
+                .citations(citMerge.citations)
                 .sourceDocIds(mergeUniqueStrings(current.getSourceDocIds(), incoming.getSourceDocIds()))
-                .conflicts(mergeUniqueStrings(current.getConflicts(), incoming.getConflicts()))
+                .conflicts(mergeUniqueStrings(current.getConflicts(), remappedIncomingConflicts))
                 .humanEdited(false)
                 .wikiRevision(Integer.valueOf(revision))
                 .updatedAt(Long.valueOf(now))
@@ -62,6 +106,12 @@ final class KnowledgeWikiCompileSupport {
         String rendered = KnowledgeWikiMarkdownCodec.renderPageMarkdown(merged);
         merged.setContentSha256(KnowledgeWikiMarkdownCodec.sha256Hex(rendered));
         return merged;
+    }
+
+    static boolean isStructuralSkeleton(WikiPage page) {
+        return page != null
+                && page.getMarkdownBody() != null
+                && page.getMarkdownBody().contains(KnowledgeWikiMarkdownCodec.STRUCTURAL_SKELETON_MARKER);
     }
 
     static boolean isEffectivelyHumanEdited(WikiPage current, WikiManifest existing) {
@@ -86,17 +136,20 @@ final class KnowledgeWikiCompileSupport {
     }
 
     static WikiPage preserveHumanEditedPage(WikiPage current, WikiPage incoming, int revision, long now) {
+        CitationMergeResult citMerge = mergeCitationsWithRemap(current.getCitations(), incoming.getCitations());
+        String remappedIncomingBody = remapInlineCitations(incoming.getMarkdownBody(), citMerge.incomingIdRemap);
+        List<String> remappedIncomingConflicts = remapConflicts(incoming.getConflicts(), citMerge.incomingIdRemap);
         String updatedBody = KnowledgeWikiMarkdownCodec.appendNonDestructiveProposal(
                 current.getMarkdownBody(),
-                incoming.getMarkdownBody(),
-                incoming.getConflicts(),
+                remappedIncomingBody,
+                remappedIncomingConflicts,
                 revision);
         return current.toBuilder()
                 .markdownBody(updatedBody)
                 .outboundLinks(mergeUniqueStrings(current.getOutboundLinks(), incoming.getOutboundLinks()))
-                .citations(mergeCitations(current.getCitations(), incoming.getCitations()))
+                .citations(citMerge.citations)
                 .sourceDocIds(mergeUniqueStrings(current.getSourceDocIds(), incoming.getSourceDocIds()))
-                .conflicts(mergeUniqueStrings(current.getConflicts(), incoming.getConflicts()))
+                .conflicts(mergeUniqueStrings(current.getConflicts(), remappedIncomingConflicts))
                 .humanEdited(true)
                 .updatedAt(Long.valueOf(now))
                 .build();
@@ -112,7 +165,10 @@ final class KnowledgeWikiCompileSupport {
                                                   int updatedPages,
                                                   int preservedHumanPages,
                                                   Consumer<WikiCompileProgress> progressSink) {
-        int rev = existing == null ? 0 : existing.getWikiRevision();
+        int baseRev = existing == null ? 0 : existing.getWikiRevision();
+        int rev = (processedDocs > 0 || createdPages > 0 || updatedPages > 0 || preservedHumanPages > 0)
+                ? baseRev + 1
+                : baseRev;
         long now = System.currentTimeMillis();
         WikiManifest manifest = buildManifest(
                 req.getDatasetId(), req.getDatasetName(), rev, now, sourceShaMap, workingPages);
@@ -213,7 +269,7 @@ final class KnowledgeWikiCompileSupport {
         return null;
     }
 
-    static String formatDistilledEntry(KnowledgeCandidate candidate, long now) {
+    static String formatDistilledEntry(KnowledgeCandidate candidate, long now, String citationId) {
         StringBuilder sb = new StringBuilder();
         String question = isBlank(candidate.getQuestion()) ? "Distilled Knowledge Entry" : candidate.getQuestion().trim();
         String answer = isBlank(candidate.getCanonicalAnswer()) ? "" : candidate.getCanonicalAnswer().trim();
@@ -227,6 +283,9 @@ final class KnowledgeWikiCompileSupport {
         }
         if (!isBlank(candidate.getCandidateId())) {
             sb.append(" | **Candidate**: `").append(candidate.getCandidateId().trim()).append('`');
+        }
+        if (!isBlank(citationId)) {
+            sb.append(" | **Source**: [").append(citationId.trim()).append(']');
         }
         sb.append(" | **Merged at**: `").append(Instant.ofEpochMilli(now).toString()).append('`');
         return sb.toString();
@@ -298,6 +357,8 @@ final class KnowledgeWikiCompileSupport {
 
     static String buildStructuralBody(ObsidianMarkdownParser.ParsedDocument parsed, List<String> outbound) {
         StringBuilder sb = new StringBuilder();
+        sb.append(KnowledgeWikiMarkdownCodec.STRUCTURAL_SKELETON_MARKER).append('\n');
+        int contentStart = sb.length();
         if (parsed != null && parsed.getHeadings() != null && !parsed.getHeadings().isEmpty()) {
             sb.append("## Outline\n\n");
             for (ObsidianMarkdownParser.Heading h : parsed.getHeadings()) {
@@ -311,7 +372,7 @@ final class KnowledgeWikiCompileSupport {
             }
         }
         if (outbound != null && !outbound.isEmpty()) {
-            if (sb.length() > 0) {
+            if (sb.length() > contentStart) {
                 sb.append('\n');
             }
             sb.append("## Linked Pages\n\n");
@@ -319,7 +380,7 @@ final class KnowledgeWikiCompileSupport {
                 sb.append("- [[").append(link).append("]]\n");
             }
         }
-        if (sb.length() == 0 && parsed != null && !isBlank(parsed.getBodyWithoutFrontmatter())) {
+        if (sb.length() == contentStart && parsed != null && !isBlank(parsed.getBodyWithoutFrontmatter())) {
             sb.append(singleLine(parsed.getBodyWithoutFrontmatter(), 300)).append(" [S1]\n");
         }
         return sb.toString().trim();
@@ -337,28 +398,179 @@ final class KnowledgeWikiCompileSupport {
         return copy;
     }
 
-    static List<WikiSourceCitation> mergeCitations(List<WikiSourceCitation> left, List<WikiSourceCitation> right) {
-        Map<String, WikiSourceCitation> merged = new LinkedHashMap<String, WikiSourceCitation>();
+    static CitationMergeResult mergeCitationsWithRemap(List<WikiSourceCitation> left, List<WikiSourceCitation> right) {
+        Map<String, WikiSourceCitation> byKey = new LinkedHashMap<String, WikiSourceCitation>();
+        Map<String, String> keyToAssignedId = new LinkedHashMap<String, String>();
+        Set<String> usedIds = new LinkedHashSet<String>();
+        Map<String, String> incomingRemap = new LinkedHashMap<String, String>();
+        int maxSeq = 0;
+
         if (left != null) {
-            for (WikiSourceCitation c : left) {
-                if (c != null) {
-                    merged.put(firstNonBlank(c.getDocumentId(), c.getSourceName(), c.getCitationId()), c);
+            for (int i = 0; i < left.size(); i++) {
+                WikiSourceCitation c = left.get(i);
+                if (c == null) {
+                    continue;
                 }
+                String key = citationKey(c, i);
+                if (byKey.containsKey(key)) {
+                    continue;
+                }
+                String assignedId = normalizeCitationId(c.getCitationId());
+                if (assignedId == null || usedIds.contains(assignedId)) {
+                    assignedId = "S" + (++maxSeq);
+                } else {
+                    maxSeq = Math.max(maxSeq, parseCitationNumber(assignedId));
+                }
+                usedIds.add(assignedId);
+                keyToAssignedId.put(key, assignedId);
+                byKey.put(key, c.toBuilder().citationId(assignedId).build());
             }
         }
+
         if (right != null) {
-            for (WikiSourceCitation c : right) {
-                if (c != null) {
-                    merged.put(firstNonBlank(c.getDocumentId(), c.getSourceName(), c.getCitationId()), c);
+            for (int i = 0; i < right.size(); i++) {
+                WikiSourceCitation c = right.get(i);
+                if (c == null) {
+                    continue;
                 }
+                String key = citationKey(c, i);
+                String oldId = normalizeCitationId(c.getCitationId());
+                if (oldId == null) {
+                    oldId = "S" + (i + 1);
+                }
+                String assignedId = keyToAssignedId.get(key);
+                if (assignedId == null) {
+                    do {
+                        assignedId = "S" + (++maxSeq);
+                    } while (usedIds.contains(assignedId));
+                    usedIds.add(assignedId);
+                    keyToAssignedId.put(key, assignedId);
+                    byKey.put(key, c.toBuilder().citationId(assignedId).build());
+                }
+                incomingRemap.put(oldId, assignedId);
             }
         }
-        List<WikiSourceCitation> result = new ArrayList<WikiSourceCitation>(merged.size());
-        int seq = 1;
-        for (WikiSourceCitation c : merged.values()) {
-            result.add(c.toBuilder().citationId("S" + (seq++)).build());
+
+        return new CitationMergeResult(new ArrayList<WikiSourceCitation>(byKey.values()), incomingRemap);
+    }
+
+    static String remapInlineCitations(String text, Map<String, String> idMap) {
+        if (isBlank(text) || idMap == null || idMap.isEmpty()) {
+            return text;
+        }
+        Matcher matcher = INLINE_CITATION_PATTERN.matcher(text);
+        StringBuffer sb = new StringBuffer();
+        boolean changed = false;
+        while (matcher.find()) {
+            String originalId = matcher.group(1).toUpperCase(Locale.ROOT);
+            String mappedId = idMap.get(originalId);
+            if (mappedId != null && !mappedId.equals(originalId)) {
+                matcher.appendReplacement(sb, Matcher.quoteReplacement("[" + mappedId + "]"));
+                changed = true;
+            }
+        }
+        if (!changed) {
+            return text;
+        }
+        matcher.appendTail(sb);
+        return sb.toString();
+    }
+
+    static List<String> remapConflicts(List<String> conflicts, Map<String, String> idMap) {
+        if (conflicts == null || conflicts.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<String> result = new ArrayList<String>(conflicts.size());
+        for (String conflict : conflicts) {
+            if (!isBlank(conflict)) {
+                result.add(remapInlineCitations(conflict.trim(), idMap));
+            }
         }
         return result;
+    }
+
+    static String mergeCompiledBodies(String currentBody, String incomingBody, int revision) {
+        String cleanCurrent = stripSourcesSection(currentBody);
+        String cleanIncoming = incomingBody == null ? "" : incomingBody.replace("\r\n", "\n").trim();
+        if (cleanIncoming.isEmpty()) {
+            return cleanCurrent;
+        }
+        if (cleanCurrent.isEmpty()) {
+            return cleanIncoming;
+        }
+        if (cleanCurrent.contains(cleanIncoming)) {
+            return cleanCurrent;
+        }
+        if (cleanIncoming.contains(cleanCurrent)) {
+            return cleanIncoming;
+        }
+        String sectionHeading = "## Additional Synthesized Notes (Revision " + revision + ")";
+        if (cleanCurrent.contains(sectionHeading)) {
+            return cleanCurrent + "\n\n" + cleanIncoming;
+        }
+        return cleanCurrent + "\n\n" + sectionHeading + "\n\n" + cleanIncoming;
+    }
+
+    static String stripSourcesSection(String body) {
+        if (isBlank(body)) {
+            return "";
+        }
+        String[] lines = body.replace("\r\n", "\n").split("\n", -1);
+        int sourcesIdx = -1;
+        for (int i = 0; i < lines.length; i++) {
+            if ("## Sources".equalsIgnoreCase(lines[i].trim())) {
+                sourcesIdx = i;
+                break;
+            }
+        }
+        if (sourcesIdx < 0) {
+            return body.trim();
+        }
+        int nextSectionIdx = lines.length;
+        for (int i = sourcesIdx + 1; i < lines.length; i++) {
+            if (lines[i].trim().startsWith("#")) {
+                nextSectionIdx = i;
+                break;
+            }
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < sourcesIdx; i++) {
+            if (sb.length() > 0) {
+                sb.append('\n');
+            }
+            sb.append(lines[i]);
+        }
+        for (int i = nextSectionIdx; i < lines.length; i++) {
+            if (sb.length() > 0) {
+                sb.append('\n');
+            }
+            sb.append(lines[i]);
+        }
+        return sb.toString().trim();
+    }
+
+    private static String citationKey(WikiSourceCitation c, int index) {
+        return firstNonBlank(c.getDocumentId(), c.getSourceName(), c.getCitationId(), "cit-" + (index + 1));
+    }
+
+    private static String normalizeCitationId(String raw) {
+        if (isBlank(raw)) {
+            return null;
+        }
+        String trimmed = raw.trim().toUpperCase(Locale.ROOT);
+        return CITATION_ID_PATTERN.matcher(trimmed).matches() ? trimmed : null;
+    }
+
+    private static int parseCitationNumber(String normalizedId) {
+        Matcher matcher = CITATION_ID_PATTERN.matcher(normalizedId);
+        if (matcher.matches()) {
+            try {
+                return Integer.parseInt(matcher.group(1));
+            } catch (NumberFormatException ignored) {
+                return 0;
+            }
+        }
+        return 0;
     }
 
     static List<String> mergeUniqueStrings(List<String> first, List<String> second) {
