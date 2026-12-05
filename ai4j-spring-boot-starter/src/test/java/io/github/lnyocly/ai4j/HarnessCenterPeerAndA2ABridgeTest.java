@@ -11,11 +11,14 @@ import io.github.lnyocly.ai4j.harness.JdbcHarnessStore;
 import io.github.lnyocly.ai4j.harness.SubmissionRecord;
 import io.github.lnyocly.ai4j.harness.TaskRecord;
 import io.github.lnyocly.ai4j.harness.TenantContext;
+import io.github.lnyocly.ai4j.harness.auth.AuthAction;
 import io.github.lnyocly.ai4j.harness.auth.AuthCapabilityManifest;
 import io.github.lnyocly.ai4j.harness.auth.AuthContext;
 import io.github.lnyocly.ai4j.harness.auth.AuthCredentials;
 import io.github.lnyocly.ai4j.harness.auth.AuthPrincipal;
 import io.github.lnyocly.ai4j.harness.auth.AuthSession;
+import io.github.lnyocly.ai4j.harness.auth.AuthorizationDecision;
+import io.github.lnyocly.ai4j.harness.auth.AuthorizationRequest;
 import io.github.lnyocly.ai4j.harness.auth.HarnessAuthorizationException;
 import io.github.lnyocly.ai4j.harness.auth.HarnessAuthorizer;
 import io.github.lnyocly.ai4j.harness.auth.IdentityProvider;
@@ -449,6 +452,134 @@ public class HarnessCenterPeerAndA2ABridgeTest {
         // Unauthenticated returns 401.
         mockMvc.perform(MockMvcRequestBuilders.get("/api/v1/harness/peers/inbox"))
                 .andExpect(MockMvcResultMatchers.status().isUnauthorized());
+    }
+
+    @Test
+    public void dbAuthoritativeRbacAndCustomAuthorizerEnforcedForPeerInboxAdminAccess() throws Exception {
+        JdbcDataSource dbAuthDs = new JdbcDataSource();
+        dbAuthDs.setURL("jdbc:h2:mem:harness_peer_dbauth_" + UUID.randomUUID().toString().replace("-", "")
+                + ";MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1");
+        dbAuthDs.setUser("sa");
+        dbAuthDs.setPassword("");
+
+        JdbcHarnessStore dbStore = JdbcHarnessStore.multiTenant(dbAuthDs, "center-peer-dbauth");
+        JdbcPeerInboxStore dbPeerStore = new JdbcPeerInboxStore(dbStore, true);
+        HarnessCommandGateway dbGateway = new HarnessCommandGateway(dbStore, new HarnessContract() {
+            @Override
+            public boolean requiresCompletionEvidence(TaskRecord task, SubmissionRecord submission) {
+                return false;
+            }
+        }, HarnessActor.agent("center-agent"));
+
+        try {
+            // DB-authoritative JdbcRbacAuthorizer: mergePrincipalRoles=false!
+            JdbcRbacAuthorizer dbRbac = new JdbcRbacAuthorizer(
+                    dbAuthDs, HarnessSqlDialect.detect(dbAuthDs), true, false);
+            dbRbac.grantRole("tenant-a", "db-admin", TenantRole.TENANT_ADMIN, null, "bootstrap");
+            dbRbac.grantRole("tenant-a", "stale-admin", TenantRole.MEMBER, null, "bootstrap");
+            dbRbac.grantRole("tenant-a", "agent-2", TenantRole.MEMBER, null, "bootstrap");
+
+            SimpleTokenIdp dbIdp = new SimpleTokenIdp();
+            // Principal carries default MEMBER role, but DB grants TENANT_ADMIN.
+            String dbAdminWithMemberClaim = dbIdp.issue(
+                    "tenant-a", "db-admin", Collections.singleton(TenantRole.MEMBER), null);
+            // Principal carries stale/untrusted TENANT_ADMIN claim, but DB role is MEMBER.
+            String staleAdminWithAdminClaim = dbIdp.issue(
+                    "tenant-a", "stale-admin", Collections.singleton(TenantRole.TENANT_ADMIN), null);
+            String agent2Token = dbIdp.issue(
+                    "tenant-a", "agent-2", Collections.singleton(TenantRole.MEMBER), null);
+
+            AiHarnessProperties props = new AiHarnessProperties();
+            props.setMode("center");
+            props.setHarnessId("center-peer-dbauth");
+            props.setMultiTenant(true);
+            props.getWeb().setEnabled(true);
+
+            HarnessCenterController dbController = new HarnessCenterController(
+                    dbGateway, new FleetCenterService(dbGateway), props, sseHub, null,
+                    KernelGovernanceGuard.wrap(dbRbac),
+                    Collections.<IdentityProvider>singletonList(dbIdp), null, null, null,
+                    null, null, null, dbPeerStore, null);
+            MockMvc dbMvc = MockMvcBuilders.standaloneSetup(dbController)
+                    .addPlaceholderValue("ai4j.harness.web.base-path", "/api/harness")
+                    .build();
+
+            // Seed a message for agent-2 in tenant-a.
+            MvcResult seeded = dbMvc.perform(MockMvcRequestBuilders.post("/api/v1/harness/peers/messages")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + agent2Token)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"recipientActorId\":\"agent-2\",\"body\":\"inbox item for agent-2\"}"))
+                    .andExpect(MockMvcResultMatchers.status().isOk())
+                    .andReturn();
+            String msgId = String.valueOf(readJsonMap(seeded).get("messageId"));
+
+            // Direction 1: DB-granted TENANT_ADMIN carrying default MEMBER principal role IS ALLOWED
+            // to inspect and manage another same-tenant actor's peer inbox.
+            MvcResult adminInboxRes = dbMvc.perform(MockMvcRequestBuilders.get("/api/v1/harness/peers/inbox")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + dbAdminWithMemberClaim)
+                            .param("recipient", "agent-2"))
+                    .andExpect(MockMvcResultMatchers.status().isOk())
+                    .andReturn();
+            Assert.assertEquals(1, ((List<?>) readJsonMap(adminInboxRes).get("items")).size());
+
+            // Direction 2: Stale/untrusted TENANT_ADMIN principal whose DB role is MEMBER MUST BE DENIED (403)
+            // across read, ack, reply, and send-as-other-actor, while still permitted on own inbox.
+            assertStatusAndCode(dbMvc.perform(MockMvcRequestBuilders.get("/api/v1/harness/peers/inbox")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + staleAdminWithAdminClaim)
+                            .param("recipient", "agent-2")).andReturn(),
+                    403, HarnessAuthorizationException.ERROR_FORBIDDEN);
+            assertStatusAndCode(dbMvc.perform(MockMvcRequestBuilders.post("/api/v1/harness/peers/messages/" + msgId + "/ack")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + staleAdminWithAdminClaim)).andReturn(),
+                    403, HarnessAuthorizationException.ERROR_FORBIDDEN);
+            assertStatusAndCode(dbMvc.perform(MockMvcRequestBuilders.post("/api/v1/harness/peers/messages/" + msgId + "/reply")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + staleAdminWithAdminClaim)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"body\":\"impersonated reply\"}")).andReturn(),
+                    403, HarnessAuthorizationException.ERROR_FORBIDDEN);
+            assertStatusAndCode(dbMvc.perform(MockMvcRequestBuilders.post("/api/v1/harness/peers/messages")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + staleAdminWithAdminClaim)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"senderActorId\":\"agent-2\",\"recipientActorId\":\"agent-2\",\"body\":\"spoof\"}")).andReturn(),
+                    403, HarnessAuthorizationException.ERROR_FORBIDDEN);
+            dbMvc.perform(MockMvcRequestBuilders.get("/api/v1/harness/peers/inbox")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + staleAdminWithAdminClaim))
+                    .andExpect(MockMvcResultMatchers.status().isOk());
+
+            // DB-granted TENANT_ADMIN can acknowledge agent-2's message.
+            MvcResult adminAckRes = dbMvc.perform(MockMvcRequestBuilders.post("/api/v1/harness/peers/messages/" + msgId + "/ack")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + dbAdminWithMemberClaim))
+                    .andExpect(MockMvcResultMatchers.status().isOk())
+                    .andReturn();
+            Assert.assertEquals("ACKNOWLEDGED", readJsonMap(adminAckRes).get("status"));
+
+            // Custom HarnessAuthorizer policy denying MANAGE_TENANT_ROLES is respected even when principal carries TENANT_ADMIN.
+            HarnessAuthorizer customAuthorizer = new HarnessAuthorizer() {
+                @Override
+                public AuthorizationDecision evaluate(AuthorizationRequest request) {
+                    if (request.getAction() == AuthAction.MANAGE_TENANT_ROLES) {
+                        return AuthorizationDecision.deny(
+                                HarnessAuthorizationException.ERROR_FORBIDDEN,
+                                "custom policy denies cross-actor peer inbox administration");
+                    }
+                    return AuthorizationDecision.allow("custom policy allows own peer action");
+                }
+            };
+            HarnessCenterController customController = new HarnessCenterController(
+                    dbGateway, new FleetCenterService(dbGateway), props, sseHub, null,
+                    KernelGovernanceGuard.wrap(customAuthorizer),
+                    Collections.<IdentityProvider>singletonList(dbIdp), null, null, null,
+                    null, null, null, dbPeerStore, null);
+            MockMvc customMvc = MockMvcBuilders.standaloneSetup(customController)
+                    .addPlaceholderValue("ai4j.harness.web.base-path", "/api/harness")
+                    .build();
+
+            assertStatusAndCode(customMvc.perform(MockMvcRequestBuilders.get("/api/v1/harness/peers/inbox")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + staleAdminWithAdminClaim)
+                            .param("recipient", "agent-2")).andReturn(),
+                    403, HarnessAuthorizationException.ERROR_FORBIDDEN);
+        } finally {
+            dbGateway.close();
+        }
     }
 
     @Test

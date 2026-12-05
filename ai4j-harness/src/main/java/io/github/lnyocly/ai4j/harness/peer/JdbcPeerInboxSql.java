@@ -159,7 +159,7 @@ final class JdbcPeerInboxSql {
             "SELECT " + COLS + " FROM ai4j_harness_peer_inbox "
                     + "WHERE tenant_id = ? AND harness_id = ? AND recipient_actor_id = ? AND status = ? "
                     + "AND (? = '' OR correlation_id = ?) "
-                    + "AND (? = 1 OR (status <> 'EXPIRED' AND (expires_at IS NULL OR expires_at > ?))) "
+                    + "AND (status <> 'UNREAD' OR expires_at IS NULL OR expires_at > ?) "
                     + "AND (created_at > ? OR (created_at = ? AND message_id > ?)) "
                     + "ORDER BY created_at ASC, message_id ASC LIMIT ?";
 
@@ -175,7 +175,7 @@ final class JdbcPeerInboxSql {
             "SELECT " + COLS + " FROM ai4j_harness_peer_inbox "
                     + "WHERE tenant_id = ? AND harness_id = ? AND recipient_actor_id = ? "
                     + "AND (? = '' OR correlation_id = ?) "
-                    + "AND (? = 1 OR (status <> 'EXPIRED' AND (expires_at IS NULL OR expires_at > ?))) "
+                    + "AND (? = 1 OR (status <> 'EXPIRED' AND (status <> 'UNREAD' OR expires_at IS NULL OR expires_at > ?))) "
                     + "AND (created_at > ? OR (created_at = ? AND message_id > ?)) "
                     + "ORDER BY created_at ASC, message_id ASC LIMIT ?";
 
@@ -183,7 +183,7 @@ final class JdbcPeerInboxSql {
             "SELECT " + COLS + " FROM ai4j_harness_peer_inbox "
                     + "WHERE tenant_id = ? AND harness_id = ? AND status = ? "
                     + "AND (? = '' OR correlation_id = ?) "
-                    + "AND (? = 1 OR (status <> 'EXPIRED' AND (expires_at IS NULL OR expires_at > ?))) "
+                    + "AND (status <> 'UNREAD' OR expires_at IS NULL OR expires_at > ?) "
                     + "AND (created_at > ? OR (created_at = ? AND message_id > ?)) "
                     + "ORDER BY created_at ASC, message_id ASC LIMIT ?";
 
@@ -199,7 +199,7 @@ final class JdbcPeerInboxSql {
             "SELECT " + COLS + " FROM ai4j_harness_peer_inbox "
                     + "WHERE tenant_id = ? AND harness_id = ? "
                     + "AND (? = '' OR correlation_id = ?) "
-                    + "AND (? = 1 OR (status <> 'EXPIRED' AND (expires_at IS NULL OR expires_at > ?))) "
+                    + "AND (? = 1 OR (status <> 'EXPIRED' AND (status <> 'UNREAD' OR expires_at IS NULL OR expires_at > ?))) "
                     + "AND (created_at > ? OR (created_at = ? AND message_id > ?)) "
                     + "ORDER BY created_at ASC, message_id ASC LIMIT ?";
 

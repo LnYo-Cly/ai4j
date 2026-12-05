@@ -5,9 +5,9 @@ import io.github.lnyocly.ai4j.harness.HarnessValidationException;
 import io.github.lnyocly.ai4j.harness.JdbcHarnessStore;
 import io.github.lnyocly.ai4j.harness.auth.AuthAction;
 import io.github.lnyocly.ai4j.harness.auth.AuthPrincipal;
+import io.github.lnyocly.ai4j.harness.auth.AuthorizationDecision;
 import io.github.lnyocly.ai4j.harness.auth.AuthorizationRequest;
 import io.github.lnyocly.ai4j.harness.auth.HarnessAuthorizationException;
-import io.github.lnyocly.ai4j.harness.auth.TenantRole;
 import io.github.lnyocly.ai4j.harness.peer.CrossTenantA2ABridgeRequest;
 import io.github.lnyocly.ai4j.harness.peer.CrossTenantA2ABridgeResult;
 import io.github.lnyocly.ai4j.harness.peer.JdbcPeerInboxStore;
@@ -347,7 +347,7 @@ final class HarnessCenterPeerHandler {
     }
 
     private void requireActorAccess(AuthPrincipal principal, String targetActorId, String verb) {
-        if (isOwnActor(principal, targetActorId) || isSameTenantAdmin(principal)) {
+        if (isOwnActor(principal, targetActorId) || isSameTenantAdmin(principal, targetActorId)) {
             return;
         }
         throw new HarnessAuthorizationException(
@@ -356,22 +356,18 @@ final class HarnessCenterPeerHandler {
                         + " '" + targetActorId + "'");
     }
 
-    private boolean isSameTenantAdmin(AuthPrincipal principal) {
-        if (principal == null || principal.isWorkerNode()) {
+    private boolean isSameTenantAdmin(AuthPrincipal principal, String targetActorId) {
+        if (principal == null || principal.isWorkerNode() || support == null || support.authorizer == null) {
             return false;
         }
-        if (principal.hasRole(TenantRole.TENANT_ADMIN)) {
-            return true;
-        }
-        if (!principal.getRoles().isEmpty()) {
-            return false;
-        }
-        return support.authorizer.evaluate(AuthorizationRequest.builder()
+        AuthorizationDecision decision = support.authorizer.evaluate(AuthorizationRequest.builder()
                 .principal(principal)
                 .targetTenantId(principal.getTenantId())
                 .action(AuthAction.MANAGE_TENANT_ROLES)
                 .resourceType("peer_inbox")
-                .build()).isAllowed();
+                .resourceId(targetActorId)
+                .build());
+        return decision != null && decision.isAllowed();
     }
 
     private static boolean isOwnActor(AuthPrincipal principal, String actorId) {

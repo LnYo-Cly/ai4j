@@ -531,7 +531,6 @@ public final class JdbcPeerInboxStore implements PeerInboxStore {
                 st.setString(i++, status.name());
                 st.setString(i++, corrFilter);
                 st.setString(i++, corrFilter);
-                st.setInt(i++, incExpFlag);
                 st.setLong(i++, nowEpochMs);
                 st.setLong(i++, cursorTs);
                 st.setLong(i++, cursorTs);
@@ -580,7 +579,6 @@ public final class JdbcPeerInboxStore implements PeerInboxStore {
                 st.setString(i++, status.name());
                 st.setString(i++, corrFilter);
                 st.setString(i++, corrFilter);
-                st.setInt(i++, incExpFlag);
                 st.setLong(i++, nowEpochMs);
                 st.setLong(i++, cursorTs);
                 st.setLong(i++, cursorTs);

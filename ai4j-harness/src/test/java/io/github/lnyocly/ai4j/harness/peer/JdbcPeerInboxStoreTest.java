@@ -15,11 +15,14 @@ import org.junit.Test;
 
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -288,6 +291,150 @@ public class JdbcPeerInboxStoreTest {
                 Assert.assertEquals(0, store.expireOverdueMessages(HarnessSupport.now()));
             }
         });
+    }
+
+    @Test
+    public void acknowledgedAndRepliedTtlMessagesRemainVisibleAfterExpiry() throws Exception {
+        final List<String> ids = new ArrayList<String>();
+        TenantContext.runWithTenant("tenant-a", new Runnable() {
+            @Override
+            public void run() {
+                PeerSendResult ackCandidate = store.send(PeerSendRequest.builder()
+                        .senderActorId("ceo-1")
+                        .recipientActorId("ceo-2")
+                        .body("will be acknowledged before ttl")
+                        .ttlMillis(Long.valueOf(60_000L))
+                        .build());
+                PeerSendResult replyCandidate = store.send(PeerSendRequest.builder()
+                        .senderActorId("ceo-1")
+                        .recipientActorId("ceo-2")
+                        .body("will be replied before ttl")
+                        .ttlMillis(Long.valueOf(60_000L))
+                        .build());
+                PeerSendResult unreadCandidate = store.send(PeerSendRequest.builder()
+                        .senderActorId("ceo-1")
+                        .recipientActorId("ceo-2")
+                        .body("remains unread past ttl")
+                        .ttlMillis(Long.valueOf(60_000L))
+                        .build());
+
+                PeerMessageRecord acked = store.acknowledge(ackCandidate.getMessage().getMessageId(), "ceo-2");
+                Assert.assertEquals(PeerMessageStatus.ACKNOWLEDGED, acked.getStatus());
+
+                PeerSendResult replyRes = store.reply(replyCandidate.getMessage().getMessageId(),
+                        PeerSendRequest.builder()
+                                .senderActorId("ceo-2")
+                                .body("handled on time")
+                                .build());
+                Assert.assertEquals("ceo-1", replyRes.getMessage().getRecipientActorId());
+
+                ids.add(ackCandidate.getMessage().getMessageId());
+                ids.add(replyCandidate.getMessage().getMessageId());
+                ids.add(unreadCandidate.getMessage().getMessageId());
+            }
+        });
+
+        // Simulate original TTL elapsing on all three messages after ack/reply completed.
+        long pastDeadline = HarnessSupport.now() - 5_000L;
+        try (Connection conn = h2.getConnection();
+             PreparedStatement st = conn.prepareStatement(
+                     "UPDATE ai4j_harness_peer_inbox SET expires_at = ? WHERE message_id = ?")) {
+            for (String id : ids) {
+                st.setLong(1, pastDeadline);
+                st.setString(2, id);
+                Assert.assertEquals(1, st.executeUpdate());
+            }
+        }
+
+        final String ackedId = ids.get(0);
+        final String repliedId = ids.get(1);
+        final String unreadExpiredId = ids.get(2);
+
+        TenantContext.runWithTenant("tenant-a", new Runnable() {
+            @Override
+            public void run() {
+                // Unfiltered recipient inbox (includeExpired=false) keeps ACKNOWLEDGED and REPLIED, hides overdue UNREAD.
+                CursorPage<PeerMessageRecord> recipientDefault = store.queryInbox(PeerInboxQuery.builder()
+                        .recipientActorId("ceo-2")
+                        .limit(20)
+                        .build());
+                Set<String> recipientDefaultIds = collectIds(recipientDefault);
+                Assert.assertEquals(2, recipientDefaultIds.size());
+                Assert.assertTrue(recipientDefaultIds.contains(ackedId));
+                Assert.assertTrue(recipientDefaultIds.contains(repliedId));
+                Assert.assertFalse(recipientDefaultIds.contains(unreadExpiredId));
+
+                // Status-filtered recipient queries keep ACKNOWLEDGED and REPLIED even after expires_at <= now.
+                CursorPage<PeerMessageRecord> ackPage = store.queryInbox(PeerInboxQuery.builder()
+                        .recipientActorId("ceo-2")
+                        .status(PeerMessageStatus.ACKNOWLEDGED)
+                        .limit(20)
+                        .build());
+                Assert.assertEquals(1, ackPage.size());
+                Assert.assertEquals(ackedId, ackPage.getItems().get(0).getMessageId());
+                Assert.assertEquals(PeerMessageStatus.ACKNOWLEDGED, ackPage.getItems().get(0).getStatus());
+
+                CursorPage<PeerMessageRecord> replyPage = store.queryInbox(PeerInboxQuery.builder()
+                        .recipientActorId("ceo-2")
+                        .status(PeerMessageStatus.REPLIED)
+                        .limit(20)
+                        .build());
+                Assert.assertEquals(1, replyPage.size());
+                Assert.assertEquals(repliedId, replyPage.getItems().get(0).getMessageId());
+                Assert.assertEquals(PeerMessageStatus.REPLIED, replyPage.getItems().get(0).getStatus());
+
+                // UNREAD query never surfaces overdue UNREAD messages regardless of includeExpired.
+                Assert.assertEquals(0, store.queryInbox(PeerInboxQuery.builder()
+                        .recipientActorId("ceo-2")
+                        .status(PeerMessageStatus.UNREAD)
+                        .includeExpired(false)
+                        .build()).size());
+                Assert.assertEquals(0, store.queryInbox(PeerInboxQuery.builder()
+                        .recipientActorId("ceo-2")
+                        .status(PeerMessageStatus.UNREAD)
+                        .includeExpired(true)
+                        .build()).size());
+
+                // EXPIRED query surfaces ONLY the overdue UNREAD row, never ACKNOWLEDGED/REPLIED.
+                CursorPage<PeerMessageRecord> expiredPage = store.queryInbox(PeerInboxQuery.builder()
+                        .recipientActorId("ceo-2")
+                        .status(PeerMessageStatus.EXPIRED)
+                        .limit(20)
+                        .build());
+                Assert.assertEquals(1, expiredPage.size());
+                Assert.assertEquals(unreadExpiredId, expiredPage.getItems().get(0).getMessageId());
+                Assert.assertEquals(PeerMessageStatus.EXPIRED, expiredPage.getItems().get(0).getStatus());
+
+                // Tenant-wide unfiltered & status-filtered queries follow the same invariant.
+                Set<String> tenantDefaultIds = collectIds(store.queryInbox(PeerInboxQuery.builder()
+                        .limit(20)
+                        .build()));
+                Assert.assertTrue(tenantDefaultIds.contains(ackedId));
+                Assert.assertTrue(tenantDefaultIds.contains(repliedId));
+                Assert.assertFalse(tenantDefaultIds.contains(unreadExpiredId));
+
+                Assert.assertEquals(1, store.queryInbox(PeerInboxQuery.builder()
+                        .status(PeerMessageStatus.ACKNOWLEDGED)
+                        .build()).size());
+                Assert.assertEquals(1, store.queryInbox(PeerInboxQuery.builder()
+                        .status(PeerMessageStatus.REPLIED)
+                        .build()).size());
+
+                // Sweeping overdue messages transitions ONLY the overdue UNREAD message, keeping acked/replied intact.
+                Assert.assertEquals(1, store.expireOverdueMessages(HarnessSupport.now()));
+                Assert.assertEquals(PeerMessageStatus.ACKNOWLEDGED, store.getMessage(ackedId).getStatus());
+                Assert.assertEquals(PeerMessageStatus.REPLIED, store.getMessage(repliedId).getStatus());
+                Assert.assertEquals(PeerMessageStatus.EXPIRED, store.getMessage(unreadExpiredId).getStatus());
+            }
+        });
+    }
+
+    private static Set<String> collectIds(CursorPage<PeerMessageRecord> page) {
+        Set<String> out = new LinkedHashSet<String>();
+        for (PeerMessageRecord rec : page.getItems()) {
+            out.add(rec.getMessageId());
+        }
+        return out;
     }
 
     @Test
