@@ -38,6 +38,8 @@ export const SLASH_COMMANDS: SlashCommandDef[] = [
   { command: "/jobs", description: "Show running & recent background shell jobs" },
   { command: "/settings", description: "Show active Web Search / Pruner / Harness settings" },
   { command: "/control", description: "Open Harness Owner Governance modal (Tasks / Reviews / Ledger)", shortcut: "ctrl+h" },
+  { command: "/decisions-provider", description: "Manage Decisions providers (list|add|probe|default|enable|disable|delete)", badge: "[harness]" },
+  { command: "/decisions-gate", description: "Configure proposal confidence gate & advisory decision points", badge: "[harness]" },
   { command: "/trajectory", description: "Open Trajectory & TTFT execution timeline" },
   { command: "/sessions", description: "Browse, resume, create, or delete workspace sessions", shortcut: "ctrl+s" },
   { command: "/rewind", description: "Rewind code/conversation checkpoint or fork", shortcut: "esc esc" },

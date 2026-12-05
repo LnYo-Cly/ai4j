@@ -155,7 +155,7 @@ The most common combination is:
 For example, a coding-agent task:
 
 - skill tells the model to first read the task, then locate the code, then run regression
-- local tools provide `read_file`, `apply_patch`, `bash`
+- local tools provide `read`, `apply_patch`, `bash`
 - MCP additionally wires in GitHub, the browser, and third-party search
 
 So the common relationship is:

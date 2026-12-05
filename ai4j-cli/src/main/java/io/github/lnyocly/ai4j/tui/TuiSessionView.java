@@ -733,7 +733,7 @@ public class TuiSessionView implements TuiRenderer {
         String normalizedTool = firstNonBlank(toolName, "tool");
         String normalizedTitle = firstNonBlank(title, normalizedTool);
         boolean pending = "pending".equalsIgnoreCase(status);
-        if ("read_file".equals(normalizedTool)) {
+        if ("read".equals(normalizedTool)) {
             return pending ? "\u2022 Reading " : "\u2022 Read ";
         }
         if ("bash".equals(normalizedTool)) {
@@ -929,7 +929,7 @@ public class TuiSessionView implements TuiRenderer {
             }
             return "bash " + action;
         }
-        if ("read_file".equals(toolName)) {
+        if ("read".equals(toolName)) {
             String path = CliJson.getString(arguments, "path");
             Integer startLine = CliJson.getInteger(arguments, "startLine");
             Integer endLine = CliJson.getInteger(arguments, "endLine");
@@ -962,7 +962,7 @@ public class TuiSessionView implements TuiRenderer {
             }
             return "Running tool...";
         }
-        if ("read_file".equals(toolName)) {
+        if ("read".equals(toolName)) {
             return "Reading file content...";
         }
         if ("apply_patch".equals(toolName)) {
@@ -1004,7 +1004,7 @@ public class TuiSessionView implements TuiRenderer {
             }
             return clip(rawOutput, 96);
         }
-        if ("read_file".equals(toolName) && output != null) {
+        if ("read".equals(toolName) && output != null) {
             return firstNonBlank(CliJson.getString(output, "path"), firstNonBlank(CliJson.getString(arguments, "path"), "(path)"))
                     + ":" + CliJson.getIntValue(output, "startLine") + "-" + CliJson.getIntValue(output, "endLine")
                     + (CliJson.getBooleanValue(output, "truncated") ? " | truncated" : "");
@@ -1046,7 +1046,7 @@ public class TuiSessionView implements TuiRenderer {
             }
             return previewLines;
         }
-        if ("read_file".equals(toolName) && output != null) {
+        if ("read".equals(toolName) && output != null) {
             addPreviewLines(previewLines, "file", CliJson.getString(output, "content"), 4);
             if (previewLines.isEmpty()) {
                 previewLines.add("file> (empty file)");

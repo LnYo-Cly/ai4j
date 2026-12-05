@@ -134,7 +134,7 @@ public class ModernTuiEngineAndWidgetsTest {
 
         TuiAssistantToolView ok = TuiAssistantToolView.builder()
                 .callId("c2")
-                .toolName("read_file")
+                .toolName("read")
                 .status("completed")
                 .title("pom.xml")
                 .previewLines(Arrays.asList("<project>", "</project>"))
@@ -357,12 +357,12 @@ public class ModernTuiEngineAndWidgetsTest {
 
         java.util.Map<String, Object> callPayload = new java.util.LinkedHashMap<String, Object>();
         callPayload.put("callId", "call-1");
-        callPayload.put("tool", "read_file");
+        callPayload.put("tool", "read");
         callPayload.put("title", "read App.java");
 
         java.util.Map<String, Object> resultPayload = new java.util.LinkedHashMap<String, Object>();
         resultPayload.put("callId", "call-1");
-        resultPayload.put("tool", "read_file");
+        resultPayload.put("tool", "read");
         resultPayload.put("title", "read App.java");
         resultPayload.put("output", "public class App {}");
 
@@ -385,7 +385,7 @@ public class ModernTuiEngineAndWidgetsTest {
                         .text("The method adds two integers cleanly.")
                         .tools(Collections.singletonList(TuiAssistantToolView.builder()
                                 .callId("call-1")
-                                .toolName("read_file")
+                                .toolName("read")
                                 .status("done")
                                 .title("read App.java")
                                 .build()))

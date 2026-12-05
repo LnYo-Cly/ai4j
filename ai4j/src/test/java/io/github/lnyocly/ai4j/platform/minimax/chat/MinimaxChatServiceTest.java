@@ -39,7 +39,7 @@ public class MinimaxChatServiceTest {
                 + "\"id\":\"call_1\","
                 + "\"type\":\"function\","
                 + "\"function\":{"
-                + "\"name\":\"read_file\","
+                + "\"name\":\"read\","
                 + "\"arguments\":\"{\\\"path\\\":\\\"README.md\\\"}\""
                 + "}"
                 + "}]"
@@ -80,7 +80,7 @@ public class MinimaxChatServiceTest {
         ChatCompletion completion = ChatCompletion.builder()
                 .model("MiniMax-M2.1")
                 .messages(Collections.singletonList(ChatMessage.withUser("Read README.md")))
-                .tools(Collections.singletonList(tool("read_file")))
+                .tools(Collections.singletonList(tool("read")))
                 .build();
         completion.setPassThroughToolCalls(Boolean.TRUE);
 
@@ -94,7 +94,7 @@ public class MinimaxChatServiceTest {
         Assert.assertNotNull(response.getChoices().get(0).getMessage());
         Assert.assertNotNull(response.getChoices().get(0).getMessage().getToolCalls());
         Assert.assertEquals(1, response.getChoices().get(0).getMessage().getToolCalls().size());
-        Assert.assertEquals("read_file", response.getChoices().get(0).getMessage().getToolCalls().get(0).getFunction().getName());
+        Assert.assertEquals("read", response.getChoices().get(0).getMessage().getToolCalls().get(0).getFunction().getName());
         Assert.assertEquals("{\"path\":\"README.md\"}", response.getChoices().get(0).getMessage().getToolCalls().get(0).getFunction().getArguments());
         Assert.assertEquals("Bearer config-api-key", recordedRequest.get().header("Authorization"));
         Assert.assertEquals("https://unit.test/v1/chat/completions", recordedRequest.get().url().toString());

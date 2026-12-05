@@ -67,7 +67,7 @@ runtime:
 :::note
 `request.getName()` is the **host-facing tool id**: plugin-contributed tools appear here in
 namespaced form `plugin__<extensionId>__<tool>` (e.g. `plugin__ask-user__ask_user`), while
-built-in tools keep their original names (`bash`, `read_file`, ...). Match plugin tools by
+built-in tools keep their original names (`bash`, `read`, ...). Match plugin tools by
 the full namespaced id or by the `__<tool>` suffix.
 :::
 

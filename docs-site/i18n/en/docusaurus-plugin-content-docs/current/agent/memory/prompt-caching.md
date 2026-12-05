@@ -198,7 +198,7 @@ First, the real shape of a request — **tool definitions do not live in the mes
 ```jsonc
 {
   "system": "You are a coding assistant. Working dir G:\\proj. Constraint: do not change public APIs…",  // top-level field
-  "tools": [{"name": "read_file", "input_schema": {…}},
+  "tools": [{"name": "read", "input_schema": {…}},
             {"name": "edit_file", "input_schema": {…}}, /* …30 in total… */],   // top-level field, resent in full every turn
   "messages": [ /* or input[] for Responses — this is where history lives */ ]
 }
@@ -211,7 +211,7 @@ Assume a coding session: a 200K window, 40 turns, ~173K tokens total. Before com
 
 ```text
 user:      "Fix the login-page validation bug — Chinese names throw an error"
-assistant: "Let me look at the validation logic" + tool_use read_file({path:"src/login/validate.ts"})
+assistant: "Let me look at the validation logic" + tool_use read({path:"src/login/validate.ts"})
 user:      tool_result "export function validateName(name:string){
             if(!/^[a-zA-Z]+$/.test(name)) …(60K chars ≈ 12K tokens)"
 assistant: "Found it: the regex blocks all Chinese characters" + tool_use edit_file({…})
@@ -266,7 +266,7 @@ The next request after compaction (in the Responses shape the summary is injecte
 
 ```text
 instructions:  "You are a coding assistant…"               ← unchanged ✓hit
-tools:         [read_file, edit_file, …]                   ← unchanged ✓hit
+tools:         [read, edit_file, …]                   ← unchanged ✓hit
 input[]:
   summary:     "## Goal        Fix the login-page Chinese-name validation bug
                 ## Pending     test/login.spec.ts has 2 failing cases

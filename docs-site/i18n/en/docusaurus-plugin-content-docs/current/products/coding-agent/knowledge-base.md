@@ -9,7 +9,7 @@ tags: [concept, desktop, tui, rag, mcp, acp]
 AI4J Studio Knowledge Base productizes Core SDK's [pure Java 8 local persistent RAG stores, RagPipelineProfile, and RAG 2.0 optimization core](/docs/capabilities/rag/local-persistent-stores-and-profiles) inside the single-JVM multi-workspace daemon (`Ai4jHttpDaemonServer`), serving **AI4J Desktop GUI**, **OpenTUI (`ai4j-tui`)**, and **external Coding Agents (Claude Code / Codex / Cursor)** simultaneously:
 
 - **V1 Foundation**: unified management of Personal, Workspace, and Remote enterprise datasets, `.gitignore`-guarded incremental Linked Folder sync, side-effect-free chunk preview & atomic shadow reindexing, Pipeline X-Ray retrieval inspector, `#dataset` session mounting, and `[S1]` jump-to-source highlighting.
-- **V2 Intelligence & Interop**: two-tier **AI Auto-Tune** (zero-reindex `FAST_RETRIEVAL` + isolated shadow-index `DEEP_PIPELINE`), **governed session distillation** (`NONE` / `DUPLICATE` / `CONFLICT` detection with `OFFICIAL_DOC` protection and zero per-message footer clutter), and a **local read-only MCP Server** (strictly 4 read-only tools + `ai4j-cli kb-mcp` stdio bridge + automatic external ACP injection with seamless V1 fallback).
+- **V2 Intelligence & Interop**: two-tier **AI Auto-Tune** (zero-reindex `FAST_RETRIEVAL` + isolated shadow-index `DEEP_PIPELINE`), **governed session distillation** (`NONE` / `DUPLICATE` / `CONFLICT` detection with `OFFICIAL_DOC` protection and zero per-message footer clutter), and a **local read-only MCP Server** (strictly 5 read-only tools including `kb_grep` + `ai4j-cli kb-mcp` stdio bridge + automatic external ACP injection with seamless V1 fallback).
 
 ---
 
@@ -129,7 +129,7 @@ Sources: `KnowledgeDistillService.java`, `KnowledgeDistillConflictAnalyzer.java`
 
 Sources: `KnowledgeMcpHandler.java`, `KnowledgeMcpConfigSupport.java`, `KnowledgeMcpStdioBridge.java`, `KnowledgeSessionBinder.java`, `HarnessRuntimeOrchestrator.java`
 
-### 4.1 Strictly 4 Read-Only Tools (Streamable HTTP JSON-RPC 2.0)
+### 4.1 Strictly 5 Read-Only Tools (Streamable HTTP JSON-RPC 2.0)
 
 The daemon mounts `POST /api/knowledge/mcp` on its existing loopback port (`serverName = "ai4j-knowledge"`, `protocolVersion = "2025-03-26"`), requiring zero extra ports while inheriting `X-AI4J-Token` 401 auth.
 
@@ -139,6 +139,7 @@ Every exposed tool advertises `readOnlyHint = true`, `destructiveHint = false`, 
 | :--- | :--- | :--- | :--- |
 | `kb_list_datasets` | None | `scope` (`PERSONAL`, `WORKSPACE`, `REMOTE`) | Lists readable dataset metadata, doc/chunk counts, effective retrieval mode, and session mount status |
 | `kb_search` | `query` | `datasetIds`, `topK` (default `6`, max `30`) | Searches datasets and returns `[S1]`-cited snippets with coordinates; defaults to mounted session datasets when `sessionId` is bound and emits `knowledge.citations` events to Studio |
+| `kb_grep` | `pattern` | `datasetIds`, `caseInsensitive`, `fixedStrings`, `maxMatches` (default `30`, max `100`), `contextLines` (default `1`, max `5`) | Performs exact literal or regex grep over normalized full document text (including parsed PDF/Office/Markdown) in local/workspace datasets, complementing semantic/BM25 `kb_search` |
 | `kb_get_document` | `datasetId`, `documentId` | `offset` (default `0`), `maxChars` (default `12000`, max `100000`) | Paginated read of normalized document text and chunk index with truncation guidance; returns a read-only hint to use `kb_search` for `REMOTE` datasets |
 | `kb_get_chunk` | `datasetId`, `documentId`, `chunkId` | `neighborRadius` (default `1`, max `5`) | Reads target chunk, `startOffset`/`endOffset` coordinates, `parentChunk`, and adjacent preceding/following neighbor chunks |
 
@@ -170,7 +171,7 @@ Environment fallbacks (CLI flags take precedence; when URL is omitted, the bridg
 `KnowledgeSessionBinder` and `HarnessRuntimeOrchestrator` coordinate native and external ACP sessions cleanly:
 
 1. **Native Java coding sessions**:
-   - `TOOL_AUTO` (default): binds `RagToolset` (`knowledge_search`, `knowledge_read_more`, `tabular_query`, `inspect_image`) and emits `knowledge.citations` events;
+   - `TOOL_AUTO` (default): binds `RagToolset` (`knowledge_search`, `knowledge_grep`, `knowledge_read_more`, `tabular_query`, `inspect_image`) and emits `knowledge.citations` events;
    - `PRE_RETRIEVE`: runs automatic pre-retrieval before each turn and prepends `<knowledge_context>`.
 2. **External ACP sessions (Claude Code, Codex, etc.)**:
    - When mounted datasets exist in `TOOL_AUTO` mode, `HarnessRuntimeOrchestrator.invokeAcpRuntime(...)` automatically injects the local read-only `ai4j-knowledge` HTTP MCP server into ACP `session/new` (`mcpServers`, carrying `X-AI4J-Session-Id`, `X-AI4J-Workspace-Utf8`, and `X-AI4J-Token`), enabling on-demand tool calls while streaming `[S1]` citations back to Desktop/TUI.
@@ -191,7 +192,7 @@ Desktop provides a dedicated **Knowledge Workbench (`KnowledgeView`)** integrate
   - Type `#` in the Composer to autocomplete and mount knowledge datasets inline;
   - Hover `[S1]` pills in assistant replies to peek snippets, or click to open **`KnowledgeCitationDockPane`** in Right DockKit, which loads the source document, scrolls to and highlights the exact `startOffset`/`endOffset` span, previews attached media assets, and links straight into the Knowledge Workbench.
 - **V2 Session Distill Approval Modal (`KnowledgeDistillModal`)**: deliberately avoids per-message footer bloat by launching exclusively from the **Session Header (`WorkbenchHeader`)** or **Global Command Palette (`Ctrl/⌘ + K`)**; lets you pick a writable target dataset and turn scope (`all` / `3` / `5` / `10`), inspect `NEW` / `DUPLICATE` / `CONFLICT (OFFICIAL_DOC)` badges, edit cards inline, and commit only checked items.
-- **V2 Read-Only MCP Setup Modal (`KnowledgeMcpModal`)**: opened from the Knowledge header bar, showing the loopback endpoint, `READ-ONLY` guarantee badge, all 4 read-only tools, and 1-click copy templates across **Claude Code / Codex / Cursor** × **HTTP / Stdio**.
+- **V2 Read-Only MCP Setup Modal (`KnowledgeMcpModal`)**: opened from the Knowledge header bar, showing the loopback endpoint, `READ-ONLY` guarantee badge, all 5 read-only tools, and 1-click copy templates across **Claude Code / Codex / Cursor** × **HTTP / Stdio**.
 
 ---
 

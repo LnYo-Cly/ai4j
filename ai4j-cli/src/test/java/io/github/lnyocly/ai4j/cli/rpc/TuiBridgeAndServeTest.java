@@ -545,7 +545,7 @@ public class TuiBridgeAndServeTest {
         List<Object> allTools = java.util.Arrays.<Object>asList(
                 Collections.singletonMap("name", "bash"),
                 Collections.singletonMap("name", TuiHostTools.TOOL_READ_IMAGE),
-                Collections.singletonMap("name", "read_file"),
+                Collections.singletonMap("name", "read"),
                 Collections.singletonMap("name", "grep_search"),
                 Collections.singletonMap("name", TuiHostTools.TOOL_RUN_CODE),
                 Collections.singletonMap("name", TuiHostTools.TOOL_SKILL),

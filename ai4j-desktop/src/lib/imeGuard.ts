@@ -5,10 +5,12 @@
  * Prevents premature form submission when CJK/IME users press Enter to commit a
  * candidate, including the macOS WKWebView / Linux WebKitGTK quirk where
  * `compositionend` fires immediately before the trailing `keydown(Enter)` with
- * `isComposing === false` and `keyCode === 13`.
+ * `isComposing === false` and `keyCode === 13` (within the same event tick / ~0-50ms).
+ * Keeping the window tight (80ms) avoids swallowing real Enter presses right after
+ * Space/number candidate commits.
  */
 
-export const WEBKIT_POST_COMPOSITION_GUARD_MS = 500
+export const WEBKIT_POST_COMPOSITION_GUARD_MS = 80
 
 export interface ImeKeyboardLikeEvent {
   key?: string
@@ -126,8 +128,8 @@ export function createImeCompositionGuard(options?: ImeGuardOptions): ImeComposi
         { isComposing: composing, lastCompositionEndAt: lastEndAt },
         { postCompositionMs, nowMs: ts },
       )
-      if (!ignored && !composing && typeof event.key === "string" && event.key.length === 1) {
-        // User typed a regular printable character after composition ended -> clear stale cooldown
+      if (!ignored && !composing && event.key && event.key !== "Enter") {
+        // Any non-Enter key after composition ended clears stale cooldown
         lastEndAt = 0
       }
       return ignored

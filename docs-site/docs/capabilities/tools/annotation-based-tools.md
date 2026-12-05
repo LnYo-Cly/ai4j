@@ -202,7 +202,7 @@ public class QueryWeatherFunction implements Function<QueryWeatherFunction.Reque
 
 仓库里像 `ReadFileFunction`、`BashFunction`、`WriteFileFunction` 这些 built-in coding tools，表面上也用了同一套注解：
 
-- `@FunctionCall(name = "read_file", ...)`
+- `@FunctionCall(name = "read", ...)`
 - `@FunctionRequest`
 - `@FunctionParameter`
 

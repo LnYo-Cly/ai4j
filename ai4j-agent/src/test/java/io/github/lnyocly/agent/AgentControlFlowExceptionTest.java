@@ -190,7 +190,7 @@ public class AgentControlFlowExceptionTest {
         HostInputToolExecutor executor = new HostInputToolExecutor(
                 call -> "delegated", channel, Collections.singleton("ask_user"));
         AgentToolCall other = AgentToolCall.builder()
-                .callId("call_2").name("read_file").arguments("{}").type("function").build();
+                .callId("call_2").name("read").arguments("{}").type("function").build();
 
         Assert.assertEquals("delegated", executor.execute(other));
     }

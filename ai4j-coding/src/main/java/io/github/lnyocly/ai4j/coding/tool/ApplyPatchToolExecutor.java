@@ -8,6 +8,7 @@ import io.github.lnyocly.ai4j.coding.CodingJson;
 import io.github.lnyocly.ai4j.coding.patch.ApplyPatchFileChange;
 import io.github.lnyocly.ai4j.coding.patch.ApplyPatchResult;
 import io.github.lnyocly.ai4j.coding.workspace.WorkspaceContext;
+import io.github.lnyocly.ai4j.tool.PatchHunkApplier;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -196,142 +197,10 @@ public class ApplyPatchToolExecutor implements ToolExecutor {
     }
 
     private String applyUpdateBody(String original, List<String> body, String path) {
-        List<String> originalLines = splitContentLines(original);
-        List<List<String>> hunks = parseHunks(body);
-
-        List<String> output = new ArrayList<String>();
-        int cursor = 0;
-        for (List<String> hunk : hunks) {
-            List<String> anchor = resolveAnchor(hunk);
-            int matchIndex = findAnchor(originalLines, cursor, anchor);
-            if (matchIndex < 0) {
-                throw invalid("Failed to locate patch hunk in file: " + path, null);
-            }
-
-            appendRange(output, originalLines, cursor, matchIndex);
-            int current = matchIndex;
-            for (String line : hunk) {
-                if (line.startsWith("@@")) {
-                    continue;
-                }
-                if (line.isEmpty()) {
-                    throw invalid("Invalid empty patch line in update body", null);
-                }
-                char prefix = line.charAt(0);
-                String content = line.substring(1);
-                switch (prefix) {
-                    case ' ':
-                        ensureMatch(originalLines, current, content, path);
-                        output.add(originalLines.get(current));
-                        current++;
-                        break;
-                    case '-':
-                        ensureMatch(originalLines, current, content, path);
-                        current++;
-                        break;
-                    case '+':
-                        output.add(content);
-                        break;
-                    default:
-                        throw invalid("Unsupported update line: " + line, null);
-                }
-            }
-            cursor = current;
-        }
-
-        appendRange(output, originalLines, cursor, originalLines.size());
-        return joinLines(output);
-    }
-
-    private List<List<String>> parseHunks(List<String> body) {
-        List<List<String>> hunks = new ArrayList<List<String>>();
-        List<String> current = new ArrayList<String>();
-        for (String line : body) {
-            if (line.startsWith("@@")) {
-                if (!current.isEmpty()) {
-                    hunks.add(current);
-                    current = new ArrayList<String>();
-                }
-                current.add(line);
-                continue;
-            }
-            if (line.startsWith(" ") || line.startsWith("+") || line.startsWith("-")) {
-                current.add(line);
-                continue;
-            }
-            if (line.trim().isEmpty()) {
-                current.add(" ");
-                continue;
-            }
-            throw invalid("Unsupported update body line: " + line, null);
-        }
-        if (!current.isEmpty()) {
-            hunks.add(current);
-        }
-        if (hunks.isEmpty()) {
-            throw invalid("Update file patch must contain at least one hunk", null);
-        }
-        return hunks;
-    }
-
-    private List<String> resolveAnchor(List<String> hunk) {
-        List<String> leading = new ArrayList<String>();
-        for (String line : hunk) {
-            if (line.startsWith("@@")) {
-                continue;
-            }
-            if (line.startsWith(" ") || line.startsWith("-")) {
-                leading.add(line.substring(1));
-            } else if (line.startsWith("+")) {
-                break;
-            }
-        }
-        if (!leading.isEmpty()) {
-            return leading;
-        }
-
-        for (String line : hunk) {
-            if (line.startsWith("@@") || line.startsWith("+")) {
-                continue;
-            }
-            leading.add(line.substring(1));
-        }
-        return leading;
-    }
-
-    private int findAnchor(List<String> originalLines, int fromIndex, List<String> anchor) {
-        if (anchor.isEmpty()) {
-            return fromIndex;
-        }
-        int max = originalLines.size() - anchor.size();
-        for (int i = Math.max(0, fromIndex); i <= max; i++) {
-            boolean matched = true;
-            for (int j = 0; j < anchor.size(); j++) {
-                if (!originalLines.get(i + j).equals(anchor.get(j))) {
-                    matched = false;
-                    break;
-                }
-            }
-            if (matched) {
-                return i;
-            }
-        }
-        return -1;
-    }
-
-    private void ensureMatch(List<String> originalLines, int current, String expected, String path) {
-        if (current >= originalLines.size()) {
-            throw invalid("Patch exceeds file length: " + path, null);
-        }
-        String actual = originalLines.get(current);
-        if (!actual.equals(expected)) {
-            throw invalid("Patch context mismatch for file " + path + ": expected '" + expected + "' but found '" + actual + "'", null);
-        }
-    }
-
-    private void appendRange(List<String> output, List<String> originalLines, int from, int to) {
-        for (int i = from; i < to; i++) {
-            output.add(originalLines.get(i));
+        try {
+            return PatchHunkApplier.applyUpdateBody(original, body, path);
+        } catch (IllegalArgumentException ex) {
+            throw invalid(ex.getMessage(), ex);
         }
     }
 

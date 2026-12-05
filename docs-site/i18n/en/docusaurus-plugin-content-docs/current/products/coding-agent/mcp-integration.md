@@ -158,8 +158,8 @@ This is also why `/mcp` output does not simply list configuration — it lists t
 These names are reserved:
 
 - `bash`
-- `read_file`
-- `write_file`
+- `read`
+- `write`
 - `apply_patch`
 
 If an MCP server returns a tool with the same name, that server goes straight into the error state.

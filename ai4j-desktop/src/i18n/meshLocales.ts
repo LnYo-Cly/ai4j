@@ -1,0 +1,113 @@
+/**
+ * Dedicated 1:1 zh-CN / en locale bundle for EasyTier P2P Mesh controls.
+ * Uses top-level `mesh` namespace to avoid colliding with `center` in viewsCenter.ts
+ * and to keep ratcheted `en.ts` / `zh-CN.ts` files at zero net line growth.
+ */
+
+export const meshZh = {
+  mesh: {
+    title: "EasyTier P2P 虚拟内网",
+    subtitle: "外部托管宿主机 easytier-core / easytier-cli（JAR 零原生二进制）",
+    enableAction: "启用组网",
+    disableAction: "关闭组网",
+    toggling: "切换中…",
+    refreshAction: "刷新",
+    configureAction: "配置参数",
+    hideConfigAction: "收起配置",
+    applyAndEnable: "应用并启用",
+    state: {
+      UNAVAILABLE: "未安装",
+      STOPPED: "已停止",
+      STARTING: "启动中",
+      CONNECTED: "已连接",
+      DEGRADED: "已降级",
+      ERROR: "异常",
+    },
+    meta: {
+      network: "网络名",
+      virtualIp: "虚拟 IPv4",
+      version: "版本",
+      secretRef: "密钥环境变量",
+      secretSet: "已注入",
+      secretUnset: "未设置",
+      pid: "进程 PID",
+      unassigned: "未分配",
+    },
+    form: {
+      networkName: "网络名称",
+      networkNamePlaceholder: "ai4j-mesh",
+      secretEnvRef: "密钥环境变量名（仅引用，不填明文）",
+      secretEnvRefPlaceholder: "AI4J_EASYTIER_SECRET",
+      virtualIpv4: "虚拟 IPv4（留空自动分配）",
+      virtualIpv4Placeholder: "例如 10.144.144.1/24",
+      peers: "初始对端 Peer（逗号分隔）",
+      peersPlaceholder: "tcp://public.easytier.top:11010",
+    },
+    unavailableTitle: "宿主机未检测到 EasyTier 二进制",
+    unavailableDefaultGuidance:
+      "请在宿主机独立安装 easytier-core 与 easytier-cli 并加入 PATH，或设置 AI4J_EASYTIER_CORE_BIN / AI4J_EASYTIER_CLI_BIN。",
+    peersTitle: "对端 Peer 拓扑（{{count}}）",
+    noPeers: "当前无已连接的对端 Peer。",
+    peerLocal: "本机",
+    peerLatency: "{{ms}} ms",
+    peerLoss: "丢包 {{rate}}%",
+    enabledToast: "EasyTier 虚拟内网已启用（{{state}}）",
+    disabledToast: "EasyTier 虚拟内网已关闭",
+    unavailableToast: "当前宿主机未安装 EasyTier，已优雅降级为不可用状态",
+    loadFailed: "无法获取 EasyTier 组网状态",
+  },
+} as const
+
+export const meshEn = {
+  mesh: {
+    title: "EasyTier P2P Mesh",
+    subtitle: "Externally-managed host easytier-core / easytier-cli (zero native binaries in JAR)",
+    enableAction: "Enable Mesh",
+    disableAction: "Disable Mesh",
+    toggling: "Switching…",
+    refreshAction: "Refresh",
+    configureAction: "Configure",
+    hideConfigAction: "Hide Config",
+    applyAndEnable: "Apply & Enable",
+    state: {
+      UNAVAILABLE: "Unavailable",
+      STOPPED: "Stopped",
+      STARTING: "Starting",
+      CONNECTED: "Connected",
+      DEGRADED: "Degraded",
+      ERROR: "Error",
+    },
+    meta: {
+      network: "Network",
+      virtualIp: "Virtual IPv4",
+      version: "Version",
+      secretRef: "Secret Env Ref",
+      secretSet: "Configured",
+      secretUnset: "Unset",
+      pid: "PID",
+      unassigned: "Unassigned",
+    },
+    form: {
+      networkName: "Network Name",
+      networkNamePlaceholder: "ai4j-mesh",
+      secretEnvRef: "Secret Env Var Name (reference only, never plaintext)",
+      secretEnvRefPlaceholder: "AI4J_EASYTIER_SECRET",
+      virtualIpv4: "Virtual IPv4 (blank for DHCP)",
+      virtualIpv4Placeholder: "e.g. 10.144.144.1/24",
+      peers: "Bootstrap Peers (comma-separated)",
+      peersPlaceholder: "tcp://public.easytier.top:11010",
+    },
+    unavailableTitle: "EasyTier binary not detected on this host",
+    unavailableDefaultGuidance:
+      "Install easytier-core and easytier-cli externally on PATH, or configure AI4J_EASYTIER_CORE_BIN / AI4J_EASYTIER_CLI_BIN.",
+    peersTitle: "Peer Topology ({{count}})",
+    noPeers: "No connected peers yet.",
+    peerLocal: "Local",
+    peerLatency: "{{ms}} ms",
+    peerLoss: "loss {{rate}}%",
+    enabledToast: "EasyTier mesh enabled ({{state}})",
+    disabledToast: "EasyTier mesh disabled",
+    unavailableToast: "EasyTier is not installed on this host; degraded gracefully",
+    loadFailed: "Failed to load EasyTier mesh status",
+  },
+} as const

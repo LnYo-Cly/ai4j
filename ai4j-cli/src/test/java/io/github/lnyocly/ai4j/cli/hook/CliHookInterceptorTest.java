@@ -120,7 +120,7 @@ public class CliHookInterceptorTest {
         // matches bash -> block
         assertEquals(ToolCallDecision.Type.BLOCK, interceptor.beforeToolCall(bashCall(), null).getType());
         // does not match another tool -> allow, and the hook is not run
-        AgentToolCall readCall = AgentToolCall.builder().name("read_file").callId("c2").arguments("{}").build();
+        AgentToolCall readCall = AgentToolCall.builder().name("read").callId("c2").arguments("{}").build();
         runner.stdins.clear();
         ToolCallDecision d = interceptor.beforeToolCall(readCall, null);
         assertEquals(ToolCallDecision.Type.ALLOW, d.getType());

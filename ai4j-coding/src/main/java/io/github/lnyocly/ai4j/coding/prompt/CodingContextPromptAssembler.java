@@ -118,7 +118,7 @@ public final class CodingContextPromptAssembler {
         if (activeToolNames == null) {
             return true;
         }
-        return containsTool(activeToolNames, "write_file")
+        return containsTool(activeToolNames, "write")
                 || containsTool(activeToolNames, "edit")
                 || containsTool(activeToolNames, "apply_patch")
                 || containsTool(activeToolNames, "update_agents_md");
@@ -126,7 +126,7 @@ public final class CodingContextPromptAssembler {
 
     private static String buildToolSelectionGuidance(Collection<String> activeToolNames, boolean canEditFiles) {
         if (activeToolNames == null) {
-            return "Tool selection: read_file before editing; write_file for new/whole files; edit for targeted replacements; apply_patch for multi-file diffs; bash for self-terminating commands (search, git, build, test); bash_process for interactive or long-running processes; update_agents_md to persist project conventions.";
+            return "Tool selection: glob to find files by path; grep (ripgrep) to search file contents; read before editing; write for new/whole files; edit for targeted replacements; apply_patch for multi-file diffs; bash for self-terminating commands (git, build, test); bash_process for interactive or long-running processes; update_agents_md to persist project conventions.";
         }
         Set<String> set = new HashSet<String>();
         for (String name : activeToolNames) {
@@ -135,11 +135,13 @@ public final class CodingContextPromptAssembler {
             }
         }
         List<String> parts = new ArrayList<String>();
-        if (set.contains("read_file")) parts.add(canEditFiles ? "read_file before editing" : "read_file to inspect files");
-        if (set.contains("write_file")) parts.add("write_file for new/whole files");
+        if (set.contains("glob")) parts.add("glob to find files by path");
+        if (set.contains("grep")) parts.add("grep (ripgrep) to search file contents");
+        if (set.contains("read")) parts.add(canEditFiles ? "read before editing" : "read to inspect files");
+        if (set.contains("write")) parts.add("write for new/whole files");
         if (set.contains("edit")) parts.add("edit for targeted replacements");
         if (set.contains("apply_patch")) parts.add("apply_patch for multi-file diffs");
-        if (set.contains("bash")) parts.add("bash for commands (search, git, build, test)");
+        if (set.contains("bash")) parts.add("bash for commands (git, build, test)");
         if (set.contains("bash_process")) parts.add("bash_process for interactive/long-running processes");
         if (set.contains("update_agents_md")) parts.add("update_agents_md to persist project conventions");
         if (parts.isEmpty()) {
@@ -201,7 +203,7 @@ public final class CodingContextPromptAssembler {
             return;
         }
         builder.append("Some reusable prompt templates are available. Do not paste every prompt file up front. ")
-                .append("When a task clearly matches a prompt, read that file with read_file first and adapt it to the user's request.\n");
+                .append("When a task clearly matches a prompt, read that file with read first and adapt it to the user's request.\n");
         builder.append("<available_prompts>\n");
         for (CodingPromptDescriptor prompt : availablePrompts) {
             if (prompt == null) {

@@ -50,16 +50,17 @@ public final class BuiltInToolExecutor {
                 : context;
 
         ObjectNode arguments = parseArguments(argument);
-        if (BuiltInTools.READ_FILE.equals(functionName)) {
+        if (BuiltInTools.READ.equals(functionName)) {
             return JsonCodec.toJson(readFile(effectiveContext, arguments));
         }
-        if (BuiltInTools.WRITE_FILE.equals(functionName)) {
-            return JsonCodec.toJson(writeFile(effectiveContext, arguments));
+        Map<String, Object> workspaceResult = BuiltInWorkspaceToolsSupport.tryExecute(functionName, effectiveContext, arguments);
+        if (workspaceResult != null) {
+            return JsonCodec.toJson(workspaceResult);
         }
         if (BuiltInTools.APPLY_PATCH.equals(functionName)) {
             return JsonCodec.toJson(applyPatch(effectiveContext, arguments));
         }
-        if (BuiltInTools.BASH.equals(functionName)) {
+        if (BuiltInTools.BASH.equals(functionName) || BuiltInTools.BASH_PROCESS.equals(functionName)) {
             return JsonCodec.toJson(runBash(effectiveContext, arguments));
         }
         throw new IllegalArgumentException("Unsupported built-in tool: " + functionName);
@@ -119,56 +120,6 @@ public final class BuiltInToolExecutor {
         result.put("startLine", startLine);
         result.put("endLine", endLine);
         result.put("truncated", truncated);
-        return result;
-    }
-
-    private static Map<String, Object> writeFile(BuiltInToolContext context, ObjectNode arguments) throws IOException {
-        String path = safeTrim(getString(arguments, "path"));
-        if (isBlank(path)) {
-            throw new IllegalArgumentException("path is required");
-        }
-        String rawContent = getString(arguments, "content");
-        String content = rawContent != null ? rawContent : "";
-        String mode = firstNonBlank(safeTrim(getString(arguments, "mode")), "overwrite").toLowerCase(Locale.ROOT);
-        Path file = context.resolveWorkspacePath(path);
-        if (Files.exists(file) && Files.isDirectory(file)) {
-            throw new IllegalArgumentException("Target is a directory: " + path);
-        }
-
-        boolean existed = Files.exists(file);
-        boolean appended = false;
-        boolean created;
-        byte[] bytes = content == null ? new byte[0] : content.getBytes(StandardCharsets.UTF_8);
-
-        Path parent = file.getParent();
-        if (parent != null) {
-            Files.createDirectories(parent);
-        }
-
-        if ("create".equals(mode)) {
-            if (existed) {
-                throw new IllegalArgumentException("File already exists: " + path);
-            }
-            Files.write(file, bytes, new OpenOption[]{StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE});
-            created = true;
-        } else if ("overwrite".equals(mode)) {
-            Files.write(file, bytes, new OpenOption[]{StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE});
-            created = !existed;
-        } else if ("append".equals(mode)) {
-            Files.write(file, bytes, new OpenOption[]{StandardOpenOption.CREATE, StandardOpenOption.APPEND, StandardOpenOption.WRITE});
-            created = !existed;
-            appended = true;
-        } else {
-            throw new IllegalArgumentException("Unsupported write mode: " + mode);
-        }
-
-        Map<String, Object> result = new LinkedHashMap<String, Object>();
-        result.put("path", path);
-        result.put("resolvedPath", file.toString());
-        result.put("mode", mode);
-        result.put("created", created);
-        result.put("appended", appended);
-        result.put("bytesWritten", bytes.length);
         return result;
     }
 
@@ -425,140 +376,7 @@ public final class BuiltInToolExecutor {
     }
 
     private static String applyUpdateBody(String original, List<String> body, String path) {
-        List<String> originalLines = splitContentLines(original);
-        List<List<String>> hunks = parseHunks(body);
-
-        List<String> output = new ArrayList<String>();
-        int cursor = 0;
-        for (List<String> hunk : hunks) {
-            List<String> anchor = resolveAnchor(hunk);
-            int matchIndex = findAnchor(originalLines, cursor, anchor);
-            if (matchIndex < 0) {
-                throw new IllegalArgumentException("Failed to locate patch hunk in file: " + path);
-            }
-
-            appendRange(output, originalLines, cursor, matchIndex);
-            int current = matchIndex;
-            for (String line : hunk) {
-                if (line.startsWith("@@")) {
-                    continue;
-                }
-                if (line.isEmpty()) {
-                    throw new IllegalArgumentException("Invalid empty patch line in update body");
-                }
-                char prefix = line.charAt(0);
-                String content = line.substring(1);
-                switch (prefix) {
-                    case ' ':
-                        ensureMatch(originalLines, current, content, path);
-                        output.add(originalLines.get(current));
-                        current++;
-                        break;
-                    case '-':
-                        ensureMatch(originalLines, current, content, path);
-                        current++;
-                        break;
-                    case '+':
-                        output.add(content);
-                        break;
-                    default:
-                        throw new IllegalArgumentException("Unsupported update line: " + line);
-                }
-            }
-            cursor = current;
-        }
-
-        appendRange(output, originalLines, cursor, originalLines.size());
-        return joinLines(output);
-    }
-
-    private static List<List<String>> parseHunks(List<String> body) {
-        List<List<String>> hunks = new ArrayList<List<String>>();
-        List<String> current = new ArrayList<String>();
-        for (String line : body) {
-            if (line.startsWith("@@")) {
-                if (!current.isEmpty()) {
-                    hunks.add(current);
-                    current = new ArrayList<String>();
-                }
-                current.add(line);
-                continue;
-            }
-            if (line.startsWith(" ") || line.startsWith("+") || line.startsWith("-")) {
-                current.add(line);
-                continue;
-            }
-            if (line.trim().isEmpty()) {
-                current.add(" ");
-                continue;
-            }
-            throw new IllegalArgumentException("Unsupported update body line: " + line);
-        }
-        if (!current.isEmpty()) {
-            hunks.add(current);
-        }
-        if (hunks.isEmpty()) {
-            throw new IllegalArgumentException("Update file patch must contain at least one hunk");
-        }
-        return hunks;
-    }
-
-    private static List<String> resolveAnchor(List<String> hunk) {
-        List<String> leading = new ArrayList<String>();
-        for (String line : hunk) {
-            if (line.startsWith("@@")) {
-                continue;
-            }
-            if (line.startsWith(" ") || line.startsWith("-")) {
-                leading.add(line.substring(1));
-            } else if (line.startsWith("+")) {
-                break;
-            }
-        }
-        if (!leading.isEmpty()) {
-            return leading;
-        }
-        for (String line : hunk) {
-            if (line.startsWith("+")) {
-                return java.util.Collections.singletonList(line.substring(1));
-            }
-        }
-        return new ArrayList<String>();
-    }
-
-    private static int findAnchor(List<String> originalLines, int cursor, List<String> anchor) {
-        if (anchor.isEmpty()) {
-            return cursor;
-        }
-        for (int i = cursor; i <= originalLines.size() - anchor.size(); i++) {
-            boolean match = true;
-            for (int j = 0; j < anchor.size(); j++) {
-                if (!originalLines.get(i + j).equals(anchor.get(j))) {
-                    match = false;
-                    break;
-                }
-            }
-            if (match) {
-                return i;
-            }
-        }
-        return -1;
-    }
-
-    private static void appendRange(List<String> output, List<String> originalLines, int fromInclusive, int toExclusive) {
-        for (int i = fromInclusive; i < toExclusive; i++) {
-            output.add(originalLines.get(i));
-        }
-    }
-
-    private static void ensureMatch(List<String> originalLines, int current, String expected, String path) {
-        if (current >= originalLines.size()) {
-            throw new IllegalArgumentException("Patch exceeds file length: " + path);
-        }
-        String actual = originalLines.get(current);
-        if (!actual.equals(expected)) {
-            throw new IllegalArgumentException("Patch context mismatch in file " + path + ": expected [" + expected + "] but found [" + actual + "]");
-        }
+        return PatchHunkApplier.applyUpdateBody(original, body, path);
     }
 
     private static int countPrefixedLines(List<String> lines, char prefix) {

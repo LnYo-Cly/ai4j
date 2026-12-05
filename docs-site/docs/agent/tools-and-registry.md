@@ -208,7 +208,7 @@ Builder 会先从“基础 registry”里提取工具名，再尝试创建 `Tool
 - 工具名不能为空
 - `arguments` 必须是 JSON object
 - `bash` 不同 action 的必要字段是否存在
-- `read_file.path` 是否为空
+- `read.path` 是否为空
 - `apply_patch.patch` 是否为空
 
 它解决的是“这个调用像不像一个可执行调用”，不是“你允不允许它执行”。
@@ -357,7 +357,7 @@ Agent agent = Agents.react()
         .modelClient(modelClient)
         .model("gpt-4.1")
         .toolRegistry(
-                java.util.Arrays.asList("queryWeather", "read_file"),
+                java.util.Arrays.asList("queryWeather", "read"),
                 java.util.Arrays.asList("github", "filesystem")
         )
         .build();

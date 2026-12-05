@@ -77,7 +77,7 @@ This is one of the implementation details most worth getting right.
 
 Things like:
 
-- `write_file`
+- `write`
 - `apply_patch`
 - the `cwd` of `bash`
 
@@ -110,11 +110,11 @@ Path safe = WorkspacePathGuard.resolveForWrite(workspaceContext, rawPath);
 Files.write(safe, content.getBytes(StandardCharsets.UTF_8));
 ```
 
-This defense layer applies only to the write/patch path; `read_file` goes through the read-only rules of `resolveReadablePath(...)` and is not constrained by the blocklist.
+This defense layer applies only to the write/patch path; `read` goes through the read-only rules of `resolveReadablePath(...)` and is not constrained by the blocklist.
 
 ### Read path
 
-`read_file` uses:
+`read` uses:
 
 ```java
 context.resolveReadablePath(path)
@@ -125,7 +125,7 @@ Its semantics are slightly looser:
 - Reads inside the workspace are allowed
 - If a path hits `allowedReadRoots`, those extra read-only roots are also allowed
 
-This is why `read_file` can read certain skill directories but `write_file` cannot.
+This is why `read` can read certain skill directories but `write` cannot.
 
 ## 5. How skill read-only roots get into the tool context
 
@@ -147,7 +147,7 @@ This is also the key design that lets the skill system do lazy loading without b
 
 ## 6. Which built-in tools carry the most risk
 
-### `read_file`
+### `read`
 
 Relatively low risk, but it can still leak:
 
@@ -155,7 +155,7 @@ Relatively low risk, but it can still leak:
 - Skill directory contents
 - Accidentally exposed sensitive text
 
-### `write_file` / `apply_patch`
+### `write` / `apply_patch`
 
 The risk is in:
 
@@ -217,11 +217,11 @@ readOnlyCodingToolNames()
 It groups:
 
 - `bash`
-- `read_file`
+- `read`
 - `glob`
 - `grep`
 
-into a read-only set (matching the source `READ_ONLY_CODING_TOOL_NAMES = {BASH, READ_FILE, GLOB, GREP}`).
+into a read-only set (matching the source `READ_ONLY_CODING_TOOL_NAMES = {BASH, read, GLOB, GREP}`).
 
 But note: this is more of a classification aid than a complete policy engine. The set by itself does not automatically stop `bash` from running side-effecting commands.
 

@@ -208,6 +208,9 @@ public class ModelRagQueryPlanner implements RagQueryPlanner {
         } else if (strategy == RagQueryVariantType.STEP_BACK) {
             builder.append("Step-back strategy: create one broader background retrieval query.\n");
             builder.append("Return JSON: {\"stepBack\":\"broader background retrieval query\"}");
+        } else if (strategy == RagQueryVariantType.LEXICAL_EXPANSION) {
+            builder.append("Lexical expansion strategy: generate keyword-rich BM25 retrieval variants containing domain synonyms, Chinese/English bilingual equivalents, and expanded/abbreviated acronyms.\n");
+            builder.append("Return JSON: {\"lexicalExpansions\":[\"synonym keyword query 1\",\"bilingual acronym query 2\"]}");
         } else {
             builder.append("Return JSON: {\"variants\":[{\"type\":\"").append(strategy.name()).append("\",\"query\":\"retrieval query\"}]}");
         }
@@ -251,6 +254,12 @@ public class ModelRagQueryPlanner implements RagQueryPlanner {
                     schema.append(",");
                 }
                 schema.append("\"stepBack\":\"broader background retrieval query\"");
+            } else if (strategy == RagQueryVariantType.LEXICAL_EXPANSION) {
+                builder.append("- Lexical expansion strategy: generate keyword-rich BM25 retrieval variants with domain synonyms, Chinese/English bilingual equivalents, and acronyms.\n");
+                if (schemaFields++ > 0) {
+                    schema.append(",");
+                }
+                schema.append("\"lexicalExpansions\":[\"synonym keyword query 1\",\"bilingual acronym query 2\"]");
             }
         }
         schema.append("}");
@@ -311,6 +320,10 @@ public class ModelRagQueryPlanner implements RagQueryPlanner {
         addText(root, variants, "hypothetical_document", RagQueryVariantType.HYDE);
         addTextOrArray(root, variants, "stepBack", RagQueryVariantType.STEP_BACK);
         addTextOrArray(root, variants, "step_back", RagQueryVariantType.STEP_BACK);
+        addTextOrArray(root, variants, "lexicalExpansions", RagQueryVariantType.LEXICAL_EXPANSION);
+        addTextOrArray(root, variants, "lexical_expansions", RagQueryVariantType.LEXICAL_EXPANSION);
+        addTextOrArray(root, variants, "lexicalExpansion", RagQueryVariantType.LEXICAL_EXPANSION);
+        addTextOrArray(root, variants, "lexical_expansion", RagQueryVariantType.LEXICAL_EXPANSION);
 
         List<RagQueryVariant> deduped = new ArrayList<RagQueryVariant>();
         for (RagQueryVariant variant : variants) {
@@ -425,6 +438,10 @@ public class ModelRagQueryPlanner implements RagQueryPlanner {
         }
         if ("STEPBACK".equals(normalized)) {
             normalized = "STEP_BACK";
+        }
+        if ("LEXICAL".equals(normalized) || "LEXICALEXPANSION".equals(normalized)
+                || "LEXICAL_EXPANSIONS".equals(normalized) || "LEXICALEXPANSIONS".equals(normalized)) {
+            normalized = "LEXICAL_EXPANSION";
         }
         try {
             return RagQueryVariantType.valueOf(normalized);

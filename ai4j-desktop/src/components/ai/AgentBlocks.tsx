@@ -22,6 +22,7 @@ import {
   XCircle,
 } from "lucide-react"
 import { useMemo, useState } from "react"
+import { MarkdownRenderer } from "@/components/ai/MarkdownRenderer"
 import { PierreDiffSurface } from "@/components/ai/PierreCodeViewer"
 import { Shimmer } from "@/components/ai/Shimmer"
 import { WebSearchToolCard } from "@/components/ai/WebSearchToolCard"
@@ -175,8 +176,8 @@ export function ReasoningBlock({
         )}
       </button>
       {open && (
-        <div className="mt-1 mb-2 ml-5 border-l-2 border-zinc-200/90 pl-3 text-[12.5px] leading-relaxed text-zinc-500 whitespace-pre-wrap dark:border-zinc-700/80 dark:text-zinc-400">
-          {text}
+        <div className="mt-1 mb-2 ml-5 border-l-2 border-zinc-200/90 pl-3 text-[12.5px] leading-relaxed text-zinc-500 dark:border-zinc-700/80 dark:text-zinc-400">
+          <MarkdownRenderer content={text} streaming={streaming} className="text-[12.5px] leading-relaxed text-zinc-500 dark:text-zinc-400 [&_p]:my-1 [&_strong]:font-semibold [&_strong]:text-zinc-700 dark:[&_strong]:text-zinc-200" />
         </div>
       )}
     </div>
@@ -594,8 +595,7 @@ export function ToolCallCard({
     opts?: { startLine?: number; endLine?: number; diffPatch?: string; preferDiff?: boolean },
   ) => void
 }) {
-  const defaultOpen = processMode === "expanded" || tool.status === "error"
-  const [open, setOpen] = useState(defaultOpen)
+  const [open, setOpen] = useState(processMode === "expanded")
 
   const lowerVerb = (tool.verb || "").toLowerCase()
   const parsedArgs = useMemo(() => parseJsonSafe(tool.arguments), [tool.arguments])

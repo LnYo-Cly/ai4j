@@ -43,7 +43,7 @@ public class ChatModelClientTest {
         ChatModelClient client = new ChatModelClient(chatService);
         client.create(AgentPrompt.builder()
                 .model("MiniMax-M2.1")
-                .tools(Collections.<Object>singletonList(testTool("read_file")))
+                .tools(Collections.<Object>singletonList(testTool("read")))
                 .build());
 
         Assert.assertNotNull(captured.get());

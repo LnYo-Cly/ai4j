@@ -20,7 +20,7 @@ public class CodingToolPolicyResolver {
 
     /** Tools that are blocked when CodingIsolationMode is READ_ONLY. */
     static final Set<String> READ_ONLY_BLOCKED_TOOLS = Collections.unmodifiableSet(
-            new LinkedHashSet<String>(Arrays.asList("bash", "write_file", "apply_patch", "edit"))
+            new LinkedHashSet<String>(Arrays.asList("bash", "write", "apply_patch", "edit"))
     );
 
     public CodingToolContextPolicy resolve(AgentToolRegistry baseRegistry,
@@ -44,7 +44,7 @@ public class CodingToolPolicyResolver {
 
     /**
      * When the definition declares {@link CodingIsolationMode#READ_ONLY}, strip every tool that can
-     * mutate state ({@code bash}, {@code write_file}, {@code apply_patch}, {@code edit}). This
+     * mutate state ({@code bash}, {@code write}, {@code apply_patch}, {@code edit}). This
      * ensures a READ_ONLY sub-agent cannot escape its isolation via a tool whitelist that was
      * assembled before isolation mode was evaluated.
      */

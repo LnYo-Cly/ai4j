@@ -256,7 +256,7 @@ final class RpcAgentFactory extends DefaultCodingCliAgentFactory {
         }
         return "<ssh_workspace>\n"
                 + "You are connected to remote host ssh://" + ssh.username + "@" + ssh.host + ":" + ssh.port + ssh.remotePath + ".\n"
-                + "All `bash`, `read_file`, `write_file`, and `apply_patch` calls execute directly on this remote SSH host in `" + ssh.remotePath + "` (NOT on the local Windows machine). "
+                + "All `bash`, `read`, `write`, `grep`, and `apply_patch` calls execute directly on this remote SSH host in `" + ssh.remotePath + "` (NOT on the local Windows machine). "
                 + "Use POSIX/Linux commands and POSIX paths rather than Windows `dir`/`cmd`.\n"
                 + "</ssh_workspace>";
     }
@@ -293,7 +293,7 @@ final class RpcAgentFactory extends DefaultCodingCliAgentFactory {
 
     private static final Set<String> PLAN_MODE_BLOCKED_TOOLS = Collections.unmodifiableSet(new HashSet<String>(
             Arrays.asList(
-                    "write_file", "edit", "edit_file", "apply_patch", "bash", "bash_process",
+                    "write", "edit", "apply_patch", "bash", "bash_process",
                     TuiHostTools.TOOL_JOB_START, TuiHostTools.TOOL_ENTER_WORKTREE,
                     TuiHostTools.TOOL_EXIT_WORKTREE, TuiHostTools.TOOL_PLUGIN_CREATE
             )
@@ -468,53 +468,8 @@ final class RpcAgentFactory extends DefaultCodingCliAgentFactory {
         return new ToolExecutorDecorator() {
             @Override
             public ToolExecutor decorate(final String toolName, final ToolExecutor delegate) {
-                ToolExecutor effectiveDelegate = delegate;
-                if (sshTarget != null && "bash".equals(toolName)) {
-                    effectiveDelegate = new ToolExecutor() {
-                        @Override
-                        public String execute(AgentToolCall call) throws Exception {
-                            ObjectNode args = call == null ? null : CliJson.parseObjectOrNull(call.getArguments());
-                            String command = args == null ? null : CliJson.getString(args, "command");
-                            String cwd = args == null ? null : CliJson.getString(args, "cwd");
-                            return WorkspaceProvisioningService.executeRemoteBashCommand(sshTarget, command, cwd);
-                        }
-                    };
-                } else if (sshTarget != null && "read_file".equals(toolName)) {
-                    effectiveDelegate = new ToolExecutor() {
-                        @Override
-                        public String execute(AgentToolCall call) throws Exception {
-                            ObjectNode args = call == null ? null : CliJson.parseObjectOrNull(call.getArguments());
-                            String path = args == null ? null : CliJson.getString(args, "path");
-                            Integer startLine = (args != null && args.has("startLine")) ? Integer.valueOf(args.get("startLine").asInt(0))
-                                    : ((args != null && args.has("start_line")) ? Integer.valueOf(args.get("start_line").asInt(0)) : null);
-                            Integer endLine = (args != null && args.has("endLine")) ? Integer.valueOf(args.get("endLine").asInt(0))
-                                    : ((args != null && args.has("end_line")) ? Integer.valueOf(args.get("end_line").asInt(0)) : null);
-                            return CliJson.toJson(WorkspaceProvisioningService.readRemoteFile(sshTarget, path, startLine, endLine));
-                        }
-                    };
-                } else if (sshTarget != null && "write_file".equals(toolName)) {
-                    effectiveDelegate = new ToolExecutor() {
-                        @Override
-                        public String execute(AgentToolCall call) throws Exception {
-                            ObjectNode args = call == null ? null : CliJson.parseObjectOrNull(call.getArguments());
-                            String path = args == null ? null : CliJson.getString(args, "path");
-                            String content = args == null ? "" : CliJson.getString(args, "content");
-                            return WorkspaceProvisioningService.writeRemoteFile(sshTarget, path, content);
-                        }
-                    };
-                } else if (sshTarget != null && "apply_patch".equals(toolName)) {
-                    effectiveDelegate = new ToolExecutor() {
-                        @Override
-                        public String execute(AgentToolCall call) throws Exception {
-                            ObjectNode args = call == null ? null : CliJson.parseObjectOrNull(call.getArguments());
-                            String patch = args == null ? null : CliJson.getString(args, "patch");
-                            if (patch == null && args != null) {
-                                patch = CliJson.getString(args, "input");
-                            }
-                            return WorkspaceProvisioningService.applyRemotePatch(sshTarget, patch);
-                        }
-                    };
-                }
+                ToolExecutor remoteDelegate = RpcSshToolBridge.maybeCreate(sshTarget, toolName);
+                ToolExecutor effectiveDelegate = remoteDelegate != null ? remoteDelegate : delegate;
                 final ToolExecutor approved = approvalDecorator.decorate(toolName, effectiveDelegate);
                 if (approved == null) {
                     return null;
@@ -532,7 +487,7 @@ final class RpcAgentFactory extends DefaultCodingCliAgentFactory {
                         }
                         try {
                             String intercepted = null;
-                            if (sshTarget == null && "read_file".equals(toolName)) {
+                            if (sshTarget == null && "read".equals(toolName)) {
                                 intercepted = maybeInterceptReadFileMedia(options, call);
                             }
                             String bgOut = intercepted != null ? null : maybeRunBashInBackground(toolName, call);
@@ -557,8 +512,7 @@ final class RpcAgentFactory extends DefaultCodingCliAgentFactory {
 
             @Override
             public ToolExecutor decorateAsync(final String toolName, final AsyncToolExecutor delegate) {
-                if (sshTarget != null && ("bash".equals(toolName) || "read_file".equals(toolName)
-                        || "write_file".equals(toolName) || "apply_patch".equals(toolName))) {
+                if (sshTarget != null && RpcSshToolBridge.isSupportedTool(toolName)) {
                     return decorate(toolName, delegate);
                 }
                 final ToolExecutor approved = approvalDecorator.decorateAsync(toolName, delegate);
@@ -581,7 +535,7 @@ final class RpcAgentFactory extends DefaultCodingCliAgentFactory {
                             throw new IllegalStateException(msg);
                         }
                         try {
-                            if (sshTarget == null && "read_file".equals(toolName)) {
+                            if (sshTarget == null && "read".equals(toolName)) {
                                 String intercepted = maybeInterceptReadFileMedia(options, call);
                                 if (intercepted != null) {
                                     String masked = maskAndPruneOutput(toolName, call, intercepted);
@@ -987,8 +941,8 @@ final class RpcAgentFactory extends DefaultCodingCliAgentFactory {
                             || !isRetryableModelFailure(ex)) {
                         throw ex;
                     }
-                    long delayMs = computeRetryDelayMs(policy, attempt, ex);
-                    sleepInterruptibly(delayMs);
+                    io.github.lnyocly.ai4j.cli.net.DynamicProxyManager.getInstance().refreshNetworkEnvironment();
+                    sleepInterruptibly(computeRetryDelayMs(policy, attempt, ex));
                 }
             }
         }
@@ -1060,11 +1014,9 @@ final class RpcAgentFactory extends DefaultCodingCliAgentFactory {
                             || Thread.currentThread().isInterrupted() || !isRetryableModelFailure(ex)) {
                         throw ex;
                     }
+                    io.github.lnyocly.ai4j.cli.net.DynamicProxyManager.getInstance().refreshNetworkEnvironment();
                     long delayMs = computeRetryDelayMs(policy, attempt, ex);
-                    if (listener != null) {
-                        String msg = formatRetryMessage(delayMs, resetPartial, ex);
-                        listener.onRetry(msg, attempt, policy.maxRetries, ex);
-                    }
+                    if (listener != null) { listener.onRetry(formatRetryMessage(delayMs, resetPartial, ex), attempt, policy.maxRetries, ex); }
                     sleepInterruptibly(delayMs);
                 }
             }

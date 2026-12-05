@@ -50,7 +50,7 @@ Configured in **Settings Center → Web & Search Providers** (`~/.ai4j/settings.
 - **Configurable web fetch providers (`fetchProvider`)**: Supports `builtin` (direct HTTP + readable HTML extraction), `jina` (`https://r.jina.ai/<url>` Markdown extraction), and `tavily` (`/extract`).
 
 ### Context Protection: `ToolResultPruner`
-Whenever any tool output exceeds the threshold (default `8192` chars), the pruner keeps the first `4096` chars and the last `1024` chars, spills the complete raw output to `<workspace>/.ai4j/spill/<callId>.txt`, and includes the file path in the truncation notice for on-demand `read_file`.
+Whenever any tool output exceeds the threshold (default `8192` chars), the pruner keeps the first `4096` chars and the last `1024` chars, spills the complete raw output to `<workspace>/.ai4j/spill/<callId>.txt`, and includes the file path in the truncation notice for on-demand `read`.
 
 ### Multimodal, Deliverables, and Git Isolation
 - `read_image(path)`: Reads a local image and attaches an `input_image` block directly into the active vision model context.

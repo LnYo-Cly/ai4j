@@ -28,7 +28,7 @@
     },
     "windows": {
       "nsis": {
-        "installMode": "both",
+        "installMode": "currentUser",
         "installerIcon": "icons/icon.ico",
         "headerImage": "icons/nsis-header.bmp",
         "languages": [
@@ -45,7 +45,7 @@
       "endpoints": [
         "https://github.com/LnYo-Cly/ai4j/releases/latest/download/latest.json"
       ],
-      "pubkey": "",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDE3ODE1NzFEQzgzQUZBNDIKUldSQytqcklIVmVCRnlETGI3UHJaNlhvRXFDU05OVjFqWFY4NnNQc3NBUXh4Y3pzWnI3NjR6OGkK",
       "windows": {
         "installMode": "passive"
       }

@@ -1,11 +1,16 @@
 import type { KeyEvent } from "@opentui/core"
 import { useKeyboard } from "@opentui/solid"
 import { For, Show, createEffect, createMemo, createSignal, untrack } from "solid-js"
+import type { DecisionsApiClient } from "../client/decisionsClient.js"
 import type { HarnessOverviewPayload } from "../client/types.js"
 import type { ResolvedTheme } from "../theme/themes.js"
+import { HarnessDecisionsTab } from "./HarnessDecisionsTab.js"
 import { HarnessRuntimesTab } from "./HarnessRuntimesTab.js"
 
-type HarnessModalTab = "tasks" | "reviews" | "knowledge" | "fleet" | "runtimes" | "assets"
+type HarnessModalTab = "tasks" | "reviews" | "knowledge" | "fleet" | "runtimes" | "assets" | "decisions"
+const TAB_KEYS: Record<string, HarnessModalTab> = {
+  "1": "tasks", "2": "reviews", "3": "knowledge", "4": "fleet", "5": "runtimes", "6": "assets", "7": "decisions",
+}
 
 const LIFECYCLE_STAGES = ["Plan", "Exec", "Submit", "Review", "Done"] as const
 
@@ -22,6 +27,7 @@ export interface HarnessModalProps {
   onProbeNode?: (nodeId: string) => Promise<void>
   onProbeRuntime?: (runtimeId: string) => Promise<void>
   onDetectRuntimes?: () => Promise<void>
+  decisionsClient?: DecisionsApiClient | null
   onOpenCenterDualPane?: () => void
   onEnterHarnessMode?: () => void
   onClose: () => void
@@ -177,6 +183,8 @@ export function HarnessModal(props: HarnessModalProps) {
         return runtimes().length
       case "assets":
         return blueprints().length + squadRuns().length + presets().length
+      case "decisions":
+        return 0
     }
   }
 
@@ -186,33 +194,8 @@ export function HarnessModal(props: HarnessModalProps) {
       props.onClose()
       return
     }
-    if (key.name === "1") {
-      setTab("tasks")
-      setSelectedIdx(0)
-      return
-    }
-    if (key.name === "2") {
-      setTab("reviews")
-      setSelectedIdx(0)
-      return
-    }
-    if (key.name === "3") {
-      setTab("knowledge")
-      setSelectedIdx(0)
-      return
-    }
-    if (key.name === "4") {
-      setTab("fleet")
-      setSelectedIdx(0)
-      return
-    }
-    if (key.name === "5") {
-      setTab("runtimes")
-      setSelectedIdx(0)
-      return
-    }
-    if (key.name === "6") {
-      setTab("assets")
+    if (key.name && TAB_KEYS[key.name]) {
+      setTab(TAB_KEYS[key.name])
       setSelectedIdx(0)
       return
     }
@@ -240,6 +223,7 @@ export function HarnessModal(props: HarnessModalProps) {
     if (key.name === "f" && props.onOpenCenterDualPane) {
       props.onClose(); props.onOpenCenterDualPane(); return
     }
+    if (tab() === "decisions") return
 
     const len = currentLen()
     if (key.name === "up" || key.name === "k") {
@@ -398,7 +382,7 @@ export function HarnessModal(props: HarnessModalProps) {
         </Show>
 
         {/* Sub-Tab Strip (explicit Workspace vs Global scope separation) */}
-        <box flexDirection="row" gap={2} marginTop={1} marginBottom={1}>
+        <box flexDirection="row" gap={1} marginTop={1} marginBottom={1}>
           {(
             [
               ["tasks", `1:Tasks(${tasks().length})`],
@@ -407,6 +391,7 @@ export function HarnessModal(props: HarnessModalProps) {
               ["fleet", `4:Fleet[G](${fleetNodes().length}E/${remoteNodes().length}N)`],
               ["runtimes", `5:Runtimes[G](${runtimes().length})`],
               ["assets", `6:Assets(${blueprints().length}A/${squadRuns().length}S/${presets().length}P)`],
+              ["decisions", "7:Decisions"],
             ] as const
           ).map(([id, label]) => (
             <text
@@ -694,6 +679,9 @@ export function HarnessModal(props: HarnessModalProps) {
               </text>
             </Show>
           </Show>
+          <Show when={tab() === "decisions"}>
+            <HarnessDecisionsTab active={props.open && tab() === "decisions"} theme={props.theme} client={props.decisionsClient} overview={props.overview} onMutated={refresh} />
+          </Show>
         </box>
 
         <Show when={statusMsg()}>
@@ -703,7 +691,7 @@ export function HarnessModal(props: HarnessModalProps) {
         </Show>
 
         <text fg={props.theme.textDim} marginTop={1}>
-          1-6 tabs · f Center dual-pane · s std/strict · m HARNESS · r refresh · Esc close
+          1-7 tabs · f Center dual-pane · s std/strict · m HARNESS · r refresh · Esc close
         </text>
       </box>
     </Show>

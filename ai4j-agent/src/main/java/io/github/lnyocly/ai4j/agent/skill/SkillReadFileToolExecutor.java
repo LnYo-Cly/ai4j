@@ -15,7 +15,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Executes only the Skill-owned read_file capability under a per-run restricted context.
+ * Executes only the Skill-owned read capability under a per-run restricted context.
  */
 final class SkillReadFileToolExecutor implements ToolExecutor {
 
@@ -35,7 +35,7 @@ final class SkillReadFileToolExecutor implements ToolExecutor {
 
     @Override
     public String execute(AgentToolCall call) throws Exception {
-        if (call == null || !BuiltInTools.READ_FILE.equals(call.getName())) {
+        if (call == null || !BuiltInTools.READ.equals(call.getName())) {
             throw new IllegalArgumentException("Unsupported Skill tool: " + (call == null ? null : call.getName()));
         }
         ObjectNode arguments = AgentJson.parseObjectStrictOrNull(call.getArguments());

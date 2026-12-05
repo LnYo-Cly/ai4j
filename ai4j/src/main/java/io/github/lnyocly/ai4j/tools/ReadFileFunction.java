@@ -10,15 +10,15 @@ import lombok.Data;
 
 import java.util.function.Function;
 
-@FunctionCall(name = "read_file", description = "Read a text file from the workspace or from an approved read-only skill directory.")
+@FunctionCall(name = "read", description = "Read a text file from the workspace or from an approved read-only skill directory.")
 public class ReadFileFunction implements Function<ReadFileFunction.Request, String> {
 
     @Override
     public String apply(Request request) {
         try {
-            return BuiltInToolExecutor.invoke(BuiltInTools.READ_FILE, JsonCodec.toJson(request), null);
+            return BuiltInToolExecutor.invoke(BuiltInTools.READ, JsonCodec.toJson(request), null);
         } catch (Exception ex) {
-            throw new RuntimeException("read_file failed", ex);
+            throw new RuntimeException("read failed", ex);
         }
     }
 

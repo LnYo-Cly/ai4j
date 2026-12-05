@@ -84,7 +84,7 @@ new AgentBuilder().build()
 - workspace root
 - workspace description
 - built-in tools 列表
-- bash/read_file/write_file/apply_patch/glob/grep/edit/update_agents_md 的调用规则
+- bash/read/write/apply_patch/glob/grep/edit/update_agents_md 的调用规则
 - shell 使用指导
 - workspace 外部访问限制
 - 可用 skills 摘要
@@ -104,8 +104,8 @@ new AgentBuilder().build()
 `CodingToolRegistryFactory.createBuiltInRegistry()` 当前直接暴露：
 
 - `bash`
-- `read_file`
-- `write_file`
+- `read`
+- `write`
 - `apply_patch`
 - `glob`
 - `grep`
