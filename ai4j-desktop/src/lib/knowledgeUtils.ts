@@ -478,6 +478,55 @@ export function resolveDrawerModeForDataset(
   return current
 }
 
+/**
+ * Resolves the synchronous `activeDocumentId` when switching datasets so the previous
+ * dataset's `documentId` is never carried over into a transient 404 detail request.
+ */
+export function resolveDocumentIdForDatasetSwitch(
+  currentDatasetId: string | null,
+  nextDatasetId: string,
+  currentDocumentId: string | null,
+  documentsByDataset: Record<string, KnowledgeDocumentSummary[]>,
+): string | null {
+  if (nextDatasetId === currentDatasetId) return currentDocumentId
+  return documentsByDataset[nextDatasetId]?.[0]?.documentId ?? null
+}
+
+/**
+ * Guards `getDocumentDetail(activeDatasetId, activeDocumentId)` so stale document IDs
+ * that do not belong to `activeDatasetId` never trigger 404 fetches, while preserving
+ * deep-link navigation (`initialDatasetId` + `initialDocumentId`) before list hydration.
+ */
+export function shouldFetchDocumentDetail(
+  activeDatasetId: string | null,
+  activeDocumentId: string | null,
+  activeDatasetScope: string | undefined,
+  documentsByDataset: Record<string, KnowledgeDocumentSummary[]>,
+  initialDatasetId?: string | null,
+  initialDocumentId?: string | null,
+): boolean {
+  if (!activeDatasetId || !activeDocumentId || activeDatasetScope === "REMOTE") {
+    return false
+  }
+  const isInitialDeepLink =
+    Boolean(initialDatasetId && initialDocumentId) &&
+    initialDatasetId === activeDatasetId &&
+    initialDocumentId === activeDocumentId
+  const datasetDocs = documentsByDataset[activeDatasetId]
+  if (datasetDocs !== undefined) {
+    return isInitialDeepLink || datasetDocs.some((d) => d.documentId === activeDocumentId)
+  }
+  if (isInitialDeepLink) {
+    return true
+  }
+  for (const [datasetId, docs] of Object.entries(documentsByDataset)) {
+    if (datasetId !== activeDatasetId && docs.some((d) => d.documentId === activeDocumentId)) {
+      return false
+    }
+  }
+  return true
+}
+
 export interface ShadowReindexDeps {
   updateDataset: (
     datasetId: string,

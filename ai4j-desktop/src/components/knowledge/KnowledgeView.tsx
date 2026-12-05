@@ -21,7 +21,9 @@ import {
   canMutateDataset,
   executeShadowReindex,
   fileToBase64,
+  resolveDocumentIdForDatasetSwitch,
   resolveDrawerModeForDataset,
+  shouldFetchDocumentDetail,
 } from "@/lib/knowledgeUtils"
 import type {
   ChunkPreviewResponse,
@@ -70,9 +72,7 @@ export function KnowledgeView({
 
   const [activeDatasetId, setActiveDatasetId] = useState<string | null>(initialDatasetId || null)
   const [activeDocumentId, setActiveDocumentId] = useState<string | null>(initialDocumentId || null)
-  const [documentsByDataset, setDocumentsByDataset] = useState<
-    Record<string, KnowledgeDocumentSummary[]>
-  >({})
+  const [documentsByDataset, setDocumentsByDataset] = useState<Record<string, KnowledgeDocumentSummary[]>>({})
   const [activeDocDetail, setActiveDocDetail] = useState<KnowledgeDocumentDetail | null>(null)
   const [docLoading, setDocLoading] = useState(false)
   const [canvasTab, setCanvasTab] = useState<DocCanvasTab>("source")
@@ -82,9 +82,7 @@ export function KnowledgeView({
   const [livePreview, setLivePreview] = useState<ChunkPreviewResponse | null>(null)
   const [previewLoading, setPreviewLoading] = useState(false)
   const [highlightedChunkId, setHighlightedChunkId] = useState<string | null>(null)
-  const [highlightedRange, setHighlightedRange] = useState<{ start: number; end: number } | null>(
-    null,
-  )
+  const [highlightedRange, setHighlightedRange] = useState<{ start: number; end: number } | null>(null)
   const [searchResult, setSearchResult] = useState<KnowledgeSearchResponse | null>(null)
   const [searching, setSearching] = useState(false)
 
@@ -93,14 +91,14 @@ export function KnowledgeView({
   const [syncProgress, setSyncProgress] = useState<KnowledgeProgressEvent | null>(null)
   const [uploadingDatasetId, setUploadingDatasetId] = useState<string | null>(null)
   const [savingPipeline, setSavingPipeline] = useState(false)
-  const [pendingReindexProfile, setPendingReindexProfile] = useState<RagPipelineProfile | null>(
-    null,
-  )
+  const [pendingReindexProfile, setPendingReindexProfile] = useState<RagPipelineProfile | null>(null)
   const [reindexing, setReindexing] = useState(false)
   const [reindexProgress, setReindexProgress] = useState<KnowledgeProgressEvent | null>(null)
   const [reindexError, setReindexError] = useState<string | null>(null)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const reindexAbortRef = useRef<AbortController | null>(null)
+  const activeDatasetIdRef = useRef<string | null>(activeDatasetId)
+  activeDatasetIdRef.current = activeDatasetId
 
   // Modals
   const [createOpen, setCreateOpen] = useState(false)
@@ -112,13 +110,23 @@ export function KnowledgeView({
   const [deleting, setDeleting] = useState(false)
   const hiddenUploadRef = useRef<HTMLInputElement | null>(null)
 
-  const activeDataset = useMemo(
-    () => datasets.find((d) => d.id === activeDatasetId) ?? null,
-    [datasets, activeDatasetId],
-  )
+  const activeDataset = useMemo(() => datasets.find((d) => d.id === activeDatasetId) ?? null, [datasets, activeDatasetId])
+
+  const handleSelectDataset = (nextDatasetId: string) => {
+    if (nextDatasetId === activeDatasetId) return
+    setActiveDatasetId(nextDatasetId)
+    setActiveDocumentId(resolveDocumentIdForDatasetSwitch(activeDatasetId, nextDatasetId, activeDocumentId, documentsByDataset))
+    setActiveDocDetail(null)
+  }
 
   useEffect(() => {
-    if (initialDatasetId) setActiveDatasetId(initialDatasetId)
+    if (initialDatasetId) {
+      if (initialDatasetId !== activeDatasetIdRef.current && !initialDocumentId) {
+        setActiveDocumentId(null)
+        setActiveDocDetail(null)
+      }
+      setActiveDatasetId(initialDatasetId)
+    }
     if (initialDocumentId) setActiveDocumentId(initialDocumentId)
   }, [initialDatasetId, initialDocumentId])
 
@@ -142,10 +150,12 @@ export function KnowledgeView({
       try {
         const docs = await kbClient.listDocuments(datasetId)
         setDocumentsByDataset((prev) => ({ ...prev, [datasetId]: docs }))
-        setActiveDocumentId((prevDoc) => {
-          if (prevDoc && docs.some((d) => d.documentId === prevDoc)) return prevDoc
-          return docs[0]?.documentId ?? null
-        })
+        if (activeDatasetIdRef.current === datasetId) {
+          setActiveDocumentId((prevDoc) => {
+            if (prevDoc && docs.some((d) => d.documentId === prevDoc)) return prevDoc
+            return docs[0]?.documentId ?? null
+          })
+        }
       } catch (err) {
         onToast(err instanceof Error ? err.message : String(err))
       }
@@ -159,8 +169,12 @@ export function KnowledgeView({
     void loadDocuments(activeDatasetId)
   }, [activeDatasetId, loadDocuments])
 
+  const canFetchDocDetail = shouldFetchDocumentDetail(
+    activeDatasetId, activeDocumentId, activeDataset?.scope, documentsByDataset, initialDatasetId, initialDocumentId,
+  )
+
   useEffect(() => {
-    if (!activeDatasetId || !activeDocumentId || activeDataset?.scope === "REMOTE") {
+    if (!canFetchDocDetail || !activeDatasetId || !activeDocumentId) {
       setActiveDocDetail(null)
       return
     }
@@ -169,25 +183,17 @@ export function KnowledgeView({
     setLivePreview(null)
     void kbClient
       .getDocumentDetail(activeDatasetId, activeDocumentId)
-      .then((detail) => {
-        if (!cancelled) setActiveDocDetail(detail)
-      })
-      .catch(() => {
-        if (!cancelled) setActiveDocDetail(null)
-      })
-      .finally(() => {
-        if (!cancelled) setDocLoading(false)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [activeDatasetId, activeDocumentId, activeDataset?.scope, kbClient])
+      .then((detail) => { if (!cancelled) setActiveDocDetail(detail) })
+      .catch(() => { if (!cancelled) setActiveDocDetail(null) })
+      .finally(() => { if (!cancelled) setDocLoading(false) })
+    return () => { cancelled = true }
+  }, [canFetchDocDetail, activeDatasetId, activeDocumentId, kbClient])
 
   const handleCreateDataset = async (input: CreateDatasetInput) => {
     try {
       const created = await kbClient.createDataset(input)
       await onRefreshDatasets()
-      setActiveDatasetId(created.id)
+      handleSelectDataset(created.id)
       if (created.linkedFolderPath && canMutateDataset(created)) {
         void handleSyncDataset(created.id)
       }
@@ -450,7 +456,7 @@ export function KnowledgeView({
           documentsByDataset={documentsByDataset}
           syncingDatasetId={syncingDatasetId}
           uploadingDatasetId={uploadingDatasetId}
-          onSelectDataset={(id) => setActiveDatasetId(id)}
+          onSelectDataset={handleSelectDataset}
           onSelectDocument={(dsId, docId) => {
             setActiveDatasetId(dsId)
             setActiveDocumentId(docId)
