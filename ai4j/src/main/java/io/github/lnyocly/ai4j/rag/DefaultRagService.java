@@ -305,14 +305,31 @@ public class DefaultRagService implements RagService {
     private Float topScoreOf(List<RagHit> hits) {
         Float best = null;
         for (RagHit hit : hits) {
-            if (hit == null || hit.getScore() == null) {
+            Float candidate = confidenceScoreOf(hit);
+            if (candidate == null) {
                 continue;
             }
-            if (best == null || hit.getScore().floatValue() > best.floatValue()) {
-                best = hit.getScore();
+            if (best == null || candidate.floatValue() > best.floatValue()) {
+                best = candidate;
             }
         }
         return best;
+    }
+
+    private Float confidenceScoreOf(RagHit hit) {
+        if (hit == null) {
+            return null;
+        }
+        Float rerankScore = hit.getRerankScore();
+        Float fusionScore = hit.getFusionScore();
+        if (rerankScore != null && (fusionScore == null || Float.compare(rerankScore.floatValue(), fusionScore.floatValue()) != 0)) {
+            return rerankScore;
+        }
+        Float retrievalScore = hit.getRetrievalScore();
+        if (fusionScore != null && retrievalScore != null) {
+            return retrievalScore;
+        }
+        return rerankScore != null ? rerankScore : hit.getScore();
     }
 
     private RagQueryPlan plan(RagQuery query) {
