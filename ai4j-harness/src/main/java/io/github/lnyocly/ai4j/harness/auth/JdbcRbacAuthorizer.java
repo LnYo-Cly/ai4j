@@ -409,7 +409,8 @@ public final class JdbcRbacAuthorizer implements HarnessAuthorizer {
             case OBSERVER:
                 return action == AuthAction.READ_LEDGER
                         || action == AuthAction.READ_DIRECTORY
-                        || action == AuthAction.READ_NODES;
+                        || action == AuthAction.READ_NODES
+                        || action == AuthAction.READ_PEER_INBOX;
             case WORKER_NODE:
                 return action.isWorkerNodeAllowed();
             default:

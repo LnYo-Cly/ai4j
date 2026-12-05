@@ -23,6 +23,9 @@ import io.github.lnyocly.ai4j.harness.auth.IdentityProvider;
 import io.github.lnyocly.ai4j.harness.fleet.FleetCenterService;
 import io.github.lnyocly.ai4j.harness.fleet.FleetNodeRecord;
 import io.github.lnyocly.ai4j.harness.fleet.JdbcNodeOnboardingStore;
+import io.github.lnyocly.ai4j.harness.peer.JdbcPeerInboxStore;
+import io.github.lnyocly.ai4j.harness.peer.PeerInboxStore;
+import io.github.lnyocly.ai4j.harness.peer.PeerMessageRecord;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -57,6 +60,7 @@ public class HarnessCenterController {
     private final HarnessCenterGovernanceHandler governanceHandler;
     private final HarnessCenterEdgeHandler edgeHandler;
     private final HarnessCenterArchiveHandler archiveHandler;
+    private final HarnessCenterPeerHandler peerHandler;
 
     public HarnessCenterController(HarnessCommandGateway gateway,
                                    FleetCenterService fleetCenter,
@@ -70,7 +74,7 @@ public class HarnessCenterController {
                                    HarnessTenantWakePublisher wakePublisher) {
         this(gateway, fleetCenter, properties, sseHub, nodeOnboardingStore, authorizer,
                 identityProviders, directoryResolvers, extensionRegistry, wakePublisher,
-                null, null, null);
+                null, null, null, null, null);
     }
 
     public HarnessCenterController(HarnessCommandGateway gateway,
@@ -86,6 +90,26 @@ public class HarnessCenterController {
                                    JdbcHarnessWatermarkStore watermarkStore,
                                    HarnessDistillationService distillationService,
                                    HarnessColdArchiveService coldArchiveService) {
+        this(gateway, fleetCenter, properties, sseHub, nodeOnboardingStore, authorizer,
+                identityProviders, directoryResolvers, extensionRegistry, wakePublisher,
+                watermarkStore, distillationService, coldArchiveService, null, null);
+    }
+
+    public HarnessCenterController(HarnessCommandGateway gateway,
+                                   FleetCenterService fleetCenter,
+                                   AiHarnessProperties properties,
+                                   HarnessCenterSseHub sseHub,
+                                   JdbcNodeOnboardingStore nodeOnboardingStore,
+                                   HarnessAuthorizer authorizer,
+                                   List<IdentityProvider> identityProviders,
+                                   List<DirectoryResolver> directoryResolvers,
+                                   ExtensionRegistry extensionRegistry,
+                                   HarnessTenantWakePublisher wakePublisher,
+                                   JdbcHarnessWatermarkStore watermarkStore,
+                                   HarnessDistillationService distillationService,
+                                   HarnessColdArchiveService coldArchiveService,
+                                   PeerInboxStore peerInboxStore,
+                                   CrossTenantA2ABridgeService bridgeService) {
         HarnessCenterSupport support = new HarnessCenterSupport(
                 gateway, fleetCenter, properties, sseHub, nodeOnboardingStore,
                 authorizer, identityProviders, directoryResolvers, extensionRegistry, wakePublisher);
@@ -94,6 +118,7 @@ public class HarnessCenterController {
         this.edgeHandler = new HarnessCenterEdgeHandler(support);
         this.archiveHandler = new HarnessCenterArchiveHandler(
                 support, watermarkStore, distillationService, coldArchiveService);
+        this.peerHandler = new HarnessCenterPeerHandler(support, peerInboxStore, bridgeService);
     }
 
     // ---- Auth & Directory Discovery ----
@@ -400,6 +425,68 @@ public class HarnessCenterController {
         return archiveHandler.listArchives(authorization, tenantHeader, tenantParam, state);
     }
 
+    // ---- Same-Center PeerInbox & Cross-Tenant A2A Bridge ----
+
+    @PostMapping({"/api/v1/harness/peers/messages", "${ai4j.harness.web.base-path:/api/harness}/peers/messages"})
+    public ResponseEntity<Map<String, Object>> sendPeerMessage(
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            @RequestHeader(value = HarnessControlPlaneProtocol.HEADER_IDEMPOTENCY_KEY, required = false) String idemHeader,
+            @RequestHeader(value = HarnessControlPlaneProtocol.HEADER_TENANT_ID, required = false) String tenantHeader,
+            @RequestBody(required = false) Map<String, Object> body) {
+        return peerHandler.sendMessage(authorization, idemHeader, tenantHeader, body);
+    }
+
+    @GetMapping({"/api/v1/harness/peers/inbox", "${ai4j.harness.web.base-path:/api/harness}/peers/inbox"})
+    public CursorPage<PeerMessageRecord> queryPeerInbox(
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            @RequestHeader(value = HarnessControlPlaneProtocol.HEADER_TENANT_ID, required = false) String tenantHeader,
+            @RequestParam(value = "tenantId", required = false) String tenantParam,
+            @RequestParam(value = "recipient", required = false) String recipient,
+            @RequestParam(value = "recipientActorId", required = false) String recipientActorId,
+            @RequestParam(value = "status", required = false) String status,
+            @RequestParam(value = "correlationId", required = false) String correlationId,
+            @RequestParam(value = "includeExpired", required = false) String includeExpired,
+            @RequestParam(value = "cursor", required = false) String cursor,
+            @RequestParam(value = "limit", required = false) String limit) {
+        return peerHandler.queryInbox(authorization, tenantHeader, tenantParam,
+                recipient, recipientActorId, status, correlationId, includeExpired, cursor, limit);
+    }
+
+    @PostMapping({"/api/v1/harness/peers/messages/{id}/ack", "${ai4j.harness.web.base-path:/api/harness}/peers/messages/{id}/ack"})
+    public ResponseEntity<Map<String, Object>> acknowledgePeerMessage(
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            @RequestHeader(value = HarnessControlPlaneProtocol.HEADER_TENANT_ID, required = false) String tenantHeader,
+            @PathVariable("id") final String messageId,
+            @RequestBody(required = false) Map<String, Object> body) {
+        return peerHandler.acknowledgeMessage(authorization, tenantHeader, messageId, body);
+    }
+
+    @PostMapping({"/api/v1/harness/peers/messages/{id}/reply", "${ai4j.harness.web.base-path:/api/harness}/peers/messages/{id}/reply"})
+    public ResponseEntity<Map<String, Object>> replyPeerMessage(
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            @RequestHeader(value = HarnessControlPlaneProtocol.HEADER_IDEMPOTENCY_KEY, required = false) String idemHeader,
+            @RequestHeader(value = HarnessControlPlaneProtocol.HEADER_TENANT_ID, required = false) String tenantHeader,
+            @PathVariable("id") final String messageId,
+            @RequestBody(required = false) Map<String, Object> body) {
+        return peerHandler.replyMessage(authorization, idemHeader, tenantHeader, messageId, body);
+    }
+
+    @PostMapping({"/api/v1/harness/peers/a2a/outbound", "${ai4j.harness.web.base-path:/api/harness}/peers/a2a/outbound"})
+    public ResponseEntity<Map<String, Object>> sendCrossTenantA2A(
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            @RequestHeader(value = HarnessControlPlaneProtocol.HEADER_IDEMPOTENCY_KEY, required = false) String idemHeader,
+            @RequestHeader(value = HarnessControlPlaneProtocol.HEADER_TENANT_ID, required = false) String tenantHeader,
+            @RequestBody(required = false) Map<String, Object> body) {
+        return peerHandler.sendCrossTenantA2A(authorization, idemHeader, tenantHeader, body);
+    }
+
+    @PostMapping({"/api/v1/harness/peers/a2a/inbound", "${ai4j.harness.web.base-path:/api/harness}/peers/a2a/inbound"})
+    public ResponseEntity<Map<String, Object>> receiveCrossTenantA2A(
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            @RequestBody(required = false) Map<String, Object> body) {
+        return peerHandler.receiveCrossTenantA2A(authorization, body);
+    }
+
     // ---- Edge Scheduling Protocol ----
 
     @PostMapping("${ai4j.harness.web.base-path:/api/harness}/edge/claim")
@@ -483,7 +570,8 @@ public class HarnessCenterController {
     @ExceptionHandler(HarnessValidationException.class)
     public ResponseEntity<Map<String, Object>> handleValidationException(HarnessValidationException ex) {
         String code = ex.getErrorCode() == null ? "VALIDATION_ERROR" : ex.getErrorCode();
-        int status = JdbcNodeOnboardingStore.ERROR_NODE_NOT_FOUND.equals(code) ? 404 : 400;
+        int status = (JdbcNodeOnboardingStore.ERROR_NODE_NOT_FOUND.equals(code)
+                || JdbcPeerInboxStore.ERROR_MESSAGE_NOT_FOUND.equals(code)) ? 404 : 400;
         return ResponseEntity.status(status).body(HarnessCenterSupport.errorBody(code, ex.getMessage()));
     }
 
