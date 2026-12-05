@@ -12,7 +12,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Remote SSH workspace grep bridge preferring remote {@code rg} with POSIX {@code grep -rn} fallback.
+ * Remote SSH workspace grep bridge preferring remote {@code rg} with POSIX {@code grep -rnH} fallback.
  */
 final class RemoteWorkspaceGrepSupport {
 
@@ -33,14 +33,32 @@ final class RemoteWorkspaceGrepSupport {
         }
         String effectivePath = (relPath == null || relPath.trim().isEmpty()) ? "." : relPath.trim();
         String target = WorkspaceProvisioningService.resolveRemoteTargetPath(ssh, effectivePath);
-        String qTarget = WorkspaceProvisioningService.shellQuoteRemotePath(target);
-        String qPattern = WorkspaceProvisioningService.shellQuoteRemotePath(pattern.trim());
         int limit = maxResults <= 0 ? 100 : maxResults;
         String mode = (outputMode == null || outputMode.trim().isEmpty())
                 ? "content" : outputMode.trim().toLowerCase(Locale.ROOT);
 
+        String script = buildRemoteGrepScript(
+                target, pattern.trim(), glob, type, mode, caseInsensitive, fixedStrings, limit);
+
+        WorkspaceProvisioningService.ProcessResult pr = WorkspaceProvisioningService.runSshCommand(
+                WorkspaceProvisioningService.buildSshExecCommand(ssh, script), ssh, 30);
+        return parseRemoteGrepOutput(
+                pr.output, pattern.trim(), effectivePath, ssh.remotePath, mode, limit);
+    }
+
+    static String buildRemoteGrepScript(String target,
+                                        String pattern,
+                                        String glob,
+                                        String type,
+                                        String mode,
+                                        boolean caseInsensitive,
+                                        boolean fixedStrings,
+                                        int limit) {
+        String qTarget = WorkspaceProvisioningService.shellQuoteRemotePath(target);
+        String qPattern = shellSingleQuote(pattern);
+
         StringBuilder rgFlags = new StringBuilder("--no-config --color=never --no-heading --with-filename --line-number");
-        StringBuilder grepFlags = new StringBuilder("-rn");
+        StringBuilder grepFlags = new StringBuilder("-rnH");
         if (caseInsensitive) {
             rgFlags.append(" -i");
             grepFlags.append(" -i");
@@ -59,25 +77,39 @@ final class RemoteWorkspaceGrepSupport {
             grepFlags.append(" -c");
         }
         if (type != null && !type.trim().isEmpty()) {
-            rgFlags.append(" -t ").append(WorkspaceProvisioningService.shellQuoteRemotePath(type.trim()));
+            rgFlags.append(" -t ").append(shellSingleQuote(type.trim()));
         }
         if (glob != null && !glob.trim().isEmpty()) {
-            rgFlags.append(" -g ").append(WorkspaceProvisioningService.shellQuoteRemotePath(glob.trim()));
-            grepFlags.append(" --include=").append(WorkspaceProvisioningService.shellQuoteRemotePath(glob.trim()));
+            for (String token : splitGlobs(glob)) {
+                rgFlags.append(" -g ").append(shellSingleQuote(token));
+                if (token.startsWith("!")) {
+                    String neg = token.substring(1).trim();
+                    if (!neg.isEmpty()) {
+                        grepFlags.append(" --exclude=").append(shellSingleQuote(neg));
+                    }
+                } else {
+                    grepFlags.append(" --include=").append(shellSingleQuote(token));
+                }
+            }
         }
         grepFlags.append(" --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=target --exclude-dir=dist --exclude-dir=build");
 
-        String script = "if command -v rg >/dev/null 2>&1; then "
+        return "if command -v rg >/dev/null 2>&1; then "
                 + "printf '__AI4J_ENG__ssh-ripgrep\\n'; "
                 + "rg " + rgFlags + " -- " + qPattern + " " + qTarget + " | head -n " + (limit + 1) + "; "
                 + "else "
                 + "printf '__AI4J_ENG__ssh-grep\\n'; "
                 + "grep " + grepFlags + " -- " + qPattern + " " + qTarget + " 2>/dev/null | head -n " + (limit + 1) + "; "
                 + "fi";
+    }
 
-        WorkspaceProvisioningService.ProcessResult pr = WorkspaceProvisioningService.runSshCommand(
-                WorkspaceProvisioningService.buildSshExecCommand(ssh, script), ssh, 30);
-        String raw = pr.output == null ? "" : pr.output;
+    static String parseRemoteGrepOutput(String rawOutput,
+                                        String pattern,
+                                        String effectivePath,
+                                        String remoteRootPath,
+                                        String mode,
+                                        int limit) {
+        String raw = rawOutput == null ? "" : rawOutput;
         String engine = "ssh-grep";
         String body = raw;
         if (raw.startsWith("__AI4J_ENG__")) {
@@ -88,7 +120,7 @@ final class RemoteWorkspaceGrepSupport {
             }
         }
 
-        String rootPrefix = ssh.remotePath == null ? "" : ssh.remotePath.replace('\\', '/');
+        String rootPrefix = remoteRootPath == null ? "" : remoteRootPath.replace('\\', '/');
         if (!rootPrefix.isEmpty() && !rootPrefix.endsWith("/")) {
             rootPrefix = rootPrefix + "/";
         }
@@ -169,7 +201,7 @@ final class RemoteWorkspaceGrepSupport {
         }
 
         Map<String, Object> out = new LinkedHashMap<String, Object>();
-        out.put("pattern", pattern.trim());
+        out.put("pattern", pattern);
         out.put("path", effectivePath);
         out.put("engine", engine);
         out.put("outputMode", mode);
@@ -182,6 +214,47 @@ final class RemoteWorkspaceGrepSupport {
         out.put("totalMatches", Integer.valueOf(totalMatches));
         out.put("truncated", Boolean.valueOf(truncated));
         return CliJson.toJson(out);
+    }
+
+    static String shellSingleQuote(String value) {
+        if (value == null) {
+            return "''";
+        }
+        return "'" + value.replace("'", "'\"'\"'") + "'";
+    }
+
+    static List<String> splitGlobs(String raw) {
+        List<String> globs = new ArrayList<String>();
+        if (raw == null || raw.trim().isEmpty()) {
+            return globs;
+        }
+        int depth = 0;
+        StringBuilder current = new StringBuilder();
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (c == '{') {
+                depth++;
+                current.append(c);
+            } else if (c == '}') {
+                if (depth > 0) {
+                    depth--;
+                }
+                current.append(c);
+            } else if (c == ',' && depth == 0) {
+                String token = current.toString().trim();
+                if (!token.isEmpty()) {
+                    globs.add(token);
+                }
+                current.setLength(0);
+            } else {
+                current.append(c);
+            }
+        }
+        String last = current.toString().trim();
+        if (!last.isEmpty()) {
+            globs.add(last);
+        }
+        return globs;
     }
 
     private static String stripRemotePrefix(String rawPath, String rootPrefix) {

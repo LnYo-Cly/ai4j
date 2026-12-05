@@ -155,6 +155,9 @@ final class RipgrepSearchSupport {
                 continue;
             }
             matchers.add(FileSystems.getDefault().getPathMatcher("glob:" + effective));
+            if (effective.startsWith("**/") && effective.length() > 3) {
+                matchers.add(FileSystems.getDefault().getPathMatcher("glob:" + effective.substring(3)));
+            }
         }
         return matchers;
     }

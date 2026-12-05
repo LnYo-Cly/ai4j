@@ -300,4 +300,100 @@ public class RipgrepSearchEngineTest {
         Assert.assertEquals(RipgrepSearchEngine.ENGINE_RIPGREP, globRes.getEngine());
         Assert.assertEquals(Collections.singletonList("src/Hello.java"), globRes.getMatches());
     }
+
+    @Test
+    public void shouldMatchAndExcludeRootLevelFilesForDoubleStarGlobsInJavaFallback() throws Exception {
+        Path ws = temporaryFolder.newFolder("rg-double-star-glob").toPath();
+        Files.createDirectories(ws.resolve("src"));
+        Files.createDirectories(ws.resolve("logs"));
+
+        Files.write(ws.resolve("index.ts"), "export const TOKEN = 1;\n".getBytes(StandardCharsets.UTF_8));
+        Files.write(ws.resolve("src/app.ts"), "export const TOKEN = 2;\n".getBytes(StandardCharsets.UTF_8));
+        Files.write(ws.resolve("README.md"), "TOKEN in markdown\n".getBytes(StandardCharsets.UTF_8));
+        Files.write(ws.resolve("root.log"), "TOKEN in root log\n".getBytes(StandardCharsets.UTF_8));
+        Files.write(ws.resolve("logs/nested.log"), "TOKEN in nested log\n".getBytes(StandardCharsets.UTF_8));
+
+        // Positive **/*.ts must match both root-level index.ts and nested src/app.ts
+        RipgrepSearchEngine.GrepResult includeRes = RipgrepSearchEngine.grep(
+                RipgrepSearchEngine.GrepRequest.builder()
+                        .workspaceRoot(ws)
+                        .searchBase(ws)
+                        .pattern("TOKEN")
+                        .glob("**/*.ts")
+                        .outputMode(RipgrepSearchEngine.OUTPUT_FILES_WITH_MATCHES)
+                        .forceJavaFallback(true)
+                        .build()
+        );
+        Assert.assertEquals(2, includeRes.getFilesMatched());
+        Assert.assertTrue(includeRes.getFiles().contains("index.ts"));
+        Assert.assertTrue(includeRes.getFiles().contains("src/app.ts"));
+        Assert.assertFalse(includeRes.getFiles().contains("README.md"));
+
+        // Negated !**/*.log must exclude both root-level root.log and nested logs/nested.log
+        RipgrepSearchEngine.GrepResult excludeRes = RipgrepSearchEngine.grep(
+                RipgrepSearchEngine.GrepRequest.builder()
+                        .workspaceRoot(ws)
+                        .searchBase(ws)
+                        .pattern("TOKEN")
+                        .glob("!**/*.log")
+                        .outputMode(RipgrepSearchEngine.OUTPUT_FILES_WITH_MATCHES)
+                        .forceJavaFallback(true)
+                        .build()
+        );
+        Assert.assertEquals(3, excludeRes.getFilesMatched());
+        Assert.assertTrue(excludeRes.getFiles().contains("index.ts"));
+        Assert.assertTrue(excludeRes.getFiles().contains("src/app.ts"));
+        Assert.assertTrue(excludeRes.getFiles().contains("README.md"));
+        Assert.assertFalse(excludeRes.getFiles().contains("root.log"));
+        Assert.assertFalse(excludeRes.getFiles().contains("logs/nested.log"));
+    }
+
+    @Test
+    public void shouldPreserveSharedContextLineBetweenAdjacentMatchesInNativeRipgrep() throws Exception {
+        Path ws = temporaryFolder.newFolder("rg-adjacent-context").toPath();
+        Files.createDirectories(ws.resolve("src"));
+        Files.write(ws.resolve("src/Pair.java"), "l1\nmatch1\nshared\nmatch2\nl5\n".getBytes(StandardCharsets.UTF_8));
+
+        boolean windows = RipgrepBinaryResolver.isWindows();
+        Path stubBin = ws.resolve(windows ? "fake-rg-pair.cmd" : "fake-rg-pair.sh");
+        if (windows) {
+            Files.write(stubBin, (
+                    "@echo off\r\n"
+                            + "echo {\"type\":\"begin\",\"data\":{\"path\":{\"text\":\"src/Pair.java\"}}}\r\n"
+                            + "echo {\"type\":\"context\",\"data\":{\"path\":{\"text\":\"src/Pair.java\"},\"lines\":{\"text\":\"l1\\n\"},\"line_number\":1}}\r\n"
+                            + "echo {\"type\":\"match\",\"data\":{\"path\":{\"text\":\"src/Pair.java\"},\"lines\":{\"text\":\"match1\\n\"},\"line_number\":2}}\r\n"
+                            + "echo {\"type\":\"context\",\"data\":{\"path\":{\"text\":\"src/Pair.java\"},\"lines\":{\"text\":\"shared\\n\"},\"line_number\":3}}\r\n"
+                            + "echo {\"type\":\"match\",\"data\":{\"path\":{\"text\":\"src/Pair.java\"},\"lines\":{\"text\":\"match2\\n\"},\"line_number\":4}}\r\n"
+                            + "echo {\"type\":\"context\",\"data\":{\"path\":{\"text\":\"src/Pair.java\"},\"lines\":{\"text\":\"l5\\n\"},\"line_number\":5}}\r\n"
+                            + "echo {\"type\":\"end\",\"data\":{\"path\":{\"text\":\"src/Pair.java\"}}}\r\n"
+            ).getBytes(StandardCharsets.UTF_8));
+        } else {
+            Files.write(stubBin, (
+                    "#!/bin/sh\n"
+                            + "printf '%s\\n' '{\"type\":\"begin\",\"data\":{\"path\":{\"text\":\"src/Pair.java\"}}}'\n"
+                            + "printf '%s\\n' '{\"type\":\"context\",\"data\":{\"path\":{\"text\":\"src/Pair.java\"},\"lines\":{\"text\":\"l1\\n\"},\"line_number\":1}}'\n"
+                            + "printf '%s\\n' '{\"type\":\"match\",\"data\":{\"path\":{\"text\":\"src/Pair.java\"},\"lines\":{\"text\":\"match1\\n\"},\"line_number\":2}}'\n"
+                            + "printf '%s\\n' '{\"type\":\"context\",\"data\":{\"path\":{\"text\":\"src/Pair.java\"},\"lines\":{\"text\":\"shared\\n\"},\"line_number\":3}}'\n"
+                            + "printf '%s\\n' '{\"type\":\"match\",\"data\":{\"path\":{\"text\":\"src/Pair.java\"},\"lines\":{\"text\":\"match2\\n\"},\"line_number\":4}}'\n"
+                            + "printf '%s\\n' '{\"type\":\"context\",\"data\":{\"path\":{\"text\":\"src/Pair.java\"},\"lines\":{\"text\":\"l5\\n\"},\"line_number\":5}}'\n"
+                            + "printf '%s\\n' '{\"type\":\"end\",\"data\":{\"path\":{\"text\":\"src/Pair.java\"}}}'\n"
+            ).getBytes(StandardCharsets.UTF_8));
+            stubBin.toFile().setExecutable(true);
+        }
+
+        RipgrepSearchEngine.GrepResult res = RipgrepSearchEngine.grep(
+                RipgrepSearchEngine.GrepRequest.builder()
+                        .workspaceRoot(ws)
+                        .searchBase(ws)
+                        .pattern("match")
+                        .context(1)
+                        .rgBinaryOverride(stubBin)
+                        .build()
+        );
+        Assert.assertEquals(2, res.getMatches().size());
+        Assert.assertEquals(Collections.singletonList("l1"), res.getMatches().get(0).get("before"));
+        Assert.assertEquals(Collections.singletonList("shared"), res.getMatches().get(0).get("after"));
+        Assert.assertEquals(Collections.singletonList("shared"), res.getMatches().get(1).get("before"));
+        Assert.assertEquals(Collections.singletonList("l5"), res.getMatches().get(1).get("after"));
+    }
 }

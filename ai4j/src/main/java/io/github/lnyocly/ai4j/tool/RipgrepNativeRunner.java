@@ -117,7 +117,8 @@ final class RipgrepNativeRunner {
                     if (lastMatchForAfter != null && remainingAfter > 0 && displayFile.equals(currentContextFile)) {
                         RipgrepSearchSupport.appendContextLine(lastMatchForAfter, "after", lineText);
                         remainingAfter--;
-                    } else if (request.getBeforeContext() > 0) {
+                    }
+                    if (request.getBeforeContext() > 0) {
                         if (!displayFile.equals(currentContextFile)) {
                             pendingBefore.clear();
                             currentContextFile = displayFile;
