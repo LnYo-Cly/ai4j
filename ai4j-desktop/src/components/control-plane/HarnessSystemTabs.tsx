@@ -39,6 +39,7 @@ import { Switch } from "@/components/ui/switch"
 import { Tip } from "@/components/ui/tooltip"
 import { cn, formatRelativeTime } from "@/lib/utils"
 import type { HarnessInspectResponse } from "@/types"
+import { DecisionsProvidersPanel, formatSentinelBackendBadge } from "./DecisionsProvidersPanel"
 import {
   formatProfileChip,
   formatVerticalLabel,
@@ -398,6 +399,7 @@ export function HarnessSystemTab({ ctx }: { ctx: HarnessSubViewContext }) {
   const [sys1Model, setSys1Model] = useState(ambient?.systemOne?.model || "jev-latest")
 
   const sys1 = ambient?.systemOne
+  const sentinelBadge = formatSentinelBackendBadge(sys1, t)
   const dream = ambient?.dream
   const ambientEnabled = Boolean(ambient?.enabled)
   const quietEnabled = ambient?.quietHours?.enabled ?? true
@@ -679,13 +681,7 @@ export function HarnessSystemTab({ ctx }: { ctx: HarnessSubViewContext }) {
                 <div className="flex flex-wrap items-center gap-2 font-medium text-zinc-900 dark:text-zinc-100">
                   <Radar className="h-3.5 w-3.5 text-emerald-500" />
                   <span>{t("harness.system.sentinelTitle")}</span>
-                  <Badge variant={sys1?.backendUsed === "typesafe-systemone" ? "emerald" : "blue"}>
-                    {sys1?.backendUsed === "typesafe-systemone"
-                      ? `${t("harness.system.sentinelBackendTypesafe")} (${sys1.model || "jev-latest"})`
-                      : sys1?.backendUsed === "llm-fallback"
-                        ? t("harness.system.sentinelBackendLlm")
-                        : t("harness.system.sentinelBackendRules")}
-                  </Badge>
+                  <Badge data-testid="sentinel-backend-badge" variant={sentinelBadge.variant}>{sentinelBadge.label}</Badge>
                 </div>
                 <div className="mt-0.5 font-mono text-[11px] text-zinc-400">
                   ticks={sys1?.totalTicks ?? 0} · {t("harness.system.sentinelFilteredStat")}{" "}
@@ -775,6 +771,8 @@ export function HarnessSystemTab({ ctx }: { ctx: HarnessSubViewContext }) {
             </div>
           </div>
         </section>
+
+        <DecisionsProvidersPanel ctx={ctx} />
 
         {/* Scheduled Jobs (DETECT / REMEDIATE) */}
         <section className="space-y-2.5">

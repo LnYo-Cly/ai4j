@@ -9,6 +9,15 @@ export const chatAiZh = {
     stepCountMeta: "{{count}} 个步骤",
     toggleGroup: "展开或收起思考与执行过程",
   },
+  chatStream: {
+    waiting: "思考与探索中，用时 {{elapsed}}…",
+    thinking: "深度思考中，用时 {{elapsed}}…",
+    executingTool: "正在执行工具，用时 {{elapsed}}…",
+    synthesizing: "正在整理结果，用时 {{elapsed}}…",
+    thinkingAndExecuting: "思考与执行中…",
+    elapsedSeconds: "{{seconds}} 秒",
+    elapsedMinutesSeconds: "{{minutes}} 分 {{seconds}} 秒",
+  },
   webSearchTool: {
     searchingLive: "正在联网搜索",
     searchedDone: "已联网搜索",
@@ -69,6 +78,15 @@ export const chatAiEn = {
     searchCountMeta: "{{count}} web searches",
     stepCountMeta: "{{count}} steps",
     toggleGroup: "Toggle reasoning and tool steps",
+  },
+  chatStream: {
+    waiting: "Thinking & exploring · {{elapsed}}…",
+    thinking: "Deep thinking · {{elapsed}}…",
+    executingTool: "Running tools · {{elapsed}}…",
+    synthesizing: "Synthesizing response · {{elapsed}}…",
+    thinkingAndExecuting: "Thinking & executing…",
+    elapsedSeconds: "{{seconds}}s",
+    elapsedMinutesSeconds: "{{minutes}}m {{seconds}}s",
   },
   webSearchTool: {
     searchingLive: "Searching the web",

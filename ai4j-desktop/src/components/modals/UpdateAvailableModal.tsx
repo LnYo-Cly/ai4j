@@ -179,9 +179,9 @@ export function UpdateAvailableModal() {
       }
       return isEn ? "Downloading..." : "正在下载..."
     }
-    if (update.canAutoInstall) {
-      if (isWindows) {
-        return isEn ? "Restart to Update" : "重启以更新"
+    if (update.seamlessUpdaterReady || update.canAutoInstall) {
+      if (update.seamlessUpdaterReady || isWindows) {
+        return isEn ? "Restart to Update" : "立即更新并重启"
       }
       return isEn ? "Download & Update" : "下载并更新"
     }

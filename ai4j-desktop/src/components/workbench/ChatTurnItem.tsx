@@ -246,6 +246,7 @@ export const ChatTurnItem = React.memo(function ChatTurnItem({
         onEditResend={onEditResend}
         onDisablePlugin={onDisablePlugin}
         onOpenWorkspaceFile={onOpenWorkspaceFile}
+        resolveRawFileUrl={resolveRawFileUrl}
         onZoomImage={onZoomImage}
       />
     )
@@ -260,6 +261,7 @@ export const ChatTurnItem = React.memo(function ChatTurnItem({
       <AssistantTimelineBlocks
         orderedTimeline={orderedTimeline}
         turnStreaming={effectiveTurn.streaming}
+        hideEmptyStreamingIndicator={busy}
         turnSources={turnSources}
         knowledgeCitations={knowledgeCitations}
         resolveKnowledgeMediaUrl={resolveKnowledgeMediaUrl}
