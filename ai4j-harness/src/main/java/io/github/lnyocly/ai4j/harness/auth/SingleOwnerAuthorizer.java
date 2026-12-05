@@ -44,7 +44,8 @@ public final class SingleOwnerAuthorizer implements HarnessAuthorizer {
         }
         if (principal.getRoles().size() == 1 && principal.hasRole(TenantRole.OBSERVER)) {
             AuthAction action = request.getAction();
-            if (action == AuthAction.READ_LEDGER || action == AuthAction.READ_DIRECTORY || action == AuthAction.READ_NODES) {
+            if (action == AuthAction.READ_LEDGER || action == AuthAction.READ_DIRECTORY
+                    || action == AuthAction.READ_NODES || action == AuthAction.READ_PEER_INBOX) {
                 return AuthorizationDecision.allow("observer read action permitted");
             }
             return AuthorizationDecision.deny(

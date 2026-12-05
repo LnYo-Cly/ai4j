@@ -45,7 +45,15 @@ public enum AuthAction {
     DISTILL_KNOWLEDGE(true, false, false, false, false),
     ARCHIVE_LEDGER(true, false, false, false, false),
     RESTORE_ARCHIVE(true, false, false, false, false),
-    READ_ARCHIVES(true, false, false, false, false);
+    READ_ARCHIVES(true, false, false, false, false),
+
+    // Same-center PeerInbox collaboration
+    READ_PEER_INBOX(false, false, false, false, true),
+    SEND_PEER_MESSAGE(false, false, false, false, true),
+    ACK_PEER_MESSAGE(false, false, false, false, true),
+
+    // Cross-tenant allowlisted A2A bridge (TENANT_ADMIN / WORK_OWNER only)
+    BRIDGE_CROSS_TENANT_A2A(true, false, false, false, false);
 
     private final boolean highRiskGovernance;
     private final boolean selfReviewSensitive;
