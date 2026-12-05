@@ -17,7 +17,9 @@ import type {
   CenterNodeApproveResponse,
   CenterNodeInviteResponse,
 } from "@/api/centerTypes"
+import { CenterMeshCard } from "@/components/center/CenterMeshCard"
 import { Badge } from "@/components/ui/badge"
+import type { MeshHttpTransport } from "@/services/meshClient"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -33,6 +35,7 @@ import { SegmentedControl } from "@/components/ui/segmented-control"
 export interface CenterFleetTabProps {
   nodes: CenterFleetNodeRecord[]
   busyAction: string | null
+  meshTransport?: MeshHttpTransport
   onRefreshNodes: () => Promise<void> | void
   onIssueInvite: (opts: { preboundNodeId?: string; ttlMillis?: number }) => Promise<CenterNodeInviteResponse | null>
   onApproveNode: (nodeId: string) => Promise<CenterNodeApproveResponse | null>
@@ -63,6 +66,7 @@ function nodeStatusVariant(status: string): "emerald" | "amber" | "rose" | "blue
 export function CenterFleetTab({
   nodes,
   busyAction,
+  meshTransport,
   onRefreshNodes,
   onIssueInvite,
   onApproveNode,
@@ -137,6 +141,9 @@ export function CenterFleetTab({
 
   return (
     <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
+      {/* Optional EasyTier P2P Mesh Control Card */}
+      <CenterMeshCard transport={meshTransport} onToast={onToast} />
+
       {/* One-Time Invite Issuance Card */}
       <div className="rounded-2xl border border-zinc-200/85 bg-white p-4 shadow-2xs dark:border-zinc-800/85 dark:bg-zinc-900/70">
         <div className="flex flex-wrap items-center justify-between gap-2">

@@ -601,7 +601,7 @@ export interface CompactSessionResult {
 
 export interface Ai4jBackendClient {
   readonly transportLabel: string
-  readonly daemonUrl?: string
+  readonly daemonUrl?: string; readonly daemonToken?: string
   readonly knowledgeClient?: import("./knowledgeClient.js").KnowledgeApiClient
   connect(): Promise<InitializeResult>
   onEvent(handler: (event: BackendEvent) => void): () => void
