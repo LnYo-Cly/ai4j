@@ -146,4 +146,4 @@ The built-in `workspace-metrics-widget` marketplace plugin ships with a TUI TSX 
 
 ## 7. Related Capabilities
 
-- [AI4J Studio Knowledge Base (V1 + V2)](/docs/products/coding-agent/knowledge-base) — Desktop 3-pane Knowledge Workbench, Pipeline X-Ray Inspector, `#dataset` Composer mount, `[S1]` Right Dock citation jump-to-source, V2 AI Auto-Tune drawer, Session Distill approval modal, and Read-Only MCP setup modal.
+- [AI4J Studio Knowledge Base (V1–V3)](/docs/products/coding-agent/knowledge-base) — Desktop zero-friction drag-and-drop & composer drop routing, Knowledge Wiki workbench & guarded Obsidian mirror, plain-language mode badges & 1-click semantic upgrade, Pipeline X-Ray Inspector, `#dataset` Composer mount, `[S1]` Right Dock citation jump-to-source, 1-click Health Check Auto-Tune, Session Distill with `mergeToWiki`, and 7-tool Read-Only MCP setup modal.

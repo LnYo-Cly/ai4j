@@ -318,7 +318,7 @@ Once you see this layer clearly, you can move on to ingest, dense retrieval, and
 
 ## 11. Further reading
 
-- [Local Persistent Stores, Pipeline Profiles, and RAG 2.0 Optimization Core](/docs/capabilities/rag/local-persistent-stores-and-profiles) (pure Java 8 zero-dependency `LocalFileVectorStore` / `LocalFileLexicalIndexStore` / `LocalFileDocumentChunkStore` and atomic shadow reindexing)
+- [Local Persistent Stores, Pipeline Profiles, BM25F, and Knowledge Wiki Core](/docs/capabilities/rag/local-persistent-stores-and-profiles) (pure Java 8 zero-dependency `LocalFileVectorStore` / `LocalFileLexicalIndexStore` (BM25F) / `LocalFileDocumentChunkStore`, atomic shadow reindexing, and `KnowledgeWikiCompiler`)
 - [Embedding](/docs/capabilities/rag/embedding)
 - [Ingestion Pipeline](/docs/capabilities/rag/ingestion-pipeline)
 - [Hybrid Retrieval](/docs/capabilities/rag/hybrid-retrieval)
