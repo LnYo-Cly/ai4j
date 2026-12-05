@@ -207,7 +207,7 @@ export function CenterLedgerPane({
               <GitBranch className="h-3.5 w-3.5" />
               <span>{t("center.ledger.worksTitle")}</span>
             </span>
-            <span className="font-mono">
+            <span data-testid="center-ledger-summary" className="font-mono">
               {t("center.ledger.loadedSummary", {
                 count: loadedTaskCount,
                 pages: Math.max(1, loadedPages),
@@ -223,6 +223,7 @@ export function CenterLedgerPane({
             blockerTree.map((workNode) => (
               <div
                 key={workNode.workId}
+                data-testid={`center-work-${workNode.workId}`}
                 className="rounded-xl border border-zinc-200/85 bg-white p-2.5 dark:border-zinc-800 dark:bg-zinc-900/75"
               >
                 <div className="flex items-center justify-between gap-2 pb-1.5">
@@ -256,6 +257,7 @@ export function CenterLedgerPane({
                             <button
                               key={tn.task.taskId}
                               type="button"
+                              data-testid={`center-task-${tn.task.taskId}`}
                               onClick={() => onSelectTask(tn.task.taskId)}
                               className={`flex w-full flex-col gap-0.5 rounded-lg px-2 py-1.5 text-left transition-colors cursor-pointer ${
                                 isSel
@@ -322,6 +324,7 @@ export function CenterLedgerPane({
               <Button
                 size="sm"
                 variant="outline"
+                data-testid="center-ledger-load-more"
                 disabled={loadingPage}
                 onClick={onLoadMoreTasks}
                 className="w-full"
@@ -332,7 +335,9 @@ export function CenterLedgerPane({
                 </span>
               </Button>
             ) : (
-              <span className="text-[11px] text-zinc-400">{t("center.ledger.noMorePages")}</span>
+              <span data-testid="center-ledger-end" className="text-[11px] text-zinc-400">
+                {t("center.ledger.noMorePages")}
+              </span>
             )}
           </div>
         </div>
@@ -350,12 +355,17 @@ export function CenterLedgerPane({
       {/* Right Pane: Selected Task / Execution Steer + SupervisoryAgenda Queue */}
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
         {selectedTask ? (
-          <div className="rounded-2xl border border-zinc-200/85 bg-white p-4 shadow-2xs dark:border-zinc-800/85 dark:bg-zinc-900/70">
+          <div
+            data-testid="center-selected-task-card"
+            className="rounded-2xl border border-zinc-200/85 bg-white p-4 shadow-2xs dark:border-zinc-800/85 dark:bg-zinc-900/70"
+          >
             <div className="flex items-center gap-2">
               <h3 className="text-[14px] font-semibold text-zinc-900 dark:text-zinc-100">
                 {selectedTask.title}
               </h3>
-              <Badge variant={statusMeta(selectedTask.status).variant}>{selectedTask.status}</Badge>
+              <Badge data-testid="center-selected-task-status" variant={statusMeta(selectedTask.status).variant}>
+                {selectedTask.status}
+              </Badge>
             </div>
             <div className="mt-1 font-mono text-[11px] text-zinc-500">
               {selectedTask.taskId}
@@ -396,6 +406,7 @@ export function CenterLedgerPane({
             {(selectedTaskExecs.length > 0 || selectedTask.lastExecutionId) && (
               <div className="mt-3 flex items-center gap-2">
                 <Input
+                  data-testid="center-steer-input"
                   value={steerInput}
                   onChange={(e) => setSteerInput(e.target.value)}
                   onKeyDown={(e) => e.key === "Enter" && void submitSteer()}
@@ -405,6 +416,7 @@ export function CenterLedgerPane({
                 <Button
                   size="sm"
                   variant="primary"
+                  data-testid="center-steer-send"
                   disabled={!steerInput.trim() || Boolean(busyAction?.startsWith("steer:"))}
                   onClick={() => void submitSteer()}
                 >
@@ -421,7 +433,10 @@ export function CenterLedgerPane({
         )}
 
         {/* Supervisory Agenda Queue */}
-        <div className="rounded-2xl border border-zinc-200/85 bg-white p-4 shadow-2xs dark:border-zinc-800/85 dark:bg-zinc-900/70">
+        <div
+          data-testid="center-agenda-card"
+          className="rounded-2xl border border-zinc-200/85 bg-white p-4 shadow-2xs dark:border-zinc-800/85 dark:bg-zinc-900/70"
+        >
           <div className="flex flex-wrap items-center justify-between gap-2 pb-3">
             <h3 className="text-[13.5px] font-semibold text-zinc-900 dark:text-zinc-100">
               {t("center.ledger.agendaTitle")}
@@ -448,6 +463,7 @@ export function CenterLedgerPane({
                 return (
                   <div
                     key={item.itemId}
+                    data-testid={`center-agenda-item-${item.itemId}`}
                     className="rounded-xl border border-zinc-200/80 bg-zinc-50/70 p-3 dark:border-zinc-800 dark:bg-zinc-950/60"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -468,6 +484,7 @@ export function CenterLedgerPane({
                         <Button
                           size="sm"
                           variant="primary"
+                          data-testid={`center-agenda-approve-${item.submissionId}`}
                           disabled={busyAction === `approve:${item.submissionId}`}
                           onClick={() => void onApproveSubmission(item)}
                         >
@@ -502,6 +519,7 @@ export function CenterLedgerPane({
                         )}
                         <div className="flex items-center gap-2">
                           <Input
+                            data-testid={`center-agenda-escalation-input-${escId}`}
                             value={escalationAnswers[escId] ?? ""}
                             onChange={(e) =>
                               setEscalationAnswers((prev) => ({ ...prev, [escId]: e.target.value }))
@@ -509,7 +527,12 @@ export function CenterLedgerPane({
                             placeholder={t("center.ledger.escalationAnswerPlaceholder")}
                             className="h-8 text-[12px]"
                           />
-                          <Button size="sm" variant="primary" onClick={() => void submitEscalation(item)}>
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            data-testid={`center-agenda-escalation-submit-${escId}`}
+                            onClick={() => void submitEscalation(item)}
+                          >
                             {t("center.ledger.escalationSubmit")}
                           </Button>
                         </div>

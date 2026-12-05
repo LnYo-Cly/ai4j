@@ -1,0 +1,274 @@
+name: Center governance mutations, live SSE push, and database persistence consistency
+project: ai4j-studio
+suite: center-e2e
+layer: e2e
+tags:
+  - center
+  - governance
+  - sse
+  - db
+  - fleet
+
+vars:
+  base: "http://127.0.0.1:8080"
+  db_url: "sqlite:/tmp/center-e2e.sqlite"
+  tenant_id: "tenant-e2e"
+
+observe:
+  net:
+    browser.network: {}
+
+steps:
+  # 1. Authenticate an API caller via env-injected credentials for cross-layer REST/SSE checks
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/auth/login
+      json:
+        providerId: "auth-password"
+        type: "PASSWORD"
+        tenantId: ${tenant_id}
+        username: ${env:AI4J_DA_LOGIN_USER}
+        password: ${env:AI4J_DA_LOGIN_PASSWORD}
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.accessToken
+        exists: true
+    save:
+      api_token: $.body.accessToken
+
+  # 2. Open Studio Web UI, sign into Center, and establish live SSE subscription
+  - browser.open:
+      url: ${base}
+      width: 1440
+      height: 900
+      locale: en-US
+  - browser.wait:
+      testid: nav-harness-control
+      timeout_ms: 15000
+  - browser.click:
+      testid: nav-harness-control
+  - browser.wait:
+      testid: harness-nav-center
+      timeout_ms: 15000
+  - browser.click:
+      testid: harness-nav-center
+  - browser.wait:
+      testid: center-auth-provider-auth-local
+      timeout_ms: 15000
+  - browser.click:
+      testid: center-auth-provider-auth-local
+  - browser.click:
+      testid: center-auth-submit
+  - browser.wait:
+      testid: center-agenda-card
+      timeout_ms: 15000
+  - browser.read:
+      testid: center-sse-badge
+    retry:
+      timeout_ms: 10000
+      interval_ms: 200
+      until:
+        - path: $.text
+          contains: "SSE Live Connected"
+
+  # 3. UI Governance Action 1: Approve & Complete pending submission sub-e2e-001 (task-e2e-001)
+  - browser.wait:
+      testid: center-agenda-approve-sub-e2e-001
+      timeout_ms: 10000
+  - browser.click:
+      testid: center-agenda-approve-sub-e2e-001
+  - browser.click:
+      testid: center-task-task-e2e-001
+  - browser.read:
+      testid: center-selected-task-status
+    retry:
+      timeout_ms: 10000
+      interval_ms: 200
+      until:
+        - path: $.text
+          equals: "DONE"
+
+  # Cross-layer HTTP + DB verification for task-e2e-001 completion and content-pinned consent
+  - http.request:
+      method: GET
+      url: ${base}/api/harness/tasks
+      query:
+        status: DONE
+        limit: "20"
+      headers:
+        Authorization: "Bearer ${api_token}"
+        X-Ai4j-Tenant-Id: ${tenant_id}
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.items[0].taskId
+        equals: "task-e2e-001"
+      - path: $.body.items[0].status
+        equals: "DONE"
+  - db.query:
+      url: ${db_url}
+      sql: SELECT entity_id, status FROM ai4j_harness_entities WHERE tenant_id = '${tenant_id}' AND entity_type = 'TASK' AND entity_id = 'task-e2e-001'
+    expect:
+      - path: $.row_count
+        equals: 1
+      - path: $.rows[0].status
+        equals: "DONE"
+  - db.query:
+      url: ${db_url}
+      sql: SELECT ref_id, status FROM ai4j_harness_entities WHERE tenant_id = '${tenant_id}' AND entity_type = 'CONSENT' AND ref_id = 'sub-e2e-001'
+    expect:
+      - path: $.row_count
+        equals: 1
+      - path: $.rows[0].status
+        equals: "APPROVED"
+
+  # 4. UI Governance Action 2: Answer escalation esc-e2e-001 and verify task-e2e-002 unblocks in DB
+  - browser.wait:
+      testid: center-agenda-escalation-input-esc-e2e-001
+      timeout_ms: 10000
+  - browser.type:
+      testid: center-agenda-escalation-input-esc-e2e-001
+      text: "Approved canary rollout via da E2E"
+  - browser.click:
+      testid: center-agenda-escalation-submit-esc-e2e-001
+  - browser.read:
+      testid: center-agenda-card
+    retry:
+      timeout_ms: 10000
+      interval_ms: 200
+      until:
+        - path: $.text
+          contains: "Awaiting 0"
+    expect:
+      - path: $.text
+        contains: "Follow-Up 1"
+  - db.query:
+      url: ${db_url}
+      sql: SELECT entity_id, status FROM ai4j_harness_entities WHERE tenant_id = '${tenant_id}' AND entity_type = 'ESCALATION' AND entity_id = 'esc-e2e-001'
+    expect:
+      - path: $.row_count
+        equals: 1
+      - path: $.rows[0].status
+        equals: "ANSWERED"
+  - db.query:
+      url: ${db_url}
+      sql: SELECT entity_id, status FROM ai4j_harness_entities WHERE tenant_id = '${tenant_id}' AND entity_type = 'TASK' AND entity_id = 'task-e2e-002'
+    expect:
+      - path: $.row_count
+        equals: 1
+      - path: $.rows[0].status
+        equals: "ACTIVE"
+
+  # 5. UI Governance Action 3: Send Steer instruction to running execution exec-e2e-002
+  - browser.click:
+      testid: center-task-task-e2e-002
+  - browser.wait:
+      testid: center-steer-input
+      timeout_ms: 10000
+  - browser.type:
+      testid: center-steer-input
+      text: "Verify canary health before promoting batch"
+  - browser.click:
+      testid: center-steer-send
+  - db.query:
+      url: ${db_url}
+      sql: SELECT execution_id, status FROM ai4j_harness_entities WHERE tenant_id = '${tenant_id}' AND entity_type = 'STEER' AND execution_id = 'exec-e2e-002'
+    retry:
+      timeout_ms: 10000
+      interval_ms: 200
+      until:
+        - path: $.row_count
+          equals: 1
+    expect:
+      - path: $.rows[0].status
+        equals: "PENDING"
+
+  # 6. Cross-layer Live SSE Push: create task via HTTP API -> assert live browser EventSource update without refresh + REST/DB parity
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/tasks
+      headers:
+        Authorization: "Bearer ${api_token}"
+        X-Ai4j-Tenant-Id: ${tenant_id}
+        Idempotency-Key: "idem-da-sse-live-task-1"
+      json:
+        taskId: "task-e2e-sse-live"
+        workId: "work-e2e-alpha"
+        scopeKey: "repo/ai4j-sdk"
+        title: "Live SSE Pushed Task"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.task.taskId
+        equals: "task-e2e-sse-live"
+  - browser.wait:
+      testid: center-task-task-e2e-sse-live
+      timeout_ms: 10000
+  - browser.read:
+      testid: center-task-task-e2e-sse-live
+    expect:
+      - path: $.text
+        contains: "Live SSE Pushed Task"
+  - http.request:
+      method: GET
+      url: ${base}/api/harness/agenda
+      headers:
+        Authorization: "Bearer ${api_token}"
+        X-Ai4j-Tenant-Id: ${tenant_id}
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.answeredPendingFollowUp[0].escalationId
+        equals: "esc-e2e-001"
+      - path: $.body.answeredPendingFollowUp[0].status
+        equals: "ANSWERED"
+  - db.query:
+      url: ${db_url}
+      sql: SELECT entity_id, status FROM ai4j_harness_entities WHERE tenant_id = '${tenant_id}' AND entity_type = 'TASK' AND entity_id = 'task-e2e-sse-live'
+    expect:
+      - path: $.row_count
+        equals: 1
+      - path: $.rows[0].status
+        equals: "ACTIVE"
+  - db.query:
+      url: ${db_url}
+      sql: SELECT event_type, entity_id FROM ai4j_harness_events WHERE tenant_id = '${tenant_id}' AND entity_id = 'task-e2e-sse-live' AND event_type = 'task.created'
+    expect:
+      - path: $.row_count
+        equals: 1
+      - path: $.rows[0].event_type
+        equals: "task.created"
+  - db.query:
+      url: ${db_url}
+      sql: SELECT COUNT(DISTINCT event_type) AS event_type_count FROM ai4j_harness_events WHERE tenant_id = '${tenant_id}' AND event_type IN ('task.completed', 'escalation.answered', 'steer.injected', 'task.created')
+    expect:
+      - path: $.row_count
+        equals: 1
+      - path: $.rows[0].event_type_count
+        equals: 4
+
+  # 7. UI Governance Action 4: Approve pending edge node edge-canary-02 -> verify DB node status = ACTIVE
+  - browser.click:
+      testid: center-subtab-fleet
+  - browser.wait:
+      testid: center-fleet-approve-edge-canary-02
+      timeout_ms: 10000
+  - browser.click:
+      testid: center-fleet-approve-edge-canary-02
+  - browser.read:
+      testid: center-fleet-node-edge-canary-02
+    retry:
+      timeout_ms: 10000
+      interval_ms: 200
+      until:
+        - path: $.text
+          contains: "ACTIVE"
+  - db.query:
+      url: ${db_url}
+      sql: SELECT node_id, status FROM ai4j_harness_nodes WHERE tenant_id = '${tenant_id}' AND node_id = 'edge-canary-02'
+    expect:
+      - path: $.row_count
+        equals: 1
+      - path: $.rows[0].status
+        equals: "ACTIVE"

@@ -647,7 +647,7 @@ export function LeftSidebar({
       >
         <Tip content={t("sidebar.harnessControl")} side="right" disabled={open}>
           <button
-            type="button"
+            type="button" data-testid="nav-harness-control"
             onClick={() => onSelectNav("harness")}
             className={cn(
               "relative flex items-center overflow-hidden rounded-xl text-[length:var(--ai4j-font-size-body)] transition-colors active:scale-[0.98] cursor-pointer",

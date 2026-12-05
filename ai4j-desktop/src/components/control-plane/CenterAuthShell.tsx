@@ -179,7 +179,10 @@ export function CenterAuthShell({
   }
 
   return (
-    <div className="rounded-2xl border border-zinc-200/85 bg-white p-4 shadow-2xs dark:border-zinc-800/85 dark:bg-zinc-900/70">
+    <div
+      data-testid="center-auth-shell"
+      className="rounded-2xl border border-zinc-200/85 bg-white p-4 shadow-2xs dark:border-zinc-800/85 dark:bg-zinc-900/70"
+    >
       {/* Multi-Profile Strip & Hosting Indicators */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200/75 pb-3 dark:border-zinc-800/75">
         <div className="flex flex-wrap items-center gap-2">
@@ -272,7 +275,10 @@ export function CenterAuthShell({
 
       {/* Signed-in Identity Summary OR Backend-Driven Auth Form */}
       {principal ? (
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+        <div
+          data-testid="center-auth-principal"
+          className="mt-3 flex flex-wrap items-center justify-between gap-3"
+        >
           <div className="flex flex-wrap items-center gap-2 text-[12px]">
             <UserCheck className="h-4 w-4 text-emerald-500" />
             <span className="font-semibold text-zinc-900 dark:text-zinc-100">
@@ -329,6 +335,7 @@ export function CenterAuthShell({
                       type="button"
                       role="tab"
                       aria-selected={selected}
+                      data-testid={`center-auth-provider-${method.providerId}`}
                       onClick={() => setSelectedProviderId(method.providerId)}
                       className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-[12px] transition-colors cursor-pointer ${
                         selected
@@ -388,6 +395,7 @@ export function CenterAuthShell({
                             <span>{label}</span>
                             <Input
                               name={field}
+                              data-testid={`center-auth-field-${field}`}
                               type={isSecret ? "password" : "text"}
                               value={fieldValues[field] ?? ""}
                               onChange={(e) =>
@@ -407,6 +415,7 @@ export function CenterAuthShell({
                       <Button
                         size="sm"
                         variant="primary"
+                        data-testid="center-auth-submit"
                         disabled={signingIn}
                         onClick={handleSubmitLogin}
                       >

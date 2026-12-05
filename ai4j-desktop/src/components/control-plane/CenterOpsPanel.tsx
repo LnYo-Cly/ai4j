@@ -371,16 +371,22 @@ export function CenterOpsPanel({ daemonClient, onToast, initialProfiles }: Cente
 
         {state.principal && (
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <SegmentedControl<"ledger" | "fleet">
-              value={subTab}
-              onValueChange={setSubTab}
-              options={[
-                { value: "ledger", label: t("center.tabs.ledger"), count: state.tasks.items.length },
-                { value: "fleet", label: t("center.tabs.fleet"), count: state.nodes.length },
-              ]}
-            />
+            <div data-testid="center-subtabs">
+              <SegmentedControl<"ledger" | "fleet">
+                value={subTab}
+                onValueChange={setSubTab}
+                testIdPrefix="center-subtab"
+                options={[
+                  { value: "ledger", label: t("center.tabs.ledger"), count: state.tasks.items.length },
+                  { value: "fleet", label: t("center.tabs.fleet"), count: state.nodes.length },
+                ]}
+              />
+            </div>
             <div className="flex flex-wrap items-center gap-2 text-[11.5px] text-zinc-500">
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200/80 bg-white px-2.5 py-0.5 dark:border-zinc-800 dark:bg-zinc-900">
+              <span
+                data-testid="center-sse-badge"
+                className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200/80 bg-white px-2.5 py-0.5 dark:border-zinc-800 dark:bg-zinc-900"
+              >
                 <span className={`h-2 w-2 rounded-full ${sseDotColor}`} />
                 <Radio className="h-3 w-3 text-blue-500" />
                 <span>{t(`center.sse.${state.sseStatus}`)}</span>
@@ -388,7 +394,13 @@ export function CenterOpsPanel({ daemonClient, onToast, initialProfiles }: Cente
                   {t("center.sse.seqLabel", { seq: state.lastEventSeq })}
                 </span>
               </span>
-              <Button size="sm" variant="outline" onClick={() => void loadInitialPages()} disabled={loadingPage}>
+              <Button
+                size="sm"
+                variant="outline"
+                data-testid="center-refresh-btn"
+                onClick={() => void loadInitialPages()}
+                disabled={loadingPage}
+              >
                 <RefreshCw className={`h-3.5 w-3.5 ${loadingPage ? "animate-spin" : ""}`} />
                 <span>{t("common.refresh")}</span>
               </Button>
