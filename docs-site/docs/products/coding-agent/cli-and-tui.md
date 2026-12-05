@@ -377,6 +377,7 @@ AI4J 当前的 `CLI / TUI`，不是“一个简版、一个美化版”，而是
 
 1. [Runtime 架构](/docs/products/coding-agent/runtime-architecture)
 2. [Desktop 工作台、DockKit 与 GUI 积木插槽](/docs/products/coding-agent/desktop-gui-and-slots)
-3. [会话、流式与进程](/docs/products/coding-agent/session-runtime)
-4. [MCP 与 ACP](/docs/products/coding-agent/mcp-and-acp)
-5. [命令参考](/docs/products/coding-agent/command-reference)
+3. [AI4J Studio 知识库（V1 + V2）](/docs/products/coding-agent/knowledge-base)（OpenTUI `/kb` 全套命令集、`#dataset` 补全与 V2 全键盘调优/蒸馏/MCP 弹窗）
+4. [会话、流式与进程](/docs/products/coding-agent/session-runtime)
+5. [MCP 与 ACP](/docs/products/coding-agent/mcp-and-acp)
+6. [命令参考](/docs/products/coding-agent/command-reference)
