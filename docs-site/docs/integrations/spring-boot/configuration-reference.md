@@ -25,6 +25,7 @@ AI4J 的 Spring Boot 配置不是一坨平铺字段，而是按能力面分层�
 - `ai.agentflow.*`
 - `ai.extensions.*`
 - `ai.agent.*`（Agent Blueprint 声明式装配）
+- `ai4j.harness.*`（Harness Center PostgreSQL 增量台账、Web/SSE、BlobStore、Redis 租户唤醒与跨租户 A2A 桥接；完整清单见 [Harness Center PostgreSQL 强多租户架构与部署指南](/docs/agent/harness-center-postgresql-deployment#7-spring-boot-完整配置参考ai4jharness)）
 - `ai4j.flowgram.*`
 
 ## 2. 这些配置最终流向哪里

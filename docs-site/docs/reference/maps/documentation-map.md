@@ -40,14 +40,16 @@ tags: [reference]
 | Chat Memory（会话历史） | [会话记忆](/docs/capabilities/chat-memory/overview) |
 | RAG / 向量库 / 摄取 / 评测 | [RAG](/docs/capabilities/rag/overview) |
 | Agent 运行时 / 子代理 / Teams | [Agent 开发](/docs/agent/overview) |
+| Harness Center PG 多租户 / 蒸馏冷归档 / PeerInbox & A2A | [Harness Center PG 部署指南](/docs/agent/harness-center-postgresql-deployment) · [蒸馏与冷归档](/docs/agent/harness-distillation-and-cold-archive) · [PeerInbox 与 A2A 桥接](/docs/agent/harness-peer-inbox-and-a2a-bridge) |
 | Agent 记忆压缩 / 上下文管理 | [记忆与压缩](/docs/agent/memory/memory-and-state) |
 | 审批 / 拦截器 / 沙箱 | [治理](/docs/agent/governance/approval-permission-policy) |
 | Trace / 重放恢复 / A2A | [可观测与互操作](/docs/agent/observability/trace-observability) |
-| 插件包（jar / SPI） | [插件系统](/docs/extending/plugins/plugin-packages) |
+| 插件包（jar / SPI / 认证 / 通讯录 / EasyTier） | [插件系统](/docs/extending/plugins/plugin-packages) · [认证插件与入网](/docs/extending/plugins/auth-plugins-and-node-enrollment) · [企业通讯录镜像](/docs/extending/plugins/auth-directory-plugin) · [EasyTier 组网](/docs/extending/plugins/easytier-mesh-plugin) |
 | Provider / 服务 / HTTP 栈扩展 | [代码内扩展面](/docs/extending/code-level/provider-extension) |
-| Coding Agent CLI / TUI / ACP | [Coding Agent](/docs/products/coding-agent/overview) |
+| Coding Agent CLI / TUI / ACP / Studio 分布式运维 | [Coding Agent](/docs/products/coding-agent/overview) · [Studio 分布式运维手册](/docs/products/coding-agent/studio-distributed-ops) |
 | FlowGram 节点 / 任务 API | [FlowGram](/docs/products/flowgram/overview) |
 | Spring Boot 自动配置 | [Spring Boot](/docs/integrations/spring-boot/overview) |
+| 跨层 UI 自动化验收（`e2e/da/`） | [`do-anything` (`da`) 跨层验收与 CI 门禁](/docs/production/da-cross-layer-e2e-acceptance) |
 
 ## 关于旧链接
 

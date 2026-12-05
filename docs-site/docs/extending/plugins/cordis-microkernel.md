@@ -83,6 +83,14 @@ tags: [concept, plugin, cordis]
 - **`io.github.lnyo-cly:ai4j-plugin-redis`**：提供基于 Redis 的分布式对话记忆、Agent 会话存储及 Harness 租约通知扩展，避免强迫未启用 Redis 的应用引入 Redis 客户端传递依赖。
 - **`io.github.lnyo-cly:ai4j-plugin-channel`**：提供飞书（OpenAPI + AES-256-CBC / `X-Lark-Signature`）、钉钉（企业机器人 + ActionCard Webhook `timestamp`/`sign`）与 Telegram（Bot API + `<= 64`-byte `callback_data` + `getUpdates` 轮询）IM 渠道适配器。
 
+### 3.3 Harness Center 认证、企业通讯录与 P2P 组网插件（V1 / V1.5）
+
+围绕中心化多租户 Harness Center 与分布式边缘协同，官方进一步提供了五款零 Spring 耦合、纯 Java 8 的独立插件模块：
+
+- **`io.github.lnyo-cly:ai4j-plugin-auth-local`**（`auth-local`）、**`ai4j-plugin-auth-satoken`**（`auth-satoken`）、**`ai4j-plugin-auth-oidc`**（`auth-oidc`）：可插拔 `IdentityProvider` 认证插件矩阵，配合 `KernelGovernanceGuard` 与一次性设备邀请码审批入网（见 [认证插件矩阵与设备邀请码审批入网](/docs/extending/plugins/auth-plugins-and-node-enrollment)）。
+- **`io.github.lnyo-cly:ai4j-plugin-auth-directory`**（`auth-directory`）：与 IM 渠道解耦的飞书 `contact/v3` / 钉钉 `topapi/v2` / 企业微信 `simplelist` 只读组织通讯录镜像，支持 PG `FORCE RLS` 缓存、匿名降级与离职自动吊销会话（见 [企业组织通讯录只读镜像插件](/docs/extending/plugins/auth-directory-plugin)）。
+- **`io.github.lnyo-cly:ai4j-plugin-easytier`**（`easytier`）：外部托管模式 EasyTier P2P 组网插件（零内嵌原生二进制），负责宿主机 `easytier-core`/`easytier-cli` 探测、进程托管、健康探针与 Desktop/OpenTUI 组网开关（见 [外部托管 EasyTier 组网插件](/docs/extending/plugins/easytier-mesh-plugin)）。
+
 ## 下一步建议
 
 - 了解扩展发现、显式启用与暴露门控机制：阅读 [Extension SPI](/docs/extending/plugins/extension-spi) 与 [Plugin Packages](/docs/extending/plugins/plugin-packages)

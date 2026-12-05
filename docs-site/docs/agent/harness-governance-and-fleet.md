@@ -102,5 +102,8 @@ Harness 2.0 补充了面向长周期运行时的编排与领域扩展原语：
 
 ## 下一步建议
 
+- 部署多租户中心 PostgreSQL `FORCE RLS` 增量台账、BlobStore、Redis 租户唤醒与单机迁移：阅读 [Harness Center PostgreSQL 强多租户架构与部署指南](/docs/agent/harness-center-postgresql-deployment)
+- 配置 PG 水位线知识蒸馏与两阶段安全冷归档 / 清单恢复：阅读 [PG 水位线知识蒸馏与两阶段安全冷归档手册](/docs/agent/harness-distillation-and-cold-archive)
+- 接入同中心 `PeerInbox` 协同与跨租户 `ai4j-a2a` 显式白名单安全桥接：阅读 [同中心 PeerInbox 与跨租户 A2A 安全桥接指南](/docs/agent/harness-peer-inbox-and-a2a-bridge)
 - 了解建立在 Harness 账本之上的常驻记忆、两段式心跳与自演化 RSI：阅读 [Ambient 常驻、心跳与门控自演化 RSI](/docs/agent/ambient-and-rsi)
 - 查看 CLI 如何桥接与控制 Harness / Fleet 边缘节点：阅读 [Coding Agent 与 Harness 集成](/docs/products/coding-agent/harness-integration)
