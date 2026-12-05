@@ -1,4 +1,5 @@
 import React from "react"
+import { useTranslation } from "react-i18next"
 import {
   ContextInjectionBlock,
   ToolCallCard,
@@ -27,6 +28,7 @@ export interface LightboxImageInfo {
 export const AssistantTimelineBlocks = React.memo(function AssistantTimelineBlocks({
   orderedTimeline,
   turnStreaming,
+  hideEmptyStreamingIndicator = false,
   turnSources,
   knowledgeCitations,
   resolveKnowledgeMediaUrl,
@@ -41,6 +43,7 @@ export const AssistantTimelineBlocks = React.memo(function AssistantTimelineBloc
 }: {
   orderedTimeline: ChatTimelineItem[]
   turnStreaming?: boolean
+  hideEmptyStreamingIndicator?: boolean
   turnSources: CitationSource[]
   knowledgeCitations?: KnowledgeCitationItem[]
   resolveKnowledgeMediaUrl?: (url: string) => string
@@ -62,14 +65,15 @@ export const AssistantTimelineBlocks = React.memo(function AssistantTimelineBloc
   resolveRawFileUrl: (path: string, download?: boolean) => string
   onZoomImage: (img: LightboxImageInfo) => void
 }) {
+  const { t } = useTranslation()
   const timelineSegments = groupTimelineSegments(orderedTimeline)
 
   if (timelineSegments.length === 0) {
-    if (!turnStreaming) return null
+    if (!turnStreaming || hideEmptyStreamingIndicator) return null
     return (
       <div className="inline-flex items-center gap-2 py-1 text-[13px] text-zinc-400">
         <span className="h-1.5 w-1.5 animate-ping rounded-full bg-blue-500" />
-        <Shimmer>思考与执行中...</Shimmer>
+        <Shimmer>{t("chatStream.thinkingAndExecuting")}</Shimmer>
       </div>
     )
   }

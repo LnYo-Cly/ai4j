@@ -1,4 +1,4 @@
-import { ArrowDown, Flag, RefreshCw, Terminal } from "lucide-react"
+import { ArrowDown, RefreshCw, Terminal } from "lucide-react"
 import React, { useEffect, useMemo, useState } from "react"
 import type { A2uiSurfaceState } from "@/a2ui/types"
 import type { A2uiTurnCallbacks } from "@/components/a2ui/A2uiTurnSurfaces"
@@ -12,6 +12,7 @@ import {
 import { ArtifactDeliverableCard } from "@/components/ai/DeliverableCard"
 import { SelectionQuoteToolbar } from "@/components/ai/SelectionQuoteToolbar"
 import { Shimmer } from "@/components/ai/Shimmer"
+import { ActiveTurnStatusBar } from "@/components/workbench/ActiveTurnStatusBar"
 import { ChatTurnItem } from "@/components/workbench/ChatTurnItem"
 import { Kbd } from "@/components/ui/kbd"
 import { useSmartScrollPinning } from "@/hooks/useSmartScrollPinning"
@@ -464,18 +465,13 @@ export const ChatMessageStream = React.memo(function ChatMessageStream({
             </div>
           )}
 
-          {busy && !turnRetry && (
-            <div className="flex items-center gap-2 pt-1 text-[12.5px] font-medium text-blue-600 dark:text-blue-400">
-              <Flag className="h-3.5 w-3.5 animate-pulse" />
-              <Shimmer variant="blue" duration={2.1}>
-                深度求索与执行中，用时{" "}
-                {busyElapsedSec >= 60
-                  ? `${Math.floor(busyElapsedSec / 60)} 分 ${busyElapsedSec % 60} 秒`
-                  : `${busyElapsedSec} 秒`}
-                …
-              </Shimmer>
-            </div>
-          )}
+          <ActiveTurnStatusBar
+            turns={turns}
+            streamingStore={streamingStore}
+            busy={busy}
+            busyElapsedSec={busyElapsedSec}
+            hasRetry={Boolean(turnRetry)}
+          />
 
           {compacting && (
             <div className="flex items-center gap-2 py-1 text-[12.5px] text-zinc-500 dark:text-zinc-400">

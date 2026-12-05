@@ -260,6 +260,7 @@ export const ChatTurnItem = React.memo(function ChatTurnItem({
       <AssistantTimelineBlocks
         orderedTimeline={orderedTimeline}
         turnStreaming={effectiveTurn.streaming}
+        hideEmptyStreamingIndicator={busy}
         turnSources={turnSources}
         knowledgeCitations={knowledgeCitations}
         resolveKnowledgeMediaUrl={resolveKnowledgeMediaUrl}
