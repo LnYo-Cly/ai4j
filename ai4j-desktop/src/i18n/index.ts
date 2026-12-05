@@ -11,6 +11,7 @@ import { viewsKnowledgeV3En } from "./locales/viewsKnowledgeV3En"
 import { viewsKnowledgeV3Zh } from "./locales/viewsKnowledgeV3Zh"
 import { viewsKnowledgeZh } from "./locales/viewsKnowledgeZh"
 import { zhCN } from "./locales/zh-CN"
+import { localHubEn, localHubZh } from "./localHubLocales"
 import { meshEn, meshZh } from "./meshLocales"
 
 export type AppLocale = "zh-CN" | "en"
@@ -42,6 +43,7 @@ void i18n.use(initReactI18next).init({
         ...viewsKnowledgeV2Zh,
         ...viewsKnowledgeV3Zh,
         ...meshZh,
+        ...localHubZh,
         ...a2aZh,
       },
     },
@@ -54,6 +56,7 @@ void i18n.use(initReactI18next).init({
         ...viewsKnowledgeV2En,
         ...viewsKnowledgeV3En,
         ...meshEn,
+        ...localHubEn,
         ...a2aEn,
       },
     },

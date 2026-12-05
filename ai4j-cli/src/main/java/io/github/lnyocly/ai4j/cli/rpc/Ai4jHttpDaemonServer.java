@@ -100,6 +100,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
     private final Ai4jDoctorService doctorService;
     private volatile GitHubPreviewService gitHubPreviewService;
     private volatile HarnessMeshRoutes meshRoutes;
+    private volatile HarnessHubRoutes hubRoutes;
 
     private final ConcurrentMap<String, TuiBridgeService> workspaces = new ConcurrentHashMap<String, TuiBridgeService>();
     private final Set<SseClient> sseClients = Collections.newSetFromMap(new ConcurrentHashMap<SseClient, Boolean>());
@@ -212,27 +213,24 @@ public class Ai4jHttpDaemonServer implements Closeable {
                 ai4jHome, this.mobileRemoteAccessService, this.channelLongConnectionManager);
         this.gitHubPreviewService = new GitHubPreviewService(this.env);
         this.meshRoutes = new HarnessMeshRoutes(this.env);
+        this.hubRoutes = new HarnessHubRoutes(this.env, this.defaultWorkspace, new HarnessHubProcessManager.LocalEdgeRegistrar() {
+            @Override
+            public boolean registerLocalEdge(String hubUrl, String nodeId, List<String> tags) {
+                attachFleetEdgeRunner(hubUrl, null, nodeId, tags, 3000L, true);
+                return true;
+            }
+        });
         this.webRootDir = resolveDefaultWebRootDir(this.defaultWorkspace);
     }
 
     void setGitHubPreviewService(GitHubPreviewService service) { if (service != null) { this.gitHubPreviewService = service; } }
     void setMeshRoutes(HarnessMeshRoutes routes) { if (routes != null) { this.meshRoutes = routes; } }
+    void setHubRoutes(HarnessHubRoutes routes) { if (routes != null) { this.hubRoutes = routes; } }
 
-    public MobileRemoteAccessService getMobileRemoteAccessService() {
-        return mobileRemoteAccessService;
-    }
-
-    public ChannelLongConnectionManager getChannelLongConnectionManager() {
-        return channelLongConnectionManager;
-    }
-
-    public void setWebRootDir(Path dir) {
-        this.webRootDir = dir == null ? null : dir.toAbsolutePath().normalize();
-    }
-
-    public Path getWebRootDir() {
-        return webRootDir;
-    }
+    public MobileRemoteAccessService getMobileRemoteAccessService() { return mobileRemoteAccessService; }
+    public ChannelLongConnectionManager getChannelLongConnectionManager() { return channelLongConnectionManager; }
+    public void setWebRootDir(Path dir) { this.webRootDir = dir == null ? null : dir.toAbsolutePath().normalize(); }
+    public Path getWebRootDir() { return webRootDir; }
 
     public void start() throws IOException {
         if (!running.compareAndSet(false, true)) {
@@ -290,21 +288,10 @@ public class Ai4jHttpDaemonServer implements Closeable {
         }
     }
 
-    public int getPort() {
-        return boundPort;
-    }
-
-    public String getHost() {
-        return host;
-    }
-
-    public String getUrl() {
-        return "http://" + host + ":" + boundPort;
-    }
-
-    public String getAuthToken() {
-        return authToken;
-    }
+    public int getPort() { return boundPort; }
+    public String getHost() { return host; }
+    public String getUrl() { return "http://" + host + ":" + boundPort; }
+    public String getAuthToken() { return authToken; }
 
     private volatile FleetEdgeWorkerRunner fleetEdgeRunner;
 
@@ -454,6 +441,11 @@ public class Ai4jHttpDaemonServer implements Closeable {
             if (req.path.startsWith("/mesh/")) {
                 HarnessMeshRoutes.Response meshResp = meshRoutes.handleHttp(req.method, req.path, parseJsonBody(req.body));
                 writeJsonResponse(rawOut, meshResp.status, meshResp.statusText, meshResp.payload, requestOrigin);
+                return;
+            }
+            if (req.path.startsWith("/hub/")) {
+                HarnessHubRoutes.Response hubResp = hubRoutes.handleHttp(req.method, req.path, parseJsonBody(req.body));
+                writeJsonResponse(rawOut, hubResp.status, hubResp.statusText, hubResp.payload, requestOrigin);
                 return;
             }
             if ("GET".equalsIgnoreCase(req.method) && "/remote/status".equals(req.path)) {
@@ -1863,7 +1855,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
                 || path.startsWith("/plugins/")
                 || "/a2ui".equals(path) || path.startsWith("/a2ui/") || "/a2a".equals(path) || path.startsWith("/a2a/")
                 || "/harness".equals(path) || path.startsWith("/harness/")
-                || "/fleet".equals(path) || path.startsWith("/fleet/") || "/mesh".equals(path) || path.startsWith("/mesh/")
+                || "/fleet".equals(path) || path.startsWith("/fleet/") || "/mesh".equals(path) || path.startsWith("/mesh/") || "/hub".equals(path) || path.startsWith("/hub/")
                 || "/remote".equals(path) || path.startsWith("/remote/") || "/doctor".equals(path) || path.startsWith("/doctor/")
                 || path.startsWith("/github/") || path.startsWith("/channels/");
     }
@@ -2148,6 +2140,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
         }
         try { channelLongConnectionManager.close(); } catch (Exception ignored) { }
         try { meshRoutes.close(); } catch (Exception ignored) { }
+        try { hubRoutes.close(); } catch (Exception ignored) { }
         deleteOwnDaemonInfoFile();
         ServerSocket sock = this.serverSocket;
         if (sock != null) { try { sock.close(); } catch (IOException ignored) { } }
