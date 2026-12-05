@@ -22,6 +22,7 @@ export interface KnowledgeRightDrawerHostProps {
   selectedHitChunkId: string | null
   searching: boolean
   searchResult: KnowledgeSearchResponse | null
+  externalXrayQuery?: string | null
   previewLoading: boolean
   savingPipeline: boolean
   kbV2Client?: KnowledgeV2ApiClient
@@ -47,6 +48,7 @@ export function KnowledgeRightDrawerHost({
   selectedHitChunkId,
   searching,
   searchResult,
+  externalXrayQuery,
   previewLoading,
   savingPipeline,
   kbV2Client,
@@ -82,6 +84,7 @@ export function KnowledgeRightDrawerHost({
           selectedHitChunkId={selectedHitChunkId}
           searching={searching}
           result={searchResult}
+          externalQuery={externalXrayQuery}
           resolveMediaUrl={resolveMediaUrl}
           onRunSearch={onRunSearch}
           onSelectHit={onSelectHit}

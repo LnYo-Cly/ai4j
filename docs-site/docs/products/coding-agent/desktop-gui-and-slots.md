@@ -146,4 +146,5 @@ export default function register(ctx) {
 
 ## 7. 相关功能
 
-- [AI4J Studio 知识库（V1 + V2）](/docs/products/coding-agent/knowledge-base) — Desktop 三栏知识库工作台、Pipeline X-Ray 透视、`#dataset` 会话挂载、`[S1]` 右侧 Dock 溯源跳转、V2 AI Auto-Tune 滑出抽屉、会话级知识蒸馏弹窗与只读 MCP 接入配置。
+- [AI4J Studio 分布式控制面运维手册（Desktop GUI & OpenTUI）](/docs/products/coding-agent/studio-distributed-ops) — 连接 Harness Center PostgreSQL 控制面的统一登录壳、`O(Active)` 游标分页、SSE 实时同步、Fleet 节点审批与 EasyTier Mesh 组网开关。
+- [AI4J Studio 知识库（V1–V3）](/docs/products/coding-agent/knowledge-base) — Desktop 零摩擦拖放建库与对话框分流、Knowledge Wiki 工作台与 Obsidian 双向镜像、通俗模式徽章与一键语义升级、Pipeline X-Ray 透视、`#dataset` 会话挂载、`[S1]` 右侧 Dock 溯源跳转、AI Auto-Tune 一键体检、支持 `mergeToWiki` 的会话蒸馏弹窗与 7 工具只读 MCP 接入配置。

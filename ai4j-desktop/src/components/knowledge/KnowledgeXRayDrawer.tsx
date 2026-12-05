@@ -8,7 +8,7 @@ import {
   Sparkles,
   X,
 } from "lucide-react"
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -28,6 +28,7 @@ export interface KnowledgeXRayDrawerProps {
   selectedHitChunkId: string | null
   searching: boolean
   result: KnowledgeSearchResponse | null
+  externalQuery?: string | null
   resolveMediaUrl: (url: string) => string
   onRunSearch: (query: string, scope: "current" | "all", topK: number) => Promise<void>
   onSelectHit: (hit: KnowledgeSearchHit) => void
@@ -46,6 +47,7 @@ export function KnowledgeXRayDrawer({
   selectedHitChunkId,
   searching,
   result,
+  externalQuery,
   resolveMediaUrl,
   onRunSearch,
   onSelectHit,
@@ -53,9 +55,15 @@ export function KnowledgeXRayDrawer({
 }: KnowledgeXRayDrawerProps) {
   const { t } = useTranslation()
   const ime = useImeGuard()
-  const [query, setQuery] = useState("")
+  const [query, setQuery] = useState(externalQuery || "")
   const [scope, setScope] = useState<"current" | "all">("current")
   const [topK, setTopK] = useState(6)
+
+  useEffect(() => {
+    if (typeof externalQuery === "string" && externalQuery.trim()) {
+      setQuery(externalQuery)
+    }
+  }, [externalQuery])
 
   const handleSubmit = async () => {
     const trimmed = query.trim()

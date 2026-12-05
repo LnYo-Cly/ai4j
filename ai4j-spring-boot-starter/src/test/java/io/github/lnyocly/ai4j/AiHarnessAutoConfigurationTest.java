@@ -1,5 +1,6 @@
 package io.github.lnyocly.ai4j;
 
+import io.github.lnyocly.ai4j.agent.a2a.OkHttpA2ABridgeTransport;
 import io.github.lnyocly.ai4j.harness.FileHarnessStore;
 import io.github.lnyocly.ai4j.harness.HarnessBlobStore;
 import io.github.lnyocly.ai4j.harness.HarnessColdArchiveService;
@@ -21,6 +22,10 @@ import io.github.lnyocly.ai4j.harness.auth.KernelGovernanceGuard;
 import io.github.lnyocly.ai4j.harness.auth.TenantRole;
 import io.github.lnyocly.ai4j.harness.fleet.FleetCenterService;
 import io.github.lnyocly.ai4j.harness.fleet.JdbcNodeOnboardingStore;
+import io.github.lnyocly.ai4j.harness.peer.CrossTenantA2ABridgePolicy;
+import io.github.lnyocly.ai4j.harness.peer.CrossTenantA2ATransport;
+import io.github.lnyocly.ai4j.harness.peer.JdbcPeerInboxStore;
+import io.github.lnyocly.ai4j.harness.peer.PeerInboxStore;
 import io.github.lnyocly.ai4j.plugin.redis.RedisClientAdapter;
 import io.github.lnyocly.ai4j.plugin.redis.RedisHarnessLeaseNotifier;
 import io.github.lnyocly.ai4j.plugin.redis.RedisWakeablePollCoordinator;
@@ -150,12 +155,17 @@ public class AiHarnessAutoConfigurationTest {
                     Assert.assertNotNull(context.getBean(JdbcHarnessWatermarkStore.class));
                     Assert.assertNotNull(context.getBean(HarnessDistillationService.class));
                     Assert.assertNotNull(context.getBean(HarnessColdArchiveService.class));
+                    Assert.assertNotNull(context.getBean(PeerInboxStore.class));
+                    Assert.assertTrue(context.getBean(CrossTenantA2ABridgePolicy.class).isEmpty());
+                    Assert.assertNotNull(context.getBean(CrossTenantA2ABridgeService.class));
 
                     try (java.sql.Connection conn = hostDataSource.getConnection()) {
                         Assert.assertFalse("ai4j_harness_watermarks must not be auto-created when auto-initialize-schema=false",
                                 tableExists(conn, JdbcHarnessWatermarkStore.TABLE_WATERMARKS));
                         Assert.assertFalse("ai4j_harness_archive_index must not be auto-created when auto-initialize-schema=false",
                                 tableExists(conn, JdbcHarnessWatermarkStore.TABLE_ARCHIVE_INDEX));
+                        Assert.assertFalse("ai4j_harness_peer_inbox must not be auto-created when auto-initialize-schema=false",
+                                tableExists(conn, JdbcPeerInboxStore.TABLE_PEER_INBOX));
                     }
                 });
     }
@@ -266,6 +276,24 @@ public class AiHarnessAutoConfigurationTest {
                     Assert.assertNull(context.getStartupFailure());
                     Assert.assertNotNull(context.getBean(HarnessCenterController.class));
                     Assert.assertEquals(0, context.getBeansOfType(HarnessTenantWakePublisher.class).size());
+                });
+    }
+
+    @Test
+    public void testOptionalA2ABridgeTransportClassLoaderSafety() throws Exception {
+        File localDir = temporaryFolder.newFolder("harness-no-a2a");
+        File blobDir = temporaryFolder.newFolder("harness-no-a2a-blobs");
+        contextRunner
+                .withClassLoader(new FilteredClassLoader(OkHttpA2ABridgeTransport.class))
+                .withPropertyValues(
+                        "ai4j.harness.local-directory=" + localDir.getAbsolutePath().replace('\\', '/'),
+                        "ai4j.harness.blob.local-dir=" + blobDir.getAbsolutePath().replace('\\', '/'),
+                        "ai4j.harness.web.enabled=true")
+                .run(context -> {
+                    Assert.assertNull(context.getStartupFailure());
+                    Assert.assertNotNull(context.getBean(HarnessCenterController.class));
+                    Assert.assertNotNull(context.getBean(CrossTenantA2ABridgeService.class));
+                    Assert.assertEquals(0, context.getBeansOfType(CrossTenantA2ATransport.class).size());
                 });
     }
 

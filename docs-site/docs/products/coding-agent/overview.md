@@ -120,9 +120,10 @@ Coding Agent 的高风险面比普通 Agent 更大，因为它可能接触文件
 2. [Quickstart](/docs/products/coding-agent/quickstart)
 3. [安装与发布](/docs/products/coding-agent/install-and-release)
 4. [CLI / TUI](/docs/products/coding-agent/cli-and-tui)
-5. [Provider Profiles](/docs/products/coding-agent/provider-profiles)
-6. [Tools and Approvals](/docs/products/coding-agent/tools-and-approvals)
-7. [Session Runtime](/docs/products/coding-agent/session-runtime)
+5. [AI4J Studio 分布式控制面运维手册](/docs/products/coding-agent/studio-distributed-ops)
+6. [Provider Profiles](/docs/products/coding-agent/provider-profiles)
+7. [Tools and Approvals](/docs/products/coding-agent/tools-and-approvals)
+8. [Session Runtime](/docs/products/coding-agent/session-runtime)
 
 ### 扩展开发
 

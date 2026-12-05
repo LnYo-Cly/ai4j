@@ -1,6 +1,9 @@
-import { Activity, Check, Database, Lock, Pin, Plug, RefreshCw, Sliders, Sparkles } from "lucide-react"
+import { Activity, BookOpen, Check, Database, Lock, Pin, Plug, RefreshCw, Sliders, Sparkles } from "lucide-react"
 import { useTranslation } from "react-i18next"
+import type { KnowledgeV3ApiClient } from "@/api/knowledgeV3Client"
+import { KnowledgeSemanticUpgradePopover } from "@/components/knowledge/KnowledgeSemanticUpgradePopover"
 import { Button } from "@/components/ui/button"
+import { Switch } from "@/components/ui/switch"
 import { canMutateDataset } from "@/lib/knowledgeUtils"
 import { canAutoTuneDataset } from "@/lib/knowledgeV2Utils"
 import type { DatasetView, KnowledgeProgressEvent } from "@/types/knowledge"
@@ -13,40 +16,63 @@ export function KnowledgeHeaderBar({
   rightDrawer,
   syncingDatasetId,
   syncProgress,
+  kbV3Client,
   onToggleMount,
+  onToggleAutoMountWorkspace,
   onRequestReindex,
+  onRefreshDatasets,
+  onRefreshSettings,
+  onOpenRagModelsSettings,
   onToggleDrawer,
   onOpenMcpModal,
+  onToast,
 }: {
   activeDataset: DatasetView | null
   isMounted: boolean
   rightDrawer: RightDrawerMode
   syncingDatasetId: string | null
   syncProgress: KnowledgeProgressEvent | null
+  kbV3Client?: KnowledgeV3ApiClient
   onToggleMount: (datasetId: string) => void
+  onToggleAutoMountWorkspace?: (dataset: DatasetView) => void
   onRequestReindex: (dataset: DatasetView) => void
+  onRefreshDatasets?: () => Promise<void>
+  onRefreshSettings?: () => Promise<void>
+  onOpenRagModelsSettings?: () => void
   onToggleDrawer: (target: "xray" | "pipeline" | "autotune") => void
   onOpenMcpModal?: () => void
+  onToast?: (msg: string) => void
 }) {
   const { t } = useTranslation()
   const canAutoTune = canAutoTuneDataset(activeDataset)
-  const effectiveModeBadge =
-    activeDataset?.effectiveRetrievalMode === "HYBRID"
-      ? t("knowledge.modes.hybrid")
-      : t("knowledge.modes.bm25")
 
   return (
     <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-4 py-2">
-      <div className="flex min-w-0 items-center gap-2">
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
         <Database className="h-4 w-4 shrink-0 text-[var(--ai4j-accent)]" />
         <span className="truncate text-[13.5px] font-semibold text-[var(--ai4j-text-primary)]">
           {activeDataset ? activeDataset.name : t("knowledge.pageTitle")}
         </span>
         {activeDataset && (
           <>
-            <span className="rounded-full bg-[var(--ai4j-surface-2)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--ai4j-text-secondary)]">
-              {effectiveModeBadge}
-            </span>
+            <KnowledgeSemanticUpgradePopover
+              activeDataset={activeDataset}
+              kbV3Client={kbV3Client}
+              onRefreshDatasets={onRefreshDatasets}
+              onRefreshSettings={onRefreshSettings}
+              onRequestReindex={onRequestReindex}
+              onOpenSettings={onOpenRagModelsSettings}
+              onToast={onToast}
+            />
+            {activeDataset.obsidianVault && (
+              <span
+                data-testid="kb-obsidian-vault-badge"
+                className="inline-flex items-center gap-1 rounded-full border border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--ai4j-accent)]"
+              >
+                <BookOpen className="h-2.5 w-2.5" />
+                {t("knowledgeV3.modes.obsidianVaultBadge")}
+              </span>
+            )}
             {!canMutateDataset(activeDataset) && (
               <span className="inline-flex items-center gap-1 rounded-full bg-[var(--ai4j-surface-2)] px-2 py-0.5 text-[10.5px] text-[var(--ai4j-text-muted)]">
                 <Lock className="h-2.5 w-2.5" />
@@ -67,7 +93,7 @@ export function KnowledgeHeaderBar({
         )}
       </div>
 
-      <div className="flex items-center gap-1.5">
+      <div className="flex flex-wrap items-center gap-1.5">
         {syncingDatasetId && syncProgress && (
           <span className="mr-2 font-mono text-[11px] text-[var(--ai4j-accent)]">
             {t("knowledge.modals.syncProgress", {
@@ -76,6 +102,19 @@ export function KnowledgeHeaderBar({
               stage: syncProgress.stage,
             })}
           </span>
+        )}
+        {activeDataset && onToggleAutoMountWorkspace && activeDataset.scope !== "REMOTE" && (
+          <label
+            title={t("knowledgeV3.modes.autoMountTip")}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] px-2 py-1 text-[11px] text-[var(--ai4j-text-secondary)] cursor-pointer"
+          >
+            <span>{t("knowledgeV3.modes.autoMountLabel")}</span>
+            <Switch
+              data-testid="kb-automount-toggle"
+              checked={Boolean(activeDataset.autoMountWorkspace)}
+              onCheckedChange={() => onToggleAutoMountWorkspace(activeDataset)}
+            />
+          </label>
         )}
         {activeDataset && (
           <Button

@@ -46,8 +46,13 @@ ai4j-sdk
    ├─ ai4j-plugin-colab         # Google Colab 内核与远程执行沙箱插件
    ├─ ai4j-plugin-codeact       # (Wave 3) CodeAct 脚本执行沙箱插件
    ├─ ai4j-plugin-sandbox-docker # (Wave 3) Docker 容器沙箱提供方插件
-   ├─ ai4j-plugin-redis          # (Wave 3) Redis 记忆、会话存储与租约通知插件
-   └─ ai4j-plugin-channel        # 飞书 / 钉钉 / Telegram ChannelGateway 双向渠道适配器插件
+   ├─ ai4j-plugin-redis          # (Wave 3) Redis 记忆、会话存储与租户隔离唤醒插件
+   ├─ ai4j-plugin-channel        # 飞书 / 钉钉 / Telegram ChannelGateway 双向渠道适配器插件
+   ├─ ai4j-plugin-auth-local     # Harness Center 单 Owner 本地认证插件
+   ├─ ai4j-plugin-auth-satoken   # Harness Center Sa-Token 多租户账号认证插件
+   ├─ ai4j-plugin-auth-oidc      # Harness Center OIDC / JWKS SSO 认证插件
+   ├─ ai4j-plugin-auth-directory # 飞书 / 钉钉 / 企微只读组织通讯录镜像与离职吊销插件
+   └─ ai4j-plugin-easytier       # 外部托管 EasyTier P2P 组网插件（零内嵌原生二进制）
 ```
 
 仓库里还可以看到两个重要但性质不同的目录：

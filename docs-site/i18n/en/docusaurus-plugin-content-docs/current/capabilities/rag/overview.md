@@ -196,7 +196,7 @@ Jump directly to the deep dives:
 - [Ingestion Pipeline](/docs/capabilities/rag/ingestion-pipeline) and [Chunking Strategies](/docs/capabilities/rag/chunking-strategies)
 - [Hybrid Retrieval](/docs/capabilities/rag/hybrid-retrieval) and [Citations and Trace](/docs/capabilities/rag/citations-and-trace)
 - [RAG Evaluation](/docs/capabilities/rag/evaluation) and [Web SSE Protocol Adapters and Boot 2/3/4 Actuator](/docs/integrations/spring-boot/web-sse-and-actuator)
-- [Local Persistent Stores, Pipeline Profiles, and RAG 2.0 Optimization Core](/docs/capabilities/rag/local-persistent-stores-and-profiles) (zero-external-DB local persistent stores, 4 `RagPipelineProfile` presets, and [AI4J Studio Knowledge Base (V1 + V2)](/docs/products/coding-agent/knowledge-base))
+- [Local Persistent Stores, Pipeline Profiles, BM25F, and Knowledge Wiki Core](/docs/capabilities/rag/local-persistent-stores-and-profiles) (zero-external-DB local persistent stores, zero-embedding BM25F, `ObsidianMarkdownParser`, `KnowledgeWikiCompiler`, 4 `RagPipelineProfile` presets, and [AI4J Studio Knowledge Base (V1–V3)](/docs/products/coding-agent/knowledge-base))
 
 ## 8. Which boundaries you most need to hold while reading this chapter
 

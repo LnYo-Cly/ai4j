@@ -23,6 +23,10 @@ import io.github.lnyocly.ai4j.harness.auth.KernelGovernanceGuard;
 import io.github.lnyocly.ai4j.harness.auth.SingleOwnerAuthorizer;
 import io.github.lnyocly.ai4j.harness.fleet.FleetCenterService;
 import io.github.lnyocly.ai4j.harness.fleet.JdbcNodeOnboardingStore;
+import io.github.lnyocly.ai4j.harness.peer.CrossTenantA2ABridgePolicy;
+import io.github.lnyocly.ai4j.harness.peer.CrossTenantA2ATransport;
+import io.github.lnyocly.ai4j.harness.peer.JdbcPeerInboxStore;
+import io.github.lnyocly.ai4j.harness.peer.PeerInboxStore;
 import io.github.lnyocly.ai4j.plugin.redis.JedisClientAdapter;
 import io.github.lnyocly.ai4j.plugin.redis.RedisClientAdapter;
 import io.github.lnyocly.ai4j.plugin.redis.RedisConfig;
@@ -245,6 +249,83 @@ public class AiHarnessAutoConfiguration {
             }
             return new HarnessColdArchiveService((JdbcHarnessStore) harnessStore, watermarkStore, blobStore, null);
         }
+
+        @Bean
+        @ConditionalOnMissingBean(PeerInboxStore.class)
+        public PeerInboxStore peerInboxStore(DataSource dataSource,
+                                             HarnessStore harnessStore,
+                                             AiHarnessProperties properties) {
+            AiHarnessProperties effective = properties == null ? new AiHarnessProperties() : properties;
+            if (harnessStore instanceof JdbcHarnessStore) {
+                return new JdbcPeerInboxStore(
+                        (JdbcHarnessStore) harnessStore,
+                        effective.isAutoInitializeSchema());
+            }
+            String harnessId = trimOrDefault(effective.getHarnessId(), "default");
+            String defaultTenantId = TenantContext.normalizeTenantId(
+                    trimOrDefault(effective.getDefaultTenantId(), TenantContext.DEFAULT_TENANT_ID));
+            return new JdbcPeerInboxStore(
+                    dataSource,
+                    HarnessSqlDialect.detect(dataSource),
+                    harnessId,
+                    effective.isMultiTenant(),
+                    effective.isMultiTenant() ? null : defaultTenantId,
+                    effective.isAutoInitializeSchema());
+        }
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(CrossTenantA2ABridgePolicy.class)
+    public CrossTenantA2ABridgePolicy crossTenantA2ABridgePolicy(AiHarnessProperties properties) {
+        if (properties == null || properties.getPeerBridge() == null
+                || properties.getPeerBridge().getRoutes() == null
+                || properties.getPeerBridge().getRoutes().isEmpty()) {
+            return CrossTenantA2ABridgePolicy.denyAll();
+        }
+        CrossTenantA2ABridgePolicy.Builder builder = CrossTenantA2ABridgePolicy.builder();
+        for (AiHarnessProperties.PeerBridge.RouteRule cfg : properties.getPeerBridge().getRoutes()) {
+            if (cfg == null) {
+                continue;
+            }
+            builder.allow(CrossTenantA2ABridgePolicy.RouteRule.builder()
+                    .ruleId(cfg.getRuleId())
+                    .sourceTenantId(cfg.getSourceTenantId())
+                    .targetTenantId(cfg.getTargetTenantId())
+                    .targetAgentEndpoint(cfg.getTargetAgentEndpoint())
+                    .allowedScopes(cfg.getAllowedScopes())
+                    .tokenEnvRef(cfg.getTokenEnvRef())
+                    .outboundActorMap(cfg.getOutboundActorMap())
+                    .inboundActorMap(cfg.getInboundActorMap())
+                    .allowedTargetRecipients(cfg.getAllowedTargetRecipients())
+                    .tokenTtlMillis(cfg.getTokenTtlMillis())
+                    .build());
+        }
+        return builder.build();
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass(name = "io.github.lnyocly.ai4j.agent.a2a.OkHttpA2ABridgeTransport")
+    static class A2ABridgeTransportConfiguration {
+
+        @Bean
+        @ConditionalOnMissingBean(CrossTenantA2ATransport.class)
+        public CrossTenantA2ATransport crossTenantA2ATransport() {
+            return new Ai4jA2ABridgeTransportAdapter();
+        }
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(CrossTenantA2ABridgeService.class)
+    public CrossTenantA2ABridgeService crossTenantA2ABridgeService(
+            CrossTenantA2ABridgePolicy policy,
+            ObjectProvider<PeerInboxStore> peerInboxStoreProvider,
+            ObjectProvider<HarnessCenterSseHub> sseHubProvider,
+            ObjectProvider<CrossTenantA2ATransport> transportProvider) {
+        return new CrossTenantA2ABridgeService(
+                policy,
+                peerInboxStoreProvider == null ? null : peerInboxStoreProvider.getIfAvailable(),
+                sseHubProvider == null ? null : sseHubProvider.getIfAvailable(),
+                transportProvider == null ? null : transportProvider.getIfAvailable());
     }
 
     @Configuration(proxyBeanMethods = false)

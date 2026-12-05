@@ -377,7 +377,8 @@ AI4J 当前的 `CLI / TUI`，不是“一个简版、一个美化版”，而是
 
 1. [Runtime 架构](/docs/products/coding-agent/runtime-architecture)
 2. [Desktop 工作台、DockKit 与 GUI 积木插槽](/docs/products/coding-agent/desktop-gui-and-slots)
-3. [AI4J Studio 知识库（V1 + V2）](/docs/products/coding-agent/knowledge-base)（OpenTUI `/kb` 全套命令集、`#dataset` 补全与 V2 全键盘调优/蒸馏/MCP 弹窗）
-4. [会话、流式与进程](/docs/products/coding-agent/session-runtime)
-5. [MCP 与 ACP](/docs/products/coding-agent/mcp-and-acp)
-6. [命令参考](/docs/products/coding-agent/command-reference)
+3. [AI4J Studio 分布式控制面运维手册（Desktop GUI & OpenTUI）](/docs/products/coding-agent/studio-distributed-ops)（OpenTUI `--attach` / `--center`、`/center` 与 `/mesh` 斜杠命令、全屏双栏控制面与快捷键）
+4. [AI4J Studio 知识库（V1–V3）](/docs/products/coding-agent/knowledge-base)（OpenTUI `/kb` 全套命令集含 `/kb wiki` · `/kb models` · `/kb automount`、`#dataset` 补全与全键盘 Wiki/Models/Tune/Distill/7 工具 MCP 弹窗）
+5. [会话、流式与进程](/docs/products/coding-agent/session-runtime)
+6. [MCP 与 ACP](/docs/products/coding-agent/mcp-and-acp)
+7. [命令参考](/docs/products/coding-agent/command-reference)

@@ -3,6 +3,11 @@ package io.github.lnyocly.ai4j;
 import lombok.Data;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
 /**
  * Spring Boot configuration properties ({@code ai4j.harness.*}) for both standalone
  * Center Control Plane deployments and embedded Spring Boot host applications.
@@ -49,6 +54,9 @@ public class AiHarnessProperties {
 
     /** Optional tenant-isolated Redis wake-up layer settings. */
     private Redis redis = new Redis();
+
+    /** Explicit fail-closed allowlist settings for cross-tenant ai4j-a2a peer bridging. */
+    private PeerBridge peerBridge = new PeerBridge();
 
     @Data
     public static class Web {
@@ -124,5 +132,25 @@ public class AiHarnessProperties {
         private long ttlSeconds = 300L;
         private long fallbackPollIntervalMs = 1_000L;
         private long recoveryProbeIntervalMs = 5_000L;
+    }
+
+    @Data
+    public static class PeerBridge {
+        /** Explicit allowlist routes (empty = fail-closed deny-all). */
+        private List<RouteRule> routes = new ArrayList<RouteRule>();
+
+        @Data
+        public static class RouteRule {
+            private String ruleId;
+            private String sourceTenantId;
+            private String targetTenantId;
+            private String targetAgentEndpoint;
+            private List<String> allowedScopes = new ArrayList<String>();
+            private String tokenEnvRef;
+            private Map<String, String> outboundActorMap = new LinkedHashMap<String, String>();
+            private Map<String, String> inboundActorMap = new LinkedHashMap<String, String>();
+            private List<String> allowedTargetRecipients = new ArrayList<String>();
+            private long tokenTtlMillis = 300_000L;
+        }
     }
 }
