@@ -12,7 +12,9 @@ import type {
   CenterTaskRecord,
 } from "@/api/centerTypes"
 import { CenterAuthShell } from "@/components/control-plane/CenterAuthShell"
+import { CenterMeshCard } from "@/components/center/CenterMeshCard"
 import { CenterFleetTab } from "@/components/control-plane/CenterFleetTab"
+import type { MeshHttpTransport } from "@/services/meshClient"
 import {
   CenterConflictBanners,
   CenterLedgerPane,
@@ -32,13 +34,14 @@ import {
 } from "@/lib/centerStore"
 
 export interface CenterOpsPanelProps {
+  daemonClient?: MeshHttpTransport
   onToast: (msg: string) => void
   initialProfiles?: CenterProfile[]
 }
 
 const DEFAULT_PAGE_LIMIT = 100
 
-export function CenterOpsPanel({ onToast, initialProfiles }: CenterOpsPanelProps) {
+export function CenterOpsPanel({ daemonClient, onToast, initialProfiles }: CenterOpsPanelProps) {
   const { t } = useTranslation()
 
   const loaded = useMemo(() => {
@@ -394,10 +397,15 @@ export function CenterOpsPanel({ onToast, initialProfiles }: CenterOpsPanelProps
         )}
       </div>
 
-      {!state.principal ? null : subTab === "fleet" ? (
+      {!state.principal ? (
+        <div className="min-h-0 flex-1 overflow-y-auto p-5">
+          <CenterMeshCard transport={daemonClient} onToast={onToast} />
+        </div>
+      ) : subTab === "fleet" ? (
         <CenterFleetTab
           nodes={state.nodes}
           busyAction={busyAction}
+          meshTransport={daemonClient}
           onRefreshNodes={async () => {
             const nodes = await runMutatingAction("refresh-nodes", null, () => client.listNodes())
             if (nodes) setState((prev) => ({ ...prev, nodes }))

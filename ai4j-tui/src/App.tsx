@@ -52,14 +52,10 @@ import { TopBar } from "./components/TopBar.js"
 import { HarnessModal } from "./components/HarnessModal.js"
 import { HarnessCenterDualPane } from "./components/HarnessCenterDualPane.js"
 import {
-  type DeviceCodeStartResult,
-  TuiCenterClient,
-  type TuiCenterExecution,
-  type TuiCenterTask,
-  type TuiCenterWork,
-  type TuiSseStatus,
-  type TuiSupervisoryAgenda,
+  type DeviceCodeStartResult, TuiCenterClient, type TuiCenterExecution, type TuiCenterTask,
+  type TuiCenterWork, type TuiSseStatus, type TuiSupervisoryAgenda,
 } from "./client/centerClient.js"
+import type { TuiMeshStatus } from "./commands/meshCommand.js"
 import { parseCenterSlashCommand } from "./client/centerCommands.js"
 import { executeCenterSlashCommand } from "./client/centerRuntimeController.js"
 import type { TuiCenterProfile } from "./client/centerProfileStore.js"
@@ -152,6 +148,7 @@ export function App(props: AppProps = {}) {
     agenda: TuiSupervisoryAgenda | null
   }>({ works: [], tasks: [], executions: [], agenda: null })
   const [pendingDeviceAuth, setPendingDeviceAuth] = createSignal<DeviceCodeStartResult | null>(null)
+  const [meshStatus, setMeshStatus] = createSignal<TuiMeshStatus | null>(null)
   const [harnessOverview, setHarnessOverview] = createSignal<HarnessOverviewPayload | null>(null)
   const activeCenterClient = createMemo(() => {
     if (props.centerClient) return props.centerClient
@@ -1433,6 +1430,7 @@ export function App(props: AppProps = {}) {
         onOpenDualPane: () => setCenterDualPaneOpen(true),
         onSessionUpdated: (nextProfile) => setCenterProfile(nextProfile),
         onPendingDeviceAuth: (pending) => setPendingDeviceAuth(pending),
+        daemonUrl: props.client?.daemonUrl, daemonToken: props.client?.daemonToken, onMeshStatusUpdated: setMeshStatus,
       }).then((res) => {
         if (res.text) {
           setLastNotice(res.text.split("\n")[0] || res.text)
@@ -2412,6 +2410,7 @@ export function App(props: AppProps = {}) {
         onSseStateChange={(status, lastSeq) => setCenterSseState({ status, lastSeq })}
         onSessionUpdated={(nextProfile) => setCenterProfile(nextProfile)}
         onSnapshotUpdated={(snap) => setCenterSnapshot(snap)}
+        meshStatus={meshStatus()}
         onClose={() => setCenterDualPaneOpen(false)}
       />
 
