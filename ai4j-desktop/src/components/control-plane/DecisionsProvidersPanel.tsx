@@ -12,7 +12,7 @@ import {
 } from "lucide-react"
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
-import { createDecisionsClient } from "@/api/decisionsClient"
+import { createDecisionsClient, runSaveAndProbeFlow } from "@/api/decisionsClient"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -353,15 +353,17 @@ export function DecisionsProvidersPanel({ ctx }: { ctx: HarnessSubViewContext })
       await runAction(
         key,
         async () => {
-          await fn()
-          await refreshAll()
+          try {
+            await fn()
+            await refreshAll()
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err)
+            setErrorMessage(t("decisions.actionError", { message: msg }))
+            throw err
+          }
         },
         toastMessage,
       )
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      setErrorMessage(t("decisions.actionError", { message: msg }))
-      onToast(t("decisions.actionError", { message: msg }))
     } finally {
       setBusyAction(null)
     }
@@ -370,25 +372,36 @@ export function DecisionsProvidersPanel({ ctx }: { ctx: HarnessSubViewContext })
   const handleModalSubmit = async (
     payload: DecisionsProviderSaveInput,
     probeAfterSave: boolean,
+    opts?: { wasDefault?: boolean; onSaved?: (saved: DecisionsProviderItem) => void },
   ): Promise<DecisionsProbeResult | null> => {
     setBusyAction("decisions-modal-save")
     setErrorMessage(null)
     try {
-      const saved = await api.saveProvider(payload)
-      let probe: DecisionsProbeResult | null = null
-      if (probeAfterSave && saved.provider?.providerId) {
-        const probeRes = await api.probeProvider(saved.provider.providerId)
-        probe = probeRes.probe
-        setProbeResults((prev) => ({ ...prev, [saved.provider.providerId]: probeRes.probe }))
-      }
-      await runAction("decisions-sync-overview", async () => {
-        await refreshAll()
-      })
+      const { provider, probe } = await runSaveAndProbeFlow(
+        {
+          saveProvider: (input) => api.saveProvider(input),
+          probeProvider: (id) => api.probeProvider(id),
+          updateSettings: (input) => api.updateSettings(input),
+          onSaved: (saved) => {
+            opts?.onSaved?.(saved)
+            setEditing(saved)
+          },
+          onProbeResult: (id, res) =>
+            setProbeResults((prev) => ({ ...prev, [id]: res })),
+          onRefreshAfterSave: () =>
+            runAction("decisions-sync-overview", async () => {
+              await refreshAll()
+            }),
+        },
+        payload,
+        probeAfterSave,
+        Boolean(opts?.wasDefault),
+      )
       if (probe) {
         onToast(
           probe.ok
             ? t("decisions.probeOkToast", {
-                model: probe.model || saved.provider.model,
+                model: probe.model || provider.model,
                 ms: probe.latencyMs,
               })
             : t("decisions.probeFailToast", {
@@ -396,7 +409,7 @@ export function DecisionsProvidersPanel({ ctx }: { ctx: HarnessSubViewContext })
               }),
         )
       } else {
-        onToast(t("decisions.providerSavedToast", { name: saved.provider.name }))
+        onToast(t("decisions.providerSavedToast", { name: provider.name }))
       }
       return probe
     } finally {

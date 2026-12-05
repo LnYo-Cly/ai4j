@@ -1,11 +1,17 @@
 import { expect, test } from "bun:test"
 import { renderToStaticMarkup } from "react-dom/server"
 import { I18nextProvider } from "react-i18next"
-import { DecisionsApiClient, buildDecisionsHeaders } from "../src/api/decisionsClient"
 import {
+  DecisionsApiClient,
+  buildDecisionsHeaders,
+  runSaveAndProbeFlow,
+} from "../src/api/decisionsClient"
+import {
+  bindPersistedProviderToForm,
   buildProviderSavePayload,
   createInitialProviderForm,
   DecisionsProviderFormBody,
+  shouldResetProviderModal,
 } from "../src/components/control-plane/DecisionsProviderModal"
 import {
   DecisionsProvidersPanelView,
@@ -351,6 +357,177 @@ test("DecisionsProviderFormBody renders all 7 vendors and Sentinel badge reflect
   } finally {
     await i18n.changeLanguage(prevLang)
   }
+})
+
+test("B1 & N1 regression: failed or throwing Save & Probe binds persisted providerId, refreshes panel, prevents duplicates on retry, and clears default when toggled off", async () => {
+  const savedRequests = []
+  let probeCalls = 0
+  let refreshCount = 0
+  let boundEditing = null
+  let form = {
+    ...createInitialProviderForm(null, true),
+    vendor: "openrouter",
+    name: "OpenRouter Sentinel",
+    model: "openai/gpt-4o-mini",
+    baseUrl: "https://openrouter.ai/api",
+    apiKey: "sk-or-bad-0000",
+    setDefault: true,
+  }
+
+  const fakeApi = {
+    saveProvider: async (input) => {
+      savedRequests.push(input)
+      const providerId = input.providerId || `dprov_gen_${savedRequests.length}`
+      return {
+        ok: true,
+        created: !input.providerId,
+        provider: {
+          providerId,
+          name: input.name || providerId,
+          vendor: input.vendor || "openrouter",
+          model: input.model || "openai/gpt-4o-mini",
+          baseUrl: input.baseUrl || "https://openrouter.ai/api",
+          hasSecret: true,
+          apiKeyMasked: input.apiKey ? `sk-****${input.apiKey.slice(-4)}` : "sk-****0000",
+          enabled: input.enabled !== false,
+          isDefault: Boolean(input.setDefault),
+        },
+        settings: {
+          defaultProviderId: providerId,
+          enabledPoints: [],
+          gateMode: "off",
+          gateProviderId: null,
+          gateMinConfidence: 0.85,
+        },
+      }
+    },
+    probeProvider: async (providerId) => {
+      probeCalls += 1
+      if (probeCalls === 1) {
+        return {
+          ok: false,
+          providerId,
+          probe: {
+            ok: false,
+            vendor: "openrouter",
+            model: "openai/gpt-4o-mini",
+            latencyMs: 95,
+            statusCode: 401,
+            message: "Invalid OpenRouter key",
+          },
+        }
+      }
+      if (probeCalls === 2) {
+        throw new Error("HTTP 503 Upstream Timeout")
+      }
+      return {
+        ok: true,
+        providerId,
+        probe: {
+          ok: true,
+          vendor: "openrouter",
+          model: "openai/gpt-4o-mini",
+          latencyMs: 42,
+          statusCode: 200,
+          message: "OK",
+        },
+      }
+    },
+    updateSettings: async (input) => ({
+      defaultProviderId: input.defaultProviderId || null,
+      enabledPoints: [],
+      gateMode: "off",
+      gateProviderId: null,
+      gateMinConfidence: 0.85,
+    }),
+  }
+
+  // Attempt 1: create -> probe fails (401). Must bind generated providerId immediately and keep user fields.
+  const firstRes = await runSaveAndProbeFlow(
+    {
+      ...fakeApi,
+      onSaved: (saved) => {
+        boundEditing = saved
+        form = bindPersistedProviderToForm(form, saved)
+      },
+      onRefreshAfterSave: () => {
+        refreshCount += 1
+      },
+    },
+    buildProviderSavePayload(form, boundEditing),
+    true,
+  )
+  expect(firstRes.probe?.ok).toBe(false)
+  expect(boundEditing?.providerId).toBe("dprov_gen_1")
+  expect(form.providerId).toBe("dprov_gen_1")
+  expect(form.apiKey).toBe("")
+  expect(form.vendor).toBe("openrouter")
+  expect(form.name).toBe("OpenRouter Sentinel")
+  expect(refreshCount).toBe(1)
+
+  // Attempt 2: retry with fixed key -> probe throws 503. Must update dprov_gen_1 (NO duplicate) AND still refresh.
+  form = { ...form, apiKey: "sk-or-good-4321" }
+  await expect(
+    runSaveAndProbeFlow(
+      {
+        ...fakeApi,
+        onSaved: (saved) => {
+          boundEditing = saved
+          form = bindPersistedProviderToForm(form, saved)
+        },
+        onRefreshAfterSave: () => {
+          refreshCount += 1
+        },
+      },
+      buildProviderSavePayload(form, boundEditing),
+      true,
+    ),
+  ).rejects.toThrow("HTTP 503 Upstream Timeout")
+  expect(savedRequests[1].providerId).toBe("dprov_gen_1")
+  expect(refreshCount).toBe(2)
+
+  // Attempt 3: retry without re-typing key -> updates dprov_gen_1, omits apiKey (keeps stored secret), probe passes.
+  const thirdRes = await runSaveAndProbeFlow(
+    {
+      ...fakeApi,
+      onSaved: (saved) => {
+        boundEditing = saved
+        form = bindPersistedProviderToForm(form, saved)
+      },
+      onRefreshAfterSave: () => {
+        refreshCount += 1
+      },
+    },
+    buildProviderSavePayload(form, boundEditing),
+    true,
+  )
+  expect(thirdRes.probe?.ok).toBe(true)
+  expect(savedRequests[2].providerId).toBe("dprov_gen_1")
+  expect(savedRequests[2].apiKey).toBeUndefined()
+  expect(refreshCount).toBe(3)
+
+  // N1: unsetting default on an existing default provider explicitly clears defaultProviderId
+  const settingsCalls = []
+  await runSaveAndProbeFlow(
+    {
+      ...fakeApi,
+      updateSettings: async (input) => {
+        settingsCalls.push(input)
+        return fakeApi.updateSettings(input)
+      },
+    },
+    { ...buildProviderSavePayload({ ...form, setDefault: false }, boundEditing), setDefault: false },
+    false,
+    true,
+  )
+  expect(settingsCalls).toEqual([{ defaultProviderId: "" }])
+})
+
+test("B2 regression: modal only resets on closed-to-open transition, never when isFirstProvider flips while open", () => {
+  expect(shouldResetProviderModal(false, true)).toBe(true)
+  expect(shouldResetProviderModal(true, true)).toBe(false)
+  expect(shouldResetProviderModal(true, false)).toBe(false)
+  expect(shouldResetProviderModal(false, false)).toBe(false)
 })
 
 test("decisionsZh and decisionsEn maintain 1:1 i18n key parity and are wired into root locales", () => {

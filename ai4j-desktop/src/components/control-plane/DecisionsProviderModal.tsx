@@ -6,7 +6,7 @@ import {
   ChevronRight,
   Loader2,
 } from "lucide-react"
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import {
@@ -399,6 +399,21 @@ export function DecisionsProviderFormBody({
   )
 }
 
+export function shouldResetProviderModal(wasOpen: boolean, nextOpen: boolean): boolean {
+  return nextOpen && !wasOpen
+}
+
+export function bindPersistedProviderToForm(
+  form: DecisionsProviderFormState,
+  saved: DecisionsProviderItem,
+): DecisionsProviderFormState {
+  return {
+    ...form,
+    providerId: saved.providerId,
+    apiKey: "",
+  }
+}
+
 export interface DecisionsProviderModalProps {
   open: boolean
   editing: DecisionsProviderItem | null
@@ -408,6 +423,10 @@ export interface DecisionsProviderModalProps {
   onSubmit: (
     payload: DecisionsProviderSaveInput,
     probeAfterSave: boolean,
+    opts?: {
+      wasDefault?: boolean
+      onSaved?: (saved: DecisionsProviderItem) => void
+    },
   ) => Promise<DecisionsProbeResult | null>
 }
 
@@ -420,6 +439,8 @@ export function DecisionsProviderModal({
   onSubmit,
 }: DecisionsProviderModalProps) {
   const { t } = useTranslation()
+  const wasOpenRef = useRef(false)
+  const [boundEditing, setBoundEditing] = useState<DecisionsProviderItem | null>(editing)
   const [form, setForm] = useState<DecisionsProviderFormState>(() =>
     createInitialProviderForm(editing, isFirstProvider),
   )
@@ -428,7 +449,10 @@ export function DecisionsProviderModal({
   const [probeFeedback, setProbeFeedback] = useState<DecisionsProbeResult | null>(null)
 
   useEffect(() => {
-    if (!open) return
+    const justOpened = shouldResetProviderModal(wasOpenRef.current, open)
+    wasOpenRef.current = open
+    if (!justOpened) return
+    setBoundEditing(editing)
     setForm(createInitialProviderForm(editing, isFirstProvider))
     setAdvancedOpen(false)
     setValidationError(null)
@@ -462,9 +486,15 @@ export function DecisionsProviderModal({
     }
     setValidationError(null)
     setProbeFeedback(null)
-    const payload = buildProviderSavePayload(form, editing)
+    const payload = buildProviderSavePayload(form, boundEditing)
     try {
-      const probe = await onSubmit(payload, probeAfterSave)
+      const probe = await onSubmit(payload, probeAfterSave, {
+        wasDefault: Boolean(boundEditing?.isDefault),
+        onSaved: (savedProvider) => {
+          setBoundEditing(savedProvider)
+          setForm((prev) => bindPersistedProviderToForm(prev, savedProvider))
+        },
+      })
       if (!probeAfterSave || !probe || probe.ok) {
         onOpenChange(false)
       } else {
@@ -480,14 +510,14 @@ export function DecisionsProviderModal({
       <DialogContent className="max-w-lg" data-testid="decisions-provider-modal">
         <DialogHeader>
           <DialogTitle>
-            {editing ? t("decisions.modalEditTitle") : t("decisions.modalCreateTitle")}
+            {boundEditing ? t("decisions.modalEditTitle") : t("decisions.modalCreateTitle")}
           </DialogTitle>
           <DialogDescription>{t("decisions.modalDesc")}</DialogDescription>
         </DialogHeader>
 
         <DecisionsProviderFormBody
           form={form}
-          editing={editing}
+          editing={boundEditing}
           advancedOpen={advancedOpen}
           validationError={validationError}
           probeFeedback={probeFeedback}

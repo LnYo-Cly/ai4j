@@ -1,6 +1,8 @@
 import type {
   DecisionsPointsResponse,
+  DecisionsProbeResult,
   DecisionsProviderDeleteResponse,
+  DecisionsProviderItem,
   DecisionsProviderProbeResponse,
   DecisionsProviderSaveInput,
   DecisionsProviderSaveResponse,
@@ -130,4 +132,46 @@ export function createDecisionsClient(
   fetchImpl?: typeof fetch,
 ): DecisionsApiClient {
   return new DecisionsApiClient(client, fetchImpl)
+}
+
+export interface SaveAndProbeFlowDeps {
+  saveProvider: (input: DecisionsProviderSaveInput) => Promise<DecisionsProviderSaveResponse>
+  probeProvider: (providerId: string) => Promise<DecisionsProviderProbeResponse>
+  updateSettings: (input: DecisionsSettingsUpdateInput) => Promise<DecisionsSettings>
+  onSaved?: (provider: DecisionsProviderItem) => void
+  onProbeResult?: (providerId: string, probe: DecisionsProbeResult) => void
+  onRefreshAfterSave?: () => Promise<void> | void
+}
+
+/**
+ * Persists a Decisions Provider, binds the server-assigned provider immediately (preventing
+ * duplicate registration on retry if probing fails or throws), optionally updates default
+ * status / runs live probe, and always refreshes panel state once a save succeeded.
+ */
+export async function runSaveAndProbeFlow(
+  deps: SaveAndProbeFlowDeps,
+  payload: DecisionsProviderSaveInput,
+  probeAfterSave: boolean,
+  wasDefault = false,
+): Promise<{ provider: DecisionsProviderItem; probe: DecisionsProbeResult | null }> {
+  let savedProvider: DecisionsProviderItem | null = null
+  try {
+    const saved = await deps.saveProvider(payload)
+    savedProvider = saved.provider
+    deps.onSaved?.(saved.provider)
+    if (wasDefault && payload.setDefault === false) {
+      await deps.updateSettings({ defaultProviderId: "" })
+    }
+    let probe: DecisionsProbeResult | null = null
+    if (probeAfterSave && saved.provider?.providerId) {
+      const probeRes = await deps.probeProvider(saved.provider.providerId)
+      probe = probeRes.probe
+      deps.onProbeResult?.(saved.provider.providerId, probeRes.probe)
+    }
+    return { provider: saved.provider, probe }
+  } finally {
+    if (savedProvider) {
+      await deps.onRefreshAfterSave?.()
+    }
+  }
 }
