@@ -1,30 +1,16 @@
-import {
-  AlertTriangle,
-  BookOpen,
-  Edit3,
-  FolderSync,
-  Link2,
-  Loader2,
-  Save,
-  ShieldCheck,
-  Sparkles,
-  Square,
-} from "lucide-react"
+import { BookOpen, FolderSync, Loader2, Sparkles, Square } from "lucide-react"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { KnowledgeApiClient } from "@/api/knowledgeClient"
 import type { KnowledgeV3ApiClient } from "@/api/knowledgeV3Client"
 import { KnowledgeWikiCompileBar } from "@/components/knowledge/KnowledgeWikiCompileBar"
-import {
-  KnowledgeWikiMarkdown,
-  type WikiSourceJumpTarget,
-} from "@/components/knowledge/KnowledgeWikiMarkdown"
+import type { WikiSourceJumpTarget } from "@/components/knowledge/KnowledgeWikiMarkdown"
 import { KnowledgeWikiMirrorModal } from "@/components/knowledge/KnowledgeWikiMirrorModal"
+import { KnowledgeWikiPageList } from "@/components/knowledge/KnowledgeWikiPageList"
+import { KnowledgeWikiPagePane } from "@/components/knowledge/KnowledgeWikiPagePane"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { useImeGuard } from "@/hooks/useImeGuard"
 import { canMutateDataset } from "@/lib/knowledgeUtils"
-import { cn } from "@/lib/utils"
+import { createWikiRequestGuard, type WikiRequestGuard } from "@/lib/knowledgeV3Utils"
 import type { DatasetView } from "@/types/knowledge"
 import type {
   WikiCompileEstimate,
@@ -61,13 +47,20 @@ export function KnowledgeWikiTab({
   onToast,
 }: KnowledgeWikiTabProps) {
   const { t, i18n } = useTranslation()
-  const ime = useImeGuard()
   const writable = canMutateDataset(dataset)
 
-  const [indexData, setIndexData] = useState<WikiIndexResponse | null>(initialIndex)
-  const [selectedSlug, setSelectedSlug] = useState<string | null>(initialSelectedSlug)
-  const [pageDetail, setPageDetail] = useState<WikiPageDetail | null>(initialPageDetail)
-  const [loadingIndex, setLoadingIndex] = useState(!initialIndex)
+  const matchedInitialIndex =
+    initialIndex && initialIndex.datasetId === dataset.id ? initialIndex : null
+  const [indexData, setIndexData] = useState<WikiIndexResponse | null>(matchedInitialIndex)
+  const [selectedSlug, setSelectedSlug] = useState<string | null>(
+    matchedInitialIndex ? initialSelectedSlug : null,
+  )
+  const [pageDetail, setPageDetail] = useState<WikiPageDetail | null>(
+    matchedInitialIndex && (!initialPageDetail || initialPageDetail.datasetId === dataset.id)
+      ? initialPageDetail
+      : null,
+  )
+  const [loadingIndex, setLoadingIndex] = useState(!matchedInitialIndex)
   const [loadingPage, setLoadingPage] = useState(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
@@ -80,7 +73,9 @@ export function KnowledgeWikiTab({
 
   // Compile estimate + SSE stream state
   const [incremental, setIncremental] = useState(true)
-  const [estimate, setEstimate] = useState<WikiCompileEstimate | null>(initialEstimate)
+  const [estimate, setEstimate] = useState<WikiCompileEstimate | null>(
+    initialEstimate && initialEstimate.datasetId === dataset.id ? initialEstimate : null,
+  )
   const [estimating, setEstimating] = useState(false)
   const [compiling, setCompiling] = useState(false)
   const [cancelling, setCancelling] = useState(false)
@@ -88,50 +83,104 @@ export function KnowledgeWikiTab({
   const compileAbortRef = useRef<AbortController | null>(null)
   const activeRunIdRef = useRef<string | null>(null)
 
+  // Monotonic request-sequence & dataset isolation guard
+  const guardRef = useRef<WikiRequestGuard | null>(null)
+  if (!guardRef.current) {
+    guardRef.current = createWikiRequestGuard(dataset.id)
+  }
+  const selectedSlugRef = useRef<string | null>(selectedSlug)
+  selectedSlugRef.current = selectedSlug
+
   // Obsidian Mirror Modal
   const [mirrorOpen, setMirrorOpen] = useState(false)
 
-  const loadIndex = useCallback(async () => {
-    setLoadingIndex(true)
-    setErrorMsg(null)
-    try {
-      const idx = await kbV3Client.getWikiIndex(dataset.id)
-      setIndexData(idx)
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err))
-    } finally {
-      setLoadingIndex(false)
+  useEffect(() => {
+    guardRef.current?.activate()
+    return () => {
+      guardRef.current?.dispose()
     }
-  }, [dataset.id, kbV3Client])
+  }, [])
+
+  const loadIndex = useCallback(
+    async (targetDatasetId: string = dataset.id) => {
+      const guard = guardRef.current
+      if (!guard) return
+      const token = guard.begin("index", targetDatasetId)
+      setLoadingIndex(true)
+      setErrorMsg(null)
+      try {
+        const idx = await kbV3Client.getWikiIndex(token.datasetId)
+        if (!token.isCurrent()) return
+        setIndexData(idx)
+      } catch (err) {
+        if (!token.isCurrent()) return
+        setIndexData(null)
+        setErrorMsg(err instanceof Error ? err.message : String(err))
+      } finally {
+        if (token.isCurrent()) {
+          setLoadingIndex(false)
+        }
+      }
+    },
+    [dataset.id, kbV3Client],
+  )
 
   const loadPage = useCallback(
-    async (slug: string) => {
+    async (slug: string, targetDatasetId: string = dataset.id) => {
+      const guard = guardRef.current
+      if (!guard) return
+      const token = guard.begin("page", targetDatasetId)
       setSelectedSlug(slug)
+      selectedSlugRef.current = slug
       setEditing(false)
       setLoadingPage(true)
       setErrorMsg(null)
       try {
-        const detail = await kbV3Client.getWikiPage(dataset.id, slug, true)
+        const detail = await kbV3Client.getWikiPage(token.datasetId, slug, true)
+        if (!token.isCurrent()) return
         setPageDetail(detail)
         setDraftTitle(detail.title || detail.slug)
         setDraftSummary(detail.summary || "")
         setDraftBody(detail.markdownBody || "")
       } catch (err) {
+        if (!token.isCurrent()) return
         setErrorMsg(err instanceof Error ? err.message : String(err))
       } finally {
-        setLoadingPage(false)
+        if (token.isCurrent()) {
+          setLoadingPage(false)
+        }
       }
     },
     [dataset.id, kbV3Client],
   )
 
   useEffect(() => {
-    if (initialIndex && initialIndex.datasetId === dataset.id) return
+    const guard = guardRef.current
+    guard?.setDatasetId(dataset.id)
+    if (initialIndex && initialIndex.datasetId === dataset.id) {
+      setIndexData(initialIndex)
+      setLoadingIndex(false)
+      setErrorMsg(null)
+      return
+    }
+    setIndexData(null)
     setSelectedSlug(null)
+    selectedSlugRef.current = null
     setPageDetail(null)
     setEstimate(null)
     setEditing(false)
-    void loadIndex()
+    setDraftTitle("")
+    setDraftSummary("")
+    setDraftBody("")
+    setLoadingPage(false)
+    setSavingPage(false)
+    setEstimating(false)
+    setCompiling(false)
+    setCancelling(false)
+    setProgress(null)
+    setErrorMsg(null)
+    setMirrorOpen(false)
+    void loadIndex(dataset.id)
   }, [dataset.id, initialIndex, loadIndex])
 
   useEffect(() => {
@@ -142,22 +191,52 @@ export function KnowledgeWikiTab({
     }
   }, [dataset.id, kbV3Client])
 
+  const handleSelectIndex = () => {
+    guardRef.current?.invalidate("page")
+    setSelectedSlug(null)
+    selectedSlugRef.current = null
+    setPageDetail(null)
+    setLoadingPage(false)
+    setEditing(false)
+  }
+
   const handleOpenEstimate = async () => {
-    if (estimating || compiling) return
+    const guard = guardRef.current
+    if (!guard || estimating || compiling) return
+    const token = guard.begin("estimate", dataset.id)
     setEstimating(true)
     setErrorMsg(null)
     try {
-      const est = await kbV3Client.estimateWikiCompile(dataset.id, incremental)
+      const est = await kbV3Client.estimateWikiCompile(token.datasetId, incremental)
+      if (!token.isCurrent()) return
       setEstimate(est)
     } catch (err) {
+      if (!token.isCurrent()) return
       setErrorMsg(err instanceof Error ? err.message : String(err))
     } finally {
-      setEstimating(false)
+      if (token.isCurrent()) {
+        setEstimating(false)
+      }
     }
   }
 
+  const handleToggleIncremental = (next: boolean) => {
+    const guard = guardRef.current
+    setIncremental(next)
+    if (!guard) return
+    const token = guard.begin("estimate", dataset.id)
+    void kbV3Client
+      .estimateWikiCompile(token.datasetId, next)
+      .then((est) => {
+        if (token.isCurrent()) setEstimate(est)
+      })
+      .catch(() => {})
+  }
+
   const handleConfirmCompile = async () => {
-    if (compiling) return
+    const guard = guardRef.current
+    if (!guard || compiling) return
+    const targetDatasetId = dataset.id
     const ctrl = new AbortController()
     compileAbortRef.current = ctrl
     activeRunIdRef.current = null
@@ -168,19 +247,24 @@ export function KnowledgeWikiTab({
 
     try {
       const outcome = await kbV3Client.compileWikiStream(
-        dataset.id,
+        targetDatasetId,
         { incremental, language: i18n.language },
         (ev) => {
           if (ev.runId) activeRunIdRef.current = ev.runId
-          setProgress(ev)
+          if (guard.isDatasetCurrent(targetDatasetId)) setProgress(ev)
         },
         ctrl.signal,
       )
+      if (!guard.isDatasetCurrent(targetDatasetId)) return
       if (outcome.status === "completed") {
         setEstimate(null)
         await onRefreshDatasets()
-        await loadIndex()
-        if (selectedSlug) void loadPage(selectedSlug)
+        if (!guard.isDatasetCurrent(targetDatasetId)) return
+        await loadIndex(targetDatasetId)
+        const currentSlug = selectedSlugRef.current
+        if (currentSlug && guard.isDatasetCurrent(targetDatasetId)) {
+          void loadPage(currentSlug, targetDatasetId)
+        }
         onToast(
           t("knowledgeV3.wiki.compileDoneToast", {
             rev: outcome.result.wikiRevision,
@@ -192,10 +276,14 @@ export function KnowledgeWikiTab({
         onToast(t("knowledgeV3.wiki.compileCancelledToast"))
       }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err))
+      if (guard.isDatasetCurrent(targetDatasetId)) {
+        setErrorMsg(err instanceof Error ? err.message : String(err))
+      }
     } finally {
-      setCompiling(false)
-      setCancelling(false)
+      if (guard.isDatasetCurrent(targetDatasetId)) {
+        setCompiling(false)
+        setCancelling(false)
+      }
       compileAbortRef.current = null
       activeRunIdRef.current = null
     }
@@ -210,7 +298,9 @@ export function KnowledgeWikiTab({
   }
 
   const handleStartEdit = () => {
-    if (!pageDetail || !writable) return
+    if (!pageDetail || !writable || !guardRef.current?.canSavePage(dataset.id, pageDetail.datasetId)) {
+      return
+    }
     setDraftTitle(pageDetail.title || pageDetail.slug)
     setDraftSummary(pageDetail.summary || "")
     setDraftBody(pageDetail.markdownBody || "")
@@ -218,28 +308,55 @@ export function KnowledgeWikiTab({
   }
 
   const handleSavePage = async () => {
-    if (!pageDetail || !writable || savingPage) return
+    const guard = guardRef.current
+    if (
+      !guard ||
+      !pageDetail ||
+      !writable ||
+      savingPage ||
+      !guard.canSavePage(dataset.id, pageDetail.datasetId)
+    ) {
+      return
+    }
+    const targetDatasetId = dataset.id
+    const targetSlug = pageDetail.slug
+    const token = guard.begin("save", targetDatasetId)
     setSavingPage(true)
     setErrorMsg(null)
     try {
-      const updated = await kbV3Client.updateWikiPage(dataset.id, pageDetail.slug, {
+      const updated = await kbV3Client.updateWikiPage(targetDatasetId, targetSlug, {
         title: draftTitle.trim() || pageDetail.title || pageDetail.slug,
         summary: draftSummary.trim() || null,
         markdownBody: draftBody,
       })
-      setPageDetail(updated)
-      setEditing(false)
-      await loadIndex()
+      if (!token.isCurrent()) return
+      if (selectedSlugRef.current === targetSlug) {
+        setPageDetail(updated)
+        setEditing(false)
+      }
+      await loadIndex(targetDatasetId)
+      if (!token.isCurrent()) return
       await onRefreshDatasets()
-      onToast(t("knowledgeV3.wiki.pageSavedToast", { rev: updated.wikiRevision }))
+      if (token.isCurrent()) {
+        onToast(t("knowledgeV3.wiki.pageSavedToast", { rev: updated.wikiRevision }))
+      }
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err))
+      if (token.isCurrent()) {
+        setErrorMsg(err instanceof Error ? err.message : String(err))
+      }
     } finally {
-      setSavingPage(false)
+      if (token.isCurrent()) {
+        setSavingPage(false)
+      }
     }
   }
 
-  const pages = indexData?.pages || []
+  const scopedIndex = indexData && indexData.datasetId === dataset.id ? indexData : null
+  const scopedPage =
+    pageDetail && (!pageDetail.datasetId || pageDetail.datasetId === dataset.id)
+      ? pageDetail
+      : null
+  const pages = scopedIndex?.pages || []
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3" data-testid="kb-wiki-workbench">
@@ -248,16 +365,16 @@ export function KnowledgeWikiTab({
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <BookOpen className="h-4 w-4 shrink-0 text-[var(--ai4j-accent)]" />
           <span className="text-[12.5px] font-semibold text-[var(--ai4j-text-primary)]">
-            {indexData?.datasetName || dataset.name}
+            {scopedIndex?.datasetName || dataset.name}
           </span>
-          {(indexData?.wikiRevision ?? dataset.wikiRevision ?? 0) > 0 && (
+          {(scopedIndex?.wikiRevision ?? dataset.wikiRevision ?? 0) > 0 && (
             <span className="rounded-full bg-[var(--ai4j-surface-2)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--ai4j-text-secondary)]">
               {t("knowledgeV3.modes.wikiRevBadge", {
-                rev: indexData?.wikiRevision ?? dataset.wikiRevision ?? 0,
+                rev: scopedIndex?.wikiRevision ?? dataset.wikiRevision ?? 0,
               })}
             </span>
           )}
-          {(indexData?.obsidianVault || dataset.obsidianVault) && (
+          {(scopedIndex?.obsidianVault || dataset.obsidianVault) && (
             <span className="rounded-full border border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--ai4j-accent)]">
               {t("knowledgeV3.modes.obsidianVaultBadge")}
             </span>
@@ -316,10 +433,7 @@ export function KnowledgeWikiTab({
         incremental={incremental}
         compiling={compiling}
         progress={progress}
-        onToggleIncremental={(next) => {
-          setIncremental(next)
-          void kbV3Client.estimateWikiCompile(dataset.id, next).then(setEstimate).catch(() => {})
-        }}
+        onToggleIncremental={handleToggleIncremental}
         onDismissEstimate={() => setEstimate(null)}
         onConfirmCompile={() => void handleConfirmCompile()}
       />
@@ -341,235 +455,33 @@ export function KnowledgeWikiTab({
         </div>
       ) : (
         <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-12">
-          {/* Page Switcher */}
-          <div className="space-y-1.5 lg:col-span-4" data-testid="kb-wiki-page-switcher">
-            <button
-              type="button"
-              data-testid="kb-wiki-nav-index"
-              onClick={() => {
-                setSelectedSlug(null)
-                setPageDetail(null)
-                setEditing(false)
-              }}
-              className={cn(
-                "flex w-full items-center justify-between rounded-xl border px-3 py-2 text-left text-[12px] font-semibold transition-colors cursor-pointer",
-                selectedSlug === null
-                  ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent)]"
-                  : "border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] text-[var(--ai4j-text-primary)] hover:border-[var(--ai4j-border-strong)]",
-              )}
-            >
-              <span className="truncate">{t("knowledgeV3.wiki.indexTitle")}</span>
-              <span className="font-mono text-[10.5px] opacity-75">{pages.length}</span>
-            </button>
-
-            <div className="pt-1 text-[10.5px] font-semibold uppercase tracking-wide text-[var(--ai4j-text-muted)]">
-              {t("knowledgeV3.wiki.pagesHeading", { count: pages.length })}
-            </div>
-
-            <div className="max-h-[55vh] space-y-1 overflow-y-auto pr-0.5">
-              {pages.map((p) => {
-                const active = selectedSlug === p.slug
-                return (
-                  <button
-                    key={p.slug}
-                    type="button"
-                    data-testid={`kb-wiki-page-item-${p.slug}`}
-                    onClick={() => void loadPage(p.slug)}
-                    className={cn(
-                      "w-full rounded-xl border px-2.5 py-2 text-left transition-colors cursor-pointer",
-                      active
-                        ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)]"
-                        : "border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] hover:border-[var(--ai4j-border-strong)]",
-                    )}
-                  >
-                    <div className="flex items-center justify-between gap-1.5">
-                      <span className="truncate text-[12px] font-semibold text-[var(--ai4j-text-primary)]">
-                        {p.title || p.slug}
-                      </span>
-                      {p.humanEdited && (
-                        <span
-                          title={t("knowledgeV3.wiki.humanEditedTip")}
-                          className="shrink-0 rounded-full bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 text-[9.5px] font-semibold text-[var(--ai4j-success)]"
-                        >
-                          <ShieldCheck className="mr-0.5 inline h-2.5 w-2.5" />
-                          Human
-                        </span>
-                      )}
-                    </div>
-                    <div className="mt-1 flex flex-wrap items-center gap-2 text-[10px] text-[var(--ai4j-text-muted)]">
-                      {p.conflictCount > 0 && (
-                        <span className="inline-flex items-center gap-0.5 font-semibold text-[var(--ai4j-warning)]">
-                          <AlertTriangle className="h-2.5 w-2.5" />
-                          {t("knowledgeV3.wiki.conflictCountBadge", { count: p.conflictCount })}
-                        </span>
-                      )}
-                      <span>
-                        {t("knowledgeV3.wiki.outboundCount", { count: p.outboundLinks?.length || 0 })}
-                      </span>
-                      <span>
-                        {t("knowledgeV3.wiki.backlinksCount", { count: p.backlinks?.length || 0 })}
-                      </span>
-                    </div>
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-
-          {/* Right Wiki Content / Editor */}
-          <div className="min-w-0 rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-4 lg:col-span-8">
-            {loadingPage ? (
-              <div className="flex items-center justify-center py-12 text-[12px] text-[var(--ai4j-text-muted)]">
-                <Loader2 className="mr-2 h-4 w-4 animate-spin text-[var(--ai4j-accent)]" />
-                <span>{t("common.loading")}</span>
-              </div>
-            ) : selectedSlug && pageDetail ? (
-              <div className="space-y-3">
-                {/* Page Header & Edit Controls */}
-                <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] pb-2.5">
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="text-[15px] font-semibold text-[var(--ai4j-text-primary)]">
-                        {pageDetail.title || pageDetail.slug}
-                      </h3>
-                      {pageDetail.humanEdited && (
-                        <span
-                          data-testid="kb-wiki-human-edited-badge"
-                          title={t("knowledgeV3.wiki.humanEditedTip")}
-                          className="inline-flex items-center gap-1 rounded-full border border-[var(--ai4j-success)] bg-[var(--ai4j-surface-0)] px-2 py-0.5 text-[10.5px] font-semibold text-[var(--ai4j-success)]"
-                        >
-                          <ShieldCheck className="h-3 w-3" />
-                          {t("knowledgeV3.wiki.humanEditedBadge")}
-                        </span>
-                      )}
-                    </div>
-                    {pageDetail.summary && !editing && (
-                      <p className="text-[12px] text-[var(--ai4j-text-muted)]">
-                        {pageDetail.summary}
-                      </p>
-                    )}
-                  </div>
-
-                  {writable && !editing && (
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      data-testid="kb-wiki-edit-btn"
-                      onClick={handleStartEdit}
-                    >
-                      <Edit3 className="h-3.5 w-3.5" />
-                      <span>{t("knowledgeV3.wiki.editBtn")}</span>
-                    </Button>
-                  )}
-                </div>
-
-                {editing ? (
-                  <div className="space-y-2.5" data-testid="kb-wiki-editor">
-                    <Input
-                      value={draftTitle}
-                      onChange={(e) => setDraftTitle(e.target.value)}
-                      {...ime.compositionProps}
-                      placeholder={t("knowledgeV3.wiki.editTitlePlaceholder")}
-                    />
-                    <Input
-                      value={draftSummary}
-                      onChange={(e) => setDraftSummary(e.target.value)}
-                      {...ime.compositionProps}
-                      placeholder={t("knowledgeV3.wiki.editSummaryPlaceholder")}
-                    />
-                    <textarea
-                      rows={14}
-                      value={draftBody}
-                      onChange={(e) => setDraftBody(e.target.value)}
-                      {...ime.compositionProps}
-                      placeholder={t("knowledgeV3.wiki.editBodyPlaceholder")}
-                      className="w-full rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] p-3 font-mono text-[12.5px] leading-relaxed text-[var(--ai4j-text-primary)] focus:border-[var(--ai4j-accent)] focus:outline-none"
-                    />
-                    <div className="flex items-center justify-end gap-2">
-                      <Button variant="ghost" size="sm" onClick={() => setEditing(false)}>
-                        {t("knowledgeV3.wiki.cancelEditBtn")}
-                      </Button>
-                      <Button
-                        variant="primary"
-                        size="sm"
-                        data-testid="kb-wiki-save-btn"
-                        disabled={savingPage || !draftBody.trim()}
-                        onClick={() => void handleSavePage()}
-                      >
-                        {savingPage ? (
-                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                        ) : (
-                          <Save className="h-3.5 w-3.5" />
-                        )}
-                        <span>
-                          {savingPage
-                            ? t("knowledgeV3.wiki.savingBtn")
-                            : t("knowledgeV3.wiki.saveBtn")}
-                        </span>
-                      </Button>
-                    </div>
-                  </div>
-                ) : (
-                  <>
-                    <KnowledgeWikiMarkdown
-                      content={pageDetail.markdownBody || ""}
-                      pages={pages}
-                      citations={pageDetail.citations}
-                      sourceDocIds={pageDetail.sourceDocIds}
-                      onNavigateSlug={(slug) => void loadPage(slug)}
-                      onJumpToSourceDoc={onJumpToSourceDoc}
-                    />
-                    {pageDetail.neighbors && pageDetail.neighbors.length > 0 && (
-                      <div className="mt-4 border-t border-[var(--ai4j-border-subtle)] pt-3 space-y-1.5">
-                        <div className="text-[11px] font-semibold text-[var(--ai4j-text-secondary)]">
-                          {t("knowledgeV3.wiki.neighborsHeading")}
-                        </div>
-                        <div className="flex flex-wrap gap-1.5">
-                          {pageDetail.neighbors.map((n) => (
-                            <button
-                              key={n.slug}
-                              type="button"
-                              onClick={() => void loadPage(n.slug)}
-                              className="inline-flex items-center gap-1 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2 py-1 text-[11px] text-[var(--ai4j-text-primary)] hover:border-[var(--ai4j-accent)] hover:text-[var(--ai4j-accent)] cursor-pointer"
-                            >
-                              <Link2 className="h-3 w-3 text-[var(--ai4j-accent)]" />
-                              <span>{n.title || n.slug}</span>
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                  </>
-                )}
-              </div>
-            ) : indexData?.indexMarkdown ? (
-              <div className="space-y-3" data-testid="kb-wiki-index-view">
-                {indexData.recommendedStrategy === "DIRECT_CONTEXT" && (
-                  <div className="rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-3 py-2 text-[11.5px] text-[var(--ai4j-text-secondary)]">
-                    {t("knowledgeV3.wiki.directContextNote", {
-                      chars: indexData.totalChars ?? 0,
-                    })}
-                  </div>
-                )}
-                <KnowledgeWikiMarkdown
-                  content={indexData.indexMarkdown}
-                  pages={pages}
-                  onNavigateSlug={(slug) => void loadPage(slug)}
-                  onJumpToSourceDoc={onJumpToSourceDoc}
-                />
-              </div>
-            ) : (
-              <div className="py-10 text-center space-y-2">
-                <BookOpen className="mx-auto h-8 w-8 text-[var(--ai4j-text-dim)]" />
-                <h4 className="text-[14px] font-semibold text-[var(--ai4j-text-primary)]">
-                  {t("knowledgeV3.wiki.noPagesTitle")}
-                </h4>
-                <p className="mx-auto max-w-md text-[12px] leading-relaxed text-[var(--ai4j-text-muted)]">
-                  {t("knowledgeV3.wiki.noPagesDesc")}
-                </p>
-              </div>
-            )}
-          </div>
+          <KnowledgeWikiPageList
+            pages={pages}
+            selectedSlug={selectedSlug}
+            onSelectIndex={handleSelectIndex}
+            onSelectPage={(slug) => void loadPage(slug)}
+          />
+          <KnowledgeWikiPagePane
+            loadingPage={loadingPage}
+            selectedSlug={selectedSlug}
+            scopedIndex={scopedIndex}
+            scopedPage={scopedPage}
+            pages={pages}
+            writable={writable}
+            editing={editing}
+            draftTitle={draftTitle}
+            draftSummary={draftSummary}
+            draftBody={draftBody}
+            savingPage={savingPage}
+            onChangeDraftTitle={setDraftTitle}
+            onChangeDraftSummary={setDraftSummary}
+            onChangeDraftBody={setDraftBody}
+            onStartEdit={handleStartEdit}
+            onCancelEdit={() => setEditing(false)}
+            onSavePage={() => void handleSavePage()}
+            onNavigateSlug={(slug) => void loadPage(slug)}
+            onJumpToSourceDoc={onJumpToSourceDoc}
+          />
         </div>
       )}
 
@@ -582,8 +494,11 @@ export function KnowledgeWikiTab({
           kbV3Client={kbV3Client}
           isLocalTarget={isLocalTarget}
           onSynced={async () => {
-            await loadIndex()
-            if (selectedSlug) await loadPage(selectedSlug)
+            await loadIndex(dataset.id)
+            const currentSlug = selectedSlugRef.current
+            if (currentSlug && guardRef.current?.isDatasetCurrent(dataset.id)) {
+              await loadPage(currentSlug, dataset.id)
+            }
           }}
           onRefreshDatasets={onRefreshDatasets}
           onToast={onToast}

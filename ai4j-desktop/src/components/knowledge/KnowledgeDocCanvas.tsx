@@ -339,6 +339,7 @@ export function KnowledgeDocCanvas({
         {activeTab === "wiki" && kbClient && kbV3Client && (
           <div className="mx-auto max-w-5xl">
             <KnowledgeWikiTab
+              key={dataset.id}
               dataset={dataset}
               kbClient={kbClient}
               kbV3Client={kbV3Client}

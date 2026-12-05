@@ -38,6 +38,7 @@ export const viewsKnowledgeV3Zh = {
       openSettingsBtn: "前往设置 → 知识库模型配置",
       refreshBtn: "重新检测",
       reuseProfileBadge: "复用对话配置：{{profile}}",
+      detachReuseProfileBtn: "解除复用",
       wikiCompilerModelLabel: "Wiki 编译专用模型（可选）",
       wikiCompilerModelPlaceholder: "留空默认复用当前对话模型，例如 gpt-4o-mini / qwen-plus",
       wikiCompilerModelHint: "用于一键编译 Knowledge Wiki 综合页面，可指定更轻量的模型降低开销。",

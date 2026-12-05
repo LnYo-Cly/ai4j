@@ -21,6 +21,7 @@ export function KnowledgeHeaderBar({
   onToggleAutoMountWorkspace,
   onRequestReindex,
   onRefreshDatasets,
+  onRefreshSettings,
   onOpenRagModelsSettings,
   onToggleDrawer,
   onOpenMcpModal,
@@ -36,6 +37,7 @@ export function KnowledgeHeaderBar({
   onToggleAutoMountWorkspace?: (dataset: DatasetView) => void
   onRequestReindex: (dataset: DatasetView) => void
   onRefreshDatasets?: () => Promise<void>
+  onRefreshSettings?: () => Promise<void>
   onOpenRagModelsSettings?: () => void
   onToggleDrawer: (target: "xray" | "pipeline" | "autotune") => void
   onOpenMcpModal?: () => void
@@ -57,6 +59,7 @@ export function KnowledgeHeaderBar({
               activeDataset={activeDataset}
               kbV3Client={kbV3Client}
               onRefreshDatasets={onRefreshDatasets}
+              onRefreshSettings={onRefreshSettings}
               onRequestReindex={onRequestReindex}
               onOpenSettings={onOpenRagModelsSettings}
               onToast={onToast}

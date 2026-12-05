@@ -282,9 +282,29 @@ export interface KnowledgeSemanticUpgradePopoverProps {
   kbV3Client?: KnowledgeV3ApiClient
   initialDiscovery?: ModelDiscoveryResponse | null
   onRefreshDatasets?: () => Promise<void>
+  onRefreshSettings?: () => Promise<void>
   onRequestReindex?: (dataset: DatasetView) => void
   onOpenSettings?: () => void
   onToast?: (msg: string) => void
+}
+
+/**
+ * Applies a discovered embedding model and immediately refreshes both datasets and
+ * global daemon settings so `App.tsx` / `RagModelsSection` never hold stale empty
+ * embedding fields after 1-click semantic upgrade.
+ */
+export async function executeSemanticUpgradeApply(params: {
+  kbV3Client: Pick<KnowledgeV3ApiClient, "applyDiscoveredModel">
+  req: ApplyDiscoveredModelRequest
+  onRefreshDatasets?: () => Promise<void>
+  onRefreshSettings?: () => Promise<void>
+}) {
+  const res = await params.kbV3Client.applyDiscoveredModel(params.req)
+  await Promise.all([
+    params.onRefreshDatasets?.(),
+    params.onRefreshSettings?.(),
+  ])
+  return res
 }
 
 export function KnowledgeSemanticUpgradePopover({
@@ -292,6 +312,7 @@ export function KnowledgeSemanticUpgradePopover({
   kbV3Client,
   initialDiscovery = null,
   onRefreshDatasets,
+  onRefreshSettings,
   onRequestReindex,
   onOpenSettings,
   onToast,
@@ -335,8 +356,12 @@ export function KnowledgeSemanticUpgradePopover({
     setApplyingId(id)
     setErrorMsg(null)
     try {
-      const res = await kbV3Client.applyDiscoveredModel(req)
-      await onRefreshDatasets?.()
+      const res = await executeSemanticUpgradeApply({
+        kbV3Client,
+        req,
+        onRefreshDatasets,
+        onRefreshSettings,
+      })
       onToast?.(
         t("knowledgeV3.upgrade.appliedToast", {
           model: res.ragModels.embedding.model || req.model || "",

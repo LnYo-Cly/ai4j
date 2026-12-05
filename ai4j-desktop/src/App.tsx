@@ -3038,6 +3038,16 @@ export default function App() {
     [client, connected],
   )
 
+  const handleRefreshSettings = useCallback(async () => {
+    if (!connected) return
+    try {
+      const latest = await client.getSettings()
+      setSettings(latest)
+    } catch {
+      // keep existing settings snapshot if daemon is momentarily unreachable
+    }
+  }, [client, connected])
+
   const handleToggleTheme = useCallback(() => {
     const next = theme === "light" ? "dark" : "light"
     const guiPatch = buildGuiModeChangePatch(appearance, next, next === "dark")
@@ -4850,8 +4860,12 @@ export default function App() {
             initialDatasetId={knowledgeFocus?.datasetId}
             initialDocumentId={knowledgeFocus?.documentId}
             onRefreshDatasets={knowledge.refreshDatasets}
+            onRefreshSettings={handleRefreshSettings}
             onToggleMountDataset={knowledge.toggleDatasetMount}
-            onOpenRagModelsSettings={() => setNavPage("models")}
+            onOpenRagModelsSettings={() => {
+              void handleRefreshSettings()
+              setNavPage("models")
+            }}
             onAskInChat={(dsId, question) => {
               if (dsId) void knowledge.ensureDatasetMounted(dsId)
               setNavPage("workbench")

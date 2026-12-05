@@ -14,7 +14,7 @@ export interface DroppedKnowledgeFile {
   relativePath: string
 }
 
-interface WebkitEntryLike {
+export interface WebkitEntryLike {
   isFile: boolean
   isDirectory: boolean
   name: string
@@ -22,6 +22,23 @@ interface WebkitEntryLike {
   file?: (cb: (f: File) => void, err?: (e: unknown) => void) => void
   createReader?: () => {
     readEntries: (cb: (entries: WebkitEntryLike[]) => void, err?: (e: unknown) => void) => void
+  }
+}
+
+export interface DroppedDataTransferLike {
+  items?: ArrayLike<
+    Pick<DataTransferItem, "getAsFile"> & {
+      webkitGetAsEntry?: () => WebkitEntryLike | null
+    }
+  > | null
+  files?: ArrayLike<File> | null
+}
+
+function toDroppedKnowledgeFile(file: File): DroppedKnowledgeFile {
+  return {
+    file,
+    relativePath:
+      (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name,
   }
 }
 
@@ -68,34 +85,59 @@ async function readEntryRecursively(
   return []
 }
 
-async function extractDroppedFiles(
-  dataTransfer: DataTransfer,
-): Promise<DroppedKnowledgeFile[]> {
-  const items = dataTransfer.items
+/**
+ * Synchronously captures all WebKit FileSystem entries and `File` fallbacks from a
+ * `DataTransfer` BEFORE any `await`, because Chromium/WebView2/WKWebView clear
+ * `dataTransfer.items` and `dataTransfer.files` as soon as the drop event handler yields.
+ */
+export function snapshotDroppedDataTransfer(
+  dataTransfer: DroppedDataTransferLike | null | undefined,
+): {
+  entries: WebkitEntryLike[]
+  itemFiles: DroppedKnowledgeFile[]
+  fallbackFiles: DroppedKnowledgeFile[]
+} {
+  const entries: WebkitEntryLike[] = []
+  const itemFiles: DroppedKnowledgeFile[] = []
+  const items = dataTransfer?.items
   if (items && items.length > 0) {
-    const collected: DroppedKnowledgeFile[] = []
-    let usedEntries = false
     for (let i = 0; i < items.length; i++) {
-      const item = items[i] as DataTransferItem & {
-        webkitGetAsEntry?: () => WebkitEntryLike | null
+      const item = items[i]
+      if (!item) continue
+      const entry =
+        typeof item.webkitGetAsEntry === "function" ? item.webkitGetAsEntry() : null
+      if (entry) {
+        entries.push(entry)
+        continue
       }
-      if (typeof item.webkitGetAsEntry === "function") {
-        const entry = item.webkitGetAsEntry()
-        if (entry) {
-          usedEntries = true
-          collected.push(...(await readEntryRecursively(entry)))
-        }
+      if (typeof item.getAsFile === "function") {
+        const file = item.getAsFile()
+        if (file) itemFiles.push(toDroppedKnowledgeFile(file))
       }
     }
-    if (usedEntries && collected.length > 0) return collected
+  }
+  const fallbackFiles = Array.from(dataTransfer?.files || []).map(toDroppedKnowledgeFile)
+  return { entries, itemFiles, fallbackFiles }
+}
+
+export async function extractDroppedFiles(
+  dataTransfer: DroppedDataTransferLike | null | undefined,
+): Promise<DroppedKnowledgeFile[]> {
+  // Snapshot all entries and File references synchronously before the first `await`.
+  const { entries, itemFiles, fallbackFiles } = snapshotDroppedDataTransfer(dataTransfer)
+
+  if (entries.length > 0 || itemFiles.length > 0) {
+    const collected: DroppedKnowledgeFile[] = []
+    for (const entry of entries) {
+      collected.push(...(await readEntryRecursively(entry)))
+    }
+    if (itemFiles.length > 0) {
+      collected.push(...itemFiles)
+    }
+    if (collected.length > 0) return collected
   }
 
-  const files = Array.from(dataTransfer.files || [])
-  return files.map((file) => ({
-    file,
-    relativePath:
-      (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name,
-  }))
+  return fallbackFiles
 }
 
 export interface KnowledgeZeroFrictionWelcomeProps {

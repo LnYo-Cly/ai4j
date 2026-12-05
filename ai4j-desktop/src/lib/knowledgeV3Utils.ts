@@ -351,3 +351,120 @@ export function buildPlainHealthCheckSummary(
     ? `Health check complete across ${report.caseCount} checks (${recall}% recall). Your current setup is already well tuned.`
     : `已完成 ${report.caseCount} 项检索体检（综合命中率 ${recall}%），当前配置已处于良好状态。`
 }
+
+export interface EmbeddingReuseProfileInput {
+  initialProvider: string
+  initialBaseUrl: string
+  currentReuseProfile: string
+  provider: string
+  model: string
+  baseUrl: string
+  apiKeyRef: string
+  apiKey?: string
+}
+
+/**
+ * Computes the effective `reuseProviderProfile` to persist when saving RAG Models settings.
+ * Automatically clears inherited Chat Provider auth (`""`) if:
+ * - the user changed `provider` or `baseUrl` from the loaded values (prevents sending an
+ *   inherited Chat Provider secret key to a different provider/host), OR
+ * - an explicit `apiKeyRef` or `apiKey` is provided (so explicit credentials are never shadowed), OR
+ * - `model` is cleared (embedding disabled).
+ */
+export function resolveEmbeddingReuseProfile(input: EmbeddingReuseProfileInput): string {
+  const active = (input.currentReuseProfile || "").trim()
+  if (!active) return ""
+  if (!(input.model || "").trim()) return ""
+  if ((input.apiKeyRef || "").trim().length > 0) return ""
+  if ((input.apiKey || "").trim().length > 0) return ""
+  const initProvider = (input.initialProvider || "openai").trim().toLowerCase()
+  const nextProvider = (input.provider || "").trim().toLowerCase()
+  if (nextProvider !== initProvider) return ""
+  const initBaseUrl = (input.initialBaseUrl || "").trim()
+  const nextBaseUrl = (input.baseUrl || "").trim()
+  if (nextBaseUrl !== initBaseUrl) return ""
+  return active
+}
+
+export type WikiGuardChannel = "index" | "page" | "estimate" | "save"
+
+export interface WikiRequestToken {
+  datasetId: string
+  seq: number
+  isCurrent: () => boolean
+}
+
+export interface WikiRequestGuard {
+  getDatasetId: () => string
+  setDatasetId: (nextDatasetId: string) => void
+  activate: () => void
+  dispose: () => void
+  invalidate: (channel?: WikiGuardChannel) => void
+  begin: (channel: WikiGuardChannel, datasetId?: string) => WikiRequestToken
+  isDatasetCurrent: (datasetId: string) => boolean
+  canSavePage: (datasetId: string, pageDatasetId?: string | null) => boolean
+}
+
+/**
+ * Monotonic request-sequence + active-dataset guard for `KnowledgeWikiTab` async operations
+ * (`loadIndex`, `loadPage`, `estimateWikiCompile`, `handleSavePage`). Switching datasets or
+ * starting a newer request on the same channel immediately invalidates prior in-flight tokens
+ * so late-resolving responses never overwrite current state or save into another dataset.
+ */
+export function createWikiRequestGuard(initialDatasetId: string): WikiRequestGuard {
+  let activeDatasetId = initialDatasetId
+  let disposed = false
+  const seqs: Record<WikiGuardChannel, number> = {
+    index: 0,
+    page: 0,
+    estimate: 0,
+    save: 0,
+  }
+
+  const invalidate = (channel?: WikiGuardChannel) => {
+    if (channel) {
+      seqs[channel] += 1
+      return
+    }
+    seqs.index += 1
+    seqs.page += 1
+    seqs.estimate += 1
+    seqs.save += 1
+  }
+
+  return {
+    getDatasetId: () => activeDatasetId,
+    setDatasetId: (nextDatasetId: string) => {
+      if (nextDatasetId !== activeDatasetId) {
+        activeDatasetId = nextDatasetId
+        invalidate()
+      }
+    },
+    activate: () => {
+      disposed = false
+    },
+    dispose: () => {
+      disposed = true
+      invalidate()
+    },
+    invalidate,
+    begin: (channel, datasetId) => {
+      const targetDatasetId = datasetId ?? activeDatasetId
+      const seq = ++seqs[channel]
+      return {
+        datasetId: targetDatasetId,
+        seq,
+        isCurrent: () =>
+          !disposed &&
+          activeDatasetId === targetDatasetId &&
+          seqs[channel] === seq,
+      }
+    },
+    isDatasetCurrent: (datasetId: string) => !disposed && activeDatasetId === datasetId,
+    canSavePage: (datasetId: string, pageDatasetId?: string | null) => {
+      if (disposed || activeDatasetId !== datasetId) return false
+      if (pageDatasetId && pageDatasetId !== datasetId) return false
+      return true
+    },
+  }
+}

@@ -50,6 +50,7 @@ export interface KnowledgeViewProps {
   initialDatasetId?: string | null
   initialDocumentId?: string | null
   onRefreshDatasets: () => Promise<void>
+  onRefreshSettings?: () => Promise<void>
   onToggleMountDataset: (datasetId: string) => Promise<void>
   onOpenRagModelsSettings?: () => void
   onAskInChat?: (datasetId: string | null, question: string) => void
@@ -59,7 +60,7 @@ export interface KnowledgeViewProps {
 
 export function KnowledgeView({
   kbClient, kbV2Client, kbV3Client, activeSessionId, datasets, mountedDatasetIds,
-  isLocalTarget, initialDatasetId, initialDocumentId, onRefreshDatasets,
+  isLocalTarget, initialDatasetId, initialDocumentId, onRefreshDatasets, onRefreshSettings,
   onToggleMountDataset, onOpenRagModelsSettings, onAskInChat, onToast, onZoomImage,
 }: KnowledgeViewProps) {
   const { t } = useTranslation()
@@ -447,6 +448,7 @@ export function KnowledgeView({
         onToggleAutoMountWorkspace={(ds) => void v3Actions.handleToggleAutoMountWorkspace(ds)}
         onRequestReindex={(ds) => { setReindexError(null); setPendingReindexProfile(ds.profile) }}
         onRefreshDatasets={onRefreshDatasets}
+        onRefreshSettings={onRefreshSettings}
         onOpenRagModelsSettings={onOpenRagModelsSettings}
         onToggleDrawer={(target) => setRightDrawer((prev) => (prev === target ? "none" : target))}
         onOpenMcpModal={kbV2Client ? () => setMcpModalOpen(true) : undefined}

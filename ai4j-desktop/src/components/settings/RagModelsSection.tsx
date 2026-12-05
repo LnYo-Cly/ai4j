@@ -1,10 +1,11 @@
-import { Check, Database, Info, Save, Sparkles } from "lucide-react"
+import { Check, Database, Info, Save, Sparkles, X } from "lucide-react"
 import { useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { useImeGuard } from "@/hooks/useImeGuard"
+import { resolveEmbeddingReuseProfile } from "@/lib/knowledgeV3Utils"
 import { cn } from "@/lib/utils"
 import type { RagModelsSettings } from "@/types/knowledge"
 
@@ -41,6 +42,9 @@ export function RagModelsSection({ value, onSave }: RagModelsSectionProps) {
   )
   const [embApiKeyRef, setEmbApiKeyRef] = useState(value.embedding.apiKeyRef)
   const [embApiKey, setEmbApiKey] = useState(value.embedding.apiKey)
+  const [embReuseProfile, setEmbReuseProfile] = useState(
+    value.embedding.reuseProviderProfile || "",
+  )
 
   const [rrEnabled, setRrEnabled] = useState(value.reranker.enabled)
   const [rrProvider, setRrProvider] = useState(value.reranker.provider || "jina")
@@ -61,6 +65,7 @@ export function RagModelsSection({ value, onSave }: RagModelsSectionProps) {
     setEmbDimensions(value.embedding.dimensions ? String(value.embedding.dimensions) : "")
     setEmbApiKeyRef(value.embedding.apiKeyRef)
     setEmbApiKey(value.embedding.apiKey)
+    setEmbReuseProfile(value.embedding.reuseProviderProfile || "")
     setRrEnabled(value.reranker.enabled)
     setRrProvider(value.reranker.provider || "jina")
     setRrModel(value.reranker.model)
@@ -72,6 +77,16 @@ export function RagModelsSection({ value, onSave }: RagModelsSectionProps) {
   }, [value])
 
   const embeddingConfigured = embModel.trim().length > 0
+  const effectiveReuseProfile = resolveEmbeddingReuseProfile({
+    initialProvider: value.embedding.provider || "openai",
+    initialBaseUrl: value.embedding.baseUrl || "",
+    currentReuseProfile: embReuseProfile,
+    provider: embProvider,
+    model: embModel,
+    baseUrl: embBaseUrl,
+    apiKeyRef: embApiKeyRef,
+    apiKey: embApiKey,
+  })
 
   const handleSave = async () => {
     setSaving(true)
@@ -86,7 +101,7 @@ export function RagModelsSection({ value, onSave }: RagModelsSectionProps) {
           apiKeyRef: embApiKeyRef.trim(),
           apiKey: embApiKey.trim(),
           dimensions: parsedDim && parsedDim > 0 ? parsedDim : null,
-          reuseProviderProfile: value.embedding.reuseProviderProfile || "",
+          reuseProviderProfile: effectiveReuseProfile,
         },
         reranker: {
           enabled: rrEnabled,
@@ -175,11 +190,26 @@ export function RagModelsSection({ value, onSave }: RagModelsSectionProps) {
               <Sparkles className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />
               <span>{t("ragModels.embeddingTitle")}</span>
             </span>
-            {value.embedding.reuseProviderProfile && (
-              <span className="rounded-full bg-[var(--ai4j-accent-soft)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--ai4j-accent)]">
-                {t("knowledgeV3.upgrade.reuseProfileBadge", {
-                  profile: value.embedding.reuseProviderProfile,
-                })}
+            {effectiveReuseProfile && (
+              <span
+                data-testid="rag-reuse-profile-pill"
+                className="inline-flex items-center gap-1 rounded-full bg-[var(--ai4j-accent-soft)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--ai4j-accent)]"
+              >
+                <span>
+                  {t("knowledgeV3.upgrade.reuseProfileBadge", {
+                    profile: effectiveReuseProfile,
+                  })}
+                </span>
+                <button
+                  type="button"
+                  data-testid="rag-reuse-profile-detach-btn"
+                  onClick={() => setEmbReuseProfile("")}
+                  title={t("knowledgeV3.upgrade.detachReuseProfileBtn")}
+                  className="inline-flex items-center gap-0.5 rounded-full px-1 py-0.5 text-[10px] hover:bg-[var(--ai4j-surface-0)] cursor-pointer"
+                >
+                  <X className="h-2.5 w-2.5" />
+                  <span>{t("knowledgeV3.upgrade.detachReuseProfileBtn")}</span>
+                </button>
               </span>
             )}
           </div>

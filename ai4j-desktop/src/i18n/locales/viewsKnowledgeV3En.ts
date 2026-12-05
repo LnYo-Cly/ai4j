@@ -38,6 +38,7 @@ export const viewsKnowledgeV3En = {
       openSettingsBtn: "Open Settings → RAG Models",
       refreshBtn: "Re-scan",
       reuseProfileBadge: "Reusing Chat Provider: {{profile}}",
+      detachReuseProfileBtn: "Detach",
       wikiCompilerModelLabel: "Dedicated Wiki Compiler Model (Optional)",
       wikiCompilerModelPlaceholder: "Leave blank to reuse active chat model, e.g. gpt-4o-mini / qwen-plus",
       wikiCompilerModelHint: "Optional lightweight model override used when compiling Knowledge Wiki synthesis pages.",
