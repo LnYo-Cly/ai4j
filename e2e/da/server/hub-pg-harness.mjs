@@ -108,14 +108,27 @@ function runPgCtlChecked(bin, args, logOutPath, label) {
   }
 }
 
+function quoteWinCmdArg(arg) {
+  const text = String(arg)
+  if (text.length === 0) return '""'
+  if (!/[\s"&|<>()%^,;=]/.test(text)) return text
+  return `"${text.replace(/"/g, '\\"')}"`
+}
+
 function runChecked(bin, args, options = {}) {
-  const res = spawnSync(bin, args, {
+  const isWinBatch = IS_WIN && /\.(cmd|bat)$/i.test(bin)
+  const spawnBin = isWinBatch ? process.env.ComSpec || "cmd.exe" : bin
+  const spawnArgs = isWinBatch
+    ? ["/d", "/s", "/c", `"${[bin, ...args].map(quoteWinCmdArg).join(" ")}"`]
+    : args
+  const res = spawnSync(spawnBin, spawnArgs, {
     cwd: options.cwd,
     env: options.env || process.env,
     input: options.input,
     encoding: "utf8",
     maxBuffer: 32 * 1024 * 1024,
     timeout: options.timeoutMs || 60000,
+    ...(isWinBatch ? { windowsVerbatimArguments: true } : {}),
   })
   if (res.error) {
     throw new Error(`${options.label || bin} failed to execute: ${res.error.message}`)
@@ -147,6 +160,10 @@ function execPsql({ psqlBin, host, port, database, user, password, sql, label })
 
 function sqlLiteral(val) {
   return `'${String(val).replace(/'/g, "''")}'`
+}
+
+function sqlIdent(val) {
+  return `"${String(val).replace(/"/g, '""')}"`
 }
 
 function buildBootstrapSql({ schema, appRole, appPassword, roRole, roPassword, tenantId }) {
@@ -226,7 +243,7 @@ export async function provisionPostgres({ tmpRoot, tenantId }) {
         try {
           const dropSql = [
             `DROP SCHEMA IF EXISTS ${schema} CASCADE;`,
-            `REVOKE ALL PRIVILEGES ON DATABASE ${conn.database} FROM ${appRole}, ${roRole};`,
+            `REVOKE ALL PRIVILEGES ON DATABASE ${sqlIdent(conn.database)} FROM ${appRole}, ${roRole};`,
             `DROP ROLE IF EXISTS ${roRole};`,
             `DROP ROLE IF EXISTS ${appRole};`,
             ``,
@@ -383,6 +400,21 @@ export function findHubExecJar(repoRoot, explicitJar = "") {
   return null
 }
 
+function buildMavenEnv() {
+  const env = { ...process.env }
+  const hubJava = (process.env.AI4J_HARNESS_HUB_JAVA || "").trim()
+  if (hubJava && fs.existsSync(hubJava)) {
+    const binDir = path.dirname(path.resolve(hubJava))
+    if (path.basename(binDir).toLowerCase() === "bin") {
+      const jdkHome = path.dirname(binDir)
+      env.JAVA_HOME = jdkHome
+      const pathKey = Object.keys(env).find((k) => k.toLowerCase() === "path") || "PATH"
+      env[pathKey] = `${binDir}${path.delimiter}${env[pathKey] || ""}`
+    }
+  }
+  return env
+}
+
 export function ensureHubFatJar({ repoRoot, explicitJar = "", skipBuild = false }) {
   const existing = findHubExecJar(repoRoot, explicitJar)
   if (existing) {
@@ -391,10 +423,11 @@ export function ensureHubFatJar({ repoRoot, explicitJar = "", skipBuild = false 
   }
   if (skipBuild) {
     throw new Error(
-      "--skip-hub-build / --skip-build was set, but no ai4j-harness-hub-*-exec.jar was found in ai4j-harness-hub/target/.",
+      "--skip-hub-build was set, but no ai4j-harness-hub-*-exec.jar was found in ai4j-harness-hub/target/.",
     )
   }
   const mvnBin = resolveMavenBinary()
+  const mvnEnv = buildMavenEnv()
   console.log("[da-e2e] [hub] Packaging ai4j-harness-hub (-Psb3 executable Fat JAR)...")
   runChecked(
     mvnBin,
@@ -414,7 +447,7 @@ export function ensureHubFatJar({ repoRoot, explicitJar = "", skipBuild = false 
       "-Djapicmp.skip=true",
       "install",
     ],
-    { cwd: repoRoot, label: "mvn install upstream modules", timeoutMs: 300000 },
+    { cwd: repoRoot, env: mvnEnv, label: "mvn install upstream modules", timeoutMs: 300000 },
   )
   runChecked(
     mvnBin,
@@ -429,7 +462,7 @@ export function ensureHubFatJar({ repoRoot, explicitJar = "", skipBuild = false 
       "-Djacoco.skip=true",
       "package",
     ],
-    { cwd: repoRoot, label: "mvn package ai4j-harness-hub -Psb3", timeoutMs: 180000 },
+    { cwd: repoRoot, env: mvnEnv, label: "mvn package ai4j-harness-hub -Psb3", timeoutMs: 180000 },
   )
   const built = findHubExecJar(repoRoot, "")
   if (!built) {
