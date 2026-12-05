@@ -987,8 +987,8 @@ final class RpcAgentFactory extends DefaultCodingCliAgentFactory {
                             || !isRetryableModelFailure(ex)) {
                         throw ex;
                     }
-                    long delayMs = computeRetryDelayMs(policy, attempt, ex);
-                    sleepInterruptibly(delayMs);
+                    io.github.lnyocly.ai4j.cli.net.DynamicProxyManager.getInstance().refreshNetworkEnvironment();
+                    sleepInterruptibly(computeRetryDelayMs(policy, attempt, ex));
                 }
             }
         }
@@ -1060,11 +1060,9 @@ final class RpcAgentFactory extends DefaultCodingCliAgentFactory {
                             || Thread.currentThread().isInterrupted() || !isRetryableModelFailure(ex)) {
                         throw ex;
                     }
+                    io.github.lnyocly.ai4j.cli.net.DynamicProxyManager.getInstance().refreshNetworkEnvironment();
                     long delayMs = computeRetryDelayMs(policy, attempt, ex);
-                    if (listener != null) {
-                        String msg = formatRetryMessage(delayMs, resetPartial, ex);
-                        listener.onRetry(msg, attempt, policy.maxRetries, ex);
-                    }
+                    if (listener != null) { listener.onRetry(formatRetryMessage(delayMs, resetPartial, ex), attempt, policy.maxRetries, ex); }
                     sleepInterruptibly(delayMs);
                 }
             }

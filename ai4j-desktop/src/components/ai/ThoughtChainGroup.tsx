@@ -9,6 +9,7 @@ import type { ReactNode } from "react"
 import { useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { ToolCallCard, type ChatProcessMode } from "@/components/ai/AgentBlocks"
+import { MarkdownRenderer } from "@/components/ai/MarkdownRenderer"
 import { Shimmer } from "@/components/ai/Shimmer"
 import { WebSearchToolCard } from "@/components/ai/WebSearchToolCard"
 import { cn, formatDuration } from "@/lib/utils"
@@ -58,8 +59,12 @@ function ThinkingSubStep({
       </button>
 
       {open && (
-        <div className="mt-1 mb-1.5 ml-[10px] border-l border-zinc-200/90 pl-3.5 text-[12.5px] leading-relaxed whitespace-pre-wrap text-zinc-500 dark:border-zinc-700/75 dark:text-zinc-400">
-          {trimmed}
+        <div className="mt-1 mb-1.5 ml-[10px] border-l border-zinc-200/90 pl-3.5 text-[12.5px] leading-relaxed text-zinc-500 dark:border-zinc-700/75 dark:text-zinc-400">
+          <MarkdownRenderer
+            content={trimmed}
+            streaming={streaming}
+            className="text-[12.5px] leading-relaxed text-zinc-500 dark:text-zinc-400 [&_p]:my-1 [&_ul]:my-1 [&_ol]:my-1 [&_strong]:font-semibold [&_strong]:text-zinc-700 dark:[&_strong]:text-zinc-200"
+          />
         </div>
       )}
     </div>
@@ -102,7 +107,6 @@ export function ThoughtChainGroup({
 
   const shouldStartOpen =
     isActivelyStreaming ||
-    hasError ||
     processMode === "expanded" ||
     processMode === "detailed" ||
     !hasFollowingText
@@ -115,14 +119,14 @@ export function ThoughtChainGroup({
     const wasStreaming = prevStreamingRef.current
     prevStreamingRef.current = isActivelyStreaming
     if (userToggledRef.current) return
-    if (isActivelyStreaming || hasError || processMode === "expanded" || processMode === "detailed") {
+    if (isActivelyStreaming || processMode === "expanded" || processMode === "detailed") {
       setOpen(true)
       return
     }
     if (wasStreaming && !isActivelyStreaming && hasFollowingText) {
       setOpen(false)
     }
-  }, [isActivelyStreaming, hasError, hasFollowingText, processMode])
+  }, [isActivelyStreaming, hasFollowingText, processMode])
 
   if (items.length === 0) return null
 

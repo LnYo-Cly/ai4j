@@ -28,7 +28,7 @@
     },
     "windows": {
       "nsis": {
-        "installMode": "both",
+        "installMode": "currentUser",
         "installerIcon": "icons/icon.ico",
         "headerImage": "icons/nsis-header.bmp",
         "languages": [

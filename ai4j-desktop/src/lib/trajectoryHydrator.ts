@@ -1,3 +1,4 @@
+import { hydrateUserTurnInput } from "@/lib/attachmentBlocks"
 import type {
   ChatTimelineItem,
   ChatToolCall,
@@ -326,25 +327,16 @@ export function hydrateTurnsFromTrajectory(entries: TrajectoryEntry[]): ChatTurn
       }
       state.currentAssistant = null
       const userBlocksText = Array.isArray(e.blocks)
-        ? e.blocks
-            .filter(
-              (b) =>
-                String(b.type || "").toUpperCase() === "TEXT" &&
-                typeof b.text === "string" &&
-                b.text.trim(),
-            )
-            .map((b) => b.text!)
-            .join("\n\n")
+        ? e.blocks.filter((b) => String(b.type || "").toUpperCase() === "TEXT" && typeof b.text === "string" && b.text.trim()).map((b) => b.text!).join("\n\n")
         : ""
-      const rawText =
-        typeof e.rawContent === "string"
-          ? e.rawContent
-          : userBlocksText || (e.preview || e.summary || "").trim()
-      if (!rawText) continue
+      const rawText = typeof e.rawContent === "string" ? e.rawContent : userBlocksText || (e.preview || e.summary || "").trim()
+      const { cleanText, attachments } = hydrateUserTurnInput(rawText, e.blocks)
+      if (!cleanText && attachments.length === 0) continue
       const uTurn: ChatTurn = {
         id: e.turnId ? `${e.turnId}-u` : `traj-${e.id}-u`,
         role: "user",
-        text: rawText,
+        text: cleanText,
+        attachments: attachments.length > 0 ? attachments : undefined,
         contexts: [],
         timestamp: stamp,
       }

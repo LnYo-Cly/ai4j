@@ -22,6 +22,11 @@ import type { LightboxImageInfo } from "@/components/ai/AssistantTimelineBlocks"
 import { MarkdownRenderer } from "@/components/ai/MarkdownRenderer"
 import { QuotedTurnCard, splitLeadingQuotedBlocks } from "@/components/ai/SelectionQuoteToolbar"
 import { Badge } from "@/components/ui/badge"
+import {
+  mergeTurnAttachments,
+  parseAttachmentMarkup,
+  resolveAttachmentPreviewUrl,
+} from "@/lib/attachmentBlocks"
 import { isInternalHiddenContextSource } from "@/lib/studioGuards"
 import { cn, formatTokens } from "@/lib/utils"
 import { SlotListView, type UiSlotRegistry } from "@/slots/UiSlotRegistry"
@@ -185,6 +190,7 @@ export function UserTurnRow({
   onEditResend,
   onDisablePlugin,
   onOpenWorkspaceFile,
+  resolveRawFileUrl,
   onZoomImage,
 }: {
   turn: ChatTurn
@@ -201,10 +207,13 @@ export function UserTurnRow({
   onEditResend: (text: string) => void
   onDisablePlugin: (pluginId: string) => void
   onOpenWorkspaceFile: (path: string) => void
+  resolveRawFileUrl?: (path: string, download?: boolean) => string
   onZoomImage: (img: LightboxImageInfo) => void
 }) {
   const { t } = useTranslation()
-  const { contexts: inlineCtxs, cleanText } = splitContextInjections(turn.text)
+  const { contexts: inlineCtxs, cleanText: withoutContexts } = splitContextInjections(turn.text)
+  const { cleanText, attachments: inlineAttachments } = parseAttachmentMarkup(withoutContexts)
+  const mergedAttachments = mergeTurnAttachments(turn.attachments, inlineAttachments)
   const mergedContexts = [...(turn.contexts || [])]
   for (const ic of inlineCtxs) {
     if (!mergedContexts.some((c) => c.source.toLowerCase() === ic.source.toLowerCase())) {
@@ -218,24 +227,27 @@ export function UserTurnRow({
   return (
     <div data-turn-anchor={turn.id} className={cn(turnSpacingClass, "group scroll-mt-4")}>
       <div className="flex flex-col items-end">
-        {turn.attachments && turn.attachments.length > 0 && (
+        {mergedAttachments.length > 0 && (
           <div className="mb-1.5 flex flex-wrap justify-end gap-2">
-            {turn.attachments.map((att, idx) =>
-              att.type === "IMAGE" && att.url ? (
+            {mergedAttachments.map((att, idx) => {
+              const previewUrl = resolveAttachmentPreviewUrl(att, resolveRawFileUrl)
+              const downloadUrl = att.path && resolveRawFileUrl ? resolveRawFileUrl(att.path, true) : undefined
+              return att.type === "IMAGE" && previewUrl ? (
                 <button
                   key={idx}
                   type="button"
                   onClick={() =>
                     onZoomImage({
-                      src: att.url || "",
+                      src: previewUrl,
                       name: att.name || "image",
                       path: att.path,
+                      downloadUrl,
                     })
                   }
                   className="overflow-hidden rounded-xl border border-zinc-200/90 bg-white shadow-2xs transition-transform hover:scale-[1.02] dark:border-zinc-800 dark:bg-zinc-900 cursor-pointer"
                 >
                   <img
-                    src={att.url}
+                    src={previewUrl}
                     alt={att.name || "image"}
                     className="max-h-36 max-w-[200px] object-cover"
                   />
@@ -251,8 +263,8 @@ export function UserTurnRow({
                   )}
                   <span>{att.name || att.type}</span>
                 </Badge>
-              ),
-            )}
+              )
+            })}
           </div>
         )}
         {cleanText &&

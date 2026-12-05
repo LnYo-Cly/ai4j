@@ -438,6 +438,11 @@ public class TuiBridgeService implements Closeable {
         this.knowledgeBaseService.setLiveModelSupplier(this::resolveLiveModelClient, () -> { synchronized (stateLock) { return currentOptions == null ? null : trimToNull(currentOptions.getModel()); } });
         this.knowledgeSessionBinder = new io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeSessionBinder(this.knowledgeBaseService);
         this.knowledgeSessionBinder.setEventEmitter(this::emitEvent);
+        this.knowledgeSessionBinder.setDefaultKnowledgePolicySuppliers(
+                () -> Boolean.valueOf(settingsStore.getBoolean("knowledge", "enabled", true)),
+                () -> "PRE_RETRIEVE".equalsIgnoreCase(settingsStore.getString("knowledge", "retrievalMode", "TOOL_AUTO"))
+                        ? io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeDatasetModels.SessionRetrievalMode.PRE_RETRIEVE
+                        : io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeDatasetModels.SessionRetrievalMode.TOOL_AUTO);
         this.harnessOrchestrator.setKnowledgeSessionBinder(this.knowledgeSessionBinder, this::currentSessionIdForKnowledge, this::emitEvent);
         this.secretMaskingService = new SecretMaskingService();
         this.openInAppService = new OpenInAppService();
@@ -511,6 +516,8 @@ public class TuiBridgeService implements Closeable {
     }
 
     private void applyRuntimeSettings() {
+        io.github.lnyocly.ai4j.cli.net.DynamicProxyManager.getInstance().installJvmDefaultProxySelector();
+        io.github.lnyocly.ai4j.cli.net.DynamicProxyManager.getInstance().configureFromSection(settingsStore.getSectionMap("network"));
         toolResultPruner.configure(
                 settingsStore.getInt("agent", "toolPruneMaxChars", ToolResultPruner.DEFAULT_MAX_CHARS),
                 settingsStore.getInt("agent", "toolPruneHeadChars", ToolResultPruner.DEFAULT_HEAD_CHARS),
@@ -4128,7 +4135,9 @@ public class TuiBridgeService implements Closeable {
         HeadlessCodingSessionRuntime.PromptResult promptResult = null;
         Exception turnFailure = null;
         try {
-            promptResult = runtime.runPrompt(session, effectivePrompt, control, observer);
+            promptResult = runtime.runPrompt(
+                    session, effectivePrompt, displayInput,
+                    AttachmentReplayHelper.sanitizeListForPersistence(turnAttachments), control, observer);
             if (session != null && session.getSession() != null) {
                 List<CodingSessionCompactResult> remainingAutoCompacts = session.getSession().drainAutoCompactResults();
                 if (remainingAutoCompacts != null && !remainingAutoCompacts.isEmpty()) {

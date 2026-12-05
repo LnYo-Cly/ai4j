@@ -3,7 +3,7 @@ export const viewsKnowledgeEn = {
     navTitle: "Knowledge",
     navTooltip: "Knowledge Workspace",
     pageTitle: "Knowledge Workspace",
-    subtitle: "Zero-config BM25 out of the box with transparent slice X-ray and pipeline retrieval tracing",
+    subtitle: "Zero-config BM25 out of the box with chunk inspection and search testing",
     groups: {
       personal: "Personal Local",
       workspace: "Current Project",
@@ -27,7 +27,7 @@ export const viewsKnowledgeEn = {
       syncNow: "Incremental Sync",
       syncChanged: "{{count}} changed",
       pipelineTuning: "Pipeline",
-      xrayPlayground: "Retrieval X-Ray",
+      xrayPlayground: "Search Test",
       mountSession: "Mount to Session",
       mountedInSession: "Mounted in Session",
       deleteDataset: "Delete Dataset",
@@ -43,7 +43,7 @@ export const viewsKnowledgeEn = {
       applyChanges: "Apply Changes",
       confirmReindex: "Confirm Shadow Rebuild",
       cancelReindex: "Cancel Rebuild",
-      searchPlaceholder: "Enter a query to inspect recall, fusion, and rerank scores…",
+      searchPlaceholder: "Enter a query to test knowledge recall and relevance scores…",
       runSearch: "Search",
     },
     canvas: {
@@ -70,7 +70,7 @@ export const viewsKnowledgeEn = {
       noteSaved: "Note card saved and re-chunked",
     },
     xray: {
-      title: "Pipeline X-Ray Playground",
+      title: "Knowledge Search Test",
       scopeCurrent: "Current dataset",
       scopeAll: "All datasets",
       topKLabel: "Top-K",

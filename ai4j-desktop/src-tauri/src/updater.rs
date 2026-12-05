@@ -7,10 +7,10 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
+use tauri_plugin_updater::UpdaterExt;
 
-#[cfg(target_os = "windows")]
-use tauri::Manager;
+use crate::proxy_config::{self, UpdateProxyPolicy};
 
 #[cfg(target_os = "windows")]
 use std::os::windows::process::CommandExt;
@@ -50,6 +50,7 @@ pub struct UpdateCheckResult {
     pub releases: Vec<ReleaseEntry>,
     pub sha256_sums_url: Option<String>,
     pub can_auto_install: bool,
+    pub seamless_updater_ready: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -100,10 +101,12 @@ pub fn get_app_version(app: AppHandle) -> String {
 pub async fn check_app_update(app: AppHandle) -> Result<UpdateCheckResult, String> {
     let current_version = app.package_info().version.to_string();
     let user_agent = format!("AI4J-Studio/{}", current_version);
+    let proxy_policy = proxy_config::resolve_update_proxy_policy();
 
-    let client = reqwest::Client::builder()
+    let builder = reqwest::Client::builder()
         .timeout(Duration::from_secs(12))
-        .user_agent(user_agent)
+        .user_agent(user_agent);
+    let client = proxy_config::apply_to_reqwest_builder(builder, &proxy_policy)?
         .build()
         .map_err(|err| format!("Failed to initialize HTTP client: {}", err))?;
 
@@ -126,7 +129,20 @@ pub async fn check_app_update(app: AppHandle) -> Result<UpdateCheckResult, Strin
         .await
         .map_err(|err| format!("Failed to parse GitHub Releases payload: {}", err))?;
 
-    Ok(build_update_check_result(&current_version, releases))
+    let mut result = build_update_check_result(&current_version, releases);
+    result.seamless_updater_ready = is_native_updater_configured(&app);
+    Ok(result)
+}
+
+pub(crate) fn is_native_updater_configured(app: &AppHandle) -> bool {
+    app.config()
+        .plugins
+        .0
+        .get("updater")
+        .and_then(|cfg| cfg.get("pubkey"))
+        .and_then(|v| v.as_str())
+        .map(|s| !s.trim().is_empty())
+        .unwrap_or(false)
 }
 
 fn build_update_check_result(
@@ -157,6 +173,7 @@ fn build_update_check_result(
             releases: Vec::new(),
             sha256_sums_url: None,
             can_auto_install: false,
+            seamless_updater_ready: false,
         };
     };
 
@@ -201,6 +218,94 @@ fn build_update_check_result(
         releases: newer_releases,
         sha256_sums_url,
         can_auto_install,
+        seamless_updater_ready: false,
+    }
+}
+
+async fn try_native_tauri_updater(
+    app: &AppHandle,
+    proxy_policy: &UpdateProxyPolicy,
+) -> Option<Result<InstallUpdateOutcome, String>> {
+    if !is_native_updater_configured(app) {
+        return None;
+    }
+
+    let mut builder = app.updater_builder();
+    match proxy_policy {
+        UpdateProxyPolicy::Direct => {
+            builder = builder.no_proxy();
+        }
+        UpdateProxyPolicy::Custom(raw_url) => {
+            if let Ok(parsed) = tauri::Url::parse(raw_url) {
+                builder = builder.proxy(parsed);
+            }
+        }
+        UpdateProxyPolicy::SystemAuto => {}
+    }
+
+    let updater = match builder.build() {
+        Ok(u) => u,
+        Err(_) => return None,
+    };
+
+    let update = match updater.check().await {
+        Ok(Some(u)) => u,
+        Ok(None) => return None,
+        Err(_) => return None,
+    };
+
+    emit_progress(app, "downloading", 0, None, Some(0), None);
+    let app_chunk = app.clone();
+    let app_finish = app.clone();
+    let mut downloaded: u64 = 0;
+    let mut last_emit = Instant::now();
+    let mut last_percent: Option<u8> = Some(0);
+
+    let install_res = update
+        .download_and_install(
+            move |chunk_len, content_len| {
+                downloaded = downloaded.saturating_add(chunk_len as u64);
+                let percent = content_len.and_then(|total| {
+                    downloaded
+                        .saturating_mul(100)
+                        .checked_div(total)
+                        .map(|p| p.min(100) as u8)
+                });
+                if last_emit.elapsed() >= Duration::from_millis(80) || percent != last_percent {
+                    emit_progress(&app_chunk, "downloading", downloaded, content_len, percent, None);
+                    last_emit = Instant::now();
+                    last_percent = percent;
+                }
+            },
+            move || {
+                emit_progress(&app_finish, "installing", 0, None, Some(100), None);
+                crate::mark_quitting();
+                if let Some(state) = app_finish.try_state::<crate::DaemonProcessState>() {
+                    state.stop();
+                }
+            },
+        )
+        .await;
+
+    match install_res {
+        Ok(()) => {
+            let app_restart = app.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(350));
+                app_restart.restart();
+            });
+            Some(Ok(InstallUpdateOutcome {
+                action: "restarting".to_string(),
+                file_path: "tauri-updater".to_string(),
+                sha256: String::new(),
+                verified: true,
+            }))
+        }
+        Err(err) => {
+            #[cfg(target_os = "windows")]
+            crate::clear_quitting();
+            Some(Err(format!("Seamless update install failed: {}", err)))
+        }
     }
 }
 
@@ -211,6 +316,14 @@ pub async fn download_and_install_update(
     version: String,
     sha256_sums_url: Option<String>,
 ) -> Result<InstallUpdateOutcome, String> {
+    let proxy_policy = proxy_config::resolve_update_proxy_policy();
+    if let Some(native_outcome) = try_native_tauri_updater(&app, &proxy_policy).await {
+        if native_outcome.is_ok() {
+            return native_outcome;
+        }
+        // If signed native updater fails (e.g. latest.json not yet propagated), fall through to SHA-256 installer fallback
+    }
+
     let trimmed_url = download_url.trim();
     if !is_allowed_release_download_url(trimmed_url) {
         return Err(
@@ -246,10 +359,11 @@ pub async fn download_and_install_update(
     let current_version = app.package_info().version.to_string();
     let user_agent = format!("AI4J-Studio/{}", current_version);
 
-    let client = reqwest::Client::builder()
+    let client_builder = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(15))
         .timeout(Duration::from_secs(600))
-        .user_agent(&user_agent)
+        .user_agent(&user_agent);
+    let client = proxy_config::apply_to_reqwest_builder(client_builder, &proxy_policy)?
         .build()
         .map_err(|err| format!("Failed to initialize download HTTP client: {}", err))?;
 
@@ -331,9 +445,10 @@ pub async fn download_and_install_update(
     let mut verified = false;
 
     if let Some(sums_url) = trimmed_sums_url {
-        let sums_client = reqwest::Client::builder()
+        let sums_builder = reqwest::Client::builder()
             .timeout(Duration::from_secs(15))
-            .user_agent(&user_agent)
+            .user_agent(&user_agent);
+        let sums_client = proxy_config::apply_to_reqwest_builder(sums_builder, &proxy_policy)?
             .build()
             .map_err(|err| format!("Failed to initialize checksum HTTP client: {}", err))?;
 
