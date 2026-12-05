@@ -33,7 +33,7 @@ const DIST_INDEX = path.join(DESKTOP_DIR, "dist", "index.html")
 const CASES_DIR = path.join(REPO_ROOT, "e2e", "da", "cases")
 const SERVER_SCRIPT = path.join(REPO_ROOT, "e2e", "da", "server", "center-e2e-server.mjs")
 
-function parseArgs(argv) {
+export function parseArgs(argv) {
   const opts = {
     skipBuild: false,
     failureArtifactDir: "",
@@ -170,7 +170,15 @@ async function waitForHttpReady(url, timeoutMs = 15000) {
   throw new Error(`Timed out waiting for ${url} (${lastError})`)
 }
 
-async function startLocalCenterServer({ dbPath, tenantId, loginUser, loginPassword }) {
+export async function startLocalCenterServer({
+  dbPath,
+  tenantId,
+  loginUser,
+  loginPassword,
+  serverScript = SERVER_SCRIPT,
+  readyTimeoutMs = 15000,
+  readyPath = "/api/auth/methods",
+}) {
   const bunBin = resolveBunBinary()
   let runtimeBin = null
   if (bunBin) {
@@ -184,7 +192,7 @@ async function startLocalCenterServer({ dbPath, tenantId, loginUser, loginPasswo
   }
 
   console.log(`[da-e2e] Starting SQLite Harness Center E2E server via ${path.basename(runtimeBin)}...`)
-  const child = spawn(runtimeBin, [SERVER_SCRIPT], {
+  const child = spawn(runtimeBin, [serverScript], {
     cwd: REPO_ROOT,
     env: {
       ...process.env,
@@ -199,63 +207,92 @@ async function startLocalCenterServer({ dbPath, tenantId, loginUser, loginPasswo
     stdio: ["ignore", "pipe", "pipe"],
   })
 
-  const readyInfo = await new Promise((resolve, reject) => {
-    let stdoutBuf = ""
-    let stderrBuf = ""
-    const timer = setTimeout(() => {
-      reject(new Error(`Timed out waiting for center-e2e-server ready line.\nstderr:\n${stderrBuf}`))
-    }, 15000)
-
-    child.stdout.setEncoding("utf8")
-    child.stdout.on("data", (chunk) => {
-      stdoutBuf += chunk
-      const lines = stdoutBuf.split(/\r?\n/)
-      stdoutBuf = lines.pop() || ""
-      for (const line of lines) {
-        const trimmed = line.trim()
-        if (!trimmed.startsWith("{")) continue
-        try {
-          const parsed = JSON.parse(trimmed)
-          if (parsed.ready && parsed.url) {
-            clearTimeout(timer)
-            resolve(parsed)
-            return
-          }
-        } catch {
-          // ignore non-JSON stdout
-        }
+  try {
+    const readyInfo = await new Promise((resolve, reject) => {
+      let settled = false
+      let stdoutBuf = ""
+      let stderrBuf = ""
+      const finishResolve = (value) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        resolve(value)
       }
+      const finishReject = (err) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        reject(err)
+      }
+      const timer = setTimeout(() => {
+        finishReject(new Error(`Timed out waiting for center-e2e-server ready line.\nstderr:\n${stderrBuf}`))
+      }, readyTimeoutMs)
+
+      child.on("error", (err) => {
+        finishReject(new Error(`Failed to spawn center-e2e-server: ${err.message}`))
+      })
+
+      child.stdout.setEncoding("utf8")
+      child.stdout.on("data", (chunk) => {
+        stdoutBuf += chunk
+        const lines = stdoutBuf.split(/\r?\n/)
+        stdoutBuf = lines.pop() || ""
+        for (const line of lines) {
+          const trimmed = line.trim()
+          if (!trimmed.startsWith("{")) continue
+          try {
+            const parsed = JSON.parse(trimmed)
+            if (parsed.ready && parsed.url) {
+              finishResolve(parsed)
+              return
+            }
+          } catch {
+            // ignore non-JSON stdout
+          }
+        }
+      })
+
+      child.stderr.setEncoding("utf8")
+      child.stderr.on("data", (chunk) => {
+        stderrBuf += chunk
+      })
+
+      child.on("exit", (code, signal) => {
+        finishReject(
+          new Error(`center-e2e-server exited prematurely (code=${code}, signal=${signal}).\nstderr:\n${stderrBuf}`),
+        )
+      })
     })
 
-    child.stderr.setEncoding("utf8")
-    child.stderr.on("data", (chunk) => {
-      stderrBuf += chunk
-    })
-
-    child.on("exit", (code, signal) => {
-      clearTimeout(timer)
-      reject(new Error(`center-e2e-server exited prematurely (code=${code}, signal=${signal}).\nstderr:\n${stderrBuf}`))
-    })
-  })
-
-  await waitForHttpReady(`${readyInfo.url}/api/auth/methods`, 15000)
-  return { child, ...readyInfo }
+    await waitForHttpReady(`${readyInfo.url}${readyPath}`, readyTimeoutMs)
+    return { child, ...readyInfo }
+  } catch (err) {
+    await stopChildProcess(child)
+    throw err
+  }
 }
 
-async function stopChildProcess(child) {
-  if (!child || child.exitCode !== null || child.killed) {
+export async function stopChildProcess(child) {
+  if (!child || child.exitCode !== null || child.signalCode !== null) {
     return
   }
   await new Promise((resolve) => {
-    const done = () => resolve()
-    child.once("exit", done)
+    let settled = false
+    const finish = () => {
+      if (settled) return
+      settled = true
+      clearTimeout(forceTimer)
+      resolve()
+    }
+    child.once("exit", finish)
+    child.once("close", finish)
     try {
       child.kill("SIGTERM")
     } catch {
       // ignore
     }
-    setTimeout(() => {
-      if (child.exitCode === null) {
+    const forceTimer = setTimeout(() => {
+      if (child.exitCode === null && child.signalCode === null) {
         if (process.platform === "win32" && child.pid) {
           spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" })
         } else {
@@ -266,8 +303,9 @@ async function stopChildProcess(child) {
           }
         }
       }
-      resolve()
-    }, 2500).unref()
+      finish()
+    }, 2500)
+    forceTimer.unref()
   })
 }
 
@@ -282,6 +320,127 @@ function copyDirRecursive(src, dst) {
     } else {
       fs.copyFileSync(from, to)
     }
+  }
+}
+
+function summarizeParsedReport(parsedReport, exitCode, wallMs) {
+  const cases = Array.isArray(parsedReport?.cases) ? parsedReport.cases : []
+  const totalSteps = cases.reduce((sum, c) => sum + (Array.isArray(c.steps) ? c.steps.length : 0), 0)
+  const casesPassed = cases.filter((c) => c.passed === true || c.status === "passed").length
+  return {
+    exitCode,
+    wallMs,
+    casesTotal: cases.length,
+    casesPassed,
+    totalSteps,
+    cases: cases.map((c) => {
+      const failedStep = Array.isArray(c.steps)
+        ? c.steps.find((s) => s.status && s.status !== "passed" && s.status !== "skipped")
+        : null
+      return {
+        name: c.name,
+        file: c.file || c.case_file,
+        passed: c.passed ?? c.status === "passed",
+        durationMs: c.duration_ms,
+        steps: Array.isArray(c.steps) ? c.steps.length : 0,
+        error: c.error || null,
+        failedStep: failedStep
+          ? {
+              index: failedStep.index,
+              kind: failedStep.kind || failedStep.step,
+              status: failedStep.status,
+              error: failedStep.error || null,
+              assertions: failedStep.assertions || null,
+            }
+          : null,
+      }
+    }),
+  }
+}
+
+function runDaSuitePass({
+  daBin,
+  casesPath,
+  baseUrl,
+  dbUrl,
+  tenantId,
+  recordDir,
+  bundleDir,
+  daEnv,
+  runLint,
+  forwardRepeat = 1,
+  failureArtifactDir = "",
+  label = "",
+}) {
+  const prefix = label ? `[da-e2e] [${label}]` : "[da-e2e]"
+  const commonVars = [
+    "--var", `base=${baseUrl}`,
+    "--var", `db_url=${dbUrl}`,
+    "--var", `tenant_id=${tenantId}`,
+  ]
+
+  if (runLint) {
+    console.log(`${prefix} Running da lint on ${path.relative(REPO_ROOT, casesPath)}...`)
+    const lintRes = runSyncChecked(daBin, ["lint", casesPath, ...commonVars], { env: daEnv })
+    if (lintRes.stdout) process.stdout.write(lintRes.stdout)
+    if (lintRes.stderr) process.stderr.write(lintRes.stderr)
+    if (lintRes.status !== 0) {
+      const lintCode = lintRes.status || 3
+      const err = new Error(`da lint failed with exit code ${lintCode}`)
+      err.exitCode = lintCode
+      throw err
+    }
+  }
+
+  const runArgs = [
+    "run",
+    casesPath,
+    "--output", "json",
+    "--record", recordDir,
+    "--bundle-dir", bundleDir,
+    "--trace-steps",
+    ...commonVars,
+  ]
+  if (forwardRepeat > 1) {
+    runArgs.push("--repeat", String(forwardRepeat))
+  }
+
+  console.log(`${prefix} Running da cross-layer suite...`)
+  const startedAt = Date.now()
+  const runRes = runSyncChecked(daBin, runArgs, { env: daEnv })
+  const wallMs = Date.now() - startedAt
+  const exitCode = runRes.status ?? 1
+
+  let parsedReport = null
+  if (runRes.stdout && runRes.stdout.trim()) {
+    try {
+      parsedReport = JSON.parse(runRes.stdout)
+    } catch {
+      process.stdout.write(runRes.stdout)
+    }
+  }
+  if (runRes.stderr && runRes.stderr.trim()) {
+    process.stderr.write(runRes.stderr)
+  }
+
+  if (exitCode !== 0 && failureArtifactDir) {
+    fs.mkdirSync(failureArtifactDir, { recursive: true })
+    const htmlPath = path.join(failureArtifactDir, "report.html")
+    if (fs.existsSync(recordDir)) {
+      runSyncChecked(daBin, ["report", recordDir, "-o", htmlPath], { env: daEnv })
+      copyDirRecursive(recordDir, path.join(failureArtifactDir, "evidence"))
+    }
+    if (fs.existsSync(bundleDir)) {
+      copyDirRecursive(bundleDir, path.join(failureArtifactDir, "failures"))
+    }
+    console.log(`${prefix} Exported failure artifacts & HTML report to ${failureArtifactDir}`)
+  }
+
+  return {
+    exitCode,
+    wallMs,
+    parsedReport,
+    summary: parsedReport ? summarizeParsedReport(parsedReport, exitCode, wallMs) : null,
   }
 }
 
@@ -314,144 +473,154 @@ async function main() {
   }
 
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "ai4j-da-e2e-"))
-  const recordDir = path.join(tmpRoot, "evidence")
-  const bundleDir = path.join(tmpRoot, "bundles")
-  const dbPath = path.join(tmpRoot, "center-e2e.sqlite")
-
-  let serverHandle = null
   let exitCode = 1
 
   try {
-    let baseUrl = (process.env.AI4J_DA_CENTER_URL || "").trim().replace(/\/+$/, "")
-    let dbUrl = (process.env.AI4J_DA_DB_URL || "").trim()
+    const externalBaseUrl = (process.env.AI4J_DA_CENTER_URL || "").trim().replace(/\/+$/, "")
+    const externalDbUrl = (process.env.AI4J_DA_DB_URL || "").trim()
 
-    if (baseUrl) {
-      if (!dbUrl) {
+    if (externalBaseUrl) {
+      if (!externalDbUrl) {
         throw new Error("AI4J_DA_DB_URL must be provided whenever AI4J_DA_CENTER_URL is set.")
       }
-      console.log(`[da-e2e] Using external Center target: ${baseUrl}`)
-      await waitForHttpReady(`${baseUrl}/api/auth/methods`, 15000)
+      console.log(`[da-e2e] Using external Center target: ${externalBaseUrl}`)
+      if (opts.repeat > 1) {
+        console.log(
+          `[da-e2e] External Center target does not support per-iteration local DB reset; forwarding --repeat ${opts.repeat} directly to da run.`,
+        )
+      }
+      await waitForHttpReady(`${externalBaseUrl}/api/auth/methods`, 15000)
+
+      const pass = runDaSuitePass({
+        daBin,
+        casesPath: opts.casesPath,
+        baseUrl: externalBaseUrl,
+        dbUrl: externalDbUrl,
+        tenantId,
+        recordDir: path.join(tmpRoot, "evidence"),
+        bundleDir: path.join(tmpRoot, "bundles"),
+        daEnv,
+        runLint: true,
+        forwardRepeat: opts.repeat,
+        failureArtifactDir: opts.failureArtifactDir,
+      })
+      exitCode = pass.exitCode
+      if (pass.summary) {
+        console.log(JSON.stringify({ daVersion, repeat: opts.repeat, ...pass.summary }, null, 2))
+      } else {
+        console.log(`[da-e2e] da run finished with exitCode=${exitCode} in ${pass.wallMs}ms`)
+      }
     } else {
       ensureDesktopDist(opts.skipBuild)
-      serverHandle = await startLocalCenterServer({
-        dbPath,
-        tenantId,
-        loginUser,
-        loginPassword,
-      })
-      baseUrl = serverHandle.url
-      dbUrl = serverHandle.dbUrl
-      console.log(`[da-e2e] Local Center E2E server ready at ${baseUrl} (db=${dbUrl})`)
-    }
 
-    const commonVars = [
-      "--var", `base=${baseUrl}`,
-      "--var", `db_url=${dbUrl}`,
-      "--var", `tenant_id=${tenantId}`,
-    ]
+      const iterationSummaries = []
+      let totalWallMs = 0
+      exitCode = 0
 
-    // 2. Lint before run
-    console.log(`[da-e2e] Running da lint on ${path.relative(REPO_ROOT, opts.casesPath)}...`)
-    const lintRes = runSyncChecked(daBin, ["lint", opts.casesPath, ...commonVars], { env: daEnv })
-    if (lintRes.stdout) process.stdout.write(lintRes.stdout)
-    if (lintRes.stderr) process.stderr.write(lintRes.stderr)
-    if (lintRes.status !== 0) {
-      exitCode = lintRes.status || 3
-      throw new Error(`da lint failed with exit code ${exitCode}`)
-    }
+      for (let iter = 1; iter <= opts.repeat; iter++) {
+        const iterLabel = opts.repeat > 1 ? `iter ${iter}/${opts.repeat}` : ""
+        const iterRoot = path.join(tmpRoot, `iter-${iter}`)
+        const iterDbPath = path.join(iterRoot, "center-e2e.sqlite")
+        const iterRecordDir = path.join(iterRoot, "evidence")
+        const iterBundleDir = path.join(iterRoot, "bundles")
+        const iterFailureDir = opts.failureArtifactDir
+          ? opts.repeat > 1
+            ? path.join(opts.failureArtifactDir, `iter-${iter}`)
+            : opts.failureArtifactDir
+          : ""
 
-    // 3. Execute cross-layer cases with JSON output + full recorded trace into tmpRoot
-    const runArgs = [
-      "run",
-      opts.casesPath,
-      "--output", "json",
-      "--record", recordDir,
-      "--bundle-dir", bundleDir,
-      "--trace-steps",
-      ...commonVars,
-    ]
-    if (opts.repeat > 1) {
-      runArgs.push("--repeat", String(opts.repeat))
-    }
+        let serverHandle = null
+        try {
+          serverHandle = await startLocalCenterServer({
+            dbPath: iterDbPath,
+            tenantId,
+            loginUser,
+            loginPassword,
+          })
+          const prefix = iterLabel ? `[da-e2e] [${iterLabel}]` : "[da-e2e]"
+          console.log(`${prefix} Local Center E2E server ready at ${serverHandle.url} (db=${serverHandle.dbUrl})`)
 
-    console.log(`[da-e2e] Running da cross-layer suite...`)
-    const startedAt = Date.now()
-    const runRes = runSyncChecked(daBin, runArgs, { env: daEnv })
-    const wallMs = Date.now() - startedAt
-    exitCode = runRes.status ?? 1
-
-    let parsedReport = null
-    if (runRes.stdout && runRes.stdout.trim()) {
-      try {
-        parsedReport = JSON.parse(runRes.stdout)
-      } catch {
-        process.stdout.write(runRes.stdout)
-      }
-    }
-    if (runRes.stderr && runRes.stderr.trim()) {
-      process.stderr.write(runRes.stderr)
-    }
-
-    if (parsedReport) {
-      const cases = Array.isArray(parsedReport.cases) ? parsedReport.cases : []
-      const totalSteps = cases.reduce((sum, c) => sum + (Array.isArray(c.steps) ? c.steps.length : 0), 0)
-      const passedCases = cases.filter((c) => c.passed === true || c.status === "passed").length
-      console.log(
-        JSON.stringify(
-          {
-            daVersion,
-            exitCode,
-            wallMs,
-            casesTotal: cases.length,
-            casesPassed: passedCases,
-            totalSteps,
-            cases: cases.map((c) => {
-              const failedStep = Array.isArray(c.steps)
-                ? c.steps.find((s) => s.status && s.status !== "passed" && s.status !== "skipped")
-                : null
-              return {
-                name: c.name,
-                file: c.file || c.case_file,
-                passed: c.passed ?? c.status === "passed",
-                durationMs: c.duration_ms,
-                steps: Array.isArray(c.steps) ? c.steps.length : 0,
-                error: c.error || null,
-                failedStep: failedStep
-                  ? {
-                      index: failedStep.index,
-                      kind: failedStep.kind || failedStep.step,
-                      status: failedStep.status,
-                      error: failedStep.error || null,
-                      assertions: failedStep.assertions || null,
-                    }
-                  : null,
-              }
+          const pass = runDaSuitePass({
+            daBin,
+            casesPath: opts.casesPath,
+            baseUrl: serverHandle.url,
+            dbUrl: serverHandle.dbUrl,
+            tenantId,
+            recordDir: iterRecordDir,
+            bundleDir: iterBundleDir,
+            daEnv,
+            runLint: iter === 1,
+            forwardRepeat: 1,
+            failureArtifactDir: iterFailureDir,
+            label: iterLabel,
+          })
+          totalWallMs += pass.wallMs
+          exitCode = pass.exitCode
+          iterationSummaries.push({
+            iteration: iter,
+            ...(pass.summary || {
+              exitCode: pass.exitCode,
+              wallMs: pass.wallMs,
+              casesTotal: 0,
+              casesPassed: 0,
+              totalSteps: 0,
+              cases: [],
             }),
-          },
-          null,
-          2,
-        ),
-      )
-    } else {
-      console.log(`[da-e2e] da run finished with exitCode=${exitCode} in ${wallMs}ms`)
-    }
+          })
+          if (exitCode !== 0) {
+            break
+          }
+        } finally {
+          if (serverHandle?.child) {
+            await stopChildProcess(serverHandle.child)
+          }
+        }
+      }
 
-    if (exitCode !== 0 && opts.failureArtifactDir) {
-      fs.mkdirSync(opts.failureArtifactDir, { recursive: true })
-      const htmlPath = path.join(opts.failureArtifactDir, "report.html")
-      if (fs.existsSync(recordDir)) {
-        runSyncChecked(daBin, ["report", recordDir, "-o", htmlPath], { env: daEnv })
-        copyDirRecursive(recordDir, path.join(opts.failureArtifactDir, "evidence"))
+      if (opts.repeat === 1 && iterationSummaries.length === 1) {
+        const only = iterationSummaries[0]
+        console.log(
+          JSON.stringify(
+            {
+              daVersion,
+              repeat: 1,
+              exitCode: only.exitCode,
+              wallMs: only.wallMs,
+              casesTotal: only.casesTotal,
+              casesPassed: only.casesPassed,
+              totalSteps: only.totalSteps,
+              cases: only.cases,
+            },
+            null,
+            2,
+          ),
+        )
+      } else {
+        const iterationsPassed = iterationSummaries.filter((it) => it.exitCode === 0).length
+        const casesTotal = iterationSummaries.reduce((sum, it) => sum + it.casesTotal, 0)
+        const casesPassed = iterationSummaries.reduce((sum, it) => sum + it.casesPassed, 0)
+        const totalSteps = iterationSummaries.reduce((sum, it) => sum + it.totalSteps, 0)
+        console.log(
+          JSON.stringify(
+            {
+              daVersion,
+              repeat: opts.repeat,
+              iterationsCompleted: iterationSummaries.length,
+              iterationsPassed,
+              exitCode,
+              wallMs: totalWallMs,
+              casesTotal,
+              casesPassed,
+              totalSteps,
+              iterations: iterationSummaries,
+            },
+            null,
+            2,
+          ),
+        )
       }
-      if (fs.existsSync(bundleDir)) {
-        copyDirRecursive(bundleDir, path.join(opts.failureArtifactDir, "failures"))
-      }
-      console.log(`[da-e2e] Exported failure artifacts & HTML report to ${opts.failureArtifactDir}`)
     }
   } finally {
-    if (serverHandle?.child) {
-      await stopChildProcess(serverHandle.child)
-    }
     try {
       fs.rmSync(tmpRoot, { recursive: true, force: true })
     } catch {
@@ -462,7 +631,12 @@ async function main() {
   process.exit(exitCode)
 }
 
-main().catch((err) => {
-  console.error(`[da-e2e] ERROR: ${err instanceof Error ? err.message : String(err)}`)
-  process.exit(1)
-})
+const isDirectExecution =
+  process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))
+
+if (isDirectExecution) {
+  main().catch((err) => {
+    console.error(`[da-e2e] ERROR: ${err instanceof Error ? err.message : String(err)}`)
+    process.exit(typeof err?.exitCode === "number" ? err.exitCode : 1)
+  })
+}

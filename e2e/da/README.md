@@ -45,7 +45,7 @@ What `scripts/run-da-e2e.mjs` does automatically:
 Optional flags:
 - `--skip-build`: reuse existing `ai4j-desktop/dist` without invoking Bun.
 - `--failure-artifact-dir <dir>`: on failure only, renders `da report` HTML and copies failure bundles into `<dir>` (used by `.github/workflows/studio-ci.yml`).
-- `--repeat <N>`: run each case `N` times to verify zero flakiness (`da run --repeat`).
+- `--repeat <N>`: in default local mode, runs `N` isolated iterations—each with a freshly seeded temporary SQLite database and ephemeral Center server—to verify zero flakiness without cross-iteration state mutations. When targeting an external `AI4J_DA_CENTER_URL`, `--repeat <N>` is forwarded directly to `da run` (the external database must be idempotent or reset externally).
 
 ## Running Against a Live Spring Boot + PostgreSQL Harness Center
 

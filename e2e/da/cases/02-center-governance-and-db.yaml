@@ -182,9 +182,9 @@ steps:
           equals: 1
     expect:
       - path: $.rows[0].status
-        equals: "RECORDED"
+        equals: "PENDING"
 
-  # 6. Cross-layer Live SSE Push: create task via HTTP API -> assert live browser render without refresh + DB row
+  # 6. Cross-layer Live SSE Push: create task via HTTP API -> assert live browser EventSource update without refresh + REST/DB parity
   - http.request:
       method: POST
       url: ${base}/api/harness/tasks
@@ -212,22 +212,17 @@ steps:
         contains: "Live SSE Pushed Task"
   - http.request:
       method: GET
-      url: ${base}/api/harness/events/stream
-      query:
-        afterSeq: "1"
-        once: "true"
+      url: ${base}/api/harness/agenda
       headers:
         Authorization: "Bearer ${api_token}"
         X-Ai4j-Tenant-Id: ${tenant_id}
     expect:
       - path: $.status
         equals: 200
-      - path: $.body
-        contains: "task.completed"
-      - path: $.body
-        contains: "escalation.answered"
-      - path: $.body
-        contains: "task.created"
+      - path: $.body.answeredPendingFollowUp[0].escalationId
+        equals: "esc-e2e-001"
+      - path: $.body.answeredPendingFollowUp[0].status
+        equals: "ANSWERED"
   - db.query:
       url: ${db_url}
       sql: SELECT entity_id, status FROM ai4j_harness_entities WHERE tenant_id = '${tenant_id}' AND entity_type = 'TASK' AND entity_id = 'task-e2e-sse-live'
@@ -238,11 +233,19 @@ steps:
         equals: "ACTIVE"
   - db.query:
       url: ${db_url}
-      sql: SELECT COUNT(*) AS event_count FROM ai4j_harness_events WHERE tenant_id = '${tenant_id}' AND event_type IN ('task.completed', 'escalation.answered', 'execution.steered', 'task.created')
+      sql: SELECT event_type, entity_id FROM ai4j_harness_events WHERE tenant_id = '${tenant_id}' AND entity_id = 'task-e2e-sse-live' AND event_type = 'task.created'
     expect:
       - path: $.row_count
         equals: 1
-      - path: $.rows[0].event_count
+      - path: $.rows[0].event_type
+        equals: "task.created"
+  - db.query:
+      url: ${db_url}
+      sql: SELECT COUNT(DISTINCT event_type) AS event_type_count FROM ai4j_harness_events WHERE tenant_id = '${tenant_id}' AND event_type IN ('task.completed', 'escalation.answered', 'steer.injected', 'task.created')
+    expect:
+      - path: $.row_count
+        equals: 1
+      - path: $.rows[0].event_type_count
         equals: 4
 
   # 7. UI Governance Action 4: Approve pending edge node edge-canary-02 -> verify DB node status = ACTIVE

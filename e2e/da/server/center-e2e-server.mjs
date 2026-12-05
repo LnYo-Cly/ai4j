@@ -482,8 +482,10 @@ function readJsonBody(req) {
 
 function serveStatic(res, reqPath) {
   const cleanRel = reqPath === "/" ? "index.html" : reqPath.replace(/^\/+/, "")
-  const safePath = path.resolve(DIST_DIR, cleanRel)
-  if (!safePath.startsWith(path.resolve(DIST_DIR))) {
+  const resolvedDist = path.resolve(DIST_DIR)
+  const safePath = path.resolve(resolvedDist, cleanRel)
+  const relPath = path.relative(resolvedDist, safePath)
+  if (relPath.startsWith("..") || path.isAbsolute(relPath)) {
     res.writeHead(403)
     res.end("Forbidden")
     return
@@ -1018,16 +1020,22 @@ async function main() {
       // ---- Harness Center Control Plane Routes ----
       const subPath = normalizeCenterPath(pathname)
       if (subPath !== null) {
-        // SSE Stream
+        // SSE Stream (strictly aligned with HarnessCenterController.streamEvents & HarnessCenterSseHub)
         if (method === "GET" && subPath === "/events/stream") {
           const auth = requireSession(req, res, urlObj)
           if (!auth) return
           const lastEventHeader = req.headers["last-event-id"]
+          const afterSeqParam = urlObj.searchParams.get("afterSeq")
+          const hasAfterSeq =
+            (afterSeqParam !== null && afterSeqParam.trim() !== "") ||
+            (typeof lastEventHeader === "string" && lastEventHeader.trim() !== "")
           const afterSeq = Math.max(
-            Number(urlObj.searchParams.get("afterSeq") || "0") || 0,
+            0,
+            Number(afterSeqParam || "0") || 0,
             Number(lastEventHeader || "0") || 0,
           )
-          const once = urlObj.searchParams.get("once") === "true" || urlObj.searchParams.get("once") === "1"
+          const rawLimit = Number(urlObj.searchParams.get("limit") || "100")
+          const catchUpLimit = Math.max(1, Math.min(200, Number.isFinite(rawLimit) ? rawLimit : 100))
 
           res.writeHead(200, {
             "Content-Type": "text/event-stream; charset=utf-8",
@@ -1035,36 +1043,36 @@ async function main() {
             Connection: "keep-alive",
           })
 
-          const hello = {
-            tenantId: auth.session.principal.tenantId,
-            eventType: "connected",
-            timestampEpochMs: Date.now(),
-          }
-          res.write(`event: connected\ndata: ${JSON.stringify(hello)}\n\n`)
+          const backlog = hasAfterSeq
+            ? db
+                .prepare("SELECT * FROM ai4j_harness_events WHERE tenant_id = ? AND harness_id = ? AND seq > ? ORDER BY seq ASC LIMIT ?")
+                .all(TENANT_ID, HARNESS_ID, afterSeq, catchUpLimit)
+            : []
 
-          const backlog = db
-            .prepare("SELECT * FROM ai4j_harness_events WHERE tenant_id = ? AND harness_id = ? AND seq > ? ORDER BY seq ASC LIMIT 50")
-            .all(TENANT_ID, HARNESS_ID, afterSeq)
-          for (const ev of backlog) {
-            const frame = {
-              tenantId: ev.tenant_id,
-              seq: Number(ev.seq),
-              eventId: ev.event_id,
-              entityType: ev.entity_type,
-              entityId: ev.entity_id,
-              eventType: ev.event_type,
-              entityVersion: Number(ev.entity_version),
-              writerEpoch: Number(ev.writer_epoch),
-              actor: ev.actor,
-              timestampEpochMs: Number(ev.timestamp_epoch_ms),
-              payload: JSON.parse(ev.payload_json),
+          if (backlog.length > 0) {
+            for (const ev of backlog) {
+              const frame = {
+                tenantId: ev.tenant_id,
+                seq: Number(ev.seq),
+                eventId: ev.event_id,
+                entityType: ev.entity_type,
+                entityId: ev.entity_id,
+                eventType: ev.event_type,
+                entityVersion: Number(ev.entity_version),
+                writerEpoch: Number(ev.writer_epoch),
+                actor: ev.actor,
+                timestampEpochMs: Number(ev.timestamp_epoch_ms),
+                payload: JSON.parse(ev.payload_json),
+              }
+              res.write(`id: ${frame.seq}\nevent: ${frame.eventType}\ndata: ${JSON.stringify(frame)}\n\n`)
             }
-            res.write(`id: ${frame.seq}\nevent: ${frame.eventType}\ndata: ${JSON.stringify(frame)}\n\n`)
-          }
-
-          if (once) {
-            res.end()
-            return
+          } else {
+            const hello = {
+              tenantId: auth.session.principal.tenantId,
+              eventType: "connected",
+              timestampEpochMs: Date.now(),
+            }
+            res.write(`event: connected\ndata: ${JSON.stringify(hello)}\n\n`)
           }
 
           const sub = { tenantId: auth.session.principal.tenantId, res }
@@ -1614,7 +1622,7 @@ async function main() {
           return sendJson(res, 200, { escalation: answered })
         }
 
-        // Steer Execution
+        // Steer Execution (strictly aligned with ExecutionCoordinationService.steer & SteerStatus.PENDING)
         const steerMatch = subPath.match(/^\/executions\/([^/]+)\/steer$/)
         if (method === "POST" && steerMatch) {
           const executionId = decodeURIComponent(steerMatch[1])
@@ -1625,13 +1633,17 @@ async function main() {
           }
           const steerId = `steer_${executionId}_${crypto.randomBytes(3).toString("hex")}`
           const now = Date.now()
+          const expectedVersion = Number(body.expectedVersion ?? found.row.entity_version)
           const steer = {
             steerId,
+            scopeKey: found.data.scopeKey,
             executionId,
             taskId: body.expectedTaskId || found.data.taskId,
+            expectedTaskId: body.expectedTaskId || null,
+            expectedVersion,
             instructions: String(body.instructions || "").trim(),
             actorId: principal.principalId,
-            status: "RECORDED",
+            status: "PENDING",
             createdAtEpochMs: now,
           }
           upsertEntityRow({
@@ -1641,17 +1653,38 @@ async function main() {
             scopeKey: found.data.scopeKey,
             taskId: steer.taskId,
             executionId,
-            status: "RECORDED",
+            status: "PENDING",
             payload: steer,
           })
-          appendEvent({
+          const nextExecVer = Number(found.row.entity_version) + 1
+          const nextExec = {
+            ...found.data,
+            version: nextExecVer,
+            updatedAtEpochMs: now,
+          }
+          upsertEntityRow({
             entityType: "EXECUTION",
             entityId: executionId,
-            eventType: "execution.steered",
-            entityVersion: Number(found.row.entity_version) + 1,
+            entityVersion: nextExecVer,
+            scopeKey: nextExec.scopeKey,
+            taskId: nextExec.taskId,
+            executionId,
+            status: nextExec.status,
+            payload: nextExec,
+          })
+          appendEvent({
+            entityType: "STEER",
+            entityId: steerId,
+            eventType: "steer.injected",
+            entityVersion: 1,
             actor: principal.principalId,
             idempotencyKey: idemKey,
-            payload: steer,
+            payload: {
+              executionId,
+              taskId: steer.taskId,
+              expectedVersion,
+              instructions: steer.instructions,
+            },
           })
           return sendJson(res, 200, { steer })
         }
