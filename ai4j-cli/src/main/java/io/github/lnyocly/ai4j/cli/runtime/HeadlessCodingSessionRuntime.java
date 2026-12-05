@@ -41,17 +41,29 @@ public class HeadlessCodingSessionRuntime {
                                   String input,
                                   PromptControl control,
                                   HeadlessTurnObserver observer) throws Exception {
+        return runPrompt(session, input, input, null, control, observer);
+    }
+
+    public PromptResult runPrompt(ManagedCodingSession session,
+                                  String input,
+                                  String displayInput,
+                                  List<Map<String, Object>> attachments,
+                                  PromptControl control,
+                                  HeadlessTurnObserver observer) throws Exception {
         if (session == null || session.getSession() == null) {
             throw new IllegalArgumentException("managed session is required");
         }
         String turnId = newTurnId();
         PromptControl activeControl = control == null ? new PromptControl() : control;
         HeadlessTurnObserver effectiveObserver = observer == null ? new HeadlessTurnObserver.Adapter() : observer;
-
-        appendEvent(session, SessionEventType.USER_MESSAGE, turnId, null, clip(input, 200), payloadOf(
-                "input", clipPreserveNewlines(input, options != null && options.isVerbose() ? 4000 : 1200)
-        ));
-        effectiveObserver.onTurnStarted(session, turnId, input);
+        String storedInput = (displayInput != null && !displayInput.isEmpty()) ? displayInput : input;
+        Map<String, Object> userPayload = new LinkedHashMap<String, Object>();
+        userPayload.put("input", clipPreserveNewlines(storedInput, options != null && options.isVerbose() ? 4000 : 1200));
+        if (attachments != null && !attachments.isEmpty()) {
+            userPayload.put("attachments", attachments);
+        }
+        appendEvent(session, SessionEventType.USER_MESSAGE, turnId, null, clip(storedInput, 200), userPayload);
+        effectiveObserver.onTurnStarted(session, turnId, storedInput);
 
         HeadlessAgentListener listener = new HeadlessAgentListener(session, turnId, activeControl, effectiveObserver);
         try {

@@ -197,6 +197,108 @@ public class ApplyPatchToolExecutorTest {
         )));
     }
 
+    @Test
+    public void shouldMatchIndentedFileLinesWhenPatchOmitsLeadingIndentAndPreserveFileIndent() throws Exception {
+        Path workspaceRoot = temporaryFolder.newFolder("workspace-patch-indent-fuzzy").toPath();
+        WorkspaceContext workspaceContext = WorkspaceContext.builder()
+                .rootPath(workspaceRoot.toString())
+                .build();
+        ApplyPatchToolExecutor executor = new ApplyPatchToolExecutor(workspaceContext);
+
+        Path target = workspaceRoot.resolve("SCWindFlowLayer.ts");
+        String original = patch(
+                "class SCWindFlowLayer {",
+                "    render(gl: WebGL2RenderingContext) {",
+                "        for (let unit = 0; unit < 4; unit++) { gl.activeTexture(gl.TEXTURE0 + unit); }",
+                "        this.bindTexture(gl, this._particleStateTexture0, 1);",
+                "        this.bindTexture(gl, this._colorRampTexture, 2);",
+                "    }",
+                "    restore(gl: WebGL2RenderingContext) {",
+                "        for (let unit = 0; unit < 4; unit++) { gl.bindTexture(gl.TEXTURE_2D, state.textures[unit]); }",
+                "    }",
+                "}"
+        );
+        Files.write(target, original.getBytes(StandardCharsets.UTF_8));
+
+        // LLM drops leading indentation and puts hunks out of order
+        String result = executor.execute(call(patch(
+                "*** Begin Patch",
+                "*** Update File: SCWindFlowLayer.ts",
+                "@@",
+                "-for (let unit = 0; unit < 4; unit++) { gl.bindTexture(gl.TEXTURE_2D, state.textures[unit]); }",
+                "+for (let unit = 0; unit < 5; unit++) { gl.bindTexture(gl.TEXTURE_2D, state.textures[unit]); }",
+                "@@",
+                "-for (let unit = 0; unit < 4; unit++) { gl.activeTexture(gl.TEXTURE0 + unit); }",
+                "+for (let unit = 0; unit < 5; unit++) { gl.activeTexture(gl.TEXTURE0 + unit); }",
+                "@@",
+                "-this.bindTexture(gl, this._particleStateTexture0, 1);",
+                "-this.bindTexture(gl, this._colorRampTexture, 2);",
+                "+this.bindTexture(gl, this._particleStateTexture0, 1);",
+                "+this.bindTexture(gl, this._colorRampTexture, 4);",
+                "*** End Patch"
+        )));
+        ObjectNode node = CodingJson.parseObject(result);
+        assertEquals(1, CodingJson.getIntValue(node, "filesChanged"));
+        String updated = new String(Files.readAllBytes(target), StandardCharsets.UTF_8);
+        assertTrue(updated.contains("        for (let unit = 0; unit < 5; unit++) { gl.activeTexture(gl.TEXTURE0 + unit); }"));
+        assertTrue(updated.contains("        this.bindTexture(gl, this._colorRampTexture, 4);"));
+        assertTrue(updated.contains("        for (let unit = 0; unit < 5; unit++) { gl.bindTexture(gl.TEXTURE_2D, state.textures[unit]); }"));
+    }
+
+    @Test
+    public void shouldUseScopeHeaderAndFullHunkValidationAndReportActionableDiagnosticOnMiss() throws Exception {
+        Path workspaceRoot = temporaryFolder.newFolder("workspace-patch-scope-diag").toPath();
+        WorkspaceContext workspaceContext = WorkspaceContext.builder()
+                .rootPath(workspaceRoot.toString())
+                .build();
+        ApplyPatchToolExecutor executor = new ApplyPatchToolExecutor(workspaceContext);
+
+        Path target = workspaceRoot.resolve("service.ts");
+        String original = patch(
+                "function alpha() {",
+                "  const grid = load();",
+                "  return grid.a;",
+                "}",
+                "function beta() {",
+                "  const grid = load();",
+                "  return grid.b;",
+                "}"
+        );
+        Files.write(target, original.getBytes(StandardCharsets.UTF_8));
+
+        // Scope header directs patch to beta() even though alpha() also has `const grid = load();`
+        executor.execute(call(patch(
+                "*** Begin Patch",
+                "*** Update File: service.ts",
+                "@@ function beta() {",
+                "   const grid = load();  ",
+                "-  return grid.b;",
+                "+  return grid.b2;",
+                "*** End Patch"
+        )));
+        String updated = new String(Files.readAllBytes(target), StandardCharsets.UTF_8);
+        assertTrue(updated.contains("return grid.a;"));
+        assertTrue(updated.contains("return grid.b2;"));
+
+        // Negative control: genuinely nonexistent line returns hunk number and closest file line diagnostic
+        String errorMessage = null;
+        try {
+            executor.execute(call(patch(
+                    "*** Begin Patch",
+                    "*** Update File: service.ts",
+                    "@@",
+                    "-  return grid.nonexistentField;",
+                    "+  return grid.fixed;",
+                    "*** End Patch"
+            )));
+        } catch (IllegalArgumentException ex) {
+            errorMessage = ex.getMessage();
+        }
+        assertTrue(errorMessage != null && errorMessage.contains("hunk #1"));
+        assertTrue(errorMessage.contains("expected line:"));
+        assertTrue(errorMessage.contains("closest file line L"));
+    }
+
     private AgentToolCall call(String patch) {
         ObjectNode arguments = CodingJson.newObject();
         arguments.put("patch", patch);

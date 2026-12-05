@@ -5,8 +5,6 @@ import io.github.lnyocly.ai4j.vector.store.FilterEvaluator;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -17,9 +15,8 @@ public class Bm25Retriever implements Retriever {
     private final TextTokenizer tokenizer;
     private final double k1;
     private final double b;
-    private final Map<Integer, Map<String, Integer>> termFrequencies;
-    private final Map<String, Integer> documentFrequencies;
-    private final double averageDocumentLength;
+    private final List<Bm25FieldSupport.FieldDocument> fieldDocuments;
+    private final Bm25FieldSupport.CorpusStats corpusStats;
 
     public Bm25Retriever(List<RagHit> corpus) {
         this(corpus, new DefaultTextTokenizer(), 1.5d, 0.75d);
@@ -37,9 +34,8 @@ public class Bm25Retriever implements Retriever {
         this.tokenizer = new DefaultTextTokenizer();
         this.k1 = 1.5d;
         this.b = 0.75d;
-        this.termFrequencies = Collections.emptyMap();
-        this.documentFrequencies = Collections.emptyMap();
-        this.averageDocumentLength = 0.0d;
+        this.fieldDocuments = Collections.emptyList();
+        this.corpusStats = Bm25FieldSupport.CorpusStats.EMPTY;
     }
 
     /**
@@ -75,9 +71,8 @@ public class Bm25Retriever implements Retriever {
         this.tokenizer = tokenizer == null ? new DefaultTextTokenizer() : tokenizer;
         this.k1 = k1;
         this.b = b;
-        this.termFrequencies = new HashMap<Integer, Map<String, Integer>>();
-        this.documentFrequencies = new LinkedHashMap<String, Integer>();
-        this.averageDocumentLength = buildIndex();
+        this.fieldDocuments = buildIndex();
+        this.corpusStats = Bm25FieldSupport.buildCorpusStats(this.fieldDocuments);
     }
 
     @Override
@@ -142,51 +137,22 @@ public class Bm25Retriever implements Retriever {
         return "bm25";
     }
 
-    private double buildIndex() {
+    private List<Bm25FieldSupport.FieldDocument> buildIndex() {
         if (corpus.isEmpty()) {
-            return 0.0d;
+            return Collections.emptyList();
         }
-        int totalLength = 0;
+        List<Bm25FieldSupport.FieldDocument> docs = new ArrayList<Bm25FieldSupport.FieldDocument>(corpus.size());
         for (int i = 0; i < corpus.size(); i++) {
-            RagHit hit = corpus.get(i);
-            List<String> tokens = tokenizer.tokenize(hit == null ? null : hit.getContent());
-            totalLength += tokens.size();
-            Map<String, Integer> frequencies = new HashMap<String, Integer>();
-            for (String token : tokens) {
-                Integer count = frequencies.get(token);
-                frequencies.put(token, count == null ? 1 : count + 1);
-            }
-            termFrequencies.put(i, frequencies);
-            for (String token : frequencies.keySet()) {
-                Integer count = documentFrequencies.get(token);
-                documentFrequencies.put(token, count == null ? 1 : count + 1);
-            }
+            docs.add(Bm25FieldSupport.indexHit(corpus.get(i), tokenizer));
         }
-        return totalLength == 0 ? 0.0d : (double) totalLength / (double) corpus.size();
+        return docs;
     }
 
     private double scoreDocument(int index, List<String> terms) {
-        Map<String, Integer> frequencies = termFrequencies.get(index);
-        if (frequencies == null || frequencies.isEmpty()) {
+        if (index < 0 || index >= fieldDocuments.size()) {
             return 0.0d;
         }
-        int documentLength = 0;
-        for (Integer value : frequencies.values()) {
-            documentLength += value == null ? 0 : value;
-        }
-        double score = 0.0d;
-        for (String term : terms) {
-            Integer tf = frequencies.get(term);
-            Integer df = documentFrequencies.get(term);
-            if (tf == null || tf <= 0 || df == null || df <= 0) {
-                continue;
-            }
-            double idf = Math.log(1.0d + (corpus.size() - df + 0.5d) / (df + 0.5d));
-            double numerator = tf * (k1 + 1.0d);
-            double denominator = tf + k1 * (1.0d - b + b * documentLength / Math.max(1.0d, averageDocumentLength));
-            score += idf * (numerator / denominator);
-        }
-        return score;
+        return Bm25FieldSupport.score(fieldDocuments.get(index), terms, corpusStats, k1, b);
     }
 
     private RagHit copyWithScore(RagHit hit, float score) {

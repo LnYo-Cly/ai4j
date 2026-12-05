@@ -10,6 +10,7 @@ import {
   type InlineTokenKind,
 } from "@/components/ai/inlineTokenDom"
 import { useImeGuard } from "@/hooks/useImeGuard"
+import { isEnterKeyboardEvent } from "@/lib/imeGuard"
 import { matchHashKnowledgeTrigger } from "@/lib/knowledgeUtils"
 import { cn } from "@/lib/utils"
 import type { QuotedSnippet } from "@/types"
@@ -273,6 +274,8 @@ export const InlineTokenComposer = forwardRef<InlineTokenComposerHandle, InlineT
         clear() {
           const editor = editorRef.current
           if (!editor) return
+          imeGuard.reset()
+          setIsComposing(false)
           editor.innerHTML = ""
           lastRangeRef.current = null
           setHoveredQuote(null)
@@ -281,6 +284,8 @@ export const InlineTokenComposer = forwardRef<InlineTokenComposerHandle, InlineT
         setPlainText(text: string, caretPos: "start" | "end" = "end") {
           const editor = editorRef.current
           if (!editor) return
+          imeGuard.reset()
+          setIsComposing(false)
           editor.innerHTML = ""
           if (text) {
             const tn = document.createTextNode(text)
@@ -435,8 +440,11 @@ export const InlineTokenComposer = forwardRef<InlineTokenComposerHandle, InlineT
     }, [isEmpty])
 
     const handleInternalKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-      // Never intercept keys during CJK IME composition or WebKit post-composition cooldown
+      if (imeGuard.isComposing && e.nativeEvent?.isComposing === false && e.keyCode !== 229 && e.nativeEvent?.keyCode !== 229 && e.key !== "Process") {
+        imeGuard.reset(); setIsComposing(false)
+      }
       if (imeGuard.shouldIgnoreKeyDown(e)) {
+        if (!imeGuard.isComposing && isEnterKeyboardEvent(e)) e.preventDefault()
         return
       }
 
@@ -621,11 +629,14 @@ export const InlineTokenComposer = forwardRef<InlineTokenComposerHandle, InlineT
           suppressContentEditableWarning
           spellCheck={false}
           data-focus-ring="none"
-          onInput={() => {
-            saveSelection()
-            if (!imeGuard.isComposing) {
-              emitSnapshot()
+          onInput={(e) => {
+            const nativeComposing = Boolean((e.nativeEvent as InputEvent | undefined)?.isComposing)
+            if (!nativeComposing && imeGuard.isComposing) {
+              imeGuard.reset()
+              setIsComposing(false)
             }
+            saveSelection()
+            if (!nativeComposing && !imeGuard.isComposing) emitSnapshot()
           }}
           onCompositionStart={() => {
             imeGuard.onCompositionStart()
@@ -636,6 +647,10 @@ export const InlineTokenComposer = forwardRef<InlineTokenComposerHandle, InlineT
             setIsComposing(false)
             saveSelection()
             emitSnapshot()
+          }}
+          onBlur={() => {
+            imeGuard.reset()
+            setIsComposing(false)
           }}
           onKeyUp={saveSelection}
           onMouseUp={saveSelection}

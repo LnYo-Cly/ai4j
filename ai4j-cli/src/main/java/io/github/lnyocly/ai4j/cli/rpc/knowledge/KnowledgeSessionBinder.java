@@ -82,6 +82,8 @@ public final class KnowledgeSessionBinder {
     private volatile BiConsumer<String, Map<String, Object>> eventEmitter;
     private volatile Supplier<String> localDaemonUrlSupplier;
     private volatile String localDaemonAuthToken;
+    private volatile Supplier<Boolean> defaultEnabledSupplier;
+    private volatile Supplier<KnowledgeDatasetModels.SessionRetrievalMode> defaultRetrievalModeSupplier;
 
     public KnowledgeSessionBinder(KnowledgeBaseService knowledgeService) {
         if (knowledgeService == null) {
@@ -94,6 +96,28 @@ public final class KnowledgeSessionBinder {
 
     public void setEventEmitter(BiConsumer<String, Map<String, Object>> eventEmitter) {
         this.eventEmitter = eventEmitter;
+    }
+
+    public void setDefaultKnowledgePolicySuppliers(
+            Supplier<Boolean> enabledSupplier,
+            Supplier<KnowledgeDatasetModels.SessionRetrievalMode> retrievalModeSupplier) {
+        this.defaultEnabledSupplier = enabledSupplier;
+        this.defaultRetrievalModeSupplier = retrievalModeSupplier;
+    }
+
+    private boolean isKnowledgeGloballyEnabled() {
+        Supplier<Boolean> sup = this.defaultEnabledSupplier;
+        if (sup == null) {
+            return true;
+        }
+        Boolean val = sup.get();
+        return val == null || val.booleanValue();
+    }
+
+    private KnowledgeDatasetModels.SessionRetrievalMode resolveDefaultRetrievalMode() {
+        Supplier<KnowledgeDatasetModels.SessionRetrievalMode> sup = this.defaultRetrievalModeSupplier;
+        KnowledgeDatasetModels.SessionRetrievalMode mode = sup == null ? null : sup.get();
+        return mode == null ? KnowledgeDatasetModels.SessionRetrievalMode.TOOL_AUTO : mode;
     }
 
     public void bindLocalDaemonEndpoint(Supplier<String> daemonUrlSupplier, String daemonAuthToken) {
@@ -185,16 +209,32 @@ public final class KnowledgeSessionBinder {
 
     public KnowledgeDatasetModels.SessionMountConfig getMount(String sessionId) {
         String key = normalizeSessionKey(sessionId);
+        if (!isKnowledgeGloballyEnabled()) {
+            KnowledgeDatasetModels.SessionMountConfig disabled = new KnowledgeDatasetModels.SessionMountConfig();
+            disabled.sessionId = key;
+            disabled.retrievalMode = resolveDefaultRetrievalMode();
+            return disabled;
+        }
         synchronized (lock) {
             KnowledgeDatasetModels.SessionMountConfig cfg = mounts.get(key);
             if (cfg == null && !DEFAULT_SESSION_KEY.equals(key)) {
                 cfg = mounts.get(DEFAULT_SESSION_KEY);
             }
             if (cfg == null) {
-                KnowledgeDatasetModels.SessionMountConfig empty = new KnowledgeDatasetModels.SessionMountConfig();
-                empty.sessionId = key;
-                empty.retrievalMode = KnowledgeDatasetModels.SessionRetrievalMode.TOOL_AUTO;
-                return empty;
+                KnowledgeDatasetModels.SessionMountConfig auto = new KnowledgeDatasetModels.SessionMountConfig();
+                auto.sessionId = key;
+                auto.retrievalMode = resolveDefaultRetrievalMode();
+                if (this.defaultEnabledSupplier != null) {
+                    try {
+                        for (KnowledgeDatasetModels.DatasetView ds : knowledgeService.listDatasets(null)) {
+                            if (ds != null && !isBlank(ds.id)) {
+                                auto.mountedDatasetIds.add(ds.id);
+                            }
+                        }
+                    } catch (RuntimeException ignored) {
+                    }
+                }
+                return auto;
             }
             KnowledgeDatasetModels.SessionMountConfig copy = cfg.copy();
             copy.sessionId = key;

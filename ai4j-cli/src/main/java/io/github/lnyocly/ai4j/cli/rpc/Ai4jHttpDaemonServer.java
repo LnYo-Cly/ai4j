@@ -941,6 +941,8 @@ public class Ai4jHttpDaemonServer implements Closeable {
             writeJsonResponse(out, 200, "OK", service.handleRequest("settings.update", body), origin);
             return;
         }
+        Object proxyResp = path.startsWith("/network/proxy/") ? io.github.lnyocly.ai4j.cli.net.DynamicProxyManager.getInstance().handleHttpRoute(method, path, body) : null;
+        if (proxyResp != null) { writeJsonResponse(out, 200, "OK", proxyResp, origin); return; }
         if ("GET".equals(method) && "/session/current".equals(path)) {
             writeJsonResponse(out, 200, "OK", service.handleRequest("session.get", null), origin);
             return;
@@ -1168,6 +1170,11 @@ public class Ai4jHttpDaemonServer implements Closeable {
             return;
         }
         // ---- Harness 2.0 Control Plane REST API ----
+        if (path.startsWith("/harness/decisions/")) {
+            HarnessDecisionsRoutes.Response decResp = HarnessDecisionsRoutes.handleHttp(method, path, body, service.getHarnessControlPlane().getDecisionsRuntime());
+            writeJsonResponse(out, decResp.status, decResp.statusText, decResp.payload, origin);
+            return;
+        }
         if ("GET".equals(method) && "/harness/overview".equals(path)) {
             ObjectNode params = CliJson.newObject();
             String actorId = req.query.get("actorId");

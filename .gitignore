@@ -68,6 +68,7 @@ tmp-*.log
 /ai4j/src/main/resources/新建文本文档 (2).txt
 /ai4j-spring-boot-stater/.gitignore
 .ai4j/
+.da/
 .docs/
 /docs/
 APIResponse.md

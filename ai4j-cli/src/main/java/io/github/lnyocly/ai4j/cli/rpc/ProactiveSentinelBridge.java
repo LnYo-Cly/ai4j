@@ -53,6 +53,7 @@ import java.util.function.Supplier;
  */
 final class ProactiveSentinelBridge {
 
+    static final String BACKEND_HARNESS_DECISIONS = "harness-decisions";
     static final String BACKEND_TYPESAFE_SYSTEMONE = "typesafe-systemone";
     static final String BACKEND_LLM_FALLBACK = "llm-fallback";
     static final String BACKEND_DETERMINISTIC = "deterministic-rules";
@@ -76,6 +77,11 @@ final class ProactiveSentinelBridge {
     private ISystemOneService customServiceForTest;
     private SystemOneSentinel sentinel;
     private String activeBackend = BACKEND_DETERMINISTIC;
+    private String activeProviderId;
+    private String activeVendor = "deterministic";
+    private String activeModel = "deterministic-rule-sentinel";
+    private String activeBaseUrl;
+    private String observedDecisionsFingerprint;
 
     // Cursor & attention budget state
     private String lastGitSignature = null;
@@ -97,7 +103,18 @@ final class ProactiveSentinelBridge {
                 .connectTimeout(8, TimeUnit.SECONDS)
                 .readTimeout(15, TimeUnit.SECONDS)
                 .build();
-        rebuildSentinelLocked();
+        if (this.controlPlane != null && this.controlPlane.getDecisionsRuntime() != null) {
+            this.controlPlane.getDecisionsRuntime().addChangeListener(this::refreshFromHarnessDecisions);
+        }
+        synchronized (lock) {
+            rebuildSentinelLocked();
+        }
+    }
+
+    void refreshFromHarnessDecisions() {
+        synchronized (lock) {
+            ensureSentinelCurrentLocked();
+        }
     }
 
     void setCustomServiceForTest(ISystemOneService customService) {
@@ -156,16 +173,23 @@ final class ProactiveSentinelBridge {
 
     Map<String, Object> statusSnapshot() {
         synchronized (lock) {
+            ensureSentinelCurrentLocked();
             resetDailyBudgetIfNeededLocked(Instant.now());
             SystemOneSentinel.SentinelMetrics metrics = sentinel == null
                     ? SystemOneSentinel.SentinelMetrics.builder().build()
                     : sentinel.getMetrics();
+            boolean managedByHarness = BACKEND_HARNESS_DECISIONS.equals(activeBackend);
             Map<String, Object> sys1 = new LinkedHashMap<String, Object>();
             sys1.put("enabled", Boolean.valueOf(systemOneEnabled));
+            sys1.put("backend", activeBackend);
             sys1.put("backendUsed", activeBackend);
-            sys1.put("apiHost", systemOneApiHost);
-            sys1.put("model", systemOneModel);
-            sys1.put("hasApiKey", Boolean.valueOf(systemOneApiKey != null && !systemOneApiKey.isEmpty()));
+            sys1.put("providerId", activeProviderId);
+            sys1.put("vendor", activeVendor);
+            sys1.put("model", activeModel != null ? activeModel : systemOneModel);
+            sys1.put("baseUrl", activeBaseUrl != null ? activeBaseUrl : systemOneApiHost);
+            sys1.put("apiHost", activeBaseUrl != null ? activeBaseUrl : systemOneApiHost);
+            sys1.put("managedByHarnessDecisions", Boolean.valueOf(managedByHarness));
+            sys1.put("hasApiKey", Boolean.valueOf(managedByHarness || (systemOneApiKey != null && !systemOneApiKey.isEmpty())));
             sys1.put("allowLlmFallback", Boolean.valueOf(allowLlmFallback));
             sys1.put("dailyAlertBudget", Integer.valueOf(dailyAlertBudget));
             sys1.put("dailyAlertsUsed", Integer.valueOf(dailyAlertsUsed));
@@ -195,10 +219,15 @@ final class ProactiveSentinelBridge {
         List<HeartbeatTick> ticks = collectDeltaTicks(ts);
         SystemOneSentinel currentSentinel;
         String backend;
+        String providerId;
+        String vendor;
         synchronized (lock) {
+            ensureSentinelCurrentLocked();
             resetDailyBudgetIfNeededLocked(ts);
             currentSentinel = this.sentinel;
             backend = this.activeBackend;
+            providerId = this.activeProviderId;
+            vendor = this.activeVendor;
         }
 
         for (HeartbeatTick tick : ticks) {
@@ -219,6 +248,10 @@ final class ProactiveSentinelBridge {
             row.put("urgencyProbability", Double.valueOf(assessment.getUrgencyProbability()));
             row.put("usedSystemOne", Boolean.valueOf(assessment.isUsedSystemOne()));
             row.put("backend", assessment.isUsedSystemOne() ? backend : "zero-cost-filter");
+            if (assessment.isUsedSystemOne()) {
+                row.put("providerId", providerId);
+                row.put("vendor", vendor);
+            }
             row.put("reason", assessment.getReason());
             row.put("atEpochMs", Long.valueOf(ts.toEpochMilli()));
 
@@ -472,11 +505,39 @@ final class ProactiveSentinelBridge {
         }
     }
 
+    private void ensureSentinelCurrentLocked() {
+        HarnessDecisionsRuntimeService runtime = controlPlane == null ? null : controlPlane.getDecisionsRuntime();
+        String fingerprint = runtime == null ? null : runtime.currentSentinelProviderFingerprint();
+        if (sentinel == null || (fingerprint != null && !fingerprint.equals(observedDecisionsFingerprint))) {
+            rebuildSentinelLocked();
+        }
+    }
+
     private void rebuildSentinelLocked() {
+        HarnessDecisionsRuntimeService runtime = controlPlane == null ? null : controlPlane.getDecisionsRuntime();
+        this.observedDecisionsFingerprint = runtime == null ? null : runtime.currentSentinelProviderFingerprint();
+        HarnessDecisionsRuntimeService.ActiveSentinelProvider harnessProvider =
+                (customServiceForTest == null && systemOneEnabled && runtime != null)
+                        ? runtime.resolveActiveSentinelProvider()
+                        : null;
+
         ISystemOneService service;
+        String sentinelModel = systemOneModel;
         if (customServiceForTest != null) {
             service = customServiceForTest;
             this.activeBackend = BACKEND_TYPESAFE_SYSTEMONE;
+            this.activeProviderId = null;
+            this.activeVendor = "typesafe";
+            this.activeModel = systemOneModel;
+            this.activeBaseUrl = systemOneApiHost;
+        } else if (harnessProvider != null) {
+            service = harnessProvider.service;
+            this.activeBackend = BACKEND_HARNESS_DECISIONS;
+            this.activeProviderId = harnessProvider.providerId;
+            this.activeVendor = harnessProvider.vendor == null ? null : harnessProvider.vendor.getCode();
+            this.activeModel = harnessProvider.model != null ? harnessProvider.model : systemOneModel;
+            this.activeBaseUrl = harnessProvider.baseUrl;
+            sentinelModel = this.activeModel;
         } else if (systemOneEnabled && systemOneApiKey != null && !systemOneApiKey.isEmpty()) {
             service = new TypeSafeSystemOneService(
                     okHttpClient,
@@ -486,14 +547,26 @@ final class ProactiveSentinelBridge {
                     "v1/models",
                     systemOneModel);
             this.activeBackend = BACKEND_TYPESAFE_SYSTEMONE;
+            this.activeProviderId = null;
+            this.activeVendor = "typesafe";
+            this.activeModel = systemOneModel;
+            this.activeBaseUrl = systemOneApiHost;
         } else if (allowLlmFallback && modelClientSupplier != null && hasLiveModelClientSafe()) {
             service = new LlmFallbackSystemOneService(modelClientSupplier);
             this.activeBackend = BACKEND_LLM_FALLBACK;
+            this.activeProviderId = null;
+            this.activeVendor = "llm-fallback";
+            this.activeModel = "llm-fallback-sentinel";
+            this.activeBaseUrl = null;
         } else {
             service = new DeterministicSystemOneService();
             this.activeBackend = BACKEND_DETERMINISTIC;
+            this.activeProviderId = null;
+            this.activeVendor = "deterministic";
+            this.activeModel = "deterministic-rule-sentinel";
+            this.activeBaseUrl = null;
         }
-        this.sentinel = new SystemOneSentinel(service, systemOneModel, 0.60d, 0.85d);
+        this.sentinel = new SystemOneSentinel(service, sentinelModel, 0.60d, 0.85d);
     }
 
     private boolean hasLiveModelClientSafe() {

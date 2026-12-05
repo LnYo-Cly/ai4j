@@ -6,5 +6,6 @@ public enum RagQueryVariantType {
     MULTI_QUERY,
     HYDE,
     STEP_BACK,
+    LEXICAL_EXPANSION,
     CUSTOM
 }

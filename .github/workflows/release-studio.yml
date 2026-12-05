@@ -32,6 +32,8 @@ on:
         required: false
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD:
         required: false
+      TAURI_UPDATER_PUBKEY:
+        required: false
       RELEASE_AI_API_KEY:
         required: false
       RELEASE_AI_BASE_URL:
@@ -249,6 +251,14 @@ jobs:
           bun run guard
           bun run typecheck
 
+      - name: Enable signed Tauri v2 updater artifacts when keys are configured
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_UPDATER_PUBKEY: ${{ secrets.TAURI_UPDATER_PUBKEY || vars.TAURI_UPDATER_PUBKEY }}
+        run: |
+          python scripts/release/generate-updater-manifest.py prepare-config --tauri-conf ai4j-desktop/src-tauri/tauri.conf.json
+
       - name: Build AI4J Studio desktop installers with Tauri
         uses: tauri-apps/tauri-action@v0
         env:
@@ -431,6 +441,21 @@ jobs:
           if [[ ! -s "$NOTES_FILE" ]]; then
             printf '## %s\n\n- Automated AI4J Studio release.\n' "$TAG" > "$NOTES_FILE"
           fi
+
+      - name: Generate unified Tauri v2 updater manifest (latest.json)
+        if: steps.release_meta.outputs.publish == 'true'
+        shell: bash
+        env:
+          TAG: ${{ steps.release_meta.outputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          python3 scripts/release/generate-updater-manifest.py generate-manifest \
+            --artifacts-dir release-artifacts \
+            --tag "$TAG" \
+            --repo "$REPO" \
+            --notes-file "${RUNNER_TEMP}/studio-release-notes.md" \
+            --output release-artifacts/latest.json
 
       - name: Create draft GitHub Release and upload assets
         if: steps.release_meta.outputs.publish == 'true'

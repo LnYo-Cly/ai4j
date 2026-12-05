@@ -710,6 +710,188 @@ public class EnterpriseRetrievalAndAntiConfusionTest {
         Assert.assertEquals(Collections.singletonList("XR-3000 Pro"), grounded.getTrace().getDetectedEntities());
     }
 
+    @Test
+    public void shouldAssessConfidenceUsingUnderlyingRetrievalScoreWhenUnrerankedRrfFusionRan() throws Exception {
+        RagQueryPlanner twoVariantPlanner = new RagQueryPlanner() {
+            @Override
+            public RagQueryPlan plan(RagQuery query) {
+                return RagQueryPlan.builder()
+                        .originalQuery(query.getQuery())
+                        .variants(Arrays.asList(
+                                RagQueryVariant.builder()
+                                        .query(query.getQuery())
+                                        .type(RagQueryVariantType.ORIGINAL)
+                                        .weight(1.0f)
+                                        .build(),
+                                RagQueryVariant.builder()
+                                        .query(query.getQuery() + " architecture")
+                                        .type(RagQueryVariantType.REWRITE)
+                                        .weight(1.0f)
+                                        .build()
+                        ))
+                        .build();
+            }
+        };
+
+        Retriever strongBm25Retriever = new Retriever() {
+            @Override
+            public List<RagHit> retrieve(RagQuery query) {
+                return Collections.singletonList(
+                        RagHit.builder().id("doc-strong").content("AI4J RAG pipeline confidence gating").score(7.0469046f).build()
+                );
+            }
+
+            @Override
+            public String retrieverSource() {
+                return "bm25";
+            }
+        };
+
+        // 1. Positive: QueryPlanner multi-variant RRF + NoopReranker -> fusionScore ~= 0.0328 < 0.30,
+        //    but underlying retrievalScore = 7.0469 >= 0.30 => SUFFICIENT while preserving RRF fusionScore.
+        DefaultRagService plannedNoopService = new DefaultRagService(
+                strongBm25Retriever, new NoopReranker(), new DefaultRagContextAssembler(), twoVariantPlanner);
+        RagResult plannedResult = plannedNoopService.search(RagQuery.builder()
+                .query("confidence gating")
+                .confidenceThreshold(Float.valueOf(0.30f))
+                .build());
+        Assert.assertEquals(RagConfidenceStatus.SUFFICIENT, plannedResult.getConfidenceStatus());
+        Assert.assertEquals(1, plannedResult.getHits().size());
+        RagHit plannedHit = plannedResult.getHits().get(0);
+        Assert.assertNotNull(plannedHit.getFusionScore());
+        Assert.assertTrue("RRF fusionScore formula must remain unchanged (< 0.05)", plannedHit.getFusionScore().floatValue() < 0.05f);
+        Assert.assertEquals(plannedHit.getFusionScore(), plannedHit.getScore());
+        Assert.assertEquals(7.0469046f, plannedHit.getRetrievalScore().floatValue(), 0.0001f);
+        Assert.assertNull(plannedHit.getRerankScore());
+
+        // 2. Positive: HybridRetriever RRF + NoopReranker -> fusionScore ~= 0.0328 < 0.30,
+        //    but underlying retrievalScore = 0.88 >= 0.30 => SUFFICIENT.
+        Retriever strongDenseRetriever = new Retriever() {
+            @Override
+            public List<RagHit> retrieve(RagQuery query) {
+                return Collections.singletonList(
+                        RagHit.builder().id("doc-hybrid").content("Dense hybrid hit").score(0.88f).build()
+                );
+            }
+
+            @Override
+            public String retrieverSource() {
+                return "dense";
+            }
+        };
+        Retriever strongLexRetriever = new Retriever() {
+            @Override
+            public List<RagHit> retrieve(RagQuery query) {
+                return Collections.singletonList(
+                        RagHit.builder().id("doc-hybrid").content("Dense hybrid hit").score(0.76f).build()
+                );
+            }
+
+            @Override
+            public String retrieverSource() {
+                return "bm25";
+            }
+        };
+        DefaultRagService hybridNoopService = new DefaultRagService(
+                new HybridRetriever(Arrays.asList(strongDenseRetriever, strongLexRetriever)),
+                new NoopReranker(),
+                new DefaultRagContextAssembler());
+        RagResult hybridResult = hybridNoopService.search(RagQuery.builder()
+                .query("hybrid confidence")
+                .confidenceThreshold(Float.valueOf(0.30f))
+                .build());
+        Assert.assertEquals(RagConfidenceStatus.SUFFICIENT, hybridResult.getConfidenceStatus());
+        Assert.assertTrue(hybridResult.getHits().get(0).getFusionScore().floatValue() < 0.05f);
+        Assert.assertEquals(0.88f, hybridResult.getHits().get(0).getRetrievalScore().floatValue(), 0.0001f);
+
+        // 3. Positive: Fallback Reranker (non-NoopReranker returning hits unchanged, so rerankScore == fusionScore)
+        //    MUST still use underlying retrievalScore and return SUFFICIENT.
+        Reranker fallbackReranker = new Reranker() {
+            @Override
+            public List<RagHit> rerank(String query, List<RagHit> hits) {
+                return hits;
+            }
+        };
+        DefaultRagService fallbackRerankService = new DefaultRagService(
+                strongBm25Retriever, fallbackReranker, new DefaultRagContextAssembler(), twoVariantPlanner);
+        RagResult fallbackResult = fallbackRerankService.search(RagQuery.builder()
+                .query("confidence gating")
+                .confidenceThreshold(Float.valueOf(0.30f))
+                .build());
+        Assert.assertEquals(RagConfidenceStatus.SUFFICIENT, fallbackResult.getConfidenceStatus());
+        Assert.assertEquals(
+                fallbackResult.getHits().get(0).getFusionScore(),
+                fallbackResult.getHits().get(0).getRerankScore());
+
+        // 4. Negative control (a): Un-reranked RRF hit with weak retrievalScore (< confidenceThreshold)
+        //    MUST still return LOW_CONFIDENCE.
+        Retriever weakRetriever = new Retriever() {
+            @Override
+            public List<RagHit> retrieve(RagQuery query) {
+                return Collections.singletonList(
+                        RagHit.builder().id("doc-weak").content("Weak peripheral mention").score(0.12f).build()
+                );
+            }
+
+            @Override
+            public String retrieverSource() {
+                return "dense";
+            }
+        };
+        DefaultRagService weakPlannedService = new DefaultRagService(
+                weakRetriever, new NoopReranker(), new DefaultRagContextAssembler(), twoVariantPlanner);
+        RagResult weakResult = weakPlannedService.search(RagQuery.builder()
+                .query("weak match")
+                .confidenceThreshold(Float.valueOf(0.30f))
+                .build());
+        Assert.assertEquals(RagConfidenceStatus.LOW_CONFIDENCE, weakResult.getConfidenceStatus());
+        Assert.assertEquals(0.12f, weakResult.getHits().get(0).getRetrievalScore().floatValue(), 0.0001f);
+
+        // 5. Negative control (b): Real Reranker returning rerankScore < confidenceThreshold on a
+        //    high-retrievalScore fused hit MUST still return LOW_CONFIDENCE.
+        Reranker rejectingReranker = new Reranker() {
+            @Override
+            public List<RagHit> rerank(String query, List<RagHit> hits) {
+                List<RagHit> out = new ArrayList<RagHit>(hits.size());
+                for (RagHit hit : hits) {
+                    hit.setScore(Float.valueOf(0.15f));
+                    out.add(hit);
+                }
+                return out;
+            }
+        };
+        DefaultRagService realRejectService = new DefaultRagService(
+                strongBm25Retriever, rejectingReranker, new DefaultRagContextAssembler(), twoVariantPlanner);
+        RagResult rejectedResult = realRejectService.search(RagQuery.builder()
+                .query("confidence gating")
+                .confidenceThreshold(Float.valueOf(0.30f))
+                .build());
+        Assert.assertEquals(RagConfidenceStatus.LOW_CONFIDENCE, rejectedResult.getConfidenceStatus());
+        Assert.assertEquals(0.15f, rejectedResult.getHits().get(0).getRerankScore().floatValue(), 0.0001f);
+
+        // 6. Real Reranker returning rerankScore >= confidenceThreshold on a low-retrievalScore fused hit
+        //    MUST override retrievalScore and return SUFFICIENT.
+        Reranker promotingReranker = new Reranker() {
+            @Override
+            public List<RagHit> rerank(String query, List<RagHit> hits) {
+                List<RagHit> out = new ArrayList<RagHit>(hits.size());
+                for (RagHit hit : hits) {
+                    hit.setScore(Float.valueOf(0.82f));
+                    out.add(hit);
+                }
+                return out;
+            }
+        };
+        DefaultRagService realPromoteService = new DefaultRagService(
+                weakRetriever, promotingReranker, new DefaultRagContextAssembler(), twoVariantPlanner);
+        RagResult promotedResult = realPromoteService.search(RagQuery.builder()
+                .query("weak match")
+                .confidenceThreshold(Float.valueOf(0.30f))
+                .build());
+        Assert.assertEquals(RagConfidenceStatus.SUFFICIENT, promotedResult.getConfidenceStatus());
+        Assert.assertEquals(0.82f, promotedResult.getHits().get(0).getRerankScore().floatValue(), 0.0001f);
+    }
+
     private static Connection createMockPgLexicalConnection(final List<String> sqlLog,
                                                             final List<List<Object>> paramLog) {
         return (Connection) Proxy.newProxyInstance(

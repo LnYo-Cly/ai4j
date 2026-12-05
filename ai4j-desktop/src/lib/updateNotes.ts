@@ -21,6 +21,7 @@ export interface UpdateCheckResult {
   releases?: ReleaseEntry[]
   sha256SumsUrl?: string | null
   canAutoInstall?: boolean
+  seamlessUpdaterReady?: boolean
 }
 
 export type UpdateProgressStage = "downloading" | "verifying" | "installing" | "opened"
