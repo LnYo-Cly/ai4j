@@ -1,6 +1,8 @@
 package io.github.lnyocly.ai4j.harness;
 
 import io.github.lnyocly.ai4j.agent.session.AgentSessionSnapshot;
+import io.github.lnyocly.ai4j.harness.decisions.DecisionsProviderRecord;
+import io.github.lnyocly.ai4j.harness.decisions.DecisionsSettingsRecord;
 import io.github.lnyocly.ai4j.harness.fleet.FleetNodeRecord;
 import io.github.lnyocly.ai4j.harness.fleet.OrphanHandoffExport;
 import lombok.AllArgsConstructor;
@@ -100,6 +102,9 @@ public class HarnessState {
     @Builder.Default
     private Map<String, HarnessRule> learnedRules = new LinkedHashMap<String, HarnessRule>();
     @Builder.Default
+    private Map<String, DecisionsProviderRecord> decisionsProviders = new LinkedHashMap<String, DecisionsProviderRecord>();
+    private DecisionsSettingsRecord decisionsSettings;
+    @Builder.Default
     private Map<String, String> idempotency = new LinkedHashMap<String, String>();
     @Builder.Default
     private List<HarnessEventRecord> events = new ArrayList<HarnessEventRecord>();
@@ -156,6 +161,8 @@ public class HarnessState {
         if (sessionLeases == null) sessionLeases = new LinkedHashMap<String, SessionLeaseRecord>();
         if (toolInvocations == null) toolInvocations = new LinkedHashMap<String, ToolInvocationRecord>();
         if (learnedRules == null) learnedRules = new LinkedHashMap<String, HarnessRule>();
+        if (decisionsProviders == null) decisionsProviders = new LinkedHashMap<String, DecisionsProviderRecord>();
+        if (decisionsSettings != null) decisionsSettings.ensureDefaults();
         if (idempotency == null) idempotency = new LinkedHashMap<String, String>();
         if (events == null) events = new ArrayList<HarnessEventRecord>();
     }
