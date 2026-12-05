@@ -263,7 +263,8 @@ public final class KnowledgeExecutionEngine {
         if (Boolean.TRUE.equals(profile.getEnableReranker()) && rerankService != null && !isBlank(rerankModel)) {
             reranker = new SafeFallbackReranker(new ModelReranker(rerankService, rerankModel), extraDegraded);
         }
-        RagQueryPlanner activePlanner = Boolean.TRUE.equals(profile.getEnableQueryPlanner()) ? queryPlanner : null;
+        RagQueryPlanner activePlanner = (Boolean.TRUE.equals(profile.getEnableQueryPlanner())
+                || (degradedToLexical && queryPlanner != null)) ? queryPlanner : null;
         DefaultRagService ragService = new DefaultRagService(
                 effectiveRetriever,
                 reranker,
@@ -486,11 +487,15 @@ public final class KnowledgeExecutionEngine {
                 loaded == null ? null : loaded.getSourceName(),
                 source == null ? null : source.getName(),
                 docId);
-        String title = firstNonBlank(base == null ? null : base.getTitle(), sourceName, docId);
         String sourcePath = firstNonBlank(
                 base == null ? null : base.getSourcePath(),
                 loaded == null ? null : loaded.getSourcePath(),
                 source == null ? null : source.getPath());
+        String baseTitle = base == null ? null : base.getTitle();
+        String obsidianTitle = loaded != null && loaded.getMetadata() != null && loaded.getMetadata().get("obsidianTitle") != null
+                ? String.valueOf(loaded.getMetadata().get("obsidianTitle")) : null;
+        boolean baseIsPathOrName = isBlank(baseTitle) || baseTitle.equals(sourceName) || baseTitle.equals(sourcePath);
+        String title = baseIsPathOrName ? firstNonBlank(obsidianTitle, baseTitle, sourceName, docId) : firstNonBlank(baseTitle, sourceName, docId);
         String sourceUri = firstNonBlank(
                 base == null ? null : base.getSourceUri(),
                 loaded == null ? null : loaded.getSourceUri(),

@@ -135,6 +135,11 @@ public final class KnowledgeHttpRoutes {
             return true;
         }
 
+        // V3 routes (/knowledge/models/*, /knowledge/datasets/{id}/wiki/*)
+        if (KnowledgeV3HttpRoutes.handle(m, path, q, h, body, knowledgeService, responder)) {
+            return true;
+        }
+
         // /knowledge/datasets/{id}...
         if (path.startsWith("/knowledge/datasets/")) {
             return handleDatasetSubRoute(m, path.substring("/knowledge/datasets/".length()), q, h, body, knowledgeService, responder);
@@ -370,6 +375,9 @@ public final class KnowledgeHttpRoutes {
         req.manifestRelativePath = firstNonBlank(CliJson.getString(body, "manifestRelativePath"), CliJson.getString(body, "relativePath"));
         req.persistToManifest = body.has("persistToManifest") && body.get("persistToManifest").asBoolean(false);
         req.autoSync = body.has("autoSync") && body.get("autoSync").asBoolean(false);
+        req.wikiMirrorDir = CliJson.getString(body, "wikiMirrorDir");
+        req.autoCompileWikiOnSync = body.has("autoCompileWikiOnSync") && body.get("autoCompileWikiOnSync").asBoolean(false);
+        req.autoMountWorkspace = body.has("autoMountWorkspace") && body.get("autoMountWorkspace").asBoolean(false);
         req.readOnly = body.has("readOnly") && body.get("readOnly").asBoolean(false);
         req.remote = parseRemoteConfig(body.get("remote"));
         req.remoteBearerToken = firstNonBlank(CliJson.getString(body, "remoteBearerToken"), CliJson.getString(body, "bearerToken"));
@@ -391,6 +399,9 @@ public final class KnowledgeHttpRoutes {
         }
         if (body.has("persistToManifest")) req.persistToManifest = Boolean.valueOf(body.get("persistToManifest").asBoolean(false));
         if (body.has("autoSync")) req.autoSync = Boolean.valueOf(body.get("autoSync").asBoolean(false));
+        if (body.has("wikiMirrorDir")) req.wikiMirrorDir = body.get("wikiMirrorDir").isNull() ? "" : body.get("wikiMirrorDir").asText("");
+        if (body.has("autoCompileWikiOnSync")) req.autoCompileWikiOnSync = Boolean.valueOf(body.get("autoCompileWikiOnSync").asBoolean(false));
+        if (body.has("autoMountWorkspace")) req.autoMountWorkspace = Boolean.valueOf(body.get("autoMountWorkspace").asBoolean(false));
         if (body.has("readOnly")) req.readOnly = Boolean.valueOf(body.get("readOnly").asBoolean(false));
         if (body.has("remote")) req.remote = parseRemoteConfig(body.get("remote"));
         if (body.has("remoteBearerToken") || body.has("bearerToken")) {

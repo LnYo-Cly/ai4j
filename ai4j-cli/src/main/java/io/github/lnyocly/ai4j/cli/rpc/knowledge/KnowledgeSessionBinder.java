@@ -15,7 +15,6 @@ import io.github.lnyocly.ai4j.agent.tool.ToolExecutor;
 import io.github.lnyocly.ai4j.agent.tool.TraceableToolExecutor;
 import io.github.lnyocly.ai4j.cli.CliJson;
 import io.github.lnyocly.ai4j.codec.JsonCodec;
-import io.github.lnyocly.ai4j.platform.openai.tool.Tool;
 import io.github.lnyocly.ai4j.rag.DocumentChunkStore;
 import io.github.lnyocly.ai4j.rag.RagChunk;
 import io.github.lnyocly.ai4j.rag.RagConfidenceStatus;
@@ -63,7 +62,9 @@ public final class KnowledgeSessionBinder {
                     RagTool.DEFAULT_TOOL_NAME,
                     RagToolset.READ_MORE_TOOL_NAME,
                     TabularQueryTool.DEFAULT_TOOL_NAME,
-                    VisionInspectTool.DEFAULT_TOOL_NAME
+                    VisionInspectTool.DEFAULT_TOOL_NAME,
+                    KnowledgeMcpWikiTools.TOOL_GET_INDEX,
+                    KnowledgeMcpWikiTools.TOOL_GET_WIKI_PAGE
             ))
     );
 
@@ -73,6 +74,7 @@ public final class KnowledgeSessionBinder {
 
     private final KnowledgeBaseService knowledgeService;
     private final Path mountsFile;
+    private final KnowledgeWikiSessionSupport wikiSessionSupport = new KnowledgeWikiSessionSupport();
     private final Object lock = new Object();
     private final Map<String, KnowledgeDatasetModels.SessionMountConfig> mounts =
             new LinkedHashMap<String, KnowledgeDatasetModels.SessionMountConfig>();
@@ -204,6 +206,13 @@ public final class KnowledgeSessionBinder {
         return Collections.singletonList(server);
     }
 
+    public boolean hasExplicitMount(String sessionId) {
+        String key = normalizeSessionKey(sessionId);
+        synchronized (lock) {
+            return mounts.containsKey(key) || (!DEFAULT_SESSION_KEY.equals(key) && mounts.containsKey(DEFAULT_SESSION_KEY));
+        }
+    }
+
     public KnowledgeDatasetModels.SessionMountConfig getMount(String sessionId) {
         String key = normalizeSessionKey(sessionId);
         if (!isKnowledgeGloballyEnabled()) {
@@ -221,16 +230,8 @@ public final class KnowledgeSessionBinder {
                 KnowledgeDatasetModels.SessionMountConfig auto = new KnowledgeDatasetModels.SessionMountConfig();
                 auto.sessionId = key;
                 auto.retrievalMode = resolveDefaultRetrievalMode();
-                if (this.defaultEnabledSupplier != null) {
-                    try {
-                        for (KnowledgeDatasetModels.DatasetView ds : knowledgeService.listDatasets(null)) {
-                            if (ds != null && !isBlank(ds.id)) {
-                                auto.mountedDatasetIds.add(ds.id);
-                            }
-                        }
-                    } catch (RuntimeException ignored) {
-                    }
-                }
+                auto.mountedDatasetIds.addAll(wikiSessionSupport.resolveAutoMountedDatasetIds(
+                        knowledgeService, this.defaultEnabledSupplier != null));
                 return auto;
             }
             KnowledgeDatasetModels.SessionMountConfig copy = cfg.copy();
@@ -284,7 +285,7 @@ public final class KnowledgeSessionBinder {
     public AgentToolRegistry createToolRegistry(final Supplier<String> sessionIdSupplier) {
         RagToolset toolset = buildRagToolset(sessionIdSupplier, null);
         List<Object> allTools = new ArrayList<Object>(toolset.tools());
-        allTools.add(buildInspectImageFallbackTool());
+        allTools.addAll(KnowledgeWikiSessionSupport.buildNativeExtraTools());
         return new StaticToolRegistry(allTools);
     }
 
@@ -300,6 +301,9 @@ public final class KnowledgeSessionBinder {
                 }
                 if (VisionInspectTool.DEFAULT_TOOL_NAME.equals(call.getName())) {
                     return executeInspectImageFallback(call, sessionIdSupplier);
+                }
+                if (KnowledgeWikiSessionSupport.isWikiToolName(call.getName())) {
+                    return wikiSessionSupport.executeNativeWikiTool(call, sessionIdSupplier, knowledgeService, KnowledgeSessionBinder.this);
                 }
                 return ragExecutor.execute(call);
             }
@@ -380,6 +384,13 @@ public final class KnowledgeSessionBinder {
                 eventEmitter.accept(EVENT_KNOWLEDGE_CITATIONS, pre.citationsEventPayload);
             }
         }
+        wikiSessionSupport.appendTurnTailWikiDelta(
+                sessionId, resolveEffectiveDatasetIds(sessionId, null), knowledgeService, promptBuilder);
+    }
+
+    public String appendExternalAcpWikiDelta(String sessionId, String rawPrompt) {
+        return wikiSessionSupport.appendTurnTailWikiDelta(
+                sessionId, resolveEffectiveDatasetIds(sessionId, null), knowledgeService, rawPrompt);
     }
 
     public String enrichExternalAcpPrompt(String sessionId,
@@ -389,13 +400,15 @@ public final class KnowledgeSessionBinder {
             return rawPrompt;
         }
         PreRetrievalResult pre = preparePreRetrieval(sessionId, rawPrompt, true, null);
-        if (!pre.injected || isBlank(pre.promptPrefix)) {
-            return rawPrompt;
+        String basePrompt = rawPrompt;
+        if (pre.injected && !isBlank(pre.promptPrefix)) {
+            if (eventEmitter != null && pre.citationsEventPayload != null) {
+                eventEmitter.accept(EVENT_KNOWLEDGE_CITATIONS, pre.citationsEventPayload);
+            }
+            basePrompt = pre.promptPrefix + "\n\n" + rawPrompt;
         }
-        if (eventEmitter != null && pre.citationsEventPayload != null) {
-            eventEmitter.accept(EVENT_KNOWLEDGE_CITATIONS, pre.citationsEventPayload);
-        }
-        return pre.promptPrefix + "\n\n" + rawPrompt;
+        return wikiSessionSupport.appendTurnTailWikiDelta(
+                sessionId, resolveEffectiveDatasetIds(sessionId, null), knowledgeService, basePrompt);
     }
 
     private RagToolset buildRagToolset(final Supplier<String> sessionIdSupplier,
@@ -495,27 +508,6 @@ public final class KnowledgeSessionBinder {
             }
         }
         return "TOOL_ERROR: Media asset not found in mounted datasets: " + assetId;
-    }
-
-    private static Tool buildInspectImageFallbackTool() {
-        Tool.Function fn = new Tool.Function();
-        fn.setName(VisionInspectTool.DEFAULT_TOOL_NAME);
-        fn.setDescription(VisionInspectTool.DEFAULT_DESCRIPTION);
-        Tool.Function.Parameter param = new Tool.Function.Parameter();
-        param.setType("object");
-        Map<String, Tool.Function.Property> props = new LinkedHashMap<String, Tool.Function.Property>();
-        Tool.Function.Property assetProp = new Tool.Function.Property();
-        assetProp.setType("string");
-        assetProp.setDescription("The media asset ID from a [IMG:assetId] reference in retrieved context.");
-        props.put("asset_id", assetProp);
-        Tool.Function.Property qProp = new Tool.Function.Property();
-        qProp.setType("string");
-        qProp.setDescription("The specific question to answer by visually inspecting the image.");
-        props.put("question", qProp);
-        param.setProperties(props);
-        param.setRequired(Arrays.asList("asset_id", "question"));
-        fn.setParameters(param);
-        return new Tool("function", fn);
     }
 
     private List<String> resolveEffectiveDatasetIds(String sessionId, List<String> adHocDatasetIds) {

@@ -1,0 +1,628 @@
+package io.github.lnyocly.ai4j.cli.rpc.knowledge;
+
+import io.github.lnyocly.ai4j.rag.distill.KnowledgeCandidate;
+import io.github.lnyocly.ai4j.rag.ingestion.ObsidianMarkdownParser;
+import io.github.lnyocly.ai4j.rag.wiki.KnowledgeWikiCompiler;
+import io.github.lnyocly.ai4j.rag.wiki.KnowledgeWikiMarkdownCodec;
+import io.github.lnyocly.ai4j.rag.wiki.KnowledgeWikiModels.WikiCompileEstimate;
+import io.github.lnyocly.ai4j.rag.wiki.KnowledgeWikiModels.WikiCompileProgress;
+import io.github.lnyocly.ai4j.rag.wiki.KnowledgeWikiModels.WikiCompileRequest;
+import io.github.lnyocly.ai4j.rag.wiki.KnowledgeWikiModels.WikiCompileResult;
+import io.github.lnyocly.ai4j.rag.wiki.KnowledgeWikiModels.WikiDistillPatchResult;
+import io.github.lnyocly.ai4j.rag.wiki.KnowledgeWikiModels.WikiManifest;
+import io.github.lnyocly.ai4j.rag.wiki.KnowledgeWikiModels.WikiPage;
+import io.github.lnyocly.ai4j.rag.wiki.KnowledgeWikiModels.WikiPageMeta;
+import io.github.lnyocly.ai4j.rag.wiki.KnowledgeWikiModels.WikiSourceCitation;
+import io.github.lnyocly.ai4j.rag.wiki.KnowledgeWikiModels.WikiSourceDoc;
+import io.github.lnyocly.ai4j.rag.wiki.KnowledgeWikiModels.WikiStrategy;
+import io.github.lnyocly.ai4j.rag.wiki.WikiGraphNavigator;
+
+import java.io.IOException;
+import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
+
+/**
+ * Coordinates managed Knowledge Wiki storage, zero-LLM structural indexing, SHA-256 incremental
+ * LLM compilation with SSE progress &amp; cancellation, direct human page editing, Distill-to-Wiki
+ * merging, and sentinel-guarded Obsidian bidirectional mirroring.
+ */
+public final class KnowledgeWikiService {
+
+    private final KnowledgeBaseService knowledgeService;
+    private final KnowledgeWikiStore store;
+    private final ObsidianWikiMirrorService mirrorService;
+    private final KnowledgeWikiCompiler compiler;
+    private final ConcurrentHashMap<String, AtomicBoolean> activeCancels = new ConcurrentHashMap<String, AtomicBoolean>();
+
+    public KnowledgeWikiService(KnowledgeBaseService knowledgeService) {
+        if (knowledgeService == null) {
+            throw new IllegalArgumentException("knowledgeService is required");
+        }
+        this.knowledgeService = knowledgeService;
+        this.store = new KnowledgeWikiStore(knowledgeService.getStorage());
+        this.mirrorService = new ObsidianWikiMirrorService();
+        this.compiler = new KnowledgeWikiCompiler();
+    }
+
+    public KnowledgeWikiStore getStore() {
+        return store;
+    }
+
+    public ObsidianWikiMirrorService getMirrorService() {
+        return mirrorService;
+    }
+
+    public int getCurrentWikiRevision(String datasetId) {
+        WikiManifest manifest = store.loadManifest(datasetId);
+        return manifest == null ? 0 : Math.max(0, manifest.getWikiRevision());
+    }
+
+    public WikiViewSummary summarizeForView(KnowledgeDatasetModels.DatasetRecord rec, boolean embeddingReady) {
+        WikiViewSummary summary = new WikiViewSummary();
+        if (rec == null || rec.scope == KnowledgeDatasetModels.DatasetScope.REMOTE) {
+            summary.recommendedStrategy = WikiStrategy.HYBRID_OR_BM25.name();
+            summary.starterQuestions = Collections.emptyList();
+            return summary;
+        }
+        summary.totalChars = KnowledgeWikiViewSupport.computeTotalChars(knowledgeService, rec);
+        WikiManifest manifest = store.loadManifest(rec.id);
+        summary.wikiPageCount = manifest == null || manifest.getPages() == null ? 0 : manifest.getPages().size();
+        summary.wikiRevision = manifest == null ? 0 : Math.max(0, manifest.getWikiRevision());
+        summary.hasWiki = summary.wikiPageCount > 0;
+        summary.recommendedStrategy = WikiGraphNavigator
+                .recommendStrategy(summary.totalChars, summary.hasWiki, embeddingReady).name();
+        summary.starterQuestions = KnowledgeWikiViewSupport.collectStarterQuestions(knowledgeService, rec, 3);
+        return summary;
+    }
+
+    public void onDatasetDocumentsChanged(String datasetId, boolean fromLinkedFolderSync) {
+        KnowledgeDatasetModels.DatasetRecord rec = knowledgeService.findDatasetRecord(datasetId);
+        if (rec == null || rec.scope == KnowledgeDatasetModels.DatasetScope.REMOTE) {
+            return;
+        }
+        try {
+            refreshStructuralWikiIfEligible(rec);
+            if (fromLinkedFolderSync && rec.autoCompileWikiOnSync && !rec.readOnly) {
+                KnowledgeModelClientAdapter.ResolvedLlm llm = knowledgeService.resolveLiveLlm();
+                if (llm != null && llm.isAvailable()) {
+                    compile(rec.id, true, null, null, null);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    public Map<String, Object> getIndex(String datasetId) throws IOException {
+        KnowledgeDatasetModels.DatasetRecord rec = requireLocalDataset(datasetId);
+        ensureStructuralIndexIfEmpty(rec);
+
+        WikiManifest manifest = store.loadManifest(rec.id);
+        Map<String, WikiPage> pages = store.loadAllPages(rec.id);
+        String indexMd = store.loadIndexMarkdown(rec.id);
+        if (isBlank(indexMd) && manifest != null) {
+            indexMd = KnowledgeWikiMarkdownCodec.renderIndexMarkdown(rec.id, rec.name, manifest, pages.values());
+        }
+
+        long totalChars = KnowledgeWikiViewSupport.computeTotalChars(knowledgeService, rec);
+        boolean hasWiki = !pages.isEmpty();
+        WikiStrategy strategy = WikiGraphNavigator.recommendStrategy(totalChars, hasWiki, isEmbeddingReady(rec));
+        boolean obsidianVault = rec.obsidianVault
+                || (!isBlank(rec.linkedFolderPath) && LinkedFolderScanner.isObsidianVault(Paths.get(rec.linkedFolderPath)));
+
+        WikiGraphNavigator nav = WikiGraphNavigator.fromPages(pages.values());
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("datasetId", rec.id);
+        out.put("datasetName", rec.name);
+        out.put("hasWiki", Boolean.valueOf(hasWiki));
+        out.put("wikiRevision", Integer.valueOf(manifest == null ? 0 : manifest.getWikiRevision()));
+        out.put("pageCount", Integer.valueOf(pages.size()));
+        out.put("totalChars", Long.valueOf(totalChars));
+        out.put("recommendedStrategy", strategy.name());
+        out.put("obsidianVault", Boolean.valueOf(obsidianVault));
+        out.put("wikiMirrorDir", rec.wikiMirrorDir);
+        out.put("starterQuestions", KnowledgeWikiViewSupport.collectStarterQuestions(knowledgeService, rec, 3));
+        out.put("pages", KnowledgeWikiViewSupport.buildPageSummaryRows(pages.values(), nav));
+        out.put("indexMarkdown", indexMd == null ? "" : indexMd);
+        if (strategy == WikiStrategy.DIRECT_CONTEXT) {
+            out.put("directContextDigest", KnowledgeWikiViewSupport.buildDirectContextDigest(
+                    knowledgeService, rec, (int) WikiGraphNavigator.DIRECT_CONTEXT_CHAR_THRESHOLD));
+        }
+        return out;
+    }
+
+    public Map<String, Object> listPages(String datasetId) throws IOException {
+        KnowledgeDatasetModels.DatasetRecord rec = requireLocalDataset(datasetId);
+        ensureStructuralIndexIfEmpty(rec);
+
+        WikiManifest manifest = store.loadManifest(rec.id);
+        Map<String, WikiPage> pages = store.loadAllPages(rec.id);
+        WikiGraphNavigator nav = WikiGraphNavigator.fromPages(pages.values());
+
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("datasetId", rec.id);
+        out.put("datasetName", rec.name);
+        out.put("hasWiki", Boolean.valueOf(!pages.isEmpty()));
+        out.put("wikiRevision", Integer.valueOf(manifest == null ? 0 : manifest.getWikiRevision()));
+        out.put("pageCount", Integer.valueOf(pages.size()));
+        out.put("pages", KnowledgeWikiViewSupport.buildPageSummaryRows(pages.values(), nav));
+        return out;
+    }
+
+    public Map<String, Object> getPage(String datasetId, String slugOrAlias, boolean includeNeighbors) throws IOException {
+        KnowledgeDatasetModels.DatasetRecord rec = requireLocalDataset(datasetId);
+        if (isBlank(slugOrAlias)) {
+            throw new IllegalArgumentException("slug is required");
+        }
+        ensureStructuralIndexIfEmpty(rec);
+
+        WikiManifest manifest = store.loadManifest(rec.id);
+        Map<String, WikiPage> pages = store.loadAllPages(rec.id);
+        if (pages.isEmpty()) {
+            return null;
+        }
+        WikiGraphNavigator nav = WikiGraphNavigator.fromPages(pages.values());
+        String resolvedSlug = nav.resolveNodeSlug(slugOrAlias.trim());
+        WikiPage page = resolvedSlug == null ? pages.get(slugOrAlias.trim()) : pages.get(resolvedSlug);
+        if (page == null) {
+            return null;
+        }
+        return KnowledgeWikiViewSupport.buildPageDetailMap(
+                rec.id, manifest == null ? 0 : manifest.getWikiRevision(), page, pages, nav, includeNeighbors);
+    }
+
+    public Map<String, Object> updatePage(String datasetId,
+                                          String rawSlug,
+                                          Map<String, Object> payload) throws IOException {
+        KnowledgeDatasetModels.DatasetRecord rec = requireWritableLocalDataset(datasetId);
+        String slug = KnowledgeWikiStore.validateSlug(rawSlug);
+        if (payload == null) {
+            throw new IllegalArgumentException("Page update body is required");
+        }
+
+        WikiManifest existingManifest = store.loadManifest(rec.id);
+        Map<String, WikiPage> pages = store.loadAllPages(rec.id);
+        if (!isBlank(rec.wikiMirrorDir)) {
+            pages = mirrorService.pullHumanEdits(rec.wikiMirrorDir, existingManifest, pages).pages;
+        }
+
+        WikiPage current = pages.get(slug);
+        int nextRev = (existingManifest == null ? 0 : existingManifest.getWikiRevision()) + 1;
+        long now = System.currentTimeMillis();
+
+        WikiPage updated = buildUpdatedPage(slug, current, payload);
+        updated.setHumanEdited(true);
+        updated.setWikiRevision(Integer.valueOf(nextRev));
+        updated.setUpdatedAt(Long.valueOf(now));
+        updated.setContentSha256(KnowledgeWikiMarkdownCodec.sha256Hex(KnowledgeWikiMarkdownCodec.renderPageMarkdown(updated)));
+        pages.put(slug, updated);
+
+        WikiManifest nextManifest = KnowledgeWikiViewSupport.rebuildManifest(rec, existingManifest, nextRev, now, pages);
+        String nextIndex = KnowledgeWikiMarkdownCodec.renderIndexMarkdown(rec.id, rec.name, nextManifest, pages.values());
+        store.saveWiki(rec.id, nextManifest, pages, nextIndex);
+        if (!isBlank(rec.wikiMirrorDir)) {
+            mirrorService.pushOnly(rec.id, rec.wikiMirrorDir, pages, nextIndex);
+        }
+
+        WikiGraphNavigator nav = WikiGraphNavigator.fromPages(pages.values());
+        return KnowledgeWikiViewSupport.buildPageDetailMap(rec.id, nextRev, updated, pages, nav, true);
+    }
+
+    public Map<String, Object> estimateCompile(String datasetId, boolean incremental) throws IOException {
+        KnowledgeDatasetModels.DatasetRecord rec = requireLocalDataset(datasetId);
+        List<WikiSourceDoc> sources = KnowledgeWikiViewSupport.collectSourceDocs(knowledgeService, rec);
+        WikiCompileEstimate estimate = compiler.estimateCompile(sources, store.loadManifest(rec.id), incremental);
+        KnowledgeModelClientAdapter.ResolvedLlm llm = resolveWikiCompilerLlm();
+
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("datasetId", rec.id);
+        out.put("totalDocs", Integer.valueOf(estimate.getTotalDocs()));
+        out.put("docsToProcess", Integer.valueOf(estimate.getDocsToProcess()));
+        out.put("docsSkipped", Integer.valueOf(estimate.getDocsSkipped()));
+        out.put("estimatedLlmCalls", Integer.valueOf(estimate.getEstimatedLlmCalls()));
+        out.put("estimatedInputTokens", Long.valueOf(estimate.getEstimatedInputTokens()));
+        out.put("estimatedOutputTokens", Long.valueOf(estimate.getEstimatedOutputTokens()));
+        out.put("incremental", Boolean.valueOf(estimate.isIncremental()));
+        out.put("totalSourceChars", Long.valueOf(estimate.getTotalSourceChars()));
+        out.put("recommendedStrategy", estimate.getRecommendedStrategy() == null
+                ? WikiStrategy.HYBRID_OR_BM25.name() : estimate.getRecommendedStrategy().name());
+        out.put("compilerModel", llm == null ? null : llm.modelName);
+        out.put("llmAvailable", Boolean.valueOf(llm != null && llm.isAvailable()));
+        return out;
+    }
+
+    public void validateBeforeCompile(String datasetId) {
+        requireWritableLocalDataset(datasetId);
+        KnowledgeModelClientAdapter.ResolvedLlm llm = resolveWikiCompilerLlm();
+        if (llm == null || !llm.isAvailable()) {
+            throw new IllegalStateException(
+                    "No active LLM model is configured for Wiki compilation. Configure a Chat Provider or ragModels.wikiCompilerModel first.");
+        }
+    }
+
+    public Map<String, Object> compile(String datasetId,
+                                       boolean incremental,
+                                       String language,
+                                       final Consumer<Map<String, Object>> progressSink,
+                                       final AtomicBoolean externalCancelled) throws IOException {
+        KnowledgeDatasetModels.DatasetRecord rec = requireWritableLocalDataset(datasetId);
+        KnowledgeModelClientAdapter.ResolvedLlm llm = resolveWikiCompilerLlm();
+        if (llm == null || !llm.isAvailable()) {
+            throw new IllegalStateException(
+                    "No active LLM model is configured for Wiki compilation. Configure a Chat Provider or ragModels.wikiCompilerModel first.");
+        }
+
+        final String runId = "wiki-" + UUID.randomUUID().toString().substring(0, 8);
+        final String cancelKey = cancelKey(rec.id, runId);
+        final AtomicBoolean cancelFlag = externalCancelled != null ? externalCancelled : new AtomicBoolean(false);
+        activeCancels.put(cancelKey, cancelFlag);
+
+        try {
+            WikiManifest existingManifest = store.loadManifest(rec.id);
+            Map<String, WikiPage> existingPages = store.loadAllPages(rec.id);
+
+            // Pull external Obsidian human edits BEFORE compiling so humanEdited=true is always honored
+            if (!isBlank(rec.wikiMirrorDir)) {
+                ObsidianWikiMirrorService.PullOutcome pulled = mirrorService.pullHumanEdits(
+                        rec.wikiMirrorDir, existingManifest, existingPages);
+                if (pulled.hasChanges) {
+                    existingPages = pulled.pages;
+                    int preRev = (existingManifest == null ? 0 : existingManifest.getWikiRevision()) + 1;
+                    existingManifest = KnowledgeWikiViewSupport.rebuildManifest(
+                            rec, existingManifest, preRev, System.currentTimeMillis(), existingPages);
+                    String preIdx = KnowledgeWikiMarkdownCodec.renderIndexMarkdown(
+                            rec.id, rec.name, existingManifest, existingPages.values());
+                    store.saveWiki(rec.id, existingManifest, existingPages, preIdx);
+                }
+            }
+
+            List<WikiSourceDoc> sources = KnowledgeWikiViewSupport.collectSourceDocs(knowledgeService, rec);
+            WikiCompileRequest req = WikiCompileRequest.builder()
+                    .datasetId(rec.id)
+                    .datasetName(rec.name)
+                    .sources(sources)
+                    .incremental(incremental)
+                    .language(trimToNull(language))
+                    .build();
+
+            Consumer<WikiCompileProgress> adaptedProgress = progressSink == null ? null : new Consumer<WikiCompileProgress>() {
+                @Override
+                public void accept(WikiCompileProgress p) {
+                    if (p == null) {
+                        return;
+                    }
+                    Map<String, Object> ev = new LinkedHashMap<String, Object>();
+                    ev.put("runId", runId);
+                    ev.put("datasetId", rec.id);
+                    ev.put("phase", p.getPhase() == null ? "SYNTHESIZING" : p.getPhase().name());
+                    ev.put("processedDocs", Integer.valueOf(p.getProcessedDocs()));
+                    ev.put("totalDocs", Integer.valueOf(p.getTotalDocs()));
+                    ev.put("skippedDocs", Integer.valueOf(p.getSkippedDocs()));
+                    ev.put("compiledPages", Integer.valueOf(p.getCompiledPages()));
+                    ev.put("preservedHumanPages", Integer.valueOf(p.getPreservedHumanPages()));
+                    ev.put("currentDocName", p.getCurrentDocName());
+                    ev.put("message", p.getMessage());
+                    ev.put("progressPercent", Integer.valueOf(p.getProgressPercent()));
+                    progressSink.accept(ev);
+                }
+            };
+
+            WikiCompileResult result = compiler.compile(
+                    llm.modelClient, llm.modelName, req, existingManifest, existingPages, adaptedProgress, cancelFlag);
+
+            boolean mirrorSynced = false;
+            if (!result.isCancelled() && result.getManifest() != null) {
+                store.saveWiki(rec.id, result.getManifest(), result.getPages(), result.getIndexMarkdown());
+                if (!isBlank(rec.wikiMirrorDir)) {
+                    mirrorService.pushOnly(rec.id, rec.wikiMirrorDir, result.getPages(), result.getIndexMarkdown());
+                    mirrorSynced = true;
+                }
+            }
+
+            Map<String, Object> out = new LinkedHashMap<String, Object>();
+            out.put("runId", runId);
+            out.put("datasetId", rec.id);
+            out.put("compilerModel", llm.modelName);
+            out.put("wikiRevision", Integer.valueOf(result.getManifest() == null ? 0 : result.getManifest().getWikiRevision()));
+            out.put("pageCount", Integer.valueOf(result.getPages() == null ? 0 : result.getPages().size()));
+            out.put("processedDocCount", Integer.valueOf(result.getProcessedDocCount()));
+            out.put("skippedDocCount", Integer.valueOf(result.getSkippedDocCount()));
+            out.put("createdPageCount", Integer.valueOf(result.getCreatedPageCount()));
+            out.put("updatedPageCount", Integer.valueOf(result.getUpdatedPageCount()));
+            out.put("preservedHumanPageCount", Integer.valueOf(result.getPreservedHumanPageCount()));
+            out.put("cancelled", Boolean.valueOf(result.isCancelled()));
+            out.put("warnings", result.getWarnings());
+            out.put("mirrorSynced", Boolean.valueOf(mirrorSynced));
+            out.put("indexMarkdown", result.getIndexMarkdown());
+            return out;
+        } finally {
+            activeCancels.remove(cancelKey);
+        }
+    }
+
+    public boolean cancel(String datasetId, String runId) {
+        if (isBlank(datasetId) || isBlank(runId)) {
+            return false;
+        }
+        AtomicBoolean flag = activeCancels.get(cancelKey(datasetId.trim(), runId.trim()));
+        if (flag != null) {
+            flag.set(true);
+            return true;
+        }
+        return false;
+    }
+
+    public Map<String, Object> syncMirror(String datasetId, String optionalMirrorDir) throws IOException {
+        KnowledgeDatasetModels.DatasetRecord rec = requireWritableLocalDataset(datasetId);
+        String effectiveMirrorDir = KnowledgeWikiViewSupport.firstNonBlank(optionalMirrorDir, rec.wikiMirrorDir);
+        if (isBlank(effectiveMirrorDir)) {
+            throw new IllegalArgumentException("wikiMirrorDir is not configured for dataset: " + rec.id);
+        }
+        mirrorService.validateMirrorDirectory(effectiveMirrorDir, true);
+        if (!isBlank(optionalMirrorDir) && !optionalMirrorDir.trim().equals(rec.wikiMirrorDir)) {
+            synchronized (knowledgeService.getRegistry().lock()) {
+                rec.wikiMirrorDir = Paths.get(optionalMirrorDir.trim()).toAbsolutePath().normalize().toString();
+                rec.updatedAt = System.currentTimeMillis();
+                knowledgeService.getRegistry().saveLocked();
+            }
+            effectiveMirrorDir = rec.wikiMirrorDir;
+        }
+
+        ensureStructuralIndexIfEmpty(rec);
+        WikiManifest manifest = store.loadManifest(rec.id);
+        Map<String, WikiPage> pages = store.loadAllPages(rec.id);
+        String indexMd = store.loadIndexMarkdown(rec.id);
+
+        ObsidianWikiMirrorService.MirrorSyncReport report = mirrorService.syncMirror(
+                rec.id, rec.name, effectiveMirrorDir, manifest, pages, indexMd);
+
+        if (report.managedStoreUpdated || manifest == null) {
+            store.saveWiki(rec.id, report.updatedManifest, report.updatedPages, report.updatedIndexMarkdown);
+        }
+
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("datasetId", rec.id);
+        out.put("mirrorDir", report.mirrorDir);
+        out.put("sentinelPath", report.sentinelPath);
+        out.put("pulledHumanEdits", report.pulledHumanEdits);
+        out.put("pushedPages", report.pushedPages);
+        out.put("wikiRevision", Integer.valueOf(report.wikiRevision));
+        out.put("managedStoreUpdated", Boolean.valueOf(report.managedStoreUpdated));
+        return out;
+    }
+
+    public WikiDistillPatchResult applyDistillMerge(String datasetId,
+                                                    List<KnowledgeCandidate> approvedCandidates) throws IOException {
+        KnowledgeDatasetModels.DatasetRecord rec = requireWritableLocalDataset(datasetId);
+        WikiManifest manifest = store.loadManifest(rec.id);
+        Map<String, WikiPage> pages = store.loadAllPages(rec.id);
+
+        if (!isBlank(rec.wikiMirrorDir)) {
+            ObsidianWikiMirrorService.PullOutcome pulled = mirrorService.pullHumanEdits(
+                    rec.wikiMirrorDir, manifest, pages);
+            if (pulled.hasChanges) {
+                pages = pulled.pages;
+                int preRev = (manifest == null ? 0 : manifest.getWikiRevision()) + 1;
+                manifest = KnowledgeWikiViewSupport.rebuildManifest(
+                        rec, manifest, preRev, System.currentTimeMillis(), pages);
+            }
+        }
+
+        if (manifest == null) {
+            manifest = WikiManifest.builder()
+                    .datasetId(rec.id)
+                    .datasetName(rec.name)
+                    .wikiRevision(0)
+                    .compiledAt(Long.valueOf(System.currentTimeMillis()))
+                    .sourceSha256ByDocId(Collections.<String, String>emptyMap())
+                    .pages(Collections.<WikiPageMeta>emptyList())
+                    .build();
+        }
+
+        WikiDistillPatchResult patched = compiler.applyDistillPatch(manifest, pages, approvedCandidates);
+        if (patched.getMergedCandidateCount() > 0 && patched.getManifest() != null) {
+            store.saveWiki(rec.id, patched.getManifest(), patched.getPages(), patched.getIndexMarkdown());
+            if (!isBlank(rec.wikiMirrorDir)) {
+                mirrorService.pushOnly(rec.id, rec.wikiMirrorDir, patched.getPages(), patched.getIndexMarkdown());
+            }
+        }
+        return patched;
+    }
+
+    private void ensureStructuralIndexIfEmpty(KnowledgeDatasetModels.DatasetRecord rec) throws IOException {
+        WikiManifest existing = store.loadManifest(rec.id);
+        if (existing != null && existing.getPages() != null && !existing.getPages().isEmpty()) {
+            return;
+        }
+        refreshStructuralWikiIfEligible(rec);
+    }
+
+    private void refreshStructuralWikiIfEligible(KnowledgeDatasetModels.DatasetRecord rec) throws IOException {
+        WikiManifest existing = store.loadManifest(rec.id);
+        Map<String, WikiPage> existingPages = store.loadAllPages(rec.id);
+        if (!isPurelyStructuralOrEmpty(existing, existingPages)) {
+            return;
+        }
+        List<WikiSourceDoc> sources = KnowledgeWikiViewSupport.collectSourceDocs(knowledgeService, rec);
+        if (sources.isEmpty()) {
+            return;
+        }
+        WikiCompileResult structural = compiler.buildStructuralIndex(rec.id, rec.name, sources, existing);
+        WikiManifest nextManifest = structural.getManifest();
+        String nextIndex = structural.getIndexMarkdown();
+        if (existing != null) {
+            String prevIndex = store.loadIndexMarkdown(rec.id);
+            if (prevIndex != null && !prevIndex.equals(nextIndex)) {
+                int bumped = Math.max(1, existing.getWikiRevision()) + 1;
+                nextManifest = nextManifest.toBuilder().wikiRevision(bumped).build();
+                nextIndex = KnowledgeWikiMarkdownCodec.renderIndexMarkdown(
+                        rec.id, rec.name, nextManifest, structural.getPages().values());
+            }
+        }
+        store.saveWiki(rec.id, nextManifest, structural.getPages(), nextIndex);
+        if (!isBlank(rec.wikiMirrorDir)) {
+            try {
+                mirrorService.pushOnly(rec.id, rec.wikiMirrorDir, structural.getPages(), nextIndex);
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    private static WikiPage buildUpdatedPage(String slug, WikiPage current, Map<String, Object> payload) {
+        String rawMarkdown = stringField(payload, "markdown", "rawMarkdown");
+        if (!isBlank(rawMarkdown)) {
+            WikiPage parsed = KnowledgeWikiMarkdownCodec.parsePageMarkdown(slug, rawMarkdown, null);
+            parsed.setSlug(slug);
+            if (current != null && (parsed.getSourceDocIds() == null || parsed.getSourceDocIds().isEmpty())) {
+                parsed.setSourceDocIds(current.getSourceDocIds());
+            }
+            if (current != null && (parsed.getCitations() == null || parsed.getCitations().isEmpty())) {
+                parsed.setCitations(current.getCitations());
+            }
+            return parsed;
+        }
+        String title = KnowledgeWikiViewSupport.firstNonBlank(
+                stringField(payload, "title"), current == null ? null : current.getTitle(), slug);
+        String body = payload.containsKey("markdownBody")
+                ? strOrEmpty(payload.get("markdownBody"))
+                : (payload.containsKey("content")
+                ? strOrEmpty(payload.get("content"))
+                : (current == null ? "" : strOrEmpty(current.getMarkdownBody())));
+        String summary = payload.containsKey("summary")
+                ? trimToNull(strOrEmpty(payload.get("summary")))
+                : (current == null ? null : current.getSummary());
+        List<String> aliases = payload.containsKey("aliases")
+                ? KnowledgeWikiViewSupport.toStringList(payload.get("aliases"))
+                : (current == null ? Collections.<String>emptyList() : current.getAliases());
+        List<String> tags = payload.containsKey("tags")
+                ? KnowledgeWikiViewSupport.toStringList(payload.get("tags"))
+                : (current == null ? Collections.<String>emptyList() : current.getTags());
+        ObsidianMarkdownParser.ParsedDocument parsedBody = ObsidianMarkdownParser.parse(body);
+        List<String> outbound = new ArrayList<String>();
+        Set<String> seen = new LinkedHashSet<String>();
+        for (ObsidianMarkdownParser.WikiLink wl : parsedBody.getWikilinks()) {
+            if (wl != null && !isBlank(wl.getTarget())) {
+                String targetSlug = KnowledgeWikiMarkdownCodec.slugify(wl.getTarget());
+                if (!targetSlug.equals(slug) && seen.add(targetSlug)) {
+                    outbound.add(targetSlug);
+                }
+            }
+        }
+        return WikiPage.builder()
+                .slug(slug)
+                .title(title)
+                .aliases(aliases)
+                .tags(tags)
+                .summary(summary)
+                .markdownBody(body.trim())
+                .outboundLinks(outbound)
+                .citations(current == null ? Collections.<WikiSourceCitation>emptyList() : current.getCitations())
+                .sourceDocIds(current == null ? Collections.<String>emptyList() : current.getSourceDocIds())
+                .conflicts(current == null ? Collections.<String>emptyList() : current.getConflicts())
+                .build();
+    }
+
+    private static boolean isPurelyStructuralOrEmpty(WikiManifest existing, Map<String, WikiPage> existingPages) {
+        if (existing == null || existingPages == null || existingPages.isEmpty()) {
+            return true;
+        }
+        if (existing.getSourceSha256ByDocId() != null && !existing.getSourceSha256ByDocId().isEmpty()) {
+            return false;
+        }
+        for (WikiPage page : existingPages.values()) {
+            if (page == null) {
+                continue;
+            }
+            if (page.isHumanEdited()) {
+                return false;
+            }
+            String body = page.getMarkdownBody();
+            if (body == null || !body.contains(KnowledgeWikiMarkdownCodec.STRUCTURAL_SKELETON_MARKER)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private KnowledgeModelClientAdapter.ResolvedLlm resolveWikiCompilerLlm() {
+        KnowledgeModelClientAdapter.ResolvedLlm base = knowledgeService.resolveLiveLlm();
+        RagModelsConfig cfg = knowledgeService.getRagModelsConfig();
+        String overrideModel = cfg != null && cfg.hasWikiCompilerModel() ? cfg.getWikiCompilerModel() : null;
+        if (!isBlank(overrideModel) && base != null && base.chatService != null && base.modelClient != null) {
+            return new KnowledgeModelClientAdapter.ResolvedLlm(base.chatService, base.modelClient, overrideModel.trim());
+        }
+        return base;
+    }
+
+    private boolean isEmbeddingReady(KnowledgeDatasetModels.DatasetRecord rec) {
+        try {
+            return knowledgeService.resolveEmbeddingService() != null
+                    && knowledgeService.getStorage().storesFor(rec.scope).vectorStore.size(rec.id) > 0;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private KnowledgeDatasetModels.DatasetRecord requireLocalDataset(String datasetId) {
+        KnowledgeDatasetModels.DatasetRecord rec = knowledgeService.getRegistry().require(datasetId);
+        if (rec.scope == KnowledgeDatasetModels.DatasetScope.REMOTE) {
+            throw new IllegalArgumentException("Knowledge Wiki is only available for local/workspace datasets: " + rec.id);
+        }
+        return rec;
+    }
+
+    private KnowledgeDatasetModels.DatasetRecord requireWritableLocalDataset(String datasetId) {
+        KnowledgeDatasetModels.DatasetRecord rec = requireLocalDataset(datasetId);
+        if (rec.readOnly) {
+            throw new IllegalStateException("Dataset is read-only: " + rec.id);
+        }
+        return rec;
+    }
+
+    private static String cancelKey(String datasetId, String runId) {
+        return datasetId + "::" + runId;
+    }
+
+    private static String stringField(Map<String, Object> map, String... keys) {
+        if (map == null) {
+            return null;
+        }
+        for (String k : keys) {
+            Object v = map.get(k);
+            if (v != null && !isBlank(String.valueOf(v))) {
+                return String.valueOf(v);
+            }
+        }
+        return null;
+    }
+
+    private static String strOrEmpty(Object v) {
+        return v == null ? "" : String.valueOf(v);
+    }
+
+    private static String trimToNull(String v) {
+        return isBlank(v) ? null : v.trim();
+    }
+
+    private static boolean isBlank(String v) {
+        return v == null || v.trim().isEmpty();
+    }
+
+    public static final class WikiViewSummary {
+        public long totalChars;
+        public boolean hasWiki;
+        public int wikiRevision;
+        public int wikiPageCount;
+        public String recommendedStrategy = WikiStrategy.HYBRID_OR_BM25.name();
+        public List<String> starterQuestions = Collections.emptyList();
+    }
+}

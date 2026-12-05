@@ -44,6 +44,8 @@ public final class KnowledgeMcpHandler {
     public static final String TOOL_SEARCH = "kb_search";
     public static final String TOOL_GET_DOCUMENT = "kb_get_document";
     public static final String TOOL_GET_CHUNK = "kb_get_chunk";
+    public static final String TOOL_GET_INDEX = KnowledgeMcpWikiTools.TOOL_GET_INDEX;
+    public static final String TOOL_GET_WIKI_PAGE = KnowledgeMcpWikiTools.TOOL_GET_WIKI_PAGE;
 
     private static final int JSONRPC_PARSE_ERROR = -32700;
     private static final int JSONRPC_INVALID_REQUEST = -32600;
@@ -207,6 +209,10 @@ public final class KnowledgeMcpHandler {
                 toolResult = executeGetDocument(args, knowledgeService);
             } else if (TOOL_GET_CHUNK.equals(toolName)) {
                 toolResult = executeGetChunk(args, knowledgeService);
+            } else if (TOOL_GET_INDEX.equals(toolName)) {
+                toolResult = KnowledgeMcpWikiTools.executeGetIndex(args, sessionId, knowledgeService, sessionBinder);
+            } else if (TOOL_GET_WIKI_PAGE.equals(toolName)) {
+                toolResult = KnowledgeMcpWikiTools.executeGetWikiPage(args, sessionId, knowledgeService, sessionBinder);
             } else {
                 responder.writeJson(200, "OK", jsonRpcError(idNode, JSONRPC_METHOD_NOT_FOUND,
                         "Method not found: tool '" + toolName
@@ -264,6 +270,11 @@ public final class KnowledgeMcpHandler {
             row.put("sourceType", ds.sourceType == null ? null : ds.sourceType.name());
             row.put("documentCount", Integer.valueOf(ds.documentCount));
             row.put("chunkCount", Integer.valueOf(ds.chunkCount));
+            row.put("totalChars", Long.valueOf(ds.totalChars));
+            row.put("hasWiki", Boolean.valueOf(ds.hasWiki));
+            row.put("wikiRevision", Integer.valueOf(ds.wikiRevision));
+            row.put("obsidianVault", Boolean.valueOf(ds.obsidianVault));
+            row.put("recommendedStrategy", ds.recommendedStrategy);
             row.put("readOnly", Boolean.valueOf(ds.readOnly));
             row.put("mcpReadOnly", Boolean.TRUE);
             row.put("retrievalMode", ds.effectiveRetrievalMode);
@@ -274,6 +285,9 @@ public final class KnowledgeMcpHandler {
                     .append(" [scope=").append(ds.scope)
                     .append(", source=").append(ds.sourceType)
                     .append(", docs=").append(ds.documentCount)
+                    .append(", chars=").append(ds.totalChars)
+                    .append(", wiki=").append(ds.hasWiki ? ("rev" + ds.wikiRevision) : "none")
+                    .append(", strategy=").append(ds.recommendedStrategy)
                     .append(", retrieval=").append(ds.effectiveRetrievalMode)
                     .append(", readOnly=").append(ds.readOnly);
             if (mounted) {
@@ -583,12 +597,12 @@ public final class KnowledgeMcpHandler {
         res.put("serverInfo", serverInfo);
         res.put("instructions",
                 "Read-only local AI4J Studio Knowledge Base MCP server. Use kb_list_datasets, kb_search, "
-                        + "kb_get_document, and kb_get_chunk to search and inspect datasets. "
-                        + "Cite retrieved facts inline using [S1], [S2], etc.");
+                        + "kb_get_document, kb_get_chunk, kb_get_index, and kb_get_wiki_page to navigate compiled "
+                        + "Knowledge Wikis and inspect datasets. Cite retrieved facts inline using [S1], [S2], etc.");
         return res;
     }
 
-    private static Map<String, Object> buildToolResult(String text, Object structuredContent, boolean isError) {
+    static Map<String, Object> buildToolResult(String text, Object structuredContent, boolean isError) {
         Map<String, Object> textItem = new LinkedHashMap<String, Object>();
         textItem.put("type", "text");
         textItem.put("text", text == null ? "" : text);

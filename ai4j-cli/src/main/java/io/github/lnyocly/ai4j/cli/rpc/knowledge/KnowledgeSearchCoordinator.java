@@ -30,6 +30,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
@@ -60,7 +61,7 @@ final class KnowledgeSearchCoordinator {
                                                  String defaultEmbModel,
                                                  IRerankService rerank,
                                                  String rerankModel) {
-        return search(targets, req, emb, defaultEmbModel, rerank, rerankModel, null);
+        return search(targets, req, emb, defaultEmbModel, rerank, rerankModel, (Function<Boolean, RagQueryPlanner>) null);
     }
 
     KnowledgeDatasetModels.SearchResponse search(List<KnowledgeDatasetModels.DatasetRecord> targets,
@@ -70,6 +71,22 @@ final class KnowledgeSearchCoordinator {
                                                  IRerankService rerank,
                                                  String rerankModel,
                                                  Supplier<RagQueryPlanner> queryPlannerSupplier) {
+        return search(targets, req, emb, defaultEmbModel, rerank, rerankModel,
+                queryPlannerSupplier == null ? null : new Function<Boolean, RagQueryPlanner>() {
+                    @Override
+                    public RagQueryPlanner apply(Boolean lexicalExpansion) {
+                        return queryPlannerSupplier.get();
+                    }
+                });
+    }
+
+    KnowledgeDatasetModels.SearchResponse search(List<KnowledgeDatasetModels.DatasetRecord> targets,
+                                                 KnowledgeDatasetModels.SearchRequest req,
+                                                 IEmbeddingService emb,
+                                                 String defaultEmbModel,
+                                                 IRerankService rerank,
+                                                 String rerankModel,
+                                                 Function<Boolean, RagQueryPlanner> queryPlannerFactory) {
         long startNs = System.nanoTime();
         KnowledgeDatasetModels.SearchResponse resp = new KnowledgeDatasetModels.SearchResponse();
         resp.query = req.query.trim();
@@ -85,8 +102,10 @@ final class KnowledgeSearchCoordinator {
         boolean anyLowConfidence = false;
         long sumPlanMs = 0L, sumRetMs = 0L, sumRerankMs = 0L, sumAsmMs = 0L, sumExpMs = 0L;
         RagQueryPlan firstQueryPlan = null;
-        RagQueryPlanner resolvedPlanner = null;
-        boolean plannerResolved = false;
+        RagQueryPlanner standardPlanner = null;
+        boolean standardPlannerResolved = false;
+        RagQueryPlanner lexicalPlanner = null;
+        boolean lexicalPlannerResolved = false;
 
         for (KnowledgeDatasetModels.DatasetRecord rec : targets) {
             resp.searchedDatasetIds.add(rec.id);
@@ -108,16 +127,28 @@ final class KnowledgeSearchCoordinator {
                             KnowledgeDatasetRegistry.mergeRetrievalOverride(rec.profile, req.overrideProfile);
                     String embModel = !isBlank(effectiveProfile.getEmbeddingModel())
                             ? effectiveProfile.getEmbeddingModel().trim() : defaultEmbModel;
+                    KnowledgeStorageContext.ScopeStores scopeStores = storage.storesFor(rec.scope);
+                    boolean embeddingReady = emb != null && !isBlank(embModel) && scopeStores.vectorStore.size(rec.id) > 0;
+                    boolean lexicalMode = effectiveProfile.getRetrievalMode() == RagPipelineProfile.RetrievalMode.LEXICAL_ONLY
+                            || !embeddingReady;
                     RagQueryPlanner planner = null;
-                    if (Boolean.TRUE.equals(effectiveProfile.getEnableQueryPlanner()) && queryPlannerSupplier != null) {
-                        if (!plannerResolved) {
-                            resolvedPlanner = queryPlannerSupplier.get();
-                            plannerResolved = true;
+                    if (Boolean.TRUE.equals(effectiveProfile.getEnableQueryPlanner()) && queryPlannerFactory != null) {
+                        if (lexicalMode) {
+                            if (!lexicalPlannerResolved) {
+                                lexicalPlanner = queryPlannerFactory.apply(Boolean.TRUE);
+                                lexicalPlannerResolved = true;
+                            }
+                            planner = lexicalPlanner;
+                        } else {
+                            if (!standardPlannerResolved) {
+                                standardPlanner = queryPlannerFactory.apply(Boolean.FALSE);
+                                standardPlannerResolved = true;
+                            }
+                            planner = standardPlanner;
                         }
-                        planner = resolvedPlanner;
                     }
                     KnowledgeExecutionEngine.LocalSearchOutcome local = engine.searchLocalDataset(
-                            storage.storesFor(rec.scope), rec, effectiveProfile, req, emb, embModel, rerank, rerankModel, planner);
+                            scopeStores, rec, effectiveProfile, req, emb, embModel, rerank, rerankModel, planner);
                     result = local.result;
                     if (local.degradedToLexical) {
                         resp.degradedToLexical = true;

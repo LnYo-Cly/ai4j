@@ -188,6 +188,7 @@ final class HarnessRuntimeOrchestrator {
     void setOnAcpDetectionUpdated(Runnable callback) { this.onAcpDetectionUpdated = callback; }
     void setKnowledgeSessionBinder(io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeSessionBinder b, Supplier<String> s, java.util.function.BiConsumer<String, Map<String, Object>> e) { this.knowledgeSessionBinder = b; this.knowledgeSessionIdSupplier = s; this.knowledgeEventEmitter = e; if (b != null && e != null) { b.setEventEmitter(e); } }
     String enrichExternalAcpPromptForKnowledge(String promptText) { io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeSessionBinder b = this.knowledgeSessionBinder; Supplier<String> s = this.knowledgeSessionIdSupplier; return b == null ? promptText : b.enrichExternalAcpPrompt(s == null ? null : s.get(), promptText, this.knowledgeEventEmitter); }
+    String appendExternalAcpWikiDeltaForKnowledge(String promptText) { io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeSessionBinder b = this.knowledgeSessionBinder; Supplier<String> s = this.knowledgeSessionIdSupplier; return b == null ? promptText : b.appendExternalAcpWikiDelta(s == null ? null : s.get(), promptText); }
     List<Map<String, Object>> buildExternalAcpKnowledgeMcpServers() { io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeSessionBinder b = this.knowledgeSessionBinder; Supplier<String> s = this.knowledgeSessionIdSupplier; return b == null ? Collections.<Map<String, Object>>emptyList() : b.buildExternalAcpMcpServers(s == null ? null : s.get()); }
 
     /**
@@ -1779,8 +1780,8 @@ final class HarnessRuntimeOrchestrator {
                 sessResp = readJsonRpcResponse(stdout, nextRpcId++, null);
             }
             String sessionId = sessResp.path("result").path("sessionId").asText("acp-session-1");
-            // 3. ACP session/prompt (skip redundant V1 pre-retrieval when knowledge MCP is attached)
-            String effectivePromptText = knowledgeMcpAttached ? promptText : enrichExternalAcpPromptForKnowledge(promptText);
+            // 3. ACP session/prompt (skip redundant V1 pre-retrieval when knowledge MCP is attached; append KV-safe Wiki delta if changed)
+            String effectivePromptText = knowledgeMcpAttached ? appendExternalAcpWikiDeltaForKnowledge(promptText) : enrichExternalAcpPromptForKnowledge(promptText);
             sendJsonRpc(stdin, nextRpcId, "session/prompt", mapOf("sessionId", sessionId, "prompt", Collections.singletonList(mapOf("type", "text", "text", effectivePromptText))));
             StringBuilder collected = new StringBuilder();
             ObjectNode promptResp = readJsonRpcResponse(stdout, nextRpcId, collected, activity);
