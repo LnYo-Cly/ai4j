@@ -369,10 +369,10 @@ public final class KnowledgeModelDiscoveryService {
             return "";
         }
         String s = secret.trim();
-        if (s.length() <= 6) {
-            return "******";
+        if (s.length() <= 10) {
+            return "***";
         }
-        return s.substring(0, 3) + "****" + s.substring(s.length() - 4);
+        return s.substring(0, 3) + "..." + s.substring(s.length() - 3);
     }
 
     private static boolean isOllamaEmbeddingModel(String modelName) {

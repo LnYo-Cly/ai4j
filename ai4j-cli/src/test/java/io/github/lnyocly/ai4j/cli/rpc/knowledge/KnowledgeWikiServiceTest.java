@@ -333,6 +333,38 @@ public class KnowledgeWikiServiceTest {
         }
     }
 
+    @Test
+    public void testDeletingLastDocumentClearsStaleStructuralWiki() throws Exception {
+        Path kbHome = temp.newFolder("kb-n3-empty").toPath();
+        Path workspace = temp.newFolder("ws-n3-empty").toPath();
+        KnowledgeStorageContext storage = new KnowledgeStorageContext(kbHome, workspace);
+
+        try (KnowledgeBaseService kb = new KnowledgeBaseService(
+                storage, new DocumentParserService(workspace), Collections.<String, String>emptyMap())) {
+            KnowledgeBaseService.CreateDatasetRequest req = new KnowledgeBaseService.CreateDatasetRequest();
+            req.id = "empty-structural-ds";
+            req.name = "Empty Structural DS";
+            req.scope = KnowledgeDatasetModels.DatasetScope.PERSONAL;
+            kb.createDataset(req);
+
+            kb.upsertInlineNote("empty-structural-ds", "doc-only", "Only Doc",
+                    "# Only Doc\n\nTemporary specification content.", null);
+            KnowledgeDatasetModels.DatasetView beforeDelete = kb.getDataset("empty-structural-ds");
+            assertTrue(beforeDelete.hasWiki);
+            assertEquals(1, beforeDelete.wikiPageCount);
+            assertTrue(kb.getWikiService().getStore().exists("empty-structural-ds"));
+
+            assertTrue(kb.deleteDocument("empty-structural-ds", "doc-only"));
+
+            KnowledgeDatasetModels.DatasetView afterDelete = kb.getDataset("empty-structural-ds");
+            assertFalse("Deleting the last document must clear purely structural Wiki", afterDelete.hasWiki);
+            assertEquals(0, afterDelete.wikiPageCount);
+            assertEquals(0, afterDelete.wikiRevision);
+            assertFalse("Stale structural Wiki artifacts must be removed from disk",
+                    kb.getWikiService().getStore().exists("empty-structural-ds"));
+        }
+    }
+
     static ChatCompletionResponse wrapChatResponse(String model, String text) {
         Choice choice = new Choice();
         choice.setIndex(Integer.valueOf(0));

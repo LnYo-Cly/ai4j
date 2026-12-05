@@ -90,6 +90,10 @@ public final class LinkedFolderScanner {
                     skipped[0]++;
                     return FileVisitResult.SKIP_SUBTREE;
                 }
+                if (Files.isRegularFile(dir.resolve(ObsidianWikiMirrorService.SENTINEL_FILE))) {
+                    skipped[0]++;
+                    return FileVisitResult.SKIP_SUBTREE;
+                }
                 String relDir = normalizedRoot.relativize(dir).toString().replace('\\', '/');
                 if (isIgnoredByGitIgnore(relDir, true, rules)) {
                     skipped[0]++;

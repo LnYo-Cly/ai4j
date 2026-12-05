@@ -293,17 +293,6 @@ public final class ObsidianWikiMirrorService {
             } catch (IOException ignored) {
             }
         }
-        try (DirectoryStream<Path> rootStream = Files.newDirectoryStream(mirrorDir, "*.md")) {
-            for (Path p : rootStream) {
-                if (Files.isRegularFile(p)) {
-                    String name = p.getFileName().toString();
-                    if (!KnowledgeWikiStore.INDEX_FILE_NAME.equalsIgnoreCase(name)) {
-                        out.add(p);
-                    }
-                }
-            }
-        } catch (IOException ignored) {
-        }
         Collections.sort(out);
         return out;
     }

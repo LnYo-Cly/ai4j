@@ -165,6 +165,8 @@ final class KnowledgeWikiViewSupport {
         List<WikiPageMeta> metas = new ArrayList<WikiPageMeta>(pages.size());
         for (WikiPage p : pages.values()) {
             if (p != null) {
+                String rendered = KnowledgeWikiMarkdownCodec.renderPageMarkdown(p);
+                p.setContentSha256(KnowledgeWikiMarkdownCodec.sha256Hex(rendered));
                 metas.add(ObsidianWikiMirrorService.toPageMeta(p));
             }
         }

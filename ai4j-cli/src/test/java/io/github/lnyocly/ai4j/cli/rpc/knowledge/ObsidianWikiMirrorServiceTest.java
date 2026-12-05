@@ -161,6 +161,138 @@ public class ObsidianWikiMirrorServiceTest {
             // Mirrored file also retains the human prose after push!
             String mirroredAfter = new String(Files.readAllBytes(mirroredPage), StandardCharsets.UTF_8);
             assertTrue(mirroredAfter.contains("Ping #release-ops channel"));
+
+            // 5. N2: Root-level non-INDEX notes in mirror dir must NOT be duplicated into pages/*.md
+            //    and repeated syncMirror calls must remain strictly idempotent
+            Files.write(mirrorSubdir.resolve("My Scratch Note.md"),
+                    "# My Scratch Note\n\nRoot-level scratchpad.\n".getBytes(StandardCharsets.UTF_8));
+            int revBeforeRepeat = kb.getWikiService().getCurrentWikiRevision("deploy-kb");
+            Map<String, Object> repeat1 = kb.getWikiService().syncMirror("deploy-kb", null);
+            assertEquals(Boolean.FALSE, repeat1.get("managedStoreUpdated"));
+            assertTrue(((List<?>) repeat1.get("pulledHumanEdits")).isEmpty());
+            assertEquals(Integer.valueOf(revBeforeRepeat), repeat1.get("wikiRevision"));
+            assertFalse("Root-level note must not be duplicated into pages/",
+                    Files.exists(mirrorSubdir.resolve("pages").resolve("my-scratch-note.md")));
+
+            Map<String, Object> repeat2 = kb.getWikiService().syncMirror("deploy-kb", null);
+            assertEquals(Boolean.FALSE, repeat2.get("managedStoreUpdated"));
+            assertEquals(Integer.valueOf(revBeforeRepeat), repeat2.get("wikiRevision"));
+        }
+    }
+
+    @Test
+    public void testStructuralWikiPreservesExternalObsidianEditsAcrossSyncUploadAndNoteUpdates() throws Exception {
+        Path kbHome = temp.newFolder("kb-b1-preserve").toPath();
+        Path workspace = temp.newFolder("ws-b1-preserve").toPath();
+        Path vaultRoot = temp.newFolder("vault-b1-preserve").toPath();
+        Files.createDirectories(vaultRoot.resolve(".obsidian"));
+        Files.write(vaultRoot.resolve("guide.md"),
+                "# Gateway Guide\n\nInitial gateway architecture notes.\n".getBytes(StandardCharsets.UTF_8));
+        Path mirrorSubdir = vaultRoot.resolve("AI4J-Wiki");
+
+        KnowledgeStorageContext storage = new KnowledgeStorageContext(kbHome, workspace);
+        try (KnowledgeBaseService kb = new KnowledgeBaseService(
+                storage, new DocumentParserService(workspace), Collections.<String, String>emptyMap())) {
+            KnowledgeBaseService.CreateDatasetRequest req = new KnowledgeBaseService.CreateDatasetRequest();
+            req.id = "vault-b1";
+            req.name = "Vault B1";
+            req.scope = KnowledgeDatasetModels.DatasetScope.PERSONAL;
+            req.linkedFolderPath = vaultRoot.toString();
+            req.wikiMirrorDir = mirrorSubdir.toString();
+            kb.createDataset(req);
+
+            // 1. Initial sync generates structural Wiki and mirrors it to <vault>/AI4J-Wiki
+            kb.syncLinkedFolder("vault-b1", null);
+            Path mirroredGuide = mirrorSubdir.resolve("pages").resolve("gateway-guide.md");
+            assertTrue("Structural page must be mirrored", Files.isRegularFile(mirroredGuide));
+            Map<String, Object> initialPage = kb.getWikiService().getPage("vault-b1", "gateway-guide", false);
+            assertEquals(Boolean.FALSE, initialPage.get("humanEdited"));
+
+            // 2. Simulate external edit in Obsidian to the mirrored structural Wiki page
+            String externalEditMarker = "HUMAN STRUCTURAL EDIT: preserve this architecture decision across syncs.";
+            String mirroredOriginal = new String(Files.readAllBytes(mirroredGuide), StandardCharsets.UTF_8);
+            Files.write(mirroredGuide, (mirroredOriginal + "\n\n## Human Addendum\n\n" + externalEditMarker + "\n")
+                    .getBytes(StandardCharsets.UTF_8));
+
+            // 3. Trigger syncLinkedFolder with a new vault file -> external human edit MUST survive!
+            Files.write(vaultRoot.resolve("runbook.md"),
+                    "# Incident Runbook\n\nEscalate P1 incidents immediately.\n".getBytes(StandardCharsets.UTF_8));
+            kb.syncLinkedFolder("vault-b1", null);
+
+            Map<String, Object> afterSync = kb.getWikiService().getPage("vault-b1", "gateway-guide", false);
+            assertEquals("External Obsidian edit must flip humanEdited=true", Boolean.TRUE, afterSync.get("humanEdited"));
+            assertTrue("External edit must survive syncLinkedFolder",
+                    String.valueOf(afterSync.get("markdownBody")).contains(externalEditMarker));
+            assertTrue("Mirrored file must retain external edit after syncLinkedFolder",
+                    new String(Files.readAllBytes(mirroredGuide), StandardCharsets.UTF_8).contains(externalEditMarker));
+            assertTrue("New structural page must still be created alongside human-edited page",
+                    kb.getWikiService().getPage("vault-b1", "incident-runbook", false) != null);
+
+            // 4. Trigger uploadDocument -> external human edit MUST survive!
+            kb.uploadDocument("vault-b1", "doc-upload", "uploaded-spec.md", "Uploaded Spec",
+                    "# Uploaded Spec\n\nAPI timeout is 15s.", null, null);
+            Map<String, Object> afterUpload = kb.getWikiService().getPage("vault-b1", "gateway-guide", false);
+            assertEquals(Boolean.TRUE, afterUpload.get("humanEdited"));
+            assertTrue("External edit must survive uploadDocument",
+                    String.valueOf(afterUpload.get("markdownBody")).contains(externalEditMarker));
+
+            // 5. Trigger upsertInlineNote -> external human edit MUST survive!
+            kb.upsertInlineNote("vault-b1", "doc-note", "Inline Note",
+                    "# Inline Note\n\nRemember canary validation.", null);
+            Map<String, Object> afterNote = kb.getWikiService().getPage("vault-b1", "gateway-guide", false);
+            assertEquals(Boolean.TRUE, afterNote.get("humanEdited"));
+            assertTrue("External edit must survive upsertInlineNote",
+                    String.valueOf(afterNote.get("markdownBody")).contains(externalEditMarker));
+            assertTrue("Mirrored file must still contain external edit after note save",
+                    new String(Files.readAllBytes(mirroredGuide), StandardCharsets.UTF_8).contains(externalEditMarker));
+        }
+    }
+
+    @Test
+    public void testLinkedFolderScannerSkipsSentinelManagedWikiMirrorSubdirectory() throws Exception {
+        Path kbHome = temp.newFolder("kb-b2-sentinel").toPath();
+        Path workspace = temp.newFolder("ws-b2-sentinel").toPath();
+        Path vaultRoot = temp.newFolder("vault-b2-sentinel").toPath();
+        Files.createDirectories(vaultRoot.resolve(".obsidian"));
+        Files.write(vaultRoot.resolve("architecture.md"),
+                "# System Architecture\n\nCore pipeline overview.\n".getBytes(StandardCharsets.UTF_8));
+        Path mirrorSubdir = vaultRoot.resolve("AI4J-Wiki");
+
+        KnowledgeStorageContext storage = new KnowledgeStorageContext(kbHome, workspace);
+        try (KnowledgeBaseService kb = new KnowledgeBaseService(
+                storage, new DocumentParserService(workspace), Collections.<String, String>emptyMap())) {
+            KnowledgeBaseService.CreateDatasetRequest req = new KnowledgeBaseService.CreateDatasetRequest();
+            req.id = "vault-b2";
+            req.name = "Vault B2";
+            req.scope = KnowledgeDatasetModels.DatasetScope.PERSONAL;
+            req.linkedFolderPath = vaultRoot.toString();
+            req.wikiMirrorDir = mirrorSubdir.toString();
+            kb.createDataset(req);
+
+            // 1. Initial sync indexes 1 source note and creates <vault>/AI4J-Wiki with .ai4j-wiki-managed
+            Map<String, Object> sync1 = kb.syncLinkedFolder("vault-b2", null);
+            assertEquals(Integer.valueOf(1), sync1.get("indexedCount"));
+            assertTrue(Files.isRegularFile(mirrorSubdir.resolve(ObsidianWikiMirrorService.SENTINEL_FILE)));
+            assertTrue(Files.isRegularFile(mirrorSubdir.resolve("INDEX.md")));
+            assertTrue(Files.isRegularFile(mirrorSubdir.resolve("pages").resolve("system-architecture.md")));
+
+            // 2. Direct LinkedFolderScanner.scanDiff MUST skip <vault>/AI4J-Wiki completely (dirtyCount == 0)
+            KnowledgeDatasetModels.DatasetRecord rec = kb.findDatasetRecord("vault-b2");
+            LinkedFolderScanner.ScanDiff diff = new LinkedFolderScanner().scanDiff(vaultRoot, workspace, rec.fileManifest);
+            assertEquals("Mirrored AI4J-Wiki subtree must never appear dirty", 0, diff.dirtyCount());
+            assertTrue(diff.added.isEmpty());
+            assertTrue(diff.modified.isEmpty());
+            assertTrue(diff.deleted.isEmpty());
+            assertTrue("Skipped count should reflect ignored .obsidian + AI4J-Wiki subtrees", diff.skippedCount >= 2);
+
+            // 3. Subsequent syncLinkedFolder MUST NOT re-ingest INDEX.md or pages/*.md
+            KnowledgeDatasetModels.SyncStatus status = kb.getSyncStatus("vault-b2");
+            assertEquals(0, status.dirtyCount);
+            Map<String, Object> sync2 = kb.syncLinkedFolder("vault-b2", null);
+            assertEquals(Integer.valueOf(0), sync2.get("indexedCount"));
+            assertEquals(Integer.valueOf(0), sync2.get("deletedCount"));
+            assertEquals("Dataset document count must remain strictly 1 (no mirror feedback loop)",
+                    1, kb.getDataset("vault-b2").documentCount);
         }
     }
 }

@@ -10,7 +10,9 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.ServerSocket;
@@ -59,6 +61,13 @@ public class KnowledgeModelDiscoveryServiceTest {
                 public void run() {
                     while (!fakeOllama.isClosed()) {
                         try (Socket client = fakeOllama.accept()) {
+                            client.setSoTimeout(2000);
+                            BufferedReader in = new BufferedReader(
+                                    new InputStreamReader(client.getInputStream(), StandardCharsets.UTF_8));
+                            String line;
+                            while ((line = in.readLine()) != null && !line.isEmpty()) {
+                                // Drain HTTP request headers before responding to avoid TCP RST on Windows loopback
+                            }
                             String body = "{\"models\":[{\"name\":\"nomic-embed-text:latest\"},"
                                     + "{\"name\":\"llama3.2:latest\"},{\"name\":\"bge-m3:latest\"}]}";
                             byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
@@ -68,7 +77,9 @@ public class KnowledgeModelDiscoveryServiceTest {
                             out.write(bytes);
                             out.flush();
                         } catch (IOException ignored) {
-                            break;
+                            if (fakeOllama.isClosed()) {
+                                break;
+                            }
                         }
                     }
                 }
@@ -193,6 +204,17 @@ public class KnowledgeModelDiscoveryServiceTest {
             assertEquals(Boolean.FALSE, ollama.get("reachable"));
             assertTrue("Ollama probe must abort cleanly well under 2500ms, took " + elapsed + "ms", elapsed < 2500L);
         }
+    }
+
+    @Test
+    public void testMaskSecretHardensShortAndLongSecrets() {
+        assertEquals("", KnowledgeModelDiscoveryService.maskSecret(null));
+        assertEquals("", KnowledgeModelDiscoveryService.maskSecret("   "));
+        assertEquals("***", KnowledgeModelDiscoveryService.maskSecret("1234567"));
+        assertEquals("***", KnowledgeModelDiscoveryService.maskSecret("1234567890"));
+        String masked = KnowledgeModelDiscoveryService.maskSecret("sk-live-secret-998877");
+        assertEquals("sk-...877", masked);
+        assertFalse(masked.contains("secret"));
     }
 
     private static final class InMemoryProviderManager extends CliProviderConfigManager {
