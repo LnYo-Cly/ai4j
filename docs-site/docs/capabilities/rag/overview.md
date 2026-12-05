@@ -195,7 +195,7 @@ AI4J 当前不是这么设计的，它更像一个：
 - [摄取管线](/docs/capabilities/rag/ingestion-pipeline) 与 [分块策略](/docs/capabilities/rag/chunking-strategies)
 - [混合检索](/docs/capabilities/rag/hybrid-retrieval) 与 [引用与 Trace](/docs/capabilities/rag/citations-and-trace)
 - [RAG 评测](/docs/capabilities/rag/evaluation) 与 [Web SSE 协议适配与 Boot 2/3/4 Actuator](/docs/integrations/spring-boot/web-sse-and-actuator)
-- [本地持久化存储、Pipeline Profile 与 RAG 2.0 调优核心](/docs/capabilities/rag/local-persistent-stores-and-profiles)（零外部库本地持久化三件套、`RagPipelineProfile` 4 大预设，以及 [AI4J Studio 知识库（V1 + V2）](/docs/products/coding-agent/knowledge-base)）
+- [本地持久化存储、Pipeline Profile、BM25F 与 Knowledge Wiki 核心](/docs/capabilities/rag/local-persistent-stores-and-profiles)（零外部库本地持久化三件套、零向量 BM25F、`ObsidianMarkdownParser`、`KnowledgeWikiCompiler`、`RagPipelineProfile` 4 大预设，以及 [AI4J Studio 知识库（V1–V3）](/docs/products/coding-agent/knowledge-base)）
 
 ## 8. 读这一章时最该抓住哪几个边界
 

@@ -375,7 +375,7 @@ That is more effective than only staring at the UI surface.
 
 1. [Runtime architecture](/docs/products/coding-agent/runtime-architecture)
 2. [Desktop Workbench, DockKit, and GUI Slot Bricks](/docs/products/coding-agent/desktop-gui-and-slots)
-3. [AI4J Studio Knowledge Base (V1 + V2)](/docs/products/coding-agent/knowledge-base) (OpenTUI `/kb` command suite, `#dataset` mention popup, and keyboard-first V2 Tune / Distill / MCP modals)
+3. [AI4J Studio Knowledge Base (V1–V3)](/docs/products/coding-agent/knowledge-base) (OpenTUI `/kb` command suite including `/kb wiki`, `/kb models`, and `/kb automount`, `#dataset` mention popup, and keyboard-first Wiki / Models / Tune / Distill / 7-tool MCP modals)
 4. [Session, streaming, and process](/docs/products/coding-agent/session-runtime)
 5. [MCP and ACP](/docs/products/coding-agent/mcp-and-acp)
 6. [Command reference](/docs/products/coding-agent/command-reference)
