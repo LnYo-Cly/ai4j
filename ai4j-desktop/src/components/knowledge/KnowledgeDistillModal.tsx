@@ -40,6 +40,10 @@ import type {
 
 type DistillScopeOption = "all" | "3" | "5" | "10"
 
+export function shouldShowDistillEmptyHint(writableDatasetCount: number, candidateCount: number): boolean {
+  return writableDatasetCount > 0 && candidateCount === 0
+}
+
 export interface KnowledgeDistillBodyProps {
   kbV2Client: KnowledgeV2ApiClient
   datasets: DatasetView[]
@@ -298,9 +302,11 @@ export function KnowledgeDistillBody({
         )}
 
         {candidates.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] p-5 text-center text-[12px] text-[var(--ai4j-text-muted)]">
-            {t("knowledgeV2.distill.emptyCandidates")}
-          </div>
+          shouldShowDistillEmptyHint(writableDatasets.length, candidates.length) && (
+            <div data-testid="distill-empty-candidates" className="rounded-xl border border-dashed border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] p-5 text-center text-[12px] text-[var(--ai4j-text-muted)]">
+              {t("knowledgeV2.distill.emptyCandidates")}
+            </div>
+          )
         ) : (
           candidates.map((cand, idx) => {
             const isConflict = cand.conflictStatus === "CONFLICT"
