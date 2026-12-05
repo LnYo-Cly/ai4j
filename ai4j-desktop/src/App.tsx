@@ -119,7 +119,6 @@ import type { A2uiTurnCallbacks } from "@/components/a2ui/A2uiTurnSurfaces"
 import { useA2uiSurfaces } from "@/hooks/useA2uiSurfaces"
 import { EmptyLandingHero } from "@/components/workbench/EmptyLandingHero"
 import { FloatingTaskGoalTray } from "@/components/workbench/FloatingTaskGoalTray"
-import { resolveWebSearchMode, WebSearchToggleChip } from "@/components/workbench/WebSearchToggleChip"
 import { WorkbenchHeader } from "@/components/workbench/WorkbenchHeader"
 import {
   BUILTIN_SLASH_CMDS,
@@ -185,9 +184,9 @@ import { useAppearance } from "@/hooks/useAppearance"
 import { useAppZoom } from "@/hooks/useAppZoom"
 import { useKnowledgeState } from "@/hooks/useKnowledgeState"
 import { KnowledgeMentionPopup } from "@/components/workbench/KnowledgeMentionPopup"
-import { KnowledgeMountPill } from "@/components/workbench/KnowledgeMountPill"
 import { RagModelsSection } from "@/components/settings/RagModelsSection"
 import { extractRagModelsSettings, filterDatasetsByHashQuery, matchHashKnowledgeTrigger } from "@/lib/knowledgeUtils"
+import { resolveActiveMinimapTurnId } from "@/lib/minimapNav"
 import type { DatasetView, KnowledgeCitationsEventPayload } from "@/types/knowledge"
 import { buildGuiModeChangePatch } from "@/lib/themeEngine"
 import { useTrayCheckUpdateListener } from "@/components/settings/AboutUpdatesPanel"
@@ -469,7 +468,6 @@ export default function App() {
   const [settings, setSettings] = useState<SettingsSnapshot | null>(null)
   const { appearance, resolvedMode: theme, setLocalGuiMode, setLocalGuiZoom } = useAppearance(settings)
   const [webConfig, setWebConfig] = useState<WebConfigSnapshot | null>(null)
-  const [webSearchSaving, setWebSearchSaving] = useState(false)
   const [jobs, setJobs] = useState<JobsSnapshot>({ jobs: [], runningCount: 0, totalCount: 0 })
   const [deliverables, setDeliverables] = useState<DeliverableItem[]>([])
   const [selectedDeliverable, setSelectedDeliverable] = useState<DeliverableItem | null>(null)
@@ -2329,15 +2327,18 @@ export default function App() {
     const anchors = container.querySelectorAll<HTMLElement>("[data-turn-anchor]")
     if (anchors.length === 0) return
     const containerTop = container.getBoundingClientRect().top
-    let bestId = anchors[0].getAttribute("data-turn-anchor")
-    for (let i = 0; i < anchors.length; i++) {
-      const rect = anchors[i].getBoundingClientRect()
-      if (rect.top - containerTop <= 110) {
-        bestId = anchors[i].getAttribute("data-turn-anchor")
-      } else {
-        break
-      }
-    }
+    const measured = Array.from(anchors)
+      .map((el) => ({
+        id: el.getAttribute("data-turn-anchor") || "",
+        topRelativeToContainer: el.getBoundingClientRect().top - containerTop,
+      }))
+      .filter((a) => Boolean(a.id))
+    const bestId = resolveActiveMinimapTurnId({
+      scrollTop: container.scrollTop,
+      clientHeight: container.clientHeight,
+      scrollHeight: container.scrollHeight,
+      anchors: measured,
+    })
     if (bestId) {
       setActiveMinimapTurnId((prev) => (prev === bestId ? prev : bestId))
     }
@@ -3020,30 +3021,6 @@ export default function App() {
       setSettings(updated)
     },
     [client, connected],
-  )
-
-  const handleToggleWebSearch = useCallback(
-    async (nextEnabled: boolean) => {
-      if (!connected || webSearchSaving) return
-      setWebSearchSaving(true)
-      try {
-        const patch: Record<string, unknown> = { searchEnabled: nextEnabled }
-        if (nextEnabled && resolveWebSearchMode(webConfig, settings).toLowerCase() === "off") {
-          patch.searchMode = "auto"
-        }
-        const updated = await client.updateSettings("webSearch", patch)
-        setSettings(updated)
-        setWebConfig((cur) =>
-          cur ? { ...cur, searchEnabled: nextEnabled, ...(patch.searchMode ? { searchMode: "auto" } : {}) } : cur,
-        )
-        showToast(t(nextEnabled ? "composerWebSearch.toastEnabled" : "composerWebSearch.toastDisabled"))
-      } catch (err) {
-        showToast(err instanceof Error ? err.message : String(err))
-      } finally {
-        setWebSearchSaving(false)
-      }
-    },
-    [client, connected, settings, showToast, t, webConfig, webSearchSaving],
   )
 
   const handleToggleTheme = useCallback(() => {
@@ -4428,27 +4405,6 @@ export default function App() {
             />
           )}
 
-          <WebSearchToggleChip
-            webConfig={webConfig}
-            settings={settings}
-            connected={connected}
-            saving={webSearchSaving}
-            onToggle={(next) => void handleToggleWebSearch(next)}
-          />
-
-          <KnowledgeMountPill
-            datasets={knowledge.datasets}
-            mount={knowledge.sessionMount}
-            connected={connected}
-            saving={knowledge.mountSaving}
-            onToggleDataset={knowledge.toggleDatasetMount}
-            onChangeMode={knowledge.setRetrievalMode}
-            onOpenKnowledgeWorkspace={() => {
-              setNavPage("knowledge")
-              void knowledge.refreshDatasets()
-            }}
-          />
-
           {planMode && (
             <button
               type="button"
@@ -4515,36 +4471,25 @@ export default function App() {
             onOpenModelsPage={() => setNavPage("models")}
           />
 
-          {busy ? (
-            <div className="flex shrink-0 items-center gap-1.5">
-              <button
-                type="button"
-                disabled={!hasComposerPayload}
-                onClick={() => void handleSend()}
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-blue-600 text-white shadow-xs transition-all hover:bg-blue-700 active:scale-95 disabled:bg-zinc-200 disabled:text-zinc-400 dark:disabled:bg-zinc-800 dark:disabled:text-zinc-600 cursor-pointer"
-                title={`${t("composer.enqueue")} (Enter)`}
-              >
-                <ArrowUp className="h-4 w-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  flushAllStreamingToTurns()
-                  void client.abort()
-                }}
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-rose-200 bg-rose-50 text-rose-600 shadow-2xs transition-all hover:bg-rose-100 active:scale-95 dark:border-rose-900/70 dark:bg-rose-500/16 dark:text-rose-400 dark:hover:bg-rose-900/60 cursor-pointer"
-                title={`${t("composer.stop")} (Esc Esc)`}
-              >
-                <Square className="h-3.5 w-3.5 fill-current" />
-              </button>
-            </div>
+          {busy && !hasComposerPayload ? (
+            <button
+              type="button"
+              onClick={() => {
+                flushAllStreamingToTurns()
+                void client.abort()
+              }}
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-rose-200 bg-rose-50 text-rose-600 shadow-2xs transition-all hover:bg-rose-100 active:scale-95 dark:border-rose-900/70 dark:bg-rose-500/16 dark:text-rose-400 dark:hover:bg-rose-900/60 cursor-pointer"
+              title={`${t("composer.stop")} (Esc Esc)`}
+            >
+              <Square className="h-3.5 w-3.5 fill-current" />
+            </button>
           ) : (
             <button
               type="button"
               disabled={!hasComposerPayload}
               onClick={() => void handleSend()}
               className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-blue-600 text-white shadow-xs transition-all hover:bg-blue-700 active:scale-95 disabled:bg-zinc-200 disabled:text-zinc-400 dark:disabled:bg-zinc-800 dark:disabled:text-zinc-600 cursor-pointer"
-              title={`${t("composer.send")} (Enter)`}
+              title={busy ? `${t("composer.enqueue")} (Enter)` : `${t("composer.send")} (Enter)`}
             >
               <ArrowUp className="h-4 w-4" />
             </button>

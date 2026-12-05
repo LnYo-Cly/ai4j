@@ -1079,7 +1079,8 @@ public final class PluginManagerService implements AutoCloseable {
             if (!"https".equalsIgnoreCase(protocol) && !"http".equalsIgnoreCase(protocol)) {
                 throw new IOException("Unsupported download URL scheme: " + protocol);
             }
-            HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+            HttpURLConnection conn = io.github.lnyocly.ai4j.cli.net.DynamicProxyManager.getInstance()
+                    .openConnection(url, io.github.lnyocly.ai4j.cli.net.DynamicProxyManager.Scope.PLUGIN_DOWNLOAD);
             conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(25000);
@@ -2136,7 +2137,8 @@ public final class PluginManagerService implements AutoCloseable {
             if (!"https".equalsIgnoreCase(protocol) && !"http".equalsIgnoreCase(protocol)) {
                 throw new IOException("Unsupported registry URL scheme: " + protocol);
             }
-            HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+            HttpURLConnection conn = io.github.lnyocly.ai4j.cli.net.DynamicProxyManager.getInstance()
+                    .openConnection(url, io.github.lnyocly.ai4j.cli.net.DynamicProxyManager.Scope.PLUGIN_DOWNLOAD);
             conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(8000);
             conn.setReadTimeout(15000);

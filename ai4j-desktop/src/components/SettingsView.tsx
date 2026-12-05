@@ -2,12 +2,14 @@ import {
   Activity,
   AlertCircle,
   Bell,
+  BookOpen,
   Bot,
   Check,
   ChevronRight,
   Globe,
   Info,
   Languages,
+  Network,
   Palette,
   Puzzle,
   Search,
@@ -22,6 +24,7 @@ import type { DesktopDaemonClient } from "@/api/client"
 import { RemoteAccessPanel } from "@/components/RemoteAccessPanel"
 import { AboutUpdatesPanel } from "@/components/settings/AboutUpdatesPanel"
 import { AppearanceSettingsPanel } from "@/components/settings/AppearanceSettingsPanel"
+import { NetworkProxySettingsPanel } from "@/components/settings/NetworkProxySettingsPanel"
 import { SettingsDoctorPanel } from "@/components/settings/SettingsDoctorPanel"
 import { ResizeHandle, useResizablePane } from "@/components/ui/resize-handle"
 import { SegmentedControl } from "@/components/ui/segmented-control"
@@ -64,6 +67,8 @@ function SectionIcon({ icon }: { icon?: string }) {
   if (icon === "bot") return <Bot className="h-4 w-4" />
   if (icon === "shield") return <ShieldCheck className="h-4 w-4" />
   if (icon === "globe") return <Globe className="h-4 w-4" />
+  if (icon === "book") return <BookOpen className="h-4 w-4" />
+  if (icon === "network") return <Network className="h-4 w-4" />
   if (icon === "puzzle") return <Puzzle className="h-4 w-4" />
   return <Sliders className="h-4 w-4" />
 }
@@ -449,12 +454,9 @@ export function SettingsView({
       {/* Active Section Panel */}
       <div className="min-w-0 flex-1 overflow-y-auto px-[var(--ai4j-panel-px)] py-5 sm:px-8 sm:py-6">
         {isAppearanceSectionActive && !normalizedQuery ? (
-          <AppearanceSettingsPanel
-            settings={settings}
-            activeLocale={activeLocale}
-            onUpdateSection={onUpdateSection}
-            onToast={onToast}
-          />
+          <AppearanceSettingsPanel settings={settings} activeLocale={activeLocale} onUpdateSection={onUpdateSection} onToast={onToast} />
+        ) : activeSection?.id === "network" && !normalizedQuery ? (
+          <NetworkProxySettingsPanel client={client} connected={connected} settings={settings} activeLocale={activeLocale} onUpdateSection={onUpdateSection} onToast={onToast} />
         ) : isRemoteSectionActive && !normalizedQuery ? (
           <div className="mx-auto max-w-2xl">
             <RemoteAccessPanel

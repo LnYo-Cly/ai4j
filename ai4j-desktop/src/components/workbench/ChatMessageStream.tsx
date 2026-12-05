@@ -199,6 +199,7 @@ export const ChatMessageStream = React.memo(function ChatMessageStream({
   useEffect(() => {
     if (!isNearBottomRef.current) return
     snapToBottomIfPinned()
+    onScheduleMinimapSync()
   }, [
     turns.length,
     lastTurn?.text.length,
@@ -209,6 +210,7 @@ export const ChatMessageStream = React.memo(function ChatMessageStream({
     compacting,
     isNearBottomRef,
     snapToBottomIfPinned,
+    onScheduleMinimapSync,
   ])
 
   const latestCompletedAssistantId = useMemo(() => {

@@ -25,10 +25,10 @@ describe("IME Composition & WebKit Post-Composition Guard", () => {
     expect(isEnterKeyboardEvent({ key: "Escape", keyCode: 27 })).toBe(false)
   })
 
-  test("negative control: blocks WebKit Enter within 500ms after compositionend and allows Enter after 600ms", () => {
+  test("negative control: blocks WebKit rogue Enter within 80ms after compositionend and allows fast real Enter after 100ms", () => {
     let clock = 1000
     const guard = createImeCompositionGuard({ now: () => clock })
-    expect(WEBKIT_POST_COMPOSITION_GUARD_MS).toBe(500)
+    expect(WEBKIT_POST_COMPOSITION_GUARD_MS).toBe(80)
 
     // Enter before any composition passes immediately
     expect(guard.shouldIgnoreKeyDown({ key: "Enter", keyCode: 13, isComposing: false })).toBe(false)
@@ -39,20 +39,20 @@ describe("IME Composition & WebKit Post-Composition Guard", () => {
     expect(guard.shouldIgnoreKeyDown({ key: "Enter", keyCode: 13, isComposing: false })).toBe(true)
     expect(guard.shouldIgnoreKeyDown({ key: "ArrowDown", keyCode: 40, isComposing: false })).toBe(true)
 
-    // WebKit fires compositionend first, then a rogue keydown(Enter, isComposing=false, keyCode=13) 80ms/100ms later
+    // WebKit fires compositionend first, then a rogue keydown(Enter, isComposing=false, keyCode=13) within ~0-50ms
     clock = 2000
     guard.onCompositionEnd()
     expect(guard.isComposing).toBe(false)
-    expect(guard.isWithinPostCompositionGuard(2080)).toBe(true)
+    expect(guard.isWithinPostCompositionGuard(2030)).toBe(true)
 
-    clock = 2080
+    clock = 2030
     expect(guard.shouldIgnoreKeyDown({ key: "Enter", keyCode: 13, isComposing: false })).toBe(true)
 
+    clock = 2070
+    expect(guard.shouldIgnoreKeyDown({ key: "Enter", keyCode: 13, isComposing: false })).toBe(true)
+
+    // 100ms after compositionend (fast real user Enter after Space commit), normal Enter submission is allowed
     clock = 2100
-    expect(guard.shouldIgnoreKeyDown({ key: "Enter", keyCode: 13, isComposing: false })).toBe(true)
-
-    // 600ms after compositionend, normal Enter submission is allowed
-    clock = 2600
     expect(guard.isWithinPostCompositionGuard()).toBe(false)
     expect(guard.shouldIgnoreKeyDown({ key: "Enter", keyCode: 13, isComposing: false })).toBe(false)
   })
