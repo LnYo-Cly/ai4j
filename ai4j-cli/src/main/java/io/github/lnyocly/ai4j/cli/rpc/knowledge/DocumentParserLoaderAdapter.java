@@ -4,6 +4,7 @@ import io.github.lnyocly.ai4j.cli.rpc.DocumentParserService;
 import io.github.lnyocly.ai4j.rag.ingestion.DocumentLoader;
 import io.github.lnyocly.ai4j.rag.ingestion.IngestionSource;
 import io.github.lnyocly.ai4j.rag.ingestion.LoadedDocument;
+import io.github.lnyocly.ai4j.rag.ingestion.ObsidianMarkdownParser;
 
 import java.io.File;
 import java.io.IOException;
@@ -11,10 +12,14 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -105,8 +110,12 @@ public class DocumentParserLoaderAdapter implements DocumentLoader {
             baseMeta.put("parser", "inline");
             baseMeta.put("sha256", DocumentParserService.sha256Hex(raw));
             baseMeta.put("sizeBytes", Long.valueOf(raw.length));
+            baseMeta.put("charLength", Integer.valueOf(source.getContent().length()));
             if (!ext.isEmpty()) {
                 baseMeta.put("extension", ext);
+            }
+            if (isMarkdownLike(ext, true)) {
+                enrichMarkdownMetadata(source.getContent(), name, baseMeta);
             }
             return LoadedDocument.builder()
                     .content(source.getContent())
@@ -142,6 +151,7 @@ public class DocumentParserLoaderAdapter implements DocumentLoader {
             if (parsed.get("sizeBytes") != null) {
                 baseMeta.put("sizeBytes", parsed.get("sizeBytes"));
             }
+            baseMeta.put("charLength", Integer.valueOf(markdown.length()));
             baseMeta.put("extension", ext);
             return LoadedDocument.builder()
                     .content(markdown)
@@ -161,8 +171,12 @@ public class DocumentParserLoaderAdapter implements DocumentLoader {
         baseMeta.put("parser", "plain-text");
         baseMeta.put("sha256", DocumentParserService.sha256Hex(bytes));
         baseMeta.put("sizeBytes", Long.valueOf(bytes.length));
+        baseMeta.put("charLength", Integer.valueOf(text.length()));
         if (!ext.isEmpty()) {
             baseMeta.put("extension", ext);
+        }
+        if (isMarkdownLike(ext, false)) {
+            enrichMarkdownMetadata(text, fileName, baseMeta);
         }
         return LoadedDocument.builder()
                 .content(text)
@@ -172,6 +186,69 @@ public class DocumentParserLoaderAdapter implements DocumentLoader {
                 .mimeType(mimeType)
                 .metadata(baseMeta)
                 .build();
+    }
+
+    static boolean isMarkdownLike(String ext, boolean inline) {
+        if ("md".equals(ext) || "markdown".equals(ext)) {
+            return true;
+        }
+        return inline && (ext == null || ext.isEmpty());
+    }
+
+    static void enrichMarkdownMetadata(String content, String fileName, Map<String, Object> meta) {
+        if (content == null || content.trim().isEmpty() || meta == null) {
+            return;
+        }
+        ObsidianMarkdownParser.ParsedDocument parsed = ObsidianMarkdownParser.parse(content);
+        if (parsed.getTitle() != null && !parsed.getTitle().trim().isEmpty()) {
+            String title = parsed.getTitle().trim();
+            meta.put("obsidianTitle", title);
+            if (!meta.containsKey("title")) {
+                meta.put("title", title);
+            }
+        }
+        if (!parsed.getAliases().isEmpty()) {
+            meta.put("aliases", mergeUniqueStrings(meta.get("aliases"), parsed.getAliases()));
+        }
+        if (!parsed.getTags().isEmpty()) {
+            meta.put("tags", mergeUniqueStrings(meta.get("tags"), parsed.getTags()));
+        }
+        if (!parsed.getWikilinks().isEmpty()) {
+            Set<String> targets = new LinkedHashSet<String>();
+            for (ObsidianMarkdownParser.WikiLink link : parsed.getWikilinks()) {
+                if (link != null && link.getTarget() != null && !link.getTarget().trim().isEmpty()) {
+                    targets.add(link.getTarget().trim());
+                }
+            }
+            if (!targets.isEmpty()) {
+                meta.put("wikilinks", new ArrayList<String>(targets));
+            }
+        }
+        List<String> starter = ObsidianMarkdownParser.suggestStarterQuestions(parsed, fileName, null);
+        if (starter != null && !starter.isEmpty()) {
+            meta.put("starterQuestions", new ArrayList<String>(starter));
+        }
+    }
+
+    private static List<String> mergeUniqueStrings(Object existing, List<String> additions) {
+        Set<String> merged = new LinkedHashSet<String>();
+        if (existing instanceof Collection) {
+            for (Object item : (Collection<?>) existing) {
+                if (item != null && !String.valueOf(item).trim().isEmpty()) {
+                    merged.add(String.valueOf(item).trim());
+                }
+            }
+        } else if (existing instanceof String && !((String) existing).trim().isEmpty()) {
+            merged.add(((String) existing).trim());
+        }
+        if (additions != null) {
+            for (String item : additions) {
+                if (item != null && !item.trim().isEmpty()) {
+                    merged.add(item.trim());
+                }
+            }
+        }
+        return new ArrayList<String>(merged);
     }
 
     private static Path resolveFilePath(IngestionSource source) {

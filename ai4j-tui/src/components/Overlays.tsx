@@ -269,6 +269,7 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: "Ctrl+K", label: "Connect / configure Model Provider" },
       { keys: "/kb", label: "Knowledge Base dual-pane modal & /kb commands" },
       { keys: "Ctrl+B / Ctrl+T", label: "Toggle Sidebar · Cycle Theme" },
+      { keys: "Alt+T", label: "Expand / collapse compact Tasks drawer" },
       { keys: "Ctrl+/", label: "Open this Keyboard Shortcuts modal (/shortcuts)" },
     ],
   },

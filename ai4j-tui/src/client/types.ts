@@ -1,5 +1,6 @@
 import type { HarnessAcpPresetItem, HarnessDetectedCliItem, HarnessRuntimeInstanceItem } from "./harnessTypes.js"
-export type { HarnessAcpPresetItem, HarnessDetectedCliItem, HarnessRuntimeInstanceItem }
+import type { TeamBoardSnapshot, TeamBoardTaskItem } from "../lib/todoHelpers.js"
+export type { HarnessAcpPresetItem, HarnessDetectedCliItem, HarnessRuntimeInstanceItem, TeamBoardSnapshot, TeamBoardTaskItem }
 
 export interface ProviderPreset {
   provider: string
@@ -488,8 +489,7 @@ export interface SessionSnapshot {
   autoCompactThresholdPercent?: number
   stats?: SessionStats | null
   contextBreakdown?: ContextBreakdown | null
-  modifiedFiles: ModifiedFileItem[]
-  todos?: Array<{ id: string; label: string; status: "done" | "active" | "pending" }>
+  modifiedFiles: ModifiedFileItem[]; todos?: Array<{ id: string; label: string; activeForm?: string; status: "done" | "active" | "pending" }>; teamBoard?: TeamBoardSnapshot | null
   mcpServers: McpServerStatus[]
   pendingApprovals: PendingApprovalItem[]
   pendingQuestions?: PendingQuestionItem[]

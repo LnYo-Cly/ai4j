@@ -14,6 +14,7 @@ import io.github.lnyocly.ai4j.rag.distill.KnowledgeCandidate;
 import io.github.lnyocly.ai4j.rag.distill.KnowledgeDistiller;
 import io.github.lnyocly.ai4j.rag.distill.KnowledgeLayer;
 import io.github.lnyocly.ai4j.rag.ingestion.IngestionResult;
+import io.github.lnyocly.ai4j.rag.wiki.KnowledgeWikiModels;
 import io.github.lnyocly.ai4j.service.IEmbeddingService;
 import io.github.lnyocly.ai4j.service.IRerankService;
 
@@ -134,6 +135,7 @@ public final class KnowledgeDistillService {
         String approvedBy = isBlank(request.approvedBy) ? "user" : request.approvedBy.trim();
         long now = System.currentTimeMillis();
         List<KnowledgeDistillModels.CommittedDocument> committed = new ArrayList<KnowledgeDistillModels.CommittedDocument>();
+        List<KnowledgeCandidate> approvedForWiki = new ArrayList<KnowledgeCandidate>();
         int skippedUnselected = 0;
 
         for (KnowledgeDistillModels.DistillCandidateView item : request.candidates) {
@@ -201,6 +203,19 @@ public final class KnowledgeDistillService {
             cd.distilledAt = now;
             cd.chunkCount = ingested == null || ingested.getChunks() == null ? 0 : ingested.getChunks().size();
             committed.add(cd);
+
+            approvedForWiki.add(KnowledgeCandidate.builder()
+                    .candidateId(candId)
+                    .sourceSessionId(sessionId)
+                    .question(item.question.trim())
+                    .canonicalAnswer(item.canonicalAnswer.trim())
+                    .applicabilityEntities(entities)
+                    .layer(parseDistilledLayer(layer))
+                    .version(version)
+                    .confidence(item.confidence)
+                    .status(KnowledgeCandidate.Status.APPROVED)
+                    .approvedBy(approvedBy)
+                    .build());
         }
 
         if (committed.isEmpty()) {
@@ -220,6 +235,29 @@ public final class KnowledgeDistillService {
         resp.committedCount = committed.size();
         resp.skippedCount = skippedUnselected;
         resp.documents = committed;
+
+        if (request.mergeToWiki && !approvedForWiki.isEmpty()) {
+            KnowledgeWikiModels.WikiDistillPatchResult patch =
+                    knowledgeService.getWikiService().applyDistillMerge(ds.id, approvedForWiki);
+            resp.wikiMerged = patch != null && patch.getMergedCandidateCount() > 0;
+            if (patch != null && patch.getManifest() != null) {
+                resp.wikiRevision = Integer.valueOf(patch.getManifest().getWikiRevision());
+            }
+            List<String> touched = new ArrayList<String>();
+            if (patch != null) {
+                if (patch.getCreatedPageSlugs() != null) touched.addAll(patch.getCreatedPageSlugs());
+                if (patch.getUpdatedPageSlugs() != null) touched.addAll(patch.getUpdatedPageSlugs());
+                if (patch.getAppendedHumanPageSlugs() != null) {
+                    for (String s : patch.getAppendedHumanPageSlugs()) {
+                        if (!touched.contains(s)) touched.add(s);
+                    }
+                    resp.preservedHumanPages = new ArrayList<String>(patch.getAppendedHumanPageSlugs());
+                } else {
+                    resp.preservedHumanPages = Collections.emptyList();
+                }
+            }
+            resp.touchedWikiSlugs = touched;
+        }
         return resp;
     }
 

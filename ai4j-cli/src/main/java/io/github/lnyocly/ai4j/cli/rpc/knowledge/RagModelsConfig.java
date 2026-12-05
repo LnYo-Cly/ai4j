@@ -1,5 +1,7 @@
 package io.github.lnyocly.ai4j.cli.rpc.knowledge;
 
+import io.github.lnyocly.ai4j.cli.provider.CliProviderConfigManager;
+import io.github.lnyocly.ai4j.cli.provider.CliProviderProfile;
 import io.github.lnyocly.ai4j.config.OllamaConfig;
 import io.github.lnyocly.ai4j.config.OpenAiConfig;
 import io.github.lnyocly.ai4j.platform.ollama.embedding.OllamaEmbeddingService;
@@ -23,10 +25,11 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Optional Embedding and Reranker model configuration stored under {@code settings.ragModels}.
+ * Optional Embedding, Reranker, and Knowledge Wiki Compiler model configuration stored under
+ * {@code settings.ragModels}.
  *
  * <p>When no embedding model is configured, local knowledge bases automatically operate in
- * pure BM25 lexical mode without blocking creation, ingestion, or search.</p>
+ * pure BM25F lexical mode without blocking creation, ingestion, or search.</p>
  */
 public final class RagModelsConfig {
 
@@ -34,14 +37,20 @@ public final class RagModelsConfig {
 
     private final EmbeddingConfig embedding;
     private final RerankerConfig reranker;
+    private final String wikiCompilerModel;
 
     public RagModelsConfig(EmbeddingConfig embedding, RerankerConfig reranker) {
+        this(embedding, reranker, "");
+    }
+
+    public RagModelsConfig(EmbeddingConfig embedding, RerankerConfig reranker, String wikiCompilerModel) {
         this.embedding = embedding == null ? EmbeddingConfig.empty() : embedding;
         this.reranker = reranker == null ? RerankerConfig.empty() : reranker;
+        this.wikiCompilerModel = wikiCompilerModel == null ? "" : wikiCompilerModel.trim();
     }
 
     public static RagModelsConfig empty() {
-        return new RagModelsConfig(EmbeddingConfig.empty(), RerankerConfig.empty());
+        return new RagModelsConfig(EmbeddingConfig.empty(), RerankerConfig.empty(), "");
     }
 
     public EmbeddingConfig getEmbedding() {
@@ -50,6 +59,14 @@ public final class RagModelsConfig {
 
     public RerankerConfig getReranker() {
         return reranker;
+    }
+
+    public String getWikiCompilerModel() {
+        return wikiCompilerModel;
+    }
+
+    public boolean hasWikiCompilerModel() {
+        return !isBlank(wikiCompilerModel);
     }
 
     public boolean isEmbeddingConfigured() {
@@ -80,7 +97,8 @@ public final class RagModelsConfig {
                 && Objects.equals(a.baseUrl, b.baseUrl)
                 && Objects.equals(a.apiKeyRef, b.apiKeyRef)
                 && Objects.equals(a.apiKey, b.apiKey)
-                && Objects.equals(a.dimensions, b.dimensions);
+                && Objects.equals(a.dimensions, b.dimensions)
+                && Objects.equals(a.reuseProviderProfile, b.reuseProviderProfile);
     }
 
     public boolean sameRerankerConfig(RagModelsConfig other) {
@@ -112,12 +130,28 @@ public final class RagModelsConfig {
     }
 
     ManagedService<IEmbeddingService> createManagedEmbeddingService(Map<String, String> env) {
+        return createManagedEmbeddingService(env, null);
+    }
+
+    ManagedService<IEmbeddingService> createManagedEmbeddingService(Map<String, String> env,
+                                                                    CliProviderConfigManager providerConfigManager) {
         if (!isEmbeddingConfigured()) {
             return null;
         }
-        String provider = normalizeProvider(embedding.getProvider());
-        String baseUrl = resolveBaseUrl(provider, embedding.getBaseUrl(), false);
-        String apiKey = resolveSecret(embedding.getApiKey(), embedding.getApiKeyRef(), provider, env);
+        String rawProvider = embedding.getProvider();
+        String rawBaseUrl = embedding.getBaseUrl();
+        String rawApiKey = embedding.getApiKey();
+        if (!isBlank(embedding.getReuseProviderProfile()) && providerConfigManager != null) {
+            CliProviderProfile profile = providerConfigManager.getProfile(embedding.getReuseProviderProfile());
+            if (profile != null) {
+                if (isBlank(rawProvider)) rawProvider = profile.getProvider();
+                if (isBlank(rawBaseUrl)) rawBaseUrl = profile.getBaseUrl();
+                if (isBlank(rawApiKey)) rawApiKey = profile.getApiKey();
+            }
+        }
+        String provider = normalizeProvider(rawProvider);
+        String baseUrl = resolveBaseUrl(provider, rawBaseUrl, false);
+        String apiKey = resolveSecret(rawApiKey, embedding.getApiKeyRef(), provider, env);
         OkHttpClient client = io.github.lnyocly.ai4j.cli.net.DynamicProxyManager.getInstance()
                 .applyTo(new OkHttpClient.Builder(), io.github.lnyocly.ai4j.cli.net.DynamicProxyManager.Scope.MODEL)
                 .connectTimeout(15L, TimeUnit.SECONDS)
@@ -212,6 +246,7 @@ public final class RagModelsConfig {
         private final Map<String, String> env;
         private final Object lock = new Object();
         private final AtomicBoolean closed = new AtomicBoolean(false);
+        private volatile CliProviderConfigManager providerConfigManager;
         private volatile RagModelsConfig activeConfig = RagModelsConfig.empty();
         private ManagedService<IEmbeddingService> cachedEmbedding;
         private RagModelsConfig cachedEmbeddingConfig;
@@ -222,6 +257,10 @@ public final class RagModelsConfig {
             this.env = env == null
                     ? Collections.<String, String>emptyMap()
                     : new LinkedHashMap<String, String>(env);
+        }
+
+        void setProviderConfigManager(CliProviderConfigManager providerConfigManager) {
+            this.providerConfigManager = providerConfigManager;
         }
 
         RagModelsConfig getConfig() {
@@ -269,7 +308,7 @@ public final class RagModelsConfig {
                     return cachedEmbedding.service;
                 }
                 ManagedService<IEmbeddingService> old = cachedEmbedding;
-                cachedEmbedding = cfg.createManagedEmbeddingService(env);
+                cachedEmbedding = cfg.createManagedEmbeddingService(env, providerConfigManager);
                 cachedEmbeddingConfig = cfg;
                 if (old != null) {
                     old.close();
@@ -341,6 +380,7 @@ public final class RagModelsConfig {
         emb.put("apiKeyRef", "");
         emb.put("apiKey", "");
         emb.put("dimensions", null);
+        emb.put("reuseProviderProfile", "");
         root.put("embedding", emb);
 
         Map<String, Object> rerank = new LinkedHashMap<String, Object>();
@@ -351,6 +391,7 @@ public final class RagModelsConfig {
         rerank.put("apiKeyRef", "");
         rerank.put("apiKey", "");
         root.put("reranker", rerank);
+        root.put("wikiCompilerModel", "");
         return root;
     }
 
@@ -370,6 +411,9 @@ public final class RagModelsConfig {
         Object rawRerank = patch.get("reranker");
         if (rawRerank instanceof Map) {
             mergeRerankerMap((Map<String, Object>) target.get("reranker"), (Map<?, ?>) rawRerank);
+        }
+        if (patch.containsKey("wikiCompilerModel")) {
+            target.put("wikiCompilerModel", strOrEmpty(patch.get("wikiCompilerModel")));
         }
     }
 
@@ -393,6 +437,11 @@ public final class RagModelsConfig {
             mergeRerankerMap(rr, (Map<?, ?>) section.get("reranker"));
             section.put("reranker", rr);
         }
+        if (!section.containsKey("wikiCompilerModel") || section.get("wikiCompilerModel") == null) {
+            section.put("wikiCompilerModel", "");
+        } else {
+            section.put("wikiCompilerModel", strOrEmpty(section.get("wikiCompilerModel")));
+        }
     }
 
     public static RagModelsConfig fromSectionMap(Map<String, Object> section) {
@@ -409,7 +458,8 @@ public final class RagModelsConfig {
                         strOrEmpty(embMap.get("baseUrl")),
                         strOrEmpty(embMap.get("apiKeyRef")),
                         strOrEmpty(embMap.get("apiKey")),
-                        parsePositiveInt(embMap.get("dimensions"))
+                        parsePositiveInt(embMap.get("dimensions")),
+                        strOrEmpty(embMap.get("reuseProviderProfile"))
                 );
         RerankerConfig rr = rrMap == null
                 ? RerankerConfig.empty()
@@ -421,7 +471,7 @@ public final class RagModelsConfig {
                         strOrEmpty(rrMap.get("apiKeyRef")),
                         strOrEmpty(rrMap.get("apiKey"))
                 );
-        return new RagModelsConfig(emb, rr);
+        return new RagModelsConfig(emb, rr, strOrEmpty(section.get("wikiCompilerModel")));
     }
 
     private static void mergeEmbeddingMap(Map<String, Object> dst, Map<?, ?> src) {
@@ -431,6 +481,7 @@ public final class RagModelsConfig {
         if (src.containsKey("apiKeyRef")) dst.put("apiKeyRef", strOrEmpty(src.get("apiKeyRef")));
         if (src.containsKey("apiKey")) dst.put("apiKey", strOrEmpty(src.get("apiKey")));
         if (src.containsKey("dimensions")) dst.put("dimensions", parsePositiveInt(src.get("dimensions")));
+        if (src.containsKey("reuseProviderProfile")) dst.put("reuseProviderProfile", strOrEmpty(src.get("reuseProviderProfile")));
     }
 
     private static void mergeRerankerMap(Map<String, Object> dst, Map<?, ?> src) {
@@ -472,6 +523,12 @@ public final class RagModelsConfig {
         }
         if ("zhipu".equals(provider)) {
             return lookupEnv("ZHIPU_API_KEY", env);
+        }
+        if ("openrouter".equals(provider)) {
+            return lookupEnv("OPENROUTER_API_KEY", env);
+        }
+        if ("gemini".equals(provider)) {
+            return lookupEnv("GEMINI_API_KEY", env);
         }
         return null;
     }
@@ -524,6 +581,12 @@ public final class RagModelsConfig {
         }
         if ("zhipu".equals(provider)) {
             return "https://open.bigmodel.cn/api/paas/";
+        }
+        if ("openrouter".equals(provider)) {
+            return "https://openrouter.ai/api/v1/";
+        }
+        if ("gemini".equals(provider)) {
+            return "https://generativelanguage.googleapis.com/v1beta/openai/";
         }
         return rerank ? "https://api.jina.ai/" : "https://api.openai.com/";
     }
@@ -589,18 +652,25 @@ public final class RagModelsConfig {
         private final String apiKeyRef;
         private final String apiKey;
         private final Integer dimensions;
+        private final String reuseProviderProfile;
 
         public EmbeddingConfig(String provider, String model, String baseUrl, String apiKeyRef, String apiKey, Integer dimensions) {
+            this(provider, model, baseUrl, apiKeyRef, apiKey, dimensions, "");
+        }
+
+        public EmbeddingConfig(String provider, String model, String baseUrl, String apiKeyRef, String apiKey,
+                               Integer dimensions, String reuseProviderProfile) {
             this.provider = provider == null ? "" : provider.trim();
             this.model = model == null ? "" : model.trim();
             this.baseUrl = baseUrl == null ? "" : baseUrl.trim();
             this.apiKeyRef = apiKeyRef == null ? "" : apiKeyRef.trim();
             this.apiKey = apiKey == null ? "" : apiKey.trim();
             this.dimensions = dimensions;
+            this.reuseProviderProfile = reuseProviderProfile == null ? "" : reuseProviderProfile.trim();
         }
 
         public static EmbeddingConfig empty() {
-            return new EmbeddingConfig("", "", "", "", "", null);
+            return new EmbeddingConfig("", "", "", "", "", null, "");
         }
 
         public String getProvider() { return provider; }
@@ -609,6 +679,7 @@ public final class RagModelsConfig {
         public String getApiKeyRef() { return apiKeyRef; }
         public String getApiKey() { return apiKey; }
         public Integer getDimensions() { return dimensions; }
+        public String getReuseProviderProfile() { return reuseProviderProfile; }
     }
 
     public static final class RerankerConfig {

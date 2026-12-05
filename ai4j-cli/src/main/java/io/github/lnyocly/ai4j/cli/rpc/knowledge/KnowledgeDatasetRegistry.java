@@ -183,6 +183,14 @@ final class KnowledgeDatasetRegistry {
                                                  boolean checkDirty,
                                                  boolean embeddingConfigured,
                                                  LinkedFolderScanner folderScanner) {
+        return buildView(rec, checkDirty, embeddingConfigured, folderScanner, null);
+    }
+
+    KnowledgeDatasetModels.DatasetView buildView(KnowledgeDatasetModels.DatasetRecord rec,
+                                                 boolean checkDirty,
+                                                 boolean embeddingConfigured,
+                                                 LinkedFolderScanner folderScanner,
+                                                 KnowledgeWikiService wikiService) {
         KnowledgeDatasetModels.DatasetView v = new KnowledgeDatasetModels.DatasetView();
         v.id = rec.id;
         v.name = rec.name;
@@ -197,6 +205,11 @@ final class KnowledgeDatasetRegistry {
         v.autoSync = rec.autoSync;
         v.readOnly = rec.readOnly;
         v.reindexRequired = rec.reindexRequired;
+        v.obsidianVault = rec.obsidianVault
+                || (!isBlank(rec.linkedFolderPath) && LinkedFolderScanner.isObsidianVault(Paths.get(rec.linkedFolderPath)));
+        v.wikiMirrorDir = rec.wikiMirrorDir;
+        v.autoCompileWikiOnSync = rec.autoCompileWikiOnSync;
+        v.autoMountWorkspace = rec.autoMountWorkspace;
         v.remote = rec.remote == null ? null : rec.remote.copy();
         v.hasLocalCredential = storage.getCredentialsStore().hasToken(rec.id);
         v.createdAt = rec.createdAt;
@@ -205,6 +218,7 @@ final class KnowledgeDatasetRegistry {
 
         if (rec.scope == KnowledgeDatasetModels.DatasetScope.REMOTE) {
             v.effectiveRetrievalMode = "REMOTE";
+            v.recommendedStrategy = "HYBRID_OR_BM25";
             return v;
         }
         KnowledgeStorageContext.ScopeStores stores = storage.storesFor(rec.scope);
@@ -224,6 +238,15 @@ final class KnowledgeDatasetRegistry {
         v.effectiveRetrievalMode = embReady && rec.profile != null
                 ? rec.profile.effectiveRetrievalMode().name()
                 : RagPipelineProfile.RetrievalMode.LEXICAL_ONLY.name();
+        if (wikiService != null) {
+            KnowledgeWikiService.WikiViewSummary ws = wikiService.summarizeForView(rec, embReady);
+            v.totalChars = ws.totalChars;
+            v.hasWiki = ws.hasWiki;
+            v.wikiRevision = ws.wikiRevision;
+            v.wikiPageCount = ws.wikiPageCount;
+            v.recommendedStrategy = ws.recommendedStrategy;
+            v.starterQuestions = ws.starterQuestions;
+        }
         if (checkDirty && !isBlank(rec.linkedFolderPath) && folderScanner != null) {
             try {
                 Path dir = Paths.get(rec.linkedFolderPath);
@@ -250,11 +273,13 @@ final class KnowledgeDatasetRegistry {
             }
             rec.manifestRelativePath = rel;
             rec.linkedFolderPath = resolved.toString();
+            rec.obsidianVault = LinkedFolderScanner.isObsidianVault(resolved);
             rec.sourceType = KnowledgeDatasetModels.DatasetSourceType.LINKED_FOLDER;
         } else if (!isBlank(rawLinkedPath)) {
             Path p = Paths.get(rawLinkedPath.trim());
             Path resolved = p.isAbsolute() ? p.toAbsolutePath().normalize() : storage.getWorkspacePath().resolve(p).normalize();
             rec.linkedFolderPath = resolved.toString();
+            rec.obsidianVault = LinkedFolderScanner.isObsidianVault(resolved);
             if (resolved.startsWith(storage.getWorkspacePath())) {
                 String rel = storage.getWorkspacePath().relativize(resolved).toString().replace('\\', '/');
                 rec.manifestRelativePath = rel.isEmpty() ? "." : rel;

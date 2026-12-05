@@ -142,20 +142,21 @@ public class KnowledgeMcpHttpAndAcpTest {
             assertEquals(200, pingResp.status);
             assertTrue(CliJson.parseObject(pingResp.body.getBytes(StandardCharsets.UTF_8)).has("result"));
 
-            // 4. tools/list MUST expose strictly the 5 read-only tools
+            // 4. tools/list MUST expose strictly the 7 read-only tools (V3 adds kb_get_index & kb_get_wiki_page alongside kb_grep)
             HttpResp listToolsResp = postHttp(mcpUrl, secretToken, "sess-mcp-1",
                     "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\"}");
             assertEquals(200, listToolsResp.status);
             ArrayNode toolsArr = (ArrayNode) CliJson.parseObject(listToolsResp.body.getBytes(StandardCharsets.UTF_8))
                     .path("result").path("tools");
-            assertEquals(5, toolsArr.size());
+            assertEquals(7, toolsArr.size());
             List<String> toolNames = new ArrayList<String>();
             for (int i = 0; i < toolsArr.size(); i++) {
                 toolNames.add(toolsArr.get(i).path("name").asText());
                 assertTrue(toolsArr.get(i).path("annotations").path("readOnlyHint").asBoolean(false));
                 assertFalse(toolsArr.get(i).path("annotations").path("destructiveHint").asBoolean(true));
             }
-            assertEquals(Arrays.asList("kb_list_datasets", "kb_search", "kb_grep", "kb_get_document", "kb_get_chunk"), toolNames);
+            assertEquals(Arrays.asList("kb_list_datasets", "kb_search", "kb_grep", "kb_get_document", "kb_get_chunk",
+                    "kb_get_index", "kb_get_wiki_page"), toolNames);
 
             // 5. tools/call: kb_list_datasets
             HttpResp dsListResp = postHttp(mcpUrl, secretToken, "sess-mcp-1",
@@ -277,7 +278,7 @@ public class KnowledgeMcpHttpAndAcpTest {
             assertEquals(base + "/api/knowledge/mcp?workspace=" + expectedEncodedWs, cfgJson.path("endpointUrl").asText());
             assertTrue(cfgJson.path("readOnly").asBoolean(false));
             assertEquals("AI4J_DAEMON_TOKEN", cfgJson.path("tokenEnvVar").asText());
-            assertEquals(5, cfgJson.path("tools").size());
+            assertEquals(7, cfgJson.path("tools").size());
             assertTrue(cfgJson.path("clients").has("claudeCode"));
             assertTrue(cfgJson.path("clients").has("codex"));
             assertTrue(cfgJson.path("clients").has("cursor"));
@@ -366,7 +367,7 @@ public class KnowledgeMcpHttpAndAcpTest {
 
             ObjectNode r2 = CliJson.parseObject(lines[1].getBytes(StandardCharsets.UTF_8));
             assertEquals(2, r2.path("id").asInt());
-            assertEquals(5, r2.path("result").path("tools").size());
+            assertEquals(7, r2.path("result").path("tools").size());
 
             ObjectNode r3 = CliJson.parseObject(lines[2].getBytes(StandardCharsets.UTF_8));
             assertEquals(3, r3.path("id").asInt());
