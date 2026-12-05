@@ -33,6 +33,7 @@ public class ModelClientRagQueryPlanner implements RagQueryPlanner {
     private final boolean rewriteEnabled;
     private final boolean multiQueryEnabled;
     private final boolean hydeEnabled;
+    private final boolean lexicalExpansionEnabled;
     private final int maxVariants;
     private final int maxHistoryItems;
     private final double temperature;
@@ -55,6 +56,7 @@ public class ModelClientRagQueryPlanner implements RagQueryPlanner {
         this.rewriteEnabled = builder.rewriteEnabled;
         this.multiQueryEnabled = builder.multiQueryEnabled;
         this.hydeEnabled = builder.hydeEnabled;
+        this.lexicalExpansionEnabled = builder.lexicalExpansionEnabled;
         this.maxVariants = Math.max(1, builder.maxVariants);
         this.maxHistoryItems = Math.max(0, builder.maxHistoryItems);
         this.temperature = builder.temperature;
@@ -74,7 +76,7 @@ public class ModelClientRagQueryPlanner implements RagQueryPlanner {
         if (normalizedQuery == null) {
             return RagQueryPlan.fallback("", "blank_query");
         }
-        if (!rewriteEnabled && !multiQueryEnabled && !hydeEnabled) {
+        if (!rewriteEnabled && !multiQueryEnabled && !hydeEnabled && !lexicalExpansionEnabled) {
             return RagQueryPlan.of(normalizedQuery, Collections.singletonList(RagQueryVariant.original(normalizedQuery)));
         }
 
@@ -144,6 +146,22 @@ public class ModelClientRagQueryPlanner implements RagQueryPlanner {
             }
         }
 
+        if (lexicalExpansionEnabled) {
+            JsonNode lexicalNode = firstArray(root, "lexicalExpansions", "lexical_expansions", "lexicalExpansion", "lexical_expansion");
+            if (lexicalNode != null) {
+                for (JsonNode item : lexicalNode) {
+                    if (item != null && item.isTextual()) {
+                        addVariant(variants, seen, RagQueryVariant.of(item.asText(), RagQueryVariantType.LEXICAL_EXPANSION));
+                    }
+                }
+            } else {
+                String lexicalSingle = textField(root, "lexicalExpansion", "lexical_expansion", "lexicalExpansions", "lexical_expansions");
+                if (lexicalSingle != null) {
+                    addVariant(variants, seen, RagQueryVariant.of(lexicalSingle, RagQueryVariantType.LEXICAL_EXPANSION));
+                }
+            }
+        }
+
         JsonNode extraVariants = firstArray(root, "variants");
         if (extraVariants != null) {
             for (JsonNode item : extraVariants) {
@@ -189,6 +207,9 @@ public class ModelClientRagQueryPlanner implements RagQueryPlanner {
         if (type == RagQueryVariantType.HYDE) {
             return hydeEnabled;
         }
+        if (type == RagQueryVariantType.LEXICAL_EXPANSION) {
+            return lexicalExpansionEnabled;
+        }
         return true;
     }
 
@@ -196,7 +217,11 @@ public class ModelClientRagQueryPlanner implements RagQueryPlanner {
         if (rawType == null) {
             return RagQueryVariantType.CUSTOM;
         }
-        String normalized = rawType.trim().toUpperCase(Locale.ROOT);
+        String normalized = rawType.trim().replace('-', '_').replace(' ', '_').toUpperCase(Locale.ROOT);
+        if ("LEXICAL".equals(normalized) || "LEXICALEXPANSION".equals(normalized)
+                || "LEXICAL_EXPANSIONS".equals(normalized) || "LEXICALEXPANSIONS".equals(normalized)) {
+            normalized = "LEXICAL_EXPANSION";
+        }
         for (RagQueryVariantType candidate : RagQueryVariantType.values()) {
             if (candidate.name().equals(normalized)) {
                 return candidate;
@@ -209,7 +234,8 @@ public class ModelClientRagQueryPlanner implements RagQueryPlanner {
         return "You are a RAG retrieval query planner. "
                 + "Generate retrieval queries based strictly on the user's question and conversation context. "
                 + "Return JSON only without markdown fences using keys: "
-                + "{\"rewrite\": string or null, \"multiQueries\": string[], \"hyde\": string or null}.";
+                + "{\"rewrite\": string or null, \"multiQueries\": string[], \"hyde\": string or null, "
+                + "\"lexicalExpansions\": string[]}.";
     }
 
     private String buildUserPrompt(RagQuery query, String normalizedQuery) {
@@ -225,6 +251,10 @@ public class ModelClientRagQueryPlanner implements RagQueryPlanner {
         }
         if (hydeEnabled) {
             strategies.add("hyde (concise hypothetical answer passage)");
+        }
+        if (lexicalExpansionEnabled) {
+            strategies.add("lexicalExpansions (up to " + maxVariants
+                    + " keyword-rich BM25 queries with domain synonyms, Chinese/English bilingual equivalents, and acronyms)");
         }
         for (int i = 0; i < strategies.size(); i++) {
             if (i > 0) {
@@ -333,6 +363,7 @@ public class ModelClientRagQueryPlanner implements RagQueryPlanner {
         private boolean rewriteEnabled = true;
         private boolean multiQueryEnabled = false;
         private boolean hydeEnabled = false;
+        private boolean lexicalExpansionEnabled = false;
         private int maxVariants = 4;
         private int maxHistoryItems = 6;
         private double temperature = 0.0;
@@ -363,6 +394,11 @@ public class ModelClientRagQueryPlanner implements RagQueryPlanner {
 
         public Builder hydeEnabled(boolean hydeEnabled) {
             this.hydeEnabled = hydeEnabled;
+            return this;
+        }
+
+        public Builder lexicalExpansionEnabled(boolean lexicalExpansionEnabled) {
+            this.lexicalExpansionEnabled = lexicalExpansionEnabled;
             return this;
         }
 

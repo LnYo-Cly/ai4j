@@ -44,6 +44,10 @@ public class RagQueryVariant {
         return of(query, RagQueryVariantType.STEP_BACK);
     }
 
+    public static RagQueryVariant lexicalExpansion(String query) {
+        return of(query, RagQueryVariantType.LEXICAL_EXPANSION);
+    }
+
     public static RagQueryVariant of(String query, RagQueryVariantType type) {
         return RagQueryVariant.builder()
                 .query(query)
