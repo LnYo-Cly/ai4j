@@ -15,6 +15,8 @@ import io.github.lnyocly.ai4j.agent.AgentSession;
 import io.github.lnyocly.ai4j.agent.event.AgentEvent;
 import io.github.lnyocly.ai4j.agent.event.AgentEventType;
 import io.github.lnyocly.ai4j.agent.event.AgentListener;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -55,6 +57,7 @@ import java.util.function.Predicate;
  * not durable workflow recovery.</p>
  */
 public class A2AServer implements AutoCloseable {
+    private static final Logger LOG = LoggerFactory.getLogger(A2AServer.class);
 
     private static final int MAX_REQUEST_BYTES = 1024 * 1024;
     private static final int MAX_RETAINED_TASKS = 1024;
@@ -73,6 +76,7 @@ public class A2AServer implements AutoCloseable {
     private static final String PUSH_TOKEN_HEADER = "X-A2A-Notification-Token";
 
     private final HttpServer server;
+    private final String host;
     private final Agent agent;
     private final AgentCard card;
     private final String apiKey;
@@ -95,20 +99,30 @@ public class A2AServer implements AutoCloseable {
     private volatile String cachedLegacyCardJson;
 
     public A2AServer(Agent agent, int port, String name, String description) throws IOException {
-        this(agent, port, name, description, null);
+        this(agent, null, port, name, description, null);
     }
 
     public A2AServer(Agent agent, int port, String name, String description, String apiKey) throws IOException {
+        this(agent, null, port, name, description, apiKey);
+    }
+
+    public A2AServer(Agent agent, String host, int port, String name, String description, String apiKey) throws IOException {
         this.agent = agent;
         this.apiKey = apiKey;
-        this.server = HttpServer.create(new InetSocketAddress(port), 0);
+        this.host = trimToNull(host);
+        this.server = HttpServer.create(
+            this.host == null ? new InetSocketAddress(port) : new InetSocketAddress(this.host, port), 0);
         int actualPort = server.getAddress().getPort();
+        String advertisedHost = (this.host == null || "0.0.0.0".equals(this.host)
+            || "::".equals(this.host) || "[::]".equals(this.host))
+            ? "localhost"
+            : (this.host.contains(":") && !this.host.startsWith("[") ? "[" + this.host + "]" : this.host);
 
         this.card = new AgentCard();
         card.setName(name == null ? "ai4j-agent" : name);
         card.setDescription(description == null ? "" : description);
         card.setVersion("1.0");
-        card.setUrl("http://localhost:" + actualPort);
+        card.setUrl("http://" + advertisedHost + ":" + actualPort);
         card.setProtocol("a2a/1.0");
         card.setAgentUri("agent://" + (name == null ? "ai4j-agent" : name).toLowerCase(Locale.ROOT)
             .replace(" ", "-"));
@@ -145,13 +159,10 @@ public class A2AServer implements AutoCloseable {
         server.start();
     }
 
-    public String getBaseUrl() {
-        return card.getUrl();
-    }
-
-    public int getPort() {
-        return server.getAddress().getPort();
-    }
+    public String getBaseUrl() { return card.getUrl(); }
+    public int getPort() { return server.getAddress().getPort(); }
+    public String getHost() { return host != null ? host : server.getAddress().getHostString(); }
+    public InetSocketAddress getAddress() { return server.getAddress(); }
 
     /**
      * Replaces the default public-HTTPS push callback policy. A local test receiver must opt in
@@ -1499,27 +1510,17 @@ public class A2AServer implements AutoCloseable {
         }
 
         private synchronized void close() {
-            if (closed) {
-                return;
-            }
+            if (closed) return;
             closed = true;
-            try {
-                output.close();
-            } catch (IOException ignored) {
-                // The peer may have already closed the connection.
-            }
+            try { output.close(); } catch (IOException ex) { LOG.debug("SSE sink close ignored", ex); }
         }
     }
 
     private static String trimToNull(String value) {
-        if (value == null) {
-            return null;
-        }
+        if (value == null) return null;
         String trimmed = value.trim();
         return trimmed.isEmpty() ? null : trimmed;
     }
 
-    private static String nullToEmpty(String value) {
-        return value == null ? "" : value;
-    }
+    private static String nullToEmpty(String value) { return value == null ? "" : value; }
 }

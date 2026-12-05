@@ -32,6 +32,7 @@ import { Tip } from "@/components/ui/tooltip"
 import { cn, formatDuration } from "@/lib/utils"
 import type { HarnessInspectResponse } from "@/types"
 import { AcpClientDetectionBar } from "./AcpClientDetectionBar"
+import { A2aInboundServerCard } from "./A2aInboundServerCard"
 import { RuntimeCliIcon } from "./AgentCliIcon"
 import {
   activityStatusLabel,
@@ -805,6 +806,12 @@ export function HarnessProvidersTab({ ctx }: { ctx: HarnessSubViewContext }) {
           }
           onSelectPreset={(prefill) => onOpenRuntimeModal(prefill)}
         />
+        <A2aInboundServerCard
+          status={overview?.a2aServer ?? null}
+          busyAction={busyAction}
+          onStart={(input) => runAction("a2a-server-start", async () => { await client.startInboundA2aServer(input) }, t("a2aInbound.startedToast"))}
+          onStop={() => runAction("a2a-server-stop", async () => { await client.stopInboundA2aServer() }, t("a2aInbound.stoppedToast"))}
+        />
       </div>
 
       {/* CatalogSplit: Left Instance Rail + Right Instance Detail */}
@@ -906,6 +913,7 @@ export function HarnessProvidersTab({ ctx }: { ctx: HarnessSubViewContext }) {
                       </Badge>
                     )}
                     <Badge variant="outline">{selectedRuntime.runtimeType.replace(/^ha:/, "")}</Badge>
+                    {selectedRuntime.protocol && <Badge variant="outline" className="font-mono">{selectedRuntime.protocol}</Badge>}
                     {(selectedRuntime.source === "ha-cli" || selectedRuntime.id.startsWith("ha:")) && (
                       <Badge variant="blue">{t("harness.runtime.haManaged")}</Badge>
                     )}
@@ -1089,6 +1097,18 @@ export function HarnessProvidersTab({ ctx }: { ctx: HarnessSubViewContext }) {
                           className="rounded-md border border-emerald-200/80 bg-emerald-50/50 px-2 py-0.5 text-[11px] text-emerald-700 dark:border-emerald-900/60 dark:bg-emerald-500/12 dark:text-emerald-300"
                         >
                           {formatCapabilityLabel(cap)}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                {selectedRuntime.skills && selectedRuntime.skills.length > 0 && (
+                  <div className="sm:col-span-2">
+                    <div className="text-[11px] text-zinc-400">{t("a2aInbound.skillsTitle", { count: selectedRuntime.skills.length })}</div>
+                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                      {selectedRuntime.skills.map((sk, idx) => (
+                        <span key={sk.id || sk.name || idx} title={sk.description || sk.name} className="rounded-md border border-blue-200/80 bg-blue-50/50 px-2 py-0.5 text-[11px] text-blue-700 dark:border-blue-900/60 dark:bg-blue-500/12 dark:text-blue-300">
+                          {sk.name || sk.id}
                         </span>
                       ))}
                     </div>
