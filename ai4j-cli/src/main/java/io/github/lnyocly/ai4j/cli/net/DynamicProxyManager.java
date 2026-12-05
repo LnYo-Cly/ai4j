@@ -203,6 +203,19 @@ public final class DynamicProxyManager {
         }
     }
 
+    public Map<String, Object> handleHttpRoute(String method, String path, com.fasterxml.jackson.databind.JsonNode body) {
+        if ("GET".equals(method) && "/network/proxy/status".equals(path)) {
+            return buildStatusSnapshot();
+        }
+        if ("POST".equals(method) && "/network/proxy/test".equals(path)) {
+            String mode = body != null && body.hasNonNull("mode") ? body.get("mode").asText() : null;
+            String proxyUrl = body != null && body.hasNonNull("proxyUrl") ? body.get("proxyUrl").asText() : null;
+            String targetUrl = body != null && body.hasNonNull("targetUrl") ? body.get("targetUrl").asText() : null;
+            return testConnectivity(mode, proxyUrl, targetUrl);
+        }
+        return null;
+    }
+
     public Map<String, Object> buildStatusSnapshot() {
         SystemProxySnapshot sys = detectSystemProxy(true);
         URI probeUri = URI.create("https://api.openai.com");

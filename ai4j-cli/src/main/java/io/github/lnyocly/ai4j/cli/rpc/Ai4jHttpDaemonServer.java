@@ -941,14 +941,8 @@ public class Ai4jHttpDaemonServer implements Closeable {
             writeJsonResponse(out, 200, "OK", service.handleRequest("settings.update", body), origin);
             return;
         }
-        if ("GET".equals(method) && "/network/proxy/status".equals(path)) {
-            writeJsonResponse(out, 200, "OK", io.github.lnyocly.ai4j.cli.net.DynamicProxyManager.getInstance().buildStatusSnapshot(), origin); return;
-        }
-        if ("POST".equals(method) && "/network/proxy/test".equals(path)) {
-            writeJsonResponse(out, 200, "OK", io.github.lnyocly.ai4j.cli.net.DynamicProxyManager.getInstance().testConnectivity(
-                    body == null ? null : CliJson.getString(body, "mode"), body == null ? null : CliJson.getString(body, "proxyUrl"),
-                    body == null ? null : CliJson.getString(body, "targetUrl")), origin); return;
-        }
+        Object proxyResp = path.startsWith("/network/proxy/") ? io.github.lnyocly.ai4j.cli.net.DynamicProxyManager.getInstance().handleHttpRoute(method, path, body) : null;
+        if (proxyResp != null) { writeJsonResponse(out, 200, "OK", proxyResp, origin); return; }
         if ("GET".equals(method) && "/session/current".equals(path)) {
             writeJsonResponse(out, 200, "OK", service.handleRequest("session.get", null), origin);
             return;
