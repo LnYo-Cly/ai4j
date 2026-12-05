@@ -688,7 +688,7 @@ public class DefaultAppendOnlyTuiRuntime implements TuiRuntime {
 
         if ("apply_patch".equals(toolName)) {
             lines.add(failed ? colorize(RED, BULLET + "Tool failed apply_patch") : colorize(YELLOW, BULLET + "Applied patch"));
-        } else if ("write_file".equals(toolName)) {
+        } else if ("write".equals(toolName)) {
             String label = crop(normalizeToolLabel(title), 108);
             lines.add(failed
                     ? colorize(RED, BULLET + "Tool failed write " + crop(label, 96))
@@ -897,7 +897,7 @@ public class DefaultAppendOnlyTuiRuntime implements TuiRuntime {
             return pending ? "Thinking" : "Done";
         }
         String label = normalizeToolLabel(firstNonBlank(tool.getTitle(), tool.getToolName(), "tool"));
-        if ("write_file".equals(tool.getToolName())) {
+        if ("write".equals(tool.getToolName())) {
             return pending ? "Writing " + label : "Wrote " + label;
         }
         return pending ? "Running " + label : "Ran " + label;

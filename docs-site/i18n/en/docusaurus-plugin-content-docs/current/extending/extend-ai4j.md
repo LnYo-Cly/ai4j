@@ -18,7 +18,7 @@ This page is an aggregation entry point: it does not repeat the content of each 
 | Extension line | In one sentence | Entry mechanism | Visible to the model? |
 | --- | --- | --- | --- |
 | **Plugin package (Plugin)** | Pack a tool / command / Skill / Prompt / Guardrail into a jar and contribute it to an agent | `ai4j-extension-api` + `ServiceLoader` + three-stage gate | A tool becomes visible only after `exposeTool` |
-| **Skill** | A methodology resource the model reads on demand ("how to do this kind of task") | `.ai4j/skills` scan + `SKILL.md` | The model reads the summary first, then `read_file` |
+| **Skill** | A methodology resource the model reads on demand ("how to do this kind of task") | `.ai4j/skills` scan + `SKILL.md` | The model reads the summary first, then `read` |
 | **Prompt** | A reusable prompt resource contributed by a plugin, entering the agent's `available_prompts` | Plugin `prompts().register(...)` | No; read on demand by the host or agent |
 | **Provider / Model / Service extension** | Add a new LLM backend or top-level capability surface to the SDK | Modify the `PlatformType` + `AiService` + `Registry` main chain | Not applicable; this is a protocol-layer extension |
 
@@ -38,7 +38,7 @@ The key boundary is the **three-stage gate**: `discover()` only discovers withou
 
 ## 2. Skill: on-demand methodology capability
 
-`Skill` is not "a little explanatory text added for the model"; it is a formal **context governance mechanism**: at session startup only the summary is discovered (name + description), and when a task actually matches, the model reads the body of `SKILL.md` via `read_file`. It belongs to the Core SDK (`Skills.java`), not only to the Coding Agent product feature set.
+`Skill` is not "a little explanatory text added for the model"; it is a formal **context governance mechanism**: at session startup only the summary is discovered (name + description), and when a task actually matches, the model reads the body of `SKILL.md` via `read`. It belongs to the Core SDK (`Skills.java`), not only to the Coding Agent product feature set.
 
 The most common carrier is `SKILL.md`. It solves "how methodology is reused," not "how actions are executed" — so it does not take on execution itself, nor does it automatically fill the context.
 

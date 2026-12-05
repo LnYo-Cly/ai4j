@@ -240,7 +240,7 @@ Agent 主循环不用认识插件实现类。模型看到的是普通 tool schem
 | 字段 | 值 |
 | --- | --- |
 | `action` | `tool.execute` |
-| `target` | tool name，例如 `weather.search`、`bash`、`read_file` |
+| `target` | tool name，例如 `weather.search`、`bash`、`read` |
 | `attributes.toolName` | 同 `target` |
 | `attributes.arguments` | 模型给出的原始 tool arguments 字符串 |
 | `attributes.callId` | 当前 tool call id |
@@ -263,8 +263,8 @@ CodingAgent agent = CodingAgents.builder()
 
 插件工具会和内置 workspace 工具一起进入 coding session：
 
-- `read_file`
-- `write_file`
+- `read`
+- `write`
 - `apply_patch`
 - `bash`
 - 已暴露的 extension tools
@@ -272,13 +272,13 @@ CodingAgent agent = CodingAgents.builder()
 
 这意味着插件作者可以提供“项目扫描”“代码生成辅助”“业务规则检查”等工具，但执行权限仍然由宿主应用决定。插件不会绕过 Coding Agent 原有的 workspace、tool policy、approval 和执行边界。
 
-已授权插件注册的 Guardrail 也会覆盖 Coding Agent 的 tool execution。它不仅能拦截已暴露的 extension tools，也能拦截内置 workspace tools，例如 `bash`、`read_file`、`write_file`、`apply_patch`，前提是宿主已经把这些工具交给当前 Coding Agent 会话。Guardrail 的判断发生在实际工具执行前；被拒绝的调用不会触发 shell、文件写入或 extension tool executor。
+已授权插件注册的 Guardrail 也会覆盖 Coding Agent 的 tool execution。它不仅能拦截已暴露的 extension tools，也能拦截内置 workspace tools，例如 `bash`、`read`、`write`、`apply_patch`，前提是宿主已经把这些工具交给当前 Coding Agent 会话。Guardrail 的判断发生在实际工具执行前；被拒绝的调用不会触发 shell、文件写入或 extension tool executor。
 
 插件 Skill / Prompt 也会进入 Coding Agent 的上下文装配：
 
 - 默认兼容模式下，已启用插件贡献的 Skill / Prompt 会被物化成只读文件；显式资源授权模式下，只有 `allowSkill(...)` / `allowPrompt(...)` 列出的资源会被物化。
 - Skill 会进入 `<available_skills>` 清单；Prompt 会进入 `<available_prompts>` 清单。
-- Agent 不会在系统提示里直接塞入完整资源正文，而是先看到资源名、描述和可读路径，再按任务需要用 `read_file` 读取。
+- Agent 不会在系统提示里直接塞入完整资源正文，而是先看到资源名、描述和可读路径，再按任务需要用 `read` 读取。
 - 这些物化文件只加入 `allowedReadRoots`，不会扩大 workspace 写入权限。
 
 这和本地 / 全局 `.ai4j/skills` 的使用方式一致：资源是给 agent 按需读取的工作流和模板，不是安装后自动执行的代码。

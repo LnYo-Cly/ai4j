@@ -34,7 +34,7 @@ public class AgentToolVisibilityTest {
 
     @Test
     public void namedAndExcludingPreserveOrderAndHandleSerializedTools() {
-        Tool read = tool("read_file");
+        Tool read = tool("read");
         Tool bash = tool("bash");
         Map<String, Object> serialized = new HashMap<String, Object>();
         Map<String, Object> function = new HashMap<String, Object>();
@@ -55,13 +55,13 @@ public class AgentToolVisibilityTest {
 
     @Test
     public void composedVisibilityUsesLogicalPredicates() {
-        Tool read = tool("read_file");
+        Tool read = tool("read");
         Tool bash = tool("bash");
-        AgentToolVisibility view = AgentToolVisibility.named(Arrays.asList("read_file", "bash"))
+        AgentToolVisibility view = AgentToolVisibility.named(Arrays.asList("read", "bash"))
                 .and(AgentToolVisibility.excluding(Collections.singleton("bash")));
         assertTrue(view.includes(read));
         assertFalse(view.includes(bash));
-        assertTrue(AgentToolVisibility.named(Collections.singleton("read_file"))
+        assertTrue(AgentToolVisibility.named(Collections.singleton("read"))
                 .or(AgentToolVisibility.named(Collections.singleton("bash"))).includes(bash));
     }
 
@@ -108,13 +108,13 @@ public class AgentToolVisibilityTest {
         Agent agent = new AgentBuilder()
                 .modelClient(client)
                 .model("test-model")
-                .toolRegistry(new StaticToolRegistry(Arrays.<Object>asList(tool("read_file"), tool("bash"))))
+                .toolRegistry(new StaticToolRegistry(Arrays.<Object>asList(tool("read"), tool("bash"))))
                 .toolExecutor(call -> {
                     executions[0]++;
                     return "executed";
                 })
                 .permissionPolicy(AgentPermissionPolicies.allowAll())
-                .toolVisibility(AgentToolVisibility.named(Collections.singleton("read_file")))
+                .toolVisibility(AgentToolVisibility.named(Collections.singleton("read")))
                 .options(AgentOptions.builder().maxSteps(0).build())
                 .build();
 
@@ -123,8 +123,8 @@ public class AgentToolVisibilityTest {
         assertEquals(1, executions[0]);
         assertEquals(2, prompts.size());
         assertEquals(1, prompts.get(0).getTools().size());
-        assertEquals("read_file", AgentToolVisibility.toolName(prompts.get(0).getTools().get(0)));
-        assertEquals("read_file", AgentToolVisibility.toolName(agent.getContext().getToolRegistry().getTools().get(0)));
+        assertEquals("read", AgentToolVisibility.toolName(prompts.get(0).getTools().get(0)));
+        assertEquals("read", AgentToolVisibility.toolName(agent.getContext().getToolRegistry().getTools().get(0)));
     }
 
     private static Tool tool(String name) {

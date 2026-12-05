@@ -42,8 +42,8 @@ public final class CliMcpRuntimeManager implements AutoCloseable {
 
     private static final Set<String> RESERVED_TOOL_NAMES = new LinkedHashSet<String>(Arrays.asList(
             CodingToolNames.BASH,
-            CodingToolNames.READ_FILE,
-            CodingToolNames.WRITE_FILE,
+            CodingToolNames.READ,
+            CodingToolNames.WRITE,
             CodingToolNames.APPLY_PATCH
     ));
 

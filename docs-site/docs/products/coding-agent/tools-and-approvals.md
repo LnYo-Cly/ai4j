@@ -1,7 +1,7 @@
 ---
 sidebar_position: 6
 title: Tools 与审批机制
-description: 拆解 Coding Agent 的八个内置工具(bash/read_file/write_file/apply_patch/glob/grep/edit/update_agents_md)装配与执行器路由、审批 decorator 拦截位置，以及审批与 workspace 边界为何必须分开理解。
+description: 拆解 Coding Agent 的八个内置工具(bash/read/write/apply_patch/glob/grep/edit/update_agents_md)装配与执行器路由、审批 decorator 拦截位置，以及审批与 workspace 边界为何必须分开理解。
 tags: [concept]
 ---
 
@@ -21,8 +21,8 @@ tags: [concept]
 `CodingToolRegistryFactory.createBuiltInRegistry()` 当前固定挂进去的本地工具有八个：
 
 - `bash`
-- `read_file`
-- `write_file`
+- `read`
+- `write`
 - `apply_patch`
 - `glob`
 - `grep`
@@ -36,7 +36,7 @@ tags: [concept]
 其中只读工具集合（`BuiltInTools.readOnlyCodingToolNames()`）是：
 
 - `bash`（exec）
-- `read_file`
+- `read`
 - `glob`
 - `grep`
 
@@ -79,7 +79,7 @@ tags: [concept]
 
 这点很重要，因为它说明 AI4J 这套 coding tools 不是简单注解函数，而是一组专用执行器。
 
-## 3. `read_file` 的真实边界是什么
+## 3. `read` 的真实边界是什么
 
 `ReadFileToolExecutor` 当前会把请求交给：
 
@@ -96,7 +96,7 @@ tags: [concept]
 
 - `CodingAgentOptions.defaultReadMaxChars`
 
-也就是说 `read_file` 不是“读全文件”固定语义，而是一个：
+也就是说 `read` 不是“读全文件”固定语义，而是一个：
 
 - 带范围
 - 带长度上限
@@ -110,7 +110,7 @@ tags: [concept]
 - skills 之类的额外只读根目录也可读
 - 默认不能随便越过 workspace 去读任意路径
 
-## 4. `write_file` 的真实语义是什么
+## 4. `write` 的真实语义是什么
 
 `WriteFileToolExecutor` 当前支持三种 mode：
 
@@ -135,8 +135,8 @@ tags: [concept]
 - 相对路径会落到 workspace root 下
 - 绝对路径会被直接标准化后使用
 
-:::warning write_file 可写出工作区
-这意味着它和 `read_file` 的边界并不完全对称。  
+:::warning write 可写出工作区
+这意味着它和 `read` 的边界并不完全对称。  
 如果调用方传了绝对路径，当前实现确实可能写到工作区之外。
 :::
 
@@ -145,7 +145,7 @@ tags: [concept]
 - approval 不能被误写成沙箱
 - workspace 约束也不能被误写成所有工具都完全一致
 
-## 5. `apply_patch` 为什么比 `write_file` 更像 coding-native 工具
+## 5. `apply_patch` 为什么比 `write` 更像 coding-native 工具
 
 `ApplyPatchToolExecutor` 做的不是简单“写一段文本”，而是：
 
@@ -164,7 +164,7 @@ tags: [concept]
 
 - `workspaceContext.resolveWorkspacePath(path)`
 
-也就是说，`apply_patch` 目前比 `write_file` 更严格地受 workspace 边界约束。
+也就是说，`apply_patch` 目前比 `write` 更严格地受 workspace 边界约束。
 
 这也是为什么 coding 场景里，`apply_patch` 不是“换一种写文件方式”，而是：
 
@@ -198,31 +198,39 @@ tags: [concept]
 
 除了前面四个“经典”工具，`BuiltInTools.codingTools()` 还固定挂了四个工具，分别覆盖搜索、精确编辑和跨会话项目记忆。
 
-### 7.1 `glob` —— 文件名模式匹配
+### 7.1 `glob` —— 文件名模式匹配（Ripgrep 加速）
 
-`GlobToolExecutor` 走 workspace 内的 glob 匹配（如 `**/*.java`），返回相对 workspace 根的匹配路径列表。
+`GlobToolExecutor` 底层复用共享的 `RipgrepSearchEngine`：宿主机可用原生 `rg` 时执行 `rg --files --no-config --hidden --no-require-git`（自动遵守 `.gitignore` 与工作区排除目录），无原生二进制时透明回退到纯 Java 文件树遍历，返回相对 workspace 根的有序匹配路径列表。
 
 参数：
 
-- `pattern`（必填）：glob 模式
+- `pattern`（必填）：glob 模式（支持 `**/*.java`、`**/*.{ts,tsx}` 等，含零级目录匹配）
 - `path`：搜索基目录，相对 workspace 根，默认 workspace 根
-- `maxResults`：返回路径上限
+- `maxResults`：返回路径上限（默认 `1000`）
 
 它是只读工具（属于 `readOnlyCodingToolNames`），适合让模型快速定位“哪些文件满足某种命名约定”，而不是把整个目录灌进上下文。
 
-### 7.2 `grep` —— 文件内容搜索
+### 7.2 `grep` —— 文件内容搜索（原生 Ripgrep + 纯 Java 流式回退）
 
-`GrepToolExecutor` 用正则在文件内容里搜索，返回 ripgrep 风格的结果（文件名 + 行号 + 匹配行）。
+`GrepToolExecutor`（以及 `ai4j` Core SDK 中的 `BuiltInToolExecutor`）统一委托 `RipgrepSearchEngine` 执行内容检索：
+
+- **二进制解析顺序（`RipgrepBinaryResolver`）**：显式路径覆盖 → `-Dai4j.rg.path` → `AI4J_RG_PATH`（Desktop Tauri 启动 daemon 时自动注入内置 `runtime/bin/rg(.exe)`）→ `~/.ai4j/bin/rg(.exe)`（CLI/TUI 安装脚本自动拉取并校验 SHA-256）→ 系统 `PATH`。核心 Maven JAR 保持零 native 二进制，找不到 `rg` 时无缝切换至流式纯 Java 引擎（含 8KB 空字节二进制跳过与 `.gitignore` 解析）。
+- **原生执行**：通过 `ProcessBuilder` 参数数组直接调用 `rg --json`（绝不拼 shell 字符串），支持正则、固定字面量、上下文行、输出模式与文件类型过滤；远端 SSH 工作区优先使用远端 `rg`，缺失时回退到 `grep -rn`。
 
 参数：
 
-- `pattern`（必填）：正则表达式
+- `pattern`（必填）：正则表达式（或配合 `fixedStrings=true` 做字面量精确匹配）
 - `path`：搜索基目录或单个文件，相对 workspace 根
-- `include`：文件名 glob 过滤（如 `*.java`）
-- `caseInsensitive`：是否大小写不敏感，默认 false
-- `maxResults`：返回匹配行上限
+- `glob`（兼容 `include`）：文件名 glob 过滤（如 `*.java`、`*.{ts,tsx}`、支持 `!` 取反）
+- `type`：语言/文件类型过滤（如 `java`、`ts`、`py`、`rust`、`md`）
+- `outputMode`：输出模式，支持 `content`（默认，返回文件名 + 行号 + 内容）、`files_with_matches`（仅文件列表，最省 token）、`count`（每文件命中次数）
+- `context` / `before` / `after`：命中行前后上下文行数（类似 `rg -C / -B / -A`）
+- `caseInsensitive`：是否大小写不敏感，默认 `false`
+- `fixedStrings`：是否按纯字面量匹配（`rg -F`），默认 `false`
+- `multiline`：是否允许跨行正则匹配（`rg -U`），默认 `false`
+- `maxResults`：返回匹配上限（默认 `100`，单行内容超过 `500` 字符自动截断）
 
-它同样是只读工具。`glob` 回答“哪些文件”，`grep` 回答“哪些文件里命中了这段内容”，两者搭配是 coding agent 做代码定位的主力组合。
+它同样是只读工具。`glob` 回答“哪些文件”，`grep` 回答“哪些文件里命中了这段内容”，两者搭配是 coding agent 做代码定位的主力组合。此外，已接入知识库的会话还会挂载 `knowledge_grep`（以及本地只读 MCP 的 `kb_grep`），可在已解析的 PDF/Office/Markdown 规范化全文上做精确字面量或正则检索，与语义/BM25 RAG（`knowledge_search`）互补。
 
 ### 7.3 `edit` —— 精确字符串替换
 
@@ -260,7 +268,7 @@ tags: [concept]
 :::tip AGENTS.md 是“项目记忆”，不是 skill
 注意区分：
 
-- **Skill**（见 [Skills 使用与组织](/docs/products/coding-agent/skills)）是“做法库”：文件化工作流知识，按需被 read_file 读取。
+- **Skill**（见 [Skills 使用与组织](/docs/products/coding-agent/skills)）是“做法库”：文件化工作流知识，按需被 read 读取。
 - **AGENTS.md** 是“项目记忆”：agent 自己用 `update_agents_md` 写入的项目约定、决策、待办，跨 session 持久。
 
 两者都是只读知识输入面的一部分，但 AGENTS.md 是 agent **可写** 的，并且是 agent 主动维护的运行时状态。
@@ -333,8 +341,8 @@ tags: [concept]
 - `safe`：
   - `apply_patch` 总是审批
   - `bash` 的 `exec/start/stop/write` 审批
-  - `read_file` 默认不审批
-  - `write_file` 默认不审批
+  - `read` 默认不审批
+  - `write` 默认不审批
 - `auto`：默认直接放行
 
 这点要按“当前代码”理解，而不是按名字想象。  
@@ -401,8 +409,8 @@ ACP 下，则是：
 比如当前实现里：
 
 - `apply_patch` 严格走 `resolveWorkspacePath(...)`
-- `read_file` 走 `resolveReadablePath(...)`
-- `write_file` 则有自己更宽松的 `resolvePath(...)`
+- `read` 走 `resolveReadablePath(...)`
+- `write` 则有自己更宽松的 `resolvePath(...)`
 
 所以你不能简单说：
 
@@ -428,7 +436,7 @@ ACP 下，则是：
 
 返回结果会带上 `executionEnvironment`、`sandboxSessionId`、`sandboxProviderId`，方便 CLI/TUI、日志或上层宿主展示“这次命令到底在哪执行”。
 
-注意：这不等于所有工具都已经远端化。`read_file`、`write_file`、`apply_patch`、后台进程、browser、git/project run 等仍需要后续切片逐步接入。完整边界见 [沙箱路由](/docs/products/coding-agent/sandbox-routing)。
+注意：这不等于所有工具都已经远端化。`read`、`write`、`apply_patch`、后台进程、browser、git/project run 等仍需要后续切片逐步接入。完整边界见 [沙箱路由](/docs/products/coding-agent/sandbox-routing)。
 
 ## 15. 当前最稳的扩展位置在哪里
 
@@ -464,7 +472,7 @@ ACP 下，则是：
 
 当前并不是所有写操作都会自动审批。
 
-### 16.4 把 `write_file` 和 `apply_patch` 的路径边界想成一致
+### 16.4 把 `write` 和 `apply_patch` 的路径边界想成一致
 
 当前实现并不完全对称。
 

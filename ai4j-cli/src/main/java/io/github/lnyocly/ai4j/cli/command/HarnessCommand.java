@@ -49,6 +49,18 @@ public final class HarnessCommand {
         if ("migrate".equalsIgnoreCase(sub)) {
             return runMigrate(args.subList(1, args.size()), terminal);
         }
+        if ("distill".equalsIgnoreCase(sub)) {
+            return new HarnessArchiveCliSupport(env, currentDirectory)
+                    .runDistill(args.subList(1, args.size()), terminal);
+        }
+        if ("archive".equalsIgnoreCase(sub)) {
+            return new HarnessArchiveCliSupport(env, currentDirectory)
+                    .runArchive(args.subList(1, args.size()), terminal);
+        }
+        if ("restore".equalsIgnoreCase(sub)) {
+            return new HarnessArchiveCliSupport(env, currentDirectory)
+                    .runRestore(args.subList(1, args.size()), terminal);
+        }
         terminal.errorln("Unknown harness subcommand: " + sub);
         printHelp(terminal);
         return 2;
@@ -267,9 +279,15 @@ public final class HarnessCommand {
     private void printHelp(TerminalIO terminal) {
         terminal.println("Usage:");
         terminal.println("  ai4j-cli harness migrate --from <dir> --to-jdbc <jdbc-url> [options]");
+        terminal.println("  ai4j-cli harness distill --jdbc <jdbc-url> [options]");
+        terminal.println("  ai4j-cli harness archive --jdbc <jdbc-url> [--older-than-days N] [--purge] [options]");
+        terminal.println("  ai4j-cli harness restore --jdbc <jdbc-url> --manifest <sha256> [options]");
         terminal.println("");
         terminal.println("Subcommands:");
         terminal.println("  migrate   Migrate a standalone .ai4j/harness/ ledger into a central JDBC store");
+        terminal.println("  distill   Incrementally distill terminal Works/Tasks into verified Facts");
+        terminal.println("  archive   Export cold terminal records to BlobStore (soft-mark or --purge)");
+        terminal.println("  restore   Restore cold-archived records idempotently by manifest SHA-256");
     }
 
     private void printMigrateHelp(TerminalIO terminal) {

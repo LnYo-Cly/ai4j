@@ -625,10 +625,10 @@ public class AcpJsonRpcServer implements Closeable {
 
     private String mapToolKind(String toolName) {
         String normalized = toolName == null ? "" : toolName.trim().toLowerCase(Locale.ROOT);
-        if ("write_file".equals(normalized) || "apply_patch".equals(normalized)) {
+        if ("write".equals(normalized) || "edit".equals(normalized) || "apply_patch".equals(normalized)) {
             return "edit";
         }
-        if ("read_file".equals(normalized)) {
+        if ("read".equals(normalized)) {
             return "read";
         }
         return "other";

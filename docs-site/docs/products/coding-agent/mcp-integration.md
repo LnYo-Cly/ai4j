@@ -158,8 +158,8 @@ tags: [integration]
 这些名字是保留的：
 
 - `bash`
-- `read_file`
-- `write_file`
+- `read`
+- `write`
 - `apply_patch`
 
 如果某个 MCP server 返回了同名 tool，当前 server 会直接进入错误态。

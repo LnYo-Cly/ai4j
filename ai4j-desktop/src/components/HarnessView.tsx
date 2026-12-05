@@ -651,7 +651,7 @@ export function HarnessView({
         ) : (
           <>
             {nav === "overview" && <HarnessOverviewTab ctx={subCtx} />}
-            {nav === "center" && <CenterOpsPanel onToast={onToast} />}
+            {nav === "center" && <CenterOpsPanel daemonClient={client} onToast={onToast} />}
             {nav === "work" && (
               <HarnessWorkBoardTab
                 ctx={subCtx}

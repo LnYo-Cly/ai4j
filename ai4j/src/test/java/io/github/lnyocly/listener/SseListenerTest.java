@@ -74,8 +74,8 @@ public class SseListenerTest {
 
         listener.onEvent(null, null, null,
                 "{\"choices\":[{\"delta\":{\"role\":\"assistant\",\"tool_calls\":["
-                        + "{\"id\":\"call_read\",\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"arguments\":\"{\\\"path\\\":\\\"a\"}},"
-                        + "{\"id\":\"call_write\",\"type\":\"function\",\"function\":{\"name\":\"write_file\",\"arguments\":\"{\\\"path\\\":\\\"b\"}}"
+                        + "{\"id\":\"call_read\",\"type\":\"function\",\"function\":{\"name\":\"read\",\"arguments\":\"{\\\"path\\\":\\\"a\"}},"
+                        + "{\"id\":\"call_write\",\"type\":\"function\",\"function\":{\"name\":\"write\",\"arguments\":\"{\\\"path\\\":\\\"b\"}}"
                         + "]},\"finish_reason\":null}]} ");
         listener.onEvent(null, null, null,
                 "{\"choices\":[{\"delta\":{\"tool_calls\":["
@@ -87,24 +87,24 @@ public class SseListenerTest {
 
         Assert.assertEquals(2, listener.getToolCalls().size());
         Assert.assertEquals("call_read", listener.getToolCalls().get(0).getId());
-        Assert.assertEquals("read_file", listener.getToolCalls().get(0).getFunction().getName());
+        Assert.assertEquals("read", listener.getToolCalls().get(0).getFunction().getName());
         Assert.assertEquals("{\"path\":\"a.txt\"}", listener.getToolCalls().get(0).getFunction().getArguments());
         Assert.assertEquals("call_write", listener.getToolCalls().get(1).getId());
-        Assert.assertEquals("write_file", listener.getToolCalls().get(1).getFunction().getName());
+        Assert.assertEquals("write", listener.getToolCalls().get(1).getFunction().getName());
         Assert.assertEquals("{\"path\":\"b.txt\"}", listener.getToolCalls().get(1).getFunction().getArguments());
 
         Assert.assertEquals(4, listener.toolCallbackIds.size());
         Assert.assertEquals("call_read", listener.toolCallbackIds.get(0));
-        Assert.assertEquals("read_file", listener.toolCallbackNames.get(0));
+        Assert.assertEquals("read", listener.toolCallbackNames.get(0));
         Assert.assertEquals("{\"path\":\"a", listener.toolCallbackArguments.get(0));
         Assert.assertEquals("call_write", listener.toolCallbackIds.get(1));
-        Assert.assertEquals("write_file", listener.toolCallbackNames.get(1));
+        Assert.assertEquals("write", listener.toolCallbackNames.get(1));
         Assert.assertEquals("{\"path\":\"b", listener.toolCallbackArguments.get(1));
         Assert.assertEquals("call_read", listener.toolCallbackIds.get(2));
-        Assert.assertEquals("read_file", listener.toolCallbackNames.get(2));
+        Assert.assertEquals("read", listener.toolCallbackNames.get(2));
         Assert.assertEquals(".txt\"}", listener.toolCallbackArguments.get(2));
         Assert.assertEquals("call_write", listener.toolCallbackIds.get(3));
-        Assert.assertEquals("write_file", listener.toolCallbackNames.get(3));
+        Assert.assertEquals("write", listener.toolCallbackNames.get(3));
         Assert.assertEquals(".txt\"}", listener.toolCallbackArguments.get(3));
     }
 
@@ -114,8 +114,8 @@ public class SseListenerTest {
 
         listener.onEvent(null, null, null,
                 "{\"choices\":[{\"delta\":{\"tool_calls\":["
-                        + "{\"id\":\"call_0\",\"index\":0,\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"arguments\":\"{\\\"path\\\":\\\"a\"}},"
-                        + "{\"id\":\"call_1\",\"index\":1,\"type\":\"function\",\"function\":{\"name\":\"write_file\",\"arguments\":\"{\\\"path\\\":\\\"b\"}}"
+                        + "{\"id\":\"call_0\",\"index\":0,\"type\":\"function\",\"function\":{\"name\":\"read\",\"arguments\":\"{\\\"path\\\":\\\"a\"}},"
+                        + "{\"id\":\"call_1\",\"index\":1,\"type\":\"function\",\"function\":{\"name\":\"write\",\"arguments\":\"{\\\"path\\\":\\\"b\"}}"
                         + "]},\"finish_reason\":null}]} ");
         listener.onEvent(null, null, null,
                 "{\"choices\":[{\"delta\":{\"content\":\"\",\"tool_calls\":["
@@ -136,7 +136,7 @@ public class SseListenerTest {
         ObjectMapper mapper = new ObjectMapper();
         ToolCall call = mapper.readValue(
                 "{\"id\":\"call_1\",\"type\":\"function\",\"index\":0,"
-                        + "\"function\":{\"name\":\"read_file\",\"arguments\":\"{}\"}}",
+                        + "\"function\":{\"name\":\"read\",\"arguments\":\"{}\"}}",
                 ToolCall.class);
 
         Assert.assertEquals(Integer.valueOf(0), call.getIndex());

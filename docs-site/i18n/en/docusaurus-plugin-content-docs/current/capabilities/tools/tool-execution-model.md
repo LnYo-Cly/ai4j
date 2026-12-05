@@ -61,7 +61,7 @@ In other words, at initialization time it caches:
 - Local Function tools declared via `@FunctionCall`
 - Local MCP tools declared via `@McpService/@McpTool`
 
-The built-in coding tools (8 in total: `bash`/`read_file`/`write_file`/`apply_patch`/`glob`/`grep`/`edit`/`update_agents_md`) do not need to be registered via scanning to be executed, because they have fixed implementations in `BuiltInToolExecutor`.
+The built-in coding tools (8 in total: `bash`/`read`/`write`/`apply_patch`/`glob`/`grep`/`edit`/`update_agents_md`) do not need to be registered via scanning to be executed, because they have fixed implementations in `BuiltInToolExecutor`.
 
 ## 4. How the request-level exposure is assembled
 
@@ -128,7 +128,7 @@ This order is very important, because "tools with the same name" will ultimately
 
 The most easily overlooked point is:
 
-- Even if names like `read_file` and `bash` also have `@FunctionCall` classes
+- Even if names like `read` and `bash` also have `@FunctionCall` classes
 - At execution time they are still intercepted by `BuiltInToolExecutor` first
 
 Therefore the exposure layer and the execution layer are not a simple one-to-one correspondence.
@@ -174,8 +174,8 @@ If it returns non-null, the subsequent local Function / MCP routing is skipped e
 There are currently 8 built-in tools (see `BuiltInTools.allCodingToolNames()`):
 
 - `bash` — shell commands + background process management (`exec`/`start`/`status`/`logs`/`write`/`stop`/`list`)
-- `read_file` — read text files in the workspace or under approved read-only roots
-- `write_file` — create / overwrite / append text files
+- `read` — read text files in the workspace or under approved read-only roots
+- `write` — create / overwrite / append text files
 - `apply_patch` — apply structured patches
 - `glob` — match file paths with glob patterns
 - `grep` — regex search over file contents

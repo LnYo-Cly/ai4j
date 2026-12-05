@@ -68,7 +68,7 @@ It is more like:
 - a `SKILL.md` file
 - an on-demand-read method description
 
-Typically the model first sees the skill list, then reads the relevant `SKILL.md` via `read_file`.
+Typically the model first sees the skill list, then reads the relevant `SKILL.md` via `read`.
 
 In other words, a `Skill` is more like:
 

@@ -6,22 +6,16 @@ import io.github.lnyocly.ai4j.agent.tool.AgentToolInputException;
 import io.github.lnyocly.ai4j.agent.tool.ToolExecutor;
 import io.github.lnyocly.ai4j.coding.CodingJson;
 import io.github.lnyocly.ai4j.coding.workspace.WorkspaceContext;
+import io.github.lnyocly.ai4j.tool.RipgrepSearchEngine;
 
-import java.io.IOException;
 import java.nio.file.FileSystems;
-import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.PathMatcher;
-import java.nio.file.SimpleFileVisitor;
-import java.nio.file.attribute.BasicFileAttributes;
-import java.util.ArrayList;
-import java.util.Collections;
-import java.util.List;
 
 public class GlobToolExecutor implements ToolExecutor {
 
-    static final int DEFAULT_MAX_RESULTS = 1000;
+    static final int DEFAULT_MAX_RESULTS = RipgrepSearchEngine.DEFAULT_GLOB_MAX_RESULTS;
 
     private final WorkspaceContext workspaceContext;
 
@@ -41,93 +35,68 @@ public class GlobToolExecutor implements ToolExecutor {
             basePath = ".";
         }
         Integer maxResultsRaw = CodingJson.getInteger(arguments, "maxResults");
-        int maxResults = maxResultsRaw == null || maxResultsRaw <= 0 ? DEFAULT_MAX_RESULTS : maxResultsRaw;
+        int maxResults = maxResultsRaw == null || maxResultsRaw.intValue() <= 0
+                ? DEFAULT_MAX_RESULTS
+                : maxResultsRaw.intValue();
 
-        Path searchBase = workspaceContext.resolveReadablePath(basePath);
+        final Path searchBase = workspaceContext.resolveReadablePath(basePath);
         if (!Files.exists(searchBase)) {
             throw new IllegalArgumentException("Path does not exist: " + basePath);
         }
 
-        List<String> matches = glob(searchBase, pattern, maxResults);
-
-        ObjectNode result = CodingJson.newObject();
-        result.put("pattern", pattern);
-        result.put("path", basePath);
-        result.set("matches", CodingJson.valueToTree(matches));
-        result.put("count", matches.size());
-        result.put("truncated", matches.size() >= maxResults);
-        return CodingJson.toJson(result);
-    }
-
-    List<String> glob(Path searchBase, String pattern, int maxResults) throws IOException {
         String matcherSyntax = pattern.startsWith("glob:") || pattern.startsWith("regex:")
                 ? pattern
                 : "glob:" + pattern;
         final PathMatcher matcher = FileSystems.getDefault().getPathMatcher(matcherSyntax);
-        final List<String> results = new ArrayList<String>();
+        final PathMatcher zeroDirMatcher = matcherSyntax.startsWith("glob:**/")
+                && matcherSyntax.length() > "glob:**/".length()
+                ? FileSystems.getDefault().getPathMatcher("glob:" + matcherSyntax.substring("glob:**/".length()))
+                : null;
 
-        if (Files.isRegularFile(searchBase)) {
-            Path fileName = searchBase.getFileName();
-            if (fileName != null && matchesPath(fileName, searchBase, matcher, searchBase)) {
-                results.add(toForwardSlash(fileName.toString()));
-            }
-            return results;
-        }
+        RipgrepSearchEngine.GlobResult result = RipgrepSearchEngine.glob(
+                RipgrepSearchEngine.GlobRequest.builder()
+                        .workspaceRoot(workspaceContext.getRoot())
+                        .searchBase(searchBase)
+                        .pattern(pattern)
+                        .maxResults(maxResults)
+                        .excludedPatterns(workspaceContext.getExcludedPaths())
+                        .customExcludePredicate(new RipgrepSearchEngine.PathPredicate() {
+                            @Override
+                            public boolean test(Path path) {
+                                return workspaceContext.isExcluded(path);
+                            }
+                        })
+                        .customPathMatcher(new RipgrepSearchEngine.PathPredicate() {
+                            @Override
+                            public boolean test(Path fullPath) {
+                                return matchesPath(fullPath, searchBase, matcher, zeroDirMatcher);
+                            }
+                        })
+                        .build()
+        );
 
-        Files.walkFileTree(searchBase, new SimpleFileVisitor<Path>() {
-            @Override
-            public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
-                if (!dir.equals(searchBase) && workspaceContext.isExcluded(dir)) {
-                    return FileVisitResult.SKIP_SUBTREE;
-                }
-                return FileVisitResult.CONTINUE;
-            }
-
-            @Override
-            public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
-                if (results.size() >= maxResults) {
-                    return FileVisitResult.TERMINATE;
-                }
-                if (workspaceContext.isExcluded(file)) {
-                    return FileVisitResult.CONTINUE;
-                }
-                if (matchesPath(searchBase.relativize(file), file, matcher, searchBase)) {
-                    results.add(toRelativeForwardSlash(file, searchBase));
-                }
-                return FileVisitResult.CONTINUE;
-            }
-
-            @Override
-            public FileVisitResult visitFileFailed(Path file, IOException exc) {
-                return FileVisitResult.CONTINUE;
-            }
-        });
-
-        Collections.sort(results);
-        return results;
+        return CodingJson.toJson(result.toResponseMap(pattern, basePath));
     }
 
-    private boolean matchesPath(Path relativeSegment, Path fullPath, PathMatcher matcher, Path searchBase) {
-        if (matcher.matches(relativeSegment)) {
-            return true;
+    private boolean matchesPath(Path fullPath, Path searchBase, PathMatcher matcher, PathMatcher zeroDirMatcher) {
+        if (fullPath.equals(searchBase)) {
+            Path fileName = fullPath.getFileName();
+            return fileName != null && matchesEither(matcher, zeroDirMatcher, fileName);
+        }
+        if (fullPath.startsWith(searchBase)) {
+            if (matchesEither(matcher, zeroDirMatcher, searchBase.relativize(fullPath))) {
+                return true;
+            }
         }
         Path matchedRoot = workspaceContext.findContainingRoot(fullPath);
         if (matchedRoot != null && fullPath.startsWith(matchedRoot)) {
-            return matcher.matches(matchedRoot.relativize(fullPath));
+            return matchesEither(matcher, zeroDirMatcher, matchedRoot.relativize(fullPath));
         }
         return false;
     }
 
-    private String toRelativeForwardSlash(Path path, Path searchBase) {
-        Path root = workspaceContext.getRoot();
-        if (path.startsWith(root)) {
-            return toForwardSlash(root.relativize(path).toString());
-        }
-        return toForwardSlash(path.toAbsolutePath().normalize().toString());
-    }
-
-    private static String toForwardSlash(String path) {
-        return path.replace('\\', '/');
+    private static boolean matchesEither(PathMatcher primary, PathMatcher secondary, Path candidate) {
+        return primary.matches(candidate) || (secondary != null && secondary.matches(candidate));
     }
 
     private ObjectNode parseArguments(String rawArguments) {

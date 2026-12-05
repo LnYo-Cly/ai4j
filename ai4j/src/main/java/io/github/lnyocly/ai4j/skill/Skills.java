@@ -84,7 +84,7 @@ public final class Skills {
     }
 
     /**
-     * Creates a read_file context that exposes only the supplied Skill roots, never the workspace.
+     * Creates a read context that exposes only the supplied Skill roots, never the workspace.
      */
     public static BuiltInToolContext createSkillToolContext(List<String> skillRoots) {
         List<String> allowedReadRoots = new ArrayList<String>();
@@ -107,7 +107,7 @@ public final class Skills {
 
     public static String appendAvailableSkillsPrompt(String basePrompt,
                                                      List<? extends SkillDescriptor> availableSkills) {
-        return appendAvailableSkillsPrompt(basePrompt, availableSkills, BuiltInTools.READ_FILE);
+        return appendAvailableSkillsPrompt(basePrompt, availableSkills, BuiltInTools.READ);
     }
 
     /**
@@ -128,7 +128,7 @@ public final class Skills {
 
     public static void appendAvailableSkillsPrompt(StringBuilder builder,
                                                    List<? extends SkillDescriptor> availableSkills) {
-        appendAvailableSkillsPrompt(builder, availableSkills, BuiltInTools.READ_FILE);
+        appendAvailableSkillsPrompt(builder, availableSkills, BuiltInTools.READ);
     }
 
     /**
@@ -151,7 +151,7 @@ public final class Skills {
     }
 
     public static String buildAvailableSkillsPrompt(List<? extends SkillDescriptor> availableSkills) {
-        return buildAvailableSkillsPrompt(availableSkills, BuiltInTools.READ_FILE);
+        return buildAvailableSkillsPrompt(availableSkills, BuiltInTools.READ);
     }
 
     /**
@@ -162,7 +162,7 @@ public final class Skills {
         if (availableSkills == null || availableSkills.isEmpty()) {
             return null;
         }
-        String resolvedReadToolName = firstNonBlank(readToolName, BuiltInTools.READ_FILE);
+        String resolvedReadToolName = firstNonBlank(readToolName, BuiltInTools.READ);
         List<SkillDescriptor> sortedSkills = new ArrayList<SkillDescriptor>();
         for (SkillDescriptor skill : availableSkills) {
             if (skill != null && !skill.isDisableModelInvocation()) {

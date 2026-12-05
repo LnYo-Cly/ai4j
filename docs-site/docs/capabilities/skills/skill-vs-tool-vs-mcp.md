@@ -154,7 +154,7 @@ tags: [concept]
 例如一个 coding-agent 任务：
 
 - skill 告诉模型先读任务、再定位代码、再做回归
-- 本地 tool 提供 `read_file`、`apply_patch`、`bash`
+- 本地 tool 提供 `read`、`apply_patch`、`bash`
 - MCP 再接 GitHub、浏览器、第三方搜索
 
 所以常见关系是：

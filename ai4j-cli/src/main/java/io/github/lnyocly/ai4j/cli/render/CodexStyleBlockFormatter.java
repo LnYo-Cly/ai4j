@@ -294,10 +294,10 @@ public final class CodexStyleBlockFormatter {
         String normalizedTool = firstNonBlank(toolName, "tool");
         String normalizedTitle = firstNonBlank(title, normalizedTool);
         boolean pending = "pending".equalsIgnoreCase(status);
-        if ("read_file".equals(normalizedTool)) {
+        if ("read".equals(normalizedTool)) {
             return pending ? "\u2022 Reading " : "\u2022 Read ";
         }
-        if ("write_file".equals(normalizedTool)) {
+        if ("write".equals(normalizedTool)) {
             return pending ? "\u2022 Writing " : "\u2022 Wrote ";
         }
         if ("bash".equals(normalizedTool)) {

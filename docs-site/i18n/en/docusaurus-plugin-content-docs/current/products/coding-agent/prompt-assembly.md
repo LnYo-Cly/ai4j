@@ -121,7 +121,7 @@ So in the Coding Agent, a skill is not merely "a capability list for the model t
 - a prompt capability surface
 - part of the read-only root allowlist
 
-This also explains why the model must first `read_file` to read `SKILL.md`, yet does not need to dump every skill's body into context up front.
+This also explains why the model must first `read` to read `SKILL.md`, yet does not need to dump every skill's body into context up front.
 
 ## 5. Where the boundary between `instructions` and `systemPrompt` lies
 
@@ -154,7 +154,7 @@ Today, built-in tools, custom tools, subagent tools, and MCP tools all end up in
 
 That is, they are a structured tool surface, not part of the prompt text.
 
-The workspace prompt contains the line "Available built-in tools: bash, read_file, write_file, apply_patch, glob, grep, edit, update_agents_md."
+The workspace prompt contains the line "Available built-in tools: bash, read, write, apply_patch, glob, grep, edit, update_agents_md."
 That is just an environment hint, not the schema itself.
 
 So if the model cannot invoke a certain tool, the first thing to check is not the prompt, but:

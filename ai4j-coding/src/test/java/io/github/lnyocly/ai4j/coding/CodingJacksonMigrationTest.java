@@ -154,7 +154,7 @@ public class CodingJacksonMigrationTest {
         );
         try {
             readFile.execute(AgentToolCall.builder()
-                    .name(CodingToolNames.READ_FILE)
+                    .name(CodingToolNames.READ)
                     .arguments("{bad json")
                     .build());
             fail("Expected IllegalArgumentException on malformed JSON arguments");

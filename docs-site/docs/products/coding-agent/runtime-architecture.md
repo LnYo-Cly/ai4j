@@ -294,8 +294,8 @@ MCP 这层当前不是“读取配置文件然后拼几个工具定义”。
 尤其它还显式防止与内置工具冲突：
 
 - `bash`
-- `read_file`
-- `write_file`
+- `read`
+- `write`
 - `apply_patch`
 
 这说明 MCP 在 Coding Agent 里不是静态扩展点，而是一个 **可连接、可暂停、可失败、可重建** 的运行层。

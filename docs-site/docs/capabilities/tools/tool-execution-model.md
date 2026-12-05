@@ -60,7 +60,7 @@ scanAndRegisterAllTools();
 - `@FunctionCall` 声明的本地 Function 工具
 - `@McpService/@McpTool` 声明的本地 MCP 工具
 
-内建 coding tools（共 8 个：`bash`/`read_file`/`write_file`/`apply_patch`/`glob`/`grep`/`edit`/`update_agents_md`）不需要靠扫描注册才能执行，因为它们在 `BuiltInToolExecutor` 里有固定实现。
+内建 coding tools（共 8 个：`bash`/`read`/`write`/`apply_patch`/`glob`/`grep`/`edit`/`update_agents_md`）不需要靠扫描注册才能执行，因为它们在 `BuiltInToolExecutor` 里有固定实现。
 
 ## 4. 请求级暴露是怎么组装的
 
@@ -127,7 +127,7 @@ import useBaseUrl from '@docusaurus/useBaseUrl';
 
 最容易被忽略的一点是：
 
-- `read_file`、`bash` 这种名字即使也有 `@FunctionCall` 类
+- `read`、`bash` 这种名字即使也有 `@FunctionCall` 类
 - 执行时仍然会先被 `BuiltInToolExecutor` 拦截
 
 因此暴露层和执行层不是简单一一对应的。
@@ -173,8 +173,8 @@ BuiltInToolExecutor.invoke(functionName, argument, builtInToolContext)
 当前内建工具共 8 个（见 `BuiltInTools.allCodingToolNames()`）：
 
 - `bash` —— shell 命令 + 后台进程管理（`exec`/`start`/`status`/`logs`/`write`/`stop`/`list`）
-- `read_file` —— 读工作区或已批准只读根的文本文件
-- `write_file` —— 创建/覆盖/追加文本文件
+- `read` —— 读工作区或已批准只读根的文本文件
+- `write` —— 创建/覆盖/追加文本文件
 - `apply_patch` —— 应用结构化补丁
 - `glob` —— glob 模式匹配文件路径
 - `grep` —— 正则搜索文件内容

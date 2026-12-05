@@ -245,7 +245,7 @@ public class SkillsIChatServiceTest {
                         + "\"id\":\"call_skill_1\","
                         + "\"type\":\"function\","
                         + "\"function\":{"
-                        + "\"name\":\"read_file\","
+                        + "\"name\":\"read\","
                         + "\"arguments\":\"{\\\"path\\\":\\\"" + escapeJson(skillFile.toAbsolutePath().normalize().toString()) + "\\\"}\""
                         + "}"
                         + "}]"
@@ -275,11 +275,11 @@ public class SkillsIChatServiceTest {
 
         Assert.assertNotNull(response);
         Assert.assertEquals("tool_calls", response.getChoices().get(0).getFinishReason());
-        Assert.assertEquals("read_file", response.getChoices().get(0).getMessage().getToolCalls().get(0).getFunction().getName());
+        Assert.assertEquals("read", response.getChoices().get(0).getMessage().getToolCalls().get(0).getFunction().getName());
         Assert.assertTrue(requestJson.get().contains("<available_skills>"));
         Assert.assertTrue(requestJson.get().contains("reviewer"));
         Assert.assertTrue(requestJson.get().contains(escapeJson(skillFile.toAbsolutePath().normalize().toString())));
-        Assert.assertTrue(requestJson.get().contains("\"name\":\"read_file\""));
+        Assert.assertTrue(requestJson.get().contains("\"name\":\"read\""));
     }
 
     @Test
@@ -312,7 +312,7 @@ public class SkillsIChatServiceTest {
                         + "\"id\":\"call_skill_auto_1\","
                         + "\"type\":\"function\","
                         + "\"function\":{"
-                        + "\"name\":\"read_file\","
+                        + "\"name\":\"read\","
                         + "\"arguments\":\"{\\\"path\\\":\\\"" + skillRelativePath + "\\\"}\""
                         + "}"
                         + "}]"
@@ -397,7 +397,7 @@ public class SkillsIChatServiceTest {
                         + "\"id\":\"call_skill_fn_1\","
                         + "\"type\":\"function\","
                         + "\"function\":{"
-                        + "\"name\":\"read_file\","
+                        + "\"name\":\"read\","
                         + "\"arguments\":\"{\\\"path\\\":\\\"" + skillRelativePath + "\\\"}\""
                         + "}"
                         + "}]"
@@ -437,7 +437,7 @@ public class SkillsIChatServiceTest {
                         ChatMessage.withSystem(systemPrompt),
                         ChatMessage.withUser("Use the most relevant installed skill.")
                 ))
-                .functions("read_file")
+                .functions("read")
                 .build();
 
         ChatCompletionResponse response = chatService.chatCompletion(completion);
