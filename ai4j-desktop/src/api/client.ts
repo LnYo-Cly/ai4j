@@ -1081,9 +1081,10 @@ export class DesktopDaemonClient {
     return this.request("POST", "/harness/runtime/remove", { id })
   }
 
-  probeRuntimeInstance(id: string): Promise<{ runtime: RuntimeInstanceItem }> {
-    return this.request("POST", "/harness/runtime/probe", { id })
-  }
+  probeRuntimeInstance(id: string): Promise<{ runtime: RuntimeInstanceItem }> { return this.request("POST", "/harness/runtime/probe", { id }) }
+  getInboundA2aStatus(): Promise<import("@/types").InboundA2aServerStatus> { return this.request("GET", "/a2a/server/status") }
+  startInboundA2aServer(input: import("./a2aClient").StartInboundA2aRequest = {}): Promise<import("@/types").InboundA2aServerStatus> { return this.request("POST", "/a2a/server/start", input) }
+  stopInboundA2aServer(): Promise<import("@/types").InboundA2aServerStatus> { return this.request("POST", "/a2a/server/stop", {}) }
 
   runSubagent(input: {
     role?: string

@@ -1042,14 +1042,14 @@ export interface AgentsSnapshot {
   activities: AgentActivityItem[]
 }
 
-import type { AcpPresetItem, DetectedCliInstallation, RuntimeInstanceItem } from "./runtimeTypes"
+import type { A2aSkillSummary, AcpPresetItem, DetectedCliInstallation, InboundA2aServerStatus, RuntimeInstanceItem } from "./runtimeTypes"
 import type {
   DecisionsPointEvaluationRecord,
   DecisionsPointItem,
   DecisionsProviderItem,
   DecisionsSettings,
 } from "./types/decisions"
-export type { AcpPresetItem, DetectedCliInstallation, RuntimeInstanceItem }
+export type { A2aSkillSummary, AcpPresetItem, DetectedCliInstallation, InboundA2aServerStatus, RuntimeInstanceItem }
 
 export interface HarnessPresetItem {
   id: string
@@ -1336,6 +1336,7 @@ export interface HarnessOverview {
   agents?: AgentsSnapshot
   runtimes?: RuntimeInstanceItem[]
   acpPresets?: AcpPresetItem[]
+  a2aServer?: InboundA2aServerStatus
   stats: {
     totalTasks: number
     activeTasks: number

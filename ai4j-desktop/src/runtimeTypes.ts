@@ -1,7 +1,35 @@
+export interface A2aSkillSummary {
+  id?: string
+  name?: string
+  description?: string
+}
+
+export interface InboundA2aServerStatus {
+  running: boolean
+  protocol: string
+  name?: string
+  description?: string
+  port?: number | null
+  baseUrl?: string | null
+  agentCardUrl?: string | null
+  legacyCardUrl?: string | null
+  authMode?: "none" | "bearer" | "api-key" | string
+  authConfigured?: boolean
+  a2uiEnabled?: boolean
+  requestCount?: number
+  startedAt?: number
+  lastRequestAt?: number
+  lastError?: string | null
+  skills?: A2aSkillSummary[]
+}
+
 export interface RuntimeInstanceItem {
   id: string
   name: string
   runtimeType: "ai4j-sdk" | "acp" | "a2a" | string
+  protocol?: string | null
+  agentUri?: string | null
+  skills?: A2aSkillSummary[]
   clientKind?: string | null
   icon?: string | null
   version?: string | null

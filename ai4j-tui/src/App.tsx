@@ -70,6 +70,7 @@ import type { KnowledgeV3ApiClient } from "./lib/kbV3Client.js"
 import { createTuiAppearanceController } from "./theme/appearanceState.js"
 import { buildSyntaxStyle } from "./theme/themes.js"
 import { copyTextToClipboard, getLatestAssistantText, type CopyClipboardResult } from "./utils/clipboard.js"
+import { createDaemonMultiAgentTransport, tryDispatchMultiAgentSlashCommand } from "./commands/multiAgentCommand.js"
 
 export { formatTurnsAsMarkdown, summarizeMemoryPayload }
 
@@ -889,6 +890,8 @@ export function App(props: AppProps = {}) {
         break
       }
       case "harness.updated": { setHarnessOverview(d as unknown as HarnessOverviewPayload); break }
+      case "team.board.updated": { setTeamBoard(d as unknown as TeamBoardSnapshot); break }
+      case "agents.updated": { setHarnessOverview((prev) => prev ? { ...prev, agents: d as unknown as HarnessOverviewPayload["agents"] } : prev); break }
       case "knowledge.citations": { kbCtrl.handleKnowledgeCitationsEvent(d); break }
       case "error": {
         flushPendingDeltas()
@@ -1412,6 +1415,7 @@ export function App(props: AppProps = {}) {
       return
     }
     if (tryDispatchDecisionsSlashCommand(raw, { client: activeDecisionsClient(), setLastNotice, showToast, onMutated: () => { void props.client?.getHarnessOverview?.().then(setHarnessOverview).catch(() => {}) } })) return
+    if (tryDispatchMultiAgentSlashCommand(raw, { transport: createDaemonMultiAgentTransport(() => ({ baseUrl: props.client?.daemonUrl, token: props.client?.daemonToken })), overview: harnessOverview(), onTeamBoardUpdated: setTeamBoard, onHarnessMutated: () => { void props.client?.getHarnessOverview?.().then(setHarnessOverview).catch(() => {}) }, showToast, setLastNotice })) return
     const centerCmd = parseCenterSlashCommand(raw)
     if (centerCmd) {
       const live = centerSnapshot()
@@ -2371,12 +2375,9 @@ export function App(props: AppProps = {}) {
             ? (nodeId) => props.client!.probeRemoteNode!(nodeId)
             : undefined
         }
-        onProbeRuntime={
-          props.client?.probeRuntimeInstance
-            ? (rtId) => props.client!.probeRuntimeInstance!(rtId)
-            : undefined
-        }
+        onProbeRuntime={props.client?.probeRuntimeInstance ? (rtId) => props.client!.probeRuntimeInstance!(rtId) : undefined}
         onDetectRuntimes={props.client?.detectRuntimeClients ? () => props.client!.detectRuntimeClients!() : undefined}
+        onToggleInboundA2a={props.client?.daemonUrl ? async (running) => { const t = createDaemonMultiAgentTransport(() => ({ baseUrl: props.client?.daemonUrl, token: props.client?.daemonToken })); if (!t) return; if (running) await t.stopInboundA2aServer(); else await t.startInboundA2aServer({}) } : undefined}
         decisionsClient={activeDecisionsClient()}
         onOpenCenterDualPane={() => setCenterDualPaneOpen(true)}
         onEnterHarnessMode={() => setAgentMode("harness")}

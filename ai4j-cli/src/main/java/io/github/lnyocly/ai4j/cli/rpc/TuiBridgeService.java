@@ -636,6 +636,7 @@ public class TuiBridgeService implements Closeable {
         ov.put("acpPresets", harnessOrchestrator.listAcpPresets(false));
         ov.put("detectedInstallations", localInstalls);
         ov.put("ambient", harnessAmbientDaemon.statusSnapshot());
+        ov.put("a2aServer", harnessOrchestrator.getInboundA2aStatus());
         if (haCliBridge.isProxyActive()) {
             Map<String, Object> proxied = haCliBridge.buildProxiedOverview(ov);
             harnessOrchestrator.enrichOverviewRuntimesAndInstallations(proxied, localInstalls);
@@ -859,34 +860,16 @@ public class TuiBridgeService implements Closeable {
                     : 182;
             return dailyUsageStatsStore.buildHeatmap(days);
         }
-        if ("team.board".equals(normalized)) {
-            return teamTaskBoard.buildSnapshot();
-        }
-        if ("team.setEnabled".equals(normalized)) {
-            boolean next = params != null && params.has("enabled") && params.get("enabled").asBoolean(false);
-            return teamTaskBoard.setEnabled(next);
-        }
-        if ("plugins.list".equals(normalized)) {
-            return buildPluginsPayload();
-        }
-        if ("plugins.install".equals(normalized)) {
-            return handleInstallPlugin(params);
-        }
-        if ("plugins.toggle".equals(normalized)) {
-            return handleTogglePlugin(params);
-        }
-        if ("plugins.reload".equals(normalized)) {
-            return handleReloadPlugins(params);
-        }
-        if ("plugins.update".equals(normalized)) {
-            return handleUpdatePlugin(params);
-        }
-        if ("plugins.remove".equals(normalized)) {
-            return handleRemovePlugin(params);
-        }
-        if (normalized.startsWith("harness.")) {
-            return handleHarnessRequest(normalized, params);
-        }
+        if ("team.board".equals(normalized)) return teamTaskBoard.buildSnapshot();
+        if ("team.setEnabled".equals(normalized)) return teamTaskBoard.setEnabled(params != null && params.has("enabled") && params.get("enabled").asBoolean(false));
+        if (normalized.startsWith("a2a.server.")) return harnessOrchestrator.handleA2aRpc("harness." + normalized, params);
+        if ("plugins.list".equals(normalized)) return buildPluginsPayload();
+        if ("plugins.install".equals(normalized)) return handleInstallPlugin(params);
+        if ("plugins.toggle".equals(normalized)) return handleTogglePlugin(params);
+        if ("plugins.reload".equals(normalized)) return handleReloadPlugins(params);
+        if ("plugins.update".equals(normalized)) return handleUpdatePlugin(params);
+        if ("plugins.remove".equals(normalized)) return handleRemovePlugin(params);
+        if (normalized.startsWith("harness.")) return handleHarnessRequest(normalized, params);
         if ("shutdown".equals(normalized)) {
             close();
             Map<String, Object> result = new LinkedHashMap<String, Object>();
@@ -7193,15 +7176,15 @@ public class TuiBridgeService implements Closeable {
             pluginManager.close();
         }
         backgroundJobManager.close();
+        harnessOrchestrator.shutdown();
         harnessAmbientDaemon.close();
         haCliBridge.close();
         harnessControlPlane.close();
     }
 
     private Map<String, Object> handleHarnessRequest(String method, ObjectNode params) {
-        if (method.startsWith("harness.decisions.")) {
-            return HarnessDecisionsRoutes.handleRpc(method, params, harnessControlPlane.getDecisionsRuntime());
-        }
+        if (method.startsWith("harness.decisions.")) return HarnessDecisionsRoutes.handleRpc(method, params, harnessControlPlane.getDecisionsRuntime());
+        if (method.startsWith("harness.a2a.")) return harnessOrchestrator.handleA2aRpc(method, params);
         if ("harness.overview".equals(method)) {
             String actorId = params == null ? null : trimToNull(CliJson.getString(params, "actorId"));
             return buildEnrichedHarnessOverview(actorId);
@@ -7236,6 +7219,7 @@ public class TuiBridgeService implements Closeable {
             out.put("acpPresets", harnessOrchestrator.listAcpPresets(forceRefresh));
             out.put("detectedInstallations", harnessOrchestrator.listDetectedInstallations(forceRefresh));
             out.put("runtimes", harnessOrchestrator.listRuntimeInstances());
+            out.put("a2aServer", harnessOrchestrator.getInboundA2aStatus());
             if ("harness.runtime.detect".equals(method)) {
                 emitHarnessUpdated();
             }

@@ -38,14 +38,11 @@ import io.github.lnyocly.ai4j.platform.openai.tool.Tool;
 
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.io.OutputStreamWriter;
-import java.net.HttpURLConnection;
-import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -135,6 +132,7 @@ final class HarnessRuntimeOrchestrator {
     private final List<Object> ceoTools;
     private final ExecutorService workerPool;
     private final AcpClientDetector acpClientDetector;
+    private final InboundA2aServerManager inboundA2aServer;
     private final ConcurrentHashMap<String, Future<Map<String, Object>>> asyncWorkerFutures =
             new ConcurrentHashMap<String, Future<Map<String, Object>>>();
     private final ConcurrentHashMap<String, Map<String, Object>> asyncWorkerResults =
@@ -167,6 +165,25 @@ final class HarnessRuntimeOrchestrator {
                 }
             }
         });
+        this.inboundA2aServer = new InboundA2aServerManager(
+                this.workspacePath,
+                new InboundA2aServerManager.InboundPromptExecutor() {
+                    @Override
+                    public String execute(String input, AgentListener listener) throws Exception {
+                        return invokeDefaultSdkForInboundA2a(input);
+                    }
+                },
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        notifyUpdated();
+                        Runnable cb = onAcpDetectionUpdated;
+                        if (cb != null) {
+                            cb.run();
+                        }
+                    }
+                }
+        );
 
         String userHome = System.getProperty("user.home", ".");
         this.runtimeInstancesFile = Paths.get(userHome, ".ai4j", "runtime-instances.json").toAbsolutePath().normalize();
@@ -181,8 +198,35 @@ final class HarnessRuntimeOrchestrator {
     }
 
     void shutdown() {
+        inboundA2aServer.close();
         workerPool.shutdownNow();
         acpClientDetector.shutdown();
+    }
+
+    Map<String, Object> getInboundA2aStatus() {
+        return inboundA2aServer.status();
+    }
+
+    Map<String, Object> handleA2aRpc(String method, ObjectNode params) {
+        if ("harness.a2a.server.status".equals(method)) {
+            return inboundA2aServer.status();
+        }
+        if ("harness.a2a.server.start".equals(method)) {
+            return inboundA2aServer.start(params);
+        }
+        if ("harness.a2a.server.stop".equals(method)) {
+            return inboundA2aServer.stop();
+        }
+        throw new IllegalArgumentException("Unsupported A2A RPC method: " + method);
+    }
+
+    private String invokeDefaultSdkForInboundA2a(String prompt) throws Exception {
+        Map<String, Object> sdkRuntime = resolveRuntime("sdk-default");
+        Path wsFileName = workspacePath == null ? null : workspacePath.getFileName();
+        String sysPrompt = "You are the AI4J Studio inbound A2A 1.0 agent for workspace `"
+                + (wsFileName == null ? "workspace" : wsFileName.toString())
+                + "`. Answer concretely using verified workspace observations.";
+        return invokeRuntime(sdkRuntime, sysPrompt, prompt == null ? "" : prompt, null, true, true);
     }
 
     void setOnAcpDetectionUpdated(Runnable callback) { this.onAcpDetectionUpdated = callback; }
@@ -468,46 +512,54 @@ final class HarnessRuntimeOrchestrator {
                 "Team objective: " + clip(objective, 88));
         long started = System.currentTimeMillis();
         try {
-            List<Map<String, Object>> transcripts = new ArrayList<Map<String, Object>>();
-            StringBuilder sharedBoard = new StringBuilder();
-            sharedBoard.append("Team Objective: ").append(objective).append("\n\n");
-
-            int memberLimit = Math.min(members.size(), 3);
-            for (int i = 0; i < memberLimit; i++) {
-                String member = members.get(i);
-                String memberSys = "You are Team Member `" + member + "` inside a Harness Squad led by `" + leaderId + "`. "
-                        + "Provide your focused domain perspective and concrete findings in 4-6 bullet points.";
-                String memberPrompt = sharedBoard.toString() + "Contribute your role perspective as `" + member + "`:";
-                String memberOut = invokeRuntime(runtime, memberSys, memberPrompt);
-                Map<String, Object> entry = new LinkedHashMap<String, Object>();
-                entry.put("member", member);
-                entry.put("output", memberOut);
-                transcripts.add(entry);
-                sharedBoard.append("### Member `").append(member).append("`:\n").append(memberOut).append("\n\n");
-                gateway.recordSquadLeaderTurn(squadRun.getSquadRunId(),
-                        "ASK_MEMBER", member,
-                        "Collected perspective from " + member,
-                        clip(memberOut, 600),
-                        HarnessActor.agent(leaderId));
-            }
-
-            String synthSys = "You are Squad Leader `" + leaderId + "`. Synthesize all member findings into a single "
-                    + "clear, actionable synthesis with key agreements, risks, and next steps.";
-            String synthesis = invokeRuntime(runtime, synthSys, sharedBoard.toString());
+            final Map<String, Object> teamRuntime = runtime;
+            final Map<String, Object> teamActivity = activity;
+            HarnessTeamExecutor.ExecutionResult teamResult = HarnessTeamExecutor.execute(
+                    objective,
+                    leaderId,
+                    members,
+                    budget,
+                    params,
+                    squadRun,
+                    gateway,
+                    new HarnessTeamExecutor.RuntimeInvoker() {
+                        @Override
+                        public String invoke(String role, String systemPrompt, String userPrompt) throws Exception {
+                            return invokeRuntime(teamRuntime, systemPrompt, userPrompt);
+                        }
+                    },
+                    new HarnessTeamExecutor.StepEmitter() {
+                        @Override
+                        public void emit(String title, String status, String detail) {
+                            appendActivityStep(teamActivity, "team", title, status, detail);
+                            notifyUpdated();
+                        }
+                    }
+            );
+            String synthesis = teamResult.synthesis;
             SquadRunRecord converged = gateway.convergeSquadRun(
                     squadRun.getSquadRunId(), synthesis, HarnessActor.agent(leaderId));
             long elapsed = System.currentTimeMillis() - started;
 
             activity.put("members", members);
-            activity.put("transcripts", transcripts);
+            activity.put("transcripts", teamResult.transcripts);
+            activity.put("teamId", teamResult.teamId);
+            activity.put("taskStates", teamResult.taskStates);
+            activity.put("messages", teamResult.messages);
+            activity.put("parallel", Boolean.valueOf(teamResult.parallel));
             finishActivity(activity, "completed", elapsed, synthesis, null);
             controlPlane.notifyExternalStateChanged();
 
             Map<String, Object> res = new LinkedHashMap<String, Object>();
             res.put("activityId", activity.get("id"));
             res.put("category", CATEGORY_TEAM);
+            res.put("teamId", teamResult.teamId);
+            res.put("parallel", Boolean.valueOf(teamResult.parallel));
+            res.put("rounds", Integer.valueOf(teamResult.rounds));
             res.put("squadRun", HarnessJson.convert(converged, Object.class));
-            res.put("members", transcripts);
+            res.put("members", teamResult.transcripts);
+            res.put("taskStates", teamResult.taskStates);
+            res.put("messages", teamResult.messages);
             res.put("synthesis", synthesis);
             res.put("durationMs", elapsed);
             return res;
@@ -1871,206 +1923,28 @@ final class HarnessRuntimeOrchestrator {
     }
 
     /**
-     * Real A2A (Agent2Agent Protocol) JSON-RPC 2.0 Client with SSE streaming:
-     * tries {@code tasks/sendSubscribe} (streaming {@code text/event-stream} updates into {@code activity})
-     * when {@code activity != null}, and transparently falls back to synchronous {@code tasks/send}.
+     * Real A2A 1.0 JSON-RPC 2.0 Client delegated to {@link A2aRuntimeBridge} (backed by {@code ai4j-a2a}):
+     * prefers A2A 1.0 {@code SendStreamingMessage} / {@code SendMessage} with transparent legacy fallback.
      */
     String invokeA2aRuntime(Map<String, Object> runtime, String promptText) throws IOException {
         return invokeA2aRuntime(runtime, promptText, null);
     }
 
-    String invokeA2aRuntime(Map<String, Object> runtime, String promptText, Map<String, Object> activity) throws IOException {
-        String baseUrl = safeTrim(runtime.get("baseUrl") == null ? null : String.valueOf(runtime.get("baseUrl")));
-        if (baseUrl == null) {
-            throw new IllegalArgumentException("A2A runtime requires a `baseUrl`");
-        }
-        String token = runtime.get("token") == null ? "" : String.valueOf(runtime.get("token"));
-        String taskId = "a2a_" + UUID.randomUUID().toString().substring(0, 12);
-
-        Map<String, Object> part = new LinkedHashMap<String, Object>();
-        part.put("type", "text");
-        part.put("text", promptText);
-
-        Map<String, Object> message = new LinkedHashMap<String, Object>();
-        message.put("role", "user");
-        message.put("parts", Collections.singletonList(part));
-
-        boolean tryStream = activity != null && !Boolean.FALSE.equals(runtime.get("stream"));
-        if (tryStream) {
-            String streamed = tryInvokeA2aSse(baseUrl, token, taskId, message, activity);
-            if (streamed != null) {
-                return streamed;
-            }
-        }
-
-        Map<String, Object> rpc = new LinkedHashMap<String, Object>();
-        rpc.put("jsonrpc", "2.0");
-        rpc.put("id", taskId);
-        rpc.put("method", "tasks/send");
-        rpc.put("params", mapOf("id", taskId, "message", message));
-
-        String raw = httpRequest("POST", baseUrl, token, CliJson.toJson(rpc));
-        return extractA2aResponseText(raw);
-    }
-
-    private String tryInvokeA2aSse(String baseUrl,
-                                   String token,
-                                   String taskId,
-                                   Map<String, Object> message,
-                                   Map<String, Object> activity) {
-        HttpURLConnection conn = null;
-        try {
-            Map<String, Object> rpc = new LinkedHashMap<String, Object>();
-            rpc.put("jsonrpc", "2.0");
-            rpc.put("id", taskId);
-            rpc.put("method", "tasks/sendSubscribe");
-            rpc.put("params", mapOf("id", taskId, "message", message));
-
-            conn = (HttpURLConnection) new URL(baseUrl).openConnection();
-            conn.setRequestMethod("POST");
-            conn.setConnectTimeout(4000);
-            conn.setReadTimeout(60000);
-            conn.setRequestProperty("Accept", "text/event-stream, application/json");
-            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
-            if (token != null && !token.isEmpty()) {
-                conn.setRequestProperty("Authorization", "Bearer " + token);
-            }
-            conn.setDoOutput(true);
-            byte[] bytes = CliJson.toJson(rpc).getBytes(StandardCharsets.UTF_8);
-            try (OutputStream out = conn.getOutputStream()) {
-                out.write(bytes);
-            }
-
-            int code = conn.getResponseCode();
-            if (code == 404 || code == 405 || code == 501) {
-                return null;
-            }
-            String contentType = conn.getContentType();
-            boolean isSse = contentType != null && contentType.toLowerCase(Locale.ROOT).contains("text/event-stream");
-            InputStream in = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
-            if (in == null) {
-                return null;
-            }
-            if (!isSse) {
-                String body = readStreamUtf8(in);
-                if (code >= 400 || body.contains("Method not found") || body.contains("-32601")) {
-                    return null;
+    String invokeA2aRuntime(Map<String, Object> runtime, String promptText, final Map<String, Object> activity) throws IOException {
+        boolean stream = activity != null && !Boolean.FALSE.equals(runtime.get("stream"));
+        A2aRuntimeBridge.StepRecorder recorder = activity == null ? null : new A2aRuntimeBridge.StepRecorder() {
+            @Override
+            public void record(String kind, String title, String detail) {
+                if ("stream".equals(title)) {
+                    activity.put("liveOutput", clip(detail, 4000));
+                } else {
+                    String status = title != null && title.toLowerCase(Locale.ROOT).contains("completed") ? "done" : "running";
+                    appendActivityStep(activity, kind, title, status, detail);
                 }
-                return extractA2aResponseText(body);
+                notifyUpdated();
             }
-
-            StringBuilder collected = new StringBuilder();
-            long lastEmitAt = 0L;
-            try (BufferedReader br = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
-                String line;
-                while ((line = br.readLine()) != null) {
-                    if (!line.startsWith("data:")) {
-                        continue;
-                    }
-                    String data = line.substring(5).trim();
-                    if (data.isEmpty() || "[DONE]".equals(data)) {
-                        continue;
-                    }
-                    ObjectNode frame = CliJson.parseObjectOrNull(data);
-                    if (frame == null) {
-                        continue;
-                    }
-                    if (frame.has("error") && !frame.get("error").isNull()) {
-                        String errText = frame.get("error").toString();
-                        if (collected.length() == 0 && (errText.contains("-32601") || errText.contains("Method not found"))) {
-                            return null;
-                        }
-                        throw new IOException("A2A SSE error: " + errText);
-                    }
-                    JsonNode result = frame.path("result");
-                    String chunk = extractA2aChunkText(result);
-                    if (chunk != null && !chunk.isEmpty()) {
-                        if (collected.length() > 0) {
-                            collected.append("\n");
-                        }
-                        collected.append(chunk);
-                        if (activity != null) {
-                            activity.put("liveOutput", clip(collected.toString(), 4000));
-                            long now = System.currentTimeMillis();
-                            if (now - lastEmitAt >= 250L) {
-                                lastEmitAt = now;
-                                notifyUpdated();
-                            }
-                        }
-                    }
-                    String state = result.path("status").path("state").asText("");
-                    if (!state.isEmpty() && activity != null) {
-                        appendActivityStep(activity, "a2a", "status:" + state,
-                                "completed".equalsIgnoreCase(state) ? "done" : "running",
-                                clip(chunk == null ? state : chunk, 120));
-                        notifyUpdated();
-                    }
-                    if (result.path("final").asBoolean(false)) {
-                        break;
-                    }
-                }
-            }
-            return collected.length() > 0 ? collected.toString().trim() : null;
-        } catch (IOException ex) {
-            return null;
-        } finally {
-            if (conn != null) {
-                conn.disconnect();
-            }
-        }
-    }
-
-    private static String extractA2aChunkText(JsonNode result) {
-        if (result == null || result.isMissingNode()) return "";
-        StringBuilder out = new StringBuilder();
-        JsonNode artifactParts = result.path("artifact").path("parts");
-        appendPartsText(artifactParts, out);
-        JsonNode artifacts = result.path("artifacts");
-        if (artifacts.isArray()) {
-            for (JsonNode art : artifacts) {
-                appendPartsText(art.path("parts"), out);
-            }
-        }
-        if (out.length() == 0) {
-            appendPartsText(result.path("status").path("message").path("parts"), out);
-        }
-        return out.toString();
-    }
-
-    private static void appendPartsText(JsonNode parts, StringBuilder out) {
-        if (parts == null || !parts.isArray()) return;
-        for (JsonNode p : parts) {
-            String t = p.path("text").asText("");
-            if (!t.isEmpty()) {
-                if (out.length() > 0) out.append("\n");
-                out.append(t);
-            }
-        }
-    }
-
-    private static String extractA2aResponseText(String raw) throws IOException {
-        ObjectNode resp = CliJson.parseObjectOrNull(raw);
-        if (resp == null) {
-            return raw;
-        }
-        if (resp.has("error") && !resp.get("error").isNull()) {
-            throw new IOException("A2A RPC error: " + resp.get("error").toString());
-        }
-        JsonNode result = resp.path("result");
-        String text = extractA2aChunkText(result);
-        return text.length() > 0 ? text : result.toString();
-    }
-
-    private static String readStreamUtf8(InputStream in) throws IOException {
-        ByteArrayOutputStream baos = new ByteArrayOutputStream();
-        byte[] buf = new byte[4096];
-        try (InputStream s = in) {
-            int r;
-            while ((r = s.read(buf)) >= 0) {
-                if (r > 0) baos.write(buf, 0, r);
-            }
-        }
-        return new String(baos.toByteArray(), StandardCharsets.UTF_8);
+        };
+        return A2aRuntimeBridge.invoke(runtime, promptText, stream, recorder);
     }
 
     // ---- Runtime Instance Registry Management (SDK / ACP / A2A) ----
@@ -2123,6 +1997,9 @@ final class HarnessRuntimeOrchestrator {
 
     void enrichOverviewRuntimesAndInstallations(Map<String, Object> overview, List<Map<String, Object>> localInstalls) {
         acpClientDetector.enrichOverview(overview, localInstalls);
+        if (overview != null) {
+            overview.put("a2aServer", inboundA2aServer.status());
+        }
     }
 
     Map<String, Object> createRuntimeInstance(ObjectNode params) {
@@ -2238,26 +2115,7 @@ final class HarnessRuntimeOrchestrator {
             return;
         }
         if (RUNTIME_A2A.equals(type)) {
-            entry.put("icon", "a2a");
-            String baseUrl = safeTrim(entry.get("baseUrl") == null ? null : String.valueOf(entry.get("baseUrl")));
-            if (baseUrl == null) {
-                entry.put("health", "blocked");
-                entry.put("probeMessage", "Missing A2A baseUrl");
-                return;
-            }
-            String token = entry.get("token") == null ? "" : String.valueOf(entry.get("token"));
-            String cardUrl = baseUrl.replaceAll("/+$", "") + "/.well-known/agent.json";
-            try {
-                String body = httpRequest("GET", cardUrl, token, null);
-                ObjectNode card = CliJson.parseObjectOrNull(body);
-                String agentName = card == null ? null : safeTrim(card.path("name").asText(null));
-                entry.put("health", "ready");
-                entry.put("agentCardName", agentName);
-                entry.put("probeMessage", "A2A AgentCard discovered" + (agentName == null ? "" : (": " + agentName)));
-            } catch (IOException ex) {
-                entry.put("health", "blocked");
-                entry.put("probeMessage", "A2A probe failed: " + ex.getMessage());
-            }
+            A2aRuntimeBridge.probe(entry);
         }
     }
 
@@ -2305,6 +2163,7 @@ final class HarnessRuntimeOrchestrator {
         out.put("activities", reversed);
         out.put("runtimes", listRuntimeInstances());
         out.put("acpPresets", listAcpPresets());
+        out.put("a2aServer", inboundA2aServer.status());
         return out;
     }
 
@@ -2593,45 +2452,7 @@ final class HarnessRuntimeOrchestrator {
         ));
     }
 
-    // ---- HTTP & Utility Helpers ----
-
-    private static String httpRequest(String method, String urlStr, String token, String body) throws IOException {
-        HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
-        conn.setRequestMethod(method);
-        conn.setConnectTimeout(4000);
-        conn.setReadTimeout(20000);
-        conn.setRequestProperty("Accept", "application/json");
-        if (token != null && !token.isEmpty()) {
-            conn.setRequestProperty("Authorization", "Bearer " + token);
-        }
-        if (body != null) {
-            conn.setDoOutput(true);
-            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
-            byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
-            try (OutputStream out = conn.getOutputStream()) {
-                out.write(bytes);
-            }
-        }
-        int code = conn.getResponseCode();
-        InputStream in = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
-        String resp = "";
-        if (in != null) {
-            ByteArrayOutputStream baos = new ByteArrayOutputStream();
-            byte[] buf = new byte[4096];
-            try (InputStream s = in) {
-                int r;
-                while ((r = s.read(buf)) >= 0) {
-                    if (r > 0) baos.write(buf, 0, r);
-                }
-            }
-            resp = new String(baos.toByteArray(), StandardCharsets.UTF_8);
-        }
-        conn.disconnect();
-        if (code >= 400) {
-            throw new IOException("HTTP " + code + ": " + clip(resp, 160));
-        }
-        return resp;
-    }
+    // ---- Utility Helpers ----
 
     private static Map<String, Object> mapOf(Object... kv) {
         Map<String, Object> m = new LinkedHashMap<String, Object>();

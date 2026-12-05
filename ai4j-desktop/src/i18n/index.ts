@@ -8,6 +8,7 @@ import { viewsKnowledgeV2En } from "./locales/viewsKnowledgeV2En"
 import { viewsKnowledgeV2Zh } from "./locales/viewsKnowledgeV2Zh"
 import { viewsKnowledgeZh } from "./locales/viewsKnowledgeZh"
 import { zhCN } from "./locales/zh-CN"
+import { a2aEn, a2aZh } from "./a2aLocales"
 import { meshEn, meshZh } from "./meshLocales"
 
 export type AppLocale = "zh-CN" | "en"
@@ -31,10 +32,10 @@ const initialLocale = typeof window !== "undefined" ? detectInitialLocale() : "z
 void i18n.use(initReactI18next).init({
   resources: {
     "zh-CN": {
-      translation: { ...zhCN, ...chatAiZh, ...appearanceZh, ...viewsKnowledgeZh, ...viewsKnowledgeV2Zh, ...meshZh },
+      translation: { ...zhCN, ...chatAiZh, ...appearanceZh, ...viewsKnowledgeZh, ...viewsKnowledgeV2Zh, ...meshZh, ...a2aZh },
     },
     en: {
-      translation: { ...en, ...chatAiEn, ...appearanceEn, ...viewsKnowledgeEn, ...viewsKnowledgeV2En, ...meshEn },
+      translation: { ...en, ...chatAiEn, ...appearanceEn, ...viewsKnowledgeEn, ...viewsKnowledgeV2En, ...meshEn, ...a2aEn },
     },
   },
   lng: initialLocale,
