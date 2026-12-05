@@ -18,9 +18,10 @@ tags: [concept, desktop, tui, harness, fleet, distributed]
 
 在左侧边栏进入 **`Harness 控制面`**（`data-testid="nav-harness-control"`）并切换至 **`中心运维`**（`data-testid="harness-nav-center"`），即可进入 `CenterOpsPanel`。
 
-### 1.1 连接模式与 Zero-Credential Profile 卫生
+### 1.1 连接模式、本机 Hub 托管与公开只读看板
 
-- **Web-hosted 同源自动绑定**：当桌面端构建产物由中心反向代理同源托管时，Profile `baseUrl` 为空或 `"same-origin"` 会自动绑定 `window.location.origin`（显示 `Web Hosted (Same-Origin)` 徽标）。
+- **场景 2 本机 Hub 一键托管（`LocalHubCard`）**：在未登录远端中心时，Studio Desktop 展示 **`LocalHubCard`**（底层对接 `ai4j-cli` 的 `HarnessHubProcessManager` 与 `/api/hub/*` 路由，亦可直接使用 `ai4j-cli hub start|status|stop`），一键拉起本机单文件 H2 版 `ai4j-harness-hub` 并生成本机主力 Edge 与副机 B/C 的接入命令。详见 [`ai4j-harness-hub` 独立控制面部署与四场景演进指南](/docs/agent/harness-hub-deployment)。
+- **Web-hosted 同源自动探测与场景 4 公开只读看板（`WebHostedHubShell` / `PublicHarnessBoardView`）**：当 `ai4j-desktop/dist` 由 `ai4j-harness-hub` 同源托管并在浏览器打开时，`AppEntryGate` 自动探测 `/api/auth/methods` 与 `/api/public/harness/board`，自动进入 `WebHostedHubShell`；若中枢开启了可选公开只读看板，未登录访客默认浏览脱敏的 `PublicHarnessBoardView`，维护者点击 **登录控制台**（`public-board-sign-in-btn`）切入 `CenterAuthShell`。
 - **多中心 Profile 管理**：支持管理多个远端中心地址（默认回退 `local-center` → `http://127.0.0.1:8080`，`basePath: "/api/harness"`），保存于 `localStorage`（`ai4j:center:profiles:v1` / `ai4j:center:activeProfileId:v1`）。
 - **本地存储零凭证净化**：`sanitizeCenterProfileForStorage` 在落盘前强制剥离所有模型 Key、Git Token、SSH 私钥与明文密码字段，避免敏感凭据进入浏览器本地存储。
 

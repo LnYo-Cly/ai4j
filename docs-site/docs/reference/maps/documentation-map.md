@@ -40,6 +40,7 @@ tags: [reference]
 | Chat Memory（会话历史） | [会话记忆](/docs/capabilities/chat-memory/overview) |
 | RAG / 向量库 / 摄取 / 评测 | [RAG](/docs/capabilities/rag/overview) |
 | Agent 运行时 / 子代理 / Teams | [Agent 开发](/docs/agent/overview) |
+| `ai4j-harness-hub` 独立中枢 / 四场景部署 / H2→PG 迁移 / 公开看板 | [`ai4j-harness-hub` 部署与四场景演进指南](/docs/agent/harness-hub-deployment) |
 | Harness Center PG 多租户 / 蒸馏冷归档 / PeerInbox & A2A | [Harness Center PG 部署指南](/docs/agent/harness-center-postgresql-deployment) · [蒸馏与冷归档](/docs/agent/harness-distillation-and-cold-archive) · [PeerInbox 与 A2A 桥接](/docs/agent/harness-peer-inbox-and-a2a-bridge) |
 | Agent 记忆压缩 / 上下文管理 | [记忆与压缩](/docs/agent/memory/memory-and-state) |
 | 审批 / 拦截器 / 沙箱 | [治理](/docs/agent/governance/approval-permission-policy) |

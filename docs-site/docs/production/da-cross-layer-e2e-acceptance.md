@@ -20,11 +20,13 @@ e2e/da/
   README.md                               # 套件说明与运行速查
   server/
     center-e2e-server.mjs                 # 零 npm 依赖（Node 22.5+ node:sqlite / Bun bun:sqlite）临时 Center + SSE + SQLite 托管服务
+    hub-pg-harness.mjs                    # 真实 ai4j-harness-hub Fat JAR + 真实 PostgreSQL 15/17 FORCE RLS 启停与清理编排器
   cases/
-    01-center-auth-and-ledger.yaml        # 用例 1：认证发现、登录、游标分页、Fleet 视图、EasyTier 开关与 DB 核验
-    02-center-governance-and-db.yaml      # 用例 2：审批闭环、Escalation 裁决、Steer、实时 SSE 推送、节点审批与 DB/事件一致性
+    01-center-auth-and-ledger.yaml        # 快速模式用例 1：认证发现、登录、游标分页、Fleet 视图、EasyTier 开关与 DB 核验
+    02-center-governance-and-db.yaml      # 快速模式用例 2：审批闭环、Escalation 裁决、Steer、实时 SSE 推送、节点审批与 DB/事件一致性
+    03-hub-real-pg-e2e.yaml               # 真 Hub 模式用例 3：真实 Java ai4j-harness-hub + PostgreSQL FORCE RLS + Actuator + 公开看板 + UI/SSE/DB 四层真连
 scripts/
-  run-da-e2e.mjs                          # 统一验收编排器（版本检查、lint、临时库启停、da run、失败报告导出与清理）
+  run-da-e2e.mjs                          # 统一验收编排器（支持默认 --mode sqlite 与真机 --mode hub，自动完成 lint、启停、跑测、失败导出与清理）
 ```
 
 ### 临时托管服务（`e2e/da/server/center-e2e-server.mjs`）
@@ -41,6 +43,7 @@ scripts/
 | :--- | :--- |
 | `01-center-auth-and-ledger.yaml` | 1) `http.request` 校验 `GET /api/auth/methods` 与 `POST /api/harness/auth/login`（`${env:AI4J_DA_LOGIN_USER}` / `${env:AI4J_DA_LOGIN_PASSWORD}`）；<br />2) 浏览器打开 `1440x900` 页面进入 `nav-harness-control` → `harness-nav-center`，确认登录前 `center-mesh-state` 为 `STOPPED`；<br />3) `auth-local` 登录并确认 `center-sse-badge` 到达 `SSE Live Connected`；<br />4) 校验首屏 `Loaded 100 items · Page 1`，点击 `center-ledger-load-more` 游标加载至 `Loaded 103 items · Page 2`、`End of stream` 与 `task-e2e-103`；<br />5) 切换 `center-subtab-fleet` 检查节点状态，两次切换 `center-mesh-toggle` 校验 `STOPPED` → `CONNECTED`（`10.144.144.10` + `edge-gpu-01`）→ `STOPPED`；<br />6) `db.query` 校验 `ai4j_harness_entities` 中 `TASK` 总数为 `103` |
 | `02-center-governance-and-db.yaml` | 1) UI 一键批准 `center-agenda-approve-sub-e2e-001` → 校验 UI 状态 `DONE` + HTTP `GET /tasks?status=DONE` + `db.query`（`TASK=DONE`、`CONSENT=APPROVED`）；<br />2) UI 提交 Escalation 裁决（`esc-e2e-001`）→ 校验 `Awaiting 0` / `Follow-Up 1` + `db.query`（`ESCALATION=ANSWERED` 且 `task-e2e-002` 解阻为 `ACTIVE`）；<br />3) UI 对 `exec-e2e-002` 发送 Steer 指令 → `db.query` 校验 `STEER` 落库为 `PENDING`；<br />4) 外部 `http.request` `POST /api/harness/tasks`（带 `Idempotency-Key`）创建 `task-e2e-sse-live` → **不刷新页面**直接断言 DOM 经 SSE 实时出现该任务，并校验 `ai4j_harness_events` 已记录全部 4 类事件（`task.completed`、`escalation.answered`、`steer.injected`、`task.created`）；<br />5) 切至 Fleet 页审批 `edge-canary-02` → 断言 UI 变为 `ACTIVE` 且 `ai4j_harness_nodes` 状态落库为 `ACTIVE` |
+| `03-hub-real-pg-e2e.yaml`（`--mode hub`） | 1) 启动真实打包的 **`ai4j-harness-hub` Fat JAR（JDK 21 / `-Psb3` 虚拟线程）**，托管真实编译的 `ai4j-desktop/dist`，以非超管 `NOSUPERUSER NOBYPASSRLS` 角色连接真实 **PostgreSQL 15/17**；<br />2) 校验 `/actuator/health/readiness`（`UP`）与 `/actuator/prometheus`（`ai4j_harness_hub_status` 标签 `storage_mode="postgresql"`、`dialect="POSTGRESQL"`）；<br />3) 校验 `/api/auth/methods`、错误令牌 `401`、`${env:AI4J_HUB_LOCAL_TOKEN}` 登录与场景 4 公开只读看板 `GET /api/public/harness/board` 脱敏字段；<br />4) 浏览器自动进入 `web-hosted-hub-shell` → `public-board-view` → 点击 `public-board-sign-in-btn` 登录 `center-auth-shell` → `SSE Live Connected` → UI 发送 Steer（`steer.injected`）→ 外部创建 Task 经真实 SSE 落入浏览器 DOM → UI 审批 `edge-hub-pg-01` → 任务提交与自审拦截（`403 AUTH_SELF_REVIEW_DENIED`）；<br />5) 真实 PostgreSQL `da db.query` 校验未设 `app.tenant_id` 时表所有者查询返回 **0 行**（`FORCE RLS` 负向证明）、`pg_class` 7 张核心表全部启用 `FORCE RLS` 以及 `entities` / `events` / `nodes` 强一致 |
 
 ---
 
@@ -68,20 +71,27 @@ node scripts/run-da-e2e.mjs --skip-build --repeat 2
 
 # 3. 失败时导出离线 HTML 报告与失败现场包（仅退出码非 0 时落盘，不污染仓库目录）
 node scripts/run-da-e2e.mjs --skip-build --failure-artifact-dir /tmp/ai4j-da-failures
+
+# 4. 真 ai4j-harness-hub Fat JAR + 真实 PostgreSQL 15/17 FORCE RLS 四层联调验收（--mode hub）
+AI4J_TEST_PG_BIN=/usr/lib/postgresql/15/bin \
+node scripts/run-da-e2e.mjs --mode hub
 ```
 
 `scripts/run-da-e2e.mjs` 支持的全部参数与环境变量：
 
 | 参数 / 环境变量 | 说明 |
 | :--- | :--- |
+| `--mode <sqlite\|hub>` | 运行模式：默认 `sqlite`（零依赖快速 PR 门禁）；`hub`（真实 `ai4j-harness-hub` Fat JAR + 真实 PostgreSQL 15/17 `FORCE RLS` + 真实 `ai4j-desktop/dist` 四层联调） |
+| `--hub-jar <path>` / `--skip-hub-build` | `--mode hub` 下显式指定 Fat JAR 路径或跳过 Maven `-Psb3` 打包 |
 | `--skip-build` | 复用已有 `ai4j-desktop/dist/index.html`（缺失时报错退出） |
-| `--cases <path>` | 覆盖用例目录或单文件路径（默认 `e2e/da/cases`） |
-| `--repeat <N>` | 本地模式下每轮重建全新临时 SQLite 与随机端口服务（`iter-1..iter-N`）；外部目标模式下直接透传 `--repeat N` 给 `da run` |
-| `--failure-artifact-dir <dir>` | 仅在运行失败时调用 `da report <recordDir> -o <dir>/report.html` 并复制 `evidence/` 与 `failures/` |
+| `--cases <path>` | 覆盖用例目录或单文件路径（`sqlite` 默认 `01`/`02`；`hub` 默认 `03-hub-real-pg-e2e.yaml`） |
+| `--repeat <N>` | 本地模式下每轮重建全新临时数据库与随机端口服务（`iter-1..iter-N`）；外部目标模式下直接透传 `--repeat N` 给 `da run` |
+| `--failure-artifact-dir <dir>` | 仅在运行失败时调用 `da report <recordDir> -o <dir>/report.html` 并复制 `evidence/`、`failures/`（`--mode hub` 额外保存 `hub-tail.log`） |
+| `AI4J_TEST_PG_BIN` 或 `AI4J_TEST_PG_URL` / `AI4J_TEST_PG_USER` / `AI4J_TEST_PG_PASSWORD` | `--mode hub` 的 PostgreSQL 来源：本地临时 PG 15+ 集群二进制目录，或外部/CI `postgres:17` 服务容器连接信息 |
 | `AI4J_DA_CENTER_URL` + `AI4J_DA_DB_URL` | **对接真实运行中的 Harness Center 与数据库**（两者需同时设置，跳过本地静态构建与内置临时服务） |
-| `AI4J_DA_TENANT_ID` | 目标租户 ID（默认 `tenant-e2e`，通过 `--var tenant_id=...` 传入） |
-| `AI4J_DA_LOGIN_USER` / `AI4J_DA_LOGIN_PASSWORD` | 登录凭据环境变量（默认自动生成临时随机密码 `e2e-pw-<16-hex>`） |
-| `AI4J_DA_BIN` / `AI4J_BUN_BIN` | 显式覆盖 `da` 或 `bun` 可执行文件路径 |
+| `AI4J_DA_TENANT_ID` | 目标租户 ID（`sqlite` 默认 `tenant-e2e`；`hub` 默认 `tenant-hub-e2e`） |
+| `AI4J_DA_LOGIN_USER` / `AI4J_DA_LOGIN_PASSWORD` / `AI4J_HUB_LOCAL_TOKEN` | 登录凭据环境变量（默认自动生成临时随机值并严格经 `${env:...}` 脱敏） |
+| `AI4J_DA_BIN` / `AI4J_BUN_BIN` / `AI4J_HARNESS_HUB_JAVA` | 显式覆盖 `da`、`bun` 或 JDK 21 `java` 可执行文件路径 |
 
 ### 3.3 直接调用 `da lint` / `da run` / `da report`
 
@@ -139,10 +149,19 @@ da report /tmp/ai4j-da-evidence -o /tmp/ai4j-da-report.html
   6. 执行 `node scripts/run-da-e2e.mjs --skip-build --failure-artifact-dir "${{ runner.temp }}/da-e2e-failures"`；
   7. 仅当失败（`if: failure()`）时上传 artifact `desktop-da-e2e-failures`（保留 7 天），包含失败现场包与离线 HTML 报告，便于维护者下载排查。
 
+### 5.2 独立真 Hub + PostgreSQL 17 四层验收流水线（`.github/workflows/harness-hub-e2e.yml`）
+
+为了在不拖慢 PR `desktop-da-e2e`（`< 1 min`）的前提下持续验证真 Java Hub 与真实 PostgreSQL 的四层契约一致性，仓库新增了独立工作流 **`.github/workflows/harness-hub-e2e.yml`**：
+
+- **触发策略**：`workflow_dispatch` 手动触发、每日夜间 `cron: '30 3 * * *'`，以及 `push`/`pull_request` 命中 `ai4j-harness-hub/**`、`deploy/harness-hub/**`、`e2e/da/**`、`scripts/run-da-e2e.mjs` 或该工作流自身时触发；
+- **真实四层环境**：挂接 `postgres:17-alpine` service container，配置 JDK 21（Temurin）以 `-Psb3` 打包 `ai4j-harness-hub-*-exec.jar`，用 Bun 编译 `ai4j-desktop/dist`，安装 SHA-256 校验的 `da` CLI，并执行 `node scripts/run-da-e2e.mjs --mode hub --skip-build --skip-hub-build`；
+- **失败现场留存**：仅在失败（`if: failure()`）时上传 `harness-hub-pg-da-e2e-failures`（含 `report.html`、录制证据、失败现场包与 `hub-tail.log`）。
+
 ---
 
 ## 6. 继续阅读
 
+- 部署官方独立控制面与四场景演进：[`ai4j-harness-hub` 独立控制面部署与四场景演进指南](/docs/agent/harness-hub-deployment)
 - 查看 Studio 分布式控制面交互与页面 `data-testid` 对应模块：[AI4J Studio 分布式控制面运维手册](/docs/products/coding-agent/studio-distributed-ops)
 - 查看生产上线全栈检查清单：[生产检查清单](/docs/production/production-checklist)
 - 查看安全红线与零凭证中心约束：[安全总览](/docs/production/security)
