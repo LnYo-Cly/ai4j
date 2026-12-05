@@ -1042,6 +1042,12 @@ export interface AgentsSnapshot {
 }
 
 import type { AcpPresetItem, DetectedCliInstallation, RuntimeInstanceItem } from "./runtimeTypes"
+import type {
+  DecisionsPointEvaluationRecord,
+  DecisionsPointItem,
+  DecisionsProviderItem,
+  DecisionsSettings,
+} from "./types/decisions"
 export type { AcpPresetItem, DetectedCliInstallation, RuntimeInstanceItem }
 
 export interface HarnessPresetItem {
@@ -1151,9 +1157,14 @@ export interface AmbientChannelItem {
 
 export interface SystemOneStatusSnapshot {
   enabled: boolean
-  backendUsed: "typesafe-systemone" | "llm-fallback" | "deterministic-rules" | string
+  backend?: string
+  backendUsed: "harness-decisions" | "typesafe-systemone" | "llm-fallback" | "deterministic-rules" | string
+  providerId?: string | null
+  vendor?: string | null
   apiHost?: string
+  baseUrl?: string | null
   model?: string
+  managedByHarnessDecisions?: boolean
   hasApiKey?: boolean
   allowLlmFallback?: boolean
   dailyAlertBudget?: number
@@ -1376,6 +1387,10 @@ export interface HarnessOverview {
   schedules?: HarnessScheduleItem[]
   scheduleRuns?: HarnessScheduleRunItem[]
   ambient?: AmbientStatusSnapshot
+  decisionsProviders?: DecisionsProviderItem[]
+  decisionsSettings?: DecisionsSettings | null
+  decisionsPoints?: DecisionsPointItem[]
+  recentDecisionPointEvaluations?: DecisionsPointEvaluationRecord[]
   fleetNodes: FleetNodeItem[]
   remoteNodes: RemoteNodeConnection[]
   events: HarnessEventItem[]

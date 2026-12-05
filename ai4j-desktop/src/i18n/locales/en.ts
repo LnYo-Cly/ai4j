@@ -1,4 +1,5 @@
 import { centerEn } from "./viewsCenter"
+import { decisionsEn } from "./viewsDecisions"
 import { dockTrajectoryEn } from "./viewsDockTrajectory"
 import { pluginsStatsEn } from "./viewsPluginsStats"
 import { settingsModelsEn } from "./viewsSettingsModels"
@@ -850,8 +851,7 @@ export const en = {
     twoStepConfirm: "Confirm & Execute",
     twoStepCancel: "Cancel",
   },
-  ...centerEn,
-  ...settingsModelsEn,
+  ...centerEn, ...settingsModelsEn,
   ...pluginsStatsEn,
-  ...dockTrajectoryEn, ...workspaceFoldersEn,
+  ...dockTrajectoryEn, ...workspaceFoldersEn, ...decisionsEn,
 } as const

@@ -58,6 +58,7 @@ import {
 import type { TuiMeshStatus } from "./commands/meshCommand.js"
 import { parseCenterSlashCommand } from "./client/centerCommands.js"
 import { executeCenterSlashCommand } from "./client/centerRuntimeController.js"
+import { resolveDecisionsClient, tryDispatchDecisionsSlashCommand, type DecisionsApiClient } from "./client/decisionsCommands.js"
 import type { TuiCenterProfile } from "./client/centerProfileStore.js"
 import {
   DEMO_MEMORIES_PAYLOAD,
@@ -97,6 +98,7 @@ function nowHHMM(): string {
 export interface AppProps {
   client?: Ai4jBackendClient
   knowledgeV2Client?: KnowledgeV2ApiClient
+  decisionsClient?: DecisionsApiClient
   demoMode?: boolean
   initialWorkspaceName?: string
   initialCenterProfile?: TuiCenterProfile
@@ -247,6 +249,7 @@ export function App(props: AppProps = {}) {
   const [reconnectingLabel, setReconnectingLabel] = createSignal<string | null>(null)
 
   const appearanceCtrl = createTuiAppearanceController({ client: props.client, showToast })
+  const activeDecisionsClient = createMemo(() => resolveDecisionsClient(props.client, { override: props.decisionsClient, workspace: workspacePath }))
   const kbCtrl = createTuiKnowledgeController({
     client: props.client,
     v2Client: props.knowledgeV2Client,
@@ -1417,6 +1420,7 @@ export function App(props: AppProps = {}) {
       setHarnessModalOpen(true)
       return
     }
+    if (tryDispatchDecisionsSlashCommand(raw, { client: activeDecisionsClient(), setLastNotice, showToast, onMutated: () => { void props.client?.getHarnessOverview?.().then(setHarnessOverview).catch(() => {}) } })) return
     const centerCmd = parseCenterSlashCommand(raw)
     if (centerCmd) {
       const live = centerSnapshot()
@@ -2375,6 +2379,7 @@ export function App(props: AppProps = {}) {
             : undefined
         }
         onDetectRuntimes={props.client?.detectRuntimeClients ? () => props.client!.detectRuntimeClients!() : undefined}
+        decisionsClient={activeDecisionsClient()}
         onOpenCenterDualPane={() => setCenterDualPaneOpen(true)}
         onEnterHarnessMode={() => setAgentMode("harness")}
         onClose={() => setHarnessModalOpen(false)}
