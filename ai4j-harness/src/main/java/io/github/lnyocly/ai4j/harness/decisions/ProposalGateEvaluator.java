@@ -174,24 +174,26 @@ public class ProposalGateEvaluator {
         String action = response.choice(QUESTION_ACTION);
         Double actionConfidence = response.confidence(QUESTION_ACTION);
 
-        if (action == null || actionConfidence == null) {
+        if (!isValidUnitProbability(highRisk)
+                || !isValidUnitProbability(actionConfidence)
+                || !isAllowedGateAction(action)) {
             return ProposalGateEvaluation.builder()
                     .outcome(ProposalGateOutcome.DEGRADED_MANUAL)
                     .mode(mode)
-                    .riskProbability(highRisk)
+                    .riskProbability(isValidUnitProbability(highRisk) ? highRisk : null)
                     .providerId(provider.getProviderId())
                     .model(resolvedModel)
                     .latencyMs(latencyMs)
-                    .rationale("Decisions response missing action/confidence; degraded safely to manual approval")
+                    .rationale("Decisions response missing or out-of-range high_risk/action/confidence "
+                            + "(action=" + action + ", highRisk=" + highRisk + ", confidence=" + actionConfidence
+                            + "); degraded safely to manual approval")
                     .build();
         }
 
         boolean highRiskBlocked = "block".equalsIgnoreCase(action)
-                || (highRisk != null && highRisk.doubleValue() >= riskBlockThreshold);
+                || highRisk.doubleValue() >= riskBlockThreshold;
         if (highRiskBlocked) {
-            double blockConfidence = highRisk != null
-                    ? Math.max(highRisk.doubleValue(), actionConfidence.doubleValue())
-                    : actionConfidence.doubleValue();
+            double blockConfidence = Math.max(highRisk.doubleValue(), actionConfidence.doubleValue());
             return ProposalGateEvaluation.builder()
                     .outcome(ProposalGateOutcome.BLOCKED)
                     .mode(mode)
@@ -246,6 +248,21 @@ public class ProposalGateEvaluator {
                         + ", confidence=" + actionConfidence + ", minConfidence=" + policy.getMinConfidence()
                         + "); fell back to manual approval")
                 .build();
+    }
+
+    private static boolean isValidUnitProbability(Double value) {
+        if (value == null) {
+            return false;
+        }
+        double d = value.doubleValue();
+        return !Double.isNaN(d) && !Double.isInfinite(d) && d >= 0.0 && d <= 1.0;
+    }
+
+    private static boolean isAllowedGateAction(String action) {
+        return action != null
+                && ("block".equalsIgnoreCase(action)
+                || "manual".equalsIgnoreCase(action)
+                || "promote".equalsIgnoreCase(action));
     }
 
     private static SystemOneRequest buildGateRequest(ProposalGateRequest request, String model) {

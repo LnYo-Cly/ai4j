@@ -91,7 +91,7 @@ public class DecisionsProviderRegistryService {
         final String name = HarnessSupport.trimToNull(spec.getName()) == null
                 ? vendor.getCode() + ":" + resolvedModel : spec.getName().trim();
         final Map<String, String> cleanHeaders = DecisionsSecretSupport.sanitizeHeaders(spec.getHeaders());
-        final CredentialBinding binding = bindCredential(providerId, spec.getCredentialRef(), spec.getApiKey(), null);
+        final PreparedCredential preparedCredential = prepareCredential(providerId, spec.getCredentialRef(), spec.getApiKey(), null);
         final long now = HarnessSupport.now();
         final boolean enabled = spec.getEnabled() == null || spec.getEnabled().booleanValue();
 
@@ -102,6 +102,8 @@ public class DecisionsProviderRegistryService {
                         if (state.getDecisionsProviders().containsKey(providerId)) {
                             throw new HarnessValidationException("decisions provider already exists: " + providerId);
                         }
+                        assertCredentialRefAvailable(state, providerId, preparedCredential.credentialRef);
+                        CredentialBinding binding = commitCredential(preparedCredential, null);
                         DecisionsProviderRecord record = DecisionsProviderRecord.builder()
                                 .providerId(providerId)
                                 .name(name)
@@ -138,30 +140,8 @@ public class DecisionsProviderRegistryService {
         if (patch == null) {
             throw new HarnessValidationException("DecisionsProviderSpec patch is required");
         }
-        DecisionsProviderRecord existing = getProvider(id);
-        if (existing == null) {
-            throw new HarnessValidationException("decisions provider not found: " + id);
-        }
-
-        final DecisionsVendor vendor = patch.getVendor() != null ? patch.getVendor() : existing.getVendor();
-        final String baseUrl = patch.getBaseUrl() != null
-                ? resolveAndValidateBaseUrl(vendor, patch.getBaseUrl())
-                : resolveAndValidateBaseUrl(vendor, existing.getBaseUrl());
-        final String model = patch.getModel() != null
-                ? resolveModel(vendor, patch.getModel())
-                : resolveModel(vendor, existing.getModel());
-        final String name = patch.getName() != null && HarnessSupport.trimToNull(patch.getName()) != null
-                ? patch.getName().trim() : existing.getName();
-        final Integer timeout = patch.getRequestTimeoutMs() != null
-                ? normalizeTimeout(patch.getRequestTimeoutMs()) : existing.getRequestTimeoutMs();
-        final Integer retries = patch.getMaxRetries() != null
-                ? normalizeRetries(patch.getMaxRetries()) : existing.getMaxRetries();
-        final Map<String, String> headers = patch.getHeaders() != null
-                ? DecisionsSecretSupport.sanitizeHeaders(patch.getHeaders())
-                : existing.getHeaders();
-        final boolean enabled = patch.getEnabled() != null
-                ? patch.getEnabled().booleanValue() : existing.isEnabled();
-        final CredentialBinding binding = bindCredential(id, patch.getCredentialRef(), patch.getApiKey(), existing);
+        final Map<String, String> sanitizedPatchHeaders = patch.getHeaders() != null
+                ? DecisionsSecretSupport.sanitizeHeaders(patch.getHeaders()) : null;
         final long now = HarnessSupport.now();
 
         DecisionsProviderRecord updated = HarnessSupport.write(store,
@@ -172,6 +152,30 @@ public class DecisionsProviderRegistryService {
                         if (current == null) {
                             throw new HarnessValidationException("decisions provider not found: " + id);
                         }
+                        DecisionsVendor vendor = patch.getVendor() != null ? patch.getVendor() : current.getVendor();
+                        String baseUrl = patch.getBaseUrl() != null
+                                ? resolveAndValidateBaseUrl(vendor, patch.getBaseUrl())
+                                : resolveAndValidateBaseUrl(vendor, current.getBaseUrl());
+                        String model = patch.getModel() != null
+                                ? resolveModel(vendor, patch.getModel())
+                                : resolveModel(vendor, current.getModel());
+                        String name = patch.getName() != null && HarnessSupport.trimToNull(patch.getName()) != null
+                                ? patch.getName().trim() : current.getName();
+                        Integer timeout = patch.getRequestTimeoutMs() != null
+                                ? normalizeTimeout(patch.getRequestTimeoutMs()) : current.getRequestTimeoutMs();
+                        Integer retries = patch.getMaxRetries() != null
+                                ? normalizeRetries(patch.getMaxRetries()) : current.getMaxRetries();
+                        Map<String, String> headers = sanitizedPatchHeaders != null
+                                ? sanitizedPatchHeaders : current.getHeaders();
+                        boolean enabled = patch.getEnabled() != null
+                                ? patch.getEnabled().booleanValue() : current.isEnabled();
+
+                        PreparedCredential prepared = prepareCredential(
+                                id, patch.getCredentialRef(), patch.getApiKey(), current);
+                        assertCredentialRefAvailable(state, id, prepared.credentialRef);
+                        String previousRef = current.getCredentialRef();
+                        CredentialBinding binding = commitCredential(prepared, current);
+
                         current.setName(name);
                         current.setVendor(vendor);
                         current.setBaseUrl(baseUrl);
@@ -184,6 +188,12 @@ public class DecisionsProviderRegistryService {
                         current.setEnabled(enabled);
                         current.setHeaders(headers);
                         current.setUpdatedAtEpochMs(now);
+
+                        if (previousRef != null
+                                && !previousRef.equals(binding.credentialRef)
+                                && !isCredentialRefUsedByAnyProvider(state, previousRef)) {
+                            deleteStoredCredentialQuietly(previousRef);
+                        }
                         return current.copy();
                     }
                 });
@@ -215,12 +225,15 @@ public class DecisionsProviderRegistryService {
 
     public boolean deleteProvider(String providerId, HarnessActor actor) {
         final String id = HarnessSupport.requireText(providerId, "providerId");
-        final DecisionsProviderRecord removed = HarnessSupport.write(store,
-                new HarnessSupport.StateCommand<DecisionsProviderRecord>() {
+        final DeleteResult result = HarnessSupport.write(store,
+                new HarnessSupport.StateCommand<DeleteResult>() {
                     @Override
-                    public DecisionsProviderRecord apply(HarnessState state) {
+                    public DeleteResult apply(HarnessState state) {
                         DecisionsProviderRecord prev = state.getDecisionsProviders().remove(id);
-                        if (prev != null && state.getDecisionsSettings() != null) {
+                        if (prev == null) {
+                            return null;
+                        }
+                        if (state.getDecisionsSettings() != null) {
                             DecisionsSettingsRecord settings = state.getDecisionsSettings();
                             if (id.equals(settings.getDefaultProviderId())) {
                                 settings.setDefaultProviderId(null);
@@ -232,18 +245,19 @@ public class DecisionsProviderRegistryService {
                                 settings.setUpdatedAtEpochMs(HarnessSupport.now());
                             }
                         }
-                        return prev == null ? null : prev.copy();
+                        boolean stillReferenced = isCredentialRefUsedByAnyProvider(state, prev.getCredentialRef());
+                        return new DeleteResult(prev.copy(), !stillReferenced);
                     }
                 });
-        if (removed == null) {
+        if (result == null) {
             return false;
         }
-        if (credentialResolver instanceof DecisionsCredentialStore && removed.getCredentialRef() != null) {
-            ((DecisionsCredentialStore) credentialResolver).delete(removed.getCredentialRef());
+        if (result.shouldDeleteCredential && result.removed.getCredentialRef() != null) {
+            deleteStoredCredentialQuietly(result.removed.getCredentialRef());
         }
         eventJournal.recordEvent(EVENT_PROVIDER_DELETED, id,
                 HarnessSupport.mapOf("providerId", id, "vendor",
-                        removed.getVendor() == null ? null : removed.getVendor().getCode()), actor);
+                        result.removed.getVendor() == null ? null : result.removed.getVendor().getCode()), actor);
         return true;
     }
 
@@ -427,10 +441,10 @@ public class DecisionsProviderRegistryService {
         return probe;
     }
 
-    private CredentialBinding bindCredential(String providerId,
-                                             String requestedRef,
-                                             String rawApiKey,
-                                             DecisionsProviderRecord existing) {
+    private PreparedCredential prepareCredential(String providerId,
+                                                 String requestedRef,
+                                                 String rawApiKey,
+                                                 DecisionsProviderRecord existing) {
         String cleanKey = HarnessSupport.trimToNull(rawApiKey);
         String cleanRef = HarnessSupport.trimToNull(requestedRef);
 
@@ -446,28 +460,81 @@ public class DecisionsProviderRegistryService {
                     throw new HarnessValidationException(
                             "raw apiKey can only be bound to a 'credential:v1:<id>' reference, not " + targetRef);
                 }
+            } else if (existing != null
+                    && existing.getCredentialRef() != null
+                    && existing.getCredentialRef().startsWith(InMemoryDecisionsCredentialStore.CREDENTIAL_V1_PREFIX)) {
+                targetRef = existing.getCredentialRef();
             } else {
                 targetRef = InMemoryDecisionsCredentialStore.CREDENTIAL_V1_PREFIX + providerId;
             }
-            ((DecisionsCredentialStore) credentialResolver).store(targetRef, cleanKey);
-            return new CredentialBinding(targetRef, true, DecisionsSecretSupport.maskSecret(cleanKey));
+            return new PreparedCredential(targetRef, cleanKey, true);
         }
 
         if (cleanRef != null) {
             String validatedRef = DecisionsSecretSupport.validateCredentialRef(cleanRef);
-            String resolved = credentialResolver.resolve(validatedRef);
-            boolean hasSecret = resolved != null;
-            String masked = hasSecret ? DecisionsSecretSupport.maskSecret(resolved) : null;
-            return new CredentialBinding(validatedRef, hasSecret, masked);
+            return new PreparedCredential(validatedRef, null, false);
         }
 
         if (existing != null) {
+            return new PreparedCredential(existing.getCredentialRef(), null, false);
+        }
+        return new PreparedCredential(null, null, false);
+    }
+
+    private CredentialBinding commitCredential(PreparedCredential prepared, DecisionsProviderRecord existing) {
+        if (prepared.storeSecret) {
+            ((DecisionsCredentialStore) credentialResolver).store(prepared.credentialRef, prepared.rawSecret);
             return new CredentialBinding(
-                    existing.getCredentialRef(),
-                    existing.isHasSecret(),
-                    existing.getApiKeyMasked());
+                    prepared.credentialRef, true, DecisionsSecretSupport.maskSecret(prepared.rawSecret));
+        }
+        if (prepared.credentialRef != null) {
+            if (existing != null && prepared.credentialRef.equals(existing.getCredentialRef())) {
+                return new CredentialBinding(
+                        existing.getCredentialRef(), existing.isHasSecret(), existing.getApiKeyMasked());
+            }
+            String resolved = credentialResolver.resolve(prepared.credentialRef);
+            boolean hasSecret = resolved != null;
+            String masked = hasSecret ? DecisionsSecretSupport.maskSecret(resolved) : null;
+            return new CredentialBinding(prepared.credentialRef, hasSecret, masked);
         }
         return new CredentialBinding(null, false, null);
+    }
+
+    private static void assertCredentialRefAvailable(HarnessState state,
+                                                     String ownerProviderId,
+                                                     String credentialRef) {
+        if (credentialRef == null || !credentialRef.startsWith(InMemoryDecisionsCredentialStore.CREDENTIAL_V1_PREFIX)) {
+            return;
+        }
+        for (Map.Entry<String, DecisionsProviderRecord> entry : state.getDecisionsProviders().entrySet()) {
+            if (ownerProviderId.equals(entry.getKey()) || entry.getValue() == null) {
+                continue;
+            }
+            if (credentialRef.equals(entry.getValue().getCredentialRef())) {
+                throw new HarnessValidationException(
+                        "credentialRef '" + credentialRef + "' is already owned by provider: " + entry.getKey());
+            }
+        }
+    }
+
+    private static boolean isCredentialRefUsedByAnyProvider(HarnessState state, String credentialRef) {
+        if (credentialRef == null || !credentialRef.startsWith(InMemoryDecisionsCredentialStore.CREDENTIAL_V1_PREFIX)) {
+            return false;
+        }
+        for (DecisionsProviderRecord record : state.getDecisionsProviders().values()) {
+            if (record != null && credentialRef.equals(record.getCredentialRef())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void deleteStoredCredentialQuietly(String credentialRef) {
+        if (credentialResolver instanceof DecisionsCredentialStore
+                && credentialRef != null
+                && credentialRef.startsWith(InMemoryDecisionsCredentialStore.CREDENTIAL_V1_PREFIX)) {
+            ((DecisionsCredentialStore) credentialResolver).delete(credentialRef);
+        }
     }
 
     private static List<DecisionPointBinding> normalizeBindings(List<DecisionPointBinding> bindings) {
@@ -549,6 +616,28 @@ public class DecisionsProviderRegistryService {
             throw new IllegalArgumentException("HarnessCommandGateway is required");
         }
         return gateway;
+    }
+
+    private static final class PreparedCredential {
+        private final String credentialRef;
+        private final String rawSecret;
+        private final boolean storeSecret;
+
+        private PreparedCredential(String credentialRef, String rawSecret, boolean storeSecret) {
+            this.credentialRef = credentialRef;
+            this.rawSecret = rawSecret;
+            this.storeSecret = storeSecret;
+        }
+    }
+
+    private static final class DeleteResult {
+        private final DecisionsProviderRecord removed;
+        private final boolean shouldDeleteCredential;
+
+        private DeleteResult(DecisionsProviderRecord removed, boolean shouldDeleteCredential) {
+            this.removed = removed;
+            this.shouldDeleteCredential = shouldDeleteCredential;
+        }
     }
 
     private static final class CredentialBinding {

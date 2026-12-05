@@ -489,6 +489,166 @@ public class HarnessDecisionsKernelTest {
                 legacyReg.getSettings().getProposalGatePolicy().getMinConfidence(), 1e-6);
     }
 
+    @Test
+    public void shouldProtectCredentialsOnRejectedRegisterUpdateAndCrossProviderCollision() throws Exception {
+        Path dir = temporaryFolder.newFolder("cred-integrity").toPath();
+        FileHarnessStore store = new FileHarnessStore(FileHarnessConfig.builder()
+                .directory(dir).harnessId("h-cred-integrity").build());
+        InMemoryDecisionsCredentialStore credStore = new InMemoryDecisionsCredentialStore();
+        DecisionsProviderRegistryService registry = new DecisionsProviderRegistryService(
+                store, null, serviceFactory, credStore, actor);
+
+        registry.registerProvider(DecisionsProviderSpec.builder()
+                .providerId("prov-live")
+                .name("Live Provider")
+                .vendor(DecisionsVendor.DECISIONS_HTTP)
+                .baseUrl(server.url("/").toString())
+                .model("m1")
+                .apiKey(DUMMY_SECRET)
+                .build(), actor);
+
+        // Duplicate registerProvider MUST throw AND keep the existing live provider's secret intact
+        try {
+            registry.registerProvider(DecisionsProviderSpec.builder()
+                    .providerId("prov-live")
+                    .vendor(DecisionsVendor.DECISIONS_HTTP)
+                    .baseUrl(server.url("/").toString())
+                    .apiKey("hijacked-secret-0000000000")
+                    .build(), actor);
+            Assert.fail("expected duplicate registerProvider to throw HarnessValidationException");
+        } catch (HarnessValidationException expected) {
+            Assert.assertTrue(expected.getMessage().contains("already exists"));
+        }
+        Assert.assertEquals(DUMMY_SECRET, credStore.resolve("credential:v1:prov-live"));
+
+        // Another provider MUST NOT steal an already-owned credential:v1:<id>
+        try {
+            registry.registerProvider(DecisionsProviderSpec.builder()
+                    .providerId("prov-other")
+                    .vendor(DecisionsVendor.DECISIONS_HTTP)
+                    .baseUrl(server.url("/").toString())
+                    .credentialRef("credential:v1:prov-live")
+                    .apiKey("overwritten-secret-1111111111")
+                    .build(), actor);
+            Assert.fail("expected cross-provider credential collision to throw");
+        } catch (HarnessValidationException expected) {
+            Assert.assertTrue(expected.getMessage().contains("already owned"));
+        }
+        Assert.assertEquals(DUMMY_SECRET, credStore.resolve("credential:v1:prov-live"));
+
+        // Failed updateProvider for unknown id MUST NOT write any credential into credStore
+        try {
+            registry.updateProvider("prov-missing", DecisionsProviderSpec.builder()
+                    .apiKey("orphan-secret-2222222222")
+                    .build(), actor);
+            Assert.fail("expected updateProvider for missing provider to throw");
+        } catch (HarnessValidationException expected) {
+            Assert.assertTrue(expected.getMessage().contains("not found"));
+        }
+        Assert.assertNull(credStore.resolve("credential:v1:prov-missing"));
+
+        // updateProvider merges against current locked state (preserves prior probe status and enabled flag)
+        server.enqueue(200, "{\"model\":\"m1\",\"answers\":{\"health_check\":{\"type\":\"choice\",\"choice\":\"ok\",\"confidence\":0.99}}}");
+        registry.probeProvider("prov-live", actor);
+        registry.setEnabled("prov-live", false, actor);
+
+        DecisionsProviderRecord updated = registry.updateProvider("prov-live", DecisionsProviderSpec.builder()
+                .name("Renamed Live Provider")
+                .build(), actor);
+        Assert.assertEquals("Renamed Live Provider", updated.getName());
+        Assert.assertFalse(updated.isEnabled());
+        Assert.assertEquals(Boolean.TRUE, updated.getLastProbeOk());
+        Assert.assertEquals(DUMMY_SECRET, credStore.resolve("credential:v1:prov-live"));
+    }
+
+    @Test
+    public void shouldFailClosedToDegradedManualOnPartialOrOutOfRangeTypeSafeGateResponses() throws Exception {
+        Path dir = temporaryFolder.newFolder("typesafe-gate-failclosed").toPath();
+        FileHarnessStore store = new FileHarnessStore(FileHarnessConfig.builder()
+                .directory(dir).harnessId("h-typesafe-gate").build());
+        InMemoryDecisionsCredentialStore credStore = new InMemoryDecisionsCredentialStore();
+        DecisionsProviderRegistryService registry = new DecisionsProviderRegistryService(
+                store, null, serviceFactory, credStore, actor);
+
+        registry.registerProvider(DecisionsProviderSpec.builder()
+                .providerId("prov-ts")
+                .vendor(DecisionsVendor.TYPESAFE)
+                .baseUrl(server.url("/").toString())
+                .model("jev-latest")
+                .apiKey(DUMMY_SECRET)
+                .maxRetries(0)
+                .build(), actor);
+
+        ProposalGateEvaluator evaluator = new ProposalGateEvaluator(registry, null, actor);
+        ProposalGateRequest proposal = ProposalGateRequest.builder()
+                .proposalId("prop_ts_1")
+                .kind("dream-task")
+                .title("Auto-promote risk test")
+                .build();
+        ProposalGatePolicy autoPolicy = ProposalGatePolicy.builder()
+                .mode(ProposalGateMode.AUTO_PROMOTE)
+                .providerId("prov-ts")
+                .minConfidence(0.85)
+                .build();
+        ProposalGatePolicy guardPolicy = ProposalGatePolicy.builder()
+                .mode(ProposalGateMode.SECONDARY_GUARD)
+                .providerId("prov-ts")
+                .build();
+
+        // 1. Missing high_risk Noul answer MUST degrade in BOTH AUTO_PROMOTE and SECONDARY_GUARD
+        String missingRiskBody = "{\"model\":\"jev-latest\",\"answers\":{\"action\":{\"type\":\"choice\",\"choice\":\"promote\",\"confidence\":0.98}}}";
+        server.enqueue(200, missingRiskBody);
+        ProposalGateEvaluation missingRiskAuto = evaluator.evaluate(proposal, autoPolicy, actor);
+        Assert.assertEquals(ProposalGateOutcome.DEGRADED_MANUAL, missingRiskAuto.getOutcome());
+        Assert.assertFalse(missingRiskAuto.isAutoPromote());
+
+        server.enqueue(200, missingRiskBody);
+        ProposalGateEvaluation missingRiskGuard = evaluator.evaluate(proposal, guardPolicy, actor);
+        Assert.assertEquals(ProposalGateOutcome.DEGRADED_MANUAL, missingRiskGuard.getOutcome());
+
+        // 2. Out-of-range confidence (1.5) MUST degrade
+        server.enqueue(200, "{\"model\":\"jev-latest\",\"answers\":{"
+                + "\"high_risk\":{\"type\":\"noul\",\"noul\":0.05},"
+                + "\"action\":{\"type\":\"choice\",\"choice\":\"promote\",\"confidence\":1.5}}}");
+        Assert.assertEquals(ProposalGateOutcome.DEGRADED_MANUAL,
+                evaluator.evaluate(proposal, autoPolicy, actor).getOutcome());
+
+        // 3. Out-of-range high_risk (-0.2) MUST degrade
+        server.enqueue(200, "{\"model\":\"jev-latest\",\"answers\":{"
+                + "\"high_risk\":{\"type\":\"noul\",\"noul\":-0.2},"
+                + "\"action\":{\"type\":\"choice\",\"choice\":\"promote\",\"confidence\":0.95}}}");
+        Assert.assertEquals(ProposalGateOutcome.DEGRADED_MANUAL,
+                evaluator.evaluate(proposal, autoPolicy, actor).getOutcome());
+
+        // 4. Unknown action label MUST degrade
+        server.enqueue(200, "{\"model\":\"jev-latest\",\"answers\":{"
+                + "\"high_risk\":{\"type\":\"noul\",\"noul\":0.05},"
+                + "\"action\":{\"type\":\"choice\",\"choice\":\"force_merge\",\"confidence\":0.99}}}");
+        Assert.assertEquals(ProposalGateOutcome.DEGRADED_MANUAL,
+                evaluator.evaluate(proposal, autoPolicy, actor).getOutcome());
+    }
+
+    @Test
+    public void shouldSwallowStoreReadFailureDuringPostSettlementAdvisoryEvaluation() {
+        io.github.lnyocly.ai4j.harness.HarnessStore failingStore = new io.github.lnyocly.ai4j.harness.HarnessStore() {
+            @Override
+            public HarnessState load() {
+                throw new io.github.lnyocly.ai4j.harness.HarnessStoreException("simulated transient store read error");
+            }
+
+            @Override
+            public HarnessState update(io.github.lnyocly.ai4j.harness.HarnessStateMutation mutation) {
+                throw new io.github.lnyocly.ai4j.harness.HarnessStoreException("simulated write error");
+            }
+        };
+        DecisionsProviderRegistryService failingRegistry = new DecisionsProviderRegistryService(
+                failingStore, null, serviceFactory, new InMemoryDecisionsCredentialStore(), actor);
+        AdvisoryDecisionPointEngine engine = new AdvisoryDecisionPointEngine(failingRegistry, null, actor);
+        List<AdvisoryDecisionPointResult> results = engine.evaluatePostSettlement(
+                DecisionPointTriggerHook.POST_COMPLETION, "task_x", Collections.singletonMap("k", "v"), actor);
+        Assert.assertTrue(results.isEmpty());
+    }
+
     private void enqueueGateResponse(double highRisk, String action, double confidence) {
         String body = "{\"model\":\"gate-model\",\"answers\":{"
                 + "\"high_risk\":{\"type\":\"noul\",\"noul\":" + highRisk + ",\"confidence\":0.9},"

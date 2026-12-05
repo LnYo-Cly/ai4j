@@ -132,27 +132,38 @@ public class DecisionsHttpSystemOneService implements ISystemOneService {
     }
 
     static String resolveDecisionsEndpoint(String rawBaseUrl) {
-        String clean = SystemOneRetrySupport.stripTrailingSlash(rawBaseUrl);
+        String trimmed = rawBaseUrl == null ? "" : rawBaseUrl.trim();
+        int queryIdx = trimmed.indexOf('?');
+        String pathPart = queryIdx >= 0 ? trimmed.substring(0, queryIdx) : trimmed;
+        String queryPart = queryIdx >= 0 ? trimmed.substring(queryIdx) : "";
+        String clean = SystemOneRetrySupport.stripTrailingSlash(pathPart);
+        String resolved;
         if (clean.endsWith("/decisions") || clean.endsWith("/systemone")) {
-            return clean;
+            resolved = clean;
+        } else if (clean.endsWith("/v1")) {
+            resolved = clean + "/decisions";
+        } else {
+            resolved = UrlUtils.concatUrl(clean, DEFAULT_DECISIONS_PATH);
         }
-        if (clean.endsWith("/v1")) {
-            return clean + "/decisions";
-        }
-        return UrlUtils.concatUrl(clean, DEFAULT_DECISIONS_PATH);
+        return resolved + queryPart;
     }
 
     private static String resolveModelsEndpoint(String rawBaseUrl) {
-        String clean = SystemOneRetrySupport.stripTrailingSlash(rawBaseUrl);
+        String trimmed = rawBaseUrl == null ? "" : rawBaseUrl.trim();
+        int queryIdx = trimmed.indexOf('?');
+        String pathPart = queryIdx >= 0 ? trimmed.substring(0, queryIdx) : trimmed;
+        String queryPart = queryIdx >= 0 ? trimmed.substring(queryIdx) : "";
+        String clean = SystemOneRetrySupport.stripTrailingSlash(pathPart);
+        String resolved;
         if (clean.endsWith("/v1/decisions")) {
-            return clean.substring(0, clean.length() - "/decisions".length()) + "/models";
+            resolved = clean.substring(0, clean.length() - "/decisions".length()) + "/models";
+        } else if (clean.endsWith("/decisions")) {
+            resolved = clean.substring(0, clean.length() - "/decisions".length()) + "/models";
+        } else if (clean.endsWith("/v1")) {
+            resolved = clean + "/models";
+        } else {
+            resolved = UrlUtils.concatUrl(clean, DEFAULT_MODELS_PATH);
         }
-        if (clean.endsWith("/decisions")) {
-            return clean.substring(0, clean.length() - "/decisions".length()) + "/models";
-        }
-        if (clean.endsWith("/v1")) {
-            return clean + "/models";
-        }
-        return UrlUtils.concatUrl(clean, DEFAULT_MODELS_PATH);
+        return resolved + queryPart;
     }
 }

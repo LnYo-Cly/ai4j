@@ -145,6 +145,19 @@ public class SystemOneMultiVendorAdapterTest {
         Assert.assertTrue(probe.isOk());
         RecordedRequest customReq = server.takeRequest(1, TimeUnit.SECONDS);
         Assert.assertEquals("/custom/decisions", customReq.getPath());
+
+        // Parameterized decisions-http URL preserves query string without corrupting path
+        server.enqueue(new MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "application/json")
+                .setBody("{\"answers\":{\"health_check\":{\"type\":\"choice\",\"choice\":\"ok\",\"confidence\":0.96}}}"));
+        SystemOneProviderSpec queryEndpointSpec = spec.toBuilder()
+                .baseUrl(server.url("/v1/decisions?tenant=alpha").toString())
+                .build();
+        SystemOneProbeResult queryProbe = factory.probe(queryEndpointSpec);
+        Assert.assertTrue(queryProbe.isOk());
+        RecordedRequest queryReq = server.takeRequest(1, TimeUnit.SECONDS);
+        Assert.assertEquals("/v1/decisions?tenant=alpha", queryReq.getPath());
     }
 
     @Test

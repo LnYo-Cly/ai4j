@@ -103,7 +103,13 @@ public class AdvisoryDecisionPointEngine {
                                                                     Object stateSnapshot,
                                                                     HarnessActor actor) {
         DecisionPointTriggerHook effectiveHook = hook == null ? DecisionPointTriggerHook.POST_SETTLEMENT : hook;
-        DecisionsSettingsRecord settings = registryService.getSettings();
+        DecisionsSettingsRecord settings;
+        try {
+            settings = registryService.getSettings();
+        } catch (RuntimeException error) {
+            // Post-settlement advisory evaluation must never abort or throw over settled state.
+            return Collections.emptyList();
+        }
         if (settings == null || settings.getEnabledPoints() == null || settings.getEnabledPoints().isEmpty()) {
             return Collections.emptyList();
         }
