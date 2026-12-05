@@ -7,6 +7,7 @@ import io.github.lnyocly.ai4j.cli.command.CliExtensionCommand;
 import io.github.lnyocly.ai4j.cli.command.CliPluginCommand;
 import io.github.lnyocly.ai4j.cli.command.CodeCommand;
 import io.github.lnyocly.ai4j.cli.command.HarnessCommand;
+import io.github.lnyocly.ai4j.cli.command.HarnessHubCommand;
 import io.github.lnyocly.ai4j.cli.command.TrustCommand;
 import io.github.lnyocly.ai4j.cli.doctor.DoctorCommand;
 import io.github.lnyocly.ai4j.cli.factory.CodingCliAgentFactory;
@@ -127,6 +128,9 @@ public class Ai4jCli {
             if ("harness".equalsIgnoreCase(first)) {
                 return harnessCommand.run(arguments.subList(1, arguments.size()), terminal);
             }
+            if ("hub".equalsIgnoreCase(first)) {
+                return new HarnessHubCommand(env, currentDirectory).run(arguments.subList(1, arguments.size()), terminal);
+            }
             if ("extension".equalsIgnoreCase(first) || "extensions".equalsIgnoreCase(first)) {
                 return extensionCommand.run(arguments.subList(1, arguments.size()), terminal);
             }
@@ -168,6 +172,7 @@ public class Ai4jCli {
         terminal.println("  ai4j-cli trust --dir <path> | --revoke <path> | --list");
         terminal.println("  ai4j-cli doctor [--json] [--export <path.zip>] [--workspace <dir>]");
         terminal.println("  ai4j-cli harness migrate --from <dir> --to-jdbc <url> [--tenant <id>] [--dry-run]");
+        terminal.println("  ai4j-cli hub status | start [--port 8080] [--data-dir <dir>] [--no-ui] | stop");
         terminal.println("  ai4j-cli --model <model> [options]   # handled as the code command by default\n");
         terminal.println("Commands:");
         terminal.println("  code      Start a coding session in one-shot or interactive REPL mode\n");

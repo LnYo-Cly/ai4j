@@ -1,19 +1,24 @@
-import { Radio, RefreshCw } from "lucide-react"
+import { ArrowLeft, Radio, RefreshCw } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import {
+  DEFAULT_CENTER_BASE_PATH,
   HarnessCenterClient,
   type CenterSseSubscriptionHandle,
 } from "@/api/centerClient"
 import type {
+  AuthMethodsDiscoveryResponse,
   CenterAgendaItem,
   CenterLoginPayload,
   CenterProfile,
   CenterTaskRecord,
+  PublicHarnessBoardResponse,
 } from "@/api/centerTypes"
 import { CenterAuthShell } from "@/components/control-plane/CenterAuthShell"
 import { CenterMeshCard } from "@/components/center/CenterMeshCard"
 import { CenterFleetTab } from "@/components/control-plane/CenterFleetTab"
+import { LocalHubCard } from "@/components/control-plane/LocalHubCard"
+import { PublicHarnessBoardView } from "@/components/control-plane/PublicHarnessBoardView"
 import type { MeshHttpTransport } from "@/services/meshClient"
 import {
   CenterConflictBanners,
@@ -37,11 +42,21 @@ export interface CenterOpsPanelProps {
   daemonClient?: MeshHttpTransport
   onToast: (msg: string) => void
   initialProfiles?: CenterProfile[]
+  webHostedMode?: boolean
+  initialAuthDiscovery?: AuthMethodsDiscoveryResponse | null
+  initialPublicBoard?: PublicHarnessBoardResponse | null
 }
 
 const DEFAULT_PAGE_LIMIT = 100
 
-export function CenterOpsPanel({ daemonClient, onToast, initialProfiles }: CenterOpsPanelProps) {
+export function CenterOpsPanel({
+  daemonClient,
+  onToast,
+  initialProfiles,
+  webHostedMode = false,
+  initialAuthDiscovery = null,
+  initialPublicBoard = null,
+}: CenterOpsPanelProps) {
   const { t } = useTranslation()
 
   const loaded = useMemo(() => {
@@ -58,7 +73,10 @@ export function CenterOpsPanel({ daemonClient, onToast, initialProfiles }: Cente
     [profiles, activeProfileId],
   )
 
-  const [state, setState] = useState(() => createInitialCenterState(activeProfile?.tenantId))
+  const [state, setState] = useState(() => ({
+    ...createInitialCenterState(activeProfile?.tenantId),
+    authDiscovery: initialAuthDiscovery,
+  }))
   const [subTab, setSubTab] = useState<"ledger" | "fleet">("ledger")
   const [scopeFilter, setScopeFilter] = useState("")
   const [statusFilter, setStatusFilter] = useState("")
@@ -67,6 +85,10 @@ export function CenterOpsPanel({ daemonClient, onToast, initialProfiles }: Cente
   const [signingIn, setSigningIn] = useState(false)
   const [loadingPage, setLoadingPage] = useState(false)
   const [busyAction, setBusyAction] = useState<string | null>(null)
+  const [publicBoard, setPublicBoard] = useState<PublicHarnessBoardResponse | null>(initialPublicBoard)
+  const [loadingPublicBoard, setLoadingPublicBoard] = useState(false)
+  const [showAuthShell, setShowAuthShell] = useState(false)
+  const initialProbeConsumedRef = useRef(false)
 
   const sseHandleRef = useRef<CenterSseSubscriptionHandle | null>(null)
 
@@ -98,6 +120,34 @@ export function CenterOpsPanel({ daemonClient, onToast, initialProfiles }: Cente
       setDiscovering(false)
     }
   }, [client])
+
+  const refreshPublicBoard = useCallback(async () => {
+    setLoadingPublicBoard(true)
+    try {
+      const board = await client.fetchPublicBoard()
+      setPublicBoard(board)
+    } catch {
+      setPublicBoard(null)
+    } finally {
+      setLoadingPublicBoard(false)
+    }
+  }, [client])
+
+  const handleConnectLocalHub = useCallback(
+    (hubUrl: string) => {
+      const clean = hubUrl.trim().replace(/\/+$/, "")
+      const profile: CenterProfile = {
+        id: "local-hub",
+        name: `Local Hub (${clean.replace(/^https?:\/\//i, "")})`,
+        baseUrl: clean,
+        basePath: DEFAULT_CENTER_BASE_PATH,
+        isSameOrigin: false,
+      }
+      setShowAuthShell(true)
+      persistProfiles(upsertCenterProfile(profiles, profile), profile.id)
+    },
+    [persistProfiles, profiles],
+  )
 
   const loadInitialPages = useCallback(
     async (opts?: { scope?: string; status?: string }) => {
@@ -152,9 +202,21 @@ export function CenterOpsPanel({ daemonClient, onToast, initialProfiles }: Cente
   }, [client, loadingPage, scopeFilter, statusFilter, state.tasks.hasMore, state.tasks.nextCursor])
 
   useEffect(() => {
-    setState(createInitialCenterState(activeProfile.tenantId))
-    void discoverAuth()
-    if (!activeProfile.accessToken) return
+    const reuseInitial = !initialProbeConsumedRef.current
+    initialProbeConsumedRef.current = true
+    setState({
+      ...createInitialCenterState(activeProfile.tenantId),
+      authDiscovery: reuseInitial ? initialAuthDiscovery : null,
+    })
+    if (!(reuseInitial && initialAuthDiscovery)) {
+      void discoverAuth()
+    }
+    if (!activeProfile.accessToken) {
+      if (!(reuseInitial && initialPublicBoard)) {
+        void refreshPublicBoard()
+      }
+      return
+    }
     void client
       .me()
       .then(async (principal) => {
@@ -341,10 +403,26 @@ export function CenterOpsPanel({ daemonClient, onToast, initialProfiles }: Cente
         ? "bg-amber-500 animate-pulse"
         : "bg-zinc-400"
 
+  const showingPublicBoard = Boolean(!state.principal && publicBoard?.enabled && !showAuthShell)
+
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-      <div className="shrink-0 space-y-3 border-b border-zinc-200/80 bg-[#FAFAFB] px-5 py-3.5 dark:border-zinc-800/80 dark:bg-[#0D0D10]">
-        <CenterAuthShell
+      {!showingPublicBoard && (
+        <div className="shrink-0 space-y-3 border-b border-zinc-200/80 bg-[#FAFAFB] px-5 py-3.5 dark:border-zinc-800/80 dark:bg-[#0D0D10]">
+          {!state.principal && publicBoard?.enabled && (
+            <div className="flex justify-end">
+              <Button
+                size="sm"
+                variant="ghost"
+                data-testid="center-back-to-public-board"
+                onClick={() => setShowAuthShell(false)}
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                <span>{t("publicBoard.backToBoard")}</span>
+              </Button>
+            </div>
+          )}
+          <CenterAuthShell
           profiles={profiles}
           activeProfile={activeProfile}
           discovery={state.authDiscovery}
@@ -408,16 +486,34 @@ export function CenterOpsPanel({ daemonClient, onToast, initialProfiles }: Cente
           </div>
         )}
       </div>
+      )}
 
-      {!state.principal ? (
-        <div className="min-h-0 flex-1 overflow-y-auto p-5">
-          <CenterMeshCard transport={daemonClient} onToast={onToast} />
+      {showingPublicBoard && publicBoard ? (
+        <PublicHarnessBoardView
+          board={publicBoard}
+          refreshing={loadingPublicBoard}
+          onRefresh={refreshPublicBoard}
+          onOpenSignIn={() => setShowAuthShell(true)}
+        />
+      ) : !state.principal ? (
+        <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
+          {!webHostedMode && (
+            <>
+              <LocalHubCard
+                transport={daemonClient}
+                onConnectLocalHub={handleConnectLocalHub}
+                onToast={onToast}
+              />
+              <CenterMeshCard transport={daemonClient} onToast={onToast} />
+            </>
+          )}
         </div>
       ) : subTab === "fleet" ? (
         <CenterFleetTab
           nodes={state.nodes}
           busyAction={busyAction}
-          meshTransport={daemonClient}
+          meshTransport={webHostedMode ? undefined : daemonClient}
+          hideLocalMesh={webHostedMode}
           onRefreshNodes={async () => {
             const nodes = await runMutatingAction("refresh-nodes", null, () => client.listNodes())
             if (nodes) setState((prev) => ({ ...prev, nodes }))

@@ -345,6 +345,39 @@ export interface CenterProfile {
   lastConnectedAt?: number
 }
 
+export interface PublicHarnessBoardSummary {
+  totalWorks: number
+  activeTasks: number
+  inReviewTasks: number
+  doneTasks: number
+}
+
+export interface PublicHarnessBoardWork {
+  id: string
+  title: string
+  status: string
+  updatedAtEpochMs?: number
+}
+
+export interface PublicHarnessBoardTask {
+  id: string
+  workId?: string | null
+  title: string
+  status: string
+  priority?: number
+  updatedAtEpochMs?: number
+}
+
+export interface PublicHarnessBoardResponse {
+  enabled: boolean
+  title: string
+  tenantId: string
+  generatedAtEpochMs?: number
+  summary: PublicHarnessBoardSummary
+  works: PublicHarnessBoardWork[]
+  tasks: PublicHarnessBoardTask[]
+}
+
 export interface WorkBlockerTaskNode {
   task: CenterTaskRecord
   isBlocked: boolean
