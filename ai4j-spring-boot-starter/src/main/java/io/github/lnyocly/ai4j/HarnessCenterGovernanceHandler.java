@@ -15,6 +15,8 @@ import io.github.lnyocly.ai4j.harness.HarnessExecutionSpec;
 import io.github.lnyocly.ai4j.harness.HarnessSubmissionSpec;
 import io.github.lnyocly.ai4j.harness.HarnessTaskSpec;
 import io.github.lnyocly.ai4j.harness.HarnessValidationException;
+import io.github.lnyocly.ai4j.harness.JdbcHarnessArchiveQuerySupport;
+import io.github.lnyocly.ai4j.harness.JdbcHarnessStore;
 import io.github.lnyocly.ai4j.harness.ReviewFinding;
 import io.github.lnyocly.ai4j.harness.ReviewRecord;
 import io.github.lnyocly.ai4j.harness.ReviewVerdict;
@@ -57,7 +59,8 @@ final class HarnessCenterGovernanceHandler {
                                      final String scope,
                                      String status,
                                      final String cursor,
-                                     Integer limit) {
+                                     Integer limit,
+                                     final boolean includeArchived) {
         final WorkStatus parsedStatus = HarnessCenterSupport.parseEnum(WorkStatus.class, status, "work status");
         final int pageLimit = support.clampLimit(limit);
         return support.executeAsUser(authorization, HarnessCenterSupport.firstNonBlank(tenantParam, tenantHeader),
@@ -65,6 +68,12 @@ final class HarnessCenterGovernanceHandler {
                 new HarnessCenterSupport.AuthenticatedSupplier<CursorPage<WorkRecord>>() {
                     @Override
                     public CursorPage<WorkRecord> execute(AuthPrincipal principal) {
+                        if (includeArchived && support.gateway.getStore() instanceof JdbcHarnessStore) {
+                            return JdbcHarnessArchiveQuerySupport.listWorksPage(
+                                    (JdbcHarnessStore) support.gateway.getStore(),
+                                    HarnessCenterSupport.trimToNull(scope), parsedStatus,
+                                    HarnessCenterSupport.trimToNull(cursor), pageLimit, true);
+                        }
                         return support.gateway.listWorksPage(
                                 HarnessCenterSupport.trimToNull(scope), parsedStatus,
                                 HarnessCenterSupport.trimToNull(cursor), pageLimit);
@@ -78,7 +87,8 @@ final class HarnessCenterGovernanceHandler {
                                      final String scope,
                                      String status,
                                      final String cursor,
-                                     Integer limit) {
+                                     Integer limit,
+                                     final boolean includeArchived) {
         final TaskStatus parsedStatus = HarnessCenterSupport.parseEnum(TaskStatus.class, status, "task status");
         final int pageLimit = support.clampLimit(limit);
         return support.executeAsUser(authorization, HarnessCenterSupport.firstNonBlank(tenantParam, tenantHeader),
@@ -86,6 +96,12 @@ final class HarnessCenterGovernanceHandler {
                 new HarnessCenterSupport.AuthenticatedSupplier<CursorPage<TaskRecord>>() {
                     @Override
                     public CursorPage<TaskRecord> execute(AuthPrincipal principal) {
+                        if (includeArchived && support.gateway.getStore() instanceof JdbcHarnessStore) {
+                            return JdbcHarnessArchiveQuerySupport.listTasksPage(
+                                    (JdbcHarnessStore) support.gateway.getStore(),
+                                    HarnessCenterSupport.trimToNull(scope), parsedStatus,
+                                    HarnessCenterSupport.trimToNull(cursor), pageLimit, true);
+                        }
                         return support.gateway.listTasksPage(
                                 HarnessCenterSupport.trimToNull(scope), parsedStatus,
                                 HarnessCenterSupport.trimToNull(cursor), pageLimit);
@@ -99,7 +115,8 @@ final class HarnessCenterGovernanceHandler {
                                                final String scope,
                                                String status,
                                                final String cursor,
-                                               Integer limit) {
+                                               Integer limit,
+                                               final boolean includeArchived) {
         final ExecutionStatus parsedStatus = HarnessCenterSupport.parseEnum(
                 ExecutionStatus.class, status, "execution status");
         final int pageLimit = support.clampLimit(limit);
@@ -108,6 +125,12 @@ final class HarnessCenterGovernanceHandler {
                 new HarnessCenterSupport.AuthenticatedSupplier<CursorPage<ExecutionRecord>>() {
                     @Override
                     public CursorPage<ExecutionRecord> execute(AuthPrincipal principal) {
+                        if (includeArchived && support.gateway.getStore() instanceof JdbcHarnessStore) {
+                            return JdbcHarnessArchiveQuerySupport.listExecutionsPage(
+                                    (JdbcHarnessStore) support.gateway.getStore(),
+                                    HarnessCenterSupport.trimToNull(scope), parsedStatus,
+                                    HarnessCenterSupport.trimToNull(cursor), pageLimit, true);
+                        }
                         return support.gateway.listExecutionsPage(
                                 HarnessCenterSupport.trimToNull(scope), parsedStatus,
                                 HarnessCenterSupport.trimToNull(cursor), pageLimit);

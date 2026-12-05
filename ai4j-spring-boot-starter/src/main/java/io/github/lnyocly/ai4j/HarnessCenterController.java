@@ -3,10 +3,13 @@ package io.github.lnyocly.ai4j;
 import io.github.lnyocly.ai4j.extension.ExtensionRegistry;
 import io.github.lnyocly.ai4j.harness.CursorPage;
 import io.github.lnyocly.ai4j.harness.ExecutionRecord;
+import io.github.lnyocly.ai4j.harness.HarnessColdArchiveService;
 import io.github.lnyocly.ai4j.harness.HarnessCommandGateway;
 import io.github.lnyocly.ai4j.harness.HarnessConflictException;
 import io.github.lnyocly.ai4j.harness.HarnessControlPlaneProtocol;
+import io.github.lnyocly.ai4j.harness.HarnessDistillationService;
 import io.github.lnyocly.ai4j.harness.HarnessValidationException;
+import io.github.lnyocly.ai4j.harness.JdbcHarnessWatermarkStore;
 import io.github.lnyocly.ai4j.harness.LeaseHeartbeatResult;
 import io.github.lnyocly.ai4j.harness.SupervisoryAgenda;
 import io.github.lnyocly.ai4j.harness.TaskRecord;
@@ -53,6 +56,7 @@ public class HarnessCenterController {
     private final HarnessCenterNodeAndAuthHandler nodeAndAuthHandler;
     private final HarnessCenterGovernanceHandler governanceHandler;
     private final HarnessCenterEdgeHandler edgeHandler;
+    private final HarnessCenterArchiveHandler archiveHandler;
 
     public HarnessCenterController(HarnessCommandGateway gateway,
                                    FleetCenterService fleetCenter,
@@ -64,12 +68,32 @@ public class HarnessCenterController {
                                    List<DirectoryResolver> directoryResolvers,
                                    ExtensionRegistry extensionRegistry,
                                    HarnessTenantWakePublisher wakePublisher) {
+        this(gateway, fleetCenter, properties, sseHub, nodeOnboardingStore, authorizer,
+                identityProviders, directoryResolvers, extensionRegistry, wakePublisher,
+                null, null, null);
+    }
+
+    public HarnessCenterController(HarnessCommandGateway gateway,
+                                   FleetCenterService fleetCenter,
+                                   AiHarnessProperties properties,
+                                   HarnessCenterSseHub sseHub,
+                                   JdbcNodeOnboardingStore nodeOnboardingStore,
+                                   HarnessAuthorizer authorizer,
+                                   List<IdentityProvider> identityProviders,
+                                   List<DirectoryResolver> directoryResolvers,
+                                   ExtensionRegistry extensionRegistry,
+                                   HarnessTenantWakePublisher wakePublisher,
+                                   JdbcHarnessWatermarkStore watermarkStore,
+                                   HarnessDistillationService distillationService,
+                                   HarnessColdArchiveService coldArchiveService) {
         HarnessCenterSupport support = new HarnessCenterSupport(
                 gateway, fleetCenter, properties, sseHub, nodeOnboardingStore,
                 authorizer, identityProviders, directoryResolvers, extensionRegistry, wakePublisher);
         this.nodeAndAuthHandler = new HarnessCenterNodeAndAuthHandler(support);
         this.governanceHandler = new HarnessCenterGovernanceHandler(support);
         this.edgeHandler = new HarnessCenterEdgeHandler(support);
+        this.archiveHandler = new HarnessCenterArchiveHandler(
+                support, watermarkStore, distillationService, coldArchiveService);
     }
 
     // ---- Auth & Directory Discovery ----
@@ -115,8 +139,10 @@ public class HarnessCenterController {
             @RequestParam(value = "scope", required = false) String scope,
             @RequestParam(value = "status", required = false) String status,
             @RequestParam(value = "cursor", required = false) String cursor,
-            @RequestParam(value = "limit", required = false) Integer limit) {
-        return governanceHandler.listWorks(authorization, tenantHeader, tenantParam, scope, status, cursor, limit);
+            @RequestParam(value = "limit", required = false) Integer limit,
+            @RequestParam(value = "includeArchived", required = false, defaultValue = "false") boolean includeArchived) {
+        return governanceHandler.listWorks(authorization, tenantHeader, tenantParam,
+                scope, status, cursor, limit, includeArchived);
     }
 
     @GetMapping("${ai4j.harness.web.base-path:/api/harness}/tasks")
@@ -127,8 +153,10 @@ public class HarnessCenterController {
             @RequestParam(value = "scope", required = false) String scope,
             @RequestParam(value = "status", required = false) String status,
             @RequestParam(value = "cursor", required = false) String cursor,
-            @RequestParam(value = "limit", required = false) Integer limit) {
-        return governanceHandler.listTasks(authorization, tenantHeader, tenantParam, scope, status, cursor, limit);
+            @RequestParam(value = "limit", required = false) Integer limit,
+            @RequestParam(value = "includeArchived", required = false, defaultValue = "false") boolean includeArchived) {
+        return governanceHandler.listTasks(authorization, tenantHeader, tenantParam,
+                scope, status, cursor, limit, includeArchived);
     }
 
     @GetMapping("${ai4j.harness.web.base-path:/api/harness}/executions")
@@ -139,8 +167,10 @@ public class HarnessCenterController {
             @RequestParam(value = "scope", required = false) String scope,
             @RequestParam(value = "status", required = false) String status,
             @RequestParam(value = "cursor", required = false) String cursor,
-            @RequestParam(value = "limit", required = false) Integer limit) {
-        return governanceHandler.listExecutions(authorization, tenantHeader, tenantParam, scope, status, cursor, limit);
+            @RequestParam(value = "limit", required = false) Integer limit,
+            @RequestParam(value = "includeArchived", required = false, defaultValue = "false") boolean includeArchived) {
+        return governanceHandler.listExecutions(authorization, tenantHeader, tenantParam,
+                scope, status, cursor, limit, includeArchived);
     }
 
     @GetMapping("${ai4j.harness.web.base-path:/api/harness}/agenda")
@@ -330,6 +360,44 @@ public class HarnessCenterController {
             @PathVariable("taskId") final String taskId,
             @RequestBody Map<String, Object> body) {
         return governanceHandler.completeTask(authorization, idemHeader, tenantHeader, taskId, body);
+    }
+
+    // ---- Watermark Knowledge Distillation & Cold Archival (TENANT_ADMIN / WORK_OWNER only) ----
+
+    @PostMapping({"/api/v1/harness/distill", "${ai4j.harness.web.base-path:/api/harness}/distill"})
+    public ResponseEntity<Map<String, Object>> distill(
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            @RequestHeader(value = HarnessControlPlaneProtocol.HEADER_IDEMPOTENCY_KEY, required = false) String idemHeader,
+            @RequestHeader(value = HarnessControlPlaneProtocol.HEADER_TENANT_ID, required = false) String tenantHeader,
+            @RequestBody(required = false) Map<String, Object> body) {
+        return archiveHandler.distill(authorization, idemHeader, tenantHeader, body);
+    }
+
+    @PostMapping({"/api/v1/harness/archive", "${ai4j.harness.web.base-path:/api/harness}/archive"})
+    public ResponseEntity<Map<String, Object>> archive(
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            @RequestHeader(value = HarnessControlPlaneProtocol.HEADER_IDEMPOTENCY_KEY, required = false) String idemHeader,
+            @RequestHeader(value = HarnessControlPlaneProtocol.HEADER_TENANT_ID, required = false) String tenantHeader,
+            @RequestBody(required = false) Map<String, Object> body) {
+        return archiveHandler.archive(authorization, idemHeader, tenantHeader, body);
+    }
+
+    @PostMapping({"/api/v1/harness/archive/restore", "${ai4j.harness.web.base-path:/api/harness}/archive/restore"})
+    public ResponseEntity<Map<String, Object>> restoreArchive(
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            @RequestHeader(value = HarnessControlPlaneProtocol.HEADER_IDEMPOTENCY_KEY, required = false) String idemHeader,
+            @RequestHeader(value = HarnessControlPlaneProtocol.HEADER_TENANT_ID, required = false) String tenantHeader,
+            @RequestBody Map<String, Object> body) {
+        return archiveHandler.restore(authorization, idemHeader, tenantHeader, body);
+    }
+
+    @GetMapping({"/api/v1/harness/archives", "${ai4j.harness.web.base-path:/api/harness}/archives"})
+    public Map<String, Object> listArchives(
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            @RequestHeader(value = HarnessControlPlaneProtocol.HEADER_TENANT_ID, required = false) String tenantHeader,
+            @RequestParam(value = "tenantId", required = false) String tenantParam,
+            @RequestParam(value = "state", required = false) String state) {
+        return archiveHandler.listArchives(authorization, tenantHeader, tenantParam, state);
     }
 
     // ---- Edge Scheduling Protocol ----

@@ -5,11 +5,14 @@ import io.github.lnyocly.ai4j.harness.FileHarnessConfig;
 import io.github.lnyocly.ai4j.harness.FileHarnessStore;
 import io.github.lnyocly.ai4j.harness.HarnessActor;
 import io.github.lnyocly.ai4j.harness.HarnessBlobStore;
+import io.github.lnyocly.ai4j.harness.HarnessColdArchiveService;
 import io.github.lnyocly.ai4j.harness.HarnessCommandGateway;
 import io.github.lnyocly.ai4j.harness.HarnessContract;
+import io.github.lnyocly.ai4j.harness.HarnessDistillationService;
 import io.github.lnyocly.ai4j.harness.HarnessSqlDialect;
 import io.github.lnyocly.ai4j.harness.HarnessStore;
 import io.github.lnyocly.ai4j.harness.JdbcHarnessStore;
+import io.github.lnyocly.ai4j.harness.JdbcHarnessWatermarkStore;
 import io.github.lnyocly.ai4j.harness.LocalHarnessBlobStore;
 import io.github.lnyocly.ai4j.harness.S3HarnessBlobStore;
 import io.github.lnyocly.ai4j.harness.TenantContext;
@@ -193,6 +196,52 @@ public class AiHarnessAutoConfiguration {
                     HarnessSqlDialect.detect(dataSource),
                     harnessId,
                     guarded);
+        }
+
+        @Bean
+        @ConditionalOnMissingBean(JdbcHarnessWatermarkStore.class)
+        public JdbcHarnessWatermarkStore jdbcHarnessWatermarkStore(DataSource dataSource,
+                                                                   HarnessStore harnessStore,
+                                                                   AiHarnessProperties properties) {
+            if (harnessStore instanceof JdbcHarnessStore) {
+                return new JdbcHarnessWatermarkStore((JdbcHarnessStore) harnessStore);
+            }
+            AiHarnessProperties effective = properties == null ? new AiHarnessProperties() : properties;
+            String harnessId = trimOrDefault(effective.getHarnessId(), "default");
+            String defaultTenantId = TenantContext.normalizeTenantId(
+                    trimOrDefault(effective.getDefaultTenantId(), TenantContext.DEFAULT_TENANT_ID));
+            return new JdbcHarnessWatermarkStore(
+                    dataSource,
+                    HarnessSqlDialect.detect(dataSource),
+                    harnessId,
+                    effective.isMultiTenant(),
+                    effective.isMultiTenant() ? null : defaultTenantId,
+                    effective.isAutoInitializeSchema());
+        }
+
+        @Bean
+        @ConditionalOnMissingBean(HarnessDistillationService.class)
+        public HarnessDistillationService harnessDistillationService(HarnessStore harnessStore,
+                                                                     JdbcHarnessWatermarkStore watermarkStore) {
+            if (!(harnessStore instanceof JdbcHarnessStore)) {
+                return null;
+            }
+            return new HarnessDistillationService((JdbcHarnessStore) harnessStore, watermarkStore);
+        }
+
+        @Bean
+        @ConditionalOnMissingBean(HarnessColdArchiveService.class)
+        public HarnessColdArchiveService harnessColdArchiveService(HarnessStore harnessStore,
+                                                                   JdbcHarnessWatermarkStore watermarkStore,
+                                                                   ObjectProvider<HarnessBlobStore> blobStoreProvider) {
+            if (!(harnessStore instanceof JdbcHarnessStore)) {
+                return null;
+            }
+            HarnessBlobStore blobStore = blobStoreProvider == null ? null : blobStoreProvider.getIfAvailable();
+            if (blobStore == null) {
+                return null;
+            }
+            return new HarnessColdArchiveService((JdbcHarnessStore) harnessStore, watermarkStore, blobStore, null);
         }
     }
 

@@ -1,7 +1,10 @@
 package io.github.lnyocly.ai4j;
 
 import io.github.lnyocly.ai4j.extension.ExtensionRegistry;
+import io.github.lnyocly.ai4j.harness.HarnessColdArchiveService;
 import io.github.lnyocly.ai4j.harness.HarnessCommandGateway;
+import io.github.lnyocly.ai4j.harness.HarnessDistillationService;
+import io.github.lnyocly.ai4j.harness.JdbcHarnessWatermarkStore;
 import io.github.lnyocly.ai4j.harness.auth.DirectoryResolver;
 import io.github.lnyocly.ai4j.harness.auth.HarnessAuthorizer;
 import io.github.lnyocly.ai4j.harness.auth.IdentityProvider;
@@ -53,7 +56,10 @@ public class AiHarnessWebAutoConfiguration {
             ObjectProvider<List<IdentityProvider>> identityProvidersProvider,
             ObjectProvider<List<DirectoryResolver>> directoryResolversProvider,
             ObjectProvider<ExtensionRegistry> extensionRegistryProvider,
-            ObjectProvider<HarnessTenantWakePublisher> wakePublisherProvider) {
+            ObjectProvider<HarnessTenantWakePublisher> wakePublisherProvider,
+            ObjectProvider<JdbcHarnessWatermarkStore> watermarkStoreProvider,
+            ObjectProvider<HarnessDistillationService> distillationServiceProvider,
+            ObjectProvider<HarnessColdArchiveService> coldArchiveServiceProvider) {
         return new HarnessCenterController(
                 gateway,
                 fleetCenterProvider == null ? null : fleetCenterProvider.getIfAvailable(),
@@ -64,6 +70,9 @@ public class AiHarnessWebAutoConfiguration {
                 identityProvidersProvider == null ? null : identityProvidersProvider.getIfAvailable(),
                 directoryResolversProvider == null ? null : directoryResolversProvider.getIfAvailable(),
                 extensionRegistryProvider == null ? null : extensionRegistryProvider.getIfAvailable(),
-                wakePublisherProvider == null ? null : wakePublisherProvider.getIfAvailable());
+                wakePublisherProvider == null ? null : wakePublisherProvider.getIfAvailable(),
+                watermarkStoreProvider == null ? null : watermarkStoreProvider.getIfAvailable(),
+                distillationServiceProvider == null ? null : distillationServiceProvider.getIfAvailable(),
+                coldArchiveServiceProvider == null ? null : coldArchiveServiceProvider.getIfAvailable());
     }
 }
