@@ -1,0 +1,148 @@
+---
+sidebar_position: 4
+title: do-anything (da) 跨层验收套件与 CI 门禁手册
+description: 说明 ai4j-sdk 仓库中 e2e/da/ 生产级跨层浏览器验收套件（UI + REST/SSE + 只读 db.query）、da update --check 与 da lint/run/report 工作流、${env:...} 密钥脱敏规范以及 .github/workflows/studio-ci.yml 的 desktop-da-e2e PR 必跑门禁。
+tags: [reference, testing, e2e, da, ci]
+---
+
+# `do-anything` (`da`) 跨层验收套件与 CI 门禁手册
+
+对于 `ai4j-desktop`（AI4J Studio Web / Tauri 前端）与 Harness Center 之间的交互式控制面链路，单测与静态构建无法覆盖“真实浏览器点击 → REST 写库 → SSE 增量回推 DOM → 数据库落盘一致性”的跨层契约。
+
+仓库落地了基于 [**`do-anything` (`da`)**](https://github.com/LnYo-Cly/do-anything) 的确定性、无模型跨层验收套件（`e2e/da/`），并已接入 `.github/workflows/studio-ci.yml` 的 **`desktop-da-e2e`** 作为 PR 必跑硬门禁（目标耗时 2 分钟内，单次双用例实测约 20–40 秒）。
+
+---
+
+## 1. 仓库目录结构与核心组件
+
+```text
+e2e/da/
+  README.md                               # 套件说明与运行速查
+  server/
+    center-e2e-server.mjs                 # 零 npm 依赖（Node 22.5+ node:sqlite / Bun bun:sqlite）临时 Center + SSE + SQLite 托管服务
+  cases/
+    01-center-auth-and-ledger.yaml        # 用例 1：认证发现、登录、游标分页、Fleet 视图、EasyTier 开关与 DB 核验
+    02-center-governance-and-db.yaml      # 用例 2：审批闭环、Escalation 裁决、Steer、实时 SSE 推送、节点审批与 DB/事件一致性
+scripts/
+  run-da-e2e.mjs                          # 统一验收编排器（版本检查、lint、临时库启停、da run、失败报告导出与清理）
+```
+
+### 临时托管服务（`e2e/da/server/center-e2e-server.mjs`）
+
+- 绑定 `127.0.0.1:0` 临时端口，同时托管 `ai4j-desktop/dist` 静态产物与 Harness Center HTTP / SSE 契约。
+- SQLite 采用 `PRAGMA journal_mode = DELETE`，确保外部只读 `da db.query` 能够立即观测到已提交事务。
+- 预置测试集包含：2 个 Work（`work-e2e-alpha`、`work-e2e-beta`）、103 个 Task（`task-e2e-001` `IN_REVIEW` 关联 `sub-e2e-001`、`task-e2e-002` `BLOCKED` 关联 `exec-e2e-002`、`task-e2e-003`..`task-e2e-103` `ACTIVE`）、1 个开放 Escalation（`esc-e2e-001`）、2 个 Fleet 节点（`edge-gpu-01` `ACTIVE`、`edge-canary-02` `PENDING_APPROVAL`），以及初始态为 `STOPPED` 的 EasyTier Mesh。
+
+---
+
+## 2. 两条跨层验收用例覆盖矩阵
+
+| 用例文件 | 核心验证链路（Browser UI + HTTP + SSE + `db.query`） |
+| :--- | :--- |
+| `01-center-auth-and-ledger.yaml` | 1) `http.request` 校验 `GET /api/auth/methods` 与 `POST /api/harness/auth/login`（`${env:AI4J_DA_LOGIN_USER}` / `${env:AI4J_DA_LOGIN_PASSWORD}`）；<br />2) 浏览器打开 `1440x900` 页面进入 `nav-harness-control` → `harness-nav-center`，确认登录前 `center-mesh-state` 为 `STOPPED`；<br />3) `auth-local` 登录并确认 `center-sse-badge` 到达 `SSE Live Connected`；<br />4) 校验首屏 `Loaded 100 items · Page 1`，点击 `center-ledger-load-more` 游标加载至 `Loaded 103 items · Page 2`、`End of stream` 与 `task-e2e-103`；<br />5) 切换 `center-subtab-fleet` 检查节点状态，两次切换 `center-mesh-toggle` 校验 `STOPPED` → `CONNECTED`（`10.144.144.10` + `edge-gpu-01`）→ `STOPPED`；<br />6) `db.query` 校验 `ai4j_harness_entities` 中 `TASK` 总数为 `103` |
+| `02-center-governance-and-db.yaml` | 1) UI 一键批准 `center-agenda-approve-sub-e2e-001` → 校验 UI 状态 `DONE` + HTTP `GET /tasks?status=DONE` + `db.query`（`TASK=DONE`、`CONSENT=APPROVED`）；<br />2) UI 提交 Escalation 裁决（`esc-e2e-001`）→ 校验 `Awaiting 0` / `Follow-Up 1` + `db.query`（`ESCALATION=ANSWERED` 且 `task-e2e-002` 解阻为 `ACTIVE`）；<br />3) UI 对 `exec-e2e-002` 发送 Steer 指令 → `db.query` 校验 `STEER` 落库为 `PENDING`；<br />4) 外部 `http.request` `POST /api/harness/tasks`（带 `Idempotency-Key`）创建 `task-e2e-sse-live` → **不刷新页面**直接断言 DOM 经 SSE 实时出现该任务，并校验 `ai4j_harness_events` 已记录全部 4 类事件（`task.completed`、`escalation.answered`、`steer.injected`、`task.created`）；<br />5) 切至 Fleet 页审批 `edge-canary-02` → 断言 UI 变为 `ACTIVE` 且 `ai4j_harness_nodes` 状态落库为 `ACTIVE` |
+
+---
+
+## 3. 本地运行手册
+
+### 3.1 前置检查（强制执行 `da update --check`）
+
+在编写或执行 `da` 验收前，先确认本机已安装 `da` 并检查版本更新（`scripts/run-da-e2e.mjs` 也会在启动阶段自动打印）：
+
+```bash
+da --version
+da update --check
+# 若提示存在新版本，可按需执行：
+# da update
+```
+
+### 3.2 一键运行完整套件（推荐：`scripts/run-da-e2e.mjs`）
+
+```bash
+# 1. 全量运行（自动构建 ai4j-desktop、拉起临时 Center + SQLite、执行 da lint + da run 并自动清理临时目录）
+node scripts/run-da-e2e.mjs
+
+# 2. 已构建过 ai4j-desktop/dist 时跳过前端构建，并执行 2 轮独立隔离复跑验证确定性
+node scripts/run-da-e2e.mjs --skip-build --repeat 2
+
+# 3. 失败时导出离线 HTML 报告与失败现场包（仅退出码非 0 时落盘，不污染仓库目录）
+node scripts/run-da-e2e.mjs --skip-build --failure-artifact-dir /tmp/ai4j-da-failures
+```
+
+`scripts/run-da-e2e.mjs` 支持的全部参数与环境变量：
+
+| 参数 / 环境变量 | 说明 |
+| :--- | :--- |
+| `--skip-build` | 复用已有 `ai4j-desktop/dist/index.html`（缺失时报错退出） |
+| `--cases <path>` | 覆盖用例目录或单文件路径（默认 `e2e/da/cases`） |
+| `--repeat <N>` | 本地模式下每轮重建全新临时 SQLite 与随机端口服务（`iter-1..iter-N`）；外部目标模式下直接透传 `--repeat N` 给 `da run` |
+| `--failure-artifact-dir <dir>` | 仅在运行失败时调用 `da report <recordDir> -o <dir>/report.html` 并复制 `evidence/` 与 `failures/` |
+| `AI4J_DA_CENTER_URL` + `AI4J_DA_DB_URL` | **对接真实运行中的 Harness Center 与数据库**（两者需同时设置，跳过本地静态构建与内置临时服务） |
+| `AI4J_DA_TENANT_ID` | 目标租户 ID（默认 `tenant-e2e`，通过 `--var tenant_id=...` 传入） |
+| `AI4J_DA_LOGIN_USER` / `AI4J_DA_LOGIN_PASSWORD` | 登录凭据环境变量（默认自动生成临时随机密码 `e2e-pw-<16-hex>`） |
+| `AI4J_DA_BIN` / `AI4J_BUN_BIN` | 显式覆盖 `da` 或 `bun` 可执行文件路径 |
+
+### 3.3 直接调用 `da lint` / `da run` / `da report`
+
+当你需要针对已启动的外部 Center 手动单步排障时，可直接执行底层命令：
+
+```bash
+export AI4J_DA_LOGIN_USER="e2e-operator"
+export AI4J_DA_LOGIN_PASSWORD="replace-with-test-password"
+
+# 1. 静态语法与变量契约校验
+da lint e2e/da/cases \
+  --var base=http://127.0.0.1:8080 \
+  --var db_url=sqlite:/tmp/center-e2e.db \
+  --var tenant_id=tenant-e2e
+
+# 2. 执行用例并记录步骤截图与定位框证据（全部输出到系统临时目录，绝不落入仓库根目录）
+da run e2e/da/cases \
+  --output json \
+  --record /tmp/ai4j-da-evidence \
+  --bundle-dir /tmp/ai4j-da-bundles \
+  --trace-steps \
+  --var base=http://127.0.0.1:8080 \
+  --var db_url=sqlite:/tmp/center-e2e.db \
+  --var tenant_id=tenant-e2e
+
+# 3. 生成可离线审阅的 HTML 报告（也可直接在 AI4J Studio 右侧 Dock 的「预览」Tab 打开）
+da report /tmp/ai4j-da-evidence -o /tmp/ai4j-da-report.html
+```
+
+---
+
+## 4. 密钥脱敏与仓库卫生规范
+
+1. **严禁在 YAML 或 `--var` 中硬编码密钥**：密码、Token 等敏感信息必须仅通过子进程环境变量传入，并在 YAML 中写作 `${env:AI4J_DA_LOGIN_USER}`、`${env:AI4J_DA_LOGIN_PASSWORD}`，由 `da` 在 stdout、JSON 输出、失败包与 HTML 报告中统一脱敏。
+2. **严禁将 `.da/`、录制证据与 HTML 报告提交入库**：`scripts/run-da-e2e.mjs` 默认将临时数据库、录制 `evidence/` 与 `bundles/` 放入 `os.tmpdir()/ai4j-da-e2e-*`，并在 `finally` 中自动终止子进程和清理临时目录。
+3. **严格唯一 Locator**：所有用例优先使用稳定 `data-testid` 与语义定位器，不依赖脆弱的坐标点击（`at:`）或深层样式选择器。
+
+---
+
+## 5. GitHub Actions CI 门禁（`.github/workflows/studio-ci.yml`）
+
+`studio-ci.yml` 中的 **`desktop-da-e2e`** 作业在 `push`、`pull_request`（`dev` / `main`）及 `workflow_dispatch` 上触发：
+
+- **路径触发条件（`detect-changes`）**：当变更命中以下任一路径时自动激活 `da_e2e=true`：
+  - `ai4j-desktop/**`
+  - `e2e/da/**`
+  - `scripts/run-da-e2e.mjs`
+  - `.github/workflows/studio-ci.yml`
+- **确定性环境与校验流程**：
+  1. 运行在 `ubuntu-latest`，作业超时上限 `timeout-minutes: 10`；
+  2. 固定并缓存 `DA_VERSION: v0.2.2`（`x86_64-unknown-linux-musl`），下载 Release 压缩包及 `SHA256SUMS` 并强制通过 `sha256sum -c --ignore-missing SHA256SUMS` 校验后安装至 `~/.local/bin/da`；
+  3. 打印 `da --version` 与 `da update --check || true`；
+  4. 自动检测/安装 Headless Chrome/Chromium 并导出 `DA_CHROME`；
+  5. 在 `ai4j-desktop/` 执行 `bun install && bun run build`；
+  6. 执行 `node scripts/run-da-e2e.mjs --skip-build --failure-artifact-dir "${{ runner.temp }}/da-e2e-failures"`；
+  7. 仅当失败（`if: failure()`）时上传 artifact `desktop-da-e2e-failures`（保留 7 天），包含失败现场包与离线 HTML 报告，便于维护者下载排查。
+
+---
+
+## 6. 继续阅读
+
+- 查看 Studio 分布式控制面交互与页面 `data-testid` 对应模块：[AI4J Studio 分布式控制面运维手册](/docs/products/coding-agent/studio-distributed-ops)
+- 查看生产上线全栈检查清单：[生产检查清单](/docs/production/production-checklist)
+- 查看安全红线与零凭证中心约束：[安全总览](/docs/production/security)

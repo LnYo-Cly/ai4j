@@ -121,4 +121,5 @@ FlowGram starter 默认更偏 demo / 内网集成姿态。正式上线前必须�
 - [ ] Trace、日志、task report、session store 做敏感信息处理。
 - [ ] Coding Agent 的文件、shell、patch、进程工具有审批边界。
 - [ ] FlowGram task API 有鉴权或网关保护。
+- [ ] Harness Center 生产 PostgreSQL 使用 `NOSUPERUSER NOBYPASSRLS` 角色、13 表全部启用 `FORCE ROW LEVEL SECURITY`、严守 Zero-Credential Center 红线，跨租户协同仅通过显式白名单 `ai4j-a2a` 桥接（详见 [Harness Center PostgreSQL 强多租户架构与部署指南](/docs/agent/harness-center-postgresql-deployment) 与 [同中心 PeerInbox 与跨租户 A2A 安全桥接指南](/docs/agent/harness-peer-inbox-and-a2a-bridge)）。
 - [ ] 所有外部 provider、MCP server、向量库都有超时和失败处理。

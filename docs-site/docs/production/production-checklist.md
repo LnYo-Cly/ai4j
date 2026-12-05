@@ -86,10 +86,12 @@ tags: [reference]
 
 | 改动范围 | 建议命令 |
 | --- | --- |
-| docs-site | `npm run build` |
+| docs-site | `cd docs-site && npm run check:docs && npm run typecheck && npm run build` |
 | Core SDK | `mvn -pl ai4j -DskipTests=false test` |
 | Agent | `mvn -pl ai4j-agent -DskipTests=false test` |
+| Harness Center & 插件 | `mvn -pl ai4j-harness,ai4j-plugin-auth-local,ai4j-plugin-auth-satoken,ai4j-plugin-auth-oidc,ai4j-plugin-auth-directory,ai4j-plugin-easytier -am -DskipTests=false test` |
 | Coding Agent / CLI | `mvn -pl ai4j-coding -DskipTests=false test`、`mvn -pl ai4j-cli -DskipTests=false test` |
+| AI4J Studio 跨层 UI 验收 | `node scripts/run-da-e2e.mjs --skip-build`（详见 [`do-anything` (`da`) 跨层验收套件与 CI 门禁手册](/docs/production/da-cross-layer-e2e-acceptance)） |
 | Spring Boot starter | `mvn -pl ai4j-spring-boot-starter -DskipTests=false test` |
 | FlowGram starter | `mvn -pl ai4j-flowgram-spring-boot-starter -DskipTests=false test` |
 
