@@ -1,7 +1,9 @@
 import { For, Show, createMemo } from "solid-js"
 import type {
   HarnessAcpPresetItem,
+  HarnessAgentActivityItem,
   HarnessDetectedCliItem,
+  HarnessInboundA2aStatus,
   HarnessRuntimeInstanceItem,
 } from "../client/harnessTypes.js"
 import type { ResolvedTheme } from "../theme/themes.js"
@@ -12,6 +14,8 @@ export interface HarnessRuntimesTabProps {
   runtimes: HarnessRuntimeInstanceItem[]
   acpPresets: HarnessAcpPresetItem[]
   detectedInstallations: HarnessDetectedCliItem[]
+  a2aServer?: HarnessInboundA2aStatus | null
+  activities?: HarnessAgentActivityItem[]
   selectedIdx: number
 }
 
@@ -47,6 +51,25 @@ export function HarnessRuntimesTab(props: HarnessRuntimesTabProps) {
 
   return (
     <box flexDirection="column" flexGrow={1}>
+      <box flexDirection="row" gap={1} marginBottom={0}>
+        <text fg={props.theme.accent}>
+          <b>Inbound A2A 1.0:</b>
+        </text>
+        <text fg={props.a2aServer?.running ? props.theme.success : props.theme.textDim}>
+          [{props.a2aServer?.running ? "RUNNING" : "STOPPED"}]
+        </text>
+        <Show
+          when={props.a2aServer?.running}
+          fallback={<text fg={props.theme.textDim}>[i] Start · /a2a server start · /a2a add &lt;name&gt; &lt;url&gt;</text>}
+        >
+          <text fg={props.theme.info}>
+            {(props.a2aServer?.agentCardUrl || props.a2aServer?.baseUrl || "").slice(0, 64)}
+          </text>
+          <text fg={props.theme.textDim}>
+            auth:{props.a2aServer?.authMode || "none"} req:{props.a2aServer?.requestCount ?? 0} [i] Stop
+          </text>
+        </Show>
+      </box>
       <Show when={enrichedPresets().length > 0}>
         <text fg={props.theme.info}>
           <b>
@@ -151,16 +174,42 @@ export function HarnessRuntimesTab(props: HarnessRuntimesTabProps) {
                 >
                   [{(rt.health || "unknown").toUpperCase().padEnd(7)}]
                 </text>
-                <text fg={props.theme.accent}>[{rt.runtimeType}]</text>
+                <text fg={props.theme.accent}>[{rt.protocol || rt.runtimeType}]</text>
                 <Show when={ver}>
                   <text fg={props.theme.primary}>v{ver}</text>
                 </Show>
+                <Show when={(rt.skills?.length ?? 0) > 0}>
+                  <text fg={props.theme.info}>{rt.skills!.length}sk</text>
+                </Show>
                 <text fg={props.theme.textDim}>
-                  runs:{rt.totalRuns ?? 0} · {(rt.probeMessage || "").slice(0, 34)}
+                  runs:{rt.totalRuns ?? 0} · {(rt.probeMessage || "").slice(0, 32)}
                 </text>
               </box>
             )
           }}
+        </For>
+      </Show>
+
+      <Show when={(props.activities ?? []).length > 0}>
+        <text fg={props.theme.info} marginTop={1}>
+          <b>Recent SubAgent / Team / Worker Runs ({(props.activities ?? []).length})</b>
+        </text>
+        <For each={(props.activities ?? []).slice(0, 5)}>
+          {(act) => (
+            <box flexDirection="row" gap={1} paddingLeft={1}>
+              <text fg={act.category === "team" ? props.theme.accent : act.category === "subagent" ? props.theme.info : props.theme.primary}>
+                [{act.category.toUpperCase().slice(0, 4)}]
+              </text>
+              <text fg={act.status === "completed" ? props.theme.success : act.status === "running" ? props.theme.warning : props.theme.error}>
+                [{act.status}]
+              </text>
+              <text fg={props.theme.text}>{act.label.slice(0, 28)}</text>
+              <text fg={props.theme.textDim}>
+                {act.runtimeType ? `${act.runtimeType} · ` : ""}
+                {typeof act.durationMs === "number" ? `${Math.round(act.durationMs)}ms` : ""}
+              </text>
+            </box>
+          )}
         </For>
       </Show>
     </box>

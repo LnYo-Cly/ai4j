@@ -27,6 +27,7 @@ export interface HarnessModalProps {
   onProbeNode?: (nodeId: string) => Promise<void>
   onProbeRuntime?: (runtimeId: string) => Promise<void>
   onDetectRuntimes?: () => Promise<void>
+  onToggleInboundA2a?: (running: boolean) => Promise<void>
   decisionsClient?: DecisionsApiClient | null
   onOpenCenterDualPane?: () => void
   onEnterHarnessMode?: () => void
@@ -302,13 +303,11 @@ export function HarnessModal(props: HarnessModalProps) {
       }
     } else if (tab() === "runtimes" && key.name === "d" && props.onDetectRuntimes) {
       setStatusMsg("Detecting local ACP agent CLIs & versions...")
-      void props
-        .onDetectRuntimes()
-        .then(() => {
-          setStatusMsg("Updated local ACP agent CLI detection")
-          refresh()
-        })
-        .catch((err) => setStatusMsg(`Error: ${err instanceof Error ? err.message : String(err)}`))
+      void props.onDetectRuntimes().then(() => { setStatusMsg("Updated local ACP agent CLI detection"); refresh() }).catch((err) => setStatusMsg(`Error: ${err instanceof Error ? err.message : String(err)}`))
+    } else if (tab() === "runtimes" && key.name === "i" && props.onToggleInboundA2a) {
+      const running = Boolean(props.overview?.a2aServer?.running)
+      setStatusMsg(running ? "Stopping inbound A2A 1.0 server..." : "Starting inbound A2A 1.0 server...")
+      void props.onToggleInboundA2a(running).then(() => { setStatusMsg(running ? "Inbound A2A server stopped" : "Inbound A2A server started"); refresh() }).catch((err) => setStatusMsg(`Error: ${err instanceof Error ? err.message : String(err)}`))
     }
   })
 
@@ -642,6 +641,8 @@ export function HarnessModal(props: HarnessModalProps) {
               runtimes={runtimes()}
               acpPresets={props.overview?.acpPresets ?? []}
               detectedInstallations={props.overview?.detectedInstallations ?? []}
+              a2aServer={props.overview?.a2aServer ?? null}
+              activities={agents()?.activities ?? []}
               selectedIdx={selectedIdx()}
             />
           </Show>

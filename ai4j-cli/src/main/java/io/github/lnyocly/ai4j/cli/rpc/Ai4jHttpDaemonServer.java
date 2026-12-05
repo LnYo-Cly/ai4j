@@ -1213,6 +1213,9 @@ public class Ai4jHttpDaemonServer implements Closeable {
             writeJsonResponse(out, 200, "OK", service.handleRequest("harness.runtime.list", params), origin);
             return;
         }
+        if ("GET".equals(method) && ("/a2a/server/status".equals(path) || "/harness/a2a/server/status".equals(path))) { writeJsonResponse(out, 200, "OK", service.handleRequest("a2a.server.status", null), origin); return; }
+        if ("POST".equals(method) && ("/a2a/server/start".equals(path) || "/harness/a2a/server/start".equals(path))) { writeJsonResponse(out, 200, "OK", service.handleRequest("a2a.server.start", body), origin); return; }
+        if ("POST".equals(method) && ("/a2a/server/stop".equals(path) || "/harness/a2a/server/stop".equals(path))) { writeJsonResponse(out, 200, "OK", service.handleRequest("a2a.server.stop", body), origin); return; }
         if ("GET".equals(method) && "/harness/ambient/status".equals(path)) {
             writeJsonResponse(out, 200, "OK", service.handleRequest("harness.ambient.status", null), origin);
             return;
@@ -1858,10 +1861,8 @@ public class Ai4jHttpDaemonServer implements Closeable {
                 || path.startsWith("/memory/")
                 || "/plugins".equals(path)
                 || path.startsWith("/plugins/")
-                || "/a2ui".equals(path)
-                || path.startsWith("/a2ui/")
-                || "/harness".equals(path)
-                || path.startsWith("/harness/")
+                || "/a2ui".equals(path) || path.startsWith("/a2ui/") || "/a2a".equals(path) || path.startsWith("/a2a/")
+                || "/harness".equals(path) || path.startsWith("/harness/")
                 || "/fleet".equals(path) || path.startsWith("/fleet/") || "/mesh".equals(path) || path.startsWith("/mesh/")
                 || "/remote".equals(path) || path.startsWith("/remote/") || "/doctor".equals(path) || path.startsWith("/doctor/")
                 || path.startsWith("/github/") || path.startsWith("/channels/");

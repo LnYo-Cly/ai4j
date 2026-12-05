@@ -1,6 +1,6 @@
-import type { HarnessAcpPresetItem, HarnessDetectedCliItem, HarnessRuntimeInstanceItem } from "./harnessTypes.js"
+import type { HarnessAcpPresetItem, HarnessAgentActivityItem, HarnessDetectedCliItem, HarnessInboundA2aStatus, HarnessRuntimeInstanceItem } from "./harnessTypes.js"
 import type { TeamBoardSnapshot, TeamBoardTaskItem } from "../lib/todoHelpers.js"
-export type { HarnessAcpPresetItem, HarnessDetectedCliItem, HarnessRuntimeInstanceItem, TeamBoardSnapshot, TeamBoardTaskItem }
+export type { HarnessAcpPresetItem, HarnessAgentActivityItem, HarnessDetectedCliItem, HarnessInboundA2aStatus, HarnessRuntimeInstanceItem, TeamBoardSnapshot, TeamBoardTaskItem }
 
 export interface ProviderPreset {
   provider: string
@@ -246,9 +246,8 @@ export interface HarnessOverviewPayload {
       durationMs?: number
     }>
   }
-  runtimes?: HarnessRuntimeInstanceItem[]
-  acpPresets?: HarnessAcpPresetItem[]
-  detectedInstallations?: HarnessDetectedCliItem[]
+  runtimes?: HarnessRuntimeInstanceItem[]; acpPresets?: HarnessAcpPresetItem[]
+  detectedInstallations?: HarnessDetectedCliItem[]; a2aServer?: HarnessInboundA2aStatus
 }
 
 export interface TrajectoryEntryItem {

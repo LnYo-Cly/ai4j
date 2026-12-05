@@ -1,6 +1,7 @@
 package io.github.lnyocly.ai4j.cli;
 
 import io.github.lnyocly.ai4j.cli.acp.AcpCommand;
+import io.github.lnyocly.ai4j.cli.command.A2aCommand;
 import io.github.lnyocly.ai4j.cli.command.AgentBlueprintRunCommand;
 import io.github.lnyocly.ai4j.cli.command.CliExtensionCommand;
 import io.github.lnyocly.ai4j.cli.command.CliPluginCommand;
@@ -91,6 +92,10 @@ public class Ai4jCli {
                 closeQuietly(terminal);
                 return acpCommand.run(arguments.subList(1, arguments.size()), in, out, err);
             }
+            if ("a2a".equalsIgnoreCase(first)) {
+                return new A2aCommand(agentFactory, env, properties, currentDirectory)
+                        .run(arguments.subList(1, arguments.size()), terminal);
+            }
             if ("rpc".equalsIgnoreCase(first)) {
                 closeQuietly(terminal);
                 return rpcCommand.run(arguments.subList(1, arguments.size()), in, out, err);
@@ -148,6 +153,7 @@ public class Ai4jCli {
         terminal.println("  ai4j-cli run <agent.yaml> --input <task> [options]");
         terminal.println("  ai4j-cli tui --model <model> [options]");
         terminal.println("  ai4j-cli acp --model <model> [options]");
+        terminal.println("  ai4j-cli a2a <discover|send|serve> [options]");
         terminal.println("  ai4j-cli rpc [--workspace <dir>] [options]");
         terminal.println("  ai4j-cli serve [--host 127.0.0.1] [--port 0] [--open] [--web-dir <dir>] [options]");
         terminal.println("  ai4j-cli kb-mcp [--url <daemonUrl>] [--token-env <ENV>] [--session-id <sid>]");

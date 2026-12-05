@@ -195,7 +195,8 @@ public class HarnessFullCapabilityTest {
             Assert.assertTrue(out.contains("step-1"));
             Assert.assertTrue(out.contains("step-2-done"));
             Assert.assertTrue(String.valueOf(activity.get("liveOutput")).contains("step-2-done"));
-            Assert.assertEquals(1, hits.get());
+            // A2A 1.0 discovery probes /.well-known/agent-card.json before falling back to legacy tasks/sendSubscribe
+            Assert.assertTrue(hits.get() >= 1);
         } finally {
             server.close();
             orchestrator.shutdown();
