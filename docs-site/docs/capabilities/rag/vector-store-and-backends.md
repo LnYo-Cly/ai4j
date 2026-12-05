@@ -133,7 +133,8 @@ Redis 是 **opt-in 后端**：需要 Redis Stack（含 RediSearch 模块）；Je
 - `dataset`
 - `vector`
 - `topK`，默认 `10`
-- `filter`
+- `filter`（经典 `Map<String, Object>` 等值/集合过滤）
+- `filterExpression`（结构化 `FilterExpression` AST 过滤表达式）
 - `includeMetadata`，默认 `true`
 - `includeVector`，默认 `false`
 
@@ -228,7 +229,46 @@ InMemoryVectorStore restored = InMemoryVectorStore.loadFromFile(Paths.get("vecto
 
 另外，工厂层所有后端现在都有对称 getter：`getPineconeVectorStore()` / `getQdrantVectorStore()` / `getMilvusVectorStore()` / `getPgVectorStore()` / `getRedisVectorStore()` / `getElasticsearchVectorStore()` / `getChromaVectorStore()` / `getInMemoryVectorStore()`。
 
-## 6. `VectorStore` 和 `DenseRetriever` 的关系是什么
+## 6. 结构化过滤（`FilterExpression`）与父块复用存储
+
+### 6.1 `FilterExpression` AST 与 8 后端 Fail-Closed 过滤
+
+简单的 `Map<String, Object>` 等值过滤覆盖不了企业级多角色 ACL（如 `allowedRoles` 数组交集）、文档生效期范围（`range`）与复合布尔逻辑。AI4J 在 `vector.store` 层提供了后端无关的 `FilterExpression` AST 与统一求值器 `FilterEvaluator`：
+
+- **完整表达式原语**：`eq` / `ne` / `in` / `containsAny` / `gt` / `gte` / `lt` / `lte` / `range` / `and` / `or` / `not`
+- **全 8 后端一致语义**：覆盖 `InMemory`、`PgVector`、`Elasticsearch`、`Qdrant`、`Milvus`、`Redis`、`Pinecone`、`Chroma` 全部 8 个 `VectorStore` 实现
+- **下推 + 过采样 + Fail-Closed 二次校验**：各后端优先将支持的条件直接下推到原生过滤 DSL；遇到当前后端无法原生完整表达的子句（如特定数组交集或嵌套否定）时，自动按安全系数扩大候选召回（oversampling），再由 `FilterEvaluator` 做 **fail-closed（闭式兜底）** 后置过滤——任何缺失字段、类型不兼容或无法判定的表达式一律拒放，杜绝多租户或权限条件因后端语法差异而静默放行
+- **100% 向后兼容 `Map<String, Object>`**：历史 `filter` 字段完全保留，所有后端内部统一通过 `FilterExpression.combine(filterExpression, filter)` 将两者以 `AND` 语义合并
+
+```java
+FilterExpression aclFilter = FilterExpression.and(
+        FilterExpression.eq("tenantId", "acme"),
+        FilterExpression.containsAny("allowedRoles", Arrays.asList("finance", "admin")),
+        FilterExpression.range("effectiveDate", "2025-01-01", "2026-12-31"),
+        FilterExpression.not(FilterExpression.eq("status", "ARCHIVED"))
+);
+
+VectorSearchRequest req = VectorSearchRequest.builder()
+        .dataset("enterprise-kb")
+        .vector(queryVector)
+        .topK(8)
+        .filterExpression(aclFilter)
+        .build();
+```
+
+### 6.2 零额外数据库复用 `VectorStore` 存储父块：`VectorStoreDocumentChunkStore`
+
+在父子块（Parent-Child）检索中，如果不想为了存父块再单独运维一套关系库或 Redis，可以直接用 `VectorStoreDocumentChunkStore` 复用现有 `VectorStore`：
+
+```java
+DocumentChunkStore chunkStore = new VectorStoreDocumentChunkStore(vectorStore);
+```
+
+- 在 Spring Boot Starter 中只需配置 `ai.rag.storage.parent-store-mode=vector-store` 即可自动装配，**零额外数据库依赖**
+- 内部使用轻量级哨兵向量（默认 1 维单位向量，可按需配置 `sentinelDimension`）写入独立后缀的伴生数据集（默认 `<dataset>__chunks`），与正常稠密检索向量彻底隔离、互不污染
+- 支持父块写入、按 ID 批量读取与按文档级联删除，并在后端缺少 `metadataFilter` / `metadataLookup` 能力时自动优雅回退到客户端过滤或按 ID 删除
+
+## 7. `VectorStore` 和 `DenseRetriever` 的关系是什么
 
 `DenseRetriever` 并不会直接关心你后面是哪种向量库。
 它只做两件事：
@@ -245,7 +285,7 @@ InMemoryVectorStore restored = InMemoryVectorStore.loadFromFile(Paths.get("vecto
 这就是它真正的抽象价值。
 不是为了“把 4 个 SDK 名字收进一个列表”，而是为了把检索链的上下游断开。
 
-## 7. 为什么这一层仍然不能替你隐藏所有后端现实
+## 8. 为什么这一层仍然不能替你隐藏所有后端现实
 
 虽然 `VectorStore` 已经做了统一抽象，但下面这些东西，AI4J 当前并没有帮你完全抹平：
 
@@ -260,17 +300,17 @@ InMemoryVectorStore restored = InMemoryVectorStore.loadFromFile(Paths.get("vecto
 
 **主链调用方式统一，但存储现实仍然存在。**
 
-## 8. 当前实现最容易踩的 5 个点
+## 9. 当前实现最容易踩的 5 个点
 
-### 8.1 把 `dataset` 当标签用
+### 9.1 把 `dataset` 当标签用
 
 在当前实现里，它是写入、检索、删除的边界，不是随手可空的 metadata。
 
-### 8.2 忽略 `capabilities()` 差异
+### 9.2 忽略 `capabilities()` 差异
 
 尤其 `returnStoredVector` / `metadataLookup`，并不是所有后端都支持。
 
-### 8.3 只从产品名选后端
+### 9.3 只从产品名选后端
 
 你真正该看的是：
 
@@ -278,15 +318,15 @@ InMemoryVectorStore restored = InMemoryVectorStore.loadFromFile(Paths.get("vecto
 - 你要不要借 PostgreSQL 现有基础设施
 - 你需不需要取回存量向量
 
-### 8.4 让上层直接依赖具体后端语义
+### 9.4 让上层直接依赖具体后端语义
 
 一旦这样写，`VectorStore` 这层抽象就被绕空了。
 
-### 8.5 以为统一接口会自动解决维度与 schema 治理
+### 9.5 以为统一接口会自动解决维度与 schema 治理
 
 当前它只统一调用，不替你做数据治理。
 
-## 9. 从当前源码看，最稳的使用建议
+## 10. 从当前源码看，最稳的使用建议
 
 在 AI4J 当前架构里，一个很稳的策略是：
 
@@ -297,18 +337,19 @@ InMemoryVectorStore restored = InMemoryVectorStore.loadFromFile(Paths.get("vecto
 
 这样你既能吃到统一接口的好处，又不会被“假等价”误导。
 
-## 10. 这页最该记住的结论
+## 11. 这页最该记住的结论
 
 AI4J 当前的向量存储层，本质上是：
 
 - 用 `VectorStore` 统一 upsert / search / delete / exists
 - 用 `dataset` 统一知识边界
-- 用 `VectorStoreCapabilities` 显式暴露后端差异
+- 用 `FilterExpression` + fail-closed `FilterEvaluator` 在全部 8 个后端上统一企业级 ACL / 范围过滤语义
+- 用 `VectorStoreCapabilities` 显式暴露后端差异，并支持通过 `VectorStoreDocumentChunkStore` 零额外库复用存储父块
 
 它做的是“主链抽象统一”，不是“后端现实消失”。
 把这一层看清楚之后，再去看 ingest、dense retrieval、hybrid，就能知道哪些问题该在向量层解决，哪些不该。
 
-## 11. 继续阅读
+## 12. 继续阅读
 
 - [嵌入](/docs/capabilities/rag/embedding)
 - [摄取管线](/docs/capabilities/rag/ingestion-pipeline)

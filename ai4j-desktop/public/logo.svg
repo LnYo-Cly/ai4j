@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
+  <defs>
+    <!-- Top-left lavender-periwinkle crescent gradients -->
+    <linearGradient id="ai4j-lav-outer" x1="158" y1="36" x2="34" y2="168" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#BEB8FF"/>
+      <stop offset="52%" stop-color="#8785F5"/>
+      <stop offset="100%" stop-color="#5360E8"/>
+    </linearGradient>
+    <linearGradient id="ai4j-lav-inner" x1="178" y1="74" x2="52" y2="178" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#7673E0"/>
+      <stop offset="60%" stop-color="#5561D6"/>
+      <stop offset="100%" stop-color="#3E49B8"/>
+    </linearGradient>
+    <!-- Bottom-right warm coral-peach crescent gradients -->
+    <linearGradient id="ai4j-coral-lit" x1="216" y1="84" x2="66" y2="184" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFC7A8"/>
+      <stop offset="55%" stop-color="#F6A282"/>
+      <stop offset="100%" stop-color="#F2957B"/>
+    </linearGradient>
+    <linearGradient id="ai4j-coral-outer" x1="222" y1="104" x2="84" y2="212" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F3886D"/>
+      <stop offset="55%" stop-color="#E46C6D"/>
+      <stop offset="100%" stop-color="#CF5668"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Lavender crescent outer lit surface -->
+  <path
+    d="M194 70C166 37 110 32 65 68C23 102 22 154 50 177C47 146 73 111 112 88C144 70 175 67 194 70Z"
+    fill="url(#ai4j-lav-outer)"
+  />
+  <!-- Lavender inner satin bevel -->
+  <path
+    d="M194 70C168 63 131 72 95 97C63 120 47 151 50 177C57 150 81 124 116 101C148 80 176 71 194 70Z"
+    fill="url(#ai4j-lav-inner)"
+  />
+
+  <!-- Coral inner lit surface -->
+  <path
+    d="M63 186C89 193 126 184 162 159C194 136 210 105 208 79C201 106 177 132 142 155C110 176 81 185 63 186Z"
+    fill="url(#ai4j-coral-lit)"
+  />
+  <!-- Coral outer satin bevel -->
+  <path
+    d="M63 186C91 219 147 224 192 188C234 154 235 102 208 79C211 110 185 145 146 168C114 186 83 189 63 186Z"
+    fill="url(#ai4j-coral-outer)"
+  />
+</svg>

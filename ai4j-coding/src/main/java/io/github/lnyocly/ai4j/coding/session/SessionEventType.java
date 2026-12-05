@@ -6,6 +6,7 @@ public enum SessionEventType {
     SESSION_RESUMED,
     SESSION_FORKED,
     USER_MESSAGE,
+    CONTEXT_INJECTION,
     ASSISTANT_MESSAGE,
     TOOL_CALL,
     TOOL_RESULT,

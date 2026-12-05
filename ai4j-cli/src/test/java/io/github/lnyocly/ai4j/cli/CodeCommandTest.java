@@ -2644,8 +2644,13 @@ public class CodeCommandTest {
 
         @Override
         public AgentModelResult create(AgentPrompt prompt) {
-            if (prompt != null && prompt.getSystemPrompt() != null
-                    && prompt.getSystemPrompt().contains("context checkpoint summaries")) {
+            boolean isCompaction = prompt != null && (
+                    (prompt.getSystemPrompt() != null && prompt.getSystemPrompt().contains("context checkpoint summaries"))
+                            || (prompt.getItems() != null && !prompt.getItems().isEmpty()
+                            && String.valueOf(prompt.getItems().get(prompt.getItems().size() - 1))
+                            .contains(io.github.lnyocly.ai4j.coding.compact.CodingSessionCompactor.FORKED_COMPACT_MARKER))
+            );
+            if (isCompaction) {
                 return AgentModelResult.builder()
                         .outputText("## Goal\nContinue the CLI session.\n"
                                 + "## Constraints & Preferences\n- Preserve workspace details.\n"

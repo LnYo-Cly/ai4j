@@ -8,6 +8,28 @@ Release notes are also published on the [GitHub Releases](https://github.com/LnY
 
 ## [Unreleased]
 
+### Added
+- Tool discovery for consuming applications (#348):
+  - `ToolUtil.scanUrls()` now merges `ClasspathHelper.forPackage("io.github.lnyocly.ai4j")` (roots of
+    elements containing the SDK package) with `ClasspathHelper.forPackage("")` (every classpath root).
+    An application depending on `ai4j.jar` previously scanned only `ai4j.jar!/`, so its own
+    `@FunctionCall` classes were never registered while the SDK's built-in tools worked — surfacing as
+    `工具未找到: xxx`.
+  - `ToolUtil.registerFunctionClasses(Class...)`: explicit registration path that bypasses classpath
+    scanning, for layouts where even `forPackage("")` resolves no root (nested jars such as Spring
+    Boot fat jars, relocated SDK packages, exotic classloaders).
+  - `ExternalScanPackageTest` (4 tests) pins the scan-root requirement, discovery outside the SDK
+    package in a shared classpath root, explicit registration, and fail-fast on unannotated classes.
+- MiniMax provider enhancements (cherry-picked from #215 while retaining China default `https://api.minimaxi.com/`):
+  - `MinimaxChatService` forwards `ChatCompletion.reasoningEffort` to `reasoning_effort` without
+    mutating the caller's `extraBody` map (explicit `extraBody("reasoning_effort", ...)` wins).
+  - `MinimaxConfig` and `MinimaxConfigProperties` add `anthropicApiHost` and `anthropicMessagesUrl`
+    plus backward-compatible constructors, wired through `AiConfigAutoConfiguration`.
+
+### Fixed
+- `capabilities/tools/annotation-based-tools` (zh + en) now states the real discovery boundary: it is a
+  classpath-element restriction, not a package-name restriction. `function-calling` links to it.
+
 ## [2.8.1] — 2026-09-25
 
 ### Added

@@ -270,6 +270,54 @@ pipeline.ingest(IngestionRequest.builder()
 
 Under Spring Boot, configuration goes through `ai.mineru.*` (see [Spring Boot configuration reference](/docs/integrations/spring-boot/configuration-reference)) and the `minerUService` bean is injectable. The `document.mineru` package also exposes `MinerUService` (task submit, presigned upload, polling, zip unpacking) and `MinerUDocumentParser` (a `DocumentParser` SPI adapter) for direct use outside ingestion.
 
+### 7.6 Self-Hosted Layout Parsing: `SelfHostedMinerUDocumentLoader` and `DoclingDocumentLoader`
+
+For enterprise deployments where documents must stay on-premise, AI4J ships two self-hosted layout-parsing `DocumentLoader`s. Beyond clean Markdown, both populate `LoadedDocument` with structured layout blocks (`LoadedLayoutBlock`, carrying 1-based normalized `[0, 1]` `RagBoundingBox` coordinates) and extracted binary image assets (`MediaAsset`):
+
+- **`SelfHostedMinerUDocumentLoader`**: connects to a self-hosted MinerU HTTP server (default `POST /file_parse` multipart upload, with configurable `parsePath`, `apiKey`, `backend`, `langList`, `parseMethod`, and `extraHeaders`); supports both JSON responses (flat `md_content` / `content_list` / `images`, MinerU 2.x `results.<doc>`, and `data` wrappers) and ZIP archives, automatically normalizing MinerU `0..1000` boxes into `[0, 1]`.
+- **`DoclingDocumentLoader`**: connects to a self-hosted Docling Serve instance (`POST /v1/convert/file` for local uploads and `POST /v1/convert/source` for URLs, configured via `document/docling/DoclingConfig`); parses `document.md_content`, `document.json_content` (normalizing PDF points from bottom-left or top-left origin into canonical top-left `[0, 1]` coordinates), and base64 image assets.
+
+### 7.7 Multimodal Dual-Track Ingestion: `VisionDescriptionDocumentProcessor` and `MediaAssetStore`
+
+Extracting text alone drops diagrams, flowcharts, and charts from PDFs and slide decks, while stuffing every raw image into every LLM prompt explodes token budgets. AI4J uses a **multimodal dual-track architecture**:
+
+1. **Asset Persistence Track (`MediaAssetStore`)**: persists original image bytes and metadata behind safe preview URLs (default prefix `/api/rag/assets/`, never leaking local filesystem paths). Built-in implementations include `InMemoryMediaAssetStore` and `LocalFileMediaAssetStore`.
+2. **Visual-Description Retrieval Track (`VisionDescriptionDocumentProcessor`)**: runs as a `LoadedDocumentProcessor` before chunking:
+   - Persists extracted `MediaAsset` items into `MediaAssetStore`;
+   - Calls a VLM with a bounded concurrency pool (default `maxConcurrency = 4`) and bounded exponential-backoff retry (default `maxRetryAttempts = 3`, `retryBackoffMs = 250ms`) to generate structured visual descriptions;
+   - Appends the visual description and an `[IMG:<assetId>]` anchor next to the Markdown image link (preserving the original link intact) and attaches `RagMediaRef` metadata to matching chunks;
+   - **Per-image failure isolation**: if VLM captioning fails for one image, the warning is recorded in `ingestionWarnings` without failing ingestion of the entire document.
+3. **Optional Multimodal Embedding Track (`EmbeddingInputAdapter`)**: when using a native multimodal embedding model, configure `EmbeddingInputAdapter.multimodal()` to encode text-and-image chunks directly into multimodal embeddings; defaults to `EmbeddingInputAdapter.textOnly()`.
+
+### 7.8 Enterprise `IngestionPipeline.Builder`, Lifecycle Operations, and Resilience
+
+Alongside the legacy constructors, `IngestionPipeline.builder()` wires synchronized multi-store writes, parent-chunk storage, media storage, outbound redaction, and progress reporting in one place:
+
+```java
+IngestionPipeline pipeline = IngestionPipeline.builder()
+        .embeddingService(embeddingService)
+        .vectorStore(vectorStore)
+        .lexicalIndexStore(lexicalIndexStore)     // synchronized writes to distributed BM25 / full-text index
+        .documentChunkStore(documentChunkStore)   // stores PARENT chunks & ordered pages/sections (InMemory or VectorStoreDocumentChunkStore)
+        .mediaAssetStore(mediaAssetStore)         // persists original image assets behind safe preview URLs
+        .textRedactor(TextRedactor.standardPii()) // redacts PII before outbound Embedding calls
+        .embeddingInputAdapter(EmbeddingInputAdapter.textOnly())
+        .defaultEmbeddingModel("text-embedding-3-small")
+        .documentLoaders(loaders)
+        .defaultChunker(enterpriseChunker)
+        .defaultDocumentProcessors(processors)
+        .build();
+```
+
+Full lifecycle and operational safeguards:
+
+- **`reindex(IngestionRequest)`**: forces `replaceExisting = true` and disables `skipExistingContentHash`, cleaning out prior chunks by `documentId` before writing new ones so updated documents never leave stale "ghost chunks" behind.
+- **`deleteDocument(dataset, documentId)`**: cascades deletion across `VectorStore`, `LexicalIndexStore`, `DocumentChunkStore`, and `MediaAssetStore`.
+- **`previewChunks(IngestionRequest)`**: runs load → process → chunk → layout mapping → metadata enrichment **without calling embeddings or writing to storage**, powering admin previews and `POST /ingest/preview`.
+- **`IngestionProgressListener` + `IngestionProgressEvent`**: streams multi-stage progress (`stage`, `documentId`, `current`/`total`, `progressRatio`, `message`), ready to bridge into AG-UI via `RagAguiAdapter.toIngestionProgressListener(...)`.
+- **Bounded retry with backoff**: batch embedding applies bounded exponential-backoff retry (default `maxRetryAttempts = 3`, `retryBackoffMs = 250ms`) to transient errors while failing fast on deterministic auth/client errors (`AiAuthException` / 4xx).
+- **`DocumentChunkStore`**: ships `InMemoryDocumentChunkStore` and `VectorStoreDocumentChunkStore`, powering both `ParentExpandingRetriever` parent expansion and the Agent `knowledge_read_more` tool for page/section deep reads.
+
 ## 8. Canonical metadata: `RagMetadataKeys` and tenant / business / version isolation
 
 Every chunk in the vector store carries a set of metadata; these keys are not arbitrary names but **canonical constants** defined by `RagMetadataKeys`. They are written into each chunk's metadata at ingestion time by `DefaultMetadataEnricher`, and downstream capabilities — retrieval, citation, deletion — depend on them.

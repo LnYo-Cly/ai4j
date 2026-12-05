@@ -291,20 +291,28 @@ public class HarnessCommandGatewayTest {
         JdbcDataSource dataSource = new JdbcDataSource();
         dataSource.setURL("jdbc:h2:mem:ai4j_harness_corrupt;DB_CLOSE_DELAY=-1");
         JdbcHarnessStore store = new JdbcHarnessStore(dataSource, "corrupt-jdbc");
+        HarnessCommandGateway gateway = new HarnessCommandGateway(store);
+        gateway.createTask(HarnessTaskSpec.builder()
+                .taskId("task-corrupt")
+                .title("Corrupt target")
+                .build());
         try (Connection connection = dataSource.getConnection();
              PreparedStatement statement = connection.prepareStatement(
-                     "UPDATE ai4j_harness_state SET state_json = ? WHERE harness_id = ?")) {
+                     "UPDATE ai4j_harness_entities SET payload_json = ? "
+                             + "WHERE harness_id = ? AND entity_type = 'TASK' AND entity_id = ?")) {
             statement.setString(1, "{not-json");
             statement.setString(2, "corrupt-jdbc");
+            statement.setString(3, "task-corrupt");
             statement.executeUpdate();
         }
         try {
             store.load();
             Assert.fail("a corrupt JDBC state must fail");
         } catch (HarnessStoreException expected) {
-            Assert.assertTrue(expected.getMessage().contains("decode JDBC Harness state"));
+            Assert.assertTrue("unexpected error: " + expected.getMessage(),
+                    expected.getMessage().contains("decode JDBC Harness"));
         } finally {
-            store.close();
+            gateway.close();
         }
     }
 

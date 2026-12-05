@@ -189,15 +189,59 @@ For a full explanation of the online judging layer (`RagJudge` SPI, the `ChatRag
 
 If you want to see how the online judge is used, refer to [Citations and Trace](/docs/capabilities/rag/citations-and-trace).
 
-## 9. What this layer does not do for you
+## 9. Enterprise Evaluation, Annotation, Distillation, and Fine-Tuning Flywheel (`ai4j-rag` & `ai4j-agent`)
 
-- No annotation-set management or evaluation-set storage
-- No automatic batch query execution (you call `evaluate(...)` yourself in a loop)
-- No metric-difference attribution after cross-encoder rerank
-- No generation-side metrics (faithfulness/answer-relevance — that is the domain of `RagOnlineEvaluator`)
-- No report or chart output
+Core SDK's `RagEvaluator` and `RagOnlineEvaluator` are single-item scoring primitives. On top of them, `ai4j-rag` and `ai4j-agent` implement a closed-loop **evaluation → root-cause attribution → audit sampling & annotation → governed knowledge distillation → fine-tuning export** flywheel.
 
-It does exactly one thing: **given hits and relevant ids, compute the standard retrieval metrics.** Leaving batch orchestration and report rendering to the upper-layer application is a reasonable boundary.
+### 9.1 Versioned Evaluation Datasets, Synthetic QA, and 6-Class Failure Attribution
+
+- **`EvalDataset` & `EvalCase`** (`rag.eval`): UTF-8 JSONL persistence (`saveJsonl(Path)` / `loadJsonl(Path)` with dataset name, version, and description metadata header) plus promotion from approved `AnnotationCase` records.
+- **`SyntheticQaGenerator`**: generates cold-start evaluation cases with reference answers, target entities, and expected chunk IDs directly from ingested chunks.
+- **`FailureAttributionClassifier`**: automatically classifies failed or low-scoring cases into 6 structured root causes (`FailureAttribution`, plus `NONE`):
+  1. `KNOWLEDGE_GAP`: the knowledge base lacks the required fact or document;
+  2. `INGESTION_DEFECT`: the expected document exists, but parsing/OCR/chunking corrupted or dropped key content;
+  3. `RETRIEVAL_MISS`: initial recall failed to retrieve the expected evidence;
+  4. `ENTITY_CONTAMINATION`: recalled context was polluted by chunks from a different entity or product model;
+  5. `RERANK_ORDER_ERROR`: initial recall retrieved the right evidence, but the reranker dropped or demoted it;
+  6. `AGENT_OR_GEN_DEFECT`: evidence was sufficient, but generation violated faithfulness, relevance, or constraints.
+
+### 9.2 Batch Benchmarks and Multi-Variant A/B Experiments
+
+- **`RagBenchmarkRunner`**: concurrently executes an entire `EvalDataset` (using `RagPipeline` or `RagService` + a custom `AnswerGenerator`), aggregating retrieval metrics (Precision/Recall/F1/MRR/NDCG), LLM judge scores, latency distributions, and 6-class failure counts, with live progress callbacks (bridgeable to `RagAguiAdapter.emitBenchmarkProgress(...)`).
+- **`RagExperimentRunner` + `BenchmarkDiffReport`**: compares multiple named variants (chunkers, fusion strategies, rerankers, or models) on the exact same dataset, producing a ranked `ExperimentSuiteReport` and a per-case `BenchmarkDiffReport` tagging every case as `IMPROVED`, `REGRESSED`, or `UNCHANGED`.
+
+### 9.3 Human Audit Sampling Calibration and Online Case Harvesting
+
+- **`AuditSampler` + `HumanJudgeAgreement`**:
+  - Pulls 100% of low-scoring, failed, or `ENTITY_CONTAMINATION` cases for review;
+  - Draws reproducible, fixed-seed stratified random samples (high-scoring and mid-scoring strata) from healthy traffic into an `AuditSampleSet`;
+  - Aligns `HumanAuditReview` verdicts against LLM judge scores to compute **`HumanJudgeAgreement`** (`agreementRate`, faithfulness MAE, relevance MAE, and overall MAE) so judge drift stays measurable.
+- **`OnlineCaseHarvester`**: harvests live user feedback `FeedbackRecord` entries (thumbs-down, thumbs-up, human `CORRECTED` answers) into queued `AnnotationCase` items or distillation candidates.
+
+### 9.4 Governed Knowledge Distillation (3-Tier Hierarchy + Conflict Gate)
+
+`rag/distill/KnowledgeDistiller.java` turns high-signal feedback and conversations into governed long-term knowledge while preventing unverified edits from corrupting authoritative documentation:
+
+- **Three-tier `KnowledgeLayer` hierarchy**:
+  - `OFFICIAL_DOC`: authoritative official documentation (highest trust baseline);
+  - `VERIFIED_QA`: human-corrected or reviewed canonical Q&A;
+  - `EXPERIENCE`: conversational or operational learnings (supports TTL expiration).
+- **Conflict checking and mandatory approval gate**:
+  1. `distillFromFeedback(...)` / `distillFromConversation(...)` produces `KnowledgeCandidate` records in `PENDING_REVIEW` status;
+  2. `checkConflicts(candidate, ragService, dataset)` queries existing `OFFICIAL_DOC` clauses and automatically marks overlapping high-score matches as `CONFLICT_DETECTED` with attached conflicting `RagCitation`s;
+  3. **`approveAndIngest(...)` enforcement gate**: rejects `REJECTED` candidates and **blocks unresolved `CONFLICT_DETECTED` candidates** until a reviewer explicitly resolves them via `approve(candidate, approvedBy)`; ingestion records provenance metadata including `knowledgeLayer`, `approvedBy`, `sourceSessionId`, and `expiresAt`.
+
+### 9.5 Retrieval Hard-Negative Triplets and Agent Replay / SFT / DPO Exports
+
+- **`HardNegativeTripletExporter`** (`rag.tuning`): exports contrastive-learning JSONL triplets (`query` / `positive` / `hardNegatives`) from `AnnotationCase` and `BenchmarkReport`, prioritizing **`ENTITY_CONTAMINATION` sibling-entity chunks** and high-scoring false positives for domain Embedding / Reranker fine-tuning.
+- **Agent trajectory evaluation & fine-tuning flywheel** (`agent.eval` in `ai4j-agent`):
+  - **`IoCaptureEvalBridge`**: reads `NodeIoRecord` entries from `IoCaptureSink` or JSONL capture files and joins them with online feedback into structured `AgentEvalCase` records (per-step MODEL turns, TOOL calls, `RagResult` sub-trace references, latencies, and token usage);
+  - **`AgentReplayExperiment`**: runs controlled single-variable A/B replay experiments (Prompt A vs B, Model A vs B, RAG/Tool config A vs B) via `NodeReplayer`, producing an `AgentReplayComparisonReport`;
+  - **`SftDpoExporter`**: exports three standard fine-tuning JSONL formats — **OpenAI Chat SFT** (`{"messages":[...]}`, preserving full `tool_calls` / `tool` trajectories), **ShareGPT SFT** (`{"conversations":[...]}`), and **DPO preference pairs** (`{"prompt":..., "chosen":..., "rejected":...}`, supporting both single-case human corrections and cross-case positive/negative pairing).
+
+### 9.6 Pluggable Persistence Store SPIs
+
+Feedback records, annotation queues, and distillation candidates are decoupled behind pluggable Store SPIs (`FeedbackStore`, `AnnotationStore`, `KnowledgeCandidateStore`). Default in-memory implementations work out of the box for development and tests, while production deployments can register JDBC, MongoDB, or Elasticsearch beans.
 
 ## 10. The 3 most common pitfalls
 
@@ -207,18 +251,17 @@ This is the number-one cause of distorted offline metrics. You annotate with `do
 
 ### 10.2 Judging "good or bad" by an absolute score
 
-The number precision@K = 0.6 is meaningless on its own; it only means something compared to "0.5 before the strategy change". The core of offline evaluation is **comparison**, not a single point.
+The number precision@K = 0.6 is meaningless on its own; it only means something compared to "0.5 before the strategy change". The core of offline evaluation is **comparison**, not a single point (use `RagExperimentRunner` + `BenchmarkDiffReport` to inspect per-case regressions and gains).
 
-### 10.3 Treating offline metrics as answer quality
+### 10.3 Treating offline metrics as answer quality, or skipping distillation conflict checks
 
-Accurate retrieval does not mean a good answer. A system with recall@K = 1.0 can still go off-topic or hallucinate during generation. Answer quality is the job of `RagOnlineEvaluator`.
+Accurate retrieval does not guarantee a faithful answer — measure generation quality with `RagOnlineEvaluator` calibrated by `AuditSampler`. Likewise, ingesting live user feedback unvetted quickly pollutes authoritative knowledge; always route it through `KnowledgeDistiller.checkConflicts(...)` and the `approveAndIngest(...)` approval gate.
 
 ## 11. The conclusions to remember from this page
 
-- `RagEvaluator` is a pure local, model-free offline retrieval-quality evaluator
-- One call yields precision/recall/F1@K, MRR, and NDCG
-- Hits and annotations are aligned via `RagHitSupport.stableKey(...)`; **alignment failure silently distorts the metrics**
-- It and `RagOnlineEvaluator` split the work — one owns recall, the other owns the answer — and neither can replace the other
+- `RagEvaluator` is a pure local, model-free single-case offline retrieval evaluator that aligns hits and labels via `RagHitSupport.stableKey(...)`;
+- `ai4j-rag` builds the full RAG evaluation and data flywheel on top: `EvalDataset` → `RagBenchmarkRunner` / `RagExperimentRunner` → `FailureAttributionClassifier` → `AuditSampler` → `OnlineCaseHarvester` → `KnowledgeDistiller` → `HardNegativeTripletExporter`;
+- `ai4j-agent`'s `IoCaptureEvalBridge` / `AgentReplayExperiment` / `SftDpoExporter` further bridge live Agent trajectories into controlled A/B replay and OpenAI SFT / ShareGPT / DPO fine-tuning exports.
 
 ## 12. Further reading
 

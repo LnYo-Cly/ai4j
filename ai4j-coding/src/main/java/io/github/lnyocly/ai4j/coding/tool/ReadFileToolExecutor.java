@@ -6,6 +6,8 @@ import io.github.lnyocly.ai4j.agent.tool.AgentToolInputException;
 import io.github.lnyocly.ai4j.agent.tool.ToolExecutor;
 import io.github.lnyocly.ai4j.coding.CodingAgentOptions;
 import io.github.lnyocly.ai4j.coding.CodingJson;
+import io.github.lnyocly.ai4j.coding.workspace.LocalWorkspaceFileService;
+import io.github.lnyocly.ai4j.coding.workspace.WorkspaceBinaryFileHandler;
 import io.github.lnyocly.ai4j.coding.workspace.WorkspaceFileReadResult;
 import io.github.lnyocly.ai4j.coding.workspace.WorkspaceFileService;
 
@@ -15,8 +17,30 @@ public class ReadFileToolExecutor implements ToolExecutor {
     private final CodingAgentOptions options;
 
     public ReadFileToolExecutor(WorkspaceFileService workspaceFileService, CodingAgentOptions options) {
+        this(workspaceFileService, options, null);
+    }
+
+    public ReadFileToolExecutor(WorkspaceFileService workspaceFileService,
+                                CodingAgentOptions options,
+                                WorkspaceBinaryFileHandler binaryFileHandler) {
         this.workspaceFileService = workspaceFileService;
-        this.options = options;
+        this.options = options == null ? CodingAgentOptions.builder().build() : options;
+        if (binaryFileHandler != null) {
+            setBinaryFileHandler(binaryFileHandler);
+        }
+    }
+
+    public void setBinaryFileHandler(WorkspaceBinaryFileHandler binaryFileHandler) {
+        if (workspaceFileService instanceof LocalWorkspaceFileService) {
+            ((LocalWorkspaceFileService) workspaceFileService).setBinaryFileHandler(binaryFileHandler);
+        }
+    }
+
+    public WorkspaceBinaryFileHandler getBinaryFileHandler() {
+        if (workspaceFileService instanceof LocalWorkspaceFileService) {
+            return ((LocalWorkspaceFileService) workspaceFileService).getBinaryFileHandler();
+        }
+        return null;
     }
 
     @Override

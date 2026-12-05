@@ -24,6 +24,13 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 public final class CliMcpRuntimeManager implements AutoCloseable {
 
@@ -42,6 +49,7 @@ public final class CliMcpRuntimeManager implements AutoCloseable {
 
     private final CliResolvedMcpConfig resolvedConfig;
     private final ClientFactory clientFactory;
+    private final CliSharedMcpGateway sharedGateway;
     private final Map<String, CliMcpConnectionHandle> handlesByServerName = new LinkedHashMap<String, CliMcpConnectionHandle>();
     private final Map<String, CliMcpConnectionHandle> handlesByToolName = new LinkedHashMap<String, CliMcpConnectionHandle>();
     private List<CliMcpStatusSnapshot> statuses = Collections.emptyList();
@@ -63,65 +71,156 @@ public final class CliMcpRuntimeManager implements AutoCloseable {
     }
 
     CliMcpRuntimeManager(CliResolvedMcpConfig resolvedConfig) {
-        this(resolvedConfig, new DefaultClientFactory());
+        this(resolvedConfig, new DefaultClientFactory(), CliSharedMcpGateway.getGlobal());
     }
 
     CliMcpRuntimeManager(CliResolvedMcpConfig resolvedConfig, ClientFactory clientFactory) {
+        this(resolvedConfig, clientFactory, null);
+    }
+
+    CliMcpRuntimeManager(CliResolvedMcpConfig resolvedConfig,
+                         ClientFactory clientFactory,
+                         CliSharedMcpGateway sharedGateway) {
         this.resolvedConfig = resolvedConfig == null
                 ? new CliResolvedMcpConfig(null, null, null, null)
                 : resolvedConfig;
         this.clientFactory = clientFactory == null ? new DefaultClientFactory() : clientFactory;
+        this.sharedGateway = sharedGateway;
     }
+
+    private static final long MCP_SHARED_DEADLINE_MS = 3000L;
 
     public void start() {
         close();
         List<CliMcpStatusSnapshot> nextStatuses = new ArrayList<CliMcpStatusSnapshot>();
         Map<String, String> claimedToolOwners = new LinkedHashMap<String, String>();
 
+        List<CliMcpConnectionHandle> orderedHandles = new ArrayList<CliMcpConnectionHandle>();
+        List<CliMcpConnectionHandle> toConnect = new ArrayList<CliMcpConnectionHandle>();
+        Map<String, String> sigByServerName = new LinkedHashMap<String, String>();
+        Map<String, List<McpToolDefinition>> discoveredByServer = new LinkedHashMap<String, List<McpToolDefinition>>();
+
         for (CliResolvedMcpServer server : resolvedConfig.getServers().values()) {
             CliMcpConnectionHandle handle = new CliMcpConnectionHandle(server);
             handlesByServerName.put(server.getName(), handle);
+            orderedHandles.add(handle);
 
             if (!server.isWorkspaceEnabled()) {
                 handle.setState(STATE_DISABLED);
-                nextStatuses.add(handle.toStatusSnapshot());
                 continue;
             }
             if (server.isSessionPaused()) {
                 handle.setState(STATE_PAUSED);
-                nextStatuses.add(handle.toStatusSnapshot());
                 continue;
             }
             if (!server.isValid()) {
                 handle.setState(STATE_ERROR);
                 handle.setErrorSummary(server.getValidationError());
-                nextStatuses.add(handle.toStatusSnapshot());
                 continue;
             }
-
-            try {
-                ClientSession clientSession = clientFactory.create(server);
-                handle.setClientSession(clientSession);
-                clientSession.connect();
-
-                List<McpToolDefinition> toolDefinitions = clientSession.listTools();
-                validateToolNames(server, toolDefinitions, claimedToolOwners);
-                List<Tool> tools = convertTools(toolDefinitions);
-                handle.setTools(tools);
-                handle.setState(STATE_CONNECTED);
-
-                for (Tool tool : tools) {
-                    if (tool == null || tool.getFunction() == null || isBlank(tool.getFunction().getName())) {
-                        continue;
-                    }
-                    String toolName = tool.getFunction().getName().trim();
-                    claimedToolOwners.put(toolName.toLowerCase(Locale.ROOT), server.getName());
-                    handlesByToolName.put(toolName, handle);
+            if (sharedGateway != null) {
+                CliSharedMcpGateway.LookupResult lookup = sharedGateway.lookup(server);
+                sigByServerName.put(server.getName(), lookup.signature);
+                if (lookup.hit) {
+                    handle.setClientSession(lookup.session);
+                    discoveredByServer.put(server.getName(), lookup.tools);
+                    continue;
                 }
-            } catch (Exception ex) {
-                handle.setState(STATE_ERROR);
-                handle.setErrorSummary(safeMessage(ex));
-                handle.closeQuietly();
+                if (lookup.circuitOpen) {
+                    handle.setState(STATE_ERROR);
+                    handle.setErrorSummary(lookup.errorMessage);
+                    continue;
+                }
+            }
+            toConnect.add(handle);
+        }
+
+        // Connect all uncached enabled MCP servers in parallel under ONE shared total deadline (3s),
+        // caching healthy connections in CliSharedMcpGateway and circuit-breaking failed servers for 60s.
+        if (!toConnect.isEmpty()) {
+            final long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(MCP_SHARED_DEADLINE_MS);
+            ExecutorService pool = io.github.lnyocly.ai4j.cli.rpc.DaemonRuntimeExecutors.newBoundedFallbackIoExecutor(
+                    Math.min(4, toConnect.size()), "ai4j-mcp-connect");
+            Map<CliMcpConnectionHandle, Future<ConnectOutcome>> futures =
+                    new LinkedHashMap<CliMcpConnectionHandle, Future<ConnectOutcome>>();
+            for (final CliMcpConnectionHandle handle : toConnect) {
+                futures.put(handle, pool.submit(new Callable<ConnectOutcome>() {
+                    @Override
+                    public ConnectOutcome call() throws Exception {
+                        ClientSession rawSession = clientFactory.create(handle.getServer());
+                        try {
+                            rawSession.connect();
+                            List<McpToolDefinition> defs = rawSession.listTools();
+                            return new ConnectOutcome(rawSession, defs);
+                        } catch (Exception ex) {
+                            try {
+                                rawSession.close();
+                            } catch (Exception ignored) {
+                            }
+                            throw ex;
+                        }
+                    }
+                }));
+            }
+            for (Map.Entry<CliMcpConnectionHandle, Future<ConnectOutcome>> entry : futures.entrySet()) {
+                CliMcpConnectionHandle handle = entry.getKey();
+                Future<ConnectOutcome> future = entry.getValue();
+                String serverName = handle.getServer().getName();
+                String transport = handle.getServer().getTransportType();
+                String sig = sigByServerName.get(serverName);
+                long remainNanos = Math.max(1L, deadlineNanos - System.nanoTime());
+                try {
+                    ConnectOutcome outcome = future.get(remainNanos, TimeUnit.NANOSECONDS);
+                    ClientSession effectiveSession = (sharedGateway != null && sig != null)
+                            ? sharedGateway.registerConnected(sig, serverName, transport, outcome.session, outcome.tools)
+                            : outcome.session;
+                    handle.setClientSession(effectiveSession);
+                    discoveredByServer.put(serverName, outcome.tools);
+                } catch (TimeoutException tex) {
+                    future.cancel(true);
+                    String msg = "MCP connect timed out after " + (MCP_SHARED_DEADLINE_MS / 1000L) + "s";
+                    handle.setState(STATE_ERROR);
+                    handle.setErrorSummary(msg);
+                    handle.closeQuietly();
+                    if (sharedGateway != null && sig != null) {
+                        sharedGateway.recordFailure(sig, serverName, transport, msg);
+                    }
+                } catch (Exception ex) {
+                    Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+                    String msg = safeMessage(cause);
+                    handle.setState(STATE_ERROR);
+                    handle.setErrorSummary(msg);
+                    handle.closeQuietly();
+                    if (sharedGateway != null && sig != null) {
+                        sharedGateway.recordFailure(sig, serverName, transport, msg);
+                    }
+                }
+            }
+            pool.shutdownNow();
+        }
+
+        for (CliMcpConnectionHandle handle : orderedHandles) {
+            CliResolvedMcpServer server = handle.getServer();
+            if (discoveredByServer.containsKey(server.getName())) {
+                try {
+                    List<McpToolDefinition> toolDefinitions = discoveredByServer.get(server.getName());
+                    validateToolNames(server, toolDefinitions, claimedToolOwners);
+                    List<Tool> tools = convertTools(toolDefinitions);
+                    handle.setTools(tools);
+                    handle.setState(STATE_CONNECTED);
+                    for (Tool tool : tools) {
+                        if (tool == null || tool.getFunction() == null || isBlank(tool.getFunction().getName())) {
+                            continue;
+                        }
+                        String toolName = tool.getFunction().getName().trim();
+                        claimedToolOwners.put(toolName.toLowerCase(Locale.ROOT), server.getName());
+                        handlesByToolName.put(toolName, handle);
+                    }
+                } catch (Exception ex) {
+                    handle.setState(STATE_ERROR);
+                    handle.setErrorSummary(safeMessage(ex));
+                    handle.closeQuietly();
+                }
             }
             nextStatuses.add(handle.toStatusSnapshot());
         }
@@ -180,6 +279,140 @@ public final class CliMcpRuntimeManager implements AutoCloseable {
         }
         CliMcpConnectionHandle handle = handlesByToolName.get(toolName.trim());
         return handle == null ? null : handle.getServerName();
+    }
+
+    /**
+     * Lists discovered tools from connected MCP servers in deterministic (server, toolName) order
+     * for Cache-Preserving Gateway meta-tool {@code mcp_list_tools}.
+     */
+    public List<Map<String, Object>> listServerTools(String serverFilter, String queryFilter) {
+        String sf = serverFilter == null ? "" : serverFilter.trim().toLowerCase(Locale.ROOT);
+        String qf = queryFilter == null ? "" : queryFilter.trim().toLowerCase(Locale.ROOT);
+        List<String> serverNames = new ArrayList<String>(handlesByServerName.keySet());
+        Collections.sort(serverNames);
+        List<Map<String, Object>> out = new ArrayList<Map<String, Object>>();
+        for (String serverName : serverNames) {
+            if (!sf.isEmpty() && !serverName.toLowerCase(Locale.ROOT).equals(sf)) {
+                continue;
+            }
+            CliMcpConnectionHandle handle = handlesByServerName.get(serverName);
+            if (handle == null || !STATE_CONNECTED.equals(handle.getState()) || handle.getTools().isEmpty()) {
+                continue;
+            }
+            List<Tool> sortedTools = new ArrayList<Tool>(handle.getTools());
+            Collections.sort(sortedTools, new java.util.Comparator<Tool>() {
+                @Override
+                public int compare(Tool a, Tool b) {
+                    String na = a != null && a.getFunction() != null && a.getFunction().getName() != null ? a.getFunction().getName() : "";
+                    String nb = b != null && b.getFunction() != null && b.getFunction().getName() != null ? b.getFunction().getName() : "";
+                    return na.compareTo(nb);
+                }
+            });
+            for (Tool tool : sortedTools) {
+                if (tool == null || tool.getFunction() == null || isBlank(tool.getFunction().getName())) {
+                    continue;
+                }
+                String name = tool.getFunction().getName().trim();
+                String desc = tool.getFunction().getDescription() == null ? "" : tool.getFunction().getDescription();
+                if (!qf.isEmpty()) {
+                    boolean matches = name.toLowerCase(Locale.ROOT).contains(qf)
+                            || desc.toLowerCase(Locale.ROOT).contains(qf)
+                            || serverName.toLowerCase(Locale.ROOT).contains(qf);
+                    if (!matches) {
+                        continue;
+                    }
+                }
+                Map<String, Object> item = new LinkedHashMap<String, Object>();
+                item.put("server", serverName);
+                item.put("name", name);
+                item.put("description", desc);
+                if (tool.getFunction().getParameters() != null) {
+                    item.put("parameters", tool.getFunction().getParameters());
+                }
+                out.add(item);
+            }
+        }
+        return out;
+    }
+
+    /**
+     * Executes a tool through the MCP Gateway meta-tool {@code mcp_call}, validating that
+     * the target server is connected in this workspace runtime.
+     */
+    public String callServerTool(String serverName, String rawToolName, Object arguments) throws Exception {
+        if (isBlank(rawToolName)) {
+            throw new IllegalArgumentException("tool is required");
+        }
+        CliMcpConnectionHandle handle = null;
+        if (!isBlank(serverName)) {
+            handle = handlesByServerName.get(serverName.trim());
+            if (handle == null) {
+                throw new IllegalArgumentException("Unknown MCP server: " + serverName.trim());
+            }
+            if (!STATE_CONNECTED.equals(handle.getState()) || handle.getClientSession() == null) {
+                throw new IllegalStateException("MCP server '" + serverName.trim() + "' is not connected (state=" + handle.getState() + ")");
+            }
+        } else {
+            handle = handlesByToolName.get(rawToolName.trim());
+            if (handle == null || !STATE_CONNECTED.equals(handle.getState()) || handle.getClientSession() == null) {
+                throw new IllegalArgumentException("Unknown or disconnected MCP tool: " + rawToolName.trim());
+            }
+        }
+        try {
+            return handle.getClientSession().callTool(rawToolName.trim(), arguments);
+        } catch (Exception ex) {
+            if (!isRecoverableTransportError(ex)) {
+                throw ex;
+            }
+            // Single bounded transparent reconnect on mid-session transport drop (Supervisor pattern)
+            CliResolvedMcpServer srv = handle.getServer();
+            String sig = CliSharedMcpGateway.buildServerSignature(srv);
+            if (sharedGateway != null) {
+                sharedGateway.invalidateSignature(sig);
+            }
+            ClientSession freshRaw = clientFactory.create(srv);
+            try {
+                freshRaw.connect();
+                List<McpToolDefinition> refreshedTools = freshRaw.listTools();
+                ClientSession effective = sharedGateway != null
+                        ? sharedGateway.registerConnected(sig, srv.getName(), srv.getTransportType(), freshRaw, refreshedTools)
+                        : freshRaw;
+                handle.setClientSession(effective);
+                handle.setState(STATE_CONNECTED);
+                handle.setErrorSummary(null);
+                return effective.callTool(rawToolName.trim(), arguments);
+            } catch (Exception reconnectEx) {
+                try {
+                    freshRaw.close();
+                } catch (Exception ignored) {
+                }
+                String msg = safeMessage(reconnectEx);
+                handle.setState(STATE_ERROR);
+                handle.setErrorSummary(msg);
+                if (sharedGateway != null) {
+                    sharedGateway.recordFailure(sig, srv.getName(), srv.getTransportType(), msg);
+                }
+                throw reconnectEx;
+            }
+        }
+    }
+
+    private static boolean isRecoverableTransportError(Throwable ex) {
+        for (Throwable cur = ex; cur != null; cur = cur.getCause()) {
+            if (cur instanceof java.io.IOException) {
+                return true;
+            }
+            String m = cur.getMessage();
+            if (m != null) {
+                String lower = m.toLowerCase(Locale.ROOT);
+                if (lower.contains("closed") || lower.contains("broken pipe") || lower.contains("reset")
+                        || lower.contains("disconnected") || lower.contains("eof")
+                        || lower.contains("not connected") || lower.contains("connection")) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     @Override
@@ -388,6 +621,16 @@ public final class CliMcpRuntimeManager implements AutoCloseable {
 
     private static boolean isBlank(String value) {
         return value == null || value.trim().isEmpty();
+    }
+
+    private static final class ConnectOutcome {
+        final ClientSession session;
+        final List<McpToolDefinition> tools;
+
+        ConnectOutcome(ClientSession session, List<McpToolDefinition> tools) {
+            this.session = session;
+            this.tools = tools;
+        }
     }
 
     interface ClientFactory {

@@ -157,7 +157,7 @@ RagQueryPlanner planner = aiService.getModelRagQueryPlanner(
 );
 ```
 
-`ModelRagQueryPlanner` 不会用一个大 prompt 一次生成所有策略。显式传多种策略时，它会按策略分别调用模型：
+`ModelRagQueryPlanner` 在配置多种策略时，默认启用**单次合并 JSON 调用**（`batchMultiStrategy = true`）：
 
 ```text
 REWRITE     -> 一条独立检索 query
@@ -166,7 +166,18 @@ HYDE        -> 一段假想答案/文档文本
 STEP_BACK   -> 一条更高层背景 query
 ```
 
-这样 prompt 目标更清楚；代价是多策略会带来多次模型调用。
+也就是在**一次 LLM 往返**里按结构化 JSON 一次性产出所有已启用策略的变体，而不再串行发起 N 次模型调用，显著降低多策略规划的墙钟延迟与 token 开销；单策略配置仍沿用各自聚焦的专用 prompt。如果你希望显式关闭合并、为每种策略分别调用独立专用 prompt，仍可通过构造参数传入 `batchMultiStrategy = false`：
+
+```java
+RagQueryPlanner perStrategyPlanner = new ModelRagQueryPlanner(
+        chatService,
+        "gpt-4o-mini",
+        Arrays.asList(RagQueryVariantType.REWRITE, RagQueryVariantType.STEP_BACK),
+        6,
+        true,
+        false // 禁用合并，按策略分别使用专用 prompt 串行调用
+);
+```
 
 ## 4. 四种常见策略怎么表达
 
@@ -308,7 +319,67 @@ if (trace.getQueryPlan() != null && trace.getQueryPlan().isFallback()) {
 
 如果只是格式清理，例如去多余空格、全角半角归一，通常没必要上 planner；在业务入参处做轻量 normalize 就够了。
 
-## 8. 最该记住的结论
+## 8. 跨文档多跳检索：`MultiHopRagService` 与 CRAG 早停
+
+单轮 `RagQueryPlanner`（`multiQueries`）适合把问题一次性拆成独立子问并行召回；但遇到**依赖型跨文档多跳**（例如 *“架构文档 A 中 `OrderService` 使用的限流组件，在运维手册 B 里的默认熔断阈值是多少？”*），在 Hop 1 读到文档 A 之前无法预知中间桥接实体（`Sentinel`）。
+
+`ai4j-rag` 提供组合式装饰器 **`MultiHopRagService`**（`io.github.lnyocly.ai4j.rag.multihop`），在任意 `RagService` 之上提供可控的多跳桥接检索：
+
+```text
+Hop 1 (delegate.search)
+  -> MultiHopBridgePlanner (CRAG 证据充分性门控)
+       |-- sufficient=true  -> 立即早停返回 Hop 1 结果（零额外重排开销）
+       +-- sufficient=false -> 抽取 bridgeEntities + 1..N 条 followUpQueries
+  -> Hop 2..maxHops (跳内子问并行检索 + 透传 entityHints + 去重)
+  -> 跨跳统一 Rerank + 连续重编跨文档引用 ([S1], [S2], ...) + RagHopTrace
+```
+
+### 8.1 Java 代码装配（`IChatService` / `ModelClient` 双适配器）
+
+```java
+MultiHopBridgePlanner bridgePlanner = ChatMultiHopBridgePlanner.builder()
+        .chatService(chatService)
+        .model("gpt-4o-mini")
+        .build();
+// 如使用新一代 ModelClient，可替换为：
+// MultiHopBridgePlanner bridgePlanner = new ModelClientMultiHopBridgePlanner(modelClient, "gpt-4o-mini");
+
+RagService multiHopRag = MultiHopRagService.builder()
+        .delegate(defaultRagService)
+        .bridgePlanner(bridgePlanner)
+        .reranker(reranker)
+        .contextAssembler(new DefaultRagContextAssembler())
+        .maxHops(3)
+        .maxFollowUpQueriesPerHop(3)
+        .maxAccumulatedHits(24)
+        .stopWhenNoNewHits(true) // 无净新增命中立即熔断
+        .build();
+
+RagResult result = multiHopRag.search(RagQuery.builder()
+        .query("OrderService 默认限流组件的熔断阈值是多少？")
+        .maxHops(3) // 单次请求可覆盖；<= 1 强制走单跳旁路
+        .build());
+```
+
+### 8.2 Spring Boot 自动装配（`ai.rag.multi-hop.*`）
+
+默认关闭（100% 向后兼容）；开启后自动装配 `MultiHopBridgePlanner` 并将 `RagPipeline` 底层 `RagService` 包装为 `MultiHopRagService`：
+
+```yaml
+ai:
+  rag:
+    multi-hop:
+      enabled: true
+      max-hops: 3
+      max-follow-up-queries-per-hop: 3
+      max-accumulated-hits: 24
+      max-total-duration-ms: 0 # >0 时作为延迟预算保护
+      # model: gpt-4o-mini     # 可选，默认复用 ai.rag.chat-model
+```
+
+在 `RagPipeline.ask` / `askStream` 中同样可通过 `RagAskRequest.maxHops` 按请求粒度控制跳数；若搭配 `RagExtension` 供 Agent 自主探索，除了 `rag_search` 支持 `entityHints` 与 `maxHops`，当 `DocumentChunkStore` 可用时还会自动注册 **`rag_read_document`** 工具，支持按 `documentId`、`pageNumber` 或 `sectionTitle` 深读跨文档完整章节。
+
+## 9. 最该记住的结论
 
 `RagQueryPlanner` 是 RAG 检索前处理，不是 agent planner，也不是通用文本改写器。
 

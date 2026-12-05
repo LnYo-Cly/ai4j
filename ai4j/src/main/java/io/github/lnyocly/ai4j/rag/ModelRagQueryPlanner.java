@@ -15,13 +15,15 @@ import java.util.Collections;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
  * LLM-backed RAG query planner for common pre-retrieval strategies.
  *
- * <p>This class only generates retrieval variants. DefaultRagService owns
- * execution, fusion, reranking, and context assembly.</p>
+ * <p>When multiple strategies ({@code REWRITE}, {@code MULTI_QUERY}, {@code HYDE}, {@code STEP_BACK})
+ * are configured, generates all requested strategy variants in a single structured JSON LLM call by default.
+ * Single-strategy configurations retain their dedicated focused prompt.</p>
  */
 public class ModelRagQueryPlanner implements RagQueryPlanner {
 
@@ -30,10 +32,11 @@ public class ModelRagQueryPlanner implements RagQueryPlanner {
     private final List<RagQueryVariantType> strategies;
     private final int maxVariants;
     private final boolean includeOriginal;
+    private final boolean batchMultiStrategy;
     private final ObjectMapper mapper = JsonCodec.mapper();
 
     public ModelRagQueryPlanner(IChatService chatService, String model) {
-        this(chatService, model, null, 6, true);
+        this(chatService, model, null, 6, true, true);
     }
 
     public ModelRagQueryPlanner(IChatService chatService,
@@ -41,6 +44,15 @@ public class ModelRagQueryPlanner implements RagQueryPlanner {
                                 List<RagQueryVariantType> strategies,
                                 Integer maxVariants,
                                 Boolean includeOriginal) {
+        this(chatService, model, strategies, maxVariants, includeOriginal, true);
+    }
+
+    public ModelRagQueryPlanner(IChatService chatService,
+                                String model,
+                                List<RagQueryVariantType> strategies,
+                                Integer maxVariants,
+                                Boolean includeOriginal,
+                                boolean batchMultiStrategy) {
         if (chatService == null) {
             throw new IllegalArgumentException("chatService is required");
         }
@@ -50,8 +62,9 @@ public class ModelRagQueryPlanner implements RagQueryPlanner {
         this.chatService = chatService;
         this.model = model;
         this.strategies = normalizeStrategies(strategies);
-        this.maxVariants = maxVariants == null || maxVariants <= 0 ? 6 : maxVariants;
-        this.includeOriginal = includeOriginal == null || includeOriginal;
+        this.maxVariants = maxVariants == null || maxVariants <= 0 ? 6 : maxVariants.intValue();
+        this.includeOriginal = includeOriginal == null || includeOriginal.booleanValue();
+        this.batchMultiStrategy = batchMultiStrategy;
     }
 
     @Override
@@ -63,6 +76,10 @@ public class ModelRagQueryPlanner implements RagQueryPlanner {
         List<RagQueryVariant> variants = new ArrayList<RagQueryVariant>();
         if (includeOriginal) {
             variants.add(RagQueryVariant.original(originalQuery));
+        }
+
+        if (strategies.size() > 1 && batchMultiStrategy) {
+            return planMultiStrategySingleCall(query, originalQuery, variants);
         }
 
         boolean hasModelVariant = false;
@@ -82,6 +99,46 @@ public class ModelRagQueryPlanner implements RagQueryPlanner {
             List<RagQueryVariant> modelVariants = parseVariants(originalQuery, extractContent(response));
             for (RagQueryVariant variant : modelVariants) {
                 if (variant == null || variant.getType() != strategy || isBlank(variant.getQuery()) || contains(variants, variant.getQuery())) {
+                    continue;
+                }
+                variants.add(variant);
+                hasModelVariant = true;
+                if (variants.size() >= maxVariants) {
+                    break;
+                }
+            }
+        }
+        if (!hasModelVariant) {
+            return RagQueryPlan.fallback(originalQuery, "model returned no usable query variant");
+        }
+        return RagQueryPlan.of(originalQuery, variants);
+    }
+
+    private RagQueryPlan planMultiStrategySingleCall(RagQuery query,
+                                                     String originalQuery,
+                                                     List<RagQueryVariant> variants) throws Exception {
+        int remaining = Math.max(1, maxVariants - variants.size());
+        ChatCompletionResponse response = chatService.chatCompletion(ChatCompletion.builder()
+                .model(model)
+                .message(ChatMessage.withSystem(combinedSystemPrompt()))
+                .message(ChatMessage.withUser(combinedUserPrompt(query, remaining)))
+                .temperature(0f)
+                .maxCompletionTokens(1200)
+                .responseFormat(jsonObjectResponseFormat())
+                .build());
+
+        List<RagQueryVariant> parsed = parseVariants(originalQuery, extractContent(response));
+        boolean hasModelVariant = false;
+        // Collect variants in deterministic strategy order, gracefully skipping any missing strategy.
+        for (RagQueryVariantType strategy : strategies) {
+            if (variants.size() >= maxVariants) {
+                break;
+            }
+            for (RagQueryVariant variant : parsed) {
+                if (variant == null
+                        || variant.getType() != strategy
+                        || isBlank(variant.getQuery())
+                        || contains(variants, variant.getQuery())) {
                     continue;
                 }
                 variants.add(variant);
@@ -117,6 +174,20 @@ public class ModelRagQueryPlanner implements RagQueryPlanner {
                 + "Do not explain. Do not use markdown fences.";
     }
 
+    private String combinedSystemPrompt() {
+        StringBuilder names = new StringBuilder();
+        for (int i = 0; i < strategies.size(); i++) {
+            if (i > 0) {
+                names.append(", ");
+            }
+            names.append(strategies.get(i).name());
+        }
+        return "You are a RAG retrieval query planner. Return a single JSON object containing all requested strategies: "
+                + names.toString() + ". "
+                + "Create retrieval text, not final user-facing answers. "
+                + "Do not explain. Do not use markdown fences.";
+    }
+
     private String userPrompt(RagQuery query, RagQueryVariantType strategy, int limit) {
         StringBuilder builder = new StringBuilder();
         appendHistory(builder, query);
@@ -141,6 +212,49 @@ public class ModelRagQueryPlanner implements RagQueryPlanner {
             builder.append("Return JSON: {\"variants\":[{\"type\":\"").append(strategy.name()).append("\",\"query\":\"retrieval query\"}]}");
         }
         builder.append("\nKeep it concise.");
+        return builder.toString();
+    }
+
+    private String combinedUserPrompt(RagQuery query, int limit) {
+        StringBuilder builder = new StringBuilder();
+        appendHistory(builder, query);
+        builder.append("Original query:\n").append(query.getQuery()).append("\n\n");
+        if (!isBlank(query.getDataset())) {
+            builder.append("Dataset: ").append(query.getDataset()).append("\n");
+        }
+        builder.append("Max returned variants: ").append(Math.max(1, limit)).append("\n\n");
+        builder.append("Enabled strategies:\n");
+        StringBuilder schema = new StringBuilder("{");
+        int schemaFields = 0;
+        for (RagQueryVariantType strategy : strategies) {
+            if (strategy == RagQueryVariantType.REWRITE) {
+                builder.append("- Rewrite strategy: convert the original query into one standalone retrieval query.\n");
+                if (schemaFields++ > 0) {
+                    schema.append(",");
+                }
+                schema.append("\"rewrite\":\"standalone retrieval query\"");
+            } else if (strategy == RagQueryVariantType.MULTI_QUERY) {
+                builder.append("- Multi-query expansion strategy: create alternative retrieval queries for the same need.\n");
+                if (schemaFields++ > 0) {
+                    schema.append(",");
+                }
+                schema.append("\"multiQueries\":[\"alternative query 1\",\"alternative query 2\"]");
+            } else if (strategy == RagQueryVariantType.HYDE) {
+                builder.append("- HyDE strategy: write one short hypothetical answer/document paragraph for retrieval.\n");
+                if (schemaFields++ > 0) {
+                    schema.append(",");
+                }
+                schema.append("\"hyde\":\"short hypothetical document paragraph\"");
+            } else if (strategy == RagQueryVariantType.STEP_BACK) {
+                builder.append("- Step-back strategy: create one broader background retrieval query.\n");
+                if (schemaFields++ > 0) {
+                    schema.append(",");
+                }
+                schema.append("\"stepBack\":\"broader background retrieval query\"");
+            }
+        }
+        schema.append("}");
+        builder.append("\nReturn JSON: ").append(schema.toString()).append("\nKeep it concise.");
         return builder.toString();
     }
 
@@ -305,7 +419,7 @@ public class ModelRagQueryPlanner implements RagQueryPlanner {
         if (isBlank(value)) {
             return RagQueryVariantType.CUSTOM;
         }
-        String normalized = value.trim().replace('-', '_').replace(' ', '_').toUpperCase();
+        String normalized = value.trim().replace('-', '_').replace(' ', '_').toUpperCase(Locale.ROOT);
         if ("MULTI".equals(normalized) || "MULTIQUERY".equals(normalized)) {
             normalized = "MULTI_QUERY";
         }
@@ -336,5 +450,4 @@ public class ModelRagQueryPlanner implements RagQueryPlanner {
     private boolean isBlank(String value) {
         return value == null || value.trim().isEmpty();
     }
-
 }

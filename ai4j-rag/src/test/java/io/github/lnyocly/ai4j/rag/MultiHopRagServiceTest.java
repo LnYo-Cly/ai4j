@@ -1,0 +1,485 @@
+package io.github.lnyocly.ai4j.rag;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import io.github.lnyocly.ai4j.client.ModelCall;
+import io.github.lnyocly.ai4j.client.ModelClient;
+import io.github.lnyocly.ai4j.codec.JsonCodec;
+import io.github.lnyocly.ai4j.extension.ExtensionRegistry;
+import io.github.lnyocly.ai4j.extension.tool.ExtensionToolCall;
+import io.github.lnyocly.ai4j.extension.tool.ExtensionToolExecutor;
+import io.github.lnyocly.ai4j.listener.SseListener;
+import io.github.lnyocly.ai4j.model.Message;
+import io.github.lnyocly.ai4j.model.ModelEventListener;
+import io.github.lnyocly.ai4j.model.ModelItem;
+import io.github.lnyocly.ai4j.model.ModelRequest;
+import io.github.lnyocly.ai4j.model.ModelResult;
+import io.github.lnyocly.ai4j.model.Protocol;
+import io.github.lnyocly.ai4j.protocol.Capabilities;
+import io.github.lnyocly.ai4j.protocol.Capability;
+import io.github.lnyocly.ai4j.protocol.Endpoint;
+import io.github.lnyocly.ai4j.platform.openai.chat.entity.ChatCompletion;
+import io.github.lnyocly.ai4j.platform.openai.chat.entity.ChatCompletionResponse;
+import io.github.lnyocly.ai4j.platform.openai.chat.entity.ChatMessage;
+import io.github.lnyocly.ai4j.platform.openai.chat.entity.Choice;
+import io.github.lnyocly.ai4j.platform.openai.chat.enums.ChatMessageType;
+import io.github.lnyocly.ai4j.rag.ingestion.InMemoryDocumentChunkStore;
+import io.github.lnyocly.ai4j.rag.multihop.ChatMultiHopBridgePlanner;
+import io.github.lnyocly.ai4j.rag.multihop.ModelClientMultiHopBridgePlanner;
+import io.github.lnyocly.ai4j.rag.multihop.MultiHopBridgePlanner;
+import io.github.lnyocly.ai4j.rag.multihop.MultiHopDecision;
+import io.github.lnyocly.ai4j.rag.multihop.MultiHopPlanRequest;
+import io.github.lnyocly.ai4j.rag.multihop.MultiHopRagService;
+import io.github.lnyocly.ai4j.rag.pipeline.RagAskRequest;
+import io.github.lnyocly.ai4j.rag.pipeline.RagAskResponse;
+import io.github.lnyocly.ai4j.rag.pipeline.RagPipeline;
+import io.github.lnyocly.ai4j.rag.pipeline.RagStreamListener;
+import io.github.lnyocly.ai4j.service.IChatService;
+import io.github.lnyocly.ai4j.vector.store.memory.InMemoryVectorStore;
+import org.junit.Assert;
+import org.junit.Test;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+public class MultiHopRagServiceTest {
+
+    @Test
+    public void testCrossDocumentTwoHopBridgeRetrievalAndUnifiedCitations() throws Exception {
+        final AtomicInteger searchCalls = new AtomicInteger(0);
+        final List<RagQuery> observedQueries = new CopyOnWriteArrayList<RagQuery>();
+
+        RagService baseService = new RagService() {
+            @Override
+            public RagResult search(RagQuery query) {
+                searchCalls.incrementAndGet();
+                observedQueries.add(query);
+                String q = query.getQuery() == null ? "" : query.getQuery();
+                List<RagHit> hits = new ArrayList<RagHit>();
+                if (q.contains("Sentinel")) {
+                    hits.add(RagHit.builder()
+                            .id("docB-c1")
+                            .documentId("doc-ops-manual")
+                            .sourceName("ops-manual.md")
+                            .sectionTitle("Circuit Breaker Defaults")
+                            .score(0.93f)
+                            .content("Sentinel default error ratio circuit breaker threshold is 50% with 10s recovery window.")
+                            .entityKeys(Collections.singletonList("Sentinel"))
+                            .build());
+                } else {
+                    hits.add(RagHit.builder()
+                            .id("docA-c1")
+                            .documentId("doc-order-arch")
+                            .sourceName("order-architecture.md")
+                            .sectionTitle("Rate Limiting")
+                            .score(0.88f)
+                            .content("OrderService uses Sentinel as its default rate-limiting and circuit-breaking component.")
+                            .entityKeys(Arrays.asList("OrderService", "Sentinel"))
+                            .build());
+                }
+                RagContext ctx = new DefaultRagContextAssembler().assemble(query, hits);
+                return RagResult.builder()
+                        .query(q)
+                        .hits(hits)
+                        .context(ctx.getText())
+                        .citations(ctx.getCitations())
+                        .sources(ctx.getCitations())
+                        .trace(RagTrace.builder().retrievedHits(hits).rerankedHits(hits).build())
+                        .build();
+            }
+        };
+
+        MultiHopBridgePlanner planner = new MultiHopBridgePlanner() {
+            @Override
+            public MultiHopDecision planNextHop(MultiHopPlanRequest request) {
+                if (request.getCurrentHop() == 1) {
+                    return MultiHopDecision.continueWith(
+                            Collections.singletonList("Sentinel default circuit breaker threshold"),
+                            Collections.singletonList("Sentinel"),
+                            "Need Sentinel threshold from ops manual");
+                }
+                return MultiHopDecision.sufficient("Both OrderService component and Sentinel threshold retrieved");
+            }
+        };
+
+        MultiHopRagService multiHop = MultiHopRagService.builder()
+                .delegate(baseService)
+                .bridgePlanner(planner)
+                .maxHops(3)
+                .build();
+
+        RagResult result = multiHop.search(RagQuery.builder()
+                .query("What is the default circuit breaker threshold for OrderService's rate limiter?")
+                .topK(5)
+                .finalTopK(4)
+                .build());
+
+        Assert.assertEquals(2, searchCalls.get());
+        Assert.assertEquals(2, result.getHits().size());
+        Assert.assertEquals(2, result.getCitations().size());
+        Assert.assertEquals("S1", result.getCitations().get(0).getCitationId());
+        Assert.assertEquals("S2", result.getCitations().get(1).getCitationId());
+        Assert.assertTrue(result.getContext().contains("Sentinel default error ratio"));
+        Assert.assertTrue(result.getContext().contains("OrderService uses Sentinel"));
+
+        // Verify bridge entity propagated to Hop 2 query
+        Assert.assertEquals(Collections.singletonList("Sentinel"), observedQueries.get(1).getEntityHints());
+
+        // Verify hop trace diagnostics
+        Assert.assertNotNull(result.getTrace());
+        Assert.assertEquals(2, result.getTrace().getHops().size());
+        RagHopTrace hop1 = result.getTrace().getHops().get(0);
+        RagHopTrace hop2 = result.getTrace().getHops().get(1);
+        Assert.assertEquals(1, hop1.getHop());
+        Assert.assertFalse(hop1.isSufficient());
+        Assert.assertEquals(Collections.singletonList("doc-order-arch"), hop1.getDocumentIds());
+        Assert.assertEquals(Collections.singletonList("Sentinel"), hop1.getBridgeEntities());
+        Assert.assertEquals(2, hop2.getHop());
+        Assert.assertTrue(hop2.isSufficient());
+        Assert.assertEquals(Collections.singletonList("doc-ops-manual"), hop2.getDocumentIds());
+        Assert.assertEquals(1, hop2.getNewHitCount());
+    }
+
+    @Test
+    public void testCragEarlyStopAvoidsExtraHops() throws Exception {
+        final AtomicInteger searchCalls = new AtomicInteger(0);
+        final AtomicInteger gateCalls = new AtomicInteger(0);
+
+        RagService baseService = new RagService() {
+            @Override
+            public RagResult search(RagQuery query) {
+                searchCalls.incrementAndGet();
+                RagHit hit = RagHit.builder()
+                        .id("c1")
+                        .documentId("doc-1")
+                        .score(0.95f)
+                        .content("The timeout is 30 seconds.")
+                        .build();
+                return RagResult.builder()
+                        .query(query.getQuery())
+                        .hits(Collections.singletonList(hit))
+                        .context("[S1] The timeout is 30 seconds.")
+                        .trace(RagTrace.builder().retrievedHits(Collections.singletonList(hit)).build())
+                        .build();
+            }
+        };
+
+        MultiHopBridgePlanner planner = new MultiHopBridgePlanner() {
+            @Override
+            public MultiHopDecision planNextHop(MultiHopPlanRequest request) {
+                gateCalls.incrementAndGet();
+                return MultiHopDecision.sufficient("Already answered in hop 1");
+            }
+        };
+
+        MultiHopRagService multiHop = MultiHopRagService.builder()
+                .delegate(baseService)
+                .bridgePlanner(planner)
+                .maxHops(3)
+                .build();
+
+        RagResult result = multiHop.search(RagQuery.builder().query("What is the timeout?").build());
+        Assert.assertEquals(1, searchCalls.get());
+        Assert.assertEquals(1, gateCalls.get());
+        Assert.assertEquals(1, result.getTrace().getHops().size());
+        Assert.assertTrue(result.getTrace().getHops().get(0).isSufficient());
+        Assert.assertEquals("Already answered in hop 1", result.getTrace().getHops().get(0).getRationale());
+    }
+
+    @Test
+    public void testLoopBreakerStopsWhenFollowUpYieldsNoNewHitsAndPerQuerySingleHopBypass() throws Exception {
+        final AtomicInteger searchCalls = new AtomicInteger(0);
+        final AtomicInteger gateCalls = new AtomicInteger(0);
+
+        RagService baseService = new RagService() {
+            @Override
+            public RagResult search(RagQuery query) {
+                searchCalls.incrementAndGet();
+                RagHit sameHit = RagHit.builder()
+                        .id("same-chunk")
+                        .documentId("doc-a")
+                        .score(0.75f)
+                        .content("Repeated content")
+                        .build();
+                return RagResult.builder()
+                        .query(query.getQuery())
+                        .hits(Collections.singletonList(sameHit))
+                        .context("[S1] Repeated content")
+                        .trace(RagTrace.builder().retrievedHits(Collections.singletonList(sameHit)).build())
+                        .build();
+            }
+        };
+
+        MultiHopBridgePlanner alwaysContinue = new MultiHopBridgePlanner() {
+            @Override
+            public MultiHopDecision planNextHop(MultiHopPlanRequest request) {
+                gateCalls.incrementAndGet();
+                return MultiHopDecision.continueWith(
+                        Collections.singletonList("follow up hop " + (request.getCurrentHop() + 1)),
+                        Collections.<String>emptyList(),
+                        "needs more");
+            }
+        };
+
+        MultiHopRagService multiHop = MultiHopRagService.builder()
+                .delegate(baseService)
+                .bridgePlanner(alwaysContinue)
+                .maxHops(4)
+                .stopWhenNoNewHits(true)
+                .build();
+
+        // Loop breaker stops after hop 2 contributes 0 net-new hits
+        RagResult loopBroken = multiHop.search(RagQuery.builder().query("initial query").build());
+        Assert.assertEquals(2, searchCalls.get());
+        Assert.assertEquals(1, gateCalls.get());
+        Assert.assertEquals(2, loopBroken.getTrace().getHops().size());
+        Assert.assertEquals("no_new_evidence", loopBroken.getTrace().getHops().get(1).getRationale());
+
+        // Per-query maxHops=1 bypasses planner completely
+        searchCalls.set(0);
+        gateCalls.set(0);
+        multiHop.search(RagQuery.builder().query("single hop only").maxHops(1).build());
+        Assert.assertEquals(1, searchCalls.get());
+        Assert.assertEquals(0, gateCalls.get());
+    }
+
+    @Test
+    public void testChatAndModelClientBridgePlannersParseJsonAndDeduplicateQueries() throws Exception {
+        // 1. ChatMultiHopBridgePlanner with markdown-fenced JSON and duplicate query
+        IChatService mockChat = new StubChatService(
+                "```json\n{\"sufficient\": false, \"bridgeEntities\": [\"Sentinel\", \"sentinel\"], "
+                        + "\"followUpQueries\": [\"Original Q\", \"Sentinel threshold\", \"Sentinel threshold\"], "
+                        + "\"rationale\": \"Missing Sentinel details\"}\n```");
+        ChatMultiHopBridgePlanner chatPlanner = ChatMultiHopBridgePlanner.builder()
+                .chatService(mockChat)
+                .model("gpt-4o-mini")
+                .build();
+
+        MultiHopDecision decision = chatPlanner.planNextHop(MultiHopPlanRequest.builder()
+                .originalQuery("Original Q")
+                .currentHop(1)
+                .maxHops(3)
+                .maxFollowUpQueries(3)
+                .executedQueries(Collections.singletonList("Original Q"))
+                .build());
+
+        Assert.assertFalse(decision.isSufficient());
+        Assert.assertEquals(Collections.singletonList("Sentinel"), decision.getBridgeEntities());
+        Assert.assertEquals(Collections.singletonList("Sentinel threshold"), decision.getFollowUpQueries());
+        Assert.assertEquals("Missing Sentinel details", decision.getRationale());
+
+        // 2. ModelClientMultiHopBridgePlanner fail-safe on unparseable output
+        ModelClient badClient = new StubModelClient("not json at all");
+        ModelClientMultiHopBridgePlanner modelPlanner = ModelClientMultiHopBridgePlanner.builder()
+                .modelClient(badClient)
+                .model("gpt-4o-mini")
+                .build();
+        MultiHopDecision fallback = modelPlanner.planNextHop(MultiHopPlanRequest.builder()
+                .originalQuery("Original Q")
+                .currentHop(1)
+                .maxHops(3)
+                .maxFollowUpQueries(2)
+                .build());
+        Assert.assertTrue(fallback.isSufficient());
+        Assert.assertEquals("unparseable_planner_output", fallback.getRationale());
+    }
+
+    @Test
+    public void testRagPipelineAskStreamEmitsHopStagesAndRagExtensionSupportsReadDocument() throws Exception {
+        InMemoryDocumentChunkStore chunkStore = new InMemoryDocumentChunkStore();
+        chunkStore.save("kb", Arrays.asList(
+                RagChunk.builder()
+                        .chunkId("c-p1")
+                        .documentId("doc-ops")
+                        .pageNumber(1)
+                        .sectionTitle("Circuit Breaker")
+                        .content("Sentinel error threshold is 50%.")
+                        .build(),
+                RagChunk.builder()
+                        .chunkId("c-p2")
+                        .documentId("doc-ops")
+                        .pageNumber(2)
+                        .sectionTitle("Recovery")
+                        .content("Recovery window is 10 seconds.")
+                        .build()
+        ));
+
+        RagService baseService = new RagService() {
+            @Override
+            public RagResult search(RagQuery query) {
+                boolean isHop2 = query.getQuery().contains("Sentinel");
+                RagHit hit = RagHit.builder()
+                        .id(isHop2 ? "c-p1" : "c-arch")
+                        .documentId(isHop2 ? "doc-ops" : "doc-arch")
+                        .sourceName(isHop2 ? "ops.md" : "arch.md")
+                        .score(isHop2 ? 0.92f : 0.85f)
+                        .content(isHop2 ? "Sentinel error threshold is 50%." : "OrderService uses Sentinel.")
+                        .build();
+                RagContext ctx = new DefaultRagContextAssembler().assemble(query, Collections.singletonList(hit));
+                return RagResult.builder()
+                        .query(query.getQuery())
+                        .hits(Collections.singletonList(hit))
+                        .context(ctx.getText())
+                        .citations(ctx.getCitations())
+                        .sources(ctx.getCitations())
+                        .trace(RagTrace.builder().retrievedHits(Collections.singletonList(hit)).build())
+                        .build();
+            }
+        };
+
+        MultiHopRagService multiHop = MultiHopRagService.builder()
+                .delegate(baseService)
+                .bridgePlanner(new MultiHopBridgePlanner() {
+                    @Override
+                    public MultiHopDecision planNextHop(MultiHopPlanRequest request) {
+                        if (request.getCurrentHop() == 1) {
+                            return MultiHopDecision.continueWith(
+                                    Collections.singletonList("Sentinel error threshold"),
+                                    Collections.singletonList("Sentinel"),
+                                    "bridge");
+                        }
+                        return MultiHopDecision.sufficient("complete");
+                    }
+                })
+                .maxHops(3)
+                .build();
+
+        IChatService answerChat = new StubChatService("OrderService uses Sentinel [S2] with 50% threshold [S1].");
+        RagPipeline pipeline = RagPipeline.builder()
+                .ragService(multiHop)
+                .chatService(answerChat)
+                .defaultChatModel("test-model")
+                .defaultDataset("kb")
+                .documentChunkStore(chunkStore)
+                .build();
+
+        final List<String> finishedStages = new ArrayList<String>();
+        final AtomicReference<RagAskResponse> completed = new AtomicReference<RagAskResponse>();
+        pipeline.askStream(RagAskRequest.builder()
+                .query("What threshold does OrderService use?")
+                .maxHops(2)
+                .build(), new RagStreamListener() {
+            @Override
+            public void onStage(String stage, long elapsedMs, int hitCount) {
+                finishedStages.add(stage);
+            }
+
+            @Override
+            public void onComplete(RagAskResponse response) {
+                completed.set(response);
+            }
+        });
+
+        Assert.assertNotNull(completed.get());
+        Assert.assertTrue(finishedStages.contains("hop_1"));
+        Assert.assertTrue(finishedStages.contains("hop_1_gate"));
+        Assert.assertTrue(finishedStages.contains("hop_2"));
+        Assert.assertTrue(finishedStages.contains("generation"));
+        Assert.assertEquals(2, completed.get().getCitations().size());
+
+        // Verify RagExtension registers both rag_search (with hops) and rag_read_document
+        ExtensionRegistry registry = ExtensionRegistry.of(new RagExtension(pipeline, new InMemoryVectorStore()))
+                .enable(RagExtension.EXTENSION_ID)
+                .exposeTool(RagExtension.NAMESPACED_SEARCH_TOOL_NAME)
+                .exposeTool(RagExtension.NAMESPACED_READ_DOCUMENT_TOOL_NAME);
+        try {
+            ExtensionToolExecutor searchExec = registry.snapshot().getToolExecutors()
+                    .get(RagExtension.NAMESPACED_SEARCH_TOOL_NAME);
+            Assert.assertNotNull(searchExec);
+            String searchJson = searchExec.execute(new ExtensionToolCall(
+                    RagExtension.NAMESPACED_SEARCH_TOOL_NAME,
+                    "{\"query\":\"What threshold does OrderService use?\",\"maxHops\":2}"));
+            JsonNode searchNode = JsonCodec.readTreeLenient(searchJson);
+            Assert.assertEquals(2, searchNode.path("hops").size());
+
+            ExtensionToolExecutor readExec = registry.snapshot().getToolExecutors()
+                    .get(RagExtension.NAMESPACED_READ_DOCUMENT_TOOL_NAME);
+            Assert.assertNotNull(readExec);
+            String readJson = readExec.execute(new ExtensionToolCall(
+                    RagExtension.NAMESPACED_READ_DOCUMENT_TOOL_NAME,
+                    "{\"documentId\":\"doc-ops\",\"sectionTitle\":\"Recovery\"}"));
+            JsonNode readNode = JsonCodec.readTreeLenient(readJson);
+            Assert.assertEquals("doc-ops", readNode.path("documentId").asText());
+            Assert.assertEquals(1, readNode.path("chunkCount").asInt());
+            Assert.assertTrue(readNode.path("content").asText().contains("10 seconds"));
+        } finally {
+            registry.close();
+        }
+    }
+
+    private static final class StubChatService implements IChatService {
+        private final String reply;
+
+        StubChatService(String reply) {
+            this.reply = reply;
+        }
+
+        @Override
+        public ChatCompletionResponse chatCompletion(String baseUrl, String apiKey, ChatCompletion chatCompletion) {
+            return buildResponse();
+        }
+
+        @Override
+        public ChatCompletionResponse chatCompletion(ChatCompletion chatCompletion) {
+            return buildResponse();
+        }
+
+        @Override
+        public void chatCompletionStream(String baseUrl, String apiKey, ChatCompletion chatCompletion, SseListener eventSourceListener) {
+            throw new UnsupportedOperationException("fallback to non-streaming");
+        }
+
+        @Override
+        public void chatCompletionStream(ChatCompletion chatCompletion, SseListener eventSourceListener) {
+            throw new UnsupportedOperationException("fallback to non-streaming");
+        }
+
+        private ChatCompletionResponse buildResponse() {
+            Choice choice = new Choice();
+            choice.setIndex(0);
+            choice.setMessage(new ChatMessage(ChatMessageType.ASSISTANT, reply));
+            ChatCompletionResponse resp = new ChatCompletionResponse();
+            resp.setChoices(Collections.singletonList(choice));
+            return resp;
+        }
+    }
+
+    private static final class StubModelClient implements ModelClient {
+        private final String text;
+
+        StubModelClient(String text) {
+            this.text = text;
+        }
+
+        @Override
+        public Endpoint endpoint() {
+            return Endpoint.builder(Protocol.CHAT_COMPLETIONS).baseUrl("https://api.example.com").build();
+        }
+
+        @Override
+        public Capabilities capabilities() {
+            return Capabilities.none(Protocol.CHAT_COMPLETIONS);
+        }
+
+        @Override
+        public void require(Capability capability) {
+        }
+
+        @Override
+        public ModelResult create(ModelRequest request) {
+            return ModelResult.builder()
+                    .items(Collections.<ModelItem>singletonList(
+                            Message.assistant().text(text).build()))
+                    .build();
+        }
+
+        @Override
+        public ModelCall createStream(ModelRequest request, ModelEventListener listener) {
+            throw new UnsupportedOperationException();
+        }
+    }
+}

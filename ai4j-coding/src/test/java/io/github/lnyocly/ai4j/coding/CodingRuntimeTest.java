@@ -218,6 +218,35 @@ public class CodingRuntimeTest {
         }
     }
 
+    @Test
+    public void shouldDefaultToUnlimitedWallClockTimeoutForParentAndDelegatedSessions() throws Exception {
+        Path workspaceRoot = temporaryFolder.newFolder("runtime-unlimited-wall-clock").toPath();
+        WorkspaceContext workspaceContext = WorkspaceContext.builder()
+                .rootPath(workspaceRoot.toString())
+                .description("JUnit unlimited wall-clock workspace")
+                .build();
+        QueueModelClient modelClient = new QueueModelClient();
+        modelClient.enqueue(AgentModelResult.builder().outputText("child-finished").build());
+
+        CodingAgent agent = CodingAgents.builder()
+                .modelClient(modelClient)
+                .model("glm-4.5-flash")
+                .workspaceContext(workspaceContext)
+                .build();
+
+        try (CodingSession session = agent.newSession()) {
+            assertEquals(0L, session.getDelegate().getContext().getOptions().getWallClockTimeoutMillis());
+
+            CodingDelegateResult result = session.delegate(CodingDelegateRequest.builder()
+                    .definitionName("general-purpose")
+                    .input("Verify workspace without hidden 300s timeout.")
+                    .build());
+
+            assertEquals(CodingTaskStatus.COMPLETED, result.getStatus());
+            assertEquals("child-finished", result.getOutputText());
+        }
+    }
+
     private CodingTask waitForTask(CodingTaskManager taskManager, String taskId, long timeoutMs) throws Exception {
         long deadline = System.currentTimeMillis() + timeoutMs;
         while (System.currentTimeMillis() < deadline) {

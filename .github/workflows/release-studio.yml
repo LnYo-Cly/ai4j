@@ -1,0 +1,478 @@
+name: release-studio
+
+on:
+  push:
+    tags:
+      - 'studio-v*'
+  workflow_call:
+    inputs:
+      release_tag:
+        description: 'Authoritative studio-vX.Y.Z tag to build and publish'
+        required: true
+        type: string
+      ref:
+        description: 'Git commit SHA or ref to build (defaults to release_tag or main)'
+        required: false
+        default: ''
+        type: string
+      notes_artifact:
+        description: 'Optional artifact name containing pre-generated Studio release notes'
+        required: false
+        default: ''
+        type: string
+      publish:
+        description: 'Publish GitHub Release and npm package for release_tag (true for automated workflow_call)'
+        required: false
+        default: true
+        type: boolean
+    secrets:
+      NPM_TOKEN:
+        required: false
+      TAURI_SIGNING_PRIVATE_KEY:
+        required: false
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD:
+        required: false
+      RELEASE_AI_API_KEY:
+        required: false
+      RELEASE_AI_BASE_URL:
+        required: false
+      RELEASE_AI_MODEL:
+        required: false
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional release tag label for manual build'
+        required: false
+        default: 'studio-v0.1.0-manual'
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-studio-${{ inputs.release_tag || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-core-cli:
+    name: build-core-cli
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || (inputs.publish && inputs.release_tag) || github.sha }}
+
+      - name: Setup JDK 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+
+      - name: Install upstream modules for ai4j-cli (Java 8 bytecode)
+        run: >
+          mvn -B -ntp -T 1C
+          -pl ai4j-cli -am
+          -DskipTests
+          -Droot.publish.skip=false
+          -Djava.version=8
+          -Dmaven.compiler.source=8
+          -Dmaven.compiler.target=8
+          -Dspotbugs.skip=true
+          -Danimal.sniffer.skip=true
+          -Djacoco.skip=true
+          -Djapicmp.skip=true
+          -Dai4j.cli.assembly.skip=true
+          install
+
+      - name: Run ai4j-cli unit tests
+        run: >
+          mvn -B -ntp
+          -pl ai4j-cli
+          -DskipTests=false
+          -Djava.version=8
+          -Dmaven.compiler.source=8
+          -Dmaven.compiler.target=8
+          -Dai4j.cli.assembly.skip=true
+          test
+
+      - name: Package ai4j-cli shaded JAR
+        run: >
+          mvn -B -ntp
+          -pl ai4j-cli
+          -DskipTests
+          -Djava.version=8
+          -Dmaven.compiler.source=8
+          -Dmaven.compiler.target=8
+          -Dai4j.cli.assembly.skip=false
+          package
+
+      - name: Stage and smoke-test ai4j-cli.jar
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          SHADED_JAR="$(find ai4j-cli/target -maxdepth 1 -name 'ai4j-cli-*-jar-with-dependencies.jar' | sort | tail -n 1)"
+          if [[ -z "${SHADED_JAR}" || ! -f "${SHADED_JAR}" ]]; then
+            echo "ERROR: Shaded ai4j-cli JAR was not generated." >&2
+            exit 1
+          fi
+          cp "${SHADED_JAR}" dist/ai4j-cli.jar
+          ls -lh dist/ai4j-cli.jar
+          java -jar dist/ai4j-cli.jar --help >/dev/null
+          echo "ai4j-cli.jar --help smoke check PASSED"
+
+      - name: Upload ai4j-cli.jar artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai4j-cli-jar
+          path: dist/ai4j-cli.jar
+          if-no-files-found: error
+
+  build-studio-desktop:
+    name: build-studio-desktop (${{ matrix.platform }})
+    needs:
+      - build-core-cli
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            platform: macos-arm64
+            tauri_args: ''
+          - os: ubuntu-22.04
+            platform: linux-x64
+            # linuxdeploy chokes on bundled JDK 25 shared libraries; ship native .deb + .rpm
+            tauri_args: '--bundles deb,rpm'
+          - os: windows-latest
+            platform: windows-x64
+            tauri_args: ''
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || (inputs.publish && inputs.release_tag) || github.sha }}
+
+      - name: Setup Python for manifest version sync
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Sync Studio manifest versions from release tag
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.release_tag }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          RELEASE_TAG="${INPUT_TAG:-$REF_NAME}"
+          if [[ "$RELEASE_TAG" =~ ^studio-v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            python scripts/release/sync-studio-version.py --version "$RELEASE_TAG"
+          else
+            echo "Keeping checked-in Studio manifest versions for non-semver ref: ${RELEASE_TAG}"
+          fi
+
+      - name: Install Linux Tauri system dependencies
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            librsvg2-dev \
+            patchelf \
+            libssl-dev \
+            libgtk-3-dev \
+            libayatana-appindicator3-dev
+
+      - name: Setup JDK 25 LTS for jlink
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust cargo build
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: ai4j-desktop/src-tauri
+
+      - name: Download ai4j-cli.jar into Tauri runtime resources
+        uses: actions/download-artifact@v4
+        with:
+          name: ai4j-cli-jar
+          path: ai4j-desktop/src-tauri/runtime
+
+      - name: Build slim jlink JRE & Leyden AOT cache (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/build-jlink-jre.sh --output ai4j-desktop/src-tauri/runtime/jre --build-aot-cache
+
+      - name: Build slim jlink JRE & Leyden AOT cache (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./scripts/build-jlink-jre.ps1 -OutputDir ai4j-desktop/src-tauri/runtime/jre -BuildAotCache
+
+      - name: Install AI4J Studio frontend dependencies
+        working-directory: ai4j-desktop
+        run: bun install
+
+      - name: Run code-health guard & TypeScript check
+        working-directory: ai4j-desktop
+        run: |
+          bun run guard
+          bun run typecheck
+
+      - name: Build AI4J Studio desktop installers with Tauri
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          NO_STRIP: 'true'
+          APPIMAGE_EXTRACT_AND_RUN: '1'
+        with:
+          projectPath: ai4j-desktop
+          args: ${{ matrix.tauri_args }}
+          includeUpdaterJson: false
+
+      - name: Verify the macOS app signature inside the DMG
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mount_dir=$(mktemp -d)
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount_dir" ai4j-desktop/src-tauri/target/release/bundle/dmg/*.dmg
+          trap 'hdiutil detach "$mount_dir"' EXIT
+          codesign --verify --deep --strict --verbose=2 "$mount_dir/AI4J Studio.app"
+
+      - name: Stage desktop installers and generate platform checksums (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist-studio
+          find ai4j-desktop/src-tauri/target/release/bundle \
+            -type f \( -name '*.dmg' -o -name '*.AppImage' -o -name '*.deb' -o -name '*.rpm' -o -name '*.app.tar.gz' -o -name '*.sig' \) \
+            -exec cp -v {} dist-studio/ \;
+          if compgen -G "dist-studio/*" >/dev/null; then
+            (cd dist-studio && (sha256sum * 2>/dev/null || shasum -a 256 *) > "SHA256SUMS-${{ matrix.platform }}.txt")
+          fi
+
+      - name: Stage desktop installers and generate platform checksums (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path dist-studio -Force | Out-Null
+          Get-ChildItem -Path ai4j-desktop/src-tauri/target/release/bundle -Recurse -File |
+            Where-Object { $_.Extension -in @('.msi', '.exe', '.zip', '.sig') } |
+            ForEach-Object { Copy-Item -LiteralPath $_.FullName -Destination dist-studio/ -Force }
+          $files = Get-ChildItem -Path dist-studio -File
+          if ($files.Count -gt 0) {
+            $lines = foreach ($f in $files) {
+              $h = (Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+              "$h  $($f.Name)"
+            }
+            Set-Content -LiteralPath "dist-studio/SHA256SUMS-${{ matrix.platform }}.txt" -Value $lines -Encoding Ascii
+          }
+
+      - name: Upload desktop bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: studio-desktop-${{ matrix.platform }}
+          path: dist-studio/*
+          if-no-files-found: warn
+
+  publish-release:
+    name: publish-release
+    needs:
+      - build-core-cli
+      - build-studio-desktop
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || (inputs.publish && inputs.release_tag) || github.sha }}
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Resolve release tag metadata
+        id: release_meta
+        shell: bash
+        env:
+          INPUT_PUBLISH: ${{ inputs.publish }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+          REF_FULL: ${{ github.ref }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          PUBLISH="false"
+          TAG=""
+          if [[ "${INPUT_PUBLISH:-false}" == "true" && "$INPUT_TAG" == studio-v* ]]; then
+            TAG="$INPUT_TAG"
+            PUBLISH="true"
+          elif [[ "$REF_FULL" == refs/tags/studio-v* || "$REF_FULL" == refs/tags/v* ]]; then
+            TAG="$REF_NAME"
+            PUBLISH="true"
+          fi
+          PRERELEASE="false"
+          if [[ "$TAG" == *-alpha* || "$TAG" == *-beta* || "$TAG" == *-rc* ]]; then
+            PRERELEASE="true"
+          fi
+          echo "publish=$PUBLISH" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
+          echo "Resolved publish=$PUBLISH tag=${TAG:-none} prerelease=$PRERELEASE"
+
+      - name: Download built CLI JAR artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ai4j-cli-jar
+          path: release-artifacts
+
+      - name: Download built Studio desktop artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          pattern: 'studio-desktop-*'
+          merge-multiple: true
+
+      - name: Download pre-generated Studio release notes (when provided)
+        if: inputs.notes_artifact != ''
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.notes_artifact }}
+          path: ${{ runner.temp }}
+
+      - name: Generate unified SHA256SUMS.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-artifacts
+          rm -f SHA256SUMS.txt SHA256SUMS-*.txt
+          find . -maxdepth 1 -type f ! -name 'SHA256SUMS.txt' -printf '%f\0' | sort -z | xargs -0 sha256sum > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Upload consolidated release bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai4j-studio-release-assets
+          path: release-artifacts/*
+
+      - name: Ensure Studio release tag exists (only after all builds succeeded)
+        if: steps.release_meta.outputs.publish == 'true'
+        shell: bash
+        env:
+          TAG: ${{ steps.release_meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if git rev-parse -q --verify "refs/tags/${TAG}" >/dev/null; then
+            echo "Tag ${TAG} already exists."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "${TAG}" -m "AI4J Studio ${TAG}"
+          git push origin "refs/tags/${TAG}"
+
+      - name: Prepare structured Studio release notes
+        if: steps.release_meta.outputs.publish == 'true'
+        shell: bash
+        env:
+          TAG: ${{ steps.release_meta.outputs.tag }}
+          RELEASE_AI_API_KEY: ${{ secrets.RELEASE_AI_API_KEY }}
+          RELEASE_AI_BASE_URL: ${{ secrets.RELEASE_AI_BASE_URL || vars.RELEASE_AI_BASE_URL }}
+          RELEASE_AI_MODEL: ${{ secrets.RELEASE_AI_MODEL || vars.RELEASE_AI_MODEL }}
+        run: |
+          set -euo pipefail
+          NOTES_FILE="${RUNNER_TEMP}/studio-release-notes.md"
+          if [[ ! -s "$NOTES_FILE" ]]; then
+            python3 scripts/release/detect-release.py notes \
+              --line studio \
+              --tag "$TAG" \
+              --head HEAD \
+              --notes-out "$NOTES_FILE" || true
+          fi
+          if [[ ! -s "$NOTES_FILE" ]]; then
+            printf '## %s\n\n- Automated AI4J Studio release.\n' "$TAG" > "$NOTES_FILE"
+          fi
+
+      - name: Create draft GitHub Release and upload assets
+        if: steps.release_meta.outputs.publish == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.release_meta.outputs.tag }}
+          name: ${{ steps.release_meta.outputs.tag }}
+          body_path: ${{ runner.temp }}/studio-release-notes.md
+          draft: true
+          prerelease: ${{ steps.release_meta.outputs.prerelease == 'true' }}
+          files: |
+            release-artifacts/*
+
+      - name: Publish Studio GitHub Release with race-safe Latest guard
+        if: steps.release_meta.outputs.publish == 'true'
+        shell: bash
+        env:
+          TAG: ${{ steps.release_meta.outputs.tag }}
+          PRERELEASE: ${{ steps.release_meta.outputs.prerelease }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [[ "$PRERELEASE" == "true" ]]; then
+            IS_NEWEST="false"
+          else
+            EXISTING_TAGS="$(gh release list -R "$GITHUB_REPOSITORY" -L 100 --exclude-drafts --exclude-pre-releases --json tagName -q '.[].tagName' || true)"
+            IS_NEWEST="$(printf '%s\n' "$EXISTING_TAGS" | python3 scripts/release/detect-release.py is-newest --prefix studio-v --tag "$TAG" --existing-tags -)"
+          fi
+          gh release edit "$TAG" -R "$GITHUB_REPOSITORY" \
+            --draft=false \
+            --latest="$IS_NEWEST"
+          echo "Published GitHub Release ${TAG} (latest=${IS_NEWEST}, prerelease=${PRERELEASE})"
+
+      - name: Setup Node.js for @lnyocly/ai4j npm publish
+        if: steps.release_meta.outputs.publish == 'true' && startsWith(steps.release_meta.outputs.tag, 'studio-v')
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          registry-url: 'https://registry.npmjs.org'
+
+      - name: Publish @lnyocly/ai4j thin CLI launcher to npm
+        if: steps.release_meta.outputs.publish == 'true' && startsWith(steps.release_meta.outputs.tag, 'studio-v')
+        working-directory: packages/ai4j-cli-npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          TAG: ${{ steps.release_meta.outputs.tag }}
+        run: |
+          if [[ -z "${NODE_AUTH_TOKEN:-}" ]]; then
+            echo "NPM_TOKEN secret not configured; skipping npm publish for @lnyocly/ai4j."
+            exit 0
+          fi
+          PKG_VER="${TAG#studio-v}"
+          if npm view "@lnyocly/ai4j@${PKG_VER}" version >/dev/null 2>&1; then
+            echo "@lnyocly/ai4j@${PKG_VER} is already published on npm; skipping."
+            exit 0
+          fi
+          npm version "${PKG_VER}" --no-git-tag-version --allow-same-version
+          npm publish --access public

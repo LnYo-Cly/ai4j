@@ -351,9 +351,12 @@ public final class AgentHarnessExecutionAdapter implements HarnessExecutionAdapt
 
         @Override
         public HarnessAdapterExecution run(AgentRequest request) throws Exception {
+            long startedAt = System.currentTimeMillis();
             AgentResult result = session.run(request);
+            long wallTimeMs = Math.max(0L, System.currentTimeMillis() - startedAt);
             AgentExecutionStatus status = result == null || result.getExecutionStatus() == null
                     ? AgentExecutionStatus.FAILED : result.getExecutionStatus();
+            HarnessSliceUsage sliceUsage = extractSliceUsage(status, result, wallTimeMs);
             return HarnessAdapterExecution.builder()
                     .status(status)
                     .outputText(result == null ? null : result.getOutputText())
@@ -362,6 +365,7 @@ public final class AgentHarnessExecutionAdapter implements HarnessExecutionAdapt
                     .checkpointSummary(checkpointSummary(status, result))
                     .checkpointState(checkpointState(status, result))
                     .result(result)
+                    .sliceUsage(sliceUsage)
                     .build();
         }
 
@@ -396,5 +400,36 @@ public final class AgentHarnessExecutionAdapter implements HarnessExecutionAdapt
             state.put("sessionId", result.getSessionId());
         }
         return state;
+    }
+
+    private static HarnessSliceUsage extractSliceUsage(AgentExecutionStatus status,
+                                                       AgentResult result,
+                                                       long wallTimeMs) {
+        long tokens = 0L;
+        double costUsd = 0.0d;
+        int toolCalls = 0;
+        if (result != null) {
+            if (result.getTotalTokens() != null && result.getTotalTokens().longValue() > 0L) {
+                tokens = result.getTotalTokens().longValue();
+            } else {
+                long in = result.getInputTokens() == null ? 0L : Math.max(0L, result.getInputTokens().longValue());
+                long out = result.getOutputTokens() == null ? 0L : Math.max(0L, result.getOutputTokens().longValue());
+                tokens = in + out;
+            }
+            if (result.getTotalCost() != null && !Double.isNaN(result.getTotalCost().doubleValue())
+                    && result.getTotalCost().doubleValue() > 0.0d) {
+                costUsd = result.getTotalCost().doubleValue();
+            }
+            if (result.getToolCalls() != null) {
+                toolCalls = result.getToolCalls().size();
+            }
+        }
+        return HarnessSliceUsage.builder()
+                .tokens(tokens)
+                .costUsd(costUsd)
+                .toolCalls(toolCalls)
+                .wallTimeMs(wallTimeMs)
+                .failed(status == AgentExecutionStatus.FAILED)
+                .build();
     }
 }

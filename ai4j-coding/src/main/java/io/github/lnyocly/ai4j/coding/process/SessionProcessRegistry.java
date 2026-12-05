@@ -3,6 +3,7 @@ package io.github.lnyocly.ai4j.coding.process;
 import io.github.lnyocly.ai4j.coding.CodingAgentOptions;
 import io.github.lnyocly.ai4j.agent.tool.AgentToolInputException;
 import io.github.lnyocly.ai4j.coding.shell.ShellCommandSupport;
+import io.github.lnyocly.ai4j.coding.shell.ShellProfile;
 import io.github.lnyocly.ai4j.coding.workspace.WorkspaceContext;
 
 import java.io.BufferedReader;
@@ -45,10 +46,12 @@ public class SessionProcessRegistry implements AutoCloseable {
         } catch (IllegalArgumentException input) {
             throw new AgentToolInputException("working directory is invalid: " + message(input), input);
         }
-        ProcessBuilder processBuilder = new ProcessBuilder(ShellCommandSupport.buildShellCommand(command));
+        ShellProfile activeProfile = ShellCommandSupport.resolveProfile(options.getShellProfile());
+        ProcessBuilder processBuilder = new ProcessBuilder(ShellCommandSupport.buildShellCommand(command, activeProfile));
         processBuilder.directory(workingDirectory.toFile());
+        ShellCommandSupport.applyHardenedEnvironment(processBuilder, activeProfile);
         Process process = processBuilder.start();
-        Charset shellCharset = ShellCommandSupport.resolveShellCharset();
+        Charset shellCharset = ShellCommandSupport.resolveShellCharset(activeProfile);
 
         String processId = "proc_" + UUID.randomUUID().toString().replace("-", "");
         ManagedProcess managed = new ManagedProcess(processId,
@@ -345,8 +348,7 @@ public class SessionProcessRegistry implements AutoCloseable {
             process.destroy();
             try {
                 if (!process.waitFor(graceMs, TimeUnit.MILLISECONDS)) {
-                    killDescendants(true);
-                    process.destroyForcibly();
+                    ShellCommandSupport.terminateProcessTree(process);
                     process.waitFor(graceMs, TimeUnit.MILLISECONDS);
                 }
             } catch (InterruptedException ignored) {

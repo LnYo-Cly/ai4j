@@ -211,13 +211,25 @@ public class GeminiCliModelClient implements AgentModelClient {
         body.put("contents", contents);
 
         List<Map<String, Object>> functionDeclarations = convertTools(prompt == null ? null : prompt.getTools());
+        boolean enableGoogleSearch = hasNativeGoogleSearchTool(prompt == null ? null : prompt.getTools());
+        List<Map<String, Object>> geminiTools = new ArrayList<Map<String, Object>>();
         if (!functionDeclarations.isEmpty()) {
             Map<String, Object> toolContainer = new LinkedHashMap<String, Object>();
             toolContainer.put("functionDeclarations", functionDeclarations);
-            body.put("tools", Collections.singletonList(toolContainer));
-            Map<String, Object> toolConfig = convertToolConfig(prompt == null ? null : prompt.getToolChoice());
-            if (toolConfig != null) {
-                body.put("toolConfig", toolConfig);
+            geminiTools.add(toolContainer);
+        }
+        if (enableGoogleSearch) {
+            Map<String, Object> searchContainer = new LinkedHashMap<String, Object>();
+            searchContainer.put("googleSearch", Collections.<String, Object>emptyMap());
+            geminiTools.add(searchContainer);
+        }
+        if (!geminiTools.isEmpty()) {
+            body.put("tools", geminiTools);
+            if (!functionDeclarations.isEmpty()) {
+                Map<String, Object> toolConfig = convertToolConfig(prompt == null ? null : prompt.getToolChoice());
+                if (toolConfig != null) {
+                    body.put("toolConfig", toolConfig);
+                }
             }
         }
 
@@ -477,6 +489,10 @@ public class GeminiCliModelClient implements AgentModelClient {
             if (map == null) {
                 continue;
             }
+            String toolType = stringValue(map.get("type"));
+            if ("google_search".equals(toolType) || "web_search".equals(toolType) || "web_search_preview".equals(toolType)) {
+                continue;
+            }
             Map<String, Object> fnMap = asMap(map.get("function"));
             if (fnMap != null) {
                 String name = stringValue(fnMap.get("name"));
@@ -499,6 +515,22 @@ public class GeminiCliModelClient implements AgentModelClient {
             }
         }
         return declarations;
+    }
+
+    private boolean hasNativeGoogleSearchTool(List<Object> rawTools) {
+        if (rawTools == null || rawTools.isEmpty()) {
+            return false;
+        }
+        for (Object item : rawTools) {
+            if (item instanceof Map) {
+                Map<?, ?> m = (Map<?, ?>) item;
+                Object type = m.get("type");
+                if ("google_search".equals(type) || m.containsKey("googleSearch")) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private Map<String, Object> toFunctionDeclaration(String name, String description, Object rawParameters) {

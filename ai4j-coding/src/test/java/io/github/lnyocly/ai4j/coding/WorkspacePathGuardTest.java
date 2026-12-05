@@ -102,15 +102,50 @@ public class WorkspacePathGuardTest {
     }
 
     @Test
-    public void shouldRejectWriteToExcludedPathTarget() throws Exception {
-        Path root = newWorkspace("excluded-target");
-        try {
-            WorkspacePathGuard.resolveForWrite(
-                    WorkspaceContext.builder().rootPath(root.toString()).build(), "target/classes/Evil.class");
-            fail("Expected IllegalArgumentException for excluded path");
-        } catch (IllegalArgumentException expected) {
-            assertTrue(expected.getMessage().contains("blocked") || expected.getMessage().contains("excluded"));
+    public void shouldAllowWriteToBuildArtifactDirectoriesByDefault() throws Exception {
+        Path root = newWorkspace("build-artifacts-writable");
+        WorkspaceContext context = WorkspaceContext.builder().rootPath(root.toString()).build();
+
+        Path distFile = WorkspacePathGuard.resolveForWrite(context, "dist/@xyzh/pkg/package.json");
+        Path buildFile = WorkspacePathGuard.resolveForWrite(context, "build/vite.config.ts");
+        Path targetFile = WorkspacePathGuard.resolveForWrite(context, "target/generated/Output.java");
+
+        assertEquals(root.resolve("dist/@xyzh/pkg/package.json"), distFile);
+        assertEquals(root.resolve("build/vite.config.ts"), buildFile);
+        assertEquals(root.resolve("target/generated/Output.java"), targetFile);
+        assertTrue("dist stays excluded from default search scanning", context.isExcluded(distFile));
+        assertTrue("build stays excluded from default search scanning", context.isExcluded(buildFile));
+        assertTrue("target stays excluded from default search scanning", context.isExcluded(targetFile));
+    }
+
+    @Test
+    public void shouldRejectWriteToProtectedControlPlaneDirectories() throws Exception {
+        Path root = newWorkspace("control-plane");
+        WorkspaceContext context = WorkspaceContext.builder().rootPath(root.toString()).build();
+        for (String path : java.util.Arrays.asList(".ai4j/settings.json", ".harness/state.json", ".worktrees/t1/a.txt")) {
+            try {
+                WorkspacePathGuard.resolveForWrite(context, path);
+                fail("Expected IllegalArgumentException for control-plane path: " + path);
+            } catch (IllegalArgumentException expected) {
+                assertTrue(expected.getMessage().contains("control path") || expected.getMessage().contains("blocked"));
+            }
         }
+    }
+
+    @Test
+    public void shouldRejectWriteToExplicitProtectedWritePaths() throws Exception {
+        Path root = newWorkspace("explicit-protected");
+        WorkspaceContext context = WorkspaceContext.builder()
+                .rootPath(root.toString())
+                .protectedWritePaths(java.util.Arrays.asList(".git", "dist/**"))
+                .build();
+        try {
+            WorkspacePathGuard.resolveForWrite(context, "dist/@xyzh/pkg/package.json");
+            fail("Expected IllegalArgumentException for explicitly protected dist/**");
+        } catch (IllegalArgumentException expected) {
+            assertTrue(expected.getMessage().contains("workspace write policy"));
+        }
+        assertEquals(root.resolve("build/script.js"), WorkspacePathGuard.resolveForWrite(context, "build/script.js"));
     }
 
     @Test

@@ -13,6 +13,7 @@ import io.github.lnyocly.ai4j.coding.shell.LocalShellCommandExecutor;
 import io.github.lnyocly.ai4j.coding.shell.ShellCommandExecutor;
 import io.github.lnyocly.ai4j.coding.shell.ShellCommandRequest;
 import io.github.lnyocly.ai4j.coding.shell.ShellCommandResult;
+import io.github.lnyocly.ai4j.coding.shell.ShellCommandSupport;
 import io.github.lnyocly.ai4j.coding.workspace.WorkspaceContext;
 
 import java.util.LinkedHashMap;
@@ -23,8 +24,6 @@ public class BashToolExecutor implements ToolExecutor {
     /** Default per-stream output cap: 10 MiB. Overridable via system property. */
     static final long DEFAULT_OUTPUT_LIMIT_BYTES = resolveOutputLimitBytes();
     private static final long MIN_OUTPUT_LIMIT_BYTES = 1024L;
-    private static final String TRUNCATION_MARKER_FORMAT =
-            "\n[... truncated %d bytes — output exceeded %d-byte limit ...]\n";
 
     private final WorkspaceContext workspaceContext;
     private final CodingAgentOptions options;
@@ -35,7 +34,11 @@ public class BashToolExecutor implements ToolExecutor {
                             CodingAgentOptions options,
                             SessionProcessRegistry processRegistry) {
         this(workspaceContext, resolveOptions(options), processRegistry,
-                new LocalShellCommandExecutor(workspaceContext, resolveOptions(options).getDefaultCommandTimeoutMs()));
+                new LocalShellCommandExecutor(
+                        workspaceContext,
+                        resolveOptions(options).getDefaultCommandTimeoutMs(),
+                        ShellCommandSupport.defaultProfileProvider(),
+                        resolveOptions(options).getShellProfile()));
     }
 
     public BashToolExecutor(WorkspaceContext workspaceContext,
@@ -46,7 +49,11 @@ public class BashToolExecutor implements ToolExecutor {
         this.options = resolveOptions(options);
         this.processRegistry = processRegistry;
         this.shellCommandExecutor = shellCommandExecutor == null
-                ? new LocalShellCommandExecutor(workspaceContext, this.options.getDefaultCommandTimeoutMs())
+                ? new LocalShellCommandExecutor(
+                        workspaceContext,
+                        this.options.getDefaultCommandTimeoutMs(),
+                        ShellCommandSupport.defaultProfileProvider(),
+                        this.options.getShellProfile())
                 : shellCommandExecutor;
     }
 
@@ -119,7 +126,7 @@ public class BashToolExecutor implements ToolExecutor {
         String head = new String(bytes, 0, (int) half, java.nio.charset.StandardCharsets.UTF_8);
         String tail = new String(bytes, (int) (bytes.length - half), (int) half, java.nio.charset.StandardCharsets.UTF_8);
         long truncated = bytes.length - effectiveLimit;
-        String marker = String.format(java.util.Locale.ROOT, TRUNCATION_MARKER_FORMAT, truncated, effectiveLimit);
+        String marker = "\n[... truncated " + truncated + " bytes — output exceeded " + effectiveLimit + "-byte limit ...]\n";
         return head + marker + tail;
     }
 

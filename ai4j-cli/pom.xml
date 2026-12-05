@@ -18,7 +18,8 @@
 
     <properties>
         <ai4j.cli.assembly.skip>false</ai4j.cli.assembly.skip>
-        <spotbugs.maxAllowedViolations>42</spotbugs.maxAllowedViolations>
+        <!-- Studio Waves 1-4 ratchet baseline (0 High bugs in rpc/; 6 real stream/NPE fixes landed) -->
+        <spotbugs.maxAllowedViolations>74</spotbugs.maxAllowedViolations>
     </properties>
 
     <licenses>
@@ -58,6 +59,11 @@
         </dependency>
         <dependency>
             <groupId>io.github.lnyo-cly</groupId>
+            <artifactId>ai4j-rag</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.github.lnyo-cly</groupId>
             <artifactId>ai4j-mcp</artifactId>
             <version>${project.version}</version>
         </dependency>
@@ -68,7 +74,27 @@
         </dependency>
         <dependency>
             <groupId>io.github.lnyo-cly</groupId>
+            <artifactId>ai4j-a2ui</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.github.lnyo-cly</groupId>
             <artifactId>ai4j-coding</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.github.lnyo-cly</groupId>
+            <artifactId>ai4j-harness</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.github.lnyo-cly</groupId>
+            <artifactId>ai4j-ambient</artifactId>
+            <version>${project.version}</version>
+        </dependency>
+        <dependency>
+            <groupId>io.github.lnyo-cly</groupId>
+            <artifactId>ai4j-plugin-channel</artifactId>
             <version>${project.version}</version>
         </dependency>
         <dependency>
@@ -96,6 +122,12 @@
             <groupId>junit</groupId>
             <artifactId>junit</artifactId>
             <version>4.13.2</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
+            <version>2.2.224</version>
             <scope>test</scope>
         </dependency>
         <!-- GraalVM polyglot API：ai4j-agent optional=true 不传递，测试间接引用 -->

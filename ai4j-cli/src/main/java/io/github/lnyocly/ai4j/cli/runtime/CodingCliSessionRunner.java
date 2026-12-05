@@ -4,6 +4,9 @@ import io.github.lnyocly.ai4j.cli.ApprovalMode;
 import io.github.lnyocly.ai4j.cli.CliProtocol;
 import io.github.lnyocly.ai4j.cli.CliUiMode;
 import io.github.lnyocly.ai4j.cli.SlashCommandController;
+import io.github.lnyocly.ai4j.cli.core.CliSlashDispatcher;
+import io.github.lnyocly.ai4j.cli.core.CliUiEvent;
+import io.github.lnyocly.ai4j.cli.core.CliUiEventBus;
 import io.github.lnyocly.ai4j.cli.agent.CliCodingAgentRegistry;
 import io.github.lnyocly.ai4j.cli.command.CliExtensionCommand;
 import io.github.lnyocly.ai4j.cli.command.CodeCommandOptions;
@@ -93,6 +96,8 @@ import io.github.lnyocly.ai4j.tui.AnsiTuiRuntime;
 import io.github.lnyocly.ai4j.tui.AppendOnlyTuiRuntime;
 import io.github.lnyocly.ai4j.tui.TuiTheme;
 import io.github.lnyocly.ai4j.tui.TuiSessionView;
+import io.github.lnyocly.ai4j.tui.ui.DifferentialTuiRuntime;
+import io.github.lnyocly.ai4j.tui.ui.ModernTuiSessionRenderer;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -155,6 +160,9 @@ public class CodingCliSessionRunner {
     private String tuiEventSessionId;
     private List<String> tuiReplay = new ArrayList<String>();
     private List<String> tuiTeamBoard = new ArrayList<String>();
+    private List<String> tuiHarnessBoard = new ArrayList<String>();
+    private CliHarnessSummarySupport harnessSummarySupport;
+    private volatile CliHarnessSummarySupport.Snapshot tuiHarnessSnapshot = CliHarnessSummarySupport.Snapshot.EMPTY;
     private String selectedPersistedTeamId;
     private boolean tuiPersistedTeamBoard;
     private BashProcessInfo tuiInspectedProcess;
@@ -178,6 +186,8 @@ public class CodingCliSessionRunner {
     private volatile boolean mainBufferTurnInterruptNoticeIssued;
     private CodingRuntime bridgedRuntime;
     private CodingTaskSessionEventBridge codingTaskEventBridge;
+    private final CliUiEventBus uiEventBus = new CliUiEventBus();
+    private final CliSlashDispatcher<ManagedCodingSession> slashDispatcher;
 
     public CodingCliSessionRunner(CodingAgent agent,
                                   CliProtocol protocol,
@@ -270,6 +280,7 @@ public class CodingCliSessionRunner {
         this.sandboxSessionResolver = sandboxSessionResolver == null ? new CliSandboxSessionResolver() : sandboxSessionResolver;
         this.env = env == null ? Collections.<String, String>emptyMap() : new LinkedHashMap<String, String>(env);
         this.properties = properties == null ? new Properties() : properties;
+        this.slashDispatcher = buildSlashDispatcher();
         attachCodingTaskEventBridge();
         if (options.getUiMode() == CliUiMode.TUI) {
             CodingCliTuiSupport tuiSupport = (tuiFactory == null ? new DefaultCodingCliTuiFactory() : tuiFactory)
@@ -393,6 +404,10 @@ public class CodingCliSessionRunner {
         this.mcpRuntimeManager = mcpRuntimeManager;
     }
 
+    public CliUiEventBus getUiEventBus() {
+        return uiEventBus;
+    }
+
     private int runCliLoop(ManagedCodingSession session) throws Exception {
         while (true) {
             // Keep readLine and transcript output on the same thread. When the
@@ -435,7 +450,8 @@ public class CodingCliSessionRunner {
     private int runTuiLoop(ManagedCodingSession session) throws Exception {
         tuiRuntime.enter();
         try {
-            setTuiAssistantOutput("Ask AI4J to inspect this repository\nOpen the command palette with /\nReplay recent history with Ctrl+R\nOpen the team board with /team");
+            triggerAsyncHarnessSummaryRefresh(session);
+            setTuiAssistantOutput("Ask AI4J to inspect this repository\nOpen the command palette with /\nView human project overview with /harness\nReplay recent history with Ctrl+R");
             renderTui(session);
             while (true) {
                 session = reapCompletedTuiTurn(session);
@@ -555,6 +571,9 @@ public class CodingCliSessionRunner {
             renderTui(session);
             return DispatchResult.stay(session);
         }
+        if (interactionState.isHarnessBoardOpen()) {
+            return handleHarnessBoardKey(session, keyType, keyStroke);
+        }
         if (interactionState.isTeamBoardOpen()) {
             return handleTeamBoardKey(session, keyType);
         }
@@ -645,6 +664,49 @@ public class CodingCliSessionRunner {
         }
     }
 
+    private DispatchResult handleHarnessBoardKey(ManagedCodingSession session, TuiKeyType keyType, TuiKeyStroke keyStroke) {
+        switch (keyType) {
+            case ESCAPE:
+                interactionState.closeHarnessBoard();
+                return DispatchResult.stay(session);
+            case ARROW_UP:
+                interactionState.moveHarnessBoardScroll(-1);
+                return DispatchResult.stay(session);
+            case ARROW_DOWN:
+                interactionState.moveHarnessBoardScroll(1);
+                return DispatchResult.stay(session);
+            case TAB:
+            case ARROW_RIGHT: {
+                String nextSection = CliHarnessSummarySupport.cycleSection(interactionState.getHarnessBoardSection(), 1);
+                switchHarnessBoardSection(session, nextSection, false);
+                return DispatchResult.stay(session);
+            }
+            case ARROW_LEFT: {
+                String prevSection = CliHarnessSummarySupport.cycleSection(interactionState.getHarnessBoardSection(), -1);
+                switchHarnessBoardSection(session, prevSection, false);
+                return DispatchResult.stay(session);
+            }
+            case CHARACTER: {
+                String text = keyStroke == null ? null : keyStroke.getText();
+                if ("r".equalsIgnoreCase(text)) {
+                    switchHarnessBoardSection(session, interactionState.getHarnessBoardSection(), true);
+                }
+                return DispatchResult.stay(session);
+            }
+            default:
+                return DispatchResult.stay(session);
+        }
+    }
+
+    private void switchHarnessBoardSection(ManagedCodingSession session, String section, boolean forceRefresh) {
+        CliHarnessSummarySupport support = ensureHarnessSummarySupport(session);
+        CliHarnessSummarySupport.Snapshot snap = support.loadSnapshot(forceRefresh);
+        this.tuiHarnessSnapshot = snap;
+        List<String> lines = CliHarnessSummarySupport.formatBoardLines(snap, section);
+        setTuiCachedHarnessBoard(lines);
+        interactionState.setHarnessBoardSection(section);
+    }
+
     private void appendInputAndRefreshSlashPalette(String text) {
         interactionState.appendInputAndSyncSlashPalette(text, buildCommandPaletteItems());
     }
@@ -712,188 +774,146 @@ public class CodingCliSessionRunner {
         return DispatchResult.stay(session);
     }
 
-    private DispatchResult dispatchInteractiveInput(ManagedCodingSession session, String input) throws Exception {
+    private DispatchResult dispatchInteractiveInput(ManagedCodingSession session, final String input) throws Exception {
         if (isBlank(input)) {
             return DispatchResult.stay(session);
         }
         interactionState.resetTranscriptScroll();
-        String normalized = input.trim();
-        if ("/exit".equalsIgnoreCase(normalized) || "/quit".equalsIgnoreCase(normalized)) {
-            return DispatchResult.exit(session);
-        }
-        if ("/help".equalsIgnoreCase(normalized)) {
-            printSessionHelp();
-            return DispatchResult.stay(session);
-        }
-        if ("/status".equalsIgnoreCase(normalized)) {
-            printStatus(session);
-            return DispatchResult.stay(session);
-        }
-        if ("/session".equalsIgnoreCase(normalized)) {
-            printCurrentSession(session);
-            return DispatchResult.stay(session);
-        }
-        if ("/theme".equalsIgnoreCase(normalized)) {
-            printThemes();
-            renderTui(session);
-            return DispatchResult.stay(session);
-        }
-        if (normalized.startsWith("/theme ")) {
-            applyTheme(extractCommandArgument(normalized), session);
-            return DispatchResult.stay(session);
-        }
-        if ("/save".equalsIgnoreCase(normalized)) {
-            persistSession(session, true);
-            return DispatchResult.stay(session);
-        }
-        if ("/providers".equalsIgnoreCase(normalized)) {
-            printProviders();
-            renderTui(session);
-            return DispatchResult.stay(session);
-        }
-        if ("/provider".equalsIgnoreCase(normalized)) {
-            printCurrentProvider();
-            renderTui(session);
-            return DispatchResult.stay(session);
-        }
-        if (normalized.startsWith("/provider ")) {
-            ManagedCodingSession switched = handleProviderCommand(session, extractCommandArgument(normalized));
-            activeSession = switched;
-            renderTui(switched);
-            return DispatchResult.stay(switched);
-        }
-        if ("/model".equalsIgnoreCase(normalized) || normalized.startsWith("/model ")) {
-            ManagedCodingSession switched = handleModelCommand(session, extractCommandArgument(normalized));
-            activeSession = switched;
-            renderTui(switched);
-            return DispatchResult.stay(switched);
-        }
-        if ("/experimental".equalsIgnoreCase(normalized) || normalized.startsWith("/experimental ")) {
-            ManagedCodingSession switched = handleExperimentalCommand(session, extractCommandArgument(normalized));
-            activeSession = switched;
-            renderTui(switched);
-            return DispatchResult.stay(switched);
-        }
-        if ("/skills".equalsIgnoreCase(normalized) || normalized.startsWith("/skills ")) {
-            printSkills(session, extractCommandArgument(normalized));
-            renderTui(session);
-            return DispatchResult.stay(session);
-        }
-        if ("/agents".equalsIgnoreCase(normalized) || normalized.startsWith("/agents ")) {
-            printAgents(session, extractCommandArgument(normalized));
-            renderTui(session);
-            return DispatchResult.stay(session);
-        }
-        if ("/extensions".equalsIgnoreCase(normalized)) {
-            runExtensionCommand(session, "list");
-            return DispatchResult.stay(session);
-        }
-        if ("/extension".equalsIgnoreCase(normalized) || normalized.startsWith("/extension ")) {
-            runExtensionCommand(session, extractCommandArgument(normalized));
-            return DispatchResult.stay(session);
-        }
-        if ("/mcp".equalsIgnoreCase(normalized) || normalized.startsWith("/mcp ")) {
-            ManagedCodingSession switched = handleMcpCommand(session, extractCommandArgument(normalized));
-            activeSession = switched;
-            renderTui(switched);
-            return DispatchResult.stay(switched);
-        }
-        if ("/commands".equalsIgnoreCase(normalized) || "/palette".equalsIgnoreCase(normalized)) {
-            printCommands();
-            renderTui(session);
-            return DispatchResult.stay(session);
-        }
-        if (normalized.startsWith("/cmd ")) {
-            runCustomCommand(session, extractCommandArgument(normalized));
-            return DispatchResult.stay(session);
-        }
-        if ("/sessions".equalsIgnoreCase(normalized)) {
-            printSessions();
-            renderTui(session);
-            return DispatchResult.stay(session);
-        }
-        if ("/history".equalsIgnoreCase(normalized) || normalized.startsWith("/history ")) {
-            printHistory(session, extractCommandArgument(normalized));
-            renderTui(session);
-            return DispatchResult.stay(session);
-        }
-        if ("/tree".equalsIgnoreCase(normalized) || normalized.startsWith("/tree ")) {
-            printTree(session, extractCommandArgument(normalized));
-            renderTui(session);
-            return DispatchResult.stay(session);
-        }
-        if (normalized.startsWith("/events")) {
-            printEvents(session, extractCommandArgument(normalized));
-            renderTui(session);
-            return DispatchResult.stay(session);
-        }
-        if (normalized.startsWith("/replay")) {
-            printReplay(session, extractCommandArgument(normalized));
-            renderTui(session);
-            return DispatchResult.stay(session);
-        }
-        if ("/team".equalsIgnoreCase(normalized) || normalized.startsWith("/team ")) {
-            handleTeamCommand(session, extractCommandArgument(normalized));
-            renderTui(session);
-            return DispatchResult.stay(session);
-        }
-        if (normalized.startsWith("/compacts")) {
-            printCompacts(session, extractCommandArgument(normalized));
-            renderTui(session);
-            return DispatchResult.stay(session);
-        }
-        if ("/stream".equalsIgnoreCase(normalized) || normalized.startsWith("/stream ")) {
-            ManagedCodingSession switched = handleStreamCommand(session, extractCommandArgument(normalized));
-            activeSession = switched;
-            renderTui(switched);
-            return DispatchResult.stay(switched);
-        }
-        if ("/sandbox".equalsIgnoreCase(normalized) || normalized.startsWith("/sandbox ")) {
-            ManagedCodingSession switched = handleSandboxCommand(session, extractCommandArgument(normalized));
-            activeSession = switched;
-            renderTui(switched);
-            return DispatchResult.stay(switched);
-        }
-        if ("/processes".equalsIgnoreCase(normalized)) {
-            printProcesses(session);
-            renderTui(session);
-            return DispatchResult.stay(session);
-        }
-        if (normalized.startsWith("/process ")) {
-            handleProcessCommand(session, extractCommandArgument(normalized));
-            renderTui(session);
-            return DispatchResult.stay(session);
-        }
-        if (normalized.startsWith("/checkpoint")) {
-            printCheckpoint(session);
-            return DispatchResult.stay(session);
-        }
-        if ("/clear".equalsIgnoreCase(normalized)) {
-            printClearMarker(session);
-            return DispatchResult.stay(session);
-        }
-        if (normalized.startsWith("/resume ") || normalized.startsWith("/load ")) {
-            ManagedCodingSession resumed = resumeSession(session, extractCommandArgument(normalized));
-            activeSession = resumed;
-            return DispatchResult.stay(resumed);
-        }
-        if ("/fork".equalsIgnoreCase(normalized) || normalized.startsWith("/fork ")) {
-            ManagedCodingSession forked = forkSession(session, extractCommandArgument(normalized));
-            activeSession = forked;
-            return DispatchResult.stay(forked);
-        }
-        if (normalized.startsWith("/compact")) {
-            String turnId = newTurnId();
-            CodingSessionCompactResult result = resolveCompact(session.getSession(), normalized);
-            printCompactResult(result);
-            appendCompactEvent(session, result, turnId);
-            persistSession(session, false);
-            renderTui(session);
-            return DispatchResult.stay(session);
-        }
+        CliSlashDispatcher.Result<ManagedCodingSession> result = slashDispatcher.dispatch(
+                session,
+                input,
+                new CliSlashDispatcher.Handler<ManagedCodingSession>() {
+                    @Override
+                    public CliSlashDispatcher.Result<ManagedCodingSession> handle(ManagedCodingSession current,
+                                                                                   String command,
+                                                                                   String argument) throws Exception {
+                        runAgentTurn(current, input);
+                        return CliSlashDispatcher.Result.stay(current);
+                    }
+                }
+        );
+        return result.isExitRequested()
+                ? DispatchResult.exit(result.getState())
+                : DispatchResult.stay(result.getState());
+    }
 
-        runAgentTurn(session, input);
-        return DispatchResult.stay(session);
+    private CliSlashDispatcher<ManagedCodingSession> buildSlashDispatcher() {
+        CliSlashDispatcher<ManagedCodingSession> dispatcher = new CliSlashDispatcher<ManagedCodingSession>();
+        dispatcher
+                .onExact("/exit", (s, c, a) -> CliSlashDispatcher.Result.exit(s))
+                .onExact("/quit", (s, c, a) -> CliSlashDispatcher.Result.exit(s))
+                .onExact("/help", (s, c, a) -> { printSessionHelp(); return CliSlashDispatcher.Result.stay(s); })
+                .onExact("/status", (s, c, a) -> { printStatus(s); return CliSlashDispatcher.Result.stay(s); })
+                .onExact("/session", (s, c, a) -> { printCurrentSession(s); return CliSlashDispatcher.Result.stay(s); })
+                .onExact("/theme", (s, c, a) -> { printThemes(); renderTui(s); return CliSlashDispatcher.Result.stay(s); })
+                .onCommand("/theme", (s, c, a) -> { applyTheme(isBlank(a) ? null : a, s); return CliSlashDispatcher.Result.stay(s); })
+                .onExact("/save", (s, c, a) -> { persistSession(s, true); return CliSlashDispatcher.Result.stay(s); })
+                .onExact("/providers", (s, c, a) -> { printProviders(); renderTui(s); return CliSlashDispatcher.Result.stay(s); })
+                .onExact("/provider", (s, c, a) -> { printCurrentProvider(); renderTui(s); return CliSlashDispatcher.Result.stay(s); })
+                .onCommand("/provider", (s, c, a) -> {
+                    ManagedCodingSession switched = handleProviderCommand(s, isBlank(a) ? null : a);
+                    activeSession = switched;
+                    renderTui(switched);
+                    return CliSlashDispatcher.Result.stay(switched);
+                })
+                .onCommand("/model", (s, c, a) -> {
+                    ManagedCodingSession switched = handleModelCommand(s, isBlank(a) ? null : a);
+                    activeSession = switched;
+                    renderTui(switched);
+                    return CliSlashDispatcher.Result.stay(switched);
+                })
+                .onCommand("/experimental", (s, c, a) -> {
+                    ManagedCodingSession switched = handleExperimentalCommand(s, isBlank(a) ? null : a);
+                    activeSession = switched;
+                    renderTui(switched);
+                    return CliSlashDispatcher.Result.stay(switched);
+                })
+                .onCommand("/skills", (s, c, a) -> { printSkills(s, isBlank(a) ? null : a); renderTui(s); return CliSlashDispatcher.Result.stay(s); })
+                .onCommand("/agents", (s, c, a) -> { printAgents(s, isBlank(a) ? null : a); renderTui(s); return CliSlashDispatcher.Result.stay(s); })
+                .onExact("/extensions", (s, c, a) -> { runExtensionCommand(s, "list"); return CliSlashDispatcher.Result.stay(s); })
+                .onCommand("/extension", (s, c, a) -> { runExtensionCommand(s, isBlank(a) ? null : a); return CliSlashDispatcher.Result.stay(s); })
+                .onCommand("/mcp", (s, c, a) -> {
+                    ManagedCodingSession switched = handleMcpCommand(s, isBlank(a) ? null : a);
+                    activeSession = switched;
+                    renderTui(switched);
+                    return CliSlashDispatcher.Result.stay(switched);
+                })
+                .onExact("/commands", (s, c, a) -> { printCommands(); renderTui(s); return CliSlashDispatcher.Result.stay(s); })
+                .onExact("/palette", (s, c, a) -> { printCommands(); renderTui(s); return CliSlashDispatcher.Result.stay(s); })
+                .onCommand("/cmd", (s, c, a) -> {
+                    if (isBlank(a)) {
+                        runAgentTurn(s, c);
+                    } else {
+                        runCustomCommand(s, a);
+                    }
+                    return CliSlashDispatcher.Result.stay(s);
+                })
+                .onExact("/sessions", (s, c, a) -> { printSessions(); renderTui(s); return CliSlashDispatcher.Result.stay(s); })
+                .onCommand("/history", (s, c, a) -> { printHistory(s, isBlank(a) ? null : a); renderTui(s); return CliSlashDispatcher.Result.stay(s); })
+                .onCommand("/tree", (s, c, a) -> { printTree(s, isBlank(a) ? null : a); renderTui(s); return CliSlashDispatcher.Result.stay(s); })
+                .onCommand("/events", (s, c, a) -> { printEvents(s, isBlank(a) ? null : a); renderTui(s); return CliSlashDispatcher.Result.stay(s); })
+                .onCommand("/replay", (s, c, a) -> { printReplay(s, isBlank(a) ? null : a); renderTui(s); return CliSlashDispatcher.Result.stay(s); })
+                .onCommand("/harness", (s, c, a) -> { handleHarnessCommand(s, isBlank(a) ? null : a); renderTui(s); return CliSlashDispatcher.Result.stay(s); })
+                .onCommand("/team", (s, c, a) -> { handleTeamCommand(s, isBlank(a) ? null : a); renderTui(s); return CliSlashDispatcher.Result.stay(s); })
+                .onCommand("/compacts", (s, c, a) -> { printCompacts(s, isBlank(a) ? null : a); renderTui(s); return CliSlashDispatcher.Result.stay(s); })
+                .onCommand("/stream", (s, c, a) -> {
+                    ManagedCodingSession switched = handleStreamCommand(s, isBlank(a) ? null : a);
+                    activeSession = switched;
+                    renderTui(switched);
+                    return CliSlashDispatcher.Result.stay(switched);
+                })
+                .onCommand("/sandbox", (s, c, a) -> {
+                    ManagedCodingSession switched = handleSandboxCommand(s, isBlank(a) ? null : a);
+                    activeSession = switched;
+                    renderTui(switched);
+                    return CliSlashDispatcher.Result.stay(switched);
+                })
+                .onExact("/processes", (s, c, a) -> { printProcesses(s); renderTui(s); return CliSlashDispatcher.Result.stay(s); })
+                .onCommand("/process", (s, c, a) -> {
+                    if (isBlank(a)) {
+                        runAgentTurn(s, c);
+                    } else {
+                        handleProcessCommand(s, a);
+                        renderTui(s);
+                    }
+                    return CliSlashDispatcher.Result.stay(s);
+                })
+                .onCommand("/checkpoint", (s, c, a) -> { printCheckpoint(s); return CliSlashDispatcher.Result.stay(s); })
+                .onExact("/clear", (s, c, a) -> { printClearMarker(s); return CliSlashDispatcher.Result.stay(s); })
+                .onCommand("/resume", (s, c, a) -> {
+                    if (isBlank(a)) {
+                        runAgentTurn(s, c);
+                        return CliSlashDispatcher.Result.stay(s);
+                    }
+                    ManagedCodingSession resumed = resumeSession(s, a);
+                    activeSession = resumed;
+                    return CliSlashDispatcher.Result.stay(resumed);
+                })
+                .onCommand("/load", (s, c, a) -> {
+                    if (isBlank(a)) {
+                        runAgentTurn(s, c);
+                        return CliSlashDispatcher.Result.stay(s);
+                    }
+                    ManagedCodingSession resumed = resumeSession(s, a);
+                    activeSession = resumed;
+                    return CliSlashDispatcher.Result.stay(resumed);
+                })
+                .onCommand("/fork", (s, c, a) -> {
+                    ManagedCodingSession forked = forkSession(s, isBlank(a) ? null : a);
+                    activeSession = forked;
+                    return CliSlashDispatcher.Result.stay(forked);
+                })
+                .onCommand("/compact", (s, c, a) -> {
+                    String normalized = isBlank(a) ? c : c + " " + a;
+                    String turnId = newTurnId();
+                    CodingSessionCompactResult result = resolveCompact(s.getSession(), normalized);
+                    printCompactResult(result);
+                    appendCompactEvent(s, result, turnId);
+                    persistSession(s, false);
+                    renderTui(s);
+                    return CliSlashDispatcher.Result.stay(s);
+                });
+        return dispatcher;
     }
 
     private void runTurn(ManagedCodingSession session, String input) throws Exception {
@@ -1023,6 +1043,7 @@ public class CodingCliSessionRunner {
         builder.append("  /tree [id]  Show the current session tree\n");
         builder.append("  /events [n]  Show the latest session ledger events\n");
         builder.append("  /replay [n]  Replay recent turns grouped from the event ledger\n");
+        builder.append("  /harness [overview|approvals|progress|works|tasks|show <id>|complete <id>|refresh]  Project progress & approvals\n");
         builder.append("  /team    Show the current agent team board grouped by member lane\n");
         builder.append("  /team list|status [team-id]|messages [team-id] [limit]|resume [team-id]  Manage persisted team snapshots\n");
         builder.append("  /compacts [n]  Show recent compact history from the event ledger\n");
@@ -2579,6 +2600,87 @@ public class CodingCliSessionRunner {
         }
     }
 
+    private void handleHarnessCommand(ManagedCodingSession session, String argument) {
+        CliHarnessSummarySupport support = ensureHarnessSummarySupport(session);
+        String rawArg = isBlank(argument) ? "overview" : argument.trim();
+        List<String> tokens = splitWhitespace(rawArg);
+        String verb = tokens.isEmpty() ? "overview" : tokens.get(0).toLowerCase(Locale.ROOT);
+        if ("complete".equals(verb)) {
+            String target = tokens.size() > 1 ? rawArg.substring(tokens.get(0).length()).trim() : "";
+            String msg = support.completeTaskViaHa(target);
+            this.tuiHarnessSnapshot = support.loadSnapshot(true);
+            emitOutput(msg);
+            if (options.getUiMode() == CliUiMode.TUI && !useMainBufferInteractiveShell()) {
+                setTuiCachedHarnessBoard(CliHarnessSummarySupport.formatBoardLines(this.tuiHarnessSnapshot, "approvals"));
+                setTuiAssistantOutput(msg);
+            }
+            return;
+        }
+        if ("show".equals(verb)) {
+            String target = tokens.size() > 1 ? rawArg.substring(tokens.get(0).length()).trim() : "";
+            List<String> detailLines = support.renderTaskDetailLines(target);
+            this.tuiHarnessSnapshot = support.loadSnapshot(false);
+            if (useAppendOnlyTranscriptTui() || useMainBufferInteractiveShell()) {
+                emitOutput(CliHarnessSummarySupport.renderOutputText(detailLines));
+                return;
+            }
+            if (options.getUiMode() == CliUiMode.TUI && !useMainBufferInteractiveShell()) {
+                setTuiCachedHarnessBoard(detailLines);
+                interactionState.openHarnessBoard("task");
+                setTuiAssistantOutput("Showing task detail (" + target + ").");
+                return;
+            }
+            emitOutput(CliHarnessSummarySupport.renderOutputText(detailLines));
+            return;
+        }
+        boolean force = "refresh".equals(verb);
+        CliHarnessSummarySupport.Snapshot snap = support.loadSnapshot(force);
+        this.tuiHarnessSnapshot = snap;
+        String section = force ? "overview" : verb;
+        List<String> lines = CliHarnessSummarySupport.formatBoardLines(snap, section);
+        if (useAppendOnlyTranscriptTui() || useMainBufferInteractiveShell()) {
+            emitOutput(CliHarnessSummarySupport.renderOutputText(lines));
+            return;
+        }
+        if (options.getUiMode() == CliUiMode.TUI && !useMainBufferInteractiveShell()) {
+            setTuiCachedHarnessBoard(lines);
+            interactionState.openHarnessBoard(section);
+            setTuiAssistantOutput(snap.isAvailable()
+                    ? ("Harness board opened (" + firstNonBlank(snap.getFooterBadge(), "ready") + ").")
+                    : "harness: (none)");
+            return;
+        }
+        emitOutput(CliHarnessSummarySupport.renderOutputText(lines));
+    }
+
+    private CliHarnessSummarySupport ensureHarnessSummarySupport(ManagedCodingSession session) {
+        if (harnessSummarySupport == null) {
+            harnessSummarySupport = new CliHarnessSummarySupport(resolveWorkspaceRoot(session));
+        }
+        return harnessSummarySupport;
+    }
+
+    private void triggerAsyncHarnessSummaryRefresh(final ManagedCodingSession session) {
+        final CliHarnessSummarySupport support = ensureHarnessSummarySupport(session);
+        Thread t = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    CliHarnessSummarySupport.Snapshot snap = support.loadSnapshot(false);
+                    if (snap != null && snap.isAvailable()) {
+                        tuiHarnessSnapshot = snap;
+                        if (isTuiMode() && !useMainBufferInteractiveShell()) {
+                            renderTuiFromCache(activeSession == null ? session : activeSession);
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+        }, "ai4j-tui-harness-warmup");
+        t.setDaemon(true);
+        t.start();
+    }
+
     private void handleTeamCommand(ManagedCodingSession session, String argument) {
         if (isBlank(argument)) {
             printTeamBoard(session);
@@ -3980,6 +4082,10 @@ public class CodingCliSessionRunner {
         items.add(new TuiPaletteItem("tree", "command", "/tree", "Show the current session tree", "/tree"));
         items.add(new TuiPaletteItem("events", "command", "/events", "Show the latest session ledger events", "/events 20"));
         items.add(new TuiPaletteItem("replay", "command", "/replay", "Show recent history", "/replay 20"));
+        items.add(new TuiPaletteItem("harness", "command", "/harness", "Open human-focused Harness progress & approvals", "/harness"));
+        items.add(new TuiPaletteItem("harness-approvals", "command", "/harness approvals", "Show tasks awaiting review or blocked", "/harness approvals"));
+        items.add(new TuiPaletteItem("harness-progress", "command", "/harness progress", "Show daily task transition digest", "/harness progress"));
+        items.add(new TuiPaletteItem("harness-works", "command", "/harness works", "Show milestone works and completion bars", "/harness works"));
         items.add(new TuiPaletteItem("team", "command", "/team", "Open the current agent team board", "/team"));
         items.add(new TuiPaletteItem("team-list", "command", "/team list", "List persisted teams in this workspace", "/team list"));
         items.add(new TuiPaletteItem("team-status", "command", "/team status ", "Inspect one persisted team snapshot", "/team status "));
@@ -4014,6 +4120,10 @@ public class CodingCliSessionRunner {
     }
 
     private void emitOutput(String text) {
+        uiEventBus.publish(CliUiEvent.builder(CliUiEvent.Type.SYSTEM_NOTE)
+                .sessionId(activeSessionId())
+                .text(text)
+                .build());
         if (useMainBufferInteractiveShell()) {
             mainBufferTurnPrinter.printBlock(codexStyleBlockFormatter.formatOutput(text));
             return;
@@ -4026,6 +4136,11 @@ public class CodingCliSessionRunner {
     }
 
     private void emitError(String text) {
+        uiEventBus.publish(CliUiEvent.builder(CliUiEvent.Type.ERROR)
+                .sessionId(activeSessionId())
+                .error(true)
+                .text(text)
+                .build());
         if (useAppendOnlyTranscriptTui()) {
             emitOutput("Error: " + firstNonBlank(text, "unknown error"));
             return;
@@ -4035,6 +4150,10 @@ public class CodingCliSessionRunner {
             return;
         }
         terminal.errorln(text);
+    }
+
+    private String activeSessionId() {
+        return activeSession == null ? null : activeSession.getSessionId();
     }
 
     private boolean useMainBufferInteractiveShell() {
@@ -4049,7 +4168,8 @@ public class CodingCliSessionRunner {
             return false;
         }
         // Default built-in non-alt-screen TUI sessions to Codex-style transcript mode.
-        return tuiRuntime instanceof AnsiTuiRuntime && tuiRenderer instanceof TuiSessionView;
+        return (tuiRuntime instanceof AnsiTuiRuntime && tuiRenderer instanceof TuiSessionView)
+                || (tuiRuntime instanceof DifferentialTuiRuntime && tuiRenderer instanceof ModernTuiSessionRenderer);
     }
 
     private boolean useAppendOnlyTranscriptTui() {
@@ -4243,6 +4363,9 @@ public class CodingCliSessionRunner {
     }
 
     private void renderTui(ManagedCodingSession session, boolean refreshCaches) {
+        uiEventBus.publish(CliUiEvent.builder(CliUiEvent.Type.SESSION_STATUS)
+                .sessionId(session == null ? null : session.getSessionId())
+                .build());
         if (useMainBufferInteractiveShell()) {
             return;
         }
@@ -4281,6 +4404,7 @@ public class CodingCliSessionRunner {
                 .cachedEvents(tuiEvents)
                 .cachedReplay(tuiReplay)
                 .cachedTeamBoard(tuiTeamBoard)
+                .cachedHarnessBoard(tuiHarnessBoard)
                 .inspectedProcess(tuiInspectedProcess)
                 .inspectedProcessLogs(tuiInspectedProcessLogs)
                 .assistantOutput(tuiAssistantOutput)
@@ -4328,6 +4452,10 @@ public class CodingCliSessionRunner {
 
     private void setTuiCachedTeamBoard(List<String> teamBoardLines) {
         this.tuiTeamBoard = teamBoardLines == null ? new ArrayList<String>() : new ArrayList<String>(teamBoardLines);
+    }
+
+    private void setTuiCachedHarnessBoard(List<String> harnessBoardLines) {
+        this.tuiHarnessBoard = harnessBoardLines == null ? new ArrayList<String>() : new ArrayList<String>(harnessBoardLines);
     }
 
     private void setTuiProcessInspector(BashProcessInfo processInfo, BashProcessLogChunk logs) {
@@ -4641,6 +4769,7 @@ public class CodingCliSessionRunner {
     }
 
     private TuiRenderContext buildTuiRenderContext() {
+        CliHarnessSummarySupport.Snapshot snap = tuiHarnessSnapshot;
         return TuiRenderContext.builder()
                 .provider(options.getProvider() == null ? null : options.getProvider().getPlatform())
                 .protocol(protocol == null ? null : protocol.getValue())
@@ -4649,6 +4778,8 @@ public class CodingCliSessionRunner {
                 .sessionStore(String.valueOf(sessionManager.getDirectory()))
                 .sessionMode(options.isNoSession() ? "memory-only" : "persistent")
                 .approvalMode(options.getApprovalMode() == null ? null : options.getApprovalMode().getValue())
+                .harnessBadge(snap == null ? null : snap.getFooterBadge())
+                .harnessAttention(snap != null && snap.hasAttention())
                 .terminalRows(terminal == null ? 0 : terminal.getTerminalRows())
                 .terminalColumns(terminal == null ? 0 : terminal.getTerminalColumns())
                 .build();
@@ -7483,9 +7614,11 @@ public class CodingCliSessionRunner {
                     "kind", "reasoning",
                     "output", clipPreserveNewlines(pendingReasoning, options.isVerbose() ? 4000 : 1200)
             ));
-            if ((!useMainBufferInteractiveShell()
-                    || !streamEnabled
-                    || !renderMainBufferReasoningIncrementally()) && !suppressMainBufferReasoningBlocks()) {
+            if (!useAlternateScreenTui()
+                    && (!useMainBufferInteractiveShell()
+                            || !streamEnabled
+                            || !renderMainBufferReasoningIncrementally())
+                    && !suppressMainBufferReasoningBlocks()) {
                 emitMainBufferReasoning(pendingReasoning);
             }
         }
@@ -7499,7 +7632,7 @@ public class CodingCliSessionRunner {
                     "kind", "assistant",
                     "output", clipPreserveNewlines(pendingText, options.isVerbose() ? 4000 : 1200)
             ));
-            if (!useMainBufferInteractiveShell() || !streamEnabled) {
+            if (!useAlternateScreenTui() && (!useMainBufferInteractiveShell() || !streamEnabled)) {
                 emitMainBufferAssistant(pendingText);
             }
         }

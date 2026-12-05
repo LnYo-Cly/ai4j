@@ -1,0 +1,64 @@
+package io.github.lnyocly.ai4j;
+
+import io.github.lnyocly.ai4j.rag.distill.KnowledgeCandidateStore;
+import io.github.lnyocly.ai4j.rag.distill.KnowledgeDistiller;
+import io.github.lnyocly.ai4j.rag.eval.AnnotationStore;
+import io.github.lnyocly.ai4j.rag.eval.FeedbackStore;
+import io.github.lnyocly.ai4j.rag.eval.OnlineCaseHarvester;
+import io.github.lnyocly.ai4j.rag.ingestion.MediaAssetStore;
+import io.github.lnyocly.ai4j.rag.pipeline.RagPipeline;
+import io.github.lnyocly.ai4j.web.rag.RagAguiAdapter;
+import io.github.lnyocly.ai4j.web.spring.AiWebStreamOptions;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.AutoConfigureAfter;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.web.bind.annotation.RestController;
+
+/**
+ * Strictly opt-in auto-configuration exposing {@link RagRestController} when
+ * {@code ai.rag.web.enabled=true} and Spring WebMVC, {@code ai4j-rag}, and {@code ai4j-web}
+ * are present on the classpath.
+ */
+@Configuration(proxyBeanMethods = false)
+@AutoConfigureAfter({RagAutoConfiguration.class, AiWebAutoConfiguration.class})
+@ConditionalOnClass({RestController.class, RagPipeline.class, RagAguiAdapter.class})
+@ConditionalOnBean(RagPipeline.class)
+@ConditionalOnProperty(prefix = "ai.rag.web", name = "enabled", havingValue = "true", matchIfMissing = false)
+public class RagWebAutoConfiguration {
+
+    @Bean
+    @ConditionalOnMissingBean
+    public RagRestController ragRestController(
+            RagPipeline ragPipeline,
+            ObjectProvider<RagProperties> ragPropertiesProvider,
+            ObjectProvider<MediaAssetStore> mediaAssetStoreProvider,
+            ObjectProvider<RagAguiAdapter> ragAguiAdapterProvider,
+            ObjectProvider<AiWebStreamOptions> streamOptionsProvider,
+            ObjectProvider<OnlineCaseHarvester> onlineCaseHarvesterProvider,
+            ObjectProvider<KnowledgeDistiller> knowledgeDistillerProvider,
+            ObjectProvider<FeedbackStore> feedbackStoreProvider,
+            ObjectProvider<AnnotationStore> annotationStoreProvider,
+            ObjectProvider<KnowledgeCandidateStore> knowledgeCandidateStoreProvider,
+            ObjectProvider<RagWebRequestAuthorizer> webRequestAuthorizerProvider,
+            ObjectProvider<RagFilterExpressionResolver> filterExpressionResolverProvider) {
+        return new RagRestController(
+                ragPipeline,
+                ragPropertiesProvider.getIfAvailable(),
+                mediaAssetStoreProvider.getIfAvailable(),
+                ragAguiAdapterProvider.getIfAvailable(),
+                streamOptionsProvider.getIfAvailable(),
+                onlineCaseHarvesterProvider.getIfAvailable(),
+                knowledgeDistillerProvider.getIfAvailable(),
+                feedbackStoreProvider.getIfAvailable(),
+                annotationStoreProvider.getIfAvailable(),
+                knowledgeCandidateStoreProvider.getIfAvailable(),
+                webRequestAuthorizerProvider.getIfAvailable(),
+                filterExpressionResolverProvider.getIfAvailable(),
+                null);
+    }
+}

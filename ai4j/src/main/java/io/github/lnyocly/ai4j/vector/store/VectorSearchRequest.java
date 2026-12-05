@@ -23,6 +23,8 @@ public class VectorSearchRequest {
 
     private Map<String, Object> filter;
 
+    private FilterExpression filterExpression;
+
     @Builder.Default
     private Boolean includeMetadata = Boolean.TRUE;
 

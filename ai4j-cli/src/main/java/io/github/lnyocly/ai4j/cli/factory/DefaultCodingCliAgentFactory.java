@@ -241,7 +241,7 @@ public class DefaultCodingCliAgentFactory implements CodingCliAgentFactory {
         if (sandboxSession != null) {
             builder.sandbox(sandboxSession);
         }
-        attachMcpRuntime(builder, mcpRuntimeManager);
+        attachMcpAndExtraTools(builder, options, mcpRuntimeManager);
         attachToolHooks(builder, workspaceConfig, Paths.get(workspace), System.in, System.out);
         attachExperimentalAgents(builder, options, workspaceConfig, modelClient, workspaceContext, codingOptions, agentOptions);
         return builder.build();
@@ -258,7 +258,7 @@ public class DefaultCodingCliAgentFactory implements CodingCliAgentFactory {
         return buildWorkspaceContext(options, loadWorkspaceConfig(workspace));
     }
 
-    WorkspaceContext buildWorkspaceContext(CodeCommandOptions options, CliWorkspaceConfig workspaceConfig) {
+    protected WorkspaceContext buildWorkspaceContext(CodeCommandOptions options, CliWorkspaceConfig workspaceConfig) {
         String workspace = options == null ? "." : defaultIfBlank(options.getWorkspace(), ".");
         return WorkspaceContext.builder()
                 .rootPath(workspace)
@@ -293,9 +293,9 @@ public class DefaultCodingCliAgentFactory implements CodingCliAgentFactory {
         );
     }
 
-    private CodingAgentOptions buildCodingOptions(CodeCommandOptions options,
-                                                  TerminalIO terminal,
-                                                  TuiInteractionState interactionState) {
+    protected CodingAgentOptions buildCodingOptions(CodeCommandOptions options,
+                                                    TerminalIO terminal,
+                                                    TuiInteractionState interactionState) {
         return CodingAgentOptions.builder()
                 .autoCompactEnabled(options.isAutoCompact())
                 .compactContextWindowTokens(options.getCompactContextWindowTokens())
@@ -322,15 +322,63 @@ public class DefaultCodingCliAgentFactory implements CodingCliAgentFactory {
                 .build();
     }
 
-    private void attachMcpRuntime(io.github.lnyocly.ai4j.coding.CodingAgentBuilder builder,
-                                  CliMcpRuntimeManager mcpRuntimeManager) {
-        if (mcpRuntimeManager == null
-                || mcpRuntimeManager.getToolRegistry() == null
-                || mcpRuntimeManager.getToolExecutor() == null) {
+    protected io.github.lnyocly.ai4j.agent.tool.AgentToolRegistry createAdditionalToolRegistry(CodeCommandOptions options) {
+        return null;
+    }
+
+    protected io.github.lnyocly.ai4j.agent.tool.ToolExecutor createAdditionalToolExecutor(CodeCommandOptions options) {
+        return null;
+    }
+
+    protected boolean flattenMcpToolsIntoTopLevelRegistry() {
+        return true;
+    }
+
+    private void attachMcpAndExtraTools(io.github.lnyocly.ai4j.coding.CodingAgentBuilder builder,
+                                        CodeCommandOptions options,
+                                        CliMcpRuntimeManager mcpRuntimeManager) {
+        boolean exposeDirectMcp = flattenMcpToolsIntoTopLevelRegistry();
+        final io.github.lnyocly.ai4j.agent.tool.AgentToolRegistry mcpRegistry =
+                (exposeDirectMcp && mcpRuntimeManager != null) ? mcpRuntimeManager.getToolRegistry() : null;
+        final io.github.lnyocly.ai4j.agent.tool.ToolExecutor mcpExecutor =
+                (exposeDirectMcp && mcpRuntimeManager != null) ? mcpRuntimeManager.getToolExecutor() : null;
+        final io.github.lnyocly.ai4j.agent.tool.AgentToolRegistry extraRegistry = createAdditionalToolRegistry(options);
+        final io.github.lnyocly.ai4j.agent.tool.ToolExecutor extraExecutor = createAdditionalToolExecutor(options);
+
+        boolean hasMcp = mcpRegistry != null && mcpExecutor != null;
+        boolean hasExtra = extraRegistry != null && extraExecutor != null;
+        if (!hasMcp && !hasExtra) {
             return;
         }
-        builder.toolRegistry(mcpRuntimeManager.getToolRegistry());
-        builder.toolExecutor(mcpRuntimeManager.getToolExecutor());
+        if (hasMcp && !hasExtra) {
+            builder.toolRegistry(mcpRegistry);
+            builder.toolExecutor(mcpExecutor);
+            return;
+        }
+        if (!hasMcp) {
+            builder.toolRegistry(extraRegistry);
+            builder.toolExecutor(extraExecutor);
+            return;
+        }
+        builder.toolRegistry(new io.github.lnyocly.ai4j.agent.tool.CompositeToolRegistry(extraRegistry, mcpRegistry));
+        builder.toolExecutor(new io.github.lnyocly.ai4j.agent.tool.ToolExecutor() {
+            @Override
+            public String execute(io.github.lnyocly.ai4j.agent.tool.AgentToolCall call) throws Exception {
+                String callName = call == null ? null : call.getName();
+                if (callName != null) {
+                    List<Object> extraTools = extraRegistry.getTools();
+                    if (extraTools != null) {
+                        for (Object item : extraTools) {
+                            String itemName = io.github.lnyocly.ai4j.agent.tool.AgentToolVisibility.toolName(item);
+                            if (callName.equals(itemName)) {
+                                return extraExecutor.execute(call);
+                            }
+                        }
+                    }
+                }
+                return mcpExecutor.execute(call);
+            }
+        });
     }
 
     /**

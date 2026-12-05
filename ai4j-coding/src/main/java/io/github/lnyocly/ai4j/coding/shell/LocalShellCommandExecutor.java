@@ -15,10 +15,53 @@ public class LocalShellCommandExecutor implements ShellCommandExecutor {
 
     private final WorkspaceContext workspaceContext;
     private final long defaultTimeoutMs;
+    private final ShellProfileProvider shellProfileProvider;
+    private final String preferredProfileId;
+    private final ShellProfile fixedShellProfile;
 
     public LocalShellCommandExecutor(WorkspaceContext workspaceContext, long defaultTimeoutMs) {
+        this(workspaceContext, defaultTimeoutMs, ShellCommandSupport.defaultProfileProvider(), null);
+    }
+
+    public LocalShellCommandExecutor(WorkspaceContext workspaceContext,
+                                     long defaultTimeoutMs,
+                                     ShellProfileProvider shellProfileProvider) {
+        this(workspaceContext, defaultTimeoutMs, shellProfileProvider, null);
+    }
+
+    public LocalShellCommandExecutor(WorkspaceContext workspaceContext,
+                                     long defaultTimeoutMs,
+                                     ShellProfileProvider shellProfileProvider,
+                                     String preferredProfileId) {
         this.workspaceContext = workspaceContext;
         this.defaultTimeoutMs = defaultTimeoutMs;
+        this.shellProfileProvider = shellProfileProvider == null
+                ? ShellCommandSupport.defaultProfileProvider()
+                : shellProfileProvider;
+        this.preferredProfileId = preferredProfileId;
+        this.fixedShellProfile = null;
+    }
+
+    public LocalShellCommandExecutor(WorkspaceContext workspaceContext,
+                                     long defaultTimeoutMs,
+                                     ShellProfile shellProfile) {
+        this.workspaceContext = workspaceContext;
+        this.defaultTimeoutMs = defaultTimeoutMs;
+        this.shellProfileProvider = ShellCommandSupport.defaultProfileProvider();
+        this.preferredProfileId = shellProfile == null ? null : shellProfile.getId();
+        this.fixedShellProfile = shellProfile;
+    }
+
+    public ShellProfileProvider getShellProfileProvider() {
+        return shellProfileProvider;
+    }
+
+    public String getPreferredProfileId() {
+        return preferredProfileId;
+    }
+
+    public ShellProfile resolveActiveProfile() {
+        return resolveProfile(null);
     }
 
     @Override
@@ -32,10 +75,13 @@ public class LocalShellCommandExecutor implements ShellCommandExecutor {
                 ? defaultTimeoutMs
                 : request.getTimeoutMs();
 
-        ProcessBuilder processBuilder = new ProcessBuilder(buildShellCommand(request.getCommand()));
+        ShellProfile activeProfile = resolveProfile(request.getShellProfile());
+        ProcessBuilder processBuilder = new ProcessBuilder(buildShellCommand(request.getCommand(), activeProfile));
         processBuilder.directory(workingDirectory.toFile());
+        ShellCommandSupport.applyHardenedEnvironment(processBuilder, activeProfile);
+
         Process process = processBuilder.start();
-        Charset shellCharset = ShellCommandSupport.resolveShellCharset();
+        Charset shellCharset = ShellCommandSupport.resolveShellCharset(activeProfile);
 
         StringBuilder stdout = new StringBuilder();
         StringBuilder stderr = new StringBuilder();
@@ -44,24 +90,33 @@ public class LocalShellCommandExecutor implements ShellCommandExecutor {
         stdoutThread.start();
         stderrThread.start();
 
-        boolean finished = process.waitFor(timeoutMs, TimeUnit.MILLISECONDS);
+        boolean finished;
+        try {
+            finished = process.waitFor(timeoutMs, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException interrupted) {
+            ShellCommandSupport.terminateProcessTree(process);
+            Thread.currentThread().interrupt();
+            throw interrupted;
+        }
+
         int exitCode;
         if (finished) {
             exitCode = process.exitValue();
         } else {
-            process.destroyForcibly();
+            ShellCommandSupport.terminateProcessTree(process);
             process.waitFor(5L, TimeUnit.SECONDS);
             exitCode = -1;
             appendTimeoutHint(stderr);
         }
 
-        stdoutThread.join();
-        stderrThread.join();
+        stdoutThread.join(5000L);
+        stderrThread.join(5000L);
 
         return ShellCommandResult.builder()
                 .command(request.getCommand())
                 .workingDirectory(workingDirectory.toString())
                 .executionEnvironment("local")
+                .shellProfileId(activeProfile == null ? null : activeProfile.getId())
                 .stdout(stdout.toString())
                 .stderr(stderr.toString())
                 .exitCode(exitCode)
@@ -69,8 +124,18 @@ public class LocalShellCommandExecutor implements ShellCommandExecutor {
                 .build();
     }
 
-    private List<String> buildShellCommand(String command) {
-        return ShellCommandSupport.buildShellCommand(command);
+    private ShellProfile resolveProfile(String requestProfileId) {
+        if (!isBlank(requestProfileId)) {
+            return shellProfileProvider.resolveProfile(requestProfileId);
+        }
+        if (fixedShellProfile != null) {
+            return fixedShellProfile;
+        }
+        return shellProfileProvider.resolveProfile(preferredProfileId);
+    }
+
+    private List<String> buildShellCommand(String command, ShellProfile profile) {
+        return ShellCommandSupport.buildShellCommand(command, profile);
     }
 
     private boolean isBlank(String value) {

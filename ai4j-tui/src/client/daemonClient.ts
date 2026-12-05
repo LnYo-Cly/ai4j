@@ -1,0 +1,657 @@
+import { existsSync, readFileSync } from "node:fs"
+import { defaultDaemonInfoPath, findJavaExecutable, locateAi4jCliJar } from "./jarLocator.js"
+import { HttpKnowledgeClient, type KnowledgeApiClient } from "./knowledgeClient.js"
+import type {
+  Ai4jBackendClient,
+  BackendEvent,
+  CompactSessionResult,
+  ExportSessionResult,
+  FetchModelsInput,
+  FetchModelsResult,
+  FileSearchItem,
+  ForkSessionOptions,
+  ForkSessionResult,
+  InitializeResult,
+  MemoryListPayload,
+  ProviderConfigSnapshot,
+  RedoSessionResult,
+  RewindMode,
+  RewindSessionResult,
+  SaveProviderInput,
+  SessionCheckpointsPayload,
+  SessionListItem,
+  SessionSnapshot,
+} from "./types.js"
+
+interface DaemonInfoFile {
+  url?: string
+  host?: string
+  port?: number
+  token?: string
+}
+
+export interface DaemonClientOptions {
+  workspace: string
+  attachUrl?: string
+  attachToken?: string
+  daemonInfoFile?: string
+  jarPath?: string
+  extraJavaArgs?: string[]
+  spawnDaemonIfNeeded?: boolean
+}
+
+function loopbackFetch(url: string, init: RequestInit = {}): Promise<Response> {
+  // Explicitly disable HTTP proxy on loopback so system proxies (e.g. 127.0.0.1:10809) never intercept local daemon calls.
+  return fetch(url, {
+    ...init,
+    proxy: undefined,
+  } as RequestInit)
+}
+
+export class DaemonBackendClient implements Ai4jBackendClient {
+  private readonly options: DaemonClientOptions
+  private readonly listeners = new Set<(ev: BackendEvent) => void>()
+  private url = ""
+  private token: string | undefined
+  private sseAbort: AbortController | null = null
+  private disposed = false
+
+  public transportLabel = "Daemon · shared JVM"
+  public readonly knowledgeClient: KnowledgeApiClient
+
+  constructor(options: DaemonClientOptions) {
+    this.options = options
+    if (options.attachUrl) this.transportLabel = "Attach · HTTP/SSE"
+    this.knowledgeClient = new HttpKnowledgeClient({
+      getConnection: () => (this.url ? { baseUrl: this.url, workspace: this.options.workspace, token: this.token } : null),
+    })
+  }
+
+  get daemonUrl(): string { return this.url }
+
+  onEvent(handler: (event: BackendEvent) => void): () => void {
+    this.listeners.add(handler)
+    return () => this.listeners.delete(handler)
+  }
+
+  private emit(event: string, data: Record<string, unknown>) {
+    for (const listener of this.listeners) {
+      try {
+        listener({ event, data })
+      } catch {
+        // ignore listener errors
+      }
+    }
+  }
+
+  async connect(): Promise<InitializeResult> {
+    if (this.options.attachUrl) {
+      this.url = this.options.attachUrl.replace(/\/+$/, "")
+      this.token = this.options.attachToken
+      const healthy = await this.probeHealth(this.url)
+      if (!healthy) {
+        throw new Error(`Unable to connect to ai4j daemon at ${this.url}`)
+      }
+    } else {
+      const existing = await this.discoverExistingDaemon()
+      if (existing) {
+        this.url = existing.url
+        this.token = existing.token
+      } else if (this.options.spawnDaemonIfNeeded !== false) {
+        const spawned = await this.spawnSharedDaemon()
+        this.url = spawned.url
+        this.token = spawned.token
+      } else {
+        throw new Error("No running ai4j daemon found")
+      }
+    }
+
+    const init = await this.requestJson<InitializeResult>("GET", "/initialize")
+    this.startSseLoop()
+    return init
+  }
+
+  private async discoverExistingDaemon(): Promise<{ url: string; token?: string } | null> {
+    const infoPath = this.options.daemonInfoFile ?? defaultDaemonInfoPath()
+    if (!existsSync(infoPath)) {
+      return null
+    }
+    try {
+      const raw = readFileSync(infoPath, "utf8")
+      const parsed = JSON.parse(raw) as DaemonInfoFile
+      const candidateUrl = parsed.url?.replace(/\/+$/, "")
+      if (!candidateUrl) return null
+      const alive = await this.probeHealth(candidateUrl)
+      if (!alive) return null
+      // Verify auth token actually matches this live daemon
+      const authCheck = await loopbackFetch(`${candidateUrl}/config`, {
+        method: "GET",
+        headers: this.buildHeaders(parsed.token),
+        signal: AbortSignal.timeout(1500),
+      })
+      if (!authCheck.ok) return null
+      return { url: candidateUrl, token: parsed.token }
+    } catch {
+      return null
+    }
+  }
+
+  private async probeHealth(baseUrl: string): Promise<boolean> {
+    try {
+      const res = await loopbackFetch(`${baseUrl}/health`, {
+        method: "GET",
+        signal: AbortSignal.timeout(1200),
+      })
+      if (!res.ok) return false
+      const body = (await res.json()) as { ok?: boolean }
+      return body.ok === true
+    } catch {
+      return false
+    }
+  }
+
+  private async spawnSharedDaemon(): Promise<{ url: string; token?: string }> {
+    const javaExe = findJavaExecutable()
+    const jarPath = this.options.jarPath ?? locateAi4jCliJar()
+    const args = [
+      javaExe,
+      "-Dfile.encoding=UTF-8",
+      "-Dai4j.terminal.encoding=UTF-8",
+      "-Djava.net.useSystemProxies=true",
+      "-jar",
+      jarPath,
+      "serve",
+      "--host",
+      "127.0.0.1",
+      "--port",
+      "0",
+      "--workspace",
+      this.options.workspace,
+      ...(this.options.daemonInfoFile ? ["--daemon-file", this.options.daemonInfoFile] : []),
+      ...(this.options.extraJavaArgs ?? []),
+    ]
+
+    const proc = Bun.spawn(args, {
+      cwd: this.options.workspace,
+      stdin: "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+      env: {
+        ...process.env,
+        NO_PROXY: "127.0.0.1,localhost",
+        no_proxy: "127.0.0.1,localhost",
+      },
+    })
+
+    const ready = await this.readReadyLine(proc.stdout, proc.stderr)
+    // Detach so this shared JVM daemon stays warm for other open terminal windows
+    proc.unref()
+    return ready
+  }
+
+  private async readReadyLine(
+    stdout: ReadableStream<Uint8Array>,
+    stderr: ReadableStream<Uint8Array>,
+  ): Promise<{ url: string; token?: string }> {
+    const reader = stdout.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ""
+    const deadline = Date.now() + 20000
+
+    try {
+      while (Date.now() < deadline) {
+        const chunk = await Promise.race([
+          reader.read(),
+          Bun.sleep(Math.max(50, deadline - Date.now())).then(() => ({ done: true as const, value: undefined })),
+        ])
+        if (chunk.done) {
+          break
+        }
+        buffer += decoder.decode(chunk.value, { stream: true })
+        const lines = buffer.split(/\r?\n/)
+        buffer = lines.pop() ?? ""
+        for (const line of lines) {
+          const trimmed = line.trim()
+          if (!trimmed.startsWith("{")) continue
+          try {
+            const msg = JSON.parse(trimmed) as { type?: string; url?: string; token?: string }
+            if (msg.type === "ready" && msg.url) {
+              return { url: msg.url.replace(/\/+$/, ""), token: msg.token }
+            }
+          } catch {
+            // ignore non-JSON lines
+          }
+        }
+      }
+    } finally {
+      reader.releaseLock()
+    }
+
+    let errSnippet = ""
+    try {
+      const errReader = stderr.getReader()
+      const res = await Promise.race([errReader.read(), Bun.sleep(200).then(() => null)])
+      if (res && !res.done && res.value) {
+        errSnippet = new TextDecoder().decode(res.value).trim()
+      }
+      errReader.releaseLock()
+    } catch {
+      // ignore
+    }
+    throw new Error(`Timed out waiting for ai4j-cli serve ready banner${errSnippet ? `: ${errSnippet}` : ""}`)
+  }
+
+  private buildEventUrl(): string {
+    const params = new URLSearchParams()
+    params.set("workspace", this.options.workspace)
+    if (this.token) {
+      params.set("token", this.token)
+    }
+    return `${this.url}/event?${params.toString()}`
+  }
+
+  private startSseLoop() {
+    this.sseAbort?.abort()
+    const abort = new AbortController()
+    this.sseAbort = abort
+
+    ;(async () => {
+      let attempt = 0
+      let hadDisconnect = false
+      while (!this.disposed && !abort.signal.aborted) {
+        try {
+          const eventUrl = this.buildEventUrl()
+          const res = await loopbackFetch(eventUrl, {
+            method: "GET",
+            headers: {
+              Accept: "text/event-stream",
+              ...this.buildHeaders(this.token),
+            },
+            signal: abort.signal,
+          })
+          if (!res.ok || !res.body) {
+            throw new Error(`SSE HTTP ${res.status}`)
+          }
+          if (hadDisconnect) {
+            const recoveredAttempts = attempt
+            hadDisconnect = false
+            attempt = 0
+            this.emit("daemon.reconnected", { attempts: recoveredAttempts })
+            try {
+              const snap = await this.requestJson<Record<string, unknown>>("GET", "/session/current")
+              this.emit("session.status", snap)
+            } catch {
+              // ignore resync race
+            }
+          } else {
+            attempt = 0
+          }
+          const reader = res.body.getReader()
+          const decoder = new TextDecoder()
+          let buf = ""
+          let currentEvent = "message"
+          let dataLines: string[] = []
+
+          while (!this.disposed && !abort.signal.aborted) {
+            const { done, value } = await reader.read()
+            if (done) break
+            buf += decoder.decode(value, { stream: true })
+            const lines = buf.split(/\r?\n/)
+            buf = lines.pop() ?? ""
+            for (const line of lines) {
+              if (line.startsWith(":")) continue
+              if (line.startsWith("event:")) {
+                currentEvent = line.slice(6).trim()
+              } else if (line.startsWith("data:")) {
+                dataLines.push(line.slice(5).trim())
+              } else if (line === "") {
+                if (dataLines.length > 0) {
+                  const rawData = dataLines.join("\n")
+                  try {
+                    const parsed = JSON.parse(rawData) as Record<string, unknown>
+                    this.emit(currentEvent, parsed)
+                  } catch {
+                    // ignore malformed event payload
+                  }
+                }
+                currentEvent = "message"
+                dataLines = []
+              }
+            }
+          }
+          if (!this.disposed && !abort.signal.aborted) {
+            throw new Error("SSE stream closed by server")
+          }
+        } catch (err) {
+          if (this.disposed || abort.signal.aborted) return
+          hadDisconnect = true
+          attempt += 1
+          const reason = err instanceof Error ? err.message : String(err)
+          const expMs = Math.min(8000, 500 * Math.pow(2, Math.min(4, attempt - 1)))
+          const delayMs = Math.min(8000, Math.round(expMs * (0.8 + 0.4 * Math.random())))
+          this.emit("daemon.reconnecting", { attempt, delayMs, reason })
+          // If local shared daemon died or restarted on a new port, re-discover or auto-respawn
+          if (attempt >= 3 && !this.options.attachUrl) {
+            try {
+              const alive = this.url ? await this.probeHealth(this.url) : false
+              if (!alive) {
+                const existing = await this.discoverExistingDaemon()
+                if (existing) {
+                  this.url = existing.url
+                  this.token = existing.token
+                } else if (this.options.spawnDaemonIfNeeded !== false) {
+                  const spawned = await this.spawnSharedDaemon()
+                  this.url = spawned.url
+                  this.token = spawned.token
+                }
+              }
+            } catch {
+              // continue backoff loop
+            }
+          }
+          await Bun.sleep(delayMs)
+        }
+      }
+    })()
+  }
+
+  private buildHeaders(tok?: string): Record<string, string> {
+    const headers: Record<string, string> = {
+      "X-AI4J-Workspace": this.options.workspace,
+    }
+    if (tok) {
+      headers["Authorization"] = `Bearer ${tok}`
+      headers["X-AI4J-Token"] = tok
+    }
+    return headers
+  }
+
+  private async requestJson<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
+    const headers: Record<string, string> = {
+      ...this.buildHeaders(this.token),
+    }
+    let bodyStr: string | undefined
+    if (body !== undefined) {
+      headers["Content-Type"] = "application/json; charset=UTF-8"
+      bodyStr = JSON.stringify(body)
+    }
+    const res = await loopbackFetch(`${this.url}${path}`, {
+      method,
+      headers,
+      body: bodyStr,
+    })
+    const text = await res.text()
+    const parsed = text ? (JSON.parse(text) as Record<string, unknown>) : {}
+    if (!res.ok) {
+      const msg = typeof parsed.error === "string" ? parsed.error : `HTTP ${res.status}`
+      const err = new Error(msg) as Error & { status?: number }
+      err.status = res.status
+      throw err
+    }
+    return parsed as unknown as T
+  }
+
+  saveProvider(input: SaveProviderInput): Promise<{
+    configured: boolean
+    config: ProviderConfigSnapshot
+    session: SessionSnapshot
+  }> {
+    return this.requestJson("POST", "/config/provider", input)
+  }
+
+  fetchModels(input: FetchModelsInput): Promise<FetchModelsResult> {
+    return this.requestJson("POST", "/config/models", input)
+  }
+
+  async searchFiles(query: string, limit = 16): Promise<FileSearchItem[]> {
+    const params = new URLSearchParams()
+    if (query) params.set("q", query)
+    params.set("limit", String(limit))
+    const res = await this.requestJson<{ files?: FileSearchItem[] }>(
+      "GET",
+      `/files/search?${params.toString()}`,
+    )
+    return res.files ?? []
+  }
+
+  async listSessions(): Promise<SessionListItem[]> {
+    const res = await this.requestJson<{ sessions?: SessionListItem[] }>("GET", "/sessions")
+    return res.sessions ?? []
+  }
+
+  resumeSession(sessionId: string): Promise<{ session: SessionSnapshot; turns: unknown[] }> {
+    return this.requestJson("POST", "/session/resume", { sessionId })
+  }
+
+  async deleteSession(sessionId: string): Promise<void> {
+    await this.requestJson("POST", "/session/delete", { sessionId })
+  }
+
+  compactSession(): Promise<CompactSessionResult> {
+    return this.requestJson("POST", "/session/compact", {})
+  }
+
+  sendPrompt(input: string, behavior: "queue" | "steer" = "queue"): Promise<{ accepted: boolean; queued?: boolean; steered?: boolean; sessionId?: string }> {
+    return this.requestJson("POST", "/session/prompt", { input, behavior })
+  }
+
+  abort(): Promise<{ aborted: boolean }> {
+    return this.requestJson("POST", "/session/abort", {})
+  }
+
+  setMode(mode: import("./types.js").AgentMode): Promise<SessionSnapshot> {
+    return this.requestJson("POST", "/session/mode", { mode })
+  }
+
+  setPlanMode(enabled?: boolean): Promise<SessionSnapshot> {
+    return this.requestJson("POST", "/session/planMode", enabled !== undefined ? { enabled } : {})
+  }
+
+  listJobs(): Promise<{ jobs: Array<{ jobId: string; command: string; status: string; durationMs: number }>; runningCount: number; totalCount: number }> {
+    return this.requestJson("GET", "/jobs")
+  }
+
+  async killJob(jobId: string): Promise<void> {
+    await this.requestJson("POST", "/jobs/kill", { jobId })
+  }
+
+  getSettings(): Promise<Record<string, unknown>> {
+    return this.requestJson("GET", "/settings")
+  }
+
+  updateSettings(namespace: string, patch: Record<string, unknown>): Promise<Record<string, unknown>> {
+    return this.requestJson("POST", "/settings", { namespace, patch })
+  }
+
+  getTeamBoard(): Promise<Record<string, unknown>> {
+    return this.requestJson("GET", "/team/board")
+  }
+
+  setTeamEnabled(enabled: boolean): Promise<Record<string, unknown>> {
+    return this.requestJson("POST", "/team/enabled", { enabled })
+  }
+
+  setReasoning(effort: string | null): Promise<SessionSnapshot> {
+    return this.requestJson("POST", "/session/reasoning", { effort: effort ?? "off" })
+  }
+
+  async approve(approvalId: string, decision: "allow" | "always" | "reject"): Promise<void> {
+    await this.requestJson("POST", "/session/approve", { approvalId, decision })
+  }
+
+  async answerQuestion(questionId: string, answer: string): Promise<void> {
+    await this.requestJson("POST", "/session/answer", { questionId, answer })
+  }
+
+  undoSession(): Promise<import("./types.js").UndoSessionResult> {
+    return this.requestJson("POST", "/session/undo", {})
+  }
+
+  async listCheckpoints(): Promise<SessionCheckpointsPayload> {
+    try {
+      const res = await this.requestJson<Partial<SessionCheckpointsPayload>>("GET", "/session/checkpoints")
+      return {
+        checkpoints: Array.isArray(res.checkpoints) ? res.checkpoints : [],
+        canRedo: Boolean(res.canRedo),
+      }
+    } catch {
+      return { checkpoints: [], canRedo: false }
+    }
+  }
+
+  rewindSession(targetTurnId: string, mode: RewindMode): Promise<RewindSessionResult> {
+    return this.requestJson("POST", "/session/rewind", { targetTurnId, mode })
+  }
+
+  redoSession(): Promise<RedoSessionResult> {
+    return this.requestJson("POST", "/session/redo", {})
+  }
+
+  forkSession(opts: ForkSessionOptions = {}): Promise<ForkSessionResult> {
+    return this.requestJson("POST", "/session/fork", opts)
+  }
+
+  async listMemories(): Promise<MemoryListPayload> {
+    try {
+      const res = await this.requestJson<Partial<MemoryListPayload>>("GET", "/memory/list")
+      return {
+        memories: Array.isArray(res.memories) ? res.memories : [],
+        indexLines: typeof res.indexLines === "number" ? res.indexLines : 0,
+      }
+    } catch {
+      return { memories: [], indexLines: 0 }
+    }
+  }
+
+  exportSessionMarkdown(includeTools = false): Promise<ExportSessionResult> {
+    const params = new URLSearchParams()
+    params.set("includeTools", includeTools ? "true" : "false")
+    return this.requestJson("GET", `/session/export?${params.toString()}`)
+  }
+
+  listPlugins(): Promise<import("./types.js").PluginsPayload> {
+    return this.requestJson("GET", "/plugins")
+  }
+
+  installPlugin(source: string): Promise<import("./types.js").PluginsPayload> {
+    return this.requestJson("POST", "/plugins/install", { source })
+  }
+
+  togglePlugin(id: string, enabled: boolean): Promise<import("./types.js").PluginsPayload> {
+    return this.requestJson("POST", "/plugins/toggle", { id, enabled })
+  }
+
+  reloadPlugins(id?: string): Promise<import("./types.js").PluginsPayload> {
+    return this.requestJson("POST", "/plugins/reload", id ? { id } : {})
+  }
+
+  updatePlugin(id: string): Promise<import("./types.js").PluginsPayload> {
+    return this.requestJson("POST", "/plugins/update", { id })
+  }
+
+  removePlugin(id: string): Promise<import("./types.js").PluginsPayload> {
+    return this.requestJson("POST", "/plugins/remove", { id })
+  }
+
+  getMcpGateway(): Promise<import("./types.js").McpGatewaySnapshot> {
+    return this.requestJson("GET", "/mcp/gateway")
+  }
+
+  toggleMcpServer(server: string, enabled: boolean): Promise<import("./types.js").McpGatewaySnapshot> {
+    return this.requestJson("POST", "/mcp/toggle", { server, enabled })
+  }
+
+  async getSkills(): Promise<import("./types.js").SkillsPayload> {
+    try {
+      const res = await this.requestJson<{ skills?: import("./types.js").SkillItem[] }>("GET", "/skills")
+      return { skills: Array.isArray(res.skills) ? res.skills : [] }
+    } catch {
+      return { skills: [] }
+    }
+  }
+
+  getTrajectory(): Promise<import("./types.js").TrajectoryPayload> {
+    return this.requestJson("GET", "/session/trajectory")
+  }
+
+  getHarnessOverview(): Promise<import("./types.js").HarnessOverviewPayload> {
+    return this.requestJson("GET", "/harness/overview")
+  }
+
+  async setCloseoutProfile(profile: "standard" | "strict"): Promise<void> {
+    await this.requestJson("POST", "/harness/settings", { profile })
+  }
+
+  async probeRuntimeInstance(id: string): Promise<void> { await this.requestJson("POST", "/harness/runtime/probe", { id }) }
+  async detectRuntimeClients(): Promise<void> { await this.requestJson("POST", "/harness/runtime/detect", {}) }
+
+  async approveAndCompleteHarnessTask(taskId: string, submissionId: string, submissionDigest?: string): Promise<void> {
+    await this.requestJson("POST", "/harness/review/submit", {
+      submissionId,
+      verdict: "APPROVED",
+      rationale: "Approved from OpenTUI Harness Control Modal",
+      actor: "human:reviewer",
+    })
+    await this.requestJson("POST", "/harness/consent/sign", {
+      submissionId,
+      submissionDigest,
+      approved: true,
+      rationale: "Owner consent signed from OpenTUI",
+      actor: "human:owner",
+    })
+    await this.requestJson("POST", "/harness/task/complete", {
+      taskId,
+      submissionId,
+      actor: "human:owner",
+    })
+  }
+
+  async reworkHarnessSubmission(submissionId: string): Promise<void> {
+    await this.requestJson("POST", "/harness/review/submit", {
+      submissionId,
+      verdict: "CHANGES_REQUESTED",
+      rationale: "Changes requested from OpenTUI",
+      actor: "human:reviewer",
+    })
+  }
+
+  async resolveHarnessDecision(
+    decisionId: string,
+    status: "ACCEPTED" | "REJECTED",
+    rationale?: string,
+  ): Promise<void> {
+    await this.requestJson("POST", "/harness/decision/resolve", {
+      decisionId,
+      status,
+      rationale,
+    })
+  }
+
+  async answerHarnessEscalation(input: {
+    escalationId: string
+    answer?: string
+    selectedOption?: string
+    rationale?: string
+  }): Promise<void> {
+    await this.requestJson("POST", "/harness/escalation/answer", input)
+  }
+
+  async probeRemoteNode(id: string): Promise<void> {
+    await this.requestJson("POST", "/harness/node/probe", { id })
+  }
+
+  clearSession(): Promise<SessionSnapshot> {
+    return this.requestJson("POST", "/session/clear", {})
+  }
+
+  async shutdownDaemon(): Promise<void> {
+    await this.requestJson("POST", "/shutdown", {})
+  }
+
+  async disconnect(): Promise<void> {
+    this.disposed = true
+    this.sseAbort?.abort()
+    this.sseAbort = null
+    this.listeners.clear()
+  }
+}

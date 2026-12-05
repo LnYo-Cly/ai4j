@@ -46,4 +46,6 @@ public class CodingSessionCheckpoint {
     private int sourceItemCount;
 
     private boolean splitTurn;
+
+    private String markdownSummary;
 }

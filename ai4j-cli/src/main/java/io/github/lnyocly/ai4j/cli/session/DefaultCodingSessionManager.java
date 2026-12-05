@@ -284,12 +284,22 @@ public class DefaultCodingSessionManager implements CodingSessionManager {
         if (storedSession == null || isBlank(storedSession.getWorkspace()) || isBlank(workspace)) {
             return;
         }
-        if (!storedSession.getWorkspace().equals(workspace)) {
-            throw new IllegalArgumentException(
-                    "Saved session " + storedSession.getSessionId() + " belongs to workspace " + storedSession.getWorkspace()
-                            + ", current workspace is " + workspace
-            );
+        String stored = storedSession.getWorkspace();
+        if (stored.equals(workspace)) {
+            return;
         }
+        try {
+            Path storedPath = java.nio.file.Paths.get(stored).toAbsolutePath().normalize();
+            Path currentPath = java.nio.file.Paths.get(workspace).toAbsolutePath().normalize();
+            if (storedPath.equals(currentPath)) {
+                return;
+            }
+        } catch (Exception ignored) {
+        }
+        throw new IllegalArgumentException(
+                "Saved session " + storedSession.getSessionId() + " belongs to workspace " + stored
+                        + ", current workspace is " + workspace
+        );
     }
 
     private boolean isBlank(String value) {

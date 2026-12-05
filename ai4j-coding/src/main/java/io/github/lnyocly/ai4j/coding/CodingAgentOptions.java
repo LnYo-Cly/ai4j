@@ -1,6 +1,7 @@
 package io.github.lnyocly.ai4j.coding;
 
 import io.github.lnyocly.ai4j.coding.tool.ToolExecutorDecorator;
+import io.github.lnyocly.ai4j.coding.workspace.WorkspaceBinaryFileHandler;
 import lombok.Builder;
 import lombok.Data;
 
@@ -48,7 +49,7 @@ public class CodingAgentOptions {
     private int compactKeepRecentTokens = 20000;
 
     @Builder.Default
-    private int compactSummaryMaxOutputTokens = 400;
+    private int compactSummaryMaxOutputTokens = 8192;
 
     @Builder.Default
     private boolean toolResultMicroCompactEnabled = true;
@@ -81,6 +82,11 @@ public class CodingAgentOptions {
 
     @Builder.Default
     private boolean stopOnExplicitQuestion = true;
+
+    @Builder.Default
+    private String shellProfile = "auto";
+
+    private WorkspaceBinaryFileHandler binaryFileHandler;
 
     private ToolExecutorDecorator toolExecutorDecorator;
 }

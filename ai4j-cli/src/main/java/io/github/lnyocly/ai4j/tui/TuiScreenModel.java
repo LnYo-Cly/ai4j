@@ -26,6 +26,7 @@ public class TuiScreenModel {
     private final List<SessionEvent> cachedEvents;
     private final List<String> cachedReplay;
     private final List<String> cachedTeamBoard;
+    private final List<String> cachedHarnessBoard;
     private final BashProcessInfo inspectedProcess;
     private final BashProcessLogChunk inspectedProcessLogs;
     private final String assistantOutput;
@@ -46,6 +47,7 @@ public class TuiScreenModel {
         this.cachedEvents = builder.cachedEvents;
         this.cachedReplay = builder.cachedReplay;
         this.cachedTeamBoard = builder.cachedTeamBoard;
+        this.cachedHarnessBoard = builder.cachedHarnessBoard;
         this.inspectedProcess = builder.inspectedProcess;
         this.inspectedProcessLogs = builder.inspectedProcessLogs;
         this.assistantOutput = builder.assistantOutput;
@@ -112,6 +114,10 @@ public class TuiScreenModel {
         return cachedTeamBoard;
     }
 
+    public List<String> getCachedHarnessBoard() {
+        return cachedHarnessBoard;
+    }
+
     public BashProcessInfo getInspectedProcess() {
         return inspectedProcess;
     }
@@ -144,6 +150,7 @@ public class TuiScreenModel {
         private List<SessionEvent> cachedEvents = new ArrayList<SessionEvent>();
         private List<String> cachedReplay = new ArrayList<String>();
         private List<String> cachedTeamBoard = new ArrayList<String>();
+        private List<String> cachedHarnessBoard = new ArrayList<String>();
         private BashProcessInfo inspectedProcess;
         private BashProcessLogChunk inspectedProcessLogs;
         private String assistantOutput;
@@ -219,6 +226,11 @@ public class TuiScreenModel {
 
         public Builder cachedTeamBoard(List<String> cachedTeamBoard) {
             this.cachedTeamBoard = copy(cachedTeamBoard);
+            return this;
+        }
+
+        public Builder cachedHarnessBoard(List<String> cachedHarnessBoard) {
+            this.cachedHarnessBoard = copy(cachedHarnessBoard);
             return this;
         }
 

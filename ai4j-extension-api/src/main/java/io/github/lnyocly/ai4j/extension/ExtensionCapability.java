@@ -9,7 +9,9 @@ public enum ExtensionCapability {
     PROMPT("prompt"),
     GUARDRAIL("guardrail"),
     LIFECYCLE("lifecycle"),
-    INTERCEPTOR("interceptor");
+    INTERCEPTOR("interceptor"),
+    AUTH("auth"),
+    DIRECTORY("directory");
 
     private final String id;
 

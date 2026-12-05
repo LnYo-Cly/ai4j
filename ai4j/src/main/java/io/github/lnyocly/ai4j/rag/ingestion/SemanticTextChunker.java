@@ -3,16 +3,19 @@ package io.github.lnyocly.ai4j.rag.ingestion;
 import io.github.lnyocly.ai4j.platform.openai.embedding.entity.Embedding;
 import io.github.lnyocly.ai4j.platform.openai.embedding.entity.EmbeddingObject;
 import io.github.lnyocly.ai4j.platform.openai.embedding.entity.EmbeddingResponse;
+import io.github.lnyocly.ai4j.rag.ChunkRole;
 import io.github.lnyocly.ai4j.service.IEmbeddingService;
 import io.github.lnyocly.ai4j.rag.RagChunk;
 import io.github.lnyocly.ai4j.rag.RagDocument;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
- * Semantic chunker: splits content into sentences, embeds them, and cuts the
+ * Semantic chunker: splits content into sentences, embeds them in bounded batches, and cuts the
  * document where the cosine similarity between adjacent sentences drops —
  * i.e. where the topic changes — instead of at a fixed character budget.
  *
@@ -22,22 +25,31 @@ import java.util.List;
  * resulting semantic groups are then packed into chunks of at most
  * {@code maxChunkSize} characters.</p>
  *
- * <p>Cost note: one embedding call per {@code chunk(...)} invocation carries
- * all sentences of the document in a single batch request.</p>
+ * <p>Cost note: sentences are embedded in batches of at most {@code embedBatchSize}
+ * (default 32) so long documents never exceed provider embedding batch limits.</p>
  */
 public class SemanticTextChunker implements Chunker {
+
+    public static final String STRATEGY = "semantic";
+    public static final int DEFAULT_EMBED_BATCH_SIZE = 32;
 
     private final IEmbeddingService embeddingService;
     private final String model;
     private final int maxChunkSize;
     private final double breakpointPercentile;
+    private final int embedBatchSize;
 
     public SemanticTextChunker(IEmbeddingService embeddingService, String model) {
-        this(embeddingService, model, 2000, 0.95);
+        this(embeddingService, model, 2000, 0.95, DEFAULT_EMBED_BATCH_SIZE);
     }
 
     public SemanticTextChunker(IEmbeddingService embeddingService, String model,
                                int maxChunkSize, double breakpointPercentile) {
+        this(embeddingService, model, maxChunkSize, breakpointPercentile, DEFAULT_EMBED_BATCH_SIZE);
+    }
+
+    public SemanticTextChunker(IEmbeddingService embeddingService, String model,
+                               int maxChunkSize, double breakpointPercentile, int embedBatchSize) {
         if (embeddingService == null) {
             throw new IllegalArgumentException("embeddingService is required");
         }
@@ -47,10 +59,18 @@ public class SemanticTextChunker implements Chunker {
         if (breakpointPercentile <= 0 || breakpointPercentile > 1) {
             throw new IllegalArgumentException("breakpointPercentile must be in (0, 1]");
         }
+        if (embedBatchSize <= 0) {
+            throw new IllegalArgumentException("embedBatchSize must be positive");
+        }
         this.embeddingService = embeddingService;
         this.model = model;
         this.maxChunkSize = maxChunkSize;
         this.breakpointPercentile = breakpointPercentile;
+        this.embedBatchSize = embedBatchSize;
+    }
+
+    public int getEmbedBatchSize() {
+        return embedBatchSize;
     }
 
     @Override
@@ -58,7 +78,13 @@ public class SemanticTextChunker implements Chunker {
         if (content == null || content.trim().isEmpty()) {
             return Collections.emptyList();
         }
-        List<String> sentences = SentenceTextChunker.splitSentences(content);
+        List<String> rawSentences = SentenceTextChunker.splitSentences(content);
+        List<String> sentences = new ArrayList<String>(rawSentences.size());
+        for (String sentence : rawSentences) {
+            if (sentence != null && !sentence.trim().isEmpty()) {
+                sentences.add(sentence);
+            }
+        }
         if (sentences.isEmpty()) {
             return Collections.emptyList();
         }
@@ -94,19 +120,33 @@ public class SemanticTextChunker implements Chunker {
     }
 
     private List<List<Float>> embed(List<String> sentences) throws Exception {
-        EmbeddingResponse response = embeddingService.embedding(Embedding.builder()
-                .input(sentences)
-                .model(model)
-                .build());
-        List<EmbeddingObject> data = response == null ? null : response.getData();
-        if (data == null || data.size() < sentences.size()) {
-            throw new IllegalStateException("embedding service returned "
-                    + (data == null ? 0 : data.size()) + " vectors for "
-                    + sentences.size() + " sentences");
-        }
         List<List<Float>> embeddings = new ArrayList<List<Float>>(sentences.size());
-        for (int i = 0; i < sentences.size(); i++) {
-            embeddings.add(data.get(i).getEmbedding());
+        for (int start = 0; start < sentences.size(); start += embedBatchSize) {
+            int end = Math.min(start + embedBatchSize, sentences.size());
+            List<String> batch = new ArrayList<String>(sentences.subList(start, end));
+            EmbeddingResponse response = embeddingService.embedding(Embedding.builder()
+                    .input(batch)
+                    .model(model)
+                    .build());
+            List<EmbeddingObject> data = response == null ? null : response.getData();
+            if (data == null || data.size() < batch.size()) {
+                throw new IllegalStateException("embedding service returned "
+                        + (data == null ? 0 : data.size()) + " vectors for "
+                        + batch.size() + " sentences");
+            }
+            Map<Integer, List<Float>> indexed = new LinkedHashMap<Integer, List<Float>>();
+            int fallbackIndex = 0;
+            for (EmbeddingObject object : data) {
+                if (object == null) {
+                    continue;
+                }
+                Integer idx = object.getIndex();
+                indexed.put(idx == null ? Integer.valueOf(fallbackIndex) : idx, object.getEmbedding());
+                fallbackIndex++;
+            }
+            for (int i = 0; i < batch.size(); i++) {
+                embeddings.add(indexed.get(Integer.valueOf(i)));
+            }
         }
         return embeddings;
     }
@@ -176,7 +216,9 @@ public class SemanticTextChunker implements Chunker {
             chunks.add(RagChunk.builder()
                     .documentId(document == null ? null : document.getDocumentId())
                     .content(piece)
-                    .chunkIndex(index++)
+                    .chunkIndex(Integer.valueOf(index++))
+                    .chunkRole(ChunkRole.STANDALONE)
+                    .chunkStrategy(STRATEGY)
                     .build());
         }
         return chunks;

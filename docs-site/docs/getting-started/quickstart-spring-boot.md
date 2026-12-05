@@ -31,7 +31,7 @@ tags: [how-to]
 - Agent runtime
 - 生产级限流、审计和异常映射
 
-## 2. 最小依赖
+## 2. 最小依赖（单个 Starter 通吃 Spring Boot 2 / 3 / 4）
 
 ```xml
 <dependency>
@@ -40,6 +40,10 @@ tags: [how-to]
   <version>2.8.0</version>
 </dependency>
 ```
+
+:::tip 单包全版本兼容
+同一个 `ai4j-spring-boot-starter` 坐标同时提供 `META-INF/spring.factories`（Spring Boot 2）与 `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports`（Spring Boot 3 / 4），并在 CI 中持续通过 **Spring Boot 2.3 / 3.4 / 4.2** 兼容性回归，无需按大版本切换不同 starter。
+:::
 
 如果你的项目同时引入 `ai4j-agent`、`ai4j-coding`、FlowGram starter 等模块，再用 `ai4j-bom` 统一版本。
 

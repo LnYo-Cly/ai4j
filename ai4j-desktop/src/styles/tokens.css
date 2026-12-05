@@ -1,0 +1,209 @@
+/* ============================================================================
+ * AI4J Studio Six-Layer Semantic Token Foundation (CDS 3.0 + Codex Parametric)
+ * Layers:
+ *   1. Base primitives (typography, radii, base hues)
+ *   2. Auto-inverting Neutral / Alpha ramp (light <-> dark)
+ *   3. Four-level monotonic Elevation surfaces (surface-0 .. surface-3)
+ *   4. Purpose semantics (text, accent, rose danger, diff, independent skill)
+ *   5. Dual Density (compact default vs comfortable)
+ *   6. Pure CSS Compositor Motion + Dual-Track Reduce Motion + Window Desaturation
+ * ============================================================================ */
+
+:root,
+:root[data-mode="light"] {
+  color-scheme: light;
+
+  /* Layer 1: Base primitives */
+  --ai4j-font-sans:
+    var(--ai4j-font-sans-override, "Inter"),
+    -apple-system,
+    BlinkMacSystemFont,
+    "PingFang SC",
+    "Hiragino Sans GB",
+    "Microsoft YaHei UI",
+    "Segoe UI",
+    sans-serif;
+  --ai4j-font-mono:
+    var(--ai4j-font-mono-override, "JetBrains Mono"),
+    "Cascadia Code",
+    "Fira Code",
+    ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    Consolas,
+    monospace;
+  --ai4j-radius-sm: 6px;
+  --ai4j-radius-md: 8px;
+  --ai4j-radius-lg: 12px;
+  --ai4j-radius-xl: 16px;
+
+  /* Layer 2: Auto-inverting Neutral / Alpha (Light: dark ink alpha) */
+  --ai4j-alpha-subtle: rgba(17, 17, 19, 0.035);
+  --ai4j-alpha-soft: rgba(17, 17, 19, 0.065);
+  --ai4j-alpha-medium: rgba(17, 17, 19, 0.11);
+  --ai4j-alpha-strong: rgba(17, 17, 19, 0.18);
+  --ai4j-border-subtle: rgba(17, 17, 19, 0.075);
+  --ai4j-border-default: rgba(17, 17, 19, 0.125);
+  --ai4j-border-strong: rgba(17, 17, 19, 0.22);
+
+  /* Layer 3: Four-level monotonic Elevation (Light: surface-0 brightest -> surface-3 recessed) */
+  --ai4j-surface-0: #ffffff;
+  --ai4j-page-bg: var(--ai4j-surface-0);
+  --ai4j-surface-1: #f7f8fa;
+  --ai4j-surface-2: #eff1f5;
+  --ai4j-surface-3: #e5e8ee;
+  --ai4j-surface-elevated: #ffffff;
+  --ai4j-surface-overlay: rgba(255, 255, 255, 0.98);
+  --ai4j-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --ai4j-shadow-md: 0 12px 36px rgba(15, 23, 42, 0.12);
+  --ai4j-shadow-lg: 0 24px 64px rgba(15, 23, 42, 0.22);
+
+  /* Layer 4: Purpose semantics (Codex-like neutral + restrained blue + independent purple skill) */
+  --ai4j-text-primary: #111113;
+  --ai4j-text-secondary: #3f3f46;
+  --ai4j-text-muted: #71717a;
+  --ai4j-text-dim: #a1a1aa;
+  --ai4j-accent: #2563eb;
+  --ai4j-accent-hover: #1d4ed8;
+  --ai4j-accent-soft: rgba(37, 99, 235, 0.11);
+  --ai4j-accent-fg: #ffffff;
+  --ai4j-danger: #e11d48;
+  --ai4j-danger-soft: rgba(225, 29, 72, 0.1);
+  --ai4j-success: #15803d;
+  --ai4j-warning: #d97706;
+  --ai4j-diff-added: #15803d;
+  --ai4j-diff-added-bg: rgba(21, 128, 61, 0.1);
+  --ai4j-diff-removed: #e11d48;
+  --ai4j-diff-removed-bg: rgba(225, 29, 72, 0.1);
+  --ai4j-skill: #7c3aed;
+  --ai4j-skill-soft: rgba(124, 58, 237, 0.11);
+
+  /* Layer 5: Dual Density (Compact default) */
+  --ai4j-space-xs: 4px;
+  --ai4j-space-sm: 8px;
+  --ai4j-space-md: 12px;
+  --ai4j-space-lg: 16px;
+  --ai4j-control-h: 32px;
+  --ai4j-control-h-sm: 28px;
+  --ai4j-row-py: 12px;
+  --ai4j-panel-px: 16px;
+  --ai4j-font-size-body: 13.5px;
+  --ai4j-font-size-meta: 11.5px;
+
+  /* Layer 6: Pure CSS Compositor Motion & Window Focus State */
+  --ai4j-dur-fast: 110ms;
+  --ai4j-dur-base: 160ms;
+  --ai4j-dur-slow: 220ms;
+  --ai4j-ease-standard: cubic-bezier(0.16, 1, 0.3, 1);
+  --ai4j-chrome-saturation: 1;
+  --ai4j-chrome-opacity: 1;
+
+  /* Unified Z-Index Layer Scale (lightbox > tooltip > popover > dialog > splash > floating-toolbar > drawer) */
+  --ai4j-z-drawer-backdrop: 40;
+  --ai4j-z-drawer: 45;
+  --ai4j-z-floating-toolbar: 95;
+  --ai4j-z-splash: 100;
+  --ai4j-z-dialog-overlay: 100;
+  --ai4j-z-dialog: 105;
+  --ai4j-z-popover: 110;
+  --ai4j-z-popover-nested: 115;
+  --ai4j-z-tooltip: 120;
+  --ai4j-z-lightbox: 130;
+  --ai4j-z-window-controls: 140;
+}
+
+.dark,
+:root[data-mode="dark"] {
+  color-scheme: dark;
+
+  /* Layer 2: Auto-inverting Neutral / Alpha (Dark: crisp white alpha) */
+  --ai4j-alpha-subtle: rgba(255, 255, 255, 0.04);
+  --ai4j-alpha-soft: rgba(255, 255, 255, 0.075);
+  --ai4j-alpha-medium: rgba(255, 255, 255, 0.12);
+  --ai4j-alpha-strong: rgba(255, 255, 255, 0.19);
+  --ai4j-border-subtle: rgba(255, 255, 255, 0.065);
+  --ai4j-border-default: rgba(255, 255, 255, 0.1);
+  --ai4j-border-strong: rgba(255, 255, 255, 0.18);
+
+  /* Layer 3: Four-level monotonic Elevation (Dark: surface-0 deepest -> surface-3 highest) */
+  --ai4j-surface-0: #0c0c0e;
+  --ai4j-surface-1: #121216;
+  --ai4j-surface-2: #18181d;
+  --ai4j-surface-3: #222228;
+  --ai4j-surface-elevated: #222228;
+  --ai4j-surface-overlay: rgba(27, 27, 31, 0.96);
+  --ai4j-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --ai4j-shadow-md: 0 16px 40px rgba(0, 0, 0, 0.58);
+  --ai4j-shadow-lg: 0 24px 64px rgba(0, 0, 0, 0.65);
+
+  /* Layer 4: Purpose semantics (Dark) */
+  --ai4j-text-primary: #f4f4f5;
+  --ai4j-text-secondary: #d4d4d8;
+  --ai4j-text-muted: #a1a1aa;
+  --ai4j-text-dim: #71717a;
+  --ai4j-accent: #60a5fa;
+  --ai4j-accent-hover: #93c5fd;
+  --ai4j-accent-soft: rgba(96, 165, 250, 0.16);
+  --ai4j-accent-fg: #09090b;
+  --ai4j-danger: #fb7185;
+  --ai4j-danger-soft: rgba(251, 113, 133, 0.15);
+  --ai4j-success: #4ade80;
+  --ai4j-warning: #fbbf24;
+  --ai4j-diff-added: #4ade80;
+  --ai4j-diff-added-bg: rgba(74, 222, 128, 0.16);
+  --ai4j-diff-removed: #fb7185;
+  --ai4j-diff-removed-bg: rgba(251, 113, 133, 0.16);
+  --ai4j-skill: #a78bfa;
+  --ai4j-skill-soft: rgba(167, 139, 250, 0.16);
+}
+
+/* Layer 5: Comfortable density overrides */
+:root[data-density="comfortable"] {
+  --ai4j-space-xs: 6px;
+  --ai4j-space-sm: 10px;
+  --ai4j-space-md: 16px;
+  --ai4j-space-lg: 22px;
+  --ai4j-control-h: 36px;
+  --ai4j-control-h-sm: 32px;
+  --ai4j-row-py: 16px;
+  --ai4j-panel-px: 20px;
+  --ai4j-font-size-body: 14.5px;
+  --ai4j-font-size-meta: 12px;
+}
+
+/* Layer 6: Window inactive desaturation (native desktop focus cue) */
+:root[data-window-active="false"] {
+  --ai4j-chrome-saturation: 0.45;
+  --ai4j-chrome-opacity: 0.88;
+}
+
+:root[data-window-active="false"] [data-window-chrome="true"] {
+  filter: saturate(var(--ai4j-chrome-saturation));
+  opacity: var(--ai4j-chrome-opacity);
+  transition: filter var(--ai4j-dur-base) var(--ai4j-ease-standard),
+    opacity var(--ai4j-dur-base) var(--ai4j-ease-standard);
+}
+
+/* Layer 6: Dual-track reduced motion (OS media query + explicit user preference) */
+:root[data-reduce-motion="true"] {
+  --ai4j-dur-fast: 0ms;
+  --ai4j-dur-base: 0ms;
+  --ai4j-dur-slow: 0ms;
+}
+
+:root[data-reduce-motion="true"] *,
+:root[data-reduce-motion="true"] *::before,
+:root[data-reduce-motion="true"] *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+  scroll-behavior: auto !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --ai4j-dur-fast: 0ms;
+    --ai4j-dur-base: 0ms;
+    --ai4j-dur-slow: 0ms;
+  }
+}

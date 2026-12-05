@@ -26,6 +26,7 @@ public class HarnessExecutionOutcome {
     private String operationId;
     private String checkpointSummary;
     private AgentSessionSnapshot sessionSnapshot;
+    private HarnessSliceUsage sliceUsage;
 
     @Builder.Default
     private Map<String, Object> checkpointState = new LinkedHashMap<String, Object>();

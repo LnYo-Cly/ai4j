@@ -1,0 +1,549 @@
+{
+  "openai": {
+    "id": "openai",
+    "name": "OpenAI",
+    "models": {
+      "gpt-4.1": {
+        "id": "gpt-4.1",
+        "name": "GPT-4.1",
+        "reasoning": false,
+        "tool_call": true,
+        "modalities": { "input": ["text", "image"], "output": ["text"] },
+        "limit": { "context": 1047576, "output": 32768 },
+        "cost": { "input": 2.0, "output": 8.0, "cache_read": 0.5, "cache_write": 0.0 }
+      },
+      "gpt-4.1-mini": {
+        "id": "gpt-4.1-mini",
+        "name": "GPT-4.1 Mini",
+        "reasoning": false,
+        "tool_call": true,
+        "modalities": { "input": ["text", "image"], "output": ["text"] },
+        "limit": { "context": 1047576, "output": 32768 },
+        "cost": { "input": 0.4, "output": 1.6, "cache_read": 0.1, "cache_write": 0.0 }
+      },
+      "gpt-4.1-nano": {
+        "id": "gpt-4.1-nano",
+        "name": "GPT-4.1 Nano",
+        "reasoning": false,
+        "tool_call": true,
+        "modalities": { "input": ["text", "image"], "output": ["text"] },
+        "limit": { "context": 1047576, "output": 32768 },
+        "cost": { "input": 0.1, "output": 0.4, "cache_read": 0.025, "cache_write": 0.0 }
+      },
+      "gpt-4o": {
+        "id": "gpt-4o",
+        "name": "GPT-4o",
+        "reasoning": false,
+        "tool_call": true,
+        "modalities": { "input": ["text", "image", "audio"], "output": ["text"] },
+        "limit": { "context": 128000, "output": 16384 },
+        "cost": { "input": 2.5, "output": 10.0, "cache_read": 1.25, "cache_write": 0.0 }
+      },
+      "gpt-4o-mini": {
+        "id": "gpt-4o-mini",
+        "name": "GPT-4o Mini",
+        "reasoning": false,
+        "tool_call": true,
+        "modalities": { "input": ["text", "image"], "output": ["text"] },
+        "limit": { "context": 128000, "output": 16384 },
+        "cost": { "input": 0.15, "output": 0.6, "cache_read": 0.075, "cache_write": 0.0 }
+      },
+      "gpt-5": {
+        "id": "gpt-5",
+        "name": "GPT-5",
+        "reasoning": true,
+        "reasoning_levels": ["minimal", "low", "medium", "high"],
+        "default_reasoning_level": "medium",
+        "tool_call": true,
+        "modalities": { "input": ["text", "image", "pdf"], "output": ["text"] },
+        "limit": { "context": 400000, "output": 128000 },
+        "cost": { "input": 1.25, "output": 10.0, "cache_read": 0.125, "cache_write": 0.0 }
+      },
+      "gpt-5-mini": {
+        "id": "gpt-5-mini",
+        "name": "GPT-5 Mini",
+        "reasoning": true,
+        "reasoning_levels": ["minimal", "low", "medium", "high"],
+        "default_reasoning_level": "medium",
+        "tool_call": true,
+        "modalities": { "input": ["text", "image", "pdf"], "output": ["text"] },
+        "limit": { "context": 400000, "output": 128000 },
+        "cost": { "input": 0.25, "output": 2.0, "cache_read": 0.025, "cache_write": 0.0 }
+      },
+      "gpt-5-nano": {
+        "id": "gpt-5-nano",
+        "name": "GPT-5 Nano",
+        "reasoning": true,
+        "reasoning_levels": ["minimal", "low", "medium", "high"],
+        "default_reasoning_level": "medium",
+        "tool_call": true,
+        "modalities": { "input": ["text", "image"], "output": ["text"] },
+        "limit": { "context": 400000, "output": 128000 },
+        "cost": { "input": 0.05, "output": 0.4, "cache_read": 0.005, "cache_write": 0.0 }
+      },
+      "gpt-5.4": {
+        "id": "gpt-5.4",
+        "name": "GPT-5.4",
+        "reasoning": true,
+        "reasoning_levels": ["low", "medium", "high", "xhigh"],
+        "default_reasoning_level": "medium",
+        "tool_call": true,
+        "modalities": { "input": ["text", "image", "pdf"], "output": ["text"] },
+        "limit": { "context": 400000, "output": 128000 },
+        "cost": { "input": 2.5, "output": 15.0, "cache_read": 0.25, "cache_write": 0.0 }
+      },
+      "gpt-5.4-codex": {
+        "id": "gpt-5.4-codex",
+        "name": "GPT-5.4 Codex",
+        "reasoning": true,
+        "reasoning_levels": ["low", "medium", "high", "xhigh"],
+        "default_reasoning_level": "medium",
+        "tool_call": true,
+        "modalities": { "input": ["text", "image"], "output": ["text"] },
+        "limit": { "context": 400000, "output": 128000 },
+        "cost": { "input": 2.0, "output": 12.0, "cache_read": 0.2, "cache_write": 0.0 }
+      },
+      "o3": {
+        "id": "o3",
+        "name": "o3",
+        "reasoning": true,
+        "reasoning_levels": ["low", "medium", "high"],
+        "default_reasoning_level": "medium",
+        "tool_call": true,
+        "modalities": { "input": ["text", "image"], "output": ["text"] },
+        "limit": { "context": 200000, "output": 100000 },
+        "cost": { "input": 2.0, "output": 8.0, "cache_read": 0.5, "cache_write": 0.0 }
+      },
+      "o3-mini": {
+        "id": "o3-mini",
+        "name": "o3-mini",
+        "reasoning": true,
+        "reasoning_levels": ["low", "medium", "high"],
+        "default_reasoning_level": "medium",
+        "tool_call": true,
+        "modalities": { "input": ["text"], "output": ["text"] },
+        "limit": { "context": 200000, "output": 100000 },
+        "cost": { "input": 1.1, "output": 4.4, "cache_read": 0.55, "cache_write": 0.0 }
+      },
+      "o4-mini": {
+        "id": "o4-mini",
+        "name": "o4-mini",
+        "reasoning": true,
+        "reasoning_levels": ["low", "medium", "high"],
+        "default_reasoning_level": "medium",
+        "tool_call": true,
+        "modalities": { "input": ["text", "image"], "output": ["text"] },
+        "limit": { "context": 200000, "output": 100000 },
+        "cost": { "input": 1.1, "output": 4.4, "cache_read": 0.275, "cache_write": 0.0 }
+      }
+    }
+  },
+  "anthropic": {
+    "id": "anthropic",
+    "name": "Anthropic",
+    "models": {
+      "claude-sonnet-4": {
+        "id": "claude-sonnet-4",
+        "name": "Claude Sonnet 4",
+        "reasoning": true,
+        "reasoning_levels": ["low", "medium", "high", "max"],
+        "default_reasoning_level": "medium",
+        "tool_call": true,
+        "modalities": { "input": ["text", "image", "pdf"], "output": ["text"] },
+        "limit": { "context": 200000, "output": 64000 },
+        "cost": { "input": 3.0, "output": 15.0, "cache_read": 0.3, "cache_write": 3.75 }
+      },
+      "claude-sonnet-4-5": {
+        "id": "claude-sonnet-4-5",
+        "name": "Claude Sonnet 4.5",
+        "reasoning": true,
+        "reasoning_levels": ["low", "medium", "high", "max"],
+        "default_reasoning_level": "medium",
+        "tool_call": true,
+        "modalities": { "input": ["text", "image", "pdf"], "output": ["text"] },
+        "limit": { "context": 200000, "output": 64000 },
+        "cost": { "input": 3.0, "output": 15.0, "cache_read": 0.3, "cache_write": 3.75 }
+      },
+      "claude-sonnet-4-6": {
+        "id": "claude-sonnet-4-6",
+        "name": "Claude Sonnet 4.6",
+        "reasoning": true,
+        "reasoning_levels": ["low", "medium", "high", "max"],
+        "default_reasoning_level": "medium",
+        "tool_call": true,
+        "modalities": { "input": ["text", "image", "pdf"], "output": ["text"] },
+        "limit": { "context": 200000, "output": 64000 },
+        "cost": { "input": 3.0, "output": 15.0, "cache_read": 0.3, "cache_write": 3.75 }
+      },
+      "claude-opus-4": {
+        "id": "claude-opus-4",
+        "name": "Claude Opus 4",
+        "reasoning": true,
+        "reasoning_levels": ["low", "medium", "high", "max"],
+        "default_reasoning_level": "medium",
+        "tool_call": true,
+        "modalities": { "input": ["text", "image", "pdf"], "output": ["text"] },
+        "limit": { "context": 200000, "output": 32000 },
+        "cost": { "input": 15.0, "output": 75.0, "cache_read": 1.5, "cache_write": 18.75 }
+      },
+      "claude-opus-4-5": {
+        "id": "claude-opus-4-5",
+        "name": "Claude Opus 4.5",
+        "reasoning": true,
+        "reasoning_levels": ["low", "medium", "high", "max"],
+        "default_reasoning_level": "medium",
+        "tool_call": true,
+        "modalities": { "input": ["text", "image", "pdf"], "output": ["text"] },
+        "limit": { "context": 200000, "output": 64000 },
+        "cost": { "input": 5.0, "output": 25.0, "cache_read": 0.5, "cache_write": 6.25 }
+      },
+      "claude-opus-4-6": {
+        "id": "claude-opus-4-6",
+        "name": "Claude Opus 4.6",
+        "reasoning": true,
+        "reasoning_levels": ["low", "medium", "high", "max"],
+        "default_reasoning_level": "medium",
+        "tool_call": true,
+        "modalities": { "input": ["text", "image", "pdf"], "output": ["text"] },
+        "limit": { "context": 200000, "output": 64000 },
+        "cost": { "input": 5.0, "output": 25.0, "cache_read": 0.5, "cache_write": 6.25 }
+      },
+      "claude-haiku-4": {
+        "id": "claude-haiku-4",
+        "name": "Claude Haiku 4",
+        "reasoning": true,
+        "reasoning_levels": ["low", "medium", "high"],
+        "default_reasoning_level": "medium",
+        "tool_call": true,
+        "modalities": { "input": ["text", "image", "pdf"], "output": ["text"] },
+        "limit": { "context": 200000, "output": 64000 },
+        "cost": { "input": 1.0, "output": 5.0, "cache_read": 0.1, "cache_write": 1.25 }
+      },
+      "claude-haiku-4-5": {
+        "id": "claude-haiku-4-5",
+        "name": "Claude Haiku 4.5",
+        "reasoning": true,
+        "reasoning_levels": ["low", "medium", "high"],
+        "default_reasoning_level": "medium",
+        "tool_call": true,
+        "modalities": { "input": ["text", "image", "pdf"], "output": ["text"] },
+        "limit": { "context": 200000, "output": 64000 },
+        "cost": { "input": 1.0, "output": 5.0, "cache_read": 0.1, "cache_write": 1.25 }
+      },
+      "claude-3-7-sonnet": {
+        "id": "claude-3-7-sonnet",
+        "name": "Claude 3.7 Sonnet",
+        "reasoning": true,
+        "reasoning_levels": ["low", "medium", "high"],
+        "default_reasoning_level": "medium",
+        "tool_call": true,
+        "modalities": { "input": ["text", "image", "pdf"], "output": ["text"] },
+        "limit": { "context": 200000, "output": 64000 },
+        "cost": { "input": 3.0, "output": 15.0, "cache_read": 0.3, "cache_write": 3.75 }
+      },
+      "claude-3-5-sonnet": {
+        "id": "claude-3-5-sonnet",
+        "name": "Claude 3.5 Sonnet",
+        "reasoning": false,
+        "tool_call": true,
+        "modalities": { "input": ["text", "image", "pdf"], "output": ["text"] },
+        "limit": { "context": 200000, "output": 8192 },
+        "cost": { "input": 3.0, "output": 15.0, "cache_read": 0.3, "cache_write": 3.75 }
+      }
+    }
+  },
+  "google": {
+    "id": "google",
+    "name": "Google",
+    "models": {
+      "gemini-2.5-pro": {
+        "id": "gemini-2.5-pro",
+        "name": "Gemini 2.5 Pro",
+        "reasoning": true,
+        "reasoning_levels": ["low", "medium", "high"],
+        "default_reasoning_level": "medium",
+        "tool_call": true,
+        "modalities": { "input": ["text", "image", "pdf", "audio", "video"], "output": ["text"] },
+        "limit": { "context": 1048576, "output": 65536 },
+        "cost": { "input": 1.25, "output": 10.0, "cache_read": 0.31, "cache_write": 0.0 }
+      },
+      "gemini-2.5-flash": {
+        "id": "gemini-2.5-flash",
+        "name": "Gemini 2.5 Flash",
+        "reasoning": true,
+        "reasoning_levels": ["low", "medium", "high"],
+        "default_reasoning_level": "medium",
+        "tool_call": true,
+        "modalities": { "input": ["text", "image", "pdf", "audio", "video"], "output": ["text"] },
+        "limit": { "context": 1048576, "output": 65536 },
+        "cost": { "input": 0.3, "output": 2.5, "cache_read": 0.075, "cache_write": 0.0 }
+      },
+      "gemini-2.5-flash-lite": {
+        "id": "gemini-2.5-flash-lite",
+        "name": "Gemini 2.5 Flash-Lite",
+        "reasoning": true,
+        "reasoning_levels": ["low", "medium", "high"],
+        "default_reasoning_level": "medium",
+        "tool_call": true,
+        "modalities": { "input": ["text", "image", "pdf", "audio", "video"], "output": ["text"] },
+        "limit": { "context": 1048576, "output": 65536 },
+        "cost": { "input": 0.1, "output": 0.4, "cache_read": 0.025, "cache_write": 0.0 }
+      },
+      "gemini-3-pro": {
+        "id": "gemini-3-pro",
+        "name": "Gemini 3 Pro",
+        "reasoning": true,
+        "reasoning_levels": ["low", "medium", "high"],
+        "default_reasoning_level": "medium",
+        "tool_call": true,
+        "modalities": { "input": ["text", "image", "pdf", "audio", "video"], "output": ["text"] },
+        "limit": { "context": 1048576, "output": 65536 },
+        "cost": { "input": 2.0, "output": 12.0, "cache_read": 0.2, "cache_write": 0.0 }
+      },
+      "gemini-3-flash": {
+        "id": "gemini-3-flash",
+        "name": "Gemini 3 Flash",
+        "reasoning": true,
+        "reasoning_levels": ["low", "medium", "high"],
+        "default_reasoning_level": "medium",
+        "tool_call": true,
+        "modalities": { "input": ["text", "image", "pdf", "audio", "video"], "output": ["text"] },
+        "limit": { "context": 1048576, "output": 65536 },
+        "cost": { "input": 0.5, "output": 3.0, "cache_read": 0.05, "cache_write": 0.0 }
+      },
+      "gemini-3.1-pro": {
+        "id": "gemini-3.1-pro",
+        "name": "Gemini 3.1 Pro",
+        "reasoning": true,
+        "reasoning_levels": ["low", "medium", "high"],
+        "default_reasoning_level": "medium",
+        "tool_call": true,
+        "modalities": { "input": ["text", "image", "pdf", "audio", "video"], "output": ["text"] },
+        "limit": { "context": 1048576, "output": 65536 },
+        "cost": { "input": 2.0, "output": 12.0, "cache_read": 0.2, "cache_write": 0.0 }
+      }
+    }
+  },
+  "deepseek": {
+    "id": "deepseek",
+    "name": "DeepSeek",
+    "models": {
+      "deepseek-chat": {
+        "id": "deepseek-chat",
+        "name": "DeepSeek Chat",
+        "reasoning": false,
+        "tool_call": true,
+        "modalities": { "input": ["text"], "output": ["text"] },
+        "limit": { "context": 128000, "output": 8192 },
+        "cost": { "input": 0.28, "output": 0.42, "cache_read": 0.028, "cache_write": 0.0 }
+      },
+      "deepseek-reasoner": {
+        "id": "deepseek-reasoner",
+        "name": "DeepSeek Reasoner",
+        "reasoning": true,
+        "reasoning_levels": ["low", "medium", "high"],
+        "default_reasoning_level": "medium",
+        "tool_call": true,
+        "interleaved": { "field": "reasoning_content" },
+        "modalities": { "input": ["text"], "output": ["text"] },
+        "limit": { "context": 128000, "output": 65536 },
+        "cost": { "input": 0.28, "output": 0.42, "cache_read": 0.028, "cache_write": 0.0 }
+      },
+      "deepseek-v3": {
+        "id": "deepseek-v3",
+        "name": "DeepSeek V3",
+        "reasoning": false,
+        "tool_call": true,
+        "modalities": { "input": ["text"], "output": ["text"] },
+        "limit": { "context": 128000, "output": 8192 },
+        "cost": { "input": 0.27, "output": 1.1, "cache_read": 0.07, "cache_write": 0.0 }
+      },
+      "deepseek-r1": {
+        "id": "deepseek-r1",
+        "name": "DeepSeek R1",
+        "reasoning": true,
+        "reasoning_levels": ["low", "medium", "high"],
+        "default_reasoning_level": "medium",
+        "tool_call": true,
+        "interleaved": { "field": "reasoning_content" },
+        "modalities": { "input": ["text"], "output": ["text"] },
+        "limit": { "context": 128000, "output": 32768 },
+        "cost": { "input": 0.55, "output": 2.19, "cache_read": 0.14, "cache_write": 0.0 }
+      }
+    }
+  },
+  "alibaba": {
+    "id": "alibaba",
+    "name": "Qwen",
+    "models": {
+      "qwen3-235b-a22b": {
+        "id": "qwen3-235b-a22b",
+        "name": "Qwen3 235B A22B",
+        "reasoning": true,
+        "reasoning_levels": ["low", "medium", "high"],
+        "default_reasoning_level": "medium",
+        "tool_call": true,
+        "interleaved": { "field": "reasoning_content" },
+        "modalities": { "input": ["text"], "output": ["text"] },
+        "limit": { "context": 131072, "output": 16384 },
+        "cost": { "input": 0.2, "output": 0.6, "cache_read": 0.05, "cache_write": 0.0 }
+      },
+      "qwen3-coder": {
+        "id": "qwen3-coder",
+        "name": "Qwen3 Coder",
+        "reasoning": false,
+        "tool_call": true,
+        "modalities": { "input": ["text"], "output": ["text"] },
+        "limit": { "context": 262144, "output": 65536 },
+        "cost": { "input": 0.3, "output": 1.2, "cache_read": 0.06, "cache_write": 0.0 }
+      },
+      "qwen3-coder-plus": {
+        "id": "qwen3-coder-plus",
+        "name": "Qwen3 Coder Plus",
+        "reasoning": false,
+        "tool_call": true,
+        "modalities": { "input": ["text"], "output": ["text"] },
+        "limit": { "context": 1000000, "output": 65536 },
+        "cost": { "input": 1.0, "output": 5.0, "cache_read": 0.2, "cache_write": 0.0 }
+      },
+      "qwen-max": {
+        "id": "qwen-max",
+        "name": "Qwen Max",
+        "reasoning": false,
+        "tool_call": true,
+        "modalities": { "input": ["text"], "output": ["text"] },
+        "limit": { "context": 131072, "output": 8192 },
+        "cost": { "input": 1.6, "output": 6.4, "cache_read": 0.4, "cache_write": 0.0 }
+      },
+      "qwen-plus": {
+        "id": "qwen-plus",
+        "name": "Qwen Plus",
+        "reasoning": true,
+        "reasoning_levels": ["low", "medium", "high"],
+        "default_reasoning_level": "medium",
+        "tool_call": true,
+        "interleaved": { "field": "reasoning_content" },
+        "modalities": { "input": ["text"], "output": ["text"] },
+        "limit": { "context": 131072, "output": 16384 },
+        "cost": { "input": 0.4, "output": 1.2, "cache_read": 0.1, "cache_write": 0.0 }
+      },
+      "qwq-32b": {
+        "id": "qwq-32b",
+        "name": "QwQ 32B",
+        "reasoning": true,
+        "reasoning_levels": ["low", "medium", "high"],
+        "default_reasoning_level": "medium",
+        "tool_call": true,
+        "interleaved": { "field": "reasoning_content" },
+        "modalities": { "input": ["text"], "output": ["text"] },
+        "limit": { "context": 131072, "output": 16384 },
+        "cost": { "input": 0.15, "output": 0.4, "cache_read": 0.04, "cache_write": 0.0 }
+      },
+      "qwq-plus": {
+        "id": "qwq-plus",
+        "name": "QwQ Plus",
+        "reasoning": true,
+        "reasoning_levels": ["low", "medium", "high"],
+        "default_reasoning_level": "medium",
+        "tool_call": true,
+        "interleaved": { "field": "reasoning_content" },
+        "modalities": { "input": ["text"], "output": ["text"] },
+        "limit": { "context": 131072, "output": 16384 },
+        "cost": { "input": 0.22, "output": 0.66, "cache_read": 0.06, "cache_write": 0.0 }
+      }
+    }
+  },
+  "zhipu": {
+    "id": "zhipu",
+    "name": "Zhipu AI",
+    "models": {
+      "glm-4.5": {
+        "id": "glm-4.5",
+        "name": "GLM-4.5",
+        "reasoning": true,
+        "reasoning_levels": ["low", "medium", "high"],
+        "default_reasoning_level": "medium",
+        "tool_call": true,
+        "interleaved": { "field": "reasoning_content" },
+        "modalities": { "input": ["text"], "output": ["text"] },
+        "limit": { "context": 128000, "output": 96000 },
+        "cost": { "input": 0.6, "output": 2.2, "cache_read": 0.11, "cache_write": 0.0 }
+      },
+      "glm-4.5-air": {
+        "id": "glm-4.5-air",
+        "name": "GLM-4.5 Air",
+        "reasoning": true,
+        "reasoning_levels": ["low", "medium", "high"],
+        "default_reasoning_level": "medium",
+        "tool_call": true,
+        "interleaved": { "field": "reasoning_content" },
+        "modalities": { "input": ["text"], "output": ["text"] },
+        "limit": { "context": 128000, "output": 96000 },
+        "cost": { "input": 0.2, "output": 1.1, "cache_read": 0.03, "cache_write": 0.0 }
+      },
+      "glm-4.6": {
+        "id": "glm-4.6",
+        "name": "GLM-4.6",
+        "reasoning": true,
+        "reasoning_levels": ["low", "medium", "high"],
+        "default_reasoning_level": "medium",
+        "tool_call": true,
+        "interleaved": { "field": "reasoning_content" },
+        "modalities": { "input": ["text"], "output": ["text"] },
+        "limit": { "context": 200000, "output": 128000 },
+        "cost": { "input": 0.6, "output": 2.2, "cache_read": 0.11, "cache_write": 0.0 }
+      },
+      "glm-4.7": {
+        "id": "glm-4.7",
+        "name": "GLM-4.7",
+        "reasoning": true,
+        "reasoning_levels": ["low", "medium", "high"],
+        "default_reasoning_level": "medium",
+        "tool_call": true,
+        "interleaved": { "field": "reasoning_content" },
+        "modalities": { "input": ["text", "image"], "output": ["text"] },
+        "limit": { "context": 200000, "output": 128000 },
+        "cost": { "input": 0.6, "output": 2.2, "cache_read": 0.11, "cache_write": 0.0 }
+      }
+    }
+  },
+  "moonshot": {
+    "id": "moonshot",
+    "name": "Moonshot AI",
+    "models": {
+      "kimi-k2": {
+        "id": "kimi-k2",
+        "name": "Kimi K2",
+        "reasoning": false,
+        "tool_call": true,
+        "modalities": { "input": ["text"], "output": ["text"] },
+        "limit": { "context": 256000, "output": 32768 },
+        "cost": { "input": 0.6, "output": 2.5, "cache_read": 0.15, "cache_write": 0.0 }
+      },
+      "kimi-k2-thinking": {
+        "id": "kimi-k2-thinking",
+        "name": "Kimi K2 Thinking",
+        "reasoning": true,
+        "reasoning_levels": ["low", "medium", "high"],
+        "default_reasoning_level": "medium",
+        "tool_call": true,
+        "interleaved": { "field": "reasoning_content" },
+        "modalities": { "input": ["text"], "output": ["text"] },
+        "limit": { "context": 256000, "output": 65536 },
+        "cost": { "input": 0.6, "output": 2.5, "cache_read": 0.15, "cache_write": 0.0 }
+      },
+      "kimi-k2.5": {
+        "id": "kimi-k2.5",
+        "name": "Kimi K2.5",
+        "reasoning": true,
+        "reasoning_levels": ["low", "medium", "high"],
+        "default_reasoning_level": "medium",
+        "tool_call": true,
+        "interleaved": { "field": "reasoning_content" },
+        "modalities": { "input": ["text", "image", "video"], "output": ["text"] },
+        "limit": { "context": 262144, "output": 65536 },
+        "cost": { "input": 0.6, "output": 3.0, "cache_read": 0.1, "cache_write": 0.0 }
+      }
+    }
+  }
+}

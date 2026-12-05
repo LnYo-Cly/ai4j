@@ -151,6 +151,11 @@ This default favors "lose as little recall as possible", but it also means:
 - You had better pair it with `finalTopK` afterwards
 - Otherwise the final result may still mix in tail hits that were never actually reranked
 
+### 4.4 Multimodal Reranking and Post-Rerank Score Cutoff (`minRerankScore`)
+
+- **Multimodal reranking (`RerankDocument.image` + automatic text fallback)**: construct `new ModelReranker(rerankService, model, true)` (or set `ai.rag.rerank.multimodal=true` in Spring Boot) to enable multimodal reranking. `ModelReranker` automatically populates `RerankDocument.image` from each hit's primary `RagMediaRef` URL (and passes `RagQuery.queryImages` when provided) to vision-capable rerank models. If a multimodal rerank call fails and query text is available, it automatically falls back to text-only reranking and records a diagnostic warning in `RetrievalDiagnostics`.
+- **Post-rerank score cutoff (`RagQuery.minRerankScore`)**: distinct from `minScore` (which filters dense vector similarity before fusion), `DefaultRagService` applies `minRerankScore` **after** `Reranker.rerank(...)` and before `finalTopK` trimming to drop low-relevance hits that slipped through initial recall. When all remaining hits fall below `minRerankScore` or `confidenceThreshold`, `RagResult.confidenceStatus` transitions to `RagConfidenceStatus.LOW_CONFIDENCE`.
+
 ## 5. `topN` and `finalTopK` are not the same thing
 
 This is the most common conceptual confusion.

@@ -89,6 +89,7 @@
 
     <modules>
         <module>ai4j-extension-api</module>
+        <module>ai4j-a2ui</module>
         <module>ai4j-plugin-ask-user</module>
         <module>ai4j</module>
         <module>ai4j-mcp</module>
@@ -102,8 +103,12 @@
         <module>ai4j-plugin-sandbox-docker</module>
         <module>ai4j-testing</module>
         <module>ai4j-harness</module>
+        <module>ai4j-plugin-auth-local</module>
+        <module>ai4j-plugin-auth-satoken</module>
+        <module>ai4j-plugin-auth-oidc</module>
         <module>ai4j-plugin-redis</module>
         <module>ai4j-ambient</module>
+        <module>ai4j-plugin-channel</module>
         <module>ai4j-coding</module>
         <module>ai4j-cli</module>
         <module>ai4j-web</module>
@@ -224,7 +229,7 @@
                     </systemPropertyVariables>
                     <!-- surefire 3.x 默认 fork JVM，CLI/TUI 测试可能阻塞 stdin；
                          设超时防止 CI 挂死 -->
-                    <forkedProcessTimeoutInSeconds>180</forkedProcessTimeoutInSeconds> ([P0-E] E7 add forkedProcessTimeoutInSeconds to prevent CI hangs)
+                    <forkedProcessTimeoutInSeconds>180</forkedProcessTimeoutInSeconds>
                 </configuration>
             </plugin>
             <plugin>
@@ -365,6 +370,18 @@
             </properties>
             <build>
                 <plugins>
+                    <!-- Release builds run on JDK 17 (for central-publishing-maven-plugin);
+                         unbind spotbugs-check (which runs in JDK 8 CI) to avoid tools.jar resolution under JDK 17. -->
+                    <plugin>
+                        <groupId>com.github.spotbugs</groupId>
+                        <artifactId>spotbugs-maven-plugin</artifactId>
+                        <executions>
+                            <execution>
+                                <id>spotbugs-check</id>
+                                <phase>none</phase>
+                            </execution>
+                        </executions>
+                    </plugin>
                     <plugin>
                         <groupId>org.apache.maven.plugins</groupId>
                         <artifactId>maven-gpg-plugin</artifactId>

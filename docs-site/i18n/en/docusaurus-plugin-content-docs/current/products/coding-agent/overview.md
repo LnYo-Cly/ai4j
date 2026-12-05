@@ -24,14 +24,18 @@ Its core value is not just "being able to call bash", but rather that workspace,
 | Module | Responsibility |
 | --- | --- |
 | `ai4j-coding` | coding runtime, workspace-aware tools, outer loop, compact, child session |
-| `ai4j-cli` | CLI, TUI, ACP host, session store, provider profile, approval UI |
+| `ai4j-cli` | CLI, TUI, ACP host, shared single-JVM daemon, official plugin catalog, built-in Harness bridge, approval channel |
+| `ai4j-desktop` | **AI4J Studio Desktop** (React + TypeScript + Tauri v2 + embedded slim JRE 25 for Windows/macOS/Linux native installers) |
+| `ai4j-tui` | Modern OpenTUI terminal workbench (Bun + SolidJS) |
+| `ai4j-harness` | Default built-in persistent Task / Execution / Ledger / Review governance engine (no external `ha` CLI required) |
 | `ai4j-agent` | underlying Agent runtime |
 | `ai4j` | foundation capabilities such as model, Tool, Skill, MCP |
 
 A simple way to remember:
 
 - `ai4j-coding` decides how a task runs.
-- `ai4j-cli` decides how a person or external host uses it.
+- `ai4j-cli` hosts the local daemon, CLI, ACP, and plugin runtime.
+- `ai4j-desktop` (AI4J Studio) and `ai4j-tui` deliver the desktop and terminal developer experiences.
 
 ## Suitable Scenarios
 
@@ -59,16 +63,17 @@ When Coding Agent is assembled, it simultaneously decides:
 
 Therefore, CLI, TUI, and ACP are not three separate agents, but rather three host entry points. They share the same core runtime, but differ in interaction style and approval channel.
 
-## Three Entry Points
+## Four Entry Points
 
 | Entry point | Suited for | Focus |
 | --- | --- | --- |
-| CLI | Users who want to run a quick one-shot or REPL | provider, workspace, session, command arguments |
-| TUI | People who work in the terminal for long stretches | slash command, state view, interaction density |
-| ACP | IDEs, desktop apps, custom frontends | JSON-RPC session, permission request, host-injected capabilities |
+| **AI4J Studio Desktop** | Developers wanting zero-JDK, out-of-the-box native UX | Native installers (`.exe`/`.msi`/`.dmg`/`.deb`/`.rpm`), built-in Harness control plane, official plugin catalog, unified settings |
+| **CLI (`@lnyocly/ai4j`)** | Quick one-shot tasks, REPLs, and automation scripts | `npm i -g @lnyocly/ai4j`, provider, workspace, session, `plugin`, `doctor` |
+| **TUI** | Terminal-first workflows | slash commands, Harness Modal (`Ctrl+H`), dense keyboard-driven views |
+| **ACP** | IDEs, desktop apps, custom frontends | JSON-RPC session, permission request, host-injected capabilities |
 
-:::note More than three top-level subcommands
-The table above distinguishes the three entry points CLI/TUI/ACP by **host interaction mode**. But the `ai4j-cli` executable itself exposes more top-level subcommands: beyond the three session-style entry points `code`/`tui`/`acp`, there are also `run` (run an Agent Blueprint YAML once), `extension` (inspect/assemble/run extension packages), and `trust` (manage workspace hook trust directories). See [Command Reference §7](/docs/products/coding-agent/command-reference) for the full list.
+:::note Subcommands and Installation
+Beyond the interactive surfaces above, the `ai4j` CLI exposes `code`, `tui`, `acp`, `plugin` (official and custom plugin marketplace management), `extension` (classpath package inspection/validation/run), `run` (Agent Blueprint YAML), `trust` (workspace hook trust), and `doctor` (environment diagnostics). See [Install and Release](/docs/products/coding-agent/install-and-release) and [Command Reference §7](/docs/products/coding-agent/command-reference).
 :::
 
 If you are only evaluating features, start with [Quickstart](/docs/products/coding-agent/quickstart) and [CLI / TUI](/docs/products/coding-agent/cli-and-tui).

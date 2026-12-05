@@ -9,6 +9,8 @@ public class TuiRenderContext {
     private final String sessionStore;
     private final String sessionMode;
     private final String approvalMode;
+    private final String harnessBadge;
+    private final boolean harnessAttention;
     private final int terminalRows;
     private final int terminalColumns;
 
@@ -20,6 +22,8 @@ public class TuiRenderContext {
         this.sessionStore = builder.sessionStore;
         this.sessionMode = builder.sessionMode;
         this.approvalMode = builder.approvalMode;
+        this.harnessBadge = builder.harnessBadge;
+        this.harnessAttention = builder.harnessAttention;
         this.terminalRows = builder.terminalRows;
         this.terminalColumns = builder.terminalColumns;
     }
@@ -56,6 +60,14 @@ public class TuiRenderContext {
         return approvalMode;
     }
 
+    public String getHarnessBadge() {
+        return harnessBadge;
+    }
+
+    public boolean isHarnessAttention() {
+        return harnessAttention;
+    }
+
     public int getTerminalRows() {
         return terminalRows;
     }
@@ -73,6 +85,8 @@ public class TuiRenderContext {
         private String sessionStore;
         private String sessionMode;
         private String approvalMode;
+        private String harnessBadge;
+        private boolean harnessAttention;
         private int terminalRows;
         private int terminalColumns;
 
@@ -111,6 +125,16 @@ public class TuiRenderContext {
 
         public Builder approvalMode(String approvalMode) {
             this.approvalMode = approvalMode;
+            return this;
+        }
+
+        public Builder harnessBadge(String harnessBadge) {
+            this.harnessBadge = harnessBadge;
+            return this;
+        }
+
+        public Builder harnessAttention(boolean harnessAttention) {
+            this.harnessAttention = harnessAttention;
             return this;
         }
 

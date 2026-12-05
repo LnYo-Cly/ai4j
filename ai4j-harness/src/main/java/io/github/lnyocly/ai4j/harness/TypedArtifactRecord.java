@@ -19,6 +19,8 @@ public class TypedArtifactRecord {
     private int schemaVersion;
     private String payloadClass;
     private String payloadJson;
+    private String blobId;
+    private String blobStorageKey;
     private String digest;
     private HarnessActor createdBy;
     private long createdAtEpochMs;

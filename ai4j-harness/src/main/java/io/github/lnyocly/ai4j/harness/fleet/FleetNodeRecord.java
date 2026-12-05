@@ -12,7 +12,7 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * Node registration and capability descriptor in a multi-node Harness Fleet.
+ * Node registration, onboarding, and capability descriptor in a multi-node Harness Fleet.
  */
 @Data
 @Builder(toBuilder = true)
@@ -25,6 +25,18 @@ public class FleetNodeRecord {
     private String displayName;
     private FleetNodeStatus status;
     private String credentialToken;
+    private String credentialTokenHash;
+    private String inviteCodeHash;
+    private long inviteExpiresAtEpochMs;
+    private long inviteConsumedAtEpochMs;
+    private String inviteIssuedBy;
+    private String inviteBoundNodeId;
+    private String protocolVersion;
+    private String approvedBy;
+    private long approvedAtEpochMs;
+    private long drainingAtEpochMs;
+    private long revokedAtEpochMs;
+    private String revokedBy;
     private long writerEpochAtJoin;
     private long lastSyncSeq;
     private int maxConcurrentExecutions;
@@ -44,6 +56,10 @@ public class FleetNodeRecord {
 
     @Builder.Default
     private List<String> allowedScopeKeys = new ArrayList<String>();
+
+    public boolean isAcceptingNewClaims() {
+        return status == FleetNodeStatus.ACTIVE;
+    }
 
     public boolean supportsScope(String scopeKey) {
         if (allowedScopeKeys == null || allowedScopeKeys.isEmpty()) {

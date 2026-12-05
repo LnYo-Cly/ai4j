@@ -668,9 +668,52 @@ public final class ExecutionCoordinationService {
                                  String goal,
                                  Map<String, Object> metadata,
                                  HarnessActor actor) {
+        return createWork(workId, scopeKey, title, goal, null, metadata, actor);
+    }
+
+    public WorkRecord createWork(String workId,
+                                 final String scopeKey,
+                                 String title,
+                                 final String goal,
+                                 final HarnessBudgetPolicy budgetPolicy,
+                                 final Map<String, Object> metadata,
+                                 HarnessActor actor) {
         final String effectiveTitle = HarnessSupport.requireText(title, "work title");
         final String id = HarnessSupport.valueOrGenerated(workId, "work_");
         final HarnessActor effectiveActor = HarnessSupport.normalizeActor(actor, defaultActor);
+        if (store instanceof HarnessIncrementalStore) {
+            return ((HarnessIncrementalStore) store).inWriteTransaction(
+                    new HarnessIncrementalStore.WriteTransactionAction<WorkRecord>() {
+                        @Override
+                        public WorkRecord execute(HarnessIncrementalStore.WriteContext ctx) {
+                            if (ctx.entityExists(HarnessEntityIndex.TYPE_WORK, id)) {
+                                throw new HarnessConflictException("work already exists: " + id);
+                            }
+                            long now = HarnessSupport.now();
+                            WorkRecord work = WorkRecord.builder()
+                                    .workId(id)
+                                    .scopeKey(HarnessSupport.normalizeScope(scopeKey))
+                                    .title(effectiveTitle)
+                                    .goal(goal)
+                                    .status(WorkStatus.OPEN)
+                                    .budgetPolicy(budgetPolicy == null ? null : budgetPolicy.copy())
+                                    .createdBy(HarnessSupport.copyActor(effectiveActor))
+                                    .createdAtEpochMs(now)
+                                    .updatedAtEpochMs(now)
+                                    .version(1L)
+                                    .metadata(HarnessSupport.copyMap(metadata))
+                                    .build();
+                            HarnessEntityRecord row = HarnessEntityIndex.fromWork(
+                                    ctx.getTenantId(), ctx.getHarnessId(), work);
+                            ctx.insertEntity(row);
+                            ctx.appendEvent("work.created", HarnessEntityIndex.TYPE_WORK, id, 1L,
+                                    HarnessSupport.actorKey(effectiveActor, defaultActor),
+                                    HarnessSupport.mapOf("title", effectiveTitle),
+                                    row.getPayloadJson(), null);
+                            return work.copy();
+                        }
+                    });
+        }
         return HarnessSupport.write(store, new HarnessSupport.StateCommand<WorkRecord>() {
             @Override
             public WorkRecord apply(HarnessState state) {
@@ -684,6 +727,7 @@ public final class ExecutionCoordinationService {
                         .title(effectiveTitle)
                         .goal(goal)
                         .status(WorkStatus.OPEN)
+                        .budgetPolicy(budgetPolicy == null ? null : budgetPolicy.copy())
                         .createdBy(HarnessSupport.copyActor(effectiveActor))
                         .createdAtEpochMs(now)
                         .updatedAtEpochMs(now)
@@ -702,6 +746,63 @@ public final class ExecutionCoordinationService {
         final String wId = HarnessSupport.requireText(workId, "work id");
         final String tId = HarnessSupport.requireText(taskId, "task id");
         final HarnessActor effectiveActor = HarnessSupport.normalizeActor(actor, defaultActor);
+        if (store instanceof HarnessIncrementalStore) {
+            return ((HarnessIncrementalStore) store).inWriteTransaction(
+                    new HarnessIncrementalStore.WriteTransactionAction<WorkRecord>() {
+                        @Override
+                        public WorkRecord execute(HarnessIncrementalStore.WriteContext ctx) {
+                            HarnessEntityRecord workRow = ctx.getEntity(HarnessEntityIndex.TYPE_WORK, wId);
+                            WorkRecord work = workRow == null ? null : workRow.decode(WorkRecord.class);
+                            if (work == null) {
+                                throw new HarnessValidationException("work not found: " + wId);
+                            }
+                            HarnessEntityRecord taskRow = ctx.getEntity(HarnessEntityIndex.TYPE_TASK, tId);
+                            TaskRecord task = taskRow == null ? null : taskRow.decode(TaskRecord.class);
+                            if (task == null) {
+                                throw new HarnessValidationException("task not found: " + tId);
+                            }
+                            HarnessSupport.assertCompatibleScope(work.getScopeKey(), task.getScopeKey(),
+                                    "work and task scopes must match");
+                            if (work.getScopeKey() == null && task.getScopeKey() != null) {
+                                work.setScopeKey(task.getScopeKey());
+                            }
+                            List<String> taskIds = work.getTaskIds() == null
+                                    ? new ArrayList<String>() : new ArrayList<String>(work.getTaskIds());
+                            if (!taskIds.contains(tId)) {
+                                taskIds.add(tId);
+                            }
+                            work.setTaskIds(taskIds);
+                            if (work.getStatus() == WorkStatus.OPEN) {
+                                work.setStatus(WorkStatus.ACTIVE);
+                            }
+                            long now = HarnessSupport.now();
+                            long expectedWorkVer = workRow.getEntityVersion();
+                            long nextWorkVer = Math.max(Math.max(1L, work.getVersion()) + 1L, expectedWorkVer + 1L);
+                            work.setUpdatedAtEpochMs(now);
+                            work.setVersion(nextWorkVer);
+                            HarnessEntityRecord updatedWork = HarnessEntityIndex.fromWork(
+                                    ctx.getTenantId(), ctx.getHarnessId(), work);
+                            updatedWork.setEntityVersion(nextWorkVer);
+                            ctx.updateEntityOptimistic(updatedWork, expectedWorkVer);
+
+                            long expectedTaskVer = taskRow.getEntityVersion();
+                            long nextTaskVer = Math.max(Math.max(1L, task.getVersion()) + 1L, expectedTaskVer + 1L);
+                            task.setWorkId(wId);
+                            task.setUpdatedAtEpochMs(now);
+                            task.setVersion(nextTaskVer);
+                            HarnessEntityRecord updatedTask = HarnessEntityIndex.fromTask(
+                                    ctx.getTenantId(), ctx.getHarnessId(), task);
+                            updatedTask.setEntityVersion(nextTaskVer);
+                            ctx.updateEntityOptimistic(updatedTask, expectedTaskVer);
+
+                            ctx.appendEvent("work.task_attached", HarnessEntityIndex.TYPE_WORK, wId, nextWorkVer,
+                                    HarnessSupport.actorKey(effectiveActor, defaultActor),
+                                    HarnessSupport.mapOf("taskId", tId),
+                                    updatedWork.getPayloadJson(), null);
+                            return work.copy();
+                        }
+                    });
+        }
         return HarnessSupport.write(store, new HarnessSupport.StateCommand<WorkRecord>() {
             @Override
             public WorkRecord apply(HarnessState state) {

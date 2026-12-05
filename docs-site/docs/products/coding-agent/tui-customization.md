@@ -26,8 +26,8 @@ CodeCommand -> CodingCliSessionRunner
   -> TuiConfigManager.load(...)
   -> TuiConfigManager.resolveTheme(...)
   -> DefaultCodingCliTuiFactory.create(...)
-  -> TuiSessionView
-  -> AppendOnlyTuiRuntime 或 AnsiTuiRuntime
+  -> ModernTuiSessionRenderer（或 ai4j.tui.renderer=legacy 时为 TuiSessionView）
+  -> AppendOnlyTuiRuntime 或 DifferentialTuiRuntime（legacy 时为 AnsiTuiRuntime）
 ```
 
 这里最重要的是：
@@ -175,6 +175,7 @@ CodeCommand -> CodingCliSessionRunner
 当前 `TuiConfigManager` 内置的主题名字是：
 
 - `default`
+- `obsidian`
 - `amber`
 - `ocean`
 - `matrix`
@@ -216,16 +217,17 @@ CodeCommand -> CodingCliSessionRunner
 - `codeString`
 - `codeComment`
 - `codeNumber`
+- `surfaceBase` / `surfaceElevated` / `surfaceInput` / `borderFocused`
+- `selectionBg` / `selectionFg` / `diffAddBg` / `diffAddFg` / `diffRemoveBg` / `diffRemoveFg` / `thinkingMuted` / `pillBg`
 
 这说明主题不只是“主色 + 辅色”。
 
 它已经覆盖了：
 
 - transcript
-- panel
-- badge
-- code block
-- syntax highlight
+- panel 与表面层级（`obsidian` 等现代主题）
+- badge 与 pill
+- code block、syntax highlight 与 diff 着色
 
 如果你只改一两个字段，其他字段会继续沿用 normalize 后的默认值。
 
@@ -239,8 +241,8 @@ CodeCommand -> CodingCliSessionRunner
 
 1. 读取 `TuiConfig`
 2. 解析 `TuiTheme`
-3. 构造 `TuiSessionView` 作为 renderer
-4. 根据 terminal 和 `useAlternateScreen` 选择 runtime
+3. 默认构造 `ModernTuiSessionRenderer` 作为 renderer（当 `ai4j.tui.renderer=legacy` 或 `AI4J_TUI_RENDERER=legacy` 时回退 `TuiSessionView`）
+4. 根据 terminal、`useAlternateScreen` 与 renderer 模式选择 runtime
 
 也就是说，它不只是“生产一个 TUI 对象”，而是在决定：
 
@@ -251,14 +253,14 @@ CodeCommand -> CodingCliSessionRunner
 
 ---
 
-## 9. 为什么会在 `AppendOnlyTuiRuntime` 和 `AnsiTuiRuntime` 之间分叉
+## 9. 为什么会在 `AppendOnlyTuiRuntime` 和 `DifferentialTuiRuntime` / `AnsiTuiRuntime` 之间分叉
 
 当前 runtime 选择规则是：
 
 - 如果 `useAlternateScreen=false` 且 terminal 是 `JlineTerminalIO`
   - 使用 `AppendOnlyTuiRuntime`
 - 否则
-  - 使用 `AnsiTuiRuntime`
+  - 默认使用 `DifferentialTuiRuntime`（启用 DEC Mode 2026 同步帧与行级脏区域补丁；当 `ai4j.tui.renderer=legacy` 时使用 `AnsiTuiRuntime`）
 
 这意味着 `useAlternateScreen` 不是一个纯视觉偏好。
 
@@ -273,12 +275,12 @@ CodeCommand -> CodingCliSessionRunner
 - 追加式终端输出
 - 对 JLINE 终端更友好
 
-### `AnsiTuiRuntime`
+### `DifferentialTuiRuntime` / `AnsiTuiRuntime`
 
 更接近：
 
-- 带 renderer 的完整屏幕刷新模型
-- alternate screen 或非 JLINE 终端的统一后备路径
+- 带声明式组件树与局部差分刷新的全屏/受控屏幕模型（`DifferentialTuiRuntime`）
+- 或整帧重绘的兼容后备路径（`AnsiTuiRuntime`）
 
 所以不要把 `useAlternateScreen` 理解成“只改一下终端清屏方式”。
 
@@ -323,7 +325,7 @@ CodeCommand -> CodingCliSessionRunner
 优先改：
 
 - `TuiRenderer`
-- 当前默认实现是 `TuiSessionView`
+- 当前默认实现是 `ModernTuiSessionRenderer`（组件层位于 `io.github.lnyocly.ai4j.tui.ui`；legacy 模式为 `TuiSessionView`）
 
 ### 改屏幕刷新模式、alternate screen 策略、运行时交互壳
 
@@ -374,7 +376,7 @@ CodeCommand -> CodingCliSessionRunner
 
 ### 13.5 只改 renderer，却忽略 terminal backend 差异
 
-`AppendOnlyTuiRuntime` 和 `AnsiTuiRuntime` 的交互模型并不完全相同。
+`AppendOnlyTuiRuntime`、`DifferentialTuiRuntime` 和 `AnsiTuiRuntime` 的交互模型并不完全相同。
 
 ---
 

@@ -1,0 +1,61 @@
+{
+  "version": "1.0.0",
+  "description": "AI4J Studio CLI & Native Terminal Workbench for Java AI engineering",
+  "homepage": "https://github.com/lnyo-cly/ai4j-sdk",
+  "license": "Apache-2.0",
+  "notes": [
+    "Run 'ai4j doctor' to verify your local environment.",
+    "Run 'ai4j tui' to launch the native terminal workbench."
+  ],
+  "suggest": {
+    "JRE": [
+      "java/temurin17-jre",
+      "java/openjdk17"
+    ]
+  },
+  "architecture": {
+    "64bit": {
+      "url": [
+        "https://github.com/lnyo-cly/ai4j-sdk/releases/download/v1.0.0/ai4j-cli.jar",
+        "https://github.com/lnyo-cly/ai4j-sdk/releases/download/v1.0.0/ai4j-tui-windows-x64.exe#/ai4j-tui.exe"
+      ],
+      "hash": [
+        "0000000000000000000000000000000000000000000000000000000000000000",
+        "0000000000000000000000000000000000000000000000000000000000000000"
+      ]
+    }
+  },
+  "pre_install": [
+    "$wrapper = @'",
+    "@echo off",
+    "setlocal",
+    "if /I \"%~1\"==\"tui\" (",
+    "  shift",
+    "  \"%~dp0ai4j-tui.exe\" %2 %3 %4 %5 %6 %7 %8 %9",
+    "  exit /b %ERRORLEVEL%",
+    ")",
+    "java -Dfile.encoding=UTF-8 -jar \"%~dp0ai4j-cli.jar\" %*",
+    "'@",
+    "Set-Content -LiteralPath \"$dir\\ai4j.cmd\" -Value $wrapper -Encoding Ascii"
+  ],
+  "bin": [
+    "ai4j.cmd",
+    "ai4j-tui.exe"
+  ],
+  "checkver": {
+    "github": "https://github.com/lnyo-cly/ai4j-sdk"
+  },
+  "autoupdate": {
+    "architecture": {
+      "64bit": {
+        "url": [
+          "https://github.com/lnyo-cly/ai4j-sdk/releases/download/v$version/ai4j-cli.jar",
+          "https://github.com/lnyo-cly/ai4j-sdk/releases/download/v$version/ai4j-tui-windows-x64.exe#/ai4j-tui.exe"
+        ],
+        "hash": {
+          "url": "https://github.com/lnyo-cly/ai4j-sdk/releases/download/v$version/SHA256SUMS.txt"
+        }
+      }
+    }
+  }
+}

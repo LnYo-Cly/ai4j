@@ -32,7 +32,7 @@ It deliberately does not cover:
 - Agent runtime
 - Production-grade rate limiting, audit, and exception mapping
 
-## 2. Minimal dependency
+## 2. Minimal dependency (One Starter for Spring Boot 2 / 3 / 4)
 
 ```xml
 <dependency>
@@ -41,6 +41,10 @@ It deliberately does not cover:
   <version>2.8.0</version>
 </dependency>
 ```
+
+:::tip Unified Spring Boot 2 / 3 / 4 Compatibility
+A single `ai4j-spring-boot-starter` artifact ships both `META-INF/spring.factories` (Spring Boot 2) and `META-INF/spring/org.springframework.boot.autoconfigure.AutoConfiguration.imports` (Spring Boot 3 / 4), verified in CI across **Spring Boot 2.3, 3.4, and 4.2** — no separate starter coordinates per major version.
+:::
 
 If your project also pulls in `ai4j-agent`, `ai4j-coding`, the FlowGram starter, and other modules, use `ai4j-bom` to align versions.
 

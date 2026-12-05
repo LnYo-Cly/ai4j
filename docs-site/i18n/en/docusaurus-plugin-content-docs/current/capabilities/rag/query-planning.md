@@ -158,7 +158,7 @@ RagQueryPlanner planner = aiService.getModelRagQueryPlanner(
 );
 ```
 
-`ModelRagQueryPlanner` does not generate all strategies in one big prompt. When you pass multiple strategies explicitly, it calls the model separately per strategy:
+`ModelRagQueryPlanner` defaults to **single-call batched structured JSON planning** (`batchMultiStrategy = true`) whenever multiple strategies are configured:
 
 ```text
 REWRITE     -> a standalone retrieval query
@@ -167,7 +167,18 @@ HYDE        -> a hypothetical answer/document passage
 STEP_BACK   -> a higher-level background query
 ```
 
-This keeps the prompt goal clearer; the trade-off is that multiple strategies bring multiple model calls.
+That is, all requested strategy variants are produced in a **single LLM round trip** as structured JSON instead of N sequential model calls, significantly reducing wall-clock latency and token cost (single-strategy setups still keep their focused dedicated prompt). If you prefer separate per-strategy prompts, disable batching explicitly with `batchMultiStrategy = false`:
+
+```java
+RagQueryPlanner perStrategyPlanner = new ModelRagQueryPlanner(
+        chatService,
+        "gpt-4o-mini",
+        Arrays.asList(RagQueryVariantType.REWRITE, RagQueryVariantType.STEP_BACK),
+        6,
+        true,
+        false // disable batching; run one dedicated prompt call per strategy
+);
+```
 
 ## 4. How to express the four common strategies
 
@@ -309,7 +320,67 @@ Prefer enabling it in these scenarios:
 
 If it is just format cleanup — for example removing extra whitespace or normalizing full-width/half-width characters — a planner is usually unnecessary; a lightweight normalize at the business call site is enough.
 
-## 8. The conclusion to remember
+## 8. Cross-Document Multi-Hop Retrieval: `MultiHopRagService` & CRAG Early-Stop
+
+Single-turn `RagQueryPlanner` (`multiQueries`) decomposes a query into independent parallel sub-queries up front; however, **dependent cross-document multi-hop questions** (e.g., *"What is the default circuit-breaker threshold in Ops Manual B for the rate limiter chosen by `OrderService` in Architecture Doc A?"*) cannot know the bridge entity (`Sentinel`) until Hop 1 reads Doc A.
+
+`ai4j-rag` ships a composable decorator **`MultiHopRagService`** (`io.github.lnyocly.ai4j.rag.multihop`) that layers bounded iterative bridge retrieval over any `RagService`:
+
+```text
+Hop 1 (delegate.search)
+  -> MultiHopBridgePlanner (CRAG sufficiency gate)
+       |-- sufficient=true  -> immediate early-stop returning Hop 1 (zero extra rerank/assembly)
+       +-- sufficient=false -> extract bridgeEntities + 1..N followUpQueries
+  -> Hop 2..maxHops (parallel sub-queries per hop + entityHints propagation + dedup)
+  -> Unified cross-hop Rerank + continuous cross-doc citations ([S1], [S2], ...) + RagHopTrace
+```
+
+### 8.1 Programmatic Wiring (`IChatService` & `ModelClient`)
+
+```java
+MultiHopBridgePlanner bridgePlanner = ChatMultiHopBridgePlanner.builder()
+        .chatService(chatService)
+        .model("gpt-4o-mini")
+        .build();
+// Or with next-generation ModelClient:
+// MultiHopBridgePlanner bridgePlanner = new ModelClientMultiHopBridgePlanner(modelClient, "gpt-4o-mini");
+
+RagService multiHopRag = MultiHopRagService.builder()
+        .delegate(defaultRagService)
+        .bridgePlanner(bridgePlanner)
+        .reranker(reranker)
+        .contextAssembler(new DefaultRagContextAssembler())
+        .maxHops(3)
+        .maxFollowUpQueriesPerHop(3)
+        .maxAccumulatedHits(24)
+        .stopWhenNoNewHits(true) // loop breaker when a hop yields zero net-new chunks
+        .build();
+
+RagResult result = multiHopRag.search(RagQuery.builder()
+        .query("What is the default circuit breaker threshold for OrderService's rate limiter?")
+        .maxHops(3) // per-query override; <= 1 forces single-hop bypass
+        .build());
+```
+
+### 8.2 Spring Boot Auto-Configuration (`ai.rag.multi-hop.*`)
+
+Disabled by default (100% backwards-compatible). When enabled, `RagAutoConfiguration` wires `MultiHopBridgePlanner` and wraps `RagPipeline`'s underlying `RagService` with `MultiHopRagService`:
+
+```yaml
+ai:
+  rag:
+    multi-hop:
+      enabled: true
+      max-hops: 3
+      max-follow-up-queries-per-hop: 3
+      max-accumulated-hits: 24
+      max-total-duration-ms: 0 # >0 enforces a latency budget guard
+      # model: gpt-4o-mini     # optional, defaults to ai.rag.chat-model
+```
+
+`RagAskRequest.maxHops` also exposes per-request hop control for `RagPipeline.ask` / `askStream`. When exposing the knowledge base to Agents via `RagExtension`, `rag_search` accepts `entityHints` and `maxHops` (and returns per-hop `hops` trace), and **`rag_read_document`** is automatically registered whenever a `DocumentChunkStore` is configured so Agents can deep-read full cross-referenced sections by `documentId`, `pageNumber`, or `sectionTitle`.
+
+## 9. The conclusion to remember
 
 `RagQueryPlanner` is RAG retrieval preprocessing — not an agent planner, and not a general-purpose text rewriter.
 

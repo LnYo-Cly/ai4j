@@ -54,6 +54,9 @@ jobs:
               || { echo "FAIL: docs/$d still exists — orphan directories must not be reintroduced"; exit 1; }
           done
 
+      - name: Verify docs and sidebar sync
+        run: npm run check:docs
+
       - name: Typecheck docs
         run: npm run typecheck
 

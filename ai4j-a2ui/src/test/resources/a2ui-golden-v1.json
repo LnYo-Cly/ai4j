@@ -1,0 +1,160 @@
+{
+  "singleMessageCreateSurface": {
+    "version": "1.0",
+    "createSurface": {
+      "surfaceId": "deploy_form_1",
+      "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+      "rootId": "root",
+      "title": "Release Parameters",
+      "blocking": true,
+      "components": [
+        {
+          "id": "root",
+          "component": "Card",
+          "child": "form_col"
+        },
+        {
+          "id": "form_col",
+          "component": "Column",
+          "children": ["heading", "env_picker", "path_input", "status_banner", "submit_btn"],
+          "gap": "sm"
+        },
+        {
+          "id": "heading",
+          "component": "Text",
+          "text": "Configure Release Target",
+          "variant": "h3"
+        },
+        {
+          "id": "env_picker",
+          "component": "ChoicePicker",
+          "label": "Environment",
+          "options": ["staging", "production"],
+          "value": { "@path": "/form/env" },
+          "multiple": false
+        },
+        {
+          "id": "path_input",
+          "component": "TextField",
+          "label": "Config Path",
+          "value": { "@path": "/form/configPath" },
+          "placeholder": "deploy/release.yaml",
+          "@checks": [
+            { "rule": "required", "message": "Config path is required" }
+          ]
+        },
+        {
+          "id": "status_banner",
+          "component": "FormStatusBanner",
+          "@catalogId": "https://ai4j.dev/a2ui/catalogs/studio/v1.0",
+          "tone": { "@path": "/validation/tone" },
+          "message": { "@path": "/validation/message" }
+        },
+        {
+          "id": "submit_btn",
+          "component": "Button",
+          "label": "Apply",
+          "variant": "primary",
+          "action": {
+            "@call": {
+              "name": "submitRelease",
+              "args": { "source": "release_card" }
+            }
+          }
+        }
+      ],
+      "dataModel": {
+        "form": {
+          "env": "staging",
+          "configPath": "deploy/release.yaml"
+        },
+        "validation": {
+          "tone": "info",
+          "message": "Ready to validate"
+        }
+      }
+    }
+  },
+  "updateComponents": {
+    "version": "1.0",
+    "updateComponents": {
+      "surfaceId": "deploy_form_1",
+      "components": [
+        {
+          "id": "heading",
+          "component": "Text",
+          "text": "Configure Release Target (Validated)",
+          "variant": "h3"
+        }
+      ]
+    }
+  },
+  "updateDataModel": {
+    "version": "1.0",
+    "updateDataModel": {
+      "surfaceId": "deploy_form_1",
+      "path": "/validation/message",
+      "value": "Path verified in workspace"
+    }
+  },
+  "inboundVersionAlias": {
+    "version": "v1.0",
+    "updateDataModel": {
+      "surfaceId": "deploy_form_1",
+      "path": "/validation/tone",
+      "contents": "success"
+    }
+  },
+  "actionEvent": {
+    "version": "1.0",
+    "action": {
+      "surfaceId": "deploy_form_1",
+      "sourceComponentId": "submit_btn",
+      "name": "submitRelease",
+      "context": { "source": "release_card" },
+      "dataModel": {
+        "form": {
+          "env": "production",
+          "configPath": "deploy/prod.yaml"
+        }
+      },
+      "timestamp": "2026-12-03T00:00:00Z"
+    }
+  },
+  "callAgentFunction": {
+    "version": "1.0",
+    "callAgentFunction": {
+      "callId": "rpc-1",
+      "surfaceId": "deploy_form_1",
+      "sourceComponentId": "path_input",
+      "catalogId": "https://ai4j.dev/a2ui/catalogs/studio/v1.0",
+      "name": "studio.validatePath",
+      "args": { "path": "deploy/prod.yaml" },
+      "dataModel": {
+        "form": { "configPath": "deploy/prod.yaml" }
+      }
+    }
+  },
+  "agentFunctionResponse": {
+    "version": "1.0",
+    "agentFunctionResponse": {
+      "callId": "rpc-1",
+      "surfaceId": "deploy_form_1",
+      "ok": true,
+      "result": { "exists": true, "normalized": "deploy/prod.yaml" },
+      "dataModelUpdates": [
+        {
+          "surfaceId": "deploy_form_1",
+          "path": "/validation/tone",
+          "value": "success"
+        }
+      ]
+    }
+  },
+  "deleteSurface": {
+    "version": "1.0",
+    "deleteSurface": {
+      "surfaceId": "deploy_form_1"
+    }
+  }
+}

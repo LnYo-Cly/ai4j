@@ -24,6 +24,7 @@ public class HarnessAdapterExecution {
     private String checkpointSummary;
     private HarnessAdapterState state;
     private Object result;
+    private HarnessSliceUsage sliceUsage;
 
     @Builder.Default
     private Map<String, Object> checkpointState = new LinkedHashMap<String, Object>();

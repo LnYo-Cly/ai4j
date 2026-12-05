@@ -1,0 +1,180 @@
+name: auto-release-studio
+
+# Automatically releases a new AI4J Studio build (`studio-vX.Y.Z` installers,
+# ai4j-cli.jar, and @lnyocly/ai4j npm launcher) immediately after green `main`
+# CI (`studio-ci` / `java-regression`), scoped to GUI/TUI/CLI surfaces.
+#
+# Serialized concurrency (`cancel-in-progress: false`) ships single bugfixes
+# immediately while coalescing rapid merge bursts into one queued build.
+
+on:
+  workflow_run:
+    workflows: [studio-ci, java-regression]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Optional explicit Studio version (e.g., 0.2.0); leave blank to auto-detect'
+        required: false
+        default: ''
+        type: string
+      force:
+        description: 'Force Studio release even if no Studio/CLI files changed since last studio-v* tag'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  actions: read
+
+concurrency:
+  group: auto-release-studio
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: plan-studio-release
+    if: >-
+      github.repository == 'LnYo-Cly/ai4j'
+      && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      should_release: ${{ steps.plan.outputs.should_release }}
+      version: ${{ steps.plan.outputs.version }}
+      tag: ${{ steps.plan.outputs.tag }}
+      head_sha: ${{ steps.plan.outputs.head_sha }}
+      bump: ${{ steps.plan.outputs.bump }}
+      reason: ${{ steps.plan.outputs.reason }}
+
+    steps:
+      - name: Checkout main with full history and tags
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Select verified green commit (wait if sibling CI is still running)
+        id: target
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          MAIN_SHA="$(git rev-parse HEAD)"
+          if [[ "$EVENT_NAME" == "workflow_dispatch" ]]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+            echo "sha=$MAIN_SHA" >> "$GITHUB_OUTPUT"
+            echo "Manual dispatch targeting main HEAD: $MAIN_SHA"
+            exit 0
+          fi
+
+          ci_state() {
+            local wf="$1"
+            local sha="$2"
+            gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/${wf}/runs?branch=main&head_sha=${sha}&per_page=5" \
+              -q '.workflow_runs | if length == 0 then "none"
+                  elif any(.[]; .status == "completed" and .conclusion == "success") then "success"
+                  elif any(.[]; .status != "completed") then "pending"
+                  else "failed" end' 2>/dev/null || echo "unknown"
+          }
+
+          both_green() {
+            local sha="$1"
+            local s_java s_studio
+            s_java="$(ci_state java-regression.yml "$sha")"
+            s_studio="$(ci_state studio-ci.yml "$sha")"
+            echo "CI state on ${sha}: java-regression=${s_java}, studio-ci=${s_studio}" >&2
+            [[ "$s_java" == "success" && "$s_studio" == "success" ]]
+          }
+
+          # Prefer main HEAD when both CI suites are already green (coalesces queued merges);
+          # otherwise check the triggering commit. If the sibling suite is still pending on
+          # the triggering commit, skip cleanly — it will fire this workflow upon completion.
+          if both_green "$MAIN_SHA"; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+            echo "sha=$MAIN_SHA" >> "$GITHUB_OUTPUT"
+            echo "Coalescing to verified green main HEAD: $MAIN_SHA"
+          elif [[ -n "${RUN_SHA:-}" && "$RUN_SHA" != "$MAIN_SHA" ]] && both_green "$RUN_SHA"; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+            echo "sha=$RUN_SHA" >> "$GITHUB_OUTPUT"
+            echo "Releasing verified green triggering commit: $RUN_SHA"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "sha=${RUN_SHA:-$MAIN_SHA}" >> "$GITHUB_OUTPUT"
+            echo "Waiting for both studio-ci and java-regression to finish green on target commit."
+          fi
+
+      - name: Plan Studio release
+        id: plan
+        env:
+          READY: ${{ steps.target.outputs.ready }}
+          TARGET_SHA: ${{ steps.target.outputs.sha }}
+          OVERRIDE_VERSION: ${{ inputs.version }}
+          FORCE_RELEASE: ${{ inputs.force }}
+          RELEASE_AI_API_KEY: ${{ secrets.RELEASE_AI_API_KEY }}
+          RELEASE_AI_BASE_URL: ${{ secrets.RELEASE_AI_BASE_URL || vars.RELEASE_AI_BASE_URL }}
+          RELEASE_AI_MODEL: ${{ secrets.RELEASE_AI_MODEL || vars.RELEASE_AI_MODEL }}
+        run: |
+          set -euo pipefail
+          if [[ "$READY" != "true" ]]; then
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+            echo "reason=waiting_for_sibling_ci" >> "$GITHUB_OUTPUT"
+            echo "head_sha=$TARGET_SHA" >> "$GITHUB_OUTPUT"
+            echo "version=" >> "$GITHUB_OUTPUT"
+            echo "tag=" >> "$GITHUB_OUTPUT"
+            echo "bump=none" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          ARGS=(plan --line studio --head "$TARGET_SHA" --notes-out "${RUNNER_TEMP}/studio-release-notes.md" --github-output "$GITHUB_OUTPUT")
+          if [[ -n "${OVERRIDE_VERSION:-}" ]]; then
+            ARGS+=(--override-version "$OVERRIDE_VERSION")
+          fi
+          if [[ "${FORCE_RELEASE:-false}" == "true" ]]; then
+            ARGS+=(--force)
+          fi
+          python3 scripts/release/detect-release.py "${ARGS[@]}"
+
+      - name: Upload planned Studio release notes
+        if: steps.plan.outputs.should_release == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: studio-release-notes
+          path: ${{ runner.temp }}/studio-release-notes.md
+          if-no-files-found: ignore
+          retention-days: 1
+
+      - name: Summary
+        run: |
+          {
+            echo "### Auto Studio Release Plan"
+            echo ""
+            echo "| Field | Value |"
+            echo "|---|---|"
+            echo "| Should release | \`${{ steps.plan.outputs.should_release }}\` |"
+            echo "| Reason | \`${{ steps.plan.outputs.reason }}\` |"
+            echo "| Target SHA | \`${{ steps.plan.outputs.head_sha }}\` |"
+            echo "| Next tag | \`${{ steps.plan.outputs.tag }}\` (\`${{ steps.plan.outputs.bump }}\`) |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  release:
+    name: release-studio
+    needs: plan
+    if: needs.plan.outputs.should_release == 'true'
+    uses: ./.github/workflows/release-studio.yml
+    with:
+      release_tag: ${{ needs.plan.outputs.tag }}
+      ref: ${{ needs.plan.outputs.head_sha }}
+      notes_artifact: studio-release-notes
+      publish: true
+    secrets: inherit

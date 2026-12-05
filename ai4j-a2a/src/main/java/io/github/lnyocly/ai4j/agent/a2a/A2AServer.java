@@ -6,6 +6,8 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
+import io.github.lnyocly.ai4j.a2ui.catalog.A2uiCatalogRegistry;
+import io.github.lnyocly.ai4j.a2ui.protocol.A2uiEnvelope;
 import io.github.lnyocly.ai4j.agent.Agent;
 import io.github.lnyocly.ai4j.agent.AgentRequest;
 import io.github.lnyocly.ai4j.agent.AgentResult;
@@ -14,13 +16,10 @@ import io.github.lnyocly.ai4j.agent.event.AgentEvent;
 import io.github.lnyocly.ai4j.agent.event.AgentEventType;
 import io.github.lnyocly.ai4j.agent.event.AgentListener;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
-import java.net.Inet6Address;
-import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -88,9 +87,10 @@ public class A2AServer implements AutoCloseable {
     private volatile Predicate<String> pushNotificationUrlValidator = new Predicate<String>() {
         @Override
         public boolean test(String url) {
-            return isPublicHttpsUrl(url);
+            return A2AHttpUtil.isPublicHttpsUrl(url);
         }
     };
+    private volatile A2uiCatalogRegistry a2uiCatalogRegistry;
     private volatile String cachedStandardCardJson;
     private volatile String cachedLegacyCardJson;
 
@@ -161,9 +161,22 @@ public class A2AServer implements AutoCloseable {
         this.pushNotificationUrlValidator = validator == null ? new Predicate<String>() {
             @Override
             public boolean test(String url) {
-                return isPublicHttpsUrl(url);
+                return A2AHttpUtil.isPublicHttpsUrl(url);
             }
         } : validator;
+        return this;
+    }
+
+    /** Enables the official A2UI 1.0 A2A extension using default basic + studio catalogs. */
+    public A2AServer withA2uiSupport() {
+        return withA2uiSupport(A2uiCatalogRegistry.withStudioDefaults());
+    }
+
+    /** Enables the official A2UI 1.0 A2A extension using the provided catalog registry. */
+    public A2AServer withA2uiSupport(A2uiCatalogRegistry catalogRegistry) {
+        this.a2uiCatalogRegistry = catalogRegistry == null ? A2uiCatalogRegistry.withStudioDefaults() : catalogRegistry;
+        A2AA2uiSupport.advertiseExtension(this.card, this.a2uiCatalogRegistry.registeredCatalogIds());
+        refreshCardJson();
         return this;
     }
 
@@ -188,6 +201,7 @@ public class A2AServer implements AutoCloseable {
         Map<String, Object> capabilities = new LinkedHashMap<String, Object>();
         capabilities.put("streaming", true);
         capabilities.put("pushNotifications", true);
+        A2AA2uiSupport.appendExtensionsToCapabilities(card, capabilities);
         standardCard.put("capabilities", capabilities);
         if (!card.getCapabilities().isEmpty()) {
             standardCard.put("ai4jCapabilities", card.getCapabilities());
@@ -432,12 +446,6 @@ public class A2AServer implements AutoCloseable {
             || "SubscribeToTask".equals(method);
     }
 
-    private static final class RequestTooLargeException extends IOException {
-        private RequestTooLargeException() {
-            super("A2A request body exceeds " + MAX_REQUEST_BYTES + " bytes");
-        }
-    }
-
     private static final class StandardErrorException extends Exception {
         private final int code;
 
@@ -549,8 +557,8 @@ public class A2AServer implements AutoCloseable {
 
             String request;
             try {
-                request = readBody(exchange.getRequestBody(), MAX_REQUEST_BYTES);
-            } catch (RequestTooLargeException e) {
+                request = A2AHttpUtil.readBody(exchange.getRequestBody(), MAX_REQUEST_BYTES);
+            } catch (IOException e) {
                 if (standardEndpoint) {
                     respondStandardError(exchange, null, -32600, e.getMessage());
                 } else {
@@ -655,7 +663,7 @@ public class A2AServer implements AutoCloseable {
     private void handleStandardRequest(HttpExchange exchange, ObjectNode root, String method, Object requestId)
         throws IOException, StandardErrorException {
         if ("SendStreamingMessage".equals(method)) {
-            PreparedTask prepared = prepareTask(root);
+            PreparedTask prepared = prepareTask(exchange, root);
             handleSendStreaming(exchange, requestId, prepared);
             return;
         }
@@ -666,8 +674,8 @@ public class A2AServer implements AutoCloseable {
 
         Object result;
         if ("SendMessage".equals(method)) {
-            PreparedTask prepared = prepareTask(root);
-            startTask(prepared.record, prepared.message, false);
+            PreparedTask prepared = prepareTask(exchange, root);
+            startTask(prepared.record, prepared.message, false, prepared.negotiatedA2ui);
             if (!prepared.returnImmediately) {
                 awaitTask(prepared.record);
             }
@@ -700,14 +708,21 @@ public class A2AServer implements AutoCloseable {
         respondStandardResult(exchange, requestId, result);
     }
 
-    private PreparedTask prepareTask(ObjectNode root) throws StandardErrorException {
+    private PreparedTask prepareTask(HttpExchange exchange, ObjectNode root) throws StandardErrorException {
         String taskId = extractStandardTaskId(root);
         String contextId = extractContextId(root);
+        A2AA2uiSupport.NegotiatedRequest negotiatedA2ui = a2uiCatalogRegistry == null
+                ? null
+                : A2AA2uiSupport.negotiateRequest(exchange, root, a2uiCatalogRegistry);
         String message;
-        try {
-            message = extractMessage(root);
-        } catch (IllegalArgumentException e) {
-            throw new StandardErrorException(-32602, e.getMessage());
+        if (negotiatedA2ui != null && !negotiatedA2ui.getPromptText().isEmpty()) {
+            message = negotiatedA2ui.getPromptText();
+        } else {
+            try {
+                message = extractMessage(root);
+            } catch (IllegalArgumentException e) {
+                throw new StandardErrorException(-32602, e.getMessage());
+            }
         }
         ObjectNode params = requiredParams(root);
         ObjectNode configuration = A2AJson.objectField(params, "configuration");
@@ -721,10 +736,13 @@ public class A2AServer implements AutoCloseable {
             throw new StandardErrorException(-32003, "Task push notification capacity reached");
         }
         boolean returnImmediately = A2AJson.booleanValue(configuration, "returnImmediately");
-        return new PreparedTask(record, message, returnImmediately);
+        return new PreparedTask(record, message, returnImmediately, negotiatedA2ui);
     }
 
-    private void startTask(final A2ATaskRecord record, final String message, final boolean streaming) {
+    private void startTask(final A2ATaskRecord record,
+                           final String message,
+                           final boolean streaming,
+                           final A2AA2uiSupport.NegotiatedRequest negotiatedA2ui) {
         try {
             Future<?> future = workerExecutor.submit(new Runnable() {
                 @Override
@@ -735,7 +753,8 @@ public class A2AServer implements AutoCloseable {
                     try {
                         AgentSession session = agent.newSession();
                         AgentResult result;
-                        if (streaming) {
+                        final boolean compileA2ui = a2uiCatalogRegistry != null;
+                        if (streaming && !compileA2ui) {
                             result = session.runStreamResult(AgentRequest.builder().input(message).build(),
                                 new AgentListener() {
                                     @Override
@@ -750,7 +769,16 @@ public class A2AServer implements AutoCloseable {
                             result = session.run(message);
                         }
                         String output = result == null ? "" : nullToEmpty(result.getOutputText());
-                        if (!output.isEmpty() && !record.hasArtifactText()) {
+                        if (compileA2ui) {
+                            A2AA2uiSupport.CompiledOutput compiled = A2AA2uiSupport.compileAgentOutput(
+                                    output, negotiatedA2ui, a2uiCatalogRegistry);
+                            if (!compiled.getPlainText().isEmpty()) {
+                                record.appendArtifactText(compiled.getPlainText());
+                            }
+                            for (A2uiEnvelope env : compiled.getA2uiEnvelopes()) {
+                                record.appendArtifactA2ui(env);
+                            }
+                        } else if (!output.isEmpty() && !record.hasArtifactText()) {
                             record.appendArtifactText(output);
                         }
                         record.transition(TaskState.COMPLETED, "Request is completed!");
@@ -814,7 +842,7 @@ public class A2AServer implements AutoCloseable {
                     return;
                 }
             }
-            startTask(prepared.record, prepared.message, true);
+            startTask(prepared.record, prepared.message, true, prepared.negotiatedA2ui);
             started = true;
             prepared.record.awaitTerminal();
         } catch (InterruptedException e) {
@@ -1062,9 +1090,9 @@ public class A2AServer implements AutoCloseable {
         task.put("id", record.getId());
         task.put("contextId", record.getContextId());
         task.put("status", status);
-        if (includeArtifacts && record.hasArtifactText()) {
-            task.put("artifacts", Collections.<Object>singletonList(standardArtifact(record.getId(),
-                record.getArtifactText())));
+        if (includeArtifacts && record.hasArtifacts()) {
+            task.put("artifacts", Collections.<Object>singletonList(A2AA2uiSupport.buildArtifact(
+                    record.getId(), record.getArtifactText(), record.getArtifactA2ui())));
         } else {
             task.put("artifacts", new ArrayList<Object>());
         }
@@ -1158,6 +1186,18 @@ public class A2AServer implements AutoCloseable {
         publishStreamResponse(record, standardArtifactUpdate(record, delta, append));
     }
 
+    private void publishArtifactA2uiUpdate(A2ATaskRecord record, A2uiEnvelope env, boolean append) {
+        Map<String, Object> update = new LinkedHashMap<String, Object>();
+        update.put("taskId", record.getId());
+        update.put("contextId", record.getContextId());
+        update.put("artifact", A2AA2uiSupport.buildArtifact(record.getId(), null, Collections.singletonList(env)));
+        update.put("append", append);
+        update.put("lastChunk", false);
+        Map<String, Object> response = new LinkedHashMap<String, Object>();
+        response.put("artifactUpdate", update);
+        publishStreamResponse(record, response);
+    }
+
     private void publishStreamResponse(A2ATaskRecord record, Map<String, Object> response) {
         for (SseSink subscriber : record.getSubscribers()) {
             try {
@@ -1245,7 +1285,7 @@ public class A2AServer implements AutoCloseable {
                 }
                 int status = connection.getResponseCode();
                 InputStream input = status >= 400 ? connection.getErrorStream() : connection.getInputStream();
-                drain(input);
+                A2AHttpUtil.drain(input);
             } catch (IOException ignored) {
                 // Push delivery is best effort. It must not rewrite the task outcome or leak details.
             } catch (RuntimeException ignored) {
@@ -1282,6 +1322,7 @@ public class A2AServer implements AutoCloseable {
         private final Map<String, Map<String, Object>> pushConfigurations =
             new LinkedHashMap<String, Map<String, Object>>();
         private final StringBuilder artifactText = new StringBuilder();
+        private final List<A2uiEnvelope> artifactA2ui = new ArrayList<A2uiEnvelope>();
         private TaskState state = TaskState.SUBMITTED;
         private String statusMessage = "Task is submitted";
         private long updatedAt = System.currentTimeMillis();
@@ -1298,7 +1339,9 @@ public class A2AServer implements AutoCloseable {
         private synchronized String getStatusMessage() { return statusMessage; }
         private synchronized long getUpdatedAt() { return updatedAt; }
         private synchronized boolean hasArtifactText() { return artifactText.length() > 0; }
+        private synchronized boolean hasArtifacts() { return artifactText.length() > 0 || !artifactA2ui.isEmpty(); }
         private synchronized String getArtifactText() { return artifactText.toString(); }
+        private synchronized List<A2uiEnvelope> getArtifactA2ui() { return new ArrayList<A2uiEnvelope>(artifactA2ui); }
         private synchronized Future<?> getFuture() { return future; }
 
         private synchronized void setFuture(Future<?> future) {
@@ -1332,11 +1375,24 @@ public class A2AServer implements AutoCloseable {
                 if (text == null || text.isEmpty() || state.isTerminal()) {
                     return;
                 }
-                append = artifactText.length() > 0;
+                append = artifactText.length() > 0 || !artifactA2ui.isEmpty();
                 artifactText.append(text);
                 updatedAt = System.currentTimeMillis();
             }
             publishArtifactUpdate(this, text, append);
+        }
+
+        private void appendArtifactA2ui(A2uiEnvelope envelope) {
+            boolean append;
+            synchronized (this) {
+                if (envelope == null || state.isTerminal()) {
+                    return;
+                }
+                append = artifactText.length() > 0 || !artifactA2ui.isEmpty();
+                artifactA2ui.add(envelope);
+                updatedAt = System.currentTimeMillis();
+            }
+            publishArtifactA2uiUpdate(this, envelope, append);
         }
 
         private void awaitTerminal() throws InterruptedException {
@@ -1391,11 +1447,16 @@ public class A2AServer implements AutoCloseable {
         private final A2ATaskRecord record;
         private final String message;
         private final boolean returnImmediately;
+        private final A2AA2uiSupport.NegotiatedRequest negotiatedA2ui;
 
-        private PreparedTask(A2ATaskRecord record, String message, boolean returnImmediately) {
+        private PreparedTask(A2ATaskRecord record,
+                             String message,
+                             boolean returnImmediately,
+                             A2AA2uiSupport.NegotiatedRequest negotiatedA2ui) {
             this.record = record;
             this.message = message;
             this.returnImmediately = returnImmediately;
+            this.negotiatedA2ui = negotiatedA2ui;
         }
     }
 
@@ -1448,68 +1509,6 @@ public class A2AServer implements AutoCloseable {
                 // The peer may have already closed the connection.
             }
         }
-    }
-
-    private static boolean isPublicHttpsUrl(String value) {
-        try {
-            URL url = new URL(value);
-            if (!"https".equalsIgnoreCase(url.getProtocol()) || url.getHost() == null || url.getHost().isEmpty()) {
-                return false;
-            }
-            for (InetAddress address : InetAddress.getAllByName(url.getHost())) {
-                if (address.isAnyLocalAddress() || address.isLoopbackAddress() || address.isLinkLocalAddress()
-                    || address.isSiteLocalAddress() || address.isMulticastAddress() || isUniqueLocalIpv6(address)) {
-                    return false;
-                }
-            }
-            return true;
-        } catch (Exception e) {
-            return false;
-        }
-    }
-
-    private static boolean isUniqueLocalIpv6(InetAddress address) {
-        if (!(address instanceof Inet6Address)) {
-            return false;
-        }
-        byte first = address.getAddress()[0];
-        return (first & 0xfe) == 0xfc;
-    }
-
-    private static void drain(InputStream input) throws IOException {
-        if (input == null) {
-            return;
-        }
-        try {
-            byte[] buffer = new byte[1024];
-            while (input.read(buffer) != -1) {
-                // Drain the response so HttpURLConnection can release the connection cleanly.
-            }
-        } finally {
-            input.close();
-        }
-    }
-
-    private static String readBody(InputStream input, int maxBytes) throws IOException {
-        if (input == null) {
-            return "";
-        }
-        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
-        byte[] chunk = new byte[4096];
-        int read;
-        int total = 0;
-        try {
-            while ((read = input.read(chunk)) != -1) {
-                if (read > maxBytes - total) {
-                    throw new RequestTooLargeException();
-                }
-                buffer.write(chunk, 0, read);
-                total += read;
-            }
-        } finally {
-            input.close();
-        }
-        return new String(buffer.toByteArray(), StandardCharsets.UTF_8);
     }
 
     private static String trimToNull(String value) {

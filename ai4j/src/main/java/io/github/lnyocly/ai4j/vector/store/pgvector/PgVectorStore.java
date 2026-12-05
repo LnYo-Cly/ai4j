@@ -5,6 +5,7 @@ import io.github.lnyocly.ai4j.codec.JsonCodec;
 import io.github.lnyocly.ai4j.config.PgVectorConfig;
 import io.github.lnyocly.ai4j.constant.Constants;
 import io.github.lnyocly.ai4j.service.Configuration;
+import io.github.lnyocly.ai4j.vector.store.FilterEvaluator;
 import io.github.lnyocly.ai4j.vector.store.VectorDeleteRequest;
 import io.github.lnyocly.ai4j.vector.store.VectorExistsRequest;
 import io.github.lnyocly.ai4j.vector.store.VectorRecord;
@@ -102,6 +103,11 @@ public class PgVectorStore implements VectorStore {
             return Collections.emptyList();
         }
 
+        int topK = request.getTopK() == null || request.getTopK() <= 0 ? 10 : request.getTopK().intValue();
+        boolean needPostFilter = FilterEvaluator.requiresPostFilter(request.getFilterExpression(), request.getFilter());
+        int fetchTopK = needPostFilter ? FilterEvaluator.oversampledTopK(topK) : topK;
+        Map<String, Object> pushdownFilter = FilterEvaluator.mergePushdownFilters(request.getFilterExpression(), request.getFilter());
+
         StringBuilder sql = new StringBuilder();
         sql.append("select ")
                 .append(identifier(config.getIdColumn())).append(", ")
@@ -114,12 +120,12 @@ public class PgVectorStore implements VectorStore {
         List<Object> parameters = new ArrayList<Object>();
         parameters.add(vectorLiteral(request.getVector()));
         parameters.add(dataset);
-        appendMetadataFilters(sql, parameters, request.getFilter());
+        appendMetadataFilters(sql, parameters, pushdownFilter);
         sql.append(" order by ").append(identifier(config.getVectorColumn()))
                 .append(" ").append(distanceOperator()).append(" cast(? as vector)")
                 .append(" limit ?");
         parameters.add(vectorLiteral(request.getVector()));
-        parameters.add(request.getTopK() == null || request.getTopK() <= 0 ? Integer.valueOf(10) : request.getTopK());
+        parameters.add(Integer.valueOf(fetchTopK));
 
         List<VectorSearchResult> results = new ArrayList<VectorSearchResult>();
         try (Connection connection = connection();
@@ -139,6 +145,9 @@ public class PgVectorStore implements VectorStore {
                             .build());
                 }
             }
+        }
+        if (needPostFilter) {
+            return FilterEvaluator.postFilter(results, request.getFilterExpression(), request.getFilter(), topK);
         }
         return results;
     }
@@ -180,6 +189,8 @@ public class PgVectorStore implements VectorStore {
         List<Object> parameters = new ArrayList<Object>();
         parameters.add(dataset);
 
+        FilterEvaluator.requireFlatDeleteSupported("PgVectorStore", request);
+        Map<String, Object> pushdownFilter = FilterEvaluator.mergePushdownFilters(request.getFilterExpression(), request.getFilter());
         if (request.getIds() != null && !request.getIds().isEmpty()) {
             sql.append(" and ").append(identifier(config.getIdColumn())).append(" in (");
             for (int i = 0; i < request.getIds().size(); i++) {
@@ -190,8 +201,10 @@ public class PgVectorStore implements VectorStore {
                 parameters.add(request.getIds().get(i));
             }
             sql.append(")");
-        } else if (request.getFilter() != null && !request.getFilter().isEmpty()) {
-            appendMetadataFilters(sql, parameters, request.getFilter());
+        } else if (pushdownFilter != null && !pushdownFilter.isEmpty()) {
+            appendMetadataFilters(sql, parameters, pushdownFilter);
+        } else if (!request.isDeleteAll()) {
+            return false;
         }
 
         try (Connection connection = connection();

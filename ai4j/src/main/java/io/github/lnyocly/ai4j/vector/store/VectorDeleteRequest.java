@@ -22,4 +22,6 @@ public class VectorDeleteRequest {
     private boolean deleteAll = false;
 
     private Map<String, Object> filter;
+
+    private FilterExpression filterExpression;
 }

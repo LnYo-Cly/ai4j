@@ -54,6 +54,7 @@ public final class SlashCommandController implements Completer {
             new SlashCommandSpec("/tree", "Show the current session tree", true),
             new SlashCommandSpec("/events", "Show the latest session ledger events", true),
             new SlashCommandSpec("/replay", "Replay recent turns grouped from the event ledger", true),
+            new SlashCommandSpec("/harness", "Show human-focused project progress, works, and approvals", true),
             new SlashCommandSpec("/team", "Show the current agent team board", false),
             new SlashCommandSpec("/compacts", "Show recent compact history", true),
             new SlashCommandSpec("/stream", "Show or switch model request streaming", true),
@@ -97,6 +98,7 @@ public final class SlashCommandController implements Completer {
     );
     private static final List<String> EXPERIMENTAL_FEATURES = Arrays.asList("subagent", "agent-teams");
     private static final List<String> TEAM_ACTIONS = Arrays.asList("list", "status", "messages", "resume");
+    private static final List<String> HARNESS_ACTIONS = Arrays.asList("overview", "approvals", "progress", "works", "tasks", "show", "complete", "refresh");
     private static final List<String> TEAM_MESSAGE_LIMITS = Arrays.asList("10", "20", "50", "100");
     private static final List<String> MCP_ACTIONS = Arrays.asList("list", "add", "enable", "disable", "pause", "resume", "retry", "remove");
     private static final List<String> EXTENSION_ACTIONS = Arrays.asList("list", "inspect", "plan", "check", "validate", "run", "resource");
@@ -147,6 +149,7 @@ public final class SlashCommandController implements Completer {
             "/tree",
             "/events",
             "/replay",
+            "/harness",
             "/team",
             "/compacts",
             "/stream",
@@ -503,6 +506,9 @@ public final class SlashCommandController implements Completer {
         if ("/team".equalsIgnoreCase(command)) {
             return teamCandidates(tokens, endsWithSpace);
         }
+        if ("/harness".equalsIgnoreCase(command)) {
+            return harnessActionCandidates(tokenFragment(tokens, endsWithSpace));
+        }
         return Collections.emptyList();
     }
 
@@ -552,6 +558,9 @@ public final class SlashCommandController implements Completer {
         }
         if ("/team".equalsIgnoreCase(command)) {
             return prefixCandidates(command + " ", teamActionCandidates(""));
+        }
+        if ("/harness".equalsIgnoreCase(command)) {
+            return prefixCandidates(command + " ", harnessActionCandidates(""));
         }
         return Collections.emptyList();
     }
@@ -1327,6 +1336,28 @@ public final class SlashCommandController implements Completer {
             return "Load a persisted team snapshot and reopen its board view";
         }
         return "Team action";
+    }
+
+    private List<Candidate> harnessActionCandidates(String partial) {
+        List<Candidate> candidates = new ArrayList<Candidate>();
+        for (String action : HARNESS_ACTIONS) {
+            if (!matches(action, partial)) {
+                continue;
+            }
+            candidates.add(commandCandidate(action, action, "Harness", describeHarnessAction(action), false));
+        }
+        return candidates;
+    }
+
+    private String describeHarnessAction(String action) {
+        if ("approvals".equalsIgnoreCase(action)) return "Show pending sign-offs and blocked tasks";
+        if ("progress".equalsIgnoreCase(action)) return "Show daily task transition digest";
+        if ("works".equalsIgnoreCase(action)) return "Show milestone works and completion bars";
+        if ("tasks".equalsIgnoreCase(action)) return "Show open and active tasks";
+        if ("show".equalsIgnoreCase(action)) return "Inspect task goal, files, and closeout notes";
+        if ("complete".equalsIgnoreCase(action)) return "Complete an in-review task as human:owner";
+        if ("refresh".equalsIgnoreCase(action)) return "Refresh project harness summary";
+        return "Open human-focused project overview";
     }
 
     private List<Candidate> skillCandidates(String partial) {

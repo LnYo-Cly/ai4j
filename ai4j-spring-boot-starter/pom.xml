@@ -48,6 +48,11 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
         <spring-boot.version>2.3.12.RELEASE</spring-boot.version>
+        <spring-webmvc.version>5.2.15.RELEASE</spring-webmvc.version>
+        <spring-boot-actuator.version>2.7.18</spring-boot-actuator.version>
+        <test.servlet-api.groupId>javax.servlet</test.servlet-api.groupId>
+        <test.servlet-api.artifactId>javax.servlet-api</test.servlet-api.artifactId>
+        <test.servlet-api.version>4.0.1</test.servlet-api.version>
         <gpg.executable>gpg</gpg.executable>
         <skipTests>true</skipTests>
     </properties>
@@ -91,11 +96,52 @@
             <optional>true</optional>
         </dependency>
 
+        <!-- Optional: enables A2UI 1.0 catalog, macro, RPC, and inbound handler auto-configuration -->
+        <dependency>
+            <groupId>io.github.lnyo-cly</groupId>
+            <artifactId>ai4j-a2ui</artifactId>
+            <version>${project.version}</version>
+            <optional>true</optional>
+        </dependency>
+
+        <!-- Optional: enables Enterprise RAG pipeline, distiller, and flywheel auto-configuration when ai4j-rag is on the classpath -->
+        <dependency>
+            <groupId>io.github.lnyo-cly</groupId>
+            <artifactId>ai4j-rag</artifactId>
+            <version>${project.version}</version>
+            <optional>true</optional>
+        </dependency>
+
+        <!-- Optional: enables Harness Center Control Plane & embedded ledger auto-configuration when ai4j-harness is on the classpath -->
+        <dependency>
+            <groupId>io.github.lnyo-cly</groupId>
+            <artifactId>ai4j-harness</artifactId>
+            <version>${project.version}</version>
+            <optional>true</optional>
+        </dependency>
+
+        <!-- Optional: enables tenant-isolated Redis wake acceleration when ai4j-plugin-redis is on the classpath -->
+        <dependency>
+            <groupId>io.github.lnyo-cly</groupId>
+            <artifactId>ai4j-plugin-redis</artifactId>
+            <version>${project.version}</version>
+            <optional>true</optional>
+        </dependency>
+
+        <!-- Optional: enables opt-in RAG REST / AG-UI controller when Spring WebMVC is on the classpath -->
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-webmvc</artifactId>
+            <version>${spring-webmvc.version}</version>
+            <scope>provided</scope>
+            <optional>true</optional>
+        </dependency>
+
         <!-- Optional: enables /actuator/ai4j endpoint when Spring Boot Actuator is on the classpath -->
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-actuator</artifactId>
-            <version>2.7.18</version>
+            <version>${spring-boot-actuator.version}</version>
             <scope>provided</scope>
             <optional>true</optional>
             <exclusions>
@@ -142,6 +188,24 @@
             <version>3.24.2</version>
             <scope>test</scope>
         </dependency>
+        <dependency>
+            <groupId>org.springframework</groupId>
+            <artifactId>spring-test</artifactId>
+            <version>${spring-webmvc.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>${test.servlet-api.groupId}</groupId>
+            <artifactId>${test.servlet-api.artifactId}</artifactId>
+            <version>${test.servlet-api.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>com.h2database</groupId>
+            <artifactId>h2</artifactId>
+            <version>2.2.224</version>
+            <scope>test</scope>
+        </dependency>
 
     </dependencies>
 
@@ -173,6 +237,11 @@
                             <groupId>org.projectlombok</groupId>
                             <artifactId>lombok</artifactId>
                             <version>1.18.30</version>
+                        </path>
+                        <path>
+                            <groupId>org.springframework.boot</groupId>
+                            <artifactId>spring-boot-configuration-processor</artifactId>
+                            <version>${spring-boot.version}</version>
                         </path>
                     </annotationProcessorPaths>
                 </configuration>
@@ -247,6 +316,19 @@
             <id>release</id>
             <build>
                 <plugins>
+                    <!-- Unbind spotbugs-check under JDK 17 release builds (enforced in default JDK 8 CI). -->
+                    <plugin>
+                        <groupId>com.github.spotbugs</groupId>
+                        <artifactId>spotbugs-maven-plugin</artifactId>
+                        <version>4.8.6.4</version>
+                        <executions>
+                            <execution>
+                                <id>spotbugs-check</id>
+                                <phase>none</phase>
+                            </execution>
+                        </executions>
+                    </plugin>
+
                     <!-- source源码插件 -->
                     <plugin>
                         <groupId>org.apache.maven.plugins</groupId>
@@ -331,6 +413,34 @@
                     </plugin>
                 </plugins>
             </build>
+        </profile>
+
+        <!-- Opt-in Spring Boot 3.x compatibility verification profile (run with JDK 17+) -->
+        <profile>
+            <id>sb3</id>
+            <properties>
+                <java.version>17</java.version>
+                <spring-boot.version>3.4.5</spring-boot.version>
+                <spring-webmvc.version>6.2.6</spring-webmvc.version>
+                <spring-boot-actuator.version>3.4.5</spring-boot-actuator.version>
+                <test.servlet-api.groupId>jakarta.servlet</test.servlet-api.groupId>
+                <test.servlet-api.artifactId>jakarta.servlet-api</test.servlet-api.artifactId>
+                <test.servlet-api.version>6.0.0</test.servlet-api.version>
+            </properties>
+        </profile>
+
+        <!-- Opt-in Spring Boot 4.x compatibility verification profile (run with JDK 17+) -->
+        <profile>
+            <id>sb4</id>
+            <properties>
+                <java.version>17</java.version>
+                <spring-boot.version>4.2.0</spring-boot.version>
+                <spring-webmvc.version>7.1.0</spring-webmvc.version>
+                <spring-boot-actuator.version>4.2.0</spring-boot-actuator.version>
+                <test.servlet-api.groupId>jakarta.servlet</test.servlet-api.groupId>
+                <test.servlet-api.artifactId>jakarta.servlet-api</test.servlet-api.artifactId>
+                <test.servlet-api.version>6.0.0</test.servlet-api.version>
+            </properties>
         </profile>
     </profiles>
 

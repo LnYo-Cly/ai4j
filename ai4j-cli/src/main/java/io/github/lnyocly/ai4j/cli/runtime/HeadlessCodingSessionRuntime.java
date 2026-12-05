@@ -68,10 +68,10 @@ public class HeadlessCodingSessionRuntime {
             }
             String finalOutput = listener.flushFinalOutput();
             appendLoopDecisionEvents(session, turnId, result, effectiveObserver);
-            appendAutoCompactEvent(session, turnId);
+            appendAutoCompactEvent(session, turnId, effectiveObserver);
             persistSession(session);
             effectiveObserver.onTurnCompleted(session, turnId, finalOutput, false);
-            return PromptResult.completed(turnId, finalOutput, result == null ? null : result.getStopReason());
+            return PromptResult.completedWithResult(turnId, finalOutput, result);
         } catch (Exception ex) {
             if (activeControl.isCancelled() || Thread.currentThread().isInterrupted()) {
                 appendCancelledEvent(session, turnId);
@@ -81,6 +81,7 @@ public class HeadlessCodingSessionRuntime {
             }
             String message = safeMessage(ex);
             appendEvent(session, SessionEventType.ERROR, turnId, null, message, payloadOf("error", message));
+            persistSession(session);
             effectiveObserver.onTurnError(session, turnId, null, message);
             throw ex;
         } finally {
@@ -95,7 +96,7 @@ public class HeadlessCodingSessionRuntime {
         ));
     }
 
-    private void appendAutoCompactEvent(ManagedCodingSession session, String turnId) {
+    private void appendAutoCompactEvent(ManagedCodingSession session, String turnId, HeadlessTurnObserver observer) {
         if (session == null || session.getSession() == null) {
             return;
         }
@@ -104,24 +105,42 @@ public class HeadlessCodingSessionRuntime {
             if (result == null) {
                 continue;
             }
-            appendEvent(session, SessionEventType.COMPACT, turnId, null,
-                    (result.isAutomatic() ? "auto" : "manual")
-                            + " compact " + result.getEstimatedTokensBefore() + "->" + result.getEstimatedTokensAfter() + " tokens",
-                    payloadOf(
-                            "automatic", result.isAutomatic(),
-                            "strategy", result.getStrategy(),
-                            "beforeItemCount", result.getBeforeItemCount(),
-                            "afterItemCount", result.getAfterItemCount(),
-                            "estimatedTokensBefore", result.getEstimatedTokensBefore(),
-                            "estimatedTokensAfter", result.getEstimatedTokensAfter(),
-                            "compactedToolResultCount", result.getCompactedToolResultCount(),
-                            "deltaItemCount", result.getDeltaItemCount(),
-                            "checkpointReused", result.isCheckpointReused(),
-                            "fallbackSummary", result.isFallbackSummary(),
-                            "splitTurn", result.isSplitTurn(),
-                            "summary", clip(result.getSummary(), options != null && options.isVerbose() ? 4000 : 1200),
-                            "checkpointGoal", result.getCheckpoint() == null ? null : result.getCheckpoint().getGoal()
-                    ));
+            String compactionId = UUID.randomUUID().toString();
+            String summaryText = clip(result.getSummary(), options != null && options.isVerbose() ? 4000 : 1200);
+            Map<String, Object> payload = payloadOf(
+                    "compactionId", compactionId,
+                    "automatic", result.isAutomatic(),
+                    "strategy", result.getStrategy(),
+                    "beforeItemCount", result.getBeforeItemCount(),
+                    "afterItemCount", result.getAfterItemCount(),
+                    "beforeTokens", result.getEstimatedTokensBefore(),
+                    "afterTokens", result.getEstimatedTokensAfter(),
+                    "estimatedTokensBefore", result.getEstimatedTokensBefore(),
+                    "estimatedTokensAfter", result.getEstimatedTokensAfter(),
+                    "compactedToolResultCount", result.getCompactedToolResultCount(),
+                    "deltaItemCount", result.getDeltaItemCount(),
+                    "checkpointReused", result.isCheckpointReused(),
+                    "fallbackSummary", result.isFallbackSummary(),
+                    "forkedPrefix", result.isForkedPrefix(),
+                    "splitTurn", result.isSplitTurn(),
+                    "summary", summaryText,
+                    "checkpointGoal", result.getCheckpoint() == null ? null : result.getCheckpoint().getGoal()
+            );
+            SessionEvent event = SessionEvent.builder()
+                    .eventId(UUID.randomUUID().toString())
+                    .runId(session.getRunId())
+                    .sessionId(session.getSessionId())
+                    .type(SessionEventType.COMPACT)
+                    .turnId(turnId)
+                    .traceId(session.getRunId())
+                    .summary((result.isAutomatic() ? "auto" : "manual")
+                            + " compact " + result.getEstimatedTokensBefore() + "->" + result.getEstimatedTokensAfter() + " tokens")
+                    .payload(payload)
+                    .build();
+            appendEvent(session, event);
+            if (observer != null) {
+                observer.onSessionEvent(session, event);
+            }
         }
         List<Exception> compactErrors = session.getSession().drainAutoCompactErrors();
         for (Exception compactError : compactErrors) {
@@ -329,20 +348,73 @@ public class HeadlessCodingSessionRuntime {
         private final String finalOutput;
         private final String stopReason;
         private final CodingStopReason codingStopReason;
+        private final Long inputTokens;
+        private final Long outputTokens;
+        private final Long totalTokens;
+        private final Long cacheReadInputTokens;
+        private final Long reasoningTokens;
 
-        private PromptResult(String turnId, String finalOutput, String stopReason, CodingStopReason codingStopReason) {
+        private PromptResult(String turnId,
+                             String finalOutput,
+                             String stopReason,
+                             CodingStopReason codingStopReason,
+                             Long inputTokens,
+                             Long outputTokens,
+                             Long totalTokens,
+                             Long cacheReadInputTokens,
+                             Long reasoningTokens) {
             this.turnId = turnId;
             this.finalOutput = finalOutput;
             this.stopReason = stopReason;
             this.codingStopReason = codingStopReason;
+            this.inputTokens = inputTokens;
+            this.outputTokens = outputTokens;
+            this.totalTokens = totalTokens;
+            this.cacheReadInputTokens = cacheReadInputTokens;
+            this.reasoningTokens = reasoningTokens;
         }
 
         public static PromptResult completed(String turnId, String finalOutput, CodingStopReason codingStopReason) {
-            return new PromptResult(turnId, finalOutput, mapPromptStopReason(codingStopReason), codingStopReason);
+            return new PromptResult(turnId, finalOutput, mapPromptStopReason(codingStopReason), codingStopReason, null, null, null, null, null);
+        }
+
+        public static PromptResult completedWithResult(String turnId, String finalOutput, CodingAgentResult result) {
+            CodingStopReason stop = result == null ? null : result.getStopReason();
+            return new PromptResult(
+                    turnId,
+                    finalOutput,
+                    mapPromptStopReason(stop),
+                    stop,
+                    result == null ? null : result.getInputTokens(),
+                    result == null ? null : result.getOutputTokens(),
+                    result == null ? null : result.getTotalTokens(),
+                    result == null ? null : result.getCacheReadInputTokens(),
+                    result == null ? null : result.getReasoningTokens()
+            );
         }
 
         public static PromptResult cancelled(String turnId, String finalOutput) {
-            return new PromptResult(turnId, finalOutput, "cancelled", CodingStopReason.INTERRUPTED);
+            return new PromptResult(turnId, finalOutput, "cancelled", CodingStopReason.INTERRUPTED, null, null, null, null, null);
+        }
+
+        public Long getInputTokens() {
+            return inputTokens;
+        }
+
+        public Long getOutputTokens() {
+            return outputTokens;
+        }
+
+        public Long getTotalTokens() {
+            return totalTokens;
+        }
+
+        public Long getCacheReadInputTokens() {
+            return cacheReadInputTokens;
+        }
+
+        public Long getReasoningTokens() {
+            return reasoningTokens;
         }
 
         public String getTurnId() {
@@ -427,6 +499,10 @@ public class HeadlessCodingSessionRuntime {
                 handleTeamMessageEvent(event);
                 return;
             }
+            if (type == AgentEventType.MODEL_RETRY) {
+                handleModelRetry(event);
+                return;
+            }
             if (type == AgentEventType.FINAL_OUTPUT) {
                 finalOutput = event.getMessage();
                 return;
@@ -438,6 +514,51 @@ public class HeadlessCodingSessionRuntime {
                 ), event);
                 observer.onTurnError(session, turnId, event.getStep(), event.getMessage());
             }
+        }
+
+        private void handleModelRetry(AgentEvent event) {
+            int attempt = 1;
+            int maxRetries = 0;
+            String reason = event.getMessage();
+            long delayMs = 0L;
+            boolean resetPartial = false;
+            if (event.getPayload() instanceof Map) {
+                Map<?, ?> p = (Map<?, ?>) event.getPayload();
+                Object att = p.get("attempt");
+                if (att instanceof Number) {
+                    attempt = Math.max(1, ((Number) att).intValue());
+                }
+                Object max = p.get("maxAttempts");
+                if (max instanceof Number) {
+                    maxRetries = Math.max(0, ((Number) max).intValue());
+                }
+                Object r = p.get("reason");
+                if (r != null && !String.valueOf(r).trim().isEmpty()) {
+                    reason = String.valueOf(r).trim();
+                }
+            }
+            String msg = event.getMessage();
+            if (msg != null) {
+                int delayIdx = msg.indexOf("[delayMs=");
+                if (delayIdx >= 0) {
+                    int end = msg.indexOf(']', delayIdx);
+                    if (end > delayIdx + 9) {
+                        try {
+                            delayMs = Math.max(0L, Long.parseLong(msg.substring(delayIdx + 9, end).trim()));
+                        } catch (NumberFormatException ignored) {
+                        }
+                    }
+                }
+                if (msg.contains("[resetPartial=true]")) {
+                    resetPartial = true;
+                }
+            }
+            if (resetPartial) {
+                pendingReasoning.setLength(0);
+                pendingText.setLength(0);
+            }
+            observer.onModelRetry(session, turnId, event.getStep(), attempt, maxRetries, delayMs, resetPartial,
+                    clip(reason, 280));
         }
 
         private void handleReasoning(AgentEvent event) {

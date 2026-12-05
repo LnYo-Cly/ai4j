@@ -3,8 +3,10 @@ package io.github.lnyocly.ai4j.extension;
 import io.github.lnyocly.ai4j.extension.command.ExtensionCommandSpec;
 import io.github.lnyocly.ai4j.extension.guardrail.ExtensionGuardrail;
 import io.github.lnyocly.ai4j.extension.prompt.ExtensionPromptResource;
+import io.github.lnyocly.ai4j.extension.rpc.ExtensionRpcEndpoint;
 import io.github.lnyocly.ai4j.extension.runtime.DefaultExtensionContext;
 import io.github.lnyocly.ai4j.extension.runtime.ExtensionRuntimeState;
+import io.github.lnyocly.ai4j.extension.settings.ExtensionSettingsSection;
 import io.github.lnyocly.ai4j.extension.skill.ExtensionSkillResource;
 import io.github.lnyocly.ai4j.extension.tool.ExtensionToolExecutor;
 import io.github.lnyocly.ai4j.extension.tool.ExtensionToolSpec;
@@ -593,5 +595,15 @@ public final class ExtensionRegistry {
 
     public List<io.github.lnyocly.ai4j.extension.interceptor.ExtensionModelRequestInterceptor> getModelRequestInterceptors() {
         return snapshot().getModelRequestInterceptors();
+    }
+
+    public List<ExtensionSettingsSection> getSettingsSections() {
+        applyEnabledExtensions();
+        return runtimeState.listSettingsSections();
+    }
+
+    public List<ExtensionRpcEndpoint> getRpcEndpoints() {
+        applyEnabledExtensions();
+        return runtimeState.listRpcEndpoints();
     }
 }

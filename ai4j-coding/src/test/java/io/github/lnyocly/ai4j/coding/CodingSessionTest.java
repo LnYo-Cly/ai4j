@@ -13,6 +13,7 @@ import io.github.lnyocly.ai4j.agent.model.AgentModelStreamListener;
 import io.github.lnyocly.ai4j.agent.model.AgentPrompt;
 import io.github.lnyocly.ai4j.agent.memory.MemorySnapshot;
 import io.github.lnyocly.ai4j.agent.util.AgentInputItem;
+import io.github.lnyocly.ai4j.coding.compact.CodingSessionCompactor;
 import io.github.lnyocly.ai4j.coding.process.BashProcessLogChunk;
 import io.github.lnyocly.ai4j.coding.process.BashProcessStatus;
 import io.github.lnyocly.ai4j.coding.process.StoredProcessSnapshot;
@@ -694,12 +695,177 @@ public class CodingSessionTest {
         }
     }
 
+    @Test
+    public void shouldUseForkedPrefixAndPreserveNineSectionMarkdownAndActiveFiles() throws Exception {
+        Path workspaceRoot = temporaryFolder.newFolder("workspace-session-forked-prefix").toPath();
+        WorkspaceContext workspaceContext = WorkspaceContext.builder()
+                .rootPath(workspaceRoot.toString())
+                .description("Forked-prefix compaction test workspace")
+                .build();
+
+        final java.util.List<AgentPrompt> capturedPrompts = new java.util.ArrayList<AgentPrompt>();
+        AgentModelClient modelClient = new AgentModelClient() {
+            private int normalCalls = 0;
+
+            @Override
+            public AgentModelResult create(AgentPrompt prompt) {
+                capturedPrompts.add(prompt == null ? null : prompt.toBuilder().build());
+                if (isCompactionPrompt(prompt)) {
+                    return AgentModelResult.builder()
+                            .outputText("<analysis>\nDraft scratchpad: reviewed tool call and messages.\n</analysis>\n"
+                                    + "<summary>\n"
+                                    + "## 1. Primary Request and Intent\n"
+                                    + "Refactor the compaction pipeline for KV cache reuse.\n\n"
+                                    + "## 2. Key Technical Concepts\n"
+                                    + "- Forked-Prefix compaction\n\n"
+                                    + "## 3. Files and Code Sections\n"
+                                    + "- `CodingSessionCompactor.java`\n\n"
+                                    + "## 4. Errors and Fixes\n"
+                                    + "- None\n\n"
+                                    + "## 5. Problem Solving\n"
+                                    + "- Verified tool call continuity\n\n"
+                                    + "## 6. All User Messages\n"
+                                    + "- \"Inspect src/App.java and prepare compaction.\"\n\n"
+                                    + "## 7. Pending Tasks\n"
+                                    + "- Verify desktop UI badge\n\n"
+                                    + "## 8. Current Work\n"
+                                    + "- Writing compaction tests\n\n"
+                                    + "## 9. Optional Next Step\n"
+                                    + "- Run full Maven test suite\n"
+                                    + "</summary>")
+                            .build();
+                }
+                normalCalls++;
+                if (normalCalls == 1) {
+                    java.util.List<AgentToolCall> calls = Collections.singletonList(AgentToolCall.builder()
+                            .name(STUB_TOOL)
+                            .arguments("{\"path\":\"src/UntrackedFile.java\"}")
+                            .callId("call-file-1")
+                            .type("function")
+                            .build());
+                    return AgentModelResult.builder()
+                            .toolCalls(calls)
+                            .memoryItems(Collections.<Object>singletonList(
+                                    AgentInputItem.assistantToolCallsMessage(null, calls)))
+                            .build();
+                }
+                return assistantResult("Inspected src/UntrackedFile.java successfully.");
+            }
+
+            @Override
+            public AgentModelResult createStream(AgentPrompt prompt, AgentModelStreamListener listener) {
+                return create(prompt);
+            }
+        };
+
+        CodingAgent agent = CodingAgents.builder()
+                .modelClient(modelClient)
+                .model("glm-4.5-flash")
+                .systemPrompt("CUSTOM_STATIC_SYSTEM_PROMPT")
+                .workspaceContext(workspaceContext)
+                .toolRegistry(singleToolRegistry(STUB_TOOL))
+                .toolExecutor(new ToolExecutor() {
+                    @Override
+                    public String execute(AgentToolCall call) {
+                        return "file contents ok";
+                    }
+                })
+                .build();
+
+        try (CodingSession session = agent.newSession()) {
+            session.run("Inspect src/App.java and prepare compaction.");
+            CodingSessionCompactResult compactResult = session.compact("Focus on KV cache behavior");
+
+            assertNotNull(compactResult);
+            assertTrue(compactResult.isForkedPrefix());
+            assertFalse(compactResult.isFallbackSummary());
+            assertNotNull(compactResult.getCheckpoint());
+            assertNotNull(compactResult.getCheckpoint().getMarkdownSummary());
+            assertFalse(compactResult.getSummary().contains("Draft scratchpad"));
+            assertTrue(compactResult.getSummary().contains("## 6. All User Messages"));
+            assertTrue(compactResult.getSummary().contains("Inspect src/App.java and prepare compaction."));
+            assertTrue(compactResult.getSummary().contains("### Active Files Snapshot"));
+            assertTrue(compactResult.getSummary().contains("src/UntrackedFile.java"));
+
+            AgentPrompt compactPrompt = capturedPrompts.get(capturedPrompts.size() - 1);
+            String expectedSystemPrompt = session.getDelegate().getContext().getSystemPrompt();
+            assertEquals(expectedSystemPrompt, compactPrompt.getSystemPrompt());
+            assertNotNull(compactPrompt.getTools());
+            assertFalse(compactPrompt.getTools().isEmpty());
+            assertTrue(compactPrompt.getItems().size() >= 3);
+            String lastItem = String.valueOf(compactPrompt.getItems().get(compactPrompt.getItems().size() - 1));
+            assertTrue(lastItem.contains(CodingSessionCompactor.FORKED_COMPACT_MARKER));
+            assertTrue(lastItem.contains("Additional focus: Focus on KV cache behavior"));
+        }
+    }
+
+    @Test
+    public void shouldFallbackToNonForkedSummarizationPromptWhenSystemPromptIsBlank() throws Exception {
+        Path workspaceRoot = temporaryFolder.newFolder("workspace-session-non-forked").toPath();
+        WorkspaceContext workspaceContext = WorkspaceContext.builder()
+                .rootPath(workspaceRoot.toString())
+                .build();
+
+        final AgentPrompt[] capturedCompactPrompt = new AgentPrompt[1];
+        AgentModelClient modelClient = new AgentModelClient() {
+            @Override
+            public AgentModelResult create(AgentPrompt prompt) {
+                if (isCompactionPrompt(prompt)) {
+                    capturedCompactPrompt[0] = prompt;
+                    return AgentModelResult.builder()
+                            .outputText("## Goal\nContinue legacy session.\n## Next Steps\n1. Finish check.")
+                            .build();
+                }
+                return assistantResult("done");
+            }
+
+            @Override
+            public AgentModelResult createStream(AgentPrompt prompt, AgentModelStreamListener listener) {
+                return create(prompt);
+            }
+        };
+
+        CodingAgent agent = CodingAgents.builder()
+                .modelClient(modelClient)
+                .model("glm-4.5-flash")
+                .workspaceContext(workspaceContext)
+                .codingOptions(CodingAgentOptions.builder()
+                        .prependWorkspaceInstructions(false)
+                        .build())
+                .build();
+
+        try (CodingSession session = agent.newSession()) {
+            session.run("Run without system prompt.");
+            CodingSessionCompactResult compactResult = session.compact();
+
+            assertNotNull(compactResult);
+            assertFalse(compactResult.isForkedPrefix());
+            assertNotNull(capturedCompactPrompt[0]);
+            assertTrue(capturedCompactPrompt[0].getSystemPrompt().contains("context checkpoint summaries"));
+            assertTrue(compactResult.getSummary().contains("## Goal"));
+        }
+    }
+
+    private static boolean isCompactionPrompt(AgentPrompt prompt) {
+        if (prompt == null) {
+            return false;
+        }
+        if (prompt.getSystemPrompt() != null
+                && prompt.getSystemPrompt().contains("context checkpoint summaries")) {
+            return true;
+        }
+        if (prompt.getItems() != null && !prompt.getItems().isEmpty()) {
+            Object last = prompt.getItems().get(prompt.getItems().size() - 1);
+            return last != null && String.valueOf(last).contains(CodingSessionCompactor.FORKED_COMPACT_MARKER);
+        }
+        return false;
+    }
+
     private static final class CompactionAwareModelClient implements AgentModelClient {
 
         @Override
         public AgentModelResult create(AgentPrompt prompt) {
-            if (prompt != null && prompt.getSystemPrompt() != null
-                    && prompt.getSystemPrompt().contains("context checkpoint summaries")) {
+            if (isCompactionPrompt(prompt)) {
                 return AgentModelResult.builder()
                         .outputText("{\n"
                                 + "  \"goal\": \"Continue the coding task.\",\n"
@@ -826,8 +992,7 @@ public class CodingSessionTest {
 
         @Override
         public AgentModelResult create(AgentPrompt prompt) {
-            if (prompt != null && prompt.getSystemPrompt() != null
-                    && prompt.getSystemPrompt().contains("context checkpoint summaries")) {
+            if (isCompactionPrompt(prompt)) {
                 summaryPromptCount += 1;
             }
             AgentModelResult result = results.removeFirst();
@@ -851,8 +1016,7 @@ public class CodingSessionTest {
 
         @Override
         public AgentModelResult create(AgentPrompt prompt) {
-            if (prompt != null && prompt.getSystemPrompt() != null
-                    && prompt.getSystemPrompt().contains("context checkpoint summaries")) {
+            if (isCompactionPrompt(prompt)) {
                 summaryPromptCount += 1;
                 throw new IllegalStateException("summary model unavailable");
             }
@@ -890,11 +1054,10 @@ public class CodingSessionTest {
 
         @Override
         public AgentModelResult create(AgentPrompt prompt) {
-            if (prompt != null && prompt.getSystemPrompt() != null
-                    && prompt.getSystemPrompt().contains("context checkpoint summaries")) {
+            if (isCompactionPrompt(prompt)) {
                 summaryPromptCount += 1;
-                String text = findLastUserText(prompt);
-                if (promptTooLongFailures == 0 && text.length() >= promptTooLongThreshold) {
+                int totalLength = prompt.getItems() == null ? 0 : String.valueOf(prompt.getItems()).length();
+                if (promptTooLongFailures == 0 && totalLength >= promptTooLongThreshold) {
                     promptTooLongFailures += 1;
                     throw new IllegalStateException("Prompt too long for compact summary.");
                 }
@@ -945,8 +1108,7 @@ public class CodingSessionTest {
 
         @Override
         public AgentModelResult create(AgentPrompt prompt) {
-            if (prompt != null && prompt.getSystemPrompt() != null
-                    && prompt.getSystemPrompt().contains("context checkpoint summaries")) {
+            if (isCompactionPrompt(prompt)) {
                 summaryPromptCount += 1;
                 throw new IllegalStateException("Maximum context length exceeded for compact summary.");
             }
@@ -978,8 +1140,7 @@ public class CodingSessionTest {
 
         @Override
         public AgentModelResult create(AgentPrompt prompt) {
-            if (prompt != null && prompt.getSystemPrompt() != null
-                    && prompt.getSystemPrompt().contains("context checkpoint summaries")) {
+            if (isCompactionPrompt(prompt)) {
                 summaryPromptCount += 1;
                 if (summaryPromptCount == 1) {
                     return AgentModelResult.builder()
@@ -1022,8 +1183,7 @@ public class CodingSessionTest {
 
         @Override
         public AgentModelResult create(AgentPrompt prompt) {
-            if (prompt != null && prompt.getSystemPrompt() != null
-                    && prompt.getSystemPrompt().contains("context checkpoint summaries")) {
+            if (isCompactionPrompt(prompt)) {
                 summaryPromptCount += 1;
                 if (summaryPromptCount == 1 || summaryPromptCount == 2) {
                     return AgentModelResult.builder()

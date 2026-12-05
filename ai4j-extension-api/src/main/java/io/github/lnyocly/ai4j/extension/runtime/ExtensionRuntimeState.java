@@ -15,12 +15,16 @@ import io.github.lnyocly.ai4j.extension.interceptor.ExtensionPromptInterceptor;
 import io.github.lnyocly.ai4j.extension.interceptor.ExtensionToolCallInterceptor;
 import io.github.lnyocly.ai4j.extension.lifecycle.AgentLifecycleHook;
 import io.github.lnyocly.ai4j.extension.prompt.ExtensionPromptResource;
+import io.github.lnyocly.ai4j.extension.rpc.ExtensionRpcEndpoint;
+import io.github.lnyocly.ai4j.extension.rpc.ExtensionRpcHandler;
+import io.github.lnyocly.ai4j.extension.settings.ExtensionSettingsSection;
 import io.github.lnyocly.ai4j.extension.skill.ExtensionSkillResource;
 import io.github.lnyocly.ai4j.extension.tool.ExtensionToolExecutor;
 import io.github.lnyocly.ai4j.extension.tool.ExtensionToolSpec;
 
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -46,6 +50,8 @@ public final class ExtensionRuntimeState {
     private final Map<String, ExtensionToolCallInterceptor> toolCallInterceptors = new LinkedHashMap<String, ExtensionToolCallInterceptor>();
     private final Map<String, ExtensionPromptInterceptor> promptInterceptors = new LinkedHashMap<String, ExtensionPromptInterceptor>();
     private final Map<String, ExtensionModelRequestInterceptor> modelRequestInterceptors = new LinkedHashMap<String, ExtensionModelRequestInterceptor>();
+    private final Map<String, ExtensionSettingsSection> settingsSections = new LinkedHashMap<String, ExtensionSettingsSection>();
+    private final Map<String, ExtensionRpcEndpoint> rpcEndpoints = new LinkedHashMap<String, ExtensionRpcEndpoint>();
 
     private final Map<String, ExtensionScope> scopes = new LinkedHashMap<String, ExtensionScope>();
     private final Map<ServiceKey<?>, ServiceEntry<?>> services = new LinkedHashMap<ServiceKey<?>, ServiceEntry<?>>();
@@ -90,6 +96,67 @@ public final class ExtensionRuntimeState {
             throw new IllegalArgumentException("cleanup disposable must not be null");
         }
         return trackScopeHandle(scope, cleanup);
+    }
+
+    public Disposable registerSettingsSection(ExtensionScope scope, final ExtensionSettingsSection section) {
+        requireActiveScope(scope);
+        if (section == null) {
+            throw new IllegalArgumentException("settings section must not be null");
+        }
+        final String id = section.getId();
+        if (settingsSections.containsKey(id)) {
+            throw new ExtensionException("duplicate settings section id: " + id + " from extension " + scope.extensionId);
+        }
+        settingsSections.put(id, section);
+        return trackScopeHandle(scope, new Disposable() {
+            @Override
+            public void dispose() {
+                settingsSections.remove(id, section);
+            }
+        });
+    }
+
+    public List<ExtensionSettingsSection> listSettingsSections() {
+        if (parent == null) {
+            return Collections.unmodifiableList(new ArrayList<ExtensionSettingsSection>(settingsSections.values()));
+        }
+        Map<String, ExtensionSettingsSection> merged = new LinkedHashMap<String, ExtensionSettingsSection>();
+        for (ExtensionSettingsSection inherited : parent.listSettingsSections()) {
+            merged.put(inherited.getId(), inherited);
+        }
+        merged.putAll(settingsSections);
+        return Collections.unmodifiableList(new ArrayList<ExtensionSettingsSection>(merged.values()));
+    }
+
+    public Disposable registerRpcEndpoint(ExtensionScope scope,
+                                          String method,
+                                          String path,
+                                          ExtensionRpcHandler handler) {
+        requireActiveScope(scope);
+        final ExtensionRpcEndpoint endpoint = new ExtensionRpcEndpoint(method, path, handler, scope.extensionId);
+        final String key = endpoint.key();
+        if (rpcEndpoints.containsKey(key)) {
+            throw new ExtensionException("duplicate rpc endpoint: " + key + " from extension " + scope.extensionId);
+        }
+        rpcEndpoints.put(key, endpoint);
+        return trackScopeHandle(scope, new Disposable() {
+            @Override
+            public void dispose() {
+                rpcEndpoints.remove(key, endpoint);
+            }
+        });
+    }
+
+    public List<ExtensionRpcEndpoint> listRpcEndpoints() {
+        if (parent == null) {
+            return Collections.unmodifiableList(new ArrayList<ExtensionRpcEndpoint>(rpcEndpoints.values()));
+        }
+        Map<String, ExtensionRpcEndpoint> merged = new LinkedHashMap<String, ExtensionRpcEndpoint>();
+        for (ExtensionRpcEndpoint inherited : parent.listRpcEndpoints()) {
+            merged.put(inherited.key(), inherited);
+        }
+        merged.putAll(rpcEndpoints);
+        return Collections.unmodifiableList(new ArrayList<ExtensionRpcEndpoint>(merged.values()));
     }
 
     public <T> Disposable provideService(ExtensionScope scope, ServiceKey<T> key, T implementation) {
@@ -426,7 +493,9 @@ public final class ExtensionRuntimeState {
                 new ArrayList<AgentLifecycleHook>(lifecycleHooks.values()),
                 new ArrayList<ExtensionToolCallInterceptor>(toolCallInterceptors.values()),
                 new ArrayList<ExtensionPromptInterceptor>(promptInterceptors.values()),
-                new ArrayList<ExtensionModelRequestInterceptor>(modelRequestInterceptors.values())
+                new ArrayList<ExtensionModelRequestInterceptor>(modelRequestInterceptors.values()),
+                listSettingsSections(),
+                listRpcEndpoints()
         );
     }
 

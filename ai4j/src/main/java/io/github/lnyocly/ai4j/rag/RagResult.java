@@ -27,5 +27,17 @@ public class RagResult {
     @Builder.Default
     private List<RagCitation> sources = Collections.emptyList();
 
+    @Builder.Default
+    private List<RagMediaRef> mediaRefs = Collections.emptyList();
+
+    @Builder.Default
+    private List<String> usedCitationIds = Collections.emptyList();
+
+    @Builder.Default
+    private RagConfidenceStatus confidenceStatus = RagConfidenceStatus.SUFFICIENT;
+
+    @Builder.Default
+    private List<String> candidateEntities = Collections.emptyList();
+
     private RagTrace trace;
 }

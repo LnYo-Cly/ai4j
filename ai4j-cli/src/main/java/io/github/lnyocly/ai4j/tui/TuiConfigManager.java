@@ -18,6 +18,7 @@ public class TuiConfigManager {
 
     private static final List<String> BUILT_IN_THEMES = Arrays.asList(
             "default",
+            "obsidian",
             "amber",
             "ocean",
             "matrix",
@@ -235,6 +236,42 @@ public class TuiConfigManager {
         }
         if (isBlank(theme.getCodeNumber())) {
             theme.setCodeNumber("#79c0ff");
+        }
+        if (isBlank(theme.getSurfaceBase())) {
+            theme.setSurfaceBase("#0f141d");
+        }
+        if (isBlank(theme.getSurfaceElevated())) {
+            theme.setSurfaceElevated("#18202c");
+        }
+        if (isBlank(theme.getSurfaceInput())) {
+            theme.setSurfaceInput("#141b25");
+        }
+        if (isBlank(theme.getBorderFocused())) {
+            theme.setBorderFocused(theme.getBrand());
+        }
+        if (isBlank(theme.getSelectionBg())) {
+            theme.setSelectionBg("#264f78");
+        }
+        if (isBlank(theme.getSelectionFg())) {
+            theme.setSelectionFg("#ffffff");
+        }
+        if (isBlank(theme.getDiffAddBg())) {
+            theme.setDiffAddBg("#112b20");
+        }
+        if (isBlank(theme.getDiffAddFg())) {
+            theme.setDiffAddFg("#4ade80");
+        }
+        if (isBlank(theme.getDiffRemoveBg())) {
+            theme.setDiffRemoveBg("#2d161b");
+        }
+        if (isBlank(theme.getDiffRemoveFg())) {
+            theme.setDiffRemoveFg("#f87171");
+        }
+        if (isBlank(theme.getThinkingMuted())) {
+            theme.setThinkingMuted("#7d8590");
+        }
+        if (isBlank(theme.getPillBg())) {
+            theme.setPillBg("#1f2937");
         }
     }
 

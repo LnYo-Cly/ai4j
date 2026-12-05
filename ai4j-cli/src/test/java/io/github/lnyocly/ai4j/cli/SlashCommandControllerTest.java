@@ -46,6 +46,7 @@ public class SlashCommandControllerTest {
         assertContainsValue(candidates, "/extensions");
         assertContainsValue(candidates, "/extension ");
         assertContainsValue(candidates, "/process ");
+        assertContainsValue(candidates, "/harness ");
         assertContainsValue(candidates, "/team");
     }
 

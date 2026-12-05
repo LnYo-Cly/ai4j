@@ -48,7 +48,7 @@ AI4J 的模块关系是从底座向上叠加，而不是一个必须全量采用
 | 提供 CLI / TUI / ACP / Fleet 边缘入口 | `ai4j-cli` | 依赖 `ai4j`、`ai4j-coding` | 需要终端产品壳层和本地会话/边缘节点入口 |
 | 运行长时任务 Harness 2.0 与多节点 Fleet | `ai4j-harness` | 依赖 `ai4j-agent` | 需要 CQRS 账本、Consent/Witness 治理、解释引擎与多节点认领 |
 | 构建常驻心跳、记忆治理与门控自演化 Agent | `ai4j-ambient` | 依赖 `ai4j`、`ai4j-agent`、`ai4j-harness`、`ai4j-testing` | 需要长驻多端通道、低成本唤醒与安全自演化 RSI |
-| 编写扩展或启用官方可插拔插件 | `ai4j-extension-api` + `ai4j-plugin-*` | `ai4j-extension-api` 无 AI4J 内部依赖 | 包含 `ask-user`、`colab`，以及 Wave 3 新增的 `codeact`、`sandbox-docker`、`redis` |
+| 编写扩展或启用官方可插拔插件 | `ai4j-extension-api` + `ai4j-plugin-*` | `ai4j-extension-api` 无 AI4J 内部依赖 | 包含 `ask-user`、`colab`、`codeact`、`sandbox-docker`、`redis` 与 `channel`（飞书 / 钉钉 / Telegram） |
 | Agent 确定性测试 | `ai4j-testing` | 依赖 `ai4j-agent` | 需要脚本化/回放模型客户端做无密钥 golden 回归 |
 | 接 FlowGram 后端 | `ai4j-flowgram-spring-boot-starter` | 依赖 `ai4j-agent`、`ai4j-spring-boot-starter` | 需要可视化工作流、任务 API、trace bridge |
 | 跑 FlowGram demo | `ai4j-flowgram-demo` | 依赖 FlowGram starter | 需要示例后端验证集成 |

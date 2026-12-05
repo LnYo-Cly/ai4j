@@ -1,0 +1,6 @@
+/target
+/gen
+/runtime/jre/
+/runtime/*.jar
+/runtime/*.aot
+/runtime/*.aotconf

@@ -64,14 +64,14 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 public abstract class BaseAgentRuntime implements io.github.lnyocly.ai4j.agent.AgentRuntime {
 
-    private final Set<Thread> runningThreads = Collections.newSetFromMap(
-            new ConcurrentHashMap<Thread, Boolean>());
+    private final ConcurrentHashMap<Thread, AtomicInteger> runningThreadDepths =
+            new ConcurrentHashMap<Thread, AtomicInteger>();
     private final Set<Thread> cancelledThreads = Collections.newSetFromMap(
             new ConcurrentHashMap<Thread, Boolean>());
 
     @Override
     public void cancel() {
-        for (Thread thread : runningThreads) {
+        for (Thread thread : runningThreadDepths.keySet()) {
             if (thread != null) {
                 cancelledThreads.add(thread);
                 thread.interrupt();
@@ -79,18 +79,30 @@ public abstract class BaseAgentRuntime implements io.github.lnyocly.ai4j.agent.A
         }
     }
 
-    /** Marks the current invocation as independently cancellable. */
+    /** Marks the current invocation as independently cancellable (re-entrant for nested runs). */
     protected final void beginRun() {
         Thread current = Thread.currentThread();
-        cancelledThreads.remove(current);
-        runningThreads.add(current);
+        AtomicInteger depth = runningThreadDepths.get(current);
+        if (depth == null) {
+            cancelledThreads.remove(current);
+            runningThreadDepths.put(current, new AtomicInteger(1));
+        } else {
+            depth.incrementAndGet();
+        }
     }
 
-    /** Clears only the current invocation's lifecycle state. */
+    /** Clears one re-entrant invocation level; removes thread state only when the outermost run ends. */
     protected final void finishRun() {
         Thread current = Thread.currentThread();
-        runningThreads.remove(current);
-        cancelledThreads.remove(current);
+        AtomicInteger depth = runningThreadDepths.get(current);
+        if (depth == null) {
+            cancelledThreads.remove(current);
+            return;
+        }
+        if (depth.decrementAndGet() <= 0) {
+            runningThreadDepths.remove(current);
+            cancelledThreads.remove(current);
+        }
     }
 
     protected String runtimeName() {
@@ -103,6 +115,7 @@ public abstract class BaseAgentRuntime implements io.github.lnyocly.ai4j.agent.A
 
     @Override
     public AgentResult run(AgentContext context, AgentRequest request) throws Exception {
+        beginRun();
         try {
             return runInternal(context, request, null);
         } finally {
@@ -112,6 +125,7 @@ public abstract class BaseAgentRuntime implements io.github.lnyocly.ai4j.agent.A
 
     @Override
     public void runStream(AgentContext context, AgentRequest request, AgentListener listener) throws Exception {
+        beginRun();
         try {
             runInternal(context, request, listener);
         } finally {
@@ -121,6 +135,7 @@ public abstract class BaseAgentRuntime implements io.github.lnyocly.ai4j.agent.A
 
     @Override
     public AgentResult runStreamResult(AgentContext context, AgentRequest request, AgentListener listener) throws Exception {
+        beginRun();
         try {
             return runInternal(context, request, listener);
         } finally {
@@ -134,7 +149,6 @@ public abstract class BaseAgentRuntime implements io.github.lnyocly.ai4j.agent.A
         int maxSteps = options == null ? AgentOptions.DEFAULT_MAX_STEPS : options.getMaxSteps();
         long wallClockTimeoutMs = options == null ? AgentOptions.DEFAULT_WALL_CLOCK_TIMEOUT_MS : options.getWallClockTimeoutMillis();
         long maxTokenBudget = options == null ? AgentOptions.UNLIMITED_TOKEN_BUDGET : options.getMaxTokenBudget();
-        beginRun();
         long startTime = System.currentTimeMillis();
         boolean stream = listener != null && options != null && options.isStream();
         String sessionId = request == null ? null : trimToNull(request.getMetadataString(AgentRequest.METADATA_KEY_SESSION_ID));

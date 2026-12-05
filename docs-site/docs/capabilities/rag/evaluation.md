@@ -188,15 +188,59 @@ RagEvaluation eval = new RagEvaluator().evaluate(hits, Arrays.asList("b", "d"), 
 
 如果你要看在线 judge 怎么用，参考 [引用与 Trace](/docs/capabilities/rag/citations-and-trace)。
 
-## 9. 当前这一层没有替你做什么
+## 9. 企业级评测、标注、蒸馏与微调飞轮（`ai4j-rag` & `ai4j-agent`）
 
-- 不提供标注集管理或评测集存储
-- 不自动跑批量 query（你自己在循环里调 `evaluate(...)`）
-- 不做交叉编码器重排后的指标差异归因
-- 不计算生成端指标（faithfulness/answer-relevance，那是 `RagOnlineEvaluator` 的范畴）
-- 不输出报告或图表
+Core SDK 的 `RagEvaluator` 与 `RagOnlineEvaluator` 是纯单条计算原语；在此之上，`ai4j-rag` 与 `ai4j-agent` 落地了完整的**评测 → 归因 → 抽检标注 → 知识蒸馏 → 模型微调导出**闭环飞轮。
 
-它只做一件事：**给定 hits 和相关 id，算出标准检索指标。** 把批量编排、报告渲染留给上层应用，是合理的边界。
+### 9.1 版本化评测集、合成数据与 6 类根因归因
+
+- **`EvalDataset` & `EvalCase`**（`rag.eval`）：支持 UTF-8 JSONL 持久化（`saveJsonl(Path)` / `loadJsonl(Path)`，带数据集名称、版本与描述头行）以及从已审批 `AnnotationCase` 晋升入集。
+- **`SyntheticQaGenerator`**：基于已入库 chunk 批量生成带参考答案、目标实体与期望 chunk ID 的冷启动评测样本。
+- **`FailureAttributionClassifier`**：对每条失败或低分样本做自动根因分类（`FailureAttribution` 6 类根因 + `NONE`）：
+  1. `KNOWLEDGE_GAP`：知识库本身缺失所需事实或文档；
+  2. `INGESTION_DEFECT`：期望文档存在但解析/OCR/切块损坏或丢失关键内容；
+  3. `RETRIEVAL_MISS`：初排召回阶段漏掉了期望证据；
+  4. `ENTITY_CONTAMINATION`：召回上下文被异实体/异型号分块污染；
+  5. `RERANK_ORDER_ERROR`：初排已召回，但被重排器丢弃或压低名次；
+  6. `AGENT_OR_GEN_DEFECT`：证据充分但生成阶段违反忠实度、相关性或约束。
+
+### 9.2 批量基准与多变体 A/B 实验
+
+- **`RagBenchmarkRunner`**：并发执行整套 `EvalDataset`（支持 `RagPipeline` 或 `RagService` + 自定义 `AnswerGenerator`），聚合检索指标（Precision/Recall/F1/MRR/NDCG）、LLM Judge 分数、延迟分布与 6 类根因统计，并支持实时进度回调（可接入 `RagAguiAdapter.emitBenchmarkProgress(...)`）。
+- **`RagExperimentRunner` + `BenchmarkDiffReport`**：在同一评测集上并行对比多个命名变体（如不同 chunker、融合策略、reranker 或模型），产出按综合指标排名的 `ExperimentSuiteReport` 以及逐 Case 对比的 `BenchmarkDiffReport`（精确标出每条用例是 `IMPROVED`、`REGRESSED` 还是 `UNCHANGED`）。
+
+### 9.3 人工抽检校准与线上坏例收割
+
+- **`AuditSampler` + `HumanJudgeAgreement`**：
+  - 100% 捞出低分、失败或 `ENTITY_CONTAMINATION` 坏例；
+  - 对其余健康样本使用固定种子做可复现分层随机抽样（高分组 / 中等分组），产出 `AuditSampleSet`；
+  - 将人工复核结果 `HumanAuditReview` 与 LLM Judge 打分对齐，计算 **`HumanJudgeAgreement`**（通过一致率 `agreementRate`、忠实度 MAE、相关性 MAE 与综合 MAE），持续校准 Judge 漂移。
+- **`OnlineCaseHarvester`**：将线上用户反馈 `FeedbackRecord`（点踩、点赞、人工纠正 `CORRECTED`）自动收割为待标注 `AnnotationCase` 或知识蒸馏候选。
+
+### 9.4 受控知识蒸馏（三层治理 + 冲突门禁）
+
+`rag/distill/KnowledgeDistiller.java` 把高质量线上反馈与对话沉淀为受治理的长期知识，严防脏数据污染主库：
+
+- **三层知识分级（`KnowledgeLayer`）**：
+  - `OFFICIAL_DOC`：权威官方文档（最高信任基准）；
+  - `VERIFIED_QA`：经人工纠偏或审定通过的标准问答；
+  - `EXPERIENCE`：对话/操作经验总结（可设 TTL 过期时间）。
+- **冲突检测与强制审批门禁**：
+  1. `distillFromFeedback(...)` / `distillFromConversation(...)` 生成状态为 `PENDING_REVIEW` 的 `KnowledgeCandidate`；
+  2. `checkConflicts(candidate, ragService, dataset)` 检索现有 `OFFICIAL_DOC` 权威条款，命中高分或高词项重叠时自动标记为 `CONFLICT_DETECTED` 并附带冲突 `RagCitation`；
+  3. **`approveAndIngest(...)` 强门禁**：拒绝 `REJECTED` 候选，并**阻断未解决的 `CONFLICT_DETECTED` 候选**直到人工显式审阅并调用 `approve(candidate, approvedBy)`；入库时强制写入 `knowledgeLayer`、`approvedBy`、`sourceSessionId`、`expiresAt` 等溯源元数据。
+
+### 9.5 检索难负样本与 Agent 回放 / SFT / DPO 微调导出
+
+- **`HardNegativeTripletExporter`**（`rag.tuning`）：从 `AnnotationCase` 和 `BenchmarkReport` 导出对比学习三元组 JSONL（`query` / `positive` / `hardNegatives`），优先选取**跨实体混淆块（`ENTITY_CONTAMINATION`）**与高分误召回块作为难负样本，用于领域 Embedding / Reranker 微调。
+- **Agent 轨迹评测与微调飞轮**（`ai4j-agent` 的 `agent.eval` 包）：
+  - **`IoCaptureEvalBridge`**：直接读取 `IoCaptureSink` 或 JSONL 捕获文件中的 `NodeIoRecord`，结合线上反馈聚合出结构化 `AgentEvalCase`（含每步 MODEL 轮次、TOOL 调用与 `RagResult` 子 Trace 引用、耗时与 token 统计）；
+  - **`AgentReplayExperiment`**：围绕 `NodeReplayer` 对同一批 `AgentEvalCase` 执行单变量 A/B 回放实验（Prompt A vs B、Model A vs B、RAG/Tool 配置 A vs B），产出 `AgentReplayComparisonReport`；
+  - **`SftDpoExporter`**：一键导出 3 种标准微调 JSONL 格式——**OpenAI Chat SFT**（`{"messages":[...]}`，支持保留完整 `tool_calls` / `tool` 轨迹）、**ShareGPT SFT**（`{"conversations":[...]}`）以及 **DPO 偏好对**（`{"prompt":..., "chosen":..., "rejected":...}`，支持单条人工纠偏对与跨样本正负配对）。
+
+### 9.6 可插拔持久化存储 SPI
+
+线上飞轮涉及的反馈记录、待标注用例与蒸馏候选列表通过可插拔 Store SPI（`FeedbackStore`、`AnnotationStore`、`KnowledgeCandidateStore`）与业务持久层解耦，默认提供内存实现用于开发与单测，生产环境可替换为 JDBC / MongoDB / Elasticsearch 等自定义 Bean。
 
 ## 10. 最容易踩坑的 3 个点
 
@@ -206,18 +250,17 @@ RagEvaluation eval = new RagEvaluator().evaluate(hits, Arrays.asList("b", "d"), 
 
 ### 10.2 用绝对分数判断“好不好”
 
-precision@K = 0.6 这个数字本身没意义，只有和“换策略前的 0.5”对比才有意义。离线评估的核心是**对比**，不是单点。
+precision@K = 0.6 这个数字本身没意义，只有和“换策略前的 0.5”对比才有意义。离线评估的核心是**对比**，不是单点（直接用 `RagExperimentRunner` + `BenchmarkDiffReport` 看逐条回归与提升）。
 
-### 10.3 把离线指标当成回答质量
+### 10.3 把离线指标当成回答质量，或让蒸馏跳过冲突检查
 
-检索准不代表回答好。一个 recall@K = 1.0 的系统，生成阶段仍然可能跑题或幻觉。回答质量要靠 `RagOnlineEvaluator`。
+检索准不代表回答好，回答质量要靠 `RagOnlineEvaluator` + `AuditSampler` 人工抽检校准；同样，线上反馈直接入库会迅速污染权威知识，必须走 `KnowledgeDistiller.checkConflicts(...)` 与 `approveAndIngest(...)` 审批门禁。
 
 ## 11. 这页最该记住的结论
 
-- `RagEvaluator` 是纯本地、无模型依赖的离线检索质量评估器
-- 一次调用给出 precision/recall/F1@K、MRR、NDCG
-- 命中和标注靠 `RagHitSupport.stableKey(...)` 对齐，**对齐失败会让指标静默失真**
-- 它和 `RagOnlineEvaluator` 一个管召回、一个管回答，不可互相替代
+- `RagEvaluator` 是纯本地、无模型依赖的单条离线检索指标计算器，靠 `RagHitSupport.stableKey(...)` 与标注对齐；
+- `ai4j-rag` 在其上构建了 `EvalDataset` → `RagBenchmarkRunner` / `RagExperimentRunner` → `FailureAttributionClassifier` → `AuditSampler` → `OnlineCaseHarvester` → `KnowledgeDistiller` → `HardNegativeTripletExporter` 的完整 RAG 评测与数据飞轮；
+- `ai4j-agent` 的 `IoCaptureEvalBridge` / `AgentReplayExperiment` / `SftDpoExporter` 进一步把 Agent 线上轨迹无缝桥接到 A/B 回放与 OpenAI SFT / ShareGPT / DPO 微调导出。
 
 ## 12. 继续阅读
 

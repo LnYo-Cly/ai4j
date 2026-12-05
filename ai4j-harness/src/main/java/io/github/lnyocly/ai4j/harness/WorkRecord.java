@@ -25,6 +25,8 @@ public class WorkRecord {
     private String title;
     private String goal;
     private WorkStatus status;
+    private HarnessBudgetPolicy budgetPolicy;
+    private HarnessBudgetUsage budgetUsage;
     private HarnessActor createdBy;
     private long createdAtEpochMs;
     private long updatedAtEpochMs;

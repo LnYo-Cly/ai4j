@@ -50,7 +50,6 @@ import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -98,7 +97,7 @@ public class AcpJsonRpcServer implements Closeable {
     private final Object writeLock = new Object();
     private final AtomicLong outboundRequestIds = new AtomicLong(1L);
     private final ExecutorService requestExecutor = Executors.newSingleThreadExecutor(daemonThreadFactory("acp-request"));
-    private final ExecutorService promptExecutor = Executors.newCachedThreadPool(daemonThreadFactory("acp-prompt"));
+    private final ExecutorService promptExecutor = io.github.lnyocly.ai4j.cli.rpc.DaemonRuntimeExecutors.newIoExecutor("acp-prompt");
     private final ConcurrentMap<String, SessionHandle> sessions = new ConcurrentHashMap<String, SessionHandle>();
     private final ConcurrentMap<String, CompletableFuture<ObjectNode>> pendingClientResponses = new ConcurrentHashMap<String, CompletableFuture<ObjectNode>>();
 
@@ -536,9 +535,9 @@ public class AcpJsonRpcServer implements Closeable {
                     .url(trimToNull(CliJson.getString(server, "url")))
                     .command(trimToNull(CliJson.getString(server, "command")))
                     .args(toStringList(CliJson.getArray(server, "args")))
-                    .env(toStringMap(CliJson.getObject(server, "env")))
+                    .env(CliJson.toNameValueMap(server.get("env")))
                     .cwd(trimToNull(CliJson.getString(server, "cwd")))
-                    .headers(toStringMap(CliJson.getObject(server, "headers")))
+                    .headers(CliJson.toNameValueMap(server.get("headers")))
                     .build();
             String validationError = validateDefinition(definition);
             servers.put(name, new CliResolvedMcpServer(
@@ -673,23 +672,6 @@ public class AcpJsonRpcServer implements Closeable {
             }
         }
         return items.isEmpty() ? null : items;
-    }
-
-    private Map<String, String> toStringMap(ObjectNode object) {
-        if (object == null || object.isEmpty()) {
-            return null;
-        }
-        Map<String, String> map = new LinkedHashMap<String, String>();
-        Iterator<Map.Entry<String, JsonNode>> fields = object.fields();
-        while (fields.hasNext()) {
-            Map.Entry<String, JsonNode> entry = fields.next();
-            String key = trimToNull(entry.getKey());
-            if (key != null) {
-                JsonNode value = entry.getValue();
-                map.put(key, value == null || value.isNull() ? null : value.asText());
-            }
-        }
-        return map.isEmpty() ? null : map;
     }
 
     private Map<String, Object> newMap(Object... values) {
