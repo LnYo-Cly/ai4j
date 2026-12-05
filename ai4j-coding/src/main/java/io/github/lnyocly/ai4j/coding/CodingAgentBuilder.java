@@ -490,10 +490,10 @@ public class CodingAgentBuilder {
         ToolExecutorDecorator decorator = resolvedOptions.getToolExecutorDecorator();
         ShellCommandExecutor shellCommandExecutor = createShellCommandExecutor(workspaceContext, resolvedOptions, sandboxRuntime);
         List<RoutingToolExecutor.Route> routes = new ArrayList<RoutingToolExecutor.Route>();
-        routes.add(RoutingToolExecutor.route(Collections.singleton(CodingToolNames.READ_FILE),
-                decorate(CodingToolNames.READ_FILE, new ReadFileToolExecutor(workspaceFileService, resolvedOptions), decorator)));
-        routes.add(RoutingToolExecutor.route(Collections.singleton(CodingToolNames.WRITE_FILE),
-                decorate(CodingToolNames.WRITE_FILE, new WriteFileToolExecutor(workspaceContext), decorator)));
+        routes.add(RoutingToolExecutor.route(Collections.singleton(CodingToolNames.READ),
+                decorate(CodingToolNames.READ, new ReadFileToolExecutor(workspaceFileService, resolvedOptions), decorator)));
+        routes.add(RoutingToolExecutor.route(Collections.singleton(CodingToolNames.WRITE),
+                decorate(CodingToolNames.WRITE, new WriteFileToolExecutor(workspaceContext), decorator)));
         routes.add(RoutingToolExecutor.route(Collections.singleton(CodingToolNames.APPLY_PATCH),
                 decorate(CodingToolNames.APPLY_PATCH, new ApplyPatchToolExecutor(workspaceContext), decorator)));
         routes.add(RoutingToolExecutor.route(new HashSet<String>(Arrays.asList(

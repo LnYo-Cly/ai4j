@@ -129,7 +129,7 @@ public class WriteFileToolExecutorTest {
         arguments.put("content", content);
         arguments.put("mode", mode);
         return AgentToolCall.builder()
-                .name(CodingToolNames.WRITE_FILE)
+                .name(CodingToolNames.WRITE)
                 .arguments(CodingJson.toJson(arguments))
                 .build();
     }

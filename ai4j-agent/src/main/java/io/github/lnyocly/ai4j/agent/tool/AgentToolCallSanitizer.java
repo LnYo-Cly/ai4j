@@ -43,25 +43,25 @@ public final class AgentToolCallSanitizer {
         if ("bash".equals(toolName) || "bash_process".equals(toolName)) {
             return bashValidationError(arguments, "bash_process".equals(toolName));
         }
-        if ("read_file".equals(toolName) && isBlank(AgentJson.text(arguments, "path"))) {
-            return "read_file requires a non-empty path";
+        if ("read".equals(toolName) && isBlank(AgentJson.text(arguments, "path"))) {
+            return "read requires a non-empty path";
         }
-        if ("write_file".equals(toolName)) {
+        if ("write".equals(toolName)) {
             if (isBlank(AgentJson.text(arguments, "path"))) {
-                return "write_file requires a non-empty path";
+                return "write requires a non-empty path";
             }
             JsonNode contentNode = arguments.get("content");
             if (contentNode == null || contentNode.isNull()) {
-                return "write_file requires content";
+                return "write requires content";
             }
             if (!contentNode.isTextual()) {
-                return "write_file content must be a string";
+                return "write content must be a string";
             }
             String mode = firstNonBlank(AgentJson.text(arguments, "mode"), "overwrite");
             if (!"create".equalsIgnoreCase(mode)
                     && !"overwrite".equalsIgnoreCase(mode)
                     && !"append".equalsIgnoreCase(mode)) {
-                return "unsupported write_file mode: " + mode;
+                return "unsupported write mode: " + mode;
             }
         }
         if ("edit".equals(toolName)) {

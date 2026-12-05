@@ -95,6 +95,20 @@ final class KnowledgeMcpConfigSupport {
                 "Search knowledge datasets and return ranked snippets with [S1] citation IDs and source coordinates.",
                 searchProps, Collections.singletonList("query")));
 
+        Map<String, Object> grepProps = new LinkedHashMap<String, Object>();
+        grepProps.put("pattern", prop("string", "Regular expression or literal string (when fixedStrings=true) to match across normalized document lines."));
+        grepProps.put("datasetIds", arrayProp("string",
+                "Optional list of dataset IDs to search. Defaults to mounted session datasets or all readable local datasets."));
+        grepProps.put("documentId", prop("string", "Optional document ID to restrict search to one document."));
+        grepProps.put("caseInsensitive", prop("boolean", "Perform case-insensitive matching (default false)."));
+        grepProps.put("fixedStrings", prop("boolean", "Treat pattern as a literal string rather than regex (default false)."));
+        grepProps.put("contextLines", prop("integer", "Context lines before and after each match (0-5, default 1)."));
+        grepProps.put("outputMode", prop("string", "Output mode: content, files_with_matches, or count (default content)."));
+        grepProps.put("maxResults", prop("integer", "Maximum matches to return (default 30, max 100)."));
+        tools.add(toolSchema(KnowledgeMcpHandler.TOOL_GREP,
+                "Exact or regex grep across full normalized text of knowledge documents (complements kb_search for exact symbols, error codes, and IDs).",
+                grepProps, Collections.singletonList("pattern")));
+
         Map<String, Object> docProps = new LinkedHashMap<String, Object>();
         docProps.put("datasetId", prop("string", "Dataset ID containing the document."));
         docProps.put("documentId", prop("string", "Document ID to read."));

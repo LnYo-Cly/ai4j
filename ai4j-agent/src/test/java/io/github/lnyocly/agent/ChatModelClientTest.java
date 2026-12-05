@@ -110,10 +110,10 @@ public class ChatModelClientTest {
 
         Assert.assertEquals(2, result.getToolCalls().size());
         Assert.assertEquals("call_read", result.getToolCalls().get(0).getCallId());
-        Assert.assertEquals("read_file", result.getToolCalls().get(0).getName());
+        Assert.assertEquals("read", result.getToolCalls().get(0).getName());
         Assert.assertEquals("{\"path\":\"a.txt\"}", result.getToolCalls().get(0).getArguments());
         Assert.assertEquals("call_write", result.getToolCalls().get(1).getCallId());
-        Assert.assertEquals("write_file", result.getToolCalls().get(1).getName());
+        Assert.assertEquals("write", result.getToolCalls().get(1).getName());
         Assert.assertEquals("{\"path\":\"b.txt\"}", result.getToolCalls().get(1).getArguments());
     }
 
@@ -426,8 +426,8 @@ public class ChatModelClientTest {
         public void chatCompletionStream(String baseUrl, String apiKey, ChatCompletion chatCompletion, SseListener eventSourceListener) {
             eventSourceListener.onEvent(null, null, null,
                     "{\"choices\":[{\"delta\":{\"tool_calls\":["
-                            + "{\"id\":\"call_read\",\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"arguments\":\"{\\\"path\\\":\\\"a\"}},"
-                            + "{\"id\":\"call_write\",\"type\":\"function\",\"function\":{\"name\":\"write_file\",\"arguments\":\"{\\\"path\\\":\\\"b\"}}"
+                            + "{\"id\":\"call_read\",\"type\":\"function\",\"function\":{\"name\":\"read\",\"arguments\":\"{\\\"path\\\":\\\"a\"}},"
+                            + "{\"id\":\"call_write\",\"type\":\"function\",\"function\":{\"name\":\"write\",\"arguments\":\"{\\\"path\\\":\\\"b\"}}"
                             + "]},\"finish_reason\":null}]} ");
             eventSourceListener.onEvent(null, null, null,
                     "{\"choices\":[{\"delta\":{\"tool_calls\":["

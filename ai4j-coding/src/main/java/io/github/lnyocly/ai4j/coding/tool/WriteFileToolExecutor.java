@@ -28,14 +28,14 @@ public class WriteFileToolExecutor implements ToolExecutor {
         ObjectNode arguments = parseArguments(call == null ? null : call.getArguments());
         String path = safeTrim(CodingJson.getString(arguments, "path"));
         if (isBlank(path)) {
-            throw invalid("write_file requires a non-empty path", null);
+            throw invalid("write requires a non-empty path", null);
         }
         JsonNode contentNode = arguments.get("content");
         if (contentNode == null || contentNode.isNull()) {
-            throw invalid("write_file requires content", null);
+            throw invalid("write requires content", null);
         }
         if (!contentNode.isTextual()) {
-            throw invalid("write_file content must be a string", null);
+            throw invalid("write content must be a string", null);
         }
         String content = contentNode.asText();
         String mode = firstNonBlank(safeTrim(CodingJson.getString(arguments, "mode")), "overwrite").toLowerCase(Locale.ROOT);
@@ -48,7 +48,7 @@ public class WriteFileToolExecutor implements ToolExecutor {
         } catch (AgentToolInputException input) {
             throw input;
         } catch (IllegalArgumentException input) {
-            throw invalid("write_file path is invalid: " + message(input), input);
+            throw invalid("write path is invalid: " + message(input), input);
         }
         if (Files.exists(file) && Files.isDirectory(file)) {
             throw invalid("Target is a directory: " + path, null);
@@ -97,13 +97,13 @@ public class WriteFileToolExecutor implements ToolExecutor {
         try {
             ObjectNode arguments = CodingJson.parseObject(rawArguments);
             if (arguments == null) {
-                throw invalid("write_file arguments must be a JSON object", null);
+                throw invalid("write arguments must be a JSON object", null);
             }
             return arguments;
         } catch (AgentToolInputException input) {
             throw input;
         } catch (RuntimeException parseFailure) {
-            throw invalid("write_file arguments must be valid JSON: " + message(parseFailure), parseFailure);
+            throw invalid("write arguments must be valid JSON: " + message(parseFailure), parseFailure);
         }
     }
 

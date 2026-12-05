@@ -226,6 +226,19 @@ jobs:
         run: |
           ./scripts/build-jlink-jre.ps1 -OutputDir ai4j-desktop/src-tauri/runtime/jre -BuildAotCache
 
+      - name: Fetch bundled ripgrep binary (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/fetch-ripgrep.sh --output ai4j-desktop/src-tauri/runtime/bin --platform "${{ matrix.platform }}"
+
+      - name: Fetch bundled ripgrep binary (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./scripts/fetch-ripgrep.ps1 -OutputDir ai4j-desktop/src-tauri/runtime/bin -Arch x64
+
       - name: Install AI4J Studio frontend dependencies
         working-directory: ai4j-desktop
         run: bun install

@@ -110,8 +110,8 @@ MCP server
 `CliMcpRuntimeManager` 当前会显式保留这些内置工具名：
 
 - `bash`
-- `read_file`
-- `write_file`
+- `read`
+- `write`
 - `apply_patch`
 
 如果某个 MCP server 返回了同名工具，运行时会直接视为冲突。
@@ -127,7 +127,7 @@ MCP server
 
 否则宿主根本无法知道：
 
-- 这个 `read_file` 到底是本地工具还是远端 MCP 工具
+- 这个 `read` 到底是本地工具还是远端 MCP 工具
 
 ## 6. MCP 工具进入模型前经历了什么转换
 

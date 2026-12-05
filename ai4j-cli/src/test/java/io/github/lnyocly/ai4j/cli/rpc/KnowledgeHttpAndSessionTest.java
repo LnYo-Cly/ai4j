@@ -148,6 +148,7 @@ public class KnowledgeHttpAndSessionTest {
                 }
             }
             assertTrue(toolNames.contains(RagTool.DEFAULT_TOOL_NAME));
+            assertTrue(toolNames.contains(io.github.lnyocly.ai4j.agent.rag.KnowledgeGrepTool.DEFAULT_TOOL_NAME));
             assertTrue(toolNames.contains(TabularQueryTool.DEFAULT_TOOL_NAME));
             assertTrue(toolNames.contains(VisionInspectTool.DEFAULT_TOOL_NAME));
 
@@ -158,6 +159,15 @@ public class KnowledgeHttpAndSessionTest {
                 ev.put("data", data);
                 emittedEvents.add(ev);
             });
+
+            // Execute knowledge_grep for exact literal matching alongside RAG
+            String grepOut = exec.execute(AgentToolCall.builder()
+                    .name(io.github.lnyocly.ai4j.agent.rag.KnowledgeGrepTool.DEFAULT_TOOL_NAME)
+                    .arguments("{\"pattern\":\"5 consecutive timeouts\",\"fixed_strings\":true}")
+                    .build());
+            assertTrue(grepOut.contains("[S1]"));
+            assertTrue(grepOut.contains("Circuit breaker"));
+            assertTrue(grepOut.contains("note-retry"));
 
             // Execute knowledge_search
             String searchOut = exec.execute(AgentToolCall.builder()

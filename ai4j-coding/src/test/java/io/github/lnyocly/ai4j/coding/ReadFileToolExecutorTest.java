@@ -38,7 +38,7 @@ public class ReadFileToolExecutorTest {
         );
 
         String raw = executor.execute(AgentToolCall.builder()
-                .name(CodingToolNames.READ_FILE)
+                .name(CodingToolNames.READ)
                 .arguments("{\"path\":\"demo.txt\"}")
                 .build());
 
@@ -59,7 +59,7 @@ public class ReadFileToolExecutorTest {
         );
 
         executor.execute(AgentToolCall.builder()
-                .name(CodingToolNames.READ_FILE)
+                .name(CodingToolNames.READ)
                 .arguments("{\"path\":\"../escape.txt\"}")
                 .build());
     }
@@ -181,7 +181,7 @@ public class ReadFileToolExecutorTest {
 
     private static ObjectNode readJson(ReadFileToolExecutor executor, String path) throws Exception {
         String raw = executor.execute(AgentToolCall.builder()
-                .name(CodingToolNames.READ_FILE)
+                .name(CodingToolNames.READ)
                 .arguments("{\"path\":\"" + path + "\"}")
                 .build());
         return CodingJson.parseObject(raw);

@@ -163,7 +163,7 @@ Treat `selectedSkills` as a request from your UI, not proof of authorization. Th
 
 ## Prompt and tool boundary
 
-The automatic catalog is kept small for prompt-cache reuse. The Agent exposes the scoped reader as `read_file` unless the host already owns that name; in that case it uses `read_skill_file` and preserves the host tool unchanged.
+The automatic catalog is kept small for prompt-cache reuse. The Agent exposes the scoped reader as `read` unless the host already owns that name; in that case it uses `read_skill_file` and preserves the host tool unchanged.
 
 Reading a Skill does not grant the instructions inside it any extra authority. A Skill that says "call `refund_invoice`" still needs that tool to be registered and permitted by the host's existing tool, approval, sandbox, and guardrail policies.
 

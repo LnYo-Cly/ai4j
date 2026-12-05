@@ -120,7 +120,7 @@ describe("V2 Slice 4: OpenTUI Knowledge V2 Commands (/kb tune|distill|mcp) & Key
 
     const mcp = await client.getMcpConfig({ sessionId: "s1" })
     expect(mcp.readOnly).toBe(true)
-    expect(mcp.tools.map((t) => t.name)).toEqual(["kb_list_datasets", "kb_search", "kb_get_document", "kb_get_chunk"])
+    expect(mcp.tools.map((t) => t.name)).toEqual(["kb_list_datasets", "kb_search", "kb_grep", "kb_get_document", "kb_get_chunk"])
   })
 
   test("/kb tune|distill|mcp parser & executor cover flags, REMOTE rejection, empty session, and --copy targets", async () => {

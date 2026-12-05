@@ -3,6 +3,8 @@ package io.github.lnyocly.ai4j.cli.rpc.knowledge;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.lnyocly.ai4j.agent.rag.InMemoryTabularDataSource;
+import io.github.lnyocly.ai4j.agent.rag.KnowledgeGrepDataSource;
+import io.github.lnyocly.ai4j.agent.rag.KnowledgeGrepTool;
 import io.github.lnyocly.ai4j.agent.rag.RagTool;
 import io.github.lnyocly.ai4j.agent.rag.RagToolset;
 import io.github.lnyocly.ai4j.agent.rag.TabularDataSource;
@@ -62,6 +64,7 @@ public final class KnowledgeSessionBinder {
             new HashSet<String>(Arrays.asList(
                     RagTool.DEFAULT_TOOL_NAME,
                     RagToolset.READ_MORE_TOOL_NAME,
+                    KnowledgeGrepTool.DEFAULT_TOOL_NAME,
                     TabularQueryTool.DEFAULT_TOOL_NAME,
                     VisionInspectTool.DEFAULT_TOOL_NAME
             ))
@@ -399,6 +402,7 @@ public final class KnowledgeSessionBinder {
 
         DocumentChunkStore multiDatasetChunkStore = new MountedChunkStore(sessionIdSupplier);
         TabularDataSource multiDatasetTabularSource = new MountedTabularDataSource(sessionIdSupplier);
+        KnowledgeGrepDataSource multiDatasetGrepSource = new MountedGrepDataSource(sessionIdSupplier);
 
         return RagToolset.builder(mountedRagService)
                 .dataset("mounted")
@@ -406,6 +410,7 @@ public final class KnowledgeSessionBinder {
                 .topK(6)
                 .documentChunkStore(multiDatasetChunkStore)
                 .tabularDataSource(multiDatasetTabularSource)
+                .knowledgeGrepDataSource(multiDatasetGrepSource)
                 .build();
     }
 
@@ -746,6 +751,42 @@ public final class KnowledgeSessionBinder {
         @Override
         public TabularQueryResult query(TabularQuery query) {
             return materialize().query(query);
+        }
+    }
+
+    private final class MountedGrepDataSource implements KnowledgeGrepDataSource {
+        private final Supplier<String> sessionIdSupplier;
+
+        MountedGrepDataSource(Supplier<String> sessionIdSupplier) {
+            this.sessionIdSupplier = sessionIdSupplier;
+        }
+
+        @Override
+        public List<KnowledgeDocumentText> listDocuments() {
+            String sid = sessionIdSupplier == null ? DEFAULT_SESSION_KEY : sessionIdSupplier.get();
+            List<String> ids = resolveEffectiveDatasetIds(sid, null);
+            if (ids.isEmpty()) {
+                return Collections.emptyList();
+            }
+            List<LocalFileDocumentChunkStore.StoredDocument> stored = knowledgeService.loadAllStoredDocuments(ids);
+            if (stored == null || stored.isEmpty()) {
+                return Collections.emptyList();
+            }
+            List<KnowledgeDocumentText> out = new ArrayList<KnowledgeDocumentText>(stored.size());
+            for (LocalFileDocumentChunkStore.StoredDocument doc : stored) {
+                if (doc == null || isBlank(doc.getNormalizedContent())) {
+                    continue;
+                }
+                out.add(KnowledgeDocumentText.builder()
+                        .datasetId(doc.getDataset())
+                        .documentId(doc.getDocumentId())
+                        .sourceName(firstNonBlank(doc.getSourceName(), doc.getTitle(), doc.getDocumentId()))
+                        .title(doc.getTitle())
+                        .content(doc.getNormalizedContent())
+                        .metadata(doc.getMetadata())
+                        .build());
+            }
+            return out;
         }
     }
 }

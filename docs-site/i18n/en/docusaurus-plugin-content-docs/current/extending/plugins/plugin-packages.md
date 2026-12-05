@@ -241,7 +241,7 @@ In the default compatibility mode, Guardrails registered by an enabled plugin ar
 | Field | Value |
 | --- | --- |
 | `action` | `tool.execute` |
-| `target` | tool name, e.g. `weather.search`, `bash`, `read_file` |
+| `target` | tool name, e.g. `weather.search`, `bash`, `read` |
 | `attributes.toolName` | same as `target` |
 | `attributes.arguments` | the raw tool arguments string supplied by the model |
 | `attributes.callId` | current tool call id |
@@ -264,8 +264,8 @@ CodingAgent agent = CodingAgents.builder()
 
 Plugin tools enter the coding session alongside the built-in workspace tools:
 
-- `read_file`
-- `write_file`
+- `read`
+- `write`
 - `apply_patch`
 - `bash`
 - exposed extension tools
@@ -273,13 +273,13 @@ Plugin tools enter the coding session alongside the built-in workspace tools:
 
 This means plugin authors can provide tools such as "project scan", "code generation assist", or "business rule check", but execution permission is still decided by the host application. Plugins do not bypass the Coding Agent's existing workspace, tool policy, approval, and execution boundaries.
 
-Guardrails registered by an authorized plugin also cover the Coding Agent's tool execution. They can intercept not only exposed extension tools but also built-in workspace tools such as `bash`, `read_file`, `write_file`, and `apply_patch`, provided the host has already handed those tools to the current Coding Agent session. The Guardrail decision happens before actual tool execution; a denied call does not trigger a shell, file write, or extension tool executor.
+Guardrails registered by an authorized plugin also cover the Coding Agent's tool execution. They can intercept not only exposed extension tools but also built-in workspace tools such as `bash`, `read`, `write`, and `apply_patch`, provided the host has already handed those tools to the current Coding Agent session. The Guardrail decision happens before actual tool execution; a denied call does not trigger a shell, file write, or extension tool executor.
 
 Plugin Skills / Prompts also enter the Coding Agent's context assembly:
 
 - In the default compatibility mode, Skills / Prompts contributed by enabled plugins are materialized into read-only files; in explicit resource authorization mode, only resources listed by `allowSkill(...)` / `allowPrompt(...)` are materialized.
 - Skills enter the `<available_skills>` list; Prompts enter the `<available_prompts>` list.
-- The Agent does not stuff the full resource body into the system prompt; it first sees the resource name, description, and readable path, then reads with `read_file` as the task requires.
+- The Agent does not stuff the full resource body into the system prompt; it first sees the resource name, description, and readable path, then reads with `read` as the task requires.
 - These materialized files are only added to `allowedReadRoots` and do not expand workspace write permissions.
 
 This is consistent with how local / global `.ai4j/skills` are used: resources are workflows and templates for the agent to read on demand, not code that auto-runs after installation.

@@ -108,6 +108,11 @@ impl DaemonProcessState {
             cmd.current_dir(&normalized_ws);
         }
 
+        if let Some(rg_path_raw) = resolve_ripgrep_binary(app) {
+            let rg_path = normalize_windows_path(rg_path_raw);
+            cmd.env("AI4J_RG_PATH", &rg_path);
+        }
+
         // Bind strictly to 127.0.0.1; allow passwordless local desktop access unless a token is explicitly configured.
         if env::var("AI4J_SERVE_TOKEN")
             .map(|v| v.trim().is_empty())
@@ -650,6 +655,77 @@ fn resolve_cli_jar(app: &AppHandle) -> Option<PathBuf> {
     // 4. User-level installation (~/.ai4j/runtime/ai4j-cli.jar)
     if let Some(home) = user_home_dir() {
         let candidate = home.join(".ai4j").join("runtime").join("ai4j-cli.jar");
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+
+    None
+}
+
+fn rg_executable_name() -> &'static str {
+    #[cfg(target_os = "windows")]
+    {
+        "rg.exe"
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        "rg"
+    }
+}
+
+fn resolve_ripgrep_binary(app: &AppHandle) -> Option<PathBuf> {
+    let bin_name = rg_executable_name();
+
+    // 1. Explicit override via AI4J_RG_PATH
+    if let Ok(explicit) = env::var("AI4J_RG_PATH") {
+        let trimmed = explicit.trim();
+        if !trimmed.is_empty() {
+            let candidate = PathBuf::from(trimmed);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+
+    // 2. Bundled runtime/bin/rg(.exe) inside Tauri resources
+    if let Ok(resource_dir) = app.path().resource_dir() {
+        let candidate = resource_dir.join("runtime").join("bin").join(bin_name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+
+    // 3. Dev fallback next to executable, working directory, or cargo manifest dir
+    if let Ok(exe) = env::current_exe() {
+        if let Some(exe_dir) = exe.parent() {
+            let candidate = exe_dir.join("runtime").join("bin").join(bin_name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    if let Ok(cwd) = env::current_dir() {
+        for base in [cwd.join("runtime"), cwd.join("src-tauri").join("runtime")] {
+            let candidate = base.join("bin").join(bin_name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    if let Some(manifest_dir) = option_env!("CARGO_MANIFEST_DIR") {
+        let candidate = Path::new(manifest_dir)
+            .join("runtime")
+            .join("bin")
+            .join(bin_name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+
+    // 4. User-level CLI/TUI installation (~/.ai4j/bin/rg(.exe))
+    if let Some(home) = user_home_dir() {
+        let candidate = home.join(".ai4j").join("bin").join(bin_name);
         if candidate.is_file() {
             return Some(candidate);
         }

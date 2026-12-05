@@ -418,7 +418,7 @@ public class HarnessAmbientAndWorktreeTest {
                     .totalTokens(100)
                     .durationMillis(500)
                     .toolSteps(Arrays.asList(
-                            TrajectoryRecord.ToolStep.builder().toolName("read_file").success(true).build(),
+                            TrajectoryRecord.ToolStep.builder().toolName("read").success(true).build(),
                             TrajectoryRecord.ToolStep.builder().toolName("edit_file").success(true).build()))
                     .build());
             dream.captureTrajectory(TrajectoryRecord.builder()

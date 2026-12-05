@@ -4459,7 +4459,7 @@ public class TuiBridgeService implements Closeable {
             return;
         }
         String lowerTool = toolName.trim().toLowerCase(Locale.ROOT);
-        if (!"write_file".equals(lowerTool) && !"edit_file".equals(lowerTool) && !"apply_patch".equals(lowerTool)) {
+        if (!"write".equals(lowerTool) && !"edit".equals(lowerTool) && !"apply_patch".equals(lowerTool)) {
             return;
         }
         ObjectNode obj = CliJson.parseObjectOrNull(args);
@@ -5462,7 +5462,7 @@ public class TuiBridgeService implements Closeable {
             return;
         }
         String lower = toolName.trim().toLowerCase(Locale.ROOT);
-        if (!"write_file".equals(lower) && !"edit_file".equals(lower) && !"edit".equals(lower) && !"apply_patch".equals(lower)) {
+        if (!"write".equals(lower) && !"edit".equals(lower) && !"apply_patch".equals(lower)) {
             return;
         }
         ObjectNode obj = CliJson.parseObjectOrNull(args);
@@ -6745,7 +6745,7 @@ public class TuiBridgeService implements Closeable {
         Map<String, Object> diffMap = null;
         String summary;
 
-        if ("apply_patch".equals(normalizedTool) || "edit_file".equals(normalizedTool) || "write_file".equals(normalizedTool)) {
+        if ("apply_patch".equals(normalizedTool) || "edit".equals(normalizedTool) || "write".equals(normalizedTool)) {
             List<String> patchLines = outObj == null
                     ? Collections.<String>emptyList()
                     : PatchSummaryFormatter.summarizePatchResult(outObj, 3);
@@ -6770,7 +6770,7 @@ public class TuiBridgeService implements Closeable {
                             }
                         }
                     }
-                } else if ("write_file".equals(normalizedTool)) {
+                } else if ("write".equals(normalizedTool)) {
                     String path = firstNonBlank(
                             CliJson.getString(outObj, "path"),
                             argObj == null ? null : CliJson.getString(argObj, "path")
@@ -6788,7 +6788,7 @@ public class TuiBridgeService implements Closeable {
             } else {
                 summary = summarizePlainOutput(output, failed ? "Edit failed" : "Applied changes");
             }
-        } else if ("read_file".equals(normalizedTool)) {
+        } else if ("read".equals(normalizedTool)) {
             if (outObj != null) {
                 int total = CliJson.getIntValue(outObj, "totalLines");
                 int start = CliJson.getIntValue(outObj, "startLine");
@@ -6906,19 +6906,20 @@ public class TuiBridgeService implements Closeable {
             return "Tool";
         }
         String lower = toolName.trim().toLowerCase(Locale.ROOT);
-        if ("read_file".equals(lower)) {
+        if ("read".equals(lower)) {
             return "Read";
         }
-        if ("write_file".equals(lower)) {
+        if ("write".equals(lower)) {
             return "Write";
         }
-        if ("apply_patch".equals(lower) || "edit_file".equals(lower)) {
+        if ("apply_patch".equals(lower) || "edit".equals(lower)) {
             return "Edit";
         }
         if ("bash".equals(lower)) {
             return "Bash";
         }
-        if ("grep".equals(lower) || "search_files".equals(lower) || "rg".equals(lower)) {
+        if ("grep".equals(lower) || "search_files".equals(lower) || "rg".equals(lower)
+                || "knowledge_grep".equals(lower) || "kb_grep".equals(lower)) {
             return "Grep";
         }
         if ("list_files".equals(lower) || "glob".equals(lower)) {

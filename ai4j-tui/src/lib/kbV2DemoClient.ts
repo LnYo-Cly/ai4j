@@ -515,6 +515,7 @@ export function createDemoKnowledgeV2Client(opts: DemoKnowledgeV2Options = {}): 
         tools: [
           { name: "kb_list_datasets", description: "List readable knowledge datasets.", readOnly: true },
           { name: "kb_search", description: "Search datasets and return ranked snippets with [S1] citations.", readOnly: true },
+          { name: "kb_grep", description: "Exact or regex grep across full normalized text of knowledge documents.", readOnly: true },
           { name: "kb_get_document", description: "Read normalized document text with offset pagination.", readOnly: true },
           { name: "kb_get_chunk", description: "Read a chunk with coordinates and adjacent neighbor chunks.", readOnly: true },
         ],

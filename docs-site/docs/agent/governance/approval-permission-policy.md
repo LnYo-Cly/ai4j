@@ -249,7 +249,7 @@ sandbox provider 决定在哪里执行以及怎么执行
 
 ```java
 .permissionPolicy(AgentPermissionPolicies.requireApprovalForTools(
-        Collections.singleton("write_file"),
+        Collections.singleton("write"),
         "file write needs user approval"))
 ```
 

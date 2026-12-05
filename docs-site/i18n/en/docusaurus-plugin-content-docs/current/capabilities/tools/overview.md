@@ -49,15 +49,15 @@ From the `ToolUtil` implementation, the "tool surface" that ultimately reaches t
 Provided by `BuiltInTools` / `BuiltInToolExecutor`, currently 8 in total (see `BuiltInTools.allCodingToolNames()`):
 
 - `bash` —— execute shell commands and manage background processes (`start`/`status`/`logs`/`write`/`stop`/`list`)
-- `read_file` —— read text files under the workspace or under the root of an approved read-only skill
-- `write_file` —— create, overwrite, or append text files
+- `read` —— read text files under the workspace or under the root of an approved read-only skill
+- `write` —— create, overwrite, or append text files
 - `apply_patch` —— apply structured patches to workspace files
 - `glob` —— fast-match file paths by glob pattern (e.g. `**/*.java`)
 - `grep` —— search file contents by regex (ripgrep-style output)
 - `edit` —— perform precise string replacement within a file
 - `update_agents_md` —— read and write the project's `AGENTS.md` memory file
 
-These tools already have fixed schema and fixed executors, and do not go through ordinary business-function reflection. Among them `bash`/`read_file`/`glob`/`grep` form the read-only set (`BuiltInTools.readOnlyCodingToolNames()`), making it easy for the host to expose them in a tiered "read-only / writable" manner.
+These tools already have fixed schema and fixed executors, and do not go through ordinary business-function reflection. Among them `bash`/`read`/`glob`/`grep` form the read-only set (`BuiltInTools.readOnlyCodingToolNames()`), making it easy for the host to expose them in a tiered "read-only / writable" manner.
 
 ### 3.2 Annotation-based Function tools
 

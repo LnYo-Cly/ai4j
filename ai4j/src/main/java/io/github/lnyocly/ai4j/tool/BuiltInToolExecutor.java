@@ -50,16 +50,17 @@ public final class BuiltInToolExecutor {
                 : context;
 
         ObjectNode arguments = parseArguments(argument);
-        if (BuiltInTools.READ_FILE.equals(functionName)) {
+        if (BuiltInTools.READ.equals(functionName)) {
             return JsonCodec.toJson(readFile(effectiveContext, arguments));
         }
-        if (BuiltInTools.WRITE_FILE.equals(functionName)) {
-            return JsonCodec.toJson(writeFile(effectiveContext, arguments));
+        Map<String, Object> workspaceResult = BuiltInWorkspaceToolsSupport.tryExecute(functionName, effectiveContext, arguments);
+        if (workspaceResult != null) {
+            return JsonCodec.toJson(workspaceResult);
         }
         if (BuiltInTools.APPLY_PATCH.equals(functionName)) {
             return JsonCodec.toJson(applyPatch(effectiveContext, arguments));
         }
-        if (BuiltInTools.BASH.equals(functionName)) {
+        if (BuiltInTools.BASH.equals(functionName) || BuiltInTools.BASH_PROCESS.equals(functionName)) {
             return JsonCodec.toJson(runBash(effectiveContext, arguments));
         }
         throw new IllegalArgumentException("Unsupported built-in tool: " + functionName);
@@ -119,56 +120,6 @@ public final class BuiltInToolExecutor {
         result.put("startLine", startLine);
         result.put("endLine", endLine);
         result.put("truncated", truncated);
-        return result;
-    }
-
-    private static Map<String, Object> writeFile(BuiltInToolContext context, ObjectNode arguments) throws IOException {
-        String path = safeTrim(getString(arguments, "path"));
-        if (isBlank(path)) {
-            throw new IllegalArgumentException("path is required");
-        }
-        String rawContent = getString(arguments, "content");
-        String content = rawContent != null ? rawContent : "";
-        String mode = firstNonBlank(safeTrim(getString(arguments, "mode")), "overwrite").toLowerCase(Locale.ROOT);
-        Path file = context.resolveWorkspacePath(path);
-        if (Files.exists(file) && Files.isDirectory(file)) {
-            throw new IllegalArgumentException("Target is a directory: " + path);
-        }
-
-        boolean existed = Files.exists(file);
-        boolean appended = false;
-        boolean created;
-        byte[] bytes = content == null ? new byte[0] : content.getBytes(StandardCharsets.UTF_8);
-
-        Path parent = file.getParent();
-        if (parent != null) {
-            Files.createDirectories(parent);
-        }
-
-        if ("create".equals(mode)) {
-            if (existed) {
-                throw new IllegalArgumentException("File already exists: " + path);
-            }
-            Files.write(file, bytes, new OpenOption[]{StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE});
-            created = true;
-        } else if ("overwrite".equals(mode)) {
-            Files.write(file, bytes, new OpenOption[]{StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING, StandardOpenOption.WRITE});
-            created = !existed;
-        } else if ("append".equals(mode)) {
-            Files.write(file, bytes, new OpenOption[]{StandardOpenOption.CREATE, StandardOpenOption.APPEND, StandardOpenOption.WRITE});
-            created = !existed;
-            appended = true;
-        } else {
-            throw new IllegalArgumentException("Unsupported write mode: " + mode);
-        }
-
-        Map<String, Object> result = new LinkedHashMap<String, Object>();
-        result.put("path", path);
-        result.put("resolvedPath", file.toString());
-        result.put("mode", mode);
-        result.put("created", created);
-        result.put("appended", appended);
-        result.put("bytesWritten", bytes.length);
         return result;
     }
 

@@ -289,8 +289,8 @@ On startup it will:
 In particular, it explicitly guards against conflicts with built-in tools:
 
 - `bash`
-- `read_file`
-- `write_file`
+- `read`
+- `write`
 - `apply_patch`
 
 This shows that MCP in the Coding Agent is not a static extension point, but a **connectable, pausable, fallible, rebuildable** runtime layer.
