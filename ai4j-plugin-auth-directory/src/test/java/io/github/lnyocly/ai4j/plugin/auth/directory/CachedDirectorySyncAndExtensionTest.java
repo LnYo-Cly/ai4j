@@ -48,14 +48,18 @@ public class CachedDirectorySyncAndExtensionTest {
     @Before
     public void setUp() throws IOException {
         server = new MockWebServer();
-        server.start();
+        server.start(java.net.InetAddress.getByName("127.0.0.1"), 0);
         httpClient = DirectoryHttpTransport.createDefaultClient(3000L, 3000L);
+    }
+
+    private String baseUrl() {
+        return "http://127.0.0.1:" + server.getPort() + "/";
     }
 
     @After
     public void tearDown() throws IOException {
         if (httpClient != null) {
-            httpClient.dispatcher().executorService().shutdown();
+            httpClient.dispatcher().executorService().shutdownNow();
             httpClient.connectionPool().evictAll();
         }
         if (server != null) {
@@ -121,7 +125,7 @@ public class CachedDirectorySyncAndExtensionTest {
                 .providerType(DirectoryProviderType.FEISHU)
                 .appIdOrCorpId("app-tenant-a")
                 .secretSupplier(SecretSupplier.ofValue("secret-a"))
-                .apiBaseUrl(server.url("/").toString())
+                .apiBaseUrl(baseUrl())
                 .maxRetries(2)
                 .initialBackoffMs(1L)
                 .cacheTtlSeconds(60L)
@@ -131,7 +135,7 @@ public class CachedDirectorySyncAndExtensionTest {
                 .providerType(DirectoryProviderType.FEISHU)
                 .appIdOrCorpId("app-tenant-b")
                 .secretSupplier(SecretSupplier.ofValue("secret-b"))
-                .apiBaseUrl(server.url("/").toString())
+                .apiBaseUrl(baseUrl())
                 .maxRetries(2)
                 .initialBackoffMs(1L)
                 .cacheTtlSeconds(60L)
@@ -253,7 +257,7 @@ public class CachedDirectorySyncAndExtensionTest {
                 .providerType(DirectoryProviderType.WECOM)
                 .appIdOrCorpId("ww-corp")
                 .secretSupplier(SecretSupplier.ofValue("secret-corp"))
-                .apiBaseUrl(server.url("/").toString())
+                .apiBaseUrl(baseUrl())
                 .build();
 
         RecordingIdentityProvider idp = new RecordingIdentityProvider();
@@ -385,7 +389,7 @@ public class CachedDirectorySyncAndExtensionTest {
                         .providerType(DirectoryProviderType.WECOM)
                         .appIdOrCorpId("ww-ext")
                         .secretSupplier(SecretSupplier.ofValue("secret-ext"))
-                        .apiBaseUrl(server.url("/").toString())
+                        .apiBaseUrl(baseUrl())
                         .build())
                 .build();
 

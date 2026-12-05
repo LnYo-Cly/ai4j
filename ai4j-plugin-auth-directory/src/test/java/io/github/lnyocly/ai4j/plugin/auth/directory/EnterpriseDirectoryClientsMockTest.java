@@ -31,15 +31,19 @@ public class EnterpriseDirectoryClientsMockTest {
     @Before
     public void setUp() throws IOException {
         server = new MockWebServer();
-        server.start();
+        server.start(java.net.InetAddress.getByName("127.0.0.1"), 0);
         httpClient = DirectoryHttpTransport.createDefaultClient(3000L, 3000L);
         recordedBackoffs.clear();
+    }
+
+    private String baseUrl() {
+        return "http://127.0.0.1:" + server.getPort() + "/";
     }
 
     @After
     public void tearDown() throws IOException {
         if (httpClient != null) {
-            httpClient.dispatcher().executorService().shutdown();
+            httpClient.dispatcher().executorService().shutdownNow();
             httpClient.connectionPool().evictAll();
         }
         if (server != null) {
@@ -112,7 +116,7 @@ public class EnterpriseDirectoryClientsMockTest {
                 .providerType(DirectoryProviderType.FEISHU)
                 .appIdOrCorpId("cli_app_feishu")
                 .secretSupplier(SecretSupplier.ofValue("test-feishu-secret-value"))
-                .apiBaseUrl(server.url("/").toString())
+                .apiBaseUrl(baseUrl())
                 .initialBackoffMs(1L)
                 .build();
 
@@ -137,7 +141,7 @@ public class EnterpriseDirectoryClientsMockTest {
                 .providerType(DirectoryProviderType.FEISHU)
                 .appIdOrCorpId("cli_app_feishu")
                 .secretSupplier(SecretSupplier.ofValue("test-feishu-secret-value"))
-                .apiBaseUrl(server.url("/").toString())
+                .apiBaseUrl(baseUrl())
                 .includeOptionalEmail(true)
                 .initialBackoffMs(1L)
                 .build();
@@ -200,7 +204,7 @@ public class EnterpriseDirectoryClientsMockTest {
                 .providerType(DirectoryProviderType.DINGTALK)
                 .appIdOrCorpId("dt_app_1")
                 .secretSupplier(SecretSupplier.ofValue("test-dt-secret"))
-                .apiBaseUrl(server.url("/").toString())
+                .apiBaseUrl(baseUrl())
                 .rootDepartmentId("1")
                 .build();
 
@@ -252,7 +256,7 @@ public class EnterpriseDirectoryClientsMockTest {
                 .providerType(DirectoryProviderType.WECOM)
                 .appIdOrCorpId("ww_corp_001")
                 .secretSupplier(SecretSupplier.ofValue("test-wecom-secret"))
-                .apiBaseUrl(server.url("/").toString())
+                .apiBaseUrl(baseUrl())
                 .build();
 
         DirectorySnapshot snapshot = client.fetchSnapshot(cfg);
@@ -302,7 +306,7 @@ public class EnterpriseDirectoryClientsMockTest {
                 .providerType(DirectoryProviderType.WECOM)
                 .appIdOrCorpId("ww_corp_002")
                 .secretSupplier(SecretSupplier.ofValue("test-wecom-fb-secret"))
-                .apiBaseUrl(server.url("/").toString())
+                .apiBaseUrl(baseUrl())
                 .weComUseListIdFallback(true)
                 .build();
 
@@ -345,7 +349,7 @@ public class EnterpriseDirectoryClientsMockTest {
                 .providerType(DirectoryProviderType.WECOM)
                 .appIdOrCorpId("ww_corp_429")
                 .secretSupplier(SecretSupplier.ofValue("super-secret-value-never-log"))
-                .apiBaseUrl(server.url("/").toString())
+                .apiBaseUrl(baseUrl())
                 .maxRetries(3)
                 .initialBackoffMs(50L)
                 .build();
@@ -370,7 +374,7 @@ public class EnterpriseDirectoryClientsMockTest {
                 .providerType(DirectoryProviderType.WECOM)
                 .appIdOrCorpId("ww_corp_redact")
                 .secretSupplier(SecretSupplier.ofValue("ultra-secret-corpsecret-999"))
-                .apiBaseUrl(server.url("/").toString())
+                .apiBaseUrl(baseUrl())
                 .maxRetries(0)
                 .build();
         try {
@@ -407,7 +411,7 @@ public class EnterpriseDirectoryClientsMockTest {
                 .providerType(DirectoryProviderType.FEISHU)
                 .appIdOrCorpId("cli_loop")
                 .secretSupplier(SecretSupplier.ofValue("test-loop-secret"))
-                .apiBaseUrl(server.url("/").toString())
+                .apiBaseUrl(baseUrl())
                 .maxPages(2)
                 .build();
 
