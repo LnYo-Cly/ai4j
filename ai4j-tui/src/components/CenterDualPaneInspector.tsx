@@ -5,6 +5,7 @@ import type {
   TuiCenterWork,
   TuiFleetNode,
 } from "../client/centerClient.js"
+import type { TuiMeshStatus } from "../commands/meshCommand.js"
 import type { ResolvedTheme } from "../theme/themes.js"
 import type { CenterPaneSection, VisibleWindow } from "./centerDualPaneState.js"
 
@@ -119,6 +120,7 @@ export interface CenterDualPaneInspectorProps {
   selectedWork: TuiCenterWork | null
   selectedNode: TuiFleetNode | null
   allTasks: TuiCenterTask[]
+  meshStatus?: TuiMeshStatus | null
 }
 
 export function CenterDualPaneInspector(props: CenterDualPaneInspectorProps) {
@@ -199,6 +201,35 @@ export function CenterDualPaneInspector(props: CenterDualPaneInspectorProps) {
             <text fg={props.theme.textDim}>
               Proto: v{n().protocolVersion || "1"} · Tags: {(n().tags ?? []).join(", ") || "none"}
             </text>
+          </box>
+        )}
+      </Show>
+      <Show when={props.section === "fleet" && props.meshStatus}>
+        {(mesh) => (
+          <box flexDirection="column" marginTop={props.selectedNode ? 1 : 0}>
+            <text fg={mesh().state === "CONNECTED" ? props.theme.success : mesh().state === "UNAVAILABLE" ? props.theme.warning : props.theme.info}>
+              <b>EasyTier Mesh: [{mesh().state}]</b>
+            </text>
+            <Show
+              when={mesh().installed && mesh().state !== "UNAVAILABLE"}
+              fallback={
+                <text fg={props.theme.warning}>
+                  {mesh().message || "easytier-core not installed on host (use /mesh status for guidance)"}
+                </text>
+              }
+            >
+              <text fg={props.theme.textDim}>
+                Net: {mesh().networkName || "ai4j-mesh"} · IPv4: {mesh().virtualIpv4 || "unassigned"} · Peers: {(mesh().peers ?? []).length}
+              </text>
+              <For each={(mesh().peers ?? []).slice(0, 4)}>
+                {(peer) => (
+                  <text fg={props.theme.textMuted}>
+                    • {peer.hostname || peer.peerId || "peer"} ({peer.ipv4 || "-"})
+                    {typeof peer.latencyMs === "number" ? ` ${peer.latencyMs.toFixed(1)}ms` : ""}
+                  </text>
+                )}
+              </For>
+            </Show>
           </box>
         )}
       </Show>

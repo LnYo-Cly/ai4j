@@ -30,6 +30,12 @@ import {
   sanitizeTuiCenterProfile,
   upsertCenterProfileInFile,
 } from "./centerProfileStore.js"
+import {
+  createDaemonMeshTransport,
+  executeMeshSlashCommand,
+  type MeshTransport,
+  type TuiMeshStatus,
+} from "../commands/meshCommand.js"
 import type { HarnessOverviewPayload } from "./types.js"
 
 export interface CenterLiveSnapshot {
@@ -51,6 +57,10 @@ export interface CenterSlashRuntimeDeps {
   onSessionUpdated: (nextProfile: TuiCenterProfile) => void
   onPendingDeviceAuth: (pending: DeviceCodeStartResult | null) => void
   persistProfile?: (profile: TuiCenterProfile) => void
+  daemonUrl?: string
+  daemonToken?: string
+  meshTransport?: MeshTransport | null
+  onMeshStatusUpdated?: (status: TuiMeshStatus) => void
 }
 
 export interface CenterSlashExecutionResult {
@@ -174,6 +184,19 @@ export async function executeCenterSlashCommand(
   cmd: CenterSlashCommand,
   deps: CenterSlashRuntimeDeps,
 ): Promise<CenterSlashExecutionResult> {
+  if (cmd.kind === "mesh") {
+    const transport =
+      deps.meshTransport !== undefined
+        ? deps.meshTransport
+        : deps.daemonUrl
+          ? createDaemonMeshTransport(() => ({ baseUrl: deps.daemonUrl!, token: deps.daemonToken }))
+          : null
+    const res = await executeMeshSlashCommand(cmd, {
+      transport,
+      onStatusUpdated: deps.onMeshStatusUpdated,
+    })
+    return { text: res.text, level: res.level }
+  }
   if (cmd.kind === "center") {
     const sub = cmd.subcommand || "open"
     if (sub === "open") {

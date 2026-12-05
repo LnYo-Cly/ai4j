@@ -208,7 +208,7 @@ export async function installAvailableUpdate(): Promise<InstallUpdateOutcome | n
   if (!currentUpdate?.hasUpdate) return null
 
   const invoke = getTauriInvoke()
-  if (typeof invoke !== "function" || !currentUpdate.canAutoInstall) {
+  if (typeof invoke !== "function" || !(currentUpdate.canAutoInstall || currentUpdate.seamlessUpdaterReady)) {
     await openExternalUrl(currentUpdate.downloadUrl || currentUpdate.releaseUrl || RELEASES_PAGE_URL)
     return null
   }

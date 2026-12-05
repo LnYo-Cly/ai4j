@@ -67,7 +67,7 @@ export class DaemonBackendClient implements Ai4jBackendClient {
     })
   }
 
-  get daemonUrl(): string { return this.url }
+  get daemonUrl(): string { return this.url } get daemonToken(): string | undefined { return this.token }
 
   onEvent(handler: (event: BackendEvent) => void): () => void {
     this.listeners.add(handler)

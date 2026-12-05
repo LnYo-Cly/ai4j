@@ -3,7 +3,7 @@ export const viewsKnowledgeZh = {
     navTitle: "知识库",
     navTooltip: "Knowledge 知识库工作台",
     pageTitle: "知识库工作台",
-    subtitle: "零配置 BM25 开箱即用，切片透视与 Pipeline X 光仪全白盒可观测",
+    subtitle: "零配置 BM25 开箱即用，支持文档切片查看与知识库检索测试",
     groups: {
       personal: "个人本地",
       workspace: "当前项目",
@@ -27,7 +27,7 @@ export const viewsKnowledgeZh = {
       syncNow: "增量同步",
       syncChanged: "{{count}} 个变更",
       pipelineTuning: "Pipeline 调优",
-      xrayPlayground: "检索试炼场",
+      xrayPlayground: "检索测试",
       mountSession: "挂载到当前会话",
       mountedInSession: "已挂载到当前会话",
       deleteDataset: "删除知识集",
@@ -43,7 +43,7 @@ export const viewsKnowledgeZh = {
       applyChanges: "应用配置",
       confirmReindex: "确认影子重建",
       cancelReindex: "取消重建",
-      searchPlaceholder: "输入问题测试 Pipeline 召回、融合与重排…",
+      searchPlaceholder: "输入问题，测试知识库召回内容与相关性评分…",
       runSearch: "运行检索",
     },
     canvas: {
@@ -70,7 +70,7 @@ export const viewsKnowledgeZh = {
       noteSaved: "知识卡片已保存并重新切片",
     },
     xray: {
-      title: "Pipeline X 光检索试炼场",
+      title: "知识库检索测试",
       scopeCurrent: "仅当前知识集",
       scopeAll: "全部知识集",
       topKLabel: "Top-K",

@@ -108,6 +108,7 @@
         <module>ai4j-plugin-auth-oidc</module>
         <module>ai4j-plugin-auth-directory</module>
         <module>ai4j-plugin-redis</module>
+        <module>ai4j-plugin-easytier</module>
         <module>ai4j-ambient</module>
         <module>ai4j-plugin-channel</module>
         <module>ai4j-coding</module>

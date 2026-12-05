@@ -144,6 +144,25 @@ const EN_SETTINGS_SCHEMA: Record<string, SectionI18n> = {
       maxFetchChars: { label: "Max Fetch Length (chars)", description: "Maximum text characters returned per page" },
     },
   },
+  knowledge: {
+    title: "Knowledge Retrieval",
+    description: "Enabled by default: automatically searches available datasets on demand (zero overhead when empty); use # in chat to target specific datasets",
+    fields: {
+      enabled: {
+        label: "Enable Knowledge Retrieval",
+        description: "Default on: automatically mount all available datasets in new sessions",
+      },
+      retrievalMode: {
+        label: "Default Retrieval Trigger",
+        description: "TOOL_AUTO (agent calls knowledge tools on demand) / PRE_RETRIEVE (auto-inject context before every turn)",
+      },
+    },
+  },
+  network: {
+    title: "Network & Proxy",
+    description: "Follow system proxy with automatic failover on retry, and configure per-scope proxy policies for plugins and app updates",
+    fields: {},
+  },
   docParser: {
     title: "Document Parser & MinerU",
     description: "Parse PDF/Office files with MinerU OCR and automatic fallback to built-in parser",

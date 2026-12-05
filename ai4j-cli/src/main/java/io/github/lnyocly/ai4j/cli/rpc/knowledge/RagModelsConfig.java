@@ -118,11 +118,13 @@ public final class RagModelsConfig {
         String provider = normalizeProvider(embedding.getProvider());
         String baseUrl = resolveBaseUrl(provider, embedding.getBaseUrl(), false);
         String apiKey = resolveSecret(embedding.getApiKey(), embedding.getApiKeyRef(), provider, env);
-        OkHttpClient client = new OkHttpClient.Builder()
+        OkHttpClient client = io.github.lnyocly.ai4j.cli.net.DynamicProxyManager.getInstance()
+                .applyTo(new OkHttpClient.Builder(), io.github.lnyocly.ai4j.cli.net.DynamicProxyManager.Scope.MODEL)
                 .connectTimeout(15L, TimeUnit.SECONDS)
                 .readTimeout(60L, TimeUnit.SECONDS)
                 .writeTimeout(60L, TimeUnit.SECONDS)
                 .build();
+        io.github.lnyocly.ai4j.cli.net.DynamicProxyManager.getInstance().registerClient(client);
         Configuration cfg = new Configuration();
         cfg.setOkHttpClient(client);
         if ("ollama".equals(provider)) {
@@ -154,11 +156,13 @@ public final class RagModelsConfig {
         String baseUrl = resolveBaseUrl(provider, reranker.getBaseUrl(), true);
         String apiKey = resolveSecret(reranker.getApiKey(), reranker.getApiKeyRef(), provider, env);
         String rerankPath = resolveRerankPath(provider, baseUrl);
-        OkHttpClient client = new OkHttpClient.Builder()
+        OkHttpClient client = io.github.lnyocly.ai4j.cli.net.DynamicProxyManager.getInstance()
+                .applyTo(new OkHttpClient.Builder(), io.github.lnyocly.ai4j.cli.net.DynamicProxyManager.Scope.MODEL)
                 .connectTimeout(15L, TimeUnit.SECONDS)
                 .readTimeout(45L, TimeUnit.SECONDS)
                 .writeTimeout(45L, TimeUnit.SECONDS)
                 .build();
+        io.github.lnyocly.ai4j.cli.net.DynamicProxyManager.getInstance().registerClient(client);
         return new ManagedService<IRerankService>(new StandardRerankService(client, baseUrl, apiKey, rerankPath), client);
     }
 

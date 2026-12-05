@@ -113,6 +113,47 @@ public class ModelClientRagQueryPlannerTest {
         Assert.assertNull(badJsonClient.lastRequest.getProviderOptions().get("response_format"));
     }
 
+    @Test
+    public void plansLexicalExpansionVariantsOnlyWhenEnabled() {
+        String payload = "{"
+                + "\"rewrite\":\"Circuit breaker configuration guide\","
+                + "\"lexicalExpansions\":[\"熔断降级 circuit breaker fallback\",\"Resilience4j Hystrix rate limit\"]"
+                + "}";
+        RecordingModelClient client = new RecordingModelClient(
+                Endpoint.builder(Protocol.CHAT_COMPLETIONS).baseUrl("https://api.example.com").build(),
+                payload);
+
+        ModelClientRagQueryPlanner enabledPlanner = ModelClientRagQueryPlanner.builder()
+                .modelClient(client)
+                .model("gpt-4o-mini")
+                .rewriteEnabled(true)
+                .lexicalExpansionEnabled(true)
+                .maxVariants(5)
+                .build();
+
+        RagQueryPlan plan = enabledPlanner.plan(RagQuery.builder().query("熔断怎么配").build());
+        Assert.assertFalse(plan.isFallback());
+        Assert.assertEquals(4, plan.getVariants().size());
+        Assert.assertEquals(RagQueryVariantType.ORIGINAL, plan.getVariants().get(0).getType());
+        Assert.assertEquals(RagQueryVariantType.REWRITE, plan.getVariants().get(1).getType());
+        Assert.assertEquals(RagQueryVariantType.LEXICAL_EXPANSION, plan.getVariants().get(2).getType());
+        Assert.assertEquals(RagQueryVariantType.LEXICAL_EXPANSION, plan.getVariants().get(3).getType());
+        String userPrompt = ((Message) client.lastRequest.getItems().get(1)).textContent();
+        Assert.assertTrue(userPrompt.contains("lexicalExpansions"));
+
+        // Negative control: disabled planner ignores lexicalExpansions
+        ModelClientRagQueryPlanner disabledPlanner = ModelClientRagQueryPlanner.builder()
+                .modelClient(client)
+                .model("gpt-4o-mini")
+                .rewriteEnabled(true)
+                .lexicalExpansionEnabled(false)
+                .maxVariants(5)
+                .build();
+        RagQueryPlan disabledPlan = disabledPlanner.plan(RagQuery.builder().query("熔断怎么配").build());
+        Assert.assertEquals(2, disabledPlan.getVariants().size());
+        Assert.assertEquals(RagQueryVariantType.REWRITE, disabledPlan.getVariants().get(1).getType());
+    }
+
     static final class RecordingModelClient implements ModelClient {
         private final Endpoint endpoint;
         private final String responseText;
