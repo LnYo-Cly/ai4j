@@ -1,6 +1,7 @@
 package io.github.lnyocly.ai4j.cli.net;
 
 import java.io.BufferedReader;
+import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -199,13 +200,18 @@ final class SystemProxyProber {
             ProcessBuilder pb = new ProcessBuilder(command);
             pb.redirectErrorStream(true);
             proc = pb.start();
-            BufferedReader reader = new BufferedReader(new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8));
-            String line;
-            while ((line = reader.readLine()) != null) {
-                lines.add(line);
+            try (BufferedReader reader = new BufferedReader(
+                    new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = reader.readLine()) != null) {
+                    lines.add(line);
+                }
             }
             proc.waitFor(2, TimeUnit.SECONDS);
-        } catch (Exception ignored) {
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return Collections.emptyList();
+        } catch (IOException | RuntimeException ignored) {
             return Collections.emptyList();
         } finally {
             if (proc != null) {
