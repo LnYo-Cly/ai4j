@@ -221,6 +221,14 @@ public final class JdbcHarnessStore implements HarnessIncrementalStore {
         return journalRetentionVersions;
     }
 
+    boolean isRequireTenantContext() {
+        return requireTenantContext;
+    }
+
+    String getPinnedTenantId() {
+        return pinnedTenantId;
+    }
+
     @Override
     public String getHarnessId() {
         return harnessId;
@@ -383,47 +391,19 @@ public final class JdbcHarnessStore implements HarnessIncrementalStore {
                                                             String statusFilter,
                                                             String cursor,
                                                             int limit) {
-        final String normalizedType = HarnessSupport.trimToNull(entityType);
-        final String normalizedScope = HarnessSupport.normalizeScope(scopeKey);
-        final String normalizedStatus = HarnessSupport.trimToNull(statusFilter);
-        final HarnessProjectionEngine.EntityCursor parsedCursor = HarnessProjectionEngine.decodeCursor(cursor);
-        final int effectiveLimit = HarnessProjectionEngine.effectivePageLimit(limit);
-        final int fetchLimit = effectiveLimit + 1;
+        return JdbcHarnessArchiveQuerySupport.listEntitiesPage(
+                this, entityType, scopeKey, statusFilter, cursor, limit, false);
+    }
 
-        return TenantContext.executeInTransaction(dataSource, dialect, resolveTenantId(), true,
-                "cannot query JDBC Harness entities page",
-                new TenantContext.TenantConnectionAction<CursorPage<HarnessEntityRecord>>() {
-                    @Override
-                    public CursorPage<HarnessEntityRecord> run(Connection connection, String tenantId) throws SQLException {
-                        if (HarnessEntityIndex.isDedicatedTableType(normalizedType)) {
-                            List<HarnessEntityRecord> all = loadDedicatedTableAsEntities(
-                                    connection, tenantId, normalizedType, normalizedScope, normalizedStatus);
-                            return HarnessProjectionEngine.paginateEntities(
-                                    all, normalizedType, normalizedStatus, cursor, effectiveLimit);
-                        }
-                        long totalCount = JdbcHarnessTableOps.countEntities(
-                                connection, tenantId, harnessId, normalizedType, normalizedScope, normalizedStatus);
-                        List<HarnessEntityRecord> rows = JdbcHarnessTableOps.queryEntityPage(
-                                connection, tenantId, harnessId, normalizedType, normalizedScope,
-                                normalizedStatus, parsedCursor, fetchLimit);
-                        boolean hasMore = rows.size() > effectiveLimit;
-                        List<HarnessEntityRecord> items = hasMore
-                                ? new ArrayList<HarnessEntityRecord>(rows.subList(0, effectiveLimit))
-                                : rows;
-                        String nextCursor = null;
-                        if (hasMore && !items.isEmpty()) {
-                            HarnessEntityRecord last = items.get(items.size() - 1);
-                            nextCursor = HarnessProjectionEngine.encodeCursor(
-                                    last.getEntityType(), last.getEntityId());
-                        }
-                        return CursorPage.<HarnessEntityRecord>builder()
-                                .items(items)
-                                .nextCursor(nextCursor)
-                                .hasMore(hasMore)
-                                .totalCount(totalCount)
-                                .build();
-                    }
-                });
+    /** Cursor-paginated entity query with explicit {@code includeArchived} toggle. */
+    public CursorPage<HarnessEntityRecord> listEntitiesPage(String entityType,
+                                                            String scopeKey,
+                                                            String statusFilter,
+                                                            String cursor,
+                                                            int limit,
+                                                            boolean includeArchived) {
+        return JdbcHarnessArchiveQuerySupport.listEntitiesPage(
+                this, entityType, scopeKey, statusFilter, cursor, limit, includeArchived);
     }
 
     // ---- Relation / Lease / Blob / Node direct methods ----
@@ -1281,11 +1261,11 @@ public final class JdbcHarnessStore implements HarnessIncrementalStore {
         }
     }
 
-    private List<HarnessEntityRecord> loadDedicatedTableAsEntities(Connection connection,
-                                                                   String tenantId,
-                                                                   String entityType,
-                                                                   String scopeKey,
-                                                                   String statusFilter) throws SQLException {
+    List<HarnessEntityRecord> loadDedicatedTableAsEntities(Connection connection,
+                                                           String tenantId,
+                                                           String entityType,
+                                                           String scopeKey,
+                                                           String statusFilter) throws SQLException {
         if (HarnessEntityIndex.TYPE_RELATION.equals(entityType)) {
             return JdbcHarnessTableOps.listRelationEntities(
                     connection, tenantId, harnessId, scopeKey, statusFilter);
