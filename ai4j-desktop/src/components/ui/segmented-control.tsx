@@ -17,6 +17,7 @@ export interface SegmentedControlProps<T extends string = string> {
   fullWidth?: boolean
   disabled?: boolean
   className?: string
+  testIdPrefix?: string
 }
 
 export function SegmentedControl<T extends string = string>({
@@ -27,6 +28,7 @@ export function SegmentedControl<T extends string = string>({
   fullWidth = false,
   disabled = false,
   className,
+  testIdPrefix,
 }: SegmentedControlProps<T>) {
   return (
     <div
@@ -48,6 +50,7 @@ export function SegmentedControl<T extends string = string>({
             type="button"
             role="tab"
             aria-selected={active}
+            data-testid={testIdPrefix ? `${testIdPrefix}-${opt.value}` : undefined}
             disabled={isDisabled}
             onClick={() => !isDisabled && onValueChange(opt.value)}
             className={cn(

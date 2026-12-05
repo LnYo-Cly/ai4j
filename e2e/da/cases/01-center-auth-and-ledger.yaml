@@ -1,0 +1,214 @@
+name: Center auth discovery, cursor pagination, Fleet view, and EasyTier mesh toggle
+project: ai4j-studio
+suite: center-e2e
+layer: e2e
+tags:
+  - center
+  - auth
+  - ledger
+  - pagination
+  - fleet
+  - mesh
+  - sse
+
+vars:
+  base: "http://127.0.0.1:8080"
+  db_url: "sqlite:/tmp/center-e2e.sqlite"
+  tenant_id: "tenant-e2e"
+
+observe:
+  net:
+    browser.network: {}
+
+steps:
+  # 1. Verify backend-driven auth capability discovery contract
+  - http.request:
+      method: GET
+      url: ${base}/api/auth/methods
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.multiTenant
+        equals: true
+      - path: $.body.methods[0].providerId
+        equals: "auth-local"
+      - path: $.body.methods[1].providerId
+        equals: "auth-password"
+
+  # 2. Verify PASSWORD_TOKEN login using env-injected credentials (redacted by da)
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/auth/login
+      json:
+        providerId: "auth-password"
+        type: "PASSWORD"
+        tenantId: ${tenant_id}
+        username: ${env:AI4J_DA_LOGIN_USER}
+        password: ${env:AI4J_DA_LOGIN_PASSWORD}
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.principal.tenantId
+        equals: "tenant-e2e"
+      - path: $.body.accessToken
+        exists: true
+
+  # 3. Open compiled AI4J Studio Web bundle and navigate to Harness -> Center Control Plane
+  - browser.open:
+      url: ${base}
+      width: 1440
+      height: 900
+      locale: en-US
+  - browser.wait:
+      testid: nav-harness-control
+      timeout_ms: 15000
+  - browser.click:
+      testid: nav-harness-control
+  - browser.wait:
+      testid: harness-nav-center
+      timeout_ms: 15000
+  - browser.click:
+      testid: harness-nav-center
+
+  # 4. Verify backend-driven Unified Sign-In Shell & pre-login EasyTier Mesh card
+  - browser.wait:
+      testid: center-auth-shell
+      timeout_ms: 15000
+  - browser.wait:
+      testid: center-auth-provider-auth-local
+      timeout_ms: 10000
+  - browser.read:
+      testid: center-mesh-state
+    retry:
+      timeout_ms: 10000
+      interval_ms: 200
+      until:
+        - path: $.text
+          contains: "STOPPED"
+
+  # 5. Sign in via auth-local and verify principal + live SSE connection
+  - browser.click:
+      testid: center-auth-provider-auth-local
+  - browser.click:
+      testid: center-auth-submit
+  - browser.wait:
+      testid: center-auth-principal
+      timeout_ms: 15000
+  - browser.read:
+      testid: center-auth-principal
+    expect:
+      - path: $.text
+        contains: "E2E Owner"
+      - path: $.text
+        contains: "tenant-e2e"
+  - browser.read:
+      testid: center-sse-badge
+    retry:
+      timeout_ms: 10000
+      interval_ms: 200
+      until:
+        - path: $.text
+          contains: "SSE Live Connected"
+
+  # 6. Verify Work -> Task tree and O(Active) 2-page cursor pagination (100 -> 103 items)
+  - browser.wait:
+      testid: center-work-work-e2e-alpha
+      timeout_ms: 10000
+  - browser.read:
+      testid: center-ledger-summary
+    retry:
+      timeout_ms: 10000
+      interval_ms: 200
+      until:
+        - path: $.text
+          contains: "Loaded 100 items"
+    expect:
+      - path: $.text
+        contains: "Page 1"
+  - browser.wait:
+      testid: center-ledger-load-more
+      timeout_ms: 10000
+  - browser.click:
+      testid: center-ledger-load-more
+  - browser.read:
+      testid: center-ledger-summary
+    retry:
+      timeout_ms: 10000
+      interval_ms: 200
+      until:
+        - path: $.text
+          contains: "Loaded 103 items"
+    expect:
+      - path: $.text
+        contains: "Page 2"
+  - browser.wait:
+      testid: center-ledger-end
+      timeout_ms: 10000
+  - browser.wait:
+      testid: center-task-task-e2e-103
+      timeout_ms: 10000
+
+  # 7. Switch to Fleet Nodes tab and inspect onboarded & pending edge nodes
+  - browser.click:
+      testid: center-subtab-fleet
+  - browser.wait:
+      testid: center-fleet-tab
+      timeout_ms: 10000
+  - browser.wait:
+      testid: center-fleet-node-edge-gpu-01
+      timeout_ms: 10000
+  - browser.read:
+      testid: center-fleet-node-edge-gpu-01
+    expect:
+      - path: $.text
+        contains: "ACTIVE"
+  - browser.read:
+      testid: center-fleet-node-edge-canary-02
+    expect:
+      - path: $.text
+        contains: "PENDING_APPROVAL"
+
+  # 8. Exercise CenterMeshCard toggle (STOPPED -> CONNECTED with peer topology -> STOPPED)
+  - browser.wait:
+      testid: center-mesh-card
+      timeout_ms: 10000
+  - browser.click:
+      testid: center-mesh-toggle
+  - browser.read:
+      testid: center-mesh-state
+    retry:
+      timeout_ms: 10000
+      interval_ms: 200
+      until:
+        - path: $.text
+          contains: "CONNECTED"
+  - browser.read:
+      testid: center-mesh-ipv4
+    expect:
+      - path: $.text
+        equals: "10.144.144.10"
+  - browser.read:
+      testid: center-mesh-peers
+    expect:
+      - path: $.text
+        contains: "edge-gpu-01"
+  - browser.click:
+      testid: center-mesh-toggle
+  - browser.read:
+      testid: center-mesh-state
+    retry:
+      timeout_ms: 10000
+      interval_ms: 200
+      until:
+        - path: $.text
+          contains: "STOPPED"
+
+  # 9. Cross-layer DB consistency check against real persisted ledger rows
+  - db.query:
+      url: ${db_url}
+      sql: SELECT COUNT(*) AS task_count FROM ai4j_harness_entities WHERE tenant_id = '${tenant_id}' AND entity_type = 'TASK'
+    expect:
+      - path: $.row_count
+        equals: 1
+      - path: $.rows[0].task_count
+        equals: 103

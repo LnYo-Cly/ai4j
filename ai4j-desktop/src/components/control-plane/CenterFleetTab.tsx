@@ -140,7 +140,7 @@ export function CenterFleetTab({
   }
 
   return (
-    <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
+    <div data-testid="center-fleet-tab" className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
       {/* Optional EasyTier P2P Mesh Control Card */}
       <CenterMeshCard transport={meshTransport} onToast={onToast} />
 
@@ -292,6 +292,7 @@ export function CenterFleetTab({
               return (
                 <div
                   key={node.nodeId}
+                  data-testid={`center-fleet-node-${node.nodeId}`}
                   className="rounded-2xl border border-zinc-200/85 bg-white p-4 shadow-2xs dark:border-zinc-800/85 dark:bg-zinc-900/70"
                 >
                   <div className="flex items-start justify-between gap-2">
@@ -320,6 +321,7 @@ export function CenterFleetTab({
                         <Button
                           size="sm"
                           variant="primary"
+                          data-testid={`center-fleet-approve-${node.nodeId}`}
                           disabled={busyAction === `approve:${node.nodeId}`}
                           onClick={() => void handleApprove(node.nodeId)}
                         >
