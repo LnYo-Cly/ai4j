@@ -11,6 +11,7 @@ export interface KnowledgeDistillModalProps {
   state: DistillModalState | null
   onSelectIdx: (idx: number) => void
   onToggleCandidate: (idx: number) => void
+  onToggleMergeToWiki?: () => void
   onEditCandidate: (idx: number, patch: { title?: string; canonicalAnswer?: string }) => void
   onCommit: () => void | Promise<void>
   onClose: () => void
@@ -121,6 +122,11 @@ export function KnowledgeDistillModal(props: KnowledgeDistillModalProps) {
       props.onToggleCandidate(props.state.selectedIdx)
       return
     }
+    if (key.name === "w" && props.onToggleMergeToWiki) {
+      key.preventDefault()
+      props.onToggleMergeToWiki()
+      return
+    }
     if (key.name === "e" && total > 0) {
       key.preventDefault()
       beginEdit()
@@ -169,6 +175,9 @@ export function KnowledgeDistillModal(props: KnowledgeDistillModalProps) {
               </text>
               <text fg={props.theme.textMuted}>
                 → {clip(st().dataset.name, 22)} ({selectedCount()}/{st().candidates.length} selected)
+              </text>
+              <text fg={st().mergeToWiki ? props.theme.success : props.theme.textDim}>
+                {st().mergeToWiki ? "[✓ Merge to Wiki]" : "[ ] Merge to Wiki"}
               </text>
             </box>
             <text fg={props.theme.textDim}>
@@ -380,7 +389,7 @@ export function KnowledgeDistillModal(props: KnowledgeDistillModalProps) {
             <text fg={props.theme.textDim}>
               {editField()
                 ? "Tab title/answer · Enter save draft · Esc cancel edit"
-                : `j/k nav · Space toggle · e edit · Enter commit (${selectedCount()}) · Esc discard`}
+                : `j/k nav · Space toggle · w wiki-merge · e edit · Enter commit (${selectedCount()}) · Esc discard`}
             </text>
             <text fg={props.theme.textDim}>/kb distill</text>
           </box>

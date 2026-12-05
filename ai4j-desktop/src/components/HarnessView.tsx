@@ -488,7 +488,7 @@ export function HarnessView({
                       return (
                         <button
                           key={item.id}
-                          type="button"
+                          type="button" data-testid={`harness-nav-${item.id}`}
                           onClick={() => {
                             setNav(item.id)
                             if (item.id === "work") setFocusedTaskId(null)

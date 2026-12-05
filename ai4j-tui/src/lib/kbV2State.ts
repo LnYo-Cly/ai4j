@@ -55,6 +55,7 @@ export interface DistillModalState {
   preview: DistillPreviewResponse
   candidates: DistillCandidateView[]
   selectedIdx: number
+  mergeToWiki: boolean
   committing: boolean
   statusMsg: string | null
   statusError: boolean
@@ -401,6 +402,7 @@ export function createTuiKnowledgeV2Controller(deps: CreateKnowledgeV2Controller
       preview: opts.preview,
       candidates: copied,
       selectedIdx: 0,
+      mergeToWiki: false,
       committing: false,
       statusMsg: null,
       statusError: false,
@@ -444,6 +446,21 @@ export function createTuiKnowledgeV2Controller(deps: CreateKnowledgeV2Controller
     })
   }
 
+  const toggleDistillMergeToWiki = () => {
+    setDistillState((prev) =>
+      prev
+        ? {
+            ...prev,
+            mergeToWiki: !prev.mergeToWiki,
+            statusMsg: !prev.mergeToWiki
+              ? "Merge approved cards into Knowledge Wiki enabled"
+              : "Merge into Knowledge Wiki disabled",
+            statusError: false,
+          }
+        : prev,
+    )
+  }
+
   const commitDistill = async () => {
     const st = distillState()
     if (!st || st.committing) return
@@ -466,10 +483,12 @@ export function createTuiKnowledgeV2Controller(deps: CreateKnowledgeV2Controller
         datasetId: st.dataset.id,
         sourceSessionId: st.preview.sessionId ?? deps.sessionId(),
         approvedBy: "tui-user",
+        ...(st.mergeToWiki ? { mergeToWiki: true } : {}),
         candidates: approved,
       })
       await deps.refreshDatasets()
-      const msg = `Committed ${res.committedCount} knowledge card(s) into "${st.dataset.name}"`
+      const wikiNote = res.wikiMerged ? ` · merged to Wiki rev ${res.wikiRevision ?? "?"}` : ""
+      const msg = `Committed ${res.committedCount} knowledge card(s) into "${st.dataset.name}"${wikiNote}`
       deps.setLastNotice(msg)
       deps.showToast(msg, "success", 4200)
       closeDistillModal()
@@ -535,6 +554,7 @@ export function createTuiKnowledgeV2Controller(deps: CreateKnowledgeV2Controller
     closeDistillModal,
     selectDistillIdx,
     toggleDistillCandidate,
+    toggleDistillMergeToWiki,
     updateDistillCandidate,
     commitDistill,
     mcpOpen,

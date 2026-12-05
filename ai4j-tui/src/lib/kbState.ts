@@ -26,6 +26,8 @@ import {
 import { createDemoKnowledgeClient } from "./kbDemoClient.js"
 import type { KnowledgeV2ApiClient } from "./kbV2Client.js"
 import { createTuiKnowledgeV2Controller } from "./kbV2State.js"
+import type { KnowledgeV3ApiClient } from "./kbV3Client.js"
+import { createTuiKnowledgeV3Controller } from "./kbV3State.js"
 
 export { createDemoKnowledgeClient }
 
@@ -118,6 +120,7 @@ function emptyMountFor(sessionKey: string): KnowledgeSessionMount {
 export interface CreateKnowledgeControllerDeps {
   client?: Ai4jBackendClient
   v2Client?: KnowledgeV2ApiClient
+  v3Client?: KnowledgeV3ApiClient
   workspacePath: Accessor<string>
   sessionId: Accessor<string | null>
   turns?: Accessor<ChatTurn[]>
@@ -363,7 +366,20 @@ export function createTuiKnowledgeController(deps: CreateKnowledgeControllerDeps
     setLastNotice: deps.setLastNotice,
   })
 
-  const anyModalOpen = () => modalOpen() || v2.anyModalOpen()
+  const v3 = createTuiKnowledgeV3Controller({
+    getKbApi: getApi,
+    v3ClientOverride: deps.v3Client,
+    datasets,
+    onDatasetUpdated: (updated) => {
+      setDatasets((prev) => prev.map((d) => (d.id === updated.id ? { ...d, ...updated } : d)))
+    },
+    workspacePath: deps.workspacePath,
+    refreshDatasets: refresh,
+    showToast: deps.showToast,
+    setLastNotice: deps.setLastNotice,
+  })
+
+  const anyModalOpen = () => modalOpen() || v2.anyModalOpen() || v3.anyModalOpen()
 
   const handleKbCommand = (raw: string): boolean => {
     if (!isKbCommand(raw)) return false
@@ -391,6 +407,10 @@ export function createTuiKnowledgeController(deps: CreateKnowledgeControllerDeps
         turns: deps.turns?.() ?? [],
         onCopyClipboard: deps.onCopyClipboard,
       },
+      v3: {
+        v3Client: v3.getV3Client(),
+        onProgress: setProgress,
+      },
     })
       .then((res) => {
         if (res.datasets) setDatasets(res.datasets)
@@ -406,6 +426,9 @@ export function createTuiKnowledgeController(deps: CreateKnowledgeControllerDeps
         }
         if (res.v2) {
           v2.handleV2CommandPayload(res.v2)
+        }
+        if (res.v3) {
+          v3.handleV3CommandPayload(res.v3)
         }
       })
       .catch((err) => {
@@ -463,6 +486,7 @@ export function createTuiKnowledgeController(deps: CreateKnowledgeControllerDeps
     progress,
     topBarBadge,
     v2,
+    v3,
     refresh,
     openModal,
     closeModal,

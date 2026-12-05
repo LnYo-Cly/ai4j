@@ -1,6 +1,7 @@
 package io.github.lnyocly.ai4j.cli.rpc.knowledge;
 
 import io.github.lnyocly.ai4j.agent.model.AgentModelClient;
+import io.github.lnyocly.ai4j.cli.provider.CliProviderConfigManager;
 import io.github.lnyocly.ai4j.cli.rpc.DocumentParserService;
 import io.github.lnyocly.ai4j.rag.RagDocument;
 import io.github.lnyocly.ai4j.rag.RagMetadataKeys;
@@ -16,7 +17,6 @@ import io.github.lnyocly.ai4j.vector.store.VectorDeleteRequest;
 import java.io.Closeable;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
@@ -26,10 +26,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ThreadFactory;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -54,6 +50,8 @@ public final class KnowledgeBaseService implements Closeable {
     private final KnowledgeEvalDatasetStore evalDatasetStore;
     private final KnowledgeAutoTuneService autoTuneService;
     private final KnowledgeDistillService distillService;
+    private final KnowledgeWikiService wikiService;
+    private final KnowledgeModelDiscoveryService modelDiscoveryService;
 
     private volatile LinkedFolderScanner folderScanner = new LinkedFolderScanner();
     private volatile IEmbeddingService embeddingServiceOverride;
@@ -63,8 +61,8 @@ public final class KnowledgeBaseService implements Closeable {
     private volatile Supplier<AgentModelClient> liveModelClientSupplier;
     private volatile Supplier<String> activeModelNameSupplier;
     private volatile Function<String, List<KnowledgeDistillModels.ConversationTurn>> sessionTurnLoader;
+    private volatile Consumer<Map<String, Object>> ragModelsSettingsPersister;
     private volatile KnowledgeExecutionEngine.ShadowFaultInjector shadowFaultInjector;
-    private volatile ScheduledExecutorService autoSyncScheduler;
     private final AtomicBoolean closed = new AtomicBoolean(false);
 
     public KnowledgeBaseService(Path workspacePath, DocumentParserService parserService, Map<String, String> env) {
@@ -89,13 +87,20 @@ public final class KnowledgeBaseService implements Closeable {
         this.evalDatasetStore = new KnowledgeEvalDatasetStore(this);
         this.autoTuneService = new KnowledgeAutoTuneService(this, this.evalDatasetStore);
         this.distillService = new KnowledgeDistillService(this);
-        startAutoSyncSchedulerIfNeeded();
+        this.wikiService = new KnowledgeWikiService(this);
+        this.modelDiscoveryService = new KnowledgeModelDiscoveryService(storage.getWorkspacePath(), this.env);
+        this.syncCoordinator.startAutoSyncSchedulerIfNeeded(this, this.closed);
     }
 
     public KnowledgeStorageContext getStorage() { return storage; }
     public KnowledgeEvalDatasetStore getEvalDatasetStore() { return evalDatasetStore; }
     public KnowledgeAutoTuneService getAutoTuneService() { return autoTuneService; }
     public KnowledgeDistillService getDistillService() { return distillService; }
+    public KnowledgeWikiService getWikiService() { return wikiService; }
+    public KnowledgeModelDiscoveryService getModelDiscoveryService() { return modelDiscoveryService; }
+    public void setProviderConfigManager(CliProviderConfigManager mgr) { this.modelClientCache.setProviderConfigManager(mgr); this.modelDiscoveryService.setProviderConfigManager(mgr); }
+    public void setRagModelsSettingsPersister(Consumer<Map<String, Object>> persister) { this.ragModelsSettingsPersister = persister; }
+    public Map<String, Object> applyDiscoveredModels(Map<String, Object> body) { return modelDiscoveryService.apply(body, this, ragModelsSettingsPersister); }
     public void setLiveModelSupplier(Supplier<AgentModelClient> clientSup, Supplier<String> modelSup) { this.liveModelClientSupplier = clientSup; this.activeModelNameSupplier = modelSup; }
     public void setChatServiceOverride(IChatService chatService, String modelName) { this.chatServiceOverride = chatService; this.chatModelOverride = modelName; }
     public void setSessionTurnLoader(Function<String, List<KnowledgeDistillModels.ConversationTurn>> loader) { this.sessionTurnLoader = loader; }
@@ -168,13 +173,13 @@ public final class KnowledgeBaseService implements Closeable {
             if (filterScope != null && rec.scope != filterScope) {
                 continue;
             }
-            out.add(registry.buildView(rec, true, embReady, folderScanner));
+            out.add(registry.buildView(rec, true, embReady, folderScanner, wikiService));
         }
         return out;
     }
 
     public KnowledgeDatasetModels.DatasetView getDataset(String datasetId) {
-        return registry.buildView(registry.require(datasetId), true, isEmbeddingConfiguredOrOverridden(), folderScanner);
+        return registry.buildView(registry.require(datasetId), true, isEmbeddingConfiguredOrOverridden(), folderScanner, wikiService);
     }
 
     public KnowledgeDatasetModels.DatasetView createDataset(CreateDatasetRequest req) throws IOException {
@@ -208,6 +213,11 @@ public final class KnowledgeBaseService implements Closeable {
                 .embeddingModel(isEmbeddingConfiguredOrOverridden() ? resolveEmbeddingModel(profile) : null)
                 .build();
         rec.autoSync = req.autoSync;
+        rec.autoCompileWikiOnSync = req.autoCompileWikiOnSync;
+        rec.autoMountWorkspace = req.autoMountWorkspace;
+        if (!isBlank(req.wikiMirrorDir)) {
+            rec.wikiMirrorDir = wikiService.getMirrorService().validateMirrorDirectory(req.wikiMirrorDir, false).toString();
+        }
         rec.readOnly = scope == KnowledgeDatasetModels.DatasetScope.REMOTE
                 ? (req.remote == null || req.remote.readOnly) : req.readOnly;
         rec.persistToManifest = req.persistToManifest;
@@ -233,9 +243,9 @@ public final class KnowledgeBaseService implements Closeable {
         }
         registry.putAndPersist(rec);
         if (rec.autoSync && !isBlank(rec.linkedFolderPath) && rec.scope != KnowledgeDatasetModels.DatasetScope.REMOTE) {
-            ensureAutoSyncScheduler();
+            syncCoordinator.ensureAutoSyncScheduler(this, closed);
         }
-        return registry.buildView(rec, true, isEmbeddingConfiguredOrOverridden(), folderScanner);
+        return registry.buildView(rec, true, isEmbeddingConfiguredOrOverridden(), folderScanner, wikiService);
     }
 
     public KnowledgeDatasetModels.DatasetView updateDataset(String datasetId, UpdateDatasetRequest req) throws IOException {
@@ -248,6 +258,12 @@ public final class KnowledgeBaseService implements Closeable {
             if (!isBlank(req.name)) rec.name = req.name.trim();
             if (req.description != null) rec.description = trimToNull(req.description);
             if (req.autoSync != null) rec.autoSync = req.autoSync.booleanValue();
+            if (req.autoCompileWikiOnSync != null) rec.autoCompileWikiOnSync = req.autoCompileWikiOnSync.booleanValue();
+            if (req.autoMountWorkspace != null) rec.autoMountWorkspace = req.autoMountWorkspace.booleanValue();
+            if (req.wikiMirrorDir != null) {
+                rec.wikiMirrorDir = isBlank(req.wikiMirrorDir)
+                        ? null : wikiService.getMirrorService().validateMirrorDirectory(req.wikiMirrorDir, false).toString();
+            }
             if (req.readOnly != null) {
                 rec.readOnly = req.readOnly.booleanValue();
                 if (rec.remote != null) rec.remote.readOnly = rec.readOnly;
@@ -286,9 +302,9 @@ public final class KnowledgeBaseService implements Closeable {
             }
         }
         if (rec.autoSync && !isBlank(rec.linkedFolderPath) && rec.scope != KnowledgeDatasetModels.DatasetScope.REMOTE) {
-            ensureAutoSyncScheduler();
+            syncCoordinator.ensureAutoSyncScheduler(this, closed);
         }
-        return registry.buildView(rec, true, isEmbeddingConfiguredOrOverridden(), folderScanner);
+        return registry.buildView(rec, true, isEmbeddingConfiguredOrOverridden(), folderScanner, wikiService);
     }
 
     public boolean deleteDataset(String datasetId) throws IOException {
@@ -298,6 +314,7 @@ public final class KnowledgeBaseService implements Closeable {
         }
         storage.getCredentialsStore().removeToken(removed.id);
         evalDatasetStore.deleteDatasetArtifacts(removed.id);
+        wikiService.getStore().deleteDatasetArtifacts(removed.id);
         if (removed.scope != KnowledgeDatasetModels.DatasetScope.REMOTE) {
             KnowledgeStorageContext.ScopeStores stores = storage.storesFor(removed.scope);
             for (LocalFileDocumentChunkStore.DocumentSummary docSummary : stores.chunkStore.listDocuments(removed.id)) {
@@ -403,6 +420,7 @@ public final class KnowledgeBaseService implements Closeable {
             rec.updatedAt = sr.updatedAt;
             registry.saveLocked();
         }
+        wikiService.onDatasetDocumentsChanged(rec.id, false);
         return result;
     }
 
@@ -494,6 +512,7 @@ public final class KnowledgeBaseService implements Closeable {
             rec.updatedAt = sr.updatedAt;
             registry.saveLocked();
         }
+        wikiService.onDatasetDocumentsChanged(rec.id, false);
         return result;
     }
 
@@ -538,7 +557,11 @@ public final class KnowledgeBaseService implements Closeable {
             rec.updatedAt = System.currentTimeMillis();
             registry.saveLocked();
         }
-        return vDel || lDel || cDel || mDel;
+        boolean deletedAny = vDel || lDel || cDel || mDel;
+        if (deletedAny) {
+            wikiService.onDatasetDocumentsChanged(rec.id, false);
+        }
+        return deletedAny;
     }
 
     public List<LocalFileDocumentChunkStore.DocumentSummary> listDocuments(String datasetId) throws IOException {
@@ -571,7 +594,7 @@ public final class KnowledgeBaseService implements Closeable {
     public Map<String, Object> syncLinkedFolder(String datasetId,
                                                 Consumer<KnowledgeDatasetModels.ProgressEvent> progressSink) throws Exception {
         KnowledgeDatasetModels.DatasetRecord rec = registry.require(datasetId);
-        return syncCoordinator.syncLinkedFolder(
+        Map<String, Object> out = syncCoordinator.syncLinkedFolder(
                 rec,
                 folderScanner,
                 resolveEmbeddingService(),
@@ -583,6 +606,8 @@ public final class KnowledgeBaseService implements Closeable {
                     }
                 },
                 progressSink);
+        wikiService.onDatasetDocumentsChanged(rec.id, true);
+        return out;
     }
 
     public Map<String, Object> reindexDatasetShadow(String datasetId,
@@ -611,7 +636,7 @@ public final class KnowledgeBaseService implements Closeable {
                 cfg != null && cfg.isEmbeddingConfigured() ? cfg.getEmbedding().getModel() : null,
                 resolveRerankService(),
                 cfg != null && cfg.getReranker() != null ? cfg.getReranker().getModel() : null,
-                () -> KnowledgeModelClientAdapter.buildQueryPlanner(resolveLiveLlm()));
+                lexicalExpansion -> KnowledgeModelClientAdapter.buildQueryPlanner(resolveLiveLlm(), Boolean.TRUE.equals(lexicalExpansion)));
     }
 
     public RemoteRagConnector.RemoteAsset loadAsset(String datasetId, String assetId) throws IOException {
@@ -647,16 +672,12 @@ public final class KnowledgeBaseService implements Closeable {
         if (!closed.compareAndSet(false, true)) {
             return;
         }
-        ScheduledExecutorService sched = this.autoSyncScheduler;
-        if (sched != null) {
-            sched.shutdownNow();
-        }
+        syncCoordinator.shutdownAutoSyncScheduler();
         modelClientCache.close();
     }
 
     boolean isAutoSyncSchedulerActive() {
-        ScheduledExecutorService sched = this.autoSyncScheduler;
-        return sched != null && !sched.isShutdown();
+        return syncCoordinator.isAutoSyncSchedulerActive();
     }
 
     RagModelsConfig.ManagedService<IEmbeddingService> peekCachedEmbeddingService() {
@@ -687,50 +708,6 @@ public final class KnowledgeBaseService implements Closeable {
         }
         RagModelsConfig cfg = getRagModelsConfig();
         return cfg != null && cfg.isEmbeddingConfigured() ? cfg.getEmbedding().getModel() : null;
-    }
-
-    private void startAutoSyncSchedulerIfNeeded() {
-        for (KnowledgeDatasetModels.DatasetRecord rec : registry.snapshotAll()) {
-            if (rec != null
-                    && rec.autoSync
-                    && !isBlank(rec.linkedFolderPath)
-                    && rec.scope != KnowledgeDatasetModels.DatasetScope.REMOTE) {
-                ensureAutoSyncScheduler();
-                return;
-            }
-        }
-    }
-
-    private synchronized void ensureAutoSyncScheduler() {
-        if (closed.get() || autoSyncScheduler != null) {
-            return;
-        }
-        ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(new ThreadFactory() {
-            @Override
-            public Thread newThread(Runnable r) {
-                Thread t = new Thread(r, "ai4j-kb-autosync");
-                t.setDaemon(true);
-                return t;
-            }
-        });
-        scheduler.scheduleWithFixedDelay(new Runnable() {
-            @Override
-            public void run() {
-                if (closed.get()) return;
-                for (KnowledgeDatasetModels.DatasetRecord rec : registry.snapshotAll()) {
-                    if (rec.autoSync && !isBlank(rec.linkedFolderPath)
-                            && rec.scope != KnowledgeDatasetModels.DatasetScope.REMOTE) {
-                        try {
-                            if (getSyncStatus(rec.id).dirtyCount > 0) {
-                                syncLinkedFolder(rec.id, null);
-                            }
-                        } catch (Exception ignored) {
-                        }
-                    }
-                }
-            }
-        }, 30L, 30L, TimeUnit.SECONDS);
-        autoSyncScheduler = scheduler;
     }
 
     private static byte[] decodeBase64Bytes(String raw) {
@@ -774,6 +751,9 @@ public final class KnowledgeBaseService implements Closeable {
         public String manifestRelativePath;
         public boolean persistToManifest;
         public boolean autoSync;
+        public String wikiMirrorDir;
+        public boolean autoCompileWikiOnSync;
+        public boolean autoMountWorkspace;
         public boolean readOnly;
         public KnowledgeDatasetModels.RemoteConfig remote;
         public String remoteBearerToken;
@@ -788,6 +768,9 @@ public final class KnowledgeBaseService implements Closeable {
         public String manifestRelativePath;
         public Boolean persistToManifest;
         public Boolean autoSync;
+        public String wikiMirrorDir;
+        public Boolean autoCompileWikiOnSync;
+        public Boolean autoMountWorkspace;
         public Boolean readOnly;
         public KnowledgeDatasetModels.RemoteConfig remote;
         public String remoteBearerToken;

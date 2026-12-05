@@ -120,7 +120,7 @@ describe("V2 Slice 4: OpenTUI Knowledge V2 Commands (/kb tune|distill|mcp) & Key
 
     const mcp = await client.getMcpConfig({ sessionId: "s1" })
     expect(mcp.readOnly).toBe(true)
-    expect(mcp.tools.map((t) => t.name)).toEqual(["kb_list_datasets", "kb_search", "kb_grep", "kb_get_document", "kb_get_chunk"])
+    expect(mcp.tools.map((t) => t.name)).toEqual(["kb_list_datasets", "kb_search", "kb_grep", "kb_get_document", "kb_get_chunk", "kb_get_index", "kb_get_wiki_page"])
   })
 
   test("/kb tune|distill|mcp parser & executor cover flags, REMOTE rejection, empty session, and --copy targets", async () => {
@@ -474,7 +474,7 @@ describe("V2 Slice 4: OpenTUI Knowledge V2 Commands (/kb tune|distill|mcp) & Key
         <KnowledgeDistillModal
           open={true}
           theme={lightTheme}
-          state={{ dataset: { id: "project-docs", name: "Architecture Docs", scope: "WORKSPACE", sourceType: "LINKED_FOLDER", dirtyCount: 0, documentCount: 2, chunkCount: 8, vectorCount: 8 }, preview, candidates: preview.candidates, selectedIdx: 0, committing: false, statusMsg: null, statusError: false }}
+          state={{ dataset: { id: "project-docs", name: "Architecture Docs", scope: "WORKSPACE", sourceType: "LINKED_FOLDER", dirtyCount: 0, documentCount: 2, chunkCount: 8, vectorCount: 8 }, preview, candidates: preview.candidates, selectedIdx: 0, mergeToWiki: false, committing: false, statusMsg: null, statusError: false }}
           onSelectIdx={() => {}}
           onToggleCandidate={() => {}}
           onEditCandidate={() => {}}

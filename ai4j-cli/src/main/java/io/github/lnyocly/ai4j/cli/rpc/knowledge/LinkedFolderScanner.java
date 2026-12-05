@@ -36,9 +36,14 @@ public final class LinkedFolderScanner {
     private static final Set<String> BUILTIN_IGNORED_DIRS = Collections.unmodifiableSet(
             new HashSet<String>(Arrays.asList(
                     ".git", "node_modules", "target", "build", "dist", ".harness", ".worktrees",
-                    ".idea", ".vscode", ".gradle", "__pycache__", "out", ".next", ".nuxt", "vendor", ".ai4j"
+                    ".idea", ".vscode", ".gradle", "__pycache__", "out", ".next", ".nuxt", "vendor", ".ai4j",
+                    ".obsidian", ".trash"
             ))
     );
+
+    public static boolean isObsidianVault(Path rootDir) {
+        return rootDir != null && Files.isDirectory(rootDir.resolve(".obsidian"));
+    }
 
     private static final Set<String> BINARY_EXTENSIONS = Collections.unmodifiableSet(
             new HashSet<String>(Arrays.asList(
@@ -82,6 +87,10 @@ public final class LinkedFolderScanner {
                 Path nameObj = dir.getFileName();
                 String dirName = nameObj == null ? "" : nameObj.toString();
                 if (BUILTIN_IGNORED_DIRS.contains(dirName)) {
+                    skipped[0]++;
+                    return FileVisitResult.SKIP_SUBTREE;
+                }
+                if (Files.isRegularFile(dir.resolve(ObsidianWikiMirrorService.SENTINEL_FILE))) {
                     skipped[0]++;
                     return FileVisitResult.SKIP_SUBTREE;
                 }

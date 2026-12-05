@@ -17,17 +17,23 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 /**
- * Coordinates Linked Folder dirty-check, incremental synchronization, and atomic shadow reindexing.
+ * Coordinates Linked Folder dirty-check, incremental synchronization, background autoSync,
+ * and atomic shadow reindexing.
  */
 final class KnowledgeSyncCoordinator {
 
     private final KnowledgeStorageContext storage;
     private final KnowledgeDatasetRegistry registry;
     private final KnowledgeExecutionEngine engine;
+    private volatile ScheduledExecutorService autoSyncScheduler;
 
     KnowledgeSyncCoordinator(KnowledgeStorageContext storage,
                              KnowledgeDatasetRegistry registry,
@@ -150,6 +156,7 @@ final class KnowledgeSyncCoordinator {
         }
 
         synchronized (registry.lock()) {
+            rec.obsidianVault = LinkedFolderScanner.isObsidianVault(root);
             rec.lastSyncedAt = System.currentTimeMillis();
             rec.updatedAt = rec.lastSyncedAt;
             if (!ingestPlan.preserveIndexedBaseline) {
@@ -165,6 +172,7 @@ final class KnowledgeSyncCoordinator {
 
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         out.put("datasetId", rec.id);
+        out.put("obsidianVault", Boolean.valueOf(rec.obsidianVault));
         out.put("indexedCount", Integer.valueOf(indexedCount));
         out.put("deletedCount", Integer.valueOf(deletedCount));
         out.put("unchangedCount", Integer.valueOf(diff.unchanged.size()));
@@ -313,6 +321,64 @@ final class KnowledgeSyncCoordinator {
 
     private static void emit(Consumer<KnowledgeDatasetModels.ProgressEvent> sink, KnowledgeDatasetModels.ProgressEvent ev) {
         if (sink != null && ev != null) sink.accept(ev);
+    }
+
+    void startAutoSyncSchedulerIfNeeded(final KnowledgeBaseService service, final AtomicBoolean closed) {
+        for (KnowledgeDatasetModels.DatasetRecord rec : registry.snapshotAll()) {
+            if (rec != null
+                    && rec.autoSync
+                    && !isBlank(rec.linkedFolderPath)
+                    && rec.scope != KnowledgeDatasetModels.DatasetScope.REMOTE) {
+                ensureAutoSyncScheduler(service, closed);
+                return;
+            }
+        }
+    }
+
+    synchronized void ensureAutoSyncScheduler(final KnowledgeBaseService service, final AtomicBoolean closed) {
+        if ((closed != null && closed.get()) || autoSyncScheduler != null) {
+            return;
+        }
+        ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(new ThreadFactory() {
+            @Override
+            public Thread newThread(Runnable r) {
+                Thread t = new Thread(r, "ai4j-kb-autosync");
+                t.setDaemon(true);
+                return t;
+            }
+        });
+        scheduler.scheduleWithFixedDelay(new Runnable() {
+            @Override
+            public void run() {
+                if (closed != null && closed.get()) {
+                    return;
+                }
+                for (KnowledgeDatasetModels.DatasetRecord rec : registry.snapshotAll()) {
+                    if (rec.autoSync && !isBlank(rec.linkedFolderPath)
+                            && rec.scope != KnowledgeDatasetModels.DatasetScope.REMOTE) {
+                        try {
+                            if (service.getSyncStatus(rec.id).dirtyCount > 0) {
+                                service.syncLinkedFolder(rec.id, null);
+                            }
+                        } catch (Exception ignored) {
+                        }
+                    }
+                }
+            }
+        }, 30L, 30L, TimeUnit.SECONDS);
+        autoSyncScheduler = scheduler;
+    }
+
+    boolean isAutoSyncSchedulerActive() {
+        ScheduledExecutorService sched = this.autoSyncScheduler;
+        return sched != null && !sched.isShutdown();
+    }
+
+    void shutdownAutoSyncScheduler() {
+        ScheduledExecutorService sched = this.autoSyncScheduler;
+        if (sched != null) {
+            sched.shutdownNow();
+        }
     }
 
     private static boolean isBlank(String v) {

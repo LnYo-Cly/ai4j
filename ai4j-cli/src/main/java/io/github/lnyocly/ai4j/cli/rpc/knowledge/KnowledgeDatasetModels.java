@@ -149,6 +149,10 @@ public final class KnowledgeDatasetModels {
         public boolean autoSync;
         public boolean readOnly;
         public boolean reindexRequired;
+        public boolean obsidianVault;
+        public String wikiMirrorDir;
+        public boolean autoCompileWikiOnSync;
+        public boolean autoMountWorkspace;
         public RemoteConfig remote;
         public long createdAt;
         public long updatedAt;
@@ -175,6 +179,16 @@ public final class KnowledgeDatasetModels {
         public boolean autoSync;
         public boolean readOnly;
         public boolean reindexRequired;
+        public boolean obsidianVault;
+        public String wikiMirrorDir;
+        public boolean autoCompileWikiOnSync;
+        public boolean autoMountWorkspace;
+        public long totalChars;
+        public boolean hasWiki;
+        public int wikiRevision;
+        public int wikiPageCount;
+        public String recommendedStrategy;
+        public List<String> starterQuestions;
         public int dirtyCount;
         public int documentCount;
         public int chunkCount;

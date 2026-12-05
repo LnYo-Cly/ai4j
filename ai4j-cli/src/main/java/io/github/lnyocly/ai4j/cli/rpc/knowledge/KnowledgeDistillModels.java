@@ -119,6 +119,7 @@ public final class KnowledgeDistillModels {
         public String datasetId;
         public String sourceSessionId;
         public String approvedBy;
+        public boolean mergeToWiki;
         public List<DistillCandidateView> candidates = new ArrayList<DistillCandidateView>();
     }
 
@@ -145,6 +146,10 @@ public final class KnowledgeDistillModels {
         public String datasetId;
         public int committedCount;
         public int skippedCount;
+        public boolean wikiMerged;
+        public Integer wikiRevision;
+        public List<String> touchedWikiSlugs;
+        public List<String> preservedHumanPages;
         public List<CommittedDocument> documents = new ArrayList<CommittedDocument>();
     }
 }

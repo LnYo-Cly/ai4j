@@ -129,8 +129,11 @@ public class Tool {
                 List<String> allNames = new java.util.ArrayList<String>();
                 for (Map.Entry<String, Property> entry : properties.entrySet()) {
                     allNames.add(entry.getKey());
-                    if (!alreadyRequired.contains(entry.getKey()) && entry.getValue() != null) {
-                        entry.getValue().setNullable(true);
+                    if (entry.getValue() != null) {
+                        if (!alreadyRequired.contains(entry.getKey())) {
+                            entry.getValue().setNullable(true);
+                        }
+                        entry.getValue().enforceStrictSchemaRecursive();
                     }
                 }
                 this.required = allNames;
@@ -167,15 +170,59 @@ public class Tool {
             private Property items;
 
             /**
+             * 嵌套对象属性定义（当type为object时使用）
+             */
+            private Map<String, Property> properties;
+
+            /**
+             * 嵌套对象的必填字段列表（当type为object时使用）
+             */
+            private List<String> required;
+
+            /**
+             * 嵌套对象是否允许额外属性
+             */
+            @JsonProperty("additionalProperties")
+            private Boolean additionalProperties;
+
+            /**
              * 严格模式下的可选字段，需表达为可空类型（{@code ["string","null"]}）。
              * 仅影响序列化，{@link #getType()} 仍返回原始类型字符串。
              */
             @JsonIgnore
             private boolean nullable;
 
-            /** 兼容构造器：不带 nullable（保持既有调用方签名不变）。 */
+            /** 兼容构造器：不带嵌套属性与 nullable（保持既有调用方签名不变）。 */
             public Property(String type, String description, List<String> enumValues, Property items) {
-                this(type, description, enumValues, items, false);
+                this(type, description, enumValues, items, null, null, null, false);
+            }
+
+            /** 兼容构造器：带 nullable（保持既有调用方签名不变）。 */
+            public Property(String type, String description, List<String> enumValues, Property items, boolean nullable) {
+                this(type, description, enumValues, items, null, null, null, nullable);
+            }
+
+            void enforceStrictSchemaRecursive() {
+                if ("object".equals(type) && properties != null) {
+                    this.additionalProperties = Boolean.FALSE;
+                    List<String> alreadyRequired = required == null
+                            ? new java.util.ArrayList<String>()
+                            : new java.util.ArrayList<String>(required);
+                    List<String> allNames = new java.util.ArrayList<String>();
+                    for (Map.Entry<String, Property> entry : properties.entrySet()) {
+                        allNames.add(entry.getKey());
+                        if (entry.getValue() != null) {
+                            if (!alreadyRequired.contains(entry.getKey())) {
+                                entry.getValue().setNullable(true);
+                            }
+                            entry.getValue().enforceStrictSchemaRecursive();
+                        }
+                    }
+                    this.required = allNames;
+                }
+                if (items != null) {
+                    items.enforceStrictSchemaRecursive();
+                }
             }
 
             /**
