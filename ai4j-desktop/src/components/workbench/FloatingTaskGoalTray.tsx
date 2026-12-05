@@ -1,9 +1,11 @@
 import {
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronUp,
   Edit3,
   ListTodo,
+  Loader2,
   PauseCircle,
   PlayCircle,
   Target,
@@ -11,6 +13,7 @@ import {
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { useImeGuard } from "@/hooks/useImeGuard"
+import { computeTodoProgress } from "@/lib/todoHelpers"
 import { cn } from "@/lib/utils"
 import type { ActiveGoal, AgentMode, TodoItem } from "@/types"
 
@@ -52,57 +55,107 @@ export function FloatingTaskGoalTray({
 
   return (
     <>
-      {/* Collapsible Task Tray */}
+      {/* Collapsible Task Tray (Cursor / Claude / DSH unified sticky drawer) */}
       {todos.length > 0 && (() => {
-        const activeCount = todos.filter((t) => t.status === "active").length
-        const pendingCount = todos.filter((t) => t.status === "pending").length
-        const doneCount = todos.filter((t) => t.status === "done").length
+        const progress = computeTodoProgress(todos)
         return (
-          <div className="overflow-hidden rounded-2xl border border-zinc-200/80 bg-white/95 text-[12.5px] shadow-[0_2px_10px_rgba(15,23,42,0.035)] dark:border-zinc-800 dark:bg-[#161619]/95">
+          <div
+            data-testid="floating-todo-tray"
+            className="overflow-hidden rounded-2xl border border-zinc-200/80 bg-white/95 text-[12.5px] shadow-[0_2px_10px_rgba(15,23,42,0.035)] dark:border-zinc-800 dark:bg-[#161619]/95"
+          >
             <button
               type="button"
+              data-testid="floating-todo-toggle"
+              aria-expanded={taskTrayOpen}
               onClick={onToggleTaskTray}
-              className="flex w-full items-center justify-between gap-2 px-3.5 py-2 text-left transition-colors hover:bg-zinc-50/90 dark:hover:bg-zinc-800/50 cursor-pointer"
+              className="flex w-full items-center justify-between gap-2.5 px-3.5 py-2 text-left transition-colors hover:bg-zinc-50/90 dark:hover:bg-zinc-800/50 cursor-pointer"
             >
-              <div className="flex items-center gap-2 text-zinc-800 dark:text-zinc-100">
-                <ListTodo className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                <span className="font-medium">任务</span>
-                <span className="text-[12px] text-zinc-400">
-                  {activeCount > 0 ? `${activeCount} 进行中` : `${doneCount}/${todos.length} 已完成`}
-                  {pendingCount > 0 ? ` · ${pendingCount} 待处理` : ""}
+              <div className="flex min-w-0 flex-1 items-center gap-2 text-zinc-800 dark:text-zinc-100">
+                {progress.active > 0 ? (
+                  <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-blue-500" />
+                ) : progress.allDone ? (
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                ) : (
+                  <ListTodo className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                )}
+                <span className="shrink-0 font-medium">
+                  {progress.allDone ? "任务已完成" : "任务"}
                 </span>
+                {progress.focusText && !progress.allDone && (
+                  <>
+                    <span className="shrink-0 text-zinc-300 dark:text-zinc-600">·</span>
+                    <span
+                      data-testid="floating-todo-focus"
+                      className="min-w-0 flex-1 truncate text-[12px] text-zinc-600 dark:text-zinc-300"
+                    >
+                      {progress.focusText}
+                    </span>
+                  </>
+                )}
               </div>
-              {taskTrayOpen ? (
-                <ChevronDown className="h-3.5 w-3.5 text-zinc-400" />
-              ) : (
-                <ChevronUp className="h-3.5 w-3.5 text-zinc-400" />
-              )}
+              <div className="flex shrink-0 items-center gap-2">
+                <span
+                  data-testid="floating-todo-count"
+                  className="font-mono text-[11.5px] tabular-nums text-zinc-400 dark:text-zinc-400"
+                >
+                  {progress.done}/{progress.total}
+                </span>
+                <span
+                  aria-hidden="true"
+                  className="hidden h-1.5 w-12 overflow-hidden rounded-full bg-zinc-200/80 dark:bg-zinc-800 sm:block"
+                >
+                  <span
+                    style={{ width: `${progress.percent}%` }}
+                    className={cn(
+                      "block h-full rounded-full transition-all duration-300",
+                      progress.allDone ? "bg-emerald-500" : "bg-blue-500",
+                    )}
+                  />
+                </span>
+                {taskTrayOpen ? (
+                  <ChevronDown className="h-3.5 w-3.5 text-zinc-400" />
+                ) : (
+                  <ChevronUp className="h-3.5 w-3.5 text-zinc-400" />
+                )}
+              </div>
             </button>
             {taskTrayOpen && (
-              <div className="max-h-52 space-y-2.5 overflow-y-auto border-t border-zinc-100 bg-white px-4 py-3 dark:border-zinc-800/80 dark:bg-[#0C0C0E]">
-                {todos.map((item) => (
-                  <div
-                    key={item.id}
-                    className="flex items-center gap-2.5 text-[12.5px] text-zinc-600 dark:text-zinc-300"
-                  >
-                    {item.status === "done" ? (
-                      <Check className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
-                    ) : item.status === "active" ? (
-                      <span className="h-3.5 w-3.5 shrink-0 rounded-full border-[1.5px] border-zinc-400 dark:border-zinc-400" />
-                    ) : (
-                      <span className="mx-1 h-1.5 w-1.5 shrink-0 rounded-full bg-zinc-300 dark:bg-zinc-600" />
-                    )}
-                    <span
+              <div
+                data-testid="floating-todo-list"
+                className="max-h-52 space-y-1.5 overflow-y-auto border-t border-zinc-100 bg-white px-3 py-2.5 dark:border-zinc-800/80 dark:bg-[#0C0C0E]"
+              >
+                {todos.map((item) => {
+                  const displayLabel = item.status === "active" && item.activeForm ? item.activeForm : item.label
+                  return (
+                    <div
+                      key={item.id}
+                      data-testid="floating-todo-item"
+                      data-status={item.status}
                       className={cn(
-                        "min-w-0 flex-1 truncate",
-                        item.status === "done" && "text-zinc-400 line-through",
-                        item.status === "active" && "text-zinc-800 dark:text-zinc-100",
+                        "flex items-center gap-2.5 rounded-lg px-2 py-1 text-[12.5px] text-zinc-600 transition-colors dark:text-zinc-300",
+                        item.status === "active" && "bg-blue-50/75 dark:bg-blue-500/12",
                       )}
                     >
-                      {item.label}
-                    </span>
-                  </div>
-                ))}
+                      {item.status === "done" ? (
+                        <Check className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                      ) : item.status === "active" ? (
+                        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-blue-500" />
+                      ) : (
+                        <span className="mx-0.5 h-2.5 w-2.5 shrink-0 rounded-full border-[1.5px] border-zinc-300 dark:border-zinc-600" />
+                      )}
+                      <span
+                        title={item.label}
+                        className={cn(
+                          "min-w-0 flex-1 truncate",
+                          item.status === "done" && "text-zinc-400 line-through dark:text-zinc-500",
+                          item.status === "active" && "font-medium text-zinc-900 dark:text-zinc-50",
+                        )}
+                      >
+                        {displayLabel}
+                      </span>
+                    </div>
+                  )
+                })}
               </div>
             )}
           </div>

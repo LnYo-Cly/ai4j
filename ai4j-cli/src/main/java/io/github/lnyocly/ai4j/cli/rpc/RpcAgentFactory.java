@@ -1161,10 +1161,10 @@ final class RpcAgentFactory extends DefaultCodingCliAgentFactory {
                 builder.tools(filteredTools);
                 modified = true;
             }
-            // Keep static System Prompt 100% KV-prefix-immutable:
-            // Plan Mode overlay, Dual-Scope MEMORY.md, and dynamic Harness warmup are injected
-            // as append-only <context> deltas in TrajectoryLedger instead of mutating instructions mid-session!
-            String presetGuidance = buildModeSystemPromptAddon(normalizedMode, false);
+            // Keep static System Prompt KV-prefix-immutable; dynamic overlays go into TrajectoryLedger <context> deltas.
+            String presetGuidance = appendGuidance(
+                    buildModeSystemPromptAddon(normalizedMode, false),
+                    SessionTodoSupport.buildModeTodoPromptAddon(normalizedMode, teamCollabEnabled));
             if (teamCollabEnabled) {
                 presetGuidance = appendGuidance(presetGuidance, TEAM_POLICY_GUIDANCE);
             }

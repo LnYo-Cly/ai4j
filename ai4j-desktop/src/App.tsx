@@ -297,6 +297,7 @@ export default function App() {
   const [shortcutsModalOpen, setShortcutsModalOpen] = useState(false)
   const [copiedTurnId, setCopiedTurnId] = useState<string | null>(null)
   const [taskTrayOpen, setTaskTrayOpen] = useState(false)
+  const todoTrayUserToggledRef = useRef(false)
   const [showScrollDown, setShowScrollDown] = useState(false)
   const chatScrollRef = useRef<HTMLDivElement | null>(null)
   const isNearBottomRef = useRef(true)
@@ -965,6 +966,9 @@ export default function App() {
     if (snap.workspaceName) setWorkspaceName(snap.workspaceName)
     setActiveWorkspaceAdditionalFolders(snap.additionalFolders ?? [])
     const nextSid = resolveSnapshotSessionId(snap, activeSessionIdRef.current)
+    if (nextSid !== activeSessionIdRef.current) {
+      todoTrayUserToggledRef.current = false
+    }
     activeSessionIdRef.current = nextSid
     setActiveSessionId(nextSid)
     if (snap.mode) setMode(snap.mode === "build" ? "standard" : snap.mode)
@@ -1019,7 +1023,15 @@ export default function App() {
         return cleanPrev && cleanPrev !== "default" && cleanPrev !== "auto" ? cleanPrev : "medium"
       })
     }
-    if (Array.isArray(snap.todos)) setTodos(snap.todos)
+    if (Array.isArray(snap.todos)) {
+      setTodos(snap.todos)
+      if (snap.todos.length === 0) {
+        todoTrayUserToggledRef.current = false
+        setTaskTrayOpen(false)
+      } else if (!todoTrayUserToggledRef.current) {
+        setTaskTrayOpen(true)
+      }
+    }
     if (Array.isArray(snap.modifiedFiles)) setFiles(snap.modifiedFiles)
     if (Array.isArray(snap.mcpServers)) {
       setMcpCount(snap.mcpServers.filter((m) => m.connected).length)
@@ -5185,7 +5197,10 @@ export default function App() {
                 <FloatingTaskGoalTray
                   todos={todos}
                   taskTrayOpen={taskTrayOpen}
-                  onToggleTaskTray={() => setTaskTrayOpen((v) => !v)}
+                  onToggleTaskTray={() => {
+                    todoTrayUserToggledRef.current = true
+                    setTaskTrayOpen((v) => !v)
+                  }}
                   mode={mode}
                   activeGoal={activeGoal}
                   goalEditing={goalEditing}
