@@ -323,7 +323,8 @@ Separating these two layers is the only way to truly understand which layer "whe
 
 ## 15. Further reading
 
-1. [Runtime architecture](/docs/products/coding-agent/runtime-architecture)
-2. [Session, streaming, and process](/docs/products/coding-agent/session-runtime)
-3. [Tools and the approval mechanism](/docs/products/coding-agent/tools-and-approvals)
-4. [Core SDK / MCP](/docs/capabilities/mcp/overview)
+1. [AI4J Studio Knowledge Base (V1 + V2)](/docs/products/coding-agent/knowledge-base) (local read-only MCP Server `POST /api/knowledge/mcp`, `ai4j-cli kb-mcp` stdio bridge, and automatic external ACP `session/new` `mcpServers` injection with V1 pre-retrieval fallback)
+2. [Runtime architecture](/docs/products/coding-agent/runtime-architecture)
+3. [Session, streaming, and process](/docs/products/coding-agent/session-runtime)
+4. [Tools and the approval mechanism](/docs/products/coding-agent/tools-and-approvals)
+5. [Core SDK / MCP](/docs/capabilities/mcp/overview)

@@ -141,3 +141,9 @@ export default function register(ctx) {
 ```
 
 The built-in `workspace-metrics-widget` marketplace plugin ships with a TUI TSX Slot, Desktop `ui/gui-plugin.js`, and `settingsSchema` together for instant hot-plug testing; in **Creator mode**, you can also ask the AI to generate and hot-load Java tools, TUI slots, and GUI slots in one go via `plugin_create_and_load`.
+
+---
+
+## 7. Related Capabilities
+
+- [AI4J Studio Knowledge Base (V1 + V2)](/docs/products/coding-agent/knowledge-base) — Desktop 3-pane Knowledge Workbench, Pipeline X-Ray Inspector, `#dataset` Composer mount, `[S1]` Right Dock citation jump-to-source, V2 AI Auto-Tune drawer, Session Distill approval modal, and Read-Only MCP setup modal.

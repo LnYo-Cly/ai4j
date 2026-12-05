@@ -101,6 +101,7 @@ const sidebars: SidebarsConfig = {
             'capabilities/rag/citations-and-trace',
             'capabilities/rag/evaluation',
             'capabilities/rag/llm-as-judge',
+            'capabilities/rag/local-persistent-stores-and-profiles',
           ],
         },
         {
@@ -241,6 +242,7 @@ const sidebars: SidebarsConfig = {
             'products/coding-agent/overview',
             'products/coding-agent/quickstart',
             'products/coding-agent/desktop-gui-and-slots',
+            'products/coding-agent/knowledge-base',
             'products/coding-agent/presets-plan-and-tools',
             'products/coding-agent/install-and-release',
             'products/coding-agent/cli-and-tui',

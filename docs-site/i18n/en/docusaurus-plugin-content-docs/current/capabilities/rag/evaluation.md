@@ -265,6 +265,8 @@ Accurate retrieval does not guarantee a faithful answer — measure generation q
 
 ## 12. Further reading
 
+- [Local Persistent Stores, Pipeline Profiles, and RAG 2.0 Optimization Core](/docs/capabilities/rag/local-persistent-stores-and-profiles) (`RagPipelineProfile`, `SyntheticQaGenerator`, `FailureAttributionClassifier`, `RagExperimentRunner`, and `KnowledgeDistiller` in practice)
+- [AI4J Studio Knowledge Base (V1 + V2)](/docs/products/coding-agent/knowledge-base) (two-tier AI Auto-Tuning and governed session distillation built on this flywheel)
 - [Hybrid Retrieval](/docs/capabilities/rag/hybrid-retrieval)
 - [Rerank](/docs/capabilities/rag/rerank)
 - [Citations and Trace](/docs/capabilities/rag/citations-and-trace)

@@ -141,3 +141,9 @@ export default function register(ctx) {
 ```
 
 官方内置的 `workspace-metrics-widget` 市场插件即同时携带 TUI TSX Slot、Desktop `ui/gui-plugin.js` 与 `settingsSchema`，一键安装即可体验热插拔效果；在 **Creator 模式**下，也可以直接让 AI 通过 `plugin_create_and_load` 同时生成 Java 工具、TUI 插槽与 GUI 插槽。
+
+---
+
+## 7. 相关功能
+
+- [AI4J Studio 知识库（V1 + V2）](/docs/products/coding-agent/knowledge-base) — Desktop 三栏知识库工作台、Pipeline X-Ray 透视、`#dataset` 会话挂载、`[S1]` 右侧 Dock 溯源跳转、V2 AI Auto-Tune 滑出抽屉、会话级知识蒸馏弹窗与只读 MCP 接入配置。
