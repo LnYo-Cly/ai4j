@@ -16,7 +16,6 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -24,8 +23,8 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Thread-safe, multi-tenant in-memory {@link LexicalIndexStore} with dynamic BM25 scoring,
- * full {@link FilterEvaluator} support, and optional JSONL file persistence.
+ * Thread-safe, multi-tenant in-memory {@link LexicalIndexStore} with dynamic BM25F field-weighted
+ * scoring, full {@link FilterEvaluator} support, and optional JSONL file persistence.
  */
 public class InMemoryLexicalIndexStore implements LexicalIndexStore {
 
@@ -63,13 +62,7 @@ public class InMemoryLexicalIndexStore implements LexicalIndexStore {
             }
             String chunkId = resolveChunkId(chunk);
             RagChunk normalized = copyChunkWithDataset(chunk, chunkId, datasetKey);
-            List<String> tokens = tokenizer.tokenize(normalized.getContent());
-            Map<String, Integer> tf = new HashMap<String, Integer>();
-            for (String token : tokens) {
-                Integer current = tf.get(token);
-                tf.put(token, current == null ? 1 : current + 1);
-            }
-            store.put(chunkId, new IndexedChunk(normalized, tf, tokens.size()));
+            store.put(chunkId, new IndexedChunk(normalized, Bm25FieldSupport.indexChunk(normalized, tokenizer)));
             count++;
         }
         return count;
@@ -145,20 +138,13 @@ public class InMemoryLexicalIndexStore implements LexicalIndexStore {
         if (snapshot.isEmpty()) {
             return Collections.emptyList();
         }
-        int corpusSize = snapshot.size();
-        Map<String, Integer> documentFrequencies = new HashMap<String, Integer>();
-        long totalTokens = 0L;
+        List<Bm25FieldSupport.FieldDocument> fieldDocs = new ArrayList<Bm25FieldSupport.FieldDocument>(snapshot.size());
         for (IndexedChunk indexed : snapshot) {
-            if (indexed == null) {
-                continue;
-            }
-            totalTokens += indexed.tokenCount;
-            for (String term : indexed.termFrequencies.keySet()) {
-                Integer df = documentFrequencies.get(term);
-                documentFrequencies.put(term, df == null ? 1 : df + 1);
+            if (indexed != null && indexed.fields != null) {
+                fieldDocs.add(indexed.fields);
             }
         }
-        double averageDocLength = totalTokens == 0L ? 0.0d : (double) totalTokens / (double) corpusSize;
+        Bm25FieldSupport.CorpusStats stats = Bm25FieldSupport.buildCorpusStats(fieldDocs);
         Float minScore = query.getMinScore();
         String datasetKey = normalizeDataset(query.getDataset());
 
@@ -171,7 +157,7 @@ public class InMemoryLexicalIndexStore implements LexicalIndexStore {
             if (!FilterEvaluator.matches(metadata, query.getFilterExpression(), query.getFilter())) {
                 continue;
             }
-            double score = scoreDocument(indexed, queryTerms, documentFrequencies, corpusSize, averageDocLength);
+            double score = Bm25FieldSupport.score(indexed.fields, queryTerms, stats, k1, b);
             if (score <= 0.0d) {
                 continue;
             }
@@ -283,29 +269,6 @@ public class InMemoryLexicalIndexStore implements LexicalIndexStore {
         return store;
     }
 
-    private double scoreDocument(IndexedChunk indexed,
-                                 List<String> queryTerms,
-                                 Map<String, Integer> documentFrequencies,
-                                 int corpusSize,
-                                 double averageDocLength) {
-        if (indexed.termFrequencies.isEmpty()) {
-            return 0.0d;
-        }
-        double score = 0.0d;
-        for (String term : queryTerms) {
-            Integer tf = indexed.termFrequencies.get(term);
-            Integer df = documentFrequencies.get(term);
-            if (tf == null || tf <= 0 || df == null || df <= 0) {
-                continue;
-            }
-            double idf = Math.log(1.0d + (corpusSize - df + 0.5d) / (df + 0.5d));
-            double numerator = tf * (k1 + 1.0d);
-            double denominator = tf + k1 * (1.0d - b + b * indexed.tokenCount / Math.max(1.0d, averageDocLength));
-            score += idf * (numerator / denominator);
-        }
-        return score;
-    }
-
     private ConcurrentHashMap<String, IndexedChunk> datasetMap(String datasetKey) {
         ConcurrentHashMap<String, IndexedChunk> map = datasets.get(datasetKey);
         if (map == null) {
@@ -352,13 +315,11 @@ public class InMemoryLexicalIndexStore implements LexicalIndexStore {
 
     private static final class IndexedChunk {
         private final RagChunk chunk;
-        private final Map<String, Integer> termFrequencies;
-        private final int tokenCount;
+        private final Bm25FieldSupport.FieldDocument fields;
 
-        private IndexedChunk(RagChunk chunk, Map<String, Integer> termFrequencies, int tokenCount) {
+        private IndexedChunk(RagChunk chunk, Bm25FieldSupport.FieldDocument fields) {
             this.chunk = chunk;
-            this.termFrequencies = termFrequencies;
-            this.tokenCount = tokenCount;
+            this.fields = fields;
         }
     }
 }

@@ -18,7 +18,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -27,10 +26,10 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 /**
- * Zero-dependency, pure Java 8 local file-backed {@link LexicalIndexStore} with persisted BM25
- * scoring, CJK + Latin tokenization (via {@link DefaultTextTokenizer}), dataset isolation,
- * fail-closed {@link FilterEvaluator} filtering on search and delete, atomic file persistence,
- * and shadow dataset replacement.
+ * Zero-dependency, pure Java 8 local file-backed {@link LexicalIndexStore} with persisted BM25F
+ * field-weighted scoring, CJK + camelCase/snake_case tokenization (via {@link DefaultTextTokenizer}),
+ * dataset isolation, fail-closed {@link FilterEvaluator} filtering on search and delete, atomic
+ * file persistence, and shadow dataset replacement.
  *
  * <p>Can operate standalone via {@link Bm25Retriever#fromStore(LexicalIndexStore)} without any
  * embedding model configured.</p>
@@ -280,20 +279,13 @@ public class LocalFileLexicalIndexStore implements LexicalIndexStore {
         }
 
         List<IndexedChunk> snapshot = new ArrayList<IndexedChunk>(state.chunks.values());
-        int corpusSize = snapshot.size();
-        Map<String, Integer> documentFrequencies = new HashMap<String, Integer>();
-        long totalTokens = 0L;
+        List<Bm25FieldSupport.FieldDocument> fieldDocs = new ArrayList<Bm25FieldSupport.FieldDocument>(snapshot.size());
         for (IndexedChunk indexed : snapshot) {
-            if (indexed == null) {
-                continue;
-            }
-            totalTokens += indexed.tokenCount;
-            for (String term : indexed.termFrequencies.keySet()) {
-                Integer df = documentFrequencies.get(term);
-                documentFrequencies.put(term, df == null ? Integer.valueOf(1) : Integer.valueOf(df.intValue() + 1));
+            if (indexed != null && indexed.fields != null) {
+                fieldDocs.add(indexed.fields);
             }
         }
-        double averageDocLength = totalTokens == 0L ? 0.0d : (double) totalTokens / (double) corpusSize;
+        Bm25FieldSupport.CorpusStats stats = Bm25FieldSupport.buildCorpusStats(fieldDocs);
         Float minScore = query.getMinScore();
 
         List<RagHit> hits = new ArrayList<RagHit>();
@@ -305,7 +297,7 @@ public class LocalFileLexicalIndexStore implements LexicalIndexStore {
             if (!compiledFilter.matchesForSearch(metadata)) {
                 continue;
             }
-            double score = scoreDocument(indexed, queryTerms, documentFrequencies, corpusSize, averageDocLength);
+            double score = Bm25FieldSupport.score(indexed.fields, queryTerms, stats, k1, b);
             if (score <= 0.0d) {
                 continue;
             }
@@ -576,37 +568,7 @@ public class LocalFileLexicalIndexStore implements LexicalIndexStore {
     }
 
     private IndexedChunk indexChunk(RagChunk chunk) {
-        List<String> tokens = tokenizer.tokenize(chunk.getContent());
-        Map<String, Integer> tf = new HashMap<String, Integer>();
-        for (String token : tokens) {
-            Integer current = tf.get(token);
-            tf.put(token, current == null ? Integer.valueOf(1) : Integer.valueOf(current.intValue() + 1));
-        }
-        return new IndexedChunk(chunk, tf, tokens.size());
-    }
-
-    private double scoreDocument(IndexedChunk indexed,
-                                 List<String> queryTerms,
-                                 Map<String, Integer> documentFrequencies,
-                                 int corpusSize,
-                                 double averageDocLength) {
-        if (indexed.termFrequencies.isEmpty()) {
-            return 0.0d;
-        }
-        double score = 0.0d;
-        for (String term : queryTerms) {
-            Integer tf = indexed.termFrequencies.get(term);
-            Integer df = documentFrequencies.get(term);
-            if (tf == null || tf.intValue() <= 0 || df == null || df.intValue() <= 0) {
-                continue;
-            }
-            double idf = Math.log(1.0d + (corpusSize - df.intValue() + 0.5d) / (df.intValue() + 0.5d));
-            double numerator = tf.intValue() * (k1 + 1.0d);
-            double denominator = tf.intValue()
-                    + k1 * (1.0d - b + b * indexed.tokenCount / Math.max(1.0d, averageDocLength));
-            score += idf * (numerator / denominator);
-        }
-        return score;
+        return new IndexedChunk(chunk, Bm25FieldSupport.indexChunk(chunk, tokenizer));
     }
 
     private Path datasetFile(String datasetKey) {
@@ -665,13 +627,11 @@ public class LocalFileLexicalIndexStore implements LexicalIndexStore {
 
     private static final class IndexedChunk {
         private final RagChunk chunk;
-        private final Map<String, Integer> termFrequencies;
-        private final int tokenCount;
+        private final Bm25FieldSupport.FieldDocument fields;
 
-        private IndexedChunk(RagChunk chunk, Map<String, Integer> termFrequencies, int tokenCount) {
+        private IndexedChunk(RagChunk chunk, Bm25FieldSupport.FieldDocument fields) {
             this.chunk = chunk;
-            this.termFrequencies = termFrequencies;
-            this.tokenCount = tokenCount;
+            this.fields = fields;
         }
     }
 }
