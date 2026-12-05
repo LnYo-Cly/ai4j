@@ -1,4 +1,5 @@
 import { centerZh } from "./viewsCenter"
+import { decisionsZh } from "./viewsDecisions"
 import { dockTrajectoryZh } from "./viewsDockTrajectory"
 import { pluginsStatsZh } from "./viewsPluginsStats"
 import { settingsModelsZh } from "./viewsSettingsModels"
@@ -850,10 +851,9 @@ export const zhCN = {
     twoStepConfirm: "确认执行",
     twoStepCancel: "返回取消",
   },
-  ...centerZh,
-  ...settingsModelsZh,
+  ...centerZh, ...settingsModelsZh,
   ...pluginsStatsZh,
-  ...dockTrajectoryZh, ...workspaceFoldersZh,
+  ...dockTrajectoryZh, ...workspaceFoldersZh, ...decisionsZh,
 } as const
 
 export type TranslationSchema = typeof zhCN
