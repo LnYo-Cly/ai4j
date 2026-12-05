@@ -39,7 +39,13 @@ public enum AuthAction {
 
     // Tenant administration
     MANAGE_TENANT_ROLES(false, false, false, true, false),
-    MANAGE_AUTH_CONFIG(false, false, false, true, false);
+    MANAGE_AUTH_CONFIG(false, false, false, true, false),
+
+    // Watermark knowledge distillation & cold archival (TENANT_ADMIN / WORK_OWNER only)
+    DISTILL_KNOWLEDGE(true, false, false, false, false),
+    ARCHIVE_LEDGER(true, false, false, false, false),
+    RESTORE_ARCHIVE(true, false, false, false, false),
+    READ_ARCHIVES(true, false, false, false, false);
 
     private final boolean highRiskGovernance;
     private final boolean selfReviewSensitive;

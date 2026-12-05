@@ -413,41 +413,34 @@ final class TuiHostTools {
 
     private String executeTodoWrite(AgentToolCall call) {
         ObjectNode args = CliJson.parseObjectOrNull(call == null ? null : call.getArguments());
-        ArrayNode arr = args == null ? null : CliJson.getArray(args, "todos");
-        List<Map<String, Object>> normalized = new ArrayList<Map<String, Object>>();
-        if (arr != null) {
-            for (int i = 0; i < arr.size(); i++) {
-                ObjectNode item = CliJson.getObject(arr, i);
-                if (item == null) {
-                    continue;
+        boolean allowParallel = isParallelWorkActive();
+        SessionTodoSupport.NormalizedTodosResult normalized =
+                SessionTodoSupport.parseAndNormalizeTodos(args, allowParallel);
+        if (callbacks != null) {
+            callbacks.onTodosUpdated(normalized.todos);
+        }
+        return CliJson.toJson(normalized.toToolResultPayload());
+    }
+
+    private boolean isParallelWorkActive() {
+        if (callbacks == null) {
+            return false;
+        }
+        TeamTaskBoardService board = callbacks.teamTaskBoard();
+        if (board != null && board.isEnabled()) {
+            return true;
+        }
+        BackgroundJobManager jobs = callbacks.backgroundJobManager();
+        if (jobs != null) {
+            Object raw = jobs.listJobs();
+            if (raw instanceof Map) {
+                Object running = ((Map<?, ?>) raw).get("running");
+                if (running instanceof Number && ((Number) running).intValue() > 0) {
+                    return true;
                 }
-                String label = CliJson.getString(item, "label");
-                if (label == null || label.trim().isEmpty()) {
-                    label = CliJson.getString(item, "content");
-                }
-                if (label == null || label.trim().isEmpty()) {
-                    continue;
-                }
-                String id = CliJson.getString(item, "id");
-                if (id == null || id.trim().isEmpty()) {
-                    id = String.valueOf(i + 1);
-                }
-                String rawStatus = CliJson.getString(item, "status");
-                String status = normalizeTodoStatus(rawStatus);
-                Map<String, Object> todo = new LinkedHashMap<String, Object>();
-                todo.put("id", id.trim());
-                todo.put("label", label.trim());
-                todo.put("status", status);
-                normalized.add(todo);
             }
         }
-        if (callbacks != null) {
-            callbacks.onTodosUpdated(normalized);
-        }
-        Map<String, Object> out = new LinkedHashMap<String, Object>();
-        out.put("ok", Boolean.TRUE);
-        out.put("count", Integer.valueOf(normalized.size()));
-        return CliJson.toJson(out);
+        return false;
     }
 
     private String executeAskUser(AgentToolCall call) throws Exception {
@@ -956,20 +949,6 @@ final class TuiHostTools {
         throw new IllegalArgumentException("Unsupported image extension: " + fileName + " (supported: png, jpg, jpeg, webp, gif, bmp)");
     }
 
-    private static String normalizeTodoStatus(String raw) {
-        if (raw == null) {
-            return "pending";
-        }
-        String lower = raw.trim().toLowerCase(Locale.ROOT);
-        if ("done".equals(lower) || "completed".equals(lower)) {
-            return "done";
-        }
-        if ("active".equals(lower) || "in_progress".equals(lower) || "running".equals(lower)) {
-            return "active";
-        }
-        return "pending";
-    }
-
     private static String firstNonBlank(String... vals) {
         for (String v : vals) {
             if (v != null && !v.trim().isEmpty()) {
@@ -993,23 +972,7 @@ final class TuiHostTools {
     }
 
     private static Tool buildTodoWriteTool() {
-        Tool.Function.Property todoItemSchema = new Tool.Function.Property();
-        todoItemSchema.setType("object");
-        todoItemSchema.setDescription("Task object with {id: string, label: string, status: 'pending'|'active'|'done'}");
-
-        Tool.Function.Property todosArray = new Tool.Function.Property();
-        todosArray.setType("array");
-        todosArray.setDescription("Ordered list of tasks [{id, label, status: 'pending'|'active'|'done'}] for the current work session");
-        todosArray.setItems(todoItemSchema);
-
-        Map<String, Tool.Function.Property> props = new LinkedHashMap<String, Tool.Function.Property>();
-        props.put("todos", todosArray);
-        return buildTool(
-                TOOL_TODO_WRITE,
-                "Update the live task checklist so the user can track multi-step progress in real time.",
-                props,
-                Collections.singletonList("todos")
-        );
+        return SessionTodoSupport.buildTodoWriteTool();
     }
 
     private static Tool buildAskUserTool() {

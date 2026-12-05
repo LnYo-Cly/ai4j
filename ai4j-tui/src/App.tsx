@@ -4,32 +4,12 @@ import type { KeyEvent, SelectOption } from "@opentui/core"
 import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/solid"
 import { Show, createMemo, createSignal, onCleanup, onMount } from "solid-js"
 import type {
-  ActiveModelMeta,
-  AgentMode,
-  Ai4jBackendClient,
-  BackendEvent,
-  ContextBreakdown,
-  HarnessOverviewPayload,
-  InitializeResult,
-  MarketplaceCatalogItem,
-  McpGatewaySnapshot,
-  MemoryListPayload,
-  PendingQuestionItem,
-  PluginSlashCommandItem,
-  PluginTuiSlotItem,
-  PluginViewItem,
-  PluginsPayload,
-  ProviderConfigSnapshot,
-  ProviderPreset,
-  RewindMode,
-  SaveProviderInput,
-  SessionCheckpointItem,
-  SessionSnapshot,
-  SessionStats,
-  SkillItem,
-  ToolDiffPayload,
-  TrajectoryEntryItem,
-  TrajectoryPayload,
+  ActiveModelMeta, AgentMode, Ai4jBackendClient, BackendEvent, ContextBreakdown,
+  HarnessOverviewPayload, InitializeResult, MarketplaceCatalogItem, McpGatewaySnapshot,
+  MemoryListPayload, PendingQuestionItem, PluginSlashCommandItem, PluginTuiSlotItem,
+  PluginViewItem, PluginsPayload, ProviderConfigSnapshot, ProviderPreset, RewindMode,
+  SaveProviderInput, SessionCheckpointItem, SessionSnapshot, SessionStats, SkillItem,
+  TeamBoardSnapshot, ToolDiffPayload, TrajectoryEntryItem, TrajectoryPayload,
 } from "./client/types.js"
 import { Composer, SLASH_COMMANDS, type SlashCommandDef } from "./components/Composer.js"
 import { DynamicExtensionSlot } from "./components/DynamicExtensionSlot.js"
@@ -47,6 +27,7 @@ import { FALLBACK_PRESETS, ProviderSetupModal } from "./components/ProviderSetup
 import { RewindForkModal, type RewindForkIntent } from "./components/RewindForkModal.js"
 import { SessionPickerModal } from "./components/SessionPickerModal.js"
 import { Sidebar, formatContextTokensCompact } from "./components/Sidebar.js"
+import { TodoDockBar } from "./components/TodoDockBar.js"
 import { ToastOverlay, type ToastLevel, type ToastMessage } from "./components/ToastOverlay.js"
 import { TopBar } from "./components/TopBar.js"
 import { HarnessModal } from "./components/HarnessModal.js"
@@ -240,6 +221,8 @@ export function App(props: AppProps = {}) {
   const [autoCompactThresholdPercent, setAutoCompactThresholdPercent] = createSignal<number | undefined>(undefined)
   const [turns, setTurns] = createSignal<ChatTurn[]>(isDemo() ? INITIAL_TURNS : [])
   const [todos, setTodos] = createSignal<TodoItem[]>(isDemo() ? INITIAL_TODOS : [])
+  const [teamBoard, setTeamBoard] = createSignal<TeamBoardSnapshot | null>(null)
+  const [todoDockOpen, setTodoDockOpen] = createSignal(false)
   const [files, setFiles] = createSignal<ModifiedFile[]>(isDemo() ? INITIAL_FILES : [])
   const [presets, setPresets] = createSignal<ProviderPreset[]>(FALLBACK_PRESETS)
   const [currentConfig, setCurrentConfig] = createSignal<ProviderConfigSnapshot | null>(null)
@@ -534,6 +517,10 @@ export function App(props: AppProps = {}) {
     }
     if (Array.isArray(snap.todos)) {
       setTodos(snap.todos)
+      if (snap.todos.length === 0) setTodoDockOpen(false)
+    }
+    if (snap.teamBoard !== undefined) {
+      setTeamBoard(snap.teamBoard ?? null)
     }
     if (Array.isArray(snap.mcpServers)) {
       setMcpActiveCount(snap.mcpServers.filter((s) => s.connected).length)
@@ -1932,6 +1919,10 @@ export function App(props: AppProps = {}) {
       openPalette("")
       return
     }
+    if ((key.meta || key.option) && key.name === "t") {
+      setTodoDockOpen((v) => !v)
+      return
+    }
     if (key.ctrl && key.name === "t") {
       cycleTheme()
       return
@@ -1983,6 +1974,8 @@ export function App(props: AppProps = {}) {
           recentSessions={recentSessions()}
           sidebarOpen={showSidebar()}
         />
+
+        <TodoDockBar theme={theme()} todos={todos()} teamBoard={teamBoard()} sidebarOpen={showSidebar()} expanded={todoDockOpen()} />
 
         {/* Inline bottom-docked permission prompt, agent question dock, or Composer */}
         <Show
@@ -2061,6 +2054,7 @@ export function App(props: AppProps = {}) {
           autoCompactEnabled={autoCompactEnabled()}
           autoCompactThresholdPercent={autoCompactThresholdPercent()}
           todos={todos()}
+          teamBoard={teamBoard()}
           files={files()}
           diffView={diffView()}
           activeGoalTitle={activeGoalTitle()}

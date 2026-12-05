@@ -197,6 +197,7 @@ public class TuiBridgeService implements Closeable {
     private final Object stateLock = new Object();
     private final Map<String, FileChangeStats> modifiedFiles = new LinkedHashMap<String, FileChangeStats>();
     private final List<Map<String, Object>> activeTodos = new ArrayList<Map<String, Object>>();
+    private final SessionTodoSupport.TurnTodoTracker todoTracker = new SessionTodoSupport.TurnTodoTracker();
     private final List<Map<String, Object>> deliverables = new CopyOnWriteArrayList<Map<String, Object>>();
     private final List<Map<String, Object>> queuedPrompts = new CopyOnWriteArrayList<Map<String, Object>>();
     private final List<String> pendingSteerNotes = new CopyOnWriteArrayList<String>();
@@ -2910,6 +2911,7 @@ public class TuiBridgeService implements Closeable {
             events = sessionManager.listEvents(sessionId, Integer.valueOf(200), null);
             trajectoryLedger.replaySessionEvents(events);
             SessionDeliverableSupport.restoreFromSessionEvents(deliverables, events, sessionId);
+            SessionTodoSupport.restoreAndTrackOnResume(activeTodos, todoTracker, sessionManager, sessionId);
             interruptedTurnSnapshot = scanInterruptedTurnMarker(sessionId);
             computeContextTokensLocked();
         }
@@ -2935,7 +2937,7 @@ public class TuiBridgeService implements Closeable {
                 }
                 closeSessionLocked();
                 modifiedFiles.clear();
-                activeTodos.clear();
+                activeTodos.clear(); todoTracker.reset();
                 undoStack.clear();
                 deliverables.clear();
                 trajectoryLedger.reset();
@@ -3083,6 +3085,7 @@ public class TuiBridgeService implements Closeable {
         for (Map<String, Object> cpEntry : checkpointEntries) {
             emitEvent("trajectory.entry", cpEntry);
         }
+        synchronized (stateLock) { todoTracker.markCarryoverIfNonEmpty(activeTodos); }
         Map<String, Object> snapshot = buildSessionSnapshot();
 
         Map<String, Object> result = new LinkedHashMap<String, Object>();
@@ -3166,6 +3169,7 @@ public class TuiBridgeService implements Closeable {
                                                   String summary) {
         synchronized (stateLock) {
             computeContextTokensLocked();
+            todoTracker.markCarryoverIfNonEmpty(activeTodos);
         }
         List<Map<String, Object>> checkpointEntries = trajectoryLedger.recordCompactCheckpoint(
                 compactionId,
@@ -3345,7 +3349,7 @@ public class TuiBridgeService implements Closeable {
             }
             closeSessionLocked();
             modifiedFiles.clear();
-            activeTodos.clear();
+            activeTodos.clear(); todoTracker.reset();
             undoStack.clear();
             deliverables.clear();
             trajectoryLedger.reset();
@@ -3757,6 +3761,19 @@ public class TuiBridgeService implements Closeable {
                 if (!isBlank(deltas.modelContextPrefix)) {
                     promptBuilder.append(deltas.modelContextPrefix).append("\n");
                 }
+                String todoContextDelta;
+                boolean clearedCompletedTodos;
+                synchronized (stateLock) {
+                    clearedCompletedTodos = SessionTodoSupport.clearCompletedTodosOnNewTurn(activeTodos);
+                    if (clearedCompletedTodos) { todoTracker.markCompletedClearedForPersistence(); }
+                    todoContextDelta = todoTracker.consumeContextDelta(activeTodos, modeForTurn);
+                    todoTracker.beginTurn();
+                }
+                if (clearedCompletedTodos) { emitEvent("session.status", buildSessionSnapshot()); }
+                if (!isBlank(todoContextDelta)) {
+                    emitEvent("trajectory.entry", trajectoryLedger.recordContextEvent("Todo-state", todoContextDelta, Collections.<String, Object>singletonMap("mode", modeForTurn)));
+                    promptBuilder.append("<context source=\"Todo-state\">\n").append(todoContextDelta).append("\n</context>\n");
+                }
                 List<String> bgNotices = backgroundJobManager.drainCompletionNotices();
                 if (!bgNotices.isEmpty()) {
                     promptBuilder.append("<background_job_updates>\n");
@@ -3867,6 +3884,7 @@ public class TuiBridgeService implements Closeable {
             @Override
             public void onTurnStarted(ManagedCodingSession s, String turnId, String input) {
                 activeTurnId = turnId;
+                if (todoTracker.consumeCompletedClearedForPersistence()) { SessionTodoSupport.persistTodosSnapshot(manager, s, turnId, Collections.<Map<String, Object>>emptyList(), "new_turn_clear_completed"); }
                 currentTurnUndo = new UndoTurnSnapshot(turnId);
                 trajectoryLedger.bindTurnIdForTurnNumber(turnNum, turnId);
                 long now = System.currentTimeMillis();
@@ -3987,6 +4005,7 @@ public class TuiBridgeService implements Closeable {
                 String callId = call == null ? UUID.randomUUID().toString() : firstNonBlank(call.getCallId(), UUID.randomUUID().toString());
                 toolStartTimes.put(callId, Long.valueOf(System.currentTimeMillis()));
                 String toolName = call == null ? "tool" : firstNonBlank(call.getName(), "tool");
+                todoTracker.recordToolCall(toolName);
                 String args = call == null ? null : call.getArguments();
                 captureUndoSnapshotBeforeTool(toolName, args);
                 int steps = activeTurnStepCount.incrementAndGet();
@@ -4174,9 +4193,11 @@ public class TuiBridgeService implements Closeable {
             }
             UndoTurnSnapshot completedUndo = currentTurnUndo;
             currentTurnUndo = null;
+            String finishedTurnId = activeTurnId;
             activeTurnId = null;
             activeTurnImageParts = Collections.emptyList();
             earlyFinishedCallIds.clear();
+            List<Map<String, Object>> frozenTodosToPersist = null;
             synchronized (stateLock) {
                 if (completedUndo != null && !completedUndo.backups.isEmpty()) {
                     undoStack.add(completedUndo);
@@ -4186,7 +4207,9 @@ public class TuiBridgeService implements Closeable {
                 }
                 this.busy = false;
                 this.activePromptControl = null;
+                if (todoTracker.finishTurn(control.isCancelled() || errorEmitted.get() || turnFailure != null, activeTodos)) { frozenTodosToPersist = SessionTodoSupport.copyTodos(activeTodos); }
             }
+            if (frozenTodosToPersist != null) { SessionTodoSupport.persistTodosSnapshot(manager, session, finishedTurnId, frozenTodosToPersist, "interrupt_freeze"); }
             cancelPendingApprovals("turn_ended");
             cancelPendingQuestions("");
             flushPendingTurnCompleted(pendingTurnCompletedData, pendingAssistantRecord, promptResult, turnNum, opts);
@@ -4726,6 +4749,7 @@ public class TuiBridgeService implements Closeable {
                 modifiedFiles.remove(f);
             }
             SessionDeliverableSupport.pruneForRemainingTurnIds(deliverables, trajectoryLedger.snapshotEntries());
+            SessionTodoSupport.syncTodosAfterCheckpointTransition(activeTodos, todoTracker, manager, sid, res, trajectoryLedger.snapshotEntries());
             computeContextTokensLocked();
         }
         a2uiBridge.archiveActiveSurfaces("session_rewound");
@@ -4754,6 +4778,7 @@ public class TuiBridgeService implements Closeable {
         }
         Map<String, Object> res = turnCheckpointService.redo(sid, managed, manager, trajectoryLedger);
         synchronized (stateLock) {
+            SessionTodoSupport.syncTodosAfterCheckpointTransition(activeTodos, todoTracker, manager, sid, res, trajectoryLedger.snapshotEntries());
             computeContextTokensLocked();
         }
         Map<String, Object> snapshot = buildSessionSnapshot();
@@ -5771,12 +5796,13 @@ public class TuiBridgeService implements Closeable {
         TuiHostTools hostTools = new TuiHostTools(workspacePath, pluginManager, new TuiHostTools.HostCallbacks() {
                 @Override
                 public void onTodosUpdated(List<Map<String, Object>> todos) {
+                    CodingSessionManager mgr; ManagedCodingSession sess; String tid;
                     synchronized (stateLock) {
                         activeTodos.clear();
-                        if (todos != null) {
-                            activeTodos.addAll(todos);
-                        }
+                        if (todos != null) { activeTodos.addAll(todos); }
+                        mgr = sessionManager; sess = activeSession; tid = activeTurnId;
                     }
+                    SessionTodoSupport.persistTodosSnapshot(mgr, sess, tid, todos, TuiHostTools.TOOL_TODO_WRITE);
                     emitEvent("session.status", buildSessionSnapshot());
                 }
 
@@ -6756,7 +6782,9 @@ public class TuiBridgeService implements Closeable {
         Map<String, Object> diffMap = null;
         String summary;
 
-        if ("apply_patch".equals(normalizedTool) || "edit".equals(normalizedTool) || "write".equals(normalizedTool)) {
+        if (TuiHostTools.TOOL_TODO_WRITE.equals(normalizedTool)) {
+            summary = SessionTodoSupport.summarizeTodoOutput(args, output, failed);
+        } else if ("apply_patch".equals(normalizedTool) || "edit".equals(normalizedTool) || "write".equals(normalizedTool)) {
             List<String> patchLines = outObj == null
                     ? Collections.<String>emptyList()
                     : PatchSummaryFormatter.summarizePatchResult(outObj, 3);
@@ -7042,6 +7070,7 @@ public class TuiBridgeService implements Closeable {
     }
 
     private String extractToolTarget(String toolName, String args) {
+        if (TuiHostTools.TOOL_TODO_WRITE.equalsIgnoreCase(toolName)) { return SessionTodoSupport.summarizeTodoArgs(args); }
         ObjectNode obj = CliJson.parseObjectOrNull(args);
         if (obj == null) {
             return firstLineClip(args, 64);

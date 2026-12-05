@@ -2,6 +2,7 @@ import type { SyntaxStyle } from "@opentui/core"
 import { useTerminalDimensions } from "@opentui/solid"
 import { For, Show } from "solid-js"
 import type { ChatTurn, ToolCallItem } from "../data/demoSession.js"
+import { clipTodoText, computeTodoSummary, isTodoToolVerb, parseTodoToolItems } from "../lib/todoHelpers.js"
 import type { ResolvedTheme } from "../theme/themes.js"
 import { BrandMark } from "./BrandMark.js"
 import { Spinner } from "./Spinner.js"
@@ -66,8 +67,68 @@ function ToolCallBlock(props: {
         ? props.theme.toolSuccessBg
         : props.theme.backgroundPanel
   const hasDetails = () => Boolean(props.tool.arguments || props.tool.rawOutput)
+  const todoItems = () =>
+    isTodoToolVerb(props.tool.verb) ? parseTodoToolItems(props.tool.arguments, props.tool.rawOutput) : null
 
   return (
+    <Show
+      when={!isTodoToolVerb(props.tool.verb)}
+      fallback={(() => {
+        const items = () => todoItems() ?? []
+        const summary = () => computeTodoSummary(items())
+        const headline = () =>
+          items().length > 0
+            ? summary().allDone
+              ? `${summary().total}/${summary().total} 已完成`
+              : `${summary().done}/${summary().total} · ${clipTodoText(summary().focusText, 52)}`
+            : props.tool.target || props.tool.summary || "任务清单"
+        return (
+          <box flexDirection="column" width="100%" paddingLeft={1} gap={0}>
+            <box flexDirection="row" justifyContent="space-between" width="100%">
+              <box flexDirection="row" gap={1}>
+                <Show
+                  when={props.tool.status === "running"}
+                  fallback={
+                    <text fg={summary().allDone ? props.theme.success : iconColor()}>
+                      {summary().allDone ? "✓" : "●"}
+                    </text>
+                  }
+                >
+                  <Spinner fg={props.theme.primary} />
+                </Show>
+                <text fg={props.theme.textMuted}>
+                  <b>Todo</b>
+                </text>
+                <text fg={props.theme.textDim}>·</text>
+                <text fg={props.theme.textMuted}>{headline()}</text>
+              </box>
+              <Show when={items().length > 0}>
+                <text fg={props.theme.textDim}>
+                  {props.expanded ? "[ctrl+o collapse]" : "[ctrl+o checklist]"}
+                </text>
+              </Show>
+            </box>
+            <Show when={props.expanded && items().length > 0}>
+              <box flexDirection="column" paddingLeft={2} gap={0}>
+                <For each={items()}>
+                  {(it, idx) => (
+                    <box flexDirection="row" gap={1}>
+                      <text fg={props.theme.textDim}>{idx() === 0 ? "⎿" : " "}</text>
+                      <text fg={it.status === "done" ? props.theme.success : it.status === "active" ? props.theme.primary : props.theme.textDim}>
+                        {it.status === "done" ? "✓" : it.status === "active" ? "▸" : "☐"}
+                      </text>
+                      <text fg={it.status === "done" ? props.theme.textDim : it.status === "active" ? props.theme.text : props.theme.textMuted}>
+                        {it.status === "active" && it.activeForm ? it.activeForm : it.label}
+                      </text>
+                    </box>
+                  )}
+                </For>
+              </box>
+            </Show>
+          </box>
+        )
+      })()}
+    >
     <box
       flexDirection="column"
       width="100%"
@@ -184,6 +245,7 @@ function ToolCallBlock(props: {
         )}
       </Show>
     </box>
+    </Show>
   )
 }
 
