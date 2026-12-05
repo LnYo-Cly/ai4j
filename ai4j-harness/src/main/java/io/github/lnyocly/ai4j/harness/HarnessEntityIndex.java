@@ -1,6 +1,8 @@
 package io.github.lnyocly.ai4j.harness;
 
 import io.github.lnyocly.ai4j.agent.session.AgentSessionSnapshot;
+import io.github.lnyocly.ai4j.harness.decisions.DecisionsProviderRecord;
+import io.github.lnyocly.ai4j.harness.decisions.DecisionsSettingsRecord;
 import io.github.lnyocly.ai4j.harness.fleet.OrphanHandoffExport;
 
 import java.util.LinkedHashMap;
@@ -42,6 +44,8 @@ final class HarnessEntityIndex {
     static final String TYPE_ORPHAN_EXPORT = "ORPHAN_EXPORT";
     static final String TYPE_TOOL_INVOCATION = "TOOL_INVOCATION";
     static final String TYPE_RULE = "RULE";
+    static final String TYPE_DECISIONS_PROVIDER = "DECISIONS_PROVIDER";
+    static final String TYPE_DECISIONS_SETTINGS = "DECISIONS_SETTINGS";
     static final String TYPE_SESSION = "SESSION";
     static final String TYPE_IDEMPOTENCY = "IDEMPOTENCY";
 
@@ -245,6 +249,20 @@ final class HarnessEntityIndex {
                 Math.max(r.getPromotedAtEpochMs(), r.getRevokedAtEpochMs()), r);
     }
 
+    static HarnessEntityRecord fromDecisionsProvider(String tenantId, String harnessId, DecisionsProviderRecord r) {
+        return record(tenantId, harnessId, TYPE_DECISIONS_PROVIDER, r.getProviderId(), 1L,
+                null, null, null, r.getVendor() == null ? null : r.getVendor().getCode(),
+                r.isEnabled() ? "ENABLED" : "DISABLED",
+                Math.max(r.getCreatedAtEpochMs(), r.getUpdatedAtEpochMs()), r);
+    }
+
+    static HarnessEntityRecord fromDecisionsSettings(String tenantId, String harnessId, DecisionsSettingsRecord r) {
+        String mode = r.getProposalGatePolicy() == null || r.getProposalGatePolicy().getMode() == null
+                ? "OFF" : r.getProposalGatePolicy().getMode().name();
+        return record(tenantId, harnessId, TYPE_DECISIONS_SETTINGS, DecisionsSettingsRecord.SINGLETON_ENTITY_ID, 1L,
+                null, null, null, r.getDefaultProviderId(), mode, r.getUpdatedAtEpochMs(), r);
+    }
+
     static HarnessEntityRecord fromSession(String tenantId, String harnessId, String sessionId, AgentSessionSnapshot r) {
         long updatedAt = r.getMetadata() == null ? 0L : r.getMetadata().getUpdatedAtEpochMs();
         return record(tenantId, harnessId, TYPE_SESSION, sessionId, 1L,
@@ -422,6 +440,12 @@ final class HarnessEntityIndex {
         for (HarnessRule r : state.getLearnedRules().values()) {
             if (r != null && r.getRuleId() != null) put(result, fromRule(tenantId, harnessId, r));
         }
+        for (DecisionsProviderRecord r : state.getDecisionsProviders().values()) {
+            if (r != null && r.getProviderId() != null) put(result, fromDecisionsProvider(tenantId, harnessId, r));
+        }
+        if (state.getDecisionsSettings() != null) {
+            put(result, fromDecisionsSettings(tenantId, harnessId, state.getDecisionsSettings()));
+        }
         for (Map.Entry<String, AgentSessionSnapshot> entry : state.getSessions().entrySet()) {
             if (entry.getKey() != null && entry.getValue() != null) {
                 put(result, fromSession(tenantId, harnessId, entry.getKey(), entry.getValue()));
@@ -502,6 +526,8 @@ final class HarnessEntityIndex {
         if (TYPE_ORPHAN_EXPORT.equals(entityType)) return HarnessSupport.trimToNull(asString(map.get("previousNodeId")));
         if (TYPE_TOOL_INVOCATION.equals(entityType)) return HarnessSupport.trimToNull(asString(map.get("waitId")));
         if (TYPE_RULE.equals(entityType)) return HarnessSupport.trimToNull(asString(map.get("decisionId")));
+        if (TYPE_DECISIONS_PROVIDER.equals(entityType)) return HarnessSupport.trimToNull(asString(map.get("vendor")));
+        if (TYPE_DECISIONS_SETTINGS.equals(entityType)) return HarnessSupport.trimToNull(asString(map.get("defaultProviderId")));
         if (TYPE_SESSION.equals(entityType)) return HarnessSupport.trimToNull(asString(map.get("runId")));
         if (TYPE_IDEMPOTENCY.equals(entityType)) return HarnessSupport.trimToNull(asString(map.get("targetId")));
         return null;
