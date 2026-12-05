@@ -66,12 +66,17 @@ jobs:
               "ai4j-plugin-redis",
               "ai4j-testing",
               "ai4j-harness",
+              "ai4j-plugin-auth-local",
+              "ai4j-plugin-auth-satoken",
+              "ai4j-plugin-auth-oidc",
+              "ai4j-plugin-auth-directory",
               "ai4j-ambient",
               "ai4j-plugin-channel",
               "ai4j-coding",
               "ai4j-cli",
               "ai4j-web",
               "ai4j-spring-boot-starter",
+              "ai4j-harness-hub",
               "ai4j-flowgram-spring-boot-starter",
               "ai4j-flowgram-demo",
               "ai4j-bom",
@@ -81,13 +86,13 @@ jobs:
               ("core", ["ai4j-extension-api", "ai4j-a2ui", "ai4j-plugin-ask-user", "ai4j"]),
               ("capabilities", ["ai4j-mcp", "ai4j-rag", "ai4j-document-tika", "ai4j-sandbox", "ai4j-a2a"]),
               ("agent-plugins", ["ai4j-agent", "ai4j-plugin-colab", "ai4j-plugin-codeact", "ai4j-plugin-sandbox-docker", "ai4j-plugin-redis", "ai4j-testing"]),
-              ("harness-ambient-channel", ["ai4j-harness", "ai4j-ambient", "ai4j-plugin-channel"]),
-              ("shells-starters", ["ai4j-coding", "ai4j-cli", "ai4j-web", "ai4j-spring-boot-starter", "ai4j-flowgram-spring-boot-starter", "ai4j-flowgram-demo", "ai4j-bom"]),
+              ("harness-ambient-channel", ["ai4j-harness", "ai4j-plugin-auth-local", "ai4j-plugin-auth-satoken", "ai4j-plugin-auth-oidc", "ai4j-plugin-auth-directory", "ai4j-ambient", "ai4j-plugin-channel"]),
+              ("shells-starters", ["ai4j-coding", "ai4j-cli", "ai4j-web", "ai4j-spring-boot-starter", "ai4j-harness-hub", "ai4j-flowgram-spring-boot-starter", "ai4j-flowgram-demo", "ai4j-bom"]),
           ]
 
           # Direct reverse-dependency edges (module -> modules that depend on it)
           DOWNSTREAM = {
-              "ai4j-extension-api": ["ai4j-a2ui", "ai4j-plugin-ask-user", "ai4j-agent", "ai4j-coding", "ai4j-cli", "ai4j-spring-boot-starter"],
+              "ai4j-extension-api": ["ai4j-a2ui", "ai4j-plugin-ask-user", "ai4j-agent", "ai4j-coding", "ai4j-cli", "ai4j-spring-boot-starter", "ai4j-plugin-auth-local", "ai4j-plugin-auth-satoken", "ai4j-plugin-auth-oidc", "ai4j-plugin-auth-directory"],
               "ai4j-a2ui": ["ai4j-plugin-ask-user", "ai4j-a2a", "ai4j-web", "ai4j-cli", "ai4j-spring-boot-starter"],
               "ai4j-plugin-ask-user": ["ai4j-cli"],
               "ai4j": [m for m in ALL_MODULES if m not in ("ai4j-extension-api", "ai4j-a2ui", "ai4j-plugin-ask-user", "ai4j", "ai4j-bom")],
@@ -95,16 +100,21 @@ jobs:
               "ai4j-rag": ["ai4j-document-tika", "ai4j-agent", "ai4j-cli", "ai4j-spring-boot-starter", "ai4j-flowgram-spring-boot-starter"],
               "ai4j-sandbox": ["ai4j-agent", "ai4j-plugin-codeact", "ai4j-plugin-sandbox-docker", "ai4j-coding", "ai4j-cli"],
               "ai4j-agent": ["ai4j-a2a", "ai4j-plugin-colab", "ai4j-plugin-codeact", "ai4j-plugin-sandbox-docker", "ai4j-plugin-redis", "ai4j-testing", "ai4j-harness", "ai4j-ambient", "ai4j-plugin-channel", "ai4j-coding", "ai4j-cli", "ai4j-web", "ai4j-spring-boot-starter", "ai4j-flowgram-spring-boot-starter"],
-              "ai4j-a2a": ["ai4j-cli"],
-              "ai4j-harness": ["ai4j-ambient", "ai4j-cli", "ai4j-web", "ai4j-spring-boot-starter"],
+              "ai4j-a2a": ["ai4j-cli", "ai4j-harness-hub"],
+              "ai4j-plugin-redis": ["ai4j-harness-hub"],
+              "ai4j-harness": ["ai4j-plugin-auth-local", "ai4j-plugin-auth-satoken", "ai4j-plugin-auth-oidc", "ai4j-plugin-auth-directory", "ai4j-ambient", "ai4j-cli", "ai4j-web", "ai4j-spring-boot-starter", "ai4j-harness-hub"],
+              "ai4j-plugin-auth-local": ["ai4j-harness-hub"],
+              "ai4j-plugin-auth-satoken": ["ai4j-harness-hub"],
+              "ai4j-plugin-auth-oidc": ["ai4j-harness-hub"],
+              "ai4j-plugin-auth-directory": ["ai4j-harness-hub"],
               "ai4j-ambient": ["ai4j-cli"],
               "ai4j-plugin-channel": ["ai4j-cli"],
               "ai4j-coding": ["ai4j-cli"],
-              "ai4j-spring-boot-starter": ["ai4j-flowgram-spring-boot-starter", "ai4j-flowgram-demo"],
+              "ai4j-spring-boot-starter": ["ai4j-harness-hub", "ai4j-flowgram-spring-boot-starter", "ai4j-flowgram-demo"],
               "ai4j-flowgram-spring-boot-starter": ["ai4j-flowgram-demo"],
           }
 
-          NO_JDK21 = {"ai4j-spring-boot-starter", "ai4j-flowgram-spring-boot-starter", "ai4j-flowgram-demo", "ai4j-extension-api", "ai4j-plugin-ask-user"}
+          NO_JDK21 = {"ai4j-spring-boot-starter", "ai4j-harness-hub", "ai4j-flowgram-spring-boot-starter", "ai4j-flowgram-demo", "ai4j-extension-api", "ai4j-plugin-ask-user"}
           NO_CROSS_JDK = {"ai4j-bom", "ai4j-document-tika"}
 
           event = os.environ["EVENT_NAME"]
@@ -163,7 +173,7 @@ jobs:
                       cross_jdk_include.append({"module": m, "jdk": "21"})
 
           run_check_size = full or ("ai4j" in directly_changed)
-          run_starter_compat = full or ("ai4j-spring-boot-starter" in affected)
+          run_starter_compat = full or ("ai4j-spring-boot-starter" in affected) or ("ai4j-harness-hub" in affected)
 
           print(f"Affected modules ({len(ordered_affected)}): {ordered_affected}")
           print(f"Quality shards ({len(quality_include)}): {[s['shard'] for s in quality_include]}")
@@ -371,10 +381,10 @@ jobs:
           java-version: '17'
           cache: maven
 
-      - name: Install upstream modules for starter compatibility test
+      - name: Install upstream modules for starter and hub compatibility test
         run: >
           mvn -B -ntp -T 1C
-          -pl ai4j-spring-boot-starter -am
+          -pl ai4j-spring-boot-starter,ai4j-harness-hub -am
           -DskipTests
           "-Droot.publish.skip=false"
           "-Dspotbugs.skip=true"
@@ -384,8 +394,8 @@ jobs:
           "-Dai4j.cli.assembly.skip=true"
           install
 
-      - name: Verify ai4j-spring-boot-starter on Spring Boot ${{ matrix.profile }}
-        run: mvn -B -ntp -pl ai4j-spring-boot-starter -P${{ matrix.profile }} "-DskipTests=false" clean test
+      - name: Verify ai4j-spring-boot-starter and ai4j-harness-hub on Spring Boot ${{ matrix.profile }}
+        run: mvn -B -ntp -pl ai4j-spring-boot-starter,ai4j-harness-hub -P${{ matrix.profile }} "-DskipTests=false" clean test
 
   java-regression:
     name: java-regression

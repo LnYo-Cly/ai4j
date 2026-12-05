@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI4J Harness Hub</title>
+  <style>
+    body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #0f172a; color: #e2e8f0; display: grid; place-items: center; min-height: 100vh; }
+    main { max-width: 680px; padding: 32px; background: #1e293b; border: 1px solid #334155; border-radius: 12px; }
+    h1 { margin-top: 0; font-size: 1.75rem; color: #f8fafc; }
+    p { line-height: 1.6; color: #cbd5e1; }
+    code { background: #0f172a; padding: 2px 6px; border-radius: 4px; color: #38bdf8; }
+    ul { padding-left: 20px; color: #cbd5e1; }
+    li { margin: 8px 0; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>AI4J Harness Hub</h1>
+    <p>Standalone pure-center control plane for <code>ai4j-harness</code> is running.</p>
+    <p>To serve the compiled <code>ai4j-desktop/dist</code> Studio Web GUI, run the official Docker image or pass <code>--ai4j.harness.hub.ui.static-dir=/path/to/ai4j-desktop/dist</code>.</p>
+    <ul>
+      <li>Readiness probe: <code>GET /actuator/health/readiness</code></li>
+      <li>Auth discovery: <code>GET /api/auth/methods</code></li>
+      <li>Prometheus metrics: <code>GET /actuator/prometheus</code></li>
+    </ul>
+  </main>
+</body>
+</html>

@@ -115,6 +115,7 @@
         <module>ai4j-cli</module>
         <module>ai4j-web</module>
         <module>ai4j-spring-boot-starter</module>
+        <module>ai4j-harness-hub</module>
         <module>ai4j-flowgram-spring-boot-starter</module>
         <module>ai4j-flowgram-demo</module>
         <module>ai4j-bom</module>
