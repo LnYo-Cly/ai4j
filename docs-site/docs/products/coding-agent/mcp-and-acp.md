@@ -324,7 +324,8 @@ AI4J 当前的 Coding Agent 里：
 
 ## 15. 推荐阅读
 
-1. [Runtime 架构](/docs/products/coding-agent/runtime-architecture)
-2. [会话、流式与进程](/docs/products/coding-agent/session-runtime)
-3. [Tools 与审批机制](/docs/products/coding-agent/tools-and-approvals)
-4. [Core SDK / MCP](/docs/capabilities/mcp/overview)
+1. [AI4J Studio 知识库（V1 + V2）](/docs/products/coding-agent/knowledge-base)（本地只读 MCP Server `POST /api/knowledge/mcp`、`ai4j-cli kb-mcp` Stdio 桥接，以及外部 ACP `session/new` 自动注入 `mcpServers` 与无缝预检索降级）
+2. [Runtime 架构](/docs/products/coding-agent/runtime-architecture)
+3. [会话、流式与进程](/docs/products/coding-agent/session-runtime)
+4. [Tools 与审批机制](/docs/products/coding-agent/tools-and-approvals)
+5. [Core SDK / MCP](/docs/capabilities/mcp/overview)
