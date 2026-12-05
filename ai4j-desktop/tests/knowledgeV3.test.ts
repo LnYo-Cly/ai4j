@@ -1105,3 +1105,10 @@ test("9. B4 data-loss: KnowledgeDocCanvas keys KnowledgeWikiTab by dataset.id an
   expect(idxBAfterRemount.isCurrent()).toBe(true)
   expect(guard.canSavePage("ds-b", "ds-b")).toBe(true)
 })
+
+test("KnowledgeWikiMirrorModal does not wipe sync result when dataset.wikiMirrorDir refreshes while open", () => {
+  const modalPath = join(import.meta.dir, "..", "src", "components", "knowledge", "KnowledgeWikiMirrorModal.tsx")
+  const source = readFileSync(modalPath, "utf8")
+  expect(source).toContain("}, [open, dataset.id])")
+  expect(source).not.toContain("}, [open, dataset.id, dataset.wikiMirrorDir")
+})

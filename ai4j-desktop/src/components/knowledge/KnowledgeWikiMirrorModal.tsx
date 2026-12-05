@@ -1,5 +1,5 @@
 import { CheckCircle2, FolderSync, Loader2, ShieldCheck } from "lucide-react"
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { KnowledgeApiClient } from "@/api/knowledgeClient"
 import type { KnowledgeV3ApiClient } from "@/api/knowledgeV3Client"
@@ -51,15 +51,23 @@ export function KnowledgeWikiMirrorModal({
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [result, setResult] = useState<WikiMirrorSyncResponse | null>(null)
   const canPickNative = canUseNativeFolderPicker({ isLocalTarget })
+  const latestMirrorDefaultsRef = useRef({
+    wikiMirrorDir: dataset.wikiMirrorDir || "",
+    autoCompileWikiOnSync: Boolean(dataset.autoCompileWikiOnSync),
+  })
+  latestMirrorDefaultsRef.current = {
+    wikiMirrorDir: dataset.wikiMirrorDir || "",
+    autoCompileWikiOnSync: Boolean(dataset.autoCompileWikiOnSync),
+  }
 
   useEffect(() => {
     if (open) {
-      setMirrorDir(dataset.wikiMirrorDir || "")
-      setAutoCompile(Boolean(dataset.autoCompileWikiOnSync))
+      setMirrorDir(latestMirrorDefaultsRef.current.wikiMirrorDir)
+      setAutoCompile(latestMirrorDefaultsRef.current.autoCompileWikiOnSync)
       setErrorMsg(null)
       setResult(null)
     }
-  }, [open, dataset.id, dataset.wikiMirrorDir, dataset.autoCompileWikiOnSync])
+  }, [open, dataset.id])
 
   const handleBrowse = async () => {
     try {
