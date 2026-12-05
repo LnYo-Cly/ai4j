@@ -16,11 +16,9 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 
 /**
  * Sentinel-guarded bidirectional Obsidian mirror for a managed Knowledge Wiki.
@@ -109,7 +107,11 @@ public final class ObsidianWikiMirrorService {
         long now = System.currentTimeMillis();
 
         for (Path mdFile : mdFiles) {
-            String fileName = mdFile.getFileName().toString();
+            Path fileNamePath = mdFile.getFileName();
+            if (fileNamePath == null) {
+                continue;
+            }
+            String fileName = fileNamePath.toString();
             if (KnowledgeWikiStore.INDEX_FILE_NAME.equalsIgnoreCase(fileName) || fileName.startsWith(".")) {
                 continue;
             }
@@ -255,7 +257,6 @@ public final class ObsidianWikiMirrorService {
         Files.createDirectories(pagesDir);
 
         List<String> pushed = new ArrayList<String>();
-        Set<String> keepFiles = new LinkedHashSet<String>();
         if (pages != null) {
             for (WikiPage page : pages.values()) {
                 if (page == null || isBlank(page.getSlug())) {
@@ -269,7 +270,6 @@ public final class ObsidianWikiMirrorService {
                     throw new IllegalArgumentException("Invalid slug for mirror export: " + slug);
                 }
                 KnowledgeWikiStore.writeAtomicUtf8(target, rendered);
-                keepFiles.add(target.getFileName().toString());
                 pushed.add(slug);
             }
         }
@@ -368,5 +368,9 @@ public final class ObsidianWikiMirrorService {
         public transient WikiManifest updatedManifest;
         public transient Map<String, WikiPage> updatedPages;
         public transient String updatedIndexMarkdown;
+
+        public String getDatasetId() {
+            return datasetId;
+        }
     }
 }

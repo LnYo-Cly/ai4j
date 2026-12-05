@@ -96,7 +96,8 @@ public final class KnowledgeWikiStore {
         String cleanSlug = validateSlug(slug);
         Path pagesDir = resolvePagesDir(datasetId);
         Path target = pagesDir.resolve(cleanSlug + ".md").normalize();
-        if (!target.startsWith(pagesDir) || !target.getParent().equals(pagesDir)) {
+        Path parent = target.getParent();
+        if (!target.startsWith(pagesDir) || parent == null || !parent.equals(pagesDir)) {
             throw new IllegalArgumentException("Invalid wiki page slug (path traversal rejected): " + slug);
         }
         return target;
@@ -175,7 +176,11 @@ public final class KnowledgeWikiStore {
             }
             Collections.sort(files);
             for (Path file : files) {
-                String fileName = file.getFileName().toString();
+                Path fileNamePath = file.getFileName();
+                if (fileNamePath == null) {
+                    continue;
+                }
+                String fileName = fileNamePath.toString();
                 String slug = stripMdExtension(fileName);
                 if (isBlank(slug)) {
                     continue;
@@ -232,7 +237,10 @@ public final class KnowledgeWikiStore {
                     }
                     Path pageFile = resolvePageFile(datasetId, slug);
                     writeAtomicUtf8(pageFile, rendered);
-                    keepFileNames.add(pageFile.getFileName().toString());
+                    Path pageFileName = pageFile.getFileName();
+                    if (pageFileName != null) {
+                        keepFileNames.add(pageFileName.toString());
+                    }
                 }
             }
 
@@ -323,10 +331,13 @@ public final class KnowledgeWikiStore {
 
     static void writeAtomicBytes(Path target, byte[] bytes) throws IOException {
         Path parent = target.getParent();
-        if (parent != null) {
-            Files.createDirectories(parent);
+        if (parent == null) {
+            throw new IOException("Target path has no parent directory: " + target);
         }
-        Path tmp = parent.resolve("." + target.getFileName().toString() + ".tmp-" + UUID.randomUUID().toString());
+        Files.createDirectories(parent);
+        Path fileNamePath = target.getFileName();
+        String baseName = fileNamePath == null ? "wiki" : fileNamePath.toString();
+        Path tmp = parent.resolve("." + baseName + ".tmp-" + UUID.randomUUID().toString());
         try {
             Files.write(tmp, bytes == null ? new byte[0] : bytes);
             try {
