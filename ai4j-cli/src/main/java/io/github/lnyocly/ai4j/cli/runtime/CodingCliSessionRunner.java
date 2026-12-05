@@ -3263,10 +3263,10 @@ public class CodingCliSessionRunner {
         String normalizedTool = firstNonBlank(toolName, "tool");
         String normalizedTitle = firstNonBlank(title, normalizedTool);
         boolean pending = "pending".equalsIgnoreCase(status);
-        if ("read_file".equals(normalizedTool)) {
+        if ("read".equals(normalizedTool)) {
             return pending ? "\u2022 Reading " : "\u2022 Read ";
         }
-        if ("write_file".equals(normalizedTool)) {
+        if ("write".equals(normalizedTool)) {
             return pending ? "\u2022 Writing " : "\u2022 Wrote ";
         }
         if ("bash".equals(normalizedTool)) {
@@ -6210,14 +6210,14 @@ public class CodingCliSessionRunner {
             }
             return "bash " + action;
         }
-        if ("read_file".equals(toolName)) {
+        if ("read".equals(toolName)) {
             String path = CliJson.getString(arguments, "path");
             Integer startLine = CliJson.getInteger(arguments, "startLine");
             Integer endLine = CliJson.getInteger(arguments, "endLine");
             String range = startLine == null ? "" : ":" + startLine + (endLine == null ? "" : "-" + endLine);
             return "read " + firstNonBlank(path, "(path)") + range;
         }
-        if ("write_file".equals(toolName)) {
+        if ("write".equals(toolName)) {
             return "write " + firstNonBlank(CliJson.getString(arguments, "path"), "(path)");
         }
         if ("apply_patch".equals(toolName)) {
@@ -6251,10 +6251,10 @@ public class CodingCliSessionRunner {
             }
             return "Running tool...";
         }
-        if ("read_file".equals(toolName)) {
+        if ("read".equals(toolName)) {
             return "Reading file content...";
         }
-        if ("write_file".equals(toolName)) {
+        if ("write".equals(toolName)) {
             return "Writing file content...";
         }
         if ("apply_patch".equals(toolName)) {
@@ -6310,12 +6310,12 @@ public class CodingCliSessionRunner {
             }
             return clip(rawOutput, 96);
         }
-        if ("read_file".equals(toolName) && output != null) {
+        if ("read".equals(toolName) && output != null) {
             return firstNonBlank(CliJson.getString(output, "path"), firstNonBlank(CliJson.getString(arguments, "path"), "(path)"))
                     + ":" + CliJson.getIntValue(output, "startLine") + "-" + CliJson.getIntValue(output, "endLine")
                     + (CliJson.getBooleanValue(output, "truncated") ? " | truncated" : "");
         }
-        if ("write_file".equals(toolName) && output != null) {
+        if ("write".equals(toolName) && output != null) {
             String status = CliJson.getBooleanValue(output, "appended")
                     ? "appended"
                     : (CliJson.getBooleanValue(output, "created") ? "created" : "overwritten");
@@ -6427,14 +6427,14 @@ public class CodingCliSessionRunner {
             }
             return previewLines;
         }
-        if ("read_file".equals(toolName) && output != null) {
+        if ("read".equals(toolName) && output != null) {
             addPreviewLines(previewLines, "file", CliJson.getString(output, "content"), 4);
             if (previewLines.isEmpty()) {
                 previewLines.add("file> (empty file)");
             }
             return previewLines;
         }
-        if ("write_file".equals(toolName) && output != null) {
+        if ("write".equals(toolName) && output != null) {
             addPreviewLine(previewLines, "path", CliJson.getString(output, "resolvedPath"));
             return previewLines;
         }

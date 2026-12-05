@@ -40,7 +40,7 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Resolves a stable Skill snapshot once per Agent run and keeps its read_file capability scoped.
+ * Resolves a stable Skill snapshot once per Agent run and keeps its read capability scoped.
  */
 public final class AgentSkillRuntimeSupport {
 
@@ -57,7 +57,7 @@ public final class AgentSkillRuntimeSupport {
 
     /**
      * Applies Skills to a runtime. Runtimes without function-tool support can only receive
-     * host-selected Skills, because they cannot perform progressive read_file activation.
+     * host-selected Skills, because they cannot perform progressive read activation.
      */
     public static AgentContext apply(AgentContext context, AgentRequest request, boolean supportsSkillReadFile) {
         if (context == null || context.getSkillResolver() == null) {
@@ -77,11 +77,11 @@ public final class AgentSkillRuntimeSupport {
             return context;
         }
 
-        String readToolName = supportsSkillReadFile ? resolveReadToolName(context.getToolRegistry()) : BuiltInTools.READ_FILE;
+        String readToolName = supportsSkillReadFile ? resolveReadToolName(context.getToolRegistry()) : BuiltInTools.READ;
         String prompt = Skills.appendAvailableSkillsPrompt(context.getSystemPrompt(), automatic, readToolName);
         String selectedPrompt = buildSelectedSkillsPrompt(selected);
         AgentContext.AgentContextBuilder contextBuilder = context.toBuilder().systemPrompt(prompt);
-        if (!BuiltInTools.READ_FILE.equals(readToolName)) {
+        if (!BuiltInTools.READ.equals(readToolName)) {
             contextBuilder.toolInterceptor(aliasSkillReaderInterceptor(context.getToolInterceptor(), readToolName));
         }
         if (!isBlank(selectedPrompt)) {
@@ -316,20 +316,20 @@ public final class AgentSkillRuntimeSupport {
     }
 
     private static String resolveReadToolName(AgentToolRegistry existing) {
-        if (!hasToolNamed(existing, BuiltInTools.READ_FILE)) {
-            return BuiltInTools.READ_FILE;
+        if (!hasToolNamed(existing, BuiltInTools.READ)) {
+            return BuiltInTools.READ;
         }
         if (hasToolNamed(existing, SKILL_READ_FILE)) {
             throw new IllegalStateException("Skill integration cannot add " + SKILL_READ_FILE
-                    + " because the host already owns both read_file and " + SKILL_READ_FILE);
+                    + " because the host already owns both read and " + SKILL_READ_FILE);
         }
         return SKILL_READ_FILE;
     }
 
     private static AgentToolRegistry addReadFileTool(AgentToolRegistry existing, String readToolName) {
-        Tool readTool = BuiltInTools.readFileTool();
+        Tool readTool = BuiltInTools.readTool();
         if (readTool.getFunction() == null) {
-            throw new IllegalStateException("Built-in read_file tool is missing a function definition");
+            throw new IllegalStateException("Built-in read tool is missing a function definition");
         }
         readTool.getFunction().setName(readToolName);
         AgentToolRegistry skillRegistry = new StaticToolRegistry(Collections.<Object>singletonList(readTool));
@@ -348,7 +348,7 @@ public final class AgentSkillRuntimeSupport {
             readExecutor = new AgentPermissionToolExecutor(
                     readExecutor, context.getPermissionPolicy(), context.getExecutionEnvironment());
         }
-        if (!BuiltInTools.READ_FILE.equals(readToolName)) {
+        if (!BuiltInTools.READ.equals(readToolName)) {
             readExecutor = new SkillToolAliasExecutor(readToolName, readExecutor);
         }
         return new RoutingToolExecutor(
@@ -359,7 +359,7 @@ public final class AgentSkillRuntimeSupport {
 
     private static ToolInterceptor aliasSkillReaderInterceptor(final ToolInterceptor interceptor,
                                                                  final String alias) {
-        if (interceptor == null || BuiltInTools.READ_FILE.equals(alias)) {
+        if (interceptor == null || BuiltInTools.READ.equals(alias)) {
             return interceptor;
         }
         return new ToolInterceptor() {
@@ -379,18 +379,18 @@ public final class AgentSkillRuntimeSupport {
     private static ToolCallDecision restoreAliasDecision(ToolCallDecision decision, String alias) {
         if (decision == null || decision.getType() != ToolCallDecision.Type.MODIFY
                 || decision.getModifiedCall() == null
-                || !BuiltInTools.READ_FILE.equals(decision.getModifiedCall().getName())) {
+                || !BuiltInTools.READ.equals(decision.getModifiedCall().getName())) {
             return decision;
         }
         return ToolCallDecision.modify(aliasSkillReadCall(decision.getModifiedCall(), alias));
     }
 
     private static AgentToolCall canonicalSkillReaderCall(AgentToolCall call, String alias) {
-        return renameSkillReaderCall(call, alias, BuiltInTools.READ_FILE);
+        return renameSkillReaderCall(call, alias, BuiltInTools.READ);
     }
 
     private static AgentToolCall aliasSkillReadCall(AgentToolCall call, String alias) {
-        return renameSkillReaderCall(call, BuiltInTools.READ_FILE, alias);
+        return renameSkillReaderCall(call, BuiltInTools.READ, alias);
     }
 
     private static AgentToolCall renameSkillReaderCall(AgentToolCall call, String expectedName, String replacementName) {

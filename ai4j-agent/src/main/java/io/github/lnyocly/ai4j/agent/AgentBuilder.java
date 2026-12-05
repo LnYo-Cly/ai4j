@@ -79,7 +79,7 @@ public class AgentBuilder {
 
     /** Tool names that require explicit approval under the default SAFE permission policy. */
     static final Set<String> DEFAULT_APPROVAL_REQUIRED_TOOLS = Collections.unmodifiableSet(
-            new LinkedHashSet<String>(Arrays.asList("write_file", "apply_patch", "edit", "bash"))
+            new LinkedHashSet<String>(Arrays.asList("write", "apply_patch", "edit", "bash"))
     );
 
     private AgentRuntime runtime;
@@ -782,7 +782,7 @@ public class AgentBuilder {
 
     /**
      * Resolve the effective permission policy. When the user has not explicitly set a policy,
-     * defaults to SAFE mode: {@code write_file}, {@code apply_patch}, {@code edit}, and {@code bash}
+     * defaults to SAFE mode: {@code write}, {@code apply_patch}, {@code edit}, and {@code bash}
      * require approval. Call {@code .permissionPolicy(AgentPermissionPolicies.allowAll())} to opt out
      * and restore the previous permissive behaviour.
      */

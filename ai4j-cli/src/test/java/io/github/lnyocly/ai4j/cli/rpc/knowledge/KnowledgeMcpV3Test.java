@@ -22,9 +22,9 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 /**
- * Tests the V3 6-tool strictly read-only MCP contract:
+ * Tests the V3 7-tool strictly read-only MCP contract:
  * <ul>
- *   <li>{@code tools/list} returns strictly 6 read-only tools including {@code kb_get_index} and {@code kb_get_wiki_page}</li>
+ *   <li>{@code tools/list} returns strictly 7 read-only tools including {@code kb_grep}, {@code kb_get_index}, and {@code kb_get_wiki_page}</li>
  *   <li>{@code kb_list_datasets} includes V3 fields ({@code totalChars}, {@code hasWiki}, {@code wikiRevision}, {@code obsidianVault}, {@code recommendedStrategy})</li>
  *   <li>{@code kb_get_index} returns {@code INDEX.md} + {@code directContextDigest} for small corpora</li>
  *   <li>{@code kb_get_wiki_page} resolves slugs &amp; aliases and returns 1-hop {@code outboundLinks}/{@code backlinks}/{@code neighbors} &amp; Layer 1 citations</li>
@@ -76,18 +76,19 @@ public class KnowledgeMcpV3Test {
             binder.setMount("sess-mcp-v3", Collections.singletonList("vault-mcp"),
                     KnowledgeDatasetModels.SessionRetrievalMode.TOOL_AUTO);
 
-            // 1. initialize instructions mention all 6 tools
+            // 1. initialize instructions mention all 7 tools
             ObjectNode initJson = callMcp(kb, binder, "sess-mcp-v3",
                     "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\"}}");
             String instructions = initJson.path("result").path("instructions").asText();
+            assertTrue(instructions.contains("kb_grep"));
             assertTrue(instructions.contains("kb_get_index"));
             assertTrue(instructions.contains("kb_get_wiki_page"));
 
-            // 2. tools/list returns strictly 6 read-only tools
+            // 2. tools/list returns strictly 7 read-only tools
             ObjectNode listJson = callMcp(kb, binder, "sess-mcp-v3",
                     "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}");
             ArrayNode tools = (ArrayNode) listJson.path("result").path("tools");
-            assertEquals(6, tools.size());
+            assertEquals(7, tools.size());
             List<String> names = new ArrayList<String>();
             for (int i = 0; i < tools.size(); i++) {
                 names.add(tools.get(i).path("name").asText());
@@ -95,7 +96,7 @@ public class KnowledgeMcpV3Test {
                 assertFalse(tools.get(i).path("annotations").path("destructiveHint").asBoolean(true));
             }
             assertEquals(Arrays.asList(
-                    "kb_list_datasets", "kb_search", "kb_get_document", "kb_get_chunk",
+                    "kb_list_datasets", "kb_search", "kb_grep", "kb_get_document", "kb_get_chunk",
                     "kb_get_index", "kb_get_wiki_page"), names);
 
             // 3. kb_list_datasets includes V3 metadata fields

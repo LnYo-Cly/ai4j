@@ -48,7 +48,7 @@ public class ReadFileToolExecutor implements ToolExecutor {
         ObjectNode arguments = parseArguments(call == null ? null : call.getArguments());
         String path = CodingJson.getString(arguments, "path");
         if (path == null || path.trim().isEmpty()) {
-            throw invalid("read_file requires a non-empty path", null);
+            throw invalid("read requires a non-empty path", null);
         }
         try {
             Integer startLine = CodingJson.getInteger(arguments, "startLine");
@@ -64,7 +64,7 @@ public class ReadFileToolExecutor implements ToolExecutor {
         } catch (AgentToolInputException input) {
             throw input;
         } catch (IllegalArgumentException input) {
-            throw invalid("read_file arguments are invalid: " + message(input), input);
+            throw invalid("read arguments are invalid: " + message(input), input);
         }
     }
 
@@ -75,13 +75,13 @@ public class ReadFileToolExecutor implements ToolExecutor {
         try {
             ObjectNode arguments = CodingJson.parseObject(rawArguments);
             if (arguments == null) {
-                throw invalid("read_file arguments must be a JSON object", null);
+                throw invalid("read arguments must be a JSON object", null);
             }
             return arguments;
         } catch (AgentToolInputException input) {
             throw input;
         } catch (RuntimeException parseFailure) {
-            throw invalid("read_file arguments must be valid JSON: " + message(parseFailure), parseFailure);
+            throw invalid("read arguments must be valid JSON: " + message(parseFailure), parseFailure);
         }
     }
 

@@ -109,6 +109,34 @@ public class GrepToolExecutorTest {
     }
 
     @Test
+    public void shouldSupportRipgrepModesContextFixedStringsAndGitIgnore() throws Exception {
+        Files.write(tempDir.resolve(".gitignore"), "ignored.java\n".getBytes());
+        Files.write(tempDir.resolve("ignored.java"), "// TODO ignored\n".getBytes());
+        Files.write(tempDir.resolve("src/Symbols.java"),
+                ("line1\nList<String> list = call(a, b);\nline3\n").getBytes());
+
+        ObjectNode filesArgs = CodingJson.newObject();
+        filesArgs.put("pattern", "TODO");
+        filesArgs.put("outputMode", "files_with_matches");
+        ObjectNode filesRes = CodingJson.parseObject(execute(CodingJson.toJson(filesArgs)));
+        assertNotNull(CodingJson.getString(filesRes, "engine"));
+        assertEquals("files_with_matches", CodingJson.getString(filesRes, "outputMode"));
+        assertEquals(2, CodingJson.getArray(filesRes, "files").size());
+
+        ObjectNode fixedArgs = CodingJson.newObject();
+        fixedArgs.put("pattern", "List<String>");
+        fixedArgs.put("fixedStrings", true);
+        fixedArgs.put("context", 1);
+        fixedArgs.put("type", "java");
+        ObjectNode fixedRes = CodingJson.parseObject(execute(CodingJson.toJson(fixedArgs)));
+        assertEquals(1, CodingJson.getIntValue(fixedRes, "totalMatches"));
+        ObjectNode match = CodingJson.getObject(CodingJson.getArray(fixedRes, "matches"), 0);
+        assertEquals("src/Symbols.java", CodingJson.getString(match, "file"));
+        assertEquals(1, CodingJson.getArray(match, "before").size());
+        assertEquals(1, CodingJson.getArray(match, "after").size());
+    }
+
+    @Test
     public void shouldRequirePattern() {
         try {
             execute("{}");

@@ -38,7 +38,7 @@ public class OpenAiChatServicePassThroughTest {
                 + "\"id\":\"call_1\","
                 + "\"type\":\"function\","
                 + "\"function\":{"
-                + "\"name\":\"read_file\","
+                + "\"name\":\"read\","
                 + "\"arguments\":\"{\\\"path\\\":\\\"README.md\\\"}\""
                 + "}"
                 + "}]"
@@ -56,7 +56,7 @@ public class OpenAiChatServicePassThroughTest {
         ChatCompletion completion = ChatCompletion.builder()
                 .model("gpt-test")
                 .messages(Collections.singletonList(ChatMessage.withUser("Read README.md")))
-                .tools(Collections.singletonList(tool("read_file")))
+                .tools(Collections.singletonList(tool("read")))
                 .build();
         completion.setPassThroughToolCalls(Boolean.TRUE);
 
@@ -65,7 +65,7 @@ public class OpenAiChatServicePassThroughTest {
         Assert.assertNotNull(response);
         Assert.assertEquals(1, requestCount.get());
         Assert.assertEquals("tool_calls", response.getChoices().get(0).getFinishReason());
-        Assert.assertEquals("read_file", response.getChoices().get(0).getMessage().getToolCalls().get(0).getFunction().getName());
+        Assert.assertEquals("read", response.getChoices().get(0).getMessage().getToolCalls().get(0).getFunction().getName());
         Assert.assertEquals("{\"path\":\"README.md\"}", response.getChoices().get(0).getMessage().getToolCalls().get(0).getFunction().getArguments());
         Assert.assertEquals(15L, response.getUsage().getTotalTokens());
     }

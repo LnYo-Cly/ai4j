@@ -28,7 +28,7 @@ public class BuiltInToolContext {
     private List<String> allowedReadRoots = new ArrayList<String>();
 
     /**
-     * Restrict read_file to {@link #allowedReadRoots}; useful for prompt-owned assets such as Skills.
+     * Restrict read to {@link #allowedReadRoots}; useful for prompt-owned assets such as Skills.
      */
     @Builder.Default
     private boolean restrictReadToAllowedRoots = false;

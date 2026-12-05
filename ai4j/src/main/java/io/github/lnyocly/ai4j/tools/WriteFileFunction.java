@@ -10,15 +10,15 @@ import lombok.Data;
 
 import java.util.function.Function;
 
-@FunctionCall(name = "write_file", description = "Create, overwrite, or append a text file.")
+@FunctionCall(name = "write", description = "Create, overwrite, or append a text file.")
 public class WriteFileFunction implements Function<WriteFileFunction.Request, String> {
 
     @Override
     public String apply(Request request) {
         try {
-            return BuiltInToolExecutor.invoke(BuiltInTools.WRITE_FILE, JsonCodec.toJson(request), null);
+            return BuiltInToolExecutor.invoke(BuiltInTools.WRITE, JsonCodec.toJson(request), null);
         } catch (Exception ex) {
-            throw new RuntimeException("write_file failed", ex);
+            throw new RuntimeException("write failed", ex);
         }
     }
 

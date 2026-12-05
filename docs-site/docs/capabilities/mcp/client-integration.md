@@ -65,7 +65,7 @@ McpClient client = new McpClient("demo-client", "1.0.0", transport);
 client.connect().join();
 
 List<McpToolDefinition> tools = client.getAvailableTools().join();
-String result = client.callTool("read_file", Collections.singletonMap("path", "README.md")).join();
+String result = client.callTool("read", Collections.singletonMap("path", "README.md")).join();
 
 client.disconnect().join();
 ```

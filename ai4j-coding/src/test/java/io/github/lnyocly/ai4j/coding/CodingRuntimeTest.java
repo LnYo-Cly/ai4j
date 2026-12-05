@@ -55,8 +55,8 @@ public class CodingRuntimeTest {
         assertEquals(4, registry.listDefinitions().size());
         assertNotNull(registry.getDefinition(BuiltInCodingAgentDefinitions.GENERAL_PURPOSE));
         assertNotNull(registry.getDefinition("delegate_explore"));
-        assertTrue(registry.getDefinition("explore").getAllowedToolNames().contains(CodingToolNames.READ_FILE));
-        assertFalse(registry.getDefinition("explore").getAllowedToolNames().contains(CodingToolNames.WRITE_FILE));
+        assertTrue(registry.getDefinition("explore").getAllowedToolNames().contains(CodingToolNames.READ));
+        assertFalse(registry.getDefinition("explore").getAllowedToolNames().contains(CodingToolNames.WRITE));
     }
 
     @Test
@@ -86,11 +86,11 @@ public class CodingRuntimeTest {
 
         CodingToolContextPolicy policy = new CodingToolPolicyResolver().resolve(registry, executor, definition);
 
-        // READ_ONLY isolation strips bash from the read-only built-in set, leaving read_file, glob, and grep.
+        // READ_ONLY isolation strips bash from the read-only built-in set, leaving read, glob, and grep.
         assertEquals(3, policy.getToolRegistry().getTools().size());
-        assertEquals(CodingToolNames.READ_FILE, policy.getToolExecutor().execute(AgentToolCall.builder().name(CodingToolNames.READ_FILE).build()));
+        assertEquals(CodingToolNames.READ, policy.getToolExecutor().execute(AgentToolCall.builder().name(CodingToolNames.READ).build()));
         try {
-            policy.getToolExecutor().execute(AgentToolCall.builder().name(CodingToolNames.WRITE_FILE).build());
+            policy.getToolExecutor().execute(AgentToolCall.builder().name(CodingToolNames.WRITE).build());
             fail("Expected disallowed tool execution to fail");
         } catch (IllegalArgumentException expected) {
             assertTrue(expected.getMessage().contains("not allowed"));

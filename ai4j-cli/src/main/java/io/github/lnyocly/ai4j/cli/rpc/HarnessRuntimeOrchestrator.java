@@ -1563,7 +1563,7 @@ final class HarnessRuntimeOrchestrator {
                 .maxSteps(effectiveSteps)
                 .stream(true)
                 .build();
-        Set<String> readOnlyTools = new HashSet<String>(Arrays.asList("read_file", "glob", "grep"));
+        Set<String> readOnlyTools = new HashSet<String>(Arrays.asList("read", "glob", "grep"));
 
         CodingAgent workerAgent = CodingAgents.builder()
                 .modelClient(client)
@@ -1644,7 +1644,7 @@ final class HarnessRuntimeOrchestrator {
     private static void trackChangedFileFromEvent(Map<String, Object> activity, String toolName, AgentEvent event) {
         if (toolName == null || activity == null) return;
         String lower = toolName.toLowerCase(Locale.ROOT);
-        if (!"write_file".equals(lower) && !"edit".equals(lower) && !"apply_patch".equals(lower)) {
+        if (!"write".equals(lower) && !"edit".equals(lower) && !"apply_patch".equals(lower)) {
             return;
         }
         Object payload = event.getPayload();

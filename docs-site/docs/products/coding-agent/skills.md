@@ -30,13 +30,13 @@ DefaultCodingCliAgentFactory.buildWorkspaceContext(...)
   -> Skills.discoverDefault(workspaceRoot, skillDirectories)
   -> WorkspaceContext.availableSkills + allowedReadRoots
   -> CodingContextPromptAssembler.mergeSystemPrompt(...)
-  -> 模型先看到 skills 摘要，再按需 read_file 读取某个 SKILL.md
+  -> 模型先看到 skills 摘要，再按需 read 读取某个 SKILL.md
 ```
 
 这里最关键的不是“发现到了多少个 skill”，而是两件事同时发生：
 
 - `availableSkills` 被写回 `WorkspaceContext`，供 prompt 装配和 `/skills` 展示
-- `allowedReadRoots` 也被写回 `WorkspaceContext`，让 skill 根目录可以被 `read_file` 读取
+- `allowedReadRoots` 也被写回 `WorkspaceContext`，让 skill 根目录可以被 `read` 读取
 
 这说明 skill 体系在当前实现里不是单纯的文档扫描器，而是 `workspace` 权限模型的一部分。
 
@@ -200,7 +200,7 @@ Use this skill when the task involves SQL schema or query review.
 - skill 名称
 - 文件路径
 - description
-- “不要一上来读完所有 skill，只在明显匹配时 read_file 读取对应 `SKILL.md`”
+- “不要一上来读完所有 skill，只在明显匹配时 read 读取对应 `SKILL.md`”
 
 这点非常关键。
 
@@ -241,7 +241,7 @@ Use this skill when the task involves SQL schema or query review.
 - 不自动允许写
 - 也不自动允许执行
 
-这就是为什么团队共享 skill 可以放在 workspace 外部目录里，但仍然能被 `read_file` 正常打开。
+这就是为什么团队共享 skill 可以放在 workspace 外部目录里，但仍然能被 `read` 正常打开。
 
 同时也说明：
 
@@ -300,9 +300,9 @@ skill 只扩展可读根目录，不会自动开放写权限，也不会绕过 `
 
 skill 本身不会执行任何动作。真正执行仍然要靠：
 
-- `read_file`
+- `read`
 - `bash`
-- `write_file`
+- `write`
 - `apply_patch`
 - 或 MCP tools
 
@@ -355,7 +355,7 @@ skill 本身不会执行任何动作。真正执行仍然要靠：
 2. 检查 root 路径是否真的在 `roots` 里
 3. 检查 `name` 是否与其他 skill 冲突
 4. 检查 skill 文件是不是落在 root 或第一层子目录
-5. 检查模型是否只是看到了摘要，但没有进一步 `read_file`
+5. 检查模型是否只是看到了摘要，但没有进一步 `read`
 
 ---
 

@@ -142,20 +142,20 @@ public class KnowledgeMcpHttpAndAcpTest {
             assertEquals(200, pingResp.status);
             assertTrue(CliJson.parseObject(pingResp.body.getBytes(StandardCharsets.UTF_8)).has("result"));
 
-            // 4. tools/list MUST expose strictly the 6 read-only tools (V3 adds kb_get_index & kb_get_wiki_page)
+            // 4. tools/list MUST expose strictly the 7 read-only tools (V3 adds kb_get_index & kb_get_wiki_page alongside kb_grep)
             HttpResp listToolsResp = postHttp(mcpUrl, secretToken, "sess-mcp-1",
                     "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/list\"}");
             assertEquals(200, listToolsResp.status);
             ArrayNode toolsArr = (ArrayNode) CliJson.parseObject(listToolsResp.body.getBytes(StandardCharsets.UTF_8))
                     .path("result").path("tools");
-            assertEquals(6, toolsArr.size());
+            assertEquals(7, toolsArr.size());
             List<String> toolNames = new ArrayList<String>();
             for (int i = 0; i < toolsArr.size(); i++) {
                 toolNames.add(toolsArr.get(i).path("name").asText());
                 assertTrue(toolsArr.get(i).path("annotations").path("readOnlyHint").asBoolean(false));
                 assertFalse(toolsArr.get(i).path("annotations").path("destructiveHint").asBoolean(true));
             }
-            assertEquals(Arrays.asList("kb_list_datasets", "kb_search", "kb_get_document", "kb_get_chunk",
+            assertEquals(Arrays.asList("kb_list_datasets", "kb_search", "kb_grep", "kb_get_document", "kb_get_chunk",
                     "kb_get_index", "kb_get_wiki_page"), toolNames);
 
             // 5. tools/call: kb_list_datasets
@@ -189,6 +189,17 @@ public class KnowledgeMcpHttpAndAcpTest {
             assertEquals("sess-mcp-1", citationEvents.get(0).get("sessionId"));
             assertEquals("ACP_MCP", citationEvents.get(0).get("mode"));
             sseThread.interrupt();
+
+            // 6b. tools/call: kb_grep exact/regex full-text search
+            HttpResp grepResp = postHttp(mcpUrl, secretToken, "sess-mcp-1",
+                    "{\"jsonrpc\":\"2.0\",\"id\":51,\"method\":\"tools/call\",\"params\":{\"name\":\"kb_grep\",\"arguments\":{\"pattern\":\"30 seconds\",\"fixedStrings\":true}}}");
+            assertEquals(200, grepResp.status);
+            ObjectNode grepJson = CliJson.parseObject(grepResp.body.getBytes(StandardCharsets.UTF_8));
+            assertFalse(grepJson.path("result").path("isError").asBoolean(true));
+            String grepText = grepJson.path("result").path("content").get(0).path("text").asText();
+            assertTrue("Expected [S1] match in kb_grep text: " + grepText, grepText.contains("[S1]"));
+            assertTrue("Expected matched line in kb_grep text: " + grepText, grepText.contains("30 seconds"));
+            assertTrue(grepJson.path("result").path("structuredContent").path("totalMatches").asInt(0) >= 1);
 
             // 7. tools/call: kb_get_document with truncation pagination
             HttpResp docResp = postHttp(mcpUrl, secretToken, "sess-mcp-1",
@@ -267,7 +278,7 @@ public class KnowledgeMcpHttpAndAcpTest {
             assertEquals(base + "/api/knowledge/mcp?workspace=" + expectedEncodedWs, cfgJson.path("endpointUrl").asText());
             assertTrue(cfgJson.path("readOnly").asBoolean(false));
             assertEquals("AI4J_DAEMON_TOKEN", cfgJson.path("tokenEnvVar").asText());
-            assertEquals(6, cfgJson.path("tools").size());
+            assertEquals(7, cfgJson.path("tools").size());
             assertTrue(cfgJson.path("clients").has("claudeCode"));
             assertTrue(cfgJson.path("clients").has("codex"));
             assertTrue(cfgJson.path("clients").has("cursor"));
@@ -356,7 +367,7 @@ public class KnowledgeMcpHttpAndAcpTest {
 
             ObjectNode r2 = CliJson.parseObject(lines[1].getBytes(StandardCharsets.UTF_8));
             assertEquals(2, r2.path("id").asInt());
-            assertEquals(6, r2.path("result").path("tools").size());
+            assertEquals(7, r2.path("result").path("tools").size());
 
             ObjectNode r3 = CliJson.parseObject(lines[2].getBytes(StandardCharsets.UTF_8));
             assertEquals(3, r3.path("id").asInt());

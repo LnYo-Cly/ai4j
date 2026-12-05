@@ -8,8 +8,8 @@ public final class CodingToolNames {
 
     public static final String BASH = BuiltInTools.BASH;
     public static final String BASH_PROCESS = BuiltInTools.BASH_PROCESS;
-    public static final String READ_FILE = BuiltInTools.READ_FILE;
-    public static final String WRITE_FILE = BuiltInTools.WRITE_FILE;
+    public static final String READ = BuiltInTools.READ;
+    public static final String WRITE = BuiltInTools.WRITE;
     public static final String APPLY_PATCH = BuiltInTools.APPLY_PATCH;
     public static final String GLOB = BuiltInTools.GLOB;
     public static final String GREP = BuiltInTools.GREP;

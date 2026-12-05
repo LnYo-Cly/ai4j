@@ -187,7 +187,7 @@ AI4J 仍然能构造出可用的技能目录。
 
 - 先看到可用技能目录
 - 不要预先读取全部 skill
-- 只有任务明显匹配时，再用 `read_file` 去读对应 `SKILL.md`
+- 只有任务明显匹配时，再用 `read` 去读对应 `SKILL.md`
 
 这是这套设计最关键的原则之一。
 
@@ -233,7 +233,7 @@ AI4J 仍然能构造出可用的技能目录。
 这意味着 skill discovery 和宿主工具安全是联动的：
 
 - 模型知道有哪些 skill
-- `read_file` 也知道哪些 skill 根目录允许只读访问
+- `read` 也知道哪些 skill 根目录允许只读访问
 
 因此 skill 不是“纯提示词特性”，它和宿主读取边界是一起设计的。
 
@@ -253,7 +253,7 @@ AI4J 仍然能构造出可用的技能目录。
 
 ## 11.1 `createSkillToolContext(...)`：把 skill 读权限收紧到只读根
 
-`Skills.createToolContext(...)` 把 workspace root 和 skill roots 同时开放给 `read_file`——模型既能读工作区，也能读 skill。但某些场景（例如宿主只想暴露一个 scoped skill reader，完全不让模型碰当前工作区）需要更严格的边界。`Skills.createSkillToolContext(skillRoots)` 正是为这个场景设计的：
+`Skills.createToolContext(...)` 把 workspace root 和 skill roots 同时开放给 `read`——模型既能读工作区，也能读 skill。但某些场景（例如宿主只想暴露一个 scoped skill reader，完全不让模型碰当前工作区）需要更严格的边界。`Skills.createSkillToolContext(skillRoots)` 正是为这个场景设计的：
 
 - 只把传入的 `skillRoots` 写进 `allowedReadRoots`；
 - 把 `BuiltInToolContext.restrictReadToAllowedRoots` 置为 `true`；
@@ -284,7 +284,7 @@ Core SDK 提供发现和模型目录投影；UI、租户授权、slash command�
 
 ### 没有正文级缓存层
 
-当前重点是发现目录和只读边界，正文读取仍交给 `read_file` 等宿主工具完成。
+当前重点是发现目录和只读边界，正文读取仍交给 `read` 等宿主工具完成。
 
 这些都不是 bug，而是当前实现选择了轻量而清晰的 skill 模型。
 

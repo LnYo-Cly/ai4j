@@ -238,8 +238,8 @@ public class AgentRuntimeTest {
     @Test
     public void test_tool_loop_executes_workspace_style_tools_and_pairs_next_turn_outputs() throws Exception {
         Deque<AgentModelResult> queue = new ArrayDeque<>();
-        queue.add(resultWithToolCallAndMemory("read-call", "read_file", "{\"path\":\"a.txt\"}"));
-        queue.add(resultWithToolCallAndMemory("write-call", "write_file", "{\"path\":\"a.txt\",\"content\":\"ok\"}"));
+        queue.add(resultWithToolCallAndMemory("read-call", "read", "{\"path\":\"a.txt\"}"));
+        queue.add(resultWithToolCallAndMemory("write-call", "write", "{\"path\":\"a.txt\",\"content\":\"ok\"}"));
         queue.add(resultWithToolCallAndMemory("edit-call", "edit", "{\"path\":\"a.txt\",\"old_string\":\"o\",\"new_string\":\"k\"}"));
         queue.add(resultWithToolCallAndMemory("bash-call", "bash", "{\"command\":\"echo ok\"}"));
         queue.add(resultWithText("done"));
@@ -258,7 +258,7 @@ public class AgentRuntimeTest {
                 AgentRequest.builder().input("inspect and update the workspace").build());
 
         Assert.assertEquals("done", result.getOutputText());
-        Assert.assertEquals(Arrays.asList("read_file", "write_file", "edit", "bash"), toolExecutor.names);
+        Assert.assertEquals(Arrays.asList("read", "write", "edit", "bash"), toolExecutor.names);
         Assert.assertEquals(5, modelClient.prompts.size());
         for (int i = 0; i < 4; i++) {
             String callId = result.getToolCalls().get(i).getCallId();

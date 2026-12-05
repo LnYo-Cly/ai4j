@@ -27,8 +27,9 @@ import java.util.Set;
  * {@code Ai4jHttpDaemonServer} (zero extra ports, zero extra third-party dependencies, inheriting
  * existing Daemon Token 401 authentication).</p>
  *
- * <p>Strictly exposes 4 read-only retrieval tools ({@code kb_list_datasets}, {@code kb_search},
- * {@code kb_get_document}, {@code kb_get_chunk}) and rejects any unknown or mutating tool call
+ * <p>Strictly exposes 7 read-only retrieval tools ({@code kb_list_datasets}, {@code kb_search},
+ * {@code kb_grep}, {@code kb_get_document}, {@code kb_get_chunk}, {@code kb_get_index},
+ * {@code kb_get_wiki_page}) and rejects any unknown or mutating tool call
  * with standard JSON-RPC {@code -32601} errors.</p>
  */
 public final class KnowledgeMcpHandler {
@@ -42,6 +43,7 @@ public final class KnowledgeMcpHandler {
 
     public static final String TOOL_LIST_DATASETS = "kb_list_datasets";
     public static final String TOOL_SEARCH = "kb_search";
+    public static final String TOOL_GREP = "kb_grep";
     public static final String TOOL_GET_DOCUMENT = "kb_get_document";
     public static final String TOOL_GET_CHUNK = "kb_get_chunk";
     public static final String TOOL_GET_INDEX = KnowledgeMcpWikiTools.TOOL_GET_INDEX;
@@ -205,6 +207,8 @@ public final class KnowledgeMcpHandler {
                 toolResult = executeListDatasets(args, sessionId, knowledgeService, sessionBinder);
             } else if (TOOL_SEARCH.equals(toolName)) {
                 toolResult = executeSearch(args, sessionId, knowledgeService, sessionBinder);
+            } else if (TOOL_GREP.equals(toolName)) {
+                toolResult = KnowledgeMcpGrepSupport.executeGrep(args, sessionId, knowledgeService, sessionBinder);
             } else if (TOOL_GET_DOCUMENT.equals(toolName)) {
                 toolResult = executeGetDocument(args, knowledgeService);
             } else if (TOOL_GET_CHUNK.equals(toolName)) {
@@ -596,9 +600,10 @@ public final class KnowledgeMcpHandler {
         res.put("capabilities", capabilities);
         res.put("serverInfo", serverInfo);
         res.put("instructions",
-                "Read-only local AI4J Studio Knowledge Base MCP server. Use kb_list_datasets, kb_search, "
-                        + "kb_get_document, kb_get_chunk, kb_get_index, and kb_get_wiki_page to navigate compiled "
-                        + "Knowledge Wikis and inspect datasets. Cite retrieved facts inline using [S1], [S2], etc.");
+                "Read-only local AI4J Studio Knowledge Base MCP server. Use kb_list_datasets, kb_search (semantic/BM25), "
+                        + "kb_grep (exact/regex full-text search), kb_get_document, kb_get_chunk, kb_get_index, and "
+                        + "kb_get_wiki_page to navigate compiled Knowledge Wikis and search/inspect datasets. "
+                        + "Cite retrieved facts inline using [S1], [S2], etc.");
         return res;
     }
 
@@ -687,7 +692,7 @@ public final class KnowledgeMcpHandler {
         return null;
     }
 
-    private static List<String> parseStringList(JsonNode node) {
+    static List<String> parseStringList(JsonNode node) {
         if (node == null || !node.isArray()) {
             return Collections.emptyList();
         }

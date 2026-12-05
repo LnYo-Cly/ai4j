@@ -85,7 +85,7 @@ public class AgentSkillRuntimeSupportTest {
         AgentPrompt prompt = modelClient.prompts.get(0);
         Assert.assertTrue(prompt.getSystemPrompt().contains("host-system-boundary"));
         Assert.assertFalse(prompt.getSystemPrompt().contains("<available_skills>"));
-        Assert.assertFalse(hasTool(prompt, "read_file"));
+        Assert.assertFalse(hasTool(prompt, "read"));
     }
 
     @Test
@@ -121,7 +121,7 @@ public class AgentSkillRuntimeSupportTest {
         Assert.assertFalse(firstSystem.contains("manual-runbook"));
         Assert.assertEquals("unchanged catalog should preserve a stable system prompt for prompt cache reuse",
                 firstSystem, modelClient.prompts.get(1).getSystemPrompt());
-        Assert.assertTrue(hasTool(modelClient.prompts.get(0), "read_file"));
+        Assert.assertTrue(hasTool(modelClient.prompts.get(0), "read"));
 
         String selectedSystem = modelClient.prompts.get(2).getSystemPrompt();
         Assert.assertEquals("explicit Skill content must not invalidate the stable system prefix",
@@ -156,7 +156,7 @@ public class AgentSkillRuntimeSupportTest {
         Assert.assertTrue(outside.getToolResults().get(0).getOutput().contains("Path escapes workspace root"));
 
         AgentResult denied = runWithToolCall(workspace, skillFile,
-                AgentPermissionPolicies.denyTools(Collections.singleton("read_file"), "host denied Skill reads"));
+                AgentPermissionPolicies.denyTools(Collections.singleton("read"), "host denied Skill reads"));
         Assert.assertEquals("done", denied.getOutputText());
         Assert.assertEquals(1, denied.getToolResults().size());
         Assert.assertTrue(denied.getToolResults().get(0).getOutput().contains("host denied Skill reads"));
@@ -168,7 +168,7 @@ public class AgentSkillRuntimeSupportTest {
         Path skillFile = writeSkill(workspace, "reader", "Read the Skill instructions.", false);
         Tool conflict = new Tool();
         Tool.Function function = new Tool.Function();
-        function.setName("read_file");
+        function.setName("read");
         conflict.setFunction(function);
         final AtomicInteger hostCalls = new AtomicInteger();
         RecordingModelClient modelClient = new RecordingModelClient(
@@ -184,7 +184,7 @@ public class AgentSkillRuntimeSupportTest {
                     @Override
                     public String execute(AgentToolCall call) {
                         hostCalls.incrementAndGet();
-                        return "host-owned read_file";
+                        return "host-owned read";
                     }
                 })
                 .options(AgentOptions.builder().maxSteps(2).build())
@@ -195,7 +195,7 @@ public class AgentSkillRuntimeSupportTest {
         Assert.assertEquals("done", result.getOutputText());
         Assert.assertEquals(0, hostCalls.get());
         Assert.assertTrue(result.getToolResults().get(0).getOutput().contains("Read the Skill instructions."));
-        Assert.assertTrue(hasTool(modelClient.prompts.get(0), "read_file"));
+        Assert.assertTrue(hasTool(modelClient.prompts.get(0), "read"));
         Assert.assertTrue(hasTool(modelClient.prompts.get(0), "read_skill_file"));
         Assert.assertTrue(modelClient.prompts.get(0).getSystemPrompt().contains("read_skill_file"));
     }
@@ -206,7 +206,7 @@ public class AgentSkillRuntimeSupportTest {
         Path skillFile = writeSkill(workspace, "reader", "Read the Skill instructions.", false);
         Tool hostReadFile = new Tool();
         Tool.Function hostFunction = new Tool.Function();
-        hostFunction.setName("read_file");
+        hostFunction.setName("read");
         hostReadFile.setFunction(hostFunction);
         final AtomicReference<String> interceptedName = new AtomicReference<String>();
         RecordingModelClient modelClient = new RecordingModelClient(
@@ -227,7 +227,7 @@ public class AgentSkillRuntimeSupportTest {
                 .run(AgentRequest.builder().input("read safely").build());
 
         Assert.assertEquals("done", result.getOutputText());
-        Assert.assertEquals("read_file", interceptedName.get());
+        Assert.assertEquals("read", interceptedName.get());
         Assert.assertTrue(result.getToolResults().get(0).getOutput().contains("host blocked skill reads"));
     }
 
@@ -295,7 +295,7 @@ public class AgentSkillRuntimeSupportTest {
         SkillDescriptor skill = inMemorySkill("tenant-reconcile", "Reconcile a tenant invoice safely.",
                 "# Tenant reconcile\n\nReturn the tenant reconciliation checklist.", virtualPath, false);
         RecordingModelClient modelClient = new RecordingModelClient(
-                toolCallResult("read-memory-skill", "read_file", "{\"path\":\"" + escapeJson(virtualPath) + "\"}"),
+                toolCallResult("read-memory-skill", "read", "{\"path\":\"" + escapeJson(virtualPath) + "\"}"),
                 textResult("done"));
 
         AgentResult result = Agents.react()
@@ -446,9 +446,9 @@ public class AgentSkillRuntimeSupportTest {
                 .codeExecutor(new CodeExecutor() {
                     @Override
                     public CodeExecutionResult execute(CodeExecutionRequest request) throws Exception {
-                        Assert.assertTrue(request.getToolNames().contains("read_file"));
+                        Assert.assertTrue(request.getToolNames().contains("read"));
                         readOutput.set(request.getToolExecutor().execute(AgentToolCall.builder()
-                                .name("read_file")
+                                .name("read")
                                 .arguments("{\"path\":\"" + escapeJson(skillFile.toString()) + "\"}")
                                 .callId("code-read")
                                 .type("function_call")
@@ -465,7 +465,7 @@ public class AgentSkillRuntimeSupportTest {
         Assert.assertEquals(1, modelClient.prompts.size());
         Assert.assertTrue(modelClient.prompts.get(0).getSystemPrompt().contains("code-review"));
         Assert.assertTrue(modelClient.prompts.get(0).getSystemPrompt().contains("<available_skills>"));
-        Assert.assertTrue(modelClient.prompts.get(0).getSystemPrompt().contains("read_file"));
+        Assert.assertTrue(modelClient.prompts.get(0).getSystemPrompt().contains("read"));
         Assert.assertTrue(readOutput.get().contains("Review code changes."));
     }
 
@@ -526,7 +526,7 @@ public class AgentSkillRuntimeSupportTest {
         Path workspace = temporaryFolder.newFolder("skill-loop-cache").toPath();
         Path reviewer = writeSkill(workspace, "reviewer", "Review source changes.", false);
         RecordingModelClient modelClient = new RecordingModelClient(
-                toolCallResult("read-reviewer", "read_file", "{\"path\":\"" + escapeJson(reviewer.toString()) + "\"}"),
+                toolCallResult("read-reviewer", "read", "{\"path\":\"" + escapeJson(reviewer.toString()) + "\"}"),
                 textResult("first run done"),
                 textResult("second run done"));
         Agent agent = Agents.react()
@@ -555,7 +555,7 @@ public class AgentSkillRuntimeSupportTest {
         Path skillFile = writeSkill(workspace, "reader", "Read the Skill instructions.", false);
         Tool hostReadFile = new Tool();
         Tool.Function hostFunction = new Tool.Function();
-        hostFunction.setName("read_file");
+        hostFunction.setName("read");
         hostReadFile.setFunction(hostFunction);
         final AtomicReference<String> guardedTool = new AtomicReference<String>();
         ExtensionGuardrail guardrail = new ExtensionGuardrail() {
@@ -590,7 +590,7 @@ public class AgentSkillRuntimeSupportTest {
                 .run(AgentRequest.builder().input("read guarded skill").build());
 
         Assert.assertEquals("done", result.getOutputText());
-        Assert.assertEquals("read_file", guardedTool.get());
+        Assert.assertEquals("read", guardedTool.get());
         Assert.assertTrue(result.getToolResults().get(0).getOutput().contains("extension policy"));
     }
 
@@ -652,12 +652,12 @@ public class AgentSkillRuntimeSupportTest {
                 .options(AgentOptions.builder().maxSteps(4).build())
                 .build()
                 .run(AgentRequest.builder()
-                        .input("Use the available live-skill before answering. You must call read_file to load its SKILL.md, then follow its instruction.")
+                        .input("Use the available live-skill before answering. You must call read to load its SKILL.md, then follow its instruction.")
                         .build());
 
         Assert.assertFalse("live model must return a response", result.getOutputText().trim().isEmpty());
         Assert.assertFalse("live model must load the announced Skill", result.getToolCalls().isEmpty());
-        Assert.assertEquals("read_file", result.getToolCalls().get(0).getName());
+        Assert.assertEquals("read", result.getToolCalls().get(0).getName());
         Assert.assertTrue("live model must apply the loaded Skill instruction",
                 result.getOutputText().contains("SKILL_LOADED"));
     }
@@ -690,7 +690,7 @@ public class AgentSkillRuntimeSupportTest {
                                         Path target,
                                         io.github.lnyocly.ai4j.agent.permission.AgentPermissionPolicy permissionPolicy) throws Exception {
         RecordingModelClient modelClient = new RecordingModelClient(
-                toolCallResult("read-1", "read_file", "{\"path\":\"" + escapeJson(target.toString()) + "\"}"),
+                toolCallResult("read-1", "read", "{\"path\":\"" + escapeJson(target.toString()) + "\"}"),
                 textResult("done"));
         io.github.lnyocly.ai4j.agent.AgentBuilder builder = Agents.react()
                 .modelClient(modelClient)

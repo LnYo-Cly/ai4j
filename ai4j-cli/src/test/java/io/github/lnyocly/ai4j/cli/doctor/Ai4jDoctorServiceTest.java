@@ -82,7 +82,7 @@ public class Ai4jDoctorServiceTest {
         assertNotNull(report.get("overallStatus"));
         List<Map<String, Object>> checks = (List<Map<String, Object>>) report.get("checks");
         assertNotNull(checks);
-        assertEquals(8, checks.size());
+        assertEquals(9, checks.size());
 
         Set<String> ids = new HashSet<String>();
         for (Map<String, Object> c : checks) {
@@ -93,6 +93,7 @@ public class Ai4jDoctorServiceTest {
         assertTrue(ids.contains("jvm"));
         assertTrue(ids.contains("workspace"));
         assertTrue(ids.contains("shell"));
+        assertTrue(ids.contains("ripgrep"));
         assertTrue(ids.contains("provider"));
         assertTrue(ids.contains("memory"));
         assertTrue(ids.contains("mcp"));
@@ -222,7 +223,7 @@ public class Ai4jDoctorServiceTest {
         assertEquals(0, codeJson);
         ObjectNode jsonReport = CliJson.parseObject(new String(jsonOut.toByteArray(), StandardCharsets.UTF_8));
         assertNotNull(jsonReport);
-        assertEquals(8, CliJson.getArray(jsonReport, "checks").size());
+        assertEquals(9, CliJson.getArray(jsonReport, "checks").size());
 
         // 2. CLI: ai4j doctor --export <path>
         ByteArrayOutputStream expOut = new ByteArrayOutputStream();
@@ -263,7 +264,7 @@ public class Ai4jDoctorServiceTest {
             HttpRes getDoc = http("GET", daemon.getUrl() + "/doctor", token, null);
             assertEquals(200, getDoc.status);
             ObjectNode docObj = CliJson.parseObject(getDoc.body);
-            assertEquals(8, CliJson.getArray(docObj, "checks").size());
+            assertEquals(9, CliJson.getArray(docObj, "checks").size());
 
             HttpRes postExport = http("POST", daemon.getUrl() + "/doctor/export", token, "{}");
             assertEquals(200, postExport.status);

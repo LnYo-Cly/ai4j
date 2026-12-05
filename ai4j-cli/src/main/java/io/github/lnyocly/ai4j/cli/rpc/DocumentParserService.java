@@ -31,7 +31,7 @@ import java.util.zip.Inflater;
 
 /**
  * Unified attachment upload, two-tier document parsing (Tier-1 MinerU HTTP + SHA-256 disk cache,
- * Tier-2 built-in Office/PDF fallback), and media-type classification for {@code read_file} bridging.
+ * Tier-2 built-in Office/PDF fallback), and media-type classification for {@code read} bridging.
  */
 public final class DocumentParserService {
 

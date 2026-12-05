@@ -109,8 +109,8 @@ If the docs only say "MCP is unavailable", both the host and the user have a har
 `CliMcpRuntimeManager` currently reserves these built-in tool names explicitly:
 
 - `bash`
-- `read_file`
-- `write_file`
+- `read`
+- `write`
 - `apply_patch`
 
 If an MCP server returns a tool with the same name, the runtime treats it directly as a conflict.
@@ -126,7 +126,7 @@ This shows AI4J's current stance is unambiguous:
 
 Otherwise the host has no way to tell:
 
-- Whether this `read_file` is a local tool or a remote MCP tool
+- Whether this `read` is a local tool or a remote MCP tool
 
 ## 6. What transformation MCP tools go through before reaching the model
 

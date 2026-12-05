@@ -47,6 +47,7 @@ import java.util.function.Supplier;
 public class RagToolset {
 
     public static final String READ_MORE_TOOL_NAME = "knowledge_read_more";
+    public static final String GREP_TOOL_NAME = KnowledgeGrepTool.DEFAULT_TOOL_NAME;
     public static final String READ_MORE_DESCRIPTION =
             "Read adjacent pages or a full section of a previously retrieved document by document_id. "
                     + "Provide page_number (with optional page_window) or section_title to expand context.";
@@ -57,12 +58,14 @@ public class RagToolset {
     private final RagTool ragTool;
     private final VisionInspectTool visionInspectTool;
     private final TabularQueryTool tabularQueryTool;
+    private final KnowledgeGrepTool knowledgeGrepTool;
 
     private RagToolset(List<Tool> tools,
                        Map<String, TraceableToolExecutor> executorsByName,
                        RagTool ragTool,
                        VisionInspectTool visionInspectTool,
-                       TabularQueryTool tabularQueryTool) {
+                       TabularQueryTool tabularQueryTool,
+                       KnowledgeGrepTool knowledgeGrepTool) {
         List<Tool> copy = new ArrayList<Tool>(tools);
         Collections.sort(copy, new Comparator<Tool>() {
             @Override
@@ -79,6 +82,7 @@ public class RagToolset {
         this.ragTool = ragTool;
         this.visionInspectTool = visionInspectTool;
         this.tabularQueryTool = tabularQueryTool;
+        this.knowledgeGrepTool = knowledgeGrepTool;
     }
 
     /** Deterministically sorted (alphabetical by function name) fixed-schema tool definitions. */
@@ -106,6 +110,10 @@ public class RagToolset {
 
     public TabularQueryTool getTabularQueryTool() {
         return tabularQueryTool;
+    }
+
+    public KnowledgeGrepTool getKnowledgeGrepTool() {
+        return knowledgeGrepTool;
     }
 
     private static Tool buildReadMoreTool(String toolName, String description) {
@@ -392,6 +400,9 @@ public class RagToolset {
         private TabularQueryTool tabularQueryTool;
         private TabularDataSource tabularDataSource;
 
+        private KnowledgeGrepTool knowledgeGrepTool;
+        private KnowledgeGrepDataSource knowledgeGrepDataSource;
+
         public Builder ragTool(RagTool ragTool) {
             this.ragTool = ragTool;
             return this;
@@ -507,6 +518,16 @@ public class RagToolset {
             return this;
         }
 
+        public Builder knowledgeGrepTool(KnowledgeGrepTool knowledgeGrepTool) {
+            this.knowledgeGrepTool = knowledgeGrepTool;
+            return this;
+        }
+
+        public Builder knowledgeGrepDataSource(KnowledgeGrepDataSource knowledgeGrepDataSource) {
+            this.knowledgeGrepDataSource = knowledgeGrepDataSource;
+            return this;
+        }
+
         public RagToolset build() {
             List<Tool> tools = new ArrayList<Tool>();
             Map<String, TraceableToolExecutor> executors = new LinkedHashMap<String, TraceableToolExecutor>();
@@ -595,10 +616,24 @@ public class RagToolset {
                 executors.put(resolvedTabularTool.getName(), resolvedTabularTool.executor());
             }
 
+            KnowledgeGrepTool resolvedGrepTool = this.knowledgeGrepTool;
+            if (resolvedGrepTool == null && this.knowledgeGrepDataSource != null) {
+                resolvedGrepTool = KnowledgeGrepTool.builder(this.knowledgeGrepDataSource)
+                        .filterExpression(combinedStaticFilter)
+                        .filterExpressionSupplier(combinedSupplier)
+                        .build();
+            } else if (resolvedGrepTool != null && (combinedStaticFilter != null || combinedSupplier != null)) {
+                resolvedGrepTool = resolvedGrepTool.withAdditionalFilter(combinedStaticFilter, combinedSupplier);
+            }
+            if (resolvedGrepTool != null) {
+                tools.add(resolvedGrepTool.tool());
+                executors.put(resolvedGrepTool.getName(), resolvedGrepTool.executor());
+            }
+
             if (tools.isEmpty()) {
                 throw new IllegalArgumentException("At least one RAG tool must be configured in RagToolset");
             }
-            return new RagToolset(tools, executors, resolvedRagTool, resolvedVisionTool, resolvedTabularTool);
+            return new RagToolset(tools, executors, resolvedRagTool, resolvedVisionTool, resolvedTabularTool, resolvedGrepTool);
         }
     }
 
