@@ -42,6 +42,7 @@ export function CreateDatasetModal({
   const [scope, setScope] = useState<DatasetScope>("PERSONAL")
   const [preset, setPreset] = useState<RagPresetId>("AUTO_ROUTING")
   const [persistToManifest, setPersistToManifest] = useState(false)
+  const [autoMountWorkspace, setAutoMountWorkspace] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
 
@@ -52,6 +53,7 @@ export function CreateDatasetModal({
       setScope("PERSONAL")
       setPreset("AUTO_ROUTING")
       setPersistToManifest(false)
+      setAutoMountWorkspace(false)
       setErrorMsg(null)
     }
   }, [open])
@@ -67,6 +69,7 @@ export function CreateDatasetModal({
         scope,
         preset,
         persistToManifest: scope === "WORKSPACE" ? persistToManifest : false,
+        autoMountWorkspace,
       })
       onOpenChange(false)
     } catch (err) {
@@ -176,6 +179,10 @@ export function CreateDatasetModal({
               <Switch checked={persistToManifest} onCheckedChange={setPersistToManifest} />
             </label>
           )}
+          <label className="flex items-center justify-between gap-3 rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-2.5 text-[12px] text-[var(--ai4j-text-secondary)] cursor-pointer">
+            <span>{t("knowledgeV3.modes.autoMountLabel")}</span>
+            <Switch checked={autoMountWorkspace} onCheckedChange={setAutoMountWorkspace} />
+          </label>
           {errorMsg && (
             <div
               role="alert"
@@ -222,6 +229,7 @@ export function LinkFolderModal({
   const [folderPath, setFolderPath] = useState("")
   const [scope, setScope] = useState<DatasetScope>("WORKSPACE")
   const [autoSync, setAutoSync] = useState(false)
+  const [autoMountWorkspace, setAutoMountWorkspace] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const canPickNative = canUseNativeFolderPicker({ isLocalTarget })
@@ -232,6 +240,7 @@ export function LinkFolderModal({
       setFolderPath("")
       setScope("WORKSPACE")
       setAutoSync(false)
+      setAutoMountWorkspace(false)
       setErrorMsg(null)
     }
   }, [open])
@@ -262,6 +271,7 @@ export function LinkFolderModal({
         preset: "AUTO_ROUTING",
         linkedFolderPath: cleanPath,
         autoSync,
+        autoMountWorkspace,
       })
       onOpenChange(false)
     } catch (err) {
@@ -343,6 +353,10 @@ export function LinkFolderModal({
           <label className="flex items-center justify-between gap-3 rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-2.5 text-[12px] text-[var(--ai4j-text-secondary)] cursor-pointer">
             <span>{t("knowledge.modals.autoSyncLabel")}</span>
             <Switch checked={autoSync} onCheckedChange={setAutoSync} />
+          </label>
+          <label className="flex items-center justify-between gap-3 rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-2.5 text-[12px] text-[var(--ai4j-text-secondary)] cursor-pointer">
+            <span>{t("knowledgeV3.modes.autoMountLabel")}</span>
+            <Switch checked={autoMountWorkspace} onCheckedChange={setAutoMountWorkspace} />
           </label>
           {errorMsg && (
             <div

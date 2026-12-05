@@ -317,6 +317,22 @@ export function KnowledgeTreeSidebar({
                               <Database className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-muted)]" />
                             )}
                             <span className="min-w-0 flex-1 truncate">{ds.name}</span>
+                            {ds.obsidianVault && (
+                              <span
+                                title={t("knowledgeV3.modes.obsidianVaultBadge")}
+                                className="shrink-0 rounded bg-[var(--ai4j-accent-soft)] px-1 py-0 text-[9.5px] font-semibold text-[var(--ai4j-accent)]"
+                              >
+                                OB
+                              </span>
+                            )}
+                            {ds.hasWiki && (
+                              <span
+                                title={t("knowledgeV3.modes.wikiRevBadge", { rev: ds.wikiRevision ?? 1 })}
+                                className="shrink-0 rounded bg-[var(--ai4j-surface-3)] px-1 py-0 font-mono text-[9.5px] text-[var(--ai4j-success)]"
+                              >
+                                W
+                              </span>
+                            )}
                             {!writable && (
                               <Lock className="h-3 w-3 shrink-0 text-[var(--ai4j-text-dim)]" />
                             )}

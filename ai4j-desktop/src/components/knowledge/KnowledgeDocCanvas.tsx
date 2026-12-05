@@ -1,19 +1,27 @@
 import {
   Edit3,
   FileText,
-  Image as ImageIcon,
   Layers,
   Loader2,
   Lock,
   Save,
   Sparkles,
   StickyNote,
-  Table as TableIcon,
   Upload,
 } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
+import type { KnowledgeApiClient } from "@/api/knowledgeClient"
+import type { KnowledgeV3ApiClient } from "@/api/knowledgeV3Client"
 import { MarkdownRenderer } from "@/components/ai/MarkdownRenderer"
+import { KnowledgeDocAssetsTab } from "@/components/knowledge/KnowledgeDocAssetsTab"
+import { KnowledgeStarterChipsBar } from "@/components/knowledge/KnowledgeStarterChipsBar"
+import type { WikiSourceJumpTarget } from "@/components/knowledge/KnowledgeWikiMarkdown"
+import { KnowledgeWikiTab } from "@/components/knowledge/KnowledgeWikiTab"
+import {
+  KnowledgeZeroFrictionWelcome,
+  type DroppedKnowledgeFile,
+} from "@/components/knowledge/KnowledgeZeroFrictionWelcome"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { SegmentedControl } from "@/components/ui/segmented-control"
@@ -24,6 +32,7 @@ import {
   isInlineNoteDocument,
   type SliceOverlayBlock,
 } from "@/lib/knowledgeUtils"
+import type { DropAnalysisResult } from "@/lib/knowledgeV3Utils"
 import { cn } from "@/lib/utils"
 import type {
   ChunkPreviewResponse,
@@ -31,7 +40,7 @@ import type {
   KnowledgeDocumentDetail,
 } from "@/types/knowledge"
 
-export type DocCanvasTab = "source" | "slices" | "assets"
+export type DocCanvasTab = "source" | "slices" | "assets" | "wiki"
 
 const SLICE_BAR_VARS = [
   "var(--ai4j-accent)",
@@ -51,11 +60,21 @@ export interface KnowledgeDocCanvasProps {
   previewLoading: boolean
   highlightedChunkId: string | null
   highlightedRange?: { start: number; end: number } | null
+  kbClient?: KnowledgeApiClient
+  kbV3Client?: KnowledgeV3ApiClient
+  isLocalTarget?: boolean
   resolveMediaUrl: (url: string) => string
   onSaveInlineNote: (payload: { title: string; content: string; tags: string[] }) => Promise<void>
   onOpenCreateNote: () => void
   onTriggerUpload: () => void
   onOpenCreateDataset: () => void
+  onOpenLinkFolder?: () => void
+  onDropAutoCreate?: (files: DroppedKnowledgeFile[], analysis: DropAnalysisResult) => Promise<void>
+  onJumpToWikiSource?: (target: WikiSourceJumpTarget) => void
+  onTestStarterQuestion?: (question: string) => void
+  onAskStarterInChat?: (question: string) => void
+  onRefreshDatasets?: () => Promise<void>
+  onToast?: (msg: string) => void
   onZoomImage?: (img: { src: string; name: string }) => void
 }
 
@@ -69,11 +88,21 @@ export function KnowledgeDocCanvas({
   previewLoading,
   highlightedChunkId,
   highlightedRange,
+  kbClient,
+  kbV3Client,
+  isLocalTarget = true,
   resolveMediaUrl,
   onSaveInlineNote,
   onOpenCreateNote,
   onTriggerUpload,
   onOpenCreateDataset,
+  onOpenLinkFolder,
+  onDropAutoCreate,
+  onJumpToWikiSource,
+  onTestStarterQuestion,
+  onAskStarterInChat,
+  onRefreshDatasets,
+  onToast,
   onZoomImage,
 }: KnowledgeDocCanvasProps) {
   const { t } = useTranslation()
@@ -153,6 +182,17 @@ export function KnowledgeDocCanvas({
   }
 
   if (!dataset) {
+    if (onDropAutoCreate) {
+      return (
+        <KnowledgeZeroFrictionWelcome
+          onDropAutoCreate={onDropAutoCreate}
+          onOpenLinkFolder={onOpenLinkFolder ?? onOpenCreateDataset}
+          onOpenCreateDataset={onOpenCreateDataset}
+          onTestStarterQuestion={onTestStarterQuestion}
+          onAskStarterInChat={onAskStarterInChat}
+        />
+      )
+    }
     return (
       <div className="flex min-w-0 flex-1 flex-col items-center justify-center bg-[var(--ai4j-surface-0)] p-8 text-center">
         <FileText className="h-10 w-10 text-[var(--ai4j-text-dim)]" />
@@ -191,7 +231,7 @@ export function KnowledgeDocCanvas({
     )
   }
 
-  if (loading) {
+  if (loading && activeTab !== "wiki") {
     return (
       <div className="flex min-w-0 flex-1 items-center justify-center bg-[var(--ai4j-surface-0)] text-[12.5px] text-[var(--ai4j-text-muted)]">
         <Loader2 className="mr-2 h-4 w-4 animate-spin text-[var(--ai4j-accent)]" />
@@ -200,7 +240,7 @@ export function KnowledgeDocCanvas({
     )
   }
 
-  if (!document) {
+  if (!document && activeTab !== "wiki") {
     return (
       <div className="flex min-w-0 flex-1 flex-col items-center justify-center bg-[var(--ai4j-surface-0)] p-8 text-center">
         <FileText className="h-9 w-9 text-[var(--ai4j-text-dim)]" />
@@ -210,21 +250,35 @@ export function KnowledgeDocCanvas({
         <p className="mt-1.5 max-w-md text-[12.5px] text-[var(--ai4j-text-muted)]">
           {t("knowledge.canvas.emptyDocDesc")}
         </p>
-        {writable && (
-          <div className="mt-4 flex items-center gap-2">
-            <Button variant="primary" size="sm" onClick={onTriggerUpload}>
-              <Upload className="h-3.5 w-3.5" />
-              <span>{t("knowledge.actions.uploadFile")}</span>
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+          {writable && (
+            <>
+              <Button variant="primary" size="sm" onClick={onTriggerUpload}>
+                <Upload className="h-3.5 w-3.5" />
+                <span>{t("knowledge.actions.uploadFile")}</span>
+              </Button>
+              <Button variant="secondary" size="sm" onClick={onOpenCreateNote}>
+                <StickyNote className="h-3.5 w-3.5" />
+                <span>{t("knowledge.actions.newNote")}</span>
+              </Button>
+            </>
+          )}
+          {kbClient && kbV3Client && (
+            <Button variant="secondary" size="sm" data-testid="kb-tab-wiki" onClick={() => onTabChange("wiki")}>
+              <span>{t("knowledgeV3.wiki.tabLabel")}</span>
             </Button>
-            <Button variant="secondary" size="sm" onClick={onOpenCreateNote}>
-              <StickyNote className="h-3.5 w-3.5" />
-              <span>{t("knowledge.actions.newNote")}</span>
-            </Button>
-          </div>
-        )}
+          )}
+        </div>
       </div>
     )
   }
+
+  const tabOptions = [
+    { value: "source" as DocCanvasTab, label: t("knowledge.canvas.tabSource") },
+    { value: "slices" as DocCanvasTab, label: t("knowledge.canvas.tabSlices") },
+    { value: "assets" as DocCanvasTab, label: t("knowledge.canvas.tabAssets") },
+    { value: "wiki" as DocCanvasTab, label: t("knowledgeV3.wiki.tabLabel"), testId: "kb-tab-wiki" },
+  ]
 
   return (
     <div className="flex min-w-0 flex-1 flex-col bg-[var(--ai4j-surface-0)]">
@@ -232,11 +286,15 @@ export function KnowledgeDocCanvas({
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-4 py-2">
         <div className="flex min-w-0 items-center gap-2">
           <span className="truncate text-[13px] font-semibold text-[var(--ai4j-text-primary)]">
-            {document.title || document.sourceName || document.documentId}
+            {activeTab === "wiki"
+              ? `${dataset.name} · ${t("knowledgeV3.wiki.tabLabel")}`
+              : document?.title || document?.sourceName || document?.documentId}
           </span>
-          <span className="shrink-0 rounded-full bg-[var(--ai4j-surface-2)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--ai4j-text-muted)]">
-            {t("knowledge.canvas.sliceCount", { count: effectiveChunks.length })}
-          </span>
+          {activeTab !== "wiki" && (
+            <span className="shrink-0 rounded-full bg-[var(--ai4j-surface-2)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--ai4j-text-muted)]">
+              {t("knowledge.canvas.sliceCount", { count: effectiveChunks.length })}
+            </span>
+          )}
         </div>
 
         <div className="flex items-center gap-2">
@@ -250,14 +308,18 @@ export function KnowledgeDocCanvas({
             size="sm"
             value={activeTab}
             onValueChange={(v) => onTabChange(v as DocCanvasTab)}
-            options={[
-              { value: "source", label: t("knowledge.canvas.tabSource") },
-              { value: "slices", label: t("knowledge.canvas.tabSlices") },
-              { value: "assets", label: t("knowledge.canvas.tabAssets") },
-            ]}
+            options={tabOptions}
           />
         </div>
       </div>
+
+      {dataset.starterQuestions && dataset.starterQuestions.length > 0 && (
+        <KnowledgeStarterChipsBar
+          questions={dataset.starterQuestions}
+          onTestInXray={onTestStarterQuestion}
+          onAskInChat={onAskStarterInChat}
+        />
+      )}
 
       {/* Live Preview Banner when experimenting in Pipeline Drawer */}
       {livePreview && (
@@ -274,7 +336,21 @@ export function KnowledgeDocCanvas({
 
       {/* Main Scrollable Canvas Body */}
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
-        {activeTab === "source" && (
+        {activeTab === "wiki" && kbClient && kbV3Client && (
+          <div className="mx-auto max-w-5xl">
+            <KnowledgeWikiTab
+              dataset={dataset}
+              kbClient={kbClient}
+              kbV3Client={kbV3Client}
+              isLocalTarget={isLocalTarget}
+              onJumpToSourceDoc={onJumpToWikiSource}
+              onRefreshDatasets={onRefreshDatasets ?? (async () => {})}
+              onToast={onToast ?? (() => {})}
+            />
+          </div>
+        )}
+
+        {activeTab === "source" && document && (
           <div className="mx-auto max-w-3xl">
             {editingNote && writable ? (
               <div className="space-y-3">
@@ -445,89 +521,12 @@ export function KnowledgeDocCanvas({
           </div>
         )}
 
-        {activeTab === "assets" && (
-          <div className="mx-auto max-w-3xl space-y-6">
-            <div>
-              <div className="mb-2.5 flex items-center gap-2 text-[13px] font-semibold text-[var(--ai4j-text-primary)]">
-                <TableIcon className="h-4 w-4 text-[var(--ai4j-accent)]" />
-                <span>
-                  {t("knowledge.canvas.tablesHeading", { count: document.tables?.length || 0 })}
-                </span>
-              </div>
-              {document.tables && document.tables.length > 0 ? (
-                <div className="space-y-3">
-                  {document.tables.map((tbl) => (
-                    <div
-                      key={tbl.chunkId}
-                      className="rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] p-3.5"
-                    >
-                      {tbl.sectionTitle && (
-                        <div className="mb-2 text-[12px] font-medium text-[var(--ai4j-text-secondary)]">
-                          {tbl.sectionTitle}
-                        </div>
-                      )}
-                      <MarkdownRenderer content={tbl.content} resolveImageUrl={resolveMediaUrl} />
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <p className="text-[12.5px] text-[var(--ai4j-text-muted)]">
-                  {t("knowledge.canvas.noTables")}
-                </p>
-              )}
-            </div>
-
-            <div>
-              <div className="mb-2.5 flex items-center gap-2 text-[13px] font-semibold text-[var(--ai4j-text-primary)]">
-                <ImageIcon className="h-4 w-4 text-[var(--ai4j-accent)]" />
-                <span>
-                  {t("knowledge.canvas.imagesHeading", {
-                    count: document.mediaAssets?.length || 0,
-                  })}
-                </span>
-              </div>
-              {document.mediaAssets && document.mediaAssets.length > 0 ? (
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  {document.mediaAssets.map((asset) => {
-                    const src = resolveMediaUrl(asset.url || "")
-                    const label = asset.caption || asset.assetId
-                    return (
-                      <div
-                        key={asset.assetId}
-                        className="overflow-hidden rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)]"
-                      >
-                        {src && (
-                          <button
-                            type="button"
-                            onClick={() => onZoomImage?.({ src, name: label })}
-                            className="block w-full bg-[var(--ai4j-surface-2)] p-2 cursor-zoom-in"
-                          >
-                            <img
-                              src={src}
-                              alt={label}
-                              className="mx-auto max-h-48 object-contain"
-                            />
-                          </button>
-                        )}
-                        <div className="p-2.5 text-[11.5px]">
-                          <div className="font-medium text-[var(--ai4j-text-primary)]">{label}</div>
-                          {asset.visualDescription && (
-                            <p className="mt-1 line-clamp-3 text-[var(--ai4j-text-muted)]">
-                              {asset.visualDescription}
-                            </p>
-                          )}
-                        </div>
-                      </div>
-                    )
-                  })}
-                </div>
-              ) : (
-                <p className="text-[12.5px] text-[var(--ai4j-text-muted)]">
-                  {t("knowledge.canvas.noImages")}
-                </p>
-              )}
-            </div>
-          </div>
+        {activeTab === "assets" && document && (
+          <KnowledgeDocAssetsTab
+            document={document}
+            resolveMediaUrl={resolveMediaUrl}
+            onZoomImage={onZoomImage}
+          />
         )}
       </div>
     </div>

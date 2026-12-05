@@ -7,6 +7,7 @@ export interface SegmentedOption<T extends string = string> {
   icon?: LucideIcon
   count?: number
   disabled?: boolean
+  testId?: string
 }
 
 export interface SegmentedControlProps<T extends string = string> {
@@ -50,7 +51,7 @@ export function SegmentedControl<T extends string = string>({
             type="button"
             role="tab"
             aria-selected={active}
-            data-testid={testIdPrefix ? `${testIdPrefix}-${opt.value}` : undefined}
+            data-testid={opt.testId ?? (testIdPrefix ? `${testIdPrefix}-${opt.value}` : undefined)}
             disabled={isDisabled}
             onClick={() => !isDisabled && onValueChange(opt.value)}
             className={cn(

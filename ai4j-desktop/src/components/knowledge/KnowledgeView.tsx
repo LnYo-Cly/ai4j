@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { KnowledgeApiClient } from "@/api/knowledgeClient"
 import type { KnowledgeV2ApiClient } from "@/api/knowledgeV2Client"
+import type { KnowledgeV3ApiClient } from "@/api/knowledgeV3Client"
 import { KnowledgeDocCanvas, type DocCanvasTab } from "@/components/knowledge/KnowledgeDocCanvas"
 import { KnowledgeHeaderBar, type RightDrawerMode } from "@/components/knowledge/KnowledgeHeaderBar"
 import { KnowledgeMcpModal } from "@/components/knowledge/KnowledgeMcpModal"
@@ -17,6 +18,7 @@ import {
 import { KnowledgeRightDrawerHost } from "@/components/knowledge/KnowledgeRightDrawerHost"
 import { KnowledgeTreeSidebar } from "@/components/knowledge/KnowledgeTreeSidebar"
 import { ResizeHandle, useResizablePane } from "@/components/ui/resize-handle"
+import { useKnowledgeV3Actions } from "@/hooks/useKnowledgeV3Actions"
 import {
   canMutateDataset,
   executeShadowReindex,
@@ -40,6 +42,7 @@ import type {
 export interface KnowledgeViewProps {
   kbClient: KnowledgeApiClient
   kbV2Client?: KnowledgeV2ApiClient
+  kbV3Client?: KnowledgeV3ApiClient
   activeSessionId?: string | null
   datasets: DatasetView[]
   mountedDatasetIds: string[]
@@ -48,23 +51,16 @@ export interface KnowledgeViewProps {
   initialDocumentId?: string | null
   onRefreshDatasets: () => Promise<void>
   onToggleMountDataset: (datasetId: string) => Promise<void>
+  onOpenRagModelsSettings?: () => void
+  onAskInChat?: (datasetId: string | null, question: string) => void
   onToast: (msg: string) => void
   onZoomImage?: (img: { src: string; name: string }) => void
 }
 
 export function KnowledgeView({
-  kbClient,
-  kbV2Client,
-  activeSessionId,
-  datasets,
-  mountedDatasetIds,
-  isLocalTarget,
-  initialDatasetId,
-  initialDocumentId,
-  onRefreshDatasets,
-  onToggleMountDataset,
-  onToast,
-  onZoomImage,
+  kbClient, kbV2Client, kbV3Client, activeSessionId, datasets, mountedDatasetIds,
+  isLocalTarget, initialDatasetId, initialDocumentId, onRefreshDatasets,
+  onToggleMountDataset, onOpenRagModelsSettings, onAskInChat, onToast, onZoomImage,
 }: KnowledgeViewProps) {
   const { t } = useTranslation()
   const treePane = useResizablePane("ai4j-kb-tree-width", 268, 210, 400)
@@ -85,6 +81,7 @@ export function KnowledgeView({
   const [highlightedRange, setHighlightedRange] = useState<{ start: number; end: number } | null>(null)
   const [searchResult, setSearchResult] = useState<KnowledgeSearchResponse | null>(null)
   const [searching, setSearching] = useState(false)
+  const [xrayQuery, setXrayQuery] = useState<string | null>(null)
 
   // Async mutations & SSE streams
   const [syncingDatasetId, setSyncingDatasetId] = useState<string | null>(null)
@@ -414,6 +411,14 @@ export function KnowledgeView({
     )
   }
 
+  const v3Actions = useKnowledgeV3Actions({
+    kbClient, activeDatasetId, onRefreshDatasets, onLoadDocuments: loadDocuments,
+    onSelectDataset: handleSelectDataset, onSetActiveDocumentId: setActiveDocumentId,
+    onSetCanvasTab: setCanvasTab, onSetHighlightedRange: setHighlightedRange,
+    onSetRightDrawer: setRightDrawer, onSetXrayQuery: setXrayQuery,
+    onRunSearch: handleRunSearch, onToast,
+  })
+
   const isMounted = Boolean(activeDataset && mountedDatasetIds.includes(activeDataset.id))
 
   return (
@@ -437,13 +442,15 @@ export function KnowledgeView({
         rightDrawer={rightDrawer}
         syncingDatasetId={syncingDatasetId}
         syncProgress={syncProgress}
+        kbV3Client={kbV3Client}
         onToggleMount={(id) => void onToggleMountDataset(id)}
-        onRequestReindex={(ds) => {
-          setReindexError(null)
-          setPendingReindexProfile(ds.profile)
-        }}
+        onToggleAutoMountWorkspace={(ds) => void v3Actions.handleToggleAutoMountWorkspace(ds)}
+        onRequestReindex={(ds) => { setReindexError(null); setPendingReindexProfile(ds.profile) }}
+        onRefreshDatasets={onRefreshDatasets}
+        onOpenRagModelsSettings={onOpenRagModelsSettings}
         onToggleDrawer={(target) => setRightDrawer((prev) => (prev === target ? "none" : target))}
         onOpenMcpModal={kbV2Client ? () => setMcpModalOpen(true) : undefined}
+        onToast={onToast}
       />
 
       {/* 3-Pane Resizable Workspace */}
@@ -458,10 +465,7 @@ export function KnowledgeView({
           uploadingDatasetId={uploadingDatasetId}
           onSelectDataset={handleSelectDataset}
           onSelectDocument={(dsId, docId) => {
-            setActiveDatasetId(dsId)
-            setActiveDocumentId(docId)
-            setHighlightedChunkId(null)
-            setHighlightedRange(null)
+            setActiveDatasetId(dsId); setActiveDocumentId(docId); setHighlightedChunkId(null); setHighlightedRange(null)
           }}
           onOpenCreateDataset={() => setCreateOpen(true)}
           onOpenLinkFolder={() => setLinkFolderOpen(true)}
@@ -469,25 +473,11 @@ export function KnowledgeView({
           onOpenConnectRemote={() => setConnectRemoteOpen(true)}
           onUploadFiles={(dsId, files) => void handleUploadFiles(dsId, files)}
           onSyncDataset={(dsId) => void handleSyncDataset(dsId)}
-          onRequestDeleteDataset={(ds) => {
-            setDeleteError(null)
-            setDeleteTarget({ kind: "dataset", dataset: ds })
-          }}
-          onRequestDeleteDocument={(ds, doc) => {
-            setDeleteError(null)
-            setDeleteTarget({ kind: "document", dataset: ds, doc })
-          }}
+          onRequestDeleteDataset={(ds) => { setDeleteError(null); setDeleteTarget({ kind: "dataset", dataset: ds }) }}
+          onRequestDeleteDocument={(ds, doc) => { setDeleteError(null); setDeleteTarget({ kind: "document", dataset: ds, doc }) }}
         />
 
-        <ResizeHandle
-          direction="horizontal"
-          edge="grow-right"
-          currentSize={treePane.size}
-          minSize={210}
-          maxSize={400}
-          onResize={treePane.setSize}
-          onReset={treePane.resetSize}
-        />
+        <ResizeHandle direction="horizontal" edge="grow-right" currentSize={treePane.size} minSize={210} maxSize={400} onResize={treePane.setSize} onReset={treePane.resetSize} />
 
         <KnowledgeDocCanvas
           dataset={activeDataset}
@@ -499,11 +489,21 @@ export function KnowledgeView({
           previewLoading={previewLoading}
           highlightedChunkId={highlightedChunkId}
           highlightedRange={highlightedRange}
+          kbClient={kbClient}
+          kbV3Client={kbV3Client}
+          isLocalTarget={isLocalTarget}
           resolveMediaUrl={(url) => kbClient.resolveMediaUrl(url)}
           onSaveInlineNote={handleSaveInlineNote}
           onOpenCreateNote={() => activeDatasetId && setNoteDatasetId(activeDatasetId)}
           onTriggerUpload={() => hiddenUploadRef.current?.click()}
           onOpenCreateDataset={() => setCreateOpen(true)}
+          onOpenLinkFolder={() => setLinkFolderOpen(true)}
+          onDropAutoCreate={v3Actions.handleDropAutoCreate}
+          onJumpToWikiSource={v3Actions.handleJumpToWikiSource}
+          onTestStarterQuestion={v3Actions.handleTestStarterQuestion}
+          onAskStarterInChat={onAskInChat ? (q) => onAskInChat(activeDatasetId, q) : undefined}
+          onRefreshDatasets={onRefreshDatasets}
+          onToast={onToast}
           onZoomImage={onZoomImage}
         />
 
@@ -517,6 +517,7 @@ export function KnowledgeView({
           selectedHitChunkId={highlightedChunkId}
           searching={searching}
           searchResult={searchResult}
+          externalXrayQuery={xrayQuery}
           previewLoading={previewLoading}
           savingPipeline={savingPipeline}
           kbV2Client={kbV2Client}
@@ -525,10 +526,7 @@ export function KnowledgeView({
           onSelectHit={handleSelectHit}
           onPreviewPipeline={(draft) => void handlePreviewPipeline(draft)}
           onApplyHotProfile={handleApplyHotProfile}
-          onRequestShadowReindex={(draft) => {
-            setReindexError(null)
-            setPendingReindexProfile(draft)
-          }}
+          onRequestShadowReindex={(draft) => { setReindexError(null); setPendingReindexProfile(draft) }}
           onRefreshDatasets={onRefreshDatasets}
           onOpenAutoTune={() => setRightDrawer("autotune")}
           onToast={onToast}
@@ -537,60 +535,22 @@ export function KnowledgeView({
       </div>
 
       {/* Radix Dialog Modals */}
-      <CreateDatasetModal
-        open={createOpen}
-        onOpenChange={setCreateOpen}
-        onSubmit={handleCreateDataset}
-      />
-      <LinkFolderModal
-        open={linkFolderOpen}
-        onOpenChange={setLinkFolderOpen}
-        isLocalTarget={isLocalTarget}
-        onSubmit={handleCreateDataset}
-      />
-      <CreateNoteModal
-        open={noteDatasetId !== null}
-        onOpenChange={(open) => !open && setNoteDatasetId(null)}
-        onSubmit={handleCreateNote}
-      />
-      <ConnectRemoteModal
-        open={connectRemoteOpen}
-        onOpenChange={setConnectRemoteOpen}
-        onSubmit={handleCreateDataset}
-      />
-      <KnowledgeDeleteConfirmDialog
-        target={deleteTarget}
-        error={deleteError}
-        busy={deleting}
-        onClose={() => {
-          setDeleteTarget(null)
-          setDeleteError(null)
-        }}
-        onConfirm={handleConfirmDelete}
-      />
+      <CreateDatasetModal open={createOpen} onOpenChange={setCreateOpen} onSubmit={handleCreateDataset} />
+      <LinkFolderModal open={linkFolderOpen} onOpenChange={setLinkFolderOpen} isLocalTarget={isLocalTarget} onSubmit={handleCreateDataset} />
+      <CreateNoteModal open={noteDatasetId !== null} onOpenChange={(open) => !open && setNoteDatasetId(null)} onSubmit={handleCreateNote} />
+      <ConnectRemoteModal open={connectRemoteOpen} onOpenChange={setConnectRemoteOpen} onSubmit={handleCreateDataset} />
+      <KnowledgeDeleteConfirmDialog target={deleteTarget} error={deleteError} busy={deleting} onClose={() => { setDeleteTarget(null); setDeleteError(null) }} onConfirm={handleConfirmDelete} />
       <ConfirmReindexDialog
         open={pendingReindexProfile !== null}
         documentCount={activeDataset?.documentCount ?? 0}
         running={reindexing}
         progress={reindexProgress}
         error={reindexError}
-        onOpenChange={(open) => {
-          if (!open) {
-            setPendingReindexProfile(null)
-            setReindexError(null)
-          }
-        }}
+        onOpenChange={(open) => { if (!open) { setPendingReindexProfile(null); setReindexError(null) } }}
         onConfirm={handleConfirmShadowReindex}
         onCancelStream={() => reindexAbortRef.current?.abort()}
       />
-      {kbV2Client && (
-        <KnowledgeMcpModal
-          open={mcpModalOpen}
-          onOpenChange={setMcpModalOpen}
-          kbV2Client={kbV2Client}
-          sessionId={activeSessionId}
-        />
-      )}
+      {kbV2Client && <KnowledgeMcpModal open={mcpModalOpen} onOpenChange={setMcpModalOpen} kbV2Client={kbV2Client} sessionId={activeSessionId} />}
     </div>
   )
 }

@@ -1,0 +1,278 @@
+import { FolderPlus, Loader2, Plus, Sparkles, Upload } from "lucide-react"
+import { useRef, useState } from "react"
+import { useTranslation } from "react-i18next"
+import { KnowledgeStarterChipsBar } from "@/components/knowledge/KnowledgeStarterChipsBar"
+import { Button } from "@/components/ui/button"
+import {
+  analyzeDroppedKnowledgeFiles,
+  type DropAnalysisResult,
+} from "@/lib/knowledgeV3Utils"
+import { cn } from "@/lib/utils"
+
+export interface DroppedKnowledgeFile {
+  file: File
+  relativePath: string
+}
+
+interface WebkitEntryLike {
+  isFile: boolean
+  isDirectory: boolean
+  name: string
+  fullPath?: string
+  file?: (cb: (f: File) => void, err?: (e: unknown) => void) => void
+  createReader?: () => {
+    readEntries: (cb: (entries: WebkitEntryLike[]) => void, err?: (e: unknown) => void) => void
+  }
+}
+
+async function readEntryRecursively(
+  entry: WebkitEntryLike,
+  prefix = "",
+): Promise<DroppedKnowledgeFile[]> {
+  if (entry.isFile && entry.file) {
+    return new Promise((resolve) => {
+      entry.file?.(
+        (file) => {
+          const rel = prefix ? `${prefix}/${file.name}` : file.name
+          resolve([{ file, relativePath: rel }])
+        },
+        () => resolve([]),
+      )
+    })
+  }
+  if (entry.isDirectory && entry.createReader) {
+    const reader = entry.createReader()
+    const nextPrefix = prefix ? `${prefix}/${entry.name}` : entry.name
+    const allEntries: WebkitEntryLike[] = []
+    const readBatch = (): Promise<void> =>
+      new Promise((resolve) => {
+        reader.readEntries(
+          (batch) => {
+            if (!batch || batch.length === 0) {
+              resolve()
+              return
+            }
+            allEntries.push(...batch)
+            void readBatch().then(resolve)
+          },
+          () => resolve(),
+        )
+      })
+    await readBatch()
+    const nested: DroppedKnowledgeFile[] = []
+    for (const child of allEntries) {
+      nested.push(...(await readEntryRecursively(child, nextPrefix)))
+    }
+    return nested
+  }
+  return []
+}
+
+async function extractDroppedFiles(
+  dataTransfer: DataTransfer,
+): Promise<DroppedKnowledgeFile[]> {
+  const items = dataTransfer.items
+  if (items && items.length > 0) {
+    const collected: DroppedKnowledgeFile[] = []
+    let usedEntries = false
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i] as DataTransferItem & {
+        webkitGetAsEntry?: () => WebkitEntryLike | null
+      }
+      if (typeof item.webkitGetAsEntry === "function") {
+        const entry = item.webkitGetAsEntry()
+        if (entry) {
+          usedEntries = true
+          collected.push(...(await readEntryRecursively(entry)))
+        }
+      }
+    }
+    if (usedEntries && collected.length > 0) return collected
+  }
+
+  const files = Array.from(dataTransfer.files || [])
+  return files.map((file) => ({
+    file,
+    relativePath:
+      (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name,
+  }))
+}
+
+export interface KnowledgeZeroFrictionWelcomeProps {
+  starterQuestions?: string[]
+  onDropAutoCreate: (
+    files: DroppedKnowledgeFile[],
+    analysis: DropAnalysisResult,
+  ) => Promise<void>
+  onOpenLinkFolder: () => void
+  onOpenCreateDataset: () => void
+  onTestStarterQuestion?: (question: string) => void
+  onAskStarterInChat?: (question: string) => void
+}
+
+export function KnowledgeZeroFrictionWelcome({
+  starterQuestions = [],
+  onDropAutoCreate,
+  onOpenLinkFolder,
+  onOpenCreateDataset,
+  onTestStarterQuestion,
+  onAskStarterInChat,
+}: KnowledgeZeroFrictionWelcomeProps) {
+  const { t } = useTranslation()
+  const [dragOver, setDragOver] = useState(false)
+  const [busyCount, setBusyCount] = useState<number | null>(null)
+  const [detectedObsidian, setDetectedObsidian] = useState(false)
+  const [errorMsg, setErrorMsg] = useState<string | null>(null)
+  const fileInputRef = useRef<HTMLInputElement | null>(null)
+
+  const handleIngestDropped = async (dropped: DroppedKnowledgeFile[]) => {
+    if (dropped.length === 0 || busyCount !== null) return
+    const analysis = analyzeDroppedKnowledgeFiles(
+      dropped.map((d) => ({ name: d.file.name, relativePath: d.relativePath })),
+    )
+    setDetectedObsidian(analysis.isObsidianVault)
+    const allowedRel = new Set(analysis.visibleFiles.map((v) => v.relativePath || v.name))
+    const filtered = dropped.filter((d) => allowedRel.has(d.relativePath || d.file.name))
+    if (filtered.length === 0) return
+
+    setBusyCount(filtered.length)
+    setErrorMsg(null)
+    try {
+      await onDropAutoCreate(filtered, analysis)
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusyCount(null)
+    }
+  }
+
+  return (
+    <div
+      data-testid="kb-zero-friction-welcome"
+      className="flex min-w-0 flex-1 flex-col bg-[var(--ai4j-surface-0)]"
+    >
+      <input
+        ref={fileInputRef}
+        type="file"
+        multiple
+        className="hidden"
+        onChange={(e) => {
+          const picked = Array.from(e.target.files || []).map((file) => ({
+            file,
+            relativePath:
+              (file as File & { webkitRelativePath?: string }).webkitRelativePath || file.name,
+          }))
+          e.target.value = ""
+          if (picked.length > 0) void handleIngestDropped(picked)
+        }}
+      />
+
+      {starterQuestions.length > 0 && (
+        <KnowledgeStarterChipsBar
+          questions={starterQuestions}
+          onTestInXray={onTestStarterQuestion}
+          onAskInChat={onAskStarterInChat}
+        />
+      )}
+
+      <div className="flex min-h-0 flex-1 flex-col items-center justify-center p-8 text-center">
+        <div
+          data-testid="kb-welcome-dropzone"
+          onDragEnter={(e) => {
+            e.preventDefault()
+            setDragOver(true)
+          }}
+          onDragOver={(e) => {
+            e.preventDefault()
+            e.dataTransfer.dropEffect = "copy"
+            setDragOver(true)
+          }}
+          onDragLeave={(e) => {
+            e.preventDefault()
+            setDragOver(false)
+          }}
+          onDrop={(e) => {
+            e.preventDefault()
+            setDragOver(false)
+            void extractDroppedFiles(e.dataTransfer).then(handleIngestDropped)
+          }}
+          className={cn(
+            "w-full max-w-xl rounded-2xl border-2 border-dashed p-8 transition-all",
+            dragOver
+              ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)]"
+              : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)]",
+          )}
+        >
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--ai4j-surface-2)] text-[var(--ai4j-accent)]">
+            {busyCount !== null ? (
+              <Loader2 className="h-6 w-6 animate-spin" />
+            ) : (
+              <Sparkles className="h-6 w-6" />
+            )}
+          </div>
+
+          <h3 className="mt-4 text-[16px] font-semibold text-[var(--ai4j-text-primary)]">
+            {dragOver ? t("knowledgeV3.welcome.dropZoneActive") : t("knowledgeV3.welcome.title")}
+          </h3>
+          <p className="mx-auto mt-1.5 max-w-md text-[12.5px] leading-relaxed text-[var(--ai4j-text-muted)]">
+            {busyCount !== null
+              ? t("knowledgeV3.welcome.creatingProgress", { count: busyCount })
+              : t("knowledgeV3.welcome.subtitle")}
+          </p>
+
+          {detectedObsidian && (
+            <div
+              data-testid="kb-welcome-obsidian-badge"
+              className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] px-3 py-1 text-[11.5px] font-medium text-[var(--ai4j-accent)]"
+            >
+              <span>{t("knowledgeV3.welcome.obsidianDetectedBadge")}</span>
+            </div>
+          )}
+
+          <p className="mt-3 text-[11px] text-[var(--ai4j-text-dim)]">
+            {t("knowledgeV3.welcome.dropZoneHint")}
+          </p>
+
+          {errorMsg && (
+            <div
+              role="alert"
+              className="mt-3 rounded-xl border border-[var(--ai4j-danger)] bg-[var(--ai4j-danger-soft)] px-3 py-2 text-[12px] text-[var(--ai4j-danger)]"
+            >
+              {errorMsg}
+            </div>
+          )}
+
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={busyCount !== null}
+              onClick={() => fileInputRef.current?.click()}
+            >
+              <Upload className="h-3.5 w-3.5" />
+              <span>{t("knowledgeV3.welcome.uploadFilesBtn")}</span>
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={busyCount !== null}
+              onClick={onOpenLinkFolder}
+            >
+              <FolderPlus className="h-3.5 w-3.5" />
+              <span>{t("knowledgeV3.welcome.linkFolderBtn")}</span>
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={busyCount !== null}
+              onClick={onOpenCreateDataset}
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>{t("knowledgeV3.welcome.createCustomBtn")}</span>
+            </Button>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
