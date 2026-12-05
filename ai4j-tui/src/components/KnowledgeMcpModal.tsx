@@ -43,7 +43,8 @@ export function KnowledgeMcpModal(props: KnowledgeMcpModalProps) {
     const cfg = props.config
     if (!cfg) return []
     const payload = extractMcpCopyPayload(cfg, activeTarget())
-    return payload.text.split(/\r?\n/).slice(0, 9)
+    const maxLines = dims().height <= 30 ? 4 : 7
+    return payload.text.split(/\r?\n/).slice(0, maxLines)
   })
 
   const triggerCopy = () => {
@@ -141,7 +142,7 @@ export function KnowledgeMcpModal(props: KnowledgeMcpModalProps) {
             </text>
           </box>
 
-          {/* 4 Read-Only Tools */}
+          {/* 7 Strictly Read-Only MCP Tools */}
           <box flexDirection="column" width="100%" gap={0} flexShrink={0}>
             <text fg={props.theme.accent}>
               <b>Read-Only Tools ({cfg().tools.length})</b>
@@ -238,6 +239,7 @@ export function KnowledgeV2Modals(props: KnowledgeV2ModalsProps) {
         state={props.v2.distillState()}
         onSelectIdx={props.v2.selectDistillIdx}
         onToggleCandidate={props.v2.toggleDistillCandidate}
+        onToggleMergeToWiki={props.v2.toggleDistillMergeToWiki}
         onEditCandidate={props.v2.updateDistillCandidate}
         onCommit={props.v2.commitDistill}
         onClose={props.v2.closeDistillModal}

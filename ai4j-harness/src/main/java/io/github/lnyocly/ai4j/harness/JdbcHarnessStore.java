@@ -221,11 +221,11 @@ public final class JdbcHarnessStore implements HarnessIncrementalStore {
         return journalRetentionVersions;
     }
 
-    boolean isRequireTenantContext() {
+    public boolean isRequireTenantContext() {
         return requireTenantContext;
     }
 
-    String getPinnedTenantId() {
+    public String getPinnedTenantId() {
         return pinnedTenantId;
     }
 

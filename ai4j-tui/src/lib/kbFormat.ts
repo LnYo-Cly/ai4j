@@ -152,6 +152,53 @@ export function formatTopBarKbBadge(
   return `[KB: ${clipped} (${mountedIds.length})]`
 }
 
+export const KB_HELP_MESSAGE =
+  "KB commands: /kb · /kb use <ds> · /kb off [ds] · /kb add <path> · /kb sync [ds] · /kb search <q> · /kb wiki [index|page|compile|mirror] · /kb models [apply <preset>] · /kb automount <ds> on|off · /kb tune · /kb distill · /kb mcp · /kb status"
+
+export function formatPlainRetrievalBadge(ds: KnowledgeDatasetView): string {
+  if (ds.scope === "REMOTE") return "Remote Shared"
+  const modeRaw = (ds.effectiveRetrievalMode ?? ds.profile?.retrievalMode ?? "").trim().toUpperCase()
+  if (modeRaw === "HYBRID" || modeRaw === "VECTOR_ONLY" || (ds.vectorCount ?? 0) > 0) {
+    return "Semantic Enhanced"
+  }
+  if (
+    ds.hasWiki ||
+    (ds.wikiRevision ?? 0) > 0 ||
+    (ds.recommendedStrategy ?? "").trim().toUpperCase() === "WIKI_INDEX"
+  ) {
+    return "Knowledge Wiki"
+  }
+  return "Local Fast"
+}
+
+export function formatDatasetV3Badges(ds: KnowledgeDatasetView): string[] {
+  const badges: string[] = [formatPlainRetrievalBadge(ds)]
+  if ((ds.hasWiki || (ds.wikiRevision ?? 0) > 0) && badges[0] !== "Knowledge Wiki") {
+    badges.push("Knowledge Wiki")
+  }
+  if (ds.hasWiki || (ds.wikiRevision ?? 0) > 0) {
+    badges.push(`wiki r${ds.wikiRevision ?? 0}`)
+  }
+  if (ds.obsidianVault) {
+    badges.push("Obsidian Vault")
+  }
+  if (ds.autoMountWorkspace) {
+    badges.push("auto-mount")
+  }
+  return badges
+}
+
+export function formatKbStatusDatasetEntry(ds: KnowledgeDatasetView): string {
+  const rawMode = ds.effectiveRetrievalMode ?? "LEXICAL_ONLY"
+  const plainMode = formatPlainRetrievalBadge(ds)
+  const parts: string[] = [`${plainMode} · ${rawMode}`, `${ds.documentCount}d`]
+  if (ds.dirtyCount > 0) parts.push(`↻${ds.dirtyCount}`)
+  if (ds.hasWiki || (ds.wikiRevision ?? 0) > 0) parts.push(`wiki r${ds.wikiRevision ?? 0}`)
+  if (ds.obsidianVault) parts.push("Obsidian Vault")
+  if (ds.autoMountWorkspace) parts.push("auto-mount")
+  return `${ds.name}[${parts.join(", ")}]`
+}
+
 export function normalizeSessionKey(sessionId?: string | null): string {
   return sessionId && sessionId.trim() ? sessionId.trim() : "_default"
 }

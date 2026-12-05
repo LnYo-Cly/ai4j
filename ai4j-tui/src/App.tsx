@@ -53,6 +53,7 @@ import {
 import { JobsAndSettingsModal, type BackgroundJobRow } from "./components/JobsAndSettingsModal.js"
 import { KnowledgeModal } from "./components/KnowledgeModal.js"
 import { KnowledgeV2Modals } from "./components/KnowledgeMcpModal.js"
+import { KnowledgeV3Modals } from "./components/KnowledgeModelsModal.js"
 import { TrajectoryModal } from "./components/TrajectoryModal.js"
 import {
   INITIAL_FILES,
@@ -65,6 +66,7 @@ import {
 } from "./data/demoSession.js"
 import { createTuiKnowledgeController } from "./lib/kbState.js"
 import type { KnowledgeV2ApiClient } from "./lib/kbV2Client.js"
+import type { KnowledgeV3ApiClient } from "./lib/kbV3Client.js"
 import { createTuiAppearanceController } from "./theme/appearanceState.js"
 import { buildSyntaxStyle } from "./theme/themes.js"
 import { copyTextToClipboard, getLatestAssistantText, type CopyClipboardResult } from "./utils/clipboard.js"
@@ -79,6 +81,7 @@ function nowHHMM(): string {
 export interface AppProps {
   client?: Ai4jBackendClient
   knowledgeV2Client?: KnowledgeV2ApiClient
+  knowledgeV3Client?: KnowledgeV3ApiClient
   decisionsClient?: DecisionsApiClient
   demoMode?: boolean
   initialWorkspaceName?: string
@@ -236,6 +239,7 @@ export function App(props: AppProps = {}) {
   const kbCtrl = createTuiKnowledgeController({
     client: props.client,
     v2Client: props.knowledgeV2Client,
+    v3Client: props.knowledgeV3Client,
     workspacePath,
     sessionId: currentSessionId,
     turns,
@@ -2400,6 +2404,7 @@ export function App(props: AppProps = {}) {
         onClose={() => kbCtrl.closeModal()}
       />
       <KnowledgeV2Modals theme={theme()} v2={kbCtrl.v2} />
+      <KnowledgeV3Modals theme={theme()} v3={kbCtrl.v3} />
 
       <HarnessCenterDualPane
         open={centerDualPaneOpen()}

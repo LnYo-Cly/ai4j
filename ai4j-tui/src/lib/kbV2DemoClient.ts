@@ -457,10 +457,19 @@ export function createDemoKnowledgeV2Client(opts: DemoKnowledgeV2Options = {}): 
         distilledAt: now,
         chunkCount: 1,
       }))
+      const mergeToWiki = Boolean(req.mergeToWiki)
       return {
         datasetId: req.datasetId,
         committedCount: documents.length,
         skippedCount: req.candidates.length - approved.length,
+        ...(mergeToWiki
+          ? {
+              wikiMerged: documents.length > 0,
+              wikiRevision: 4,
+              touchedWikiSlugs: documents.map((d) => d.title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "distilled-note"),
+              preservedHumanPages: [],
+            }
+          : {}),
         documents,
       }
     },
@@ -518,6 +527,8 @@ export function createDemoKnowledgeV2Client(opts: DemoKnowledgeV2Options = {}): 
           { name: "kb_grep", description: "Exact or regex grep across full normalized text of knowledge documents.", readOnly: true },
           { name: "kb_get_document", description: "Read normalized document text with offset pagination.", readOnly: true },
           { name: "kb_get_chunk", description: "Read a chunk with coordinates and adjacent neighbor chunks.", readOnly: true },
+          { name: "kb_get_index", description: "Read compact Knowledge Wiki INDEX.md and small-corpus digest.", readOnly: true },
+          { name: "kb_get_wiki_page", description: "Read a Knowledge Wiki page with [S1] citations and [[wikilink]] neighbors.", readOnly: true },
         ],
         clients: {
           claudeCode: {

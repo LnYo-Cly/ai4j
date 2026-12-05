@@ -29,6 +29,7 @@ import io.github.lnyocly.ai4j.harness.fleet.FleetCenterService;
 import io.github.lnyocly.ai4j.harness.fleet.FleetNodeRecord;
 import io.github.lnyocly.ai4j.harness.fleet.FleetNodeStatus;
 import io.github.lnyocly.ai4j.harness.fleet.JdbcNodeOnboardingStore;
+import io.github.lnyocly.ai4j.harness.peer.ScopedA2ABridgeToken;
 import org.springframework.http.ResponseEntity;
 
 import java.util.ArrayList;
@@ -560,7 +561,9 @@ final class HarnessCenterSupport {
                 || HarnessAuthorizationException.ERROR_INVALID_CREDENTIALS.equals(code)
                 || HarnessAuthorizationException.ERROR_INVALID_TOKEN.equals(code)
                 || HarnessAuthorizationException.ERROR_TOKEN_EXPIRED.equals(code)
-                || HarnessAuthorizationException.ERROR_TOKEN_REVOKED.equals(code);
+                || HarnessAuthorizationException.ERROR_TOKEN_REVOKED.equals(code)
+                || ScopedA2ABridgeToken.ERROR_TOKEN_INVALID.equals(code)
+                || ScopedA2ABridgeToken.ERROR_TOKEN_EXPIRED.equals(code);
     }
 
     static Map<String, Object> errorBody(String errorCode, String message) {

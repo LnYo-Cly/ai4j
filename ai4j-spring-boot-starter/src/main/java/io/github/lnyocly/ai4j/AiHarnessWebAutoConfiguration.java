@@ -10,6 +10,7 @@ import io.github.lnyocly.ai4j.harness.auth.HarnessAuthorizer;
 import io.github.lnyocly.ai4j.harness.auth.IdentityProvider;
 import io.github.lnyocly.ai4j.harness.fleet.FleetCenterService;
 import io.github.lnyocly.ai4j.harness.fleet.JdbcNodeOnboardingStore;
+import io.github.lnyocly.ai4j.harness.peer.PeerInboxStore;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.AutoConfigureAfter;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
@@ -59,7 +60,9 @@ public class AiHarnessWebAutoConfiguration {
             ObjectProvider<HarnessTenantWakePublisher> wakePublisherProvider,
             ObjectProvider<JdbcHarnessWatermarkStore> watermarkStoreProvider,
             ObjectProvider<HarnessDistillationService> distillationServiceProvider,
-            ObjectProvider<HarnessColdArchiveService> coldArchiveServiceProvider) {
+            ObjectProvider<HarnessColdArchiveService> coldArchiveServiceProvider,
+            ObjectProvider<PeerInboxStore> peerInboxStoreProvider,
+            ObjectProvider<CrossTenantA2ABridgeService> bridgeServiceProvider) {
         return new HarnessCenterController(
                 gateway,
                 fleetCenterProvider == null ? null : fleetCenterProvider.getIfAvailable(),
@@ -73,6 +76,8 @@ public class AiHarnessWebAutoConfiguration {
                 wakePublisherProvider == null ? null : wakePublisherProvider.getIfAvailable(),
                 watermarkStoreProvider == null ? null : watermarkStoreProvider.getIfAvailable(),
                 distillationServiceProvider == null ? null : distillationServiceProvider.getIfAvailable(),
-                coldArchiveServiceProvider == null ? null : coldArchiveServiceProvider.getIfAvailable());
+                coldArchiveServiceProvider == null ? null : coldArchiveServiceProvider.getIfAvailable(),
+                peerInboxStoreProvider == null ? null : peerInboxStoreProvider.getIfAvailable(),
+                bridgeServiceProvider == null ? null : bridgeServiceProvider.getIfAvailable());
     }
 }
