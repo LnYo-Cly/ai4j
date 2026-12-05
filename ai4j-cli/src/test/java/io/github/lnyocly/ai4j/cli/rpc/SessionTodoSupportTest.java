@@ -9,12 +9,17 @@ import io.github.lnyocly.ai4j.agent.tool.ToolExecutor;
 import io.github.lnyocly.ai4j.cli.ApprovalMode;
 import io.github.lnyocly.ai4j.cli.CliJson;
 import io.github.lnyocly.ai4j.cli.acp.AcpToolApprovalDecorator;
+import io.github.lnyocly.ai4j.cli.session.CodingSessionManager;
+import io.github.lnyocly.ai4j.cli.session.DefaultCodingSessionManager;
+import io.github.lnyocly.ai4j.cli.session.FileSessionEventStore;
 import io.github.lnyocly.ai4j.coding.session.SessionEvent;
 import io.github.lnyocly.ai4j.coding.session.SessionEventType;
 import io.github.lnyocly.ai4j.platform.openai.tool.Tool;
 import org.junit.Assert;
 import org.junit.Test;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -220,5 +225,196 @@ public class SessionTodoSupportTest {
         String out = wrapped.execute(AgentToolCall.builder().name("todo_write").arguments("{\"todos\":[]}").build());
         Assert.assertEquals("{\"ok\":true}", out);
         Assert.assertEquals(0, approvalPrompts.get());
+    }
+
+    @Test
+    public void restoreIgnoresUnrelatedToolResultsContainingTodosField() {
+        List<Map<String, Object>> active = new ArrayList<Map<String, Object>>();
+
+        Map<String, Object> todoResultPayload = new LinkedHashMap<String, Object>();
+        todoResultPayload.put("tool", "todo_write");
+        todoResultPayload.put("output", "{\"ok\":true,\"todos\":[{\"id\":\"1\",\"label\":\"Real task\",\"status\":\"active\"}]}");
+        SessionEvent realTodoEv = SessionEvent.builder()
+                .sessionId("sess-b2")
+                .turnId("turn-1")
+                .type(SessionEventType.TOOL_RESULT)
+                .payload(todoResultPayload)
+                .build();
+
+        Map<String, Object> bashPayload = new LinkedHashMap<String, Object>();
+        bashPayload.put("tool", "bash");
+        bashPayload.put("output", "{\"todos\":[{\"id\":\"99\",\"label\":\"Corrupted from bash\",\"status\":\"done\"}]}");
+        SessionEvent bashEv = SessionEvent.builder()
+                .sessionId("sess-b2")
+                .turnId("turn-1")
+                .type(SessionEventType.TOOL_RESULT)
+                .payload(bashPayload)
+                .build();
+
+        Map<String, Object> readFilePayload = new LinkedHashMap<String, Object>();
+        readFilePayload.put("tool", "read_file");
+        readFilePayload.put("output", "{\"todos\":[]}");
+        SessionEvent readFileEv = SessionEvent.builder()
+                .sessionId("sess-b2")
+                .turnId("turn-1")
+                .type(SessionEventType.TOOL_RESULT)
+                .payload(readFilePayload)
+                .build();
+
+        SessionTodoSupport.restoreFromSessionEvents(active, Arrays.asList(realTodoEv, bashEv, readFileEv));
+        Assert.assertEquals(1, active.size());
+        Assert.assertEquals("Real task", active.get(0).get("label"));
+        Assert.assertEquals("active", active.get(0).get("status"));
+    }
+
+    @Test
+    public void persistsAndReplaysLargeChecklistExceeding1200CharsLosslessly() throws Exception {
+        Path tempDir = Files.createTempDirectory("ai4j-todo-large-replay");
+        CodingSessionManager manager = new DefaultCodingSessionManager(null, new FileSessionEventStore(tempDir));
+        String sid = "sess-large-todos";
+
+        List<Map<String, Object>> largeTodos = new ArrayList<Map<String, Object>>();
+        for (int i = 1; i <= 10; i++) {
+            Map<String, Object> item = new LinkedHashMap<String, Object>();
+            item.put("id", String.valueOf(i));
+            item.put("label", "Inspect and update module component number " + i + " with full schema validation and regression tests");
+            item.put("activeForm", "Updating module component number " + i + " and running full regression verification");
+            item.put("status", i <= 3 ? "done" : (i == 4 ? "active" : "pending"));
+            largeTodos.add(item);
+        }
+        String fullJson = CliJson.toJson(Collections.singletonMap("todos", largeTodos));
+        Assert.assertTrue("Expected serialized checklist to exceed 1200 chars", fullJson.length() > 1500);
+
+        // Simulate runtime default 1200-char clipping on TOOL_CALL and TOOL_RESULT alongside unclipped TASK_UPDATED
+        String truncatedJson = fullJson.substring(0, 1200);
+        Map<String, Object> clippedCallPayload = new LinkedHashMap<String, Object>();
+        clippedCallPayload.put("tool", "todo_write");
+        clippedCallPayload.put("arguments", truncatedJson);
+        manager.appendEvent(sid, SessionEvent.builder()
+                .eventId("ev-call")
+                .sessionId(sid)
+                .turnId("turn-1")
+                .type(SessionEventType.TOOL_CALL)
+                .payload(clippedCallPayload)
+                .build());
+
+        SessionTodoSupport.persistTodosSnapshot(manager, sid, "run-1", "turn-1", largeTodos, TuiHostTools.TOOL_TODO_WRITE);
+
+        Map<String, Object> clippedResultPayload = new LinkedHashMap<String, Object>();
+        clippedResultPayload.put("tool", "todo_write");
+        clippedResultPayload.put("output", truncatedJson);
+        manager.appendEvent(sid, SessionEvent.builder()
+                .eventId("ev-result")
+                .sessionId(sid)
+                .turnId("turn-1")
+                .type(SessionEventType.TOOL_RESULT)
+                .payload(clippedResultPayload)
+                .build());
+
+        List<SessionEvent> replayed = manager.listEvents(sid, null, null);
+        List<Map<String, Object>> restored = new ArrayList<Map<String, Object>>();
+        SessionTodoSupport.restoreFromSessionEvents(restored, replayed);
+        Assert.assertEquals(10, restored.size());
+        Assert.assertEquals("done", restored.get(2).get("status"));
+        Assert.assertEquals("active", restored.get(3).get("status"));
+        Assert.assertEquals("Updating module component number 4 and running full regression verification", restored.get(3).get("activeForm"));
+        Assert.assertEquals("pending", restored.get(9).get("status"));
+    }
+
+    @Test
+    public void rewindAndRedoFilterTodosByRemainingTrajectoryTurns() throws Exception {
+        Path tempDir = Files.createTempDirectory("ai4j-todo-rewind-redo");
+        CodingSessionManager manager = new DefaultCodingSessionManager(null, new FileSessionEventStore(tempDir));
+        String sid = "sess-rewind";
+
+        Map<String, Object> t1Item = new LinkedHashMap<String, Object>();
+        t1Item.put("id", "1");
+        t1Item.put("label", "Turn 1 task");
+        t1Item.put("status", "active");
+        SessionTodoSupport.persistTodosSnapshot(manager, sid, "run-1", "turn-1", Collections.singletonList(t1Item), TuiHostTools.TOOL_TODO_WRITE);
+
+        Map<String, Object> t2ItemA = new LinkedHashMap<String, Object>();
+        t2ItemA.put("id", "1");
+        t2ItemA.put("label", "Turn 1 task");
+        t2ItemA.put("status", "done");
+        Map<String, Object> t2ItemB = new LinkedHashMap<String, Object>();
+        t2ItemB.put("id", "2");
+        t2ItemB.put("label", "Turn 2 future task");
+        t2ItemB.put("status", "active");
+        SessionTodoSupport.persistTodosSnapshot(manager, sid, "run-1", "turn-2", Arrays.asList(t2ItemA, t2ItemB), TuiHostTools.TOOL_TODO_WRITE);
+
+        List<Map<String, Object>> active = new ArrayList<Map<String, Object>>(Arrays.asList(t2ItemA, t2ItemB));
+        SessionTodoSupport.TurnTodoTracker tracker = new SessionTodoSupport.TurnTodoTracker();
+
+        // 1. Rewind Turn 2 (conversation_only): only turn-1 remains in trajectory
+        Map<String, Object> rewindTurn2Res = new LinkedHashMap<String, Object>();
+        rewindTurn2Res.put("rewound", Boolean.TRUE);
+        rewindTurn2Res.put("mode", TurnCheckpointService.MODE_CONVERSATION_ONLY);
+        List<Map<String, Object>> trajTurn1Only = Collections.<Map<String, Object>>singletonList(
+                Collections.<String, Object>singletonMap("turnId", "turn-1")
+        );
+        SessionTodoSupport.syncTodosAfterCheckpointTransition(active, tracker, manager, sid, rewindTurn2Res, trajTurn1Only);
+        Assert.assertEquals(1, active.size());
+        Assert.assertEquals("Turn 1 task", active.get(0).get("label"));
+        Assert.assertEquals("active", active.get(0).get("status"));
+        String carryoverTurn1 = tracker.consumeContextDelta(active, "standard");
+        Assert.assertNotNull(carryoverTurn1);
+        Assert.assertTrue(carryoverTurn1.contains("Turn 1 task"));
+        Assert.assertFalse(carryoverTurn1.contains("Turn 2 future task"));
+
+        // 2. Rewind Turn 1 (both): zero turns remain -> activeTodos empty, no stale carryover injected
+        Map<String, Object> rewindTurn1Res = new LinkedHashMap<String, Object>();
+        rewindTurn1Res.put("rewound", Boolean.TRUE);
+        rewindTurn1Res.put("mode", TurnCheckpointService.MODE_BOTH);
+        SessionTodoSupport.syncTodosAfterCheckpointTransition(active, tracker, manager, sid, rewindTurn1Res, Collections.<Map<String, Object>>emptyList());
+        Assert.assertTrue(active.isEmpty());
+        Assert.assertNull(tracker.consumeContextDelta(active, "standard"));
+
+        // 3. Redo back to Turn 1 + Turn 2: activeTodos restored to Turn 2 checklist
+        Map<String, Object> redoRes = new LinkedHashMap<String, Object>();
+        redoRes.put("redone", Boolean.TRUE);
+        redoRes.put("mode", TurnCheckpointService.MODE_BOTH);
+        List<Map<String, Object>> trajBothTurns = Arrays.<Map<String, Object>>asList(
+                Collections.<String, Object>singletonMap("turnId", "turn-1"),
+                Collections.<String, Object>singletonMap("turnId", "turn-2")
+        );
+        SessionTodoSupport.syncTodosAfterCheckpointTransition(active, tracker, manager, sid, redoRes, trajBothTurns);
+        Assert.assertEquals(2, active.size());
+        Assert.assertEquals("Turn 2 future task", active.get(1).get("label"));
+
+        // 4. code_only rewind must leave activeTodos untouched
+        Map<String, Object> codeOnlyRes = new LinkedHashMap<String, Object>();
+        codeOnlyRes.put("rewound", Boolean.TRUE);
+        codeOnlyRes.put("mode", TurnCheckpointService.MODE_CODE_ONLY);
+        SessionTodoSupport.syncTodosAfterCheckpointTransition(active, tracker, manager, sid, codeOnlyRes, Collections.<Map<String, Object>>emptyList());
+        Assert.assertEquals(2, active.size());
+    }
+
+    @Test
+    public void persistedClearCompletedEventPreventsStaleResurrectionOnResume() throws Exception {
+        Path tempDir = Files.createTempDirectory("ai4j-todo-clear-persist");
+        CodingSessionManager manager = new DefaultCodingSessionManager(null, new FileSessionEventStore(tempDir));
+        String sid = "sess-clear";
+
+        Map<String, Object> doneItem = new LinkedHashMap<String, Object>();
+        doneItem.put("id", "1");
+        doneItem.put("label", "Finished task");
+        doneItem.put("status", "done");
+        SessionTodoSupport.persistTodosSnapshot(manager, sid, "run-1", "turn-1", Collections.singletonList(doneItem), TuiHostTools.TOOL_TODO_WRITE);
+        SessionTodoSupport.persistTodosSnapshot(manager, sid, "run-1", "turn-2", Collections.<Map<String, Object>>emptyList(), "new_turn_clear_completed");
+
+        List<SessionEvent> events = manager.listEvents(sid, null, null);
+        List<Map<String, Object>> resumed = new ArrayList<Map<String, Object>>();
+        SessionTodoSupport.restoreFromSessionEvents(resumed, events);
+        Assert.assertTrue("Explicit clear event on turn-2 should keep resumed todos empty", resumed.isEmpty());
+
+        // Rewinding turn-2 restores turn-1's completed checklist
+        SessionTodoSupport.restoreFromSessionEventsForRemainingTurns(
+                resumed,
+                events,
+                Collections.<Map<String, Object>>singletonList(Collections.<String, Object>singletonMap("turnId", "turn-1"))
+        );
+        Assert.assertEquals(1, resumed.size());
+        Assert.assertEquals("Finished task", resumed.get(0).get("label"));
     }
 }

@@ -4,17 +4,23 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.lnyocly.ai4j.cli.CliJson;
+import io.github.lnyocly.ai4j.cli.session.CodingSessionManager;
+import io.github.lnyocly.ai4j.coding.session.ManagedCodingSession;
 import io.github.lnyocly.ai4j.coding.session.SessionEvent;
 import io.github.lnyocly.ai4j.coding.session.SessionEventType;
 import io.github.lnyocly.ai4j.platform.openai.tool.Tool;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 
 /**
  * End-to-end session todo contract, schema, prompt guidance, event replay,
@@ -26,9 +32,11 @@ final class SessionTodoSupport {
     static final int MAX_TODOS = 20;
     static final int MAX_LABEL_CHARS = 160;
     static final int STALE_REMINDER_MIN_TOOL_STEPS = 6;
+    static final String EVENT_KIND_SESSION_TODOS = "session_todos";
 
     static final class TurnTodoTracker {
         private volatile boolean pendingCarryover;
+        private volatile boolean pendingClearPersist;
         private volatile int lastTurnNonTodoSteps;
         private volatile boolean lastTurnUsedTodo;
         private final java.util.concurrent.atomic.AtomicInteger currentTurnNonTodoSteps =
@@ -38,10 +46,21 @@ final class SessionTodoSupport {
 
         void reset() {
             pendingCarryover = false;
+            pendingClearPersist = false;
             lastTurnNonTodoSteps = 0;
             lastTurnUsedTodo = false;
             currentTurnNonTodoSteps.set(0);
             currentTurnUsedTodo.set(false);
+        }
+
+        void markCompletedClearedForPersistence() {
+            pendingClearPersist = true;
+        }
+
+        boolean consumeCompletedClearedForPersistence() {
+            boolean flag = pendingClearPersist;
+            pendingClearPersist = false;
+            return flag;
         }
 
         void markCarryoverIfNonEmpty(List<Map<String, Object>> activeTodos) {
@@ -63,15 +82,17 @@ final class SessionTodoSupport {
             }
         }
 
-        void finishTurn(boolean interrupted, List<Map<String, Object>> activeTodos) {
+        boolean finishTurn(boolean interrupted, List<Map<String, Object>> activeTodos) {
             lastTurnNonTodoSteps = currentTurnNonTodoSteps.get();
             lastTurnUsedTodo = currentTurnUsedTodo.get();
+            boolean froze = false;
             if (interrupted) {
-                freezeActiveTodosOnInterrupt(activeTodos);
+                froze = freezeActiveTodosOnInterrupt(activeTodos);
                 if (hasUnfinishedTodos(activeTodos)) {
                     pendingCarryover = true;
                 }
             }
+            return froze;
         }
 
         String consumeContextDelta(List<Map<String, Object>> activeTodos, String mode) {
@@ -259,12 +280,187 @@ final class SessionTodoSupport {
         return "pending";
     }
 
+    static List<Map<String, Object>> copyTodos(List<Map<String, Object>> todos) {
+        if (todos == null || todos.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<Map<String, Object>> copy = new ArrayList<Map<String, Object>>(todos.size());
+        for (Map<String, Object> item : todos) {
+            if (item != null) {
+                copy.add(new LinkedHashMap<String, Object>(item));
+            }
+        }
+        return copy;
+    }
+
+    /**
+     * Persists an unclipped structured todo snapshot into the session event log so large checklists
+     * (&gt;1,200 chars), explicit clears on new turns, and interrupt freezes survive resume/rewind/redo
+     * without truncation by default {@code TOOL_CALL}/{@code TOOL_RESULT} clipping.
+     */
+    static void persistTodosSnapshot(CodingSessionManager manager,
+                                     ManagedCodingSession session,
+                                     String turnId,
+                                     List<Map<String, Object>> todos,
+                                     String reason) {
+        if (session == null) {
+            return;
+        }
+        persistTodosSnapshot(manager, session.getSessionId(), session.getRunId(), turnId, todos, reason);
+    }
+
+    static void persistTodosSnapshot(CodingSessionManager manager,
+                                     String sessionId,
+                                     String runId,
+                                     String turnId,
+                                     List<Map<String, Object>> todos,
+                                     String reason) {
+        if (manager == null || isBlank(sessionId)) {
+            return;
+        }
+        List<Map<String, Object>> copied = copyTodos(todos);
+        NormalizedTodosResult normalized = normalizeTodoList(copied, true);
+        Map<String, Object> payload = new LinkedHashMap<String, Object>();
+        payload.put("kind", EVENT_KIND_SESSION_TODOS);
+        payload.put("reason", isBlank(reason) ? TuiHostTools.TOOL_TODO_WRITE : reason.trim());
+        payload.put("todos", normalized.todos);
+        payload.put("count", Integer.valueOf(normalized.todos.size()));
+        try {
+            manager.appendEvent(sessionId, SessionEvent.builder()
+                    .eventId(UUID.randomUUID().toString())
+                    .sessionId(sessionId)
+                    .runId(isBlank(runId) ? null : runId.trim())
+                    .turnId(isBlank(turnId) ? null : turnId.trim())
+                    .type(SessionEventType.TASK_UPDATED)
+                    .timestamp(System.currentTimeMillis())
+                    .summary(formatTodoSummary(normalized))
+                    .payload(payload)
+                    .build());
+        } catch (Exception ignored) {
+        }
+    }
+
+    static NormalizedTodosResult normalizeTodoList(List<?> rawList, boolean allowParallelActive) {
+        if (rawList == null || rawList.isEmpty()) {
+            return new NormalizedTodosResult(Collections.<Map<String, Object>>emptyList(), 0, 0, 0, false);
+        }
+        List<Map<String, Object>> todos = new ArrayList<Map<String, Object>>();
+        int done = 0;
+        int active = 0;
+        int pending = 0;
+        boolean demotedExtraActive = false;
+        int limit = Math.min(rawList.size(), MAX_TODOS);
+        for (int i = 0; i < limit; i++) {
+            Object rawItem = rawList.get(i);
+            if (!(rawItem instanceof Map)) {
+                continue;
+            }
+            Map<?, ?> node = (Map<?, ?>) rawItem;
+            String label = firstNonBlank(asString(node.get("label")), asString(node.get("content")), asString(node.get("title")));
+            if (label == null || label.isEmpty()) {
+                continue;
+            }
+            label = clip(label, MAX_LABEL_CHARS);
+            String id = firstNonBlank(asString(node.get("id")), String.valueOf(todos.size() + 1));
+            String status = normalizeTodoStatus(asString(node.get("status")));
+            if ("active".equals(status)) {
+                if (!allowParallelActive && active >= 1) {
+                    status = "pending";
+                    demotedExtraActive = true;
+                } else {
+                    active++;
+                }
+            } else if ("done".equals(status)) {
+                done++;
+            } else {
+                pending++;
+            }
+            String activeForm = firstNonBlank(asString(node.get("activeForm")), asString(node.get("active_form")));
+            Map<String, Object> item = new LinkedHashMap<String, Object>();
+            item.put("id", id);
+            item.put("label", label);
+            if (activeForm != null && !activeForm.isEmpty()) {
+                item.put("activeForm", clip(activeForm, MAX_LABEL_CHARS));
+            }
+            item.put("status", status);
+            todos.add(item);
+        }
+        return new NormalizedTodosResult(todos, done, active, pending, demotedExtraActive);
+    }
+
     /**
      * Rehydrates session-scoped todos from persisted SessionEvents using last-write-wins semantics
      * (mirroring DeepSeek Harness {@code todo/write} projections). Always clears existing list first
      * so sessions never leak todos across switches or rewinds.
      */
     static void restoreFromSessionEvents(List<Map<String, Object>> activeTodos, List<SessionEvent> events) {
+        restoreFromSessionEventsInternal(activeTodos, events, null);
+    }
+
+    static void restoreAndTrackOnResume(List<Map<String, Object>> activeTodos,
+                                        TurnTodoTracker tracker,
+                                        CodingSessionManager manager,
+                                        String sessionId) throws IOException {
+        List<SessionEvent> events = manager == null || isBlank(sessionId)
+                ? Collections.<SessionEvent>emptyList()
+                : manager.listEvents(sessionId, null, null);
+        restoreFromSessionEventsInternal(activeTodos, events, null);
+        if (tracker != null) {
+            tracker.reset();
+            tracker.markCarryoverIfNonEmpty(activeTodos);
+        }
+    }
+
+    /**
+     * Rehydrates session-scoped todos restricted strictly to turn IDs still present in
+     * {@code trajectoryEntries}, mirroring {@link SessionDeliverableSupport#pruneForRemainingTurnIds}.
+     * Used after rewind/redo so discarded turns' todos never leak and redone turns are restored.
+     */
+    static void restoreFromSessionEventsForRemainingTurns(List<Map<String, Object>> activeTodos,
+                                                          List<SessionEvent> events,
+                                                          List<Map<String, Object>> trajectoryEntries) {
+        Set<String> validTurnIds = new HashSet<String>();
+        if (trajectoryEntries != null) {
+            for (Map<String, Object> entry : trajectoryEntries) {
+                if (entry == null) {
+                    continue;
+                }
+                String turnId = asString(entry.get("turnId")).trim();
+                if (!turnId.isEmpty()) {
+                    validTurnIds.add(turnId);
+                }
+            }
+        }
+        restoreFromSessionEventsInternal(activeTodos, events, validTurnIds);
+    }
+
+    static void syncTodosAfterCheckpointTransition(List<Map<String, Object>> activeTodos,
+                                                   TurnTodoTracker tracker,
+                                                   CodingSessionManager manager,
+                                                   String sessionId,
+                                                   Map<String, Object> checkpointResult,
+                                                   List<Map<String, Object>> trajectoryEntries) throws IOException {
+        if (activeTodos == null || checkpointResult == null) {
+            return;
+        }
+        boolean applied = Boolean.TRUE.equals(checkpointResult.get("rewound"))
+                || Boolean.TRUE.equals(checkpointResult.get("redone"));
+        if (!applied || TurnCheckpointService.MODE_CODE_ONLY.equals(asString(checkpointResult.get("mode")).trim())) {
+            return;
+        }
+        List<SessionEvent> events = manager == null || isBlank(sessionId)
+                ? Collections.<SessionEvent>emptyList()
+                : manager.listEvents(sessionId, null, null);
+        restoreFromSessionEventsForRemainingTurns(activeTodos, events, trajectoryEntries);
+        if (tracker != null) {
+            tracker.reset();
+            tracker.markCarryoverIfNonEmpty(activeTodos);
+        }
+    }
+
+    private static void restoreFromSessionEventsInternal(List<Map<String, Object>> activeTodos,
+                                                         List<SessionEvent> events,
+                                                         Set<String> validTurnIds) {
         if (activeTodos == null) {
             return;
         }
@@ -277,18 +473,29 @@ final class SessionTodoSupport {
             if (ev == null) {
                 continue;
             }
+            if (validTurnIds != null) {
+                String evTurnId = ev.getTurnId() == null ? "" : ev.getTurnId().trim();
+                if (evTurnId.isEmpty() || !validTurnIds.contains(evTurnId)) {
+                    continue;
+                }
+            }
             Map<String, Object> payload = ev.getPayload();
             if (payload == null) {
                 continue;
             }
-            if (ev.getType() == SessionEventType.TOOL_RESULT) {
-                String toolName = asString(payload.get("tool")).trim();
-                if (toolName.isEmpty()) {
-                    toolName = asString(payload.get("name")).trim();
+            if (ev.getType() == SessionEventType.TASK_UPDATED
+                    && EVENT_KIND_SESSION_TODOS.equals(asString(payload.get("kind")).trim())) {
+                Object rawTodos = payload.get("todos");
+                if (rawTodos instanceof List) {
+                    latest = normalizeTodoList((List<?>) rawTodos, true).todos;
+                }
+            } else if (ev.getType() == SessionEventType.TOOL_RESULT) {
+                String toolName = firstNonBlank(asString(payload.get("tool")), asString(payload.get("name")));
+                if (!TuiHostTools.TOOL_TODO_WRITE.equalsIgnoreCase(toolName)) {
+                    continue;
                 }
                 String rawOutput = asString(payload.get("output")).trim();
-                if ((TuiHostTools.TOOL_TODO_WRITE.equalsIgnoreCase(toolName) || rawOutput.contains("\"todos\""))
-                        && rawOutput.startsWith("{")) {
+                if (rawOutput.startsWith("{")) {
                     ObjectNode root = CliJson.parseObjectOrNull(rawOutput);
                     ArrayNode arr = root == null ? null : CliJson.getArray(root, "todos");
                     if (arr != null) {
@@ -296,10 +503,7 @@ final class SessionTodoSupport {
                     }
                 }
             } else if (ev.getType() == SessionEventType.TOOL_CALL) {
-                String toolName = asString(payload.get("tool")).trim();
-                if (toolName.isEmpty()) {
-                    toolName = asString(payload.get("name")).trim();
-                }
+                String toolName = firstNonBlank(asString(payload.get("tool")), asString(payload.get("name")));
                 if (TuiHostTools.TOOL_TODO_WRITE.equalsIgnoreCase(toolName)) {
                     Object rawArgs = payload.get("arguments");
                     ObjectNode argNode = rawArgs instanceof String ? CliJson.parseObjectOrNull((String) rawArgs) : null;
@@ -483,5 +687,9 @@ final class SessionTodoSupport {
 
     private static String asString(Object value) {
         return value == null ? "" : String.valueOf(value);
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.trim().isEmpty();
     }
 }

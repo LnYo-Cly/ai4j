@@ -2909,9 +2909,7 @@ public class TuiBridgeService implements Closeable {
             events = sessionManager.listEvents(sessionId, Integer.valueOf(200), null);
             trajectoryLedger.replaySessionEvents(events);
             SessionDeliverableSupport.restoreFromSessionEvents(deliverables, events, sessionId);
-            SessionTodoSupport.restoreFromSessionEvents(activeTodos, events);
-            todoTracker.reset();
-            todoTracker.markCarryoverIfNonEmpty(activeTodos);
+            SessionTodoSupport.restoreAndTrackOnResume(activeTodos, todoTracker, sessionManager, sessionId);
             interruptedTurnSnapshot = scanInterruptedTurnMarker(sessionId);
             computeContextTokensLocked();
         }
@@ -3765,6 +3763,7 @@ public class TuiBridgeService implements Closeable {
                 boolean clearedCompletedTodos;
                 synchronized (stateLock) {
                     clearedCompletedTodos = SessionTodoSupport.clearCompletedTodosOnNewTurn(activeTodos);
+                    if (clearedCompletedTodos) { todoTracker.markCompletedClearedForPersistence(); }
                     todoContextDelta = todoTracker.consumeContextDelta(activeTodos, modeForTurn);
                     todoTracker.beginTurn();
                 }
@@ -3883,6 +3882,7 @@ public class TuiBridgeService implements Closeable {
             @Override
             public void onTurnStarted(ManagedCodingSession s, String turnId, String input) {
                 activeTurnId = turnId;
+                if (todoTracker.consumeCompletedClearedForPersistence()) { SessionTodoSupport.persistTodosSnapshot(manager, s, turnId, Collections.<Map<String, Object>>emptyList(), "new_turn_clear_completed"); }
                 currentTurnUndo = new UndoTurnSnapshot(turnId);
                 trajectoryLedger.bindTurnIdForTurnNumber(turnNum, turnId);
                 long now = System.currentTimeMillis();
@@ -4191,9 +4191,11 @@ public class TuiBridgeService implements Closeable {
             }
             UndoTurnSnapshot completedUndo = currentTurnUndo;
             currentTurnUndo = null;
+            String finishedTurnId = activeTurnId;
             activeTurnId = null;
             activeTurnImageParts = Collections.emptyList();
             earlyFinishedCallIds.clear();
+            List<Map<String, Object>> frozenTodosToPersist = null;
             synchronized (stateLock) {
                 if (completedUndo != null && !completedUndo.backups.isEmpty()) {
                     undoStack.add(completedUndo);
@@ -4203,8 +4205,9 @@ public class TuiBridgeService implements Closeable {
                 }
                 this.busy = false;
                 this.activePromptControl = null;
-                todoTracker.finishTurn(control.isCancelled() || errorEmitted.get() || turnFailure != null, activeTodos);
+                if (todoTracker.finishTurn(control.isCancelled() || errorEmitted.get() || turnFailure != null, activeTodos)) { frozenTodosToPersist = SessionTodoSupport.copyTodos(activeTodos); }
             }
+            if (frozenTodosToPersist != null) { SessionTodoSupport.persistTodosSnapshot(manager, session, finishedTurnId, frozenTodosToPersist, "interrupt_freeze"); }
             cancelPendingApprovals("turn_ended");
             cancelPendingQuestions("");
             flushPendingTurnCompleted(pendingTurnCompletedData, pendingAssistantRecord, promptResult, turnNum, opts);
@@ -4744,7 +4747,7 @@ public class TuiBridgeService implements Closeable {
                 modifiedFiles.remove(f);
             }
             SessionDeliverableSupport.pruneForRemainingTurnIds(deliverables, trajectoryLedger.snapshotEntries());
-            if (manager != null) { SessionTodoSupport.restoreFromSessionEvents(activeTodos, manager.listEvents(sid, Integer.valueOf(200), null)); todoTracker.markCarryoverIfNonEmpty(activeTodos); }
+            SessionTodoSupport.syncTodosAfterCheckpointTransition(activeTodos, todoTracker, manager, sid, res, trajectoryLedger.snapshotEntries());
             computeContextTokensLocked();
         }
         a2uiBridge.archiveActiveSurfaces("session_rewound");
@@ -4773,8 +4776,8 @@ public class TuiBridgeService implements Closeable {
         }
         Map<String, Object> res = turnCheckpointService.redo(sid, managed, manager, trajectoryLedger);
         synchronized (stateLock) {
+            SessionTodoSupport.syncTodosAfterCheckpointTransition(activeTodos, todoTracker, manager, sid, res, trajectoryLedger.snapshotEntries());
             computeContextTokensLocked();
-            todoTracker.markCarryoverIfNonEmpty(activeTodos);
         }
         Map<String, Object> snapshot = buildSessionSnapshot();
         res.put("session", snapshot);
@@ -5791,12 +5794,13 @@ public class TuiBridgeService implements Closeable {
         TuiHostTools hostTools = new TuiHostTools(workspacePath, pluginManager, new TuiHostTools.HostCallbacks() {
                 @Override
                 public void onTodosUpdated(List<Map<String, Object>> todos) {
+                    CodingSessionManager mgr; ManagedCodingSession sess; String tid;
                     synchronized (stateLock) {
                         activeTodos.clear();
-                        if (todos != null) {
-                            activeTodos.addAll(todos);
-                        }
+                        if (todos != null) { activeTodos.addAll(todos); }
+                        mgr = sessionManager; sess = activeSession; tid = activeTurnId;
                     }
+                    SessionTodoSupport.persistTodosSnapshot(mgr, sess, tid, todos, TuiHostTools.TOOL_TODO_WRITE);
                     emitEvent("session.status", buildSessionSnapshot());
                 }
 
