@@ -19,6 +19,7 @@ import {
   upsertCenterProfileInFile,
 } from "../client/centerProfileStore.js"
 import { buildUpdatedSessionProfile } from "../client/centerRuntimeController.js"
+import type { TuiMeshStatus } from "../commands/meshCommand.js"
 import type { ResolvedTheme } from "../theme/themes.js"
 import {
   type CenterDualPaneKeyEffect,
@@ -55,6 +56,7 @@ export interface HarnessCenterDualPaneProps {
   initialExecutions?: TuiCenterExecution[]
   initialAgenda?: TuiSupervisoryAgenda | null
   initialNodes?: TuiFleetNode[]
+  meshStatus?: TuiMeshStatus | null
   onSseStateChange?: (status: TuiSseStatus, lastSeq: number) => void
   onSessionUpdated?: (profile: TuiCenterProfile) => void
   onSnapshotUpdated?: (snapshot: {
@@ -523,6 +525,7 @@ export function HarnessCenterDualPane(props: HarnessCenterDualPaneProps) {
             selectedWork={selectedWork()}
             selectedNode={selectedNode()}
             allTasks={tasks()}
+            meshStatus={props.meshStatus}
           />
         </box>
 

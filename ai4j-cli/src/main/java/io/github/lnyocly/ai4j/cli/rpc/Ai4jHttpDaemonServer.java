@@ -99,6 +99,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
     private final ChannelLongConnectionManager channelLongConnectionManager;
     private final Ai4jDoctorService doctorService;
     private volatile GitHubPreviewService gitHubPreviewService;
+    private volatile HarnessMeshRoutes meshRoutes;
 
     private final ConcurrentMap<String, TuiBridgeService> workspaces = new ConcurrentHashMap<String, TuiBridgeService>();
     private final Set<SseClient> sseClients = Collections.newSetFromMap(new ConcurrentHashMap<SseClient, Boolean>());
@@ -210,14 +211,12 @@ public class Ai4jHttpDaemonServer implements Closeable {
         this.doctorService = new Ai4jDoctorService(
                 ai4jHome, this.mobileRemoteAccessService, this.channelLongConnectionManager);
         this.gitHubPreviewService = new GitHubPreviewService(this.env);
+        this.meshRoutes = new HarnessMeshRoutes(this.env);
         this.webRootDir = resolveDefaultWebRootDir(this.defaultWorkspace);
     }
 
-    void setGitHubPreviewService(GitHubPreviewService service) {
-        if (service != null) {
-            this.gitHubPreviewService = service;
-        }
-    }
+    void setGitHubPreviewService(GitHubPreviewService service) { if (service != null) { this.gitHubPreviewService = service; } }
+    void setMeshRoutes(HarnessMeshRoutes routes) { if (routes != null) { this.meshRoutes = routes; } }
 
     public MobileRemoteAccessService getMobileRemoteAccessService() {
         return mobileRemoteAccessService;
@@ -452,6 +451,11 @@ public class Ai4jHttpDaemonServer implements Closeable {
                 return;
             }
 
+            if (req.path.startsWith("/mesh/")) {
+                HarnessMeshRoutes.Response meshResp = meshRoutes.handleHttp(req.method, req.path, parseJsonBody(req.body));
+                writeJsonResponse(rawOut, meshResp.status, meshResp.statusText, meshResp.payload, requestOrigin);
+                return;
+            }
             if ("GET".equalsIgnoreCase(req.method) && "/remote/status".equals(req.path)) {
                 writeJsonResponse(rawOut, 200, "OK",
                         mobileRemoteAccessService.getStatus(host, boundPort), requestOrigin);
@@ -1858,14 +1862,9 @@ public class Ai4jHttpDaemonServer implements Closeable {
                 || path.startsWith("/a2ui/")
                 || "/harness".equals(path)
                 || path.startsWith("/harness/")
-                || "/fleet".equals(path)
-                || path.startsWith("/fleet/")
-                || "/remote".equals(path)
-                || path.startsWith("/remote/")
-                || "/doctor".equals(path)
-                || path.startsWith("/doctor/")
-                || path.startsWith("/github/")
-                || path.startsWith("/channels/");
+                || "/fleet".equals(path) || path.startsWith("/fleet/") || "/mesh".equals(path) || path.startsWith("/mesh/")
+                || "/remote".equals(path) || path.startsWith("/remote/") || "/doctor".equals(path) || path.startsWith("/doctor/")
+                || path.startsWith("/github/") || path.startsWith("/channels/");
     }
 
     private void servePluginStaticAsset(OutputStream out, String path, String origin) throws IOException {
@@ -2146,18 +2145,11 @@ public class Ai4jHttpDaemonServer implements Closeable {
             this.fleetEdgeRunner = null;
             edge.close();
         }
-        try {
-            channelLongConnectionManager.close();
-        } catch (Exception ignored) {
-        }
+        try { channelLongConnectionManager.close(); } catch (Exception ignored) { }
+        try { meshRoutes.close(); } catch (Exception ignored) { }
         deleteOwnDaemonInfoFile();
         ServerSocket sock = this.serverSocket;
-        if (sock != null) {
-            try {
-                sock.close();
-            } catch (IOException ignored) {
-            }
-        }
+        if (sock != null) { try { sock.close(); } catch (IOException ignored) { } }
         for (SseClient client : new ArrayList<SseClient>(sseClients)) {
             client.close();
         }
