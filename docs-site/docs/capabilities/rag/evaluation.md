@@ -264,6 +264,8 @@ precision@K = 0.6 这个数字本身没意义，只有和“换策略前的 0.5�
 
 ## 12. 继续阅读
 
+- [本地持久化存储、Pipeline Profile 与 RAG 2.0 调优核心](/docs/capabilities/rag/local-persistent-stores-and-profiles)（`RagPipelineProfile`、`SyntheticQaGenerator`、`FailureAttributionClassifier`、`RagExperimentRunner` 与 `KnowledgeDistiller` 组合实践）
+- [AI4J Studio 知识库（V1 + V2）](/docs/products/coding-agent/knowledge-base)（基于评测飞轮的两档 AI Auto-Tune 与会话级知识蒸馏）
 - [混合检索](/docs/capabilities/rag/hybrid-retrieval)
 - [重排](/docs/capabilities/rag/rerank)
 - [引用与 Trace](/docs/capabilities/rag/citations-and-trace)

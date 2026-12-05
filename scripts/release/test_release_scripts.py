@@ -311,7 +311,8 @@ class ReleasePlannerTests(unittest.TestCase):
         self.assertEqual(plan_clamped.bump, "patch")
         self.assertEqual(plan_clamped.next_version, "2.8.2")
 
-        # 3. AI certifying is_milestone=true with bump=minor promotes to minor and renders Breaking Changes
+        # 3. Even if AI returns is_milestone=true with bump=minor, version bump stays strictly deterministic (patch)
+        # while still rendering bilingual release notes cleanly.
         with mock.patch.object(
             detect.urllib.request,
             "urlopen",
@@ -336,10 +337,28 @@ class ReleasePlannerTests(unittest.TestCase):
             ),
         ):
             plan_milestone = detect.plan_release(self.repo, "sdk")
-        self.assertEqual(plan_milestone.bump, "minor")
-        self.assertEqual(plan_milestone.next_version, "2.9.0")
+        self.assertEqual(plan_milestone.bump, "patch")
+        self.assertEqual(plan_milestone.next_version, "2.8.2")
+        self.assertIn("(notes: ai)", plan_milestone.bump_source)
         self.assertIn("### Breaking Changes", plan_milestone.notes_markdown)
         self.assertIn("### 破坏性变更", plan_milestone.notes_markdown)
+
+        # 4. Notes-only JSON (without any bump/is_milestone keys) works cleanly
+        with mock.patch.object(
+            detect.urllib.request,
+            "urlopen",
+            return_value=make_resp(
+                {
+                    "en": {"breaking": [], "features": ["Added helper"], "improvements": [], "fixes": []},
+                    "zh": {"breaking": [], "features": ["新增辅助能力"], "improvements": [], "fixes": []},
+                }
+            ),
+        ):
+            plan_notes_only = detect.plan_release(self.repo, "sdk")
+        self.assertEqual(plan_notes_only.bump, "patch")
+        self.assertEqual(plan_notes_only.next_version, "2.8.2")
+        self.assertIn("<!-- lang:zh -->", plan_notes_only.notes_markdown)
+        self.assertIn("新增辅助能力", plan_notes_only.notes_markdown)
 
     def test_explicit_minor_marker_cannot_be_downgraded_by_ai(self) -> None:
         commit_file(

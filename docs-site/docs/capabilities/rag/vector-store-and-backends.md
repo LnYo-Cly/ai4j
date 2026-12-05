@@ -351,6 +351,7 @@ AI4J 当前的向量存储层，本质上是：
 
 ## 12. 继续阅读
 
+- [本地持久化存储、Pipeline Profile 与 RAG 2.0 调优核心](/docs/capabilities/rag/local-persistent-stores-and-profiles)（纯 Java 8 零依赖 `LocalFileVectorStore` / `LocalFileLexicalIndexStore` / `LocalFileDocumentChunkStore` 与原子影子重建）
 - [嵌入](/docs/capabilities/rag/embedding)
 - [摄取管线](/docs/capabilities/rag/ingestion-pipeline)
 - [混合检索](/docs/capabilities/rag/hybrid-retrieval)
