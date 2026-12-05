@@ -3,8 +3,6 @@ package io.github.lnyocly.ai4j.cli.rpc.knowledge;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
-import io.github.lnyocly.ai4j.agent.rag.KnowledgeGrepDataSource;
-import io.github.lnyocly.ai4j.agent.rag.KnowledgeGrepTool;
 import io.github.lnyocly.ai4j.cli.CliJson;
 import io.github.lnyocly.ai4j.rag.RagChunk;
 import io.github.lnyocly.ai4j.rag.ingestion.LocalFileDocumentChunkStore;
@@ -29,8 +27,9 @@ import java.util.Set;
  * {@code Ai4jHttpDaemonServer} (zero extra ports, zero extra third-party dependencies, inheriting
  * existing Daemon Token 401 authentication).</p>
  *
- * <p>Strictly exposes 4 read-only retrieval tools ({@code kb_list_datasets}, {@code kb_search},
- * {@code kb_get_document}, {@code kb_get_chunk}) and rejects any unknown or mutating tool call
+ * <p>Strictly exposes 7 read-only retrieval tools ({@code kb_list_datasets}, {@code kb_search},
+ * {@code kb_grep}, {@code kb_get_document}, {@code kb_get_chunk}, {@code kb_get_index},
+ * {@code kb_get_wiki_page}) and rejects any unknown or mutating tool call
  * with standard JSON-RPC {@code -32601} errors.</p>
  */
 public final class KnowledgeMcpHandler {
@@ -47,6 +46,8 @@ public final class KnowledgeMcpHandler {
     public static final String TOOL_GREP = "kb_grep";
     public static final String TOOL_GET_DOCUMENT = "kb_get_document";
     public static final String TOOL_GET_CHUNK = "kb_get_chunk";
+    public static final String TOOL_GET_INDEX = KnowledgeMcpWikiTools.TOOL_GET_INDEX;
+    public static final String TOOL_GET_WIKI_PAGE = KnowledgeMcpWikiTools.TOOL_GET_WIKI_PAGE;
 
     private static final int JSONRPC_PARSE_ERROR = -32700;
     private static final int JSONRPC_INVALID_REQUEST = -32600;
@@ -207,11 +208,15 @@ public final class KnowledgeMcpHandler {
             } else if (TOOL_SEARCH.equals(toolName)) {
                 toolResult = executeSearch(args, sessionId, knowledgeService, sessionBinder);
             } else if (TOOL_GREP.equals(toolName)) {
-                toolResult = executeGrep(args, sessionId, knowledgeService, sessionBinder);
+                toolResult = KnowledgeMcpGrepSupport.executeGrep(args, sessionId, knowledgeService, sessionBinder);
             } else if (TOOL_GET_DOCUMENT.equals(toolName)) {
                 toolResult = executeGetDocument(args, knowledgeService);
             } else if (TOOL_GET_CHUNK.equals(toolName)) {
                 toolResult = executeGetChunk(args, knowledgeService);
+            } else if (TOOL_GET_INDEX.equals(toolName)) {
+                toolResult = KnowledgeMcpWikiTools.executeGetIndex(args, sessionId, knowledgeService, sessionBinder);
+            } else if (TOOL_GET_WIKI_PAGE.equals(toolName)) {
+                toolResult = KnowledgeMcpWikiTools.executeGetWikiPage(args, sessionId, knowledgeService, sessionBinder);
             } else {
                 responder.writeJson(200, "OK", jsonRpcError(idNode, JSONRPC_METHOD_NOT_FOUND,
                         "Method not found: tool '" + toolName
@@ -269,6 +274,11 @@ public final class KnowledgeMcpHandler {
             row.put("sourceType", ds.sourceType == null ? null : ds.sourceType.name());
             row.put("documentCount", Integer.valueOf(ds.documentCount));
             row.put("chunkCount", Integer.valueOf(ds.chunkCount));
+            row.put("totalChars", Long.valueOf(ds.totalChars));
+            row.put("hasWiki", Boolean.valueOf(ds.hasWiki));
+            row.put("wikiRevision", Integer.valueOf(ds.wikiRevision));
+            row.put("obsidianVault", Boolean.valueOf(ds.obsidianVault));
+            row.put("recommendedStrategy", ds.recommendedStrategy);
             row.put("readOnly", Boolean.valueOf(ds.readOnly));
             row.put("mcpReadOnly", Boolean.TRUE);
             row.put("retrievalMode", ds.effectiveRetrievalMode);
@@ -279,6 +289,9 @@ public final class KnowledgeMcpHandler {
                     .append(" [scope=").append(ds.scope)
                     .append(", source=").append(ds.sourceType)
                     .append(", docs=").append(ds.documentCount)
+                    .append(", chars=").append(ds.totalChars)
+                    .append(", wiki=").append(ds.hasWiki ? ("rev" + ds.wikiRevision) : "none")
+                    .append(", strategy=").append(ds.recommendedStrategy)
                     .append(", retrieval=").append(ds.effectiveRetrievalMode)
                     .append(", readOnly=").append(ds.readOnly);
             if (mounted) {
@@ -392,76 +405,6 @@ public final class KnowledgeMcpHandler {
             structured.put("sessionId", sessionId);
         }
         return buildToolResult(text.toString().trim(), structured, false);
-    }
-
-    private static Map<String, Object> executeGrep(ObjectNode args,
-                                                   String sessionId,
-                                                   KnowledgeBaseService knowledgeService,
-                                                   KnowledgeSessionBinder sessionBinder) {
-        String pattern = CliJson.getString(args, "pattern");
-        if (isBlank(pattern)) {
-            throw new InvalidParamsException("Invalid params: 'pattern' is required");
-        }
-        List<String> datasetIds = parseStringList(args.get("datasetIds"));
-        if (datasetIds.isEmpty()) {
-            String singleId = CliJson.getString(args, "datasetId");
-            if (!isBlank(singleId)) {
-                datasetIds = Collections.singletonList(singleId.trim());
-            }
-        }
-        if (datasetIds.isEmpty() && sessionBinder != null && !isBlank(sessionId)) {
-            KnowledgeDatasetModels.SessionMountConfig mount = sessionBinder.getMount(sessionId);
-            if (mount != null && mount.mountedDatasetIds != null && !mount.mountedDatasetIds.isEmpty()) {
-                datasetIds = new ArrayList<String>(mount.mountedDatasetIds);
-            }
-        }
-        if (datasetIds.isEmpty()) {
-            List<KnowledgeDatasetModels.DatasetView> all = knowledgeService.listDatasets(null);
-            for (KnowledgeDatasetModels.DatasetView ds : all) {
-                if (ds != null && ds.scope != KnowledgeDatasetModels.DatasetScope.REMOTE && !isBlank(ds.id)) {
-                    datasetIds.add(ds.id);
-                }
-            }
-        }
-
-        String documentId = CliJson.getString(args, "documentId");
-        boolean caseInsensitive = args.has("caseInsensitive") && args.get("caseInsensitive").asBoolean(false);
-        boolean fixedStrings = args.has("fixedStrings") && args.get("fixedStrings").asBoolean(false);
-        int contextLines = args.has("contextLines") && args.get("contextLines").isNumber()
-                ? clamp(args.get("contextLines").asInt(1), 0, KnowledgeGrepTool.MAX_CONTEXT_LINES)
-                : KnowledgeGrepTool.DEFAULT_CONTEXT_LINES;
-        String outputMode = CliJson.getString(args, "outputMode");
-        int maxResults = args.has("maxResults") && args.get("maxResults").isNumber()
-                ? clamp(args.get("maxResults").asInt(KnowledgeGrepTool.DEFAULT_MAX_RESULTS), 1, KnowledgeGrepTool.MAX_ALLOWED_RESULTS)
-                : KnowledgeGrepTool.DEFAULT_MAX_RESULTS;
-
-        List<LocalFileDocumentChunkStore.StoredDocument> stored = knowledgeService.loadAllStoredDocuments(datasetIds);
-        List<KnowledgeGrepDataSource.KnowledgeDocumentText> docs = new ArrayList<KnowledgeGrepDataSource.KnowledgeDocumentText>();
-        if (stored != null) {
-            for (LocalFileDocumentChunkStore.StoredDocument doc : stored) {
-                if (doc == null || isBlank(doc.getNormalizedContent())) {
-                    continue;
-                }
-                docs.add(KnowledgeGrepDataSource.KnowledgeDocumentText.builder()
-                        .datasetId(doc.getDataset())
-                        .documentId(doc.getDocumentId())
-                        .sourceName(firstNonBlank(doc.getSourceName(), doc.getTitle(), doc.getDocumentId()))
-                        .title(doc.getTitle())
-                        .content(doc.getNormalizedContent())
-                        .metadata(doc.getMetadata())
-                        .build());
-            }
-        }
-
-        KnowledgeGrepTool.GrepOutcome outcome = KnowledgeGrepTool.grepDocuments(
-                docs, pattern.trim(), documentId, caseInsensitive, fixedStrings,
-                contextLines, outputMode, maxResults, null);
-        Map<String, Object> structured = outcome.toStructuredMap();
-        structured.put("searchedDatasetIds", datasetIds);
-        if (!isBlank(sessionId)) {
-            structured.put("sessionId", sessionId);
-        }
-        return buildToolResult(KnowledgeGrepTool.formatOutcomeText(outcome), structured, false);
     }
 
     private static Map<String, Object> executeGetDocument(ObjectNode args,
@@ -658,12 +601,13 @@ public final class KnowledgeMcpHandler {
         res.put("serverInfo", serverInfo);
         res.put("instructions",
                 "Read-only local AI4J Studio Knowledge Base MCP server. Use kb_list_datasets, kb_search (semantic/BM25), "
-                        + "kb_grep (exact/regex full-text search), kb_get_document, and kb_get_chunk to search and inspect datasets. "
+                        + "kb_grep (exact/regex full-text search), kb_get_document, kb_get_chunk, kb_get_index, and "
+                        + "kb_get_wiki_page to navigate compiled Knowledge Wikis and search/inspect datasets. "
                         + "Cite retrieved facts inline using [S1], [S2], etc.");
         return res;
     }
 
-    private static Map<String, Object> buildToolResult(String text, Object structuredContent, boolean isError) {
+    static Map<String, Object> buildToolResult(String text, Object structuredContent, boolean isError) {
         Map<String, Object> textItem = new LinkedHashMap<String, Object>();
         textItem.put("type", "text");
         textItem.put("text", text == null ? "" : text);
@@ -748,7 +692,7 @@ public final class KnowledgeMcpHandler {
         return null;
     }
 
-    private static List<String> parseStringList(JsonNode node) {
+    static List<String> parseStringList(JsonNode node) {
         if (node == null || !node.isArray()) {
             return Collections.emptyList();
         }

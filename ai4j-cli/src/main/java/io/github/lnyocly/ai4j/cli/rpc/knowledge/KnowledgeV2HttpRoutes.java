@@ -343,6 +343,9 @@ public final class KnowledgeV2HttpRoutes {
         req.datasetId = CliJson.getString(body, "datasetId");
         req.sourceSessionId = CliJson.getString(body, "sourceSessionId");
         req.approvedBy = CliJson.getString(body, "approvedBy");
+        if (body.has("mergeToWiki") && !body.get("mergeToWiki").isNull()) {
+            req.mergeToWiki = body.get("mergeToWiki").asBoolean(false);
+        }
         JsonNode candNode = body.get("candidates");
         if (candNode != null && candNode.isArray()) {
             List<KnowledgeDistillModels.DistillCandidateView> candidates =

@@ -78,7 +78,7 @@ final class KnowledgeMcpConfigSupport {
     }
 
     static List<Map<String, Object>> buildToolSchemas() {
-        List<Map<String, Object>> tools = new ArrayList<Map<String, Object>>(4);
+        List<Map<String, Object>> tools = new ArrayList<Map<String, Object>>(7);
 
         Map<String, Object> listProps = new LinkedHashMap<String, Object>();
         listProps.put("scope", prop("string", "Optional dataset scope filter: PERSONAL, WORKSPACE, or REMOTE."));
@@ -127,11 +127,12 @@ final class KnowledgeMcpConfigSupport {
                 "Read a specific chunk with startOffset/endOffset coordinates, metadata, and adjacent neighbor chunks.",
                 chunkProps, Arrays.asList("datasetId", "documentId", "chunkId")));
 
+        tools.addAll(KnowledgeMcpWikiTools.buildWikiToolSchemas());
         return tools;
     }
 
     private static List<Map<String, Object>> buildToolSummaryList() {
-        List<Map<String, Object>> summaries = new ArrayList<Map<String, Object>>(4);
+        List<Map<String, Object>> summaries = new ArrayList<Map<String, Object>>(7);
         for (Map<String, Object> schema : buildToolSchemas()) {
             Map<String, Object> item = new LinkedHashMap<String, Object>();
             item.put("name", schema.get("name"));

@@ -84,6 +84,10 @@ final class KnowledgeModelClientAdapter {
     }
 
     static RagQueryPlanner buildQueryPlanner(ResolvedLlm llm) {
+        return buildQueryPlanner(llm, false);
+    }
+
+    static RagQueryPlanner buildQueryPlanner(ResolvedLlm llm, boolean lexicalExpansionEnabled) {
         if (llm == null || !llm.isAvailable()) {
             return null;
         }
@@ -92,6 +96,8 @@ final class KnowledgeModelClientAdapter {
                 .model(llm.modelName)
                 .rewriteEnabled(true)
                 .multiQueryEnabled(false)
+                .lexicalExpansionEnabled(lexicalExpansionEnabled)
+                .maxVariants(lexicalExpansionEnabled ? 4 : 2)
                 .build();
     }
 
