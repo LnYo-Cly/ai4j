@@ -103,6 +103,8 @@ Treat this repository as a 10-module monorepo plus docs/demo surfaces.
 
 ### Frontend And Docs Surfaces
 
+- `ai4j-desktop/`: run `npm run guard && npm run typecheck && bun test tests/ && npm run test:a2ui && npm run build` (plus `da` live-browser E2E when interactive UI flows change)
+- `ai4j-tui/`: run `bun run typecheck` and targeted/deterministic `bun test` suites (`@opentui/solid` `testRender`)
 - `docs-site/`: prefer `npm run build` when docs-site content or config changes
 - `ai4j-flowgram-webapp-demo/`: run the module-local frontend build/test command when this surface changes
 
@@ -118,6 +120,21 @@ Treat this repository as a 10-module monorepo plus docs/demo surfaces.
 - JUnit dependency baseline is `junit:junit:4.13.2`
 - Many provider-facing tests need external credentials or live endpoints; keep those secrets out of git
 - Prefer the smallest regression command that covers the changed surface, then escalate per Cadence Ledger
+
+## UI & Cross-Layer E2E Acceptance (`do-anything` / `da`)
+
+When adding or changing interactive UI flows in `ai4j-desktop/` (Desktop Web-hosted / `vite preview` / Tauri UI), `ai4j-flowgram-webapp-demo/`, or cross-layer UI + REST/SSE + database journeys, use **`da`** (`https://github.com/LnYo-Cly/do-anything`, with the `do-anything` skill) as the standard real-UI verification and acceptance tool alongside unit/typecheck/build checks. Keep `ai4j-tui/` terminal frame tests on `@opentui/solid` `testRender`.
+
+1. **Check for `da` updates first (mandatory preflight)**: Before authoring or running `da` cases, run `da update --check` to see whether a newer release is available, and upgrade with `da update` when outdated (if `da` is not installed, install from `LnYo-Cly/do-anything` official installer scripts). Verify live capabilities with `da --version` and `da schema` rather than assuming older flags or YAML syntax.
+2. **Manage the service under test explicitly**: `da` never starts or stops the target server. Start the preview/backend on an ephemeral local port, wait until ready, run `da`, and tear the process down cleanly afterwards.
+3. **Explore → Export → Lint → Replay**:
+   - For new or unfamiliar UI flows, explore interactively via `da session` (on Windows, keep `da session start/step/export/stop` within one shell invocation so the session browser is not reaped between commands) and export deterministic, model-free YAML (`da session export`).
+   - Always run `da lint <case-or-dir>` before `da run <case-or-dir> --output json --record <evidence-dir> --trace-steps`, and generate `da report <evidence-dir>` when visual inspection of step screenshots / `target_bounds` is needed.
+   - Prefer strict unique locators (`testid`, `role` + `name`, `within`) over fragile structural CSS or raw `at:` coordinates, and combine UI + API (`http.request`) + read-only DB (`db.query`) assertions in one case when verifying end-to-end state changes.
+   - Use `desktop.*` (requires a `da` build with `--features desktop`) only when native Tauri OS window controls cannot be covered by `browser.*`.
+4. **Hygiene & HA evidence recording**:
+   - Never hardcode secrets or tokens in YAML or `--var`; pass them via `${env:NAME}` so `da` redacts them across stdout, JSON, bundles, and reports.
+   - Keep `.da/` failure bundles, recorded `evidence/` directories, and HTML reports out of git (never commit them into code PRs). Record exact `da --version`, `da update --check`, `da lint`, `da run` pass/step counts, exit codes, and any unverified scope in the HA task `progress.md` and `closeout.md`.
 
 ## Branch And Worktree Naming
 
@@ -141,7 +158,7 @@ Treat this repository as a 10-module monorepo plus docs/demo surfaces.
 | Core SDK / provider / MCP / RAG / vector / agentflow connector changes | `AGENTS.md` and `docs/11-REFERENCE/harness-anything-standard.md` |
 | Agent runtime / workflow / trace / subagent changes | `AGENTS.md` and `docs/11-REFERENCE/harness-anything-standard.md` |
 | Coding runtime / CLI / TUI / ACP changes | `AGENTS.md`, `docs/11-REFERENCE/harness-anything-standard.md`, and `docs/11-REFERENCE/testing-standard.md` |
-| AI4J Studio Desktop (`ai4j-desktop/`) / TUI (`ai4j-tui/`) changes | `AGENTS.md`, `ai4j-desktop/ARCHITECTURE.md`, and `node scripts/check-code-health.mjs` |
+| AI4J Studio Desktop (`ai4j-desktop/`) / TUI (`ai4j-tui/`) changes | `AGENTS.md`, `ai4j-desktop/ARCHITECTURE.md`, `node scripts/check-code-health.mjs`, and `do-anything` (`da`) skill for live browser UI acceptance |
 | Spring Boot / FlowGram starter / demo integration changes | `AGENTS.md`, `docs/11-REFERENCE/harness-anything-standard.md`, and `docs/11-REFERENCE/testing-standard.md` |
 | Regression / smoke / verification work | `docs/11-REFERENCE/testing-standard.md` and `docs/05-TEST-QA/Regression-SSoT.md` |
 | Planning / task tracking / SSoT maintenance | `docs/11-REFERENCE/harness-anything-standard.md` and `AGENTS.md` |
@@ -184,7 +201,7 @@ When reviewing changes in this repo, prioritize:
 1. Cross-module API breakage
 2. Java 8 or starter compatibility regressions
 3. Runtime / CLI / FlowGram behavioral regressions
-4. Missing regression updates for newly touched surfaces
+4. Missing regression updates or real UI E2E acceptance evidence (`da`) for newly touched surfaces
 5. Drift between code changes and docs/reference guidance
 
 ## Scope Limits

@@ -1176,6 +1176,11 @@ public class Ai4jHttpDaemonServer implements Closeable {
             return;
         }
         // ---- Harness 2.0 Control Plane REST API ----
+        if (path.startsWith("/harness/decisions/")) {
+            HarnessDecisionsRoutes.Response decResp = HarnessDecisionsRoutes.handleHttp(method, path, body, service.getHarnessControlPlane().getDecisionsRuntime());
+            writeJsonResponse(out, decResp.status, decResp.statusText, decResp.payload, origin);
+            return;
+        }
         if ("GET".equals(method) && "/harness/overview".equals(path)) {
             ObjectNode params = CliJson.newObject();
             String actorId = req.query.get("actorId");
