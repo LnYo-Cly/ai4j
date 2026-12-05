@@ -7,6 +7,9 @@ import org.junit.Test;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
@@ -413,6 +416,290 @@ public class HarnessDistillationAndColdArchiveTest {
             Assert.assertEquals("CUSTOM_TASK:t-custom", result.getCreatedFacts().get(0).getStatement());
             Assert.assertEquals(HarnessDistillationService.SOURCE_DISTILLATION_WATERMARK,
                     result.getCreatedFacts().get(0).getSource());
+        }
+    }
+
+    @Test
+    public void distillationMultiBatchMaxItemsCompletesWithoutLivelock() {
+        JdbcDataSource ds = newH2DataSource("distill_b1_batches");
+        try (JdbcHarnessStore store = JdbcHarnessStore.multiTenant(ds, "h-b1")) {
+            JdbcHarnessWatermarkStore wmStore = new JdbcHarnessWatermarkStore(store);
+            HarnessCommandGateway gw = newTestGateway(store);
+            HarnessDistillationService distiller = new HarnessDistillationService(store, wmStore);
+            HarnessActor human = HarnessActor.human("owner-b1");
+
+            TenantContext.runWithTenant("tenant-b1", new Runnable() {
+                @Override
+                public void run() {
+                    for (int i = 1; i <= 5; i++) {
+                        String id = "task-b1-" + i;
+                        gw.createTask(HarnessTaskSpec.builder()
+                                .taskId(id).scopeKey("repo/b1").title("Batch task " + i).build(), human);
+                        completeTaskForTest(gw, id, human);
+                    }
+
+                    // Batch 1 (maxItems=2): distills first 2, withholds watermark because 3 remain.
+                    DistillationResult r1 = distiller.distill(DistillationOptions.builder().maxItems(2).build());
+                    Assert.assertEquals(2, r1.getDistilledTasks());
+                    Assert.assertEquals(0, r1.getSkippedAlreadyDistilled());
+                    Assert.assertEquals(0L, r1.getNewWatermarkSeq());
+
+                    // Batch 2 (maxItems=2): skips first 2, distills next 2 (must NOT livelock!).
+                    DistillationResult r2 = distiller.distill(DistillationOptions.builder().maxItems(2).build());
+                    Assert.assertEquals(2, r2.getDistilledTasks());
+                    Assert.assertEquals(2, r2.getSkippedAlreadyDistilled());
+                    Assert.assertEquals(0L, r2.getNewWatermarkSeq());
+
+                    // Batch 3 (maxItems=2): skips first 4, distills final 1 and advances watermark!
+                    DistillationResult r3 = distiller.distill(DistillationOptions.builder().maxItems(2).build());
+                    Assert.assertEquals(1, r3.getDistilledTasks());
+                    Assert.assertEquals(4, r3.getSkippedAlreadyDistilled());
+                    Assert.assertTrue("watermark must advance after final batch", r3.getNewWatermarkSeq() > 0L);
+
+                    // Batch 4: steady state, zero work, watermark unchanged.
+                    DistillationResult r4 = distiller.distill(DistillationOptions.builder().maxItems(2).build());
+                    Assert.assertEquals(0, r4.getDistilledTasks());
+                    Assert.assertEquals(0, r4.getSkippedAlreadyDistilled());
+                    Assert.assertEquals(r3.getNewWatermarkSeq(), r4.getNewWatermarkSeq());
+                    Assert.assertEquals(5, gw.listFactsInScope("repo/b1").size());
+
+                    // Post-watermark multi-batch (prevWatermarkSeq > 0): add 3 more terminal tasks with maxItems=2.
+                    for (int i = 6; i <= 8; i++) {
+                        String id = "task-b1-" + i;
+                        gw.createTask(HarnessTaskSpec.builder()
+                                .taskId(id).scopeKey("repo/b1").title("Post-wm task " + i).build(), human);
+                        completeTaskForTest(gw, id, human);
+                    }
+                    DistillationResult p1 = distiller.distill(DistillationOptions.builder().maxItems(2).build());
+                    Assert.assertEquals(2, p1.getDistilledTasks());
+                    Assert.assertEquals(r4.getNewWatermarkSeq(), p1.getNewWatermarkSeq());
+
+                    DistillationResult p2 = distiller.distill(DistillationOptions.builder().maxItems(2).build());
+                    Assert.assertEquals(1, p2.getDistilledTasks());
+                    Assert.assertEquals(2, p2.getSkippedAlreadyDistilled());
+                    Assert.assertTrue(p2.getNewWatermarkSeq() > r4.getNewWatermarkSeq());
+                    Assert.assertEquals(8, gw.listFactsInScope("repo/b1").size());
+                }
+            });
+        }
+    }
+
+    @Test
+    public void filteredDistillationDoesNotAdvanceSharedDefaultWatermark() {
+        JdbcDataSource ds = newH2DataSource("distill_b3_filter");
+        try (JdbcHarnessStore store = JdbcHarnessStore.multiTenant(ds, "h-b3")) {
+            JdbcHarnessWatermarkStore wmStore = new JdbcHarnessWatermarkStore(store);
+            HarnessCommandGateway gw = newTestGateway(store);
+            HarnessDistillationService distiller = new HarnessDistillationService(store, wmStore);
+            HarnessActor human = HarnessActor.human("owner-b3");
+
+            TenantContext.runWithTenant("tenant-b3", new Runnable() {
+                @Override
+                public void run() {
+                    gw.createWork("work-a", "scope-a", "Work A", "goal", null, human);
+                    gw.createTask(HarnessTaskSpec.builder()
+                            .taskId("task-a").workId("work-a").scopeKey("scope-a").title("Task A").build(), human);
+                    completeTaskForTest(gw, "task-a", human);
+                    markWorkStatus(store, "work-a", WorkStatus.DONE);
+
+                    gw.createWork("work-b", "scope-b", "Work B", "goal", null, human);
+                    gw.createTask(HarnessTaskSpec.builder()
+                            .taskId("task-b").workId("work-b").scopeKey("scope-b").title("Task B").build(), human);
+                    completeTaskForTest(gw, "task-b", human);
+                    markWorkStatus(store, "work-b", WorkStatus.DONE);
+
+                    // 1. Scoped run on scope-a must NOT touch the shared default "distillation" watermark.
+                    DistillationResult scopedA = distiller.distill(DistillationOptions.builder()
+                            .scopeKey("scope-a").build());
+                    Assert.assertEquals(1, scopedA.getDistilledWorks());
+                    Assert.assertEquals(1, scopedA.getDistilledTasks());
+                    Assert.assertNotEquals(JdbcHarnessWatermarkStore.PIPELINE_DISTILLATION, scopedA.getPipelineName());
+                    Assert.assertNull("scoped run must not advance shared default watermark",
+                            wmStore.getWatermark(JdbcHarnessWatermarkStore.PIPELINE_DISTILLATION));
+
+                    // Repeat scope-a is incremental and idempotent on its isolated watermark.
+                    DistillationResult scopedA2 = distiller.distill(DistillationOptions.builder()
+                            .scopeKey("scope-a").build());
+                    Assert.assertEquals(0, scopedA2.getCreatedFactIds().size());
+                    Assert.assertEquals(scopedA.getNewWatermarkSeq(), scopedA2.getNewWatermarkSeq());
+
+                    // 2. Scoped run on scope-b still sees scope-b entities (not dropped!).
+                    DistillationResult scopedB = distiller.distill(DistillationOptions.builder()
+                            .scopeKey("scope-b").build());
+                    Assert.assertEquals(1, scopedB.getDistilledWorks());
+                    Assert.assertEquals(1, scopedB.getDistilledTasks());
+                    Assert.assertNull(wmStore.getWatermark(JdbcHarnessWatermarkStore.PIPELINE_DISTILLATION));
+
+                    // 3. Entity-type filtered run (includeWorks=false) must NOT drop undistilled works.
+                    gw.createWork("work-c", "scope-c", "Work C", "goal", null, human);
+                    gw.createTask(HarnessTaskSpec.builder()
+                            .taskId("task-c").workId("work-c").scopeKey("scope-c").title("Task C").build(), human);
+                    completeTaskForTest(gw, "task-c", human);
+                    markWorkStatus(store, "work-c", WorkStatus.DONE);
+
+                    DistillationResult tasksOnly = distiller.distill(DistillationOptions.builder()
+                            .includeWorks(false).includeTasks(true).build());
+                    Assert.assertEquals(0, tasksOnly.getDistilledWorks());
+                    Assert.assertEquals(1, tasksOnly.getDistilledTasks());
+                    Assert.assertNotEquals(JdbcHarnessWatermarkStore.PIPELINE_DISTILLATION, tasksOnly.getPipelineName());
+                    Assert.assertNull(wmStore.getWatermark(JdbcHarnessWatermarkStore.PIPELINE_DISTILLATION));
+
+                    // 4. Subsequent unfiltered default run distills remaining work-c with zero duplicates.
+                    DistillationResult unscoped = distiller.distill();
+                    Assert.assertEquals(JdbcHarnessWatermarkStore.PIPELINE_DISTILLATION, unscoped.getPipelineName());
+                    Assert.assertEquals(1, unscoped.getDistilledWorks());
+                    Assert.assertEquals(0, unscoped.getDistilledTasks());
+                    Assert.assertEquals(5, unscoped.getSkippedAlreadyDistilled());
+                    Assert.assertNotNull(wmStore.getWatermark(JdbcHarnessWatermarkStore.PIPELINE_DISTILLATION));
+                    Assert.assertEquals(2, gw.listFactsInScope("scope-a").size());
+                    Assert.assertEquals(2, gw.listFactsInScope("scope-b").size());
+                    Assert.assertEquals(2, gw.listFactsInScope("scope-c").size());
+                }
+            });
+        }
+    }
+
+    @Test
+    public void filteredPurgeRespectsScopeCutoffAndRejectsSharedManifestPartialPurge() throws Exception {
+        JdbcDataSource ds = newH2DataSource("archive_b2_filters");
+        Path blobDir = Files.createTempDirectory("ai4j-b2-archive-blobs-");
+        try (JdbcHarnessStore store = JdbcHarnessStore.multiTenant(ds, "h-b2");
+             LocalHarnessBlobStore blobStore = new LocalHarnessBlobStore(blobDir)) {
+            JdbcHarnessWatermarkStore wmStore = new JdbcHarnessWatermarkStore(store);
+            HarnessCommandGateway gw = newTestGateway(store);
+            HarnessColdArchiveService archiver = new HarnessColdArchiveService(store, wmStore, blobStore, null);
+            HarnessActor human = HarnessActor.human("owner-b2");
+
+            TenantContext.runWithTenant("tenant-b2", new Runnable() {
+                @Override
+                public void run() {
+                    // --- Part 1: Scope isolation during purge ---
+                    gw.createTask(HarnessTaskSpec.builder()
+                            .taskId("t-s1").scopeKey("s1").title("Scope 1").build(), human);
+                    gw.createTask(HarnessTaskSpec.builder()
+                            .taskId("t-s2").scopeKey("s2").title("Scope 2").build(), human);
+                    completeTaskForTest(gw, "t-s1", human);
+                    completeTaskForTest(gw, "t-s2", human);
+
+                    ColdArchiveResult softS1 = archiver.archive(ColdArchiveOptions.builder()
+                            .scopeKey("s1").olderThanMs(Long.valueOf(0L)).build());
+                    ColdArchiveResult softS2 = archiver.archive(ColdArchiveOptions.builder()
+                            .scopeKey("s2").olderThanMs(Long.valueOf(0L)).build());
+                    Assert.assertNotNull(softS1.getManifestSha256());
+                    Assert.assertNotNull(softS2.getManifestSha256());
+
+                    ColdArchiveResult purgeS1 = archiver.archive(ColdArchiveOptions.builder()
+                            .scopeKey("s1").olderThanMs(Long.valueOf(0L)).purge(true).build());
+                    Assert.assertTrue(purgeS1.isPurged());
+                    Assert.assertEquals(Collections.singletonList(softS1.getManifestSha256()),
+                            purgeS1.getPurgedManifestSha256s());
+                    Assert.assertNull("t-s1 must be purged", store.getEntity(HarnessEntityIndex.TYPE_TASK, "t-s1"));
+                    Assert.assertNotNull("t-s2 outside scope must NOT be purged",
+                            store.getEntity(HarnessEntityIndex.TYPE_TASK, "t-s2"));
+                    Assert.assertEquals(ArchiveState.ARCHIVED,
+                            wmStore.getArchiveIndex(HarnessEntityIndex.TYPE_TASK, "t-s2").getArchiveState());
+
+                    // --- Part 2: Cutoff isolation during purge ---
+                    gw.createTask(HarnessTaskSpec.builder()
+                            .taskId("t-old").scopeKey("s-time").title("Old").build(), human);
+                    gw.createTask(HarnessTaskSpec.builder()
+                            .taskId("t-new").scopeKey("s-time").title("New").build(), human);
+                    completeTaskForTest(gw, "t-old", human);
+                    completeTaskForTest(gw, "t-new", human);
+
+                    long now = HarnessSupport.now();
+                    long tenDaysAgo = now - 10L * 86_400_000L;
+                    long fiveDaysAgo = now - 5L * 86_400_000L;
+                    setEntityUpdatedAt(ds, "tenant-b2", "h-b2", HarnessEntityIndex.TYPE_TASK, "t-old", tenDaysAgo);
+                    setEntityUpdatedAt(ds, "tenant-b2", "h-b2", HarnessEntityIndex.TYPE_EXECUTION, "exe_t-old", tenDaysAgo);
+
+                    ColdArchiveResult softOld = archiver.archive(ColdArchiveOptions.builder()
+                            .entityIds(Collections.singletonList("t-old")).build());
+                    ColdArchiveResult softNew = archiver.archive(ColdArchiveOptions.builder()
+                            .entityIds(Collections.singletonList("t-new")).build());
+                    Assert.assertNotNull(softOld.getManifestSha256());
+                    Assert.assertNotNull(softNew.getManifestSha256());
+
+                    ColdArchiveResult purgeOldOnly = archiver.archive(ColdArchiveOptions.builder()
+                            .scopeKey("s-time")
+                            .archivedBeforeEpochMs(Long.valueOf(fiveDaysAgo))
+                            .purge(true)
+                            .build());
+                    Assert.assertTrue(purgeOldOnly.isPurged());
+                    Assert.assertEquals(Collections.singletonList(softOld.getManifestSha256()),
+                            purgeOldOnly.getPurgedManifestSha256s());
+                    Assert.assertNull("t-old before cutoff must be purged",
+                            store.getEntity(HarnessEntityIndex.TYPE_TASK, "t-old"));
+                    Assert.assertNotNull("t-new after cutoff must NOT be purged",
+                            store.getEntity(HarnessEntityIndex.TYPE_TASK, "t-new"));
+                    Assert.assertEquals(ArchiveState.ARCHIVED,
+                            wmStore.getArchiveIndex(HarnessEntityIndex.TYPE_TASK, "t-new").getArchiveState());
+
+                    // --- Part 3 & 4: Mixed-scope batch manifest & single entityId shared manifest ---
+                    gw.createTask(HarnessTaskSpec.builder()
+                            .taskId("t-mix-a").scopeKey("mix-a").title("Mix A").build(), human);
+                    gw.createTask(HarnessTaskSpec.builder()
+                            .taskId("t-mix-b").scopeKey("mix-b").title("Mix B").build(), human);
+                    completeTaskForTest(gw, "t-mix-a", human);
+                    completeTaskForTest(gw, "t-mix-b", human);
+
+                    ColdArchiveResult softMix = archiver.archive(ColdArchiveOptions.builder()
+                            .entityIds(Arrays.asList("t-mix-a", "t-mix-b")).build());
+                    Assert.assertNotNull(softMix.getManifestSha256());
+
+                    // Scoped purge on mix-a must NOT purge the mixed manifest containing mix-b.
+                    ColdArchiveResult scopedMixPurge = archiver.archive(ColdArchiveOptions.builder()
+                            .scopeKey("mix-a").olderThanMs(Long.valueOf(0L)).purge(true).build());
+                    Assert.assertFalse(scopedMixPurge.isPurged());
+                    Assert.assertEquals(0, scopedMixPurge.getPurgedEntities());
+                    Assert.assertNotNull(store.getEntity(HarnessEntityIndex.TYPE_TASK, "t-mix-a"));
+                    Assert.assertNotNull(store.getEntity(HarnessEntityIndex.TYPE_TASK, "t-mix-b"));
+
+                    // Explicit single entityId purge on shared batch manifest MUST fail closed!
+                    try {
+                        archiver.archive(ColdArchiveOptions.builder()
+                                .entityIds(Collections.singletonList("t-mix-a"))
+                                .purge(true)
+                                .build());
+                        Assert.fail("single entityId purge on shared batch manifest must be rejected");
+                    } catch (HarnessConflictException expected) {
+                        Assert.assertEquals(HarnessColdArchiveService.ERROR_ARCHIVE_PARTIAL_MANIFEST_PURGE_DENIED,
+                                expected.getErrorCode());
+                    }
+                    Assert.assertNotNull(store.getEntity(HarnessEntityIndex.TYPE_TASK, "t-mix-a"));
+                    Assert.assertNotNull(store.getEntity(HarnessEntityIndex.TYPE_TASK, "t-mix-b"));
+
+                    // Including all entities in the batch manifest succeeds.
+                    ColdArchiveResult fullBatchPurge = archiver.archive(ColdArchiveOptions.builder()
+                            .entityIds(Arrays.asList("t-mix-a", "t-mix-b"))
+                            .purge(true)
+                            .build());
+                    Assert.assertTrue(fullBatchPurge.isPurged());
+                    Assert.assertNull(store.getEntity(HarnessEntityIndex.TYPE_TASK, "t-mix-a"));
+                    Assert.assertNull(store.getEntity(HarnessEntityIndex.TYPE_TASK, "t-mix-b"));
+                }
+            });
+        }
+    }
+
+    private static void setEntityUpdatedAt(JdbcDataSource ds,
+                                           String tenantId,
+                                           String harnessId,
+                                           String entityType,
+                                           String entityId,
+                                           long updatedAtEpochMs) {
+        try (Connection conn = ds.getConnection();
+             PreparedStatement ps = conn.prepareStatement(
+                     "UPDATE ai4j_harness_entities SET updated_at = ? "
+                             + "WHERE tenant_id = ? AND harness_id = ? AND entity_type = ? AND entity_id = ?")) {
+            ps.setLong(1, updatedAtEpochMs);
+            ps.setString(2, tenantId);
+            ps.setString(3, harnessId);
+            ps.setString(4, entityType);
+            ps.setString(5, entityId);
+            Assert.assertEquals(1, ps.executeUpdate());
+        } catch (Exception ex) {
+            throw new RuntimeException(ex);
         }
     }
 

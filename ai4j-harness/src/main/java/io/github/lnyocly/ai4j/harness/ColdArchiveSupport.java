@@ -36,12 +36,16 @@ final class ColdArchiveSupport {
                                            String tenantId,
                                            String harnessId,
                                            long cutoffMs,
+                                           boolean hasExplicitCutoff,
                                            String scopeFilter,
-                                           List<String> explicitEntityIds) throws SQLException {
+                                           List<String> explicitEntityIds,
+                                           boolean selectPurgeManifests) throws SQLException {
         Map<String, HarnessEntityRecord> selected = new LinkedHashMap<String, HarnessEntityRecord>();
         Set<String> alreadyArchivedManifests = new LinkedHashSet<String>();
 
         if (explicitEntityIds != null && !explicitEntityIds.isEmpty()) {
+            Set<String> requestedKeys = new LinkedHashSet<String>();
+            Set<String> candidateManifests = new LinkedHashSet<String>();
             for (String rawRef : explicitEntityIds) {
                 String trimmed = HarnessSupport.trimToNull(rawRef);
                 if (trimmed == null) {
@@ -62,21 +66,52 @@ final class ColdArchiveSupport {
                     throw new HarnessConflictException(HarnessColdArchiveService.ERROR_ARCHIVE_ACTIVE_ENTITY_DENIED,
                             "cannot archive work " + entity.getEntityId() + " with active/non-terminal child tasks");
                 }
+                if (HarnessEntityIndex.TYPE_TASK.equals(entity.getEntityType())
+                        && hasActiveExecutions(connection, tenantId, harnessId, entity.getEntityId())) {
+                    throw new HarnessConflictException(HarnessColdArchiveService.ERROR_ARCHIVE_ACTIVE_ENTITY_DENIED,
+                            "cannot archive task " + entity.getEntityId() + " with active/non-terminal executions");
+                }
+                if (scopeFilter != null) {
+                    String entityScope = resolveEntityScope(connection, tenantId, harnessId, entity);
+                    if (!scopeFilter.equals(entityScope)) {
+                        throw new HarnessValidationException("archive target entity "
+                                + entity.getEntityType() + ":" + entity.getEntityId()
+                                + " is outside requested scope " + scopeFilter);
+                    }
+                }
+                if (hasExplicitCutoff && entity.getUpdatedAtEpochMs() > cutoffMs) {
+                    continue;
+                }
+                requestedKeys.add(entityKey(entity.getEntityType(), entity.getEntityId()));
+                if (HarnessEntityIndex.TYPE_TASK.equals(entity.getEntityType())) {
+                    collectRequestedTaskExecutions(connection, tenantId, harnessId, entity.getEntityId(),
+                            requestedKeys, candidateManifests);
+                }
                 ArchiveIndexRecord existingIdx = JdbcHarnessWatermarkStore.getArchiveIndex(
                         connection, tenantId, harnessId, entity.getEntityType(), entity.getEntityId());
                 if (existingIdx != null) {
                     if (existingIdx.getArchiveState() == ArchiveState.ARCHIVED) {
-                        alreadyArchivedManifests.add(existingIdx.getManifestSha256());
+                        candidateManifests.add(existingIdx.getManifestSha256());
                     }
                     continue;
                 }
                 addEntityWithTerminalChildren(connection, tenantId, harnessId, entity, selected);
+            }
+            if (selectPurgeManifests) {
+                for (String manifestSha : candidateManifests) {
+                    validateAndCollectExplicitPurgeManifest(connection, tenantId, harnessId,
+                            manifestSha, requestedKeys, alreadyArchivedManifests);
+                }
             }
         } else {
             collectEligibleByCutoff(connection, tenantId, harnessId,
                     HarnessEntityIndex.TYPE_WORK, cutoffMs, scopeFilter, selected);
             collectEligibleByCutoff(connection, tenantId, harnessId,
                     HarnessEntityIndex.TYPE_TASK, cutoffMs, scopeFilter, selected);
+            if (selectPurgeManifests) {
+                collectEligibleArchivedManifests(connection, tenantId, harnessId,
+                        cutoffMs, scopeFilter, alreadyArchivedManifests);
+            }
         }
 
         List<HarnessEntityRecord> entities = new ArrayList<HarnessEntityRecord>(selected.values());
@@ -309,6 +344,136 @@ final class ColdArchiveSupport {
                 return out;
             }
         }
+    }
+
+    private static void collectRequestedTaskExecutions(Connection connection,
+                                                       String tenantId,
+                                                       String harnessId,
+                                                       String taskId,
+                                                       Set<String> requestedKeys,
+                                                       Set<String> candidateManifests) throws SQLException {
+        for (HarnessEntityRecord exec : JdbcHarnessTableOps.listEntitiesByTask(
+                connection, tenantId, harnessId, HarnessEntityIndex.TYPE_EXECUTION, taskId)) {
+            if (exec == null) {
+                continue;
+            }
+            requestedKeys.add(entityKey(exec.getEntityType(), exec.getEntityId()));
+            ArchiveIndexRecord execIdx = JdbcHarnessWatermarkStore.getArchiveIndex(
+                    connection, tenantId, harnessId, exec.getEntityType(), exec.getEntityId());
+            if (execIdx != null && execIdx.getArchiveState() == ArchiveState.ARCHIVED) {
+                candidateManifests.add(execIdx.getManifestSha256());
+            }
+        }
+    }
+
+    private static void validateAndCollectExplicitPurgeManifest(Connection connection,
+                                                                String tenantId,
+                                                                String harnessId,
+                                                                String manifestSha,
+                                                                Set<String> requestedKeys,
+                                                                Set<String> eligibleOut) throws SQLException {
+        List<ArchiveIndexRecord> manifestRows = JdbcHarnessWatermarkStore.listArchiveIndexByManifest(
+                connection, tenantId, harnessId, manifestSha);
+        if (manifestRows.isEmpty()) {
+            return;
+        }
+        for (ArchiveIndexRecord row : manifestRows) {
+            String key = entityKey(row.getEntityType(), row.getEntityId());
+            if (!requestedKeys.contains(key)) {
+                throw new HarnessConflictException(
+                        HarnessColdArchiveService.ERROR_ARCHIVE_PARTIAL_MANIFEST_PURGE_DENIED,
+                        "refusing to purge shared archive manifest " + manifestSha
+                                + " because it also contains unrequested entity " + key
+                                + "; pass manifestSha256 explicitly or include all entities in the manifest");
+            }
+            if (row.getArchiveState() != ArchiveState.ARCHIVED) {
+                return;
+            }
+        }
+        eligibleOut.add(manifestSha);
+    }
+
+    private static void collectEligibleArchivedManifests(Connection connection,
+                                                         String tenantId,
+                                                         String harnessId,
+                                                         long cutoffMs,
+                                                         String scopeFilter,
+                                                         Set<String> eligibleOut) throws SQLException {
+        List<String> archivedManifests = JdbcHarnessWatermarkStore.listManifestSha256ByState(
+                connection, tenantId, harnessId, ArchiveState.ARCHIVED);
+        for (String manifestSha : archivedManifests) {
+            if (isManifestEligibleForFilteredPurge(connection, tenantId, harnessId,
+                    manifestSha, cutoffMs, scopeFilter)) {
+                eligibleOut.add(manifestSha);
+            }
+        }
+    }
+
+    private static boolean isManifestEligibleForFilteredPurge(Connection connection,
+                                                              String tenantId,
+                                                              String harnessId,
+                                                              String manifestSha,
+                                                              long cutoffMs,
+                                                              String scopeFilter) throws SQLException {
+        List<ArchiveIndexRecord> manifestRows = JdbcHarnessWatermarkStore.listArchiveIndexByManifest(
+                connection, tenantId, harnessId, manifestSha);
+        if (manifestRows.isEmpty()) {
+            return false;
+        }
+        for (ArchiveIndexRecord row : manifestRows) {
+            if (row.getArchiveState() != ArchiveState.ARCHIVED) {
+                return false;
+            }
+            HarnessEntityRecord live = JdbcHarnessTableOps.getEntity(
+                    connection, tenantId, harnessId, row.getEntityType(), row.getEntityId(), false);
+            if (live == null) {
+                return false;
+            }
+            if (!isTerminalStatus(live.getEntityType(), live.getStatus())) {
+                return false;
+            }
+            if (live.getUpdatedAtEpochMs() > cutoffMs) {
+                return false;
+            }
+            if (scopeFilter != null) {
+                String entityScope = resolveEntityScope(connection, tenantId, harnessId, live);
+                if (!scopeFilter.equals(entityScope)) {
+                    return false;
+                }
+            }
+            if (HarnessEntityIndex.TYPE_WORK.equals(live.getEntityType())
+                    && hasActiveChildTasks(connection, tenantId, harnessId, live)) {
+                return false;
+            }
+            if (HarnessEntityIndex.TYPE_TASK.equals(live.getEntityType())
+                    && hasActiveExecutions(connection, tenantId, harnessId, live.getEntityId())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static String resolveEntityScope(Connection connection,
+                                             String tenantId,
+                                             String harnessId,
+                                             HarnessEntityRecord entity) throws SQLException {
+        String direct = HarnessSupport.normalizeScope(entity.getScopeKey());
+        if (direct != null) {
+            return direct;
+        }
+        if (HarnessEntityIndex.TYPE_EXECUTION.equals(entity.getEntityType())
+                && HarnessSupport.trimToNull(entity.getTaskId()) != null) {
+            HarnessEntityRecord parentTask = JdbcHarnessTableOps.getEntity(
+                    connection, tenantId, harnessId, HarnessEntityIndex.TYPE_TASK, entity.getTaskId(), false);
+            if (parentTask != null) {
+                return HarnessSupport.normalizeScope(parentTask.getScopeKey());
+            }
+        }
+        return null;
+    }
+
+    private static String entityKey(String entityType, String entityId) {
+        return entityType + ":" + entityId;
     }
 
     private static EntityKind parseEntityKind(String entityType) {

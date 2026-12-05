@@ -72,12 +72,12 @@ public final class HarnessDistillationService {
     public DistillationResult distill(DistillationOptions rawOptions) {
         final DistillationOptions opts = rawOptions == null
                 ? DistillationOptions.builder().build() : rawOptions;
-        final String pipelineName = HarnessSupport.trimToNull(opts.getPipelineName()) == null
-                ? JdbcHarnessWatermarkStore.PIPELINE_DISTILLATION : opts.getPipelineName().trim();
         final String scopeFilter = HarnessSupport.normalizeScope(opts.getScopeKey());
         final int maxItems = clampMaxItems(opts.getMaxItems());
         final boolean includeWorks = opts.isIncludeWorks();
         final boolean includeTasks = opts.isIncludeTasks();
+        final String pipelineName = resolveEffectivePipelineName(
+                opts.getPipelineName(), scopeFilter, includeWorks, includeTasks);
         final boolean dryRun = opts.isDryRun();
         final HarnessActor actor = HarnessSupport.normalizeActor(opts.getActor(), defaultActor);
         final DistillationSummarizer summarizer = opts.getSummarizer() == null
@@ -129,26 +129,33 @@ public final class HarnessDistillationService {
                             }
                         }
 
-                        boolean truncated = eligible.size() > maxItems;
-                        int limit = truncated ? maxItems : eligible.size();
+                        List<Candidate> pending = new ArrayList<Candidate>();
+                        int skippedAlready = 0;
+                        for (Candidate candidate : eligible) {
+                            String idemKey = distillationIdempotencyKey(candidate.entityType, candidate.entityId);
+                            String deterministicFactId = deterministicFactId(
+                                    activeTenant, harnessId, candidate.entityType, candidate.entityId);
+                            if (isAlreadyDistilled(connection, activeTenant, harnessId, idemKey, deterministicFactId)) {
+                                skippedAlready++;
+                                continue;
+                            }
+                            pending.add(candidate);
+                        }
+
+                        boolean truncated = pending.size() > maxItems;
+                        int limit = truncated ? maxItems : pending.size();
                         int distilledWorks = 0;
                         int distilledTasks = 0;
-                        int skippedAlready = 0;
                         List<String> createdFactIds = new ArrayList<String>();
                         List<FactRecord> createdFacts = new ArrayList<FactRecord>();
                         long nextSeq = headSeq;
                         boolean wroteAnything = false;
 
                         for (int i = 0; i < limit; i++) {
-                            Candidate candidate = eligible.get(i);
+                            Candidate candidate = pending.get(i);
                             String idemKey = distillationIdempotencyKey(candidate.entityType, candidate.entityId);
                             String deterministicFactId = deterministicFactId(
                                     activeTenant, harnessId, candidate.entityType, candidate.entityId);
-
-                            if (isAlreadyDistilled(connection, activeTenant, harnessId, idemKey, deterministicFactId)) {
-                                skippedAlready++;
-                                continue;
-                            }
 
                             long effectiveWatermarkForFact = Math.max(prevWatermarkSeq, Math.max(headSeq, scannedMaxSeq));
                             FactRecord fact = buildDistilledFact(
@@ -232,6 +239,11 @@ public final class HarnessDistillationService {
                             wmMeta.put("distilledTasks", Integer.valueOf(distilledTasks));
                             wmMeta.put("skippedAlreadyDistilled", Integer.valueOf(skippedAlready));
                             wmMeta.put("truncated", Boolean.valueOf(truncated));
+                            if (scopeFilter != null) {
+                                wmMeta.put("scopeKey", scopeFilter);
+                            }
+                            wmMeta.put("includeWorks", Boolean.valueOf(includeWorks));
+                            wmMeta.put("includeTasks", Boolean.valueOf(includeTasks));
                             WatermarkRecord updatedWm = WatermarkRecord.builder()
                                     .tenantId(activeTenant)
                                     .harnessId(harnessId)
@@ -268,6 +280,38 @@ public final class HarnessDistillationService {
 
     public static String distillationIdempotencyKey(String entityType, String entityId) {
         return "distillation:" + entityType + ":" + entityId;
+    }
+
+    /**
+     * Resolves the watermark pipeline key for a distillation run.
+     * Filtered runs using the shared default pipeline derive an isolated, bounded pipeline key
+     * so they never advance the shared unfiltered {@code "distillation"} watermark past excluded
+     * scopes or entity types.
+     */
+    static String resolveEffectivePipelineName(String rawPipelineName,
+                                               String normalizedScope,
+                                               boolean includeWorks,
+                                               boolean includeTasks) {
+        String base = HarnessSupport.trimToNull(rawPipelineName);
+        if (base == null) {
+            base = JdbcHarnessWatermarkStore.PIPELINE_DISTILLATION;
+        }
+        boolean filtered = normalizedScope != null || !includeWorks || !includeTasks;
+        if (!filtered || !JdbcHarnessWatermarkStore.PIPELINE_DISTILLATION.equals(base)) {
+            return base;
+        }
+        if (normalizedScope == null) {
+            if (includeWorks && !includeTasks) {
+                return JdbcHarnessWatermarkStore.PIPELINE_DISTILLATION + ":works";
+            }
+            if (!includeWorks && includeTasks) {
+                return JdbcHarnessWatermarkStore.PIPELINE_DISTILLATION + ":tasks";
+            }
+            return JdbcHarnessWatermarkStore.PIPELINE_DISTILLATION + ":none";
+        }
+        String descriptor = "w=" + includeWorks + "|t=" + includeTasks + "|s=" + normalizedScope;
+        String digest = HarnessBlobKeys.sha256Hex(descriptor.getBytes(StandardCharsets.UTF_8)).substring(0, 16);
+        return JdbcHarnessWatermarkStore.PIPELINE_DISTILLATION + ":scope:" + digest;
     }
 
     static String deterministicFactId(String tenantId, String harnessId, String entityType, String entityId) {

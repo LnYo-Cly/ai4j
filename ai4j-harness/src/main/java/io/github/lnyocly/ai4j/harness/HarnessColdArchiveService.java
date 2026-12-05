@@ -38,6 +38,7 @@ public final class HarnessColdArchiveService {
     public static final String ERROR_ARCHIVE_INTEGRITY_FAILED = "ARCHIVE_INTEGRITY_FAILED";
     public static final String ERROR_ARCHIVE_TENANT_MISMATCH = "ARCHIVE_TENANT_MISMATCH";
     public static final String ERROR_ARCHIVE_NOT_SOFT_ARCHIVED = "ARCHIVE_NOT_SOFT_ARCHIVED";
+    public static final String ERROR_ARCHIVE_PARTIAL_MANIFEST_PURGE_DENIED = "ARCHIVE_PARTIAL_MANIFEST_PURGE_DENIED";
 
     private final JdbcHarnessStore store;
     private final JdbcHarnessWatermarkStore watermarkStore;
@@ -120,6 +121,8 @@ public final class HarnessColdArchiveService {
 
         final List<String> explicitEntityIds = opts.getEntityIds() == null
                 ? Collections.<String>emptyList() : opts.getEntityIds();
+        final boolean hasExplicitCutoff = opts.getArchivedBeforeEpochMs() != null || opts.getOlderThanMs() != null;
+        final boolean willPurge = opts.isPurge() && !opts.isDryRun();
         final ColdArchiveSupport.ArchiveSnapshot snapshot = TenantContext.executeInTransaction(
                 store.getDataSource(), dialect, tenantId, true,
                 "failed to scan cold-archive candidates",
@@ -128,7 +131,7 @@ public final class HarnessColdArchiveService {
                     public ColdArchiveSupport.ArchiveSnapshot run(Connection connection, String activeTenant)
                             throws SQLException {
                         return ColdArchiveSupport.collectSnapshot(connection, activeTenant, harnessId,
-                                cutoffMs, scopeFilter, explicitEntityIds);
+                                cutoffMs, hasExplicitCutoff, scopeFilter, explicitEntityIds, willPurge);
                     }
                 });
 
@@ -221,9 +224,6 @@ public final class HarnessColdArchiveService {
             manifestsToPurge.add(createdManifestSha);
         }
         manifestsToPurge.addAll(snapshot.alreadyArchivedManifests);
-        if (explicitEntityIds.isEmpty()) {
-            manifestsToPurge.addAll(watermarkStore.listManifestSha256ByState(ArchiveState.ARCHIVED));
-        }
         if (manifestsToPurge.isEmpty()) {
             return phase1Result;
         }

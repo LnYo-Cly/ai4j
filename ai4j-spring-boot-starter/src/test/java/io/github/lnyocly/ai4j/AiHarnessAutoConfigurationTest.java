@@ -2,9 +2,12 @@ package io.github.lnyocly.ai4j;
 
 import io.github.lnyocly.ai4j.harness.FileHarnessStore;
 import io.github.lnyocly.ai4j.harness.HarnessBlobStore;
+import io.github.lnyocly.ai4j.harness.HarnessColdArchiveService;
 import io.github.lnyocly.ai4j.harness.HarnessCommandGateway;
+import io.github.lnyocly.ai4j.harness.HarnessDistillationService;
 import io.github.lnyocly.ai4j.harness.HarnessStore;
 import io.github.lnyocly.ai4j.harness.JdbcHarnessStore;
+import io.github.lnyocly.ai4j.harness.JdbcHarnessWatermarkStore;
 import io.github.lnyocly.ai4j.harness.LocalHarnessBlobStore;
 import io.github.lnyocly.ai4j.harness.S3HarnessBlobStore;
 import io.github.lnyocly.ai4j.harness.TenantContext;
@@ -126,6 +129,47 @@ public class AiHarnessAutoConfigurationTest {
                     Assert.assertEquals(Boolean.TRUE, methods.get("multiTenant"));
                     Assert.assertEquals(Integer.valueOf(2), methods.get("minEdgeProtocolVersion"));
                 });
+    }
+
+    @Test
+    public void testAutoInitializeSchemaFalseSkipsWatermarkAndArchiveDdl() throws Exception {
+        File blobDir = temporaryFolder.newFolder("harness-blobs-no-ddl");
+        final DataSource hostDataSource = createH2DataSource();
+
+        contextRunner
+                .withBean(DataSource.class, () -> hostDataSource)
+                .withPropertyValues(
+                        "ai4j.harness.mode=center",
+                        "ai4j.harness.harness-id=center-no-ddl",
+                        "ai4j.harness.multi-tenant=true",
+                        "ai4j.harness.auto-initialize-schema=false",
+                        "ai4j.harness.blob.local-dir=" + blobDir.getAbsolutePath().replace('\\', '/'))
+                .run(context -> {
+                    Assert.assertNull(context.getStartupFailure());
+                    Assert.assertTrue(context.getBean(HarnessStore.class) instanceof JdbcHarnessStore);
+                    Assert.assertNotNull(context.getBean(JdbcHarnessWatermarkStore.class));
+                    Assert.assertNotNull(context.getBean(HarnessDistillationService.class));
+                    Assert.assertNotNull(context.getBean(HarnessColdArchiveService.class));
+
+                    try (java.sql.Connection conn = hostDataSource.getConnection()) {
+                        Assert.assertFalse("ai4j_harness_watermarks must not be auto-created when auto-initialize-schema=false",
+                                tableExists(conn, JdbcHarnessWatermarkStore.TABLE_WATERMARKS));
+                        Assert.assertFalse("ai4j_harness_archive_index must not be auto-created when auto-initialize-schema=false",
+                                tableExists(conn, JdbcHarnessWatermarkStore.TABLE_ARCHIVE_INDEX));
+                    }
+                });
+    }
+
+    private static boolean tableExists(java.sql.Connection conn, String tableName) throws java.sql.SQLException {
+        java.sql.DatabaseMetaData meta = conn.getMetaData();
+        for (String candidate : new String[]{tableName, tableName.toUpperCase(java.util.Locale.ROOT)}) {
+            try (java.sql.ResultSet rs = meta.getTables(null, null, candidate, new String[]{"TABLE"})) {
+                if (rs.next()) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     @Test

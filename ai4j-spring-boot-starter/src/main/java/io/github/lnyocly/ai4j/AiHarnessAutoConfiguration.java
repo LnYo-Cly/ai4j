@@ -203,10 +203,12 @@ public class AiHarnessAutoConfiguration {
         public JdbcHarnessWatermarkStore jdbcHarnessWatermarkStore(DataSource dataSource,
                                                                    HarnessStore harnessStore,
                                                                    AiHarnessProperties properties) {
-            if (harnessStore instanceof JdbcHarnessStore) {
-                return new JdbcHarnessWatermarkStore((JdbcHarnessStore) harnessStore);
-            }
             AiHarnessProperties effective = properties == null ? new AiHarnessProperties() : properties;
+            if (harnessStore instanceof JdbcHarnessStore) {
+                return new JdbcHarnessWatermarkStore(
+                        (JdbcHarnessStore) harnessStore,
+                        effective.isAutoInitializeSchema());
+            }
             String harnessId = trimOrDefault(effective.getHarnessId(), "default");
             String defaultTenantId = TenantContext.normalizeTenantId(
                     trimOrDefault(effective.getDefaultTenantId(), TenantContext.DEFAULT_TENANT_ID));

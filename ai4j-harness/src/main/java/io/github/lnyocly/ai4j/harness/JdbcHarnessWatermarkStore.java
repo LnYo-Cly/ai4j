@@ -229,12 +229,16 @@ public final class JdbcHarnessWatermarkStore {
     private final String pinnedTenantId;
 
     public JdbcHarnessWatermarkStore(JdbcHarnessStore harnessStore) {
+        this(harnessStore, true);
+    }
+
+    public JdbcHarnessWatermarkStore(JdbcHarnessStore harnessStore, boolean autoInitializeSchema) {
         this(requireStore(harnessStore).getDataSource(),
                 harnessStore.getDialect(),
                 harnessStore.getHarnessId(),
                 harnessStore.isRequireTenantContext(),
                 harnessStore.getPinnedTenantId(),
-                true);
+                autoInitializeSchema);
     }
 
     public JdbcHarnessWatermarkStore(DataSource dataSource, String harnessId) {

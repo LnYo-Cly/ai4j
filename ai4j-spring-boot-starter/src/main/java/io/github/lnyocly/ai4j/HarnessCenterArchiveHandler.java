@@ -79,8 +79,12 @@ final class HarnessCenterArchiveHandler {
                 if (scopeKey != null) {
                     builder.scopeKey(scopeKey);
                 }
-                if (payload.containsKey("maxItems")) {
-                    builder.maxItems(HarnessCenterSupport.asInt(payload.get("maxItems"), 100));
+                if (payload.containsKey("maxItems") && payload.get("maxItems") != null) {
+                    long parsedMax = parseStrictLong(payload.get("maxItems"), "maxItems", true);
+                    if (parsedMax <= 0L || parsedMax > Integer.MAX_VALUE) {
+                        throw new HarnessValidationException("maxItems must be a positive integer");
+                    }
+                    builder.maxItems((int) parsedMax);
                 }
                 if (payload.containsKey("includeWorks")) {
                     builder.includeWorks(HarnessCenterSupport.asBoolean(payload.get("includeWorks"), true));
@@ -128,12 +132,15 @@ final class HarnessCenterArchiveHandler {
                         .actor(principal.toHarnessActor());
                 if (payload.containsKey("archivedBeforeEpochMs") && payload.get("archivedBeforeEpochMs") != null) {
                     builder.archivedBeforeEpochMs(Long.valueOf(
-                            HarnessCenterSupport.asLong(payload.get("archivedBeforeEpochMs"), 0L)));
+                            parseStrictLong(payload.get("archivedBeforeEpochMs"), "archivedBeforeEpochMs", true)));
                 } else if (payload.containsKey("olderThanMs") && payload.get("olderThanMs") != null) {
-                    builder.olderThanMs(Long.valueOf(Math.max(0L,
-                            HarnessCenterSupport.asLong(payload.get("olderThanMs"), 0L))));
+                    builder.olderThanMs(Long.valueOf(
+                            parseStrictLong(payload.get("olderThanMs"), "olderThanMs", true)));
                 } else if (payload.containsKey("olderThanDays") && payload.get("olderThanDays") != null) {
-                    long days = Math.max(0L, HarnessCenterSupport.asLong(payload.get("olderThanDays"), 0L));
+                    long days = parseStrictLong(payload.get("olderThanDays"), "olderThanDays", true);
+                    if (days > Long.MAX_VALUE / MILLIS_PER_DAY) {
+                        throw new HarnessValidationException("olderThanDays is out of range: " + days);
+                    }
                     builder.olderThanMs(Long.valueOf(days * MILLIS_PER_DAY));
                 }
                 List<String> entityIds = HarnessCenterSupport.asStringList(payload.get("entityIds"));
@@ -291,10 +298,40 @@ final class HarnessCenterArchiveHandler {
         JdbcHarnessStore jdbcStore = requireJdbcStore();
         synchronized (this) {
             if (fallbackWatermarkStore == null) {
-                fallbackWatermarkStore = new JdbcHarnessWatermarkStore(jdbcStore);
+                fallbackWatermarkStore = new JdbcHarnessWatermarkStore(
+                        jdbcStore, support.properties.isAutoInitializeSchema());
             }
             return fallbackWatermarkStore;
         }
+    }
+
+    private static long parseStrictLong(Object raw, String fieldName, boolean requireNonNegative) {
+        final long parsed;
+        if (raw instanceof Byte || raw instanceof Short || raw instanceof Integer || raw instanceof Long) {
+            parsed = ((Number) raw).longValue();
+        } else if (raw instanceof java.math.BigInteger) {
+            try {
+                parsed = ((java.math.BigInteger) raw).longValueExact();
+            } catch (ArithmeticException ex) {
+                throw new HarnessValidationException(fieldName + " is out of range");
+            }
+        } else if (raw instanceof String) {
+            String trimmed = ((String) raw).trim();
+            if (trimmed.isEmpty()) {
+                throw new HarnessValidationException(fieldName + " must be a valid integer");
+            }
+            try {
+                parsed = Long.parseLong(trimmed);
+            } catch (NumberFormatException ex) {
+                throw new HarnessValidationException(fieldName + " must be a valid integer: " + raw);
+            }
+        } else {
+            throw new HarnessValidationException(fieldName + " must be a valid integer");
+        }
+        if (requireNonNegative && parsed < 0L) {
+            throw new HarnessValidationException(fieldName + " must be non-negative: " + parsed);
+        }
+        return parsed;
     }
 
     private HarnessDistillationService requireDistillationService() {

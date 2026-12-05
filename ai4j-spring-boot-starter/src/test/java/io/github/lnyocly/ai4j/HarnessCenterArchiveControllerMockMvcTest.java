@@ -331,6 +331,55 @@ public class HarnessCenterArchiveControllerMockMvcTest {
                 .andExpect(MockMvcResultMatchers.status().isUnauthorized());
     }
 
+    @Test
+    public void rejectsMalformedNumericCutoffsAndMaxItemsWithBadRequest() throws Exception {
+        TenantContext.runWithTenant("tenant-a", new Runnable() {
+            @Override
+            public void run() {
+                HarnessActor human = HarnessActor.human("user-admin");
+                gateway.createTask(HarnessTaskSpec.builder()
+                        .taskId("t-guard").scopeKey("s1").title("Guard task").build(), human);
+                gateway.transitionTask("t-guard", TaskStatus.CANCELLED, "done", human);
+            }
+        });
+
+        String[] badArchivePayloads = new String[]{
+                "{\"olderThanDays\":\"30d\",\"purge\":true}",
+                "{\"olderThanMs\":\"not-a-number\"}",
+                "{\"archivedBeforeEpochMs\":\"-100\"}",
+                "{\"olderThanDays\":1.5}",
+                "{\"olderThanDays\":-1}"
+        };
+        for (String badPayload : badArchivePayloads) {
+            MvcResult res = mockMvc.perform(MockMvcRequestBuilders.post("/api/v1/harness/archive")
+                            .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminAToken)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(badPayload))
+                    .andExpect(MockMvcResultMatchers.status().isBadRequest())
+                    .andReturn();
+            Assert.assertEquals("VALIDATION_ERROR", readJsonMap(res).get("errorCode"));
+        }
+
+        // Verify zero side effects: task was neither archived nor purged.
+        TenantContext.runWithTenant("tenant-a", new Runnable() {
+            @Override
+            public void run() {
+                Assert.assertNotNull("malformed cutoff must not purge t-guard",
+                        gateway.getTask("t-guard"));
+                Assert.assertEquals(1, gateway.listTasksPage("s1", null, null, 20).size());
+            }
+        });
+
+        // Malformed maxItems on /distill returns 400.
+        MvcResult badDistill = mockMvc.perform(MockMvcRequestBuilders.post("/api/v1/harness/distill")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + ownerAToken)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"maxItems\":\"ten\"}"))
+                .andExpect(MockMvcResultMatchers.status().isBadRequest())
+                .andReturn();
+        Assert.assertEquals("VALIDATION_ERROR", readJsonMap(badDistill).get("errorCode"));
+    }
+
     private static void assertForbiddenCode(MvcResult res, String expectedCode) throws Exception {
         Assert.assertEquals(403, res.getResponse().getStatus());
         Assert.assertEquals(expectedCode, readJsonMap(res).get("errorCode"));
