@@ -683,17 +683,15 @@ public class DefaultCodingCliAgentFactory implements CodingCliAgentFactory {
     }
 
     private OkHttpClient createHttpClient(boolean verbose) {
-        OkHttpClient.Builder builder = new OkHttpClient.Builder()
-                .addInterceptor(new ErrorInterceptor())
-                .connectTimeout(300, TimeUnit.SECONDS)
-                .writeTimeout(300, TimeUnit.SECONDS)
-                .readTimeout(300, TimeUnit.SECONDS);
+        OkHttpClient.Builder builder = io.github.lnyocly.ai4j.cli.net.DynamicProxyManager.getInstance()
+                .applyTo(new OkHttpClient.Builder(), io.github.lnyocly.ai4j.cli.net.DynamicProxyManager.Scope.MODEL)
+                .addInterceptor(new ErrorInterceptor()).connectTimeout(300, TimeUnit.SECONDS).writeTimeout(300, TimeUnit.SECONDS).readTimeout(300, TimeUnit.SECONDS);
         if (verbose) {
-            HttpLoggingInterceptor logging = new HttpLoggingInterceptor();
-            logging.setLevel(HttpLoggingInterceptor.Level.BASIC);
-            builder.addInterceptor(logging);
+            HttpLoggingInterceptor logging = new HttpLoggingInterceptor(); logging.setLevel(HttpLoggingInterceptor.Level.BASIC); builder.addInterceptor(logging);
         }
-        return builder.build();
+        OkHttpClient client = builder.build();
+        io.github.lnyocly.ai4j.cli.net.DynamicProxyManager.getInstance().registerClient(client);
+        return client;
     }
 
     private void applyProviderConfig(Configuration configuration,

@@ -354,16 +354,13 @@ final class TrajectoryLedger {
                 long ts = ev.getTimestamp() > 0L ? ev.getTimestamp() : System.currentTimeMillis();
                 if (ev.getType() == SessionEventType.USER_MESSAGE) {
                     turnCounter++;
-                    String text = payload != null && payload.get("input") != null
-                            ? String.valueOf(payload.get("input"))
-                            : (ev.getSummary() == null ? "" : ev.getSummary());
-                    Map<String, Object> tb = new LinkedHashMap<String, Object>();
-                    tb.put("type", BlockType.TEXT.name());
-                    tb.put("text", text);
-                    Map<String, Object> entry = newEntry(
-                            "user", MessageRole.USER.name(), "user-input",
-                            turnCounter, 0, turnId, "completed", 0L,
-                            clipOneLine(text, 120), clipPreview(text), Collections.singletonList(tb));
+                    String rawText = payload != null && payload.get("input") != null
+                            ? String.valueOf(payload.get("input")) : (ev.getSummary() == null ? "" : ev.getSummary());
+                    AttachmentReplayHelper.ParsedUserMessage parsed = AttachmentReplayHelper.extractFromEventPayload(
+                            rawText, payload == null ? null : payload.get("attachments"));
+                    Map<String, Object> entry = newEntry("user", MessageRole.USER.name(), "user-input", turnCounter, 0,
+                            turnId, "completed", 0L, clipOneLine(parsed.cleanText, 120), clipPreview(parsed.cleanText),
+                            AttachmentReplayHelper.buildUserReplayBlocks(parsed));
                     entry.put("timestampMs", Long.valueOf(ts));
                     appendEntryLocked(entry);
                 } else if (ev.getType() == SessionEventType.TOOL_CALL) {
