@@ -50,7 +50,7 @@ AI4J CLI / Desktop / TUI 采用清晰的 **5 预设 + 1 覆盖层** 工具装配
 - **可配置网页抓取源（`fetchProvider`）**：支持 `builtin`（直连 HTTP + HTML 可读正文清洗）、`jina`（`https://r.jina.ai/<url>` Markdown 抽取）与 `tavily`（`/extract`）。
 
 ### 上下文保护：`ToolResultPruner`
-任意工具输出超过阈值（默认 `8192` 字符）时，自动保留头部 `4096` 字符与尾部 `1024` 字符，同时将完整原始输出落盘至 `<workspace>/.ai4j/spill/<callId>.txt`，并在裁剪提示中给出文件路径供按需 `read_file`。
+任意工具输出超过阈值（默认 `8192` 字符）时，自动保留头部 `4096` 字符与尾部 `1024` 字符，同时将完整原始输出落盘至 `<workspace>/.ai4j/spill/<callId>.txt`，并在裁剪提示中给出文件路径供按需 `read`。
 
 ### 多模态、交付物与 Git 隔离
 - `read_image(path)`：读取本地图片并直接挂载 `input_image` 块进入当前视觉模型上下文。

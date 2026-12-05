@@ -41,6 +41,10 @@ public class CodingContextPromptAssemblerTest {
         assertTrue(prompt.contains("proceed through editing and targeted verification"));
         assertTrue(prompt.contains("Never edit files during pure Q&A"));
         assertTrue(prompt.contains("<tools>"));
+        assertTrue(prompt.contains("glob to find files by path"));
+        assertTrue(prompt.contains("grep (ripgrep) to search file contents"));
+        assertTrue(prompt.contains("read before editing"));
+        assertTrue(prompt.contains("write for new/whole files"));
         assertTrue(prompt.contains("apply_patch grammar"));
         // Calm, non-shouting framing per Claude Code / Codex guidance
         assertFalse(prompt.contains("CRITICAL:"));
@@ -59,9 +63,11 @@ public class CodingContextPromptAssemblerTest {
         assertTrue(prompt.contains("<execution_policy>"));
         assertTrue(prompt.contains("Stay strictly read-only"));
         assertFalse(prompt.contains("proceed through editing"));
-        assertFalse(prompt.contains("write_file"));
+        assertFalse(prompt.contains("write for new/whole files"));
         assertFalse(prompt.contains("apply_patch grammar"));
-        assertTrue(prompt.contains("read_file to inspect files"));
+        assertTrue(prompt.contains("glob to find files by path"));
+        assertTrue(prompt.contains("grep (ripgrep) to search file contents"));
+        assertTrue(prompt.contains("read to inspect files"));
         assertTrue(prompt.contains("bash for commands"));
     }
 
@@ -93,7 +99,7 @@ public class CodingContextPromptAssemblerTest {
         String readOnlySystemPrompt = readOnlyAgent.getDelegate().getContext().getSystemPrompt();
         assertNotNull(readOnlySystemPrompt);
         assertTrue(readOnlySystemPrompt.contains("Stay strictly read-only"));
-        assertFalse(readOnlySystemPrompt.contains("write_file"));
+        assertFalse(readOnlySystemPrompt.contains("write for new/whole files"));
         assertFalse(readOnlySystemPrompt.contains("apply_patch grammar"));
 
         CodingAgent fullAgent = new CodingAgentBuilder()

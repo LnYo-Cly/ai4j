@@ -203,7 +203,7 @@ then you should stop pushing logic into local annotation tools and move to MCP i
 
 The built-in coding tools in the repository, such as `ReadFileFunction`, `BashFunction`, and `WriteFileFunction`, also use the same set of annotations on the surface:
 
-- `@FunctionCall(name = "read_file", ...)`
+- `@FunctionCall(name = "read", ...)`
 - `@FunctionRequest`
 - `@FunctionParameter`
 

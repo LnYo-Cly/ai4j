@@ -86,7 +86,7 @@ A repository task is, first and foremost, a **workspace boundary problem**.
 - workspace root
 - workspace description
 - the built-in tools list
-- calling rules for bash/read_file/write_file/apply_patch/glob/grep/edit/update_agents_md
+- calling rules for bash/read/write/apply_patch/glob/grep/edit/update_agents_md
 - shell usage guidance
 - access restrictions outside the workspace
 - a summary of available skills
@@ -106,8 +106,8 @@ This is clearly a different responsibility from the system prompt of a plain Age
 `CodingToolRegistryFactory.createBuiltInRegistry()` currently exposes directly:
 
 - `bash`
-- `read_file`
-- `write_file`
+- `read`
+- `write`
 - `apply_patch`
 - `glob`
 - `grep`

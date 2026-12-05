@@ -29,7 +29,7 @@ public class BuiltInToolExecutorTest {
                 .build();
 
         JsonNode readResult = JsonCodec.readTree(ToolUtil.invoke(
-                BuiltInTools.READ_FILE,
+                BuiltInTools.READ,
                 "{\"path\":\"notes.txt\"}",
                 context
         ));
@@ -37,7 +37,7 @@ public class BuiltInToolExecutorTest {
         Assert.assertTrue(readResult.path("content").asText().contains("hello"));
 
         JsonNode writeResult = JsonCodec.readTree(ToolUtil.invoke(
-                BuiltInTools.WRITE_FILE,
+                BuiltInTools.WRITE,
                 "{\"path\":\"nested/output.txt\",\"content\":\"abc\",\"mode\":\"create\"}",
                 context
         ));
@@ -59,7 +59,34 @@ public class BuiltInToolExecutorTest {
         ));
         Assert.assertEquals(1, patchResult.path("filesChanged").asInt());
         Assert.assertEquals("updated", new String(Files.readAllBytes(workspaceRoot.resolve("nested").resolve("output.txt")), StandardCharsets.UTF_8));
-        Assert.assertEquals(1, BuiltInTools.tools(BuiltInTools.READ_FILE).size());
+
+        JsonNode editResult = JsonCodec.readTree(ToolUtil.invoke(
+                BuiltInTools.EDIT,
+                "{\"path\":\"nested/output.txt\",\"old_string\":\"updated\",\"new_string\":\"edited-ok\"}",
+                context
+        ));
+        Assert.assertTrue(editResult.path("success").asBoolean());
+        Assert.assertEquals(1, editResult.path("replacements").asInt());
+        Assert.assertEquals("edited-ok", new String(Files.readAllBytes(workspaceRoot.resolve("nested").resolve("output.txt")), StandardCharsets.UTF_8));
+
+        JsonNode globResult = JsonCodec.readTree(ToolUtil.invoke(
+                BuiltInTools.GLOB,
+                "{\"pattern\":\"**/*.txt\"}",
+                context
+        ));
+        Assert.assertEquals(2, globResult.path("count").asInt());
+
+        JsonNode grepResult = JsonCodec.readTree(ToolUtil.invoke(
+                BuiltInTools.GREP,
+                "{\"pattern\":\"edited-ok\",\"outputMode\":\"files_with_matches\"}",
+                context
+        ));
+        Assert.assertEquals(1, grepResult.path("filesMatched").asInt());
+        Assert.assertEquals("nested/output.txt", grepResult.path("files").get(0).asText());
+
+        Assert.assertEquals(1, BuiltInTools.tools(BuiltInTools.READ).size());
+        Assert.assertEquals(0, BuiltInTools.tools("read_file").size());
+        Assert.assertEquals(0, BuiltInTools.tools("write_file").size());
     }
 
     @Test

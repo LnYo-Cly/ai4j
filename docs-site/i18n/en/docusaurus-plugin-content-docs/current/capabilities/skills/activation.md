@@ -1,6 +1,6 @@
 ---
 title: "Skill Activation"
-description: "Explains the three paths by which skill content enters the context (model-selected read_file, host selectedSkills, host providedContents), the security model of the restricted executor, and why AI4J does not provide a dedicated activate_skill tool."
+description: "Explains the three paths by which skill content enters the context (model-selected read, host selectedSkills, host providedContents), the security model of the restricted executor, and why AI4J does not provide a dedicated activate_skill tool."
 tags: [concept]
 ---
 
@@ -30,7 +30,7 @@ This is the most common path, fully automatic:
 Skills.discoverDefault(workspace)
   → generates the <available_skills> directory (only name / description / location)
   → the directory is concatenated into the system prompt
-  → after matching a task, the model calls read_file to read the body of a SKILL.md
+  → after matching a task, the model calls read to read the body of a SKILL.md
 ```
 
 Each entry in the directory looks like this:
@@ -47,23 +47,23 @@ Each entry in the directory looks like this:
 
 The directory only tells the model "what skills exist and what each does"; the **content does not enter the prompt**. The model only issues a read after it judges a match.
 
-:::note Why reuse read_file instead of a dedicated tool
-The directory explicitly says: "reuse `read_file` instead of asking for a dedicated skill tool".
+:::note Why reuse read instead of a dedicated tool
+The directory explicitly says: "reuse `read` instead of asking for a dedicated skill tool".
 Reusing an existing tool means zero new tool slots (no schema overhead, no added burden on model selection), while the security boundary is tightened by the restricted executor described in the next section — you get the isolation of a dedicated tool without paying the cost of an additional tool.
 :::
 
-## 3. Restricted executor: read_file is tightened in the skill context
+## 3. Restricted executor: read is tightened in the skill context
 
-Under the model-selected path, `read_file` is not a raw file read. In the Agent runtime it is taken over by `SkillReadFileToolExecutor` (in the `ai4j-agent` module):
+Under the model-selected path, `read` is not a raw file read. In the Agent runtime it is taken over by `SkillReadFileToolExecutor` (in the `ai4j-agent` module):
 
-- **Accepts only the `read_file` tool name**; all other tools are rejected
+- **Accepts only the `read` tool name**; all other tools are rejected
 - Runs in a **per-run isolated `BuiltInToolContext`**, with the read root scoped to the skill directory (`Skills.createSkillToolContext(skillRoots)`)
 - Supports `startLine` / `endLine` / `maxChars` segmented reads, so a long skill does not blow up the context all at once
 
-In other words, the model nominally calls the generic `read_file`, but execution is constrained inside the skill read-only root. This is where AI4J is tighter than a "raw read_file".
+In other words, the model nominally calls the generic `read`, but execution is constrained inside the skill read-only root. This is where AI4J is tighter than a "raw read".
 
 :::tip Automatic aliasing on tool-name conflict
-If the host has already taken the `read_file` name, the runtime aliases the skill reader to `read_skill_file`; the directory also automatically references the correct name, and the host's original tool is unaffected.
+If the host has already taken the `read` name, the runtime aliases the skill reader to `read_skill_file`; the directory also automatically references the correct name, and the host's original tool is unaffected.
 :::
 
 ## 4. Path 2: Host-named (`selectedSkills`)
@@ -89,7 +89,7 @@ Two key details:
 A skill does not have to come from disk. `AgentSkillRuntimeSupport` supports `providedContents` — the host pushes the content in directly, without reading any file at all:
 
 - When a skill comes from the classpath / a JAR / a database / a remote service, this path is the only viable option
-- The model still reads via `read_file(path=...)`, but the executor sees the path is in `providedContents` and returns the injected content directly, **never touching disk**
+- The model still reads via `read(path=...)`, but the executor sees the path is in `providedContents` and returns the injected content directly, **never touching disk**
 
 This path currently uses the skill's file path as the addressing key — which is semantically mismatched for classpath/JAR sources, and is a known point for improvement.
 
@@ -97,7 +97,7 @@ This path currently uses the skill's file path as the addressing key — which i
 
 | Path | Who decides | How content enters the context | Fits |
 | --- | --- | --- | --- |
-| Model-selected | Model | Directory enters system prompt → model calls restricted `read_file` | General case; many skills, matched by task |
+| Model-selected | Model | Directory enters system prompt → model calls restricted `read` | General case; many skills, matched by task |
 | Host-named | Host code | `selectedSkills` → content goes through memory items | User UI selection; manual-only skills |
 | Host-injected | Host code | `providedContents` → executor returns directly | classpath/JAR/DB sources; no filesystem |
 

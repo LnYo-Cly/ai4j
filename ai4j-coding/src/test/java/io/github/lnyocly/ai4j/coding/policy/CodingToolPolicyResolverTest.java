@@ -25,7 +25,7 @@ public class CodingToolPolicyResolverTest {
     public void readOnlyModeShouldBlockBashWriteFileAndApplyPatch() throws Exception {
         CodingAgentDefinition definition = CodingAgentDefinition.builder()
                 .name("reader")
-                .allowedToolNames(setOf("bash", "read_file", "write_file", "apply_patch"))
+                .allowedToolNames(setOf("bash", "read", "write", "apply_patch"))
                 .isolationMode(CodingIsolationMode.READ_ONLY)
                 .build();
 
@@ -35,16 +35,16 @@ public class CodingToolPolicyResolverTest {
 
         Set<String> allowed = policy.getAllowedToolNames();
         assertFalse("bash must be blocked in READ_ONLY mode", allowed.contains("bash"));
-        assertFalse("write_file must be blocked in READ_ONLY mode", allowed.contains("write_file"));
+        assertFalse("write must be blocked in READ_ONLY mode", allowed.contains("write"));
         assertFalse("apply_patch must be blocked in READ_ONLY mode", allowed.contains("apply_patch"));
-        assertTrue("read_file must survive in READ_ONLY mode", allowed.contains("read_file"));
+        assertTrue("read must survive in READ_ONLY mode", allowed.contains("read"));
     }
 
     @Test
     public void readOnlyModeShouldBlockEditTool() throws Exception {
         CodingAgentDefinition definition = CodingAgentDefinition.builder()
                 .name("reader")
-                .allowedToolNames(setOf("edit", "read_file"))
+                .allowedToolNames(setOf("edit", "read"))
                 .isolationMode(CodingIsolationMode.READ_ONLY)
                 .build();
 
@@ -59,7 +59,7 @@ public class CodingToolPolicyResolverTest {
     public void readOnlyModeExecutorShouldRejectBashCall() throws Exception {
         CodingAgentDefinition definition = CodingAgentDefinition.builder()
                 .name("reader")
-                .allowedToolNames(setOf("bash", "read_file"))
+                .allowedToolNames(setOf("bash", "read"))
                 .isolationMode(CodingIsolationMode.READ_ONLY)
                 .build();
 
@@ -82,7 +82,7 @@ public class CodingToolPolicyResolverTest {
     public void inheritModeShouldKeepAllTools() throws Exception {
         CodingAgentDefinition definition = CodingAgentDefinition.builder()
                 .name("full")
-                .allowedToolNames(setOf("bash", "read_file", "write_file", "apply_patch"))
+                .allowedToolNames(setOf("bash", "read", "write", "apply_patch"))
                 .isolationMode(CodingIsolationMode.INHERIT)
                 .build();
 
@@ -92,16 +92,16 @@ public class CodingToolPolicyResolverTest {
 
         Set<String> allowed = policy.getAllowedToolNames();
         assertTrue("bash must survive in INHERIT mode", allowed.contains("bash"));
-        assertTrue("write_file must survive in INHERIT mode", allowed.contains("write_file"));
+        assertTrue("write must survive in INHERIT mode", allowed.contains("write"));
         assertTrue("apply_patch must survive in INHERIT mode", allowed.contains("apply_patch"));
-        assertTrue("read_file must survive in INHERIT mode", allowed.contains("read_file"));
+        assertTrue("read must survive in INHERIT mode", allowed.contains("read"));
     }
 
     @Test
     public void writeEnabledModeShouldKeepAllTools() throws Exception {
         CodingAgentDefinition definition = CodingAgentDefinition.builder()
                 .name("writer")
-                .allowedToolNames(setOf("bash", "write_file"))
+                .allowedToolNames(setOf("bash", "write"))
                 .isolationMode(CodingIsolationMode.WRITE_ENABLED)
                 .build();
 
@@ -110,14 +110,14 @@ public class CodingToolPolicyResolverTest {
                         allToolsRegistry(), recordingExecutor(), definition);
 
         assertTrue("bash must survive in WRITE_ENABLED mode", policy.getAllowedToolNames().contains("bash"));
-        assertTrue("write_file must survive in WRITE_ENABLED mode", policy.getAllowedToolNames().contains("write_file"));
+        assertTrue("write must survive in WRITE_ENABLED mode", policy.getAllowedToolNames().contains("write"));
     }
 
     private AgentToolRegistry allToolsRegistry() {
         return new StaticToolRegistry(Arrays.asList(
                 (Object) BuiltInTools.bashTool(),
-                BuiltInTools.readFileTool(),
-                BuiltInTools.writeFileTool(),
+                BuiltInTools.readTool(),
+                BuiltInTools.writeTool(),
                 BuiltInTools.applyPatchTool()
         ));
     }

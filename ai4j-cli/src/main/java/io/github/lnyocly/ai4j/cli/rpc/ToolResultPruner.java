@@ -10,7 +10,7 @@ import java.nio.file.Path;
  * when a tool produces an oversized payload (default {@code > 8192} chars), keeps the head
  * (default {@code 4096} chars) and tail (default {@code 1024} chars), spills the complete
  * output to {@code <workspace>/.ai4j/spill/<callId>.txt}, and injects a concise pointer so
- * the context window stays lean while preserving full inspectability via {@code read_file}.
+ * the context window stays lean while preserving full inspectability via {@code read}.
  */
 final class ToolResultPruner {
 
@@ -59,8 +59,8 @@ final class ToolResultPruner {
         if (rawOutput == null || rawOutput.length() <= maxChars) {
             return rawOutput;
         }
-        // Never corrupt skill content or explicit read_file outputs unless truly enormous (> 3x max)
-        int effectiveMax = ("read_file".equals(toolName) || "skill".equals(toolName))
+        // Never corrupt skill content or explicit read outputs unless truly enormous (> 3x max)
+        int effectiveMax = ("read".equals(toolName) || "skill".equals(toolName))
                 ? Math.max(maxChars * 3, 24576)
                 : maxChars;
         if (rawOutput.length() <= effectiveMax) {
@@ -77,7 +77,7 @@ final class ToolResultPruner {
                 String safeName = sanitizeName(toolName, callId) + ".txt";
                 Path spillFile = spillDir.resolve(safeName);
                 Files.write(spillFile, rawOutput.getBytes(StandardCharsets.UTF_8));
-                spillPathNote = " Full output saved to: " + spillFile.toString() + " (use read_file to inspect).";
+                spillPathNote = " Full output saved to: " + spillFile.toString() + " (use read to inspect).";
             } catch (IOException ignored) {
             }
         }

@@ -9,7 +9,7 @@ tags: [concept, desktop, tui, rag, mcp, acp]
 AI4J Studio 知识库把 Core SDK 的 [纯 Java 8 本地持久化存储、RagPipelineProfile 与 RAG 2.0 调优核心](/docs/capabilities/rag/local-persistent-stores-and-profiles) 直接产品化到了单 JVM 多工作区守护进程（`Ai4jHttpDaemonServer`）中，同时服务 **AI4J Desktop GUI**、**OpenTUI（`ai4j-tui`）** 以及 **外部 Coding Agent（Claude Code / Codex / Cursor）**：
 
 - **V1 核心能力**：个人库 / 工作区库 / 远端企业库三作用域统一管理、`.gitignore` 守卫的本地文件夹增量同步、实时切块预览与影子原子重建、Pipeline X-Ray 检索透视、`#dataset` 会话挂载与 `[S1]` 精准原文跳转。
-- **V2 智能进化能力**：两档 **AI Auto-Tune**（零重索引 `FAST_RETRIEVAL` + 独立影子目录 `DEEP_PIPELINE`）、**会话级受控知识蒸馏**（`NONE` / `DUPLICATE` / `CONFLICT` 检测与 `OFFICIAL_DOC` 保护，零消息底部膨胀）、以及 **本地只读 MCP Server**（严格 4 个只读工具 + `ai4j-cli kb-mcp` Stdio 桥接 + 外部 ACP 自动注入与无缝降级）。
+- **V2 智能进化能力**：两档 **AI Auto-Tune**（零重索引 `FAST_RETRIEVAL` + 独立影子目录 `DEEP_PIPELINE`）、**会话级受控知识蒸馏**（`NONE` / `DUPLICATE` / `CONFLICT` 检测与 `OFFICIAL_DOC` 保护，零消息底部膨胀）、以及 **本地只读 MCP Server**（严格 5 个只读工具含 `kb_grep` + `ai4j-cli kb-mcp` Stdio 桥接 + 外部 ACP 自动注入与无缝降级）。
 
 ---
 
@@ -129,16 +129,17 @@ Embedding 与 Reranker 在统一设置中心的 `settings.ragModels`（`RagModel
 
 源码：`KnowledgeMcpHandler.java`、`KnowledgeMcpConfigSupport.java`、`KnowledgeMcpStdioBridge.java`、`KnowledgeSessionBinder.java`、`HarnessRuntimeOrchestrator.java`
 
-### 4.1 严格 4 个只读工具（Streamable HTTP JSON-RPC 2.0）
+### 4.1 严格 5 个只读工具（Streamable HTTP JSON-RPC 2.0）
 
 守护进程直接复用现有端口挂载 `POST /api/knowledge/mcp`（`serverName = "ai4j-knowledge"`，`protocolVersion = "2025-03-26"`），无需开放额外端口，完整继承 `X-AI4J-Token` 鉴权。
 
-服务器声明全部工具为 `readOnlyHint = true`、`destructiveHint = false`、`idempotentHint = true`，仅暴露以下 4 个只读工具，任何未知或写入型工具调用一律返回标准 JSON-RPC `-32601` 错误：
+服务器声明全部工具为 `readOnlyHint = true`、`destructiveHint = false`、`idempotentHint = true`，仅暴露以下 5 个只读工具，任何未知或写入型工具调用一律返回标准 JSON-RPC `-32601` 错误：
 
 | 工具名 | 必填参数 | 可选参数 | 行为与安全约束 |
 | :--- | :--- | :--- | :--- |
 | `kb_list_datasets` | 无 | `scope`（`PERSONAL` / `WORKSPACE` / `REMOTE`） | 列出可读知识库元数据、文档/切片数、有效检索模式与当前会话挂载状态 |
 | `kb_search` | `query` | `datasetIds`、`topK`（默认 `6`，上限 `30`） | 检索并返回带 `[S1]` 引用编号与坐标的片段；未传 `datasetIds` 且携带 `sessionId` 时默认检索已挂载库，并实时向 Studio 广播 `knowledge.citations` 事件 |
+| `kb_grep` | `pattern` | `datasetIds`、`caseInsensitive`、`fixedStrings`、`maxMatches`（默认 `30`，上限 `100`）、`contextLines`（默认 `1`，上限 `5`） | 在已解析入库的本地/工作区文档规范化全文（含 PDF/Office/Markdown）上执行精确字面量或正则检索，与语义/BM25 `kb_search` 互补 |
 | `kb_get_document` | `datasetId`、`documentId` | `offset`（默认 `0`）、`maxChars`（默认 `12000`，上限 `100000`） | 分页读取本地/工作区文档规范化全文与切片索引，内置截断提示；`REMOTE` 库返回提示改用 `kb_search` |
 | `kb_get_chunk` | `datasetId`、`documentId`、`chunkId` | `neighborRadius`（默认 `1`，上限 `5`） | 读取目标切片、`startOffset`/`endOffset` 坐标、所属 `parentChunk` 及前后邻接切片 |
 
@@ -170,7 +171,7 @@ ai4j-cli kb-mcp \
 `KnowledgeSessionBinder` 与 `HarnessRuntimeOrchestrator` 实现了清晰的双轨会话协同：
 
 1. **原生 Java Coding 会话**：
-   - `TOOL_AUTO`（默认）：向 Agent 注册 `RagToolset` 四工具（`knowledge_search`、`knowledge_read_more`、`tabular_query`、`inspect_image`），按需检索并推送 `knowledge.citations` 事件；
+   - `TOOL_AUTO`（默认）：向 Agent 注册 `RagToolset`（`knowledge_search`、`knowledge_grep`、`knowledge_read_more`、`tabular_query`、`inspect_image`），按需执行语义/BM25 检索与全文精确 grep，并推送 `knowledge.citations` 事件；
    - `PRE_RETRIEVE`：在发送模型前自动执行预检索，将结果拼入 `<knowledge_context>` 块。
 2. **外部 ACP 会话（Claude Code / Codex 等）**：
    - 当会话挂载了知识库且模式为 `TOOL_AUTO` 时，`HarnessRuntimeOrchestrator.invokeAcpRuntime(...)` 会在 ACP `session/new` 请求中通过 `mcpServers` 自动注入本机只读 `ai4j-knowledge` HTTP MCP Server（携带 `X-AI4J-Session-Id`、`X-AI4J-Workspace-Utf8` 与 `X-AI4J-Token`），让外部 Agent 自主调用 `kb_search` / `kb_get_chunk` 并把 `[S1]` 引用实时回传至 Desktop / TUI；
@@ -191,7 +192,7 @@ Desktop 在主导航内置独立 **知识库工作台（`KnowledgeView`）**，�
   - 在对话输入框键入 `#` 即可弹出知识库补全并临时/会话级挂载数据集；
   - 回复中的 `[S1]` 引用胶囊支持悬停预览，点击后在右侧 DockKit 打开 **`KnowledgeCitationDockPane`**，加载文档原文并依据 `startOffset`/`endOffset` 自动滚动居中高亮，支持查看关联图片资产与一键跳转到知识库工作台。
 - **V2 会话知识蒸馏审批弹窗（`KnowledgeDistillModal`）**：遵循极简低噪原则，**绝不在每条消息底部堆砌“存为知识”按钮**，而是统一通过 **会话顶栏（`WorkbenchHeader`）** 或 **全局命令面板（`Ctrl/⌘ + K`）** 触发；支持选择目标可写库与最近轮次（`all` / `3` / `5` / `10`）、逐卡编辑标题/回答/适用实体、查看 `NEW` / `DUPLICATE` / `CONFLICT (OFFICIAL_DOC)` 标识并仅提交勾选条目。
-- **V2 只读 MCP 接入弹窗（`KnowledgeMcpModal`）**：在知识库顶栏点击 MCP 按钮打开，集中展示 Endpoint、`READ-ONLY` 徽章与 4 个只读工具，支持切换 **Claude Code / Codex / Cursor** 与 **HTTP / Stdio** 一键复制。
+- **V2 只读 MCP 接入弹窗（`KnowledgeMcpModal`）**：在知识库顶栏点击 MCP 按钮打开，集中展示 Endpoint、`READ-ONLY` 徽章与 5 个只读工具，支持切换 **Claude Code / Codex / Cursor** 与 **HTTP / Stdio** 一键复制。
 
 ---
 

@@ -123,7 +123,7 @@ public class CodeCommandTest {
 
         String output = new String(out.toByteArray(), StandardCharsets.UTF_8);
         Assert.assertEquals(0, exitCode);
-        Assert.assertTrue(output.contains("[tool] read_file"));
+        Assert.assertTrue(output.contains("[tool] read"));
         Assert.assertTrue(output.contains("Read result: hello-cli"));
         Assert.assertTrue(output.contains("Session closed."));
     }
@@ -2542,6 +2542,19 @@ public class CodeCommandTest {
     }
 
     private static String bashSampleReadCommand() {
+        io.github.lnyocly.ai4j.coding.shell.ShellProfile profile =
+                io.github.lnyocly.ai4j.coding.shell.ShellCommandSupport.resolveActiveProfile();
+        if (profile != null && profile.getKind() != null) {
+            io.github.lnyocly.ai4j.coding.shell.ShellProfile.Kind kind = profile.getKind();
+            if (kind == io.github.lnyocly.ai4j.coding.shell.ShellProfile.Kind.CMD) {
+                return "type sample.txt";
+            }
+            if (kind == io.github.lnyocly.ai4j.coding.shell.ShellProfile.Kind.PWSH
+                    || kind == io.github.lnyocly.ai4j.coding.shell.ShellProfile.Kind.POWERSHELL) {
+                return "Get-Content sample.txt";
+            }
+            return "cat sample.txt";
+        }
         String osName = System.getProperty("os.name", "");
         return osName.toLowerCase().contains("win") ? "type sample.txt" : "cat sample.txt";
     }
@@ -2769,7 +2782,7 @@ public class CodeCommandTest {
                 return AgentModelResult.builder()
                         .toolCalls(Collections.singletonList(AgentToolCall.builder()
                                 .callId("call-read-file")
-                                .name("read_file")
+                                .name("read")
                                 .arguments("{\"path\":\"sample.txt\"}")
                                 .build()))
                         .build();

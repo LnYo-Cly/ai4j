@@ -11,12 +11,14 @@ set -euo pipefail
 #   AI4J_INSTALL_DIR        Install root (default: $HOME/.ai4j)
 #   AI4J_FORCE_PORTABLE_JRE Set to 1 to always download portable JRE into ~/.ai4j/runtime/jre
 #   AI4J_SKIP_DOCTOR        Set to 1 to skip running 'ai4j doctor' after install
+#   AI4J_SKIP_RIPGREP       Set to 1 to skip installing bundled ripgrep into ~/.ai4j/bin/rg
 
 AI4J_RELEASE_REPO="${AI4J_RELEASE_REPO:-LnYo-Cly/ai4j}"
 AI4J_VERSION="${AI4J_VERSION:-latest}"
 AI4J_INSTALL_DIR="${AI4J_INSTALL_DIR:-$HOME/.ai4j}"
 AI4J_FORCE_PORTABLE_JRE="${AI4J_FORCE_PORTABLE_JRE:-0}"
 AI4J_SKIP_DOCTOR="${AI4J_SKIP_DOCTOR:-0}"
+AI4J_SKIP_RIPGREP="${AI4J_SKIP_RIPGREP:-0}"
 
 BIN_DIR="${AI4J_INSTALL_DIR}/bin"
 RUNTIME_DIR="${AI4J_INSTALL_DIR}/runtime"
@@ -323,6 +325,47 @@ main() {
     log "Installed native TUI binary to ${BIN_DIR}/ai4j-tui"
   else
     warn "Native TUI asset (${tui_asset}) not found in release; CLI launcher will still work."
+  fi
+
+  # 3b. Install bundled ripgrep (rg) into ~/.ai4j/bin for fast native grep/glob
+  if [[ "${AI4J_SKIP_RIPGREP}" != "1" && ! -x "${BIN_DIR}/rg" ]]; then
+    local rg_version="15.1.0"
+    local rg_triple="" rg_expected_sha=""
+    case "${os}-${arch}" in
+      darwin-arm64) rg_triple="aarch64-apple-darwin"; rg_expected_sha="378e973289176ca0c6054054ee7f631a065874a352bf43f0fa60ef079b6ba715" ;;
+      darwin-x64)   rg_triple="x86_64-apple-darwin"; rg_expected_sha="64811cb24e77cac3057d6c40b63ac9becf9082eedd54ca411b475b755d334882" ;;
+      linux-x64)    rg_triple="x86_64-unknown-linux-musl"; rg_expected_sha="1c9297be4a084eea7ecaedf93eb03d058d6faae29bbc57ecdaf5063921491599" ;;
+      linux-arm64)  rg_triple="aarch64-unknown-linux-gnu"; rg_expected_sha="2b661c6ef508e902f388e9098d9c4c5aca72c87b55922d94abdba830b4dc885e" ;;
+    esac
+    if [[ -n "${rg_triple}" ]]; then
+      local rg_archive="ripgrep-${rg_version}-${rg_triple}.tar.gz"
+      local rg_tar="${tmp_dir}/${rg_archive}"
+      log "Downloading ripgrep ${rg_version} (${rg_triple})..."
+      if download_file "https://github.com/BurntSushi/ripgrep/releases/download/${rg_version}/${rg_archive}" "${rg_tar}" 2>/dev/null; then
+        local rg_actual_sha=""
+        if command -v sha256sum >/dev/null 2>&1; then
+          rg_actual_sha="$(sha256sum "${rg_tar}" | awk '{print $1}')"
+        elif command -v shasum >/dev/null 2>&1; then
+          rg_actual_sha="$(shasum -a 256 "${rg_tar}" | awk '{print $1}')"
+        fi
+        if [[ -z "${rg_actual_sha}" || "${rg_actual_sha}" == "${rg_expected_sha}" ]]; then
+          mkdir -p "${tmp_dir}/rg-extract"
+          if tar -xzf "${rg_tar}" -C "${tmp_dir}/rg-extract" 2>/dev/null; then
+            local rg_bin
+            rg_bin="$(find "${tmp_dir}/rg-extract" -type f -name rg | head -n 1 || true)"
+            if [[ -n "${rg_bin}" && -f "${rg_bin}" ]]; then
+              cp -f "${rg_bin}" "${BIN_DIR}/rg"
+              chmod +x "${BIN_DIR}/rg"
+              log "Installed ripgrep to ${BIN_DIR}/rg"
+            fi
+          fi
+        else
+          warn "SHA-256 mismatch for ${rg_archive}; skipping ripgrep install (Java fallback remains available)."
+        fi
+      else
+        warn "Could not download ripgrep (${rg_archive}); AI4J will use built-in Java grep fallback."
+      fi
+    fi
   fi
 
   # 4. Write ai4j launcher wrapper

@@ -103,7 +103,7 @@ public class CodingAgentBuilderTest {
                 .modelClient(new QueueModelClient())
                 .model("visibility-model")
                 .workspaceContext(WorkspaceContext.builder().rootPath(workspaceRoot.toString()).build())
-                .toolVisibility(AgentToolVisibility.named(Collections.singleton("read_file")))
+                .toolVisibility(AgentToolVisibility.named(Collections.singleton("read")))
                 .build();
 
         assertNotNull(agent.getDelegate().getContext().getToolVisibility());
@@ -195,7 +195,7 @@ public class CodingAgentBuilderTest {
         QueueModelClient modelClient = new QueueModelClient();
         modelClient.enqueue(AgentModelResult.builder()
                 .toolCalls(Arrays.asList(AgentToolCall.builder()
-                        .name(CodingToolNames.WRITE_FILE)
+                        .name(CodingToolNames.WRITE)
                         .arguments("{\"path\":\"notes/stability.txt\",\"content\":\"alpha\\n\",\"mode\":\"overwrite\"}")
                         .callId("four-tool-write")
                         .build()))
@@ -203,7 +203,7 @@ public class CodingAgentBuilderTest {
                 .build());
         modelClient.enqueue(AgentModelResult.builder()
                 .toolCalls(Arrays.asList(AgentToolCall.builder()
-                        .name(CodingToolNames.READ_FILE)
+                        .name(CodingToolNames.READ)
                         .arguments("{\"path\":\"notes/stability.txt\"}")
                         .callId("four-tool-read")
                         .build()))
@@ -245,8 +245,8 @@ public class CodingAgentBuilderTest {
         assertEquals("four tools completed", result.getOutputText());
         assertEquals(4, result.getToolResults().size());
         assertEquals(Arrays.asList(
-                        CodingToolNames.WRITE_FILE,
-                        CodingToolNames.READ_FILE,
+                        CodingToolNames.WRITE,
+                        CodingToolNames.READ,
                         CodingToolNames.EDIT,
                         CodingToolNames.BASH),
                 Arrays.asList(

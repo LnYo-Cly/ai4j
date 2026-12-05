@@ -30,13 +30,13 @@ DefaultCodingCliAgentFactory.buildWorkspaceContext(...)
   -> Skills.discoverDefault(workspaceRoot, skillDirectories)
   -> WorkspaceContext.availableSkills + allowedReadRoots
   -> CodingContextPromptAssembler.mergeSystemPrompt(...)
-  -> The model first sees the skills summary, then read_file's the relevant SKILL.md on demand
+  -> The model first sees the skills summary, then read's the relevant SKILL.md on demand
 ```
 
 The key point here is not "how many skills were discovered," but that two things happen at once:
 
 - `availableSkills` is written back into `WorkspaceContext` for prompt assembly and `/skills` display
-- `allowedReadRoots` is also written back into `WorkspaceContext`, so skill root directories can be read by `read_file`
+- `allowedReadRoots` is also written back into `WorkspaceContext`, so skill root directories can be read by `read`
 
 This shows that in the current implementation the skill system is not a pure documentation scanner, but part of the `workspace` permission model.
 
@@ -200,7 +200,7 @@ The information currently spliced in is of this kind:
 - skill name
 - file path
 - description
-- "Do not read every skill up front; only read_file the corresponding `SKILL.md` when there is an obvious match"
+- "Do not read every skill up front; only read the corresponding `SKILL.md` when there is an obvious match"
 
 This point is critical.
 
@@ -241,7 +241,7 @@ So the real permission model for skill root directories today is:
 - Write is not automatically allowed
 - Execute is not automatically allowed either
 
-That is why team-shared skills can live in a directory outside the workspace yet still be opened normally by `read_file`.
+That is why team-shared skills can live in a directory outside the workspace yet still be opened normally by `read`.
 
 It also shows:
 
@@ -300,9 +300,9 @@ A skill only extends readable roots; it does not automatically open write access
 
 A skill itself performs no actions. Actual execution still relies on:
 
-- `read_file`
+- `read`
 - `bash`
-- `write_file`
+- `write`
 - `apply_patch`
 - or MCP tools
 
@@ -355,7 +355,7 @@ The recommended troubleshooting order is:
 2. Check whether the root path is actually in `roots`
 3. Check whether `name` conflicts with another skill
 4. Check whether the skill file sits at the root or the first level of subdirectories
-5. Check whether the model only saw the summary but did not proceed to `read_file`
+5. Check whether the model only saw the summary but did not proceed to `read`
 
 ---
 

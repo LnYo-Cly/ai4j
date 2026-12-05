@@ -359,6 +359,7 @@ LLM judge 是线上质量信号，不是审计证明。高风险场景仍应保�
 
 - **`RagToolset`**：把企业级知识库能力封装成**固定 Schema、按字母序确定性排序**的组合工具包（保证跨轮次 Tool JSON 字节完全一致，避免 KV-Cache 失效），并给出统一 `toolRegistry()` 与可传播子 Trace 的 `CompositeRagToolExecutor`：
   - `knowledge_search`（基于 `RagTool`）：只向 LLM 暴露 `query` 和可选 `entity_hint`，返回极简 `[S1]` 引用上下文与 `[IMG:assetId]` 提示；完整 `RagResult`（含 `bboxes`/`mediaRefs`/`trace`）保留在 `TraceableToolExecutor.lastTrace()` 侧通道。
+  - `knowledge_grep`（配置 `KnowledgeGrepDataSource` 或 `KnowledgeGrepTool` 时启用）：在规范化文档全文（含已解析 PDF/Office/Markdown）上执行精确字面量或正则检索，自动复验服务端 ACL，弥补语义/BM25 召回对错误码、符号名、精确配置键的漏检。
   - `knowledge_read_more`（配置 `DocumentChunkStore` 时启用）：按 `document_id`、`page_number`/`page_window` 或 `section_title` 深读全文，并在服务端用 `FilterEvaluator.matches(...)` 强制复验 ACL。
   - `inspect_image`（配置 VLM `IChatService` + `visionModel` + `MediaAssetStore` 时启用）：让纯文本主模型按 `[IMG:assetId]` 按需调用视觉模型精读原图细节。
   - `tabular_query`（配置 `TabularDataSource` 时启用）：配合 `TabularSchemaChunker`，对大表执行精确筛选/聚合查询。

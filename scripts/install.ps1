@@ -18,7 +18,8 @@ param(
     [string]$InstallDir = $(if ($env:AI4J_INSTALL_DIR) { $env:AI4J_INSTALL_DIR } else { Join-Path $HOME '.ai4j' }),
     [switch]$ForcePortableJre,
     [switch]$NoModifyPath,
-    [switch]$SkipDoctor
+    [switch]$SkipDoctor,
+    [switch]$SkipRipgrep
 )
 
 Set-StrictMode -Version Latest
@@ -375,6 +376,39 @@ try {
         Write-Info "Installed native TUI binary to $(Join-Path $BinDir 'ai4j-tui.exe')"
     } catch {
         Write-Warn "Native TUI asset ($tuiAsset) not available in release; CLI launcher will still work."
+    }
+
+    # 3b. Install bundled ripgrep (rg.exe) into ~/.ai4j/bin for fast native grep/glob
+    if (-not $SkipRipgrep) {
+        $rgDest = Join-Path $BinDir 'rg.exe'
+        if (-not (Test-Path -LiteralPath $rgDest -PathType Leaf)) {
+            $rgVersion = '15.1.0'
+            $rgTriple = if ($Arch -eq 'arm64') { 'aarch64-pc-windows-msvc' } else { 'x86_64-pc-windows-msvc' }
+            $rgExpectedSha = if ($Arch -eq 'arm64') {
+                '00d931fbcf9c3f46f3661878d6b9ce0533b664052f6f26487e35b2e52df02f8e'
+            } else {
+                '124510b94b6baa3380d051fdf4650eaa80a302c876d611e9dba0b2e18d87493a'
+            }
+            $rgArchive = "ripgrep-$rgVersion-$rgTriple.zip"
+            $rgZip = Join-Path $TempDir $rgArchive
+            try {
+                Write-Info "Downloading ripgrep $rgVersion ($rgTriple)..."
+                Invoke-DownloadFile -Uri "https://github.com/BurntSushi/ripgrep/releases/download/$rgVersion/$rgArchive" -OutFile $rgZip
+                $rgActualSha = (Get-FileHash -LiteralPath $rgZip -Algorithm SHA256).Hash.ToLowerInvariant()
+                if ($rgActualSha -ne $rgExpectedSha) {
+                    throw "SHA-256 mismatch for ${rgArchive}: expected $rgExpectedSha, got $rgActualSha"
+                }
+                $rgExtract = Join-Path $TempDir 'rg-extract'
+                Expand-Archive -LiteralPath $rgZip -DestinationPath $rgExtract -Force
+                $rgExe = Get-ChildItem -Path $rgExtract -Recurse -Filter 'rg.exe' -File | Select-Object -First 1
+                if ($null -ne $rgExe) {
+                    Copy-Item -LiteralPath $rgExe.FullName -Destination $rgDest -Force
+                    Write-Info "Installed ripgrep to $rgDest"
+                }
+            } catch {
+                Write-Warn "Could not install ripgrep ($($_.Exception.Message)); AI4J will use built-in Java grep fallback."
+            }
+        }
     }
 
     # 4. Write launcher scripts & update PATH

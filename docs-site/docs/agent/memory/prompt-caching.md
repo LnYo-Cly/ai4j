@@ -198,7 +198,7 @@ Remote compaction 的启发：**压缩也可以是一种 provider 能力**——
 ```jsonc
 {
   "system": "你是 coding 助手。工作目录 G:\\proj。约束：不改 public API……",  // 顶层字段
-  "tools": [{"name": "read_file", "input_schema": {…}},
+  "tools": [{"name": "read", "input_schema": {…}},
             {"name": "edit_file", "input_schema": {…}}, /* …共 30 个… */],   // 顶层字段，每轮全量携带
   "messages": [ /* 或 Responses 的 input[] —— 历史在这里 */ ]
 }
@@ -211,7 +211,7 @@ Remote compaction 的启发：**压缩也可以是一种 provider 能力**——
 
 ```text
 user:      "帮我修登录页的校验 bug，输入中文名会报错"
-assistant: "我先看下校验逻辑" + tool_use read_file({path:"src/login/validate.ts"})
+assistant: "我先看下校验逻辑" + tool_use read({path:"src/login/validate.ts"})
 user:      tool_result "export function validateName(name:string){
             if(!/^[a-zA-Z]+$/.test(name)) …（原文 60K 字符 ≈ 12K tokens）"
 assistant: "找到了：正则把中文全挡了" + tool_use edit_file({…})
@@ -266,7 +266,7 @@ user:            "测试还是没过，你再看看"
 
 ```text
 instructions:  "你是 coding 助手……"                        ← 不变 ✓命中
-tools:         [read_file, edit_file, …]                   ← 不变 ✓命中
+tools:         [read, edit_file, …]                   ← 不变 ✓命中
 input[]:
   summary:     "## Goal        修复登录页中文名校验 bug
                 ## Pending     test/login.spec.ts 两个用例失败

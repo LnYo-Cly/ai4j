@@ -18,7 +18,7 @@ tags: [concept]
 | 扩展线 | 一句话 | 入口机制 | 是否模型可见 |
 | --- | --- | --- | --- |
 | **插件包（Plugin）** | 把工具 / 命令 / Skill / Prompt / Guardrail 打成一个 jar 贡献给 agent | `ai4j-extension-api` + `ServiceLoader` + 三段式门禁 | 工具需 `exposeTool` 后才可见 |
-| **Skill** | 给模型按需读取的方法论资源（"这类任务该怎么做"） | `.ai4j/skills` 扫描 + `SKILL.md` | 模型先看摘要，再 `read_file` |
+| **Skill** | 给模型按需读取的方法论资源（"这类任务该怎么做"） | `.ai4j/skills` 扫描 + `SKILL.md` | 模型先看摘要，再 `read` |
 | **Prompt** | 插件贡献的可复用提示资源，进 agent 的 `available_prompts` | 插件 `prompts().register(...)` | 否，宿主或 agent 按需读取 |
 | **Provider / Model / Service 扩展** | 给 SDK 新增一个 LLM 后端或顶层能力面 | 改 `PlatformType` + `AiService` + `Registry` 主链 | 不涉及，是协议层扩展 |
 
@@ -38,7 +38,7 @@ tags: [concept]
 
 ## 2. Skill：按需加载的方法论能力
 
-`Skill` 不是"给模型补一点说明文字"，而是一套正式的**上下文治理机制**：session 启动时只发现摘要（名称 + 描述），任务真正匹配时模型再用 `read_file` 读取 `SKILL.md` 正文。它属于 Core SDK（`Skills.java`），不只 是 Coding Agent 的产品特性。
+`Skill` 不是"给模型补一点说明文字"，而是一套正式的**上下文治理机制**：session 启动时只发现摘要（名称 + 描述），任务真正匹配时模型再用 `read` 读取 `SKILL.md` 正文。它属于 Core SDK（`Skills.java`），不只 是 Coding Agent 的产品特性。
 
 最常见的载体就是 `SKILL.md`。它解决"方法论如何复用"，而不是"动作如何执行"——所以它不直接承担执行，也不会自动塞满上下文。
 

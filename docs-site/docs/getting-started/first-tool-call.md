@@ -67,7 +67,7 @@ ChatCompletionResponse resp = chatService.chatCompletion(req);
 - 一份 `SKILL.md`
 - 一份按需读取的方法说明
 
-模型通常是先看到 skill 清单，再通过 `read_file` 读取对应的 `SKILL.md`。
+模型通常是先看到 skill 清单，再通过 `read` 读取对应的 `SKILL.md`。
 
 也就是说，`Skill` 更像：
 

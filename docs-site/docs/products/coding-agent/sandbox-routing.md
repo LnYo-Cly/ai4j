@@ -89,8 +89,8 @@ P3 首切片故意很窄，避免把路由边界一次做错。当前还没有�
 
 | 工具 / 能力 | 当前状态 |
 | --- | --- |
-| `read_file` | 仍使用本地 `WorkspaceFileService` |
-| `write_file` | 仍使用本地写入执行器 |
+| `read` | 仍使用本地 `WorkspaceFileService` |
+| `write` | 仍使用本地写入执行器 |
 | `apply_patch` | 仍在本地 workspace 应用 patch |
 | `bash start/status/logs/write/stop/list` | 仍由本地 `SessionProcessRegistry` 管理 |
 | browser / screenshot | 尚未在 `ai4j-coding` 中接入 sandbox provider |

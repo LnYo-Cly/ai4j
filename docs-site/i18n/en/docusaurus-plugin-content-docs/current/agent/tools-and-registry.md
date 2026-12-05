@@ -208,7 +208,7 @@ The point of this step is not cosmetics. It is to guarantee a stable reference w
 - The tool name must not be empty
 - `arguments` must be a JSON object
 - The required fields for the different `bash` actions exist
-- `read_file.path` is not empty
+- `read.path` is not empty
 - `apply_patch.patch` is not empty
 
 It answers "does this look like an executable call", not "are you allowed to execute it".
@@ -356,7 +356,7 @@ Agent agent = Agents.react()
         .modelClient(modelClient)
         .model("gpt-4.1")
         .toolRegistry(
-                java.util.Arrays.asList("queryWeather", "read_file"),
+                java.util.Arrays.asList("queryWeather", "read"),
                 java.util.Arrays.asList("github", "filesystem")
         )
         .build();

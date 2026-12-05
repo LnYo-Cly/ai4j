@@ -76,7 +76,7 @@ AI4J 对 built-in coding tools 还额外加了一层宿主上下文：
 
 像：
 
-- `write_file`
+- `write`
 - `apply_patch`
 - `bash` 的 `cwd`
 
@@ -109,11 +109,11 @@ Path safe = WorkspacePathGuard.resolveForWrite(workspaceContext, rawPath);
 Files.write(safe, content.getBytes(StandardCharsets.UTF_8));
 ```
 
-这层防御只在写/补丁路径生效；`read_file` 走的是 `resolveReadablePath(...)` 的只读规则，不受黑名单约束。
+这层防御只在写/补丁路径生效；`read` 走的是 `resolveReadablePath(...)` 的只读规则，不受黑名单约束。
 
 ### 读路径
 
-`read_file` 用的是：
+`read` 用的是：
 
 ```java
 context.resolveReadablePath(path)
@@ -124,7 +124,7 @@ context.resolveReadablePath(path)
 - 允许读 workspace 内路径
 - 如果命中了 `allowedReadRoots`，也允许读这些额外只读根
 
-这就是为什么 `read_file` 可以读某些 skill 目录，但 `write_file` 不可以。
+这就是为什么 `read` 可以读某些 skill 目录，但 `write` 不可以。
 
 ## 5. Skill 只读根是怎样进入工具上下文的
 
@@ -146,7 +146,7 @@ context.resolveReadablePath(path)
 
 ## 6. Built-in tools 里哪些风险最大
 
-### `read_file`
+### `read`
 
 风险相对低，但仍然可能泄露：
 
@@ -154,7 +154,7 @@ context.resolveReadablePath(path)
 - skill 目录内容
 - 意外暴露的敏感文本
 
-### `write_file` / `apply_patch`
+### `write` / `apply_patch`
 
 风险在于：
 
@@ -216,11 +216,11 @@ readOnlyCodingToolNames()
 它把：
 
 - `bash`
-- `read_file`
+- `read`
 - `glob`
 - `grep`
 
-归到一个只读集合（对应源码 `READ_ONLY_CODING_TOOL_NAMES = {BASH, READ_FILE, GLOB, GREP}`）。
+归到一个只读集合（对应源码 `READ_ONLY_CODING_TOOL_NAMES = {BASH, read, GLOB, GREP}`）。
 
 但要注意，这更像一个分类辅助，而不是完整的策略引擎。单靠这个集合本身，并不会自动阻止 `bash` 执行有副作用命令。
 

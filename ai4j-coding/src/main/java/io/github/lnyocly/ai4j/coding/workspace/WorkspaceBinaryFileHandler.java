@@ -4,7 +4,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 
 /**
- * Pluggable hook invoked by {@link LocalWorkspaceFileService} / {@code read_file} when reading
+ * Pluggable hook invoked by {@link LocalWorkspaceFileService} / {@code read} when reading
  * an image, PDF/Office document, audio, video, or generic binary file.
  *
  * <p>Return a non-null {@link WorkspaceFileReadResult} to provide extracted text, vision/media

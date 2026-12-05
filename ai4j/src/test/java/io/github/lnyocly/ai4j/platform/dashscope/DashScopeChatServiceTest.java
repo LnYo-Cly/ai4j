@@ -231,7 +231,7 @@ public class DashScopeChatServiceTest {
 
         try (MockWebServer server = new MockWebServer()) {
             String turn1Sse = ""
-                    + "data: {\"id\":\"ds-stream-1\",\"object\":\"chat.completion.chunk\",\"created\":1710000000,\"model\":\"qwen-plus\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"tool_calls\":[{\"index\":0,\"id\":\"call_read_1\",\"type\":\"function\",\"function\":{\"name\":\"read_file\",\"arguments\":\"{\\\"path\\\":\\\"sec\"}}]},\"finish_reason\":null}]}\n\n"
+                    + "data: {\"id\":\"ds-stream-1\",\"object\":\"chat.completion.chunk\",\"created\":1710000000,\"model\":\"qwen-plus\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"tool_calls\":[{\"index\":0,\"id\":\"call_read_1\",\"type\":\"function\",\"function\":{\"name\":\"read\",\"arguments\":\"{\\\"path\\\":\\\"sec\"}}]},\"finish_reason\":null}]}\n\n"
                     + "data: {\"id\":\"ds-stream-1\",\"object\":\"chat.completion.chunk\",\"created\":1710000000,\"model\":\"qwen-plus\",\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"ret.txt\\\"}\"}}]},\"finish_reason\":\"tool_calls\"}]}\n\n"
                     + "data: [DONE]\n\n";
             String turn2Sse = ""
@@ -247,7 +247,7 @@ public class DashScopeChatServiceTest {
             ChatCompletion request = ChatCompletion.builder()
                     .model("qwen-plus")
                     .message(ChatMessage.withUser("Read secret.txt"))
-                    .tools(Collections.singletonList(BuiltInTools.readFileTool()))
+                    .tools(Collections.singletonList(BuiltInTools.readTool()))
                     .builtInToolContext(innerContext)
                     .build();
 
@@ -269,7 +269,7 @@ public class DashScopeChatServiceTest {
                 Assert.assertTrue(toolMessage.get("content").asText().contains("dashscope-built-in-ok"));
 
                 // Confirm innerContext was popped and outerContext remains intact
-                String outerRead = ToolUtil.invoke("read_file", "{\"path\":\"outer.txt\"}");
+                String outerRead = ToolUtil.invoke("read", "{\"path\":\"outer.txt\"}");
                 Assert.assertTrue(outerRead.contains("outer-context-alive"));
             } finally {
                 ToolUtil.popBuiltInToolContext();

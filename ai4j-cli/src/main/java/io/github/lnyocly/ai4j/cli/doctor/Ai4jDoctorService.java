@@ -17,7 +17,6 @@ import io.github.lnyocly.ai4j.cli.rpc.MobileRemoteAccessService;
 import io.github.lnyocly.ai4j.cli.rpc.ModelsDevRegistry;
 import io.github.lnyocly.ai4j.cli.rpc.SecretMaskingService;
 import io.github.lnyocly.ai4j.coding.shell.DefaultShellProfileProvider;
-import io.github.lnyocly.ai4j.coding.shell.ShellProfile;
 import io.github.lnyocly.ai4j.plugin.channel.ChannelLongConnectionManager;
 import io.github.lnyocly.ai4j.service.PlatformType;
 
@@ -131,7 +130,8 @@ public final class Ai4jDoctorService {
         List<Map<String, Object>> checks = new ArrayList<Map<String, Object>>();
         checks.add(checkJvm(safeProps));
         checks.add(checkWorkspace(normalizedWs));
-        checks.add(checkShell());
+        checks.add(Ai4jDoctorEnvironmentChecks.checkShell(readConfiguredShellProfile()));
+        checks.add(Ai4jDoctorEnvironmentChecks.checkRipgrep(ai4jHome, safeEnv, safeProps));
         checks.add(checkProvider(normalizedWs, safeEnv, safeProps));
         checks.add(checkMemory(normalizedWs));
         checks.add(checkMcp(normalizedWs));
@@ -335,45 +335,6 @@ public final class Ai4jDoctorService {
             summary = "Readable & writable" + (gitRepo ? " (git repository)" : " (non-git directory)");
         }
         return buildCheck("workspace", "Workspace", status, summary, details);
-    }
-
-    private Map<String, Object> checkShell() {
-        String configuredProfile = readConfiguredShellProfile();
-        List<Map<String, Object>> detected = new ArrayList<Map<String, Object>>();
-        String activeId = configuredProfile;
-        try {
-            DefaultShellProfileProvider provider = new DefaultShellProfileProvider();
-            List<ShellProfile> profiles = provider.listProfiles();
-            if (profiles != null) {
-                for (ShellProfile p : profiles) {
-                    if (p == null) {
-                        continue;
-                    }
-                    Map<String, Object> row = new LinkedHashMap<String, Object>();
-                    row.put("id", p.getId());
-                    row.put("label", p.getLabel());
-                    row.put("kind", p.getKind() == null ? null : p.getKind().name());
-                    row.put("executablePath", p.getExecutablePath());
-                    detected.add(row);
-                }
-                if (DefaultShellProfileProvider.PROFILE_AUTO.equalsIgnoreCase(configuredProfile) && !profiles.isEmpty()) {
-                    activeId = profiles.get(0).getId();
-                }
-            }
-        } catch (Throwable ignored) {
-        }
-
-        Map<String, Object> details = new LinkedHashMap<String, Object>();
-        details.put("configuredProfile", configuredProfile);
-        details.put("activeProfile", activeId);
-        details.put("detectedCount", Integer.valueOf(detected.size()));
-        details.put("profiles", detected);
-
-        String status = detected.isEmpty() ? STATUS_WARN : STATUS_OK;
-        String summary = detected.isEmpty()
-                ? "No shell profiles detected (configured=" + configuredProfile + ")"
-                : "Active=" + activeId + " (" + detected.size() + " detected shell profile(s))";
-        return buildCheck("shell", "Shell Environment", status, summary, details);
     }
 
     private Map<String, Object> checkProvider(Path workspace, Map<String, String> env, Properties properties) {

@@ -84,14 +84,14 @@ public class ResumeCacheTest {
         ResumeCache cache = new ResumeCache();
         ResumableToolExecutor rte = new ResumableToolExecutor(real, cache);
 
-        AgentToolCall call = AgentToolCall.builder().name("write_file").arguments("{\"path\":\"/a\",\"c\":1}").build();
+        AgentToolCall call = AgentToolCall.builder().name("write").arguments("{\"path\":\"/a\",\"c\":1}").build();
         rte.execute(call); // miss -> real
         rte.execute(call); // hit -> skipped
         rte.execute(call); // hit -> skipped
         assertEquals("side effect performed exactly once for 3 identical calls", 1, real.calls);
 
         // a different argument is a different node -> real
-        AgentToolCall call2 = AgentToolCall.builder().name("write_file").arguments("{\"path\":\"/b\",\"c\":1}").build();
+        AgentToolCall call2 = AgentToolCall.builder().name("write").arguments("{\"path\":\"/b\",\"c\":1}").build();
         rte.execute(call2);
         assertEquals(2, real.calls);
     }

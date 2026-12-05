@@ -90,8 +90,8 @@ The P3 first slice is deliberately narrow, to avoid getting the routing boundary
 
 | Tool / capability | Current status |
 | --- | --- |
-| `read_file` | Still uses the local `WorkspaceFileService` |
-| `write_file` | Still uses the local write executor |
+| `read` | Still uses the local `WorkspaceFileService` |
+| `write` | Still uses the local write executor |
 | `apply_patch` | Still applies patches in the local workspace |
 | `bash start/status/logs/write/stop/list` | Still managed by the local `SessionProcessRegistry` |
 | browser / screenshot | Not yet wired to a sandbox provider in `ai4j-coding` |

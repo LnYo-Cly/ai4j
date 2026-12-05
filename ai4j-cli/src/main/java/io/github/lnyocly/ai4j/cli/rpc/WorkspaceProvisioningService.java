@@ -1016,7 +1016,7 @@ final class WorkspaceProvisioningService {
         }
     }
 
-    private static List<String> buildSshExecCommand(SshConfig ssh, String remoteShellCmd) {
+    static List<String> buildSshExecCommand(SshConfig ssh, String remoteShellCmd) {
         List<String> cmd = new ArrayList<String>();
         cmd.add("ssh");
         if ("password".equals(ssh.authType)) {
@@ -1065,7 +1065,7 @@ final class WorkspaceProvisioningService {
         return base.endsWith("/") ? (base + p) : (base + "/" + p);
     }
 
-    private static String shellQuoteRemotePath(String path) {
+    static String shellQuoteRemotePath(String path) {
         if ("~".equals(path) || "~/".equals(path)) {
             return "$HOME";
         }
@@ -1225,7 +1225,7 @@ final class WorkspaceProvisioningService {
         String script = "d=$(dirname " + qTarget + ") && mkdir -p \"$d\" && printf '%s' '" + b64 + "' | base64 -d > " + qTarget;
         ProcessResult pr = runSshCommand(buildSshExecCommand(ssh, script), ssh, 30);
         if (pr.exitCode != 0) {
-            throw new IOException("SSH write_file failed (exit " + pr.exitCode + "): " + redactSecrets(pr.output, ssh.password));
+            throw new IOException("SSH write failed (exit " + pr.exitCode + "): " + redactSecrets(pr.output, ssh.password));
         }
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         out.put("ok", Boolean.TRUE);
@@ -1341,7 +1341,7 @@ final class WorkspaceProvisioningService {
         return sb.toString();
     }
 
-    private static ProcessResult runSshCommand(List<String> cmd, SshConfig ssh, int timeoutSeconds)
+    static ProcessResult runSshCommand(List<String> cmd, SshConfig ssh, int timeoutSeconds)
             throws IOException, InterruptedException {
         if (!"password".equals(ssh.authType)) {
             return runCommand(cmd, timeoutSeconds);
@@ -1642,7 +1642,7 @@ final class WorkspaceProvisioningService {
         }
     }
 
-    private static final class ProcessResult {
+    static final class ProcessResult {
         final int exitCode;
         final String output;
 

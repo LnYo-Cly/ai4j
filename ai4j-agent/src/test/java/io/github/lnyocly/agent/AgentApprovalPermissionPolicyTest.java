@@ -87,11 +87,11 @@ public class AgentApprovalPermissionPolicyTest {
         CountingToolExecutor delegate = new CountingToolExecutor();
         AgentPermissionToolExecutor executor = new AgentPermissionToolExecutor(
                 delegate,
-                AgentPermissionPolicies.requireApprovalForTools(Collections.singleton("write_file"), "write operation"),
+                AgentPermissionPolicies.requireApprovalForTools(Collections.singleton("write"), "write operation"),
                 AgentExecutionEnvironment.REMOTE_SANDBOX);
 
         try {
-            executor.execute(call("write_file"));
+            executor.execute(call("write"));
             Assert.fail("expected approval exception");
         } catch (AgentApprovalRequiredException expected) {
             Assert.assertTrue(expected.getMessage().contains("Tool requires approval"));
@@ -153,7 +153,7 @@ public class AgentApprovalPermissionPolicyTest {
     public void agentBuilderShouldDefaultToSafeApprovalForWriteTools() throws Exception {
         CountingToolExecutor delegate = new CountingToolExecutor();
         Deque<AgentModelResult> queue = new ArrayDeque<AgentModelResult>();
-        queue.add(resultWithToolCall("call-1", "write_file", "{\"path\":\"a.txt\",\"content\":\"x\"}"));
+        queue.add(resultWithToolCall("call-1", "write", "{\"path\":\"a.txt\",\"content\":\"x\"}"));
         queue.add(resultWithText("done"));
 
         Agent agent = Agents.react()
@@ -168,9 +168,9 @@ public class AgentApprovalPermissionPolicyTest {
             agent.run(AgentRequest.builder().input("hi").build());
             Assert.fail("expected AgentApprovalRequiredException");
         } catch (AgentApprovalRequiredException expected) {
-            Assert.assertEquals("write_file", expected.getRequest().getToolName());
+            Assert.assertEquals("write", expected.getRequest().getToolName());
         }
-        Assert.assertEquals("write_file must be blocked by default SAFE policy", 0, delegate.count);
+        Assert.assertEquals("write must be blocked by default SAFE policy", 0, delegate.count);
     }
 
     @Test
@@ -201,7 +201,7 @@ public class AgentApprovalPermissionPolicyTest {
     public void agentBuilderShouldAllowOptOutOfDefaultSafePolicy() throws Exception {
         CountingToolExecutor delegate = new CountingToolExecutor();
         Deque<AgentModelResult> queue = new ArrayDeque<AgentModelResult>();
-        queue.add(resultWithToolCall("call-1", "write_file", "{\"path\":\"a.txt\",\"content\":\"x\"}"));
+        queue.add(resultWithToolCall("call-1", "write", "{\"path\":\"a.txt\",\"content\":\"x\"}"));
         queue.add(resultWithText("done"));
 
         Agent agent = Agents.react()
@@ -215,14 +215,14 @@ public class AgentApprovalPermissionPolicyTest {
         AgentResult result = agent.run(AgentRequest.builder().input("hi").build());
 
         Assert.assertEquals("done", result.getOutputText());
-        Assert.assertEquals("write_file must run when policy is explicitly set to allowAll", 1, delegate.count);
+        Assert.assertEquals("write must run when policy is explicitly set to allowAll", 1, delegate.count);
     }
 
     @Test
     public void agentBuilderShouldAllowReadToolsUnderDefaultSafePolicy() throws Exception {
         CountingToolExecutor delegate = new CountingToolExecutor();
         Deque<AgentModelResult> queue = new ArrayDeque<AgentModelResult>();
-        queue.add(resultWithToolCall("call-1", "read_file", "{\"path\":\"a.txt\"}"));
+        queue.add(resultWithToolCall("call-1", "read", "{\"path\":\"a.txt\"}"));
         queue.add(resultWithText("done"));
 
         Agent agent = Agents.react()
@@ -235,7 +235,7 @@ public class AgentApprovalPermissionPolicyTest {
         AgentResult result = agent.run(AgentRequest.builder().input("hi").build());
 
         Assert.assertEquals("done", result.getOutputText());
-        Assert.assertEquals("read_file must be allowed under default SAFE policy", 1, delegate.count);
+        Assert.assertEquals("read must be allowed under default SAFE policy", 1, delegate.count);
     }
 
     private static AgentToolCall call(String name) {

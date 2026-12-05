@@ -1,7 +1,7 @@
 ---
 sidebar_position: 6
 title: "Tools and the Approval Mechanism"
-description: "Breaks down how the Coding Agent's eight built-in tools (bash/read_file/write_file/apply_patch/glob/grep/edit/update_agents_md) are wired together, executor routing, where the approval decorator intercepts, and why approval and workspace boundaries must be understood separately."
+description: "Breaks down how the Coding Agent's eight built-in tools (bash/read/write/apply_patch/glob/grep/edit/update_agents_md) are wired together, executor routing, where the approval decorator intercepts, and why approval and workspace boundaries must be understood separately."
 tags: [concept]
 ---
 
@@ -21,8 +21,8 @@ But what this page really needs to make clear is not simply "there are 8 built-i
 `CodingToolRegistryFactory.createBuiltInRegistry()` currently mounts exactly eight local tools:
 
 - `bash`
-- `read_file`
-- `write_file`
+- `read`
+- `write`
 - `apply_patch`
 - `glob`
 - `grep`
@@ -36,7 +36,7 @@ These eight come from:
 The read-only subset of them (`BuiltInTools.readOnlyCodingToolNames()`) is:
 
 - `bash` (exec)
-- `read_file`
+- `read`
 - `glob`
 - `grep`
 
@@ -79,7 +79,7 @@ to dispatch by tool name.
 
 This matters, because it shows that AI4J's coding tools are not simply annotated functions — they are a set of dedicated executors.
 
-## 3. What the actual boundary of `read_file` is
+## 3. What the actual boundary of `read` is
 
 `ReadFileToolExecutor` currently hands the request off to:
 
@@ -96,7 +96,7 @@ If `maxChars` is not provided, it falls back to:
 
 - `CodingAgentOptions.defaultReadMaxChars`
 
-In other words, `read_file` does not have a fixed "read the whole file" semantic. It is a:
+In other words, `read` does not have a fixed "read the whole file" semantic. It is a:
 
 - range-scoped
 - length-capped
@@ -110,7 +110,7 @@ Combined with `WorkspaceContext.resolveReadablePath(...)`, its core boundary is:
 - extra read-only roots such as skills are also readable
 - by default it cannot freely cross the workspace to read arbitrary paths
 
-## 4. What the actual semantic of `write_file` is
+## 4. What the actual semantic of `write` is
 
 `WriteFileToolExecutor` currently supports three modes:
 
@@ -135,8 +135,8 @@ The current behavior is:
 - relative paths land under the workspace root
 - absolute paths are normalized and used directly
 
-:::warning write_file can write outside the workspace
-This means its boundary is not fully symmetric with `read_file`.
+:::warning write can write outside the workspace
+This means its boundary is not fully symmetric with `read`.
 If the caller passes an absolute path, the current implementation can indeed write outside the workspace.
 :::
 
@@ -145,7 +145,7 @@ This is exactly why:
 - approval must not be mistaken for a sandbox
 - and the workspace constraint must not be mistaken for being uniform across all tools
 
-## 5. Why `apply_patch` is more coding-native than `write_file`
+## 5. Why `apply_patch` is more coding-native than `write`
 
 `ApplyPatchToolExecutor` does not simply "write a piece of text". It:
 
@@ -164,7 +164,7 @@ More importantly, when locating files it goes through:
 
 - `workspaceContext.resolveWorkspacePath(path)`
 
-That is, `apply_patch` is currently bound by the workspace boundary more strictly than `write_file`.
+That is, `apply_patch` is currently bound by the workspace boundary more strictly than `write`.
 
 This is why, in coding scenarios, `apply_patch` is not "an alternative way to write files", but rather:
 
@@ -198,31 +198,39 @@ So `bash` is not an ordinary function tool — it is a session-level process-sur
 
 Beyond the four "classic" tools above, `BuiltInTools.codingTools()` also mounts four more, covering search, precise editing, and cross-session project memory.
 
-### 7.1 `glob` — filename pattern matching
+### 7.1 `glob` — filename pattern matching (Ripgrep-accelerated)
 
-`GlobToolExecutor` runs glob matching inside the workspace (e.g. `**/*.java`) and returns the list of matching paths relative to the workspace root.
+`GlobToolExecutor` delegates to the shared `RipgrepSearchEngine`: when a native `rg` binary is available, it runs `rg --files --no-config --hidden --no-require-git` (respecting `.gitignore` and workspace exclusions), and transparently falls back to pure-Java directory walking otherwise, returning sorted paths relative to the workspace root.
 
 Parameters:
 
-- `pattern` (required): the glob pattern
+- `pattern` (required): the glob pattern (supports `**/*.java`, `**/*.{ts,tsx}`, including zero-directory root matches)
 - `path`: the base search directory, relative to the workspace root; defaults to the workspace root
-- `maxResults`: upper bound on returned paths
+- `maxResults`: upper bound on returned paths (default `1000`)
 
 It is a read-only tool (part of `readOnlyCodingToolNames`), suited to letting the model quickly locate "which files satisfy some naming convention" rather than flooding the context with the entire directory.
 
-### 7.2 `grep` — file content search
+### 7.2 `grep` — file content search (Native Ripgrep + streaming pure-Java fallback)
 
-`GrepToolExecutor` searches file contents with a regex and returns ripgrep-style results (filename + line number + matched line).
+`GrepToolExecutor` (and `BuiltInToolExecutor` in the core `ai4j` SDK) delegates to the shared `RipgrepSearchEngine`:
+
+- **Binary resolution order (`RipgrepBinaryResolver`)**: explicit override → `-Dai4j.rg.path` → `AI4J_RG_PATH` (automatically injected by AI4J Studio Desktop Tauri from bundled `runtime/bin/rg(.exe)`) → `~/.ai4j/bin/rg(.exe)` (installed and SHA-256 verified by `install.sh` / `install.ps1`) → system `PATH`. Core Maven JARs carry no native binaries; when `rg` is absent, search falls back seamlessly to a streaming pure-Java implementation with 8KB null-byte binary skipping and `.gitignore` filtering.
+- **Native execution**: invokes `rg --json` directly via `ProcessBuilder` argument arrays (never via shell interpolation). Remote SSH workspaces prefer remote `rg` and fall back to `grep -rn`.
 
 Parameters:
 
-- `pattern` (required): a regular expression
+- `pattern` (required): regular expression (or literal text when `fixedStrings=true`)
 - `path`: the base search directory or a single file, relative to the workspace root
-- `include`: a filename glob filter (e.g. `*.java`)
-- `caseInsensitive`: whether the search is case-insensitive; defaults to false
-- `maxResults`: upper bound on returned matched lines
+- `glob` (also accepts `include`): filename glob filter (e.g. `*.java`, `*.{ts,tsx}`, supports `!` negation)
+- `type`: language/file type filter (e.g. `java`, `ts`, `py`, `rust`, `md`)
+- `outputMode`: `content` (default: file + line + text), `files_with_matches` (file list only, lowest token cost), or `count` (per-file match counts)
+- `context` / `before` / `after`: context lines around matches (analogous to `rg -C / -B / -A`)
+- `caseInsensitive`: whether the search is case-insensitive; defaults to `false`
+- `fixedStrings`: literal string search (`rg -F`); defaults to `false`
+- `multiline`: allow matches spanning multiple lines (`rg -U`); defaults to `false`
+- `maxResults`: upper bound on returned matches (default `100`, lines clipped at `500` chars)
 
-It is likewise a read-only tool. `glob` answers "which files", `grep` answers "which files contain this piece of content" — together they are the coding agent's primary combination for code location.
+It is likewise a read-only tool. `glob` answers "which files", `grep` answers "which files contain this piece of content" — together they are the coding agent's primary combination for code location. For mounted knowledge bases, sessions also expose `knowledge_grep` (and `kb_grep` in the local read-only Knowledge MCP server) for exact/regex search over parsed PDF/Office/Markdown full text alongside semantic/BM25 RAG (`knowledge_search`).
 
 ### 7.3 `edit` — precise string replacement
 
@@ -260,7 +268,7 @@ When neither exists, `read` returns empty content, and `write` creates `AGENTS.m
 :::tip AGENTS.md is "project memory", not a skill
 Keep these distinct:
 
-- A **Skill** (see [Skills usage and organization](/docs/products/coding-agent/skills)) is a "library of practices": file-based workflow knowledge, read by read_file on demand.
+- A **Skill** (see [Skills usage and organization](/docs/products/coding-agent/skills)) is a "library of practices": file-based workflow knowledge, read by read on demand.
 - **AGENTS.md** is "project memory": project conventions, decisions, and to-dos that the agent itself writes via `update_agents_md`, persisted across sessions.
 
 Both are part of the read-only knowledge-input surface, but AGENTS.md is **writable** by the agent and is runtime state the agent actively maintains.
@@ -333,8 +341,8 @@ From the implementation, the current rules are:
 - `safe`:
   - `apply_patch` is always approved
   - `bash` `exec/start/stop/write` are approved
-  - `read_file` is not approved by default
-  - `write_file` is not approved by default
+  - `read` is not approved by default
+  - `write` is not approved by default
 - `auto`: passed through by default
 
 Read this according to "the current code", not according to what the name suggests.
@@ -399,8 +407,8 @@ The two are not the same layer of control.
 For example, in the current implementation:
 
 - `apply_patch` strictly goes through `resolveWorkspacePath(...)`
-- `read_file` goes through `resolveReadablePath(...)`
-- `write_file` has its own looser `resolvePath(...)`
+- `read` goes through `resolveReadablePath(...)`
+- `write` has its own looser `resolvePath(...)`
 
 So you cannot simply say:
 
@@ -425,7 +433,7 @@ with sandbox -> SandboxShellCommandExecutor -> SandboxSession.execute(...)
 
 The returned result carries `executionEnvironment`, `sandboxSessionId`, and `sandboxProviderId`, so that the CLI/TUI, logs, or an upstream host can show "where this command actually ran".
 
-Note: this does not mean every tool has been remoted yet. `read_file`, `write_file`, `apply_patch`, background processes, browser, and git/project run still need subsequent slices to be wired in. For the full boundary, see [Sandbox Routing](/docs/products/coding-agent/sandbox-routing).
+Note: this does not mean every tool has been remoted yet. `read`, `write`, `apply_patch`, background processes, browser, and git/project run still need subsequent slices to be wired in. For the full boundary, see [Sandbox Routing](/docs/products/coding-agent/sandbox-routing).
 
 ## 15. Where the most stable extension points are today
 
@@ -461,7 +469,7 @@ It is essentially just a ToolExecutor decorator.
 
 Not every write operation is automatically approved today.
 
-### 16.4 Assuming `write_file` and `apply_patch` have the same path boundary
+### 16.4 Assuming `write` and `apply_patch` have the same path boundary
 
 The current implementations are not fully symmetric.
 
