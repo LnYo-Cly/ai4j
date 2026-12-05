@@ -45,6 +45,16 @@ export interface KnowledgeDatasetView {
   autoSync?: boolean
   readOnly?: boolean
   reindexRequired?: boolean
+  obsidianVault?: boolean
+  wikiMirrorDir?: string | null
+  autoCompileWikiOnSync?: boolean
+  autoMountWorkspace?: boolean
+  totalChars?: number
+  hasWiki?: boolean
+  wikiRevision?: number
+  wikiPageCount?: number
+  recommendedStrategy?: string | null
+  starterQuestions?: string[]
   dirtyCount: number
   documentCount: number
   chunkCount: number

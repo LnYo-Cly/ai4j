@@ -233,6 +233,7 @@ export interface DistillCommitRequest {
   datasetId: string
   sourceSessionId?: string | null
   approvedBy?: string
+  mergeToWiki?: boolean
   candidates: DistillCandidateView[]
 }
 
@@ -251,6 +252,10 @@ export interface DistillCommitResponse {
   datasetId: string
   committedCount: number
   skippedCount: number
+  wikiMerged?: boolean
+  wikiRevision?: number | null
+  touchedWikiSlugs?: string[]
+  preservedHumanPages?: string[]
   documents: CommittedDistillDocument[]
 }
 

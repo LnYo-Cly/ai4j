@@ -8,30 +8,22 @@ import type {
   KnowledgeSessionMount,
 } from "../client/knowledgeClient.js"
 import {
-  formatInlineProgressBar,
-  formatPipelineChain,
-  formatRetrieverBadge,
-  formatSearchHitHeader,
-  formatTopBarKbBadge,
-  isDatasetReadOnly,
-  normalizeSessionKey,
-  resolveDatasetByRef,
-  type KbProgressState,
+  KB_HELP_MESSAGE, formatInlineProgressBar, formatKbStatusDatasetEntry, formatPipelineChain,
+  formatRetrieverBadge, formatSearchHitHeader, formatTopBarKbBadge, isDatasetReadOnly,
+  normalizeSessionKey, resolveDatasetByRef, type KbProgressState,
 } from "./kbFormat.js"
 import {
   executeKbV2Command, parseKbV2Subcommand,
   type KbV2CommandExtras, type KbV2CommandPayload, type ParsedKbV2Command,
 } from "./kbV2Commands.js"
+import {
+  executeKbV3Command, parseKbV3Subcommand,
+  type KbV3CommandExtras, type KbV3CommandPayload, type ParsedKbV3Command,
+} from "./kbV3Commands.js"
 
 export {
-  formatInlineProgressBar,
-  formatPipelineChain,
-  formatRetrieverBadge,
-  formatSearchHitHeader,
-  formatTopBarKbBadge,
-  isDatasetReadOnly,
-  normalizeSessionKey,
-  resolveDatasetByRef,
+  formatInlineProgressBar, formatPipelineChain, formatRetrieverBadge, formatSearchHitHeader,
+  formatTopBarKbBadge, isDatasetReadOnly, normalizeSessionKey, resolveDatasetByRef,
   type KbProgressState,
 }
 
@@ -45,6 +37,7 @@ export type ParsedKbCommand =
   | { kind: "status" }
   | { kind: "help" }
   | ParsedKbV2Command
+  | ParsedKbV3Command
 
 export interface KbCommandResult {
   ok: boolean
@@ -56,6 +49,7 @@ export interface KbCommandResult {
   datasets?: KnowledgeDatasetView[]
   lines?: string[]
   v2?: KbV2CommandPayload
+  v3?: KbV3CommandPayload
 }
 
 export interface KbCommandContext {
@@ -66,6 +60,7 @@ export interface KbCommandContext {
   mount: KnowledgeSessionMount
   onProgress?: (state: KbProgressState | null) => void
   v2?: KbV2CommandExtras
+  v3?: KbV3CommandExtras
 }
 
 const VALID_PRESETS = new Set(["AUTO_ROUTING", "TECH_DOC", "TABULAR_DATA", "MULTIMODAL_DOC"])
@@ -213,9 +208,12 @@ export function parseKbCommand(raw: string): ParsedKbCommand | null {
   const v2Parsed = parseKbV2Subcommand(sub, args)
   if (v2Parsed) return v2Parsed
 
+  const v3Parsed = parseKbV3Subcommand(sub, args)
+  if (v3Parsed) return v3Parsed
+
   return {
     kind: "error",
-    message: `Unknown /kb subcommand "${sub}". Supported: /kb [use|off|add|sync|search|tune|distill|mcp|status]`,
+    message: `Unknown /kb subcommand "${sub}". Supported: /kb [use|off|add|sync|search|wiki|models|automount|tune|distill|mcp|status]`,
   }
 }
 
@@ -279,11 +277,7 @@ export async function executeKbCommand(
     return { ok: false, message: parsed.message }
   }
   if (parsed.kind === "help") {
-    return {
-      ok: true,
-      message:
-        "KB commands: /kb · /kb use <ds> · /kb off [ds] · /kb add <path> · /kb sync [ds] · /kb search <q> · /kb tune [ds] [--deep] · /kb distill [--last N] · /kb mcp [--copy ...] · /kb status",
-    }
+    return { ok: true, message: KB_HELP_MESSAGE }
   }
 
   const datasets = await ctx.client.listDatasets().catch(() => ctx.datasets)
@@ -292,6 +286,10 @@ export async function executeKbCommand(
   if (parsed.kind === "tune" || parsed.kind === "distill" || parsed.kind === "mcp") {
     if (!ctx.v2?.v2Client) return { ok: false, message: "Knowledge V2 service is unavailable in current context." }
     return executeKbV2Command(parsed, { ...ctx.v2, workspacePath: ctx.workspacePath, sessionId: ctx.sessionId, datasets, mount: activeMount })
+  }
+  if (parsed.kind === "wiki" || parsed.kind === "models" || parsed.kind === "automount") {
+    if (!ctx.v3?.v3Client) return { ok: false, message: "Knowledge V3 service is unavailable in current context." }
+    return executeKbV3Command(parsed, { ...ctx.v3, workspacePath: ctx.workspacePath, sessionId: ctx.sessionId, datasets, mount: activeMount, onProgress: ctx.v3.onProgress ?? ctx.onProgress })
   }
 
   if (parsed.kind === "use") {
@@ -350,9 +348,7 @@ export async function executeKbCommand(
         datasets,
       }
     }
-    const summary = mounted
-      .map((d) => `${d.name}[${d.effectiveRetrievalMode ?? "LEXICAL_ONLY"}, ${d.documentCount}d${d.dirtyCount > 0 ? `, ↻${d.dirtyCount}` : ""}]`)
-      .join(" + ")
+    const summary = mounted.map((d) => formatKbStatusDatasetEntry(d)).join(" + ")
     return {
       ok: true,
       message: `KB Status (${mounted.length} mounted · ${activeMount.retrievalMode}): ${summary}`,
