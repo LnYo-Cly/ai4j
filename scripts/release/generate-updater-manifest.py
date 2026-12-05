@@ -73,6 +73,11 @@ def classify_platform_artifact(filename: str):
     return []
 
 
+def normalize_github_release_asset_name(asset_name: str) -> str:
+    """Mirror GitHub Releases asset normalization (spaces become dots)."""
+    return asset_name.strip().replace(" ", ".")
+
+
 def cmd_generate_manifest(args: argparse.Namespace) -> int:
     artifacts_dir = pathlib.Path(args.artifacts_dir)
     out_path = pathlib.Path(args.output)
@@ -98,7 +103,8 @@ def cmd_generate_manifest(args: argparse.Namespace) -> int:
             target_keys = classify_platform_artifact(asset_name)
             if not target_keys:
                 continue
-            encoded_name = urllib.parse.quote(asset_name)
+            github_asset_name = normalize_github_release_asset_name(asset_name)
+            encoded_name = urllib.parse.quote(github_asset_name, safe="._-~")
             download_url = f"https://github.com/{repo}/releases/download/{tag}/{encoded_name}"
             for key in target_keys:
                 # Prefer NSIS -setup.exe over .msi if both are present

@@ -257,6 +257,8 @@ async fn try_native_tauri_updater(
     emit_progress(app, "downloading", 0, None, Some(0), None);
     let app_chunk = app.clone();
     let app_finish = app.clone();
+    let daemon_stopped = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let daemon_stopped_finish = std::sync::Arc::clone(&daemon_stopped);
     let mut downloaded: u64 = 0;
     let mut last_emit = Instant::now();
     let mut last_percent: Option<u8> = Some(0);
@@ -282,6 +284,7 @@ async fn try_native_tauri_updater(
                 crate::mark_quitting();
                 if let Some(state) = app_finish.try_state::<crate::DaemonProcessState>() {
                     state.stop();
+                    daemon_stopped_finish.store(true, std::sync::atomic::Ordering::SeqCst);
                 }
             },
         )
@@ -302,8 +305,18 @@ async fn try_native_tauri_updater(
             }))
         }
         Err(err) => {
-            #[cfg(target_os = "windows")]
             crate::clear_quitting();
+            if daemon_stopped.load(std::sync::atomic::Ordering::SeqCst) {
+                let app_recover = app.clone();
+                let _ = tauri::async_runtime::spawn_blocking(move || {
+                    if !crate::is_quitting() {
+                        if let Some(state) = app_recover.try_state::<crate::DaemonProcessState>() {
+                            let _ = state.start(&app_recover);
+                        }
+                    }
+                })
+                .await;
+            }
             Some(Err(format!("Seamless update install failed: {}", err)))
         }
     }
@@ -558,6 +571,14 @@ fn launch_downloaded_installer(app: &AppHandle, installer_path: &Path) -> Result
 
         if let Err(err) = spawn_result {
             crate::clear_quitting();
+            let app_recover = app.clone();
+            std::thread::spawn(move || {
+                if !crate::is_quitting() {
+                    if let Some(state) = app_recover.try_state::<crate::DaemonProcessState>() {
+                        let _ = state.start(&app_recover);
+                    }
+                }
+            });
             return Err(format!(
                 "Failed to launch installer '{}': {}",
                 installer_path.display(),
@@ -993,5 +1014,15 @@ mod tests {
         assert!(is_newer_version("0.2.0", "0.2.0-rc.1"));
         assert!(!is_newer_version("0.2.0-rc.1", "0.2.0"));
         assert!(!is_newer_version("0.1.1", "0.1.1"));
+    }
+
+    #[test]
+    fn quitting_flag_can_be_marked_and_cleared_on_all_platforms() {
+        crate::clear_quitting();
+        assert!(!crate::is_quitting());
+        crate::mark_quitting();
+        assert!(crate::is_quitting());
+        crate::clear_quitting();
+        assert!(!crate::is_quitting());
     }
 }

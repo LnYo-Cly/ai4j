@@ -22,9 +22,12 @@ pub(crate) fn mark_quitting() {
     QUITTING.store(true, Ordering::SeqCst);
 }
 
-#[cfg(target_os = "windows")]
 pub(crate) fn clear_quitting() {
     QUITTING.store(false, Ordering::SeqCst);
+}
+
+pub(crate) fn is_quitting() -> bool {
+    QUITTING.load(Ordering::SeqCst)
 }
 
 #[cfg(target_os = "windows")]
