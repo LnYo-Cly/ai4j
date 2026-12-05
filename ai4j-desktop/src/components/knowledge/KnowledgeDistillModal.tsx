@@ -9,12 +9,12 @@ import {
 import { useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { KnowledgeV2ApiClient } from "@/api/knowledgeV2Client"
+import { KnowledgeDistillFooter } from "@/components/knowledge/KnowledgeDistillFooter"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
   DialogContent,
   DialogDescription,
-  DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
@@ -29,6 +29,7 @@ import {
   parseCommaList,
   prepareDistillCandidatesForApproval,
 } from "@/lib/knowledgeV2Utils"
+import { buildDistillCommitPayload } from "@/lib/knowledgeV3Utils"
 import { cn } from "@/lib/utils"
 import type { ChatTurn } from "@/types"
 import type { DatasetView } from "@/types/knowledge"
@@ -102,6 +103,7 @@ export function KnowledgeDistillBody({
     ),
   )
   const [commitBanner, setCommitBanner] = useState<string | null>(null)
+  const [mergeToWiki, setMergeToWiki] = useState(false)
 
   useEffect(() => {
     if (!targetDatasetId && writableDatasets.length > 0) {
@@ -163,12 +165,14 @@ export function KnowledgeDistillBody({
     setCommitting(true)
     setErrorMsg(null)
     try {
-      const res = await kbV2Client.commitDistill({
-        datasetId: targetDatasetId,
-        sourceSessionId: sessionId || undefined,
-        approvedBy: "user",
-        candidates: resolvedSelected,
-      })
+      const res = await kbV2Client.commitDistill(
+        buildDistillCommitPayload({
+          datasetId: targetDatasetId,
+          sourceSessionId: sessionId,
+          candidates: resolvedSelected,
+          mergeToWiki,
+        }),
+      )
       setCommitBanner(
         t("knowledgeV2.distill.commitDoneBanner", {
           committed: res.committedCount,
@@ -497,41 +501,18 @@ export function KnowledgeDistillBody({
         )}
       </div>
 
-      {/* Footer Approval Actions */}
-      <DialogFooter className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--ai4j-border-subtle)] pt-3">
-        <span className="text-[11.5px] text-[var(--ai4j-text-muted)]">
-          {candidates.length > 0
-            ? t("knowledgeV2.distill.selectedSummary", {
-                selected: selectedCandidates.length,
-                total: candidates.length,
-              })
-            : ""}
-        </span>
-        <div className="flex items-center gap-2">
-          <Button variant="ghost" size="sm" disabled={committing} onClick={onClose}>
-            {t("common.cancel")}
-          </Button>
-          <Button
-            variant="primary"
-            size="sm"
-            data-testid="distill-commit-btn"
-            disabled={
-              !targetDatasetId ||
-              selectedCandidates.length === 0 ||
-              committing ||
-              extracting
-            }
-            onClick={() => void handleCommit()}
-          >
-            {committing && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-            <span>
-              {committing
-                ? t("knowledgeV2.distill.committing")
-                : t("knowledgeV2.distill.commitBtn", { count: selectedCandidates.length })}
-            </span>
-          </Button>
-        </div>
-      </DialogFooter>
+      {/* Footer Approval Actions + Optional Merge-to-Wiki Toggle */}
+      <KnowledgeDistillFooter
+        candidateCount={candidates.length}
+        selectedCount={selectedCandidates.length}
+        targetDatasetId={targetDatasetId}
+        committing={committing}
+        extracting={extracting}
+        mergeToWiki={mergeToWiki}
+        onChangeMergeToWiki={setMergeToWiki}
+        onClose={onClose}
+        onCommit={() => void handleCommit()}
+      />
     </div>
   )
 }
@@ -582,10 +563,15 @@ export function KnowledgeDistillModal({
             onCommitted={async (res, datasetName) => {
               await onRefreshDatasets()
               onToast(
-                t("knowledgeV2.distill.commitSuccessToast", {
-                  count: res.committedCount,
-                  dataset: datasetName,
-                }),
+                res.wikiMerged
+                  ? t("knowledgeV3.distill.mergedWikiToast", {
+                      count: res.committedCount,
+                      rev: res.wikiRevision ?? 1,
+                    })
+                  : t("knowledgeV2.distill.commitSuccessToast", {
+                      count: res.committedCount,
+                      dataset: datasetName,
+                    }),
               )
             }}
             onClose={() => onOpenChange(false)}

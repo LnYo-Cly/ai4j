@@ -1,10 +1,11 @@
-import { Check, Database, Info, Save, Sparkles } from "lucide-react"
+import { Check, Database, Info, Save, Sparkles, X } from "lucide-react"
 import { useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { useImeGuard } from "@/hooks/useImeGuard"
+import { resolveEmbeddingReuseProfile } from "@/lib/knowledgeV3Utils"
 import { cn } from "@/lib/utils"
 import type { RagModelsSettings } from "@/types/knowledge"
 
@@ -41,6 +42,9 @@ export function RagModelsSection({ value, onSave }: RagModelsSectionProps) {
   )
   const [embApiKeyRef, setEmbApiKeyRef] = useState(value.embedding.apiKeyRef)
   const [embApiKey, setEmbApiKey] = useState(value.embedding.apiKey)
+  const [embReuseProfile, setEmbReuseProfile] = useState(
+    value.embedding.reuseProviderProfile || "",
+  )
 
   const [rrEnabled, setRrEnabled] = useState(value.reranker.enabled)
   const [rrProvider, setRrProvider] = useState(value.reranker.provider || "jina")
@@ -48,6 +52,7 @@ export function RagModelsSection({ value, onSave }: RagModelsSectionProps) {
   const [rrBaseUrl, setRrBaseUrl] = useState(value.reranker.baseUrl)
   const [rrApiKeyRef, setRrApiKeyRef] = useState(value.reranker.apiKeyRef)
   const [rrApiKey, setRrApiKey] = useState(value.reranker.apiKey)
+  const [wikiCompilerModel, setWikiCompilerModel] = useState(value.wikiCompilerModel || "")
 
   const [saving, setSaving] = useState(false)
   const [savedFlash, setSavedFlash] = useState(false)
@@ -60,16 +65,28 @@ export function RagModelsSection({ value, onSave }: RagModelsSectionProps) {
     setEmbDimensions(value.embedding.dimensions ? String(value.embedding.dimensions) : "")
     setEmbApiKeyRef(value.embedding.apiKeyRef)
     setEmbApiKey(value.embedding.apiKey)
+    setEmbReuseProfile(value.embedding.reuseProviderProfile || "")
     setRrEnabled(value.reranker.enabled)
     setRrProvider(value.reranker.provider || "jina")
     setRrModel(value.reranker.model)
     setRrBaseUrl(value.reranker.baseUrl)
     setRrApiKeyRef(value.reranker.apiKeyRef)
     setRrApiKey(value.reranker.apiKey)
+    setWikiCompilerModel(value.wikiCompilerModel || "")
     setErrorMsg(null)
   }, [value])
 
   const embeddingConfigured = embModel.trim().length > 0
+  const effectiveReuseProfile = resolveEmbeddingReuseProfile({
+    initialProvider: value.embedding.provider || "openai",
+    initialBaseUrl: value.embedding.baseUrl || "",
+    currentReuseProfile: embReuseProfile,
+    provider: embProvider,
+    model: embModel,
+    baseUrl: embBaseUrl,
+    apiKeyRef: embApiKeyRef,
+    apiKey: embApiKey,
+  })
 
   const handleSave = async () => {
     setSaving(true)
@@ -84,6 +101,7 @@ export function RagModelsSection({ value, onSave }: RagModelsSectionProps) {
           apiKeyRef: embApiKeyRef.trim(),
           apiKey: embApiKey.trim(),
           dimensions: parsedDim && parsedDim > 0 ? parsedDim : null,
+          reuseProviderProfile: effectiveReuseProfile,
         },
         reranker: {
           enabled: rrEnabled,
@@ -93,6 +111,7 @@ export function RagModelsSection({ value, onSave }: RagModelsSectionProps) {
           apiKeyRef: rrApiKeyRef.trim(),
           apiKey: rrApiKey.trim(),
         },
+        wikiCompilerModel: wikiCompilerModel.trim(),
       })
       setSavedFlash(true)
       window.setTimeout(() => setSavedFlash(false), 1800)
@@ -166,9 +185,33 @@ export function RagModelsSection({ value, onSave }: RagModelsSectionProps) {
       <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
         {/* Embedding Model Card */}
         <div className="space-y-3 rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-4">
-          <div className="flex items-center gap-2 text-[12.5px] font-semibold text-[var(--ai4j-text-primary)]">
-            <Sparkles className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />
-            <span>{t("ragModels.embeddingTitle")}</span>
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[12.5px] font-semibold text-[var(--ai4j-text-primary)]">
+            <span className="inline-flex items-center gap-2">
+              <Sparkles className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />
+              <span>{t("ragModels.embeddingTitle")}</span>
+            </span>
+            {effectiveReuseProfile && (
+              <span
+                data-testid="rag-reuse-profile-pill"
+                className="inline-flex items-center gap-1 rounded-full bg-[var(--ai4j-accent-soft)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--ai4j-accent)]"
+              >
+                <span>
+                  {t("knowledgeV3.upgrade.reuseProfileBadge", {
+                    profile: effectiveReuseProfile,
+                  })}
+                </span>
+                <button
+                  type="button"
+                  data-testid="rag-reuse-profile-detach-btn"
+                  onClick={() => setEmbReuseProfile("")}
+                  title={t("knowledgeV3.upgrade.detachReuseProfileBtn")}
+                  className="inline-flex items-center gap-0.5 rounded-full px-1 py-0.5 text-[10px] hover:bg-[var(--ai4j-surface-0)] cursor-pointer"
+                >
+                  <X className="h-2.5 w-2.5" />
+                  <span>{t("knowledgeV3.upgrade.detachReuseProfileBtn")}</span>
+                </button>
+              </span>
+            )}
           </div>
 
           <div className="grid grid-cols-2 gap-2.5">
@@ -351,6 +394,25 @@ export function RagModelsSection({ value, onSave }: RagModelsSectionProps) {
             </div>
           </div>
         </div>
+      </div>
+
+      {/* Optional Dedicated Wiki Compiler Model (V3) */}
+      <div className="mt-4 rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-4 space-y-2">
+        <label className="block text-[12px] font-semibold text-[var(--ai4j-text-primary)]">
+          {t("knowledgeV3.upgrade.wikiCompilerModelLabel")}
+        </label>
+        <Input
+          value={wikiCompilerModel}
+          onChange={(e) => setWikiCompilerModel(e.target.value)}
+          onKeyDown={handleInputKeyDown}
+          {...ime.compositionProps}
+          data-testid="rag-wiki-compiler-model-input"
+          placeholder={t("knowledgeV3.upgrade.wikiCompilerModelPlaceholder")}
+          className="h-8 font-mono text-[12px]"
+        />
+        <p className="text-[11px] text-[var(--ai4j-text-muted)]">
+          {t("knowledgeV3.upgrade.wikiCompilerModelHint")}
+        </p>
       </div>
 
       {errorMsg && (

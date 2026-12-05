@@ -185,7 +185,9 @@ import { useAppZoom } from "@/hooks/useAppZoom"
 import { useKnowledgeState } from "@/hooks/useKnowledgeState"
 import { KnowledgeMentionPopup } from "@/components/workbench/KnowledgeMentionPopup"
 import { RagModelsSection } from "@/components/settings/RagModelsSection"
-import { extractRagModelsSettings, filterDatasetsByHashQuery, matchHashKnowledgeTrigger } from "@/lib/knowledgeUtils"
+import { KnowledgeComposerDropDialog } from "@/components/workbench/KnowledgeComposerDropDialog"
+import { extractRagModelsSettings, fileToBase64, filterDatasetsByHashQuery, matchHashKnowledgeTrigger } from "@/lib/knowledgeUtils"
+import { analyzeDroppedKnowledgeFiles, hasKnowledgeDocumentFiles } from "@/lib/knowledgeV3Utils"
 import { resolveActiveMinimapTurnId } from "@/lib/minimapNav"
 import type { DatasetView, KnowledgeCitationsEventPayload } from "@/types/knowledge"
 import { buildGuiModeChangePatch } from "@/lib/themeEngine"
@@ -610,6 +612,7 @@ export default function App() {
   const [textBeforeCaret, setTextBeforeCaret] = useState("")
   const [inlineTokens, setInlineTokens] = useState<InlineTokenData[]>([])
   const [isDragOverComposer, setIsDragOverComposer] = useState(false)
+  const [pendingComposerDropFiles, setPendingComposerDropFiles] = useState<File[] | null>(null)
   const composerDragDepthRef = useRef(0)
   const [switchingWorkspacePath, setSwitchingWorkspacePath] = useState<string | null>(null)
   const [harnessLoading, setHarnessLoading] = useState(false)
@@ -3035,6 +3038,16 @@ export default function App() {
     [client, connected],
   )
 
+  const handleRefreshSettings = useCallback(async () => {
+    if (!connected) return
+    try {
+      const latest = await client.getSettings()
+      setSettings(latest)
+    } catch {
+      // keep existing settings snapshot if daemon is momentarily unreachable
+    }
+  }, [client, connected])
+
   const handleToggleTheme = useCallback(() => {
     const next = theme === "light" ? "dark" : "light"
     const guiPatch = buildGuiModeChangePatch(appearance, next, next === "dark")
@@ -4182,7 +4195,12 @@ export default function App() {
         composerDragDepthRef.current = 0
         setIsDragOverComposer(false)
         if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
-          void handleFilePick(e.dataTransfer.files)
+          const dropped = Array.from(e.dataTransfer.files)
+          if (connected && hasKnowledgeDocumentFiles(dropped)) {
+            setPendingComposerDropFiles(dropped)
+          } else {
+            void handleFilePick(dropped)
+          }
         }
       }}
       className={cn(
@@ -4834,6 +4852,7 @@ export default function App() {
           <KnowledgeView
             kbClient={knowledge.kbClient}
             kbV2Client={knowledge.kbV2Client}
+            kbV3Client={knowledge.kbV3Client}
             activeSessionId={activeSessionId}
             datasets={knowledge.datasets}
             mountedDatasetIds={knowledge.sessionMount.mountedDatasetIds}
@@ -4841,7 +4860,18 @@ export default function App() {
             initialDatasetId={knowledgeFocus?.datasetId}
             initialDocumentId={knowledgeFocus?.documentId}
             onRefreshDatasets={knowledge.refreshDatasets}
+            onRefreshSettings={handleRefreshSettings}
             onToggleMountDataset={knowledge.toggleDatasetMount}
+            onOpenRagModelsSettings={() => {
+              void handleRefreshSettings()
+              setNavPage("models")
+            }}
+            onAskInChat={(dsId, question) => {
+              if (dsId) void knowledge.ensureDatasetMounted(dsId)
+              setNavPage("workbench")
+              setWorkbenchTab("chat")
+              setComposerText(question, "end")
+            }}
             onToast={showToast}
             onZoomImage={(img) => setLightboxImage(img)}
           />
@@ -5457,6 +5487,41 @@ export default function App() {
           setTeamDisableConfirmOpen(false)
           void commitTeamCollaboration(false)
         }}
+      />
+
+      <KnowledgeComposerDropDialog
+        files={pendingComposerDropFiles}
+        datasets={knowledge.datasets}
+        mountedDatasetIds={knowledge.sessionMount.mountedDatasetIds}
+        onAttachChatOnly={(dropped) => void handleFilePick(dropped)}
+        onSaveToKnowledgeBase={async (dropped, targetDatasetId) => {
+          let dsId = targetDatasetId
+          let dsName = knowledge.datasets.find((d) => d.id === targetDatasetId)?.name || ""
+          if (!dsId) {
+            const analysis = analyzeDroppedKnowledgeFiles(dropped.map((f) => ({ name: f.name })), "Chat Knowledge")
+            const created = await knowledge.kbClient.createDataset({
+              name: analysis.suggestedDatasetName,
+              scope: "PERSONAL",
+              sourceType: "UPLOAD",
+              preset: analysis.recommendedPreset,
+            })
+            dsId = created.id
+            dsName = created.name
+          }
+          for (const file of dropped) {
+            const base64 = await fileToBase64(file)
+            await knowledge.kbClient.uploadDocument(dsId, {
+              fileName: file.name,
+              title: file.name,
+              contentBase64: base64,
+              mimeType: file.type || undefined,
+            })
+          }
+          await knowledge.refreshDatasets()
+          await knowledge.ensureDatasetMounted(dsId)
+          showToast(t("knowledgeV3.composerDrop.savedToast", { name: dsName, count: dropped.length }))
+        }}
+        onClose={() => setPendingComposerDropFiles(null)}
       />
 
       {distillModalOpen && (

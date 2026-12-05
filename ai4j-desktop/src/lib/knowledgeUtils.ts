@@ -361,6 +361,8 @@ export function extractRagModelsSettings(
       apiKeyRef: typeof emb.apiKeyRef === "string" ? emb.apiKeyRef : "",
       apiKey: typeof emb.apiKey === "string" ? emb.apiKey : "",
       dimensions: dim,
+      reuseProviderProfile:
+        typeof emb.reuseProviderProfile === "string" ? emb.reuseProviderProfile : "",
     },
     reranker: {
       enabled: Boolean(rr.enabled),
@@ -370,6 +372,7 @@ export function extractRagModelsSettings(
       apiKeyRef: typeof rr.apiKeyRef === "string" ? rr.apiKeyRef : "",
       apiKey: typeof rr.apiKey === "string" ? rr.apiKey : "",
     },
+    wikiCompilerModel: typeof raw?.wikiCompilerModel === "string" ? raw.wikiCompilerModel : "",
   }
 }
 

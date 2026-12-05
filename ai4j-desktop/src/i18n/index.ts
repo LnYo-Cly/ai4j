@@ -6,6 +6,8 @@ import { chatAiEn, chatAiZh } from "./locales/viewsChatAi"
 import { viewsKnowledgeEn } from "./locales/viewsKnowledgeEn"
 import { viewsKnowledgeV2En } from "./locales/viewsKnowledgeV2En"
 import { viewsKnowledgeV2Zh } from "./locales/viewsKnowledgeV2Zh"
+import { viewsKnowledgeV3En } from "./locales/viewsKnowledgeV3En"
+import { viewsKnowledgeV3Zh } from "./locales/viewsKnowledgeV3Zh"
 import { viewsKnowledgeZh } from "./locales/viewsKnowledgeZh"
 import { zhCN } from "./locales/zh-CN"
 import { meshEn, meshZh } from "./meshLocales"
@@ -31,10 +33,26 @@ const initialLocale = typeof window !== "undefined" ? detectInitialLocale() : "z
 void i18n.use(initReactI18next).init({
   resources: {
     "zh-CN": {
-      translation: { ...zhCN, ...chatAiZh, ...appearanceZh, ...viewsKnowledgeZh, ...viewsKnowledgeV2Zh, ...meshZh },
+      translation: {
+        ...zhCN,
+        ...chatAiZh,
+        ...appearanceZh,
+        ...viewsKnowledgeZh,
+        ...viewsKnowledgeV2Zh,
+        ...viewsKnowledgeV3Zh,
+        ...meshZh,
+      },
     },
     en: {
-      translation: { ...en, ...chatAiEn, ...appearanceEn, ...viewsKnowledgeEn, ...viewsKnowledgeV2En, ...meshEn },
+      translation: {
+        ...en,
+        ...chatAiEn,
+        ...appearanceEn,
+        ...viewsKnowledgeEn,
+        ...viewsKnowledgeV2En,
+        ...viewsKnowledgeV3En,
+        ...meshEn,
+      },
     },
   },
   lng: initialLocale,
