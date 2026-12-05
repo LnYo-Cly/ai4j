@@ -7160,6 +7160,9 @@ public class TuiBridgeService implements Closeable {
     }
 
     private Map<String, Object> handleHarnessRequest(String method, ObjectNode params) {
+        if (method.startsWith("harness.decisions.")) {
+            return HarnessDecisionsRoutes.handleRpc(method, params, harnessControlPlane.getDecisionsRuntime());
+        }
         if ("harness.overview".equals(method)) {
             String actorId = params == null ? null : trimToNull(CliJson.getString(params, "actorId"));
             return buildEnrichedHarnessOverview(actorId);
