@@ -1,6 +1,8 @@
 package io.github.lnyocly.ai4j.harness;
 
 import io.github.lnyocly.ai4j.agent.session.AgentSessionSnapshot;
+import io.github.lnyocly.ai4j.harness.decisions.DecisionsProviderRecord;
+import io.github.lnyocly.ai4j.harness.decisions.DecisionsSettingsRecord;
 import io.github.lnyocly.ai4j.harness.fleet.FleetNodeRecord;
 import io.github.lnyocly.ai4j.harness.fleet.OrphanHandoffExport;
 
@@ -1460,6 +1462,20 @@ public final class HarnessProjectionEngine {
                         Math.max(r.getPromotedAtEpochMs(), r.getRevokedAtEpochMs()), r));
             }
         }
+        for (DecisionsProviderRecord r : state.getDecisionsProviders().values()) {
+            if (r != null && r.getProviderId() != null) {
+                putEntity(result, toEntityRecord(hid, HarnessEntityIndex.TYPE_DECISIONS_PROVIDER, r.getProviderId(), 1L,
+                        r.isEnabled() ? "ENABLED" : "DISABLED",
+                        Math.max(r.getCreatedAtEpochMs(), r.getUpdatedAtEpochMs()), r));
+            }
+        }
+        if (state.getDecisionsSettings() != null) {
+            DecisionsSettingsRecord settings = state.getDecisionsSettings();
+            String mode = settings.getProposalGatePolicy() == null || settings.getProposalGatePolicy().getMode() == null
+                    ? "OFF" : settings.getProposalGatePolicy().getMode().name();
+            putEntity(result, toEntityRecord(hid, HarnessEntityIndex.TYPE_DECISIONS_SETTINGS,
+                    DecisionsSettingsRecord.SINGLETON_ENTITY_ID, 1L, mode, settings.getUpdatedAtEpochMs(), settings));
+        }
         for (Map.Entry<String, AgentSessionSnapshot> entry : state.getSessions().entrySet()) {
             if (entry.getKey() != null && entry.getValue() != null) {
                 long updatedAt = entry.getValue().getMetadata() == null
@@ -1727,6 +1743,20 @@ public final class HarnessProjectionEngine {
                     state.getLearnedRules().put(id, r);
                     return true;
                 }
+            } else if (HarnessEntityIndex.TYPE_DECISIONS_PROVIDER.equals(type)) {
+                DecisionsProviderRecord r = HarnessJson.fromJson(json, DecisionsProviderRecord.class);
+                if (r != null) {
+                    if (r.getProviderId() == null) r.setProviderId(id);
+                    state.getDecisionsProviders().put(id, r);
+                    return true;
+                }
+            } else if (HarnessEntityIndex.TYPE_DECISIONS_SETTINGS.equals(type)) {
+                DecisionsSettingsRecord r = HarnessJson.fromJson(json, DecisionsSettingsRecord.class);
+                if (r != null) {
+                    r.ensureDefaults();
+                    state.setDecisionsSettings(r);
+                    return true;
+                }
             } else if ("SESSION".equals(type)) {
                 AgentSessionSnapshot r = HarnessJson.fromJson(json, AgentSessionSnapshot.class);
                 if (r != null) {
@@ -1828,6 +1858,10 @@ public final class HarnessProjectionEngine {
         if (lower.startsWith("gate.")) return "GATE";
         if (lower.startsWith("tool.invocation")) return "TOOL_INVOCATION";
         if (lower.startsWith("rule.")) return "RULE";
+        if (lower.startsWith("decisions.provider.")) return HarnessEntityIndex.TYPE_DECISIONS_PROVIDER;
+        if (lower.startsWith("decisions.settings.")) return HarnessEntityIndex.TYPE_DECISIONS_SETTINGS;
+        if (lower.startsWith("decisions.point.") || "decision_point_evaluated".equals(lower)) return "DECISION_POINT";
+        if (lower.startsWith("decisions.gate.")) return "PROPOSAL_GATE";
         if (lower.startsWith("session.lease")) return "SESSION_LEASE";
         return "HARNESS";
     }
