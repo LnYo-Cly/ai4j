@@ -137,6 +137,7 @@ export function App(props: AppProps = {}) {
   const [pendingDeviceAuth, setPendingDeviceAuth] = createSignal<DeviceCodeStartResult | null>(null)
   const [meshStatus, setMeshStatus] = createSignal<TuiMeshStatus | null>(null)
   const [harnessOverview, setHarnessOverview] = createSignal<HarnessOverviewPayload | null>(null)
+  const [liveAgents, setLiveAgents] = createSignal<HarnessOverviewPayload["agents"] | null>(null)
   const activeCenterClient = createMemo(() => {
     if (props.centerClient) return props.centerClient
     const prof = centerProfile()
@@ -889,9 +890,9 @@ export function App(props: AppProps = {}) {
         )
         break
       }
-      case "harness.updated": { setHarnessOverview(d as unknown as HarnessOverviewPayload); break }
+      case "harness.updated": { const ov = d as unknown as HarnessOverviewPayload; setHarnessOverview(ov); if (ov?.agents) setLiveAgents(ov.agents); break }
       case "team.board.updated": { setTeamBoard(d as unknown as TeamBoardSnapshot); break }
-      case "agents.updated": { setHarnessOverview((prev) => prev ? { ...prev, agents: d as unknown as HarnessOverviewPayload["agents"] } : prev); break }
+      case "agents.updated": { const ag = d as unknown as HarnessOverviewPayload["agents"]; setLiveAgents(ag); setHarnessOverview((prev) => prev ? { ...prev, agents: ag } : prev); break }
       case "knowledge.citations": { kbCtrl.handleKnowledgeCitationsEvent(d); break }
       case "error": {
         flushPendingDeltas()
@@ -1415,7 +1416,7 @@ export function App(props: AppProps = {}) {
       return
     }
     if (tryDispatchDecisionsSlashCommand(raw, { client: activeDecisionsClient(), setLastNotice, showToast, onMutated: () => { void props.client?.getHarnessOverview?.().then(setHarnessOverview).catch(() => {}) } })) return
-    if (tryDispatchMultiAgentSlashCommand(raw, { transport: createDaemonMultiAgentTransport(() => ({ baseUrl: props.client?.daemonUrl, token: props.client?.daemonToken })), overview: harnessOverview(), onTeamBoardUpdated: setTeamBoard, onHarnessMutated: () => { void props.client?.getHarnessOverview?.().then(setHarnessOverview).catch(() => {}) }, showToast, setLastNotice })) return
+    if (tryDispatchMultiAgentSlashCommand(raw, { transport: createDaemonMultiAgentTransport(() => ({ baseUrl: props.client?.daemonUrl, token: props.client?.daemonToken })), overview: harnessOverview(), liveAgents: liveAgents(), onAgentsUpdated: setLiveAgents, onTeamBoardUpdated: setTeamBoard, onHarnessMutated: () => { void props.client?.getHarnessOverview?.().then(setHarnessOverview).catch(() => {}) }, showToast, setLastNotice })) return
     const centerCmd = parseCenterSlashCommand(raw)
     if (centerCmd) {
       const live = centerSnapshot()
@@ -2338,13 +2339,14 @@ export function App(props: AppProps = {}) {
       <HarnessModal
         open={harnessModalOpen()}
         theme={theme()}
-        overview={harnessOverview()}
+        overview={harnessOverview() ? (liveAgents() ? { ...harnessOverview()!, agents: liveAgents()! } : harnessOverview()) : (liveAgents() ? ({ agents: liveAgents()! } as HarnessOverviewPayload) : null)}
         workspaceLabel={workspaceName()}
         onRefresh={
           props.client?.getHarnessOverview
             ? async () => {
                 const ov = await props.client!.getHarnessOverview!()
                 setHarnessOverview(ov)
+                if (ov?.agents) setLiveAgents(ov.agents)
                 return ov
               }
             : undefined

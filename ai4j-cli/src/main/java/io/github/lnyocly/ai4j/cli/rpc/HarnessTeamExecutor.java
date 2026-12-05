@@ -34,8 +34,10 @@ import io.github.lnyocly.ai4j.harness.SquadRunRecord;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Supplier;
 
 /**
@@ -83,6 +85,35 @@ final class HarnessTeamExecutor {
     private HarnessTeamExecutor() {
     }
 
+    static List<String> deduplicateMembers(List<String> rawMembers) {
+        if (rawMembers == null || rawMembers.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<String> out = new ArrayList<String>();
+        Set<String> seenIds = new LinkedHashSet<String>();
+        for (String raw : rawMembers) {
+            String trimmed = safeTrim(raw);
+            if (trimmed == null) {
+                continue;
+            }
+            String resolvedId;
+            try {
+                resolvedId = AgentTeamMember.builder().id(trimmed).name(trimmed).build().resolveId();
+            } catch (IllegalArgumentException ex) {
+                continue;
+            }
+            if (seenIds.add(resolvedId)) {
+                out.add(trimmed);
+            }
+        }
+        return out;
+    }
+
+    static int countPlannedTasks(ObjectNode params, List<String> uniqueMembers) {
+        List<AgentTeamTask> explicit = parseExplicitTasks(params, uniqueMembers);
+        return Math.max(uniqueMembers == null ? 0 : uniqueMembers.size(), explicit.size());
+    }
+
     static ExecutionResult execute(final String objective,
                                    final String leaderId,
                                    final List<String> memberIds,
@@ -92,13 +123,14 @@ final class HarnessTeamExecutor {
                                    final HarnessCommandGateway gateway,
                                    final RuntimeInvoker invoker,
                                    final StepEmitter stepEmitter) throws Exception {
+        final List<String> uniqueMembers = deduplicateMembers(memberIds);
         final boolean parallel = params == null || !params.has("parallel") || params.path("parallel").asBoolean(true);
         final int maxConcurrency = params != null && params.has("maxConcurrency")
                 ? clamp(params.get("maxConcurrency").asInt(4), 1, 8)
-                : clamp(memberIds.size(), 1, 4);
+                : clamp(uniqueMembers.size(), 1, 4);
 
         final List<AgentTeamMember> teamMembers = new ArrayList<AgentTeamMember>();
-        for (final String memberId : memberIds) {
+        for (final String memberId : uniqueMembers) {
             Agent memberAgent = buildRuntimeAdapterAgent(memberId, leaderId, invoker);
             teamMembers.add(AgentTeamMember.builder()
                     .id(memberId)
@@ -108,7 +140,7 @@ final class HarnessTeamExecutor {
                     .build());
         }
 
-        final List<AgentTeamTask> explicitTasks = parseExplicitTasks(params, memberIds);
+        final List<AgentTeamTask> explicitTasks = parseExplicitTasks(params, uniqueMembers);
         AgentTeamPlanner planner = new AgentTeamPlanner() {
             @Override
             public AgentTeamPlan plan(String obj, List<AgentTeamMember> members, AgentTeamOptions options) {
@@ -195,11 +227,15 @@ final class HarnessTeamExecutor {
                 String summary = result.isSuccess() ? result.getOutput() : ("ERROR: " + result.getError());
                 if (gateway != null && squadRun != null) {
                     synchronized (gateway) {
-                        gateway.recordSquadLeaderTurn(squadRun.getSquadRunId(),
-                                "ASK_MEMBER", mName,
-                                "Collected perspective from " + mName,
-                                clip(summary, 600),
-                                HarnessActor.agent(leaderId));
+                        try {
+                            gateway.recordSquadLeaderTurn(squadRun.getSquadRunId(),
+                                    "ASK_MEMBER", mName,
+                                    "Collected perspective from " + mName,
+                                    clip(summary, 600),
+                                    HarnessActor.agent(leaderId));
+                        } catch (RuntimeException ignored) {
+                            // Explicit tight leaderTurnBudget should not block terminal step emission.
+                        }
                     }
                 }
                 if (stepEmitter != null) {

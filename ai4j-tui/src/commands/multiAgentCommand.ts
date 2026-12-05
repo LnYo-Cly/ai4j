@@ -20,6 +20,7 @@ export type MultiAgentSlashCommand =
 export interface MultiAgentTransport {
   getTeamBoard(): Promise<TeamBoardSnapshot>
   setTeamEnabled(enabled: boolean): Promise<TeamBoardSnapshot>
+  getAgentsSnapshot(): Promise<HarnessOverviewPayload["agents"]>
   getInboundA2aStatus(): Promise<HarnessInboundA2aStatus>
   startInboundA2aServer(input: { port?: number; name?: string; token?: string; apiKey?: string; authMode?: string }): Promise<HarnessInboundA2aStatus>
   stopInboundA2aServer(): Promise<HarnessInboundA2aStatus>
@@ -32,6 +33,8 @@ export interface MultiAgentTransport {
 export interface MultiAgentDispatchDeps {
   transport: MultiAgentTransport | null
   overview?: HarnessOverviewPayload | null
+  liveAgents?: HarnessOverviewPayload["agents"] | null
+  onAgentsUpdated?: (agents: HarnessOverviewPayload["agents"]) => void
   onTeamBoardUpdated?: (board: TeamBoardSnapshot) => void
   onHarnessMutated?: () => void
   showToast: (msg: string, level?: "info" | "success" | "error", durationMs?: number) => void
@@ -128,8 +131,13 @@ export function formatTeamBoardSummary(board: TeamBoardSnapshot): string {
   return lines.join("\n")
 }
 
-export function formatAgentsSummary(overview?: HarnessOverviewPayload | null): string {
-  const agents = overview?.agents
+export function formatAgentsSummary(
+  input?: HarnessOverviewPayload | HarnessOverviewPayload["agents"] | null,
+): string {
+  const agents =
+    input && typeof input === "object" && "subagentTotal" in input
+      ? (input as HarnessOverviewPayload["agents"])
+      : (input as HarnessOverviewPayload | null | undefined)?.agents
   if (!agents) return "No SubAgent/Team/Worker activity recorded yet."
   const lines = [
     `Agents · Sub:${agents.subagentTotal} (${agents.subagentRunning ?? 0} running) · Team:${agents.teamTotal} (${agents.teamRunning ?? 0} running) · Worker:${agents.workerTotal} (${agents.workerRunning ?? 0} running)`,
@@ -174,12 +182,29 @@ export async function executeMultiAgentSlashCommand(
   deps: {
     transport: MultiAgentTransport | null
     overview?: HarnessOverviewPayload | null
+    liveAgents?: HarnessOverviewPayload["agents"] | null
+    onAgentsUpdated?: (agents: HarnessOverviewPayload["agents"]) => void
     onTeamBoardUpdated?: (board: TeamBoardSnapshot) => void
     onHarnessMutated?: () => void
   },
 ): Promise<{ text: string; level: "info" | "success" | "error" }> {
   if (cmd.kind === "agents") {
-    return { text: formatAgentsSummary(deps.overview), level: "info" }
+    const cached = deps.liveAgents ?? deps.overview?.agents ?? null
+    if (deps.transport) {
+      try {
+        const fetched = await deps.transport.getAgentsSnapshot()
+        if (fetched) {
+          deps.onAgentsUpdated?.(fetched)
+          return { text: formatAgentsSummary(fetched), level: "info" }
+        }
+      } catch (err) {
+        if (cached) {
+          return { text: formatAgentsSummary(cached), level: "info" }
+        }
+        return { text: `Command failed: ${err instanceof Error ? err.message : String(err)}`, level: "error" }
+      }
+    }
+    return { text: formatAgentsSummary(cached), level: "info" }
   }
   if (cmd.kind === "team" && cmd.action === "usage") {
     return { text: `Usage: /team [status|board|on|off] (got: ${cmd.rawArg})`, level: "error" }
@@ -298,6 +323,7 @@ export function createDaemonMultiAgentTransport(
   return {
     getTeamBoard: () => req<TeamBoardSnapshot>("GET", "/team/board"),
     setTeamEnabled: (enabled) => req<TeamBoardSnapshot>("POST", "/team/enabled", { enabled }),
+    getAgentsSnapshot: () => req<HarnessOverviewPayload["agents"]>("GET", "/harness/agents"),
     getInboundA2aStatus: () => req<HarnessInboundA2aStatus>("GET", "/a2a/server/status"),
     startInboundA2aServer: (input) => req<HarnessInboundA2aStatus>("POST", "/a2a/server/start", input),
     stopInboundA2aServer: () => req<HarnessInboundA2aStatus>("POST", "/a2a/server/stop", {}),

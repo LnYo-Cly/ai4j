@@ -44,6 +44,7 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 public class A2aRuntimeBridgeAndInboundServerTest {
 
@@ -176,6 +177,7 @@ public class A2aRuntimeBridgeAndInboundServerTest {
             assertFalse("Secret must never be exposed in status", started.containsKey("apiKey"));
             String baseUrl = String.valueOf(started.get("baseUrl"));
             assertNotNull(baseUrl);
+            assertTrue("Expected default loopback 127.0.0.1 bind, got " + baseUrl, baseUrl.startsWith("http://127.0.0.1:"));
             assertTrue(String.valueOf(started.get("agentCardUrl")).endsWith("/.well-known/agent-card.json"));
 
             // Real A2A 1.0 client round-trip (discover + blocking + streaming)
@@ -226,6 +228,185 @@ public class A2aRuntimeBridgeAndInboundServerTest {
         } finally {
             manager.close();
         }
+    }
+
+    @Test
+    public void inboundA2aServerBindsLoopbackByDefaultAndFailsClosedOnMissingAuthSecret() throws Exception {
+        InboundA2aServerManager manager = new InboundA2aServerManager(
+                Paths.get("demo-workspace"),
+                new InboundA2aServerManager.InboundPromptExecutor() {
+                    @Override
+                    public String execute(String input, AgentListener listener) {
+                        return "ok:" + input;
+                    }
+                },
+                null
+        );
+        try {
+            // Default start binds loopback 127.0.0.1 (never 0.0.0.0)
+            Map<String, Object> started = manager.start(CliJson.newObject());
+            assertEquals("127.0.0.1", started.get("host"));
+            assertTrue(String.valueOf(started.get("baseUrl")).startsWith("http://127.0.0.1:"));
+            assertNotNull(manager.getBoundAddress());
+            assertTrue("Socket must bind loopback address", manager.getBoundAddress().getAddress().isLoopbackAddress());
+            manager.stop();
+
+            // Fail closed on explicit authMode=bearer with blank/missing token
+            ObjectNode missingBearer = CliJson.newObject();
+            missingBearer.put("authMode", "bearer");
+            missingBearer.put("token", "   ");
+            try {
+                manager.start(missingBearer);
+                fail("Expected IllegalArgumentException for bearer authMode without secret");
+            } catch (IllegalArgumentException expected) {
+                assertTrue(expected.getMessage().contains("bearer"));
+            }
+            assertEquals(Boolean.FALSE, manager.status().get("running"));
+
+            // Fail closed on explicit authMode=api-key without apiKey
+            ObjectNode missingApiKey = CliJson.newObject();
+            missingApiKey.put("authMode", "api-key");
+            try {
+                manager.start(missingApiKey);
+                fail("Expected IllegalArgumentException for api-key authMode without secret");
+            } catch (IllegalArgumentException expected) {
+                assertTrue(expected.getMessage().contains("api-key"));
+            }
+            assertEquals(Boolean.FALSE, manager.status().get("running"));
+
+            // CLI `a2a serve --auth-mode bearer` without --token fails closed with exit code 1
+            A2aCommand cmd = new A2aCommand(null, Collections.<String, String>emptyMap(), new Properties(), Paths.get("."));
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            ByteArrayOutputStream err = new ByteArrayOutputStream();
+            int exit = cmd.run(
+                    Arrays.asList("serve", "--auth-mode", "bearer"),
+                    new StreamsTerminalIO(new ByteArrayInputStream(new byte[0]), out, err)
+            );
+            assertEquals(1, exit);
+            assertTrue(new String(err.toByteArray(), StandardCharsets.UTF_8).contains("bearer"));
+        } finally {
+            manager.close();
+        }
+    }
+
+    @Test
+    public void outboundBridgePropagatesTaskFailureAndAuthErrorWithoutReexecuting() throws Exception {
+        final AtomicInteger invocations = new AtomicInteger(0);
+        Agent failingAgent = buildFailingAgent(invocations, "upstream boom");
+        try (A2AServer server = new A2AServer(failingAgent, "127.0.0.1", 0, "FailingPeer", "Always fails", "valid-secret")) {
+            server.withBearerAuthentication(server.getBaseUrl());
+            assertTrue(server.getAddress().getAddress().isLoopbackAddress());
+
+            Map<String, Object> runtime = new LinkedHashMap<String, Object>();
+            runtime.put("baseUrl", server.getBaseUrl());
+            runtime.put("token", "valid-secret");
+
+            // Streaming TaskState.FAILED must throw and execute backing agent exactly once
+            try {
+                A2aRuntimeBridge.invoke(runtime, "trigger-stream-fail", true, null);
+                fail("Expected IOException for failed streaming A2A 1.0 task");
+            } catch (IOException expected) {
+                assertTrue("Expected failure state in error, got: " + expected.getMessage(),
+                        expected.getMessage().contains("FAILED") || expected.getMessage().contains("upstream boom"));
+            }
+            assertEquals("Failed streaming A2A task must not retry via SendMessage/legacy", 1, invocations.get());
+
+            // Blocking SendMessage TaskState.FAILED must throw (never mask as success) and execute once
+            invocations.set(0);
+            try {
+                A2aRuntimeBridge.invoke(runtime, "trigger-blocking-fail", false, null);
+                fail("Expected IOException for failed blocking A2A 1.0 task");
+            } catch (IOException expected) {
+                assertTrue("Expected failure state in error, got: " + expected.getMessage(),
+                        expected.getMessage().contains("FAILED") || expected.getMessage().contains("upstream boom"));
+            }
+            assertEquals("Failed blocking A2A task must execute once", 1, invocations.get());
+
+            // HTTP 401 auth failure must propagate immediately without fallback retries
+            invocations.set(0);
+            Map<String, Object> badAuthRuntime = new LinkedHashMap<String, Object>();
+            badAuthRuntime.put("baseUrl", server.getBaseUrl());
+            badAuthRuntime.put("token", "wrong-secret");
+            try {
+                A2aRuntimeBridge.invoke(badAuthRuntime, "unauthorized-stream", true, null);
+                fail("Expected IOException for HTTP 401");
+            } catch (IOException expected) {
+                assertTrue("Expected HTTP 401 error, got: " + expected.getMessage(), expected.getMessage().contains("401"));
+            }
+            assertEquals(0, invocations.get());
+        }
+    }
+
+    @Test
+    public void outboundBridgeReplacesArtifactOnNonAppendStreamingUpdate() throws Exception {
+        final HttpServer mock = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        final int port = mock.getAddress().getPort();
+        final String baseUrl = "http://127.0.0.1:" + port;
+        mock.createContext("/.well-known/agent-card.json", new HttpHandler() {
+            @Override
+            public void handle(HttpExchange exchange) throws IOException {
+                byte[] body = ("{\"name\":\"StreamReplacePeer\",\"version\":\"1.0\","
+                        + "\"supportedInterfaces\":[{\"url\":\"" + baseUrl
+                        + "\",\"protocolBinding\":\"JSONRPC\",\"protocolVersion\":\"1.0\"}]}")
+                        .getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
+                exchange.sendResponseHeaders(200, body.length);
+                try (OutputStream out = exchange.getResponseBody()) {
+                    out.write(body);
+                }
+            }
+        });
+        mock.createContext("/", new HttpHandler() {
+            @Override
+            public void handle(HttpExchange exchange) throws IOException {
+                String sse = "data: {\"jsonrpc\":\"2.0\",\"id\":\"1\",\"result\":{\"artifactUpdate\":{\"append\":false,\"artifact\":{\"parts\":[{\"text\":\"draft-v1\"}]}}}}\n\n"
+                        + "data: {\"jsonrpc\":\"2.0\",\"id\":\"1\",\"result\":{\"artifactUpdate\":{\"append\":false,\"artifact\":{\"parts\":[{\"text\":\"final-v2\"}]}}}}\n\n"
+                        + "data: {\"jsonrpc\":\"2.0\",\"id\":\"1\",\"result\":{\"statusUpdate\":{\"status\":{\"state\":\"TASK_STATE_COMPLETED\"}}}}\n\n";
+                byte[] body = sse.getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", "text/event-stream; charset=UTF-8");
+                exchange.sendResponseHeaders(200, body.length);
+                try (OutputStream out = exchange.getResponseBody()) {
+                    out.write(body);
+                }
+            }
+        });
+        mock.start();
+        try {
+            Map<String, Object> runtime = new LinkedHashMap<String, Object>();
+            runtime.put("baseUrl", baseUrl);
+            String out = A2aRuntimeBridge.invoke(runtime, "produce-replacement", true, null);
+            assertEquals("final-v2", out);
+        } finally {
+            mock.stop(0);
+        }
+    }
+
+    private static Agent buildFailingAgent(final AtomicInteger invocations, final String message) {
+        AgentRuntime runtime = new AgentRuntime() {
+            @Override
+            public AgentResult run(AgentContext context, AgentRequest request) {
+                invocations.incrementAndGet();
+                throw new RuntimeException(message);
+            }
+
+            @Override
+            public void runStream(AgentContext context, AgentRequest request, AgentListener listener) {
+                invocations.incrementAndGet();
+                throw new RuntimeException(message);
+            }
+
+            @Override
+            public AgentResult runStreamResult(AgentContext context, AgentRequest request, AgentListener listener) {
+                invocations.incrementAndGet();
+                throw new RuntimeException(message);
+            }
+        };
+        return new Agent(runtime, AgentContext.builder().memory(new InMemoryAgentMemory()).build(), new Supplier<AgentMemory>() {
+            @Override
+            public AgentMemory get() {
+                return new InMemoryAgentMemory();
+            }
+        });
     }
 
     private static Agent buildTestAgent(final String prefix) {

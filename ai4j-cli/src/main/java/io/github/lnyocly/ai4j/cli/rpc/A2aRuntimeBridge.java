@@ -133,54 +133,98 @@ final class A2aRuntimeBridge {
             throw new IllegalArgumentException("A2A runtime requires a `baseUrl`");
         }
         A2AClient client = buildClient(runtime);
-        IOException standardFailure = null;
-
+        boolean streamEnabled = stream && !Boolean.FALSE.equals(runtime.get("stream"));
         boolean missingStandardEndpoint = false;
-        if (stream && !Boolean.FALSE.equals(runtime.get("stream"))) {
+
+        if (streamEnabled) {
             try {
-                String streamed = invokeStandardStreaming(client, baseUrl, promptText, stepRecorder);
-                if (streamed != null && !streamed.isEmpty()) {
-                    return streamed;
-                }
+                return invokeStandardStreaming(client, baseUrl, promptText, stepRecorder);
             } catch (IOException ex) {
-                standardFailure = ex;
-                missingStandardEndpoint = ex.getMessage() != null
-                        && ex.getMessage().contains("does not advertise an A2A 1.0 JSON-RPC endpoint");
+                if (isMissingStandardEndpoint(ex)) {
+                    missingStandardEndpoint = true;
+                } else if (!isUnsupportedMethodOrCapability(ex)) {
+                    throw ex;
+                }
             }
         }
 
         if (!missingStandardEndpoint) {
             try {
-                String response = client.sendTask(baseUrl, promptText);
-                if (response != null && !response.isEmpty()) {
-                    if (stepRecorder != null) {
-                        stepRecorder.record("a2a", "completed", clip(response, 140));
-                    }
-                    return response;
-                }
+                return invokeStandardBlocking(client, baseUrl, promptText, stepRecorder);
             } catch (IOException ex) {
-                standardFailure = ex;
+                if (isMissingStandardEndpoint(ex) || isUnsupportedMethodOrCapability(ex)) {
+                    missingStandardEndpoint = true;
+                } else {
+                    throw ex;
+                }
             }
         }
 
-        // Legacy root JSON-RPC fallback (tasks/sendSubscribe -> tasks/send) for pre-1.0 peers
-        try {
-            return invokeLegacyRootJsonRpc(runtime, baseUrl, promptText, stream, stepRecorder);
-        } catch (IOException legacyEx) {
-            if (missingStandardEndpoint) {
-                try {
-                    String fallback = client.sendTask(baseUrl, promptText);
-                    if (fallback != null && !fallback.isEmpty()) {
-                        return fallback;
-                    }
-                } catch (IOException ignored) {
-                }
-            }
-            if (standardFailure != null) {
-                throw standardFailure;
-            }
-            throw legacyEx;
+        // Legacy pre-1.0 fallback (only when peer lacks A2A 1.0 JSON-RPC support)
+        return invokeLegacyRootJsonRpc(runtime, baseUrl, promptText, streamEnabled, stepRecorder);
+    }
+
+    private static String invokeStandardBlocking(A2AClient client,
+                                                 String baseUrl,
+                                                 String promptText,
+                                                 StepRecorder stepRecorder) throws IOException {
+        ObjectNode result = client.sendTaskResponse(baseUrl, promptText, false);
+        String response = extractStandardResultOrThrow(result);
+        if (stepRecorder != null && response != null && !response.isEmpty()) {
+            stepRecorder.record("a2a", "completed", clip(response, 140));
         }
+        return response;
+    }
+
+    private static String extractStandardResultOrThrow(ObjectNode result) throws IOException {
+        if (result == null) {
+            return "";
+        }
+        ObjectNode task = A2AJson.objectField(result, "task");
+        if (task != null) {
+            throwIfTaskFailed(task);
+            return extractTaskNodeText(task);
+        }
+        ObjectNode msg = A2AJson.objectField(result, "message");
+        if (msg != null) {
+            return extractPartsText(A2AJson.arrayField(msg, "parts"));
+        }
+        throwIfTaskFailed(result);
+        return extractTaskNodeText(result);
+    }
+
+    private static void throwIfTaskFailed(ObjectNode taskLike) throws IOException {
+        ObjectNode status = A2AJson.objectField(taskLike, "status");
+        if (status == null) {
+            return;
+        }
+        TaskState state = TaskState.fromValue(A2AJson.text(status, "state"));
+        if (state != null && state.isFailure()) {
+            String detail = extractStatusMessage(status);
+            throw new IOException("A2A task " + state.getValue()
+                    + (detail == null || detail.isEmpty() ? "" : (": " + detail)));
+        }
+    }
+
+    private static boolean isMissingStandardEndpoint(IOException ex) {
+        String msg = ex == null ? null : ex.getMessage();
+        return msg != null && msg.contains("does not advertise an A2A 1.0 JSON-RPC endpoint");
+    }
+
+    private static boolean isUnsupportedMethodOrCapability(IOException ex) {
+        if (isMissingStandardEndpoint(ex)) {
+            return true;
+        }
+        String msg = ex == null ? null : ex.getMessage();
+        if (msg == null) {
+            return false;
+        }
+        String lower = msg.toLowerCase(Locale.ROOT);
+        return msg.contains("-32601")
+                || lower.contains("method not found")
+                || msg.contains("HTTP 404")
+                || msg.contains("HTTP 405")
+                || msg.contains("HTTP 501");
     }
 
     private static String invokeStandardStreaming(A2AClient client,
@@ -224,9 +268,9 @@ final class A2aRuntimeBridge {
                         boolean append = A2AJson.booleanValue(artifactUpdate, "append");
                         if (append) {
                             artifactText.append(text);
-                        } else if (artifactText.length() == 0) {
-                            artifactText.append(text);
                         } else {
+                            artifactText.setLength(0);
+                            artifactText.append(text);
                             lastSnapshot[0] = text;
                         }
                         long now = System.currentTimeMillis();
@@ -240,9 +284,17 @@ final class A2aRuntimeBridge {
 
                 ObjectNode task = A2AJson.objectField(event, "task");
                 if (task != null) {
-                    String taskText = extractTaskNodeText(task);
-                    if (!taskText.isEmpty()) {
-                        lastSnapshot[0] = taskText;
+                    ObjectNode taskStatus = A2AJson.objectField(task, "status");
+                    TaskState taskState = taskStatus == null ? null : TaskState.fromValue(A2AJson.text(taskStatus, "state"));
+                    if (taskState != null && taskState.isFailure()) {
+                        String detail = extractStatusMessage(taskStatus);
+                        terminalFailure[0] = "A2A task " + taskState.getValue()
+                                + (detail == null || detail.isEmpty() ? "" : (": " + detail));
+                    } else {
+                        String taskText = extractTaskNodeText(task);
+                        if (!taskText.isEmpty()) {
+                            lastSnapshot[0] = taskText;
+                        }
                     }
                 }
 
@@ -288,7 +340,7 @@ final class A2aRuntimeBridge {
 
         if (stream && !Boolean.FALSE.equals(runtime.get("stream"))) {
             String streamed = tryLegacySse(baseUrl, token, apiKey, taskId, params, stepRecorder);
-            if (streamed != null && !streamed.isEmpty()) {
+            if (streamed != null) {
                 return streamed;
             }
         }
@@ -299,7 +351,18 @@ final class A2aRuntimeBridge {
         rpc.put("method", "tasks/send");
         rpc.put("params", params);
 
-        String raw = postJson(baseUrl, token, apiKey, CliJson.toJson(rpc));
+        String bodyJson = CliJson.toJson(rpc);
+        String raw;
+        try {
+            raw = postJson(baseUrl, token, apiKey, bodyJson);
+        } catch (IOException ex) {
+            if (isUnsupportedMethodOrCapability(ex) && !baseUrl.endsWith("/tasks/send")) {
+                String trimmedBase = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
+                raw = postJson(trimmedBase + "/tasks/send", token, apiKey, bodyJson);
+            } else {
+                throw ex;
+            }
+        }
         return extractLegacyResponseText(raw);
     }
 
@@ -308,7 +371,7 @@ final class A2aRuntimeBridge {
                                        String apiKey,
                                        String taskId,
                                        Map<String, Object> params,
-                                       StepRecorder stepRecorder) {
+                                       StepRecorder stepRecorder) throws IOException {
         HttpURLConnection conn = null;
         try {
             Map<String, Object> rpc = new LinkedHashMap<String, Object>();
@@ -337,12 +400,16 @@ final class A2aRuntimeBridge {
             String contentType = conn.getContentType();
             boolean isSse = contentType != null && contentType.toLowerCase(Locale.ROOT).contains("text/event-stream");
             InputStream in = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
+            if (code >= 400) {
+                String errBody = readUtf8(in);
+                throw new IOException("HTTP " + code + " from " + baseUrl + ": " + clip(errBody, 300));
+            }
             if (in == null) {
                 return null;
             }
             if (!isSse) {
                 String body = readUtf8(in);
-                if (code >= 400 || body.contains("Method not found") || body.contains("-32601")) {
+                if (body.contains("Method not found") || body.contains("-32601")) {
                     return null;
                 }
                 return extractLegacyResponseText(body);
@@ -372,6 +439,18 @@ final class A2aRuntimeBridge {
                         throw new IOException("A2A SSE error: " + errText);
                     }
                     JsonNode result = ev.has("result") ? ev.get("result") : ev;
+                    String state = result.path("status").path("state").asText(null);
+                    if (state != null) {
+                        if (stepRecorder != null) {
+                            stepRecorder.record("a2a", "status:" + state, "A2A peer state: " + state);
+                        }
+                        TaskState parsedState = TaskState.fromValue(state);
+                        if (parsedState != null && parsedState.isFailure()) {
+                            String detail = extractLegacyChunkText(result);
+                            throw new IOException("A2A task " + parsedState.getValue()
+                                    + (detail == null || detail.isEmpty() ? "" : (": " + detail)));
+                        }
+                    }
                     String chunk = extractLegacyChunkText(result);
                     if (chunk != null && !chunk.isEmpty()) {
                         if (collected.length() > 0) {
@@ -382,18 +461,12 @@ final class A2aRuntimeBridge {
                             stepRecorder.record("a2a", "stream", clip(collected.toString(), 4000));
                         }
                     }
-                    String state = result.path("status").path("state").asText(null);
-                    if (state != null && stepRecorder != null) {
-                        stepRecorder.record("a2a", "status:" + state, "A2A peer state: " + state);
-                    }
                     if (result.path("final").asBoolean(false)) {
                         break;
                     }
                 }
             }
             return collected.length() == 0 ? null : collected.toString();
-        } catch (IOException ex) {
-            return null;
         } finally {
             if (conn != null) {
                 conn.disconnect();
@@ -572,6 +645,16 @@ final class A2aRuntimeBridge {
             throw new IOException("A2A RPC error: " + resp.get("error").toString());
         }
         JsonNode result = resp.path("result");
+        String stateStr = result.path("status").path("state").asText(null);
+        if (stateStr == null) {
+            stateStr = result.path("task").path("status").path("state").asText(null);
+        }
+        TaskState state = TaskState.fromValue(stateStr);
+        if (state != null && state.isFailure()) {
+            String detail = extractLegacyChunkText(result);
+            throw new IOException("A2A task " + state.getValue()
+                    + (detail == null || detail.isEmpty() ? "" : (": " + detail)));
+        }
         String text = extractLegacyChunkText(result);
         return text != null && !text.isEmpty() ? text : raw;
     }

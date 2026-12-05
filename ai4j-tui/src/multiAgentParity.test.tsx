@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test"
 import { testRender } from "@opentui/solid"
 import { App } from "./App.js"
 import {
+  createDaemonMultiAgentTransport,
   executeMultiAgentSlashCommand,
   parseMultiAgentSlashCommand,
   type MultiAgentTransport,
@@ -56,6 +57,19 @@ describe("OpenTUI multi-agent parity (/team, /a2a, /agents, live team.board.upda
       async setTeamEnabled(next) {
         enabled = next
         return this.getTeamBoard()
+      },
+      async getAgentsSnapshot() {
+        return {
+          subagentTotal: 2,
+          subagentRunning: 1,
+          teamTotal: 1,
+          teamRunning: 0,
+          workerTotal: 0,
+          workerRunning: 0,
+          activities: [
+            { id: "sub-7", category: "subagent", label: "live-api-scout", runtimeType: "a2a", status: "running" },
+          ],
+        }
       },
       async getInboundA2aStatus() {
         return {
@@ -138,6 +152,17 @@ describe("OpenTUI multi-agent parity (/team, /a2a, /agents, live team.board.upda
     const a2aStatus = await executeMultiAgentSlashCommand(parseMultiAgentSlashCommand("/a2a status")!, { transport })
     expect(a2aStatus.text).toContain("Inbound A2A 1.0 [RUNNING]")
     expect(a2aStatus.text).toContain("1 skills")
+
+    const syncedAgents: unknown[] = []
+    const agentsOut = await executeMultiAgentSlashCommand(parseMultiAgentSlashCommand("/agents")!, {
+      transport,
+      overview: null,
+      onAgentsUpdated: (ag) => syncedAgents.push(ag),
+    })
+    expect(agentsOut.level).toBe("info")
+    expect(agentsOut.text).toContain("Sub:2 (1 running)")
+    expect(agentsOut.text).toContain("live-api-scout")
+    expect(syncedAgents.length).toBe(1)
   })
 
   test("HarnessRuntimesTab renders Inbound A2A 1.0 status, A2A skills, and live SubAgent/Team activities", async () => {
@@ -254,6 +279,111 @@ describe("OpenTUI multi-agent parity (/team, /a2a, /agents, live team.board.upda
       expect(frame).toContain("Live Synced Team Task")
     } finally {
       session.renderer.destroy()
+    }
+  })
+
+  test("App retains agents.updated SSE before HarnessModal opens and /agents fetches GET /harness/agents on fresh session", async () => {
+    const listeners: Array<(ev: BackendEvent) => void> = []
+    let agentsRequests = 0
+    const server = Bun.serve({
+      port: 0,
+      fetch(req) {
+        const url = new URL(req.url)
+        if (url.pathname === "/harness/agents") {
+          agentsRequests++
+          return Response.json({
+            subagentTotal: 3,
+            subagentRunning: 1,
+            teamTotal: 2,
+            teamRunning: 0,
+            workerTotal: 1,
+            workerRunning: 0,
+            activities: [
+              { id: "sub_http", category: "subagent", label: "daemon-fetched-scout", runtimeType: "ai4j-sdk", status: "completed", durationMs: 215 },
+            ],
+          })
+        }
+        return new Response("Not Found", { status: 404 })
+      },
+    })
+
+    try {
+      // 1. Verify /agents fetches GET /harness/agents via daemon transport when overview is null
+      const transport = createDaemonMultiAgentTransport(() => ({ baseUrl: `http://127.0.0.1:${server.port}` }))
+      const fetchedRes = await executeMultiAgentSlashCommand(parseMultiAgentSlashCommand("/agents")!, {
+        transport,
+        overview: null,
+      })
+      expect(agentsRequests).toBe(1)
+      expect(fetchedRes.text).toContain("Sub:3 (1 running)")
+      expect(fetchedRes.text).toContain("daemon-fetched-scout")
+
+      // 2. Verify fresh App session (harnessOverview === null, HarnessModal never opened) retains agents.updated SSE
+      const mockClient = {
+        transportLabel: "mock-daemon",
+        async connect() {
+          return {
+            sessionId: "sess-fresh-agents",
+            workspace: "/tmp/demo",
+            workspaceName: "demo",
+            model: "gpt-4o",
+            provider: "openai",
+            protocol: "chat",
+            configured: true,
+            busy: false,
+            approvalMode: "safe",
+            mode: "standard",
+            turns: [],
+            modifiedFiles: [],
+            todos: [],
+          }
+        },
+        async disconnect() {},
+        onEvent(fn: (ev: BackendEvent) => void) {
+          listeners.push(fn)
+          return () => {}
+        },
+        async sendPrompt() {},
+        async abortTurn() {},
+        async respondApproval() {},
+        async respondQuestion() {},
+      } as unknown as Ai4jBackendClient
+
+      const session = await testRender(() => <App client={mockClient} />, { width: 130, height: 36 })
+      try {
+        await session.renderOnce()
+        await new Promise((r) => setTimeout(r, 40))
+        await session.renderOnce()
+
+        // Emit agents.updated BEFORE HarnessModal is ever opened (harnessOverview is still null)
+        for (const fn of listeners) {
+          fn({
+            event: "agents.updated",
+            data: {
+              subagentTotal: 2,
+              subagentRunning: 1,
+              teamTotal: 1,
+              teamRunning: 0,
+              workerTotal: 1,
+              workerRunning: 0,
+              activities: [
+                { id: "sub_99", category: "subagent", label: "fresh-sse-scout", runtimeType: "ai4j-sdk", status: "completed", durationMs: 310 },
+              ],
+            },
+          })
+        }
+        await session.renderOnce()
+
+        // Open HarnessModal via Ctrl+G (no getHarnessOverview on mockClient, so counts MUST come from retained agents.updated!)
+        session.mockInput.pressKey("g", { ctrl: true })
+        await session.renderOnce()
+        const modalFrame = session.captureCharFrame()
+        expect(modalFrame).toContain("Sub:2 Team:1 Wkr:1")
+      } finally {
+        session.renderer.destroy()
+      }
+    } finally {
+      server.stop(true)
     }
   })
 })

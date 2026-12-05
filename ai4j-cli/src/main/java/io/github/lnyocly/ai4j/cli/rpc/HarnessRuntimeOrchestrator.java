@@ -487,11 +487,15 @@ final class HarnessRuntimeOrchestrator {
         String objective = requiredStr(params, "objective");
         String leaderId = firstNonBlank(optStr(params, "leaderId"), "ceo-commander");
         String taskId = optStr(params, "taskId");
-        int budget = params.has("leaderTurnBudget") ? Math.max(1, params.get("leaderTurnBudget").asInt(3)) : 3;
-        List<String> members = stringList(params, "memberIds");
+        List<String> members = HarnessTeamExecutor.deduplicateMembers(stringList(params, "memberIds"));
         if (members.isEmpty()) {
             members = Arrays.asList("analyst-agent", "critic-agent");
         }
+        int plannedTurns = HarnessTeamExecutor.countPlannedTasks(params, members);
+        int defaultBudget = Math.max(3, plannedTurns + 1);
+        int budget = params.has("leaderTurnBudget")
+                ? Math.max(1, params.get("leaderTurnBudget").asInt(defaultBudget))
+                : defaultBudget;
         String runtimeId = firstNonBlank(optStr(params, "runtimeInstanceId"), "sdk-default");
         Map<String, Object> runtime = resolveRuntime(runtimeId);
         String runtimeType = String.valueOf(runtime.get("runtimeType"));

@@ -150,9 +150,11 @@ public final class A2aCommand {
     }
 
     private int runServe(List<String> args, TerminalIO terminal) throws Exception {
+        String host = "127.0.0.1";
         int port = 0;
         String name = null;
         String description = null;
+        String authMode = null;
         String token = null;
         String apiKey = null;
         boolean a2ui = true;
@@ -160,12 +162,16 @@ public final class A2aCommand {
 
         for (int i = 0; i < args.size(); i++) {
             String a = args.get(i);
-            if ("--port".equals(a) && i + 1 < args.size()) {
+            if ("--host".equals(a) && i + 1 < args.size()) {
+                host = args.get(++i);
+            } else if ("--port".equals(a) && i + 1 < args.size()) {
                 port = Integer.parseInt(args.get(++i));
             } else if ("--name".equals(a) && i + 1 < args.size()) {
                 name = args.get(++i);
             } else if ("--description".equals(a) && i + 1 < args.size()) {
                 description = args.get(++i);
+            } else if ("--auth-mode".equals(a) && i + 1 < args.size()) {
+                authMode = args.get(++i);
             } else if (("--token".equals(a) || "--bearer-token".equals(a)) && i + 1 < args.size()) {
                 token = args.get(++i);
             } else if ("--api-key".equals(a) && i + 1 < args.size()) {
@@ -175,6 +181,29 @@ public final class A2aCommand {
             } else {
                 codeArgs.add(a);
             }
+        }
+
+        String effectiveHost = host != null && !host.trim().isEmpty() ? host.trim() : "127.0.0.1";
+        String trimmedToken = token != null && !token.trim().isEmpty() ? token.trim() : null;
+        String trimmedApiKey = apiKey != null && !apiKey.trim().isEmpty() ? apiKey.trim() : null;
+        String effectiveAuth = authMode != null && !authMode.trim().isEmpty()
+                ? authMode.trim().toLowerCase(java.util.Locale.ROOT)
+                : (trimmedToken != null ? "bearer" : (trimmedApiKey != null ? "api-key" : "none"));
+        String secret;
+        if ("none".equals(effectiveAuth)) {
+            secret = null;
+        } else if ("bearer".equals(effectiveAuth)) {
+            secret = trimmedToken != null ? trimmedToken : trimmedApiKey;
+            if (secret == null) {
+                throw new IllegalArgumentException("--auth-mode bearer requires --token <secret>");
+            }
+        } else if ("api-key".equals(effectiveAuth)) {
+            secret = trimmedApiKey != null ? trimmedApiKey : trimmedToken;
+            if (secret == null) {
+                throw new IllegalArgumentException("--auth-mode api-key requires --api-key <key>");
+            }
+        } else {
+            throw new IllegalArgumentException("Unsupported --auth-mode: " + effectiveAuth + " (expected none, bearer, or api-key)");
         }
 
         CodeCommandOptions parsed = new CodeCommandOptionsParser().parse(codeArgs, env, properties, currentDirectory);
@@ -192,10 +221,9 @@ public final class A2aCommand {
 
         CodingCliAgentFactory.PreparedCodingAgent prepared = agentFactory.prepare(parsed);
         Agent adapter = wrapCodingAgent(prepared.getAgent(), effectiveName);
-        String secret = token != null && !token.trim().isEmpty() ? token.trim() : apiKey;
 
-        final A2AServer server = new A2AServer(adapter, port, effectiveName, effectiveDesc, secret);
-        if (token != null && !token.trim().isEmpty()) {
+        final A2AServer server = new A2AServer(adapter, effectiveHost, port, effectiveName, effectiveDesc, secret);
+        if (secret != null && "bearer".equals(effectiveAuth)) {
             server.withBearerAuthentication(server.getBaseUrl());
         }
         server.withCapabilities("coding", "workspace", "streaming");
@@ -290,6 +318,6 @@ public final class A2aCommand {
         terminal.println("Usage:");
         terminal.println("  ai4j-cli a2a discover <baseUrl> [--token <token>] [--api-key <key>]");
         terminal.println("  ai4j-cli a2a send <baseUrl> <message> [--stream] [--token <token>] [--api-key <key>]");
-        terminal.println("  ai4j-cli a2a serve [--port <p>] [--name <n>] [--token <t> | --api-key <k>] [--model <m>] [--workspace <dir>]");
+        terminal.println("  ai4j-cli a2a serve [--host 127.0.0.1] [--port <p>] [--name <n>] [--auth-mode <none|bearer|api-key>] [--token <t> | --api-key <k>] [--model <m>] [--workspace <dir>]");
     }
 }

@@ -18,6 +18,7 @@ import io.github.lnyocly.ai4j.agent.memory.AgentMemory;
 import io.github.lnyocly.ai4j.agent.memory.InMemoryAgentMemory;
 
 import java.io.IOException;
+import java.net.InetSocketAddress;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -49,7 +50,10 @@ final class InboundA2aServerManager implements AutoCloseable {
     private volatile long lastRequestAt;
     private volatile String lastError;
 
+    private static final String DEFAULT_BIND_HOST = "127.0.0.1";
+
     private A2AServer server;
+    private String host = DEFAULT_BIND_HOST;
     private String name;
     private String description;
     private String authMode = "none";
@@ -82,21 +86,38 @@ final class InboundA2aServerManager implements AutoCloseable {
         }
 
         String defaultName = defaultAgentName();
+        String requestedHost = firstNonBlank(optStr(params, "host"), DEFAULT_BIND_HOST);
         String effectiveName = firstNonBlank(optStr(params, "name"), defaultName);
         String effectiveDesc = firstNonBlank(optStr(params, "description"),
                 "AI4J Studio workspace A2A 1.0 agent (" + defaultName + ")");
         String bearerToken = firstNonBlank(optStr(params, "bearerToken"), optStr(params, "token"));
         String apiKey = optStr(params, "apiKey");
-        String requestedAuth = firstNonBlank(optStr(params, "authMode"),
-                bearerToken != null ? "bearer" : (apiKey != null ? "api-key" : "none")).toLowerCase(Locale.ROOT);
-        String secret = "bearer".equals(requestedAuth)
-                ? firstNonBlank(bearerToken, apiKey)
-                : ("api-key".equals(requestedAuth) ? firstNonBlank(apiKey, bearerToken) : null);
+        String explicitAuth = optStr(params, "authMode");
+        String requestedAuth = explicitAuth != null
+                ? explicitAuth.toLowerCase(Locale.ROOT)
+                : (bearerToken != null ? "bearer" : (apiKey != null ? "api-key" : "none"));
+        String secret;
+        if ("none".equals(requestedAuth)) {
+            secret = null;
+        } else if ("bearer".equals(requestedAuth)) {
+            secret = firstNonBlank(bearerToken, apiKey);
+            if (secret == null) {
+                throw new IllegalArgumentException("A2A authMode 'bearer' requires a non-empty token or bearerToken");
+            }
+        } else if ("api-key".equals(requestedAuth)) {
+            secret = firstNonBlank(apiKey, bearerToken);
+            if (secret == null) {
+                throw new IllegalArgumentException("A2A authMode 'api-key' requires a non-empty apiKey");
+            }
+        } else {
+            throw new IllegalArgumentException("Unsupported A2A authMode: " + requestedAuth
+                    + " (expected none, bearer, or api-key)");
+        }
         boolean enableA2ui = params == null || !params.has("a2uiEnabled") || params.path("a2uiEnabled").asBoolean(true);
 
         Agent backingAgent = buildInboundAgent(effectiveName);
         try {
-            A2AServer created = new A2AServer(backingAgent, port, effectiveName, effectiveDesc, secret);
+            A2AServer created = new A2AServer(backingAgent, requestedHost, port, effectiveName, effectiveDesc, secret);
             if (secret != null && "bearer".equals(requestedAuth)) {
                 created.withBearerAuthentication(created.getBaseUrl());
             }
@@ -107,10 +128,11 @@ final class InboundA2aServerManager implements AutoCloseable {
             applySkills(created, params);
 
             this.server = created;
+            this.host = requestedHost;
             this.name = effectiveName;
             this.description = effectiveDesc;
             this.authConfigured = secret != null;
-            this.authMode = secret == null ? "none" : ("bearer".equals(requestedAuth) ? "bearer" : "api-key");
+            this.authMode = requestedAuth;
             this.a2uiEnabled = enableA2ui;
             this.startedAt = System.currentTimeMillis();
             this.lastError = null;
@@ -146,6 +168,7 @@ final class InboundA2aServerManager implements AutoCloseable {
         }
         if (running) {
             String baseUrl = server.getBaseUrl();
+            out.put("host", host);
             out.put("port", Integer.valueOf(server.getPort()));
             out.put("baseUrl", baseUrl);
             out.put("agentCardUrl", baseUrl + "/.well-known/agent-card.json");
@@ -153,6 +176,7 @@ final class InboundA2aServerManager implements AutoCloseable {
             out.put("startedAt", Long.valueOf(startedAt));
             out.put("skills", extractSkills(server.getAgentCard()));
         } else {
+            out.put("host", DEFAULT_BIND_HOST);
             out.put("port", null);
             out.put("baseUrl", null);
             out.put("agentCardUrl", null);
@@ -160,6 +184,10 @@ final class InboundA2aServerManager implements AutoCloseable {
             out.put("skills", Collections.emptyList());
         }
         return out;
+    }
+
+    synchronized InetSocketAddress getBoundAddress() {
+        return server == null ? null : server.getAddress();
     }
 
     @Override
