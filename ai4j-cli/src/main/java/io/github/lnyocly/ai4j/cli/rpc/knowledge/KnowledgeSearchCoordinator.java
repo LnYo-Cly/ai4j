@@ -91,7 +91,7 @@ final class KnowledgeSearchCoordinator {
         KnowledgeDatasetModels.SearchResponse resp = new KnowledgeDatasetModels.SearchResponse();
         resp.query = req.query.trim();
 
-        List<KnowledgeDatasetModels.SearchHitView> allHits = new ArrayList<KnowledgeDatasetModels.SearchHitView>();
+        List<ScoredHit> scoredHits = new ArrayList<ScoredHit>();
         List<RagHit> allRetrieved = new ArrayList<RagHit>();
         List<RagHit> allReranked = new ArrayList<RagHit>();
         List<String> allDegraded = new ArrayList<String>();
@@ -111,6 +111,7 @@ final class KnowledgeSearchCoordinator {
             resp.searchedDatasetIds.add(rec.id);
             try {
                 RagResult result;
+                ScoreStrategy datasetStrategy;
                 if (rec.scope == KnowledgeDatasetModels.DatasetScope.REMOTE) {
                     String token = remoteConnector.resolveToken(
                             rec.scope, storage.getRepoHash(), rec.id, rec.remote, storage.getCredentialsStore(), env);
@@ -123,6 +124,7 @@ final class KnowledgeSearchCoordinator {
                             .includeTrace(true)
                             .build();
                     result = remoteConnector.search(rec.remote, token, rq);
+                    datasetStrategy = ScoreStrategy.REMOTE;
                 } else {
                     RagPipelineProfile effectiveProfile =
                             KnowledgeDatasetRegistry.mergeRetrievalOverride(rec.profile, req.overrideProfile);
@@ -154,13 +156,16 @@ final class KnowledgeSearchCoordinator {
                     if (local.degradedToLexical) {
                         resp.degradedToLexical = true;
                     }
+                    datasetStrategy = resolveDatasetStrategy(effectiveProfile, local.degradedToLexical);
                 }
                 if (result != null) {
                     boolean datasetHasHits = result.getHits() != null && !result.getHits().isEmpty();
                     if (datasetHasHits) {
                         for (RagHit hit : result.getHits()) {
                             if (hit != null) {
-                                allHits.add(KnowledgeExecutionEngine.toHitView(rec, hit, null));
+                                KnowledgeDatasetModels.SearchHitView hitView = KnowledgeExecutionEngine.toHitView(rec, hit, null);
+                                ScoreStrategy hitStrategy = resolveHitStrategy(hitView, datasetStrategy);
+                                scoredHits.add(new ScoredHit(hitView, hitStrategy, scoredHits.size()));
                             }
                         }
                     }
@@ -212,18 +217,8 @@ final class KnowledgeSearchCoordinator {
             }
         }
 
-        Collections.sort(allHits, new Comparator<KnowledgeDatasetModels.SearchHitView>() {
-            @Override
-            public int compare(KnowledgeDatasetModels.SearchHitView a, KnowledgeDatasetModels.SearchHitView b) {
-                float sa = a == null || a.score == null ? Float.NEGATIVE_INFINITY : a.score.floatValue();
-                float sb = b == null || b.score == null ? Float.NEGATIVE_INFINITY : b.score.floatValue();
-                return Float.compare(sb, sa);
-            }
-        });
         int limit = req.topK != null && req.topK.intValue() > 0 ? req.topK.intValue() : 8;
-        if (allHits.size() > limit) {
-            allHits = new ArrayList<KnowledgeDatasetModels.SearchHitView>(allHits.subList(0, limit));
-        }
+        List<KnowledgeDatasetModels.SearchHitView> allHits = mergeAndNormalizeHits(scoredHits, limit);
 
         StringBuilder ctx = new StringBuilder();
         for (int i = 0; i < allHits.size(); i++) {
@@ -468,5 +463,174 @@ final class KnowledgeSearchCoordinator {
 
     private static boolean isBlank(String v) {
         return v == null || v.trim().isEmpty();
+    }
+
+    enum ScoreStrategy {
+        RERANK(4),
+        HYBRID_RRF(3),
+        DENSE(2),
+        REMOTE(1),
+        BM25(0);
+
+        final int priority;
+
+        ScoreStrategy(int priority) {
+            this.priority = priority;
+        }
+    }
+
+    static final class ScoredHit {
+        final KnowledgeDatasetModels.SearchHitView hit;
+        final ScoreStrategy strategy;
+        final int insertionOrder;
+        float sortScore;
+
+        ScoredHit(KnowledgeDatasetModels.SearchHitView hit, ScoreStrategy strategy, int insertionOrder) {
+            this.hit = hit;
+            this.strategy = strategy == null ? ScoreStrategy.BM25 : strategy;
+            this.insertionOrder = insertionOrder;
+            this.sortScore = hit == null || hit.score == null ? Float.NEGATIVE_INFINITY : hit.score.floatValue();
+        }
+    }
+
+    static ScoreStrategy resolveDatasetStrategy(RagPipelineProfile effectiveProfile, boolean degradedToLexical) {
+        if (degradedToLexical) {
+            return ScoreStrategy.BM25;
+        }
+        RagPipelineProfile.RetrievalMode mode = effectiveProfile == null
+                ? RagPipelineProfile.RetrievalMode.HYBRID
+                : effectiveProfile.effectiveRetrievalMode();
+        if (mode == RagPipelineProfile.RetrievalMode.LEXICAL_ONLY) {
+            return ScoreStrategy.BM25;
+        }
+        if (mode == RagPipelineProfile.RetrievalMode.DENSE_ONLY) {
+            return ScoreStrategy.DENSE;
+        }
+        return ScoreStrategy.HYBRID_RRF;
+    }
+
+    static ScoreStrategy resolveHitStrategy(KnowledgeDatasetModels.SearchHitView hit, ScoreStrategy fallback) {
+        if (hit == null) {
+            return fallback == null ? ScoreStrategy.BM25 : fallback;
+        }
+        if (hit.rerankScore != null) {
+            return ScoreStrategy.RERANK;
+        }
+        if (hit.fusionScore != null) {
+            return ScoreStrategy.HYBRID_RRF;
+        }
+        if (!isBlank(hit.retrieverSource)) {
+            String src = hit.retrieverSource.trim().toLowerCase(java.util.Locale.ROOT);
+            if (src.contains("hybrid") || src.contains("rrf")) {
+                return ScoreStrategy.HYBRID_RRF;
+            }
+            if (src.contains("bm25") || src.contains("lexical")) {
+                return ScoreStrategy.BM25;
+            }
+            if (src.contains("dense") || src.contains("vector")) {
+                return ScoreStrategy.DENSE;
+            }
+        }
+        return fallback == null ? ScoreStrategy.BM25 : fallback;
+    }
+
+    static List<KnowledgeDatasetModels.SearchHitView> mergeAndNormalizeHits(List<ScoredHit> candidates, int limit) {
+        if (candidates == null || candidates.isEmpty()) {
+            return new ArrayList<KnowledgeDatasetModels.SearchHitView>();
+        }
+        Map<ScoreStrategy, List<ScoredHit>> byStrategy = new LinkedHashMap<ScoreStrategy, List<ScoredHit>>();
+        for (ScoredHit sh : candidates) {
+            if (sh == null || sh.hit == null) {
+                continue;
+            }
+            List<ScoredHit> group = byStrategy.get(sh.strategy);
+            if (group == null) {
+                group = new ArrayList<ScoredHit>();
+                byStrategy.put(sh.strategy, group);
+            }
+            group.add(sh);
+        }
+
+        List<ScoredHit> merged = new ArrayList<ScoredHit>(candidates.size());
+        if (byStrategy.size() <= 1) {
+            for (List<ScoredHit> group : byStrategy.values()) {
+                merged.addAll(group);
+            }
+            Collections.sort(merged, new Comparator<ScoredHit>() {
+                @Override
+                public int compare(ScoredHit a, ScoredHit b) {
+                    int cmp = Float.compare(b.sortScore, a.sortScore);
+                    return cmp != 0 ? cmp : Integer.compare(a.insertionOrder, b.insertionOrder);
+                }
+            });
+        } else {
+            // Multiple retrieval strategies (e.g. unbounded BM25 5-20 vs Hybrid RRF ~0.016):
+            // normalize scores within each strategy into [0, 1] combining min-max & reciprocal rank.
+            for (List<ScoredHit> group : byStrategy.values()) {
+                Collections.sort(group, new Comparator<ScoredHit>() {
+                    @Override
+                    public int compare(ScoredHit a, ScoredHit b) {
+                        int cmp = Float.compare(b.sortScore, a.sortScore);
+                        return cmp != 0 ? cmp : Integer.compare(a.insertionOrder, b.insertionOrder);
+                    }
+                });
+                float maxRaw = Float.NEGATIVE_INFINITY;
+                float minRaw = Float.POSITIVE_INFINITY;
+                for (ScoredHit sh : group) {
+                    if (Float.isFinite(sh.sortScore)) {
+                        if (sh.sortScore > maxRaw) maxRaw = sh.sortScore;
+                        if (sh.sortScore < minRaw) minRaw = sh.sortScore;
+                    }
+                }
+                boolean hasSpan = Float.isFinite(maxRaw) && Float.isFinite(minRaw) && (maxRaw - minRaw) > 1e-9f;
+                for (int rank = 0; rank < group.size(); rank++) {
+                    ScoredHit sh = group.get(rank);
+                    float raw = sh.sortScore;
+                    double valueNorm;
+                    if (!Float.isFinite(raw)) {
+                        valueNorm = 0.0d;
+                    } else if (hasSpan) {
+                        valueNorm = (double) (raw - minRaw) / (double) (maxRaw - minRaw);
+                    } else {
+                        valueNorm = raw > 0.0f ? 1.0d : 0.0d;
+                    }
+                    double rankNorm = 1.0d / (1.0d + 0.25d * (double) rank);
+                    float normalized = (float) (0.55d * valueNorm + 0.45d * rankNorm);
+                    if (sh.hit.retrievalScore == null && sh.hit.fusionScore == null
+                            && sh.hit.rerankScore == null && Float.isFinite(raw)) {
+                        sh.hit.retrievalScore = Float.valueOf(raw);
+                    }
+                    sh.hit.score = Float.valueOf(normalized);
+                    sh.sortScore = normalized;
+                    merged.add(sh);
+                }
+            }
+            Collections.sort(merged, new Comparator<ScoredHit>() {
+                @Override
+                public int compare(ScoredHit a, ScoredHit b) {
+                    int scoreCmp = Long.compare(quantizeNormalizedScore(b.sortScore), quantizeNormalizedScore(a.sortScore));
+                    if (scoreCmp != 0) {
+                        return scoreCmp;
+                    }
+                    int stratCmp = Integer.compare(b.strategy.priority, a.strategy.priority);
+                    return stratCmp != 0 ? stratCmp : Integer.compare(a.insertionOrder, b.insertionOrder);
+                }
+            });
+        }
+
+        int cap = limit > 0 ? Math.min(limit, merged.size()) : merged.size();
+        List<KnowledgeDatasetModels.SearchHitView> result = new ArrayList<KnowledgeDatasetModels.SearchHitView>(cap);
+        for (int i = 0; i < cap; i++) {
+            result.add(merged.get(i).hit);
+        }
+        return result;
+    }
+
+    private static long quantizeNormalizedScore(float score) {
+        if (!Float.isFinite(score)) {
+            return Long.MIN_VALUE;
+        }
+        double clamped = Math.max(0.0d, Math.min(1.0d, (double) score));
+        return Math.round(clamped * 1_000_000.0d);
     }
 }

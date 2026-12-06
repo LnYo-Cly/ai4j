@@ -46,15 +46,25 @@ final class KnowledgeAutoTunePlanner {
                                                    boolean llmReady,
                                                    Integer requestedMaxVariants) {
         RagPipelineProfile base = currentProfile == null ? RagPipelineProfile.autoRouting() : currentProfile.toBuilder().build();
+        RagPipelineProfile baselineProfile = base;
+        if (!embeddingReady) {
+            baselineProfile = baselineProfile.toBuilder()
+                    .retrievalMode(RagPipelineProfile.RetrievalMode.LEXICAL_ONLY)
+                    .enableQueryPlanner(Boolean.FALSE)
+                    .build();
+        }
         if (!embeddingReady && mode == KnowledgeAutoTuneModels.TuneMode.FAST_RETRIEVAL) {
-            base = base.toBuilder().retrievalMode(RagPipelineProfile.RetrievalMode.LEXICAL_ONLY).build();
+            base = baselineProfile;
         } else if (!embeddingConfigured && mode == KnowledgeAutoTuneModels.TuneMode.DEEP_PIPELINE) {
-            base = base.toBuilder().retrievalMode(RagPipelineProfile.RetrievalMode.LEXICAL_ONLY).build();
+            base = base.toBuilder()
+                    .retrievalMode(RagPipelineProfile.RetrievalMode.LEXICAL_ONLY)
+                    .enableQueryPlanner(Boolean.FALSE)
+                    .build();
         }
 
         List<CandidateSpec> specs = new ArrayList<CandidateSpec>();
         specs.add(new CandidateSpec(KnowledgeAutoTuneService.BASELINE_VARIANT_NAME, "Current Baseline",
-                "Existing dataset pipeline profile", base, false));
+                "Existing dataset pipeline profile", baselineProfile, false));
 
         if (mode == KnowledgeAutoTuneModels.TuneMode.FAST_RETRIEVAL) {
             if (embeddingReady) {

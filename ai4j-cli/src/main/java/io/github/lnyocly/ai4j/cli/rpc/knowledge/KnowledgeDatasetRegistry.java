@@ -13,7 +13,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Thread-safe dataset metadata registry managing the daemon-shared {@code personal/registry.json}
@@ -23,11 +25,16 @@ import java.util.UUID;
  */
 final class KnowledgeDatasetRegistry {
 
+    static final long DEFAULT_DIRTY_CACHE_TTL_MS = 5_000L;
+
     private final KnowledgeStorageContext storage;
     private final SharedPersonalKnowledgeContext sharedPersonal;
     private final Object lock;
     private final Map<String, KnowledgeDatasetModels.DatasetRecord> workspaceDatasets =
             new LinkedHashMap<String, KnowledgeDatasetModels.DatasetRecord>();
+    private final ConcurrentHashMap<String, CachedDirtyCount> dirtyCountCache =
+            new ConcurrentHashMap<String, CachedDirtyCount>();
+    private volatile long dirtyCacheTtlMs = DEFAULT_DIRTY_CACHE_TTL_MS;
 
     KnowledgeDatasetRegistry(KnowledgeStorageContext storage) {
         this.storage = storage;
@@ -117,6 +124,7 @@ final class KnowledgeDatasetRegistry {
                 workspaceDatasets.put(rec.id, rec);
             }
             saveLocked(rec.scope);
+            invalidateDirtyCache(rec.id);
             if (rec.persistToManifest) {
                 syncWorkspaceManifestLocked();
             }
@@ -137,6 +145,7 @@ final class KnowledgeDatasetRegistry {
                 return null;
             }
             saveLocked(removed.scope);
+            invalidateDirtyCache(removed.id);
             if (removed.persistToManifest) {
                 syncWorkspaceManifestLocked();
             }
@@ -295,21 +304,93 @@ final class KnowledgeDatasetRegistry {
             v.starterQuestions = ws.starterQuestions;
         }
         if (checkDirty && !isBlank(rec.linkedFolderPath) && folderScanner != null) {
-            try {
-                Path dir = Paths.get(rec.linkedFolderPath);
-                if (Files.isDirectory(dir)) {
-                    Map<String, KnowledgeDatasetModels.FileFingerprint> manifestSnapshot;
-                    synchronized (lock) {
-                        manifestSnapshot = rec.fileManifest == null
-                                ? Collections.<String, KnowledgeDatasetModels.FileFingerprint>emptyMap()
-                                : new LinkedHashMap<String, KnowledgeDatasetModels.FileFingerprint>(rec.fileManifest);
-                    }
-                    v.dirtyCount = folderScanner.scanDiff(dir, storage.getWorkspacePath(), manifestSnapshot).dirtyCount();
-                }
-            } catch (IOException ignored) {
-            }
+            v.dirtyCount = resolveCachedDirtyCount(rec, folderScanner);
         }
         return v;
+    }
+
+    void setDirtyCacheTtlMs(long ttlMs) {
+        this.dirtyCacheTtlMs = Math.max(0L, ttlMs);
+    }
+
+    void invalidateDirtyCache(String datasetId) {
+        if (isBlank(datasetId)) {
+            return;
+        }
+        String suffix = ":" + datasetId.trim();
+        for (String key : new ArrayList<String>(dirtyCountCache.keySet())) {
+            if (key.endsWith(suffix)) {
+                dirtyCountCache.remove(key);
+            }
+        }
+    }
+
+    void invalidateAllDirtyCache() {
+        dirtyCountCache.clear();
+    }
+
+    void cacheDirtyCount(KnowledgeDatasetModels.DatasetRecord rec, int dirtyCount) {
+        if (rec == null || isBlank(rec.id)) {
+            return;
+        }
+        dirtyCountCache.put(dirtyCacheKey(rec), new CachedDirtyCount(
+                dirtyCount, System.currentTimeMillis(), rec.linkedFolderPath, rec.updatedAt, rec.lastSyncedAt));
+    }
+
+    private int resolveCachedDirtyCount(KnowledgeDatasetModels.DatasetRecord rec, LinkedFolderScanner folderScanner) {
+        String key = dirtyCacheKey(rec);
+        long ttl = this.dirtyCacheTtlMs;
+        long now = System.currentTimeMillis();
+        if (ttl > 0L) {
+            CachedDirtyCount cached = dirtyCountCache.get(key);
+            if (cached != null
+                    && (now - cached.cachedAtMs) < ttl
+                    && Objects.equals(cached.linkedFolderPath, rec.linkedFolderPath)
+                    && cached.recordUpdatedAt == rec.updatedAt
+                    && cached.lastSyncedAt == rec.lastSyncedAt) {
+                return cached.dirtyCount;
+            }
+        }
+        try {
+            Path dir = Paths.get(rec.linkedFolderPath);
+            if (Files.isDirectory(dir)) {
+                Map<String, KnowledgeDatasetModels.FileFingerprint> manifestSnapshot;
+                synchronized (lock) {
+                    manifestSnapshot = rec.fileManifest == null
+                            ? Collections.<String, KnowledgeDatasetModels.FileFingerprint>emptyMap()
+                            : new LinkedHashMap<String, KnowledgeDatasetModels.FileFingerprint>(rec.fileManifest);
+                }
+                int dirty = folderScanner.scanDiff(dir, storage.getWorkspacePath(), manifestSnapshot).dirtyCount();
+                if (ttl > 0L) {
+                    dirtyCountCache.put(key, new CachedDirtyCount(
+                            dirty, System.currentTimeMillis(), rec.linkedFolderPath, rec.updatedAt, rec.lastSyncedAt));
+                }
+                return dirty;
+            }
+        } catch (IOException ignored) {
+        }
+        return 0;
+    }
+
+    private static String dirtyCacheKey(KnowledgeDatasetModels.DatasetRecord rec) {
+        String scopeName = rec.scope == null ? "PERSONAL" : rec.scope.name();
+        return scopeName + ":" + rec.id;
+    }
+
+    private static final class CachedDirtyCount {
+        final int dirtyCount;
+        final long cachedAtMs;
+        final String linkedFolderPath;
+        final long recordUpdatedAt;
+        final long lastSyncedAt;
+
+        CachedDirtyCount(int dirtyCount, long cachedAtMs, String linkedFolderPath, long recordUpdatedAt, long lastSyncedAt) {
+            this.dirtyCount = dirtyCount;
+            this.cachedAtMs = cachedAtMs;
+            this.linkedFolderPath = linkedFolderPath;
+            this.recordUpdatedAt = recordUpdatedAt;
+            this.lastSyncedAt = lastSyncedAt;
+        }
     }
 
     void resolveAndAssignLinkedFolder(KnowledgeDatasetModels.DatasetRecord rec,

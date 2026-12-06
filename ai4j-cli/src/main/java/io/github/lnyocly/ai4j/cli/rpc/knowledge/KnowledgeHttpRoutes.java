@@ -325,21 +325,40 @@ public final class KnowledgeHttpRoutes {
 
         // /knowledge/datasets/{id}/sync (JSON or SSE)
         if (parts.length == 2 && "sync".equals(parts[1]) && "POST".equals(method)) {
+            KnowledgeDatasetModels.DatasetRecord rec = service.findDatasetRecord(datasetId);
+            if (rec == null) {
+                responder.writeError(404, "Not Found", "Knowledge dataset not found: " + datasetId);
+                return true;
+            }
+            if (rec.scope == KnowledgeDatasetModels.DatasetScope.REMOTE || isBlank(rec.linkedFolderPath)) {
+                responder.writeError(400, "Bad Request", "Dataset does not have a local linked folder: " + rec.id);
+                return true;
+            }
+            final AtomicBoolean cancelled = new AtomicBoolean(false);
             if (wantsSse(query, headers)) {
-                streamProgressOperation(responder, new ProgressOperation() {
+                streamProgressOperation(responder, cancelled, new ProgressOperation() {
                     @Override
                     public Object run(Consumer<KnowledgeDatasetModels.ProgressEvent> sink) throws Exception {
-                        return service.syncLinkedFolder(datasetId, sink);
+                        return service.syncLinkedFolder(datasetId, sink, cancelled);
                     }
                 });
             } else {
-                responder.writeJson(200, "OK", service.syncLinkedFolder(datasetId, null));
+                responder.writeJson(200, "OK", service.syncLinkedFolder(datasetId, null, cancelled));
             }
             return true;
         }
 
         // /knowledge/datasets/{id}/reindex (JSON or SSE)
         if (parts.length == 2 && "reindex".equals(parts[1]) && "POST".equals(method)) {
+            KnowledgeDatasetModels.DatasetRecord rec = service.findDatasetRecord(datasetId);
+            if (rec == null) {
+                responder.writeError(404, "Not Found", "Knowledge dataset not found: " + datasetId);
+                return true;
+            }
+            if (rec.scope == KnowledgeDatasetModels.DatasetScope.REMOTE) {
+                responder.writeError(400, "Bad Request", "Shadow reindex is only applicable to local datasets: " + rec.id);
+                return true;
+            }
             final AtomicBoolean cancelled = new AtomicBoolean(false);
             if (wantsSse(query, headers)) {
                 streamProgressOperation(responder, cancelled, new ProgressOperation() {
@@ -360,10 +379,6 @@ public final class KnowledgeHttpRoutes {
 
     private interface ProgressOperation {
         Object run(Consumer<KnowledgeDatasetModels.ProgressEvent> sink) throws Exception;
-    }
-
-    private static void streamProgressOperation(HttpResponder responder, ProgressOperation operation) throws IOException {
-        streamProgressOperation(responder, null, operation);
     }
 
     private static void streamProgressOperation(HttpResponder responder,

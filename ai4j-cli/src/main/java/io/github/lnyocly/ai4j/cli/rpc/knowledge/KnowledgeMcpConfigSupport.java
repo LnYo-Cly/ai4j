@@ -90,6 +90,8 @@ final class KnowledgeMcpConfigSupport {
         searchProps.put("query", prop("string", "Search query in natural language or keywords."));
         searchProps.put("datasetIds", arrayProp("string",
                 "Optional list of dataset IDs to search. Defaults to mounted session datasets or all readable datasets."));
+        searchProps.put("datasetId", prop("string",
+                "Optional single dataset ID shorthand when searching one dataset (alternative to datasetIds)."));
         searchProps.put("topK", prop("integer", "Maximum number of hits to return (default 6, max 30)."));
         tools.add(toolSchema(KnowledgeMcpHandler.TOOL_SEARCH,
                 "Search knowledge datasets and return ranked snippets with [S1] citation IDs and source coordinates.",
@@ -99,11 +101,15 @@ final class KnowledgeMcpConfigSupport {
         grepProps.put("pattern", prop("string", "Regular expression or literal string (when fixedStrings=true) to match across normalized document lines."));
         grepProps.put("datasetIds", arrayProp("string",
                 "Optional list of dataset IDs to search. Defaults to mounted session datasets or all readable local datasets."));
+        grepProps.put("datasetId", prop("string",
+                "Optional single dataset ID shorthand when grepping one dataset (alternative to datasetIds)."));
         grepProps.put("documentId", prop("string", "Optional document ID to restrict search to one document."));
         grepProps.put("caseInsensitive", prop("boolean", "Perform case-insensitive matching (default false)."));
         grepProps.put("fixedStrings", prop("boolean", "Treat pattern as a literal string rather than regex (default false)."));
         grepProps.put("contextLines", prop("integer", "Context lines before and after each match (0-5, default 1)."));
-        grepProps.put("outputMode", prop("string", "Output mode: content, files_with_matches, or count (default content)."));
+        Map<String, Object> outputModeProp = prop("string", "Output mode: content, files_with_matches, or count (default content).");
+        outputModeProp.put("enum", Arrays.asList("content", "files_with_matches", "count"));
+        grepProps.put("outputMode", outputModeProp);
         grepProps.put("maxResults", prop("integer", "Maximum matches to return (default 30, max 100)."));
         tools.add(toolSchema(KnowledgeMcpHandler.TOOL_GREP,
                 "Exact or regex grep across full normalized text of knowledge documents (complements kb_search for exact symbols, error codes, and IDs).",
@@ -215,17 +221,36 @@ final class KnowledgeMcpConfigSupport {
         claudeCode.put("http", claudeHttp);
         claudeCode.put("stdio", claudeStdio);
 
+        Map<String, String> codexStaticHeaders = new LinkedHashMap<String, String>();
         StringBuilder codexHttpHeaders = new StringBuilder();
-        codexHttpHeaders.append("\"X-AI4J-Token\" = \"${").append(tokenVar).append("}\"");
         if (encodedWorkspace != null) {
-            codexHttpHeaders.append(", \"X-AI4J-Workspace-Utf8\" = \"").append(encodedWorkspace).append("\"");
+            codexStaticHeaders.put("X-AI4J-Workspace-Utf8", encodedWorkspace);
+            codexHttpHeaders.append("\"X-AI4J-Workspace-Utf8\" = \"").append(encodedWorkspace).append("\"");
         }
         if (sessionId != null) {
-            codexHttpHeaders.append(", \"X-AI4J-Session-Id\" = \"").append(escapeTomlString(sessionId)).append("\"");
+            codexStaticHeaders.put("X-AI4J-Session-Id", sessionId);
+            if (codexHttpHeaders.length() > 0) {
+                codexHttpHeaders.append(", ");
+            }
+            codexHttpHeaders.append("\"X-AI4J-Session-Id\" = \"").append(escapeTomlString(sessionId)).append("\"");
         }
-        String codexHttpToml = "[mcp_servers." + serverName + "]\n"
-                + "url = \"" + escapeTomlString(endpointUrl) + "\"\n"
-                + "http_headers = { " + codexHttpHeaders.toString() + " }\n";
+        StringBuilder codexHttpTomlBuilder = new StringBuilder();
+        codexHttpTomlBuilder.append("[mcp_servers.").append(serverName).append("]\n")
+                .append("url = \"").append(escapeTomlString(endpointUrl)).append("\"\n")
+                .append("bearer_token_env_var = \"").append(tokenVar).append("\"\n");
+        if (codexHttpHeaders.length() > 0) {
+            codexHttpTomlBuilder.append("http_headers = { ").append(codexHttpHeaders.toString()).append(" }\n");
+        }
+        String codexHttpToml = codexHttpTomlBuilder.toString();
+
+        Map<String, Object> codexHttpEntry = new LinkedHashMap<String, Object>();
+        codexHttpEntry.put("url", endpointUrl);
+        codexHttpEntry.put("bearer_token_env_var", tokenVar);
+        if (!codexStaticHeaders.isEmpty()) {
+            codexHttpEntry.put("http_headers", codexStaticHeaders);
+        }
+        Map<String, Object> codexHttpConfig = Collections.<String, Object>singletonMap(
+                "mcp_servers", Collections.singletonMap(serverName, codexHttpEntry));
 
         StringBuilder codexArgs = new StringBuilder();
         for (int i = 0; i < stdioArgs.size(); i++) {
@@ -237,22 +262,55 @@ final class KnowledgeMcpConfigSupport {
         String codexStdioToml = "[mcp_servers." + serverName + "]\n"
                 + "command = \"ai4j-cli\"\n"
                 + "args = [" + codexArgs.toString() + "]\n"
-                + "env = { \"" + urlVar + "\" = \"" + escapeTomlString(daemonUrl)
-                + "\", \"" + tokenVar + "\" = \"${" + tokenVar + "}\" }\n";
+                + "env = { \"" + urlVar + "\" = \"" + escapeTomlString(daemonUrl) + "\" }\n"
+                + "env_vars = [\"" + tokenVar + "\"]\n";
+
+        Map<String, Object> codexStdioEntry = new LinkedHashMap<String, Object>();
+        codexStdioEntry.put("command", "ai4j-cli");
+        codexStdioEntry.put("args", stdioArgs);
+        codexStdioEntry.put("env", Collections.singletonMap(urlVar, daemonUrl));
+        codexStdioEntry.put("env_vars", Collections.singletonList(tokenVar));
+        Map<String, Object> codexStdioConfig = Collections.<String, Object>singletonMap(
+                "mcp_servers", Collections.singletonMap(serverName, codexStdioEntry));
 
         Map<String, Object> codexHttp = new LinkedHashMap<String, Object>();
         codexHttp.put("toml", codexHttpToml);
-        codexHttp.put("config", httpMcpServers);
+        codexHttp.put("config", codexHttpConfig);
         Map<String, Object> codexStdio = new LinkedHashMap<String, Object>();
         codexStdio.put("toml", codexStdioToml);
-        codexStdio.put("config", stdioMcpServers);
+        codexStdio.put("config", codexStdioConfig);
         Map<String, Object> codex = new LinkedHashMap<String, Object>();
         codex.put("http", codexHttp);
         codex.put("stdio", codexStdio);
 
+        Map<String, String> cursorHttpHeaders = new LinkedHashMap<String, String>();
+        cursorHttpHeaders.put("X-AI4J-Token", "${env:" + tokenVar + "}");
+        if (encodedWorkspace != null) {
+            cursorHttpHeaders.put("X-AI4J-Workspace-Utf8", encodedWorkspace);
+        }
+        if (sessionId != null) {
+            cursorHttpHeaders.put("X-AI4J-Session-Id", sessionId);
+        }
+        Map<String, Object> cursorHttpEntry = new LinkedHashMap<String, Object>();
+        cursorHttpEntry.put("type", "http");
+        cursorHttpEntry.put("url", endpointUrl);
+        cursorHttpEntry.put("headers", cursorHttpHeaders);
+        Map<String, Object> cursorHttpMcpServers = Collections.<String, Object>singletonMap(
+                "mcpServers", Collections.singletonMap(serverName, cursorHttpEntry));
+
+        Map<String, String> cursorStdioEnv = new LinkedHashMap<String, String>();
+        cursorStdioEnv.put(urlVar, daemonUrl);
+        cursorStdioEnv.put(tokenVar, "${env:" + tokenVar + "}");
+        Map<String, Object> cursorStdioEntry = new LinkedHashMap<String, Object>();
+        cursorStdioEntry.put("command", "ai4j-cli");
+        cursorStdioEntry.put("args", stdioArgs);
+        cursorStdioEntry.put("env", cursorStdioEnv);
+        Map<String, Object> cursorStdioMcpServers = Collections.<String, Object>singletonMap(
+                "mcpServers", Collections.singletonMap(serverName, cursorStdioEntry));
+
         Map<String, Object> cursor = new LinkedHashMap<String, Object>();
-        cursor.put("http", Collections.singletonMap("config", httpMcpServers));
-        cursor.put("stdio", Collections.singletonMap("config", stdioMcpServers));
+        cursor.put("http", Collections.singletonMap("config", cursorHttpMcpServers));
+        cursor.put("stdio", Collections.singletonMap("config", cursorStdioMcpServers));
 
         Map<String, Object> clients = new LinkedHashMap<String, Object>();
         clients.put("claudeCode", claudeCode);

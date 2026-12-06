@@ -112,7 +112,7 @@ public final class DoctorCommand {
 
     private void printHelp(TerminalIO terminal) {
         terminal.println("ai4j-cli doctor");
-        terminal.println("  Run local environment diagnostics and optionally export a secret-redacted bundle.");
+        terminal.println("  Run local environment & Knowledge Base diagnostics and optionally export a secret-redacted bundle.");
         terminal.println("");
         terminal.println("Usage:");
         terminal.println("  ai4j-cli doctor [--workspace <dir>] [--json] [--export <path.zip>]");

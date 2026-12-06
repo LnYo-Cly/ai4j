@@ -193,6 +193,18 @@ public final class KnowledgeWikiSessionSupport {
         }
     }
 
+    public void removeDatasetObservations(String datasetId) {
+        if (isBlank(datasetId)) {
+            return;
+        }
+        String clean = datasetId.trim();
+        for (ConcurrentHashMap<String, Integer> seen : lastObservedWikiRevisions.values()) {
+            if (seen != null) {
+                seen.remove(clean);
+            }
+        }
+    }
+
     private static String extractMcpText(Map<String, Object> mcpRes) {
         if (mcpRes == null) {
             return "";
