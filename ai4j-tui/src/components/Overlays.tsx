@@ -267,7 +267,7 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: "Ctrl+H / Ctrl+G", label: "Harness Owner Governance overlay" },
       { keys: "Ctrl+Y", label: "Trajectory & Context-Delta inspector" },
       { keys: "Ctrl+K", label: "Connect / configure Model Provider" },
-      { keys: "/kb", label: "Knowledge Base dual-pane modal & /kb commands" },
+      { keys: "/kb", label: "Knowledge Base modal · /kb wiki|models|tune|distill|mcp|inspect|delete" },
       { keys: "Ctrl+B / Ctrl+T", label: "Toggle Sidebar · Cycle Theme" },
       { keys: "Alt+T", label: "Expand / collapse compact Tasks drawer" },
       { keys: "Ctrl+/", label: "Open this Keyboard Shortcuts modal (/shortcuts)" },
@@ -287,10 +287,13 @@ const SHORTCUT_GROUPS: ShortcutGroup[] = [
     ],
   },
   {
-    title: "Diff & Tools",
+    title: "Diff, Tools & Knowledge Base",
     rows: [
       { keys: "Ctrl+D", label: "Toggle unified / split native diff view" },
-      { keys: "Ctrl+O", label: "Expand / collapse tool outputs & thinking" },
+      { keys: "Ctrl+O", label: "Expand / collapse tool outputs, thinking & KB citations" },
+      { keys: "/kb wiki · /kb models", label: "Knowledge Wiki browser · 1-click semantic model upgrade" },
+      { keys: "/kb tune · /kb distill", label: "AI Auto-Tune · Session Distill · /kb mcp (7 read-only tools)" },
+      { keys: "/kb reindex · inspect", label: "Shadow reindex · Inspect pipeline · /kb delete <dataset>" },
     ],
   },
   {

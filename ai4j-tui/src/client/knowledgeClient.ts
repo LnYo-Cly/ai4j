@@ -242,6 +242,7 @@ export interface KnowledgeApiClient {
   listDatasets(scope?: DatasetScope): Promise<KnowledgeDatasetView[]>
   getDataset(datasetId: string): Promise<KnowledgeDatasetView>
   createDataset(req: CreateKnowledgeDatasetRequest): Promise<KnowledgeDatasetView>
+  deleteDataset?(datasetId: string): Promise<{ datasetId: string; deleted: boolean }>
   listDocuments(datasetId: string): Promise<KnowledgeDocumentSummary[]>
   uploadDocument(datasetId: string, req: UploadKnowledgeDocumentRequest): Promise<Record<string, unknown>>
   getSyncStatus(datasetId: string): Promise<KnowledgeSyncStatus>
@@ -464,6 +465,10 @@ export class HttpKnowledgeClient implements KnowledgeApiClient {
 
   createDataset(req: CreateKnowledgeDatasetRequest): Promise<KnowledgeDatasetView> {
     return this.requestJson("POST", "/api/knowledge/datasets", req)
+  }
+
+  deleteDataset(datasetId: string): Promise<{ datasetId: string; deleted: boolean }> {
+    return this.requestJson("DELETE", `/api/knowledge/datasets/${encodeURIComponent(datasetId)}`)
   }
 
   async listDocuments(datasetId: string): Promise<KnowledgeDocumentSummary[]> {

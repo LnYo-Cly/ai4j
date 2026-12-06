@@ -11,8 +11,8 @@ import { DaemonBackendClient } from "./client/daemonClient.js"
 import { StdioBackendClient } from "./client/stdioClient.js"
 import type { Ai4jBackendClient } from "./client/types.js"
 
-function printHelp() {
-  console.log(`ai4j studio — OpenCode-grade OpenTUI frontend for ai4j-sdk
+export function formatCliHelp(): string {
+  return `ai4j studio — OpenCode-grade OpenTUI frontend for ai4j-sdk
 
 Usage:
   ai4j [options]
@@ -32,7 +32,9 @@ Options:
 
 Shortcuts inside TUI:
   Ctrl+K    Connect / switch model provider (saved to ~/.ai4j/providers.json)
-  Ctrl+P    Command palette
+  Ctrl+P    Command palette (includes Knowledge Base / Wiki / Models / Tune / Distill / MCP)
+  Ctrl+/    Grouped keyboard shortcuts overlay
+  Ctrl+O    Expand / collapse tool outputs, thinking & Knowledge Base citations
   Ctrl+G    Harness Control Plane (press 'f' for Fullscreen Center Dual-Pane)
   Ctrl+T    Cycle built-in themes
   Ctrl+B    Toggle right sidebar
@@ -40,6 +42,18 @@ Shortcuts inside TUI:
   Tab       Toggle BUILD / PLAN mode
   Esc       Close modal or abort active turn
   Ctrl+C    Quit
+
+Knowledge Base Slash Commands (V1-V3):
+  /kb                  Open Knowledge Base modal (or type #dataset in composer to quick-mount)
+  /kb use|off [ds]     Mount or unmount dataset(s) for current session
+  /kb add <path>       Link local folder (auto-detects Obsidian Vault) or ingest file
+  /kb sync|reindex     Incremental linked-folder sync or atomic shadow reindex
+  /kb inspect|delete   Inspect dataset pipeline/documents or delete a dataset
+  /kb search <query>   Search datasets without polluting chat history
+  /kb wiki             Browse/compile Knowledge Wiki & sync Obsidian mirror
+  /kb models           Discover/apply Chat Provider or local Ollama embeddings
+  /kb tune|distill     AI Auto-Tune (FAST/DEEP) & governed session distillation
+  /kb mcp              7-tool read-only MCP Server & Claude/Codex/Cursor copy configs
 
 Center Slash Commands:
   /center              Open Fullscreen Center Dual-Pane (f/n/p/y/x/s/a/l)
@@ -51,50 +65,56 @@ Center Slash Commands:
   /decisions           Inspect recorded architecture decisions
   /readset             Inspect causal read-set freshness & STALE_READ_SET state
   /facts               Inspect verified ledger facts
-  /blockers            Inspect Work-to-Task blocker tree & open escalations`)
+  /blockers            Inspect Work-to-Task blocker tree & open escalations`
 }
 
-const flags = parseTuiLaunchArgs(process.argv.slice(2))
-if (flags.help) {
-  printHelp()
-  process.exit(0)
+function printHelp() {
+  console.log(formatCliHelp())
 }
 
-const startup = await resolveTuiStartupTargets(flags)
-if (
-  startup.mode === "center" &&
-  startup.centerProfile &&
-  flags.profileName &&
-  (flags.centerUrl || flags.attachUrl)
-) {
-  upsertCenterProfileInFile(startup.centerProfile, { setActive: true })
-}
+if (import.meta.main) {
+  const flags = parseTuiLaunchArgs(process.argv.slice(2))
+  if (flags.help) {
+    printHelp()
+    process.exit(0)
+  }
 
-let client: Ai4jBackendClient | undefined
-if (startup.mode === "daemon") {
-  client = flags.stdio
-    ? new StdioBackendClient({ workspace: flags.workspace, jarPath: flags.jarPath })
-    : new DaemonBackendClient({
-        workspace: flags.workspace,
-        attachUrl: startup.daemonAttachUrl,
-        attachToken: startup.daemonAttachToken,
-        jarPath: flags.jarPath,
-      })
-}
+  const startup = await resolveTuiStartupTargets(flags)
+  if (
+    startup.mode === "center" &&
+    startup.centerProfile &&
+    flags.profileName &&
+    (flags.centerUrl || flags.attachUrl)
+  ) {
+    upsertCenterProfileInFile(startup.centerProfile, { setActive: true })
+  }
 
-await render(
-  () => (
-    <App
-      client={client}
-      demoMode={flags.demo}
-      initialWorkspaceName={basename(flags.workspace) || flags.workspace}
-      initialCenterProfile={startup.centerProfile ?? undefined}
-      initialCenterOpen={startup.mode === "center"}
-    />
-  ),
-  {
-    exitOnCtrlC: true,
-    targetFps: 30,
-    useMouse: true,
-  },
-)
+  let client: Ai4jBackendClient | undefined
+  if (startup.mode === "daemon") {
+    client = flags.stdio
+      ? new StdioBackendClient({ workspace: flags.workspace, jarPath: flags.jarPath })
+      : new DaemonBackendClient({
+          workspace: flags.workspace,
+          attachUrl: startup.daemonAttachUrl,
+          attachToken: startup.daemonAttachToken,
+          jarPath: flags.jarPath,
+        })
+  }
+
+  await render(
+    () => (
+      <App
+        client={client}
+        demoMode={flags.demo}
+        initialWorkspaceName={basename(flags.workspace) || flags.workspace}
+        initialCenterProfile={startup.centerProfile ?? undefined}
+        initialCenterOpen={startup.mode === "center"}
+      />
+    ),
+    {
+      exitOnCtrlC: true,
+      targetFps: 30,
+      useMouse: true,
+    },
+  )
+}
