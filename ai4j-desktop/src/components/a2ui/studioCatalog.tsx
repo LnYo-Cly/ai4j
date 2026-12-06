@@ -12,7 +12,6 @@ import {
 import { type ReactNode, useState } from "react"
 import type { A2uiComponent } from "@/a2ui/types"
 import type { A2uiRenderContext } from "@/components/a2ui/basicCatalog"
-import { Badge } from "@/components/ui/badge"
 import { isSafeA2uiUrl, resolveDynamicValue } from "@/lib/a2uiStore"
 import { cn } from "@/lib/utils"
 
@@ -23,6 +22,63 @@ function asString(val: unknown, fallback = ""): string {
 
 function resolveProp(comp: A2uiComponent, key: string, ctx: A2uiRenderContext): unknown {
   return resolveDynamicValue(comp[key], ctx.surface.dataModel)
+}
+
+function resolveMetricTone(toneRaw: string, deltaExplicit: string): {
+  dotClass: string
+  detailClass: string
+  toneKey: string
+} {
+  const tone = toneRaw.trim().toLowerCase()
+  if (tone === "success" || tone === "positive" || tone === "ok" || tone === "pass") {
+    return {
+      dotClass: "bg-[var(--ai4j-success)]",
+      detailClass: "text-[var(--ai4j-success)]",
+      toneKey: "success",
+    }
+  }
+  if (tone === "warning" || tone === "warn") {
+    return {
+      dotClass: "bg-[var(--ai4j-warning)]",
+      detailClass: "text-[var(--ai4j-warning)]",
+      toneKey: "warning",
+    }
+  }
+  if (tone === "error" || tone === "danger" || tone === "negative" || tone === "fail") {
+    return {
+      dotClass: "bg-[var(--ai4j-danger)]",
+      detailClass: "text-[var(--ai4j-danger)]",
+      toneKey: "error",
+    }
+  }
+  if (tone === "accent" || tone === "info") {
+    return {
+      dotClass: "bg-[var(--ai4j-accent)]",
+      detailClass: "text-[var(--ai4j-accent)]",
+      toneKey: "accent",
+    }
+  }
+  if (!tone && deltaExplicit) {
+    if (deltaExplicit.startsWith("+")) {
+      return {
+        dotClass: "",
+        detailClass: "text-[var(--ai4j-success)]",
+        toneKey: "delta-positive",
+      }
+    }
+    if (deltaExplicit.startsWith("-")) {
+      return {
+        dotClass: "",
+        detailClass: "text-[var(--ai4j-danger)]",
+        toneKey: "delta-negative",
+      }
+    }
+  }
+  return {
+    dotClass: "",
+    detailClass: "text-[var(--ai4j-text-muted)]",
+    toneKey: "neutral",
+  }
 }
 
 function CodePreviewBlock({
@@ -42,15 +98,13 @@ function CodePreviewBlock({
     })
   }
   return (
-    <div className="overflow-hidden rounded-xl border border-zinc-200/85 bg-zinc-950 text-zinc-100 dark:border-zinc-800">
+    <div className="overflow-hidden rounded-lg border border-[var(--ai4j-border-subtle)] bg-zinc-950 text-zinc-100">
       <div className="flex items-center justify-between gap-2 border-b border-zinc-800 bg-zinc-900/90 px-3 py-1.5 text-[11.5px]">
         <div className="flex min-w-0 items-center gap-1.5">
           <Code2 className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
           <span className="truncate font-mono text-zinc-200">{filename || "snippet"}</span>
           {language && (
-            <span className="rounded bg-zinc-800 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400">
-              {language}
-            </span>
+            <span className="font-mono text-[10.5px] text-zinc-400">· {language}</span>
           )}
         </div>
         <button
@@ -70,8 +124,8 @@ function CodePreviewBlock({
 }
 
 /**
- * Renders AI4J Studio Catalog extensions (`https://ai4j.io/a2ui/v1_0/studio_catalog.json`).
- * Returns `undefined` when `comp.component` is not in the Studio Catalog.
+ * Renders AI4J Studio Catalog extensions (`https://ai4j.dev/a2ui/catalogs/studio/v1.0`)
+ * with clean, borderless typographic hierarchy rather than stacked mini-cards.
  */
 export function renderStudioComponent(
   comp: A2uiComponent,
@@ -94,35 +148,35 @@ export function renderStudioComponent(
       const safeExternalUrl = isSafeA2uiUrl(sourceUri) ? sourceUri : ""
 
       return (
-        <div className="rounded-xl border border-zinc-200/85 bg-zinc-50/75 p-3 dark:border-zinc-800 dark:bg-zinc-900/60">
+        <div className="border-l-2 border-[var(--ai4j-accent)]/45 pl-3 py-0.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-1.5">
-              <BookOpen className="h-3.5 w-3.5 shrink-0 text-blue-500" />
+              <BookOpen className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" />
               {citationId && (
-                <Badge variant="blue" className="px-1.5 py-0 font-mono text-[10px]">
-                  {citationId}
-                </Badge>
+                <span className="font-mono text-[11px] font-semibold text-[var(--ai4j-accent)]">
+                  [{citationId}]
+                </span>
               )}
-              <span className="truncate text-[12.5px] font-semibold text-zinc-800 dark:text-zinc-100">
+              <span className="truncate text-[12.5px] font-semibold text-[var(--ai4j-text-primary)]">
                 {sourceTitle}
               </span>
               {sectionTitle && (
-                <span className="truncate text-[11px] text-zinc-500 dark:text-zinc-400">
+                <span className="truncate text-[11.5px] text-[var(--ai4j-text-muted)]">
                   · {sectionTitle}
                 </span>
               )}
               {scoreText && (
-                <span className="rounded bg-zinc-200/70 px-1.5 py-0.5 font-mono text-[10px] text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
+                <span className="font-mono text-[10.5px] tabular-nums text-[var(--ai4j-text-dim)]">
                   {scoreText}
                 </span>
               )}
             </div>
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-2">
               {sourcePath && ctx.onOpenFile && (
                 <button
                   type="button"
                   onClick={() => ctx.onOpenFile?.(sourcePath)}
-                  className="rounded-md px-1.5 py-0.5 font-mono text-[11px] text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-500/15 cursor-pointer"
+                  className="font-mono text-[11px] text-[var(--ai4j-accent)] hover:underline cursor-pointer"
                 >
                   {sourcePath}
                 </button>
@@ -132,7 +186,7 @@ export function renderStudioComponent(
                   href={safeExternalUrl}
                   target="_blank"
                   rel="noreferrer noopener"
-                  className="inline-flex items-center gap-1 text-[11px] text-blue-600 hover:underline dark:text-blue-400"
+                  className="inline-flex items-center gap-1 text-[11px] text-[var(--ai4j-accent)] hover:underline"
                 >
                   <span>Open</span>
                   <ExternalLink className="h-3 w-3" />
@@ -141,7 +195,7 @@ export function renderStudioComponent(
             </div>
           </div>
           {snippet && (
-            <p className="mt-1.5 text-[12px] leading-relaxed text-zinc-600 dark:text-zinc-300">
+            <p className="mt-1 text-[12px] leading-relaxed text-[var(--ai4j-text-secondary)]">
               {snippet}
             </p>
           )}
@@ -154,23 +208,23 @@ export function renderStudioComponent(
       const message = asString(resolveProp(comp, "message", ctx))
       const toneClasses =
         tone === "success"
-          ? "border-emerald-200 bg-emerald-50/80 text-emerald-800 dark:border-emerald-900/70 dark:bg-emerald-950/35 dark:text-emerald-300"
+          ? "bg-[var(--ai4j-diff-added-bg)] text-[var(--ai4j-success)]"
           : tone === "warning"
-            ? "border-amber-200 bg-amber-50/80 text-amber-800 dark:border-amber-900/70 dark:bg-amber-950/35 dark:text-amber-300"
-            : tone === "error"
-              ? "border-rose-200 bg-rose-50/80 text-rose-800 dark:border-rose-900/70 dark:bg-rose-950/35 dark:text-rose-300"
-              : "border-blue-200 bg-blue-50/80 text-blue-800 dark:border-blue-900/70 dark:bg-blue-950/35 dark:text-blue-300"
+            ? "bg-amber-500/10 text-[var(--ai4j-warning)]"
+            : tone === "error" || tone === "danger"
+              ? "bg-[var(--ai4j-danger-soft)] text-[var(--ai4j-danger)]"
+              : "bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent)]"
       const IconComp =
         tone === "success"
           ? CheckCircle2
           : tone === "warning"
             ? AlertTriangle
-            : tone === "error"
+            : tone === "error" || tone === "danger"
               ? AlertCircle
               : Info
 
       return (
-        <div className={cn("flex items-start gap-2 rounded-xl border px-3 py-2 text-[12px]", toneClasses)}>
+        <div className={cn("flex items-start gap-2 rounded-lg px-3 py-2 text-[12px]", toneClasses)}>
           <IconComp className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span className="leading-snug">{message}</span>
         </div>
@@ -180,14 +234,28 @@ export function renderStudioComponent(
     case "KeyValueMetric": {
       const label = asString(resolveProp(comp, "label", ctx), "Metric")
       const value = asString(resolveProp(comp, "value", ctx), "-")
-      const delta = asString(resolveProp(comp, "delta", ctx) ?? resolveProp(comp, "hint", ctx))
+      const deltaExplicit = asString(resolveProp(comp, "delta", ctx))
+      const hint = asString(resolveProp(comp, "hint", ctx))
+      const detail = deltaExplicit || hint
+      const toneRaw = asString(resolveProp(comp, "tone", ctx))
+      const toneStyle = resolveMetricTone(toneRaw, deltaExplicit)
+
       return (
-        <div className="rounded-xl border border-zinc-200/80 bg-zinc-50/60 px-3 py-2.5 dark:border-zinc-800 dark:bg-zinc-900/60">
-          <div className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">{label}</div>
-          <div className="mt-0.5 flex items-baseline gap-2">
-            <span className="font-mono text-[16px] font-semibold text-zinc-900 dark:text-zinc-100">{value}</span>
-            {delta && <span className="text-[11px] text-emerald-600 dark:text-emerald-400">{delta}</span>}
+        <div data-a2ui-metric-tone={toneStyle.toneKey} className="min-w-0 py-0.5">
+          <div className="flex items-center gap-1.5 text-[11.5px] font-medium text-[var(--ai4j-text-muted)]">
+            {toneStyle.dotClass && (
+              <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", toneStyle.dotClass)} />
+            )}
+            <span className="truncate">{label}</span>
           </div>
+          <div className="mt-1 font-mono text-[19px] leading-tight font-semibold tracking-tight tabular-nums text-[var(--ai4j-text-primary)]">
+            {value}
+          </div>
+          {detail && (
+            <div className={cn("mt-1 text-[11.5px] leading-snug break-words", toneStyle.detailClass)}>
+              {detail}
+            </div>
+          )}
         </div>
       )
     }
