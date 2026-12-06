@@ -94,6 +94,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
     private final Path daemonInfoFile;
     private final TuiBridgeService.AgentFactorySupplier agentFactorySupplier;
     private final PluginManagerService sharedPluginManager;
+    private final io.github.lnyocly.ai4j.cli.rpc.knowledge.SharedPersonalKnowledgeContext sharedPersonalKnowledge;
     private final WorkspaceProvisioningService workspaceProvisioner;
     private final MobileRemoteAccessService mobileRemoteAccessService;
     private final ChannelLongConnectionManager channelLongConnectionManager;
@@ -203,6 +204,8 @@ public class Ai4jHttpDaemonServer implements Closeable {
         this.daemonInfoFile = daemonInfoFile;
         this.agentFactorySupplier = agentFactorySupplier;
         this.sharedPluginManager = new PluginManagerService();
+        this.sharedPersonalKnowledge = new io.github.lnyocly.ai4j.cli.rpc.knowledge.SharedPersonalKnowledgeContext(
+                io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeStorageContext.resolveDefaultKnowledgeRoot());
         this.workspaceProvisioner = new WorkspaceProvisioningService();
         Path ai4jHome = MobileRemoteAccessService.resolveDefaultAi4jHome();
         this.mobileRemoteAccessService = new MobileRemoteAccessService(ai4jHome);
@@ -665,16 +668,16 @@ public class Ai4jHttpDaemonServer implements Closeable {
                 Map<String, Object> result = new LinkedHashMap<String, Object>();
                 result.put("shutdown", Boolean.TRUE);
                 writeJsonResponse(rawOut, 200, "OK", result, requestOrigin);
-                workerPool.submit(new Runnable() {
-                    @Override
-                    public void run() {
-                        close();
-                    }
-                });
+                workerPool.submit(new Runnable() { @Override public void run() { close(); } });
                 return;
             }
 
             String workspaceParam = resolveWorkspaceParam(req);
+            if (WorkspaceGitHttpHandler.isGitWorkspaceRoute(req.path)) {
+                Path wsPath = isBlank(workspaceParam) ? this.defaultWorkspace : resolveCanonicalWorkspacePath(Paths.get(workspaceParam));
+                writeJsonResponse(rawOut, 200, "OK", WorkspaceGitHttpHandler.handle(req.method, req.path, parseJsonBody(req.body), wsPath), requestOrigin);
+                return;
+            }
             if ("GET".equalsIgnoreCase(req.method) && "/github/context".equals(req.path)) {
                 Path wsPath = isBlank(workspaceParam) ? this.defaultWorkspace : resolveCanonicalWorkspacePath(Paths.get(workspaceParam));
                 writeJsonResponse(rawOut, 200, "OK", gitHubPreviewService.resolveWorkspaceContext(wsPath), requestOrigin);
@@ -706,7 +709,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
                 }
             }
             TuiBridgeService service = getOrCreateWorkspaceService(workspaceParam);
-            dispatchRestOrRpc(rawOut, req, service);
+            dispatchRestOrRpc(rawOut, req, service, socket.getInetAddress());
         } catch (HarnessValidationException ex) {
             int code = FleetCenterService.ERROR_UNAUTHORIZED.equals(ex.getErrorCode()) ? 401 : 400;
             String reason = code == 401 ? "Unauthorized" : "Bad Request";
@@ -741,7 +744,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
         }
     }
 
-    private void dispatchRestOrRpc(OutputStream out, HttpRequest req, TuiBridgeService service) throws Exception {
+    private void dispatchRestOrRpc(OutputStream out, HttpRequest req, TuiBridgeService service, InetAddress clientAddress) throws Exception {
         String method = req.method.toUpperCase(Locale.ROOT);
         String path = req.path;
         String origin = req.headers.get("origin");
@@ -759,14 +762,15 @@ public class Ai4jHttpDaemonServer implements Closeable {
             return;
         }
         if ("/knowledge".equals(path) || path.startsWith("/knowledge/")) {
+            boolean loopbackClient = io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeLocalPathSupport.isLoopbackRequest(clientAddress, req.headers);
             KnowledgeHttpRoutes.handle(method, path, req.query, req.headers, body,
                     service.getKnowledgeBaseService(), service.getKnowledgeSessionBinder(),
                     new KnowledgeHttpRoutes.HttpResponder() {
                         @Override public void writeJson(int st, String r, Object p) throws IOException { writeJsonResponse(out, st, r, p, origin); }
                         @Override public void writeError(int st, String r, String m) throws IOException { writeJsonError(out, st, r, m, origin); }
-                        @Override public void writeBinary(int st, String r, String ct, byte[] b) throws IOException { writeRawBytesResponse(out, st, r, ct, b); }
+                        @Override public void writeBinary(int st, String r, String ct, byte[] b) throws IOException { writeRawBytesResponse(out, st, r, ct, b, origin); }
                         @Override public OutputStream beginSseStream() throws IOException { return openSseHeaders(out, origin); }
-                    });
+                    }, loopbackClient);
             return;
         }
         if ("GET".equals(method) && "/mcp/prompts".equals(path)) {
@@ -1508,31 +1512,25 @@ public class Ai4jHttpDaemonServer implements Closeable {
         if (existing != null) {
             return existing;
         }
-        TuiBridgeService created = new TuiBridgeService(
-                normalized,
-                env,
-                properties,
-                providerOverride,
-                protocolOverride,
-                modelOverride,
-                apiKeyOverride,
-                baseUrlOverride,
-                approvalMode,
-                noSession,
-                verbose,
-                agentFactorySupplier,
-                sharedPluginManager
-        );
+        final TuiBridgeService created = new TuiBridgeService(
+                normalized, env, properties, providerOverride, protocolOverride, modelOverride,
+                apiKeyOverride, baseUrlOverride, approvalMode, noSession, verbose,
+                agentFactorySupplier, sharedPluginManager, sharedPersonalKnowledge);
         TuiBridgeService race = workspaces.putIfAbsent(key, created);
         if (race != null) {
             created.close();
             return race;
         }
+        created.setRagModelsBroadcastListener(patch -> broadcastRagModelsReload(created, patch));
         WorkspaceProvisioningService.WorkspaceRecord savedRec = workspaceProvisioner.getRecord(normalized.toString());
         if (savedRec != null) { created.updateWorkspaceFolders(savedRec.name, WorkspaceFolderSupport.toCodingFolders(savedRec.additionalFolders)); }
         created.bindLocalDaemonEndpoint(() -> io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeMcpHandler.normalizeLoopbackUrl(host, boundPort), authToken);
         created.warmUpAsync();
         return created;
+    }
+
+    private void broadcastRagModelsReload(TuiBridgeService source, Map<String, Object> ragModelsSection) {
+        for (TuiBridgeService ws : workspaces.values()) { if (ws != null && ws != source) ws.reloadRagModelsConfig(ragModelsSection); }
     }
 
     private Map<String, Object> buildHealthPayload() {
@@ -1793,11 +1791,8 @@ public class Ai4jHttpDaemonServer implements Closeable {
         out.flush();
     }
 
-    private void writeRawBytesResponse(OutputStream out,
-                                       int status,
-                                       String reason,
-                                       String contentType,
-                                       byte[] body) throws IOException {
+    private void writeRawBytesResponse(OutputStream out, int status, String reason,
+                                       String contentType, byte[] body, String requestOrigin) throws IOException {
         StringBuilder headers = new StringBuilder();
         headers.append("HTTP/1.1 ").append(status).append(' ').append(reason).append("\r\n");
         headers.append("Content-Type: ").append(contentType).append("\r\n");
@@ -1806,6 +1801,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
         headers.append("X-Content-Type-Options: nosniff\r\n");
         headers.append("X-Frame-Options: DENY\r\n");
         headers.append("Content-Security-Policy: frame-ancestors 'none'\r\n");
+        appendCorsHeaders(headers, requestOrigin);
         headers.append("Connection: close\r\n");
         headers.append("\r\n");
         out.write(headers.toString().getBytes(StandardCharsets.UTF_8));
@@ -2020,10 +2016,11 @@ public class Ai4jHttpDaemonServer implements Closeable {
             String patched = headClose >= 0
                     ? html.substring(0, headClose) + script + html.substring(headClose)
                     : script + html;
-            writeRawBytesResponse(out, 200, "OK", "text/html; charset=UTF-8", patched.getBytes(StandardCharsets.UTF_8));
+            String origin = req == null ? null : req.headers.get("origin");
+            writeRawBytesResponse(out, 200, "OK", "text/html; charset=UTF-8", patched.getBytes(StandardCharsets.UTF_8), origin);
             return;
         }
-        writeRawBytesResponse(out, 200, "OK", guessContentType(name), bytes);
+        writeRawBytesResponse(out, 200, "OK", guessContentType(name), bytes, req == null ? null : req.headers.get("origin"));
     }
 
     private static String guessContentType(String fileName) {

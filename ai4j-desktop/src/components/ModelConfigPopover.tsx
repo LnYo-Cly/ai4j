@@ -1,17 +1,14 @@
 import {
   Check,
-  ChevronLeft,
-  ChevronRight,
   ChevronUp,
-  Cpu,
-  Info,
   Loader2,
   Search,
+  Settings2,
 } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { Switch } from "@/components/ui/switch"
+import { SegmentedControl } from "@/components/ui/segmented-control"
 import { Tip } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
 import type { ModelDescriptor, ProviderConfigSnapshot, ProviderProfileItem } from "@/types"
@@ -27,8 +24,8 @@ interface ModelConfigPopoverProps {
   activeModelMeta?: ModelDescriptor | null
   catalog?: ModelDescriptor[]
   onCatalogSynced?: (items: ModelDescriptor[]) => void
-  teamCollaborationEnabled: boolean
-  onToggleTeamCollaboration: (next: boolean) => void
+  teamCollaborationEnabled?: boolean
+  onToggleTeamCollaboration?: (next: boolean) => void
   onSetReasoning: (effort: string) => void
   onSelectModel: (input: {
     provider: string
@@ -43,8 +40,6 @@ interface ModelConfigPopoverProps {
   }>
   onOpenModelsPage: () => void
 }
-
-type PopoverView = "root" | "models" | "effort"
 
 interface SelectableModelOption {
   key: string
@@ -64,7 +59,6 @@ interface EffortOptionItem {
   value: string
   label: string
   desc: string
-  isDefault?: boolean
 }
 
 const KNOWN_EFFORT_KEYS = new Set(["off", "none", "minimal", "low", "medium", "high", "xhigh", "max"])
@@ -108,27 +102,22 @@ function buildEffortOption(
   rawLevel: string,
   t: (key: string) => string,
   descriptions?: Record<string, string>,
-  defaultLevel?: string,
 ): EffortOptionItem {
   const trimmed = rawLevel.trim()
   const lower = trimmed.toLowerCase()
   const isKnown = KNOWN_EFFORT_KEYS.has(lower)
   const gatewayDesc =
-    descriptions?.[trimmed] ??
-    descriptions?.[lower] ??
-    descriptions?.[trimmed.toUpperCase()]
+    descriptions?.[trimmed] ?? descriptions?.[lower] ?? descriptions?.[trimmed.toUpperCase()]
   const label = isKnown
     ? t(`modelConfig.effortLevels.${lower}.label`)
     : lower.charAt(0).toUpperCase() + lower.slice(1)
   const desc =
     gatewayDesc ||
     (isKnown ? t(`modelConfig.effortLevels.${lower}.desc`) : t("modelConfig.gatewayDeclaredEffort"))
-  const isDefault = Boolean(defaultLevel && defaultLevel.trim().toLowerCase() === lower)
   return {
     value: lower === "none" ? "off" : lower,
     label,
     desc,
-    isDefault,
   }
 }
 
@@ -143,8 +132,6 @@ export function ModelConfigPopover({
   activeModelMeta,
   catalog: externalCatalog,
   onCatalogSynced,
-  teamCollaborationEnabled,
-  onToggleTeamCollaboration,
   onSetReasoning,
   onSelectModel,
   onFetchModels,
@@ -153,7 +140,6 @@ export function ModelConfigPopover({
   const { t } = useTranslation()
   const containerRef = useRef<HTMLDivElement | null>(null)
   const searchInputRef = useRef<HTMLInputElement | null>(null)
-  const [view, setView] = useState<PopoverView>("root")
   const [search, setSearch] = useState("")
   const [localCatalog, setLocalCatalog] = useState<ModelDescriptor[]>([])
   const [loadingCatalog, setLoadingCatalog] = useState(false)
@@ -194,8 +180,6 @@ export function ModelConfigPopover({
     return activeModelMeta ?? null
   }, [activeModelMeta, catalogById, model])
 
-  const activeCtxBadge = formatContextWindowBadge(resolvedActiveMeta?.contextWindow)
-
   const reasoningDeclaredUnsupported = useMemo(() => {
     if (!resolvedActiveMeta) return false
     return (
@@ -214,13 +198,10 @@ export function ModelConfigPopover({
       const low = l.trim().toLowerCase()
       return low.length > 0 && low !== "default" && low !== "auto" && low !== "off" && low !== "none"
     })
-    if (rawLevels.length === 0) {
-      return defaultEffortOptions
-    }
+    if (rawLevels.length === 0) return defaultEffortOptions
     const descriptions = resolvedActiveMeta?.reasoningLevelDescriptions
     const result: EffortOptionItem[] = []
     const seen = new Set<string>()
-
     for (const lvl of rawLevels) {
       const opt = buildEffortOption(lvl, t, descriptions)
       if (seen.has(opt.value)) continue
@@ -236,50 +217,45 @@ export function ModelConfigPopover({
     return clean
   }, [reasoningEffort])
 
-  // Reset sub-view when popover closes
+  // Reset search on close, focus + lazily fetch catalog immediately on open (single-level!)
   useEffect(() => {
     if (!open) {
-      setView("root")
       setSearch("")
+      return
     }
-  }, [open])
-
-  // Autofocus search & lazily fetch gateway models when entering Level 2 model picker
-  useEffect(() => {
-    if (!open || view !== "models") return
-    setTimeout(() => searchInputRef.current?.focus(), 20)
+    const timer = window.setTimeout(() => searchInputRef.current?.focus(), 25)
     const baseUrl = config?.baseUrl?.trim()
-    if (!baseUrl) return
-    if (fetchedBaseRef.current === baseUrl && effectiveCatalog.length > 0) return
-    fetchedBaseRef.current = baseUrl
-    setLoadingCatalog(true)
-    void onFetchModels({ provider: config?.provider, baseUrl })
-      .then((res) => {
-        if (Array.isArray(res.items) && res.items.length > 0) {
-          setLocalCatalog(res.items)
-          onCatalogSynced?.(res.items)
-        } else if (Array.isArray(res.models)) {
-          const fallbackItems: ModelDescriptor[] = res.models.map((id) => ({
-            id,
-            displayName: id,
-            group: protocolGroupTitle(config?.provider || "openai", config?.protocol || protocol),
-            reasoning: false,
-            reasoningLevels: [],
-            inputModalities: ["text"],
-            toolCall: true,
-            recommendedProtocol: config?.protocol || protocol || "chat",
-          }))
-          setLocalCatalog(fallbackItems)
-          onCatalogSynced?.(fallbackItems)
-        }
-      })
-      .catch(() => {
-        // Keep saved profiles even if remote /models listing fails
-      })
-      .finally(() => setLoadingCatalog(false))
+    if (baseUrl && !(fetchedBaseRef.current === baseUrl && effectiveCatalog.length > 0)) {
+      fetchedBaseRef.current = baseUrl
+      setLoadingCatalog(true)
+      void onFetchModels({ provider: config?.provider, baseUrl })
+        .then((res) => {
+          if (Array.isArray(res.items) && res.items.length > 0) {
+            setLocalCatalog(res.items)
+            onCatalogSynced?.(res.items)
+          } else if (Array.isArray(res.models)) {
+            const fallbackItems: ModelDescriptor[] = res.models.map((id) => ({
+              id,
+              displayName: id,
+              group: protocolGroupTitle(config?.provider || "openai", config?.protocol || protocol),
+              reasoning: false,
+              reasoningLevels: [],
+              inputModalities: ["text"],
+              toolCall: true,
+              recommendedProtocol: config?.protocol || protocol || "chat",
+            }))
+            setLocalCatalog(fallbackItems)
+            onCatalogSynced?.(fallbackItems)
+          }
+        })
+        .catch(() => {
+          // Keep saved profiles even if remote /models listing fails
+        })
+        .finally(() => setLoadingCatalog(false))
+    }
+    return () => window.clearTimeout(timer)
   }, [
     open,
-    view,
     config?.baseUrl,
     config?.provider,
     config?.protocol,
@@ -298,11 +274,9 @@ export function ModelConfigPopover({
   const groupedOptions = useMemo(() => {
     const items: SelectableModelOption[] = []
     const seen = new Set<string>()
-
     const lookupMeta = (id: string) =>
       catalogById.exact.get(id) ?? catalogById.lower.get(id.toLowerCase())
 
-    // 1. Saved profiles first
     const profiles: ProviderProfileItem[] = config?.profiles ?? []
     for (const p of profiles) {
       if (!p.model) continue
@@ -325,7 +299,6 @@ export function ModelConfigPopover({
       })
     }
 
-    // 2. Current active model (ensure always listed)
     const curGroup = protocolGroupTitle(config?.provider || "openai", protocol)
     const curKey = `active:${config?.provider || "openai"}:${model}`
     if (model && !items.some((i) => i.model === model && i.protocol === protocol)) {
@@ -346,7 +319,6 @@ export function ModelConfigPopover({
       })
     }
 
-    // 3. Dynamically discovered models from active gateway
     for (const m of effectiveCatalog) {
       if (items.some((i) => i.model === m.id && i.provider === (config?.provider || "openai"))) {
         continue
@@ -412,32 +384,30 @@ export function ModelConfigPopover({
           else if (!next && open) onClose()
         }}
       >
-        {/* Trigger Pill */}
+        {/* Clean Trigger Pill (no internal profile noise -> never truncates model name unnecessarily) */}
         <Tip content={t("modelConfig.triggerTooltip")}>
           <PopoverTrigger asChild>
             <button
               type="button"
+              data-testid="model-config-trigger"
               className={cn(
                 "inline-flex h-7 min-w-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 text-[12px] transition-colors cursor-pointer",
                 open
-                  ? "bg-zinc-200/80 text-zinc-900 dark:bg-zinc-800 dark:text-zinc-100"
-                  : "bg-zinc-100/75 text-zinc-600 hover:bg-zinc-200/70 hover:text-zinc-900 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-zinc-100",
+                  ? "bg-[var(--ai4j-alpha-soft)] text-[var(--ai4j-text-primary)]"
+                  : "bg-[var(--ai4j-surface-1)] text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]",
               )}
             >
-              <span className="max-w-[110px] truncate font-medium text-zinc-800 sm:max-w-[150px] xl:max-w-[200px] dark:text-zinc-100">
+              <span className="max-w-[160px] truncate font-medium text-[var(--ai4j-text-primary)] sm:max-w-[210px]">
                 {model}
               </span>
-              <span className="hidden max-w-[90px] truncate text-zinc-400 xl:inline">
-                · {activeProfileLabel}
-              </span>
               {!reasoningDeclaredUnsupported && effectiveReasoningEffort !== "off" && (
-                <span className="shrink-0 font-medium text-zinc-500 dark:text-zinc-400">
+                <span className="shrink-0 rounded bg-[var(--ai4j-surface-2)] px-1.5 py-[1px] text-[10.5px] font-medium text-[var(--ai4j-text-muted)]">
                   {formatEffortBadge(effectiveReasoningEffort)}
                 </span>
               )}
               <ChevronUp
                 className={cn(
-                  "h-3.5 w-3.5 shrink-0 text-zinc-400 transition-transform",
+                  "h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)] transition-transform",
                   !open && "rotate-180",
                 )}
               />
@@ -445,242 +415,124 @@ export function ModelConfigPopover({
           </PopoverTrigger>
         </Tip>
 
-        {/* Level 1 & Level 2 Floating Radix Popover */}
+        {/* Single-Level Instant Model & Effort Popover */}
         <PopoverContent
           side="top"
           align="end"
           sideOffset={8}
-          onEscapeKeyDown={(e) => {
-            if (view !== "root") {
-              e.preventDefault()
-              setView("root")
-              setSearch("")
-            }
-          }}
-          className={cn(
-            "overflow-hidden rounded-2xl p-0",
-            view === "models" ? "w-[356px]" : "w-[318px]",
-          )}
+          className="w-[348px] overflow-hidden rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-overlay)] p-0 shadow-[var(--ai4j-shadow-md)] backdrop-blur-md"
         >
-          {view === "root" && (
-            <div className="p-1.5">
-              {/* Row 1: Model selector drill-in */}
-              <button
-                type="button"
-                onClick={() => setView("models")}
-                className="flex w-full items-center justify-between gap-2.5 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-zinc-100/80 dark:hover:bg-zinc-800/80 cursor-pointer"
-              >
-                <span className="shrink-0 text-[13px] font-medium text-zinc-900 dark:text-zinc-100">
-                  {t("modelConfig.modelLabel")}
-                </span>
-                <span className="flex min-w-0 items-center gap-1.5 text-[12.5px] text-zinc-500 dark:text-zinc-400">
-                  <span className="truncate">
-                    {model} · {activeProfileLabel}
-                  </span>
-                  {activeCtxBadge && (
-                    <span className="shrink-0 rounded-md bg-zinc-100 px-1.5 py-0.5 font-mono text-[10.5px] font-medium text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
-                      {activeCtxBadge}
-                    </span>
-                  )}
-                  <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-70" />
-                </span>
-              </button>
-
-              {/* Row 2: Reasoning effort drill-in (hidden cleanly when model does not support reasoning) */}
-              {!reasoningDeclaredUnsupported && (
-                <button
-                  type="button"
-                  onClick={() => setView("effort")}
-                  className="flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-left transition-colors hover:bg-zinc-100/80 dark:hover:bg-zinc-800/80 cursor-pointer"
-                >
-                  <span className="shrink-0 text-[13px] font-medium text-zinc-900 dark:text-zinc-100">
-                    {t("modelConfig.reasoningEffortLabel")}
-                  </span>
-                  <span className="flex items-center gap-1.5 text-[12.5px] text-zinc-500 dark:text-zinc-400">
-                    <span>{formatEffortBadge(effectiveReasoningEffort)}</span>
-                    <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-70" />
-                  </span>
-                </button>
+          <div className="flex max-h-[420px] flex-col">
+            {/* Top Search Bar + Subtle Settings Shortcut */}
+            <div className="flex items-center gap-2 border-b border-[var(--ai4j-border-subtle)] px-3 py-2">
+              <Search className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />
+              <input
+                ref={searchInputRef}
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder={t("modelConfig.searchModelsPlaceholder")}
+                className="min-w-0 flex-1 bg-transparent text-[12.5px] text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] focus:outline-none"
+              />
+              {loadingCatalog && (
+                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--ai4j-text-dim)]" />
               )}
-
-              {/* Row 3: Enable Agent Team Collaboration toggle */}
-              <div className="flex w-full items-center justify-between gap-3 rounded-xl px-3 py-2.5">
-                <div className="flex items-center gap-1.5">
-                  <span className="text-[13px] font-medium text-zinc-900 dark:text-zinc-100">
-                    {t("modelConfig.enableTeamCollaboration")}
-                  </span>
-                  <span
-                    title={t("modelConfig.teamCollaborationTooltip")}
-                    className="inline-flex text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300"
-                  >
-                    <Info className="h-3.5 w-3.5" />
-                  </span>
-                </div>
-                <Switch
-                  checked={teamCollaborationEnabled}
-                  onCheckedChange={(v) => onToggleTeamCollaboration(v)}
-                />
-              </div>
-
-              <div className="mt-1 border-t border-zinc-100 pt-1 dark:border-zinc-800">
+              <Tip content={t("modelConfig.manageModelsAndKeys")}>
                 <button
                   type="button"
                   onClick={() => {
                     onClose()
                     onOpenModelsPage()
                   }}
-                  className="flex w-full items-center justify-between rounded-xl px-3 py-2 text-[12px] text-zinc-500 transition-colors hover:bg-zinc-100/80 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100 cursor-pointer"
+                  aria-label={t("modelConfig.manageModelsAndKeys")}
+                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--ai4j-text-dim)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
                 >
-                  <span>{t("modelConfig.manageModelsAndKeys")}</span>
-                  <Cpu className="h-3.5 w-3.5 opacity-70" />
+                  <Settings2 className="h-3.5 w-3.5" />
                 </button>
-              </div>
+              </Tip>
             </div>
-          )}
 
-          {view === "models" && (
-            <div className="flex max-h-[380px] flex-col">
-              {/* Top Search Bar */}
-              <div className="flex items-center gap-1.5 border-b border-zinc-100 px-2.5 py-2 dark:border-zinc-800">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setView("root")
-                    setSearch("")
-                  }}
-                  title={t("common.back")}
-                  className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
-                >
-                  <ChevronLeft className="h-4 w-4" />
-                </button>
-                <Search className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                <input
-                  ref={searchInputRef}
-                  type="text"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder={t("modelConfig.searchModelsPlaceholder")}
-                  className="min-w-0 flex-1 bg-transparent text-[13px] text-zinc-900 placeholder:text-zinc-400 focus:outline-none dark:text-zinc-100"
-                />
-                {loadingCatalog && <Loader2 className="h-3.5 w-3.5 animate-spin text-zinc-400" />}
-              </div>
-
-              {/* Grouped Model List */}
-              <div className="flex-1 overflow-y-auto p-1.5">
-                {groupedOptions.length === 0 ? (
-                  <div className="px-3 py-6 text-center text-[12px] text-zinc-400">
-                    {t("modelConfig.noMatchingModels")}
-                  </div>
-                ) : (
-                  groupedOptions.map(([group, opts]) => (
-                    <div key={group} className="mb-1.5 last:mb-0">
-                      <div className="px-2.5 py-1 text-[11px] font-medium text-zinc-400 dark:text-zinc-500">
-                        {group}
-                      </div>
-                      <div className="space-y-0.5">
-                        {opts.map((opt) => {
-                          const isActive = opt.model === model && opt.protocol === protocol
-                          const isBusy = switchingKey === opt.key
-                          const ctxBadge = formatContextWindowBadge(opt.contextWindow)
-                          return (
-                            <button
-                              key={opt.key}
-                              type="button"
-                              disabled={switchingKey !== null}
-                              onClick={() => void handlePickModel(opt)}
-                              className={cn(
-                                "flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-[12.5px] transition-colors cursor-pointer",
-                                isActive
-                                  ? "bg-zinc-100 font-medium text-zinc-900 dark:bg-zinc-800 dark:text-zinc-100"
-                                  : "text-zinc-700 hover:bg-zinc-100/75 dark:text-zinc-200 dark:hover:bg-zinc-800/75",
-                              )}
-                            >
-                              <span className="min-w-0 flex-1 truncate">
-                                {opt.displayName}
-                                <span className="text-zinc-400"> · {opt.sourceLabel}</span>
-                              </span>
-                              <span className="flex shrink-0 items-center gap-1">
-                                {ctxBadge && (
-                                  <span className="rounded bg-zinc-200/70 px-1.5 py-0.5 font-mono text-[10px] font-medium text-zinc-600 dark:bg-zinc-700/80 dark:text-zinc-300">
-                                    {ctxBadge}
-                                  </span>
-                                )}
-                                {opt.reasoning && (
-                                  <span className="rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-medium text-indigo-600 dark:bg-indigo-500/16 dark:text-indigo-300">
-                                    {t("modelConfig.reasoningBadge")}
-                                  </span>
-                                )}
-                                {isBusy ? (
-                                  <Loader2 className="ml-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-blue-500" />
-                                ) : isActive ? (
-                                  <Check className="ml-0.5 h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-blue-400" />
-                                ) : null}
-                              </span>
-                            </button>
-                          )
-                        })}
-                      </div>
+            {/* Grouped Models List (1-click switch) */}
+            <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
+              {groupedOptions.length === 0 ? (
+                <div className="px-3 py-6 text-center text-[12px] text-[var(--ai4j-text-dim)]">
+                  {t("modelConfig.noMatchingModels")}
+                </div>
+              ) : (
+                groupedOptions.map(([group, opts]) => (
+                  <div key={group} className="mb-1.5 last:mb-0">
+                    <div className="px-2.5 py-1 text-[10.5px] font-semibold tracking-wider text-[var(--ai4j-text-dim)] uppercase">
+                      {group}
                     </div>
-                  ))
-                )}
-              </div>
+                    <div className="space-y-0.5">
+                      {opts.map((opt) => {
+                        const isActive = opt.model === model && opt.protocol === protocol
+                        const isBusy = switchingKey === opt.key
+                        const ctxBadge = formatContextWindowBadge(opt.contextWindow)
+                        return (
+                          <button
+                            key={opt.key}
+                            type="button"
+                            disabled={switchingKey !== null}
+                            onClick={() => void handlePickModel(opt)}
+                            className={cn(
+                              "flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] transition-colors cursor-pointer",
+                              isActive
+                                ? "bg-[var(--ai4j-alpha-soft)] font-medium text-[var(--ai4j-text-primary)]"
+                                : "text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]",
+                            )}
+                          >
+                            <span className="min-w-0 flex-1 truncate">
+                              <span>{opt.displayName}</span>
+                              {opt.sourceLabel && (
+                                <span className="ml-1.5 text-[11px] font-normal text-[var(--ai4j-text-dim)]">
+                                  {opt.sourceLabel}
+                                </span>
+                              )}
+                            </span>
+                            <span className="flex shrink-0 items-center gap-1">
+                              {ctxBadge && (
+                                <span className="rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[10px] font-medium tabular-nums text-[var(--ai4j-text-muted)]">
+                                  {ctxBadge}
+                                </span>
+                              )}
+                              {isBusy ? (
+                                <Loader2 className="ml-0.5 h-3.5 w-3.5 shrink-0 animate-spin text-[var(--ai4j-accent)]" />
+                              ) : isActive ? (
+                                <Check className="ml-0.5 h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" />
+                              ) : null}
+                            </span>
+                          </button>
+                        )
+                      })}
+                    </div>
+                  </div>
+                ))
+              )}
             </div>
-          )}
 
-          {view === "effort" && !reasoningDeclaredUnsupported && (
-            <div className="p-1.5">
-              <div className="mb-1 flex items-center justify-between gap-1 border-b border-zinc-100 px-1.5 pb-1.5 dark:border-zinc-800">
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={() => setView("root")}
-                    title={t("common.back")}
-                    className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
-                  >
-                    <ChevronLeft className="h-4 w-4" />
-                  </button>
-                  <span className="text-[12.5px] font-medium text-zinc-700 dark:text-zinc-200">
-                    {t("modelConfig.effortHeaderWithProtocol", { protocol })}
+            {/* Inline Reasoning Effort Bar (1-click, no drill-in!) */}
+            {!reasoningDeclaredUnsupported && dynamicEffortOptions.length > 0 && (
+              <div className="border-t border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-2">
+                <div className="mb-1.5 flex items-center justify-between text-[11px] text-[var(--ai4j-text-muted)]">
+                  <span>{t("modelConfig.reasoningEffortLabel")}</span>
+                  <span className="font-mono text-[10px] text-[var(--ai4j-text-dim)]">
+                    {formatEffortBadge(effectiveReasoningEffort)}
                   </span>
                 </div>
-                {resolvedActiveMeta && resolvedActiveMeta.reasoningLevels.length > 0 && (
-                  <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">
-                    {t("modelConfig.syncedFromMetadata")}
-                  </span>
-                )}
+                <SegmentedControl<string>
+                  size="sm"
+                  className="w-full"
+                  value={effectiveReasoningEffort}
+                  onValueChange={(val) => onSetReasoning(val)}
+                  options={dynamicEffortOptions.slice(0, 5).map((opt) => ({
+                    value: opt.value,
+                    label: opt.label,
+                  }))}
+                />
               </div>
-
-              <div className="max-h-[300px] space-y-0.5 overflow-y-auto">
-                {dynamicEffortOptions.map((opt) => {
-                  const active = effectiveReasoningEffort === opt.value
-                  return (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      onClick={() => {
-                        onSetReasoning(opt.value)
-                        onClose()
-                      }}
-                      className={cn(
-                        "flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-left transition-colors cursor-pointer",
-                        active
-                          ? "bg-zinc-100 text-zinc-900 dark:bg-zinc-800 dark:text-zinc-100"
-                          : "text-zinc-700 hover:bg-zinc-100/75 dark:text-zinc-200 dark:hover:bg-zinc-800/75",
-                      )}
-                    >
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5 text-[13px] font-medium">
-                          <span>{opt.label}</span>
-                        </div>
-                        <div className="text-[11px] text-zinc-400">{opt.desc}</div>
-                      </div>
-                      {active && <Check className="h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-blue-400" />}
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
-          )}
+            )}
+          </div>
         </PopoverContent>
       </Popover>
     </div>

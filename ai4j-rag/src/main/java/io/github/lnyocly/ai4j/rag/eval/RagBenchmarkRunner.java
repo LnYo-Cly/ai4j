@@ -207,7 +207,6 @@ public class RagBenchmarkRunner {
             RagAskRequest.RagAskRequestBuilder askBuilder = RagAskRequest.builder()
                     .query(queryText)
                     .dataset(datasetName)
-                    .entityHints(evalCase == null ? null : evalCase.getTargetEntities())
                     .includeTrace(true);
             if (searchTopK != null) {
                 askBuilder.topK(searchTopK);
@@ -225,7 +224,6 @@ public class RagBenchmarkRunner {
             RagQuery.RagQueryBuilder queryBuilder = RagQuery.builder()
                     .query(queryText)
                     .dataset(datasetName)
-                    .entityHints(evalCase == null ? null : evalCase.getTargetEntities())
                     .includeCitations(true)
                     .includeTrace(true);
             if (searchTopK != null) {

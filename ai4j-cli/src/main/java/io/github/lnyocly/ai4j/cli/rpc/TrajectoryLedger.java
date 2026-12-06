@@ -112,33 +112,15 @@ final class TrajectoryLedger {
     private int totalSubcalls = 0;
     private int totalErrors = 0;
 
-    int nextTurnNumber() {
-        synchronized (lock) {
-            return ++turnCounter;
-        }
-    }
+    int nextTurnNumber() { synchronized (lock) { return ++turnCounter; } }
 
-    int nextRequestNumber() {
-        synchronized (lock) {
-            return ++requestCounter;
-        }
-    }
+    int nextRequestNumber() { synchronized (lock) { return ++requestCounter; } }
 
-    int currentTurnNumber() {
-        synchronized (lock) {
-            return Math.max(1, turnCounter);
-        }
-    }
+    int currentTurnNumber() { synchronized (lock) { return Math.max(1, turnCounter); } }
 
-    int currentStepNumber() {
-        synchronized (lock) {
-            return Math.max(1, stepCounter);
-        }
-    }
+    int currentStepNumber() { synchronized (lock) { return Math.max(1, stepCounter); } }
 
-    int currentSeq() {
-        return seqGen.get();
-    }
+    int currentSeq() { return seqGen.get(); }
 
     void bindTurnIdForTurnNumber(int turnNumber, String turnId) {
         if (turnId == null || turnId.trim().isEmpty()) {
@@ -459,6 +441,8 @@ final class TrajectoryLedger {
                     compactEntry.put("sourceMeta", new LinkedHashMap<String, Object>(meta));
                     compactEntry.put("rawContent", new LinkedHashMap<String, Object>(meta));
                     appendEntryLocked(compactEntry);
+                } else if (ev.getType() == SessionEventType.TASK_UPDATED) {
+                    A2uiTrajectorySupport.replaySessionEventIntoLedger(this, ev);
                 } else if (ev.getType() == SessionEventType.CONTEXT_INJECTION) {
                     String src = payload != null && payload.get("source") != null ? String.valueOf(payload.get("source")) : "context";
                     String text = ev.getSummary() == null ? "" : ev.getSummary();
@@ -1509,6 +1493,29 @@ final class TrajectoryLedger {
         return entry;
     }
 
+    Map<String, Object> recordA2uiSurface(int turnNumber, int stepNumber, String turnId,
+                                          io.github.lnyocly.ai4j.a2ui.protocol.A2uiSurfaceSnapshot snapshot,
+                                          io.github.lnyocly.ai4j.a2ui.protocol.A2uiEnvelope envelope,
+                                          String callId, long timestampMs) {
+        if (snapshot == null) { return null; }
+        int seq = seqGen.incrementAndGet();
+        Map<String, Object> entry = A2uiTrajectorySupport.buildLedgerEntry(
+                seq, turnNumber, stepNumber, turnId, snapshot, envelope, callId, timestampMs);
+        synchronized (lock) {
+            stepCounter = Math.max(stepCounter, stepNumber);
+            appendEntryLocked(entry);
+        }
+        return entry;
+    }
+
+    Map<String, Object> updateA2uiSurfaceState(String surfaceId,
+                                               io.github.lnyocly.ai4j.a2ui.protocol.A2uiSurfaceLifecycleState state,
+                                               String reason, Map<String, Object> dataModel) {
+        synchronized (lock) {
+            return A2uiTrajectorySupport.updateLedgerEntryState(entries, surfaceId, state, reason, dataModel);
+        }
+    }
+
     Map<String, Object> recordError(int turnNumber, String turnId, String message) {
         Map<String, Object> entry = newEntry(
                 "system",
@@ -1675,30 +1682,24 @@ final class TrajectoryLedger {
         int assistantCount = 0;
         int toolCount = 0;
         int subcallCount = 0;
+        int a2uiCount = 0;
         int systemCount = 0;
         Map<String, Integer> toolFreq = new LinkedHashMap<String, Integer>();
         for (Map<String, Object> e : entries) {
             String kind = String.valueOf(e.get("kind"));
-            if ("user".equals(kind)) {
-                userCount++;
-            } else if ("context".equals(kind)) {
-                contextCount++;
-            } else if ("compact".equals(kind)) {
-                compactCount++;
-            } else if ("thinking".equals(kind)) {
-                thinkingCount++;
-            } else if ("assistant".equals(kind)) {
-                assistantCount++;
-            } else if ("tool".equals(kind)) {
+            if ("user".equals(kind)) { userCount++; }
+            else if ("context".equals(kind)) { contextCount++; }
+            else if ("compact".equals(kind)) { compactCount++; }
+            else if ("thinking".equals(kind)) { thinkingCount++; }
+            else if ("assistant".equals(kind)) { assistantCount++; }
+            else if ("tool".equals(kind)) {
                 toolCount++;
                 String tn = String.valueOf(e.get("toolName"));
                 Integer prev = toolFreq.get(tn);
                 toolFreq.put(tn, Integer.valueOf(prev == null ? 1 : prev.intValue() + 1));
-            } else if ("subcall".equals(kind)) {
-                subcallCount++;
-            } else {
-                systemCount++;
-            }
+            } else if ("subcall".equals(kind)) { subcallCount++; }
+            else if (A2uiTrajectorySupport.ENTRY_KIND_A2UI.equals(kind)) { a2uiCount++; }
+            else { systemCount++; }
         }
         PromptContextBreakdownMath.Result bd = PromptContextBreakdownMath.compute(
                 contextTokens,
@@ -1743,6 +1744,7 @@ final class TrajectoryLedger {
         byKind.put("assistant", Integer.valueOf(assistantCount));
         byKind.put("tool", Integer.valueOf(toolCount));
         byKind.put("subcall", Integer.valueOf(subcallCount));
+        byKind.put("a2ui", Integer.valueOf(a2uiCount));
         byKind.put("system", Integer.valueOf(systemCount));
 
         Map<String, Object> stats = new LinkedHashMap<String, Object>();
@@ -1902,19 +1904,11 @@ final class TrajectoryLedger {
         long h = sec / 3600L;
         long m = (sec % 3600L) / 60L;
         long s = sec % 60L;
-        if (h > 0) {
-            return h + "h " + m + "m " + s + "s";
-        }
-        if (m > 0) {
-            return m + "m " + s + "s";
-        }
-        return s + "s";
+        return h > 0 ? (h + "h " + m + "m " + s + "s") : (m > 0 ? (m + "m " + s + "s") : (s + "s"));
     }
 
     private static String clipOneLine(String text, int max) {
-        if (text == null) {
-            return "";
-        }
+        if (text == null) { return ""; }
         String flat = text.replace("\r", "").replace("\n", " ").trim();
         return flat.length() <= max ? flat : flat.substring(0, Math.max(0, max - 3)) + "...";
     }

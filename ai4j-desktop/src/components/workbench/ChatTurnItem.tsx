@@ -74,6 +74,7 @@ export interface ChatTurnItemProps {
       preferDownload?: boolean
     },
   ) => void
+  onReviewChanges?: () => void
   onOpenInApp: (filePath: string, app: ExternalAppTarget, line?: number) => void
   resolveRawFileUrl: (path: string, download?: boolean) => string
   onZoomImage: (img: LightboxImageInfo) => void
@@ -180,6 +181,7 @@ export const ChatTurnItem = React.memo(function ChatTurnItem({
   onToggleUsage,
   onDisablePlugin,
   onOpenWorkspaceFile,
+  onReviewChanges,
   onOpenInApp,
   resolveRawFileUrl,
   onZoomImage,
@@ -308,10 +310,14 @@ export const ChatTurnItem = React.memo(function ChatTurnItem({
               })
             }
             onReviewAll={(allFiles) => {
-              for (let i = allFiles.length - 1; i >= 0; i--) {
-                const f = allFiles[i]
-                onOpenWorkspaceFile(f.path, {
-                  diffPatch: f.patch,
+              if (onReviewChanges) {
+                onReviewChanges()
+                return
+              }
+              const first = allFiles[0]
+              if (first) {
+                onOpenWorkspaceFile(first.path, {
+                  diffPatch: first.patch,
                   preferDiff: true,
                 })
               }

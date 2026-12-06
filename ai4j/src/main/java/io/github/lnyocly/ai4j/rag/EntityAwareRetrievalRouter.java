@@ -242,9 +242,8 @@ public class EntityAwareRetrievalRouter implements Retriever {
             copy.setScore(Float.valueOf(newScore));
             if (copy.getFusionScore() != null) {
                 copy.setFusionScore(Float.valueOf(newScore));
-            }
-            if (copy.getRetrievalScore() != null || copy.getFusionScore() == null) {
-                copy.setRetrievalScore(Float.valueOf(newScore));
+            } else if (copy.getRetrievalScore() == null) {
+                copy.setRetrievalScore(Float.valueOf(baseScore));
             }
             adjusted.add(copy);
         }

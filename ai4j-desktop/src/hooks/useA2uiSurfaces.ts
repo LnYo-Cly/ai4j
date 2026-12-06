@@ -7,15 +7,18 @@ import {
   postA2uiAction,
 } from "@/api/a2uiClient"
 import {
+  abortStreamingA2uiSurface,
   applyA2uiEnvelope,
   buildOutboundActionEnvelope,
   buildOutboundRpcEnvelope,
   createEmptyA2uiStore,
   setSurfaceLifecycleState,
   setSurfaceValidationErrors,
+  startStreamingA2uiSurface,
   updateSurfaceDataPath,
   validateSurfaceChecks,
 } from "@/lib/a2uiStore"
+import { extractSurfacesFromResumeTurns } from "@/lib/a2uiTimeline"
 
 export interface UseA2uiSurfacesOptions {
   transport: A2uiHttpTransport
@@ -33,6 +36,23 @@ export function useA2uiSurfaces({
   const hydrationEpochRef = useRef(0)
 
   const handleA2uiSseEvent = useCallback((eventName: string, data: Record<string, unknown>): boolean => {
+    if (eventName === "a2ui.streaming") {
+      const sid = typeof data.surfaceId === "string" ? data.surfaceId.trim() : ""
+      const streamState = typeof data.state === "string" ? data.state.trim().toLowerCase() : ""
+      if (!sid) return true
+      if (streamState === "streaming") {
+        setStore((prev) =>
+          startStreamingA2uiSurface(prev, {
+            surfaceId: sid,
+            turnId: typeof data.turnId === "string" ? data.turnId : undefined,
+            title: typeof data.title === "string" ? data.title : undefined,
+          }),
+        )
+      } else if (streamState === "aborted") {
+        setStore((prev) => abortStreamingA2uiSurface(prev, sid))
+      }
+      return true
+    }
     if (eventName === "a2ui.surface") {
       const envelope = data.envelope as A2uiEnvelope | undefined
       if (!envelope) return true
@@ -69,8 +89,10 @@ export function useA2uiSurfaces({
     try {
       const res = await fetchA2uiSurfaces(transport)
       if (hydrationEpochRef.current !== epoch) return
+      const records = res.surfaces || []
+      if (records.length === 0) return
       let next = createEmptyA2uiStore()
-      for (const rec of res.surfaces || []) {
+      for (const rec of records) {
         if (rec?.envelope) {
           next = applyA2uiEnvelope(next, rec.envelope, {
             turnId: rec.turnId,
@@ -85,6 +107,23 @@ export function useA2uiSurfaces({
       // ignore hydration errors on older daemons
     }
   }, [transport])
+
+  const hydrateFromResumeTurns = useCallback((rawTurns: unknown) => {
+    const records = extractSurfacesFromResumeTurns(rawTurns)
+    if (records.length === 0) return
+    setStore((prev) => {
+      let next = prev
+      for (const rec of records) {
+        next = applyA2uiEnvelope(next, rec.envelope, {
+          turnId: rec.turnId,
+          callId: rec.callId,
+          state: rec.state,
+          blocking: rec.blocking,
+        })
+      }
+      return next
+    })
+  }, [])
 
   const resetSurfaces = useCallback(() => {
     hydrationEpochRef.current += 1
@@ -225,6 +264,7 @@ export function useA2uiSurfaces({
     orphanInlineSurfaces,
     handleA2uiSseEvent,
     hydrateSurfaces,
+    hydrateFromResumeTurns,
     resetSurfaces,
     handleUpdatePath,
     handleAction,

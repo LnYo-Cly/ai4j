@@ -10,8 +10,11 @@ import {
   Info,
 } from "lucide-react"
 import { type ReactNode, useState } from "react"
+import { useTranslation } from "react-i18next"
 import type { A2uiComponent } from "@/a2ui/types"
 import type { A2uiRenderContext } from "@/components/a2ui/basicCatalog"
+import { PierreCodeSurface } from "@/components/ai/PierreCodeViewer"
+import { renderStudioDataWidget } from "@/components/a2ui/studioDataWidgets"
 import { isSafeA2uiUrl, resolveDynamicValue } from "@/lib/a2uiStore"
 import { cn } from "@/lib/utils"
 
@@ -90,6 +93,7 @@ function CodePreviewBlock({
   language: string
   code: string
 }) {
+  const { t } = useTranslation()
   const [copied, setCopied] = useState(false)
   const handleCopy = () => {
     void navigator.clipboard?.writeText(code).then(() => {
@@ -98,27 +102,34 @@ function CodePreviewBlock({
     })
   }
   return (
-    <div className="overflow-hidden rounded-lg border border-[var(--ai4j-border-subtle)] bg-zinc-950 text-zinc-100">
-      <div className="flex items-center justify-between gap-2 border-b border-zinc-800 bg-zinc-900/90 px-3 py-1.5 text-[11.5px]">
+    <div className="overflow-hidden rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-code)]">
+      <div className="flex items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-1.5 text-[11.5px]">
         <div className="flex min-w-0 items-center gap-1.5">
-          <Code2 className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-          <span className="truncate font-mono text-zinc-200">{filename || "snippet"}</span>
+          <Code2 className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />
+          <span className="truncate font-mono text-[var(--ai4j-text-primary)]">{filename || "snippet"}</span>
           {language && (
-            <span className="font-mono text-[10.5px] text-zinc-400">· {language}</span>
+            <span className="rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--ai4j-text-muted)]">
+              {language}
+            </span>
           )}
         </div>
         <button
           type="button"
           onClick={handleCopy}
-          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-zinc-400 hover:bg-zinc-800 hover:text-zinc-100 cursor-pointer"
+          className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
         >
-          {copied ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
-          <span>{copied ? "Copied" : "Copy"}</span>
+          {copied ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
+          <span>{copied ? t("chatModern.copied") : t("chatModern.copyFullText")}</span>
         </button>
       </div>
-      <pre className="max-h-72 overflow-auto p-3 font-mono text-[12px] leading-relaxed text-zinc-100">
-        <code>{code}</code>
-      </pre>
+      <div className="max-h-72 overflow-auto">
+        <PierreCodeSurface
+          code={code}
+          lang={language || undefined}
+          fileName={filename || undefined}
+          showLineNumbers
+        />
+      </div>
     </div>
   )
 }
@@ -131,6 +142,9 @@ export function renderStudioComponent(
   comp: A2uiComponent,
   ctx: A2uiRenderContext,
 ): ReactNode | undefined {
+  const dataWidget = renderStudioDataWidget(comp, ctx)
+  if (dataWidget !== undefined) return dataWidget
+
   switch (comp.component) {
     case "RagCitationCard": {
       const citationId = asString(resolveProp(comp, "citationId", ctx))

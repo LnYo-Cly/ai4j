@@ -50,6 +50,8 @@ public class RagAskRequest {
 
     private Float minScore;
 
+    private Float minLexicalScore;
+
     private Float minRerankScore;
 
     private Float confidenceThreshold;
@@ -85,6 +87,7 @@ public class RagAskRequest {
                 .history(history)
                 .finalTopK(finalTopK)
                 .minScore(minScore)
+                .minLexicalScore(minLexicalScore)
                 .minRerankScore(minRerankScore)
                 .confidenceThreshold(confidenceThreshold)
                 .includeCitations(true)

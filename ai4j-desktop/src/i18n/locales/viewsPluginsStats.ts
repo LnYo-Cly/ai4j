@@ -105,7 +105,7 @@ export const pluginsStatsZh = {
   },
   statsView: {
     header: {
-      title: "会话遥测与缓存统计",
+      title: "用量与成本统计",
       activeModel: "当前激活模型：",
       syncMetaTitle: "同步最新模型元数据",
       syncMeta: "同步元数据",
@@ -356,7 +356,7 @@ export const pluginsStatsEn = {
   },
   statsView: {
     header: {
-      title: "Session Telemetry & Cache Stats",
+      title: "Usage & Cost Overview",
       activeModel: "Active model: ",
       syncMetaTitle: "Sync latest model metadata",
       syncMeta: "Sync Metadata",

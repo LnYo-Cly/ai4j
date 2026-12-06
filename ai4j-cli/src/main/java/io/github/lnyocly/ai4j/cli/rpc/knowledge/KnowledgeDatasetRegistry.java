@@ -1,17 +1,14 @@
 package io.github.lnyocly.ai4j.cli.rpc.knowledge;
 
-import com.fasterxml.jackson.core.type.TypeReference;
-import io.github.lnyocly.ai4j.cli.CliJson;
-import io.github.lnyocly.ai4j.codec.JsonCodec;
 import io.github.lnyocly.ai4j.rag.RagPipelineProfile;
 import io.github.lnyocly.ai4j.rag.ingestion.LocalFileDocumentChunkStore;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -19,25 +16,24 @@ import java.util.Map;
 import java.util.UUID;
 
 /**
- * Thread-safe dataset metadata registry managing {@code personal/registry.json},
- * {@code workspaces/<repoHash>/registry.json}, and optional {@code <workspace>/.ai4j/knowledge.json}
- * synchronization, plus {@link RagPipelineProfile} merge and {@link KnowledgeDatasetModels.DatasetView}
- * projection helpers.
+ * Thread-safe dataset metadata registry managing the daemon-shared {@code personal/registry.json}
+ * partition, per-workspace {@code workspaces/<repoHash>/registry.json}, and optional
+ * {@code <workspace>/.ai4j/knowledge.json} synchronization, plus {@link RagPipelineProfile} merge
+ * and {@link KnowledgeDatasetModels.DatasetView} projection helpers.
  */
 final class KnowledgeDatasetRegistry {
 
-    private static final TypeReference<LinkedHashMap<String, KnowledgeDatasetModels.DatasetRecord>> REGISTRY_TYPE =
-            new TypeReference<LinkedHashMap<String, KnowledgeDatasetModels.DatasetRecord>>() {
-            };
-
     private final KnowledgeStorageContext storage;
-    private final Object lock = new Object();
-    private final Map<String, KnowledgeDatasetModels.DatasetRecord> datasets =
+    private final SharedPersonalKnowledgeContext sharedPersonal;
+    private final Object lock;
+    private final Map<String, KnowledgeDatasetModels.DatasetRecord> workspaceDatasets =
             new LinkedHashMap<String, KnowledgeDatasetModels.DatasetRecord>();
 
     KnowledgeDatasetRegistry(KnowledgeStorageContext storage) {
         this.storage = storage;
-        reload();
+        this.sharedPersonal = storage.getSharedPersonal();
+        this.lock = this.sharedPersonal.registryLock();
+        reloadWorkspacePartition();
     }
 
     Object lock() {
@@ -46,23 +42,49 @@ final class KnowledgeDatasetRegistry {
 
     void reload() {
         synchronized (lock) {
-            datasets.clear();
-            loadRegistryFileLocked(storage.getPersonalStores().registryFile);
-            loadRegistryFileLocked(storage.getWorkspaceStores().registryFile);
-            mergeWorkspaceManifestLocked();
+            sharedPersonal.reloadPersonalRegistry();
+            reloadWorkspacePartitionLocked();
         }
+    }
+
+    private void reloadWorkspacePartition() {
+        synchronized (lock) {
+            reloadWorkspacePartitionLocked();
+        }
+    }
+
+    private void reloadWorkspacePartitionLocked() {
+        workspaceDatasets.clear();
+        SharedPersonalKnowledgeContext.loadRegistryFileInto(
+                storage.getWorkspaceStores().registryFile, workspaceDatasets);
+        mergeWorkspaceManifestLocked();
     }
 
     List<KnowledgeDatasetModels.DatasetRecord> snapshotAll() {
         synchronized (lock) {
-            return new ArrayList<KnowledgeDatasetModels.DatasetRecord>(datasets.values());
+            Map<String, KnowledgeDatasetModels.DatasetRecord> combined =
+                    new LinkedHashMap<String, KnowledgeDatasetModels.DatasetRecord>(sharedPersonal.personalDatasetsLocked());
+            combined.putAll(workspaceDatasets);
+            return new ArrayList<KnowledgeDatasetModels.DatasetRecord>(combined.values());
         }
     }
 
     KnowledgeDatasetModels.DatasetRecord find(String datasetId) {
         synchronized (lock) {
-            return datasets.get(trimToNull(datasetId));
+            return findLocked(datasetId);
         }
+    }
+
+    private KnowledgeDatasetModels.DatasetRecord findLocked(String datasetId) {
+        String id = trimToNull(datasetId);
+        if (id == null) {
+            return null;
+        }
+        KnowledgeDatasetModels.DatasetRecord ws = workspaceDatasets.get(id);
+        if (ws != null) {
+            return ws;
+        }
+        return sharedPersonal.personalDatasetsLocked().get(id);
     }
 
     KnowledgeDatasetModels.DatasetRecord require(String datasetId) {
@@ -76,7 +98,7 @@ final class KnowledgeDatasetRegistry {
         if (id == null) {
             throw new IllegalArgumentException("datasetId is required");
         }
-        KnowledgeDatasetModels.DatasetRecord rec = datasets.get(id);
+        KnowledgeDatasetModels.DatasetRecord rec = findLocked(id);
         if (rec == null) {
             throw new IllegalArgumentException("Knowledge dataset not found: " + id);
         }
@@ -84,12 +106,17 @@ final class KnowledgeDatasetRegistry {
     }
 
     void putAndPersist(KnowledgeDatasetModels.DatasetRecord rec) throws IOException {
+        SharedPersonalKnowledgeContext.validateDatasetId(rec.id);
         synchronized (lock) {
-            if (datasets.containsKey(rec.id)) {
+            if (findLocked(rec.id) != null) {
                 throw new IllegalArgumentException("Dataset already exists: " + rec.id);
             }
-            datasets.put(rec.id, rec);
-            saveLocked();
+            if (rec.scope == KnowledgeDatasetModels.DatasetScope.PERSONAL) {
+                sharedPersonal.personalDatasetsLocked().put(rec.id, rec);
+            } else {
+                workspaceDatasets.put(rec.id, rec);
+            }
+            saveLocked(rec.scope);
             if (rec.persistToManifest) {
                 syncWorkspaceManifestLocked();
             }
@@ -98,11 +125,18 @@ final class KnowledgeDatasetRegistry {
 
     KnowledgeDatasetModels.DatasetRecord removeAndPersist(String datasetId) throws IOException {
         synchronized (lock) {
-            KnowledgeDatasetModels.DatasetRecord removed = datasets.remove(trimToNull(datasetId));
+            String id = trimToNull(datasetId);
+            if (id == null) {
+                return null;
+            }
+            KnowledgeDatasetModels.DatasetRecord removed = workspaceDatasets.remove(id);
+            if (removed == null) {
+                removed = sharedPersonal.personalDatasetsLocked().remove(id);
+            }
             if (removed == null) {
                 return null;
             }
-            saveLocked();
+            saveLocked(removed.scope);
             if (removed.persistToManifest) {
                 syncWorkspaceManifestLocked();
             }
@@ -113,11 +147,11 @@ final class KnowledgeDatasetRegistry {
     List<KnowledgeDatasetModels.DatasetRecord> resolveTargets(List<String> datasetIds) {
         synchronized (lock) {
             if (datasetIds == null || datasetIds.isEmpty()) {
-                return new ArrayList<KnowledgeDatasetModels.DatasetRecord>(datasets.values());
+                return snapshotAll();
             }
             List<KnowledgeDatasetModels.DatasetRecord> out = new ArrayList<KnowledgeDatasetModels.DatasetRecord>();
             for (String id : datasetIds) {
-                KnowledgeDatasetModels.DatasetRecord rec = datasets.get(trimToNull(id));
+                KnowledgeDatasetModels.DatasetRecord rec = findLocked(id);
                 if (rec != null) {
                     out.add(rec);
                 }
@@ -127,24 +161,22 @@ final class KnowledgeDatasetRegistry {
     }
 
     void saveLocked() {
-        Map<String, KnowledgeDatasetModels.DatasetRecord> personal =
-                new LinkedHashMap<String, KnowledgeDatasetModels.DatasetRecord>();
-        Map<String, KnowledgeDatasetModels.DatasetRecord> workspace =
-                new LinkedHashMap<String, KnowledgeDatasetModels.DatasetRecord>();
-        for (Map.Entry<String, KnowledgeDatasetModels.DatasetRecord> e : datasets.entrySet()) {
-            if (e.getValue().scope == KnowledgeDatasetModels.DatasetScope.PERSONAL) {
-                personal.put(e.getKey(), e.getValue());
-            } else {
-                workspace.put(e.getKey(), e.getValue());
-            }
+        saveLocked(KnowledgeDatasetModels.DatasetScope.PERSONAL);
+        saveLocked(KnowledgeDatasetModels.DatasetScope.WORKSPACE);
+    }
+
+    void saveLocked(KnowledgeDatasetModels.DatasetScope mutatedScope) {
+        if (mutatedScope == KnowledgeDatasetModels.DatasetScope.PERSONAL) {
+            sharedPersonal.savePersonalRegistryLocked();
+        } else {
+            SharedPersonalKnowledgeContext.writeRegistryAtomicallyQuietly(
+                    storage.getWorkspaceStores().registryFile, workspaceDatasets);
         }
-        writeRegistryQuietly(storage.getPersonalStores().registryFile, personal);
-        writeRegistryQuietly(storage.getWorkspaceStores().registryFile, workspace);
     }
 
     void syncWorkspaceManifestLocked() throws IOException {
         WorkspaceKnowledgeManifest.ManifestDocument manifestDoc = new WorkspaceKnowledgeManifest.ManifestDocument();
-        for (KnowledgeDatasetModels.DatasetRecord rec : datasets.values()) {
+        for (KnowledgeDatasetModels.DatasetRecord rec : snapshotAll()) {
             if (rec.persistToManifest) {
                 manifestDoc.datasets.add(
                         WorkspaceKnowledgeManifest.fromDatasetRecord(rec, storage.getWorkspacePath()));
@@ -157,26 +189,41 @@ final class KnowledgeDatasetRegistry {
 
     void onEmbeddingConfigChanged(String nextModel, Integer nextDim) {
         synchronized (lock) {
-            boolean dirty = false;
-            for (KnowledgeDatasetModels.DatasetRecord rec : datasets.values()) {
-                if (rec.scope == KnowledgeDatasetModels.DatasetScope.REMOTE) {
-                    continue;
-                }
-                if (rec.profile != null) {
-                    rec.profile = rec.profile.toBuilder()
-                            .embeddingModel(isBlank(nextModel) ? null : nextModel)
-                            .embeddingDimensions(nextDim)
-                            .build();
-                }
-                if (rec.indexedProfile != null && rec.indexedProfile.requiresReindex(rec.profile)) {
+            boolean personalDirty = applyEmbeddingChangeLocked(
+                    sharedPersonal.personalDatasetsLocked().values(), nextModel, nextDim);
+            boolean workspaceDirty = applyEmbeddingChangeLocked(
+                    workspaceDatasets.values(), nextModel, nextDim);
+            if (personalDirty) {
+                saveLocked(KnowledgeDatasetModels.DatasetScope.PERSONAL);
+            }
+            if (workspaceDirty) {
+                saveLocked(KnowledgeDatasetModels.DatasetScope.WORKSPACE);
+            }
+        }
+    }
+
+    private boolean applyEmbeddingChangeLocked(Iterable<KnowledgeDatasetModels.DatasetRecord> records,
+                                               String nextModel,
+                                               Integer nextDim) {
+        boolean dirty = false;
+        for (KnowledgeDatasetModels.DatasetRecord rec : records) {
+            if (rec.scope == KnowledgeDatasetModels.DatasetScope.REMOTE) {
+                continue;
+            }
+            if (rec.profile != null) {
+                rec.profile = rec.profile.toBuilder()
+                        .embeddingModel(isBlank(nextModel) ? null : nextModel)
+                        .embeddingDimensions(nextDim)
+                        .build();
+            }
+            if (rec.indexedProfile != null && rec.indexedProfile.requiresReindex(rec.profile)) {
+                if (!rec.reindexRequired) {
                     rec.reindexRequired = true;
                     dirty = true;
                 }
             }
-            if (dirty) {
-                saveLocked();
-            }
         }
+        return dirty;
     }
 
     KnowledgeDatasetModels.DatasetView buildView(KnowledgeDatasetModels.DatasetRecord rec,
@@ -211,7 +258,7 @@ final class KnowledgeDatasetRegistry {
         v.autoCompileWikiOnSync = rec.autoCompileWikiOnSync;
         v.autoMountWorkspace = rec.autoMountWorkspace;
         v.remote = rec.remote == null ? null : rec.remote.copy();
-        v.hasLocalCredential = storage.getCredentialsStore().hasToken(rec.id);
+        v.hasLocalCredential = storage.getCredentialsStore().hasToken(rec.scope, storage.getRepoHash(), rec.id);
         v.createdAt = rec.createdAt;
         v.updatedAt = rec.updatedAt;
         v.lastSyncedAt = rec.lastSyncedAt;
@@ -251,7 +298,13 @@ final class KnowledgeDatasetRegistry {
             try {
                 Path dir = Paths.get(rec.linkedFolderPath);
                 if (Files.isDirectory(dir)) {
-                    v.dirtyCount = folderScanner.scanDiff(dir, storage.getWorkspacePath(), rec.fileManifest).dirtyCount();
+                    Map<String, KnowledgeDatasetModels.FileFingerprint> manifestSnapshot;
+                    synchronized (lock) {
+                        manifestSnapshot = rec.fileManifest == null
+                                ? Collections.<String, KnowledgeDatasetModels.FileFingerprint>emptyMap()
+                                : new LinkedHashMap<String, KnowledgeDatasetModels.FileFingerprint>(rec.fileManifest);
+                    }
+                    v.dirtyCount = folderScanner.scanDiff(dir, storage.getWorkspacePath(), manifestSnapshot).dirtyCount();
                 }
             } catch (IOException ignored) {
             }
@@ -357,30 +410,11 @@ final class KnowledgeDatasetRegistry {
         return clean.isEmpty() ? ("kb-" + UUID.randomUUID().toString().substring(0, 8)) : clean;
     }
 
-    private void loadRegistryFileLocked(Path registryFile) {
-        if (registryFile == null || !Files.isRegularFile(registryFile)) {
-            return;
-        }
-        try {
-            String json = new String(Files.readAllBytes(registryFile), StandardCharsets.UTF_8);
-            if (json.trim().isEmpty()) {
-                return;
-            }
-            Map<String, KnowledgeDatasetModels.DatasetRecord> loaded = JsonCodec.fromJson(json, REGISTRY_TYPE);
-            if (loaded != null) {
-                for (Map.Entry<String, KnowledgeDatasetModels.DatasetRecord> e : loaded.entrySet()) {
-                    if (e.getValue() != null && !isBlank(e.getKey())) {
-                        KnowledgeDatasetModels.DatasetRecord rec = e.getValue();
-                        rec.id = e.getKey();
-                        if (rec.profile == null) rec.profile = RagPipelineProfile.autoRouting();
-                        if (rec.fileManifest == null) rec.fileManifest = new LinkedHashMap<String, KnowledgeDatasetModels.FileFingerprint>();
-                        if (rec.sources == null) rec.sources = new LinkedHashMap<String, KnowledgeDatasetModels.SourceRecord>();
-                        datasets.put(rec.id, rec);
-                    }
-                }
-            }
-        } catch (IOException | RuntimeException ignored) {
-        }
+    static String sanitizeAndValidateDatasetId(String raw) {
+        SharedPersonalKnowledgeContext.validateDatasetId(raw);
+        String clean = sanitizeId(raw);
+        SharedPersonalKnowledgeContext.validateDatasetId(clean);
+        return clean;
     }
 
     private void mergeWorkspaceManifestLocked() {
@@ -394,7 +428,9 @@ final class KnowledgeDatasetRegistry {
             }
             Path wsRoot = storage.getWorkspacePath().toAbsolutePath().normalize();
             for (WorkspaceKnowledgeManifest.ManifestDatasetEntry entry : doc.datasets) {
-                if (entry == null || isBlank(entry.id) || datasets.containsKey(entry.id.trim())) {
+                if (entry == null || isBlank(entry.id)
+                        || SharedPersonalKnowledgeContext.isReservedDatasetId(entry.id)
+                        || findLocked(entry.id.trim()) != null) {
                     continue;
                 }
                 try {
@@ -431,20 +467,13 @@ final class KnowledgeDatasetRegistry {
                 }
                 rec.createdAt = System.currentTimeMillis();
                 rec.updatedAt = rec.createdAt;
-                datasets.put(rec.id, rec);
+                if (rec.scope == KnowledgeDatasetModels.DatasetScope.PERSONAL) {
+                    sharedPersonal.personalDatasetsLocked().put(rec.id, rec);
+                } else {
+                    workspaceDatasets.put(rec.id, rec);
+                }
             }
         } catch (IOException | RuntimeException ignored) {
-        }
-    }
-
-    private static void writeRegistryQuietly(Path file, Map<String, KnowledgeDatasetModels.DatasetRecord> data) {
-        try {
-            Path parent = file.getParent();
-            if (parent != null) {
-                Files.createDirectories(parent);
-            }
-            Files.write(file, CliJson.toPrettyJsonBytes(data));
-        } catch (IOException ignored) {
         }
     }
 

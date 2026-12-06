@@ -24,8 +24,11 @@ public class RagQuery {
 
     private String embeddingModel;
 
-    @Builder.Default
-    private Integer topK = 5;
+    /**
+     * Optional retrieval candidate count. Null delegates to the service/retriever default (5 in
+     * {@link DefaultRagService}, or {@code ai.rag.retrieval.top-k} in Spring Boot auto-configuration).
+     */
+    private Integer topK;
 
     private Integer finalTopK;
 
@@ -35,6 +38,13 @@ public class RagQuery {
      * threshold.
      */
     private Float minScore;
+
+    /**
+     * Optional minimum lexical (BM25 / full-text) retrieval score. Hits whose lexical
+     * retriever score is below this value are dropped before fusion/rerank. Null means
+     * no lexical threshold (separate from {@link #minScore}, which applies only to dense retrieval).
+     */
+    private Float minLexicalScore;
 
     /**
      * Optional minimum rerank relevance score applied after reranking to filter out

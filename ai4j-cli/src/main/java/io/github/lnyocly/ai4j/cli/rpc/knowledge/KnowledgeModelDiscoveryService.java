@@ -423,7 +423,7 @@ public final class KnowledgeModelDiscoveryService {
         map.put("openai", new ProviderEmbeddingPreset("openai", "text-embedding-3-small", 1536, "https://api.openai.com/", "OPENAI_API_KEY"));
         map.put("dashscope", new ProviderEmbeddingPreset("dashscope", "text-embedding-v3", 1024, "https://dashscope.aliyuncs.com/compatible-mode/", "DASHSCOPE_API_KEY"));
         map.put("siliconflow", new ProviderEmbeddingPreset("siliconflow", "BAAI/bge-m3", 1024, "https://api.siliconflow.cn/", "SILICONFLOW_API_KEY"));
-        map.put("zhipu", new ProviderEmbeddingPreset("zhipu", "embedding-3", 2048, "https://open.bigmodel.cn/api/paas/", "ZHIPU_API_KEY"));
+        map.put("zhipu", new ProviderEmbeddingPreset("zhipu", "embedding-3", 2048, "https://open.bigmodel.cn/api/paas/v4/", "ZHIPU_API_KEY"));
         map.put("openrouter", new ProviderEmbeddingPreset("openrouter", "openai/text-embedding-3-small", 1536, "https://openrouter.ai/api/v1/", "OPENROUTER_API_KEY"));
         map.put("gemini", new ProviderEmbeddingPreset("gemini", "text-embedding-004", 768, "https://generativelanguage.googleapis.com/v1beta/openai/", "GEMINI_API_KEY"));
         map.put("ollama", new ProviderEmbeddingPreset("ollama", "nomic-embed-text", 768, "http://127.0.0.1:11434/", ""));
