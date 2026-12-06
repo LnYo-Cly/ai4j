@@ -80,22 +80,13 @@ import {
   type SelectedSkillChip,
   type SlashCmdItem,
 } from "@/components/ai/ComposerParts"
-import {
-  splitContextInjections,
-  type ChatProcessMode,
-} from "@/components/ai/AgentBlocks"
-import {
-  type MinimapCompactBoundary,
-  type MinimapTurnPair,
-} from "@/components/ai/ConversationMinimap"
+import { splitContextInjections, type ChatProcessMode } from "@/components/ai/AgentBlocks"
+import { type MinimapCompactBoundary, type MinimapTurnPair } from "@/components/ai/ConversationMinimap"
 import { TelemetryPopovers } from "@/components/ai/TelemetryPopovers"
-import {
-  ImageLightboxModal,
-} from "@/components/ai/DeliverableCard"
+import { ImageLightboxModal } from "@/components/ai/DeliverableCard"
 import { GitHubPreviewProvider } from "@/components/ai/GitHubRefCard"
-import {
-  extractSelectedTextInContainer,
-} from "@/components/ai/SelectionQuoteToolbar"
+import { extractSelectedTextInContainer } from "@/components/ai/SelectionQuoteToolbar"
+import { applyInlineA2uiToTurns, extractInlineA2uiSurfaceMeta } from "@/lib/a2uiTimeline"
 import { extractTurnChangedFiles } from "@/components/ai/TurnChangedFilesCard"
 import type { OpenFileTabItem } from "@/components/ai/WorkspaceFileTabViewer"
 import {
@@ -1085,7 +1076,14 @@ export default function App() {
 
   const handleSseEvent = useCallback(
     (event: string, data: Record<string, unknown>) => {
-      if (a2ui.handleA2uiSseEvent(event, data)) return
+      if (a2ui.handleA2uiSseEvent(event, data)) {
+        const inlineMeta = event === "a2ui.surface" ? extractInlineA2uiSurfaceMeta(data) : null
+        if (inlineMeta) {
+          const drained = inlineMeta.assistantTurnId ? new Map([[inlineMeta.assistantTurnId, streamingStore.drainTurn(inlineMeta.assistantTurnId)]]) : streamingStore.drainAll()
+          setTurns((prev) => applyInlineA2uiToTurns(prev, drained, inlineMeta.surfaceId, inlineMeta.rawTurnId))
+        }
+        return
+      }
       switch (event) {
         case "session.status":
         case "session.updated":

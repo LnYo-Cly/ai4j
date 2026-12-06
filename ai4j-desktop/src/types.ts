@@ -667,37 +667,13 @@ export interface ContextInjectionItem {
 }
 
 export type ChatTimelineItem =
-  | {
-      id: string
-      kind: "context"
-      context: ContextInjectionItem
-    }
-  | {
-      id: string
-      kind: "thinking"
-      text: string
-    }
-  | {
-      id: string
-      kind: "text"
-      text: string
-    }
-  | {
-      id: string
-      kind: "tool"
-      tool: ChatToolCall
-    }
-  | {
-      id: string
-      kind: "media"
-      media: TurnMediaItem
-    }
-  | {
-      id: string
-      kind: "steer"
-      text: string
-      timestamp?: string
-    }
+  | { id: string; kind: "context"; context: ContextInjectionItem }
+  | { id: string; kind: "thinking"; text: string }
+  | { id: string; kind: "text"; text: string }
+  | { id: string; kind: "tool"; tool: ChatToolCall }
+  | { id: string; kind: "media"; media: TurnMediaItem }
+  | { id: string; kind: "a2ui"; surfaceId: string }
+  | { id: string; kind: "steer"; text: string; timestamp?: string }
 
 export interface CompactCheckpointInfo {
   compactionId: string
