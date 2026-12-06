@@ -650,7 +650,7 @@ export interface SessionSnapshot {
 
 export interface ChatToolCall {
   id: string
-  verb: string
+  verb: string; rawName?: string
   target: string
   status: "running" | "awaiting_approval" | "success" | "error"
   summary: string

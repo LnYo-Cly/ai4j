@@ -4,6 +4,7 @@ import { a2aEn, a2aZh } from "./a2aLocales"
 import { en } from "./locales/en"
 import { appearanceEn, appearanceZh } from "./locales/viewsAppearance"
 import { chatAiEn, chatAiZh } from "./locales/viewsChatAi"
+import { modernUiEn, modernUiZh } from "./locales/viewsModernUi"
 import { viewsKnowledgeEn } from "./locales/viewsKnowledgeEn"
 import { viewsKnowledgeV2En } from "./locales/viewsKnowledgeV2En"
 import { viewsKnowledgeV2Zh } from "./locales/viewsKnowledgeV2Zh"
@@ -39,6 +40,8 @@ void i18n.use(initReactI18next).init({
         ...zhCN,
         ...chatAiZh,
         ...appearanceZh,
+        ...modernUiZh,
+        palette: { ...zhCN.palette, ...modernUiZh.palette },
         ...viewsKnowledgeZh,
         ...viewsKnowledgeV2Zh,
         ...viewsKnowledgeV3Zh,
@@ -52,6 +55,8 @@ void i18n.use(initReactI18next).init({
         ...en,
         ...chatAiEn,
         ...appearanceEn,
+        ...modernUiEn,
+        palette: { ...en.palette, ...modernUiEn.palette },
         ...viewsKnowledgeEn,
         ...viewsKnowledgeV2En,
         ...viewsKnowledgeV3En,

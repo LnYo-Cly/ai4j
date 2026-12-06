@@ -17,7 +17,37 @@ import java.util.Map;
  */
 final class DaemonWorkspaceSupport {
 
+    static final String NO_PROJECT_WORKSPACE_ID = "__no_project__";
+
     private DaemonWorkspaceSupport() {
+    }
+
+    static Path resolveNoProjectDir() {
+        String home = System.getProperty("user.home");
+        Path dir = (home == null || home.trim().isEmpty())
+                ? Paths.get(".ai4j").resolve("general-chat")
+                : Paths.get(home).resolve(".ai4j").resolve("general-chat");
+        Path normalized = dir.toAbsolutePath().normalize();
+        try {
+            Files.createDirectories(normalized);
+        } catch (IOException ignored) {
+        }
+        return resolveCanonicalWorkspacePath(normalized);
+    }
+
+    static boolean isNoProjectPath(Path path) {
+        if (path == null) {
+            return false;
+        }
+        String norm = path.toAbsolutePath().normalize().toString().replace('\\', '/').toLowerCase(Locale.ROOT);
+        return norm.endsWith("/.ai4j/general-chat") || ".ai4j/general-chat".equals(norm);
+    }
+
+    private static String resolveMaybeNoProject(String raw) {
+        if (NO_PROJECT_WORKSPACE_ID.equals(raw)) {
+            return resolveNoProjectDir().toString();
+        }
+        return raw;
     }
 
     static Path resolveCanonicalWorkspacePath(Path path) {
@@ -43,7 +73,7 @@ final class DaemonWorkspaceSupport {
         if (query != null) {
             String fromQuery = trimToNull(query.get("workspace"));
             if (fromQuery != null) {
-                return fromQuery;
+                return resolveMaybeNoProject(fromQuery);
             }
         }
         if (headers != null) {
@@ -51,12 +81,12 @@ final class DaemonWorkspaceSupport {
             if (fromUtf8Header != null) {
                 String decoded = decodePercentHeader(fromUtf8Header);
                 if (!isBlank(decoded)) {
-                    return decoded;
+                    return resolveMaybeNoProject(decoded);
                 }
             }
             String fromHeader = trimToNull(headers.get(Ai4jHttpDaemonServer.HEADER_WORKSPACE));
             if (fromHeader != null) {
-                return fromHeader;
+                return resolveMaybeNoProject(fromHeader);
             }
         }
         return defaultWorkspace == null ? "" : defaultWorkspace.toString();
@@ -88,7 +118,11 @@ final class DaemonWorkspaceSupport {
         String builtinDefaultKey = builtinDefault == null
                 ? ""
                 : canonicalWorkspaceKey(resolveCanonicalWorkspacePath(builtinDefault));
+        String noProjectKey = canonicalWorkspaceKey(resolveNoProjectDir());
         for (Map.Entry<String, TuiBridgeService> entry : workspaces.entrySet()) {
+            if (entry.getKey().equals(noProjectKey)) {
+                continue;
+            }
             Map<String, Object> snap = new LinkedHashMap<String, Object>(entry.getValue().buildSessionSnapshot());
             WorkspaceProvisioningService.WorkspaceRecord rec = provisioner.getRecord(entry.getKey());
             enrichWorkspaceRow(snap, rec);
@@ -105,7 +139,7 @@ final class DaemonWorkspaceSupport {
             }
             Path recPath = resolveCanonicalWorkspacePath(Paths.get(rec.path));
             String recKey = canonicalWorkspaceKey(recPath);
-            if (byPath.containsKey(recKey)) {
+            if (noProjectKey.equals(recKey) || byPath.containsKey(recKey)) {
                 continue;
             }
             Map<String, Object> row = new LinkedHashMap<String, Object>();
@@ -180,11 +214,18 @@ final class DaemonWorkspaceSupport {
     private static Map<String, Path> collectKnownWorkspaces(Map<String, TuiBridgeService> workspaces,
                                                             WorkspaceProvisioningService provisioner) {
         Map<String, Path> known = new LinkedHashMap<String, Path>();
+        String noProjectKey = canonicalWorkspaceKey(resolveNoProjectDir());
         for (Map.Entry<String, TuiBridgeService> entry : workspaces.entrySet()) {
+            if (noProjectKey.equals(entry.getKey())) {
+                continue;
+            }
             Object wsVal = entry.getValue().buildSessionSnapshot().get("workspace");
             Path path = wsVal instanceof String && !isBlank((String) wsVal)
                     ? resolveCanonicalWorkspacePath(Paths.get((String) wsVal))
                     : resolveCanonicalWorkspacePath(Paths.get(entry.getKey()));
+            if (isNoProjectPath(path)) {
+                continue;
+            }
             known.put(entry.getKey(), path);
         }
         for (WorkspaceProvisioningService.WorkspaceRecord rec : provisioner.listRecords()) {
@@ -193,6 +234,9 @@ final class DaemonWorkspaceSupport {
             }
             Path recPath = resolveCanonicalWorkspacePath(Paths.get(rec.path));
             String recKey = canonicalWorkspaceKey(recPath);
+            if (noProjectKey.equals(recKey) || isNoProjectPath(recPath)) {
+                continue;
+            }
             if (!known.containsKey(recKey)) {
                 known.put(recKey, recPath);
             }
@@ -203,17 +247,24 @@ final class DaemonWorkspaceSupport {
     private static Path selectReplacementDefaultWorkspace(String removedKey,
                                                           Map<String, TuiBridgeService> workspaces,
                                                           Map<String, Path> knownWorkspaces) {
+        String noProjectKey = canonicalWorkspaceKey(resolveNoProjectDir());
         for (Map.Entry<String, TuiBridgeService> entry : workspaces.entrySet()) {
-            if (!removedKey.equals(entry.getKey())) {
+            if (!removedKey.equals(entry.getKey()) && !noProjectKey.equals(entry.getKey())) {
                 Object wsVal = entry.getValue().buildSessionSnapshot().get("workspace");
-                if (wsVal instanceof String && !isBlank((String) wsVal)) {
-                    return resolveCanonicalWorkspacePath(Paths.get((String) wsVal));
+                Path candidate = wsVal instanceof String && !isBlank((String) wsVal)
+                        ? resolveCanonicalWorkspacePath(Paths.get((String) wsVal))
+                        : resolveCanonicalWorkspacePath(Paths.get(entry.getKey()));
+                if (!isNoProjectPath(candidate)) {
+                    return candidate;
                 }
-                return resolveCanonicalWorkspacePath(Paths.get(entry.getKey()));
             }
         }
         for (Map.Entry<String, Path> entry : knownWorkspaces.entrySet()) {
-            if (!removedKey.equals(entry.getKey()) && entry.getValue() != null && Files.isDirectory(entry.getValue())) {
+            if (!removedKey.equals(entry.getKey())
+                    && !noProjectKey.equals(entry.getKey())
+                    && entry.getValue() != null
+                    && !isNoProjectPath(entry.getValue())
+                    && Files.isDirectory(entry.getValue())) {
                 return entry.getValue();
             }
         }

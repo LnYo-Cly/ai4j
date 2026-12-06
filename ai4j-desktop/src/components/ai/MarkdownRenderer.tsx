@@ -1,15 +1,19 @@
-import { Check, Copy, WrapText } from "lucide-react"
-import React, { useMemo, useRef, useState } from "react"
+import React, { useMemo, useRef } from "react"
 import ReactMarkdown, { defaultUrlTransform } from "react-markdown"
+import rehypeKatex from "rehype-katex"
 import remarkGfm from "remark-gfm"
+import remarkMath from "remark-math"
 import { extractDomain, InlineCitationPill, type CitationSource } from "@/components/ai/CitationBlocks"
 import { CitationPeekPopover } from "@/components/ai/CitationPeekPopover"
+import {
+  MarkdownBlockquote,
+  MarkdownCodeBlock,
+  MarkdownImageBlock,
+} from "@/components/ai/markdown/MarkdownRichBlocks"
 import { buildKnowledgeCitationsSignature } from "@/lib/knowledgeCitations"
 import type { KnowledgeCitationItem } from "@/types/knowledge"
 import { GitHubRefPill, useGitHubPreviewContext } from "@/components/ai/GitHubRefCard"
 import { MarkdownTableBlock } from "@/components/ai/MarkdownTableBlock"
-import { MermaidDiagramBlock } from "@/components/ai/MermaidDiagramBlock"
-import { PierreCodeSurface, PierreDiffSurface } from "@/components/ai/PierreCodeViewer"
 import { isLikelyFileHref, parseFileRef, WorkspaceFileIcon } from "@/components/ui/file-icon"
 import { Marker } from "@/components/ui/marker"
 import {
@@ -31,118 +35,6 @@ import {
   stabilizeStreamingMarkdownTail,
 } from "@/lib/markdownBlocks"
 import { cn } from "@/lib/utils"
-
-function CodeBlock({
-  className,
-  children,
-  unterminatedFenceLang,
-}: {
-  className?: string
-  children?: React.ReactNode
-  unterminatedFenceLang?: string | null
-}) {
-  const [copied, setCopied] = useState(false)
-  const [wrap, setWrap] = useState(false)
-  const langMatch = /language-([\w-]+)/.exec(className || "")
-  const lang = langMatch?.[1] || ""
-  const isBlock = Boolean(langMatch) || String(children ?? "").includes("\n")
-
-  if (!isBlock) {
-    return (
-      <code className="rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[12.5px] text-zinc-800 dark:bg-zinc-800/90 dark:text-zinc-200">
-        {children}
-      </code>
-    )
-  }
-
-  const extractText = (node: React.ReactNode): string => {
-    if (typeof node === "string" || typeof node === "number") return String(node)
-    if (Array.isArray(node)) return node.map(extractText).join("")
-    if (React.isValidElement<{ children?: React.ReactNode }>(node)) {
-      return extractText(node.props.children)
-    }
-    return ""
-  }
-
-  const rawCode = extractText(children).replace(/\n$/, "")
-  const lowerLang = lang.toLowerCase()
-
-  if (lowerLang === "mermaid" || lowerLang === "mmd") {
-    if (unterminatedFenceLang === "mermaid" || unterminatedFenceLang === "mmd") {
-      return (
-        <div className="my-2.5 overflow-hidden rounded-xl border border-zinc-200/85 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.02)] dark:border-zinc-800 dark:bg-[#0C0C0E]">
-          <div className="flex items-center justify-between border-b border-zinc-200/70 bg-[#FAFAFB] px-3 py-1.5 text-[11px] text-zinc-500 dark:border-zinc-800/80 dark:bg-[#161619] dark:text-zinc-400">
-            <span className="inline-flex items-center gap-1.5 font-mono lowercase">
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-blue-500" />
-              <span>mermaid · 正在生成图表...</span>
-            </span>
-          </div>
-          <pre className="m-0 overflow-x-auto px-3.5 py-3 font-mono text-[12px] leading-relaxed text-zinc-600 dark:text-zinc-300">
-            {rawCode}
-          </pre>
-        </div>
-      )
-    }
-    return <MermaidDiagramBlock source={rawCode} />
-  }
-
-  const isDiffBlock = lowerLang === "diff" || lowerLang === "patch"
-  const lineCount = rawCode ? rawCode.split("\n").length : 0
-  const isShortCommand =
-    !isDiffBlock &&
-    lineCount <= 3 &&
-    (!lowerLang || ["bash", "sh", "shell", "zsh", "ps1", "powershell", "text", "txt", "plaintext"].includes(lowerLang))
-
-  const handleCopy = () => {
-    void navigator.clipboard?.writeText(rawCode)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 1600)
-  }
-
-  return (
-    <div className="my-2.5 overflow-hidden rounded-xl border border-zinc-200/85 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.02)] dark:border-zinc-800 dark:bg-[#0C0C0E]">
-      <div className="flex items-center justify-between border-b border-zinc-200/70 bg-[#FAFAFB] px-3 py-1.5 text-[11px] text-zinc-500 dark:border-zinc-800/80 dark:bg-[#161619] dark:text-zinc-400">
-        <span className="inline-flex items-center gap-1.5 font-mono lowercase">
-          <WorkspaceFileIcon lang={lowerLang || "text"} className="h-3.5 w-3.5" />
-          <span>{lang || "code"}</span>
-        </span>
-        <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => setWrap((v) => !v)}
-            title={wrap ? "取消自动换行" : "切换自动换行"}
-            className={cn(
-              "inline-flex items-center justify-center rounded p-1 transition-colors cursor-pointer",
-              wrap
-                ? "bg-zinc-200/80 text-zinc-800 dark:bg-zinc-800 dark:text-zinc-100"
-                : "text-zinc-400 hover:bg-zinc-200/70 hover:text-zinc-800 dark:hover:bg-zinc-800 dark:hover:text-zinc-200",
-            )}
-          >
-            <WrapText className="h-3 w-3" />
-          </button>
-          <button
-            type="button"
-            onClick={handleCopy}
-            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-zinc-500 transition-colors hover:bg-zinc-200/70 hover:text-zinc-800 dark:hover:bg-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
-          >
-            {copied ? <Check className="h-3 w-3 text-emerald-600" /> : <Copy className="h-3 w-3" />}
-            <span>{copied ? "已复制" : "复制"}</span>
-          </button>
-        </div>
-      </div>
-      {isDiffBlock ? (
-        <PierreDiffSurface patch={rawCode} wrap={wrap} />
-      ) : (
-        <PierreCodeSurface
-          code={rawCode}
-          lang={lowerLang || "text"}
-          showLineNumbers={!isShortCommand}
-          wrap={wrap}
-        />
-      )}
-    </div>
-  )
-}
 
 /**
  * Transforms inline `==highlighted==` syntax and numeric citation clusters (`[1]`, `[1, 2]`)
@@ -211,7 +103,8 @@ function flattenChildrenText(children: React.ReactNode): string {
   return ""
 }
 
-const REMARK_PLUGINS = [remarkGfm]
+const REMARK_PLUGINS = [remarkGfm, remarkMath]
+const REHYPE_PLUGINS = [rehypeKatex]
 const customUrlTransform = (url: string) => transformMarkdownUrl(url, defaultUrlTransform)
 
 interface MarkdownBlockItemProps {
@@ -270,14 +163,17 @@ const MarkdownBlockItem = React.memo(
         pre({ children }: { children?: React.ReactNode }) {
           return <>{children}</>
         },
+        blockquote({ children }: { children?: React.ReactNode }) {
+          return <MarkdownBlockquote>{children}</MarkdownBlockquote>
+        },
         table({ children }: { children?: React.ReactNode }) {
           return <MarkdownTableBlock>{children}</MarkdownTableBlock>
         },
         code({ className: codeClass, children }: { className?: string; children?: React.ReactNode }) {
           return (
-            <CodeBlock className={codeClass} unterminatedFenceLang={unterminatedFenceLang}>
+            <MarkdownCodeBlock className={codeClass} unterminatedFenceLang={unterminatedFenceLang}>
               {children}
-            </CodeBlock>
+            </MarkdownCodeBlock>
           )
         },
         a({ href, children }: { href?: string; children?: React.ReactNode }) {
@@ -466,27 +362,14 @@ const MarkdownBlockItem = React.memo(
           const resolvedSrc = !isRemoteOrData && resolveFn ? resolveFn(rawSrc) : rawSrc
           const label = alt || rawSrc.split("/").pop() || "image"
           return (
-            <span className="my-2 block">
-              <img
-                src={resolvedSrc}
-                alt={label}
-                loading="lazy"
-                onClick={() =>
-                  onImageClickRef.current?.({
-                    src: resolvedSrc,
-                    name: label,
-                    path: isRemoteOrData ? undefined : rawSrc,
-                  })
-                }
-                className={cn(
-                  "max-h-[340px] max-w-full rounded-xl border border-zinc-200/80 object-contain shadow-2xs dark:border-zinc-800",
-                  onImageClickRef.current && "cursor-zoom-in transition-transform hover:scale-[1.01]",
-                )}
-              />
-              {alt && (
-                <span className="mt-1 block text-[11px] text-zinc-400">{alt}</span>
-              )}
-            </span>
+            <MarkdownImageBlock
+              resolvedSrc={resolvedSrc}
+              rawSrc={rawSrc}
+              label={label}
+              alt={alt}
+              isRemoteOrData={isRemoteOrData}
+              onZoom={onImageClickRef.current}
+            />
           )
         },
       }),
@@ -496,6 +379,7 @@ const MarkdownBlockItem = React.memo(
     return (
       <ReactMarkdown
         remarkPlugins={REMARK_PLUGINS}
+        rehypePlugins={REHYPE_PLUGINS}
         urlTransform={customUrlTransform}
         components={components}
       >

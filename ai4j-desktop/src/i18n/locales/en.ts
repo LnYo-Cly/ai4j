@@ -60,7 +60,7 @@ export const en = {
     memoryExplorer: "Memory",
     pluginsAndSkills: "Plugins & Skills",
     modelsAndGateway: "Models & Gateway",
-    telemetryStats: "Telemetry",
+    telemetryStats: "Usage & Cost",
     workspaces: "Workspaces",
     archiveFilter: "Archive filter",
     hideArchived: "Hide archived",

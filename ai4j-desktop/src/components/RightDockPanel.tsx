@@ -68,6 +68,7 @@ import { ResizeHandle } from "@/components/ui/resize-handle"
 import { SegmentedControl } from "@/components/ui/segmented-control"
 import { Tip } from "@/components/ui/tooltip"
 import { downloadFileUrl } from "@/lib/externalLinks"
+import { normalizeReviewPath } from "@/lib/sessionTitle"
 import { cn, formatDuration, formatRelativeTime } from "@/lib/utils"
 import {
   SlotKeyedView,
@@ -255,6 +256,7 @@ export function RightDockPanel({
   const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null)
   const [showAllSharedTasks, setShowAllSharedTasks] = useState(false)
   const [reviewedPaths, setReviewedPaths] = useState<Record<string, boolean>>({})
+  const [changedOnly, setChangedOnly] = useState(false)
   const [copiedPath, setCopiedPath] = useState<string | null>(null)
   const [previewInput, setPreviewInput] = useState("")
   const [previewTarget, setPreviewTarget] = useState("")
@@ -418,6 +420,14 @@ export function RightDockPanel({
     }
   }
 
+  const modifiedByPath = useMemo(() => {
+    const map = new Map<string, { path: string; added: number; removed: number }>()
+    for (const mf of modifiedFiles) {
+      map.set(normalizeReviewPath(mf.path), mf)
+    }
+    return map
+  }, [modifiedFiles])
+
   if (!open) return null
 
   const renderTreeNodes = (entries: FileTreeEntry[], depth = 0) => {
@@ -425,20 +435,21 @@ export function RightDockPanel({
     const filtered = q ? entries.filter((e) => e.name.toLowerCase().includes(q) || e.isDir) : entries
     return filtered.map((entry) => {
       const isExpanded = Boolean(expandedDirs[entry.path])
+      const modInfo = !entry.isDir ? modifiedByPath.get(normalizeReviewPath(entry.path)) : undefined
       return (
         <div key={entry.path}>
           <button
             type="button"
             onClick={() => (entry.isDir ? void toggleDir(entry.path) : onOpenFile(entry.path))}
             style={{ paddingLeft: `${8 + depth * 14}px` }}
-            className="flex w-full items-center gap-1.5 rounded px-2 py-1 text-left text-xs text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800/70"
+            className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1 text-left text-xs text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
           >
             {entry.isDir ? (
               <>
                 {isExpanded ? (
-                  <ChevronDown className="h-3 w-3 shrink-0 text-zinc-400" />
+                  <ChevronDown className="h-3 w-3 shrink-0 text-[var(--ai4j-text-dim)]" />
                 ) : (
-                  <ChevronRight className="h-3 w-3 shrink-0 text-zinc-400" />
+                  <ChevronRight className="h-3 w-3 shrink-0 text-[var(--ai4j-text-dim)]" />
                 )}
                 <WorkspaceFolderIcon folderName={entry.name} className="h-3.5 w-3.5 shrink-0" />
               </>
@@ -448,7 +459,16 @@ export function RightDockPanel({
                 <WorkspaceFileIcon fileName={entry.name} className="h-3.5 w-3.5 shrink-0" />
               </>
             )}
-            <span className="truncate">{entry.name}</span>
+            <span className="min-w-0 flex-1 truncate">{entry.name}</span>
+            {modInfo && (
+              <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[10px] tabular-nums">
+                <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+                {modInfo.added > 0 && (
+                  <span className="text-emerald-600 dark:text-emerald-400">+{modInfo.added}</span>
+                )}
+                {modInfo.removed > 0 && <span className="text-rose-500">-{modInfo.removed}</span>}
+              </span>
+            )}
           </button>
           {entry.isDir && isExpanded && expandedDirs[entry.path] && renderTreeNodes(expandedDirs[entry.path], depth + 1)}
         </div>
@@ -1148,242 +1168,145 @@ export function RightDockPanel({
                 </div>
               ) : (
                 <>
-                  {/* Codex / Antigravity Session Changes Card */}
-                  <div className="rounded-2xl border border-zinc-200/85 bg-white dark:border-zinc-800/80 dark:bg-zinc-900/60">
-                    <div className="flex items-center justify-between border-b border-zinc-100 px-3.5 py-2.5 dark:border-zinc-800/80">
-                      <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-zinc-800 dark:text-zinc-200">
-                        <FileDiff className="h-3.5 w-3.5 text-blue-500" />
-                        <span>{t("dock.modifiedFilesTitle")}</span>
-                        <span className="font-mono text-[11px] font-normal text-zinc-400">
-                          {modifiedFiles.length}
-                        </span>
-                      </span>
-                      {modifiedFiles.length > 0 && (
-                        <span className="font-mono text-[11px] tabular-nums">
-                          <span className="text-emerald-600 dark:text-emerald-400">+{totalAdded}</span>{" "}
-                          <span className="text-rose-500">-{totalRemoved}</span>
-                        </span>
-                      )}
-                    </div>
-                    {modifiedFiles.length === 0 ? (
-                      <div className="px-4 py-7 text-center">
-                        <div className="text-[12.5px] font-medium text-zinc-600 dark:text-zinc-300">
-                          {t("dock.noModifiedFiles")}
+                  {/* Pure Session Changes Diff Review Card */}
+                  {(() => {
+                    const reviewedCount = modifiedFiles.filter((f) =>
+                      Boolean(reviewedPaths[normalizeReviewPath(f.path)]),
+                    ).length
+                    const allReviewed = modifiedFiles.length > 0 && reviewedCount === modifiedFiles.length
+                    return (
+                      <div className="rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)]">
+                        <div className="flex items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] px-3.5 py-2.5">
+                          <span className="inline-flex min-w-0 items-center gap-1.5 text-[12px] font-semibold text-[var(--ai4j-text-primary)]">
+                            <FileDiff className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" />
+                            <span className="truncate">{t("dock.modifiedFilesTitle")}</span>
+                            <span className="font-mono text-[11px] font-normal tabular-nums text-[var(--ai4j-text-dim)]">
+                              {modifiedFiles.length}
+                            </span>
+                          </span>
+                          {modifiedFiles.length > 0 && (
+                            <div className="flex shrink-0 items-center gap-2">
+                              <span className="font-mono text-[11px] tabular-nums">
+                                <span className="text-emerald-600 dark:text-emerald-400">+{totalAdded}</span>{" "}
+                                <span className="text-rose-500">-{totalRemoved}</span>
+                              </span>
+                            </div>
+                          )}
                         </div>
-                        <p className="mt-1 text-[11.5px] leading-relaxed text-zinc-400">
-                          {t("dock.noModifiedHint")}
-                        </p>
-                      </div>
-                    ) : (
-                      <div className="divide-y divide-zinc-100 dark:divide-zinc-800/70">
-                        {modifiedFiles.map((mf) => {
-                          const norm = mf.path.replace(/\\/g, "/")
-                          const parts = norm.split("/")
-                          const base = parts.pop() || norm
-                          const dir = parts.join("/")
-                          const isReviewed = Boolean(reviewedPaths[norm])
-                          return (
-                            <div
-                              key={mf.path}
-                              className="group flex items-center justify-between gap-2 px-3 py-2 text-[12px] transition-colors hover:bg-zinc-50/90 dark:hover:bg-zinc-800/45"
-                            >
+                        {modifiedFiles.length > 0 && (
+                          <div className="flex items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3.5 py-1.5 text-[11px]">
+                            <span className="tabular-nums text-[var(--ai4j-text-muted)]">
+                              {t("dockModern.reviewedProgress", {
+                                reviewed: reviewedCount,
+                                total: modifiedFiles.length,
+                              })}
+                            </span>
+                            {!allReviewed && (
                               <button
                                 type="button"
-                                onClick={() => onOpenFile(mf.path, { preferDiff: true })}
-                                title={mf.path}
-                                className="flex min-w-0 flex-1 items-center gap-2 text-left cursor-pointer"
+                                onClick={() => {
+                                  const next: Record<string, boolean> = { ...reviewedPaths }
+                                  for (const mf of modifiedFiles) {
+                                    next[normalizeReviewPath(mf.path)] = true
+                                  }
+                                  setReviewedPaths(next)
+                                }}
+                                className="font-medium text-[var(--ai4j-accent)] hover:underline cursor-pointer"
                               >
-                                <WorkspaceFileIcon fileName={base} className="h-3.5 w-3.5 shrink-0" />
-                                <div className="min-w-0 flex-1">
-                                  <div className="truncate font-medium text-zinc-800 group-hover:text-blue-600 dark:text-zinc-100 dark:group-hover:text-blue-400">
-                                    {base}
-                                  </div>
-                                  {dir && (
-                                    <div className="truncate font-mono text-[10px] text-zinc-400">
-                                      {dir}
-                                    </div>
-                                  )}
-                                </div>
+                                {t("dockModern.markAllReviewed")}
                               </button>
-                              <div className="flex shrink-0 items-center gap-1.5">
-                                <span className="font-mono text-[10.5px] tabular-nums">
-                                  {mf.added > 0 && (
-                                    <span className="text-emerald-600 dark:text-emerald-400">+{mf.added}</span>
+                            )}
+                          </div>
+                        )}
+                        {modifiedFiles.length === 0 ? (
+                          <div className="px-4 py-8 text-center">
+                            <div className="text-[12.5px] font-medium text-[var(--ai4j-text-secondary)]">
+                              {t("dock.noModifiedFiles")}
+                            </div>
+                            <p className="mt-1 text-[11.5px] leading-relaxed text-[var(--ai4j-text-dim)]">
+                              {t("dock.noModifiedHint")}
+                            </p>
+                          </div>
+                        ) : (
+                          <div className="divide-y divide-[var(--ai4j-border-subtle)]">
+                            {modifiedFiles.map((mf) => {
+                              const norm = normalizeReviewPath(mf.path)
+                              const parts = norm.split("/")
+                              const base = parts.pop() || norm
+                              const dir = parts.join("/")
+                              const isReviewed = Boolean(reviewedPaths[norm])
+                              return (
+                                <div
+                                  key={mf.path}
+                                  className={cn(
+                                    "group flex items-center justify-between gap-2 px-3 py-2 text-[12px] transition-colors hover:bg-[var(--ai4j-alpha-subtle)]",
+                                    isReviewed && "opacity-60",
                                   )}
-                                  {mf.added > 0 && mf.removed > 0 && " "}
-                                  {mf.removed > 0 && <span className="text-rose-500">-{mf.removed}</span>}
-                                </span>
-                                <Tip content={t("dock.reviewed")}>
+                                >
                                   <button
                                     type="button"
-                                    onClick={() =>
-                                      setReviewedPaths((prev) => ({ ...prev, [norm]: !prev[norm] }))
-                                    }
-                                    className={cn(
-                                      "rounded p-0.5 transition-colors cursor-pointer",
-                                      isReviewed
-                                        ? "text-emerald-500"
-                                        : "text-zinc-300 opacity-0 hover:text-zinc-600 group-hover:opacity-100 dark:text-zinc-600",
-                                    )}
+                                    onClick={() => onOpenFile(mf.path, { preferDiff: true })}
+                                    title={mf.path}
+                                    className="flex min-w-0 flex-1 items-center gap-2 text-left cursor-pointer"
                                   >
-                                    <CheckCircle2 className="h-3.5 w-3.5" />
+                                    <WorkspaceFileIcon fileName={base} className="h-3.5 w-3.5 shrink-0" />
+                                    <div className="min-w-0 flex-1">
+                                      <div
+                                        className={cn(
+                                          "truncate font-medium text-[var(--ai4j-text-primary)] group-hover:text-[var(--ai4j-accent)]",
+                                          isReviewed && "line-through",
+                                        )}
+                                      >
+                                        {base}
+                                      </div>
+                                      {dir && (
+                                        <div className="truncate font-mono text-[10px] text-[var(--ai4j-text-dim)]">
+                                          {dir}
+                                        </div>
+                                      )}
+                                    </div>
                                   </button>
-                                </Tip>
-                              </div>
-                            </div>
-                          )
-                        })}
+                                  <div className="flex shrink-0 items-center gap-1.5">
+                                    <span className="font-mono text-[10.5px] tabular-nums">
+                                      {mf.added > 0 && (
+                                        <span className="text-emerald-600 dark:text-emerald-400">+{mf.added}</span>
+                                      )}
+                                      {mf.added > 0 && mf.removed > 0 && " "}
+                                      {mf.removed > 0 && <span className="text-rose-500">-{mf.removed}</span>}
+                                    </span>
+                                    <Tip content={t("dock.reviewed")}>
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          setReviewedPaths((prev) => ({ ...prev, [norm]: !prev[norm] }))
+                                        }
+                                        className={cn(
+                                          "rounded p-0.5 transition-colors cursor-pointer",
+                                          isReviewed
+                                            ? "text-emerald-500"
+                                            : "text-[var(--ai4j-text-dim)] opacity-0 hover:text-[var(--ai4j-text-primary)] group-hover:opacity-100",
+                                        )}
+                                      >
+                                        <CheckCircle2 className="h-3.5 w-3.5" />
+                                      </button>
+                                    </Tip>
+                                  </div>
+                                </div>
+                              )
+                            })}
+                          </div>
+                        )}
                       </div>
-                    )}
-                  </div>
+                    )
+                  })()}
 
-                  {/* Active Goal summary if present */}
+                  {/* Active Goal summary only when present */}
                   {activeGoal && (
-                    <div className="border-t border-zinc-100 pt-3 dark:border-zinc-800/80">
-                      <div className="mb-1.5 px-2 text-[11.5px] font-medium text-zinc-400">
-                        {t("rightDock.overview.activeGoal")}
-                      </div>
-                      <div className="flex items-start gap-2 rounded-xl bg-zinc-50/90 px-2.5 py-2 text-[12px] text-zinc-700 dark:bg-zinc-900/70 dark:text-zinc-200">
-                        <Target className="mt-0.5 h-3.5 w-3.5 shrink-0 text-blue-500" />
-                        <span className="min-w-0 flex-1 leading-snug">{activeGoal.title}</span>
-                      </div>
+                    <div className="flex items-start gap-2 rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-2 text-[12px] text-[var(--ai4j-text-secondary)]">
+                      <Target className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" />
+                      <span className="min-w-0 flex-1 leading-snug">{activeGoal.title}</span>
                     </div>
                   )}
-
-                  {/* Deliverables / Artifacts Section */}
-                  <div className="border-t border-zinc-100 pt-3 dark:border-zinc-800/80">
-                    <div className="mb-1.5 flex items-center justify-between px-2">
-                      <span className="text-[11.5px] font-medium text-zinc-400">
-                        {t("dock.deliverables")} <span className="ml-1 font-mono">{deliverables.length}</span>
-                      </span>
-                      {deliverables.length > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => onSelectTab("deliverables")}
-                          className="text-[11px] text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 cursor-pointer"
-                        >
-                          {t("rightDock.overview.viewAll")}
-                        </button>
-                      )}
-                    </div>
-                    {matchedDeliverables.length > 0 ? (
-                      <div className="space-y-0.5">
-                        {matchedDeliverables.map((d) => (
-                          <button
-                            key={d.id}
-                            type="button"
-                            onClick={() => {
-                              onSelectDeliverable(d)
-                              onSelectTab("deliverables")
-                            }}
-                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] text-zinc-700 transition-colors hover:bg-zinc-100/90 dark:text-zinc-200 dark:hover:bg-zinc-800/80 cursor-pointer"
-                          >
-                            <FileText className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                            <span className="min-w-0 flex-1 truncate">{d.title}</span>
-                          </button>
-                        ))}
-                      </div>
-                    ) : (
-                      <div className="px-2.5 py-1 text-[12px] text-zinc-400">
-                        {t("rightDock.overview.deliverablesEmpty")}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Subagents Section */}
-                  <div className="border-t border-zinc-100 pt-3 dark:border-zinc-800/80">
-                    <div className="mb-1.5 flex items-center justify-between px-2">
-                      <span className="text-[11.5px] font-medium text-zinc-400">
-                        {t("rightDock.overview.subagentsLabel")} <span className="ml-1 font-mono">{totalAgents}</span>
-                      </span>
-                      {totalAgents > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => onSelectTab("agents")}
-                          className="text-[11px] text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 cursor-pointer"
-                        >
-                          {t("rightDock.overview.viewAll")}
-                        </button>
-                      )}
-                    </div>
-                    {matchedAgents.length > 0 ? (
-                      <div className="space-y-0.5">
-                        {matchedAgents.map((a) => {
-                          const st = normalizeAgentStatus(a.status)
-                          return (
-                            <button
-                              key={a.id}
-                              type="button"
-                              onClick={() => onSelectTab("agents")}
-                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] text-zinc-700 transition-colors hover:bg-zinc-100/90 dark:text-zinc-200 dark:hover:bg-zinc-800/80 cursor-pointer"
-                            >
-                              {st === "running" ? (
-                                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-blue-500" />
-                              ) : st === "failed" ? (
-                                <XCircle className="h-3.5 w-3.5 shrink-0 text-rose-500" />
-                              ) : (
-                                <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-                              )}
-                              <span className="min-w-0 flex-1 truncate">
-                                {a.label || a.role || a.id}
-                              </span>
-                            </button>
-                          )
-                        })}
-                      </div>
-                    ) : (
-                      <div className="px-2.5 py-1 text-[12px] text-zinc-400">
-                        {t("rightDock.overview.subagentsEmpty")}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Background Tasks Section */}
-                  <div className="border-t border-zinc-100 pt-3 dark:border-zinc-800/80">
-                    <div className="mb-1.5 flex items-center justify-between px-2">
-                      <span className="text-[11.5px] font-medium text-zinc-400">
-                        {t("dock.jobs")} <span className="ml-1 font-mono">{jobs.totalCount}</span>
-                      </span>
-                      {jobs.totalCount > 0 && (
-                        <button
-                          type="button"
-                          onClick={() => onSelectTab("jobs")}
-                          className="text-[11px] text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 cursor-pointer"
-                        >
-                          {t("rightDock.overview.viewAll")}
-                        </button>
-                      )}
-                    </div>
-                    {matchedJobs.length > 0 ? (
-                      <div className="space-y-0.5">
-                        {matchedJobs.map((j) => (
-                          <button
-                            key={j.jobId}
-                            type="button"
-                            onClick={() => {
-                              void inspectJob(j)
-                              onSelectTab("jobs")
-                            }}
-                            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12px] text-zinc-700 transition-colors hover:bg-zinc-100/90 dark:text-zinc-200 dark:hover:bg-zinc-800/80 cursor-pointer"
-                          >
-                            <Terminal
-                              className={cn(
-                                "h-3.5 w-3.5 shrink-0",
-                                j.status === "running" ? "text-blue-500" : "text-zinc-400",
-                              )}
-                            />
-                            <span className="min-w-0 flex-1 truncate font-mono text-[11.5px]">
-                              {j.command}
-                            </span>
-                          </button>
-                        ))}
-                      </div>
-                    ) : (
-                      <div className="px-2.5 py-1 text-[12px] text-zinc-400">
-                        {t("rightDock.overview.jobsEmpty")}
-                      </div>
-                    )}
-                  </div>
                 </>
               )}
             </div>
@@ -1392,102 +1315,6 @@ export function RightDockPanel({
 
         {activeTab === "files" && (
           <div className="flex h-full flex-col">
-            {modifiedFiles.length > 0 && (() => {
-              const reviewedCount = modifiedFiles.filter((f) => Boolean(reviewedPaths[f.path])).length
-              const totalAdded = modifiedFiles.reduce((sum, f) => sum + (f.added || 0), 0)
-              const totalRemoved = modifiedFiles.reduce((sum, f) => sum + (f.removed || 0), 0)
-              return (
-              <div className="border-b border-zinc-100 bg-zinc-50/70 px-2.5 py-2 dark:border-zinc-800/80 dark:bg-zinc-900/40">
-                <div className="mb-1.5 flex items-center justify-between gap-2 text-[10.5px]">
-                  <span className="font-medium text-zinc-500 dark:text-zinc-400">
-                    {t("rightDock.files.sessionChangesReviewed", {
-                      reviewed: reviewedCount,
-                      total: modifiedFiles.length,
-                    })}
-                  </span>
-                  <span className="shrink-0 font-mono text-[10px]">
-                    <span className="text-emerald-600 dark:text-emerald-400">+{totalAdded}</span>{" "}
-                    <span className="text-rose-500">-{totalRemoved}</span>
-                  </span>
-                </div>
-                <div className="max-h-36 space-y-0.5 overflow-y-auto">
-                  {modifiedFiles.map((mf) => {
-                    const reviewed = Boolean(reviewedPaths[mf.path])
-                    const copied = copiedPath === mf.path
-                    return (
-                      <div
-                        key={mf.path}
-                        className={cn(
-                          "group flex items-center gap-1.5 rounded px-1.5 py-1 transition-colors hover:bg-zinc-200/60 dark:hover:bg-zinc-800",
-                          reviewed && "opacity-55",
-                        )}
-                      >
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            setReviewedPaths((prev) => ({ ...prev, [mf.path]: !prev[mf.path] }))
-                          }}
-                          title={reviewed ? t("rightDock.files.unmarkReviewed") : t("rightDock.files.markReviewed")}
-                          aria-label={
-                            reviewed
-                              ? t("rightDock.files.unmarkReviewedAria", { path: mf.path })
-                              : t("rightDock.files.markReviewedAria", { path: mf.path })
-                          }
-                          className={cn(
-                            "flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors cursor-pointer",
-                            reviewed
-                              ? "border-emerald-500 bg-emerald-500 text-white dark:border-emerald-500 dark:bg-emerald-600"
-                              : "border-zinc-300 bg-white text-transparent hover:border-zinc-400 dark:border-zinc-700 dark:bg-zinc-900 dark:hover:border-zinc-500",
-                          )}
-                        >
-                          <Check className="h-2.5 w-2.5 stroke-[3]" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onOpenFile(mf.path)}
-                          title={mf.path}
-                          className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left font-mono text-[11px] cursor-pointer"
-                        >
-                          <span
-                            className={cn(
-                              "truncate text-zinc-700 dark:text-zinc-200",
-                              reviewed && "line-through decoration-zinc-400/70",
-                            )}
-                          >
-                            {mf.path}
-                          </span>
-                          <span className="shrink-0 text-[10px]">
-                            <span className="text-emerald-600 dark:text-emerald-400">+{mf.added}</span>{" "}
-                            <span className="text-rose-500">-{mf.removed}</span>
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            void navigator.clipboard?.writeText(mf.path)
-                            setCopiedPath(mf.path)
-                            window.setTimeout(() => {
-                              setCopiedPath((cur) => (cur === mf.path ? null : cur))
-                            }, 1500)
-                          }}
-                          title={t("dock.copyPath")}
-                          aria-label={t("rightDock.files.copyPathAria", { path: mf.path })}
-                          className={cn(
-                            "shrink-0 rounded p-0.5 text-zinc-400 transition-opacity hover:bg-zinc-200/80 hover:text-zinc-700 dark:hover:bg-zinc-700 dark:hover:text-zinc-200 cursor-pointer",
-                            copied ? "opacity-100 text-emerald-600 dark:text-emerald-400" : "opacity-0 group-hover:opacity-100 focus:opacity-100",
-                          )}
-                        >
-                          {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-                        </button>
-                      </div>
-                    )
-                  })}
-                </div>
-              </div>
-              )
-            })()}
             <WorkspaceRootTabs
               primaryPath={workspacePath}
               primaryName={workspaceName}
@@ -1499,26 +1326,69 @@ export function RightDockPanel({
                 void loadRootTree(nextRoot)
               }}
             />
-            <div className="flex items-center gap-1.5 border-b border-zinc-100 px-2.5 py-2 dark:border-zinc-800/80">
-              <Search className="h-3.5 w-3.5 text-zinc-400" />
+            <div className="flex items-center gap-1.5 border-b border-[var(--ai4j-border-subtle)] px-2.5 py-2">
+              <Search className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />
               <input
                 value={fileFilter}
                 onChange={(e) => setFileFilter(e.target.value)}
                 placeholder={t("rightDock.files.filterPlaceholder")}
-                className="w-full bg-transparent text-xs outline-none placeholder:text-zinc-400"
+                className="min-w-0 flex-1 bg-transparent text-xs text-[var(--ai4j-text-primary)] outline-none placeholder:text-[var(--ai4j-text-dim)]"
               />
+              {modifiedFiles.length > 0 && (
+                <Tip content={t("dockModern.changedOnlyTip")}>
+                  <button
+                    type="button"
+                    data-testid="files-changed-only-toggle"
+                    onClick={() => setChangedOnly((v) => !v)}
+                    className={cn(
+                      "shrink-0 rounded-md px-1.5 py-0.5 text-[10.5px] font-medium transition-colors cursor-pointer",
+                      changedOnly
+                        ? "bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent)]"
+                        : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]",
+                    )}
+                  >
+                    {t("dockModern.changedOnly")}
+                  </button>
+                </Tip>
+              )}
               <button
                 type="button"
                 onClick={() => void loadRootTree()}
                 title={t("rightDock.files.refreshTree")}
-                className="rounded p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 dark:hover:text-zinc-100 dark:hover:bg-zinc-800"
+                className="rounded p-1 text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
               >
                 <RefreshCw className={cn("h-3 w-3", treeLoading && "animate-spin")} />
               </button>
             </div>
             <div className="flex-1 overflow-y-auto p-1.5">
-              {treeEntries.length === 0 ? (
-                <div className="p-4 text-center text-xs text-zinc-400">
+              {changedOnly && modifiedFiles.length > 0 ? (
+                <div className="space-y-0.5">
+                  {modifiedFiles
+                    .filter((mf) => !fileFilter.trim() || mf.path.toLowerCase().includes(fileFilter.trim().toLowerCase()))
+                    .map((mf) => {
+                      const norm = normalizeReviewPath(mf.path)
+                      const base = norm.split("/").pop() || norm
+                      return (
+                        <button
+                          key={mf.path}
+                          type="button"
+                          onClick={() => onOpenFile(mf.path)}
+                          title={mf.path}
+                          className="flex w-full items-center gap-1.5 rounded-lg px-2 py-1 text-left text-xs text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
+                        >
+                          <WorkspaceFileIcon fileName={base} className="h-3.5 w-3.5 shrink-0" />
+                          <span className="min-w-0 flex-1 truncate font-mono text-[11.5px]">{norm}</span>
+                          <span className="shrink-0 font-mono text-[10px] tabular-nums">
+                            {mf.added > 0 && <span className="text-emerald-600 dark:text-emerald-400">+{mf.added}</span>}
+                            {mf.added > 0 && mf.removed > 0 && " "}
+                            {mf.removed > 0 && <span className="text-rose-500">-{mf.removed}</span>}
+                          </span>
+                        </button>
+                      )
+                    })}
+                </div>
+              ) : treeEntries.length === 0 ? (
+                <div className="p-4 text-center text-xs text-[var(--ai4j-text-dim)]">
                   {treeLoading ? t("rightDock.files.loadingWorkspace") : t("rightDock.files.noFiles")}
                 </div>
               ) : (

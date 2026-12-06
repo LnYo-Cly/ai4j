@@ -57,12 +57,12 @@ export function QuotedTurnCard({
       onClick={() => setExpanded((v) => !v)}
       title={expanded ? t("composer.collapseQuote") : t("composer.expandQuote")}
       className={cn(
-        "rounded-xl border border-blue-200/80 bg-blue-50/80 px-3 py-1.5 text-left leading-relaxed text-blue-700 transition-colors hover:bg-blue-100/70 dark:border-blue-900/70 dark:bg-blue-500/12 dark:text-blue-300 cursor-pointer",
+        "rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-accent-soft)] px-3 py-1.5 text-left leading-relaxed text-[var(--ai4j-text-primary)] transition-colors hover:border-[var(--ai4j-accent)]/40 cursor-pointer",
         compact ? "max-w-[88%] text-[12px]" : "max-w-[82%] text-[12.5px]",
       )}
     >
       <div className={cn("whitespace-pre-wrap break-words [overflow-wrap:anywhere]", !expanded && "line-clamp-2")}>
-        <span className="mr-1 font-serif font-bold text-blue-500 dark:text-blue-400">“</span>
+        <span className="mr-1 font-serif font-bold text-[var(--ai4j-accent)]">“</span>
         {quote}
       </div>
     </button>

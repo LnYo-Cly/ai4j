@@ -67,11 +67,11 @@ function intensityLevel(value: number, maxValue: number): 0 | 1 | 2 | 3 | 4 {
 }
 
 const HEATMAP_SWATCH_CLASSES: Record<0 | 1 | 2 | 3 | 4, string> = {
-  0: "bg-zinc-100 dark:bg-zinc-800/75",
-  1: "bg-[#E5E3FF] dark:bg-[#2A2859]",
-  2: "bg-[#BEB8FF] dark:bg-[#433F94]",
-  3: "bg-[#8785F5] dark:bg-[#6664D1]",
-  4: "bg-[#5360E8] dark:bg-[#8E8CFF]",
+  0: "bg-[var(--ai4j-surface-2)]",
+  1: "bg-[color-mix(in_srgb,var(--ai4j-accent)_22%,var(--ai4j-surface-2))]",
+  2: "bg-[color-mix(in_srgb,var(--ai4j-accent)_45%,var(--ai4j-surface-2))]",
+  3: "bg-[color-mix(in_srgb,var(--ai4j-accent)_72%,var(--ai4j-surface-2))]",
+  4: "bg-[var(--ai4j-accent)]",
 }
 
 function TokenCalendarHeatmapCard({

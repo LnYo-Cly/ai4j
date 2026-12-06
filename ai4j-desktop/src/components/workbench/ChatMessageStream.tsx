@@ -1,5 +1,6 @@
 import { ArrowDown, RefreshCw, Terminal } from "lucide-react"
 import React, { useEffect, useMemo, useState } from "react"
+import { useTranslation } from "react-i18next"
 import type { A2uiSurfaceState } from "@/a2ui/types"
 import type { A2uiTurnCallbacks } from "@/components/a2ui/A2uiTurnSurfaces"
 import { splitContextInjections, type ChatProcessMode } from "@/components/ai/AgentBlocks"
@@ -95,6 +96,7 @@ export interface ChatMessageStreamProps {
       preferDownload?: boolean
     },
   ) => void
+  onReviewChanges?: () => void
   onOpenInApp: (filePath: string, app: ExternalAppTarget, line?: number) => void
   resolveRawFileUrl: (path: string, download?: boolean) => string
   onZoomImage: (img: LightboxImageInfo) => void
@@ -162,6 +164,7 @@ export const ChatMessageStream = React.memo(function ChatMessageStream({
   onToggleUsage,
   onDisablePlugin,
   onOpenWorkspaceFile,
+  onReviewChanges,
   onOpenInApp,
   resolveRawFileUrl,
   onZoomImage,
@@ -172,6 +175,7 @@ export const ChatMessageStream = React.memo(function ChatMessageStream({
   resolveKnowledgeMediaUrl,
   onOpenKnowledgeCitation,
 }: ChatMessageStreamProps) {
+  const { t } = useTranslation()
   const [chatScrollEdge, setChatScrollEdge] = useState<{ top: boolean; bottom: boolean }>({
     top: false,
     bottom: false,
@@ -399,6 +403,7 @@ export const ChatMessageStream = React.memo(function ChatMessageStream({
                     onToggleUsage={onToggleUsage}
                     onDisablePlugin={onDisablePlugin}
                     onOpenWorkspaceFile={onOpenWorkspaceFile}
+                    onReviewChanges={onReviewChanges}
                     onOpenInApp={onOpenInApp}
                     resolveRawFileUrl={resolveRawFileUrl}
                     onZoomImage={onZoomImage}
@@ -460,9 +465,7 @@ export const ChatMessageStream = React.memo(function ChatMessageStream({
                 )}
               </div>
               <span className="inline-flex shrink-0 items-center gap-1 text-[10.5px] opacity-75">
-                <span>双击</span>
-                <Kbd size="xs">Esc</Kbd>
-                <span>中止</span>
+                <span>{t("chatModern.escTwiceAbort")}</span>
               </span>
             </div>
           )}
@@ -476,13 +479,13 @@ export const ChatMessageStream = React.memo(function ChatMessageStream({
           />
 
           {compacting && (
-            <div className="flex items-center gap-2 py-1 text-[12.5px] text-zinc-500 dark:text-zinc-400">
-              <Terminal className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-              <span className="font-mono font-medium text-zinc-600 dark:text-zinc-300">compact</span>
-              <span className="text-zinc-300 dark:text-zinc-600">·</span>
-              <Shimmer duration={1.8}>正在压缩...</Shimmer>
+            <div className="flex items-center gap-2 py-1 text-[12.5px] text-[var(--ai4j-text-muted)]">
+              <Terminal className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />
+              <span className="font-mono font-medium text-[var(--ai4j-text-secondary)]">compact</span>
+              <span className="text-[var(--ai4j-text-dim)]">·</span>
+              <Shimmer duration={1.8}>{t("chatModern.compactingNow")}</Shimmer>
               {compactElapsedSec > 0 && (
-                <span className="font-mono text-[11px] text-zinc-400">{compactElapsedSec}s</span>
+                <span className="font-mono text-[11px] tabular-nums text-[var(--ai4j-text-dim)]">{compactElapsedSec}s</span>
               )}
             </div>
           )}
@@ -491,7 +494,7 @@ export const ChatMessageStream = React.memo(function ChatMessageStream({
         </div>
       </div>
 
-      {/* Floating Pill Scroll-to-Bottom Button */}
+      {/* Compact Circular Floating Scroll-to-Bottom Button */}
       {showScrollDown && (
         <button
           type="button"
@@ -499,12 +502,14 @@ export const ChatMessageStream = React.memo(function ChatMessageStream({
             pinToBottom({ smooth: true })
             onShowScrollDownChange(false)
           }}
-          title="回到底部"
-          className="absolute bottom-3 left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full border border-zinc-200/90 bg-white/95 px-3 py-1.5 text-[12px] font-medium text-zinc-700 shadow-md backdrop-blur-xs transition hover:bg-zinc-50 hover:text-zinc-950 dark:hover:text-zinc-100 dark:border-zinc-700 dark:bg-zinc-900/95 dark:text-zinc-200 dark:hover:bg-zinc-800 cursor-pointer"
+          title={t("chatModern.scrollToBottom")}
+          aria-label={t("chatModern.scrollToBottom")}
+          className="absolute bottom-4 left-1/2 z-20 flex h-8 w-8 -translate-x-1/2 items-center justify-center rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] text-[var(--ai4j-text-secondary)] shadow-[var(--ai4j-shadow-md)] backdrop-blur-xs transition hover:border-[var(--ai4j-border-strong)] hover:bg-[var(--ai4j-surface-2)] hover:text-[var(--ai4j-text-primary)] active:scale-95 cursor-pointer"
         >
-          {busy && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-blue-500" />}
+          {busy && (
+            <span className="absolute -top-0.5 -right-0.5 h-2 w-2 animate-pulse rounded-full bg-[var(--ai4j-accent)] ring-2 ring-[var(--ai4j-surface-0)]" />
+          )}
           <ArrowDown className="h-3.5 w-3.5" />
-          <span>回到底部</span>
         </button>
       )}
     </div>

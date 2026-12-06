@@ -112,6 +112,7 @@ export function TelemetryPopovers({
   autoCompactThresholdPercent,
   refreshingModelMeta,
   compacting,
+  compactContextOnly = false,
   onRefreshModelMeta,
   onUpdateAutoCompact,
   onCompact,
@@ -129,6 +130,7 @@ export function TelemetryPopovers({
   autoCompactThresholdPercent?: number
   refreshingModelMeta?: boolean
   compacting?: boolean
+  compactContextOnly?: boolean
   onRefreshModelMeta?: () => void
   onUpdateAutoCompact?: (enabled: boolean, thresholdPercent: number) => void
   onCompact?: (instructions?: string) => void
@@ -255,9 +257,9 @@ export function TelemetryPopovers({
   const toggle = (which: Exclude<OpenPopover, null>) => setOpen((cur) => (cur === which ? null : which))
 
   return (
-    <div ref={containerRef} className="relative flex flex-wrap items-center justify-center gap-2 text-[11.5px] text-zinc-500 dark:text-zinc-400">
-      {/* Pill 1: 会话统计 */}
-      <div className="relative">
+    <div ref={containerRef} className="relative flex flex-wrap items-center justify-center gap-1.5 text-[11.5px] text-[var(--ai4j-text-muted)]">
+      {/* Pill 1: 会话统计 (hidden in clean compactContextOnly mode) */}
+      {!compactContextOnly && <div className="relative">
         <button
           type="button"
           onClick={() => toggle("session")}
@@ -319,10 +321,10 @@ export function TelemetryPopovers({
             </div>
           </div>
         )}
-      </div>
+      </div>}
 
-      {/* Pill 2: Token 用量 */}
-      <div className="relative">
+      {/* Pill 2: Token 用量 (hidden in clean compactContextOnly mode) */}
+      {!compactContextOnly && <div className="relative">
         <button
           type="button"
           onClick={() => toggle("tokens")}
@@ -375,18 +377,19 @@ export function TelemetryPopovers({
             </div>
           </div>
         )}
-      </div>
+      </div>}
 
-      {/* Pill 3: Figure-1 Style Context Budget Control Card */}
+      {/* Pill 3: Compact Context Budget Ring */}
       <div className="relative">
         <button
           type="button"
           onClick={() => toggle("context")}
+          title={`Context ${contextPct}% · ${formatTokens(totalTokens)} tok`}
           className={cn(
-            "inline-flex items-center gap-1.5 rounded-lg px-2 py-1 transition-colors cursor-pointer",
+            "inline-flex items-center gap-1 rounded-lg px-2 py-1 font-mono text-[11px] tabular-nums transition-colors cursor-pointer",
             open === "context"
-              ? "bg-zinc-200/80 text-zinc-800 dark:bg-zinc-800 dark:text-zinc-100"
-              : "hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800/70 dark:hover:text-zinc-200",
+              ? "bg-[var(--ai4j-alpha-soft)] text-[var(--ai4j-text-primary)]"
+              : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]",
           )}
         >
           <ContextRingSvg percent={contextPct} />
@@ -704,45 +707,18 @@ export function TelemetryPopovers({
                   />
                 )}
                 <div className="flex items-center justify-between gap-2">
-                  <span
-                    className={cn(
-                      "min-w-0 truncate text-[11.5px]",
-                      compactEnabled && breakdown.untilAutoCompactTokens <= 0
-                        ? "font-medium text-amber-600 dark:text-amber-400"
-                        : "text-zinc-500 dark:text-zinc-400",
-                    )}
-                  >
-                    {!compactEnabled
-                      ? `自动压缩已关闭 · 余 ${formatKValue(breakdown.freeSpaceTokens)}`
-                      : breakdown.untilAutoCompactTokens <= 0
-                        ? "已达自动压缩阈值"
-                        : `距自动压缩剩余 ${formatKValue(breakdown.untilAutoCompactTokens)} (${untilPct}%)`}
+                  <span className={cn("min-w-0 truncate text-[11.5px]", compactEnabled && breakdown.untilAutoCompactTokens <= 0 ? "font-medium text-amber-600 dark:text-amber-400" : "text-zinc-500 dark:text-zinc-400")}>
+                    {!compactEnabled ? `自动压缩已关闭 · 余 ${formatKValue(breakdown.freeSpaceTokens)}` : breakdown.untilAutoCompactTokens <= 0 ? "已达自动压缩阈值" : `距自动压缩剩余 ${formatKValue(breakdown.untilAutoCompactTokens)} (${untilPct}%)`}
                   </span>
                   {onCompact && (
                     <button
                       type="button"
                       disabled={compacting}
                       title="压缩当前会话上下文（支持 /compact <保留重点>）"
-                      onClick={() => {
-                        if (compacting) return
-                        const focus = compactFocus.trim()
-                        setCompactFocus("")
-                        setOpen(null)
-                        onCompact(focus || undefined)
-                      }}
+                      onClick={() => { if (compacting) return; const focus = compactFocus.trim(); setCompactFocus(""); setOpen(null); onCompact(focus || undefined) }}
                       className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-zinc-200/90 bg-zinc-50 px-2.5 py-1 text-[11.5px] font-medium text-zinc-800 transition-colors hover:border-zinc-300 dark:hover:border-white/[0.16] hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-60 dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700 cursor-pointer"
                     >
-                      {compacting ? (
-                        <>
-                          <Loader2 className="h-3 w-3 animate-spin" />
-                          <span>压缩中...</span>
-                        </>
-                      ) : (
-                        <>
-                          <Minimize2 className="h-3 w-3" />
-                          <span>立即压缩</span>
-                        </>
-                      )}
+                      {compacting ? <><Loader2 className="h-3 w-3 animate-spin" /><span>压缩中...</span></> : <><Minimize2 className="h-3 w-3" /><span>立即压缩</span></>}
                     </button>
                   )}
                 </div>

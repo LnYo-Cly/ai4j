@@ -10,16 +10,19 @@ import {
   type ActiveTurnPhase,
 } from "@/lib/activeTurnPhase"
 import type { StreamingDeltaStore } from "@/lib/streamingDeltaBuffer"
+import { classifyToolArchetype } from "@/lib/toolParsers"
 import type { ChatTurn } from "@/types"
 
 export interface ActiveTurnStatusBarViewProps {
   phase: ActiveTurnPhase
   busyElapsedSec: number
+  activeToolLabel?: string | null
 }
 
 export function ActiveTurnStatusBarView({
   phase,
   busyElapsedSec,
+  activeToolLabel,
 }: ActiveTurnStatusBarViewProps) {
   const { t } = useTranslation()
 
@@ -38,7 +41,9 @@ export function ActiveTurnStatusBarView({
 
   const label =
     phase === "executing-tool"
-      ? t("chatStream.executingTool", { elapsed })
+      ? activeToolLabel
+        ? `${activeToolLabel} (${elapsed})`
+        : t("chatStream.executingTool", { elapsed })
       : phase === "thinking"
         ? t("chatStream.thinking", { elapsed })
         : phase === "synthesizing"
@@ -51,7 +56,7 @@ export function ActiveTurnStatusBarView({
     <div
       data-testid="active-turn-status-bar"
       data-phase={phase}
-      className="flex items-center gap-2 pt-1.5 text-[12.5px] font-medium text-blue-600 dark:text-blue-400"
+      className="flex items-center gap-2 pt-1.5 text-[12.5px] font-medium text-[var(--ai4j-accent)]"
     >
       {isToolSpinning ? (
         <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" />
@@ -73,11 +78,6 @@ export interface ActiveTurnStatusBarProps {
   hasRetry: boolean
 }
 
-/**
- * Isolated subscriber to the active streaming turn overlay so `ChatMessageStream` and
- * `App.tsx` never re-render per token while keeping exploration/execution status accurate
- * across waiting -> thinking -> executing-tool -> synthesizing -> streaming-text transitions.
- */
 export const ActiveTurnStatusBar = React.memo(function ActiveTurnStatusBar({
   turns,
   streamingStore,
@@ -85,10 +85,12 @@ export const ActiveTurnStatusBar = React.memo(function ActiveTurnStatusBar({
   busyElapsedSec,
   hasRetry,
 }: ActiveTurnStatusBarProps) {
-  const activeTurnId = useMemo(
-    () => (busy && !hasRetry ? findActiveStreamingAssistantTurn(turns)?.id ?? null : null),
+  const { t } = useTranslation()
+  const activeTurn = useMemo(
+    () => (busy && !hasRetry ? findActiveStreamingAssistantTurn(turns) : null),
     [turns, busy, hasRetry],
   )
+  const activeTurnId = activeTurn?.id ?? null
   const liveOverlay = useStreamingTurnOverlay(streamingStore, activeTurnId)
 
   const { phase } = useMemo(
@@ -96,5 +98,31 @@ export const ActiveTurnStatusBar = React.memo(function ActiveTurnStatusBar({
     [turns, liveOverlay, busy, hasRetry],
   )
 
-  return <ActiveTurnStatusBarView phase={phase} busyElapsedSec={busyElapsedSec} />
+  const activeToolLabel = useMemo(() => {
+    if (phase !== "executing-tool" || !activeTurn) return null
+    const candidates = [
+      ...(activeTurn.timeline || []).filter((i) => i.kind === "tool").map((i) => i.tool),
+      ...(activeTurn.tools || []),
+    ]
+    for (let i = candidates.length - 1; i >= 0; i--) {
+      const tool = candidates[i]
+      if (tool?.status === "running") {
+        const cls = classifyToolArchetype(tool.verb, tool.rawName)
+        const verb = cls.verbKey ? t(cls.verbKey) : tool.verb
+        const target = (tool.target || "").trim()
+        return target
+          ? t("tools.runningToolWithTarget", { verb, target: target.slice(0, 44) })
+          : t("tools.runningTool", { verb })
+      }
+    }
+    return null
+  }, [phase, activeTurn, t])
+
+  return (
+    <ActiveTurnStatusBarView
+      phase={phase}
+      busyElapsedSec={busyElapsedSec}
+      activeToolLabel={activeToolLabel}
+    />
+  )
 })
