@@ -40,7 +40,7 @@ import { TelemetryPopovers } from "@/components/ai/TelemetryPopovers"
 import { ImageLightboxModal } from "@/components/ai/DeliverableCard"
 import { GitHubPreviewProvider } from "@/components/ai/GitHubRefCard"
 import { extractSelectedTextInContainer } from "@/components/ai/SelectionQuoteToolbar"
-import { applyInlineA2uiToTurns, extractInlineA2uiSurfaceMeta } from "@/lib/a2uiTimeline"
+import { applyInlineA2uiToTurns, extractInlineA2uiSurfaceMeta, extractStreamingA2uiMeta, removeInlineA2uiFromTurns } from "@/lib/a2uiTimeline"
 import { extractTurnChangedFiles } from "@/components/ai/TurnChangedFilesCard"
 import type { OpenFileTabItem } from "@/components/ai/WorkspaceFileTabViewer"
 import {
@@ -1037,10 +1037,16 @@ export default function App() {
     (event: string, data: Record<string, unknown>) => {
       if (shouldIgnoreSessionScopedSseEvent(event, data, activeSessionIdRef.current)) return
       if (a2ui.handleA2uiSseEvent(event, data)) {
+        const streamMeta = event === "a2ui.streaming" ? extractStreamingA2uiMeta(data) : null
         const inlineMeta = event === "a2ui.surface" ? extractInlineA2uiSurfaceMeta(data) : null
-        if (inlineMeta) {
-          const drained = inlineMeta.assistantTurnId ? new Map([[inlineMeta.assistantTurnId, streamingStore.drainTurn(inlineMeta.assistantTurnId)]]) : streamingStore.drainAll()
-          setTurns((prev) => applyInlineA2uiToTurns(prev, drained, inlineMeta.surfaceId, inlineMeta.rawTurnId))
+        const targetMeta = streamMeta ?? inlineMeta
+        if (targetMeta) {
+          const drained = targetMeta.assistantTurnId ? new Map([[targetMeta.assistantTurnId, streamingStore.drainTurn(targetMeta.assistantTurnId)]]) : streamingStore.drainAll()
+          setTurns((prev) =>
+            streamMeta?.state === "aborted"
+              ? removeInlineA2uiFromTurns(prev, drained, targetMeta.surfaceId, targetMeta.rawTurnId)
+              : applyInlineA2uiToTurns(prev, drained, targetMeta.surfaceId, targetMeta.rawTurnId),
+          )
         }
         return
       }
@@ -3504,6 +3510,7 @@ export default function App() {
       const mapped = mapResumeTurns(res.turns, extractCompactInfoFromRecord)
       const traj = await client.getTrajectory().catch(() => null)
       if (sessionDataEpochRef.current !== reqEpoch) return
+      a2ui.hydrateFromResumeTurns(res.turns)
       if (traj) {
         const entries = traj.entries || []
         setTrajectory(entries)
