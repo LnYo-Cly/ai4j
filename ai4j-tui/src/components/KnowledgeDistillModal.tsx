@@ -1,4 +1,4 @@
-import type { KeyEvent } from "@opentui/core"
+import type { KeyEvent, TextareaRenderable } from "@opentui/core"
 import { useKeyboard, useTerminalDimensions } from "@opentui/solid"
 import { For, Show, createEffect, createMemo, createSignal } from "solid-js"
 import { clipDisplayWidth } from "../lib/displayWidth.js"
@@ -45,6 +45,7 @@ export function KnowledgeDistillModal(props: KnowledgeDistillModalProps) {
   const [editField, setEditField] = createSignal<null | "title" | "answer">(null)
   const [draftTitle, setDraftTitle] = createSignal("")
   const [draftAnswer, setDraftAnswer] = createSignal("")
+  let answerEditorRef: TextareaRenderable | undefined
 
   const currentCandidate = createMemo<DistillCandidateView | null>(() => {
     const st = props.state
@@ -80,9 +81,10 @@ export function KnowledgeDistillModal(props: KnowledgeDistillModalProps) {
   const commitEdit = () => {
     const st = props.state
     if (!st) return
+    const latestAnswer = (answerEditorRef?.plainText ?? draftAnswer()).trim()
     props.onEditCandidate(st.selectedIdx, {
       title: draftTitle().trim() || currentCandidate()?.title || "Untitled Note",
-      canonicalAnswer: draftAnswer().trim() || currentCandidate()?.canonicalAnswer || "",
+      canonicalAnswer: latestAnswer || currentCandidate()?.canonicalAnswer || "",
     })
     setEditField(null)
   }
@@ -95,6 +97,11 @@ export function KnowledgeDistillModal(props: KnowledgeDistillModalProps) {
       if (key.name === "escape") {
         key.preventDefault()
         setEditField(null)
+        return
+      }
+      if (key.ctrl && (key.name === "s" || key.name === "return" || key.name === "enter")) {
+        key.preventDefault()
+        commitEdit()
         return
       }
       if (key.name === "tab") {
@@ -308,10 +315,10 @@ export function KnowledgeDistillModal(props: KnowledgeDistillModalProps) {
                               textColor={props.theme.text}
                               focusedTextColor={props.theme.text}
                               onInput={(v: string) => setDraftTitle(v)}
-                              onSubmit={commitEdit}
+                              onSubmit={() => setEditField("answer")}
                             />
                           </box>
-                          <text fg={props.theme.textMuted}>Canonical Answer:</text>
+                          <text fg={props.theme.textMuted}>Canonical Answer (multiline):</text>
                           <box
                             backgroundColor={props.theme.backgroundElement}
                             border={["left"]}
@@ -319,15 +326,31 @@ export function KnowledgeDistillModal(props: KnowledgeDistillModalProps) {
                             paddingLeft={1}
                             paddingRight={1}
                           >
-                            <input
+                            <textarea
+                              ref={(el: TextareaRenderable) => {
+                                answerEditorRef = el
+                                el.setText(draftAnswer())
+                                el.gotoBufferEnd()
+                              }}
                               focused={props.open && editField() === "answer"}
-                              value={draftAnswer()}
                               width="100%"
+                              height={isShort() ? 3 : 5}
+                              minHeight={2}
+                              maxHeight={isShort() ? 4 : 7}
                               backgroundColor={props.theme.backgroundElement}
                               focusedBackgroundColor={props.theme.backgroundElement}
                               textColor={props.theme.text}
                               focusedTextColor={props.theme.text}
-                              onInput={(v: string) => setDraftAnswer(v)}
+                              keyBindings={[
+                                { name: "return", action: "newline" },
+                                { name: "return", shift: true, action: "newline" },
+                                { name: "linefeed", action: "newline" },
+                                { name: "return", ctrl: true, action: "submit" },
+                                { name: "s", ctrl: true, action: "submit" },
+                              ]}
+                              onContentChange={() => {
+                                if (answerEditorRef) setDraftAnswer(answerEditorRef.plainText)
+                              }}
                               onSubmit={commitEdit}
                             />
                           </box>
@@ -428,9 +451,11 @@ export function KnowledgeDistillModal(props: KnowledgeDistillModalProps) {
           <box flexDirection="row" justifyContent="space-between" width="100%" flexShrink={0}>
             <text fg={props.theme.textDim}>
               {clipDisplayWidth(
-                editField()
-                  ? "Tab title/answer · Enter save · Esc cancel"
-                  : isNarrow()
+                editField() === "title"
+                  ? "Enter -> answer · Tab switch · Ctrl+S save · Esc cancel"
+                  : editField() === "answer"
+                    ? "Enter newline · Ctrl+S save · Tab -> title · Esc cancel"
+                    : isNarrow()
                     ? `j/k · Space · w wiki · e edit · Enter commit(${selectedCount()}) · Esc`
                     : `j/k nav · Space toggle · w wiki-merge · e edit · Enter commit (${selectedCount()}) · Esc discard`,
                 Math.max(24, innerWidth() - 12),

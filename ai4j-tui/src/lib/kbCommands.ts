@@ -12,6 +12,7 @@ import {
 import {
   MAX_UPLOAD_FILE_BYTES, executeKbAdd, executeKbReindex, isBinaryDocument, progressFromEvent,
 } from "./kbIngestHelpers.js"
+import { executeKbDelete, executeKbInspect } from "./kbOpsCommands.js"
 import {
   executeKbV2Command, parseKbV2Subcommand,
   type KbV2CommandExtras, type KbV2CommandPayload, type ParsedKbV2Command,
@@ -35,6 +36,8 @@ export type ParsedKbCommand =
   | { kind: "add"; path: string; datasetRef?: string; preset?: string }
   | { kind: "sync"; datasetRef?: string }
   | { kind: "reindex"; datasetRef?: string }
+  | { kind: "inspect"; datasetRef?: string }
+  | { kind: "delete"; datasetRef: string }
   | { kind: "search"; query: string; datasetRef?: string; topK?: number }
   | { kind: "status" }
   | { kind: "help" }
@@ -150,6 +153,17 @@ export function parseKbCommand(raw: string): ParsedKbCommand | null {
   if (sub === "reindex") {
     return { kind: "reindex", datasetRef: args.length > 0 ? args.join(" ") : undefined }
   }
+  if (sub === "inspect") {
+    return { kind: "inspect", datasetRef: args.length > 0 ? args.join(" ") : undefined }
+  }
+  if (sub === "delete" || sub === "rm") {
+    const filtered = args.filter((tok) => tok !== "--yes" && tok !== "-y")
+    const datasetRef = filtered.join(" ").trim()
+    if (!datasetRef) {
+      return { kind: "error", message: "Usage: /kb delete <dataset-id-or-name>" }
+    }
+    return { kind: "delete", datasetRef }
+  }
   if (sub === "add") {
     let targetPath: string | undefined
     let datasetRef: string | undefined
@@ -245,7 +259,7 @@ export function parseKbCommand(raw: string): ParsedKbCommand | null {
 
   return {
     kind: "error",
-    message: `Unknown /kb subcommand "${sub}". Supported: /kb [use|off|add|sync|reindex|search|wiki|models|automount|tune|distill|mcp|status]`,
+    message: `Unknown /kb subcommand "${sub}". Supported: /kb [use|off|add|sync|reindex|inspect|delete|search|wiki|models|automount|tune|distill|mcp|status]`,
   }
 }
 
@@ -461,6 +475,22 @@ export async function executeKbCommand(
       datasets,
       mount: activeMount,
       onProgress: ctx.onProgress,
+    })
+  }
+  if (parsed.kind === "inspect") {
+    return executeKbInspect(parsed.datasetRef, {
+      client: ctx.client,
+      sessionId: ctx.sessionId,
+      datasets,
+      mount: activeMount,
+    })
+  }
+  if (parsed.kind === "delete") {
+    return executeKbDelete(parsed.datasetRef, {
+      client: ctx.client,
+      sessionId: ctx.sessionId,
+      datasets,
+      mount: activeMount,
     })
   }
 

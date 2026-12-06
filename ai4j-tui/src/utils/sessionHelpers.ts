@@ -3,6 +3,7 @@
  * to keep App.tsx strictly below its code-health line ceiling.
  */
 
+import type { KnowledgeCitationItem } from "../client/knowledgeClient.js"
 import type { AgentMode, MemoryListPayload, SessionCheckpointItem } from "../client/types.js"
 import type { ChatTurn } from "../data/demoSession.js"
 
@@ -68,6 +69,40 @@ export function summarizeMemoryPayload(payload: MemoryListPayload): string {
   return `Memory (${items.length}): user:${counts.user} · feedback:${counts.feedback} · project:${counts.project} · reference:${counts.reference}${extra} · MEMORY.md ${lines} lines`
 }
 
+function formatCitationMarkdownLines(citations: KnowledgeCitationItem[]): string[] {
+  const out: string[] = []
+  for (const cite of citations) {
+    const doc = cite.sourceName || cite.documentId || cite.datasetName || "source"
+    const sec = cite.sectionTitle?.trim() ? `#${cite.sectionTitle.trim()}` : ""
+    const page = cite.pageNumber != null ? ` (p.${cite.pageNumber})` : ""
+    const ds = cite.datasetName ? ` — ${cite.datasetName}` : ""
+    const score = typeof cite.score === "number" ? ` (${cite.score.toFixed(2)})` : ""
+    const pathPart = cite.sourcePath?.trim() ? ` \`${cite.sourcePath.trim()}\`` : ""
+    out.push(`- **[${cite.citationId}]** ${doc}${sec}${page}${ds}${score}${pathPart}`)
+    const snippet = cite.snippet?.replace(/\s+/g, " ").trim()
+    if (snippet) {
+      out.push(`  > ${snippet}`)
+    }
+  }
+  return out
+}
+
+export function appendMissingCitationsToExport(markdown: string, turns: ChatTurn[]): string {
+  const citedTurns = turns.filter((t) => Array.isArray(t.citations) && t.citations.length > 0)
+  if (citedTurns.length === 0) return markdown
+  if (markdown.includes("### Sources") || markdown.includes("## Knowledge Sources")) {
+    return markdown
+  }
+  const extra: string[] = ["", "## Knowledge Sources", ""]
+  citedTurns.forEach((turn, idx) => {
+    const heading = turn.timestamp ? `Turn ${idx + 1} (${turn.timestamp})` : `Turn ${idx + 1}`
+    extra.push(`### ${heading}`)
+    extra.push(...formatCitationMarkdownLines(turn.citations!))
+    extra.push("")
+  })
+  return `${markdown.trimEnd()}\n${extra.join("\n").trimEnd()}\n`
+}
+
 export function formatTurnsAsMarkdown(
   turns: ChatTurn[],
   opts: { workspaceName?: string; model?: string; includeTools?: boolean } = {},
@@ -103,6 +138,11 @@ export function formatTurnsAsMarkdown(
       for (const tool of turn.tools) {
         lines.push(`- **${tool.verb}** \`${tool.target}\` (${tool.status}): ${tool.summary}`)
       }
+      lines.push("")
+    }
+    if (Array.isArray(turn.citations) && turn.citations.length > 0) {
+      lines.push("### Sources")
+      lines.push(...formatCitationMarkdownLines(turn.citations))
       lines.push("")
     }
   }
