@@ -13,7 +13,9 @@ import io.github.lnyocly.ai4j.rag.RagHit;
 import io.github.lnyocly.ai4j.rag.RagMetadataKeys;
 import io.github.lnyocly.ai4j.rag.RagQuery;
 import io.github.lnyocly.ai4j.rag.RagResult;
+import io.github.lnyocly.ai4j.rag.RagScoreSupport;
 import io.github.lnyocly.ai4j.rag.RagService;
+import io.github.lnyocly.ai4j.vector.store.FilterExpression;
 import io.github.lnyocly.ai4j.rag.eval.FeedbackRecord;
 import io.github.lnyocly.ai4j.rag.ingestion.IngestionRequest;
 import io.github.lnyocly.ai4j.rag.ingestion.IngestionResult;
@@ -196,6 +198,17 @@ public class KnowledgeDistiller {
     public KnowledgeCandidate checkConflicts(KnowledgeCandidate candidate,
                                              RagService ragService,
                                              String dataset) throws Exception {
+        return checkConflicts(candidate, ragService, dataset, null);
+    }
+
+    /**
+     * Checks existing authoritative {@link KnowledgeLayer#OFFICIAL_DOC} passages for overlapping
+     * or conflicting clauses while enforcing an optional server-side ACL {@link FilterExpression}.
+     */
+    public KnowledgeCandidate checkConflicts(KnowledgeCandidate candidate,
+                                             RagService ragService,
+                                             String dataset,
+                                             FilterExpression filterExpression) throws Exception {
         if (candidate == null) {
             throw new IllegalArgumentException("candidate must not be null");
         }
@@ -214,6 +227,7 @@ public class KnowledgeDistiller {
                 .filter(Collections.<String, Object>singletonMap(
                         RagMetadataKeys.KNOWLEDGE_LAYER,
                         KnowledgeLayer.OFFICIAL_DOC.name()))
+                .filterExpression(filterExpression)
                 .includeCitations(true)
                 .includeTrace(false)
                 .build());
@@ -224,6 +238,7 @@ public class KnowledgeDistiller {
                     .query(queryText)
                     .dataset(trimToNull(dataset))
                     .topK(Integer.valueOf(conflictTopK))
+                    .filterExpression(filterExpression)
                     .includeCitations(true)
                     .includeTrace(false)
                     .build());
@@ -252,7 +267,8 @@ public class KnowledgeDistiller {
             if (hit == null || !isOfficialLayer(hit)) {
                 continue;
             }
-            boolean highScore = hit.getScore() != null && hit.getScore().floatValue() >= conflictScoreThreshold;
+            Float calibratedScore = RagScoreSupport.calibratedBoundedScore(hit);
+            boolean highScore = calibratedScore != null && calibratedScore.floatValue() >= conflictScoreThreshold;
             double overlap = overlapScore(candidateTokens, tokenize(hit.getContent()));
             boolean highOverlap = overlap >= lexicalOverlapThreshold;
             if (highScore || highOverlap) {

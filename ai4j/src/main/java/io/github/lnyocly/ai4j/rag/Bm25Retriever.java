@@ -92,7 +92,7 @@ public class Bm25Retriever implements Retriever {
             return Collections.emptyList();
         }
         String requestedDataset = trimToNull(query.getDataset());
-        Float minScore = query.getMinScore();
+        Float minLexicalScore = query.getMinLexicalScore();
 
         List<RagHit> hits = new ArrayList<RagHit>();
         for (int i = 0; i < corpus.size(); i++) {
@@ -115,7 +115,7 @@ public class Bm25Retriever implements Retriever {
                 continue;
             }
             float floatScore = (float) score;
-            if (minScore != null && floatScore < minScore.floatValue()) {
+            if (minLexicalScore != null && floatScore < minLexicalScore.floatValue()) {
                 continue;
             }
             hits.add(copyWithScore(hit, floatScore));
@@ -128,7 +128,8 @@ public class Bm25Retriever implements Retriever {
                 return Float.compare(r, l);
             }
         });
-        int limit = query.getTopK() == null || query.getTopK() <= 0 ? hits.size() : Math.min(query.getTopK(), hits.size());
+        int topK = query.getTopK() == null ? 5 : query.getTopK().intValue();
+        int limit = topK <= 0 ? hits.size() : Math.min(topK, hits.size());
         return RagHitSupport.prepareRetrievedHits(new ArrayList<RagHit>(hits.subList(0, limit)), retrieverSource());
     }
 

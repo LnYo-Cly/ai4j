@@ -14,6 +14,7 @@ import { useTranslation } from "react-i18next"
 import type { A2uiComponent } from "@/a2ui/types"
 import type { A2uiRenderContext } from "@/components/a2ui/basicCatalog"
 import { PierreCodeSurface } from "@/components/ai/PierreCodeViewer"
+import { renderStudioDataWidget } from "@/components/a2ui/studioDataWidgets"
 import { isSafeA2uiUrl, resolveDynamicValue } from "@/lib/a2uiStore"
 import { cn } from "@/lib/utils"
 
@@ -141,6 +142,9 @@ export function renderStudioComponent(
   comp: A2uiComponent,
   ctx: A2uiRenderContext,
 ): ReactNode | undefined {
+  const dataWidget = renderStudioDataWidget(comp, ctx)
+  if (dataWidget !== undefined) return dataWidget
+
   switch (comp.component) {
     case "RagCitationCard": {
       const citationId = asString(resolveProp(comp, "citationId", ctx))

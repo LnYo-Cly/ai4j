@@ -11,9 +11,7 @@ import io.github.lnyocly.ai4j.mcp.rag.RagMcpServer;
 import io.github.lnyocly.ai4j.mcp.rag.RagMcpServerAdapter;
 import io.github.lnyocly.ai4j.mcp.server.McpAuthProvider;
 import io.github.lnyocly.ai4j.rag.Bm25Retriever;
-import io.github.lnyocly.ai4j.rag.DbsfFusionStrategy;
 import io.github.lnyocly.ai4j.rag.DefaultRagContextAssembler;
-import io.github.lnyocly.ai4j.rag.DefaultRagService;
 import io.github.lnyocly.ai4j.rag.DenseRetriever;
 import io.github.lnyocly.ai4j.rag.DocumentChunkStore;
 import io.github.lnyocly.ai4j.rag.ElasticsearchLexicalIndexStore;
@@ -36,8 +34,6 @@ import io.github.lnyocly.ai4j.rag.RagResult;
 import io.github.lnyocly.ai4j.rag.RagService;
 import io.github.lnyocly.ai4j.rag.Reranker;
 import io.github.lnyocly.ai4j.rag.Retriever;
-import io.github.lnyocly.ai4j.rag.RrfFusionStrategy;
-import io.github.lnyocly.ai4j.rag.RsfFusionStrategy;
 import io.github.lnyocly.ai4j.rag.TextRedactor;
 import io.github.lnyocly.ai4j.rag.TokenAwareRagContextAssembler;
 import io.github.lnyocly.ai4j.rag.distill.InMemoryKnowledgeCandidateStore;
@@ -92,6 +88,8 @@ import io.github.lnyocly.ai4j.vector.store.VectorStore;
 import io.github.lnyocly.ai4j.web.codec.AguiSseCodec;
 import io.github.lnyocly.ai4j.web.rag.RagAguiAdapter;
 import okhttp3.OkHttpClient;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.config.BeanDefinition;
 import org.springframework.beans.factory.config.ConfigurableListableBeanFactory;
@@ -130,6 +128,8 @@ import java.util.Locale;
 @ConditionalOnProperty(prefix = "ai.rag", name = "enabled", havingValue = "true", matchIfMissing = true)
 @EnableConfigurationProperties(RagProperties.class)
 public class RagAutoConfiguration {
+
+    private static final Logger log = LoggerFactory.getLogger(RagAutoConfiguration.class);
 
     @Configuration(proxyBeanMethods = false)
     static class RagCoreConfiguration {
@@ -303,6 +303,8 @@ public class RagAutoConfiguration {
             IRerankService rerankService = resolveRerankService(
                     properties, rerankServiceProvider, aiServiceProvider, aiServiceRegistryProvider);
             if (rerankService == null || model == null) {
+                log.warn("ai.rag.rerank.enabled=true but {} is not configured; falling back to NoopReranker",
+                        rerankService == null ? "rerank service (provider/credentials)" : "ai.rag.rerank.model");
                 return new NoopReranker();
             }
             return new ModelReranker(rerankService, model, rerank.isMultimodal());
@@ -475,20 +477,21 @@ public class RagAutoConfiguration {
 
         @Bean
         @ConditionalOnBean(VectorStore.class)
-        @ConditionalOnMissingBean
-        public RagService ragService(RagProperties properties,
-                                     VectorStore vectorStore,
-                                     EmbeddingInputAdapter embeddingInputAdapter,
-                                     Reranker reranker,
-                                     RagContextAssembler contextAssembler,
-                                     ObjectProvider<IEmbeddingService> embeddingServiceProvider,
-                                     ObjectProvider<AiService> aiServiceProvider,
-                                     ObjectProvider<AiServiceRegistry> aiServiceRegistryProvider,
-                                     ObjectProvider<LexicalIndexStore> lexicalIndexStoreProvider,
-                                     ObjectProvider<DocumentChunkStore> documentChunkStoreProvider,
-                                     ObjectProvider<EntityAliasRegistry> entityAliasRegistryProvider,
-                                     ObjectProvider<RagQueryPlanner> queryPlannerProvider,
-                                     ObjectProvider<TextRedactor> textRedactorProvider) {
+        @ConditionalOnMissingBean({RagService.class, RagAutoConfigurationSupport.RagServiceFactory.class})
+        public RagAutoConfigurationSupport.RagServiceFactory ragServiceFactory(
+                RagProperties properties,
+                VectorStore vectorStore,
+                EmbeddingInputAdapter embeddingInputAdapter,
+                Reranker reranker,
+                RagContextAssembler contextAssembler,
+                ObjectProvider<IEmbeddingService> embeddingServiceProvider,
+                ObjectProvider<AiService> aiServiceProvider,
+                ObjectProvider<AiServiceRegistry> aiServiceRegistryProvider,
+                ObjectProvider<LexicalIndexStore> lexicalIndexStoreProvider,
+                ObjectProvider<DocumentChunkStore> documentChunkStoreProvider,
+                ObjectProvider<EntityAliasRegistry> entityAliasRegistryProvider,
+                ObjectProvider<RagQueryPlanner> queryPlannerProvider,
+                ObjectProvider<TextRedactor> textRedactorProvider) {
             IEmbeddingService embeddingService = requireEmbeddingService(
                     properties, embeddingServiceProvider, aiServiceProvider, aiServiceRegistryProvider);
             TextRedactor redactor = textRedactorProvider.getIfAvailable();
@@ -504,7 +507,8 @@ public class RagAutoConfiguration {
 
             LexicalIndexStore lexicalStore = lexicalIndexStoreProvider.getIfAvailable();
             if ((retrieval == null || retrieval.isHybridEnabled()) && lexicalStore != null) {
-                FusionStrategy fusionStrategy = resolveFusionStrategy(retrieval == null ? null : retrieval.getFusionStrategy());
+                FusionStrategy fusionStrategy = RagAutoConfigurationSupport.resolveFusionStrategy(
+                        retrieval == null ? null : retrieval.getFusionStrategy());
                 retriever = new HybridRetriever(
                         Arrays.<Retriever>asList(retriever, Bm25Retriever.fromStore(lexicalStore)),
                         fusionStrategy);
@@ -512,7 +516,7 @@ public class RagAutoConfiguration {
 
             if (retrieval == null || retrieval.isEntityRoutingEnabled()) {
                 EntityAliasRegistry aliasRegistry = entityAliasRegistryProvider.getIfAvailable();
-                EntityAwareRetrievalRouter.Mode mode = resolveEntityMode(
+                EntityAwareRetrievalRouter.Mode mode = RagAutoConfigurationSupport.resolveEntityMode(
                         retrieval == null ? null : retrieval.getEntityFilterMode());
                 retriever = new EntityAwareRetrievalRouter(retriever, aliasRegistry, mode);
             }
@@ -522,7 +526,7 @@ public class RagAutoConfiguration {
                 retriever = new ParentExpandingRetriever(retriever, chunkStore);
             }
 
-            return new ConfiguredRagService(
+            return new RagAutoConfigurationSupport.RagServiceFactory(
                     retriever,
                     reranker,
                     contextAssembler,
@@ -533,9 +537,9 @@ public class RagAutoConfiguration {
     }
 
     @Configuration(proxyBeanMethods = false)
-    @ConditionalOnClass(RagPipeline.class)
+    @ConditionalOnClass(MultiHopRagService.class)
     @Import(RagCoreConfiguration.class)
-    static class RagPipelineConfiguration {
+    static class RagMultiHopServiceConfiguration {
 
         @Bean
         @ConditionalOnMissingBean
@@ -552,6 +556,8 @@ public class RagAutoConfiguration {
                     multiHop == null ? null : multiHop.getModel(),
                     trimToNull(properties.getChatModel()));
             if (chatService == null || model == null) {
+                log.warn("ai.rag.multi-hop.enabled=true but {} is not configured; MultiHopBridgePlanner is disabled",
+                        chatService == null ? "IChatService/AiService" : "ai.rag.multi-hop.model / ai.rag.chat-model");
                 return null;
             }
             return ChatMultiHopBridgePlanner.builder()
@@ -559,6 +565,69 @@ public class RagAutoConfiguration {
                     .model(model)
                     .build();
         }
+
+        @Bean
+        @ConditionalOnBean(RagAutoConfigurationSupport.RagServiceFactory.class)
+        @ConditionalOnMissingBean(RagService.class)
+        @ConditionalOnProperty(prefix = "ai.rag.multi-hop", name = "enabled", havingValue = "true")
+        public RagService multiHopRagService(RagProperties properties,
+                                             RagAutoConfigurationSupport.RagServiceFactory ragServiceFactory,
+                                             Reranker reranker,
+                                             RagContextAssembler contextAssembler,
+                                             ObjectProvider<MultiHopBridgePlanner> bridgePlannerProvider) {
+            MultiHopBridgePlanner bridgePlanner = bridgePlannerProvider.getIfAvailable();
+            if (bridgePlanner == null) {
+                log.warn("ai.rag.multi-hop.enabled=true but no MultiHopBridgePlanner is available; falling back to single-hop RagService");
+                return ragServiceFactory.createWithConfiguredReranker();
+            }
+            RagProperties.MultiHop multiHop = properties.getMultiHop();
+            MultiHopRagService.Builder builder = MultiHopRagService.builder()
+                    .delegate(ragServiceFactory.createWithoutReranker())
+                    .bridgePlanner(bridgePlanner)
+                    .reranker(reranker)
+                    .contextAssembler(contextAssembler)
+                    .maxHops(multiHop.getMaxHops())
+                    .maxFollowUpQueriesPerHop(multiHop.getMaxFollowUpQueriesPerHop())
+                    .maxAccumulatedHits(multiHop.getMaxAccumulatedHits())
+                    .maxTotalDurationMs(multiHop.getMaxTotalDurationMs());
+            return new ConfiguredMultiHopRagService(builder, properties);
+        }
+
+        private static final class ConfiguredMultiHopRagService extends MultiHopRagService {
+
+            private final RagProperties properties;
+
+            private ConfiguredMultiHopRagService(Builder builder, RagProperties properties) {
+                super(builder);
+                this.properties = properties;
+            }
+
+            @Override
+            public RagResult search(RagQuery query) throws Exception {
+                if (query == null) {
+                    return super.search(null);
+                }
+                return super.search(RagAutoConfigurationSupport.applyQueryDefaults(query, properties));
+            }
+        }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @Import(RagCoreConfiguration.class)
+    static class RagDefaultServiceConfiguration {
+
+        @Bean
+        @ConditionalOnBean(RagAutoConfigurationSupport.RagServiceFactory.class)
+        @ConditionalOnMissingBean(RagService.class)
+        public RagService ragService(RagAutoConfigurationSupport.RagServiceFactory ragServiceFactory) {
+            return ragServiceFactory.createWithConfiguredReranker();
+        }
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass(RagPipeline.class)
+    @Import({RagCoreConfiguration.class, RagMultiHopServiceConfiguration.class, RagDefaultServiceConfiguration.class})
+    static class RagPipelineConfiguration {
 
         @Bean
         @ConditionalOnBean({IngestionPipeline.class, RagService.class})
@@ -657,7 +726,7 @@ public class RagAutoConfiguration {
 
     @Configuration(proxyBeanMethods = false)
     @ConditionalOnClass(RagToolset.class)
-    @Import(RagCoreConfiguration.class)
+    @Import({RagCoreConfiguration.class, RagMultiHopServiceConfiguration.class, RagDefaultServiceConfiguration.class})
     static class RagToolsetConfiguration {
 
         @Bean
@@ -673,7 +742,7 @@ public class RagAutoConfiguration {
                                      ObjectProvider<TabularDataSource> tabularDataSourceProvider,
                                      ObjectProvider<RagFilterExpressionResolver> filterExpressionResolverProvider) {
             String dataset = firstNonBlank(properties.getDefaultDataset(), "default");
-            String embeddingModel = firstNonBlank(properties.getEmbeddingModel(), "default");
+            String embeddingModel = trimToNull(properties.getEmbeddingModel());
             RagProperties.Retrieval retrieval = properties.getRetrieval();
             int topK = retrieval != null && retrieval.getTopK() > 0 ? retrieval.getTopK() : 8;
 
@@ -908,7 +977,7 @@ public class RagAutoConfiguration {
 
     @Configuration(proxyBeanMethods = false)
     @ConditionalOnClass(RagMcpServerAdapter.class)
-    @Import(RagCoreConfiguration.class)
+    @Import({RagCoreConfiguration.class, RagMultiHopServiceConfiguration.class, RagDefaultServiceConfiguration.class})
     static class RagMcpConfiguration {
 
         @Bean
@@ -927,7 +996,7 @@ public class RagAutoConfiguration {
                 ObjectProvider<RagFilterExpressionResolver> filterExpressionResolverProvider,
                 ObjectProvider<RagMcpServerAdapter.TabularQueryHandler> tabularQueryHandlerProvider) {
             String dataset = firstNonBlank(properties.getDefaultDataset(), "default");
-            String embeddingModel = firstNonBlank(properties.getEmbeddingModel(), "default");
+            String embeddingModel = trimToNull(properties.getEmbeddingModel());
             RagProperties.Retrieval retrieval = properties.getRetrieval();
             int topK = retrieval != null && retrieval.getTopK() > 0 ? retrieval.getTopK() : 8;
             RagProperties.Mcp mcp = properties.getMcp();
@@ -1105,73 +1174,6 @@ public class RagAutoConfiguration {
         return ConditionOutcome.match("No custom " + beanType.getSimpleName() + " bean found");
     }
 
-    private static final class ConfiguredRagService extends DefaultRagService {
-
-        private final String defaultDataset;
-        private final String defaultEmbeddingModel;
-        private final Integer defaultTopK;
-        private final Integer defaultFinalTopK;
-        private final Float defaultMinScore;
-        private final Float defaultMinRerankScore;
-        private final Float defaultConfidenceThreshold;
-        private final boolean defaultParentExpansion;
-
-        private ConfiguredRagService(Retriever retriever,
-                                     Reranker reranker,
-                                     RagContextAssembler contextAssembler,
-                                     RagQueryPlanner queryPlanner,
-                                     TextRedactor textRedactor,
-                                     RagProperties properties) {
-            super(retriever, reranker, contextAssembler, queryPlanner, textRedactor);
-            this.defaultDataset = trimToNull(properties.getDefaultDataset());
-            this.defaultEmbeddingModel = trimToNull(properties.getEmbeddingModel());
-            RagProperties.Retrieval retrieval = properties.getRetrieval();
-            this.defaultTopK = retrieval != null && retrieval.getTopK() > 0
-                    ? Integer.valueOf(retrieval.getTopK())
-                    : null;
-            this.defaultFinalTopK = retrieval != null && retrieval.getFinalTopK() > 0
-                    ? Integer.valueOf(retrieval.getFinalTopK())
-                    : null;
-            this.defaultMinScore = retrieval == null ? null : retrieval.getMinScore();
-            this.defaultMinRerankScore = retrieval == null ? null : retrieval.getMinRerankScore();
-            this.defaultConfidenceThreshold = retrieval == null ? null : retrieval.getConfidenceThreshold();
-            this.defaultParentExpansion = retrieval == null || retrieval.isParentExpansionEnabled();
-        }
-
-        @Override
-        public RagResult search(RagQuery query) throws Exception {
-            if (query == null) {
-                return super.search(null);
-            }
-            RagQuery.RagQueryBuilder builder = query.toBuilder();
-            if (trimToNull(query.getDataset()) == null && defaultDataset != null) {
-                builder.dataset(defaultDataset);
-            }
-            if (trimToNull(query.getEmbeddingModel()) == null && defaultEmbeddingModel != null) {
-                builder.embeddingModel(defaultEmbeddingModel);
-            }
-            if (query.getTopK() == null && defaultTopK != null) {
-                builder.topK(defaultTopK);
-            }
-            if (query.getFinalTopK() == null && defaultFinalTopK != null) {
-                builder.finalTopK(defaultFinalTopK);
-            }
-            if (query.getMinScore() == null && defaultMinScore != null) {
-                builder.minScore(defaultMinScore);
-            }
-            if (query.getMinRerankScore() == null && defaultMinRerankScore != null) {
-                builder.minRerankScore(defaultMinRerankScore);
-            }
-            if (query.getConfidenceThreshold() == null && defaultConfidenceThreshold != null) {
-                builder.confidenceThreshold(defaultConfidenceThreshold);
-            }
-            if (!defaultParentExpansion) {
-                builder.expandParent(false);
-            }
-            return super.search(builder.build());
-        }
-    }
-
     static IEmbeddingService requireEmbeddingService(RagProperties properties,
                                                      ObjectProvider<IEmbeddingService> embeddingServiceProvider,
                                                      ObjectProvider<AiService> aiServiceProvider,
@@ -1287,25 +1289,6 @@ public class RagAutoConfiguration {
             return aiService.getRerankService(PlatformType.fromPlatform(normalized));
         }
         return null;
-    }
-
-    private static FusionStrategy resolveFusionStrategy(String strategy) {
-        String normalized = strategy == null ? "rrf" : strategy.trim().toLowerCase(Locale.ROOT);
-        if ("rsf".equals(normalized)) {
-            return new RsfFusionStrategy();
-        }
-        if ("dbsf".equals(normalized)) {
-            return new DbsfFusionStrategy();
-        }
-        return new RrfFusionStrategy();
-    }
-
-    private static EntityAwareRetrievalRouter.Mode resolveEntityMode(String mode) {
-        String normalized = mode == null ? "boost" : mode.trim().toLowerCase(Locale.ROOT);
-        if ("strict".equals(normalized) || "strict_filter".equals(normalized)) {
-            return EntityAwareRetrievalRouter.Mode.STRICT_FILTER;
-        }
-        return EntityAwareRetrievalRouter.Mode.BOOST_AND_PENALIZE;
     }
 
     private static String firstNonBlank(String first, String fallback) {

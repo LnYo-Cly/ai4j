@@ -1057,6 +1057,135 @@ public class RagToolsetAndMultimodalTest {
         Assert.assertEquals(agg1.getRows().get(0).get("mx"), agg2.getRows().get(0).get("mx"));
     }
 
+    @Test
+    public void ragToolAndPreRetrievalHookSupportNullEmbeddingPreserveMultimodalAndEnforceTabularAcl() throws Exception {
+        // 1. RagTool & RagPreRetrievalHook allow null/blank embeddingModel (pure BM25 mode)
+        StubRagService ragService = new StubRagService(RagResult.builder()
+                .query("inspect schematic")
+                .context("[S1] Schematic note: Pin 4 is 24V DC.")
+                .confidenceStatus(RagConfidenceStatus.SUFFICIENT)
+                .build());
+        RagTool bm25Tool = RagTool.builder(ragService)
+                .dataset("bm25-kb")
+                .build();
+        String toolOut = bm25Tool.traceableExecutor().execute(AgentToolCall.builder()
+                .name("knowledge_search")
+                .arguments("{\"query\":\"Pin 4 voltage\"}")
+                .build());
+        Assert.assertTrue(toolOut.contains("Pin 4 is 24V DC."));
+        Assert.assertNull(ragService.lastQuery.getEmbeddingModel());
+
+        // 2. RagPreRetrievalHook.enrichPrompt preserves multimodal image/file parts while appending <retrieved_context>
+        RagPreRetrievalHook hook = RagPreRetrievalHook.builder(ragService)
+                .dataset("bm25-kb")
+                .build();
+        Map<String, Object> imagePart = new LinkedHashMap<String, Object>();
+        imagePart.put("type", "input_image");
+        imagePart.put("image_url", "data:image/png;base64,AAAA");
+        Map<String, Object> filePart = new LinkedHashMap<String, Object>();
+        filePart.put("type", "input_file");
+        filePart.put("filename", "board.pdf");
+        Map<String, Object> multimodalUserMsg = new LinkedHashMap<String, Object>();
+        multimodalUserMsg.put("type", "message");
+        multimodalUserMsg.put("role", "user");
+        multimodalUserMsg.put("content", Arrays.<Object>asList(
+                AgentInputItem.inputText("Check Pin 4 in this diagram"),
+                imagePart,
+                filePart));
+        AgentPrompt multimodalPrompt = AgentPrompt.builder()
+                .model("gpt-4o")
+                .systemPrompt("Static system prompt")
+                .items(Collections.<Object>singletonList(multimodalUserMsg))
+                .build();
+
+        RagPreRetrievalHook.EnrichedPromptResult enriched = hook.enrichPrompt(multimodalPrompt);
+        Assert.assertEquals("Static system prompt", enriched.getPrompt().getSystemPrompt());
+        @SuppressWarnings("unchecked")
+        Map<String, Object> enrichedItem = (Map<String, Object>) enriched.getPrompt().getItems().get(0);
+        @SuppressWarnings("unchecked")
+        List<Object> parts = (List<Object>) enrichedItem.get("content");
+        Assert.assertEquals("Original 3 parts + appended retrieved_context text part", 4, parts.size());
+        String enrichedJson = AgentJson.toJson(parts);
+        Assert.assertTrue("Image part must be preserved", enrichedJson.contains("data:image/png;base64,AAAA"));
+        Assert.assertTrue("File part must be preserved", enrichedJson.contains("board.pdf"));
+        Assert.assertTrue("Retrieved context must be appended", enrichedJson.contains("<retrieved_context>"));
+        Assert.assertTrue(enrichedJson.contains("Pin 4 is 24V DC."));
+        Assert.assertNull(ragService.lastQuery.getEmbeddingModel());
+
+        // 3. RagPreRetrievalHook.beforePrompt degrades gracefully when retrieval throws
+        RagService throwingService = new RagService() {
+            @Override
+            public RagResult search(RagQuery query) {
+                throw new RuntimeException("retrieval backend down");
+            }
+        };
+        RagPreRetrievalHook failingHook = RagPreRetrievalHook.builder(throwingService).dataset("bm25-kb").build();
+        PromptDecision decision = failingHook.beforePrompt("What is Pin 4?", null);
+        Assert.assertNotNull(decision);
+        Assert.assertEquals(PromptDecision.Type.ALLOW, decision.getType());
+        Assert.assertNull(failingHook.lastResult());
+
+        // 4. RagToolset propagates static + dynamic ACL FilterExpression into TabularQueryTool
+        InMemoryTabularDataSource tabular = new InMemoryTabularDataSource()
+                .registerCsv("alpha_sales", "region,revenue\nAPAC,100\n")
+                .registerCsv("beta_sales", "region,revenue\nEMEA,999\n");
+        tabular.setTableMetadata("alpha_sales", mapOf("env", "prod", "tenant", "tenant-a"));
+        tabular.setTableMetadata("beta_sales", mapOf("env", "prod", "tenant", "tenant-b"));
+
+        final ThreadLocal<String> currentTenant = new ThreadLocal<String>();
+        RagToolset aclToolset = RagToolset.builder(ragService)
+                .dataset("bm25-kb")
+                .filterExpression(FilterExpression.eq("env", "prod"))
+                .filterExpressionSupplier(new Supplier<FilterExpression>() {
+                    @Override
+                    public FilterExpression get() {
+                        String t = currentTenant.get();
+                        return t == null ? null : FilterExpression.eq("tenant", t);
+                    }
+                })
+                .tabularDataSource(tabular)
+                .build();
+        TraceableToolExecutor exec = aclToolset.executor();
+        try {
+            currentTenant.set("tenant-a");
+            String listA = exec.execute(AgentToolCall.builder()
+                    .name("tabular_query")
+                    .arguments("{\"action\":\"list_tables\"}")
+                    .build());
+            Assert.assertTrue(listA.contains("alpha_sales"));
+            Assert.assertFalse("Unauthorized table must be hidden from list_tables", listA.contains("beta_sales"));
+
+            String schemaDenied = exec.execute(AgentToolCall.builder()
+                    .name("tabular_query")
+                    .arguments("{\"action\":\"get_schema\",\"table\":\"beta_sales\"}")
+                    .build());
+            Assert.assertTrue(schemaDenied.contains("Access denied"));
+
+            String queryDenied = exec.execute(AgentToolCall.builder()
+                    .name("tabular_query")
+                    .arguments("{\"action\":\"query\",\"table\":\"beta_sales\"}")
+                    .build());
+            Assert.assertTrue(queryDenied.contains("Access denied"));
+            Assert.assertFalse(queryDenied.contains("999"));
+
+            String queryAllowed = exec.execute(AgentToolCall.builder()
+                    .name("tabular_query")
+                    .arguments("{\"action\":\"query\",\"table\":\"alpha_sales\"}")
+                    .build());
+            Assert.assertTrue(queryAllowed.contains("100"));
+
+            // Switch tenant dynamically on the same RagToolset instance
+            currentTenant.set("tenant-b");
+            String queryB = exec.execute(AgentToolCall.builder()
+                    .name("tabular_query")
+                    .arguments("{\"action\":\"query\",\"table\":\"beta_sales\"}")
+                    .build());
+            Assert.assertTrue(queryB.contains("999"));
+        } finally {
+            currentTenant.remove();
+        }
+    }
+
     private static Map<String, Object> mapOf(Object... kv) {
         Map<String, Object> m = new LinkedHashMap<String, Object>();
         for (int i = 0; i < kv.length; i += 2) {

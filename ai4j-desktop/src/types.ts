@@ -279,10 +279,10 @@ export interface TypedBlock {
   arguments?: string
 }
 
-export interface TrajectoryEntry {
+export type TrajectoryEntry = import("./a2ui/types").TrajectoryA2uiFields & {
   id: string
   seq: number
-  kind: "user" | "context" | "compact" | "thinking" | "assistant" | "tool" | "subcall" | "system"
+  kind: "user" | "context" | "compact" | "thinking" | "assistant" | "tool" | "subcall" | "a2ui" | "system"
   role: string
   source: string
   turnNumber: number

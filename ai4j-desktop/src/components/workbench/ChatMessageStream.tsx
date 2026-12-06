@@ -359,7 +359,11 @@ export const ChatMessageStream = React.memo(function ChatMessageStream({
                         : "mt-10"
                 const fullIdx = visibleOffset + vIdx
                 const hasFollowingAssistant = turns[fullIdx + 1]?.role === "assistant"
-                const rawTurnId = turn.id.endsWith("-a") ? turn.id.slice(0, -2) : turn.id
+                const rawTurnId = turn.id.endsWith("-a")
+                  ? turn.id.slice(0, -2)
+                  : turn.id.startsWith("a-")
+                    ? turn.id.slice(2)
+                    : turn.id
                 const turnDeliverables =
                   turn.role === "assistant"
                     ? deliverablesByTurnId.get(rawTurnId) ?? EMPTY_DELIVERABLES

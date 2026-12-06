@@ -1,5 +1,5 @@
-import { AlertTriangle, Archive, CheckCircle2, Clock } from "lucide-react"
-import { Component, type ErrorInfo, type ReactNode } from "react"
+import { AlertTriangle, Archive, CheckCircle2, ChevronDown, ChevronRight, Clock } from "lucide-react"
+import { Component, type ErrorInfo, type ReactNode, useEffect, useState } from "react"
 import type { A2uiComponent, A2uiLifecycleState, A2uiSurfaceState } from "@/a2ui/types"
 import { type A2uiRenderContext, renderBasicComponent } from "@/components/a2ui/basicCatalog"
 import { renderStudioComponent } from "@/components/a2ui/studioCatalog"
@@ -44,6 +44,14 @@ class A2uiErrorBoundary extends Component<BoundaryProps, BoundaryState> {
 }
 
 function StatePill({ state, blocking }: { state: A2uiLifecycleState; blocking: boolean }) {
+  if (state === "streaming") {
+    return (
+      <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--ai4j-text-muted)]">
+        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--ai4j-accent)]" />
+        Generating
+      </span>
+    )
+  }
   if (state === "active") {
     return blocking ? (
       <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--ai4j-accent)]">
@@ -74,6 +82,30 @@ function StatePill({ state, blocking }: { state: A2uiLifecycleState; blocking: b
       Archived
     </span>
   )
+}
+
+function buildCollapsedHint(surface: A2uiSurfaceState): string {
+  const comps = Object.values(surface.components)
+  let tables = 0
+  let metrics = 0
+  let progress = 0
+  let citations = 0
+  for (const c of comps) {
+    if (c.component === "DataTable") tables += 1
+    else if (c.component === "KeyValueMetric") metrics += 1
+    else if (c.component === "ProgressBar") progress += 1
+    else if (c.component === "RagCitationCard") citations += 1
+  }
+  const parts: string[] = []
+  if (tables > 0) parts.push(`${tables} table${tables > 1 ? "s" : ""}`)
+  if (metrics > 0) parts.push(`${metrics} metric${metrics > 1 ? "s" : ""}`)
+  if (progress > 0) parts.push(`${progress} progress`)
+  if (citations > 0) parts.push(`${citations} citation${citations > 1 ? "s" : ""}`)
+  const dataKeys = Object.keys(surface.dataModel || {}).length
+  if (parts.length === 0 && dataKeys > 0) {
+    parts.push(`${dataKeys} field${dataKeys > 1 ? "s" : ""}`)
+  }
+  return parts.join(" · ")
 }
 
 function resolveTextProp(
@@ -120,6 +152,7 @@ export interface A2uiSurfaceRendererProps {
   surface: A2uiSurfaceState
   busyAction?: string | null
   compact?: boolean
+  defaultCollapsed?: boolean
   onUpdatePath: (surfaceId: string, pointer: string, value: unknown) => void
   onAction: (
     surfaceId: string,
@@ -141,11 +174,47 @@ export function A2uiSurfaceRenderer({
   surface,
   busyAction,
   compact = false,
+  defaultCollapsed = false,
   onUpdatePath,
   onAction,
   onRpc,
   onOpenFile,
 }: A2uiSurfaceRendererProps) {
+  const isHistorical = surface.state !== "active" && surface.state !== "streaming"
+  const [collapsed, setCollapsed] = useState<boolean>(Boolean(defaultCollapsed && isHistorical))
+
+  useEffect(() => {
+    if (!isHistorical) {
+      setCollapsed(false)
+    } else if (defaultCollapsed) {
+      setCollapsed(true)
+    }
+  }, [defaultCollapsed, isHistorical, surface.surfaceId])
+
+  if (surface.state === "streaming") {
+    const streamTitle = (surface.title || "").trim()
+    return (
+      <section
+        data-a2ui-surface={surface.surfaceId}
+        data-a2ui-state="streaming"
+        data-a2ui-streaming={surface.surfaceId}
+        className={cn(
+          "rounded-lg border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)]/35",
+          compact ? "px-3.5 py-2.5" : "px-4 py-3",
+        )}
+      >
+        <div className="flex items-center gap-2 text-[12px] font-medium text-[var(--ai4j-text-muted)]">
+          <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-[var(--ai4j-accent)]" />
+          <span className="truncate">{streamTitle || "Generating structured view..."}</span>
+        </div>
+        <div className="mt-2.5 space-y-2">
+          <div className="h-2.5 w-3/4 animate-pulse rounded bg-[var(--ai4j-alpha-soft)]" />
+          <div className="h-2.5 w-1/2 animate-pulse rounded bg-[var(--ai4j-alpha-subtle)]" />
+        </div>
+      </section>
+    )
+  }
+
   const readOnly = surface.state !== "active"
   const rootComp = surface.components[surface.rootId]
   const rootIsCard = rootComp?.component === "Card"
@@ -221,6 +290,43 @@ export function A2uiSurfaceRenderer({
   const rootExists = Boolean(rootComp)
   const hasStateBadge = surface.state !== "active" || surface.blocking
   const showHeader = Boolean(headerTitle || hasStateBadge)
+  const collapsedHint = isHistorical ? buildCollapsedHint(surface) : ""
+
+  if (isHistorical && collapsed) {
+    return (
+      <A2uiErrorBoundary surfaceId={surface.surfaceId}>
+        <section
+          data-a2ui-surface={surface.surfaceId}
+          data-a2ui-state={surface.state}
+          data-a2ui-collapsed="true"
+          className={cn(
+            "rounded-lg border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)]/30 transition-colors hover:bg-[var(--ai4j-alpha-subtle)]",
+            surface.state === "expired" && "opacity-75",
+          )}
+        >
+          <button
+            type="button"
+            aria-expanded="false"
+            onClick={() => setCollapsed(false)}
+            className="flex w-full items-center justify-between gap-3 px-3.5 py-2 text-left cursor-pointer"
+          >
+            <div className="flex min-w-0 items-center gap-2">
+              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-muted)]" />
+              <span className="truncate text-[12.5px] font-medium text-[var(--ai4j-text-secondary)]">
+                {headerTitle || surface.surfaceId}
+              </span>
+              {collapsedHint && (
+                <span className="truncate text-[11px] text-[var(--ai4j-text-muted)]">
+                  · {collapsedHint}
+                </span>
+              )}
+            </div>
+            <StatePill state={surface.state} blocking={surface.blocking} />
+          </button>
+        </section>
+      </A2uiErrorBoundary>
+    )
+  }
 
   const renderBodyContent = (): ReactNode => {
     if (!rootExists) {
@@ -261,30 +367,44 @@ export function A2uiSurfaceRenderer({
       <section
         data-a2ui-surface={surface.surfaceId}
         data-a2ui-state={surface.state}
+        data-a2ui-collapsed="false"
         className={cn(
-          "rounded-xl border transition-colors",
+          "rounded-lg border transition-colors",
           surface.state !== "active"
-            ? "border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)]/45"
+            ? "border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)]/30"
             : surface.blocking
-              ? "border-[var(--ai4j-accent)]/30 bg-[var(--ai4j-surface-elevated)]"
-              : "border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)]/50",
+              ? "border-[var(--ai4j-accent)]/35 bg-[var(--ai4j-surface-elevated)] shadow-[var(--ai4j-shadow-sm)]"
+              : "border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)]/35",
           surface.state === "expired" && "opacity-75",
-          compact ? "px-3.5 py-3" : "px-5 py-4",
+          compact ? "px-3.5 py-3" : "px-4 py-3.5",
         )}
       >
         {showHeader && (
-          <div className="mb-3.5 flex flex-wrap items-baseline justify-between gap-3 border-b border-[var(--ai4j-border-subtle)] pb-2.5">
-            <div className="min-w-0 flex-1">
-              {headerTitle && (
-                <h3 className="truncate text-[13.5px] font-semibold tracking-[-0.01em] text-[var(--ai4j-text-primary)]">
-                  {headerTitle}
-                </h3>
+          <div className="mb-3 flex flex-wrap items-baseline justify-between gap-3 border-b border-[var(--ai4j-border-subtle)] pb-2">
+            <div className="flex min-w-0 flex-1 items-center gap-1.5">
+              {isHistorical && (
+                <button
+                  type="button"
+                  aria-expanded="true"
+                  aria-label="Collapse surface"
+                  onClick={() => setCollapsed(true)}
+                  className="-ml-1 rounded p-0.5 text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
+                >
+                  <ChevronDown className="h-3.5 w-3.5" />
+                </button>
               )}
-              {headerSubtitle && (
-                <p className="mt-0.5 truncate text-[12px] text-[var(--ai4j-text-muted)]">
-                  {headerSubtitle}
-                </p>
-              )}
+              <div className="min-w-0 flex-1">
+                {headerTitle && (
+                  <h3 className="truncate text-[13px] font-semibold tracking-[-0.01em] text-[var(--ai4j-text-primary)]">
+                    {headerTitle}
+                  </h3>
+                )}
+                {headerSubtitle && (
+                  <p className="mt-0.5 truncate text-[12px] text-[var(--ai4j-text-muted)]">
+                    {headerSubtitle}
+                  </p>
+                )}
+              </div>
             </div>
             <StatePill state={surface.state} blocking={surface.blocking} />
           </div>

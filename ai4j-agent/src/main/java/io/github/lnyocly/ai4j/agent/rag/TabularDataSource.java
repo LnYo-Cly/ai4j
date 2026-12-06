@@ -27,7 +27,7 @@ public interface TabularDataSource {
     TabularQueryResult query(TabularQuery query);
 
     @Data
-    @Builder
+    @Builder(toBuilder = true)
     @NoArgsConstructor
     @AllArgsConstructor
     @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -39,6 +39,7 @@ public interface TabularDataSource {
         @Builder.Default
         private Map<String, String> columnTypes = Collections.emptyMap();
         private int rowCount;
+        private Map<String, Object> metadata;
     }
 
     @Data

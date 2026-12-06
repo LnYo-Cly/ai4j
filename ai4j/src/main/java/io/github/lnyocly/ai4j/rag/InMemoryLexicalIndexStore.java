@@ -145,7 +145,7 @@ public class InMemoryLexicalIndexStore implements LexicalIndexStore {
             }
         }
         Bm25FieldSupport.CorpusStats stats = Bm25FieldSupport.buildCorpusStats(fieldDocs);
-        Float minScore = query.getMinScore();
+        Float minLexicalScore = query.getMinLexicalScore();
         String datasetKey = normalizeDataset(query.getDataset());
 
         List<RagHit> hits = new ArrayList<RagHit>();
@@ -162,7 +162,7 @@ public class InMemoryLexicalIndexStore implements LexicalIndexStore {
                 continue;
             }
             float floatScore = (float) score;
-            if (minScore != null && floatScore < minScore.floatValue()) {
+            if (minLexicalScore != null && floatScore < minLexicalScore.floatValue()) {
                 continue;
             }
             hits.add(RagHitSupport.fromChunk(indexed.chunk, Float.valueOf(floatScore)));
@@ -183,9 +183,8 @@ public class InMemoryLexicalIndexStore implements LexicalIndexStore {
             }
         });
 
-        int limit = query.getTopK() == null || query.getTopK() <= 0
-                ? hits.size()
-                : Math.min(query.getTopK().intValue(), hits.size());
+        int topK = query.getTopK() == null ? 5 : query.getTopK().intValue();
+        int limit = topK <= 0 ? hits.size() : Math.min(topK, hits.size());
         return RagHitSupport.prepareRetrievedHits(new ArrayList<RagHit>(hits.subList(0, limit)), "bm25");
     }
 

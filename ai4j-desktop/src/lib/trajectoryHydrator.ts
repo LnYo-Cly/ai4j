@@ -1,3 +1,4 @@
+import { appendTimelineA2ui, stripRawA2uiTags } from "@/lib/a2uiTimeline"
 import { hydrateUserTurnInput } from "@/lib/attachmentBlocks"
 import type {
   ChatTimelineItem,
@@ -510,6 +511,9 @@ export function hydrateTurnsFromTrajectory(entries: TrajectoryEntry[]): ChatTurn
           : thinkingText
       }
       if (content) {
+        content = stripRawA2uiTags(content)
+      }
+      if (content) {
         assistant.timeline = [
           ...(assistant.timeline || []),
           {
@@ -582,6 +586,9 @@ export function hydrateTurnsFromTrajectory(entries: TrajectoryEntry[]): ChatTurn
         }
       }
       assistant.streaming = e.status === "running"
+    } else if (e.kind === "a2ui" && !e.blocking && e.surfaceId) {
+      const assistant = ensureAssistant(e, stamp)
+      assistant.timeline = appendTimelineA2ui(assistant.timeline, e.surfaceId)
     }
   }
   if (state.pendingContexts.length > 0 && state.lastUser) {

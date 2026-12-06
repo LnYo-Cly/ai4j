@@ -1,5 +1,9 @@
 package io.github.lnyocly.ai4j.vector.store;
 
+import com.fasterxml.jackson.annotation.JsonCreator;
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonProperty;
+
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -12,6 +16,7 @@ import java.util.Map;
  * multi-role ACLs ({@code in} / {@code containsAny}), document validity windows ({@code range}),
  * boolean logic ({@code and} / {@code or} / {@code not}), and legacy exact equality maps.
  */
+@JsonIgnoreProperties(ignoreUnknown = true)
 public final class FilterExpression {
 
     public enum Operator {
@@ -44,6 +49,29 @@ public final class FilterExpression {
         this.value = value;
         this.values = values == null ? Collections.<Object>emptyList() : Collections.unmodifiableList(new ArrayList<Object>(values));
         this.children = children == null ? Collections.<FilterExpression>emptyList() : Collections.unmodifiableList(new ArrayList<FilterExpression>(children));
+    }
+
+    @JsonCreator
+    public static FilterExpression of(@JsonProperty("operator") Operator operator,
+                                      @JsonProperty("field") String field,
+                                      @JsonProperty("value") Object value,
+                                      @JsonProperty("values") List<Object> values,
+                                      @JsonProperty("children") List<FilterExpression> children) {
+        if (operator == null) {
+            throw new IllegalArgumentException("filter operator is required");
+        }
+        if (operator == Operator.AND || operator == Operator.OR || operator == Operator.NOT) {
+            List<FilterExpression> nonNullChildren = filterNonNull(children);
+            if (operator == Operator.NOT && nonNullChildren.size() != 1) {
+                throw new IllegalArgumentException("NOT filter requires exactly one child expression");
+            }
+            return new FilterExpression(operator, null, null, null, nonNullChildren);
+        }
+        String safeField = requireField(field);
+        if (operator == Operator.IN || operator == Operator.CONTAINS_ANY) {
+            return new FilterExpression(operator, safeField, null, values, null);
+        }
+        return new FilterExpression(operator, safeField, value, null, null);
     }
 
     public static FilterExpression eq(String field, Object value) {

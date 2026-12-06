@@ -78,10 +78,13 @@ public class DenseRetriever implements Retriever {
             throw new IllegalStateException("Failed to generate query embedding");
         }
 
+        Integer effectiveTopK = query.getTopK() == null || query.getTopK().intValue() <= 0
+                ? Integer.valueOf(5)
+                : query.getTopK();
         List<VectorSearchResult> searchResults = vectorStore.search(VectorSearchRequest.builder()
                 .dataset(query.getDataset())
                 .vector(data.get(0).getEmbedding())
-                .topK(query.getTopK())
+                .topK(effectiveTopK)
                 .filter(query.getFilter())
                 .filterExpression(query.getFilterExpression())
                 .includeMetadata(Boolean.TRUE)

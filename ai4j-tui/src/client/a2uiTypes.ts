@@ -6,7 +6,7 @@ export const A2UI_VERSION_V1 = "1.0" as const
 export const A2UI_BASIC_CATALOG_ID = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
 export const A2UI_STUDIO_CATALOG_ID = "https://ai4j.dev/a2ui/catalogs/studio/v1.0"
 
-export type A2uiLifecycleState = "active" | "submitted" | "expired" | "archived"
+export type A2uiLifecycleState = "streaming" | "active" | "submitted" | "expired" | "archived"
 
 export interface A2uiPathDirective {
   "@path": string

@@ -325,6 +325,61 @@ export function setSurfaceLifecycleState(
   }
 }
 
+/**
+ * Registers an optimistic in-place `"streaming"` placeholder when `<a2ui>` opens.
+ * Preserves any already-materialized surface with the same ID.
+ */
+export function startStreamingA2uiSurface(
+  store: A2uiStoreState,
+  surfaceId: string,
+  meta?: { turnId?: string; title?: string; blocking?: boolean },
+): A2uiStoreState {
+  const sid = (surfaceId || "").trim()
+  if (!sid) return store
+  const existing = store.surfaces[sid]
+  if (existing && existing.state !== "streaming") {
+    return store
+  }
+  const placeholder: A2uiSurfaceState = {
+    surfaceId: sid,
+    catalogId: existing?.catalogId || A2UI_BASIC_CATALOG_ID,
+    rootId: existing?.rootId || "root",
+    title: meta?.title?.trim() || existing?.title,
+    blocking: Boolean(meta?.blocking ?? existing?.blocking ?? false),
+    sendDataModel: true,
+    state: "streaming",
+    turnId: meta?.turnId ?? existing?.turnId,
+    callId: existing?.callId,
+    components: existing?.components ?? {},
+    componentOrder: existing?.componentOrder ?? [],
+    dataModel: existing?.dataModel ?? {},
+    theme: existing?.theme,
+    validationErrors: {},
+    updatedAt: Date.now(),
+  }
+  const nextOrder = store.order.includes(sid) ? store.order : [...store.order, sid]
+  return {
+    surfaces: { ...store.surfaces, [sid]: placeholder },
+    order: nextOrder,
+  }
+}
+
+/** Removes an unfinalized `"streaming"` placeholder if generation aborts or fails validation. */
+export function abortStreamingA2uiSurface(
+  store: A2uiStoreState,
+  surfaceId: string,
+): A2uiStoreState {
+  const sid = (surfaceId || "").trim()
+  const existing = sid ? store.surfaces[sid] : undefined
+  if (!existing || existing.state !== "streaming") return store
+  const nextSurfaces = { ...store.surfaces }
+  delete nextSurfaces[sid]
+  return {
+    surfaces: nextSurfaces,
+    order: store.order.filter((id) => id !== sid),
+  }
+}
+
 export function setSurfaceValidationErrors(
   store: A2uiStoreState,
   surfaceId: string,
@@ -426,13 +481,17 @@ export function buildOutboundRpcEnvelope(
 
 export {
   appendTurnTextDelta,
+  buildCollapsedA2uiHint,
   collectActiveActionButtons,
   collectInteractiveControlIds,
   findDuplicateLeadingTitleId,
   insertInlineA2uiSegment,
   isRpcCallDescriptor,
   normalizeChoiceOptions,
+  normalizeReplayedTurnsAndSurfaces,
+  removeInlineA2uiSegment,
   resolveSurfaceEffectiveRootId,
+  stripRawA2uiTags,
   type NormalizedChoiceOption,
   type SurfaceActionButtonRef,
 } from "./a2uiLayout.js"

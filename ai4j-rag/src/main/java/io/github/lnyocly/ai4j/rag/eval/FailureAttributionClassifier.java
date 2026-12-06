@@ -125,10 +125,8 @@ public class FailureAttributionClassifier {
 
         // 3. Ingestion defect vs Retrieval miss when expected docs/chunks are declared.
         if (hasExpectation) {
-            if (expectedDocInFinal && hasCorruptedOrMissingContent(finalHits, expectedChunkIds, expectedDocIds, evalCase, judgeEvaluation)) {
-                return FailureAttribution.INGESTION_DEFECT;
-            }
-            if (expectedInFinal && hasCorruptedOrMissingContent(finalHits, expectedChunkIds, expectedDocIds, evalCase, judgeEvaluation)) {
+            if ((expectedDocInFinal || expectedInFinal)
+                    && hasCorruptedOrMissingContent(finalHits, expectedChunkIds, expectedDocIds, evalCase, judgeEvaluation, mustContainPassed)) {
                 return FailureAttribution.INGESTION_DEFECT;
             }
             if (!expectedInFinal) {
@@ -173,7 +171,8 @@ public class FailureAttributionClassifier {
                                                  Set<String> expectedChunkIds,
                                                  Set<String> expectedDocIds,
                                                  EvalCase evalCase,
-                                                 RagJudgeEvaluation judgeEvaluation) {
+                                                 RagJudgeEvaluation judgeEvaluation,
+                                                 boolean mustContainPassed) {
         boolean matchedAny = false;
         StringBuilder matchedText = new StringBuilder();
         for (RagHit hit : finalHits) {
@@ -198,7 +197,7 @@ public class FailureAttributionClassifier {
                 && judgeEvaluation.getContextRelevanceScore().doubleValue() < minContextRelevanceThreshold) {
             return true;
         }
-        if (evalCase != null && evalCase.getMustContain() != null && !evalCase.getMustContain().isEmpty()) {
+        if (!mustContainPassed && evalCase != null && evalCase.getMustContain() != null && !evalCase.getMustContain().isEmpty()) {
             String lowerContext = matchedText.toString().toLowerCase(Locale.ROOT);
             for (String required : evalCase.getMustContain()) {
                 if (required == null || required.trim().isEmpty()) {

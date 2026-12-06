@@ -7,6 +7,8 @@ import io.github.lnyocly.ai4j.agent.tool.AgentToolCall;
 import io.github.lnyocly.ai4j.agent.tool.TraceableToolExecutor;
 import io.github.lnyocly.ai4j.agent.util.AgentJson;
 import io.github.lnyocly.ai4j.platform.openai.tool.Tool;
+import io.github.lnyocly.ai4j.vector.store.FilterEvaluator;
+import io.github.lnyocly.ai4j.vector.store.FilterExpression;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -15,6 +17,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Supplier;
 
 /**
  * Fixed-schema Agent tool ({@code tabular_query}) exposing exact structured queries
@@ -34,9 +37,11 @@ public class TabularQueryTool {
     private final int maxLimit;
     private final String name;
     private final String description;
+    private final FilterExpression filterExpression;
+    private final Supplier<FilterExpression> filterExpressionSupplier;
 
     public TabularQueryTool(TabularDataSource dataSource) {
-        this(dataSource, DEFAULT_MAX_ROWS, 200, DEFAULT_TOOL_NAME, DEFAULT_DESCRIPTION);
+        this(dataSource, DEFAULT_MAX_ROWS, 200, DEFAULT_TOOL_NAME, DEFAULT_DESCRIPTION, null, null);
     }
 
     public TabularQueryTool(TabularDataSource dataSource,
@@ -44,6 +49,16 @@ public class TabularQueryTool {
                             int maxLimit,
                             String name,
                             String description) {
+        this(dataSource, defaultLimit, maxLimit, name, description, null, null);
+    }
+
+    public TabularQueryTool(TabularDataSource dataSource,
+                            int defaultLimit,
+                            int maxLimit,
+                            String name,
+                            String description,
+                            FilterExpression filterExpression,
+                            Supplier<FilterExpression> filterExpressionSupplier) {
         if (dataSource == null) {
             throw new IllegalArgumentException("dataSource is required");
         }
@@ -52,6 +67,36 @@ public class TabularQueryTool {
         this.maxLimit = maxLimit <= 0 ? Math.max(this.defaultLimit, 200) : Math.max(this.defaultLimit, maxLimit);
         this.name = isBlank(name) ? DEFAULT_TOOL_NAME : name.trim();
         this.description = isBlank(description) ? DEFAULT_DESCRIPTION : description;
+        this.filterExpression = filterExpression;
+        this.filterExpressionSupplier = filterExpressionSupplier;
+    }
+
+    /**
+     * Returns a copy of this tool whose effective table ACL filter is AND-combined with the
+     * supplied static filter expression and/or dynamic filter supplier.
+     */
+    public TabularQueryTool withAdditionalFilter(FilterExpression extraStaticFilter,
+                                                 final Supplier<FilterExpression> extraDynamicSupplier) {
+        if (extraStaticFilter == null && extraDynamicSupplier == null) {
+            return this;
+        }
+        FilterExpression mergedStatic = FilterExpression.and(this.filterExpression, extraStaticFilter);
+        final Supplier<FilterExpression> baseSupplier = this.filterExpressionSupplier;
+        Supplier<FilterExpression> mergedSupplier;
+        if (baseSupplier == null) {
+            mergedSupplier = extraDynamicSupplier;
+        } else if (extraDynamicSupplier == null) {
+            mergedSupplier = baseSupplier;
+        } else {
+            mergedSupplier = new Supplier<FilterExpression>() {
+                @Override
+                public FilterExpression get() {
+                    return FilterExpression.and(baseSupplier.get(), extraDynamicSupplier.get());
+                }
+            };
+        }
+        return new TabularQueryTool(
+                dataSource, defaultLimit, maxLimit, name, description, mergedStatic, mergedSupplier);
     }
 
     public String getName() {
@@ -161,8 +206,17 @@ public class TabularQueryTool {
                 action = action.trim().toLowerCase(Locale.ROOT);
             }
 
+            FilterExpression effectiveFilter = resolveEffectiveFilter();
+
             if ("list_tables".equals(action)) {
-                List<String> names = dataSource.listTables();
+                List<String> rawNames = dataSource.listTables();
+                List<String> names = new ArrayList<String>();
+                for (String nameItem : rawNames) {
+                    TabularDataSource.TableSchema schema = dataSource.getSchema(nameItem);
+                    if (isTableAuthorized(schema, nameItem, effectiveFilter)) {
+                        names.add(nameItem);
+                    }
+                }
                 lastTrace.set(Collections.singletonMap("tables", names));
                 if (names.isEmpty()) {
                     return "No tables are registered.";
@@ -185,10 +239,15 @@ public class TabularQueryTool {
                     lastTrace.remove();
                     return "TOOL_ERROR: table is required for get_schema";
                 }
-                TabularDataSource.TableSchema schema = dataSource.getSchema(table.trim());
+                String trimmedTable = table.trim();
+                TabularDataSource.TableSchema schema = dataSource.getSchema(trimmedTable);
                 if (schema == null) {
                     lastTrace.remove();
-                    return "TOOL_ERROR: Table not found: " + table.trim();
+                    return "TOOL_ERROR: Table not found: " + trimmedTable;
+                }
+                if (!isTableAuthorized(schema, trimmedTable, effectiveFilter)) {
+                    lastTrace.remove();
+                    return "TOOL_ERROR: Access denied for table: " + trimmedTable;
                 }
                 lastTrace.set(schema);
                 return formatSchema(schema);
@@ -199,8 +258,20 @@ public class TabularQueryTool {
                     lastTrace.remove();
                     return "TOOL_ERROR: table is required for query";
                 }
+                String trimmedTable = table.trim();
+                if (effectiveFilter != null) {
+                    TabularDataSource.TableSchema schema = dataSource.getSchema(trimmedTable);
+                    if (schema == null) {
+                        lastTrace.remove();
+                        return "TOOL_ERROR: Table not found: " + trimmedTable;
+                    }
+                    if (!isTableAuthorized(schema, trimmedTable, effectiveFilter)) {
+                        lastTrace.remove();
+                        return "TOOL_ERROR: Access denied for table: " + trimmedTable;
+                    }
+                }
                 try {
-                    TabularDataSource.TabularQuery query = parseQuery(args, table.trim());
+                    TabularDataSource.TabularQuery query = parseQuery(args, trimmedTable);
                     TabularDataSource.TabularQueryResult result = dataSource.query(query);
                     lastTrace.set(result);
                     return formatResult(result);
@@ -360,6 +431,27 @@ public class TabularQueryTool {
         return value == null || value.trim().isEmpty();
     }
 
+    private FilterExpression resolveEffectiveFilter() {
+        FilterExpression dynamicFilter = filterExpressionSupplier == null ? null : filterExpressionSupplier.get();
+        return FilterExpression.and(filterExpression, dynamicFilter);
+    }
+
+    private static boolean isTableAuthorized(TabularDataSource.TableSchema schema,
+                                             String tableName,
+                                             FilterExpression effectiveFilter) {
+        if (effectiveFilter == null) {
+            return true;
+        }
+        Map<String, Object> metadata = new LinkedHashMap<String, Object>();
+        if (schema != null && schema.getMetadata() != null && !schema.getMetadata().isEmpty()) {
+            metadata.putAll(schema.getMetadata());
+        }
+        if (!isBlank(tableName) && !metadata.containsKey("tableName")) {
+            metadata.put("tableName", tableName.trim());
+        }
+        return FilterEvaluator.matches(metadata, effectiveFilter);
+    }
+
     public static Builder builder(TabularDataSource dataSource) {
         return new Builder(dataSource);
     }
@@ -370,6 +462,8 @@ public class TabularQueryTool {
         private int maxLimit = 200;
         private String name = DEFAULT_TOOL_NAME;
         private String description = DEFAULT_DESCRIPTION;
+        private FilterExpression filterExpression;
+        private Supplier<FilterExpression> filterExpressionSupplier;
 
         public Builder(TabularDataSource dataSource) {
             this.dataSource = dataSource;
@@ -395,8 +489,19 @@ public class TabularQueryTool {
             return this;
         }
 
+        public Builder filterExpression(FilterExpression filterExpression) {
+            this.filterExpression = filterExpression;
+            return this;
+        }
+
+        public Builder filterExpressionSupplier(Supplier<FilterExpression> filterExpressionSupplier) {
+            this.filterExpressionSupplier = filterExpressionSupplier;
+            return this;
+        }
+
         public TabularQueryTool build() {
-            return new TabularQueryTool(dataSource, defaultLimit, maxLimit, name, description);
+            return new TabularQueryTool(
+                    dataSource, defaultLimit, maxLimit, name, description, filterExpression, filterExpressionSupplier);
         }
     }
 }

@@ -70,18 +70,21 @@ final class FleetEdgeWorkerRunner implements AutoCloseable {
         private final AtomicBoolean fenced = new AtomicBoolean(false);
         private volatile String cancellationReason;
         private final List<Runnable> cancelCallbacks = new CopyOnWriteArrayList<Runnable>();
+        private final EdgeReviewExecutionContext reviewContext;
 
-        boolean isCancelled() {
-            return cancelled.get();
-        }
+        ExecutionContext() { this(null); }
+        ExecutionContext(ExecutionRecord exec) { this.reviewContext = EdgeReviewExecutionContext.from(exec); }
 
-        boolean isFenced() {
-            return fenced.get();
-        }
-
-        String getCancellationReason() {
-            return cancellationReason;
-        }
+        boolean isCancelled() { return cancelled.get(); }
+        boolean isFenced() { return fenced.get(); }
+        String getCancellationReason() { return cancellationReason; }
+        EdgeReviewExecutionContext getReviewContext() { return reviewContext; }
+        boolean isReviewExecution() { return reviewContext.isReviewExecution(); }
+        String getExecutionKind() { return reviewContext.getExecutionKind(); }
+        String getReviewSubmissionId() { return reviewContext.getReviewSubmissionId(); }
+        String getReviewSubmissionDigest() { return reviewContext.getReviewSubmissionDigest(); }
+        String getAgentId() { return reviewContext.getAgentId(); }
+        String getSquadId() { return reviewContext.getSquadId(); }
 
         void registerCancelCallback(Runnable callback) {
             if (callback == null) {
@@ -111,7 +114,6 @@ final class FleetEdgeWorkerRunner implements AutoCloseable {
             try {
                 callback.run();
             } catch (RuntimeException ignored) {
-                // Best-effort cancellation callback.
             }
         }
     }
@@ -344,24 +346,21 @@ final class FleetEdgeWorkerRunner implements AutoCloseable {
                                                      int protocolVersion,
                                                      Path stateDir,
                                                      CancellableExecutionHandler handler) {
+        return forControlPlaneHttp(centerUrl, basePath, tenantId, nodeId, credentialToken, null,
+                tags, pollIntervalMs, leaseDurationMs, heartbeatIntervalMs, protocolVersion, stateDir, handler);
+    }
+
+    static FleetEdgeWorkerRunner forControlPlaneHttp(String centerUrl, String basePath, String tenantId,
+                                                     String nodeId, String credentialToken, String identityId,
+                                                     List<String> tags, long pollIntervalMs, long leaseDurationMs,
+                                                     long heartbeatIntervalMs, int protocolVersion,
+                                                     Path stateDir, CancellableExecutionHandler handler) {
         FleetEdgeCenterClients.HttpControlPlaneEdgeClient httpClient =
                 new FleetEdgeCenterClients.HttpControlPlaneEdgeClient(
-                        centerUrl, basePath, tenantId, nodeId, credentialToken, protocolVersion);
-        return new FleetEdgeWorkerRunner(
-                centerUrl,
-                nodeId,
-                nodeId,
-                tags,
-                pollIntervalMs,
-                leaseDurationMs,
-                heartbeatIntervalMs,
-                protocolVersion,
-                stateDir,
-                EdgeOutcomeOutbox.DEFAULT_INITIAL_BACKOFF_MS,
-                EdgeOutcomeOutbox.DEFAULT_MAX_BACKOFF_MS,
-                httpClient,
-                handler,
-                System::currentTimeMillis);
+                        centerUrl, basePath, tenantId, nodeId, credentialToken, identityId, protocolVersion);
+        return new FleetEdgeWorkerRunner(centerUrl, nodeId, nodeId, tags, pollIntervalMs, leaseDurationMs,
+                heartbeatIntervalMs, protocolVersion, stateDir, EdgeOutcomeOutbox.DEFAULT_INITIAL_BACKOFF_MS,
+                EdgeOutcomeOutbox.DEFAULT_MAX_BACKOFF_MS, httpClient, handler, System::currentTimeMillis);
     }
 
     EdgeOutcomeOutbox getOutbox() {
@@ -522,7 +521,7 @@ final class FleetEdgeWorkerRunner implements AutoCloseable {
     }
 
     private void processClaimedExecution(final ExecutionRecord exec) {
-        final ExecutionContext context = new ExecutionContext();
+        final ExecutionContext context = new ExecutionContext(exec);
         final Thread executionThread = Thread.currentThread();
         final AtomicReference<ScheduledFuture<?>> heartbeatRef = new AtomicReference<ScheduledFuture<?>>();
         ScheduledFuture<?> heartbeatFuture = startExecutionHeartbeat(exec, context, executionThread, heartbeatRef);

@@ -124,14 +124,11 @@ public class RagMcpServerAdapter {
         if (isBlank(builder.dataset)) {
             throw new IllegalArgumentException("dataset is required");
         }
-        if (isBlank(builder.embeddingModel)) {
-            throw new IllegalArgumentException("embeddingModel is required");
-        }
         this.serverName = isBlank(builder.serverName) ? "ai4j-rag-mcp" : builder.serverName.trim();
         this.serverVersion = isBlank(builder.serverVersion) ? "1.0.0" : builder.serverVersion.trim();
         this.ragService = builder.ragService;
         this.dataset = builder.dataset.trim();
-        this.embeddingModel = builder.embeddingModel.trim();
+        this.embeddingModel = isBlank(builder.embeddingModel) ? null : builder.embeddingModel.trim();
         this.topK = builder.topK <= 0 ? 5 : builder.topK;
         this.minRerankScore = builder.minRerankScore;
         this.confidenceThreshold = builder.confidenceThreshold;

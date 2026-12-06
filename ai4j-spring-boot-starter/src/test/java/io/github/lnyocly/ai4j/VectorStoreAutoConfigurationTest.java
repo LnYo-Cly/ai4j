@@ -4,11 +4,15 @@ import io.github.lnyocly.ai4j.vector.service.PineconeService;
 import io.github.lnyocly.ai4j.vector.store.VectorStore;
 import io.github.lnyocly.ai4j.vector.store.chroma.ChromaVectorStore;
 import io.github.lnyocly.ai4j.vector.store.elasticsearch.ElasticsearchVectorStore;
+import io.github.lnyocly.ai4j.vector.store.memory.InMemoryVectorStore;
 import io.github.lnyocly.ai4j.vector.store.pinecone.PineconeVectorStore;
 import io.github.lnyocly.ai4j.vector.store.qdrant.QdrantVectorStore;
 import org.junit.Assert;
 import org.junit.Test;
+import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
 
 public class VectorStoreAutoConfigurationTest {
 
@@ -119,5 +123,44 @@ public class VectorStoreAutoConfigurationTest {
                     Assert.assertNotNull(context.getBean(PineconeVectorStore.class));
                     Assert.assertNotNull(context.getBean(PineconeService.class));
                 });
+    }
+
+    @Test
+    public void test_user_custom_vectorStore_bean_does_not_conflict_with_auto_configuration() {
+        // 1. Default Boot setup (no ai.vector.*.enabled=true) + user @Bean public VectorStore vectorStore()
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(AiConfigAutoConfiguration.class))
+                .withUserConfiguration(UserCustomVectorStoreConfig.class)
+                .run(context -> {
+                    Assert.assertNull(context.getStartupFailure());
+                    Assert.assertTrue(context.containsBean("vectorStore"));
+                    Assert.assertSame(
+                            context.getBean(UserCustomVectorStoreConfig.class).customStore,
+                            context.getBean(VectorStore.class));
+                });
+
+        // 2. Even when an external store is also enabled, user's vectorStore bean wins without BeanDefinitionOverrideException
+        new ApplicationContextRunner()
+                .withConfiguration(AutoConfigurations.of(AiConfigAutoConfiguration.class))
+                .withUserConfiguration(UserCustomVectorStoreConfig.class)
+                .withPropertyValues("ai.vector.chroma.enabled=true")
+                .run(context -> {
+                    Assert.assertNull(context.getStartupFailure());
+                    Assert.assertTrue(context.containsBean("vectorStore"));
+                    Assert.assertTrue(context.containsBean("chromaVectorStore"));
+                    Assert.assertSame(
+                            context.getBean(UserCustomVectorStoreConfig.class).customStore,
+                            context.getBean("vectorStore", VectorStore.class));
+                });
+    }
+
+    @Configuration
+    static class UserCustomVectorStoreConfig {
+        final InMemoryVectorStore customStore = new InMemoryVectorStore();
+
+        @Bean
+        public VectorStore vectorStore() {
+            return customStore;
+        }
     }
 }

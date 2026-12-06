@@ -11,6 +11,7 @@ import io.github.lnyocly.ai4j.rag.RagHopTrace;
 import io.github.lnyocly.ai4j.rag.RagMediaRef;
 import io.github.lnyocly.ai4j.rag.RagQuery;
 import io.github.lnyocly.ai4j.rag.RagResult;
+import io.github.lnyocly.ai4j.rag.RagScoreSupport;
 import io.github.lnyocly.ai4j.rag.RagService;
 import io.github.lnyocly.ai4j.rag.RagStageListener;
 import io.github.lnyocly.ai4j.rag.RagTrace;
@@ -22,7 +23,6 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -55,7 +55,7 @@ public class MultiHopRagService implements RagService {
     private final boolean stopWhenNoNewHits;
     private final long maxTotalDurationMs;
 
-    private MultiHopRagService(Builder builder) {
+    protected MultiHopRagService(Builder builder) {
         if (builder.delegate == null) {
             throw new IllegalArgumentException("delegate RagService is required");
         }
@@ -97,11 +97,14 @@ public class MultiHopRagService implements RagService {
             throw new IllegalArgumentException("query must not be null");
         }
         int effectiveMaxHops = resolveEffectiveMaxHops(query);
+        long overallStart = System.nanoTime();
         if (effectiveMaxHops <= 1) {
-            return delegate.search(query);
+            RagQuery singleHopQuery = (reranker instanceof NoopReranker)
+                    ? query
+                    : query.toBuilder().finalTopK(null).build();
+            return finalizeSingleHopIfNeeded(query, delegate.search(singleHopQuery), null, overallStart);
         }
 
-        long overallStart = System.nanoTime();
         RagStageListener stageListener = query.getStageListener();
 
         Map<String, RagHit> mergedHits = new LinkedHashMap<String, RagHit>();
@@ -125,11 +128,13 @@ public class MultiHopRagService implements RagService {
         // --- Hop 1: Initial retrieval ---
         long hop1Start = System.nanoTime();
         notifyStageStarted(stageListener, "hop_1");
-        RagQuery hop1Query = query.toBuilder()
+        RagQuery.RagQueryBuilder hop1Builder = query.toBuilder()
                 .maxHops(Integer.valueOf(1))
-                .stageListener(null)
-                .build();
-        RagResult hop1Result = delegate.search(hop1Query);
+                .stageListener(null);
+        if (!(reranker instanceof NoopReranker)) {
+            hop1Builder.finalTopK(null);
+        }
+        RagResult hop1Result = delegate.search(hop1Builder.build());
         int hop1Retrieved = safeHitCount(hop1Result);
         List<String> hop1Docs = new ArrayList<String>();
         int hop1New = mergeResultHits(hop1Result, 1, mergedHits, hop1Docs);
@@ -154,9 +159,9 @@ public class MultiHopRagService implements RagService {
                 .durationMs(hop1Duration)
                 .build());
 
-        // Fast-path CRAG early-stop: return Hop 1 result directly with hop trace attached (zero extra rerank/assemble)
+        // Fast-path CRAG early-stop: return Hop 1 result directly (reranking once only if delegate skipped rerank)
         if (decision.isSufficient() || decision.getFollowUpQueries().isEmpty()) {
-            return attachHopsToSingleHopResult(hop1Result, hopTraces, elapsedMs(overallStart));
+            return finalizeSingleHopIfNeeded(query, hop1Result, hopTraces, overallStart);
         }
 
         // --- Hop 2 .. effectiveMaxHops ---
@@ -244,59 +249,17 @@ public class MultiHopRagService implements RagService {
 
         // --- Unified Cross-Hop Merge, Rerank & Citation Re-Numbering ---
         List<RagHit> combinedCandidates = sortAndCapCandidates(mergedHits, maxAccumulatedHits);
-
-        long rerankStart = System.nanoTime();
-        notifyStageStarted(stageListener, "rerank");
-        List<RagHit> reranked = applyUnifiedRerank(query, combinedCandidates);
-        List<RagHit> postCutoff = applyMinRerankScore(reranked, query.getMinRerankScore());
-        int finalLimit = resolveFinalLimit(query);
-        List<RagHit> finalHits = trimList(postCutoff, finalLimit);
-        assignSequentialRanks(finalHits);
-        long rerankDurationMs = elapsedMs(rerankStart);
-        notifyStageFinished(stageListener, "rerank", rerankDurationMs, finalHits.size());
-
-        long assembleStart = System.nanoTime();
-        notifyStageStarted(stageListener, "assemble");
-        RagContext assembled = contextAssembler.assemble(query, finalHits);
-        long assembleDurationMs = elapsedMs(assembleStart);
-        notifyStageFinished(stageListener, "assemble", assembleDurationMs, finalHits.size());
-
-        List<RagCitation> citations = assembled == null || assembled.getCitations() == null
-                ? Collections.<RagCitation>emptyList()
-                : assembled.getCitations();
-        List<RagMediaRef> mediaRefs = collectMediaRefs(citations);
-        RagConfidenceStatus status = resolveFinalConfidence(query, finalHits);
-
         RagTrace hop1Trace = hop1Result == null ? null : hop1Result.getTrace();
-        RagTrace unifiedTrace = query.isIncludeTrace()
-                ? RagTrace.builder()
-                        .queryPlan(hop1Trace == null ? null : hop1Trace.getQueryPlan())
-                        .retrievedHits(combinedCandidates)
-                        .rerankedHits(postCutoff)
-                        .planningDurationMs(hop1Trace == null ? 0L : hop1Trace.getPlanningDurationMs())
-                        .retrieveDurationMs(sumHopDurations(hopTraces))
-                        .rerankDurationMs(rerankDurationMs)
-                        .assembleDurationMs(assembleDurationMs)
-                        .expandDurationMs(hop1Trace == null ? 0L : hop1Trace.getExpandDurationMs())
-                        .totalDurationMs(elapsedMs(overallStart))
-                        .degradedSources(new ArrayList<String>(allDegradedSources))
-                        .warnings(new ArrayList<String>(allWarnings))
-                        .detectedEntities(new ArrayList<String>(discoveredEntities))
-                        .hops(hopTraces)
-                        .build()
-                : null;
-
-        return RagResult.builder()
-                .query(query.getQuery())
-                .hits(finalHits)
-                .context(assembled == null ? "" : assembled.getText())
-                .citations(citations)
-                .sources(citations)
-                .mediaRefs(mediaRefs)
-                .confidenceStatus(status)
-                .candidateEntities(Collections.<String>emptyList())
-                .trace(unifiedTrace)
-                .build();
+        return rerankAndAssembleResult(
+                query, combinedCandidates, stageListener, overallStart,
+                hop1Trace == null ? null : hop1Trace.getQueryPlan(),
+                hop1Trace == null ? 0L : hop1Trace.getPlanningDurationMs(),
+                sumHopDurations(hopTraces),
+                hop1Trace == null ? 0L : hop1Trace.getExpandDurationMs(),
+                new ArrayList<String>(allDegradedSources),
+                new ArrayList<String>(allWarnings),
+                new ArrayList<String>(discoveredEntities),
+                hopTraces);
     }
 
     private MultiHopDecision evaluateGate(String originalQuery,
@@ -375,12 +338,15 @@ public class MultiHopRagService implements RagService {
     }
 
     private RagQuery buildSubQuery(RagQuery baseQuery, String subQueryText, List<String> entityHints) {
-        return baseQuery.toBuilder()
+        RagQuery.RagQueryBuilder builder = baseQuery.toBuilder()
                 .query(subQueryText)
                 .entityHints(entityHints.isEmpty() ? null : entityHints)
                 .maxHops(Integer.valueOf(1))
-                .stageListener(null)
-                .build();
+                .stageListener(null);
+        if (!(reranker instanceof NoopReranker)) {
+            builder.finalTopK(null);
+        }
+        return builder.build();
     }
 
     private List<RagHit> applyUnifiedRerank(RagQuery query, List<RagHit> candidates) throws Exception {
@@ -403,26 +369,127 @@ public class MultiHopRagService implements RagService {
             }
             RagHit orig = index.get(stableHitKey(r));
             RagHit copy = copyHit(orig == null ? r : orig);
-            if (r.getScore() != null) {
-                copy.setRerankScore(r.getScore());
-                copy.setScore(r.getScore());
+            Float resolvedRerank = RagScoreSupport.resolveRerankScore(orig, r);
+            if (resolvedRerank != null) {
+                copy.setRerankScore(resolvedRerank);
+                copy.setScore(resolvedRerank);
             }
             out.add(copy);
         }
         return out;
     }
 
-    private RagResult attachHopsToSingleHopResult(RagResult hop1Result,
-                                                  List<RagHopTrace> hopTraces,
-                                                  long totalDurationMs) {
-        if (hop1Result == null) {
+    private RagResult finalizeSingleHopIfNeeded(RagQuery query,
+                                                RagResult hopResult,
+                                                List<RagHopTrace> hopTraces,
+                                                long overallStart) throws Exception {
+        if (hopResult == null) {
             return RagResult.builder().build();
         }
-        if (hop1Result.getTrace() != null) {
-            hop1Result.getTrace().setHops(hopTraces);
-            hop1Result.getTrace().setTotalDurationMs(Math.max(hop1Result.getTrace().getTotalDurationMs(), totalDurationMs));
+        boolean needsRerank = !(reranker instanceof NoopReranker)
+                && hopResult.getHits() != null && !hopResult.getHits().isEmpty()
+                && !RagScoreSupport.anyRealRerankScore(hopResult.getHits());
+        if (needsRerank) {
+            RagTrace baseTrace = hopResult.getTrace();
+            List<RagHit> candidates = baseTrace != null && baseTrace.getRetrievedHits() != null && !baseTrace.getRetrievedHits().isEmpty()
+                    ? baseTrace.getRetrievedHits() : hopResult.getHits();
+            return rerankAndAssembleResult(
+                    query, candidates, query.getStageListener(), overallStart,
+                    baseTrace == null ? null : baseTrace.getQueryPlan(),
+                    baseTrace == null ? 0L : baseTrace.getPlanningDurationMs(),
+                    baseTrace == null ? 0L : baseTrace.getRetrieveDurationMs(),
+                    baseTrace == null ? 0L : baseTrace.getExpandDurationMs(),
+                    baseTrace == null ? null : baseTrace.getDegradedSources(),
+                    baseTrace == null ? null : baseTrace.getWarnings(),
+                    baseTrace == null ? null : baseTrace.getDetectedEntities(),
+                    hopTraces);
         }
-        return hop1Result;
+        if (!(reranker instanceof NoopReranker)
+                && query.getFinalTopK() != null && query.getFinalTopK().intValue() > 0
+                && hopResult.getHits() != null && hopResult.getHits().size() > query.getFinalTopK().intValue()) {
+            return MultiHopHitSupport.trimSingleHopResult(
+                    query, hopResult, query.getFinalTopK().intValue(), contextAssembler, hopTraces, elapsedMs(overallStart));
+        }
+        if (hopTraces != null && hopResult.getTrace() != null) {
+            hopResult.getTrace().setHops(hopTraces);
+            hopResult.getTrace().setTotalDurationMs(Math.max(hopResult.getTrace().getTotalDurationMs(), elapsedMs(overallStart)));
+        }
+        return hopResult;
+    }
+
+    private RagResult rerankAndAssembleResult(RagQuery query,
+                                              List<RagHit> candidates,
+                                              RagStageListener stageListener,
+                                              long overallStart,
+                                              io.github.lnyocly.ai4j.rag.RagQueryPlan queryPlan,
+                                              long planningDurationMs,
+                                              long retrieveDurationMs,
+                                              long expandDurationMs,
+                                              List<String> degradedSources,
+                                              List<String> warnings,
+                                              List<String> detectedEntities,
+                                              List<RagHopTrace> hopTraces) throws Exception {
+        long rerankStart = System.nanoTime();
+        notifyStageStarted(stageListener, "rerank");
+        List<RagHit> reranked = applyUnifiedRerank(query, candidates);
+        List<RagHit> postCutoff = (reranker instanceof NoopReranker)
+                ? reranked
+                : RagScoreSupport.applyMinRerankScore(reranked, query.getMinRerankScore());
+        List<RagHit> finalHits = trimList(postCutoff, resolveFinalLimit(query));
+        assignSequentialRanks(finalHits);
+        long rerankDurationMs = elapsedMs(rerankStart);
+        notifyStageFinished(stageListener, "rerank", rerankDurationMs, finalHits.size());
+
+        long assembleStart = System.nanoTime();
+        notifyStageStarted(stageListener, "assemble");
+        RagContext assembled = contextAssembler.assemble(query, finalHits);
+        long assembleDurationMs = elapsedMs(assembleStart);
+        notifyStageFinished(stageListener, "assemble", assembleDurationMs, finalHits.size());
+
+        List<RagCitation> citations = assembled == null || assembled.getCitations() == null
+                ? Collections.<RagCitation>emptyList()
+                : assembled.getCitations();
+        RagConfidenceStatus confidenceStatus = resolveFinalConfidence(query, finalHits);
+        List<String> candidateEntities = Collections.emptyList();
+        List<String> effectiveWarnings = warnings == null ? new ArrayList<String>() : new ArrayList<String>(warnings);
+        boolean hasEntities = (detectedEntities != null && !detectedEntities.isEmpty())
+                || (query.getEntityHints() != null && !query.getEntityHints().isEmpty());
+        if (confidenceStatus == RagConfidenceStatus.SUFFICIENT && !hasEntities) {
+            List<String> ambiguous = RagScoreSupport.detectAmbiguousEntities(finalHits);
+            if (ambiguous.size() >= 2) {
+                confidenceStatus = RagConfidenceStatus.AMBIGUOUS_ENTITIES;
+                candidateEntities = ambiguous;
+                effectiveWarnings.add("Ambiguous entities detected in top hits: " + String.join(", ", ambiguous));
+            }
+        }
+        RagTrace unifiedTrace = query.isIncludeTrace()
+                ? RagTrace.builder()
+                        .queryPlan(queryPlan)
+                        .retrievedHits(candidates)
+                        .rerankedHits(postCutoff)
+                        .planningDurationMs(planningDurationMs)
+                        .retrieveDurationMs(retrieveDurationMs)
+                        .rerankDurationMs(rerankDurationMs)
+                        .assembleDurationMs(assembleDurationMs)
+                        .expandDurationMs(expandDurationMs)
+                        .totalDurationMs(elapsedMs(overallStart))
+                        .degradedSources(degradedSources)
+                        .warnings(effectiveWarnings)
+                        .detectedEntities(detectedEntities)
+                        .hops(hopTraces)
+                        .build()
+                : null;
+        return RagResult.builder()
+                .query(query.getQuery())
+                .hits(finalHits)
+                .context(assembled == null ? "" : assembled.getText())
+                .citations(citations)
+                .sources(citations)
+                .mediaRefs(collectMediaRefs(citations))
+                .confidenceStatus(confidenceStatus)
+                .candidateEntities(candidateEntities)
+                .trace(unifiedTrace)
+                .build();
     }
 
     private int resolveEffectiveMaxHops(RagQuery query) {
@@ -507,31 +574,14 @@ public class MultiHopRagService implements RagService {
         return trimList(list, cap);
     }
 
-    private static List<RagHit> applyMinRerankScore(List<RagHit> hits, Float minRerankScore) {
-        if (hits == null || hits.isEmpty() || minRerankScore == null) {
-            return hits == null ? Collections.<RagHit>emptyList() : hits;
-        }
-        List<RagHit> filtered = new ArrayList<RagHit>();
-        for (RagHit hit : hits) {
-            if (hit == null) {
-                continue;
-            }
-            Float score = hit.getRerankScore() != null ? hit.getRerankScore() : hit.getScore();
-            if (score == null || score.floatValue() >= minRerankScore.floatValue()) {
-                filtered.add(hit);
-            }
-        }
-        return filtered;
-    }
-
     private static RagConfidenceStatus resolveFinalConfidence(RagQuery query, List<RagHit> finalHits) {
         if (finalHits == null || finalHits.isEmpty()) {
             return RagConfidenceStatus.LOW_CONFIDENCE;
         }
         Float threshold = query.getConfidenceThreshold();
         if (threshold != null) {
-            float top = effectiveScore(finalHits.get(0));
-            if (top < threshold.floatValue()) {
+            Float top = RagScoreSupport.topCalibratedConfidenceScore(finalHits);
+            if (top == null || top.floatValue() < threshold.floatValue()) {
                 return RagConfidenceStatus.LOW_CONFIDENCE;
             }
         }
@@ -539,50 +589,11 @@ public class MultiHopRagService implements RagService {
     }
 
     private static List<RagMediaRef> collectMediaRefs(List<RagCitation> citations) {
-        if (citations == null || citations.isEmpty()) {
-            return Collections.emptyList();
-        }
-        Map<String, RagMediaRef> unique = new LinkedHashMap<String, RagMediaRef>();
-        for (RagCitation c : citations) {
-            if (c == null || c.getMediaRefs() == null) {
-                continue;
-            }
-            for (RagMediaRef ref : c.getMediaRefs()) {
-                if (ref == null) {
-                    continue;
-                }
-                String key = ref.getAssetId() != null ? ref.getAssetId() : ref.getUrl();
-                if (key != null && !unique.containsKey(key)) {
-                    unique.put(key, ref);
-                }
-            }
-        }
-        return new ArrayList<RagMediaRef>(unique.values());
+        return MultiHopHitSupport.collectMediaRefs(citations);
     }
 
-    private static List<String> filterFreshQueries(List<String> candidates,
-                                                   Set<String> executedKeys,
-                                                   int maxCount) {
-        List<String> fresh = new ArrayList<String>();
-        Set<String> local = new LinkedHashSet<String>();
-        if (candidates == null) {
-            return fresh;
-        }
-        for (String q : candidates) {
-            String cleaned = MultiHopBridgePromptSupport.collapseWhitespace(q);
-            String key = MultiHopBridgePromptSupport.normalizeKey(cleaned);
-            if (cleaned == null || key == null) {
-                continue;
-            }
-            if (executedKeys.contains(key) || !local.add(key)) {
-                continue;
-            }
-            fresh.add(cleaned);
-            if (fresh.size() >= maxCount) {
-                break;
-            }
-        }
-        return fresh;
+    private static List<String> filterFreshQueries(List<String> candidates, Set<String> executedKeys, int maxCount) {
+        return MultiHopHitSupport.filterFreshQueries(candidates, executedKeys, maxCount);
     }
 
     private static void recordExecutedQuery(String q, List<String> list, Set<String> keys) {
@@ -594,91 +605,19 @@ public class MultiHopRagService implements RagService {
     }
 
     private static List<String> mergeEntityHints(List<String> base, List<String> extra) {
-        Set<String> merged = new LinkedHashSet<String>();
-        if (base != null) {
-            for (String s : base) {
-                String c = MultiHopBridgePromptSupport.collapseWhitespace(s);
-                if (c != null) {
-                    merged.add(c);
-                }
-            }
-        }
-        if (extra != null) {
-            for (String s : extra) {
-                String c = MultiHopBridgePromptSupport.collapseWhitespace(s);
-                if (c != null) {
-                    merged.add(c);
-                }
-            }
-        }
-        return new ArrayList<String>(merged);
+        return MultiHopHitSupport.mergeEntityHints(base, extra);
     }
 
     private static String stableHitKey(RagHit hit) {
-        if (hit.getId() != null && !hit.getId().trim().isEmpty()) {
-            return "id:" + hit.getId().trim();
-        }
-        String doc = hit.getDocumentId() == null ? "" : hit.getDocumentId().trim();
-        String idx = hit.getChunkIndex() == null ? "" : String.valueOf(hit.getChunkIndex());
-        String content = hit.getContent() == null ? "" : hit.getContent().trim();
-        return "doc:" + doc + "#" + idx + "#" + content.toLowerCase(Locale.ROOT).hashCode();
+        return MultiHopHitSupport.stableHitKey(hit);
     }
 
     private static float effectiveScore(RagHit hit) {
-        if (hit == null) {
-            return Float.NEGATIVE_INFINITY;
-        }
-        if (hit.getRerankScore() != null) {
-            return hit.getRerankScore().floatValue();
-        }
-        if (hit.getScore() != null) {
-            return hit.getScore().floatValue();
-        }
-        if (hit.getFusionScore() != null) {
-            return hit.getFusionScore().floatValue();
-        }
-        if (hit.getRetrievalScore() != null) {
-            return hit.getRetrievalScore().floatValue();
-        }
-        return 0.0f;
+        return MultiHopHitSupport.effectiveScore(hit);
     }
 
     private static RagHit copyHit(RagHit hit) {
-        Map<String, Object> meta = hit.getMetadata() == null
-                ? new LinkedHashMap<String, Object>()
-                : new LinkedHashMap<String, Object>(hit.getMetadata());
-        return RagHit.builder()
-                .id(hit.getId())
-                .score(hit.getScore())
-                .rank(hit.getRank())
-                .retrieverSource(hit.getRetrieverSource())
-                .retrievalScore(hit.getRetrievalScore())
-                .fusionScore(hit.getFusionScore())
-                .rerankScore(hit.getRerankScore())
-                .content(hit.getContent())
-                .displayContent(hit.getDisplayContent())
-                .metadata(meta)
-                .documentId(hit.getDocumentId())
-                .parentChunkId(hit.getParentChunkId())
-                .chunkRole(hit.getChunkRole())
-                .sourceName(hit.getSourceName())
-                .sourcePath(hit.getSourcePath())
-                .sourceUri(hit.getSourceUri())
-                .pageNumber(hit.getPageNumber())
-                .pageEnd(hit.getPageEnd())
-                .sectionTitle(hit.getSectionTitle())
-                .sectionPath(hit.getSectionPath() == null ? null : new ArrayList<String>(hit.getSectionPath()))
-                .charStart(hit.getCharStart())
-                .charEnd(hit.getCharEnd())
-                .chunkIndex(hit.getChunkIndex())
-                .bboxes(hit.getBboxes() == null ? null : new ArrayList<io.github.lnyocly.ai4j.rag.RagBoundingBox>(hit.getBboxes()))
-                .mediaRefs(hit.getMediaRefs() == null ? null : new ArrayList<RagMediaRef>(hit.getMediaRefs()))
-                .entityKeys(hit.getEntityKeys() == null ? null : new ArrayList<String>(hit.getEntityKeys()))
-                .entityLabel(hit.getEntityLabel())
-                .version(hit.getVersion())
-                .knowledgeLayer(hit.getKnowledgeLayer())
-                .scoreDetails(hit.getScoreDetails() == null ? null : new ArrayList<io.github.lnyocly.ai4j.rag.RagScoreDetail>(hit.getScoreDetails()))
-                .build();
+        return MultiHopHitSupport.copyHit(hit);
     }
 
     private static void tagHitHop(RagHit hit, int hopNumber) {
@@ -691,19 +630,11 @@ public class MultiHopRagService implements RagService {
     }
 
     private static void assignSequentialRanks(List<RagHit> hits) {
-        for (int i = 0; i < hits.size(); i++) {
-            RagHit hit = hits.get(i);
-            if (hit != null) {
-                hit.setRank(Integer.valueOf(i + 1));
-            }
-        }
+        MultiHopHitSupport.assignSequentialRanks(hits);
     }
 
     private static <T> List<T> trimList(List<T> list, int limit) {
-        if (list == null || list.isEmpty() || limit <= 0 || list.size() <= limit) {
-            return list == null ? Collections.<T>emptyList() : list;
-        }
-        return new ArrayList<T>(list.subList(0, limit));
+        return MultiHopHitSupport.trimList(list, limit);
     }
 
     private static List<String> copyList(List<String> src) {
