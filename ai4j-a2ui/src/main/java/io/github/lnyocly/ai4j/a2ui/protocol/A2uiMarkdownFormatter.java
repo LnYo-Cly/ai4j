@@ -70,12 +70,20 @@ public final class A2uiMarkdownFormatter {
             return;
         }
         A2uiComponent comp = byId.get(compId);
-        if (comp == null) {
+        if (comp == null || !A2uiConditionEvaluator.isVisible(comp, dataModel)) {
             return;
         }
         String type = comp.getComponent();
         if ("DataTable".equals(type)) {
             renderDataTable(comp, dataModel, out);
+            return;
+        }
+        if ("Chart".equals(type)) {
+            renderChart(comp, dataModel, out);
+            return;
+        }
+        if ("DiffView".equals(type)) {
+            renderDiffView(comp, dataModel, out);
             return;
         }
         if ("KeyValueMetric".equals(type)) {
@@ -285,6 +293,123 @@ public final class A2uiMarkdownFormatter {
             }
         }
         out.append('\n');
+    }
+
+    private static void renderChart(A2uiComponent comp, Map<String, Object> dataModel, StringBuilder out) {
+        String title = resolveText(firstNonNull(comp.getProperty("title"), comp.getProperty("caption")), dataModel);
+        String chartType = resolveText(firstNonNull(comp.getProperty("chartType"), comp.getProperty("type")), dataModel);
+        if (chartType.isEmpty()) {
+            chartType = "bar";
+        }
+        Object rawLabels = resolveValue(comp.getProperty("labels"), dataModel);
+        Object rawSeries = resolveValue(comp.getProperty("series"), dataModel);
+        Object rawData = resolveValue(comp.getProperty("data"), dataModel);
+
+        List<String> labels = new ArrayList<String>();
+        if (rawLabels instanceof List) {
+            for (Object item : (List<?>) rawLabels) {
+                labels.add(stringify(resolveValue(item, dataModel)));
+            }
+        }
+
+        List<String> seriesNames = new ArrayList<String>();
+        List<List<String>> seriesCols = new ArrayList<List<String>>();
+        if (rawSeries instanceof List && !((List<?>) rawSeries).isEmpty()) {
+            int idx = 1;
+            for (Object sObj : (List<?>) rawSeries) {
+                if (sObj instanceof Map) {
+                    Map<?, ?> sm = (Map<?, ?>) sObj;
+                    String name = stringify(resolveValue(sm.get("name"), dataModel));
+                    if (name.isEmpty()) {
+                        name = "Series " + idx;
+                    }
+                    seriesNames.add(name);
+                    Object vals = sm.containsKey("data") ? sm.get("data") : sm.get("values");
+                    List<String> col = new ArrayList<String>();
+                    if (vals instanceof List) {
+                        for (Object v : (List<?>) vals) {
+                            col.add(stringify(resolveValue(v, dataModel)));
+                        }
+                    }
+                    seriesCols.add(col);
+                    idx++;
+                }
+            }
+        } else if (rawData instanceof List && !((List<?>) rawData).isEmpty()) {
+            seriesNames.add("Value");
+            List<String> col = new ArrayList<String>();
+            int idx = 1;
+            for (Object item : (List<?>) rawData) {
+                if (item instanceof Map) {
+                    Map<?, ?> rec = (Map<?, ?>) item;
+                    String lbl = stringify(resolveValue(firstNonNull(rec.get("label"), rec.get("x")), dataModel));
+                    labels.add(lbl.isEmpty() ? ("#" + idx) : lbl);
+                    col.add(stringify(resolveValue(firstNonNull(rec.get("value"), rec.get("y")), dataModel)));
+                } else {
+                    labels.add("#" + idx);
+                    col.add(stringify(resolveValue(item, dataModel)));
+                }
+                idx++;
+            }
+            seriesCols.add(col);
+        }
+
+        if (seriesNames.isEmpty()) {
+            return;
+        }
+        int rowCount = labels.size();
+        for (List<String> col : seriesCols) {
+            if (col.size() > rowCount) {
+                rowCount = col.size();
+            }
+        }
+        if (rowCount == 0) {
+            return;
+        }
+
+        if (!title.isEmpty()) {
+            out.append("**").append(title).append("** (").append(chartType).append(")\n\n");
+        }
+        out.append("| Label |");
+        for (String name : seriesNames) {
+            out.append(' ').append(escapeCell(name)).append(" |");
+        }
+        out.append("\n| --- |");
+        for (int i = 0; i < seriesNames.size(); i++) {
+            out.append(" ---: |");
+        }
+        out.append('\n');
+        for (int r = 0; r < rowCount; r++) {
+            String lbl = r < labels.size() && !labels.get(r).isEmpty() ? labels.get(r) : ("#" + (r + 1));
+            out.append("| ").append(escapeCell(lbl)).append(" |");
+            for (List<String> col : seriesCols) {
+                String cell = r < col.size() ? col.get(r) : "";
+                out.append(' ').append(escapeCell(cell)).append(" |");
+            }
+            out.append('\n');
+        }
+        Object refLine = resolveValue(comp.getProperty("referenceLine"), dataModel);
+        if (refLine != null) {
+            String refText = refLine instanceof Map
+                    ? stringify(((Map<?, ?>) refLine).get("label")) + " = " + stringify(((Map<?, ?>) refLine).get("value"))
+                    : stringify(refLine);
+            if (!refText.trim().isEmpty()) {
+                out.append("\n_Target: ").append(refText.trim()).append("_\n");
+            }
+        }
+        out.append('\n');
+    }
+
+    private static void renderDiffView(A2uiComponent comp, Map<String, Object> dataModel, StringBuilder out) {
+        String filePath = resolveText(firstNonNull(comp.getProperty("filePath"), comp.getProperty("path")), dataModel);
+        String patch = A2uiDiffSupport.resolveUnifiedPatch(comp, dataModel);
+        if (patch.isEmpty()) {
+            return;
+        }
+        if (!filePath.isEmpty()) {
+            out.append("**Diff: `").append(filePath).append("`**\n\n");
+        }
+        out.append("```diff\n").append(patch).append("\n```\n\n");
     }
 
     private static void renderProgressBar(A2uiComponent comp, Map<String, Object> dataModel, StringBuilder out) {

@@ -156,7 +156,7 @@ interface RightDockPanelProps {
   ledgerBackend?: string
   kbClient?: KnowledgeApiClient
   knowledgeCitationTarget?: KnowledgeCitationFocusTarget | null
-  onOpenInKnowledge?: (datasetId: string, documentId: string) => void
+  onOpenInKnowledge?: (datasetId: string, documentId: string, focus?: { chunkId?: string | null; startOffset?: number | null; endOffset?: number | null }) => void
 }
 
 type AgentStatusFilter = "all" | "running" | "completed" | "failed"

@@ -1,10 +1,13 @@
 import type { DesktopDaemonClient } from "./client"
+import { consumeSseResponseBody, createAbortError, isStreamAbortError } from "./knowledgeSse"
 import { appendWorkspaceQuery, applyWorkspaceHeaders } from "./workspaceTransport"
 import type {
   ChunkPreviewResponse,
   CreateDatasetInput,
   DatasetScope,
   DatasetView,
+  InspectedLocalPathItem,
+  InspectLocalPathsResponse,
   KnowledgeDocumentDetail,
   KnowledgeDocumentSummary,
   KnowledgeProgressEvent,
@@ -20,7 +23,7 @@ import type {
 } from "../types/knowledge"
 
 export interface KnowledgeHttpClient {
-  request<T>(method: string, path: string, body?: unknown): Promise<T>
+  request<T>(method: string, path: string, body?: unknown, options?: { signal?: AbortSignal }): Promise<T>
   getTarget(): { baseUrl: string; isLocal: boolean }
   getWorkspace(): string | null
   getAuthToken(): string
@@ -66,52 +69,37 @@ async function readSseOperationStream<TResult>(
     return (text.trim() ? JSON.parse(text) : {}) as TResult
   }
 
-  const reader = res.body.getReader()
-  const decoder = new TextDecoder("utf-8")
-  let buffer = ""
+  let receivedDone = false
   let finalResult: TResult | null = null
   let streamError: string | null = null
 
-  const processFrame = (frame: string) => {
-    let eventName = "message"
-    const dataLines: string[] = []
-    for (const line of frame.split(/\r?\n/)) {
-      if (line.startsWith("event:")) {
-        eventName = line.slice(6).trim()
-      } else if (line.startsWith("data:")) {
-        dataLines.push(line.slice(5).trim())
+  await consumeSseResponseBody(
+    res.body,
+    ({ eventName, rawData }) => {
+      try {
+        const parsed = JSON.parse(rawData) as Record<string, unknown>
+        if (eventName === "progress") {
+          onProgress?.(parsed as unknown as KnowledgeProgressEvent)
+        } else if (eventName === "done") {
+          receivedDone = true
+          finalResult = parsed as unknown as TResult
+        } else if (eventName === "error") {
+          streamError = typeof parsed.error === "string" ? parsed.error : rawData
+        }
+      } catch {
+        if (eventName === "error") streamError = rawData
       }
-    }
-    if (dataLines.length === 0) return
-    const rawData = dataLines.join("\n")
-    try {
-      const parsed = JSON.parse(rawData) as Record<string, unknown>
-      if (eventName === "progress") {
-        onProgress?.(parsed as unknown as KnowledgeProgressEvent)
-      } else if (eventName === "done") {
-        finalResult = parsed as unknown as TResult
-      } else if (eventName === "error") {
-        streamError = typeof parsed.error === "string" ? parsed.error : rawData
-      }
-    } catch {
-      if (eventName === "error") streamError = rawData
-    }
-  }
+    },
+    signal,
+  )
 
-  while (true) {
-    const { value, done } = await reader.read()
-    if (done) break
-    buffer += decoder.decode(value, { stream: true })
-    let splitIdx = buffer.indexOf("\n\n")
-    while (splitIdx !== -1) {
-      const frame = buffer.slice(0, splitIdx)
-      buffer = buffer.slice(splitIdx + 2)
-      if (frame.trim()) processFrame(frame)
-      splitIdx = buffer.indexOf("\n\n")
-    }
-  }
-  if (buffer.trim()) processFrame(buffer)
   if (streamError) throw new Error(streamError)
+  if (!receivedDone) {
+    if (isStreamAbortError(null, signal)) {
+      throw createAbortError()
+    }
+    throw new Error("Knowledge operation stream ended before receiving done event")
+  }
   return (finalResult ?? ({} as TResult))
 }
 
@@ -173,14 +161,24 @@ export class KnowledgeApiClient {
     )
   }
 
+  async inspectLocalPaths(paths: string[]): Promise<InspectedLocalPathItem[]> {
+    const res = await this.client.request<InspectLocalPathsResponse>(
+      "POST",
+      "/knowledge/paths/inspect",
+      { paths },
+    )
+    return Array.isArray(res?.items) ? res.items : []
+  }
+
   uploadDocument(
     datasetId: string,
     payload: {
-      fileName: string
+      fileName?: string
       title?: string
       documentId?: string
       content?: string
       contentBase64?: string
+      localFilePath?: string
       mimeType?: string
     },
   ): Promise<Record<string, unknown>> {
@@ -234,11 +232,13 @@ export class KnowledgeApiClient {
       preset?: RagPresetId
       profile?: RagPipelineProfile
     },
+    signal?: AbortSignal,
   ): Promise<ChunkPreviewResponse> {
     return this.client.request<ChunkPreviewResponse>(
       "POST",
       `/knowledge/datasets/${enc(datasetId)}/preview`,
       payload,
+      signal ? { signal } : undefined,
     )
   }
 

@@ -11,7 +11,11 @@ import type {
 export interface KnowledgeCitationDockPaneProps {
   kbClient: KnowledgeApiClient
   target: KnowledgeCitationFocusTarget | null
-  onOpenInKnowledge?: (datasetId: string, documentId: string) => void
+  onOpenInKnowledge?: (
+    datasetId: string,
+    documentId: string,
+    focus?: { chunkId?: string | null; startOffset?: number | null; endOffset?: number | null },
+  ) => void
   onZoomImage?: (img: { src: string; name: string }) => void
 }
 
@@ -31,6 +35,7 @@ export function KnowledgeCitationDockPane({
   useEffect(() => {
     if (!citation || !citation.datasetId || !citation.documentId || citation.scope === "REMOTE") {
       setDetail(null)
+      setLoading(false)
       return
     }
     let cancelled = false
@@ -118,7 +123,13 @@ export function KnowledgeCitationDockPane({
             <Button
               variant="secondary"
               size="sm"
-              onClick={() => onOpenInKnowledge(citation.datasetId, citation.documentId)}
+              onClick={() =>
+                onOpenInKnowledge(citation.datasetId, citation.documentId, {
+                  chunkId: citation.chunkId ?? null,
+                  startOffset: citation.startOffset ?? null,
+                  endOffset: citation.endOffset ?? null,
+                })
+              }
             >
               <ExternalLink className="h-3 w-3" />
               <span>{t("knowledge.actions.openInWorkbench")}</span>

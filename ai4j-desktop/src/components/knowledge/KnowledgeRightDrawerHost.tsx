@@ -4,7 +4,6 @@ import type { RightDrawerMode } from "@/components/knowledge/KnowledgeHeaderBar"
 import { KnowledgePipelineDrawer } from "@/components/knowledge/KnowledgePipelineDrawer"
 import { KnowledgeXRayDrawer } from "@/components/knowledge/KnowledgeXRayDrawer"
 import { ResizeHandle } from "@/components/ui/resize-handle"
-import { canAutoTuneDataset } from "@/lib/knowledgeV2Utils"
 import type {
   DatasetView,
   KnowledgeSearchHit,
@@ -65,6 +64,54 @@ export function KnowledgeRightDrawerHost({
 }: KnowledgeRightDrawerHostProps) {
   if (rightDrawer === "none") return null
 
+  let drawerContent = null
+  if (rightDrawer === "xray") {
+    drawerContent = (
+      <KnowledgeXRayDrawer
+        width={width}
+        activeDataset={activeDataset}
+        allDatasetIds={allDatasetIds}
+        selectedHitChunkId={selectedHitChunkId}
+        searching={searching}
+        result={searchResult}
+        externalQuery={externalXrayQuery}
+        resolveMediaUrl={resolveMediaUrl}
+        onRunSearch={onRunSearch}
+        onSelectHit={onSelectHit}
+        onClose={onClose}
+      />
+    )
+  } else if (rightDrawer === "autotune" && activeDataset && kbV2Client) {
+    drawerContent = (
+      <KnowledgeAutoTuneDrawer
+        key={activeDataset.id}
+        width={width}
+        dataset={activeDataset}
+        kbV2Client={kbV2Client}
+        onRefreshDatasets={onRefreshDatasets}
+        onRequestShadowReindex={onRequestShadowReindex}
+        onToast={onToast}
+        onClose={onClose}
+      />
+    )
+  } else if (rightDrawer === "pipeline" && activeDataset && activeDataset.scope !== "REMOTE") {
+    drawerContent = (
+      <KnowledgePipelineDrawer
+        width={width}
+        dataset={activeDataset}
+        previewLoading={previewLoading}
+        saving={savingPipeline}
+        onPreviewChange={onPreviewPipeline}
+        onApplyHot={onApplyHotProfile}
+        onRequestShadowReindex={onRequestShadowReindex}
+        onOpenAutoTune={kbV2Client ? onOpenAutoTune : undefined}
+        onClose={onClose}
+      />
+    )
+  }
+
+  if (!drawerContent) return null
+
   return (
     <>
       <ResizeHandle
@@ -76,44 +123,7 @@ export function KnowledgeRightDrawerHost({
         onResize={onResize}
         onReset={onResetSize}
       />
-      {rightDrawer === "xray" ? (
-        <KnowledgeXRayDrawer
-          width={width}
-          activeDataset={activeDataset}
-          allDatasetIds={allDatasetIds}
-          selectedHitChunkId={selectedHitChunkId}
-          searching={searching}
-          result={searchResult}
-          externalQuery={externalXrayQuery}
-          resolveMediaUrl={resolveMediaUrl}
-          onRunSearch={onRunSearch}
-          onSelectHit={onSelectHit}
-          onClose={onClose}
-        />
-      ) : rightDrawer === "autotune" && activeDataset && kbV2Client && canAutoTuneDataset(activeDataset) ? (
-        <KnowledgeAutoTuneDrawer
-          key={activeDataset.id}
-          width={width}
-          dataset={activeDataset}
-          kbV2Client={kbV2Client}
-          onRefreshDatasets={onRefreshDatasets}
-          onRequestShadowReindex={onRequestShadowReindex}
-          onToast={onToast}
-          onClose={onClose}
-        />
-      ) : activeDataset && activeDataset.scope !== "REMOTE" ? (
-        <KnowledgePipelineDrawer
-          width={width}
-          dataset={activeDataset}
-          previewLoading={previewLoading}
-          saving={savingPipeline}
-          onPreviewChange={onPreviewPipeline}
-          onApplyHot={onApplyHotProfile}
-          onRequestShadowReindex={onRequestShadowReindex}
-          onOpenAutoTune={kbV2Client ? onOpenAutoTune : undefined}
-          onClose={onClose}
-        />
-      ) : null}
+      {drawerContent}
     </>
   )
 }

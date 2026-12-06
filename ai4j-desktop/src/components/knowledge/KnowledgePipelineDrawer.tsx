@@ -20,6 +20,12 @@ import {
   getPresetDefaultProfile,
   profileRequiresReindex,
 } from "@/lib/knowledgeUtils"
+import {
+  buildPipelineNumericDrafts,
+  PIPELINE_PREVIEW_DEBOUNCE_MS,
+  validatePipelineNumericInput,
+  type PipelineNumericDrafts,
+} from "@/lib/pipelineValidation"
 import { cn } from "@/lib/utils"
 import type {
   ChunkerStrategy,
@@ -72,13 +78,32 @@ export function KnowledgePipelineDrawer({
   )
   const draftRef = useRef<RagPipelineProfile>(draft)
   draftRef.current = draft
+  const [numDrafts, setNumDrafts] = useState<PipelineNumericDrafts>(() =>
+    buildPipelineNumericDrafts(dataset.profile || getPresetDefaultProfile("AUTO_ROUTING")),
+  )
+  const [validationError, setValidationError] = useState<string | null>(null)
   const [builderOpen, setBuilderOpen] = useState(false)
   const [applyError, setApplyError] = useState<string | null>(null)
+  const previewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const onPreviewChangeRef = useRef(onPreviewChange)
+  onPreviewChangeRef.current = onPreviewChange
+
+  const clearPreviewTimer = () => {
+    if (previewTimerRef.current !== null) {
+      clearTimeout(previewTimerRef.current)
+      previewTimerRef.current = null
+    }
+  }
+
+  useEffect(() => () => clearPreviewTimer(), [])
 
   useEffect(() => {
+    clearPreviewTimer()
     const next = dataset.profile || getPresetDefaultProfile("AUTO_ROUTING")
     draftRef.current = next
     setDraft(next)
+    setNumDrafts(buildPipelineNumericDrafts(next))
+    setValidationError(null)
     setApplyError(null)
   }, [dataset.id, dataset.updatedAt])
 
@@ -86,17 +111,93 @@ export function KnowledgePipelineDrawer({
   const needsReindex = profileRequiresReindex(baseline, draft)
   const writable = canMutateDataset(dataset)
 
-  const patchDraft = (patch: Partial<RagPipelineProfile>, triggerPreview: boolean) => {
+  const scheduleDebouncedPreview = (next: RagPipelineProfile) => {
+    clearPreviewTimer()
+    previewTimerRef.current = setTimeout(() => {
+      previewTimerRef.current = null
+      onPreviewChangeRef.current(next)
+    }, PIPELINE_PREVIEW_DEBOUNCE_MS)
+  }
+
+  const patchDraft = (
+    patch: Partial<RagPipelineProfile>,
+    previewMode: false | "immediate" | "debounced",
+  ) => {
     const next: RagPipelineProfile = { ...draftRef.current, ...patch }
     draftRef.current = next
     setDraft(next)
     setApplyError(null)
-    if (triggerPreview) {
-      onPreviewChange(next)
+    if (previewMode === "immediate") {
+      clearPreviewTimer()
+      onPreviewChangeRef.current(next)
+    } else if (previewMode === "debounced") {
+      scheduleDebouncedPreview(next)
+    }
+  }
+
+  const handleNumericChange = (field: keyof PipelineNumericDrafts, raw: string) => {
+    setNumDrafts((prev) => ({ ...prev, [field]: raw }))
+    setApplyError(null)
+    const check = validatePipelineNumericInput(field, raw, draftRef.current)
+    if (!check.valid || check.value === undefined) {
+      setValidationError(
+        check.errorKind === "overlap"
+          ? t("knowledge.pipeline.invalidOverlapError", { max: check.max })
+          : t("knowledge.pipeline.invalidNumberError", { min: check.min, max: check.max }),
+      )
+      return
+    }
+    const patch: Partial<RagPipelineProfile> = { [field]: check.value }
+    if (field === "chunkSize") {
+      const curOverlap = draftRef.current.chunkOverlap ?? 150
+      if (curOverlap >= check.value) {
+        const clampedOverlap = Math.max(0, check.value - 1)
+        patch.chunkOverlap = clampedOverlap
+        setNumDrafts((prev) => ({ ...prev, chunkSize: raw, chunkOverlap: String(clampedOverlap) }))
+      }
+    }
+    setValidationError(null)
+    const isIngestion = field === "chunkSize" || field === "chunkOverlap"
+    patchDraft(patch, isIngestion ? "debounced" : false)
+  }
+
+  const handleNumericBlur = (field: keyof PipelineNumericDrafts) => {
+    const raw = numDrafts[field]
+    const check = validatePipelineNumericInput(field, raw, draftRef.current)
+    if (check.valid && check.value !== undefined) {
+      setNumDrafts((prev) => ({ ...prev, [field]: String(check.value) }))
+      setValidationError(null)
+      return
+    }
+    const parsedNum = Number(raw.trim())
+    const currentVal =
+      field === "chunkSize"
+        ? (draftRef.current.chunkSize ?? 1000)
+        : field === "chunkOverlap"
+          ? (draftRef.current.chunkOverlap ?? 150)
+          : field === "topK"
+            ? (draftRef.current.topK ?? 5)
+            : (draftRef.current.searchTopK ?? 20)
+    const clamped = Number.isFinite(parsedNum) && raw.trim() !== ""
+      ? Math.max(check.min, Math.min(check.max, Math.floor(parsedNum)))
+      : currentVal
+    const patch: Partial<RagPipelineProfile> = { [field]: clamped }
+    const nextDrafts: PipelineNumericDrafts = { ...numDrafts, [field]: String(clamped) }
+    if (field === "chunkSize" && (draftRef.current.chunkOverlap ?? 150) >= clamped) {
+      const clampedOverlap = Math.max(0, clamped - 1)
+      patch.chunkOverlap = clampedOverlap
+      nextDrafts.chunkOverlap = String(clampedOverlap)
+    }
+    setNumDrafts(nextDrafts)
+    setValidationError(null)
+    const isIngestion = field === "chunkSize" || field === "chunkOverlap"
+    if (clamped !== currentVal || patch.chunkOverlap !== undefined) {
+      patchDraft(patch, isIngestion ? "debounced" : false)
     }
   }
 
   const handleSelectPreset = (presetId: RagPresetId) => {
+    clearPreviewTimer()
     const presetProfile = getPresetDefaultProfile(presetId)
     const merged: RagPipelineProfile = {
       ...presetProfile,
@@ -105,12 +206,14 @@ export function KnowledgePipelineDrawer({
     }
     draftRef.current = merged
     setDraft(merged)
+    setNumDrafts(buildPipelineNumericDrafts(merged))
+    setValidationError(null)
     setApplyError(null)
-    onPreviewChange(merged)
+    onPreviewChangeRef.current(merged)
   }
 
   const handleApply = async () => {
-    if (!writable || saving) return
+    if (!writable || saving || validationError) return
     setApplyError(null)
     if (needsReindex) {
       onRequestShadowReindex(draftRef.current)
@@ -242,7 +345,7 @@ export function KnowledgePipelineDrawer({
                   <select
                     disabled={!writable}
                     value={draft.chunker || "AUTO_ROUTING"}
-                    onChange={(e) => patchDraft({ chunker: e.target.value as ChunkerStrategy }, true)}
+                    onChange={(e) => patchDraft({ chunker: e.target.value as ChunkerStrategy }, "immediate")}
                     className="h-8 w-full rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2 text-[12px] text-[var(--ai4j-text-primary)]"
                   >
                     {CHUNKERS.map((c) => (
@@ -259,12 +362,13 @@ export function KnowledgePipelineDrawer({
                       {t("knowledge.pipeline.chunkSizeLabel")}
                     </label>
                     <Input
-                      type="number"
-                      min={100}
-                      max={8000}
+                      type="text"
+                      inputMode="numeric"
+                      data-testid="kb-pipeline-chunk-size"
                       disabled={!writable}
-                      value={draft.chunkSize ?? 1000}
-                      onChange={(e) => patchDraft({ chunkSize: Number(e.target.value) || 1000 }, true)}
+                      value={numDrafts.chunkSize}
+                      onChange={(e) => handleNumericChange("chunkSize", e.target.value)}
+                      onBlur={() => handleNumericBlur("chunkSize")}
                       {...ime.compositionProps}
                       className="h-8 font-mono text-[12px]"
                     />
@@ -274,12 +378,13 @@ export function KnowledgePipelineDrawer({
                       {t("knowledge.pipeline.chunkOverlapLabel")}
                     </label>
                     <Input
-                      type="number"
-                      min={0}
-                      max={2000}
+                      type="text"
+                      inputMode="numeric"
+                      data-testid="kb-pipeline-chunk-overlap"
                       disabled={!writable}
-                      value={draft.chunkOverlap ?? 150}
-                      onChange={(e) => patchDraft({ chunkOverlap: Math.max(0, Number(e.target.value) || 0) }, true)}
+                      value={numDrafts.chunkOverlap}
+                      onChange={(e) => handleNumericChange("chunkOverlap", e.target.value)}
+                      onBlur={() => handleNumericBlur("chunkOverlap")}
                       {...ime.compositionProps}
                       className="h-8 font-mono text-[12px]"
                     />
@@ -339,12 +444,13 @@ export function KnowledgePipelineDrawer({
                       {t("knowledge.pipeline.topKLabel")}
                     </label>
                     <Input
-                      type="number"
-                      min={1}
-                      max={30}
+                      type="text"
+                      inputMode="numeric"
+                      data-testid="kb-pipeline-topk"
                       disabled={!writable}
-                      value={draft.topK ?? 5}
-                      onChange={(e) => patchDraft({ topK: Math.max(1, Number(e.target.value) || 5) }, false)}
+                      value={numDrafts.topK}
+                      onChange={(e) => handleNumericChange("topK", e.target.value)}
+                      onBlur={() => handleNumericBlur("topK")}
                       {...ime.compositionProps}
                       className="h-8 font-mono text-[12px]"
                     />
@@ -354,12 +460,13 @@ export function KnowledgePipelineDrawer({
                       {t("knowledge.pipeline.searchTopKLabel")}
                     </label>
                     <Input
-                      type="number"
-                      min={5}
-                      max={100}
+                      type="text"
+                      inputMode="numeric"
+                      data-testid="kb-pipeline-search-topk"
                       disabled={!writable}
-                      value={draft.searchTopK ?? 20}
-                      onChange={(e) => patchDraft({ searchTopK: Math.max(5, Number(e.target.value) || 20) }, false)}
+                      value={numDrafts.searchTopK}
+                      onChange={(e) => handleNumericChange("searchTopK", e.target.value)}
+                      onBlur={() => handleNumericBlur("searchTopK")}
                       {...ime.compositionProps}
                       className="h-8 font-mono text-[12px]"
                     />
@@ -434,19 +541,19 @@ export function KnowledgePipelineDrawer({
 
       {/* Footer Apply CTA */}
       <div className="space-y-2 border-t border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] p-3">
-        {applyError && (
+        {(validationError || applyError) && (
           <div
             role="alert"
             className="rounded-lg border border-[var(--ai4j-danger)] bg-[var(--ai4j-danger-soft)] px-2.5 py-1.5 text-[11.5px] text-[var(--ai4j-danger)]"
           >
-            {applyError}
+            {validationError || applyError}
           </div>
         )}
         <Button
           variant="primary"
           size="sm"
           className="w-full"
-          disabled={!writable || saving}
+          disabled={!writable || saving || Boolean(validationError)}
           onClick={() => void handleApply()}
         >
           {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}

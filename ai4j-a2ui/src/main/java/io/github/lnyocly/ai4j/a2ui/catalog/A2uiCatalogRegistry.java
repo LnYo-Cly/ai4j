@@ -118,6 +118,8 @@ public class A2uiCatalogRegistry {
         sb.append("Emit an <a2ui>...</a2ui> block directly in the response (outside Markdown code fences) when visual structure or clickability saves back-and-forth typing:\n");
         sb.append("- Multi-item or multi-environment comparisons and test/gate matrices: use DataTable.\n");
         sb.append("- Scan, build, coverage, or health summaries: combine KeyValueMetric, ProgressBar, and StatusBadge.\n");
+        sb.append("- Trends, latency/token/metric comparisons, or sparklines: use Chart (bar, line, area, sparkline).\n");
+        sb.append("- Proposed code or config changes for review: use DiffView (unified patch or before/after) with @call actions.\n");
         sb.append("- Source evidence or read-only snippets: use RagCitationCard or CodePreviewCard.\n");
         sb.append("- Quick follow-up triggers or inline parameter picks: use Button / ChoicePicker (use ask_user with fields when you must block for user clarification).\n");
         sb.append("Prefer flat Column / Row / Divider layout rhythm over nesting Card inside Card.\n");
@@ -126,6 +128,7 @@ public class A2uiCatalogRegistry {
         sb.append("- Bind reactive state with `$/path = value` and reference it via `$/path`.\n");
         sb.append("- Build component trees with `id = Component(arg1, ...)` and assign the top-level container to `root = ...`.\n");
         sb.append("- Bind button clicks via `@call(actionName, key=$/path)` (add `mode=\"rpc\"` for live read-only host checks).\n");
+        sb.append("- Optional reactive rules: `visibleWhen`/`disabledWhen` (`{path: \"/env\", eq: \"prod\"}`), input `validateCall`, and DataTable `sortable`/`searchable`/`selectable`/`rowActions`.\n");
         sb.append("- Compose strictly from the components listed in `<catalogs>` below; omit raw HTML or scripts.\n");
         sb.append("</syntax>\n");
         sb.append("<catalogs>\n");

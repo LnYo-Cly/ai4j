@@ -26,6 +26,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { SegmentedControl } from "@/components/ui/segmented-control"
 import { useImeGuard } from "@/hooks/useImeGuard"
+import type { WikiCompileManager } from "@/hooks/useWikiCompileManager"
 import {
   buildSliceOverlayBlocks,
   canMutateDataset,
@@ -34,6 +35,7 @@ import {
 } from "@/lib/knowledgeUtils"
 import type { DropAnalysisResult } from "@/lib/knowledgeV3Utils"
 import { cn } from "@/lib/utils"
+import { findFirstMatchingSliceId } from "@/lib/wikiMarkdown"
 import type {
   ChunkPreviewResponse,
   DatasetView,
@@ -62,6 +64,7 @@ export interface KnowledgeDocCanvasProps {
   highlightedRange?: { start: number; end: number } | null
   kbClient?: KnowledgeApiClient
   kbV3Client?: KnowledgeV3ApiClient
+  wikiCompileManager?: WikiCompileManager
   isLocalTarget?: boolean
   resolveMediaUrl: (url: string) => string
   onSaveInlineNote: (payload: { title: string; content: string; tags: string[] }) => Promise<void>
@@ -70,6 +73,7 @@ export interface KnowledgeDocCanvasProps {
   onOpenCreateDataset: () => void
   onOpenLinkFolder?: () => void
   onDropAutoCreate?: (files: DroppedKnowledgeFile[], analysis: DropAnalysisResult) => Promise<void>
+  onNativeLocalDrop?: (paths: string[]) => Promise<void>
   onJumpToWikiSource?: (target: WikiSourceJumpTarget) => void
   onTestStarterQuestion?: (question: string) => void
   onAskStarterInChat?: (question: string) => void
@@ -90,6 +94,7 @@ export function KnowledgeDocCanvas({
   highlightedRange,
   kbClient,
   kbV3Client,
+  wikiCompileManager,
   isLocalTarget = true,
   resolveMediaUrl,
   onSaveInlineNote,
@@ -98,6 +103,7 @@ export function KnowledgeDocCanvas({
   onOpenCreateDataset,
   onOpenLinkFolder,
   onDropAutoCreate,
+  onNativeLocalDrop,
   onJumpToWikiSource,
   onTestStarterQuestion,
   onAskStarterInChat,
@@ -113,7 +119,14 @@ export function KnowledgeDocCanvas({
   const [noteTags, setNoteTags] = useState("")
   const [savingNote, setSavingNote] = useState(false)
   const [noteError, setNoteError] = useState<string | null>(null)
+  const [mountedWikiDatasetIds, setMountedWikiDatasetIds] = useState<Record<string, boolean>>({})
   const sliceRefs = useRef<Record<string, HTMLDivElement | null>>({})
+
+  useEffect(() => {
+    if (activeTab === "wiki" && dataset?.id) {
+      setMountedWikiDatasetIds((prev) => (prev[dataset.id] ? prev : { ...prev, [dataset.id]: true }))
+    }
+  }, [activeTab, dataset?.id])
 
   const writable = canMutateDataset(dataset)
   const isNote = isInlineNoteDocument(document)
@@ -137,14 +150,16 @@ export function KnowledgeDocCanvas({
     [effectiveContent, effectiveChunks],
   )
 
-  // Auto-scroll to X-Ray hit slice whenever highlightedChunkId updates
+  // Auto-scroll to X-Ray hit slice or Wiki [S1] range slice whenever highlight updates
   useEffect(() => {
-    if (!highlightedChunkId || activeTab !== "slices") return
-    const node = sliceRefs.current[highlightedChunkId]
+    if (activeTab !== "slices") return
+    const targetId = findFirstMatchingSliceId(sliceBlocks, highlightedChunkId, highlightedRange)
+    if (!targetId) return
+    const node = sliceRefs.current[targetId]
     if (node && typeof node.scrollIntoView === "function") {
       node.scrollIntoView({ behavior: "smooth", block: "center" })
     }
-  }, [highlightedChunkId, activeTab, sliceBlocks])
+  }, [highlightedChunkId, highlightedRange, activeTab, sliceBlocks])
 
   const isBlockHighlighted = (block: SliceOverlayBlock): boolean => {
     if (highlightedChunkId && block.chunkId === highlightedChunkId) return true
@@ -185,7 +200,9 @@ export function KnowledgeDocCanvas({
     if (onDropAutoCreate) {
       return (
         <KnowledgeZeroFrictionWelcome
+          isLocalTarget={isLocalTarget}
           onDropAutoCreate={onDropAutoCreate}
+          onNativeLocalDrop={onNativeLocalDrop}
           onOpenLinkFolder={onOpenLinkFolder ?? onOpenCreateDataset}
           onOpenCreateDataset={onOpenCreateDataset}
           onTestStarterQuestion={onTestStarterQuestion}
@@ -231,47 +248,13 @@ export function KnowledgeDocCanvas({
     )
   }
 
-  if (loading && activeTab !== "wiki") {
-    return (
-      <div className="flex min-w-0 flex-1 items-center justify-center bg-[var(--ai4j-surface-0)] text-[12.5px] text-[var(--ai4j-text-muted)]">
-        <Loader2 className="mr-2 h-4 w-4 animate-spin text-[var(--ai4j-accent)]" />
-        <span>{t("common.loading")}</span>
-      </div>
-    )
-  }
+  const shouldKeepWikiMounted =
+    Boolean(kbClient && kbV3Client) &&
+    (activeTab === "wiki" ||
+      Boolean(mountedWikiDatasetIds[dataset.id]) ||
+      Boolean(wikiCompileManager?.getDatasetState(dataset.id).compiling))
 
-  if (!document && activeTab !== "wiki") {
-    return (
-      <div className="flex min-w-0 flex-1 flex-col items-center justify-center bg-[var(--ai4j-surface-0)] p-8 text-center">
-        <FileText className="h-9 w-9 text-[var(--ai4j-text-dim)]" />
-        <h3 className="mt-3 text-[14.5px] font-semibold text-[var(--ai4j-text-primary)]">
-          {t("knowledge.canvas.emptyDocTitle")}
-        </h3>
-        <p className="mt-1.5 max-w-md text-[12.5px] text-[var(--ai4j-text-muted)]">
-          {t("knowledge.canvas.emptyDocDesc")}
-        </p>
-        <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
-          {writable && (
-            <>
-              <Button variant="primary" size="sm" onClick={onTriggerUpload}>
-                <Upload className="h-3.5 w-3.5" />
-                <span>{t("knowledge.actions.uploadFile")}</span>
-              </Button>
-              <Button variant="secondary" size="sm" onClick={onOpenCreateNote}>
-                <StickyNote className="h-3.5 w-3.5" />
-                <span>{t("knowledge.actions.newNote")}</span>
-              </Button>
-            </>
-          )}
-          {kbClient && kbV3Client && (
-            <Button variant="secondary" size="sm" data-testid="kb-tab-wiki" onClick={() => onTabChange("wiki")}>
-              <span>{t("knowledgeV3.wiki.tabLabel")}</span>
-            </Button>
-          )}
-        </div>
-      </div>
-    )
-  }
+  const showDocChrome = activeTab === "wiki" || (!loading && Boolean(document))
 
   const tabOptions = [
     { value: "source" as DocCanvasTab, label: t("knowledge.canvas.tabSource") },
@@ -282,68 +265,118 @@ export function KnowledgeDocCanvas({
 
   return (
     <div className="flex min-w-0 flex-1 flex-col bg-[var(--ai4j-surface-0)]">
-      {/* Canvas Subheader & Mode Toggle */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-4 py-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="truncate text-[13px] font-semibold text-[var(--ai4j-text-primary)]">
-            {activeTab === "wiki"
-              ? `${dataset.name} · ${t("knowledgeV3.wiki.tabLabel")}`
-              : document?.title || document?.sourceName || document?.documentId}
-          </span>
-          {activeTab !== "wiki" && (
-            <span className="shrink-0 rounded-full bg-[var(--ai4j-surface-2)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--ai4j-text-muted)]">
-              {t("knowledge.canvas.sliceCount", { count: effectiveChunks.length })}
-            </span>
-          )}
-        </div>
+      {showDocChrome && (
+        <>
+          {/* Canvas Subheader & Mode Toggle */}
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-4 py-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="truncate text-[13px] font-semibold text-[var(--ai4j-text-primary)]">
+                {activeTab === "wiki"
+                  ? `${dataset.name} · ${t("knowledgeV3.wiki.tabLabel")}`
+                  : document?.title || document?.sourceName || document?.documentId}
+              </span>
+              {activeTab !== "wiki" && (
+                <span className="shrink-0 rounded-full bg-[var(--ai4j-surface-2)] px-2 py-0.5 font-mono text-[10.5px] text-[var(--ai4j-text-muted)]">
+                  {t("knowledge.canvas.sliceCount", { count: effectiveChunks.length })}
+                </span>
+              )}
+            </div>
 
-        <div className="flex items-center gap-2">
-          {isNote && writable && activeTab === "source" && !editingNote && (
-            <Button variant="secondary" size="sm" onClick={() => setEditingNote(true)}>
-              <Edit3 className="h-3.5 w-3.5" />
-              <span>{t("knowledge.actions.editNote")}</span>
-            </Button>
-          )}
-          <SegmentedControl
-            size="sm"
-            value={activeTab}
-            onValueChange={(v) => onTabChange(v as DocCanvasTab)}
-            options={tabOptions}
-          />
-        </div>
-      </div>
+            <div className="flex items-center gap-2">
+              {isNote && writable && activeTab === "source" && !editingNote && (
+                <Button variant="secondary" size="sm" onClick={() => setEditingNote(true)}>
+                  <Edit3 className="h-3.5 w-3.5" />
+                  <span>{t("knowledge.actions.editNote")}</span>
+                </Button>
+              )}
+              <SegmentedControl
+                size="sm"
+                value={activeTab}
+                onValueChange={(v) => onTabChange(v as DocCanvasTab)}
+                options={tabOptions}
+              />
+            </div>
+          </div>
 
-      {dataset.starterQuestions && dataset.starterQuestions.length > 0 && (
-        <KnowledgeStarterChipsBar
-          questions={dataset.starterQuestions}
-          onTestInXray={onTestStarterQuestion}
-          onAskInChat={onAskStarterInChat}
-        />
+          {dataset.starterQuestions && dataset.starterQuestions.length > 0 && (
+            <KnowledgeStarterChipsBar
+              questions={dataset.starterQuestions}
+              onTestInXray={onTestStarterQuestion}
+              onAskInChat={onAskStarterInChat}
+            />
+          )}
+
+          {/* Live Preview Banner when experimenting in Pipeline Drawer */}
+          {livePreview && (
+            <div className="flex items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-accent-soft)] px-4 py-1.5 text-[11.5px] text-[var(--ai4j-accent)]">
+              <span className="inline-flex items-center gap-1.5 font-medium">
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>
+                  {t("knowledge.canvas.livePreviewBanner", { count: livePreview.chunkCount })}
+                </span>
+              </span>
+              {previewLoading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+            </div>
+          )}
+        </>
       )}
 
-      {/* Live Preview Banner when experimenting in Pipeline Drawer */}
-      {livePreview && (
-        <div className="flex items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-accent-soft)] px-4 py-1.5 text-[11.5px] text-[var(--ai4j-accent)]">
-          <span className="inline-flex items-center gap-1.5 font-medium">
-            <Sparkles className="h-3.5 w-3.5" />
-            <span>
-              {t("knowledge.canvas.livePreviewBanner", { count: livePreview.chunkCount })}
-            </span>
-          </span>
-          {previewLoading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+      {!showDocChrome && loading && (
+        <div className="flex min-w-0 flex-1 items-center justify-center bg-[var(--ai4j-surface-0)] text-[12.5px] text-[var(--ai4j-text-muted)]">
+          <Loader2 className="mr-2 h-4 w-4 animate-spin text-[var(--ai4j-accent)]" />
+          <span>{t("common.loading")}</span>
         </div>
       )}
 
-      {/* Main Scrollable Canvas Body */}
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
-        {activeTab === "wiki" && kbClient && kbV3Client && (
-          <div className="mx-auto max-w-5xl">
+      {!showDocChrome && !loading && !document && (
+        <div className="flex min-w-0 flex-1 flex-col items-center justify-center bg-[var(--ai4j-surface-0)] p-8 text-center">
+          <FileText className="h-9 w-9 text-[var(--ai4j-text-dim)]" />
+          <h3 className="mt-3 text-[14.5px] font-semibold text-[var(--ai4j-text-primary)]">
+            {t("knowledge.canvas.emptyDocTitle")}
+          </h3>
+          <p className="mt-1.5 max-w-md text-[12.5px] text-[var(--ai4j-text-muted)]">
+            {t("knowledge.canvas.emptyDocDesc")}
+          </p>
+          <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+            {writable && (
+              <>
+                <Button variant="primary" size="sm" onClick={onTriggerUpload}>
+                  <Upload className="h-3.5 w-3.5" />
+                  <span>{t("knowledge.actions.uploadFile")}</span>
+                </Button>
+                <Button variant="secondary" size="sm" onClick={onOpenCreateNote}>
+                  <StickyNote className="h-3.5 w-3.5" />
+                  <span>{t("knowledge.actions.newNote")}</span>
+                </Button>
+              </>
+            )}
+            {kbClient && kbV3Client && (
+              <Button variant="secondary" size="sm" data-testid="kb-tab-wiki" onClick={() => onTabChange("wiki")}>
+                <span>{t("knowledgeV3.wiki.tabLabel")}</span>
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Main Scrollable Canvas Body — keeps KnowledgeWikiTab mounted at a stable tree position */}
+      <div
+        className={cn(
+          "min-h-0 flex-1 overflow-y-auto px-6 py-5",
+          !showDocChrome && "hidden",
+        )}
+        aria-hidden={!showDocChrome ? "true" : undefined}
+        data-testid={!showDocChrome && shouldKeepWikiMounted ? "kb-wiki-keepalive-host" : undefined}
+      >
+        {shouldKeepWikiMounted && kbClient && kbV3Client && (
+          <div className={activeTab === "wiki" ? "mx-auto max-w-5xl" : "hidden"} aria-hidden={activeTab !== "wiki"}>
             <KnowledgeWikiTab
               key={dataset.id}
               dataset={dataset}
               kbClient={kbClient}
               kbV3Client={kbV3Client}
               isLocalTarget={isLocalTarget}
+              compileManager={wikiCompileManager}
               onJumpToSourceDoc={onJumpToWikiSource}
               onRefreshDatasets={onRefreshDatasets ?? (async () => {})}
               onToast={onToast ?? (() => {})}
@@ -351,7 +384,7 @@ export function KnowledgeDocCanvas({
           </div>
         )}
 
-        {activeTab === "source" && document && (
+        {showDocChrome && activeTab === "source" && document && (
           <div className="mx-auto max-w-3xl">
             {editingNote && writable ? (
               <div className="space-y-3">
@@ -418,7 +451,7 @@ export function KnowledgeDocCanvas({
           </div>
         )}
 
-        {activeTab === "slices" && (
+        {showDocChrome && activeTab === "slices" && (
           <div className="mx-auto max-w-3xl space-y-3" data-testid="knowledge-slice-overlay">
             {sliceBlocks.map((block) => {
               if (block.chunkRole === "GAP") {
@@ -522,7 +555,7 @@ export function KnowledgeDocCanvas({
           </div>
         )}
 
-        {activeTab === "assets" && document && (
+        {showDocChrome && activeTab === "assets" && document && (
           <KnowledgeDocAssetsTab
             document={document}
             resolveMediaUrl={resolveMediaUrl}
