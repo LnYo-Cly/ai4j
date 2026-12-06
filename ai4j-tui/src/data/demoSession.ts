@@ -19,11 +19,16 @@ export interface ToolCallItem {
   }
 }
 
+export type ChatTurnSegment =
+  | { kind: "text"; text: string }
+  | { kind: "a2ui"; surfaceId: string }
+
 export interface ChatTurn {
   id: string
   role: "user" | "assistant"
   timestamp: string
   text: string
+  segments?: ChatTurnSegment[]
   thinking?: string
   tools?: ToolCallItem[]
   citations?: KnowledgeCitationItem[]
