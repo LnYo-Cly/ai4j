@@ -3,6 +3,7 @@ import { useTerminalDimensions } from "@opentui/solid"
 import { For, Show } from "solid-js"
 import type { A2uiSurfaceState } from "../client/a2uiTypes.js"
 import type { ChatTurn, ToolCallItem } from "../data/demoSession.js"
+import type { A2uiFocusState } from "../lib/a2uiFocusState.js"
 import { clipTodoText, computeTodoSummary, isTodoToolVerb, parseTodoToolItems } from "../lib/todoHelpers.js"
 import type { ResolvedTheme } from "../theme/themes.js"
 import { BrandMark } from "./BrandMark.js"
@@ -27,6 +28,7 @@ export interface MessageStreamProps {
   sidebarOpen?: boolean
   a2uiSurfacesById?: Record<string, A2uiSurfaceState>
   a2uiUnplacedForTurn?: (turnId: string, placedIds: Set<string>) => A2uiSurfaceState[]
+  a2uiFocusState?: A2uiFocusState | null
 }
 
 const WELCOME_QUICK_COMMANDS: Array<{ key: string; label: string }> = [
@@ -456,7 +458,7 @@ export function MessageStream(props: MessageStreamProps) {
                           }
                         >
                           <Show when={seg.kind === "a2ui" ? props.a2uiSurfacesById?.[seg.surfaceId] : undefined}>
-                            {(surf) => <TuiA2uiSurface theme={props.theme} surface={surf()} expanded={props.toolsExpanded} />}
+                            {(surf) => <TuiA2uiSurface theme={props.theme} surface={surf()} expanded={props.toolsExpanded} diffView={props.diffView} syntaxStyle={props.syntaxStyle} focusState={props.a2uiFocusState} />}
                           </Show>
                         </Show>
                       )}
@@ -476,7 +478,7 @@ export function MessageStream(props: MessageStreamProps) {
                     return (
                       <Show when={unplaced().length > 0}>
                         <For each={unplaced()}>
-                          {(surf) => <TuiA2uiSurface theme={props.theme} surface={surf} expanded={props.toolsExpanded} />}
+                          {(surf) => <TuiA2uiSurface theme={props.theme} surface={surf} expanded={props.toolsExpanded} diffView={props.diffView} syntaxStyle={props.syntaxStyle} focusState={props.a2uiFocusState} />}
                         </For>
                       </Show>
                     )
