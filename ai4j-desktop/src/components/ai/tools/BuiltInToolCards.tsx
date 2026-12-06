@@ -15,6 +15,7 @@ import {
 import { useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { PierreCodeSurface } from "@/components/ai/PierreCodeViewer"
+import { PluginToolCard } from "@/components/ai/tools/PluginToolCard"
 import { WorkspaceFileIcon } from "@/components/ui/file-icon"
 import {
   classifyToolArchetype,
@@ -282,7 +283,19 @@ export function BuiltInToolDetailCard({
     )
   }
 
-  // 5. Web Fetch / KB / Image / Workflow / MCP / Universal Structured KV Card (zero minified JSON dumps!)
+  // 5. Native AI4J Extension Plugins (`plugin__<ext>__<tool>`) -> Compact inline pills + A2UI surface + collapsible raw JSON
+  if (classification.archetype === "plugin") {
+    return (
+      <PluginToolCard
+        tool={tool}
+        pluginId={classification.pluginId}
+        pluginTool={classification.pluginTool}
+        onOpenFile={onOpenFile}
+      />
+    )
+  }
+
+  // 6. Web Fetch / KB / Image / Workflow / MCP / Universal Structured KV Card (zero minified JSON dumps!)
   const headerIcon =
     classification.archetype === "web_fetch" ? (
       <Globe className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />
