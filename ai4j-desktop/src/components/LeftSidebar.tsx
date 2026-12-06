@@ -67,7 +67,7 @@ import { WorkspaceRowActions } from "@/components/workbench/WorkspaceRowActions"
 import { useImeGuard } from "@/hooks/useImeGuard"
 import { useSessionAttention } from "@/hooks/useSessionAttention"
 import { toggleAppLanguage } from "@/i18n"
-import { isNoProjectWorkspace, sanitizeSessionTitle } from "@/lib/sessionTitle"
+import { isNoProjectWorkspace, resolveDisplayWorkspaceName, sanitizeSessionTitle } from "@/lib/sessionTitle"
 import { cn } from "@/lib/utils"
 import type { KeyedSlotEntry } from "@/slots/UiSlotRegistry"
 import type { NavPage, SessionListItem, SessionSnapshot, WorkbenchTab } from "@/types"
@@ -857,7 +857,7 @@ export function LeftSidebar({
             {orderedWorkspaces.map((w) => {
               const active = isWorkspaceActive(w)
               const expanded = active && workspaceExpanded
-              const displayName = isNoProjectWorkspace(w.workspace) ? t("workspacePicker.noProject") : (w.workspaceName || workspaceName)
+              const displayName = isNoProjectWorkspace(w.workspace) ? t("workspacePicker.noProject") : resolveDisplayWorkspaceName(w.workspaceName || workspaceName, t("appWave3.defaultWorkspace"))
               const isSwitchingThis = Boolean(
                 switchingWorkspacePath &&
                   w.workspace &&

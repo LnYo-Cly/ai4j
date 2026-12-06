@@ -75,7 +75,7 @@ export function SessionActionModals({
         <DialogContent className="max-w-lg">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
-              <Undo2 className="h-4 w-4 text-blue-500" />
+              <Undo2 className="h-4 w-4 text-[var(--ai4j-accent)]" />
               <span>{t("chat.rewindDialogTitle")}</span>
             </DialogTitle>
             <DialogDescription>{t("chat.rewindDialogDesc")}</DialogDescription>
@@ -83,7 +83,7 @@ export function SessionActionModals({
 
           {rewindDialogTarget && (
             <div className="mt-3 space-y-3">
-              <div className="rounded-xl border border-zinc-200/85 bg-zinc-50/85 px-3 py-2 text-[12.5px] leading-relaxed text-zinc-700 line-clamp-3 dark:border-zinc-800 dark:bg-zinc-900/70 dark:text-zinc-300">
+              <div className="rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-3 py-2 text-[12.5px] leading-relaxed text-[var(--ai4j-text-secondary)] line-clamp-3">
                 {rewindDialogTarget.userText}
               </div>
 
@@ -116,25 +116,25 @@ export function SessionActionModals({
                       className={cn(
                         "flex w-full items-start gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-colors cursor-pointer",
                         selected
-                          ? "border-blue-500 bg-blue-50/70 dark:border-blue-500/80 dark:bg-blue-500/12"
-                          : "border-zinc-200/85 bg-white hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-900/50 dark:hover:border-zinc-700",
+                          ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)]"
+                          : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] hover:border-[var(--ai4j-border-strong)]",
                       )}
                     >
                       <span
                         className={cn(
                           "mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border",
                           selected
-                            ? "border-blue-600 bg-blue-600 text-white"
-                            : "border-zinc-300 dark:border-zinc-600",
+                            ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent)] text-[var(--ai4j-accent-contrast)]"
+                            : "border-[var(--ai4j-border-strong)]",
                         )}
                       >
-                        {selected && <span className="h-1.5 w-1.5 rounded-full bg-white" />}
+                        {selected && <span className="h-1.5 w-1.5 rounded-full bg-current" />}
                       </span>
                       <div className="min-w-0 flex-1">
-                        <div className="text-[13px] font-medium text-zinc-900 dark:text-zinc-100">
+                        <div className="text-[13px] font-medium text-[var(--ai4j-text-primary)]">
                           {opt.title}
                         </div>
-                        <div className="mt-0.5 text-[11.5px] leading-relaxed text-zinc-500 dark:text-zinc-400">
+                        <div className="mt-0.5 text-[11.5px] leading-relaxed text-[var(--ai4j-text-muted)]">
                           {opt.desc}
                         </div>
                       </div>
@@ -179,12 +179,12 @@ export function SessionActionModals({
 
           {forkDialogTarget && (
             <div className="mt-3 space-y-3.5">
-              <div className="rounded-xl border border-zinc-200/85 bg-zinc-50/85 px-3 py-2 text-[12.5px] leading-relaxed text-zinc-700 line-clamp-3 dark:border-zinc-800 dark:bg-zinc-900/70 dark:text-zinc-300">
+              <div className="rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-3 py-2 text-[12.5px] leading-relaxed text-[var(--ai4j-text-secondary)] line-clamp-3">
                 {forkDialogTarget.userText}
               </div>
 
               <div className="space-y-1.5">
-                <label className="text-[12px] font-medium text-zinc-700 dark:text-zinc-300">
+                <label className="text-[12px] font-medium text-[var(--ai4j-text-secondary)]">
                   {t("chat.forkTitleLabel")}
                 </label>
                 <Input
@@ -200,18 +200,18 @@ export function SessionActionModals({
                 />
               </div>
 
-              <label className="flex items-start gap-2.5 rounded-xl border border-zinc-200/85 bg-zinc-50/60 px-3 py-2.5 transition-colors hover:border-zinc-300 dark:border-zinc-800 dark:bg-zinc-900/50 dark:hover:border-zinc-700 cursor-pointer">
+              <label className="flex items-start gap-2.5 rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-3 py-2.5 transition-colors hover:border-[var(--ai4j-border-strong)] cursor-pointer">
                 <input
                   type="checkbox"
                   checked={forkCreateWorktree}
                   onChange={(e) => onChangeForkWorktree(e.target.checked)}
-                  className="mt-0.5 h-4 w-4 rounded border-zinc-300 text-blue-600 focus:ring-blue-500 dark:border-zinc-600 dark:bg-zinc-900 cursor-pointer"
+                  className="mt-0.5 h-4 w-4 rounded border-[var(--ai4j-border-strong)] bg-[var(--ai4j-surface-0)] text-[var(--ai4j-accent)] focus:ring-[var(--ai4j-accent)] cursor-pointer"
                 />
                 <div className="min-w-0 flex-1">
-                  <div className="text-[13px] font-medium text-zinc-900 dark:text-zinc-100">
+                  <div className="text-[13px] font-medium text-[var(--ai4j-text-primary)]">
                     {t("chat.forkCreateWorktree")}
                   </div>
-                  <div className="mt-0.5 text-[11.5px] leading-relaxed text-zinc-500 dark:text-zinc-400">
+                  <div className="mt-0.5 text-[11.5px] leading-relaxed text-[var(--ai4j-text-muted)]">
                     {t("chat.forkCreateWorktreeDesc")}
                   </div>
                 </div>
@@ -246,21 +246,20 @@ export function SessionActionModals({
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <Users className="h-4 w-4 text-amber-500" />
-              <span>确认关闭智能体团队协作？</span>
+              <span>{t("sessionModalsWave3.teamDisableTitle")}</span>
             </DialogTitle>
             <DialogDescription>
-              当前会话已经产生过模型请求。关闭后将移除 4 个共享任务板工具（
+              {t("sessionModalsWave3.teamDisableDescPrefix")}
               <code className="font-mono text-[11.5px]">team_task_*</code>
-              ）并变更系统提示词前缀，可能导致本会话的 KV
-              缓存暂时失效；普通单发子智能体仍可继续使用，已创建的共享任务记录与队友记录不会被删除。
+              {t("sessionModalsWave3.teamDisableDescSuffix")}
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
             <Button variant="ghost" size="sm" onClick={onCloseTeamDisable}>
-              取消
+              {t("common.cancel")}
             </Button>
             <Button variant="primary" size="sm" onClick={onConfirmTeamDisable}>
-              确认关闭
+              {t("sessionModalsWave3.teamDisableConfirm")}
             </Button>
           </DialogFooter>
         </DialogContent>

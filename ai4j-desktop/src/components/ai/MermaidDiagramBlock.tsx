@@ -49,15 +49,14 @@ const DIAGRAM_TYPE_LABELS: Record<string, string> = {
   journey: "Journey",
 }
 
-function formatErrorMessage(err: unknown): string {
+function formatErrorMessage(err: unknown, fallback: string): string {
   if (err instanceof Error) return err.message
   if (typeof err === "string") return err
-  return "Mermaid 语法解析失败"
+  return fallback
 }
 
 export function MermaidDiagramBlock({ source, title, className }: MermaidDiagramBlockProps) {
-  const { t, i18n } = useTranslation()
-  const isEn = i18n.language?.startsWith("en")
+  const { t } = useTranslation()
   const trimmedSource = source.trim()
   const [viewMode, setViewMode] = useState<"diagram" | "code">("diagram")
   const [copied, setCopied] = useState(false)
@@ -72,7 +71,6 @@ export function MermaidDiagramBlock({ source, title, className }: MermaidDiagram
   const inlineMountedRef = useRef<Mounted | null>(null)
   const modalMountedRef = useRef<Mounted | null>(null)
 
-  // Render inline diagram asynchronously via pele/lazy (loads only the active diagram engine on demand)
   useEffect(() => {
     if (viewMode !== "diagram") return
     const host = inlineHostRef.current
@@ -86,12 +84,12 @@ export function MermaidDiagramBlock({ source, title, className }: MermaidDiagram
 
     let cancelled = false
     setRendering(true)
+    const fallbackErr = t("mermaidWave3.parseFailed")
 
     const timer = window.setTimeout(() => {
       void import("pele/lazy")
         .then(async ({ mountAsync }) => {
           if (cancelled || !inlineHostRef.current) return
-          // Destroy previous instance cleanly before mounting fresh source
           inlineMountedRef.current?.destroy()
           inlineMountedRef.current = null
 
@@ -106,7 +104,7 @@ export function MermaidDiagramBlock({ source, title, className }: MermaidDiagram
             },
             onError: (err: unknown) => {
               if (cancelled) return
-              setErrorMsg(formatErrorMessage(err))
+              setErrorMsg(formatErrorMessage(err, fallbackErr))
               setRendering(false)
             },
           })
@@ -121,13 +119,13 @@ export function MermaidDiagramBlock({ source, title, className }: MermaidDiagram
             setSvgMarkup(mounted.result.svg || null)
             setErrorMsg(null)
           } else if (mounted.error) {
-            setErrorMsg(formatErrorMessage(mounted.error))
+            setErrorMsg(formatErrorMessage(mounted.error, fallbackErr))
           }
           setRendering(false)
         })
         .catch((err: unknown) => {
           if (cancelled) return
-          setErrorMsg(formatErrorMessage(err))
+          setErrorMsg(formatErrorMessage(err, fallbackErr))
           setRendering(false)
         })
     }, 60)
@@ -138,9 +136,8 @@ export function MermaidDiagramBlock({ source, title, className }: MermaidDiagram
       inlineMountedRef.current?.destroy()
       inlineMountedRef.current = null
     }
-  }, [trimmedSource, viewMode])
+  }, [trimmedSource, viewMode, t])
 
-  // Render maximized lightbox with pele interactive zoom controls
   useEffect(() => {
     if (!maximized) return
     const onKeyDown = (e: KeyboardEvent) => {
@@ -161,9 +158,9 @@ export function MermaidDiagramBlock({ source, title, className }: MermaidDiagram
             controls: true,
             maxScale: 6,
             labels: {
-              zoomIn: "放大",
-              zoomOut: "缩小",
-              reset: "重置视图",
+              zoomIn: t("mermaidWave3.zoomIn"),
+              zoomOut: t("mermaidWave3.zoomOut"),
+              reset: t("mermaidWave3.resetView"),
             },
           },
         })
@@ -181,7 +178,7 @@ export function MermaidDiagramBlock({ source, title, className }: MermaidDiagram
       modalMountedRef.current?.destroy()
       modalMountedRef.current = null
     }
-  }, [maximized, trimmedSource])
+  }, [maximized, trimmedSource, t])
 
   const handleCopySource = () => {
     void navigator.clipboard?.writeText(trimmedSource)
@@ -221,7 +218,10 @@ export function MermaidDiagramBlock({ source, title, className }: MermaidDiagram
         canvas.height = height * scale
         const ctx = canvas.getContext("2d")
         if (ctx) {
-          ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--ai4j-surface-0").trim() || "#ffffff"
+          const surfaceBg =
+            getComputedStyle(document.documentElement).getPropertyValue("--ai4j-surface-0").trim() ||
+            "white"
+          ctx.fillStyle = surfaceBg
           ctx.fillRect(0, 0, canvas.width, canvas.height)
           ctx.scale(scale, scale)
           ctx.drawImage(img, 0, 0, width, height)
@@ -252,7 +252,6 @@ export function MermaidDiagramBlock({ source, title, className }: MermaidDiagram
           className,
         )}
       >
-        {/* Header Bar */}
         <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-1.5 text-[11px] text-[var(--ai4j-text-muted)]">
           <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
             <GitBranch className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" />
@@ -270,7 +269,6 @@ export function MermaidDiagramBlock({ source, title, className }: MermaidDiagram
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
-            {/* Diagram / Source segmented switch */}
             <div className="inline-flex shrink-0 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] p-0.5">
               <button
                 type="button"
@@ -281,10 +279,10 @@ export function MermaidDiagramBlock({ source, title, className }: MermaidDiagram
                     ? "bg-[var(--ai4j-surface-2)] font-medium text-[var(--ai4j-text-primary)]"
                     : "text-[var(--ai4j-text-muted)] hover:text-[var(--ai4j-text-primary)]",
                 )}
-                title={isEn ? "Diagram view" : "查看渲染图表"}
+                title={t("mermaidWave3.diagramViewTip")}
               >
                 <Eye className="h-3 w-3 shrink-0" />
-                <span>{isEn ? "Diagram" : "图表"}</span>
+                <span>{t("mermaidWave3.diagramLabel")}</span>
               </button>
               <button
                 type="button"
@@ -295,10 +293,10 @@ export function MermaidDiagramBlock({ source, title, className }: MermaidDiagram
                     ? "bg-[var(--ai4j-surface-2)] font-medium text-[var(--ai4j-text-primary)]"
                     : "text-[var(--ai4j-text-muted)] hover:text-[var(--ai4j-text-primary)]",
                 )}
-                title={isEn ? "Mermaid source" : "查看 Mermaid 源码"}
+                title={t("mermaidWave3.sourceViewTip")}
               >
                 <Code2 className="h-3 w-3 shrink-0" />
-                <span>{isEn ? "Source" : "源码"}</span>
+                <span>{t("mermaidWave3.sourceLabel")}</span>
               </button>
             </div>
 
@@ -306,8 +304,8 @@ export function MermaidDiagramBlock({ source, title, className }: MermaidDiagram
               type="button"
               onClick={handleCopySource}
               className="inline-flex shrink-0 items-center justify-center rounded-md p-1 text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
-              title={copied ? t("chatModern.copied") : isEn ? "Copy source" : "复制 Mermaid 源码"}
-              aria-label="Copy Mermaid source"
+              title={copied ? t("chatModern.copied") : t("mermaidWave3.copySourceTip")}
+              aria-label={t("mermaidWave3.copySourceTip")}
             >
               {copied ? <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
             </button>
@@ -327,8 +325,8 @@ export function MermaidDiagramBlock({ source, title, className }: MermaidDiagram
                   type="button"
                   onClick={handleDownloadSvg}
                   className="inline-flex shrink-0 items-center justify-center rounded-md p-1 text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
-                  title={isEn ? "Export SVG" : "导出 SVG 矢量图"}
-                  aria-label="Export SVG"
+                  title={t("mermaidWave3.exportSvgTip")}
+                  aria-label={t("mermaidWave3.exportSvgTip")}
                 >
                   <Download className="h-3.5 w-3.5" />
                 </button>
@@ -336,8 +334,8 @@ export function MermaidDiagramBlock({ source, title, className }: MermaidDiagram
                   type="button"
                   onClick={() => setMaximized(true)}
                   className="inline-flex shrink-0 items-center justify-center rounded-md p-1 text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
-                  title={isEn ? "Fullscreen zoom" : "全屏交互缩放查看"}
-                  aria-label="Fullscreen zoom"
+                  title={t("mermaidWave3.fullscreenTip")}
+                  aria-label={t("mermaidWave3.fullscreenTip")}
                 >
                   <Maximize2 className="h-3.5 w-3.5" />
                 </button>
@@ -346,7 +344,6 @@ export function MermaidDiagramBlock({ source, title, className }: MermaidDiagram
           </div>
         </div>
 
-        {/* Body */}
         {viewMode === "code" ? (
           <div className="overflow-x-auto bg-[var(--ai4j-surface-code)] p-3.5 text-[12.5px] leading-relaxed">
             <pre className="m-0 font-mono text-[var(--ai4j-text-primary)]">{trimmedSource}</pre>
@@ -356,7 +353,7 @@ export function MermaidDiagramBlock({ source, title, className }: MermaidDiagram
             {rendering && !svgMarkup && !errorMsg && (
               <div className="flex h-24 items-center justify-center gap-2 text-[12px] text-[var(--ai4j-text-muted)]">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                <span>{isEn ? "Rendering Mermaid diagram..." : "正在渲染 Mermaid 图表..."}</span>
+                <span>{t("mermaidWave3.rendering")}</span>
               </div>
             )}
 
@@ -370,14 +367,14 @@ export function MermaidDiagramBlock({ source, title, className }: MermaidDiagram
 
             {errorMsg && (
               <div className="space-y-2">
-                <div className="flex items-start gap-2 rounded-lg border border-amber-200/80 bg-amber-50/70 px-3 py-2 text-[12px] text-amber-800 dark:border-amber-900/60 dark:bg-amber-500/12 dark:text-amber-200">
+                <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[12px] text-amber-800 dark:text-amber-200">
                   <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                   <div className="min-w-0 flex-1">
-                    <div className="font-medium">Mermaid 语法暂未解析（流式生成中或语法错误）</div>
+                    <div className="font-medium">{t("mermaidWave3.syntaxPending")}</div>
                     <div className="mt-0.5 break-all font-mono text-[11px] opacity-85">{errorMsg}</div>
                   </div>
                 </div>
-                <pre className="max-h-56 overflow-auto rounded-lg bg-zinc-50 p-3 font-mono text-[11.5px] leading-relaxed text-zinc-700 dark:bg-zinc-900 dark:text-zinc-300">
+                <pre className="max-h-56 overflow-auto rounded-lg bg-[var(--ai4j-surface-code)] p-3 font-mono text-[11.5px] leading-relaxed text-[var(--ai4j-text-secondary)]">
                   {trimmedSource}
                 </pre>
               </div>
@@ -386,14 +383,13 @@ export function MermaidDiagramBlock({ source, title, className }: MermaidDiagram
         )}
       </div>
 
-      {/* Fullscreen Interactive Zoom Lightbox (portaled to document.body to escape scroll-fade stacking contexts) */}
       {maximized &&
         typeof document !== "undefined" &&
         createPortal(
           <div
             role="dialog"
             aria-modal="true"
-            aria-label={title || "Mermaid 图表全屏视图"}
+            aria-label={title || t("mermaidWave3.fullscreenTitle")}
             data-lightbox="mermaid"
             onClick={() => setMaximized(false)}
             className="fixed inset-0 z-[var(--ai4j-z-lightbox,130)] flex items-center justify-center bg-black/50 p-6 backdrop-blur-[2px]"
@@ -405,14 +401,14 @@ export function MermaidDiagramBlock({ source, title, className }: MermaidDiagram
               <div className="flex shrink-0 items-center justify-between border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-4 py-2.5">
                 <div className="flex items-center gap-2 text-[12.5px] font-medium text-[var(--ai4j-text-primary)]">
                   <GitBranch className="h-4 w-4 text-[var(--ai4j-accent)]" />
-                  <span>{title || (isEn ? "Mermaid Fullscreen" : "Mermaid 图表全屏视图")}</span>
+                  <span>{title || t("mermaidWave3.fullscreenTitle")}</span>
                   {typeLabel && (
                     <span className="rounded-full bg-[var(--ai4j-surface-2)] px-2 py-0.5 text-[10.5px] text-[var(--ai4j-text-secondary)]">
                       {typeLabel}
                     </span>
                   )}
                   <span className="text-[11px] font-normal text-[var(--ai4j-text-dim)]">
-                    {isEn ? "Scroll or drag to zoom & pan" : "支持滚轮/按钮缩放与拖拽平移"}
+                    {t("mermaidWave3.panZoomHint")}
                   </span>
                 </div>
                 <div className="flex items-center gap-1.5">
@@ -422,7 +418,7 @@ export function MermaidDiagramBlock({ source, title, className }: MermaidDiagram
                     className="inline-flex items-center gap-1 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2.5 py-1 text-[11.5px] text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
                   >
                     {copied ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
-                    <span>{copied ? t("chatModern.copied") : isEn ? "Copy source" : "复制源码"}</span>
+                    <span>{copied ? t("chatModern.copied") : t("mermaidWave3.copySourceLabel")}</span>
                   </button>
                   <button
                     type="button"
@@ -438,13 +434,13 @@ export function MermaidDiagramBlock({ source, title, className }: MermaidDiagram
                     className="inline-flex items-center gap-1 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2.5 py-1 text-[11.5px] text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
                   >
                     <Download className="h-3 w-3" />
-                    <span>{isEn ? "Export SVG" : "导出 SVG"}</span>
+                    <span>{t("mermaidWave3.exportSvgLabel")}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setMaximized(false)}
-                    title={isEn ? "Close (Esc)" : "关闭 (Esc)"}
-                    aria-label="Close fullscreen"
+                    title={t("mermaidWave3.closeEsc")}
+                    aria-label={t("mermaidWave3.closeEsc")}
                     className="ml-1 rounded-lg p-1 text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
                   >
                     <X className="h-4 w-4" />
