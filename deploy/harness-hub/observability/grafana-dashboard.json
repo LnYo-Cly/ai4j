@@ -115,7 +115,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Replicas currently degraded from REDIS_PUBSUB to REDIS_DEGRADED.",
+      "description": "Replicas currently reporting live ai4j_harness_hub_sse_fanout_degraded == 1 (REDIS_DEGRADED).",
       "fieldConfig": {
         "defaults": {
           "color": {
@@ -145,7 +145,7 @@
       },
       "targets": [
         {
-          "expr": "sum(ai4j_harness_hub_status{job=~\"$job\",instance=~\"$instance\",sse_fanout_mode=\"REDIS_DEGRADED\"}) or vector(0)",
+          "expr": "sum(ai4j_harness_hub_sse_fanout_degraded{job=~\"$job\",instance=~\"$instance\"}) or vector(0)",
           "legendFormat": "Degraded",
           "refId": "A"
         }
@@ -189,7 +189,7 @@
       },
       "targets": [
         {
-          "expr": "100 * sum(rate(http_server_requests_seconds_count{job=~\"$job\",instance=~\"$instance\",status=~\"5..\"}[5m])) / clamp_min(sum(rate(http_server_requests_seconds_count{job=~\"$job\",instance=~\"$instance\"}[5m])), 1e-6)",
+          "expr": "100 * (sum(rate(http_server_requests_seconds_count{job=~\"$job\",instance=~\"$instance\",status=~\"5..\"}[5m])) or vector(0)) / clamp_min(sum(rate(http_server_requests_seconds_count{job=~\"$job\",instance=~\"$instance\"}[5m])), 1e-6)",
           "legendFormat": "5xx %",
           "refId": "A"
         }
@@ -232,7 +232,7 @@
         "type": "prometheus",
         "uid": "${datasource}"
       },
-      "description": "Runtime metadata and SSE fan-out mode labels per replica (ai4j_harness_hub_status).",
+      "description": "Runtime metadata (ai4j_harness_hub_status) and live Redis SSE degradation signal (ai4j_harness_hub_sse_fanout_degraded) per replica.",
       "fieldConfig": {
         "defaults": {
           "color": { "mode": "palette-classic" },
@@ -250,8 +250,13 @@
       "targets": [
         {
           "expr": "ai4j_harness_hub_status{job=~\"$job\",instance=~\"$instance\"}",
-          "legendFormat": "{{instance}} | {{storage_mode}}/{{dialect}} | {{sse_fanout_mode}} | ui={{ui_enabled}} | pub={{public_board_enabled}}",
+          "legendFormat": "status | {{instance}} | {{storage_mode}}/{{dialect}} | {{sse_fanout_mode}} | ui={{ui_enabled}} | pub={{public_board_enabled}}",
           "refId": "A"
+        },
+        {
+          "expr": "ai4j_harness_hub_sse_fanout_degraded{job=~\"$job\",instance=~\"$instance\"}",
+          "legendFormat": "degraded | {{instance}}",
+          "refId": "B"
         }
       ],
       "title": "Hub Replica Status & SSE Fan-Out Mode",

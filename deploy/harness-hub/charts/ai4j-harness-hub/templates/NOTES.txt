@@ -26,7 +26,7 @@ Expected optional keys in that Secret:
   - {{ .Values.secrets.keys.redisPasswordKey }} -> AI4J_HARNESS_REDIS_PASSWORD
   - {{ .Values.secrets.keys.blobAccessKeyKey }} / {{ .Values.secrets.keys.blobSecretKeyKey }} -> AI4J_HARNESS_BLOB_ACCESS_KEY / AI4J_HARNESS_BLOB_SECRET_KEY
   - {{ .Values.secrets.keys.localAuthSecretKey }} -> AI4J_HARNESS_HUB_LOCAL_TOKEN
-  - {{ .Values.secrets.keys.oidcClientSecretKey }} -> AI4J_HARNESS_OIDC_CLIENT_SECRET
+  (Inject custom auth plugin credentials such as OIDC / Sa-Token via extraEnv or extraEnvFrom.)
 {{- end }}
 
 {{- if and (eq .Values.hub.storage.mode "h2") (gt (int .Values.replicaCount) 1) }}

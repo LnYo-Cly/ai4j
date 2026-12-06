@@ -32,14 +32,14 @@ spec:
             description: "Zero ai4j-harness-hub instances are exposing ai4j_harness_hub_status == 1 for over 2 minutes. Control plane REST, Edge leasing, and SSE fan-out are unavailable."
 
         - alert: Ai4jHarnessHubRedisSseDegraded
-          expr: ai4j_harness_hub_status{sse_fanout_mode="REDIS_DEGRADED"} == 1
+          expr: ai4j_harness_hub_sse_fanout_degraded == 1
           for: 2m
           labels:
             severity: warning
             service: ai4j-harness-hub
           annotations:
             summary: "ai4j-harness-hub replica {{ $labels.instance }} SSE fan-out degraded (REDIS_DEGRADED)"
-            description: "Replica {{ $labels.instance }} transitioned to sse_fanout_mode=REDIS_DEGRADED for over 2 minutes. Local SSE delivery continues, but cross-replica SSE fan-out is paused until Redis connectivity recovers."
+            description: "Replica {{ $labels.instance }} reported ai4j_harness_hub_sse_fanout_degraded == 1 (REDIS_DEGRADED) for over 2 minutes. Local SSE delivery continues, but cross-replica SSE fan-out is paused until Redis connectivity recovers."
 
     - name: ai4j-harness-hub.http-and-runtime
       interval: 30s

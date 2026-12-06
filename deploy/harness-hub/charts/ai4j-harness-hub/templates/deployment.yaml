@@ -51,7 +51,7 @@ spec:
             {{- end }}
           {{- $secretName := .Values.secrets.existingSecret }}
           {{- $keys := .Values.secrets.keys }}
-          {{- $hasSecretEnv := and $secretName (or (and (eq .Values.hub.storage.mode "postgresql") $keys.dbPasswordKey) (and .Values.hub.redis.enabled $keys.redisPasswordKey) (and (eq .Values.hub.blob.type "s3") (or $keys.blobAccessKeyKey $keys.blobSecretKeyKey)) $keys.localAuthSecretKey $keys.oidcClientSecretKey) }}
+          {{- $hasSecretEnv := and $secretName (or (and (eq .Values.hub.storage.mode "postgresql") $keys.dbPasswordKey) (and .Values.hub.redis.enabled $keys.redisPasswordKey) (and (eq .Values.hub.blob.type "s3") (or $keys.blobAccessKeyKey $keys.blobSecretKeyKey)) $keys.localAuthSecretKey) }}
           {{- if or $hasSecretEnv .Values.extraEnv }}
           env:
             {{- if and $secretName (eq .Values.hub.storage.mode "postgresql") $keys.dbPasswordKey }}
@@ -92,14 +92,6 @@ spec:
                 secretKeyRef:
                   name: {{ $secretName | quote }}
                   key: {{ $keys.localAuthSecretKey | quote }}
-                  optional: true
-            {{- end }}
-            {{- if and $secretName $keys.oidcClientSecretKey }}
-            - name: AI4J_HARNESS_OIDC_CLIENT_SECRET
-              valueFrom:
-                secretKeyRef:
-                  name: {{ $secretName | quote }}
-                  key: {{ $keys.oidcClientSecretKey | quote }}
                   optional: true
             {{- end }}
             {{- with .Values.extraEnv }}

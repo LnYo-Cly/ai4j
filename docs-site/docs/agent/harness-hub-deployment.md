@@ -155,9 +155,9 @@ PostgreSQL 超级用户或拥有 `BYPASSRLS` 的角色会绕过行级安全策�
 
 仓库提供开箱即用、通过 `helm lint --strict` 校验的官方 Helm v3 Chart，默认面向无状态多副本 HA 生产基线：
 
-- **默认安全与无状态基线**：`replicaCount: 2`、`SPRING_THREADS_VIRTUAL_ENABLED: "true"`、非 root 安全上下文（`runAsNonRoot: true`、`runAsUser: 10001`、`runAsGroup: 10001`、`fsGroup: 10001`、`seccompProfile: RuntimeDefault`）、只读根文件系统（`readOnlyRootFilesystem: true`、`allowPrivilegeEscalation: false`、`capabilities.drop: ["ALL"]`）与 `/tmp`、`/var/lib/ai4j/harness-hub` 可写 `emptyDir`（单副本 H2 场景可选启用 `persistence.enabled=true` 挂载 PVC）。
-- **零硬编码凭据**：所有数据库、Redis、S3 与认证密钥均通过预创建的 Kubernetes Secret 经 `secrets.existingSecret` 注入（键名可配置：`db-password`、`redis-password`、`blob-access-key`、`blob-secret-key`、`local-auth-token`、`oidc-client-secret`）。
-- **SSE 友好 Ingress 与弹性治理**：Ingress 默认开启 `nginx.ingress.kubernetes.io/proxy-buffering: "off"`、`proxy-read-timeout: "3600"`、`proxy-send-timeout: "3600"` 与 `proxy-http-version: "1.1"`；按需开启 `HorizontalPodAutoscaler`（`autoscaling/v2`）、`PodDisruptionBudget`（`policy/v1`）与 Prometheus Operator `ServiceMonitor`（`monitoring.coreos.com/v1` 抓取 `/actuator/prometheus`）。
+- **默认安全与无状态基线**：`replicaCount: 2`、`SPRING_THREADS_VIRTUAL_ENABLED: "true"`、非 root 安全上下文（`runAsNonRoot: true`、`runAsUser: 10001`、`runAsGroup: 10001`、`fsGroup: 10001`、`seccompProfile: RuntimeDefault`）、只读根文件系统（`readOnlyRootFilesystem: true`、`allowPrivilegeEscalation: false`、`capabilities.drop: ["ALL"]`）与 `/tmp`、`/var/lib/ai4j/harness-hub` 可写 `emptyDir`（单副本 H2 场景可选启用 `persistence.enabled=true` 挂载 PVC；`hub.blob.localDir` 默认留空，使本地 Blob 目录自动跟随 `hub.dataDir`）。
+- **零硬编码凭据**：数据库、Redis、S3 与本地静态令牌均通过预创建的 Kubernetes Secret 经 `secrets.existingSecret` 注入（键名可配置：`db-password`、`redis-password`、`blob-access-key`、`blob-secret-key`、`local-auth-token`；自定义认证插件环境变量可通过 `extraEnv` / `extraEnvFrom` 挂载）。
+- **SSE 友好 Ingress 与弹性治理**：Ingress 默认开启 `nginx.ingress.kubernetes.io/proxy-buffering: "off"`、`proxy-read-timeout: "3600"`、`proxy-send-timeout: "3600"` 与 `proxy-http-version: "1.1"`；按需开启 `HorizontalPodAutoscaler`（`autoscaling/v2`）、`PodDisruptionBudget`（`policy/v1`）与 Prometheus Operator `ServiceMonitor`（`monitoring.coreos.com/v1`，内置 `spec.namespaceSelector.matchNames` 跨命名空间抓取 `/actuator/prometheus`）。
 
 ```bash
 # 1. 先创建外部 Kubernetes Secret（严禁把明文密码写入 values.yaml）
@@ -416,14 +416,15 @@ AI4J_HARNESS_PUBLIC_BOARD_MAX_ITEMS=100
 - **存活探针**：`GET /actuator/health/liveness`
 - **就绪探针**：`GET /actuator/health/readiness`（用于 Docker `HEALTHCHECK`、Kubernetes ReadinessProbe/StartupProbe 与 `ai4j-cli hub start` 就绪轮询）
 - **Prometheus 抓取**：`GET /actuator/prometheus`，暴露安全无敏感标签的运行指标：
-  - `ai4j_harness_hub_status`（标签含 `storage_mode`、`dialect`、`ui_enabled`、`public_board_enabled`、`sse_fanout_mode`=`LOCAL_ONLY|REDIS_PUBSUB|REDIS_DEGRADED`）
+  - `ai4j_harness_hub_status`（启动能力元信息指标，标签含 `storage_mode`、`dialect`、`ui_enabled`、`public_board_enabled`、`sse_fanout_mode`=`LOCAL_ONLY|REDIS_PUBSUB|REDIS_DEGRADED`）
   - `ai4j_harness_hub_sse_subscribers`（当前 Hub 副本活跃租户隔离 SSE 订阅连接数）
-  - 标准 Spring Boot / HikariCP / JVM 指标：`http_server_requests_seconds_*`、`hikaricp_connections_*`、`jvm_memory_used_bytes`、`jvm_gc_pause_seconds_*`、`jvm_threads_live_threads`
+  - `ai4j_harness_hub_sse_fanout_degraded`（每次抓取实时求值的 Redis SSE 降级指标：`1` 表示 `REDIS_DEGRADED`，`0` 表示正常/本地模式）
+  - 标准 Spring Boot / HikariCP / JVM 指标（默认开启 `management.metrics.distribution.percentiles-histogram.http.server.requests=true` 以导出 `http_server_requests_seconds_bucket` 分位直方图）：`http_server_requests_seconds_*`、`hikaricp_connections_*`、`jvm_memory_used_bytes`、`jvm_gc_pause_seconds_*`、`jvm_threads_live_threads`
 
 仓库内置开箱即用的生产可观测模板（位于 `deploy/harness-hub/observability/`）：
 
-- **`deploy/harness-hub/observability/prometheus-alerts.yaml`**：`monitoring.coreos.com/v1` `PrometheusRule`，内置 7 条告警规则：`Ai4jHarnessHubDown`、`Ai4jHarnessHubNoReadyReplicas`、`Ai4jHarnessHubRedisSseDegraded`（监测 `ai4j_harness_hub_status{sse_fanout_mode="REDIS_DEGRADED"} == 1`）、`Ai4jHarnessHubHighHttp5xxRate`、`Ai4jHarnessHubHighP95Latency`（排除 `/actuator.*` 与长连接 SSE 流）、`Ai4jHarnessHubHikariPoolSaturation` 与 `Ai4jHarnessHubHighHeapUsage`。
-- **`deploy/harness-hub/observability/grafana-dashboard.json`**：可直接导入 Grafana 的运维大盘，覆盖活跃副本数、逐副本 SSE 订阅数、`sse_fanout_mode` 运行态、HTTP 吞吐与 P50/P95 延迟、HikariCP 连接池水位、JVM 堆内存、GC 暂停与活跃线程数。
+- **`deploy/harness-hub/observability/prometheus-alerts.yaml`**：`monitoring.coreos.com/v1` `PrometheusRule`，内置 7 条告警规则：`Ai4jHarnessHubDown`、`Ai4jHarnessHubNoReadyReplicas`、`Ai4jHarnessHubRedisSseDegraded`（实时监测 `ai4j_harness_hub_sse_fanout_degraded == 1`）、`Ai4jHarnessHubHighHttp5xxRate`、`Ai4jHarnessHubHighP95Latency`（基于 `http_server_requests_seconds_bucket` 直方图并排除 `/actuator.*` 与长连接 SSE 流）、`Ai4jHarnessHubHikariPoolSaturation` 与 `Ai4jHarnessHubHighHeapUsage`。
+- **`deploy/harness-hub/observability/grafana-dashboard.json`**：可直接导入 Grafana 的运维大盘，覆盖活跃副本数、逐副本 SSE 订阅数、实时 `ai4j_harness_hub_sse_fanout_degraded` 与 `ai4j_harness_hub_status`、HTTP 吞吐与 P50/P95 延迟（5xx 比率零故障安全回退 `0%`）、HikariCP 连接池水位、JVM 堆内存、GC 暂停与活跃线程数。
 
 ---
 

@@ -59,6 +59,19 @@ public class HarnessHubObservabilityConfiguration {
                         })
                         .description("Active tenant-isolated Harness SSE subscribers connected to this Hub replica")
                         .register(registry);
+
+                Gauge.builder("ai4j.harness.hub.sse.fanout.degraded", GAUGE_ANCHOR, new ToDoubleFunction<Object>() {
+                            @Override
+                            public double applyAsDouble(Object ignored) {
+                                if (sseHub == null) {
+                                    return 0.0d;
+                                }
+                                return HarnessSseFanoutBridge.MODE_REDIS_DEGRADED.equalsIgnoreCase(sseHub.getFanoutMode())
+                                        ? 1.0d : 0.0d;
+                            }
+                        })
+                        .description("Live runtime SSE fanout degradation indicator (1 = REDIS_DEGRADED, 0 = healthy/local)")
+                        .register(registry);
             }
         };
     }

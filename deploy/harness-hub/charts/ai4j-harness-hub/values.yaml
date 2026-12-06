@@ -159,7 +159,8 @@ hub:
   blob:
     # "local" or "s3" (recommended for multi-replica HA).
     type: local
-    localDir: "/var/lib/ai4j/harness-hub/blobs"
+    # Leave empty to automatically follow ${ai4j.harness.hub.data-dir}/blobs under readOnlyRootFilesystem.
+    localDir: ""
     endpoint: ""
     bucket: "ai4j-harness-blobs"
     region: "us-east-1"
@@ -182,6 +183,7 @@ hub:
     maxItems: 100
 
 # External Kubernetes Secret reference (zero hardcoded credentials).
+# For custom auth plugin credentials (e.g. OIDC / Sa-Token), inject env vars via extraEnv or extraEnvFrom.
 secrets:
   existingSecret: ""
   keys:
@@ -190,7 +192,6 @@ secrets:
     blobAccessKeyKey: "blob-access-key"
     blobSecretKeyKey: "blob-secret-key"
     localAuthSecretKey: "local-auth-token"
-    oidcClientSecretKey: "oidc-client-secret"
 
 # Additional non-sensitive environment variables appended to the ConfigMap.
 extraConfig: {}

@@ -94,17 +94,17 @@ Running two or more stateless `ai4j-harness-hub` replicas behind an L7 load bala
 - **Tenant-Isolated Pub/Sub Channels**: Each replica publishes zero-credential event envelopes (`{ replicaId, tenantId, publishedAtEpochMs, events }`) to `<ai4j.harness.redis.sse-key-prefix>tenant:<tenantId>:sse` (default `ai4j:harness:sse:tenant:<tenantId>:sse`) and subscribes to `tenant:*:sse`. Any malformed or cross-tenant payload whose channel tenant does not strictly equal the envelope `tenantId` is rejected fail-closed.
 - **Self-Echo Suppression & Deduplication**: Each replica drops its own `replicaId` echo frames, and `HarnessCenterSseHub` enforces per-subscriber monotonic `seq` ordering (for durable ledger events) plus a bounded `eventId` deduplication ring (for synthetic events such as `peer.message_received`).
 - **Automatic Redis Outage Degradation & Recovery**: When Redis is disabled (`AI4J_HARNESS_REDIS_ENABLED=false`), the Hub runs cleanly in `LOCAL_ONLY` mode. When Redis is enabled and temporarily unavailable, publishing never throws to HTTP callers: the Hub transitions to `REDIS_DEGRADED` while keeping local SSE delivery uninterrupted, reconnects the Pub/Sub listener with bounded exponential backoff, and automatically restores `REDIS_PUBSUB` mode when Redis recovers.
-- **Prometheus Observability**: Scrape `GET /actuator/prometheus` on each replica for `ai4j_harness_hub_status{...,sse_fanout_mode="REDIS_PUBSUB|REDIS_DEGRADED|LOCAL_ONLY"}` and `ai4j_harness_hub_sse_subscribers`.
+- **Prometheus Observability**: Scrape `GET /actuator/prometheus` on each replica for `ai4j_harness_hub_status{...,sse_fanout_mode="REDIS_PUBSUB|REDIS_DEGRADED|LOCAL_ONLY"}`, `ai4j_harness_hub_sse_subscribers`, live `ai4j_harness_hub_sse_fanout_degraded` (`1` = `REDIS_DEGRADED`, `0` = healthy/local), and `http_server_requests_seconds_bucket` histograms.
 
 ## 5. Production Kubernetes Deployment (Helm v3 Chart)
 
 The official Helm v3 chart lives at `deploy/harness-hub/charts/ai4j-harness-hub/` and ships with:
 
 - **Stateless HA default**: `replicaCount: 2`, `SPRING_THREADS_VIRTUAL_ENABLED: "true"`, `startupProbe` / `readinessProbe` (`/actuator/health/readiness`) / `livenessProbe` (`/actuator/health/liveness`).
-- **Hardened security posture**: `runAsNonRoot: true`, `runAsUser: 10001`, `runAsGroup: 10001`, `fsGroup: 10001`, `seccompProfile: RuntimeDefault`, `allowPrivilegeEscalation: false`, `readOnlyRootFilesystem: true`, `capabilities.drop: ["ALL"]`, writable `emptyDir` mounts at `/tmp` and `/var/lib/ai4j/harness-hub` (optional PVC when `persistence.enabled=true`).
-- **Zero hardcoded credentials**: All passwords/tokens are injected strictly from a pre-existing Kubernetes Secret via `secrets.existingSecret` (`db-password`, `redis-password`, `blob-access-key`, `blob-secret-key`, `local-auth-token`, `oidc-client-secret`).
+- **Hardened security posture**: `runAsNonRoot: true`, `runAsUser: 10001`, `runAsGroup: 10001`, `fsGroup: 10001`, `seccompProfile: RuntimeDefault`, `allowPrivilegeEscalation: false`, `readOnlyRootFilesystem: true`, `capabilities.drop: ["ALL"]`, writable `emptyDir` mounts at `/tmp` and `/var/lib/ai4j/harness-hub` (optional PVC when `persistence.enabled=true`; `hub.blob.localDir` defaults to empty so local blobs automatically follow `hub.dataDir`).
+- **Zero hardcoded credentials**: All passwords/tokens are injected strictly from a pre-existing Kubernetes Secret via `secrets.existingSecret` (`db-password`, `redis-password`, `blob-access-key`, `blob-secret-key`, `local-auth-token`; inject custom auth plugin secrets such as OIDC/Sa-Token via `extraEnv` or `extraEnvFrom`).
 - **SSE-safe Ingress defaults**: `nginx.ingress.kubernetes.io/proxy-buffering: "off"`, `proxy-read-timeout: "3600"`, `proxy-send-timeout: "3600"`, `proxy-http-version: "1.1"`.
-- **Optional HA & monitoring resources**: `HorizontalPodAutoscaler` (`autoscaling/v2`), `PodDisruptionBudget` (`policy/v1`), and Prometheus Operator `ServiceMonitor` (`monitoring.coreos.com/v1`) scraping `/actuator/prometheus`.
+- **Optional HA & monitoring resources**: `HorizontalPodAutoscaler` (`autoscaling/v2`), `PodDisruptionBudget` (`policy/v1`), and Prometheus Operator `ServiceMonitor` (`monitoring.coreos.com/v1`, with `spec.namespaceSelector.matchNames` for cross-namespace scraping of `/actuator/prometheus`).
 
 ### Step 1: Create the External Secret (Never Put Secrets in `values.yaml`)
 
@@ -158,10 +158,10 @@ Ready-to-use observability templates live under `deploy/harness-hub/observabilit
 - **`deploy/harness-hub/observability/prometheus-alerts.yaml`**: `monitoring.coreos.com/v1` `PrometheusRule` covering:
   - `Ai4jHarnessHubDown` (`up == 0`)
   - `Ai4jHarnessHubNoReadyReplicas` (`absent(ai4j_harness_hub_status == 1) or sum(ai4j_harness_hub_status) == 0`)
-  - `Ai4jHarnessHubRedisSseDegraded` (`ai4j_harness_hub_status{sse_fanout_mode="REDIS_DEGRADED"} == 1`)
-  - `Ai4jHarnessHubHighHttp5xxRate`, `Ai4jHarnessHubHighP95Latency` (excluding `/actuator.*` and SSE streams)
+  - `Ai4jHarnessHubRedisSseDegraded` (`ai4j_harness_hub_sse_fanout_degraded == 1`, live runtime scrape gauge)
+  - `Ai4jHarnessHubHighHttp5xxRate`, `Ai4jHarnessHubHighP95Latency` (backed by enabled `http_server_requests_seconds_bucket` histograms, excluding `/actuator.*` and SSE streams)
   - `Ai4jHarnessHubHikariPoolSaturation`, `Ai4jHarnessHubHighHeapUsage`
-- **`deploy/harness-hub/observability/grafana-dashboard.json`**: Import directly in Grafana (**Dashboards -> Import**) to monitor active Hub replicas, per-replica `ai4j_harness_hub_sse_subscribers`, `sse_fanout_mode` status, HTTP throughput & P50/P95 latency, HikariCP connection pool, JVM heap, GC pause duration, and live threads.
+- **`deploy/harness-hub/observability/grafana-dashboard.json`**: Import directly in Grafana (**Dashboards -> Import**) to monitor active Hub replicas, per-replica `ai4j_harness_hub_sse_subscribers`, live `ai4j_harness_hub_sse_fanout_degraded` & `ai4j_harness_hub_status`, HTTP throughput & P50/P95 latency, HikariCP connection pool, JVM heap, GC pause duration, and live threads.
 
 ```bash
 kubectl -n ai4j-hub apply -f deploy/harness-hub/observability/prometheus-alerts.yaml

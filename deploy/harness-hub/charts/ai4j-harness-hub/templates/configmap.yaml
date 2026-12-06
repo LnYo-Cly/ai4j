@@ -36,7 +36,9 @@ data:
   AI4J_HARNESS_REDIS_SSE_KEY_PREFIX: {{ .Values.hub.redis.sseKeyPrefix | quote }}
   {{- end }}
   AI4J_HARNESS_BLOB_TYPE: {{ .Values.hub.blob.type | quote }}
+  {{- if .Values.hub.blob.localDir }}
   AI4J_HARNESS_BLOB_LOCAL_DIR: {{ .Values.hub.blob.localDir | quote }}
+  {{- end }}
   {{- if eq .Values.hub.blob.type "s3" }}
   {{- if .Values.hub.blob.endpoint }}
   AI4J_HARNESS_BLOB_ENDPOINT: {{ .Values.hub.blob.endpoint | quote }}

@@ -35,6 +35,22 @@ jobs:
     timeout-minutes: 15
 
     steps:
+      - name: Guard release_tag format for live workflow_dispatch
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "workflow_dispatch" && "$DRY_RUN" == "false" ]]; then
+            if [[ -z "$INPUT_TAG" || ! "$INPUT_TAG" =~ ^hub-v[0-9A-Za-z._-]+$ ]]; then
+              echo "ERROR: release_tag matching ^hub-v[0-9A-Za-z._-]+$ is required when workflow_dispatch runs with dry_run=false (got: '${INPUT_TAG}')." >&2
+              exit 1
+            fi
+            echo "Validated live workflow_dispatch release_tag=${INPUT_TAG}"
+          fi
+
       - name: Checkout
         uses: actions/checkout@v4
 
@@ -110,9 +126,11 @@ jobs:
           assert ha_cm["SPRING_THREADS_VIRTUAL_ENABLED"] == "true"
           assert ha_cm["AI4J_HARNESS_REDIS_ENABLED"] == "true"
           assert ha_cm["AI4J_HARNESS_DB_URL"].startswith("jdbc:postgresql://")
+          assert "AI4J_HARNESS_BLOB_LOCAL_DIR" not in ha_cm, "Default hub.blob.localDir should stay unset so it follows hub.dataDir"
           ha_env = {e["name"]: e for e in ha_dep["spec"]["template"]["spec"]["containers"][0]["env"]}
           assert ha_env["AI4J_HARNESS_DB_PASSWORD"]["valueFrom"]["secretKeyRef"]["name"] == "hub-secrets"
           assert ha_env["AI4J_HARNESS_REDIS_PASSWORD"]["valueFrom"]["secretKeyRef"]["name"] == "hub-secrets"
+          assert "AI4J_HARNESS_OIDC_CLIENT_SECRET" not in ha_env
 
           # 2. Full production profile
           prod = load_docs("profile-prod.yaml")
@@ -135,6 +153,7 @@ jobs:
           prod_env = {e["name"]: e for e in container["env"]}
           assert prod_env["AI4J_HARNESS_BLOB_ACCESS_KEY"]["valueFrom"]["secretKeyRef"]["name"] == "hub-secrets"
           assert prod_env["AI4J_HARNESS_BLOB_SECRET_KEY"]["valueFrom"]["secretKeyRef"]["name"] == "hub-secrets"
+          assert "AI4J_HARNESS_OIDC_CLIENT_SECRET" not in prod_env
 
           ingress = prod["Ingress"]
           assert ingress["metadata"]["annotations"]["nginx.ingress.kubernetes.io/proxy-buffering"] == "off"
@@ -145,6 +164,7 @@ jobs:
           sm = prod["ServiceMonitor"]
           assert sm["apiVersion"] == "monitoring.coreos.com/v1"
           assert sm["spec"]["endpoints"][0]["path"] == "/actuator/prometheus"
+          assert sm["spec"]["namespaceSelector"]["matchNames"], "ServiceMonitor must set spec.namespaceSelector.matchNames"
 
           # 3. Single-replica H2 dev profile
           h2 = load_docs("profile-h2.yaml")
@@ -189,7 +209,7 @@ jobs:
           missing = required - alert_names
           assert not missing, f"Missing alerts: {sorted(missing)}"
           degraded = [a for a in alerts if a["alert"] == "Ai4jHarnessHubRedisSseDegraded"][0]
-          assert "REDIS_DEGRADED" in degraded["expr"]
+          assert "ai4j_harness_hub_sse_fanout_degraded" in degraded["expr"]
 
           with open("deploy/harness-hub/observability/grafana-dashboard.json", "r", encoding="utf-8") as fh:
               dash = json.load(fh)
@@ -199,6 +219,7 @@ jobs:
           for metric in (
               "ai4j_harness_hub_status",
               "ai4j_harness_hub_sse_subscribers",
+              "ai4j_harness_hub_sse_fanout_degraded",
               "http_server_requests_seconds_",
               "hikaricp_connections_",
               "jvm_memory_used_bytes",
@@ -206,6 +227,8 @@ jobs:
               "jvm_threads_live_threads",
           ):
               assert metric in raw_dash, f"Grafana dashboard missing verified metric: {metric}"
+          panel4 = [p for p in panels if p.get("id") == 4][0]
+          assert "or vector(0)" in panel4["targets"][0]["expr"], "Panel 4 5xx numerator must guard empty vector with 'or vector(0)'"
 
           print(f"Observability validation passed ({len(alerts)} alerts, {len(panels)} dashboard panels).")
           PY
@@ -370,10 +393,17 @@ jobs:
         env:
           REPO_OWNER: ${{ github.repository_owner }}
           INPUT_TAG: ${{ inputs.release_tag }}
+          DRY_RUN: ${{ inputs.dry_run }}
           REF_NAME: ${{ github.ref_name }}
           EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
+          if [[ "$EVENT_NAME" == "workflow_dispatch" && "$DRY_RUN" == "false" ]]; then
+            if [[ -z "$INPUT_TAG" || ! "$INPUT_TAG" =~ ^hub-v[0-9A-Za-z._-]+$ ]]; then
+              echo "ERROR: release_tag matching ^hub-v[0-9A-Za-z._-]+$ is required when workflow_dispatch runs with dry_run=false (got: '${INPUT_TAG}')." >&2
+              exit 1
+            fi
+          fi
           OWNER_LOWER="$(printf '%s' "$REPO_OWNER" | tr '[:upper:]' '[:lower:]')"
           IMAGE_NAME="ghcr.io/${OWNER_LOWER}/ai4j-harness-hub"
           TAG_VERSION=""

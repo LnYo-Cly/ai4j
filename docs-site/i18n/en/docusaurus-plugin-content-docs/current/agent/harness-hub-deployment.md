@@ -155,9 +155,9 @@ Redis SSE fan-out properties (`ai4j.harness.redis.*`):
 
 The repository ships a `helm lint --strict`-verified Helm v3 Chart at `deploy/harness-hub/charts/ai4j-harness-hub/` built around a hardened stateless HA posture:
 
-- **Security & Stateless HA Defaults**: `replicaCount: 2`, `SPRING_THREADS_VIRTUAL_ENABLED: "true"`, non-root pod security (`runAsNonRoot: true`, `runAsUser: 10001`, `runAsGroup: 10001`, `fsGroup: 10001`, `seccompProfile: RuntimeDefault`), `readOnlyRootFilesystem: true`, `allowPrivilegeEscalation: false`, `capabilities.drop: ["ALL"]`, writable `emptyDir` mounts at `/tmp` and `/var/lib/ai4j/harness-hub` (optional PVC via `persistence.enabled=true` for single-replica H2 dev).
-- **Zero Hardcoded Credentials**: All database, Redis, S3, and auth secrets are mounted strictly from a pre-existing Kubernetes Secret referenced via `secrets.existingSecret` (`db-password`, `redis-password`, `blob-access-key`, `blob-secret-key`, `local-auth-token`, `oidc-client-secret`).
-- **SSE-Safe Ingress & Operational Controls**: Ingress enables `nginx.ingress.kubernetes.io/proxy-buffering: "off"`, `proxy-read-timeout: "3600"`, `proxy-send-timeout: "3600"`, and `proxy-http-version: "1.1"` by default; optional `HorizontalPodAutoscaler` (`autoscaling/v2`), `PodDisruptionBudget` (`policy/v1`), and Prometheus Operator `ServiceMonitor` (`monitoring.coreos.com/v1` scraping `/actuator/prometheus`) are toggleable via values.
+- **Security & Stateless HA Defaults**: `replicaCount: 2`, `SPRING_THREADS_VIRTUAL_ENABLED: "true"`, non-root pod security (`runAsNonRoot: true`, `runAsUser: 10001`, `runAsGroup: 10001`, `fsGroup: 10001`, `seccompProfile: RuntimeDefault`), `readOnlyRootFilesystem: true`, `allowPrivilegeEscalation: false`, `capabilities.drop: ["ALL"]`, writable `emptyDir` mounts at `/tmp` and `/var/lib/ai4j/harness-hub` (optional PVC via `persistence.enabled=true` for single-replica H2 dev; `hub.blob.localDir` defaults to empty so local blobs automatically follow `hub.dataDir`).
+- **Zero Hardcoded Credentials**: Database, Redis, S3, and static local-auth secrets are mounted strictly from a pre-existing Kubernetes Secret referenced via `secrets.existingSecret` (`db-password`, `redis-password`, `blob-access-key`, `blob-secret-key`, `local-auth-token`; mount custom auth plugin environment variables such as OIDC/Sa-Token via `extraEnv` or `extraEnvFrom`).
+- **SSE-Safe Ingress & Operational Controls**: Ingress enables `nginx.ingress.kubernetes.io/proxy-buffering: "off"`, `proxy-read-timeout: "3600"`, `proxy-send-timeout: "3600"`, and `proxy-http-version: "1.1"` by default; optional `HorizontalPodAutoscaler` (`autoscaling/v2`), `PodDisruptionBudget` (`policy/v1`), and Prometheus Operator `ServiceMonitor` (`monitoring.coreos.com/v1` with `spec.namespaceSelector.matchNames` for cross-namespace scraping of `/actuator/prometheus`) are toggleable via values.
 
 ```bash
 # 1. Create the external Kubernetes Secret first (never place plaintext secrets in values.yaml)
@@ -416,14 +416,15 @@ Security & UI behavior:
 - **Liveness**: `GET /actuator/health/liveness`
 - **Readiness**: `GET /actuator/health/readiness` (used by Docker `HEALTHCHECK`, Kubernetes startup/readiness probes, and `ai4j-cli hub start`)
 - **Prometheus**: `GET /actuator/prometheus`, exporting non-sensitive runtime gauges and JVM/HTTP/pool metrics:
-  - `ai4j_harness_hub_status` with metadata tags (`storage_mode`, `dialect`, `ui_enabled`, `public_board_enabled`, `sse_fanout_mode`=`LOCAL_ONLY|REDIS_PUBSUB|REDIS_DEGRADED`)
+  - `ai4j_harness_hub_status` with capability metadata tags (`storage_mode`, `dialect`, `ui_enabled`, `public_board_enabled`, `sse_fanout_mode`=`LOCAL_ONLY|REDIS_PUBSUB|REDIS_DEGRADED`)
   - `ai4j_harness_hub_sse_subscribers` (active tenant-isolated SSE subscribers connected to this Hub replica)
-  - Standard Spring Boot / HikariCP / JVM metrics: `http_server_requests_seconds_*`, `hikaricp_connections_*`, `jvm_memory_used_bytes`, `jvm_gc_pause_seconds_*`, `jvm_threads_live_threads`
+  - `ai4j_harness_hub_sse_fanout_degraded` (live scrape-evaluated Redis SSE degradation gauge: `1` = `REDIS_DEGRADED`, `0` = healthy/local)
+  - Standard Spring Boot / HikariCP / JVM metrics (with `management.metrics.distribution.percentiles-histogram.http.server.requests=true` enabled so `http_server_requests_seconds_bucket` histograms are exported): `http_server_requests_seconds_*`, `hikaricp_connections_*`, `jvm_memory_used_bytes`, `jvm_gc_pause_seconds_*`, `jvm_threads_live_threads`
 
 Ready-to-deploy observability templates are included under `deploy/harness-hub/observability/`:
 
-- **`deploy/harness-hub/observability/prometheus-alerts.yaml`**: `monitoring.coreos.com/v1` `PrometheusRule` defining 7 operational alerts: `Ai4jHarnessHubDown`, `Ai4jHarnessHubNoReadyReplicas`, `Ai4jHarnessHubRedisSseDegraded` (`ai4j_harness_hub_status{sse_fanout_mode="REDIS_DEGRADED"} == 1`), `Ai4jHarnessHubHighHttp5xxRate`, `Ai4jHarnessHubHighP95Latency` (excluding `/actuator.*` and long-lived SSE streams), `Ai4jHarnessHubHikariPoolSaturation`, and `Ai4jHarnessHubHighHeapUsage`.
-- **`deploy/harness-hub/observability/grafana-dashboard.json`**: Importable Grafana dashboard tracking active Hub replicas, per-replica `ai4j_harness_hub_sse_subscribers`, `sse_fanout_mode`, HTTP throughput & P50/P95 latency, HikariCP pool utilization, JVM heap usage, GC pause rate, and live threads.
+- **`deploy/harness-hub/observability/prometheus-alerts.yaml`**: `monitoring.coreos.com/v1` `PrometheusRule` defining 7 operational alerts: `Ai4jHarnessHubDown`, `Ai4jHarnessHubNoReadyReplicas`, `Ai4jHarnessHubRedisSseDegraded` (`ai4j_harness_hub_sse_fanout_degraded == 1`), `Ai4jHarnessHubHighHttp5xxRate`, `Ai4jHarnessHubHighP95Latency` (backed by `http_server_requests_seconds_bucket`, excluding `/actuator.*` and long-lived SSE streams), `Ai4jHarnessHubHikariPoolSaturation`, and `Ai4jHarnessHubHighHeapUsage`.
+- **`deploy/harness-hub/observability/grafana-dashboard.json`**: Importable Grafana dashboard tracking active Hub replicas, per-replica `ai4j_harness_hub_sse_subscribers`, live `ai4j_harness_hub_sse_fanout_degraded` & `ai4j_harness_hub_status`, HTTP throughput & P50/P95 latency (with zero-5xx `0%` fallback), HikariCP pool utilization, JVM heap usage, GC pause rate, and live threads.
 
 ---
 
