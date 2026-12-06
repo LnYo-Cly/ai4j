@@ -2,6 +2,7 @@ package io.github.lnyocly.ai4j.plugin.redis;
 
 import java.util.List;
 import java.util.Map;
+import java.util.function.BiConsumer;
 
 /**
  * Minimal Redis client abstraction used by {@code ai4j-plugin-redis} so storage,
@@ -38,6 +39,25 @@ public interface RedisClientAdapter extends AutoCloseable {
     long hdel(String key, String... fields);
 
     long publish(String channel, String message);
+
+    /**
+     * Returns {@code true} when this adapter supports live Redis Pub/Sub pattern subscriptions
+     * via {@link #psubscribe(String, BiConsumer)}.
+     */
+    default boolean supportsPubSubSubscribe() {
+        return false;
+    }
+
+    /**
+     * Subscribes to Redis Pub/Sub channels matching {@code channelPattern} (e.g. {@code ai4j:harness:sse:tenant:*:sse})
+     * and dispatches each received {@code (channel, message)} pair to {@code messageHandler}.
+     *
+     * <p>Closing the returned handle unsubscribes and releases any dedicated background resources.</p>
+     */
+    default AutoCloseable psubscribe(String channelPattern, BiConsumer<String, String> messageHandler) {
+        throw new UnsupportedOperationException("Pub/Sub pattern subscription is not supported by "
+                + getClass().getName());
+    }
 
     boolean ping();
 
