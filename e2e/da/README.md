@@ -10,11 +10,13 @@ e2e/da/
   server/
     center-e2e-server.mjs                   # Lightweight SQLite-backed Harness Center + static dist host (fast PR gate)
     hub-pg-harness.mjs                      # Real ai4j-harness-hub Fat JAR + real PostgreSQL 15/17 FORCE RLS orchestrator
+    knowledge-e2e-server.mjs                # Stateful Knowledge V1/V2/V3 HTTP/SSE + real path-inspect + static dist host
   cases/
     01-center-auth-and-ledger.yaml          # Fast mode: Auth discovery, login, 2-page cursor pagination, Fleet, Mesh toggle, DB count
     02-center-governance-and-db.yaml        # Fast mode: Approval/consent, Escalation, Steer, live SSE push, Fleet approval + DB checks
     03-hub-real-pg-e2e.yaml                 # Hub mode (M1): Real Java ai4j-harness-hub + PG FORCE RLS + Actuator + Public Board + UI/SSE/DB
     04-hub-m2-dispatch-peer-e2e.yaml        # Hub mode (M2): Identity packages, capability dispatch, dispatch-review (409 guard), recover-dispatch (409 EPOCH_FENCED), PeerInbox UI + PG FORCE RLS
+    05-knowledge-wave1-e2e.yaml             # Knowledge mode: KnowledgeMountPill, Wiki GFM/wikilinks/compile SSE, Pipeline preview, Auto-Tune read-only guard, one-shot citation, path inspect
 scripts/run-da-e2e.mjs                      # Cross-platform Node 20+ orchestrator (Windows & Ubuntu Linux CI)
 ```
 
@@ -69,6 +71,22 @@ What `--mode hub` verifies end-to-end (`03-hub-real-pg-e2e.yaml` + `04-hub-m2-di
    - PostgreSQL `pg_class` catalog checks verifying `FORCE RLS` on core tables and `ai4j_harness_peer_inbox`;
    - Committed row checks across `ai4j_harness_entities` (`AGENT_BLUEPRINT`, `SQUAD_PACKAGE`, `REVIEW` `EXECUTION`, `TASK`, `STEER`), `ai4j_harness_leases` (old lease released + strictly incremented `fencing_token`), `ai4j_harness_peer_inbox` (`REPLIED` parent + `ACKNOWLEDGED` reply), `ai4j_harness_events`, and `ai4j_harness_nodes`.
 8. Guaranteed cleanup in `finally`: stops the Hub JVM, stops the ephemeral PG cluster (or drops the isolated schema on external PG), and deletes temp dirs with zero zombie processes or `.da/` residue.
+
+## Mode 3: Knowledge Workbench Wave 1 E2E (`--mode knowledge`)
+
+```bash
+node scripts/run-da-e2e.mjs --mode knowledge
+node scripts/run-da-e2e.mjs --mode knowledge --skip-build
+```
+
+Runs `05-knowledge-wave1-e2e.yaml` against `e2e/da/server/knowledge-e2e-server.mjs` + compiled `ai4j-desktop/dist` with zero external API keys or database dependencies (kept isolated from `--mode sqlite`'s `resolveDefaultSqliteCases()` so PR `desktop-da-e2e` stays focused on Center SQLite checks):
+1. `POST /knowledge/paths/inspect` real local filesystem classification (Obsidian vault dir containing `.obsidian/`, plain directory, supported `.md` file, missing path, and unsupported `.exe` binary).
+2. Chat Composer `KnowledgeMountPill` popover toggle + `TOOL_AUTO` ↔ `PRE_RETRIEVE` switching asserted in both UI (`KB · 1`) and `GET /knowledge/session-mount`.
+3. One-shot Citation focus jump (`[S1]` pill → Citation Dock → `Open in Knowledge` → highlighted slice in `Runbook Secondary KB`, then `Back to Chat` → `Knowledge` nav button opens default `Wiki Architecture KB` without hijacking back to the old citation).
+4. Knowledge Wiki tab GFM `<table>` + `[[wikilink]]` page navigation + `[S1]` slice jump without Markdown tearing.
+5. Lifted Wiki compile SSE stream surviving `Wiki → Source → Slice X-Ray → Wiki` tab navigation with zero silent cancellation (`wikiRevision == 2`, `wikiCompileCancelCount == 0`, `wikiCompileAbortedCount == 0`).
+6. Pipeline drawer numeric input editing (`chunkSize = 120`) + debounced `/preview` live slice update.
+7. Read-only dataset Auto-Tune drawer displaying its `role="alert"` read-only guard without falling through to Pipeline drawer.
 
 ## Running Against an Existing Live Harness Center
 

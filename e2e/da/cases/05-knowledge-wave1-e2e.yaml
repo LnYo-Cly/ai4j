@@ -1,0 +1,393 @@
+name: Knowledge Wave 1 Workbench E2E (mount pill, Wiki GFM/links/compile, Pipeline preview, Auto-Tune read-only guard, one-shot citation, path inspect)
+project: ai4j-studio
+suite: knowledge-e2e
+layer: e2e
+tags:
+  - knowledge
+  - rag
+  - wiki
+  - pipeline
+  - autotune
+  - citations
+  - wave1
+
+vars:
+  base: "http://127.0.0.1:8080"
+  vault_path: ""
+  plain_dir_path: ""
+  valid_md_path: ""
+  missing_path: ""
+  unsupported_path: ""
+
+observe:
+  net:
+    browser.network: {}
+
+steps:
+  # ---------------------------------------------------------------------------
+  # 1. Verify POST /knowledge/paths/inspect real local filesystem classification
+  # ---------------------------------------------------------------------------
+  - http.request:
+      method: POST
+      url: ${base}/knowledge/paths/inspect
+      json:
+        paths:
+          - ${vault_path}
+          - ${plain_dir_path}
+          - ${valid_md_path}
+          - ${missing_path}
+          - ${unsupported_path}
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.items[0].exists
+        equals: true
+      - path: $.body.items[0].isDir
+        equals: true
+      - path: $.body.items[0].isObsidianVault
+        equals: true
+      - path: $.body.items[0].supported
+        equals: true
+      - path: $.body.items[1].exists
+        equals: true
+      - path: $.body.items[1].isDir
+        equals: true
+      - path: $.body.items[1].isObsidianVault
+        equals: false
+      - path: $.body.items[1].supported
+        equals: true
+      - path: $.body.items[2].exists
+        equals: true
+      - path: $.body.items[2].isDir
+        equals: false
+      - path: $.body.items[2].supported
+        equals: true
+      - path: $.body.items[3].exists
+        equals: false
+      - path: $.body.items[3].supported
+        equals: false
+      - path: $.body.items[4].exists
+        equals: true
+      - path: $.body.items[4].supported
+        equals: false
+      - path: $.body.items[4].reason
+        contains: "Unsupported"
+
+  # ---------------------------------------------------------------------------
+  # 2. Chat Composer KnowledgeMountPill: toggle mount & TOOL_AUTO <-> PRE_RETRIEVE
+  # ---------------------------------------------------------------------------
+  - browser.open:
+      url: ${base}
+      width: 1440
+      height: 900
+      locale: en-US
+  - browser.wait:
+      testid: knowledge-mount-pill
+      timeout_ms: 20000
+  - browser.read:
+      testid: knowledge-mount-pill
+    expect:
+      - path: $.text
+        contains: "Knowledge"
+  - browser.click:
+      testid: knowledge-mount-pill
+  - browser.wait:
+      role: dialog
+      timeout_ms: 10000
+  - browser.click:
+      within:
+        role: dialog
+      text: "Wiki Architecture KB"
+  - browser.read:
+      testid: knowledge-mount-pill
+    retry:
+      timeout_ms: 10000
+      interval_ms: 200
+      until:
+        - path: $.text
+          contains: "KB · 1"
+  - browser.click:
+      within:
+        role: dialog
+      role: tab
+      name: "Pre-Retrieve Every Turn"
+  - http.request:
+      method: GET
+      url: ${base}/knowledge/session-mount
+    retry:
+      timeout_ms: 10000
+      interval_ms: 200
+      until:
+        - path: $.body.retrievalMode
+          equals: "PRE_RETRIEVE"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.mountedDatasetIds[0]
+        equals: "kb-wiki"
+      - path: $.body.retrievalMode
+        equals: "PRE_RETRIEVE"
+  - browser.click:
+      within:
+        role: dialog
+      role: tab
+      name: "Agent Tool Auto"
+  - http.request:
+      method: GET
+      url: ${base}/knowledge/session-mount
+    retry:
+      timeout_ms: 10000
+      interval_ms: 200
+      until:
+        - path: $.body.retrievalMode
+          equals: "TOOL_AUTO"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.mountedDatasetIds[0]
+        equals: "kb-wiki"
+      - path: $.body.retrievalMode
+        equals: "TOOL_AUTO"
+  - browser.press:
+      key: Escape
+
+  # ---------------------------------------------------------------------------
+  # 3. One-shot Citation focus jump: Chat [S1] -> Citation Dock -> Knowledge
+  #    target, then back to Chat -> reopen Knowledge NOT hijacked to old target
+  # ---------------------------------------------------------------------------
+  - browser.wait:
+      testid: kb-citation-pill-S1
+      timeout_ms: 15000
+  - browser.click:
+      testid: kb-citation-pill-S1
+  - browser.wait:
+      testid: kb-dock-highlighted-passage
+      timeout_ms: 10000
+  - browser.read:
+      testid: kb-dock-highlighted-passage
+    expect:
+      - path: $.text
+        contains: "cools down for 30 seconds"
+  - browser.click:
+      role: button
+      name: "Open in Knowledge"
+  - browser.wait:
+      testid: knowledge-slice-overlay
+      timeout_ms: 15000
+  - browser.read:
+      css: '[data-slice-id="doc-runbook#c1"][data-highlighted="true"]'
+    retry:
+      timeout_ms: 10000
+      interval_ms: 200
+      until:
+        - path: $.text
+          contains: "30 seconds"
+  # Navigate back to Chat, then reopen Knowledge via sidebar -> must land on default kb-wiki, NOT old kb-secondary
+  - browser.click:
+      role: button
+      name: "Back to Chat"
+  - browser.wait:
+      testid: knowledge-mount-pill
+      timeout_ms: 15000
+  - browser.click:
+      testid: nav-knowledge-btn
+  - browser.wait:
+      testid: kb-obsidian-vault-badge
+      timeout_ms: 15000
+  - browser.read:
+      testid: kb-obsidian-vault-badge
+    expect:
+      - path: $.text
+        contains: "Obsidian Vault"
+
+  # ---------------------------------------------------------------------------
+  # 4. Knowledge Wiki tab: GFM table + [[wikilink]] navigation + [S1] source jump
+  # ---------------------------------------------------------------------------
+  - browser.click:
+      testid: kb-tab-wiki
+  - browser.wait:
+      testid: kb-wiki-workbench
+      timeout_ms: 15000
+  - browser.wait:
+      testid: kb-wiki-page-item-architecture-overview
+      timeout_ms: 10000
+  - browser.click:
+      testid: kb-wiki-page-item-architecture-overview
+  - browser.wait:
+      within:
+        testid: kb-wiki-markdown
+      css: "table"
+      timeout_ms: 10000
+  - browser.read:
+      within:
+        testid: kb-wiki-markdown
+      css: "table"
+    expect:
+      - path: $.text
+        contains: "Shadow Rebuild"
+      - path: $.text
+        contains: "Atomic Media Swap"
+  - browser.click:
+      within:
+        testid: kb-wiki-markdown
+      css: '[data-wikilink-slug="failover-runbook"]'
+  - browser.read:
+      testid: kb-wiki-markdown
+    retry:
+      timeout_ms: 10000
+      interval_ms: 200
+      until:
+        - path: $.text
+          contains: "Max Consecutive Timeouts"
+    expect:
+      - path: $.text
+        contains: "30 seconds"
+  - browser.click:
+      within:
+        testid: kb-wiki-markdown
+      css: '[data-wiki-citation="S1"]'
+  - browser.wait:
+      testid: knowledge-slice-overlay
+      timeout_ms: 10000
+  - browser.read:
+      css: '[data-slice-id="doc-arch#c1"][data-highlighted="true"]'
+    retry:
+      timeout_ms: 10000
+      interval_ms: 200
+      until:
+        - path: $.text
+          contains: "30 seconds"
+
+  # ---------------------------------------------------------------------------
+  # 5. Wiki compile SSE stream survives tab switches (Wiki -> Source -> Slices -> Wiki)
+  # ---------------------------------------------------------------------------
+  - browser.click:
+      testid: kb-tab-wiki
+  - browser.wait:
+      testid: kb-wiki-compile-btn
+      timeout_ms: 10000
+  - browser.click:
+      testid: kb-wiki-compile-btn
+  - browser.wait:
+      testid: kb-wiki-estimate-banner
+      timeout_ms: 10000
+  - browser.click:
+      testid: kb-wiki-confirm-compile-btn
+  - browser.wait:
+      testid: kb-wiki-compile-progress
+      timeout_ms: 10000
+  # Switch away to Source and Slice X-Ray mid-stream, then return to Wiki
+  - browser.click:
+      role: tab
+      name: "Source"
+  - browser.wait:
+      role: heading
+      name: "Shadow Rebuild"
+      timeout_ms: 10000
+  - browser.click:
+      role: tab
+      name: "Slice X-Ray"
+  - browser.wait:
+      testid: knowledge-slice-overlay
+      timeout_ms: 10000
+  - browser.click:
+      testid: kb-tab-wiki
+  - browser.wait:
+      testid: kb-wiki-page-item-compiled-summary
+      timeout_ms: 15000
+  - browser.read:
+      testid: kb-wiki-workbench
+    retry:
+      timeout_ms: 10000
+      interval_ms: 200
+      until:
+        - path: $.text
+          contains: "Wiki v2"
+  - http.request:
+      method: GET
+      url: ${base}/api/e2e/metrics
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.wikiRevision
+        equals: 2
+      - path: $.body.wikiCompileCompletedCount
+        equals: 1
+      - path: $.body.wikiCompileCancelCount
+        equals: 0
+      - path: $.body.wikiCompileAbortedCount
+        equals: 0
+
+  # ---------------------------------------------------------------------------
+  # 6. Pipeline drawer numeric input editing + debounced preview
+  # ---------------------------------------------------------------------------
+  - browser.click:
+      role: button
+      name: "Pipeline"
+  - browser.click:
+      role: button
+      name: "Expand Custom Pipeline Builder"
+  - browser.wait:
+      testid: kb-pipeline-chunk-size
+      timeout_ms: 10000
+  - browser.scroll:
+      testid: kb-pipeline-topk
+      into_view: true
+  - browser.click:
+      testid: kb-pipeline-chunk-size
+  - browser.press:
+      key: Control+a
+  - browser.type:
+      testid: kb-pipeline-chunk-size
+      text: "120"
+  - browser.wait:
+      testid: knowledge-slice-overlay
+      timeout_ms: 10000
+  - browser.read:
+      testid: knowledge-slice-overlay
+    retry:
+      timeout_ms: 10000
+      interval_ms: 200
+      until:
+        - path: $.text
+          contains: "Preview Slice 1 (size=120)"
+  - http.request:
+      method: GET
+      url: ${base}/api/e2e/metrics
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.lastPreviewChunkSize
+        equals: 120
+
+  # ---------------------------------------------------------------------------
+  # 7. Read-only dataset Auto-Tune drawer shows read-only guard & NEVER falls
+  #    through to Pipeline drawer
+  # ---------------------------------------------------------------------------
+  - browser.click:
+      testid: kb-header-autotune-btn
+  - browser.wait:
+      testid: kb-autotune-drawer
+      timeout_ms: 10000
+  - browser.wait:
+      testid: kb-autotune-tab-run
+      timeout_ms: 10000
+  - browser.click:
+      text: "Readonly Archive KB"
+  - browser.read:
+      within:
+        testid: kb-autotune-drawer
+      role: alert
+    retry:
+      timeout_ms: 10000
+      interval_ms: 200
+      until:
+        - path: $.text
+          contains: "AI Auto-Tune is disabled for read-only"
+  - browser.read:
+      testid: kb-autotune-drawer
+    expect:
+      - path: $.text
+        contains: "AI Auto-Tune Workspace"
+      - path: $.text
+        contains: "AI Auto-Tune is disabled for read-only"
