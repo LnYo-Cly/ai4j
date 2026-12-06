@@ -70,6 +70,18 @@ public class DoubaoRerankServiceTest {
             Assert.assertEquals(Integer.valueOf(1), response.getResults().get(0).getIndex());
             Assert.assertEquals(0.82d, response.getResults().get(0).getRelevanceScore(), 0.0001d);
             Assert.assertEquals(Integer.valueOf(12), response.getUsage().getInputTokens());
+
+            RerankResponse top1 = service.rerank(RerankRequest.builder()
+                    .model("doubao-rerank")
+                    .query("vacation policy")
+                    .documents(Arrays.asList(
+                            RerankDocument.builder().content("doc-a").build(),
+                            RerankDocument.builder().content("doc-b").build()
+                    ))
+                    .topN(1)
+                    .build());
+            Assert.assertEquals("DoubaoRerankService must strictly truncate to topN", 1, top1.getResults().size());
+            Assert.assertEquals(Integer.valueOf(1), top1.getResults().get(0).getIndex());
         } finally {
             server.stop(0);
         }

@@ -1,10 +1,13 @@
 package io.github.lnyocly.ai4j.plugin.redis;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import redis.clients.jedis.DefaultJedisClientConfig;
 import redis.clients.jedis.HostAndPort;
 import redis.clients.jedis.Jedis;
 import redis.clients.jedis.JedisPool;
 import redis.clients.jedis.JedisPoolConfig;
+import redis.clients.jedis.JedisPubSub;
 import redis.clients.jedis.params.ScanParams;
 import redis.clients.jedis.params.SetParams;
 import redis.clients.jedis.resps.ScanResult;
@@ -15,14 +18,29 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiConsumer;
 
 /**
  * {@link RedisClientAdapter} backed by {@link JedisPool}.
  */
 public class JedisClientAdapter implements RedisClientAdapter {
 
+    private static final Logger log = LoggerFactory.getLogger(JedisClientAdapter.class);
+    private static final AtomicLong SUBSCRIPTION_THREAD_SEQ = new AtomicLong(0L);
+    private static final long INITIAL_RECONNECT_BACKOFF_MS = 250L;
+    private static final long MAX_RECONNECT_BACKOFF_MS = 10_000L;
+    private static final long CLOSE_GRACE_JOIN_TIMEOUT_MS = 300L;
+    private static final long CLOSE_JOIN_TIMEOUT_MS = 2_000L;
+
     private final JedisPool pool;
     private final boolean ownsPool;
+    private final Set<AutoCloseable> activeSubscriptions =
+            Collections.newSetFromMap(new ConcurrentHashMap<AutoCloseable, Boolean>());
 
     public JedisClientAdapter(RedisConfig config) {
         RedisConfig resolved = config == null ? RedisConfig.builder().build() : config;
@@ -195,6 +213,27 @@ public class JedisClientAdapter implements RedisClientAdapter {
     }
 
     @Override
+    public boolean supportsPubSubSubscribe() {
+        return true;
+    }
+
+    @Override
+    public AutoCloseable psubscribe(String channelPattern, BiConsumer<String, String> messageHandler) {
+        if (channelPattern == null || channelPattern.trim().isEmpty()) {
+            throw new IllegalArgumentException("channelPattern must not be blank");
+        }
+        if (messageHandler == null) {
+            throw new IllegalArgumentException("messageHandler must not be null");
+        }
+        JedisPatternSubscription subscription = new JedisPatternSubscription(
+                channelPattern.trim(),
+                messageHandler);
+        activeSubscriptions.add(subscription);
+        subscription.start();
+        return subscription;
+    }
+
+    @Override
     public boolean ping() {
         try (Jedis jedis = pool.getResource()) {
             return "PONG".equalsIgnoreCase(jedis.ping());
@@ -203,8 +242,219 @@ public class JedisClientAdapter implements RedisClientAdapter {
 
     @Override
     public void close() {
+        List<AutoCloseable> subscriptions = new ArrayList<AutoCloseable>(activeSubscriptions);
+        activeSubscriptions.clear();
+        for (AutoCloseable subscription : subscriptions) {
+            try {
+                subscription.close();
+            } catch (Exception ignored) {
+                // Best-effort cleanup of Pub/Sub subscriptions before closing pool.
+            }
+        }
         if (ownsPool) {
             pool.close();
+        }
+    }
+
+    private static final class ActivePubSub {
+        final JedisPubSub pubSub;
+        final AtomicBoolean subscribed = new AtomicBoolean(false);
+        final AtomicBoolean punsubscribeSent = new AtomicBoolean(false);
+
+        ActivePubSub(JedisPubSub pubSub) {
+            this.pubSub = pubSub;
+        }
+    }
+
+    private final class JedisPatternSubscription implements AutoCloseable {
+
+        private final String pattern;
+        private final BiConsumer<String, String> handler;
+        private final AtomicBoolean closed = new AtomicBoolean(false);
+        private final AtomicReference<ActivePubSub> activePubSub = new AtomicReference<ActivePubSub>();
+        private final AtomicReference<Jedis> activeJedis = new AtomicReference<Jedis>();
+        private final Object jedisLifecycleLock = new Object();
+        private final Object backoffLock = new Object();
+        private boolean backoffCancelled;
+        private final Thread workerThread;
+
+        private JedisPatternSubscription(String pattern, BiConsumer<String, String> handler) {
+            this.pattern = pattern;
+            this.handler = handler;
+            this.workerThread = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    runLoop();
+                }
+            }, "ai4j-redis-psub-" + SUBSCRIPTION_THREAD_SEQ.incrementAndGet());
+            this.workerThread.setDaemon(true);
+        }
+
+        private void start() {
+            workerThread.start();
+        }
+
+        private void runLoop() {
+            final long[] backoffMs = new long[]{INITIAL_RECONNECT_BACKOFF_MS};
+            while (!closed.get() && !pool.isClosed()) {
+                Jedis jedis = null;
+                try {
+                    jedis = pool.getResource();
+                    if (closed.get()) {
+                        break;
+                    }
+                    final AtomicReference<ActivePubSub> attemptRef = new AtomicReference<ActivePubSub>();
+                    JedisPubSub pubSub = new JedisPubSub() {
+                        @Override
+                        public void onPSubscribe(String subscribedPattern, int subscribedChannels) {
+                            backoffMs[0] = INITIAL_RECONNECT_BACKOFF_MS;
+                            ActivePubSub current = attemptRef.get();
+                            if (current != null) {
+                                current.subscribed.set(true);
+                            }
+                            if (closed.get()) {
+                                if (current == null || current.punsubscribeSent.compareAndSet(false, true)) {
+                                    try {
+                                        punsubscribe();
+                                    } catch (RuntimeException ignored) {
+                                        // Best-effort graceful punsubscribe if close() raced before PSUBSCRIBE ack.
+                                    }
+                                }
+                                return;
+                            }
+                            log.debug("Redis psubscribe active on pattern '{}'", subscribedPattern);
+                        }
+
+                        @Override
+                        public void onPUnsubscribe(String unsubscribedPattern, int subscribedChannels) {
+                            ActivePubSub current = attemptRef.get();
+                            if (current != null && subscribedChannels <= 0) {
+                                current.subscribed.set(false);
+                            }
+                        }
+
+                        @Override
+                        public void onPMessage(String matchedPattern, String channel, String message) {
+                            if (closed.get()) {
+                                return;
+                            }
+                            try {
+                                handler.accept(channel, message);
+                            } catch (RuntimeException ex) {
+                                log.warn("Redis Pub/Sub handler error on channel '{}': {}", channel, ex.getMessage());
+                            }
+                        }
+                    };
+                    ActivePubSub attempt = new ActivePubSub(pubSub);
+                    attemptRef.set(attempt);
+                    synchronized (jedisLifecycleLock) {
+                        activeJedis.set(jedis);
+                        activePubSub.set(attempt);
+                    }
+                    if (closed.get()) {
+                        break;
+                    }
+                    jedis.psubscribe(pubSub, pattern);
+                } catch (RuntimeException ex) {
+                    if (closed.get() || pool.isClosed()) {
+                        break;
+                    }
+                    log.warn("Redis psubscribe disconnected for pattern '{}'; retrying in {} ms: {}",
+                            pattern, Long.valueOf(backoffMs[0]), ex.getMessage());
+                } finally {
+                    // workerThread is the sole caller of jedis.close() so pooled connections are never
+                    // returned prematurely or double-closed while Pub/Sub I/O is still active.
+                    synchronized (jedisLifecycleLock) {
+                        activePubSub.set(null);
+                        activeJedis.set(null);
+                        if (jedis != null) {
+                            try {
+                                jedis.close();
+                            } catch (RuntimeException ignored) {
+                                // Ignore teardown error on broken connection.
+                            }
+                        }
+                    }
+                }
+                if (closed.get() || pool.isClosed()) {
+                    break;
+                }
+                if (!sleepBackoff(backoffMs[0])) {
+                    break;
+                }
+                backoffMs[0] = Math.min(MAX_RECONNECT_BACKOFF_MS, backoffMs[0] * 2L);
+            }
+            activeSubscriptions.remove(this);
+        }
+
+        private boolean sleepBackoff(long delayMs) {
+            long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(delayMs);
+            synchronized (backoffLock) {
+                while (!backoffCancelled && !closed.get() && !pool.isClosed()) {
+                    long remainingMs = TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime());
+                    if (remainingMs <= 0L) {
+                        return true;
+                    }
+                    try {
+                        backoffLock.wait(remainingMs);
+                    } catch (InterruptedException ex) {
+                        Thread.currentThread().interrupt();
+                        return false;
+                    }
+                }
+                return false;
+            }
+        }
+
+        private void joinWorker(long timeoutMs) {
+            try {
+                workerThread.join(timeoutMs);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+        }
+
+        @Override
+        public void close() {
+            if (!closed.compareAndSet(false, true)) {
+                return;
+            }
+            activeSubscriptions.remove(this);
+            synchronized (backoffLock) {
+                backoffCancelled = true;
+                backoffLock.notifyAll();
+            }
+            ActivePubSub attempt = activePubSub.getAndSet(null);
+            if (attempt != null
+                    && (attempt.subscribed.get() || attempt.pubSub.isSubscribed())
+                    && attempt.punsubscribeSent.compareAndSet(false, true)) {
+                try {
+                    attempt.pubSub.punsubscribe();
+                } catch (RuntimeException ignored) {
+                    // Best-effort graceful punsubscribe.
+                }
+            }
+            if (Thread.currentThread() == workerThread) {
+                return;
+            }
+            joinWorker(CLOSE_GRACE_JOIN_TIMEOUT_MS);
+            if (workerThread.isAlive()) {
+                synchronized (jedisLifecycleLock) {
+                    Jedis jedis = activeJedis.getAndSet(null);
+                    if (jedis != null) {
+                        try {
+                            // Closes underlying socket and marks connection broken so workerThread's
+                            // finally returns it via returnBrokenResource instead of returning a live
+                            // or stalled Pub/Sub socket to JedisPool.
+                            jedis.disconnect();
+                        } catch (RuntimeException ignored) {
+                            // Unblocks stalled socket read/connect if Redis is unresponsive.
+                        }
+                    }
+                }
+                workerThread.interrupt();
+                joinWorker(CLOSE_JOIN_TIMEOUT_MS);
+            }
         }
     }
 }

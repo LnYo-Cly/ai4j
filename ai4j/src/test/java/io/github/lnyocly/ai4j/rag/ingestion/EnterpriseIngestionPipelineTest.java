@@ -126,6 +126,7 @@ public class EnterpriseIngestionPipelineTest {
         RagChunk parent = RagChunk.builder()
                 .chunkId("doc-v#parent-0")
                 .documentId("doc-v")
+                .chunkRole(ChunkRole.PARENT)
                 .chunkIndex(Integer.valueOf(0))
                 .pageNumber(Integer.valueOf(2))
                 .sectionTitle("Architecture")
@@ -136,11 +137,22 @@ public class EnterpriseIngestionPipelineTest {
                 .displayContent("Full parent architecture context")
                 .build();
 
-        chunkStore.save("enterprise", Collections.singletonList(parent));
+        RagChunk roleless = RagChunk.builder()
+                .chunkId("doc-v#chunk-1")
+                .documentId("doc-v")
+                .chunkIndex(Integer.valueOf(1))
+                .content("Regular chunk without explicit role")
+                .build();
+
+        chunkStore.save("enterprise", Arrays.asList(parent, roleless));
 
         RagChunk loaded = chunkStore.getById("enterprise", "doc-v#parent-0");
         Assert.assertNotNull(loaded);
         Assert.assertEquals(ChunkRole.PARENT, loaded.getChunkRole());
+        RagChunk loadedRoleless = chunkStore.getById("enterprise", "doc-v#chunk-1");
+        Assert.assertNotNull(loadedRoleless);
+        Assert.assertNull("Null chunkRole must be preserved and never silently coerced to PARENT",
+                loadedRoleless.getChunkRole());
         Assert.assertEquals("Full parent architecture context", loaded.getContent());
         Assert.assertEquals(Integer.valueOf(2), loaded.getPageNumber());
         Assert.assertEquals(1, loaded.getBboxes().size());
@@ -945,6 +957,410 @@ public class EnterpriseIngestionPipelineTest {
         Assert.assertTrue(pipeline.deleteDocument("tenant-a", "doc-shared"));
         Assert.assertNull(pipelineMediaStore.load("img-a-v2"));
         Assert.assertNotNull("tenant-b media asset must survive tenant-a deleteDocument", pipelineMediaStore.load("img-b-v1"));
+    }
+
+    @Test
+    public void vectorStoreDocumentChunkStoreShouldRespectFixedDimensionStores() throws Exception {
+        final InMemoryVectorStore delegate = new InMemoryVectorStore();
+        final int requiredDim = 4;
+        VectorStore fixedDimStore = new VectorStore() {
+            @Override
+            public int upsert(VectorUpsertRequest request) throws Exception {
+                for (VectorRecord record : request.getRecords()) {
+                    if (record.getVector() == null || record.getVector().size() != requiredDim) {
+                        throw new IllegalArgumentException("Expected dimension " + requiredDim
+                                + " but got " + (record.getVector() == null ? 0 : record.getVector().size()));
+                    }
+                }
+                return delegate.upsert(request);
+            }
+
+            @Override
+            public List<VectorSearchResult> search(VectorSearchRequest request) throws Exception {
+                if (request.getVector() == null || request.getVector().size() != requiredDim) {
+                    throw new IllegalArgumentException("Expected query dimension " + requiredDim);
+                }
+                return delegate.search(request);
+            }
+
+            @Override
+            public boolean delete(VectorDeleteRequest request) throws Exception {
+                return delegate.delete(request);
+            }
+
+            @Override
+            public Integer vectorDimension(String dataset) {
+                return Integer.valueOf(requiredDim);
+            }
+
+            @Override
+            public VectorStoreCapabilities capabilities() {
+                return delegate.capabilities();
+            }
+        };
+
+        // 1. Auto-detect via VectorStore.vectorDimension()
+        VectorStoreDocumentChunkStore autoStore = new VectorStoreDocumentChunkStore(fixedDimStore);
+        Assert.assertEquals(requiredDim, autoStore.resolveSentinelDimension("kb"));
+        autoStore.save("kb", Collections.singletonList(RagChunk.builder()
+                .chunkId("c-1").documentId("d-1").content("fixed dim content").build()));
+        RagChunk loaded = autoStore.getById("kb", "c-1");
+        Assert.assertNotNull(loaded);
+        Assert.assertEquals("fixed dim content", loaded.getContent());
+        Assert.assertNull(loaded.getChunkRole());
+
+        // 2. Explicit sentinel dimension constructor
+        VectorStoreDocumentChunkStore explicitStore = new VectorStoreDocumentChunkStore(fixedDimStore, 4);
+        Assert.assertEquals(4, explicitStore.resolveSentinelDimension("kb2"));
+
+        // 3. Dimension observed from first ingested vector when VectorStore does not report vectorDimension()
+        final InMemoryVectorStore delegate2 = new InMemoryVectorStore();
+        VectorStore opaqueFixedStore = new VectorStore() {
+            @Override
+            public int upsert(VectorUpsertRequest request) throws Exception {
+                for (VectorRecord record : request.getRecords()) {
+                    if (record.getVector() == null || record.getVector().size() != 2) {
+                        throw new IllegalArgumentException("Fixed dim 2 required");
+                    }
+                }
+                return delegate2.upsert(request);
+            }
+
+            @Override
+            public List<VectorSearchResult> search(VectorSearchRequest request) throws Exception {
+                if (request.getVector() == null || request.getVector().size() != 2) {
+                    throw new IllegalArgumentException("Fixed dim 2 required");
+                }
+                return delegate2.search(request);
+            }
+
+            @Override
+            public boolean delete(VectorDeleteRequest request) throws Exception {
+                return delegate2.delete(request);
+            }
+
+            @Override
+            public VectorStoreCapabilities capabilities() {
+                return delegate2.capabilities();
+            }
+        };
+        VectorStoreDocumentChunkStore observedStore = new VectorStoreDocumentChunkStore(opaqueFixedStore);
+        IngestionPipeline pipeline = IngestionPipeline.builder()
+                .embeddingService(new RecordingEmbeddingService())
+                .vectorStore(opaqueFixedStore)
+                .documentChunkStore(observedStore)
+                .defaultEmbeddingModel("embed-2d")
+                .build();
+        pipeline.ingest(IngestionRequest.builder()
+                .dataset("kb_obs")
+                .document(RagDocument.builder().documentId("doc-obs").build())
+                .source(IngestionSource.text("hello fixed dim"))
+                .build());
+        Assert.assertEquals(2, observedStore.resolveSentinelDimension("kb_obs"));
+        Assert.assertEquals(1, observedStore.listByDocument("kb_obs", "doc-obs").size());
+    }
+
+    @Test
+    public void pipelineReplaceRollbackShouldRestoreV1VectorsWithoutLeavingDirtyV2() throws Exception {
+        InMemoryVectorStore vectorStore = new InMemoryVectorStore();
+        InMemoryLexicalStore lexicalStore = new InMemoryLexicalStore();
+        InMemoryDocumentChunkStore chunkStore = new InMemoryDocumentChunkStore();
+        IEmbeddingService versionedEmbed = new IEmbeddingService() {
+            @Override
+            public EmbeddingResponse embedding(String baseUrl, String apiKey, Embedding embeddingReq) {
+                return embedding(embeddingReq);
+            }
+
+            @Override
+            @SuppressWarnings("unchecked")
+            public EmbeddingResponse embedding(Embedding embeddingReq) {
+                List<String> texts = (List<String>) embeddingReq.getInput();
+                List<EmbeddingObject> data = new ArrayList<EmbeddingObject>(texts.size());
+                for (int i = 0; i < texts.size(); i++) {
+                    boolean isV2 = texts.get(i).contains("V2");
+                    data.add(EmbeddingObject.builder()
+                            .index(Integer.valueOf(i))
+                            .object("embedding")
+                            .embedding(isV2 ? Arrays.asList(0.0f, 1.0f) : Arrays.asList(1.0f, 0.0f))
+                            .build());
+                }
+                return EmbeddingResponse.builder().object("list").model(embeddingReq.getModel()).data(data).build();
+            }
+        };
+
+        IngestionPipeline pipeline = IngestionPipeline.builder()
+                .embeddingService(versionedEmbed)
+                .vectorStore(vectorStore)
+                .lexicalIndexStore(lexicalStore)
+                .documentChunkStore(chunkStore)
+                .defaultEmbeddingModel("embed-v1")
+                .defaultChunker(new RecursiveTextChunker(500, 0))
+                .build();
+
+        pipeline.ingest(IngestionRequest.builder()
+                .dataset("kb_rb")
+                .document(RagDocument.builder().documentId("doc-rb").build())
+                .source(IngestionSource.text("V1 original authoritative text"))
+                .build());
+
+        // Trigger lexical failure during replaceExisting=true when v2 reuses the exact same chunkId (doc-rb#chunk-0)
+        lexicalStore.failUpsert.set(true);
+        try {
+            pipeline.reindex(IngestionRequest.builder()
+                    .dataset("kb_rb")
+                    .document(RagDocument.builder().documentId("doc-rb").build())
+                    .source(IngestionSource.text("V2 dirty replacement text"))
+                    .build());
+            Assert.fail("Expected lexical failure during reindex");
+        } catch (IOException expected) {
+            Assert.assertEquals("Lexical index down", expected.getMessage());
+        } finally {
+            lexicalStore.failUpsert.set(false);
+        }
+
+        List<VectorSearchResult> hits = vectorStore.search(VectorSearchRequest.builder()
+                .dataset("kb_rb")
+                .vector(Arrays.asList(1.0f, 0.0f))
+                .topK(Integer.valueOf(10))
+                .includeVector(Boolean.TRUE)
+                .build());
+        Assert.assertEquals(1, hits.size());
+        Assert.assertEquals("doc-rb#chunk-0", hits.get(0).getId());
+        Assert.assertEquals("V1 original authoritative text", hits.get(0).getContent());
+        Assert.assertEquals(Arrays.asList(1.0f, 0.0f), hits.get(0).getVector());
+    }
+
+    @Test
+    public void pipelinePostCommitAssetCleanupFailureShouldNotDeleteNewlyCommittedAssets() throws Exception {
+        InMemoryVectorStore vectorStore = new InMemoryVectorStore();
+        final InMemoryMediaAssetStore delegateMedia = new InMemoryMediaAssetStore();
+        final AtomicBoolean failDeleteStale = new AtomicBoolean(false);
+        MediaAssetStore flakyDeleteMediaStore = new MediaAssetStore() {
+            @Override
+            public RagMediaRef save(MediaAsset asset) {
+                return delegateMedia.save(asset);
+            }
+
+            @Override
+            public MediaAsset load(String assetId) {
+                return delegateMedia.load(assetId);
+            }
+
+            @Override
+            public List<RagMediaRef> listByDocument(String documentId) {
+                return delegateMedia.listByDocument(documentId);
+            }
+
+            @Override
+            public List<RagMediaRef> listByDocument(String dataset, String documentId) {
+                return delegateMedia.listByDocument(dataset, documentId);
+            }
+
+            @Override
+            public boolean deleteByDocument(String documentId) {
+                return delegateMedia.deleteByDocument(documentId);
+            }
+
+            @Override
+            public boolean deleteByDocument(String dataset, String documentId) {
+                return delegateMedia.deleteByDocument(dataset, documentId);
+            }
+
+            @Override
+            public boolean deleteByIds(List<String> assetIds) throws Exception {
+                if (failDeleteStale.get() && assetIds != null && assetIds.contains("old-img")) {
+                    throw new IOException("Transient media delete error");
+                }
+                return delegateMedia.deleteByIds(assetIds);
+            }
+
+            @Override
+            public String resolveUrl(String assetId) {
+                return delegateMedia.resolveUrl(assetId);
+            }
+        };
+
+        DocumentLoader assetLoader = new DocumentLoader() {
+            @Override
+            public boolean supports(IngestionSource source) {
+                return source != null && source.getName() != null && source.getName().startsWith("asset:");
+            }
+
+            @Override
+            public LoadedDocument load(IngestionSource source) {
+                String id = source.getName().substring("asset:".length());
+                return LoadedDocument.builder()
+                        .content("Body referencing " + id)
+                        .assets(Collections.singletonList(MediaAsset.builder()
+                                .assetId(id).mimeType("image/png").bytes(new byte[]{1, 2}).originalRef(id + ".png").build()))
+                        .build();
+            }
+        };
+
+        IngestionPipeline pipeline = IngestionPipeline.builder()
+                .embeddingService(new RecordingEmbeddingService())
+                .vectorStore(vectorStore)
+                .mediaAssetStore(flakyDeleteMediaStore)
+                .defaultEmbeddingModel("embed-v1")
+                .addDocumentLoader(assetLoader)
+                .build();
+
+        pipeline.ingest(IngestionRequest.builder()
+                .dataset("kb_media")
+                .document(RagDocument.builder().documentId("doc-m").build())
+                .source(IngestionSource.builder().name("asset:old-img").build())
+                .build());
+
+        failDeleteStale.set(true);
+        IngestionResult result = pipeline.reindex(IngestionRequest.builder()
+                .dataset("kb_media")
+                .document(RagDocument.builder().documentId("doc-m").build())
+                .source(IngestionSource.builder().name("asset:new-img").build())
+                .build());
+
+        Assert.assertEquals(1, result.getUpsertedCount());
+        Assert.assertNotNull("Newly committed asset must NEVER be deleted if stale cleanup fails",
+                delegateMedia.load("new-img"));
+        Assert.assertFalse("Stale cleanup failure should be surfaced as a warning", result.getWarnings().isEmpty());
+    }
+
+    @Test
+    public void pipelineReplaceExistingWithZeroChunksShouldStillDeleteOldDocument() throws Exception {
+        InMemoryVectorStore vectorStore = new InMemoryVectorStore();
+        InMemoryLexicalStore lexicalStore = new InMemoryLexicalStore();
+        InMemoryDocumentChunkStore chunkStore = new InMemoryDocumentChunkStore();
+        InMemoryMediaAssetStore mediaStore = new InMemoryMediaAssetStore();
+
+        IngestionPipeline pipeline = IngestionPipeline.builder()
+                .embeddingService(new RecordingEmbeddingService())
+                .vectorStore(vectorStore)
+                .lexicalIndexStore(lexicalStore)
+                .documentChunkStore(chunkStore)
+                .mediaAssetStore(mediaStore)
+                .defaultEmbeddingModel("embed-v1")
+                .build();
+
+        pipeline.ingest(IngestionRequest.builder()
+                .dataset("kb_empty")
+                .document(RagDocument.builder().documentId("doc-empty").build())
+                .source(IngestionSource.text("Initial indexed content."))
+                .build());
+        mediaStore.save(MediaAsset.builder()
+                .assetId("img-old").dataset("kb_empty").documentId("doc-empty").bytes(new byte[]{9}).build());
+
+        IngestionResult replaced = pipeline.reindex(IngestionRequest.builder()
+                .dataset("kb_empty")
+                .document(RagDocument.builder().documentId("doc-empty").build())
+                .source(IngestionSource.text("Non-empty content that yields 0 chunks"))
+                .chunker(new Chunker() {
+                    @Override
+                    public List<RagChunk> chunk(RagDocument document, String content) {
+                        return Collections.emptyList();
+                    }
+                })
+                .build());
+
+        Assert.assertEquals(0, replaced.getUpsertedCount());
+        Assert.assertTrue("Old chunks should be reported as deleted", replaced.getDeletedCount() > 0);
+        Assert.assertTrue(vectorStore.search(VectorSearchRequest.builder()
+                .dataset("kb_empty").vector(Arrays.asList(1f, 1f)).topK(10).build()).isEmpty());
+        Assert.assertTrue(lexicalStore.chunksById.isEmpty());
+        Assert.assertTrue(chunkStore.listByDocument("kb_empty", "doc-empty").isEmpty());
+        Assert.assertNull(mediaStore.load("img-old"));
+    }
+
+    @Test
+    public void previewChunksShouldSkipVlmAndMediaStoreWritesAndBuilderAddShouldKeepDefaults() throws Exception {
+        final AtomicInteger vlmCalls = new AtomicInteger(0);
+        IChatService trackingVlm = new IChatService() {
+            @Override
+            public ChatCompletionResponse chatCompletion(String baseUrl, String apiKey, ChatCompletion chatCompletion) {
+                vlmCalls.incrementAndGet();
+                return null;
+            }
+
+            @Override
+            public ChatCompletionResponse chatCompletion(ChatCompletion chatCompletion) {
+                vlmCalls.incrementAndGet();
+                return null;
+            }
+
+            @Override
+            public void chatCompletionStream(String baseUrl, String apiKey, ChatCompletion chatCompletion, SseListener listener) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public void chatCompletionStream(ChatCompletion chatCompletion, SseListener listener) {
+                throw new UnsupportedOperationException();
+            }
+        };
+
+        Path mediaDir = temporaryFolder.newFolder("preview-media-zero").toPath();
+        LocalFileMediaAssetStore mediaStore = new LocalFileMediaAssetStore(mediaDir);
+        VisionDescriptionDocumentProcessor visionProcessor = VisionDescriptionDocumentProcessor.builder()
+                .chatService(trackingVlm)
+                .model("qwen-vl-max")
+                .mediaAssetStore(mediaStore)
+                .build();
+
+        DocumentLoader customLoader = new DocumentLoader() {
+            @Override
+            public boolean supports(IngestionSource source) {
+                return source != null && "preview-visual.pdf".equals(source.getName());
+            }
+
+            @Override
+            public LoadedDocument load(IngestionSource source) {
+                return LoadedDocument.builder()
+                        .content("Line 1\r\n\r\n\r\nLine 2\n![](fig1.png)")
+                        .sourceName("preview-visual.pdf")
+                        .assets(Collections.singletonList(MediaAsset.builder()
+                                .assetId("preview-img-1").bytes(new byte[]{1, 2, 3}).originalRef("fig1.png").build()))
+                        .build();
+            }
+        };
+
+        IngestionPipeline pipeline = IngestionPipeline.builder()
+                .embeddingService(new RecordingEmbeddingService())
+                .vectorStore(new InMemoryVectorStore())
+                .mediaAssetStore(mediaStore)
+                .defaultEmbeddingModel("embed-v1")
+                .addDocumentLoader(customLoader)
+                .addDocumentProcessor(visionProcessor)
+                .addMetadataEnricher(new MetadataEnricher() {
+                    @Override
+                    public void enrich(RagDocument document, RagChunk chunk, Map<String, Object> metadata) {
+                        metadata.put("customEnriched", Boolean.TRUE);
+                    }
+                })
+                .build();
+
+        // 1. previewChunks MUST skip VLM and write nothing to mediaAssetStore
+        List<RagChunk> preview = pipeline.previewChunks(IngestionRequest.builder()
+                .dataset("kb_preview")
+                .document(RagDocument.builder().documentId("doc-prev").tenant("acme").build())
+                .source(IngestionSource.builder().name("preview-visual.pdf").build())
+                .build());
+        Assert.assertEquals(1, preview.size());
+        Assert.assertEquals("previewChunks must never invoke VLM", 0, vlmCalls.get());
+        Assert.assertNull("previewChunks must never write to mediaAssetStore", mediaStore.load("preview-img-1"));
+        Assert.assertEquals("Media dir must remain empty", 0, mediaDir.toFile().list().length);
+
+        // 2. Builder .addDocumentProcessor / .addMetadataEnricher / .addDocumentLoader MUST retain defaults
+        Assert.assertFalse("Default WhitespaceNormalizingDocumentProcessor must still run",
+                preview.get(0).getContent().contains("\r\n"));
+        Assert.assertEquals("DefaultMetadataEnricher must still populate tenant",
+                "acme", preview.get(0).getMetadata().get(RagMetadataKeys.TENANT));
+        Assert.assertEquals("Custom enricher must also run",
+                Boolean.TRUE, preview.get(0).getMetadata().get("customEnriched"));
+
+        // Plain inline text must still work via retained default TextDocumentLoader!
+        List<RagChunk> plainPreview = pipeline.previewChunks(IngestionRequest.builder()
+                .dataset("kb_preview")
+                .source(IngestionSource.text("Plain inline text handled by default TextDocumentLoader"))
+                .build());
+        Assert.assertEquals(1, plainPreview.size());
     }
 
     private static byte[] buildMinerUZip(String markdown, String contentList, String imgName, byte[] imgBytes) throws IOException {

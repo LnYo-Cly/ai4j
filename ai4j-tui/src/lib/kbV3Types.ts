@@ -1,5 +1,45 @@
 import type { KnowledgeDatasetView } from "../client/knowledgeClient.js"
 
+export type WikiModalPhase = "loading" | "browse" | "confirm_compile" | "compiling" | "mirroring" | "error"
+
+export interface WikiModalState {
+  dataset: KnowledgeDatasetView
+  phase: WikiModalPhase
+  index: WikiIndexResponse | null
+  selectedIdx: number // 0 = INDEX.md, 1..N = pages[selectedIdx - 1]
+  selectedPage: WikiPageDetail | null
+  pageLoading: boolean
+  estimate: WikiCompileEstimate | null
+  incremental: boolean
+  progress: WikiCompileProgressEvent | null
+  compileResult: WikiCompileResult | null
+  mirrorResult: WikiMirrorSyncResult | null
+  statusMsg: string | null
+  statusError: boolean
+}
+
+export interface ModelsModalOption {
+  id: string
+  kind: "provider" | "ollama" | "clear"
+  label: string
+  detail: string
+  badge: string
+  active: boolean
+  request: KnowledgeModelsApplyRequest
+}
+
+export interface ModelsModalState {
+  loading: boolean
+  applying: boolean
+  reindexing?: boolean
+  pendingReindexDatasetIds?: string[]
+  discovered: KnowledgeModelsDiscoverResponse | null
+  options: ModelsModalOption[]
+  selectedIdx: number
+  statusMsg: string | null
+  statusError: boolean
+}
+
 export type WikiStrategy = "DIRECT_CONTEXT" | "WIKI_INDEX" | "HYBRID_OR_BM25"
 export type WikiCompilePhase = "PLANNING" | "SYNTHESIZING" | "WRITING" | "DONE" | "CANCELLED" | "FAILED"
 

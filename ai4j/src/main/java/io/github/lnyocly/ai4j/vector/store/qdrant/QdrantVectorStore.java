@@ -27,16 +27,25 @@ import okhttp3.Response;
 import okhttp3.ResponseBody;
 
 import java.io.IOException;
+import java.math.BigInteger;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
+import java.util.regex.Pattern;
 
 public class QdrantVectorStore implements VectorStore {
 
     private static final MediaType JSON_MEDIA_TYPE = MediaType.get(Constants.APPLICATION_JSON);
+    static final String ORIGINAL_ID_KEY = "_ai4j_original_id";
+    private static final Pattern UUID_PATTERN = Pattern.compile(
+            "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$");
+    private static final Pattern UNSIGNED_DIGITS = Pattern.compile("^(0|[1-9][0-9]*)$");
+    private static final BigInteger MAX_UNSIGNED_LONG = new BigInteger("18446744073709551615");
     private static final TypeReference<LinkedHashMap<String, Object>> MAP_TYPE =
             new TypeReference<LinkedHashMap<String, Object>>() {
             };
@@ -76,10 +85,11 @@ public class QdrantVectorStore implements VectorStore {
                 index++;
                 continue;
             }
+            String rawId = resolveId(record.getId(), index);
             ObjectNode point = JsonCodec.createObjectNode();
-            point.put("id", resolveId(record.getId(), index));
+            boolean mapped = putPointId(point, rawId);
             point.set("vector", namedVector(record.getVector()));
-            point.set("payload", payload(record));
+            point.set("payload", payload(record, mapped ? rawId : null));
             points.add(point);
             index++;
         }
@@ -89,7 +99,7 @@ public class QdrantVectorStore implements VectorStore {
 
         ObjectNode body = JsonCodec.createObjectNode();
         body.set("points", points);
-        executePost(url(config.getUpsert(), dataset), body);
+        executePut(url(config.getUpsert(), dataset), body);
         return points.size();
     }
 
@@ -112,7 +122,13 @@ public class QdrantVectorStore implements VectorStore {
         ObjectNode body = JsonCodec.createObjectNode();
         body.set("query", JsonCodec.valueToTree(request.getVector()));
         body.put("limit", fetchTopK);
-        body.put("with_payload", needPostFilter || includeMetadata);
+        if (needPostFilter || includeMetadata) {
+            body.put("with_payload", true);
+        } else {
+            ArrayNode minimalPayload = JsonCodec.createArrayNode();
+            minimalPayload.add(ORIGINAL_ID_KEY);
+            body.set("with_payload", minimalPayload);
+        }
         body.put("with_vector", request.getIncludeVector() == null ? Boolean.FALSE : request.getIncludeVector());
         if (trimToNull(config.getVectorName()) != null) {
             body.put("using", trimToNull(config.getVectorName()));
@@ -136,13 +152,17 @@ public class QdrantVectorStore implements VectorStore {
                 continue;
             }
             Map<String, Object> metadata = payloadMap(point.get("payload"));
+            String originalId = stringValue(metadata.remove(ORIGINAL_ID_KEY));
             if (needPostFilter && !FilterEvaluator.matches(metadata, combinedFilter)) {
                 continue;
             }
             JsonNode idNode = point.get("id");
             JsonNode scoreNode = point.get("score");
+            String resolvedId = originalId != null
+                    ? originalId
+                    : (idNode == null || idNode.isNull() ? null : stringValue(idNode.isValueNode() ? idNode.asText() : idNode.toString()));
             results.add(VectorSearchResult.builder()
-                    .id(idNode == null || idNode.isNull() ? null : stringValue(idNode.isValueNode() ? idNode.asText() : idNode.toString()))
+                    .id(resolvedId)
                     .score(scoreNode == null || scoreNode.isNull() ? null : Float.valueOf(scoreNode.floatValue()))
                     .content(stringValue(metadata.get(Constants.METADATA_KEY)))
                     .vector(Boolean.TRUE.equals(request.getIncludeVector()) ? vectorValue(point.get("vector")) : null)
@@ -185,7 +205,17 @@ public class QdrantVectorStore implements VectorStore {
         FilterEvaluator.requireFlatDeleteSupported("QdrantVectorStore", request);
         ObjectNode body = JsonCodec.createObjectNode();
         if (request.getIds() != null && !request.getIds().isEmpty()) {
-            body.set("points", JsonCodec.valueToTree(request.getIds()));
+            ArrayNode pointIds = JsonCodec.createArrayNode();
+            for (String id : request.getIds()) {
+                String trimmed = trimToNull(id);
+                if (trimmed != null) {
+                    pointIds.add(toPointIdNode(trimmed));
+                }
+            }
+            if (pointIds.isEmpty()) {
+                return false;
+            }
+            body.set("points", pointIds);
         } else {
             Map<String, Object> pushdownFilter = FilterEvaluator.mergePushdownFilters(request.getFilterExpression(), request.getFilter());
             ObjectNode filter = toFilter(pushdownFilter);
@@ -212,7 +242,7 @@ public class QdrantVectorStore implements VectorStore {
                 .build();
     }
 
-    private ObjectNode payload(VectorRecord record) {
+    private ObjectNode payload(VectorRecord record, String originalIdToStore) {
         ObjectNode payload = JsonCodec.createObjectNode();
         if (record.getMetadata() != null) {
             for (Map.Entry<String, Object> entry : record.getMetadata().entrySet()) {
@@ -225,7 +255,47 @@ public class QdrantVectorStore implements VectorStore {
         if (content != null && !payload.has(Constants.METADATA_KEY)) {
             payload.put(Constants.METADATA_KEY, content);
         }
+        if (originalIdToStore != null) {
+            payload.put(ORIGINAL_ID_KEY, originalIdToStore);
+        }
         return payload;
+    }
+
+    static String toDeterministicUuid(String rawId) {
+        return UUID.nameUUIDFromBytes(rawId.getBytes(StandardCharsets.UTF_8)).toString();
+    }
+
+    private boolean putPointId(ObjectNode point, String rawId) {
+        BigInteger unsigned = parseUnsignedLong(rawId);
+        if (unsigned != null) {
+            point.set("id", JsonCodec.valueToTree(unsigned));
+            return false;
+        }
+        if (UUID_PATTERN.matcher(rawId).matches()) {
+            point.put("id", rawId);
+            return false;
+        }
+        point.put("id", toDeterministicUuid(rawId));
+        return true;
+    }
+
+    private JsonNode toPointIdNode(String rawId) {
+        BigInteger unsigned = parseUnsignedLong(rawId);
+        if (unsigned != null) {
+            return JsonCodec.valueToTree(unsigned);
+        }
+        if (UUID_PATTERN.matcher(rawId).matches()) {
+            return JsonCodec.valueToTree(rawId);
+        }
+        return JsonCodec.valueToTree(toDeterministicUuid(rawId));
+    }
+
+    private BigInteger parseUnsignedLong(String rawId) {
+        if (rawId == null || !UNSIGNED_DIGITS.matcher(rawId).matches()) {
+            return null;
+        }
+        BigInteger value = new BigInteger(rawId);
+        return value.compareTo(MAX_UNSIGNED_LONG) <= 0 ? value : null;
     }
 
     private JsonNode namedVector(List<Float> vector) {
@@ -270,10 +340,19 @@ public class QdrantVectorStore implements VectorStore {
         return result;
     }
 
+    private ObjectNode executePut(String url, ObjectNode payload) throws Exception {
+        return executeRequest("PUT", url, payload);
+    }
+
     private ObjectNode executePost(String url, ObjectNode payload) throws Exception {
+        return executeRequest("POST", url, payload);
+    }
+
+    private ObjectNode executeRequest(String method, String url, ObjectNode payload) throws Exception {
+        RequestBody requestBody = RequestBody.create(JsonCodec.toJson(payload), JSON_MEDIA_TYPE);
         Request.Builder builder = new Request.Builder()
                 .url(url)
-                .post(RequestBody.create(JsonCodec.toJson(payload), JSON_MEDIA_TYPE))
+                .method(method, requestBody)
                 .header("accept", Constants.APPLICATION_JSON)
                 .header("content-type", Constants.APPLICATION_JSON);
         if (trimToNull(config.getApiKey()) != null) {
@@ -281,11 +360,13 @@ public class QdrantVectorStore implements VectorStore {
         }
 
         try (Response response = okHttpClient.newCall(builder.build()).execute()) {
-            if (!response.isSuccessful()) {
-                throw new IOException("Qdrant request failed: " + response.message());
-            }
             ResponseBody responseBody = response.body();
-            String body = responseBody == null ? "{}" : responseBody.string();
+            String body = responseBody == null ? "" : responseBody.string();
+            if (!response.isSuccessful()) {
+                String detail = body.trim().isEmpty() ? "" : (": " + body.trim());
+                throw new IOException("Qdrant request failed (HTTP " + response.code()
+                        + " " + response.message() + ")" + detail);
+            }
             if (body.trim().isEmpty()) {
                 return JsonCodec.createObjectNode();
             }
@@ -316,7 +397,7 @@ public class QdrantVectorStore implements VectorStore {
 
     private Map<String, Object> payloadMap(JsonNode payload) {
         if (payload == null || !payload.isObject() || payload.size() == 0) {
-            return Collections.emptyMap();
+            return new LinkedHashMap<String, Object>();
         }
         return JsonCodec.mapper().convertValue(payload, MAP_TYPE);
     }

@@ -39,10 +39,13 @@ public class AiHarnessWebAutoConfiguration {
 
     @Bean
     @ConditionalOnMissingBean(HarnessCenterSseHub.class)
-    public HarnessCenterSseHub harnessCenterSseHub(ObjectProvider<AiHarnessProperties> propertiesProvider) {
+    public HarnessCenterSseHub harnessCenterSseHub(
+            ObjectProvider<AiHarnessProperties> propertiesProvider,
+            ObjectProvider<HarnessSseFanoutBridge> fanoutBridgeProvider) {
         AiHarnessProperties props = propertiesProvider == null ? null : propertiesProvider.getIfAvailable();
         long timeout = (props == null || props.getWeb() == null) ? 0L : props.getWeb().getSseTimeoutMillis();
-        return new HarnessCenterSseHub(timeout);
+        HarnessSseFanoutBridge bridge = fanoutBridgeProvider == null ? null : fanoutBridgeProvider.getIfAvailable();
+        return new HarnessCenterSseHub(timeout, bridge);
     }
 
     @Bean

@@ -481,7 +481,8 @@ jobs:
           if [[ "$PRERELEASE" == "true" ]]; then
             IS_NEWEST="false"
           else
-            EXISTING_TAGS="$(gh release list -R "$GITHUB_REPOSITORY" -L 100 --exclude-drafts --exclude-pre-releases --json tagName -q '.[].tagName' || true)"
+            git fetch --tags --force origin || true
+            EXISTING_TAGS="$(git tag --list 'studio-v*')"
             IS_NEWEST="$(printf '%s\n' "$EXISTING_TAGS" | python3 scripts/release/detect-release.py is-newest --prefix studio-v --tag "$TAG" --existing-tags -)"
           fi
           gh release edit "$TAG" -R "$GITHUB_REPOSITORY" \

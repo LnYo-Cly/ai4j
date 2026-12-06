@@ -153,11 +153,29 @@ export function createDemoKnowledgeClient(): KnowledgeApiClient {
       ds.dirtyCount = 0
       return { datasetId, indexedCount: count, deletedCount: 0, unchangedCount: ds.documentCount, skippedCount: 0 }
     },
-    reindexDataset: async (datasetId): Promise<ReindexKnowledgeResult> => ({
-      datasetId,
-      documentCount: 0,
-      chunkCount: 0,
-    }),
+    reindexDataset: async (datasetId, onProgress): Promise<ReindexKnowledgeResult> => {
+      const ds = datasets.find((d) => d.id === datasetId)
+      if (!ds) throw new Error(`Dataset not found: ${datasetId}`)
+      if (isDatasetReadOnly(ds)) throw new Error(`Dataset is read-only: ${datasetId}`)
+      const total = Math.max(1, ds.documentCount)
+      onProgress?.({
+        datasetId,
+        operation: "reindex",
+        stage: "reindexing",
+        current: total,
+        total,
+        message: "Shadow rebuild complete",
+      })
+      ds.reindexRequired = false
+      ds.vectorCount = Math.max(ds.vectorCount, ds.chunkCount)
+      return {
+        datasetId,
+        documentCount: ds.documentCount,
+        chunkCount: ds.chunkCount,
+        hasVectors: ds.vectorCount > 0,
+        reindexRequired: false,
+      }
+    },
     search: async (req: KnowledgeSearchRequest): Promise<KnowledgeSearchResponse> => ({
       query: req.query,
       searchedDatasetIds: req.datasetIds ?? datasets.map((d) => d.id),

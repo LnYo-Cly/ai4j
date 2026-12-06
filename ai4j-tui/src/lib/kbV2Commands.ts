@@ -14,7 +14,7 @@ import {
 export type McpCopyTarget = "http" | "stdio" | "claude" | "codex" | "cursor"
 
 export type ParsedKbV2Command =
-  | { kind: "tune"; datasetRef?: string; mode: TuneMode; useLlmJudge: boolean; generateQa: boolean }
+  | { kind: "tune"; datasetRef?: string; mode: TuneMode; useLlmJudge: boolean; generateQa: boolean; yes?: boolean }
   | { kind: "distill"; lastNTurns?: number; datasetRef?: string }
   | { kind: "mcp"; copyTarget?: McpCopyTarget }
   | { kind: "error"; message: string }
@@ -31,6 +31,7 @@ export interface KbV2CommandPayload {
     mode: TuneMode
     useLlmJudge: boolean
     generateQa: boolean
+    yes?: boolean
   }
   openDistill?: {
     dataset: KnowledgeDatasetView
@@ -78,6 +79,7 @@ export function parseKbV2Subcommand(sub: string, args: string[]): ParsedKbV2Comm
     let mode: TuneMode = "FAST_RETRIEVAL"
     let useLlmJudge = false
     let generateQa = false
+    let yes = false
 
     for (let i = 0; i < args.length; i++) {
       const tok = args[i]
@@ -89,6 +91,8 @@ export function parseKbV2Subcommand(sub: string, args: string[]): ParsedKbV2Comm
         useLlmJudge = true
       } else if (tok === "--generate-qa" || tok === "--gen-qa") {
         generateQa = true
+      } else if (tok === "--yes" || tok === "-y") {
+        yes = true
       } else if (tok === "--dataset" || tok === "-d") {
         const val = args[++i]
         if (!val) return { kind: "error", message: "Missing value for --dataset" }
@@ -100,7 +104,7 @@ export function parseKbV2Subcommand(sub: string, args: string[]): ParsedKbV2Comm
       } else if (tok.startsWith("-")) {
         return {
           kind: "error",
-          message: `Unknown option for /kb tune: ${tok}. Usage: /kb tune [dataset] [--deep] [--judge] [--generate-qa]`,
+          message: `Unknown option for /kb tune: ${tok}. Usage: /kb tune [dataset] [--deep] [--judge] [--generate-qa] [--yes]`,
         }
       } else if (!datasetRef) {
         datasetRef = tok
@@ -108,7 +112,9 @@ export function parseKbV2Subcommand(sub: string, args: string[]): ParsedKbV2Comm
         datasetRef = `${datasetRef} ${tok}`
       }
     }
-    return { kind: "tune", datasetRef, mode, useLlmJudge, generateQa }
+    return yes
+      ? { kind: "tune", datasetRef, mode, useLlmJudge, generateQa, yes: true }
+      : { kind: "tune", datasetRef, mode, useLlmJudge, generateQa }
   }
 
   if (sub === "distill") {
@@ -359,6 +365,7 @@ export async function executeKbV2Command(
           mode: parsed.mode,
           useLlmJudge: parsed.useLlmJudge,
           generateQa: parsed.generateQa,
+          ...(parsed.yes ? { yes: true } : {}),
         },
       },
     }

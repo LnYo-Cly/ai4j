@@ -1,3 +1,9 @@
+import {
+  buildWorkspaceHeaders,
+  extractHttpError,
+  loopbackFetch,
+  parseJsonResponse,
+} from "../client/httpClientUtils.js"
 import type { KnowledgeApiClient, KnowledgeHttpConnection } from "../client/knowledgeClient.js"
 import { createDemoKnowledgeV2Client, type DemoKnowledgeV2Options } from "./kbV2DemoClient.js"
 import {
@@ -30,24 +36,6 @@ export interface HttpKnowledgeV2ClientOptions {
   fetchImpl?: typeof fetch
 }
 
-function loopbackFetch(
-  fetchImpl: typeof fetch,
-  url: string,
-  init: RequestInit = {},
-): Promise<Response> {
-  return fetchImpl(url, {
-    ...init,
-    proxy: undefined,
-  } as RequestInit)
-}
-
-function isIso88591(value: string): boolean {
-  for (let i = 0; i < value.length; i++) {
-    if (value.charCodeAt(i) > 0xff) return false
-  }
-  return true
-}
-
 export async function consumeAutoTuneSseStream(
   res: Response,
   onProgress?: (ev: AutoTuneProgressEvent) => void,
@@ -55,11 +43,7 @@ export async function consumeAutoTuneSseStream(
 ): Promise<AutoTuneReport> {
   const ct = (res.headers.get("content-type") ?? "").toLowerCase()
   if (!ct.includes("text/event-stream") || !res.body) {
-    const text = await res.text()
-    const parsed = text ? (JSON.parse(text) as Record<string, unknown>) : {}
-    if (!res.ok) {
-      throw new Error(typeof parsed.error === "string" ? parsed.error : `HTTP ${res.status}`)
-    }
+    const parsed = await parseJsonResponse<Record<string, unknown>>(res)
     return (parsed.result as AutoTuneReport | undefined) ?? (parsed as unknown as AutoTuneReport)
   }
 
@@ -158,18 +142,7 @@ export class HttpKnowledgeV2Client implements KnowledgeV2ApiClient {
     conn: KnowledgeHttpConnection,
     extra: Record<string, string> = {},
   ): Record<string, string> {
-    const headers: Record<string, string> = {
-      "X-AI4J-Workspace-Utf8": encodeURIComponent(conn.workspace),
-      ...extra,
-    }
-    if (isIso88591(conn.workspace)) {
-      headers["X-AI4J-Workspace"] = conn.workspace
-    }
-    if (conn.token) {
-      headers["Authorization"] = `Bearer ${conn.token}`
-      headers["X-AI4J-Token"] = conn.token
-    }
-    return headers
+    return buildWorkspaceHeaders(conn.workspace, conn.token, extra)
   }
 
   private async requestJson<T>(
@@ -189,15 +162,7 @@ export class HttpKnowledgeV2Client implements KnowledgeV2ApiClient {
       headers: this.buildHeaders(conn, extra),
       body: bodyStr,
     })
-    const text = await res.text()
-    const parsed = text ? (JSON.parse(text) as Record<string, unknown>) : {}
-    if (!res.ok) {
-      const msg = typeof parsed.error === "string" ? parsed.error : `HTTP ${res.status}`
-      const err = new Error(msg) as Error & { status?: number }
-      err.status = res.status
-      throw err
-    }
-    return parsed as unknown as T
+    return parseJsonResponse<T>(res)
   }
 
   getEvalDataset(datasetId: string): Promise<EvalDatasetRecord> {
@@ -256,15 +221,7 @@ export class HttpKnowledgeV2Client implements KnowledgeV2ApiClient {
       throw err
     }
     if (!res.ok) {
-      const text = await res.text()
-      let msg = `HTTP ${res.status}`
-      try {
-        const parsed = JSON.parse(text) as { error?: string }
-        if (parsed.error) msg = parsed.error
-      } catch {
-        // ignore parse failures
-      }
-      throw new Error(msg)
+      throw await extractHttpError(res)
     }
     return consumeAutoTuneSseStream(res, opts.onProgress, opts.signal)
   }

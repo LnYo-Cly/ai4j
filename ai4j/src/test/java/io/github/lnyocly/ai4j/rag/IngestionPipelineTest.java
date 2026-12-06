@@ -272,6 +272,47 @@ public class IngestionPipelineTest {
     }
 
     @Test
+    public void shouldLoadPlainTextFilesWithoutTikaDependency() throws Exception {
+        File mdFile = File.createTempFile("ai4j-plain-", ".md");
+        File txtFile = File.createTempFile("ai4j-plain-", ".txt");
+        File pdfFile = File.createTempFile("ai4j-rich-", ".pdf");
+        try {
+            java.nio.file.Files.write(mdFile.toPath(),
+                    ("\uFEFF# Knowledge Guide\nUTF-8 中文内容").getBytes(StandardCharsets.UTF_8));
+            java.nio.file.Files.write(txtFile.toPath(),
+                    ("plain text body").getBytes(StandardCharsets.UTF_8));
+
+            TextDocumentLoader loader = new TextDocumentLoader();
+            Assert.assertTrue(loader.supports(IngestionSource.file(mdFile)));
+            Assert.assertTrue(loader.supports(IngestionSource.file(txtFile)));
+            Assert.assertFalse("Binary PDF must not be claimed by TextDocumentLoader",
+                    loader.supports(IngestionSource.file(pdfFile)));
+
+            LoadedDocument loadedMd = loader.load(IngestionSource.file(mdFile));
+            Assert.assertEquals("# Knowledge Guide\nUTF-8 中文内容", loadedMd.getContent());
+            Assert.assertEquals("text/markdown", loadedMd.getMimeType());
+            Assert.assertEquals("text/markdown", loadedMd.getMetadata().get("mimeType"));
+            Assert.assertEquals(mdFile.getName(), loadedMd.getSourceName());
+
+            // End-to-end default IngestionPipeline must ingest .md/.txt directly via TextDocumentLoader even without Tika
+            CapturingVectorStore vectorStore = new CapturingVectorStore();
+            IngestionPipeline pipeline = new IngestionPipeline(new FakeEmbeddingService(), vectorStore);
+            IngestionResult result = pipeline.ingest(IngestionRequest.builder()
+                    .dataset("kb_no_tika")
+                    .embeddingModel("text-embedding-3-small")
+                    .source(IngestionSource.file(mdFile))
+                    .upsert(Boolean.FALSE)
+                    .build());
+            Assert.assertFalse(result.getChunks().isEmpty());
+            Assert.assertTrue(result.getChunks().get(0).getContent().contains("UTF-8 中文内容"));
+        } finally {
+            mdFile.delete();
+            txtFile.delete();
+            pdfFile.delete();
+        }
+    }
+
+    @Test
     public void shouldSupportOcrFallbackProcessor() throws Exception {
         CapturingVectorStore vectorStore = new CapturingVectorStore();
         IngestionPipeline pipeline = new IngestionPipeline(

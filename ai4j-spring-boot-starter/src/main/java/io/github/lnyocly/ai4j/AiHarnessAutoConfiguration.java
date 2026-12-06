@@ -9,6 +9,7 @@ import io.github.lnyocly.ai4j.harness.HarnessColdArchiveService;
 import io.github.lnyocly.ai4j.harness.HarnessCommandGateway;
 import io.github.lnyocly.ai4j.harness.HarnessContract;
 import io.github.lnyocly.ai4j.harness.HarnessDistillationService;
+import io.github.lnyocly.ai4j.harness.HarnessEventRecord;
 import io.github.lnyocly.ai4j.harness.HarnessSqlDialect;
 import io.github.lnyocly.ai4j.harness.HarnessStore;
 import io.github.lnyocly.ai4j.harness.JdbcHarnessStore;
@@ -31,6 +32,7 @@ import io.github.lnyocly.ai4j.plugin.redis.JedisClientAdapter;
 import io.github.lnyocly.ai4j.plugin.redis.RedisClientAdapter;
 import io.github.lnyocly.ai4j.plugin.redis.RedisConfig;
 import io.github.lnyocly.ai4j.plugin.redis.RedisHarnessLeaseNotifier;
+import io.github.lnyocly.ai4j.plugin.redis.RedisHarnessSseFanout;
 import io.github.lnyocly.ai4j.plugin.redis.RedisWakeablePollCoordinator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -45,7 +47,10 @@ import org.springframework.context.annotation.Configuration;
 
 import javax.sql.DataSource;
 import java.nio.file.Paths;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.function.BiConsumer;
 
 /**
  * Boot 2/3/4-compatible auto-configuration for {@code ai4j-harness} supporting both
@@ -394,6 +399,52 @@ public class AiHarnessAutoConfiguration {
                         log.warn("Redis wake publish failed for tenant '{}' (DB remains authoritative): {}",
                                 tenantId, ex.getMessage());
                     }
+                }
+            };
+        }
+
+        @Bean(destroyMethod = "close")
+        @ConditionalOnMissingBean(RedisHarnessSseFanout.class)
+        @ConditionalOnProperty(prefix = "ai4j.harness.redis", name = "sse-fanout-enabled",
+                havingValue = "true", matchIfMissing = true)
+        public RedisHarnessSseFanout redisHarnessSseFanout(RedisClientAdapter clientAdapter,
+                                                           AiHarnessProperties properties) {
+            AiHarnessProperties.Redis cfg = properties == null || properties.getRedis() == null
+                    ? new AiHarnessProperties.Redis() : properties.getRedis();
+            return new RedisHarnessSseFanout(
+                    clientAdapter,
+                    trimOrDefault(cfg.getSseKeyPrefix(), RedisHarnessSseFanout.DEFAULT_KEY_PREFIX));
+        }
+
+        @Bean
+        @ConditionalOnMissingBean(HarnessSseFanoutBridge.class)
+        @ConditionalOnProperty(prefix = "ai4j.harness.redis", name = "sse-fanout-enabled",
+                havingValue = "true", matchIfMissing = true)
+        public HarnessSseFanoutBridge harnessSseFanoutBridge(final RedisHarnessSseFanout fanout) {
+            return new HarnessSseFanoutBridge() {
+                @Override
+                public String getReplicaId() {
+                    return fanout.getReplicaId();
+                }
+
+                @Override
+                public String getMode() {
+                    return fanout.getMode();
+                }
+
+                @Override
+                public void publish(String tenantId, List<HarnessEventRecord> events) {
+                    fanout.publish(tenantId, events);
+                }
+
+                @Override
+                public AutoCloseable subscribe(BiConsumer<String, List<HarnessEventRecord>> remoteEventConsumer) {
+                    return fanout.subscribe(remoteEventConsumer);
+                }
+
+                @Override
+                public Map<String, Object> statusSnapshot() {
+                    return fanout.statusSnapshot();
                 }
             };
         }

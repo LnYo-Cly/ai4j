@@ -21,5 +21,13 @@ public interface VectorStore {
         return false;
     }
 
+    /**
+     * Optional hint returning the fixed or active vector dimension for {@code dataset},
+     * or {@code null} when the backing store is dimension-agnostic or not yet initialized.
+     */
+    default Integer vectorDimension(String dataset) {
+        return null;
+    }
+
     VectorStoreCapabilities capabilities();
 }

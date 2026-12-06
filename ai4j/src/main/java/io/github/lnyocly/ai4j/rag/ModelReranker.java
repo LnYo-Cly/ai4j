@@ -8,6 +8,7 @@ import io.github.lnyocly.ai4j.service.IRerankService;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -23,13 +24,14 @@ public class ModelReranker implements Reranker {
     private final boolean returnDocuments;
     private final boolean appendRemainingHits;
     private final boolean multimodalEnabled;
+    private final boolean structuredDocuments;
 
     public ModelReranker(IRerankService rerankService, String model) {
-        this(rerankService, model, null, null, false, true, false);
+        this(rerankService, model, null, null, false, true, false, false);
     }
 
     public ModelReranker(IRerankService rerankService, String model, boolean multimodalEnabled) {
-        this(rerankService, model, null, null, false, true, multimodalEnabled);
+        this(rerankService, model, null, null, false, true, multimodalEnabled, false);
     }
 
     public ModelReranker(IRerankService rerankService,
@@ -38,7 +40,7 @@ public class ModelReranker implements Reranker {
                          String instruction,
                          boolean returnDocuments,
                          boolean appendRemainingHits) {
-        this(rerankService, model, topN, instruction, returnDocuments, appendRemainingHits, false);
+        this(rerankService, model, topN, instruction, returnDocuments, appendRemainingHits, false, false);
     }
 
     public ModelReranker(IRerankService rerankService,
@@ -48,6 +50,17 @@ public class ModelReranker implements Reranker {
                          boolean returnDocuments,
                          boolean appendRemainingHits,
                          boolean multimodalEnabled) {
+        this(rerankService, model, topN, instruction, returnDocuments, appendRemainingHits, multimodalEnabled, false);
+    }
+
+    public ModelReranker(IRerankService rerankService,
+                         String model,
+                         Integer topN,
+                         String instruction,
+                         boolean returnDocuments,
+                         boolean appendRemainingHits,
+                         boolean multimodalEnabled,
+                         boolean structuredDocuments) {
         if (rerankService == null) {
             throw new IllegalArgumentException("rerankService is required");
         }
@@ -61,10 +74,15 @@ public class ModelReranker implements Reranker {
         this.returnDocuments = returnDocuments;
         this.appendRemainingHits = appendRemainingHits;
         this.multimodalEnabled = multimodalEnabled;
+        this.structuredDocuments = structuredDocuments;
     }
 
     public boolean isMultimodalEnabled() {
         return multimodalEnabled;
+    }
+
+    public boolean isStructuredDocuments() {
+        return structuredDocuments;
     }
 
     @Override
@@ -103,11 +121,13 @@ public class ModelReranker implements Reranker {
                 hasDocImages = true;
             }
             RerankDocument.RerankDocumentBuilder builder = RerankDocument.builder()
-                    .id(RagHitSupport.stableKey(hit))
                     .text(hit.getContent())
-                    .content(hit.getContent())
-                    .title(hit.getSectionTitle())
-                    .metadata(hit.getMetadata());
+                    .content(hit.getContent());
+            if (structuredDocuments || docImageUrl != null) {
+                builder.id(RagHitSupport.stableKey(hit))
+                        .title(hit.getSectionTitle())
+                        .metadata(hit.getMetadata());
+            }
             if (docImageUrl != null) {
                 builder.image(docImageUrl);
             }
@@ -157,10 +177,26 @@ public class ModelReranker implements Reranker {
             byIndex.put(Integer.valueOf(i), sourceHits.get(i));
         }
 
+        List<RerankResult> orderedResults = new ArrayList<RerankResult>(results);
+        Collections.sort(orderedResults, new Comparator<RerankResult>() {
+            @Override
+            public int compare(RerankResult left, RerankResult right) {
+                float l = left == null || left.getRelevanceScore() == null ? Float.NEGATIVE_INFINITY : left.getRelevanceScore().floatValue();
+                float r = right == null || right.getRelevanceScore() == null ? Float.NEGATIVE_INFINITY : right.getRelevanceScore().floatValue();
+                return Float.compare(r, l);
+            }
+        });
+
         List<RagHit> reranked = new ArrayList<RagHit>();
         Set<Integer> consumed = new LinkedHashSet<Integer>();
-        for (RerankResult result : results) {
+        for (RerankResult result : orderedResults) {
+            if (reranked.size() >= rerankTopN) {
+                break;
+            }
             if (result == null || result.getIndex() == null) {
+                continue;
+            }
+            if (consumed.contains(result.getIndex())) {
                 continue;
             }
             RagHit hit = byIndex.get(result.getIndex());
@@ -207,13 +243,15 @@ public class ModelReranker implements Reranker {
             if (hit == null) {
                 continue;
             }
-            documents.add(RerankDocument.builder()
-                    .id(RagHitSupport.stableKey(hit))
+            RerankDocument.RerankDocumentBuilder builder = RerankDocument.builder()
                     .text(hit.getContent())
-                    .content(hit.getContent())
-                    .title(hit.getSectionTitle())
-                    .metadata(hit.getMetadata())
-                    .build());
+                    .content(hit.getContent());
+            if (structuredDocuments) {
+                builder.id(RagHitSupport.stableKey(hit))
+                        .title(hit.getSectionTitle())
+                        .metadata(hit.getMetadata());
+            }
+            documents.add(builder.build());
         }
         return documents;
     }
