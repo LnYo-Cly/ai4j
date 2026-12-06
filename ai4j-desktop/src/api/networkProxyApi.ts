@@ -88,11 +88,26 @@ export async function fetchNetworkProxyStatus(
   baseUrl: string,
   authToken?: string,
 ): Promise<NetworkProxyStatusSnapshot> {
+  const root = baseUrl.replace(/\/+$/, "")
   const headers: Record<string, string> = {}
   if (authToken) headers.Authorization = `Bearer ${authToken}`
-  const res = await fetch(`${baseUrl}/network/proxy/status`, { headers })
+  const res = await fetch(`${root}/network/proxy/status`, { headers, cache: "no-store" })
   if (!res.ok) throw new Error(`HTTP ${res.status}`)
-  return (await res.json()) as NetworkProxyStatusSnapshot
+  const text = await res.text()
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch {
+    throw new Error("Invalid proxy status response (expected JSON)")
+  }
+  if (
+    !parsed ||
+    typeof parsed !== "object" ||
+    (!("detectedSource" in parsed) && !("systemProxyActive" in parsed) && !("detectedSystemProxy" in parsed))
+  ) {
+    throw new Error("Unexpected proxy status payload")
+  }
+  return parsed as NetworkProxyStatusSnapshot
 }
 
 export async function testNetworkProxy(
@@ -100,9 +115,10 @@ export async function testNetworkProxy(
   payload: { mode?: string; proxyUrl?: string; targetUrl?: string },
   authToken?: string,
 ): Promise<NetworkProxyTestResult> {
+  const root = baseUrl.replace(/\/+$/, "")
   const headers: Record<string, string> = { "Content-Type": "application/json" }
   if (authToken) headers.Authorization = `Bearer ${authToken}`
-  const res = await fetch(`${baseUrl}/network/proxy/test`, {
+  const res = await fetch(`${root}/network/proxy/test`, {
     method: "POST",
     headers,
     body: JSON.stringify(payload),

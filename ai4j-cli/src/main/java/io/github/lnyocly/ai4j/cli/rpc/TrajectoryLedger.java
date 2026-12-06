@@ -55,6 +55,7 @@ final class TrajectoryLedger {
         int skillsTokens;
         int memoryFilesTokens;
         List<Map<String, Object>> memoryFiles = Collections.emptyList();
+        int messagesTokens = -1;
         boolean autoCompactEnabled = true;
         int autoCompactThresholdPercent = 85;
     }
@@ -83,7 +84,10 @@ final class TrajectoryLedger {
     private String lastMemoryExcerpt = "";
     private String lastHarnessWarmup = "";
     private long totalOutputChars = 0L;
+    private long pendingTurnOutputChars = 0L;
     private long totalGenerationMs = 0L;
+    private long totalStreamGenerationMs = 0L;
+    private long pendingTurnUnbilledGenMs = 0L;
     private long totalModelDurationMs = 0L;
     private long totalToolDurationMs = 0L;
     private long totalPrepMs = 0L;
@@ -94,6 +98,7 @@ final class TrajectoryLedger {
     private int ttftSampleCount = 0;
     private long liveStreamOutputChars = 0L;
     private long liveStreamElapsedMs = 0L;
+    private long liveStreamModelElapsedMs = 0L;
     private long realInputTokens = 0L;
     private long realOutputTokens = 0L;
     private long realTotalTokens = 0L;
@@ -221,46 +226,54 @@ final class TrajectoryLedger {
 
     void reset() {
         synchronized (lock) {
-            entries.clear();
-            toolEntriesByCallId.clear();
-            seqGen.set(0);
-            turnCounter = 0;
-            stepCounter = 0;
-            requestCounter = 0;
-            lastModelVisibleMs = 0L;
-            lastMode = null;
-            lastBaseMode = null;
-            lastPlanActive = false;
-            lastPluginTools = new LinkedHashSet<String>();
-            lastSkillNames = new LinkedHashSet<String>();
-            lastMcpServerStates = new LinkedHashMap<String, String>();
-            lastMemoryExcerpt = "";
-            lastHarnessWarmup = "";
-            totalOutputChars = 0L;
-            totalGenerationMs = 0L;
-            totalModelDurationMs = 0L;
-            totalToolDurationMs = 0L;
-            totalPrepMs = 0L;
-            lastPrepMs = 0L;
-            prepSampleCount = 0;
-            totalApprovalWaitMs = 0L;
-            totalTtftMs = 0L;
-            ttftSampleCount = 0;
-            liveStreamOutputChars = 0L;
-            liveStreamElapsedMs = 0L;
-            realInputTokens = 0L;
-            realOutputTokens = 0L;
-            realTotalTokens = 0L;
-            realCacheReadTokens = 0L;
-            realCacheWriteTokens = 0L;
-            realReasoningTokens = 0L;
-            measuredSystemPromptTokens = -1;
-            measuredToolDefTokens = -1;
-            loadedSkillsTokens = 0;
-            totalToolCalls = 0;
-            totalSubcalls = 0;
-            totalErrors = 0;
+            resetStateLocked();
         }
+    }
+
+    private void resetStateLocked() {
+        entries.clear();
+        toolEntriesByCallId.clear();
+        seqGen.set(0);
+        turnCounter = 0;
+        stepCounter = 0;
+        requestCounter = 0;
+        lastModelVisibleMs = 0L;
+        lastMode = null;
+        lastBaseMode = null;
+        lastPlanActive = false;
+        lastPluginTools = new LinkedHashSet<String>();
+        lastSkillNames = new LinkedHashSet<String>();
+        lastMcpServerStates = new LinkedHashMap<String, String>();
+        lastMemoryExcerpt = "";
+        lastHarnessWarmup = "";
+        totalOutputChars = 0L;
+        pendingTurnOutputChars = 0L;
+        totalGenerationMs = 0L;
+        totalStreamGenerationMs = 0L;
+        pendingTurnUnbilledGenMs = 0L;
+        totalModelDurationMs = 0L;
+        totalToolDurationMs = 0L;
+        totalPrepMs = 0L;
+        lastPrepMs = 0L;
+        prepSampleCount = 0;
+        totalApprovalWaitMs = 0L;
+        totalTtftMs = 0L;
+        ttftSampleCount = 0;
+        liveStreamOutputChars = 0L;
+        liveStreamElapsedMs = 0L;
+        liveStreamModelElapsedMs = 0L;
+        realInputTokens = 0L;
+        realOutputTokens = 0L;
+        realTotalTokens = 0L;
+        realCacheReadTokens = 0L;
+        realCacheWriteTokens = 0L;
+        realReasoningTokens = 0L;
+        measuredSystemPromptTokens = -1;
+        measuredToolDefTokens = -1;
+        loadedSkillsTokens = 0;
+        totalToolCalls = 0;
+        totalSubcalls = 0;
+        totalErrors = 0;
     }
 
     Map<String, Object> recordUserInput(int turnNumber,
@@ -303,45 +316,7 @@ final class TrajectoryLedger {
 
     void replaySessionEvents(List<SessionEvent> events) {
         synchronized (lock) {
-            entries.clear();
-            toolEntriesByCallId.clear();
-            seqGen.set(0);
-            turnCounter = 0;
-            stepCounter = 0;
-            requestCounter = 0;
-            lastModelVisibleMs = 0L;
-            lastMode = null;
-            lastBaseMode = null;
-            lastPlanActive = false;
-            lastPluginTools = new LinkedHashSet<String>();
-            lastSkillNames = new LinkedHashSet<String>();
-            lastMcpServerStates = new LinkedHashMap<String, String>();
-            lastMemoryExcerpt = "";
-            lastHarnessWarmup = "";
-            totalOutputChars = 0L;
-            totalGenerationMs = 0L;
-            totalModelDurationMs = 0L;
-            totalToolDurationMs = 0L;
-            totalPrepMs = 0L;
-            lastPrepMs = 0L;
-            prepSampleCount = 0;
-            totalApprovalWaitMs = 0L;
-            totalTtftMs = 0L;
-            ttftSampleCount = 0;
-            liveStreamOutputChars = 0L;
-            liveStreamElapsedMs = 0L;
-            realInputTokens = 0L;
-            realOutputTokens = 0L;
-            realTotalTokens = 0L;
-            realCacheReadTokens = 0L;
-            realCacheWriteTokens = 0L;
-            realReasoningTokens = 0L;
-            measuredSystemPromptTokens = -1;
-            measuredToolDefTokens = -1;
-            loadedSkillsTokens = 0;
-            totalToolCalls = 0;
-            totalSubcalls = 0;
-            totalErrors = 0;
+            resetStateLocked();
             if (events == null || events.isEmpty()) {
                 return;
             }
@@ -1080,8 +1055,29 @@ final class TrajectoryLedger {
             created.add(entry);
         }
 
+        long stepChars = (hasStepText ? stepText.length() : 0L) + (hasThinking ? thinking.length() : 0L);
+        long stepGenMs = ttftMs >= 0L ? Math.max(0L, durationMs - ttftMs) : Math.max(0L, durationMs);
         synchronized (lock) {
             stepCounter = Math.max(stepCounter, stepNumber);
+            totalOutputChars += stepChars;
+            pendingTurnOutputChars += stepChars;
+            totalModelDurationMs += Math.max(0L, durationMs);
+            if (durationMs > 0L) {
+                long effGen = Math.max(1L, stepGenMs > 0L ? stepGenMs : durationMs);
+                totalGenerationMs += effGen;
+                if (stepChars > 0L) {
+                    totalStreamGenerationMs += effGen;
+                } else {
+                    pendingTurnUnbilledGenMs += effGen;
+                }
+            }
+            if (ttftMs >= 0L) {
+                totalTtftMs += ttftMs;
+                ttftSampleCount++;
+            }
+            liveStreamOutputChars = 0L;
+            liveStreamElapsedMs = 0L;
+            liveStreamModelElapsedMs = 0L;
             for (Map<String, Object> entry : created) {
                 appendEntryLocked(entry);
             }
@@ -1261,10 +1257,17 @@ final class TrajectoryLedger {
             created.add(entry);
         }
 
+        long stepChars = (output == null ? 0L : output.length()) + (thinking == null ? 0L : thinking.length());
         synchronized (lock) {
             stepCounter++;
-            totalOutputChars += (output == null ? 0 : output.length()) + (thinking == null ? 0 : thinking.length());
-            totalGenerationMs += Math.max(1L, genMs > 0L ? genMs : durationMs);
+            totalOutputChars += stepChars;
+            pendingTurnOutputChars = 0L;
+            pendingTurnUnbilledGenMs = 0L;
+            long effGen = durationMs > 0L ? Math.max(1L, genMs > 0L ? genMs : durationMs) : 0L;
+            totalGenerationMs += effGen;
+            if (stepChars > 0L && effGen > 0L) {
+                totalStreamGenerationMs += effGen;
+            }
             totalModelDurationMs += Math.max(0L, durationMs);
             if (ttftMs >= 0L) {
                 totalTtftMs += ttftMs;
@@ -1272,6 +1275,7 @@ final class TrajectoryLedger {
             }
             liveStreamOutputChars = 0L;
             liveStreamElapsedMs = 0L;
+            liveStreamModelElapsedMs = 0L;
             lastModelVisibleMs = System.currentTimeMillis();
             for (Map<String, Object> entry : created) {
                 appendEntryLocked(entry);
@@ -1528,12 +1532,19 @@ final class TrajectoryLedger {
     }
 
     void updateLiveStreamProgress(int deltaChars, long elapsedMs) {
+        updateLiveStreamProgress(deltaChars, elapsedMs, elapsedMs);
+    }
+
+    void updateLiveStreamProgress(int deltaChars, long genElapsedMs, long modelElapsedMs) {
         synchronized (lock) {
             if (deltaChars > 0) {
                 liveStreamOutputChars += deltaChars;
             }
-            if (elapsedMs > 0L) {
-                liveStreamElapsedMs = elapsedMs;
+            if (genElapsedMs > 0L) {
+                liveStreamElapsedMs = genElapsedMs;
+            }
+            if (modelElapsedMs > 0L) {
+                liveStreamModelElapsedMs = modelElapsedMs;
             }
         }
     }
@@ -1607,6 +1618,8 @@ final class TrajectoryLedger {
             }
             if (outputTokens != null && outputTokens.longValue() > 0L) {
                 realOutputTokens += outputTokens.longValue();
+                pendingTurnOutputChars = 0L;
+                pendingTurnUnbilledGenMs = 0L;
             }
             if (totalTokens != null && totalTokens.longValue() > 0L) {
                 realTotalTokens += totalTokens.longValue();
@@ -1687,12 +1700,24 @@ final class TrajectoryLedger {
                 systemCount++;
             }
         }
-        int effectiveContextTokens = Math.max(0, contextTokens);
-        int effectiveContextLimit = Math.max(1024, contextLimit);
+        PromptContextBreakdownMath.Result bd = PromptContextBreakdownMath.compute(
+                contextTokens,
+                contextLimit,
+                measuredSystemPromptTokens,
+                measuredToolDefTokens,
+                loadedSkillsTokens,
+                breakdownInput
+        );
+        int effectiveContextTokens = bd.effectiveContextTokens;
+        int effectiveContextLimit = bd.effectiveContextLimit;
         long estOutTokens = Math.max(0L, (totalOutputChars + liveStreamOutputChars) / 4L);
-        long effectiveOutTokens = realOutputTokens > 0L ? (realOutputTokens + liveStreamOutputChars / 4L) : estOutTokens;
-        long effectiveGenMs = totalGenerationMs + liveStreamElapsedMs;
-        int tokPerSec = effectiveGenMs > 0L
+        long pendingOutEst = (pendingTurnOutputChars + liveStreamOutputChars) / 4L;
+        long effectiveOutTokens = realOutputTokens > 0L ? (realOutputTokens + pendingOutEst) : estOutTokens;
+        long liveGenMs = liveStreamOutputChars > 0L ? liveStreamElapsedMs : 0L;
+        long effectiveGenMs = realOutputTokens > 0L
+                ? (Math.max(0L, totalGenerationMs - pendingTurnUnbilledGenMs) + liveGenMs)
+                : (totalStreamGenerationMs + liveGenMs);
+        int tokPerSec = (effectiveGenMs > 0L && effectiveOutTokens > 0L)
                 ? (int) Math.round((effectiveOutTokens * 1000.0) / Math.max(100L, effectiveGenMs))
                 : 0;
         int cacheHitPct;
@@ -1702,64 +1727,13 @@ final class TrajectoryLedger {
             cacheHitPct = turnCounter <= 1 ? 0 : Math.min(96, Math.max(60, 92 - Math.min(20, contextCount / 4)));
         }
         long reportedTotalTokens = realTotalTokens > 0L
-                ? (realTotalTokens + liveStreamOutputChars / 4L)
+                ? (realTotalTokens + pendingOutEst)
                 : Math.max(effectiveContextTokens, estOutTokens);
         long uncachedInput = Math.max(0L, realInputTokens - realCacheReadTokens);
         long avgTtftMs = ttftSampleCount > 0 ? Math.round((double) totalTtftMs / ttftSampleCount) : 0L;
         long avgPrepMs = prepSampleCount > 0 ? Math.round((double) totalPrepMs / prepSampleCount) : 0L;
 
-        int sysTokens = measuredSystemPromptTokens >= 0
-                ? measuredSystemPromptTokens
-                : (breakdownInput != null ? Math.max(0, breakdownInput.fallbackSystemPromptTokens) : 0);
-        int mcpToolsTokens = breakdownInput != null ? Math.max(0, breakdownInput.mcpToolsTokens) : 0;
-        int systemToolsTokens;
-        if (measuredToolDefTokens >= 0) {
-            systemToolsTokens = Math.max(0, measuredToolDefTokens - mcpToolsTokens);
-        } else if (breakdownInput != null) {
-            systemToolsTokens = Math.max(0, breakdownInput.fallbackSystemToolsTokens);
-        } else {
-            systemToolsTokens = 0;
-        }
-        int toolDefToks = systemToolsTokens + mcpToolsTokens;
-        int mcpDeferredTokens = breakdownInput != null ? Math.max(0, breakdownInput.mcpDeferredTokens) : 0;
-        int mcpToolCount = breakdownInput != null ? Math.max(0, breakdownInput.mcpToolCount) : 0;
-        List<Map<String, Object>> mcpServers = (breakdownInput != null && breakdownInput.mcpServers != null)
-                ? breakdownInput.mcpServers
-                : Collections.<Map<String, Object>>emptyList();
-        int skillsTokens = (breakdownInput != null ? Math.max(0, breakdownInput.skillsTokens) : 0) + loadedSkillsTokens;
-        int memoryFilesTokens = breakdownInput != null ? Math.max(0, breakdownInput.memoryFilesTokens) : 0;
-        List<Map<String, Object>> memoryFiles = (breakdownInput != null && breakdownInput.memoryFiles != null)
-                ? breakdownInput.memoryFiles
-                : Collections.<Map<String, Object>>emptyList();
-        int messagesTokens = Math.max(
-                0,
-                effectiveContextTokens - sysTokens - systemToolsTokens - mcpToolsTokens - skillsTokens - memoryFilesTokens
-        );
-        boolean autoCompactEnabled = breakdownInput == null || breakdownInput.autoCompactEnabled;
-        int autoCompactThresholdPercent = breakdownInput == null
-                ? 85
-                : Math.max(50, Math.min(95, breakdownInput.autoCompactThresholdPercent));
-        long compactTriggerTokens = Math.round(effectiveContextLimit * autoCompactThresholdPercent / 100.0);
-        int autoCompactBufferTokens = (int) Math.max(0L, effectiveContextLimit - compactTriggerTokens);
-        int freeSpaceTokens = (int) Math.max(0L, compactTriggerTokens - effectiveContextTokens);
-        int untilAutoCompactTokens = freeSpaceTokens;
-
-        Map<String, Object> contextBreakdown = new LinkedHashMap<String, Object>();
-        contextBreakdown.put("systemPromptTokens", Integer.valueOf(sysTokens));
-        contextBreakdown.put("systemToolsTokens", Integer.valueOf(systemToolsTokens));
-        contextBreakdown.put("mcpToolsTokens", Integer.valueOf(mcpToolsTokens));
-        contextBreakdown.put("mcpDeferredTokens", Integer.valueOf(mcpDeferredTokens));
-        contextBreakdown.put("mcpToolCount", Integer.valueOf(mcpToolCount));
-        contextBreakdown.put("mcpServers", mcpServers);
-        contextBreakdown.put("skillsTokens", Integer.valueOf(skillsTokens));
-        contextBreakdown.put("memoryFilesTokens", Integer.valueOf(memoryFilesTokens));
-        contextBreakdown.put("memoryFiles", memoryFiles);
-        contextBreakdown.put("messagesTokens", Integer.valueOf(messagesTokens));
-        contextBreakdown.put("autoCompactEnabled", Boolean.valueOf(autoCompactEnabled));
-        contextBreakdown.put("autoCompactThresholdPercent", Integer.valueOf(autoCompactThresholdPercent));
-        contextBreakdown.put("autoCompactBufferTokens", Integer.valueOf(autoCompactBufferTokens));
-        contextBreakdown.put("freeSpaceTokens", Integer.valueOf(freeSpaceTokens));
-        contextBreakdown.put("untilAutoCompactTokens", Integer.valueOf(untilAutoCompactTokens));
+        Map<String, Object> contextBreakdown = bd.toBreakdownMap();
 
         Map<String, Object> byKind = new LinkedHashMap<String, Object>();
         byKind.put("user", Integer.valueOf(userCount));
@@ -1785,7 +1759,7 @@ final class TrajectoryLedger {
         stats.put("usageExact", Boolean.valueOf(realTotalTokens > 0L));
         stats.put("tokensPerSec", Integer.valueOf(tokPerSec));
         stats.put("cacheHitPercent", Integer.valueOf(cacheHitPct));
-        stats.put("modelDurationMs", Long.valueOf(totalModelDurationMs + liveStreamElapsedMs));
+        stats.put("modelDurationMs", Long.valueOf(totalModelDurationMs + liveStreamModelElapsedMs));
         stats.put("toolDurationMs", Long.valueOf(totalToolDurationMs));
         stats.put("approvalWaitMs", Long.valueOf(totalApprovalWaitMs));
         stats.put("lastPrepMs", Long.valueOf(lastPrepMs));
@@ -1793,9 +1767,9 @@ final class TrajectoryLedger {
         stats.put("avgTtftMs", Long.valueOf(avgTtftMs));
         stats.put("contextTokens", Integer.valueOf(effectiveContextTokens));
         stats.put("contextLimit", Integer.valueOf(effectiveContextLimit));
-        stats.put("systemPromptTokens", Integer.valueOf(sysTokens));
-        stats.put("toolDefTokens", Integer.valueOf(toolDefToks));
-        stats.put("conversationTokens", Integer.valueOf(messagesTokens));
+        stats.put("systemPromptTokens", Integer.valueOf(bd.systemPromptTokens));
+        stats.put("toolDefTokens", Integer.valueOf(bd.toolDefTokens));
+        stats.put("conversationTokens", Integer.valueOf(bd.messagesTokens));
         stats.put("contextBreakdown", contextBreakdown);
         stats.put("toolCalls", Integer.valueOf(totalToolCalls));
         stats.put("subcalls", Integer.valueOf(Math.max(totalSubcalls, subcallCount)));

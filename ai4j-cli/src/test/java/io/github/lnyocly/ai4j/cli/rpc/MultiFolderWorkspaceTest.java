@@ -247,9 +247,10 @@ public class MultiFolderWorkspaceTest {
         try (TuiBridgeService svc = new TuiBridgeService(
                 wsBusy, Collections.<String, String>emptyMap(), new Properties(),
                 null, null, null, null, null, ApprovalMode.SAFE, true, false)) {
-            java.lang.reflect.Field busyField = TuiBridgeService.class.getDeclaredField("busy");
-            busyField.setAccessible(true);
-            busyField.setBoolean(svc, true);
+            java.lang.reflect.Field slotField = TuiBridgeService.class.getDeclaredField("activeSlot");
+            slotField.setAccessible(true);
+            TuiSessionSlot slot = (TuiSessionSlot) slotField.get(svc);
+            slot.busy = true;
 
             java.util.Map<String, TuiBridgeService> liveMap = new java.util.HashMap<String, TuiBridgeService>();
             liveMap.put(DaemonWorkspaceSupport.canonicalWorkspaceKey(wsBusy), svc);
