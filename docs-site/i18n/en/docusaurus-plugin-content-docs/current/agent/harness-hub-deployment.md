@@ -1,7 +1,7 @@
 ---
 title: ai4j-harness-hub Standalone Control Plane, M2 Dispatch & 4-Scenario Deployment Guide
-description: Complete deployment and operations guide for the official standalone pure-center control plane ai4j-harness-hub across Scenarios 1 to 4, covering single-file H2, PostgreSQL 15+ FORCE RLS, multi-replica stateless HA (--profile ha) with tenant-isolated Redis SSE fan-out, 13-table H2-to-PostgreSQL migration, agent.json / squad.json identity packages, capability-tag dispatch, independent review dispatch, atomic recovery, Studio Dispatch & PeerInbox panels, and Actuator/Prometheus probes.
-tags: [concept, harness, hub, postgresql, h2, redis, docker, dispatch, deployment]
+description: Complete deployment and operations guide for the official standalone pure-center control plane ai4j-harness-hub across Scenarios 1 to 4, covering GHCR multi-arch OCI images (linux/amd64, linux/arm64), JDK 21 -Psb3 Fat JAR releases, single-file H2, PostgreSQL 15+ FORCE RLS, multi-replica stateless HA (--profile ha) with tenant-isolated Redis SSE fan-out, Kubernetes Helm v3 Chart, Prometheus alerts and Grafana dashboard templates, 13-table H2-to-PostgreSQL migration, agent.json / squad.json identity packages, capability-tag dispatch, independent review dispatch, atomic recovery, and Studio Desktop & OpenTUI control planes.
+tags: [concept, harness, hub, postgresql, h2, redis, docker, kubernetes, helm, dispatch, deployment]
 ---
 
 # `ai4j-harness-hub` Standalone Control Plane, M2 Dispatch & 4-Scenario Deployment Guide
@@ -11,7 +11,7 @@ tags: [concept, harness, hub, postgresql, h2, redis, docker, dispatch, deploymen
 It reuses the full `ai4j-spring-boot-starter` control plane (REST, SSE, RBAC, Fleet onboarding, declarative identity packages, dispatch, review, and recovery) while strictly enforcing a **zero local execution boundary**—the Hub never executes Tasks, Workers, or Agents inside its own process. Both `maven-enforcer-plugin` (`enforce-hub-boundaries`) during Maven `validate` and `HarnessHubBoundaryArchitectureTest` permanently ban direct or transitive dependencies on `ai4j-coding`, `ai4j-cli`, `ai4j-sandbox`, `ai4j-plugin-codeact`, and `ai4j-plugin-sandbox-docker`.
 
 :::tip Standalone Hub vs Embedded Starter
-- **Standalone out-of-the-box deployment**: Run `ai4j-harness-hub` (executable Fat JAR or official `ai4j/harness-hub` container image).
+- **Standalone out-of-the-box deployment**: Run `ai4j-harness-hub` (GitHub Release executable Fat JAR, official multi-arch container image `ghcr.io/lnyo-cly/ai4j-harness-hub`, or the official Kubernetes Helm v3 Chart).
 - **Embedded inside an existing Spring Boot application**: Add `ai4j-spring-boot-starter` to reuse your host `DataSource` and identity stack; see [Harness Center PostgreSQL Multi-Tenant Architecture & Deployment Guide](/docs/agent/harness-center-postgresql-deployment).
 :::
 
@@ -91,17 +91,28 @@ CLI shorthand flags supported by `HarnessHubCliArgs`:
 
 ## 3. Scenario 3: Enterprise PostgreSQL 15+ `FORCE RLS` & Multi-Replica Stateless HA
 
-### 3.1 Java 8 Source Baseline + JDK 21 Virtual-Thread Container Stack
+### 3.1 Java 8 Source Baseline, GHCR Multi-Arch OCI & Fat JAR Release Pipeline
 
-`ai4j-harness-hub` maintains the repository's **Java 8 source baseline** (verified by `animal-sniffer` and compatible with Spring Boot 2.7, 3.4, and 4.2), while the official production image (`deploy/harness-hub/Dockerfile`) uses a 3-stage build:
+`ai4j-harness-hub` maintains the repository's **Java 8 source baseline** (verified by `animal-sniffer` and compatible with Spring Boot 2.7, 3.4, and 4.2), while the official production image (`deploy/harness-hub/Dockerfile`) uses a cross-arch-optimized (`FROM --platform=$BUILDPLATFORM`) 3-stage build:
 
-1. **`ui-builder` (`oven/bun:1-alpine`)**: Builds the same-origin `ai4j-desktop/dist` static bundle;
-2. **`java-builder` (`maven:3.9.9-eclipse-temurin-21`)**: Packages `ai4j-harness-hub-*-exec.jar` with `-Psb3` (Spring Boot `3.4.5`);
-3. **`runtime` (`eclipse-temurin:21-jre-alpine`)**: Runs as non-root `ai4j` (uid `10001`) with `SPRING_THREADS_VIRTUAL_ENABLED=true` enabled by default and a built-in `HEALTHCHECK` polling `GET /actuator/health/readiness`.
+1. **`ui-builder` (`FROM --platform=$BUILDPLATFORM oven/bun:1-alpine`)**: Builds the same-origin `ai4j-desktop/dist` static bundle natively on the host builder architecture;
+2. **`java-builder` (`FROM --platform=$BUILDPLATFORM maven:3.9.9-eclipse-temurin-21`)**: Packages `ai4j-harness-hub-*-exec.jar` with `-Psb3` (Spring Boot `3.4.5`);
+3. **`runtime` (`FROM eclipse-temurin:21-jre-alpine`)**: Produces native `linux/amd64` and `linux/arm64` runtime images as non-root `ai4j` (uid `10001`) with `SPRING_THREADS_VIRTUAL_ENABLED=true` enabled by default and a built-in `HEALTHCHECK` polling `GET /actuator/health/readiness`.
+
+The official release workflow **`.github/workflows/release-harness-hub.yml`** automates publishing on `hub-v*` tags and supports manual `workflow_dispatch` runs (default `dry_run: true`):
+
+- **Pre-release & PR validation (`validate-deploy-assets`)**: Runs `helm lint --strict`, renders and asserts 3 Helm deployment profiles (HA PG+Redis, full production Ingress/HPA/PDB/ServiceMonitor/S3, and single-replica H2 dev), validates Prometheus/Grafana observability assets, checks `docker compose --profile ha config -q`, and enforces a zero-hardcoded-credential scan across `deploy/harness-hub/**`;
+- **Multi-arch GHCR OCI publishing (`build-and-push-oci`)**: Builds and pushes `ghcr.io/lnyo-cly/ai4j-harness-hub:<version>` (`linux/amd64`, `linux/arm64`, plus `:latest` for stable tags);
+- **Fat JAR + `SHA256SUMS` GitHub Release (`build-hub-fat-jar` → `publish-github-release`)**: Runs `-Psb3` tests and attaches `ai4j-harness-hub-<version>.jar` + `SHA256SUMS` to the GitHub Release.
+
+```bash
+# Pull the official multi-arch OCI container image
+docker pull ghcr.io/lnyo-cly/ai4j-harness-hub:latest
+```
 
 ### 3.2 Single-Replica & Multi-Replica HA Docker Compose (`--profile ha`)
 
-`deploy/harness-hub/docker-compose.yml` orchestrates **PostgreSQL 17**, **Redis 7**, **MinIO (S3-compatible BlobStore)**, and **`ai4j-harness-hub`**. All secrets are injected strictly via environment variables:
+`deploy/harness-hub/docker-compose.yml` orchestrates **PostgreSQL 17**, **Redis 7**, **MinIO (S3-compatible BlobStore)**, and **`ai4j-harness-hub`** (defaulting to `ghcr.io/lnyo-cly/ai4j-harness-hub:latest`, overridable via `AI4J_HARNESS_HUB_IMAGE` or built locally with `--build`). All secrets are injected strictly via environment variables:
 
 ```bash
 export POSTGRES_PASSWORD="replace-with-strong-pg-password"
@@ -109,10 +120,10 @@ export REDIS_PASSWORD="replace-with-strong-redis-password"
 export MINIO_ROOT_PASSWORD="replace-with-strong-minio-password"
 
 # Single replica (port 8080)
-docker compose -f deploy/harness-hub/docker-compose.yml up -d --build
+docker compose -f deploy/harness-hub/docker-compose.yml up -d
 
 # Multi-replica stateless HA (--profile ha launches ai4j-harness-hub:8080 + harness-hub-2:8081)
-docker compose -f deploy/harness-hub/docker-compose.yml --profile ha up -d --build
+docker compose -f deploy/harness-hub/docker-compose.yml --profile ha up -d
 ```
 
 :::warning Non-Superuser PostgreSQL Role Required for `FORCE RLS`
@@ -139,6 +150,53 @@ Redis SSE fan-out properties (`ai4j.harness.redis.*`):
 | `ai4j.harness.redis.password` / `database` / `ssl` | `AI4J_HARNESS_REDIS_PASSWORD` / `DATABASE` / `SSL` | empty / `0` / `false` | Redis authentication, database index, and TLS toggle |
 | `ai4j.harness.redis.sse-fanout-enabled` | `AI4J_HARNESS_REDIS_SSE_FANOUT_ENABLED` | `true` | Enables cross-replica tenant-isolated Redis Pub/Sub SSE fan-out |
 | `ai4j.harness.redis.sse-key-prefix` | `AI4J_HARNESS_REDIS_SSE_KEY_PREFIX` | `ai4j:harness:sse:` | Pub/Sub channel prefix (`<prefix>tenant:<tenantId>:sse`) |
+
+### 3.4 Production Kubernetes Deployment (Helm v3 Chart)
+
+The repository ships a `helm lint --strict`-verified Helm v3 Chart at `deploy/harness-hub/charts/ai4j-harness-hub/` built around a hardened stateless HA posture:
+
+- **Security & Stateless HA Defaults**: `replicaCount: 2`, `SPRING_THREADS_VIRTUAL_ENABLED: "true"`, non-root pod security (`runAsNonRoot: true`, `runAsUser: 10001`, `runAsGroup: 10001`, `fsGroup: 10001`, `seccompProfile: RuntimeDefault`), `readOnlyRootFilesystem: true`, `allowPrivilegeEscalation: false`, `capabilities.drop: ["ALL"]`, writable `emptyDir` mounts at `/tmp` and `/var/lib/ai4j/harness-hub` (optional PVC via `persistence.enabled=true` for single-replica H2 dev).
+- **Zero Hardcoded Credentials**: All database, Redis, S3, and auth secrets are mounted strictly from a pre-existing Kubernetes Secret referenced via `secrets.existingSecret` (`db-password`, `redis-password`, `blob-access-key`, `blob-secret-key`, `local-auth-token`, `oidc-client-secret`).
+- **SSE-Safe Ingress & Operational Controls**: Ingress enables `nginx.ingress.kubernetes.io/proxy-buffering: "off"`, `proxy-read-timeout: "3600"`, `proxy-send-timeout: "3600"`, and `proxy-http-version: "1.1"` by default; optional `HorizontalPodAutoscaler` (`autoscaling/v2`), `PodDisruptionBudget` (`policy/v1`), and Prometheus Operator `ServiceMonitor` (`monitoring.coreos.com/v1` scraping `/actuator/prometheus`) are toggleable via values.
+
+```bash
+# 1. Create the external Kubernetes Secret first (never place plaintext secrets in values.yaml)
+kubectl create namespace ai4j-hub
+kubectl -n ai4j-hub create secret generic ai4j-harness-hub-secrets \
+  --from-literal=db-password="${POSTGRES_PASSWORD}" \
+  --from-literal=redis-password="${REDIS_PASSWORD}" \
+  --from-literal=blob-access-key="${S3_ACCESS_KEY}" \
+  --from-literal=blob-secret-key="${S3_SECRET_KEY}"
+
+# 2. Deploy production HA profile (PG FORCE RLS + Redis 7 SSE + S3 + SSE Ingress + HPA/PDB/ServiceMonitor)
+helm upgrade --install ai4j-harness-hub deploy/harness-hub/charts/ai4j-harness-hub \
+  --namespace ai4j-hub \
+  --set image.tag="2.8.2" \
+  --set secrets.existingSecret="ai4j-harness-hub-secrets" \
+  --set hub.storage.dbUrl="jdbc:postgresql://pg.internal:5432/ai4j_harness" \
+  --set hub.storage.dbUsername="ai4j_hub" \
+  --set hub.redis.host="redis.internal" \
+  --set hub.blob.type="s3" \
+  --set hub.blob.endpoint="https://s3.internal:9000" \
+  --set ingress.enabled=true \
+  --set ingress.className="nginx" \
+  --set ingress.hosts[0].host="hub.example.com" \
+  --set ingress.hosts[0].paths[0].path="/" \
+  --set ingress.hosts[0].paths[0].pathType="Prefix" \
+  --set autoscaling.enabled=true \
+  --set podDisruptionBudget.enabled=true \
+  --set serviceMonitor.enabled=true
+
+# 3. Single-replica H2 dev/sandbox profile (no external PG or Redis required)
+helm upgrade --install ai4j-harness-hub-dev deploy/harness-hub/charts/ai4j-harness-hub \
+  --namespace ai4j-hub-dev --create-namespace \
+  --set replicaCount=1 \
+  --set hub.storage.mode="h2" \
+  --set hub.redis.enabled=false \
+  --set hub.multiTenant=false \
+  --set hub.auth.localEnabled=true \
+  --set persistence.enabled=true
+```
 
 ---
 
@@ -351,21 +409,27 @@ Security & UI behavior:
 | `ai4j.harness.hub.public-board.tenant-id` | `AI4J_HARNESS_PUBLIC_BOARD_TENANT_ID` | `default` | Single tenant pinned to the public board |
 | `ai4j.harness.hub.public-board.title` / `max-items` | `AI4J_HARNESS_PUBLIC_BOARD_TITLE` / `AI4J_HARNESS_PUBLIC_BOARD_MAX_ITEMS` | `AI4J Harness Public Board` / `100` | Public board title and item cap (`1..1000`) |
 
-### 9.2 Actuator Health Probes & Prometheus Metrics
+### 9.2 Actuator Health Probes, Prometheus Alerts & Grafana Dashboard
 
 `ai4j-harness-hub` exposes only `health` and `prometheus` with `management.endpoint.health.show-details=never`:
 
 - **Liveness**: `GET /actuator/health/liveness`
-- **Readiness**: `GET /actuator/health/readiness` (used by Docker `HEALTHCHECK`, Kubernetes probes, and `ai4j-cli hub start`)
-- **Prometheus**: `GET /actuator/prometheus`, exporting non-sensitive runtime gauges:
+- **Readiness**: `GET /actuator/health/readiness` (used by Docker `HEALTHCHECK`, Kubernetes startup/readiness probes, and `ai4j-cli hub start`)
+- **Prometheus**: `GET /actuator/prometheus`, exporting non-sensitive runtime gauges and JVM/HTTP/pool metrics:
   - `ai4j_harness_hub_status` with metadata tags (`storage_mode`, `dialect`, `ui_enabled`, `public_board_enabled`, `sse_fanout_mode`=`LOCAL_ONLY|REDIS_PUBSUB|REDIS_DEGRADED`)
   - `ai4j_harness_hub_sse_subscribers` (active tenant-isolated SSE subscribers connected to this Hub replica)
+  - Standard Spring Boot / HikariCP / JVM metrics: `http_server_requests_seconds_*`, `hikaricp_connections_*`, `jvm_memory_used_bytes`, `jvm_gc_pause_seconds_*`, `jvm_threads_live_threads`
+
+Ready-to-deploy observability templates are included under `deploy/harness-hub/observability/`:
+
+- **`deploy/harness-hub/observability/prometheus-alerts.yaml`**: `monitoring.coreos.com/v1` `PrometheusRule` defining 7 operational alerts: `Ai4jHarnessHubDown`, `Ai4jHarnessHubNoReadyReplicas`, `Ai4jHarnessHubRedisSseDegraded` (`ai4j_harness_hub_status{sse_fanout_mode="REDIS_DEGRADED"} == 1`), `Ai4jHarnessHubHighHttp5xxRate`, `Ai4jHarnessHubHighP95Latency` (excluding `/actuator.*` and long-lived SSE streams), `Ai4jHarnessHubHikariPoolSaturation`, and `Ai4jHarnessHubHighHeapUsage`.
+- **`deploy/harness-hub/observability/grafana-dashboard.json`**: Importable Grafana dashboard tracking active Hub replicas, per-replica `ai4j_harness_hub_sse_subscribers`, `sse_fanout_mode`, HTTP throughput & P50/P95 latency, HikariCP pool utilization, JVM heap usage, GC pause rate, and live threads.
 
 ---
 
 ## 10. Next Steps
 
 1. [Harness Center PostgreSQL Multi-Tenant Architecture & Deployment Guide](/docs/agent/harness-center-postgresql-deployment)
-2. [AI4J Studio Distributed Control Plane Operations Guide (Desktop GUI & OpenTUI)](/docs/products/coding-agent/studio-distributed-ops)
-3. [`do-anything` (`da`) Cross-Layer E2E Acceptance Suite & CI Gate](/docs/production/da-cross-layer-e2e-acceptance)
+2. [AI4J Studio Distributed Control Plane Operations Guide (Desktop GUI & OpenTUI)](/docs/products/coding-agent/studio-distributed-ops) (including Desktop & OpenTUI 6-section dual-pane `5:Dispatch` / `6:Peers` and `/packages` / `/dispatch` / `/dispatch-review` / `/recover` / `/peers` commands)
+3. [`do-anything` (`da`) Cross-Layer E2E Acceptance Suite & CI Gate](/docs/production/da-cross-layer-e2e-acceptance) (covering `--mode hub` `03`/`04`, `--mode hub-ha` dual-replica + Redis 7 cross-replica SSE `06`, and `.github/workflows/harness-hub-e2e.yml` / `release-harness-hub.yml`)
 4. [Auth Plugin Matrix & Device Invite Approval Enrollment](/docs/extending/plugins/auth-plugins-and-node-enrollment)

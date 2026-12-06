@@ -1,0 +1,207 @@
+# Default values for ai4j-harness-hub.
+# Zero hardcoded credentials: supply all secrets through a pre-created Kubernetes Secret
+# referenced via secrets.existingSecret (never commit passwords or tokens in values.yaml).
+
+replicaCount: 2
+
+image:
+  repository: ghcr.io/lnyo-cly/ai4j-harness-hub
+  pullPolicy: IfNotPresent
+  # Overrides the image tag whose default is the chart appVersion.
+  tag: ""
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+serviceAccount:
+  create: true
+  automount: false
+  annotations: {}
+  name: ""
+
+podAnnotations: {}
+podLabels: {}
+
+# Non-root security posture aligned with deploy/harness-hub/Dockerfile (uid/gid 10001).
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+service:
+  type: ClusterIP
+  port: 8080
+  annotations: {}
+
+ingress:
+  enabled: false
+  # Set to e.g. "nginx" for ingress-nginx clusters.
+  className: ""
+  # SSE-safe reverse proxy annotations (disable response buffering & keep long-lived streams open).
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-http-version: "1.1"
+  hosts:
+    - host: hub.local
+      paths:
+        - path: /
+          pathType: Prefix
+  tls: []
+
+resources:
+  requests:
+    cpu: 250m
+    memory: 512Mi
+  limits:
+    cpu: 2000m
+    memory: 1536Mi
+
+javaOpts: "-XX:MaxRAMPercentage=75.0 -XX:+UseG1GC"
+terminationGracePeriodSeconds: 30
+
+probes:
+  startup:
+    path: /actuator/health/readiness
+    initialDelaySeconds: 10
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 24
+  readiness:
+    path: /actuator/health/readiness
+    initialDelaySeconds: 15
+    periodSeconds: 10
+    timeoutSeconds: 3
+    failureThreshold: 3
+  liveness:
+    path: /actuator/health/liveness
+    initialDelaySeconds: 30
+    periodSeconds: 15
+    timeoutSeconds: 3
+    failureThreshold: 3
+
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 75
+  targetMemoryUtilizationPercentage: 80
+
+podDisruptionBudget:
+  enabled: false
+  minAvailable: 1
+  # maxUnavailable: ""
+
+serviceMonitor:
+  enabled: false
+  # Leave empty to install in the release namespace.
+  namespace: ""
+  labels: {}
+  interval: 15s
+  scrapeTimeout: 10s
+  path: /actuator/prometheus
+  scheme: http
+
+# Stateless HA deployments keep persistence.enabled=false (emptyDir at hub.dataDir and /tmp).
+# Enable only for single-replica H2 development or local blob storage.
+persistence:
+  enabled: false
+  existingClaim: ""
+  storageClass: ""
+  accessModes:
+    - ReadWriteOnce
+  size: 5Gi
+
+# ai4j-harness-hub runtime configuration mapped 1:1 to application.yml and AiHarnessProperties.
+hub:
+  port: 8080
+  mode: center
+  harnessId: default
+  defaultTenantId: default
+  multiTenant: true
+  autoInitializeSchema: true
+  webBasePath: /api/harness
+  dataDir: /var/lib/ai4j/harness-hub
+  virtualThreadsEnabled: true
+
+  storage:
+    # "postgresql" (production HA with FORCE RLS) or "h2" (single-replica dev only).
+    mode: postgresql
+    # Used only when storage.mode == "postgresql".
+    dbUrl: "jdbc:postgresql://postgres:5432/ai4j_harness"
+    # Dedicated NOSUPERUSER NOBYPASSRLS application role.
+    dbUsername: "ai4j_hub"
+    maxPoolSize: 16
+    minIdle: 2
+    connectionTimeoutMs: 10000
+
+  redis:
+    enabled: true
+    host: "redis"
+    port: 6379
+    database: 0
+    ssl: false
+    sseFanoutEnabled: true
+    sseKeyPrefix: "ai4j:harness:sse:"
+
+  blob:
+    # "local" or "s3" (recommended for multi-replica HA).
+    type: local
+    localDir: "/var/lib/ai4j/harness-hub/blobs"
+    endpoint: ""
+    bucket: "ai4j-harness-blobs"
+    region: "us-east-1"
+    pathStyleAccess: true
+
+  auth:
+    # Keep false in multi-tenant production; set true only for single-tenant Scenario 2 dev.
+    localEnabled: false
+    ownerPrincipalId: "local-owner"
+    ownerDisplayName: "Local Owner"
+
+  ui:
+    enabled: true
+    staticDir: "/opt/ai4j/ui"
+
+  publicBoard:
+    enabled: false
+    tenantId: "default"
+    title: "AI4J Harness Public Board"
+    maxItems: 100
+
+# External Kubernetes Secret reference (zero hardcoded credentials).
+secrets:
+  existingSecret: ""
+  keys:
+    dbPasswordKey: "db-password"
+    redisPasswordKey: "redis-password"
+    blobAccessKeyKey: "blob-access-key"
+    blobSecretKeyKey: "blob-secret-key"
+    localAuthSecretKey: "local-auth-token"
+    oidcClientSecretKey: "oidc-client-secret"
+
+# Additional non-sensitive environment variables appended to the ConfigMap.
+extraConfig: {}
+
+# Additional container env entries (e.g. secretKeyRef from custom secrets).
+extraEnv: []
+
+# Additional container envFrom entries.
+extraEnvFrom: []
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+topologySpreadConstraints: []

@@ -1,7 +1,7 @@
 ---
 title: ai4j-harness-hub 独立控制面部署、M2 调度协同与四场景演进指南
-description: 全面介绍官方独立纯中心控制面 ai4j-harness-hub：受信任阶梯四场景演进、JDK 21 虚拟线程 Docker Compose（含 --profile ha 多副本无状态部署与租户隔离 Redis SSE 扇出）、H2 至 PostgreSQL 13 表幂等迁移、agent.json / squad.json 声明式身份包、能力标签派发、独立审阅 dispatch-review、断线原子接管 recover-dispatch、Studio Dispatch/PeerInbox 控制面板与 Actuator/Prometheus 可观测探针。
-tags: [concept, harness, hub, postgresql, h2, redis, docker, dispatch, deployment]
+description: 全面介绍官方独立纯中心控制面 ai4j-harness-hub：受信任阶梯四场景演进、GHCR 多架构容器镜像（linux/amd64、linux/arm64）与 JDK 21 -Psb3 Fat JAR 发行流水线、Docker Compose --profile ha 多副本无状态部署与租户隔离 Redis SSE 扇出、生产级 Kubernetes Helm v3 Chart、Prometheus 告警与 Grafana 看板模板、H2 至 PostgreSQL 13 表幂等迁移、agent.json / squad.json 身份包、能力标签派发、独立审阅、原子恢复与 Studio / OpenTUI 双端控制面。
+tags: [concept, harness, hub, postgresql, h2, redis, docker, kubernetes, helm, dispatch, deployment]
 ---
 
 # `ai4j-harness-hub` 独立控制面部署、M2 调度协同与四场景演进指南
@@ -11,7 +11,7 @@ tags: [concept, harness, hub, postgresql, h2, redis, docker, dispatch, deploymen
 它复用 `ai4j-spring-boot-starter` 的全套控制面 REST / SSE / RBAC / Fleet / 身份包 / 调度审阅能力，并在构建与运行边界上**严格禁止本地执行任何 Task、Worker 或 Agent**——Maven `validate` 阶段的 `maven-enforcer-plugin`（`enforce-hub-boundaries`）与架构单测 `HarnessHubBoundaryArchitectureTest` 永久封禁 `ai4j-coding`、`ai4j-cli`、`ai4j-sandbox`、`ai4j-plugin-codeact` 与 `ai4j-plugin-sandbox-docker` 的直接或传递依赖。
 
 :::tip 独立部署 vs 企业内嵌
-- **开箱即用独立运行**：直接部署 `ai4j-harness-hub`（可执行 Fat JAR 或官方容器镜像 `ai4j/harness-hub`）。
+- **开箱即用独立运行**：直接部署 `ai4j-harness-hub`（GitHub Releases 可执行 Fat JAR、官方多架构容器镜像 `ghcr.io/lnyo-cly/ai4j-harness-hub`，或官方 Kubernetes Helm v3 Chart）。
 - **内嵌到现有 Spring Boot 业务系统**：继续引入 `ai4j-spring-boot-starter` 复用宿主 `DataSource` 与认证体系，详见 [Harness Center PostgreSQL 强多租户架构与部署指南](/docs/agent/harness-center-postgresql-deployment)。
 :::
 
@@ -91,17 +91,28 @@ java -jar ai4j-harness-hub-2.8.2-SNAPSHOT-exec.jar \
 
 ## 3. 场景 3：企业 PostgreSQL 15+ `FORCE RLS` 与多副本无状态 HA 部署
 
-### 3.1 JDK 8 源码基线与 JDK 21 虚拟线程发行策略
+### 3.1 JDK 8 源码基线、GHCR 多架构镜像与 Fat JAR 发行流水线
 
-`ai4j-harness-hub` 源码保持仓库统一的 **Java 8 兼容基线**（经 `animal-sniffer` 校验且兼容 Spring Boot 2.7 / 3.4 / 4.2），同时官方生产发行镜像 `deploy/harness-hub/Dockerfile` 采用三阶段构建：
+`ai4j-harness-hub` 源码保持仓库统一的 **Java 8 兼容基线**（经 `animal-sniffer` 校验且兼容 Spring Boot 2.7 / 3.4 / 4.2），同时官方生产发行镜像 `deploy/harness-hub/Dockerfile` 采用跨架构友好（`FROM --platform=$BUILDPLATFORM`）的三阶段构建：
 
-1. **`ui-builder`（`oven/bun:1-alpine`）**：编译同源 `ai4j-desktop/dist` 静态产物；
-2. **`java-builder`（`maven:3.9.9-eclipse-temurin-21`）**：以 `-Psb3`（Spring Boot `3.4.5`）打包可执行 Fat JAR `ai4j-harness-hub-*-exec.jar`；
-3. **`runtime`（`eclipse-temurin:21-jre-alpine`）**：以非 root 用户 `ai4j`（uid `10001`）运行，默认开启 `SPRING_THREADS_VIRTUAL_ENABLED=true` 虚拟线程，并内置 `HEALTHCHECK` 探测 `GET /actuator/health/readiness`。
+1. **`ui-builder`（`FROM --platform=$BUILDPLATFORM oven/bun:1-alpine`）**：在宿主机原生架构上编译同源 `ai4j-desktop/dist` 静态产物，避免跨架构 QEMU 仿真损耗；
+2. **`java-builder`（`FROM --platform=$BUILDPLATFORM maven:3.9.9-eclipse-temurin-21`）**：以 `-Psb3`（Spring Boot `3.4.5`）打包可执行 Fat JAR `ai4j-harness-hub-*-exec.jar`；
+3. **`runtime`（`FROM eclipse-temurin:21-jre-alpine`）**：生成原生 `linux/amd64` 与 `linux/arm64` 运行镜像，以非 root 用户 `ai4j`（uid `10001`）运行，默认开启 `SPRING_THREADS_VIRTUAL_ENABLED=true` 虚拟线程，并内置 `HEALTHCHECK` 探测 `GET /actuator/health/readiness`。
+
+官方发行工作流 **`.github/workflows/release-harness-hub.yml`** 支持 `hub-v*` 标签自动发布与 `workflow_dispatch`（默认 `dry_run: true` 安全预演）：
+
+- **PR / 发布前置校验（`validate-deploy-assets`）**：执行 `helm lint --strict`、渲染并断言 3 套 Helm 生产/开发 Profile、校验 Prometheus/Grafana 模板、`docker compose --profile ha config -q` 以及 `deploy/harness-hub/**` 零硬编码凭据扫描；
+- **多架构 OCI 镜像推送（`build-and-push-oci`）**：通过 Buildx 构建并推送 `ghcr.io/lnyo-cly/ai4j-harness-hub:<version>`（及稳定版 `:latest`）；
+- **Fat JAR + `SHA256SUMS` 发布（`build-hub-fat-jar` → `publish-github-release`）**：运行 `-Psb3` 单测并随 `SHA256SUMS` 附着到对应 GitHub Release。
+
+```bash
+# 拉取官方多架构镜像（自动匹配 linux/amd64 或 linux/arm64）
+docker pull ghcr.io/lnyo-cly/ai4j-harness-hub:latest
+```
 
 ### 3.2 单副本与多副本 HA Docker Compose（`--profile ha`）
 
-`deploy/harness-hub/docker-compose.yml` 编排了 **PostgreSQL 17**、**Redis 7**、**MinIO（S3 兼容对象存储）** 与 **`ai4j-harness-hub`**。所有口令强制通过环境变量注入，绝不硬编码在 Compose 文件中：
+`deploy/harness-hub/docker-compose.yml` 编排了 **PostgreSQL 17**、**Redis 7**、**MinIO（S3 兼容对象存储）** 与 **`ai4j-harness-hub`**（默认拉取 `ghcr.io/lnyo-cly/ai4j-harness-hub:latest`，也可通过 `AI4J_HARNESS_HUB_IMAGE` 覆盖或追加 `--build` 本地构建）。所有口令强制通过环境变量注入，绝不硬编码在 Compose 文件中：
 
 ```bash
 export POSTGRES_PASSWORD="replace-with-strong-pg-password"
@@ -109,10 +120,10 @@ export REDIS_PASSWORD="replace-with-strong-redis-password"
 export MINIO_ROOT_PASSWORD="replace-with-strong-minio-password"
 
 # 单副本启动（端口 8080）
-docker compose -f deploy/harness-hub/docker-compose.yml up -d --build
+docker compose -f deploy/harness-hub/docker-compose.yml up -d
 
 # 多副本无状态 HA 启动（启用 --profile ha，同时运行 ai4j-harness-hub:8080 与 harness-hub-2:8081）
-docker compose -f deploy/harness-hub/docker-compose.yml --profile ha up -d --build
+docker compose -f deploy/harness-hub/docker-compose.yml --profile ha up -d
 ```
 
 :::warning 生产 PostgreSQL 非超级用户 `FORCE RLS` 强约束
@@ -139,6 +150,53 @@ PostgreSQL 超级用户或拥有 `BYPASSRLS` 的角色会绕过行级安全策�
 | `ai4j.harness.redis.password` / `database` / `ssl` | `AI4J_HARNESS_REDIS_PASSWORD` / `DATABASE` / `SSL` | 空 / `0` / `false` | Redis 鉴权、库索引与 TLS 开关 |
 | `ai4j.harness.redis.sse-fanout-enabled` | `AI4J_HARNESS_REDIS_SSE_FANOUT_ENABLED` | `true` | 开启跨副本租户隔离 Redis Pub/Sub SSE 扇出 |
 | `ai4j.harness.redis.sse-key-prefix` | `AI4J_HARNESS_REDIS_SSE_KEY_PREFIX` | `ai4j:harness:sse:` | SSE 扇出频道前缀（最终频道 `<prefix>tenant:<tenantId>:sse`） |
+
+### 3.4 生产 Kubernetes Helm v3 Chart 部署（`deploy/harness-hub/charts/ai4j-harness-hub/`）
+
+仓库提供开箱即用、通过 `helm lint --strict` 校验的官方 Helm v3 Chart，默认面向无状态多副本 HA 生产基线：
+
+- **默认安全与无状态基线**：`replicaCount: 2`、`SPRING_THREADS_VIRTUAL_ENABLED: "true"`、非 root 安全上下文（`runAsNonRoot: true`、`runAsUser: 10001`、`runAsGroup: 10001`、`fsGroup: 10001`、`seccompProfile: RuntimeDefault`）、只读根文件系统（`readOnlyRootFilesystem: true`、`allowPrivilegeEscalation: false`、`capabilities.drop: ["ALL"]`）与 `/tmp`、`/var/lib/ai4j/harness-hub` 可写 `emptyDir`（单副本 H2 场景可选启用 `persistence.enabled=true` 挂载 PVC）。
+- **零硬编码凭据**：所有数据库、Redis、S3 与认证密钥均通过预创建的 Kubernetes Secret 经 `secrets.existingSecret` 注入（键名可配置：`db-password`、`redis-password`、`blob-access-key`、`blob-secret-key`、`local-auth-token`、`oidc-client-secret`）。
+- **SSE 友好 Ingress 与弹性治理**：Ingress 默认开启 `nginx.ingress.kubernetes.io/proxy-buffering: "off"`、`proxy-read-timeout: "3600"`、`proxy-send-timeout: "3600"` 与 `proxy-http-version: "1.1"`；按需开启 `HorizontalPodAutoscaler`（`autoscaling/v2`）、`PodDisruptionBudget`（`policy/v1`）与 Prometheus Operator `ServiceMonitor`（`monitoring.coreos.com/v1` 抓取 `/actuator/prometheus`）。
+
+```bash
+# 1. 先创建外部 Kubernetes Secret（严禁把明文密码写入 values.yaml）
+kubectl create namespace ai4j-hub
+kubectl -n ai4j-hub create secret generic ai4j-harness-hub-secrets \
+  --from-literal=db-password="${POSTGRES_PASSWORD}" \
+  --from-literal=redis-password="${REDIS_PASSWORD}" \
+  --from-literal=blob-access-key="${S3_ACCESS_KEY}" \
+  --from-literal=blob-secret-key="${S3_SECRET_KEY}"
+
+# 2. 部署生产多副本 HA Profile（PG FORCE RLS + Redis 7 SSE + S3 + Ingress + HPA/PDB/ServiceMonitor）
+helm upgrade --install ai4j-harness-hub deploy/harness-hub/charts/ai4j-harness-hub \
+  --namespace ai4j-hub \
+  --set image.tag="2.8.2" \
+  --set secrets.existingSecret="ai4j-harness-hub-secrets" \
+  --set hub.storage.dbUrl="jdbc:postgresql://pg.internal:5432/ai4j_harness" \
+  --set hub.storage.dbUsername="ai4j_hub" \
+  --set hub.redis.host="redis.internal" \
+  --set hub.blob.type="s3" \
+  --set hub.blob.endpoint="https://s3.internal:9000" \
+  --set ingress.enabled=true \
+  --set ingress.className="nginx" \
+  --set ingress.hosts[0].host="hub.example.com" \
+  --set ingress.hosts[0].paths[0].path="/" \
+  --set ingress.hosts[0].paths[0].pathType="Prefix" \
+  --set autoscaling.enabled=true \
+  --set podDisruptionBudget.enabled=true \
+  --set serviceMonitor.enabled=true
+
+# 3. 单副本 H2 开发/演练 Profile（免外置 PG 与 Redis）
+helm upgrade --install ai4j-harness-hub-dev deploy/harness-hub/charts/ai4j-harness-hub \
+  --namespace ai4j-hub-dev --create-namespace \
+  --set replicaCount=1 \
+  --set hub.storage.mode="h2" \
+  --set hub.redis.enabled=false \
+  --set hub.multiTenant=false \
+  --set hub.auth.localEnabled=true \
+  --set persistence.enabled=true
+```
 
 ---
 
@@ -351,21 +409,27 @@ AI4J_HARNESS_PUBLIC_BOARD_MAX_ITEMS=100
 | `ai4j.harness.hub.public-board.tenant-id` | `AI4J_HARNESS_PUBLIC_BOARD_TENANT_ID` | `default` | 公开看板唯一绑定的租户 ID |
 | `ai4j.harness.hub.public-board.title` / `max-items` | `AI4J_HARNESS_PUBLIC_BOARD_TITLE` / `AI4J_HARNESS_PUBLIC_BOARD_MAX_ITEMS` | `AI4J Harness Public Board` / `100` | 看板标题与每类列表上限（`1..1000`） |
 
-### 9.2 Actuator 健康探针与 Prometheus 指标
+### 9.2 Actuator 健康探针、Prometheus 告警与 Grafana 看板模板
 
 `ai4j-harness-hub` 默认仅暴露 `health` 与 `prometheus` 两个端点，且强制 `management.endpoint.health.show-details=never` 防止泄漏内部连接串或主机路径：
 
 - **存活探针**：`GET /actuator/health/liveness`
-- **就绪探针**：`GET /actuator/health/readiness`（用于 Docker `HEALTHCHECK`、Kubernetes ReadinessProbe 与 `ai4j-cli hub start` 就绪轮询）
+- **就绪探针**：`GET /actuator/health/readiness`（用于 Docker `HEALTHCHECK`、Kubernetes ReadinessProbe/StartupProbe 与 `ai4j-cli hub start` 就绪轮询）
 - **Prometheus 抓取**：`GET /actuator/prometheus`，暴露安全无敏感标签的运行指标：
   - `ai4j_harness_hub_status`（标签含 `storage_mode`、`dialect`、`ui_enabled`、`public_board_enabled`、`sse_fanout_mode`=`LOCAL_ONLY|REDIS_PUBSUB|REDIS_DEGRADED`）
   - `ai4j_harness_hub_sse_subscribers`（当前 Hub 副本活跃租户隔离 SSE 订阅连接数）
+  - 标准 Spring Boot / HikariCP / JVM 指标：`http_server_requests_seconds_*`、`hikaricp_connections_*`、`jvm_memory_used_bytes`、`jvm_gc_pause_seconds_*`、`jvm_threads_live_threads`
+
+仓库内置开箱即用的生产可观测模板（位于 `deploy/harness-hub/observability/`）：
+
+- **`deploy/harness-hub/observability/prometheus-alerts.yaml`**：`monitoring.coreos.com/v1` `PrometheusRule`，内置 7 条告警规则：`Ai4jHarnessHubDown`、`Ai4jHarnessHubNoReadyReplicas`、`Ai4jHarnessHubRedisSseDegraded`（监测 `ai4j_harness_hub_status{sse_fanout_mode="REDIS_DEGRADED"} == 1`）、`Ai4jHarnessHubHighHttp5xxRate`、`Ai4jHarnessHubHighP95Latency`（排除 `/actuator.*` 与长连接 SSE 流）、`Ai4jHarnessHubHikariPoolSaturation` 与 `Ai4jHarnessHubHighHeapUsage`。
+- **`deploy/harness-hub/observability/grafana-dashboard.json`**：可直接导入 Grafana 的运维大盘，覆盖活跃副本数、逐副本 SSE 订阅数、`sse_fanout_mode` 运行态、HTTP 吞吐与 P50/P95 延迟、HikariCP 连接池水位、JVM 堆内存、GC 暂停与活跃线程数。
 
 ---
 
 ## 10. 继续阅读
 
 1. [Harness Center PostgreSQL 强多租户架构与部署指南](/docs/agent/harness-center-postgresql-deployment)（13 张 `FORCE RLS` 表、Zero-Credential 红线、S3 BlobStore 与 Redis 唤醒详解）
-2. [AI4J Studio 分布式控制面运维手册（Desktop GUI & OpenTUI）](/docs/products/coding-agent/studio-distributed-ops)（`LocalHubCard`、`WebHostedHubShell`、`Dispatch`、`PeerInbox` 与 OpenTUI 双栏运维）
-3. [`do-anything` (`da`) 跨层验收套件与 CI 门禁手册](/docs/production/da-cross-layer-e2e-acceptance)（包含 `--mode hub` 真 `ai4j-harness-hub` + PostgreSQL 四层验收 `03`/`04` 与 `.github/workflows/harness-hub-e2e.yml`）
+2. [AI4J Studio 分布式控制面运维手册（Desktop GUI & OpenTUI）](/docs/products/coding-agent/studio-distributed-ops)（`LocalHubCard`、`WebHostedHubShell`、`Dispatch`、`PeerInbox` 与 OpenTUI 6 分区全屏双栏及 `/packages` / `/dispatch` / `/dispatch-review` / `/recover` / `/peers` 运维）
+3. [`do-anything` (`da`) 跨层验收套件与 CI 门禁手册](/docs/production/da-cross-layer-e2e-acceptance)（包含 `--mode hub` 真 `ai4j-harness-hub` + PG 四层验收 `03`/`04`、`--mode hub-ha` 双副本 + Redis 7 跨副本 SSE 验收 `06` 与 `.github/workflows/harness-hub-e2e.yml` / `release-harness-hub.yml`）
 4. [认证插件矩阵与设备邀请码审批入网](/docs/extending/plugins/auth-plugins-and-node-enrollment)

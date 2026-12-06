@@ -1,0 +1,36 @@
+ai4j-harness-hub has been deployed to namespace "{{ .Release.Namespace }}".
+
+1. Verify pod readiness and Prometheus metrics:
+   kubectl --namespace {{ .Release.Namespace }} rollout status deployment/{{ include "ai4j-harness-hub.fullname" . }}
+   kubectl --namespace {{ .Release.Namespace }} port-forward svc/{{ include "ai4j-harness-hub.fullname" . }} 8080:{{ .Values.service.port }}
+   curl -fsS http://127.0.0.1:8080/actuator/health/readiness
+   curl -fsS http://127.0.0.1:8080/actuator/prometheus | grep ai4j_harness_hub_
+
+{{- if .Values.ingress.enabled }}
+2. Access via configured Ingress host(s):
+{{- range $host := .Values.ingress.hosts }}
+  {{- range .paths }}
+   http{{ if $.Values.ingress.tls }}s{{ end }}://{{ $host.host }}{{ .path }}
+  {{- end }}
+{{- end }}
+{{- end }}
+
+{{- if and (not .Values.secrets.existingSecret) (or (eq .Values.hub.storage.mode "postgresql") .Values.hub.redis.enabled (eq .Values.hub.blob.type "s3")) }}
+
+WARNING: secrets.existingSecret is empty while PostgreSQL, Redis, or S3 storage is enabled!
+Never put plaintext credentials in values.yaml. Create a Kubernetes Secret first and pass:
+  --set secrets.existingSecret=<your-secret-name>
+
+Expected optional keys in that Secret:
+  - {{ .Values.secrets.keys.dbPasswordKey }} -> AI4J_HARNESS_DB_PASSWORD
+  - {{ .Values.secrets.keys.redisPasswordKey }} -> AI4J_HARNESS_REDIS_PASSWORD
+  - {{ .Values.secrets.keys.blobAccessKeyKey }} / {{ .Values.secrets.keys.blobSecretKeyKey }} -> AI4J_HARNESS_BLOB_ACCESS_KEY / AI4J_HARNESS_BLOB_SECRET_KEY
+  - {{ .Values.secrets.keys.localAuthSecretKey }} -> AI4J_HARNESS_HUB_LOCAL_TOKEN
+  - {{ .Values.secrets.keys.oidcClientSecretKey }} -> AI4J_HARNESS_OIDC_CLIENT_SECRET
+{{- end }}
+
+{{- if and (eq .Values.hub.storage.mode "h2") (gt (int .Values.replicaCount) 1) }}
+
+WARNING: hub.storage.mode is "h2" with replicaCount={{ .Values.replicaCount }}.
+Single-file H2 does not support concurrent multi-replica writers; set --set replicaCount=1 for H2 or switch to PostgreSQL FORCE RLS + Redis for HA.
+{{- end }}

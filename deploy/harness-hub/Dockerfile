@@ -4,14 +4,14 @@
 #   Stage 2: Build ai4j-harness-hub executable Fat JAR with JDK 21 + Spring Boot 3 (-Psb3)
 #   Stage 3: Minimal non-root JRE 21 runtime with Virtual Threads enabled by default
 
-FROM oven/bun:1-alpine AS ui-builder
+FROM --platform=$BUILDPLATFORM oven/bun:1-alpine AS ui-builder
 WORKDIR /workspace/ai4j-desktop
 COPY ai4j-desktop/package.json ai4j-desktop/bun.lock ./
 RUN bun install --frozen-lockfile
 COPY ai4j-desktop/ ./
 RUN bun run build
 
-FROM maven:3.9.9-eclipse-temurin-21 AS java-builder
+FROM --platform=$BUILDPLATFORM maven:3.9.9-eclipse-temurin-21 AS java-builder
 WORKDIR /workspace
 COPY pom.xml spotbugs-exclude.xml ./
 COPY ai4j-extension-api/ ai4j-extension-api/

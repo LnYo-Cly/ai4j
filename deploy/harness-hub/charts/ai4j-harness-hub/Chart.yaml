@@ -1,0 +1,19 @@
+apiVersion: v2
+name: ai4j-harness-hub
+description: Production Helm chart for ai4j-harness-hub standalone pure-center control plane (zero local execution, PostgreSQL FORCE RLS, Redis cross-replica SSE fan-out, Prometheus observability)
+type: application
+version: 0.1.0
+appVersion: "2.8.2-SNAPSHOT"
+home: https://github.com/LnYo-Cly/ai4j
+sources:
+  - https://github.com/LnYo-Cly/ai4j
+keywords:
+  - ai4j
+  - harness
+  - hub
+  - control-plane
+  - agent
+  - sse
+maintainers:
+  - name: LnYo-Cly
+    url: https://github.com/LnYo-Cly
