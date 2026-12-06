@@ -5,10 +5,13 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import io.github.lnyocly.ai4j.a2ui.protocol.A2uiComponent;
 import io.github.lnyocly.ai4j.a2ui.protocol.A2uiEnvelope;
+import io.github.lnyocly.ai4j.a2ui.protocol.A2uiOperations;
 import io.github.lnyocly.ai4j.a2ui.protocol.A2uiVersion;
 import io.github.lnyocly.ai4j.web.sse.AiSseEvent;
 
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -263,6 +266,54 @@ public class AguiSseCodec {
         Map<String, Object> content = new LinkedHashMap<String, Object>();
         content.put("a2ui_operations", operations);
         return activitySnapshot(messageId, A2uiVersion.AGUI_ACTIVITY_TYPE, content, true);
+    }
+
+    /**
+     * Emits an initial streaming anchor {@code ACTIVITY_SNAPSHOT} as soon as an {@code <a2ui>} open tag
+     * arrives, preserving backward-compatible {@code a2ui_operations} structure while marking
+     * {@code status: "streaming"} until the compiled {@link #a2uiSurfaceStreamingCompleteDelta} arrives.
+     */
+    public AiSseEvent a2uiSurfaceStreamingSnapshot(String messageId, String surfaceId, String title) {
+        String resolvedSurfaceId = requireNonBlank(surfaceId, "surfaceId");
+        A2uiOperations.CreateSurfaceOp placeholder = new A2uiOperations.CreateSurfaceOp(
+                resolvedSurfaceId, A2uiVersion.BASIC_CATALOG_ID);
+        if (!isBlank(title)) {
+            placeholder.setTitle(title.trim());
+        }
+        placeholder.setComponents(Collections.<A2uiComponent>emptyList());
+        Map<String, Object> content = new LinkedHashMap<String, Object>();
+        content.put("status", "streaming");
+        content.put("surfaceId", resolvedSurfaceId);
+        if (!isBlank(title)) {
+            content.put("title", title.trim());
+        }
+        content.put("a2ui_operations", Collections.singletonList(A2uiEnvelope.createSurface(placeholder)));
+        return activitySnapshot(messageId, A2uiVersion.AGUI_ACTIVITY_TYPE, content, true);
+    }
+
+    /**
+     * Transitions a previously announced streaming A2UI anchor to {@code status: "active"} and
+     * replaces {@code a2ui_operations} with the validated v1.0 envelope list via AG-UI {@code ACTIVITY_DELTA}.
+     */
+    public AiSseEvent a2uiSurfaceStreamingCompleteDelta(String messageId, List<A2uiEnvelope> operations) {
+        if (operations == null || operations.isEmpty()) {
+            throw new IllegalArgumentException("operations must not be empty");
+        }
+        return a2uiSurfaceDelta(messageId, Arrays.asList(
+                patchReplace("/status", "active"),
+                patchReplace("/a2ui_operations", operations)
+        ));
+    }
+
+    /**
+     * Marks a previously announced streaming A2UI anchor as {@code status: "aborted"} via AG-UI
+     * {@code ACTIVITY_DELTA} when Express parsing/validation fails or the stream truncates.
+     */
+    public AiSseEvent a2uiSurfaceStreamingAbortDelta(String messageId, String reason) {
+        return a2uiSurfaceDelta(messageId, Arrays.asList(
+                patchReplace("/status", "aborted"),
+                patchAdd("/reason", isBlank(reason) ? "aborted" : reason.trim())
+        ));
     }
 
     public AiSseEvent a2uiSurfaceDelta(String messageId, List<Map<String, Object>> patchOps) {
