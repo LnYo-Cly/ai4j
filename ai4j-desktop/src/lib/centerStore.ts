@@ -210,6 +210,8 @@ export function applyCenterSseEvent(
   } else if (
     entityType === "EXECUTION" ||
     eventType.startsWith("execution.") ||
+    eventType === "review.dispatched" ||
+    eventType === "dispatch.recovered" ||
     eventType.startsWith("steer.")
   ) {
     const isSteerEvent = eventType.startsWith("steer.")
@@ -227,11 +229,24 @@ export function applyCenterSseEvent(
         ...(existing || {
           executionId: targetId,
           taskId: asString(payload.taskId) || "",
-          status: "PENDING",
+          status: eventType === "dispatch.recovered" ? "READY" : "PENDING",
         }),
         status: asString(payload.status) || existing?.status || "RUNNING",
         workerId: asString(payload.workerId) ?? existing?.workerId,
         assignedNodeId: asString(payload.nodeId) ?? existing?.assignedNodeId,
+        executionKind:
+          asString(payload.executionKind) ??
+          (eventType === "review.dispatched" ? "REVIEW" : existing?.executionKind),
+        agentId: asString(payload.agentId) ?? asString(payload.reviewerAgentId) ?? existing?.agentId,
+        squadId: asString(payload.squadId) ?? existing?.squadId,
+        reviewSubmissionId:
+          asString(payload.reviewSubmissionId) ??
+          asString(payload.submissionId) ??
+          existing?.reviewSubmissionId,
+        reviewSubmissionDigest:
+          asString(payload.reviewSubmissionDigest) ??
+          asString(payload.submissionDigest) ??
+          existing?.reviewSubmissionDigest,
         fencingToken:
           typeof payload.fencingToken === "number" ? payload.fencingToken : existing?.fencingToken,
         version:

@@ -81,6 +81,21 @@ public final class HarnessHubCommand {
         if ("stop".equalsIgnoreCase(sub)) {
             return runStop(rest, terminal);
         }
+        if ("agent".equalsIgnoreCase(sub)) {
+            return new HarnessPackageCliSupport(env, currentDirectory).runAgent(rest, terminal);
+        }
+        if ("squad".equalsIgnoreCase(sub)) {
+            return new HarnessPackageCliSupport(env, currentDirectory).runSquad(rest, terminal);
+        }
+        if ("dispatch".equalsIgnoreCase(sub)) {
+            return new HarnessPackageCliSupport(env, currentDirectory).runDispatch(rest, terminal);
+        }
+        if ("dispatch-review".equalsIgnoreCase(sub)) {
+            return new HarnessPackageCliSupport(env, currentDirectory).runDispatchReview(rest, terminal);
+        }
+        if ("recover-dispatch".equalsIgnoreCase(sub)) {
+            return new HarnessPackageCliSupport(env, currentDirectory).runRecoverDispatch(rest, terminal);
+        }
         terminal.errorln("Unknown hub subcommand: " + sub);
         printHelp(terminal);
         return 2;
@@ -256,6 +271,11 @@ public final class HarnessHubCommand {
         terminal.println("  ai4j-cli hub status [--json]");
         terminal.println("  ai4j-cli hub start  [--port 8080] [--data-dir <dir>] [--jar <path>] [--no-ui] [--json]");
         terminal.println("  ai4j-cli hub stop   [--json]");
+        terminal.println("  ai4j-cli hub agent <validate|install|list|inspect> [options]");
+        terminal.println("  ai4j-cli hub squad <validate|install|list|inspect> [options]");
+        terminal.println("  ai4j-cli hub dispatch --task <taskId> [options]");
+        terminal.println("  ai4j-cli hub dispatch-review <taskId> [options]");
+        terminal.println("  ai4j-cli hub recover-dispatch [<executionId>] [options]");
     }
 
     private static final class ParsedOptions {

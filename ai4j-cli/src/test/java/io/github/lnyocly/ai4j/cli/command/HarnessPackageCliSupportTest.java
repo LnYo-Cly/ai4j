@@ -1,0 +1,348 @@
+package io.github.lnyocly.ai4j.cli.command;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpHandler;
+import com.sun.net.httpserver.HttpServer;
+import io.github.lnyocly.ai4j.cli.CliJson;
+import io.github.lnyocly.ai4j.harness.HarnessControlPlaneProtocol;
+import io.github.lnyocly.ai4j.tui.TerminalIO;
+import org.junit.After;
+import org.junit.Assert;
+import org.junit.Before;
+import org.junit.Test;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+public class HarnessPackageCliSupportTest {
+
+    private HttpServer server;
+    private String baseUrl;
+    private Path tempDir;
+    private final List<CapturedRequest> requests = Collections.synchronizedList(new ArrayList<CapturedRequest>());
+
+    @Before
+    public void setUp() throws Exception {
+        tempDir = Files.createTempDirectory("ai4j-cli-m2-pkg-");
+        requests.clear();
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/api/harness/", new HttpHandler() {
+            @Override
+            public void handle(HttpExchange exchange) throws IOException {
+                String method = exchange.getRequestMethod();
+                String path = exchange.getRequestURI().getPath();
+                String query = exchange.getRequestURI().getRawQuery();
+                String body = readStream(exchange.getRequestBody());
+                CapturedRequest req = new CapturedRequest(
+                        method,
+                        path,
+                        query,
+                        exchange.getRequestHeaders().getFirst("Authorization"),
+                        exchange.getRequestHeaders().getFirst(HarnessControlPlaneProtocol.HEADER_TENANT_ID),
+                        exchange.getRequestHeaders().getFirst(HarnessControlPlaneProtocol.HEADER_IDEMPOTENCY_KEY),
+                        body);
+                requests.add(req);
+
+                if (path.endsWith("/packages/agents/validate")) {
+                    writeJson(exchange, 200, "{\"valid\":true,\"packageType\":\"AGENT\",\"name\":\"reviewer-1\",\"digest\":\"sha256:aaa\",\"errors\":[]}");
+                    return;
+                }
+                if (path.endsWith("/packages/agents/install")) {
+                    writeJson(exchange, 200, "{\"package\":{\"blueprintId\":\"bp_1\",\"name\":\"reviewer-1\",\"version\":2}}");
+                    return;
+                }
+                if (path.endsWith("/packages/agents")) {
+                    writeJson(exchange, 200, "{\"tenantId\":\"tenant-a\",\"count\":1,\"packages\":[{\"blueprintId\":\"bp_1\",\"name\":\"reviewer-1\",\"version\":2,\"scopeKey\":\"repo/a\"}]}");
+                    return;
+                }
+                if (path.contains("/packages/agents/")) {
+                    writeJson(exchange, 200, "{\"name\":\"reviewer-1\",\"active\":{\"blueprintId\":\"bp_1\",\"name\":\"reviewer-1\",\"version\":2,\"model\":\"gpt-4.1\"},\"versions\":[{\"version\":1},{\"version\":2}]}");
+                    return;
+                }
+                if (path.endsWith("/packages/squads/validate")) {
+                    writeJson(exchange, 200, "{\"valid\":true,\"packageType\":\"SQUAD\",\"name\":\"core-squad\",\"digest\":\"sha256:bbb\",\"errors\":[]}");
+                    return;
+                }
+                if (path.endsWith("/packages/squads/install")) {
+                    writeJson(exchange, 200, "{\"package\":{\"squadPackageId\":\"sq_1\",\"name\":\"core-squad\",\"version\":1}}");
+                    return;
+                }
+                if (path.endsWith("/packages/squads")) {
+                    writeJson(exchange, 200, "{\"tenantId\":\"tenant-a\",\"count\":1,\"packages\":[{\"squadPackageId\":\"sq_1\",\"name\":\"core-squad\",\"version\":1}]}");
+                    return;
+                }
+                if (path.contains("/packages/squads/")) {
+                    writeJson(exchange, 200, "{\"name\":\"core-squad\",\"active\":{\"squadPackageId\":\"sq_1\",\"name\":\"core-squad\",\"version\":1,\"leaderAgentId\":\"lead-1\"},\"versions\":[{\"version\":1}]}");
+                    return;
+                }
+                if (path.endsWith("/dispatch/candidates")) {
+                    writeJson(exchange, 200, "{\"tenantId\":\"tenant-a\",\"eligibleCount\":1,\"totalCount\":2,\"candidates\":[{\"nodeId\":\"edge-gpu\",\"eligible\":true}]}");
+                    return;
+                }
+                if (path.endsWith("/dispatch")) {
+                    writeJson(exchange, 200, "{\"execution\":{\"executionId\":\"exec_101\",\"status\":\"READY\",\"agentId\":\"coder-1\"}}");
+                    return;
+                }
+                if (path.endsWith("/dispatch-review")) {
+                    writeJson(exchange, 200, "{\"alreadyDispatched\":false,\"execution\":{\"executionId\":\"exec_rev_1\",\"executionKind\":\"REVIEW\",\"reviewSubmissionId\":\"sub_1\"}}");
+                    return;
+                }
+                if (path.endsWith("/recover") && path.contains("/executions/")) {
+                    writeJson(exchange, 200, "{\"execution\":{\"executionId\":\"exec_9\",\"status\":\"READY\"},\"recovery\":{\"requeued\":true}}");
+                    return;
+                }
+                if (path.endsWith("/dispatch/recover")) {
+                    writeJson(exchange, 200, "{\"recoveredCount\":2,\"requeuedCount\":1,\"markedUnknownCount\":1}");
+                    return;
+                }
+                writeJson(exchange, 404, "{\"errorCode\":\"NOT_FOUND\",\"message\":\"unknown path\"}");
+            }
+        });
+        server.start();
+        baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
+    }
+
+    @After
+    public void tearDown() throws Exception {
+        if (server != null) {
+            server.stop(0);
+        }
+        deleteTree(tempDir);
+    }
+
+    @Test
+    public void testAgentAndSquadCommandsViaHarnessCommand() throws Exception {
+        Path pkgDir = Files.createDirectory(tempDir.resolve("my-agent"));
+        Path agentJson = pkgDir.resolve("agent.json");
+        Files.write(agentJson, ("{"
+                + "\"schema\":\"agent-package/v1\","
+                + "\"name\":\"reviewer-1\","
+                + "\"role\":\"reviewer\","
+                + "\"model\":\"gpt-4.1\","
+                + "\"reviewEligible\":true,"
+                + "\"requiredTags\":[\"java\",\"review\"]"
+                + "}").getBytes(StandardCharsets.UTF_8));
+
+        Path squadJson = tempDir.resolve("squad.json");
+        Files.write(squadJson, ("{"
+                + "\"schema\":\"squad-package/v1\","
+                + "\"name\":\"core-squad\","
+                + "\"leaderAgentId\":\"lead-1\","
+                + "\"memberAgentIds\":[\"coder-1\",\"reviewer-1\"],"
+                + "\"requiredTags\":[\"java\"]"
+                + "}").getBytes(StandardCharsets.UTF_8));
+
+        Map<String, String> env = new LinkedHashMap<String, String>();
+        env.put("AI4J_HARNESS_CENTER_URL", baseUrl);
+        env.put("AI4J_HARNESS_TENANT_ID", "tenant-a");
+        env.put("AI4J_HARNESS_TOKEN", "tok-test-123");
+        HarnessCommand cmd = new HarnessCommand(env, tempDir);
+
+        // Local validation succeeds offline without network call
+        RecordingTerminal localTerm = new RecordingTerminal();
+        Assert.assertEquals(0, cmd.run(Arrays.asList("agent", "validate", "--source", pkgDir.toString(), "--local", "--json"), localTerm));
+        Assert.assertTrue(localTerm.stdout.toString().contains("\"valid\":true"));
+        Assert.assertEquals(0, requests.size());
+
+        // Remote agent validate, install, list, inspect
+        RecordingTerminal t1 = new RecordingTerminal();
+        Assert.assertEquals(0, cmd.run(Arrays.asList("agent", "validate", "--source", pkgDir.toString()), t1));
+        Assert.assertTrue(t1.stdout.toString().contains("VALID agent package"));
+
+        RecordingTerminal t2 = new RecordingTerminal();
+        Assert.assertEquals(0, cmd.run(Arrays.asList("agent", "install", "--source", agentJson.toString(), "--idempotency-key", "idem-agent-1"), t2));
+        Assert.assertTrue(t2.stdout.toString().contains("Installed agent identity package"));
+
+        RecordingTerminal t3 = new RecordingTerminal();
+        Assert.assertEquals(0, cmd.run(Arrays.asList("agent", "list", "--scope", "repo/a"), t3));
+        Assert.assertTrue(t3.stdout.toString().contains("reviewer-1"));
+
+        RecordingTerminal t4 = new RecordingTerminal();
+        Assert.assertEquals(0, cmd.run(Arrays.asList("agent", "inspect", "reviewer-1"), t4));
+        Assert.assertTrue(t4.stdout.toString().contains("activeVersion: 2"));
+
+        // Remote squad validate, install, list, inspect
+        RecordingTerminal t5 = new RecordingTerminal();
+        Assert.assertEquals(0, cmd.run(Arrays.asList("squad", "validate", "--source", squadJson.toString()), t5));
+        Assert.assertEquals(0, cmd.run(Arrays.asList("squad", "install", "--source", squadJson.toString(), "--idempotency-key", "idem-squad-1"), t5));
+        Assert.assertEquals(0, cmd.run(Arrays.asList("squad", "list"), t5));
+        Assert.assertEquals(0, cmd.run(Arrays.asList("squad", "inspect", "core-squad"), t5));
+
+        Assert.assertEquals(8, requests.size());
+        CapturedRequest installReq = requests.get(1);
+        Assert.assertEquals("POST", installReq.method);
+        Assert.assertEquals("/api/harness/packages/agents/install", installReq.path);
+        Assert.assertEquals("Bearer tok-test-123", installReq.authorization);
+        Assert.assertEquals("tenant-a", installReq.tenantId);
+        Assert.assertEquals("idem-agent-1", installReq.idempotencyKey);
+
+        CapturedRequest listReq = requests.get(2);
+        Assert.assertEquals("scope=repo%2Fa", listReq.query);
+
+        CapturedRequest squadInstallReq = requests.get(5);
+        Assert.assertEquals("/api/harness/packages/squads/install", squadInstallReq.path);
+        Assert.assertEquals("idem-squad-1", squadInstallReq.idempotencyKey);
+    }
+
+    @Test
+    public void testDispatchReviewAndRecoverViaHubCommand() throws Exception {
+        Map<String, String> env = new LinkedHashMap<String, String>();
+        env.put("AI4J_HARNESS_HUB_URL", baseUrl);
+        env.put("AI4J_HARNESS_TENANT_ID", "tenant-a");
+        env.put("AI4J_HARNESS_TOKEN", "tok-hub-999");
+        HarnessHubCommand hubCmd = new HarnessHubCommand(env, tempDir);
+
+        RecordingTerminal term = new RecordingTerminal();
+        Assert.assertEquals(0, hubCmd.run(Arrays.asList(
+                "dispatch", "--task", "task_1", "--agent", "coder-1", "--tags", "java,gpu",
+                "--candidates-only", "--json"), term));
+        Assert.assertTrue(term.stdout.toString().contains("\"eligibleCount\":1"));
+
+        RecordingTerminal term2 = new RecordingTerminal();
+        Assert.assertEquals(0, hubCmd.run(Arrays.asList(
+                "dispatch", "--task", "task_1", "--agent", "coder-1", "--tags", "java,gpu",
+                "--require-eligible-node", "--priority", "5", "--input", "Implement feature"), term2));
+        Assert.assertTrue(term2.stdout.toString().contains("exec_101"));
+
+        RecordingTerminal term3 = new RecordingTerminal();
+        Assert.assertEquals(0, hubCmd.run(Arrays.asList(
+                "dispatch-review", "task_1", "--submission", "sub_1",
+                "--reviewer", "reviewer-1", "--strict-node-isolation"), term3));
+        Assert.assertTrue(term3.stdout.toString().contains("exec_rev_1"));
+
+        RecordingTerminal term4 = new RecordingTerminal();
+        Assert.assertEquals(0, hubCmd.run(Arrays.asList(
+                "recover-dispatch", "exec_9", "--mode", "REQUEUE", "--force", "--reason", "node offline"), term4));
+        Assert.assertTrue(term4.stdout.toString().contains("exec_9"));
+
+        RecordingTerminal term5 = new RecordingTerminal();
+        Assert.assertEquals(0, hubCmd.run(Arrays.asList(
+                "recover-dispatch", "--mode", "MARK_UNKNOWN", "--stale-threshold-ms", "45000", "--limit", "25"), term5));
+        Assert.assertTrue(term5.stdout.toString().contains("total=2"));
+
+        Assert.assertEquals(5, requests.size());
+        Assert.assertEquals("/api/harness/dispatch/candidates", requests.get(0).path);
+        Assert.assertTrue(requests.get(0).query.contains("requiredTags=java%2Cgpu"));
+
+        CapturedRequest dispatchReq = requests.get(1);
+        Assert.assertEquals("/api/harness/dispatch", dispatchReq.path);
+        Assert.assertNotNull(dispatchReq.idempotencyKey);
+        Assert.assertEquals("tenant-a", dispatchReq.tenantId);
+        JsonNode dispatchJson = CliJson.parseObject(dispatchReq.body);
+        Assert.assertEquals("task_1", CliJson.getString(dispatchJson, "taskId"));
+        Assert.assertEquals("coder-1", CliJson.getString(dispatchJson, "agentId"));
+        Assert.assertTrue(CliJson.getBooleanValue(dispatchJson, "requireEligibleNode"));
+
+        CapturedRequest reviewReq = requests.get(2);
+        Assert.assertEquals("/api/harness/tasks/task_1/dispatch-review", reviewReq.path);
+        Assert.assertNotNull(reviewReq.idempotencyKey);
+        JsonNode reviewJson = CliJson.parseObject(reviewReq.body);
+        Assert.assertEquals("sub_1", CliJson.getString(reviewJson, "submissionId"));
+        Assert.assertTrue(CliJson.getBooleanValue(reviewJson, "strictNodeIsolation"));
+
+        CapturedRequest singleRecover = requests.get(3);
+        Assert.assertEquals("/api/harness/executions/exec_9/recover", singleRecover.path);
+        JsonNode singleRecoverJson = CliJson.parseObject(singleRecover.body);
+        Assert.assertEquals("REQUEUE", CliJson.getString(singleRecoverJson, "mode"));
+        Assert.assertTrue(CliJson.getBooleanValue(singleRecoverJson, "force"));
+
+        CapturedRequest bulkRecover = requests.get(4);
+        Assert.assertEquals("/api/harness/dispatch/recover", bulkRecover.path);
+        JsonNode bulkRecoverJson = CliJson.parseObject(bulkRecover.body);
+        Assert.assertEquals("MARK_UNKNOWN", CliJson.getString(bulkRecoverJson, "mode"));
+        Assert.assertEquals(25, CliJson.getIntValue(bulkRecoverJson, "limit"));
+    }
+
+    private static String readStream(InputStream in) throws IOException {
+        if (in == null) {
+            return "";
+        }
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[4096];
+        int n;
+        while ((n = in.read(buf)) >= 0) {
+            out.write(buf, 0, n);
+        }
+        return new String(out.toByteArray(), StandardCharsets.UTF_8);
+    }
+
+    private static void writeJson(HttpExchange exchange, int status, String json) throws IOException {
+        byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
+        exchange.getResponseHeaders().set("Content-Type", "application/json");
+        exchange.sendResponseHeaders(status, bytes.length);
+        try (OutputStream os = exchange.getResponseBody()) {
+            os.write(bytes);
+        }
+    }
+
+    private static void deleteTree(Path dir) throws IOException {
+        if (dir == null || !Files.exists(dir)) {
+            return;
+        }
+        if (Files.isDirectory(dir)) {
+            for (Path child : Files.list(dir).toArray(Path[]::new)) {
+                deleteTree(child);
+            }
+        }
+        Files.deleteIfExists(dir);
+    }
+
+    private static final class CapturedRequest {
+        final String method;
+        final String path;
+        final String query;
+        final String authorization;
+        final String tenantId;
+        final String idempotencyKey;
+        final String body;
+
+        CapturedRequest(String method, String path, String query, String authorization,
+                        String tenantId, String idempotencyKey, String body) {
+            this.method = method;
+            this.path = path;
+            this.query = query;
+            this.authorization = authorization;
+            this.tenantId = tenantId;
+            this.idempotencyKey = idempotencyKey;
+            this.body = body;
+        }
+    }
+
+    private static final class RecordingTerminal implements TerminalIO {
+        final StringBuilder stdout = new StringBuilder();
+        final StringBuilder stderr = new StringBuilder();
+
+        @Override
+        public String readLine(String prompt) {
+            return null;
+        }
+
+        @Override
+        public void print(String message) {
+            stdout.append(message);
+        }
+
+        @Override
+        public void println(String message) {
+            stdout.append(message).append('\n');
+        }
+
+        @Override
+        public void errorln(String message) {
+            stderr.append(message).append('\n');
+        }
+    }
+}

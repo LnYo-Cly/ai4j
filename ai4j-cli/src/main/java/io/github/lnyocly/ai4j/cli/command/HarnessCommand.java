@@ -61,6 +61,26 @@ public final class HarnessCommand {
             return new HarnessArchiveCliSupport(env, currentDirectory)
                     .runRestore(args.subList(1, args.size()), terminal);
         }
+        if ("agent".equalsIgnoreCase(sub)) {
+            return new HarnessPackageCliSupport(env, currentDirectory)
+                    .runAgent(args.subList(1, args.size()), terminal);
+        }
+        if ("squad".equalsIgnoreCase(sub)) {
+            return new HarnessPackageCliSupport(env, currentDirectory)
+                    .runSquad(args.subList(1, args.size()), terminal);
+        }
+        if ("dispatch".equalsIgnoreCase(sub)) {
+            return new HarnessPackageCliSupport(env, currentDirectory)
+                    .runDispatch(args.subList(1, args.size()), terminal);
+        }
+        if ("dispatch-review".equalsIgnoreCase(sub)) {
+            return new HarnessPackageCliSupport(env, currentDirectory)
+                    .runDispatchReview(args.subList(1, args.size()), terminal);
+        }
+        if ("recover-dispatch".equalsIgnoreCase(sub)) {
+            return new HarnessPackageCliSupport(env, currentDirectory)
+                    .runRecoverDispatch(args.subList(1, args.size()), terminal);
+        }
         terminal.errorln("Unknown harness subcommand: " + sub);
         printHelp(terminal);
         return 2;
@@ -282,12 +302,22 @@ public final class HarnessCommand {
         terminal.println("  ai4j-cli harness distill --jdbc <jdbc-url> [options]");
         terminal.println("  ai4j-cli harness archive --jdbc <jdbc-url> [--older-than-days N] [--purge] [options]");
         terminal.println("  ai4j-cli harness restore --jdbc <jdbc-url> --manifest <sha256> [options]");
+        terminal.println("  ai4j-cli harness agent <validate|install|list|inspect> [options]");
+        terminal.println("  ai4j-cli harness squad <validate|install|list|inspect> [options]");
+        terminal.println("  ai4j-cli harness dispatch --task <taskId> [options]");
+        terminal.println("  ai4j-cli harness dispatch-review <taskId> [options]");
+        terminal.println("  ai4j-cli harness recover-dispatch [<executionId>] [options]");
         terminal.println("");
         terminal.println("Subcommands:");
-        terminal.println("  migrate   Migrate a standalone .ai4j/harness/ ledger into a central JDBC store");
-        terminal.println("  distill   Incrementally distill terminal Works/Tasks into verified Facts");
-        terminal.println("  archive   Export cold terminal records to BlobStore (soft-mark or --purge)");
-        terminal.println("  restore   Restore cold-archived records idempotently by manifest SHA-256");
+        terminal.println("  migrate          Migrate a standalone .ai4j/harness/ ledger into a central JDBC store");
+        terminal.println("  distill          Incrementally distill terminal Works/Tasks into verified Facts");
+        terminal.println("  archive          Export cold terminal records to BlobStore (soft-mark or --purge)");
+        terminal.println("  restore          Restore cold-archived records idempotently by manifest SHA-256");
+        terminal.println("  agent            Validate, install, list, or inspect declarative Agent identity packages");
+        terminal.println("  squad            Validate, install, list, or inspect declarative Squad identity packages");
+        terminal.println("  dispatch         Dispatch an execution by capability tags / identity package");
+        terminal.println("  dispatch-review  Dispatch an independent REVIEW execution for an IN_REVIEW task");
+        terminal.println("  recover-dispatch Atomically recover one execution or stale tenant dispatches");
     }
 
     private void printMigrateHelp(TerminalIO terminal) {
