@@ -135,10 +135,10 @@ describe("10+1 User Feedback Regressions", () => {
     expect(html).toContain("Clash")
   })
 
-  test("#4 & #11: composer removes WebSearch/Knowledge pills and merges busy Send/Stop into one button", () => {
+  test("#4 & #11: composer removes WebSearch pill, mounts KnowledgeMountPill per CH3, and merges busy Send/Stop into one button", () => {
     const appSrc = readFileSync(join(import.meta.dir, "../src/App.tsx"), "utf8")
     expect(appSrc).not.toContain("<WebSearchToggleChip")
-    expect(appSrc).not.toContain("<KnowledgeMountPill")
+    expect(appSrc).toContain("<KnowledgeMountPill")
     expect(appSrc).toContain("{busy && !hasComposerPayload ? (")
 
     expect(localizeSettingsSection("en", "knowledge", "知识库检索").title).toBe("Knowledge Retrieval")

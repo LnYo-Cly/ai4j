@@ -1,3 +1,4 @@
+import { Link2 } from "lucide-react"
 import React, { useMemo, useRef } from "react"
 import ReactMarkdown, { defaultUrlTransform } from "react-markdown"
 import rehypeKatex from "rehype-katex"
@@ -107,11 +108,20 @@ const REMARK_PLUGINS = [remarkGfm, remarkMath]
 const REHYPE_PLUGINS = [rehypeKatex]
 const customUrlTransform = (url: string) => transformMarkdownUrl(url, defaultUrlTransform)
 
+export interface WikiCitationTarget {
+  citationId: string
+  documentId: string
+  sourceName?: string | null
+  startOffset?: number | null
+  endOffset?: number | null
+}
+
 interface MarkdownBlockItemProps {
   raw: string
   isStreamingTail: boolean
   sourcesKey: string
   kbCitationsKey: string
+  wikiContextKey: string
   defaultRepoKey: string
   sourcesRef: React.RefObject<CitationSource[]>
   kbCitationsRef: React.RefObject<KnowledgeCitationItem[]>
@@ -119,6 +129,9 @@ interface MarkdownBlockItemProps {
   resolveImageUrlRef: React.RefObject<((src: string) => string) | undefined>
   resolveKbMediaUrlRef: React.RefObject<((src: string) => string) | undefined>
   onOpenKbCitationRef: React.RefObject<((c: KnowledgeCitationItem, all: KnowledgeCitationItem[]) => void) | undefined>
+  onOpenWikiLinkRef: React.RefObject<((slug: string) => void) | undefined>
+  resolveWikiCitationRef: React.RefObject<((tag: string) => WikiCitationTarget | null) | undefined>
+  onJumpToWikiSourceRef: React.RefObject<((target: { documentId: string; citationId?: string; startOffset?: number | null; endOffset?: number | null }) => void) | undefined>
   onOpenFileRef: React.RefObject<((path: string, opts?: { startLine?: number; endLine?: number; preferDownload?: boolean }) => void) | undefined>
   onImageClickRef: React.RefObject<((info: { src: string; name: string; path?: string }) => void) | undefined>
 }
@@ -129,6 +142,7 @@ const MarkdownBlockItem = React.memo(
     isStreamingTail,
     sourcesKey,
     kbCitationsKey,
+    wikiContextKey,
     defaultRepoKey,
     sourcesRef,
     kbCitationsRef,
@@ -136,6 +150,9 @@ const MarkdownBlockItem = React.memo(
     resolveImageUrlRef,
     resolveKbMediaUrlRef,
     onOpenKbCitationRef,
+    onOpenWikiLinkRef,
+    resolveWikiCitationRef,
+    onJumpToWikiSourceRef,
     onOpenFileRef,
     onImageClickRef,
   }: MarkdownBlockItemProps) {
@@ -181,6 +198,58 @@ const MarkdownBlockItem = React.memo(
           const rawHref = typeof href === "string" ? href.trim() : ""
           if (rawHref.startsWith("mark://")) {
             return <Marker variant="amber">{children}</Marker>
+          }
+          if (rawHref.startsWith("wikilink://")) {
+            const rawSlug = rawHref.slice("wikilink://".length)
+            let slug = rawSlug
+            try {
+              slug = decodeURIComponent(rawSlug)
+            } catch {
+              // keep raw slug if malformed percent-encoding
+            }
+            return (
+              <button
+                type="button"
+                data-wikilink-slug={slug}
+                onClick={() => onOpenWikiLinkRef.current?.(slug)}
+                className="mx-0.5 inline-flex items-center gap-0.5 rounded-md border border-[var(--ai4j-border-default)] bg-[var(--ai4j-accent-soft)] px-1.5 py-0.5 text-[12px] font-medium text-[var(--ai4j-accent)] transition-colors hover:border-[var(--ai4j-accent)] cursor-pointer"
+              >
+                <Link2 className="h-3 w-3 shrink-0" />
+                <span>{children}</span>
+              </button>
+            )
+          }
+          if (rawHref.startsWith("wikicite://")) {
+            const tag = rawHref.slice("wikicite://".length).trim().toUpperCase()
+            const resolved = resolveWikiCitationRef.current?.(tag) ?? null
+            if (resolved && onJumpToWikiSourceRef.current) {
+              return (
+                <button
+                  type="button"
+                  data-wiki-citation={tag}
+                  title={resolved.sourceName || resolved.documentId}
+                  onClick={() =>
+                    onJumpToWikiSourceRef.current?.({
+                      documentId: resolved.documentId,
+                      citationId: resolved.citationId,
+                      startOffset: resolved.startOffset,
+                      endOffset: resolved.endOffset,
+                    })
+                  }
+                  className="mx-0.5 inline-flex items-center gap-0.5 rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--ai4j-accent)] transition-colors hover:bg-[var(--ai4j-accent-soft)] cursor-pointer"
+                >
+                  [{tag}]
+                </button>
+              )
+            }
+            return (
+              <span
+                data-wiki-citation-static={tag}
+                className="mx-0.5 rounded bg-[var(--ai4j-surface-2)] px-1 py-0.5 font-mono text-[11px] text-[var(--ai4j-text-muted)]"
+              >
+                [{tag}]
+              </span>
+            )
           }
           if (rawHref.startsWith("kbcite://")) {
             const ids = rawHref.slice(9).split(",").map((s) => s.trim().toUpperCase()).filter(Boolean)
@@ -373,7 +442,7 @@ const MarkdownBlockItem = React.memo(
           )
         },
       }),
-      [unterminatedFenceLang, kbCitationsKey, sourcesRef, resolveImageUrlRef, onOpenFileRef, onImageClickRef],
+      [unterminatedFenceLang, kbCitationsKey, wikiContextKey, sourcesRef, resolveImageUrlRef, onOpenFileRef, onImageClickRef],
     )
 
     return (
@@ -392,6 +461,7 @@ const MarkdownBlockItem = React.memo(
     prev.isStreamingTail === next.isStreamingTail &&
     prev.sourcesKey === next.sourcesKey &&
     prev.kbCitationsKey === next.kbCitationsKey &&
+    prev.wikiContextKey === next.wikiContextKey &&
     prev.defaultRepoKey === next.defaultRepoKey,
 )
 
@@ -401,10 +471,14 @@ export const MarkdownRenderer = React.memo(
     className,
     sources,
     knowledgeCitations,
+    wikiContextKey = "",
     streaming = false,
     resolveImageUrl,
     resolveKnowledgeMediaUrl,
     onOpenKnowledgeCitation,
+    onOpenWikiLink,
+    resolveWikiCitation,
+    onJumpToWikiSource,
     onImageClick,
     onOpenFile,
   }: {
@@ -412,10 +486,14 @@ export const MarkdownRenderer = React.memo(
     className?: string
     sources?: CitationSource[]
     knowledgeCitations?: KnowledgeCitationItem[]
+    wikiContextKey?: string
     streaming?: boolean
     resolveImageUrl?: (src: string) => string
     resolveKnowledgeMediaUrl?: (src: string) => string
     onOpenKnowledgeCitation?: (citation: KnowledgeCitationItem, all: KnowledgeCitationItem[]) => void
+    onOpenWikiLink?: (slug: string) => void
+    resolveWikiCitation?: (tag: string) => WikiCitationTarget | null
+    onJumpToWikiSource?: (target: { documentId: string; citationId?: string; startOffset?: number | null; endOffset?: number | null }) => void
     onImageClick?: (info: { src: string; name: string; path?: string }) => void
     onOpenFile?: (path: string, opts?: { startLine?: number; endLine?: number; preferDownload?: boolean }) => void
   }) {
@@ -429,6 +507,12 @@ export const MarkdownRenderer = React.memo(
     resolveKbMediaUrlRef.current = resolveKnowledgeMediaUrl
     const onOpenKbCitationRef = useRef(onOpenKnowledgeCitation)
     onOpenKbCitationRef.current = onOpenKnowledgeCitation
+    const onOpenWikiLinkRef = useRef(onOpenWikiLink)
+    onOpenWikiLinkRef.current = onOpenWikiLink
+    const resolveWikiCitationRef = useRef(resolveWikiCitation)
+    resolveWikiCitationRef.current = resolveWikiCitation
+    const onJumpToWikiSourceRef = useRef(onJumpToWikiSource)
+    onJumpToWikiSourceRef.current = onJumpToWikiSource
 
     const { defaultRepo } = useGitHubPreviewContext()
     const sourceList = sources || []
@@ -456,6 +540,7 @@ export const MarkdownRenderer = React.memo(
             isStreamingTail={streaming && !block.closed}
             sourcesKey={sourcesKey}
             kbCitationsKey={kbCitationsKey}
+            wikiContextKey={wikiContextKey}
             defaultRepoKey={defaultRepoKey}
             sourcesRef={sourcesRef}
             kbCitationsRef={kbCitationsRef}
@@ -463,6 +548,9 @@ export const MarkdownRenderer = React.memo(
             resolveImageUrlRef={resolveImageUrlRef}
             resolveKbMediaUrlRef={resolveKbMediaUrlRef}
             onOpenKbCitationRef={onOpenKbCitationRef}
+            onOpenWikiLinkRef={onOpenWikiLinkRef}
+            resolveWikiCitationRef={resolveWikiCitationRef}
+            onJumpToWikiSourceRef={onJumpToWikiSourceRef}
             onOpenFileRef={onOpenFileRef}
             onImageClickRef={onImageClickRef}
           />
@@ -474,6 +562,7 @@ export const MarkdownRenderer = React.memo(
     prev.content === next.content &&
     prev.className === next.className &&
     Boolean(prev.streaming) === Boolean(next.streaming) &&
+    (prev.wikiContextKey ?? "") === (next.wikiContextKey ?? "") &&
     (prev.sources?.length ?? 0) === (next.sources?.length ?? 0) &&
     buildKnowledgeCitationsSignature(prev.knowledgeCitations) ===
       buildKnowledgeCitationsSignature(next.knowledgeCitations),

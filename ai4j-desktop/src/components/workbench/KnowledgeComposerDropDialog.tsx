@@ -12,36 +12,50 @@ import {
 } from "@/components/ui/dialog"
 import { filterWritableDatasets } from "@/lib/knowledgeV2Utils"
 import { analyzeDroppedKnowledgeFiles } from "@/lib/knowledgeV3Utils"
-import type { DatasetView } from "@/types/knowledge"
+import type { DatasetView, InspectedLocalPathItem } from "@/types/knowledge"
 
 const AUTO_CREATE_VALUE = "__auto_create__"
 
 export interface KnowledgeComposerDropBodyProps {
-  files: File[]
+  files?: File[]
+  localItems?: InspectedLocalPathItem[]
   datasets: DatasetView[]
   mountedDatasetIds: string[]
-  onAttachChatOnly: (files: File[]) => Promise<void> | void
-  onSaveToKnowledgeBase: (files: File[], targetDatasetId: string | null) => Promise<void>
+  onAttachChatOnly?: (files: File[]) => Promise<void> | void
+  onSaveToKnowledgeBase?: (files: File[], targetDatasetId: string | null) => Promise<void>
+  onAttachLocalChatOnly?: (items: InspectedLocalPathItem[]) => Promise<void> | void
+  onSaveLocalToKnowledgeBase?: (
+    items: InspectedLocalPathItem[],
+    targetDatasetId: string | null,
+  ) => Promise<void>
   onClose: () => void
 }
 
 export function KnowledgeComposerDropBody({
-  files,
+  files = [],
+  localItems = [],
   datasets,
   mountedDatasetIds,
   onAttachChatOnly,
   onSaveToKnowledgeBase,
+  onAttachLocalChatOnly,
+  onSaveLocalToKnowledgeBase,
   onClose,
 }: KnowledgeComposerDropBodyProps) {
   const { t } = useTranslation()
+  const isLocalMode = localItems.length > 0
+  const displayNames = useMemo(
+    () => (isLocalMode ? localItems.map((i) => i.name) : files.map((f) => f.name)),
+    [isLocalMode, localItems, files],
+  )
   const writableDatasets = useMemo(() => filterWritableDatasets(datasets), [datasets])
   const analysis = useMemo(
     () =>
       analyzeDroppedKnowledgeFiles(
-        files.map((f) => ({ name: f.name })),
+        displayNames.map((name) => ({ name })),
         "Chat Knowledge",
       ),
-    [files],
+    [displayNames],
   )
 
   const defaultTarget = useMemo(() => {
@@ -57,11 +71,15 @@ export function KnowledgeComposerDropBody({
   useEffect(() => {
     setSelectedDatasetId(defaultTarget)
     setErrorMsg(null)
-  }, [defaultTarget, files])
+  }, [defaultTarget, files, localItems])
 
   const handleOnlyThisChat = async () => {
     if (saving) return
-    await onAttachChatOnly(files)
+    if (isLocalMode) {
+      await onAttachLocalChatOnly?.(localItems)
+    } else {
+      await onAttachChatOnly?.(files)
+    }
     onClose()
   }
 
@@ -71,7 +89,11 @@ export function KnowledgeComposerDropBody({
     setErrorMsg(null)
     try {
       const targetId = selectedDatasetId === AUTO_CREATE_VALUE ? null : selectedDatasetId
-      await onSaveToKnowledgeBase(files, targetId)
+      if (isLocalMode) {
+        await onSaveLocalToKnowledgeBase?.(localItems, targetId)
+      } else {
+        await onSaveToKnowledgeBase?.(files, targetId)
+      }
       onClose()
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err))
@@ -83,17 +105,17 @@ export function KnowledgeComposerDropBody({
   return (
     <div className="mt-3 space-y-3.5" data-testid="kb-composer-drop-dialog">
       <div className="flex flex-wrap gap-1.5">
-        {files.slice(0, 6).map((f, idx) => (
+        {displayNames.slice(0, 6).map((name, idx) => (
           <span
-            key={`${idx}-${f.name}`}
+            key={`${idx}-${name}`}
             className="rounded-lg border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-2 py-0.5 font-mono text-[11px] text-[var(--ai4j-text-secondary)]"
           >
-            {f.name}
+            {name}
           </span>
         ))}
-        {files.length > 6 && (
+        {displayNames.length > 6 && (
           <span className="rounded-lg bg-[var(--ai4j-surface-2)] px-2 py-0.5 font-mono text-[11px] text-[var(--ai4j-text-muted)]">
-            +{files.length - 6}
+            +{displayNames.length - 6}
           </span>
         )}
       </div>
@@ -184,23 +206,33 @@ export function KnowledgeComposerDropBody({
 
 export interface KnowledgeComposerDropDialogProps {
   files: File[] | null
+  localItems?: InspectedLocalPathItem[] | null
   datasets: DatasetView[]
   mountedDatasetIds: string[]
   onAttachChatOnly: (files: File[]) => Promise<void> | void
   onSaveToKnowledgeBase: (files: File[], targetDatasetId: string | null) => Promise<void>
+  onAttachLocalChatOnly?: (items: InspectedLocalPathItem[]) => Promise<void> | void
+  onSaveLocalToKnowledgeBase?: (
+    items: InspectedLocalPathItem[],
+    targetDatasetId: string | null,
+  ) => Promise<void>
   onClose: () => void
 }
 
 export function KnowledgeComposerDropDialog({
   files,
+  localItems = null,
   datasets,
   mountedDatasetIds,
   onAttachChatOnly,
   onSaveToKnowledgeBase,
+  onAttachLocalChatOnly,
+  onSaveLocalToKnowledgeBase,
   onClose,
 }: KnowledgeComposerDropDialogProps) {
   const { t } = useTranslation()
-  const open = Boolean(files && files.length > 0)
+  const count = (localItems?.length ?? 0) > 0 ? localItems!.length : files?.length ?? 0
+  const open = count > 0
 
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
@@ -211,16 +243,19 @@ export function KnowledgeComposerDropDialog({
             <span>{t("knowledgeV3.composerDrop.title")}</span>
           </DialogTitle>
           <DialogDescription>
-            {t("knowledgeV3.composerDrop.subtitle", { count: files?.length ?? 0 })}
+            {t("knowledgeV3.composerDrop.subtitle", { count })}
           </DialogDescription>
         </DialogHeader>
-        {open && files && (
+        {open && (
           <KnowledgeComposerDropBody
-            files={files}
+            files={files ?? []}
+            localItems={localItems ?? []}
             datasets={datasets}
             mountedDatasetIds={mountedDatasetIds}
             onAttachChatOnly={onAttachChatOnly}
             onSaveToKnowledgeBase={onSaveToKnowledgeBase}
+            onAttachLocalChatOnly={onAttachLocalChatOnly}
+            onSaveLocalToKnowledgeBase={onSaveLocalToKnowledgeBase}
             onClose={onClose}
           />
         )}

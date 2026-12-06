@@ -220,7 +220,7 @@ export class DesktopDaemonClient {
     return applyWorkspaceHeaders(h, this.workspace)
   }
 
-  async request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  async request<T>(method: string, path: string, body?: unknown, options?: { signal?: AbortSignal }): Promise<T> {
     const maxAttempts = method === "GET" ? 3 : 1
     let lastError: unknown = null
     const requestUrl = appendWorkspaceQuery(`${this.baseUrl}${path}`, this.workspace)
@@ -229,7 +229,7 @@ export class DesktopDaemonClient {
         const res = await fetch(requestUrl, {
           method,
           headers: this.headers(),
-          body: body !== undefined ? JSON.stringify(body) : undefined,
+          body: body !== undefined ? JSON.stringify(body) : undefined, signal: options?.signal,
         })
         if (method === "GET" && attempt < maxAttempts && (res.status === 502 || res.status === 503 || res.status === 504)) {
           await new Promise((r) => setTimeout(r, 300 * attempt))

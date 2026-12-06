@@ -26,6 +26,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { SegmentedControl } from "@/components/ui/segmented-control"
 import { useImeGuard } from "@/hooks/useImeGuard"
+import type { WikiCompileManager } from "@/hooks/useWikiCompileManager"
 import {
   buildSliceOverlayBlocks,
   canMutateDataset,
@@ -34,6 +35,7 @@ import {
 } from "@/lib/knowledgeUtils"
 import type { DropAnalysisResult } from "@/lib/knowledgeV3Utils"
 import { cn } from "@/lib/utils"
+import { findFirstMatchingSliceId } from "@/lib/wikiMarkdown"
 import type {
   ChunkPreviewResponse,
   DatasetView,
@@ -62,6 +64,7 @@ export interface KnowledgeDocCanvasProps {
   highlightedRange?: { start: number; end: number } | null
   kbClient?: KnowledgeApiClient
   kbV3Client?: KnowledgeV3ApiClient
+  wikiCompileManager?: WikiCompileManager
   isLocalTarget?: boolean
   resolveMediaUrl: (url: string) => string
   onSaveInlineNote: (payload: { title: string; content: string; tags: string[] }) => Promise<void>
@@ -70,6 +73,7 @@ export interface KnowledgeDocCanvasProps {
   onOpenCreateDataset: () => void
   onOpenLinkFolder?: () => void
   onDropAutoCreate?: (files: DroppedKnowledgeFile[], analysis: DropAnalysisResult) => Promise<void>
+  onNativeLocalDrop?: (paths: string[]) => Promise<void>
   onJumpToWikiSource?: (target: WikiSourceJumpTarget) => void
   onTestStarterQuestion?: (question: string) => void
   onAskStarterInChat?: (question: string) => void
@@ -90,6 +94,7 @@ export function KnowledgeDocCanvas({
   highlightedRange,
   kbClient,
   kbV3Client,
+  wikiCompileManager,
   isLocalTarget = true,
   resolveMediaUrl,
   onSaveInlineNote,
@@ -98,6 +103,7 @@ export function KnowledgeDocCanvas({
   onOpenCreateDataset,
   onOpenLinkFolder,
   onDropAutoCreate,
+  onNativeLocalDrop,
   onJumpToWikiSource,
   onTestStarterQuestion,
   onAskStarterInChat,
@@ -113,7 +119,14 @@ export function KnowledgeDocCanvas({
   const [noteTags, setNoteTags] = useState("")
   const [savingNote, setSavingNote] = useState(false)
   const [noteError, setNoteError] = useState<string | null>(null)
+  const [mountedWikiDatasetIds, setMountedWikiDatasetIds] = useState<Record<string, boolean>>({})
   const sliceRefs = useRef<Record<string, HTMLDivElement | null>>({})
+
+  useEffect(() => {
+    if (activeTab === "wiki" && dataset?.id) {
+      setMountedWikiDatasetIds((prev) => (prev[dataset.id] ? prev : { ...prev, [dataset.id]: true }))
+    }
+  }, [activeTab, dataset?.id])
 
   const writable = canMutateDataset(dataset)
   const isNote = isInlineNoteDocument(document)
@@ -137,14 +150,16 @@ export function KnowledgeDocCanvas({
     [effectiveContent, effectiveChunks],
   )
 
-  // Auto-scroll to X-Ray hit slice whenever highlightedChunkId updates
+  // Auto-scroll to X-Ray hit slice or Wiki [S1] range slice whenever highlight updates
   useEffect(() => {
-    if (!highlightedChunkId || activeTab !== "slices") return
-    const node = sliceRefs.current[highlightedChunkId]
+    if (activeTab !== "slices") return
+    const targetId = findFirstMatchingSliceId(sliceBlocks, highlightedChunkId, highlightedRange)
+    if (!targetId) return
+    const node = sliceRefs.current[targetId]
     if (node && typeof node.scrollIntoView === "function") {
       node.scrollIntoView({ behavior: "smooth", block: "center" })
     }
-  }, [highlightedChunkId, activeTab, sliceBlocks])
+  }, [highlightedChunkId, highlightedRange, activeTab, sliceBlocks])
 
   const isBlockHighlighted = (block: SliceOverlayBlock): boolean => {
     if (highlightedChunkId && block.chunkId === highlightedChunkId) return true
@@ -185,7 +200,9 @@ export function KnowledgeDocCanvas({
     if (onDropAutoCreate) {
       return (
         <KnowledgeZeroFrictionWelcome
+          isLocalTarget={isLocalTarget}
           onDropAutoCreate={onDropAutoCreate}
+          onNativeLocalDrop={onNativeLocalDrop}
           onOpenLinkFolder={onOpenLinkFolder ?? onOpenCreateDataset}
           onOpenCreateDataset={onOpenCreateDataset}
           onTestStarterQuestion={onTestStarterQuestion}
@@ -231,11 +248,34 @@ export function KnowledgeDocCanvas({
     )
   }
 
+  const shouldKeepWikiMounted =
+    Boolean(kbClient && kbV3Client) &&
+    (activeTab === "wiki" ||
+      Boolean(mountedWikiDatasetIds[dataset.id]) ||
+      Boolean(wikiCompileManager?.getDatasetState(dataset.id).compiling))
+
+  const hiddenWikiHost = shouldKeepWikiMounted && activeTab !== "wiki" && kbClient && kbV3Client ? (
+    <div className="hidden" aria-hidden="true" data-testid="kb-wiki-keepalive-host">
+      <KnowledgeWikiTab
+        key={dataset.id}
+        dataset={dataset}
+        kbClient={kbClient}
+        kbV3Client={kbV3Client}
+        isLocalTarget={isLocalTarget}
+        compileManager={wikiCompileManager}
+        onJumpToSourceDoc={onJumpToWikiSource}
+        onRefreshDatasets={onRefreshDatasets ?? (async () => {})}
+        onToast={onToast ?? (() => {})}
+      />
+    </div>
+  ) : null
+
   if (loading && activeTab !== "wiki") {
     return (
       <div className="flex min-w-0 flex-1 items-center justify-center bg-[var(--ai4j-surface-0)] text-[12.5px] text-[var(--ai4j-text-muted)]">
         <Loader2 className="mr-2 h-4 w-4 animate-spin text-[var(--ai4j-accent)]" />
         <span>{t("common.loading")}</span>
+        {hiddenWikiHost}
       </div>
     )
   }
@@ -269,6 +309,7 @@ export function KnowledgeDocCanvas({
             </Button>
           )}
         </div>
+        {hiddenWikiHost}
       </div>
     )
   }
@@ -336,14 +377,15 @@ export function KnowledgeDocCanvas({
 
       {/* Main Scrollable Canvas Body */}
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
-        {activeTab === "wiki" && kbClient && kbV3Client && (
-          <div className="mx-auto max-w-5xl">
+        {shouldKeepWikiMounted && kbClient && kbV3Client && (
+          <div className={activeTab === "wiki" ? "mx-auto max-w-5xl" : "hidden"} aria-hidden={activeTab !== "wiki"}>
             <KnowledgeWikiTab
               key={dataset.id}
               dataset={dataset}
               kbClient={kbClient}
               kbV3Client={kbV3Client}
               isLocalTarget={isLocalTarget}
+              compileManager={wikiCompileManager}
               onJumpToSourceDoc={onJumpToWikiSource}
               onRefreshDatasets={onRefreshDatasets ?? (async () => {})}
               onToast={onToast ?? (() => {})}

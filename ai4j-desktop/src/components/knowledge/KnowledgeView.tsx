@@ -19,6 +19,7 @@ import { KnowledgeRightDrawerHost } from "@/components/knowledge/KnowledgeRightD
 import { KnowledgeTreeSidebar } from "@/components/knowledge/KnowledgeTreeSidebar"
 import { ResizeHandle, useResizablePane } from "@/components/ui/resize-handle"
 import { useKnowledgeV3Actions } from "@/hooks/useKnowledgeV3Actions"
+import { useWikiCompileManager } from "@/hooks/useWikiCompileManager"
 import {
   canMutateDataset,
   executeShadowReindex,
@@ -49,6 +50,9 @@ export interface KnowledgeViewProps {
   isLocalTarget: boolean
   initialDatasetId?: string | null
   initialDocumentId?: string | null
+  initialChunkId?: string | null
+  initialRange?: { start: number; end: number } | null
+  onConsumeInitialFocus?: () => void
   onRefreshDatasets: () => Promise<void>
   onRefreshSettings?: () => Promise<void>
   onToggleMountDataset: (datasetId: string) => Promise<void>
@@ -60,8 +64,8 @@ export interface KnowledgeViewProps {
 
 export function KnowledgeView({
   kbClient, kbV2Client, kbV3Client, activeSessionId, datasets, mountedDatasetIds,
-  isLocalTarget, initialDatasetId, initialDocumentId, onRefreshDatasets, onRefreshSettings,
-  onToggleMountDataset, onOpenRagModelsSettings, onAskInChat, onToast, onZoomImage,
+  isLocalTarget, initialDatasetId, initialDocumentId, initialChunkId, initialRange, onConsumeInitialFocus,
+  onRefreshDatasets, onRefreshSettings, onToggleMountDataset, onOpenRagModelsSettings, onAskInChat, onToast, onZoomImage,
 }: KnowledgeViewProps) {
   const { t } = useTranslation()
   const treePane = useResizablePane("ai4j-kb-tree-width", 268, 210, 400)
@@ -95,8 +99,15 @@ export function KnowledgeView({
   const [reindexError, setReindexError] = useState<string | null>(null)
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const reindexAbortRef = useRef<AbortController | null>(null)
+  const previewSeqRef = useRef(0)
+  const previewAbortRef = useRef<AbortController | null>(null)
+  const deepLinkRef = useRef<{ datasetId: string | null; documentId: string | null }>({
+    datasetId: initialDatasetId || null,
+    documentId: initialDocumentId || null,
+  })
   const activeDatasetIdRef = useRef<string | null>(activeDatasetId)
   activeDatasetIdRef.current = activeDatasetId
+  const wikiCompileManager = useWikiCompileManager({ kbV3Client, onRefreshDatasets, onToast })
 
   // Modals
   const [createOpen, setCreateOpen] = useState(false)
@@ -118,6 +129,8 @@ export function KnowledgeView({
   }
 
   useEffect(() => {
+    if (!initialDatasetId && !initialDocumentId && !initialChunkId && !initialRange) return
+    deepLinkRef.current = { datasetId: initialDatasetId || null, documentId: initialDocumentId || null }
     if (initialDatasetId) {
       if (initialDatasetId !== activeDatasetIdRef.current && !initialDocumentId) {
         setActiveDocumentId(null)
@@ -126,7 +139,13 @@ export function KnowledgeView({
       setActiveDatasetId(initialDatasetId)
     }
     if (initialDocumentId) setActiveDocumentId(initialDocumentId)
-  }, [initialDatasetId, initialDocumentId])
+    if (initialChunkId || initialRange) {
+      setHighlightedChunkId(initialChunkId ?? null)
+      setHighlightedRange(initialRange ?? null)
+      setCanvasTab("slices")
+    }
+    onConsumeInitialFocus?.()
+  }, [initialDatasetId, initialDocumentId, initialChunkId, initialRange, onConsumeInitialFocus])
 
   useEffect(() => {
     if (!activeDatasetId && datasets.length > 0) {
@@ -168,12 +187,18 @@ export function KnowledgeView({
   }, [activeDatasetId, loadDocuments])
 
   const canFetchDocDetail = shouldFetchDocumentDetail(
-    activeDatasetId, activeDocumentId, activeDataset?.scope, documentsByDataset, initialDatasetId, initialDocumentId,
+    activeDatasetId,
+    activeDocumentId,
+    activeDataset?.scope,
+    documentsByDataset,
+    initialDatasetId || deepLinkRef.current.datasetId,
+    initialDocumentId || deepLinkRef.current.documentId,
   )
 
   useEffect(() => {
     if (!canFetchDocDetail || !activeDatasetId || !activeDocumentId) {
       setActiveDocDetail(null)
+      setDocLoading(false)
       return
     }
     let cancelled = false
@@ -298,21 +323,29 @@ export function KnowledgeView({
     }
   }
 
+  useEffect(() => () => { previewAbortRef.current?.abort() }, [])
+
   const handlePreviewPipeline = async (draft: RagPipelineProfile) => {
     if (!activeDatasetId || !activeDocumentId || activeDataset?.scope === "REMOTE") return
+    const seq = ++previewSeqRef.current
+    previewAbortRef.current?.abort()
+    const ctrl = new AbortController()
+    previewAbortRef.current = ctrl
     setPreviewLoading(true)
     setCanvasTab("slices")
     try {
-      const preview = await kbClient.previewChunks(activeDatasetId, {
-        documentId: activeDocumentId,
-        preset: draft.preset ?? undefined,
-        profile: draft,
-      })
+      const preview = await kbClient.previewChunks(
+        activeDatasetId,
+        { documentId: activeDocumentId, preset: draft.preset ?? undefined, profile: draft },
+        ctrl.signal,
+      )
+      if (previewSeqRef.current !== seq || ctrl.signal.aborted) return
       setLivePreview(preview)
     } catch (err) {
+      if (previewSeqRef.current !== seq || ctrl.signal.aborted) return
       onToast(err instanceof Error ? err.message : String(err))
     } finally {
-      setPreviewLoading(false)
+      if (previewSeqRef.current === seq) setPreviewLoading(false)
     }
   }
 
@@ -414,8 +447,9 @@ export function KnowledgeView({
 
   const v3Actions = useKnowledgeV3Actions({
     kbClient, activeDatasetId, onRefreshDatasets, onLoadDocuments: loadDocuments,
-    onSelectDataset: handleSelectDataset, onSetActiveDocumentId: setActiveDocumentId,
-    onSetCanvasTab: setCanvasTab, onSetHighlightedRange: setHighlightedRange,
+    onSyncDataset: handleSyncDataset, onSelectDataset: handleSelectDataset,
+    onSetActiveDocumentId: setActiveDocumentId, onSetCanvasTab: setCanvasTab,
+    onSetHighlightedChunkId: setHighlightedChunkId, onSetHighlightedRange: setHighlightedRange,
     onSetRightDrawer: setRightDrawer, onSetXrayQuery: setXrayQuery,
     onRunSearch: handleRunSearch, onToast,
   })
@@ -493,6 +527,7 @@ export function KnowledgeView({
           highlightedRange={highlightedRange}
           kbClient={kbClient}
           kbV3Client={kbV3Client}
+          wikiCompileManager={wikiCompileManager}
           isLocalTarget={isLocalTarget}
           resolveMediaUrl={(url) => kbClient.resolveMediaUrl(url)}
           onSaveInlineNote={handleSaveInlineNote}
@@ -501,6 +536,7 @@ export function KnowledgeView({
           onOpenCreateDataset={() => setCreateOpen(true)}
           onOpenLinkFolder={() => setLinkFolderOpen(true)}
           onDropAutoCreate={v3Actions.handleDropAutoCreate}
+          onNativeLocalDrop={v3Actions.handleNativeLocalPathsDrop}
           onJumpToWikiSource={v3Actions.handleJumpToWikiSource}
           onTestStarterQuestion={v3Actions.handleTestStarterQuestion}
           onAskStarterInChat={onAskInChat ? (q) => onAskInChat(activeDatasetId, q) : undefined}

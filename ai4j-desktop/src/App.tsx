@@ -131,14 +131,15 @@ const EditWorkspaceModal = lazy(() =>
 )
 import { useAppearance } from "@/hooks/useAppearance"
 import { useAppZoom } from "@/hooks/useAppZoom"
+import { useComposerKnowledgeDrop } from "@/hooks/useComposerKnowledgeDrop"
 import { useKnowledgeState } from "@/hooks/useKnowledgeState"
 import { KnowledgeMentionPopup } from "@/components/workbench/KnowledgeMentionPopup"
+import { KnowledgeMountPill } from "@/components/workbench/KnowledgeMountPill"
 import { RagModelsSection } from "@/components/settings/RagModelsSection"
 import { KnowledgeComposerDropDialog } from "@/components/workbench/KnowledgeComposerDropDialog"
-import { extractRagModelsSettings, fileToBase64, filterDatasetsByHashQuery, matchHashKnowledgeTrigger } from "@/lib/knowledgeUtils"
-import { analyzeDroppedKnowledgeFiles, hasKnowledgeDocumentFiles } from "@/lib/knowledgeV3Utils"
+import { extractRagModelsSettings, filterDatasetsByHashQuery, matchHashKnowledgeTrigger } from "@/lib/knowledgeUtils"
 import { resolveActiveMinimapTurnId } from "@/lib/minimapNav"
-import type { DatasetView, KnowledgeCitationsEventPayload } from "@/types/knowledge"
+import type { DatasetView, KnowledgeCitationsEventPayload, KnowledgeFocusTarget } from "@/types/knowledge"
 import { buildGuiModeChangePatch } from "@/lib/themeEngine"
 import { useTrayCheckUpdateListener } from "@/components/settings/AboutUpdatesPanel"
 const HarnessView = lazy(() => import("@/components/HarnessView").then((m) => ({ default: m.HarnessView })))
@@ -561,9 +562,6 @@ export default function App() {
   const [selectedSkills, setSelectedSkills] = useState<SelectedSkillChip[]>([])
   const [textBeforeCaret, setTextBeforeCaret] = useState("")
   const [inlineTokens, setInlineTokens] = useState<InlineTokenData[]>([])
-  const [isDragOverComposer, setIsDragOverComposer] = useState(false)
-  const [pendingComposerDropFiles, setPendingComposerDropFiles] = useState<File[] | null>(null)
-  const composerDragDepthRef = useRef(0)
   const [switchingWorkspacePath, setSwitchingWorkspacePath] = useState<string | null>(null)
   const [harnessLoading, setHarnessLoading] = useState(false)
   const [modeSwitching, setModeSwitching] = useState(false)
@@ -641,7 +639,11 @@ export default function App() {
     workspacePath: activeWorkspacePath,
     onToast: showToast,
   })
-  const [knowledgeFocus, setKnowledgeFocus] = useState<{ datasetId?: string; documentId?: string } | null>(null)
+  useEffect(() => {
+    if (trajectory.length > 0) knowledge.rehydrateFromTrajectory(trajectory)
+  }, [trajectory, knowledge.rehydrateFromTrajectory])
+  const [knowledgeFocus, setKnowledgeFocus] = useState<KnowledgeFocusTarget | null>(null)
+  const clearKnowledgeFocus = useCallback(() => setKnowledgeFocus(null), [])
   const [distillModalOpen, setDistillModalOpen] = useState(false)
   const ragModelsSettings = useMemo(() => extractRagModelsSettings(settings?.values), [settings?.values])
 
@@ -3333,6 +3335,19 @@ export default function App() {
     }
   }
 
+  const composerDrop = useComposerKnowledgeDrop({
+    active: navPage === "workbench" && workbenchTab === "chat",
+    connected,
+    isLocalTarget: client.getTarget().isLocal,
+    kbClient: knowledge.kbClient,
+    datasets: knowledge.datasets,
+    refreshDatasets: knowledge.refreshDatasets,
+    ensureDatasetMounted: knowledge.ensureDatasetMounted,
+    onAttachChatFiles: handleFilePick,
+    onAppendAttachments: (blocks) => setAttachments((prev) => [...prev, ...blocks]),
+    onToast: showToast,
+  })
+
   const resetWorkspaceScopedState = useCallback(
     (nextWorkspacePath?: string | null, nextWorkspaceName?: string) => {
       sessionDataEpochRef.current += 1
@@ -4112,46 +4127,16 @@ export default function App() {
 
   const composerCardElement = (
     <div
-      onDragEnter={(e) => {
-        if (!e.dataTransfer?.types?.includes("Files")) return
-        e.preventDefault()
-        composerDragDepthRef.current += 1
-        setIsDragOverComposer(true)
-      }}
-      onDragOver={(e) => {
-        if (!e.dataTransfer?.types?.includes("Files")) return
-        e.preventDefault()
-        e.dataTransfer.dropEffect = "copy"
-      }}
-      onDragLeave={(e) => {
-        if (!e.dataTransfer?.types?.includes("Files")) return
-        e.preventDefault()
-        composerDragDepthRef.current = Math.max(0, composerDragDepthRef.current - 1)
-        if (composerDragDepthRef.current === 0) {
-          setIsDragOverComposer(false)
-        }
-      }}
-      onDrop={(e) => {
-        e.preventDefault()
-        composerDragDepthRef.current = 0
-        setIsDragOverComposer(false)
-        if (e.dataTransfer?.files && e.dataTransfer.files.length > 0) {
-          const dropped = Array.from(e.dataTransfer.files)
-          if (connected && hasKnowledgeDocumentFiles(dropped)) {
-            setPendingComposerDropFiles(dropped)
-          } else {
-            void handleFilePick(dropped)
-          }
-        }
-      }}
+      ref={composerDrop.composerContainerRef}
+      {...composerDrop.htmlDropProps}
       className={cn(
         "relative w-full rounded-2xl border bg-[var(--ai4j-surface-elevated)] px-3.5 pt-3 pb-2.5 shadow-[0_2px_16px_rgba(15,23,42,0.05)] transition-all focus-within:border-[var(--ai4j-accent)] focus-within:ring-4 focus-within:ring-[var(--ai4j-accent-soft)] dark:shadow-none",
-        isDragOverComposer
+        composerDrop.isDragOverComposer
           ? "border-blue-500 bg-blue-50/35 ring-4 ring-blue-500/20 dark:border-blue-400 dark:bg-blue-500/10"
           : "border-zinc-200/90 dark:border-zinc-800",
       )}
     >
-      {isDragOverComposer && (
+      {composerDrop.isDragOverComposer && (
         <div className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center rounded-2xl border-2 border-dashed border-blue-400/90 bg-blue-50/75 text-[12.5px] font-medium text-blue-700 backdrop-blur-[1px] dark:border-blue-500/80 dark:bg-blue-950/70 dark:text-blue-200">
           {t("composer.dropFilesHint")}
         </div>
@@ -4359,6 +4344,19 @@ export default function App() {
             onOpenRightDock={() => {
               setRightDockTab("files")
               setRightDockOpen(true)
+            }}
+          />
+
+          <KnowledgeMountPill
+            datasets={knowledge.datasets}
+            mount={knowledge.sessionMount}
+            connected={connected}
+            saving={knowledge.mountSaving}
+            onToggleDataset={knowledge.toggleDatasetMount}
+            onChangeMode={knowledge.setRetrievalMode}
+            onOpenKnowledgeWorkspace={() => {
+              void knowledge.refreshDatasets()
+              setNavPage("knowledge")
             }}
           />
 
@@ -4865,6 +4863,15 @@ export default function App() {
             isLocalTarget={client.getTarget().isLocal}
             initialDatasetId={knowledgeFocus?.datasetId}
             initialDocumentId={knowledgeFocus?.documentId}
+            initialChunkId={knowledgeFocus?.chunkId}
+            initialRange={
+              typeof knowledgeFocus?.startOffset === "number" &&
+              typeof knowledgeFocus?.endOffset === "number" &&
+              knowledgeFocus.endOffset > knowledgeFocus.startOffset
+                ? { start: knowledgeFocus.startOffset, end: knowledgeFocus.endOffset }
+                : null
+            }
+            onConsumeInitialFocus={clearKnowledgeFocus}
             onRefreshDatasets={knowledge.refreshDatasets}
             onRefreshSettings={handleRefreshSettings}
             onToggleMountDataset={knowledge.toggleDatasetMount}
@@ -5319,8 +5326,14 @@ export default function App() {
             client={client}
             kbClient={knowledge.kbClient}
             knowledgeCitationTarget={knowledge.activeCitationTarget}
-            onOpenInKnowledge={(datasetId, documentId) => {
-              setKnowledgeFocus({ datasetId, documentId })
+            onOpenInKnowledge={(datasetId, documentId, focus) => {
+              setKnowledgeFocus({
+                datasetId,
+                documentId,
+                chunkId: focus?.chunkId ?? null,
+                startOffset: focus?.startOffset ?? null,
+                endOffset: focus?.endOffset ?? null,
+              })
               setNavPage("knowledge")
             }}
             jobs={jobs}
@@ -5472,38 +5485,15 @@ export default function App() {
       />
 
       <KnowledgeComposerDropDialog
-        files={pendingComposerDropFiles}
+        files={composerDrop.pendingDropFiles}
+        localItems={composerDrop.pendingLocalItems}
         datasets={knowledge.datasets}
         mountedDatasetIds={knowledge.sessionMount.mountedDatasetIds}
         onAttachChatOnly={(dropped) => void handleFilePick(dropped)}
-        onSaveToKnowledgeBase={async (dropped, targetDatasetId) => {
-          let dsId = targetDatasetId
-          let dsName = knowledge.datasets.find((d) => d.id === targetDatasetId)?.name || ""
-          if (!dsId) {
-            const analysis = analyzeDroppedKnowledgeFiles(dropped.map((f) => ({ name: f.name })), "Chat Knowledge")
-            const created = await knowledge.kbClient.createDataset({
-              name: analysis.suggestedDatasetName,
-              scope: "PERSONAL",
-              sourceType: "UPLOAD",
-              preset: analysis.recommendedPreset,
-            })
-            dsId = created.id
-            dsName = created.name
-          }
-          for (const file of dropped) {
-            const base64 = await fileToBase64(file)
-            await knowledge.kbClient.uploadDocument(dsId, {
-              fileName: file.name,
-              title: file.name,
-              contentBase64: base64,
-              mimeType: file.type || undefined,
-            })
-          }
-          await knowledge.refreshDatasets()
-          await knowledge.ensureDatasetMounted(dsId)
-          showToast(t("knowledgeV3.composerDrop.savedToast", { name: dsName, count: dropped.length }))
-        }}
-        onClose={() => setPendingComposerDropFiles(null)}
+        onSaveToKnowledgeBase={composerDrop.handleSaveFilesToKb}
+        onAttachLocalChatOnly={composerDrop.handleAttachLocalChatOnly}
+        onSaveLocalToKnowledgeBase={composerDrop.handleSaveLocalToKb}
+        onClose={composerDrop.closeDropDialog}
       />
 
       {distillModalOpen && (

@@ -115,6 +115,8 @@ export const viewsKnowledgeZh = {
       autoAbstainLabel: "低置信度自动拒答",
       hotAppliedToast: "检索端参数已即时热生效，无需重建索引",
       previewing: "正在实时预览切片…",
+      invalidOverlapError: "重叠大小必须严格小于切片大小（最大 {{max}}）。",
+      invalidNumberError: "请输入 {{min}} 到 {{max}} 之间的有效整数。",
       presets: {
         AUTO_ROUTING: {
           name: "智能路由（通用默认）",
@@ -199,6 +201,8 @@ export const viewsKnowledgeZh = {
       citationDockEmpty: "点击对话中的 [S1] 引用胶囊，即可在此定位原文高亮与原图。",
       citationHighlightBadge: "命中切片",
       citationPage: "第 {{page}} 页",
+      prevCitation: "上一条引用",
+      nextCitation: "下一条引用",
     },
   },
   ragModels: {

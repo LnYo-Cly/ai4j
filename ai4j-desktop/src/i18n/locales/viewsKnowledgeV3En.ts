@@ -57,6 +57,9 @@ export const viewsKnowledgeV3En = {
       starterHeading: "Try asking right away (zero-cost starter questions)",
       askInChatBtn: "Ask in Chat",
       testInXrayBtn: "Test Search",
+      noSupportedFilesError: "No supported documents were found in the dropped items (system/hidden folders like .obsidian or .git are ignored).",
+      linkedFolderToast: "Linked local folder \"{{name}}\" and started incremental sync",
+      unsupportedPathsNotice: "Skipped {{count}} unsupported path(s): {{reasons}}",
     },
     composerDrop: {
       title: "Knowledge Documents Detected",

@@ -6,7 +6,11 @@ import type { RightDrawerMode } from "@/components/knowledge/KnowledgeHeaderBar"
 import type { WikiSourceJumpTarget } from "@/components/knowledge/KnowledgeWikiMarkdown"
 import type { DroppedKnowledgeFile } from "@/components/knowledge/KnowledgeZeroFrictionWelcome"
 import { fileToBase64 } from "@/lib/knowledgeUtils"
-import type { DropAnalysisResult } from "@/lib/knowledgeV3Utils"
+import {
+  analyzeDroppedKnowledgeFiles,
+  type DropAnalysisResult,
+} from "@/lib/knowledgeV3Utils"
+import { classifyInspectedLocalPaths } from "@/lib/tauriDragDrop"
 import type { DatasetView } from "@/types/knowledge"
 
 export function useKnowledgeV3Actions({
@@ -14,9 +18,11 @@ export function useKnowledgeV3Actions({
   activeDatasetId,
   onRefreshDatasets,
   onLoadDocuments,
+  onSyncDataset,
   onSelectDataset,
   onSetActiveDocumentId,
   onSetCanvasTab,
+  onSetHighlightedChunkId,
   onSetHighlightedRange,
   onSetRightDrawer,
   onSetXrayQuery,
@@ -27,9 +33,11 @@ export function useKnowledgeV3Actions({
   activeDatasetId: string | null
   onRefreshDatasets: () => Promise<void>
   onLoadDocuments: (datasetId: string) => Promise<void>
+  onSyncDataset?: (datasetId: string) => Promise<void>
   onSelectDataset: (datasetId: string) => void
   onSetActiveDocumentId: (docId: string | null) => void
   onSetCanvasTab: (tab: DocCanvasTab) => void
+  onSetHighlightedChunkId?: (chunkId: string | null) => void
   onSetHighlightedRange: (range: { start: number; end: number } | null) => void
   onSetRightDrawer: (mode: RightDrawerMode) => void
   onSetXrayQuery: (query: string) => void
@@ -63,6 +71,90 @@ export function useKnowledgeV3Actions({
     [kbClient, onRefreshDatasets, onSelectDataset, onLoadDocuments, onToast],
   )
 
+  const handleNativeLocalPathsDrop = useCallback(
+    async (paths: string[]) => {
+      if (!paths.length) return
+      const inspected = await kbClient.inspectLocalPaths(paths)
+      const { directories, supportedFiles, unsupported } = classifyInspectedLocalPaths(inspected)
+
+      if (directories.length === 0 && supportedFiles.length === 0) {
+        const reasons = unsupported
+          .map((item) => item.reason || item.name || item.path)
+          .filter(Boolean)
+          .slice(0, 3)
+          .join("; ")
+        throw new Error(
+          reasons
+            ? t("knowledgeV3.welcome.unsupportedPathsNotice", {
+                count: unsupported.length,
+                reasons,
+              })
+            : t("knowledgeV3.welcome.noSupportedFilesError"),
+        )
+      }
+
+      let lastSelectedId: string | null = null
+
+      for (const dir of directories) {
+        const created = await kbClient.createDataset({
+          name: dir.name || "Linked Folder",
+          scope: "PERSONAL",
+          sourceType: "LINKED_FOLDER",
+          linkedFolderPath: dir.path,
+          preset: dir.isObsidianVault ? "TECH_DOC" : "AUTO_ROUTING",
+          autoSync: true,
+        })
+        lastSelectedId = created.id
+        onToast(t("knowledgeV3.welcome.linkedFolderToast", { name: created.name }))
+        if (onSyncDataset) {
+          void onSyncDataset(created.id)
+        }
+      }
+
+      if (supportedFiles.length > 0) {
+        const analysis = analyzeDroppedKnowledgeFiles(
+          supportedFiles.map((item) => ({ name: item.name })),
+        )
+        const created = await kbClient.createDataset({
+          name: analysis.suggestedDatasetName,
+          scope: "PERSONAL",
+          sourceType: "UPLOAD",
+          preset: analysis.recommendedPreset,
+        })
+        for (const fileItem of supportedFiles) {
+          await kbClient.uploadDocument(created.id, {
+            fileName: fileItem.name,
+            title: fileItem.name,
+            localFilePath: fileItem.path,
+          })
+        }
+        lastSelectedId = created.id
+        onToast(`${supportedFiles.length} file(s) indexed into ${created.name}`)
+      }
+
+      if (unsupported.length > 0) {
+        const reasons = unsupported
+          .map((item) => item.reason || item.name)
+          .filter(Boolean)
+          .slice(0, 2)
+          .join("; ")
+        onToast(
+          t("knowledgeV3.welcome.unsupportedPathsNotice", {
+            count: unsupported.length,
+            reasons,
+          }),
+        )
+      }
+
+      await onRefreshDatasets()
+      if (lastSelectedId) {
+        onSelectDataset(lastSelectedId)
+        await onLoadDocuments(lastSelectedId)
+      }
+    },
+    [kbClient, onRefreshDatasets, onSelectDataset, onLoadDocuments, onSyncDataset, onToast, t],
+  )
+
   const handleToggleAutoMountWorkspace = useCallback(
     async (dataset: DatasetView) => {
       const next = !dataset.autoMountWorkspace
@@ -85,6 +177,7 @@ export function useKnowledgeV3Actions({
     (target: WikiSourceJumpTarget) => {
       if (!target.documentId) return
       onSetActiveDocumentId(target.documentId)
+      onSetHighlightedChunkId?.(null)
       if (
         typeof target.startOffset === "number" &&
         typeof target.endOffset === "number" &&
@@ -97,7 +190,7 @@ export function useKnowledgeV3Actions({
         onSetCanvasTab("source")
       }
     },
-    [onSetActiveDocumentId, onSetHighlightedRange, onSetCanvasTab],
+    [onSetActiveDocumentId, onSetHighlightedChunkId, onSetHighlightedRange, onSetCanvasTab],
   )
 
   const handleTestStarterQuestion = useCallback(
@@ -113,6 +206,7 @@ export function useKnowledgeV3Actions({
 
   return {
     handleDropAutoCreate,
+    handleNativeLocalPathsDrop,
     handleToggleAutoMountWorkspace,
     handleJumpToWikiSource,
     handleTestStarterQuestion,

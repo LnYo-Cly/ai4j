@@ -1,5 +1,5 @@
 import { FolderPlus, Loader2, Plus, Sparkles, Upload } from "lucide-react"
-import { useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { KnowledgeStarterChipsBar } from "@/components/knowledge/KnowledgeStarterChipsBar"
 import { Button } from "@/components/ui/button"
@@ -7,6 +7,11 @@ import {
   analyzeDroppedKnowledgeFiles,
   type DropAnalysisResult,
 } from "@/lib/knowledgeV3Utils"
+import {
+  canUseTauriNativeDragDrop,
+  isPointInsideElement,
+  subscribeTauriDragDrop,
+} from "@/lib/tauriDragDrop"
 import { cn } from "@/lib/utils"
 
 export interface DroppedKnowledgeFile {
@@ -142,10 +147,12 @@ export async function extractDroppedFiles(
 
 export interface KnowledgeZeroFrictionWelcomeProps {
   starterQuestions?: string[]
+  isLocalTarget?: boolean
   onDropAutoCreate: (
     files: DroppedKnowledgeFile[],
     analysis: DropAnalysisResult,
   ) => Promise<void>
+  onNativeLocalDrop?: (paths: string[]) => Promise<void>
   onOpenLinkFolder: () => void
   onOpenCreateDataset: () => void
   onTestStarterQuestion?: (question: string) => void
@@ -154,7 +161,9 @@ export interface KnowledgeZeroFrictionWelcomeProps {
 
 export function KnowledgeZeroFrictionWelcome({
   starterQuestions = [],
+  isLocalTarget = true,
   onDropAutoCreate,
+  onNativeLocalDrop,
   onOpenLinkFolder,
   onOpenCreateDataset,
   onTestStarterQuestion,
@@ -166,6 +175,53 @@ export function KnowledgeZeroFrictionWelcome({
   const [detectedObsidian, setDetectedObsidian] = useState(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const fileInputRef = useRef<HTMLInputElement | null>(null)
+  const dropzoneRef = useRef<HTMLDivElement | null>(null)
+  const dragDepthRef = useRef(0)
+  const busyRef = useRef(false)
+  busyRef.current = busyCount !== null
+  const onNativeLocalDropRef = useRef(onNativeLocalDrop)
+  onNativeLocalDropRef.current = onNativeLocalDrop
+
+  useEffect(() => {
+    if (!canUseTauriNativeDragDrop({ isLocalTarget }) || !onNativeLocalDropRef.current) {
+      return
+    }
+    return subscribeTauriDragDrop({
+      onDragEnter: ({ position }) => {
+        if (!position || isPointInsideElement(position, dropzoneRef.current)) {
+          setDragOver(true)
+        }
+      },
+      onDragOver: ({ position }) => {
+        if (position) {
+          setDragOver(isPointInsideElement(position, dropzoneRef.current))
+        } else {
+          setDragOver(true)
+        }
+      },
+      onDragLeave: () => {
+        dragDepthRef.current = 0
+        setDragOver(false)
+      },
+      onDragDrop: ({ paths, position }) => {
+        dragDepthRef.current = 0
+        setDragOver(false)
+        if (!paths.length || busyRef.current || !onNativeLocalDropRef.current) return
+        if (position && dropzoneRef.current && !isPointInsideElement(position, dropzoneRef.current)) {
+          return
+        }
+        setBusyCount(paths.length)
+        setErrorMsg(null)
+        void onNativeLocalDropRef.current(paths)
+          .catch((err) => {
+            setErrorMsg(err instanceof Error ? err.message : String(err))
+          })
+          .finally(() => {
+            setBusyCount(null)
+          })
+      },
+    })
+  }, [isLocalTarget])
 
   const handleIngestDropped = async (dropped: DroppedKnowledgeFile[]) => {
     if (dropped.length === 0 || busyCount !== null) return
@@ -175,7 +231,10 @@ export function KnowledgeZeroFrictionWelcome({
     setDetectedObsidian(analysis.isObsidianVault)
     const allowedRel = new Set(analysis.visibleFiles.map((v) => v.relativePath || v.name))
     const filtered = dropped.filter((d) => allowedRel.has(d.relativePath || d.file.name))
-    if (filtered.length === 0) return
+    if (filtered.length === 0) {
+      setErrorMsg(t("knowledgeV3.welcome.noSupportedFilesError"))
+      return
+    }
 
     setBusyCount(filtered.length)
     setErrorMsg(null)
@@ -219,9 +278,11 @@ export function KnowledgeZeroFrictionWelcome({
 
       <div className="flex min-h-0 flex-1 flex-col items-center justify-center p-8 text-center">
         <div
+          ref={dropzoneRef}
           data-testid="kb-welcome-dropzone"
           onDragEnter={(e) => {
             e.preventDefault()
+            dragDepthRef.current += 1
             setDragOver(true)
           }}
           onDragOver={(e) => {
@@ -231,10 +292,16 @@ export function KnowledgeZeroFrictionWelcome({
           }}
           onDragLeave={(e) => {
             e.preventDefault()
-            setDragOver(false)
+            dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)
+            const nextTarget = e.relatedTarget as Node | null
+            if (dragDepthRef.current === 0 || (nextTarget && !e.currentTarget.contains(nextTarget))) {
+              dragDepthRef.current = 0
+              setDragOver(false)
+            }
           }}
           onDrop={(e) => {
             e.preventDefault()
+            dragDepthRef.current = 0
             setDragOver(false)
             void extractDroppedFiles(e.dataTransfer).then(handleIngestDropped)
           }}

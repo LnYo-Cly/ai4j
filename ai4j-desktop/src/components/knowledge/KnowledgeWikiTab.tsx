@@ -9,6 +9,7 @@ import { KnowledgeWikiMirrorModal } from "@/components/knowledge/KnowledgeWikiMi
 import { KnowledgeWikiPageList } from "@/components/knowledge/KnowledgeWikiPageList"
 import { KnowledgeWikiPagePane } from "@/components/knowledge/KnowledgeWikiPagePane"
 import { Button } from "@/components/ui/button"
+import type { WikiCompileManager } from "@/hooks/useWikiCompileManager"
 import { canMutateDataset } from "@/lib/knowledgeUtils"
 import { createWikiRequestGuard, type WikiRequestGuard } from "@/lib/knowledgeV3Utils"
 import type { DatasetView } from "@/types/knowledge"
@@ -24,6 +25,7 @@ export interface KnowledgeWikiTabProps {
   kbClient: KnowledgeApiClient
   kbV3Client: KnowledgeV3ApiClient
   isLocalTarget: boolean
+  compileManager?: WikiCompileManager
   initialIndex?: WikiIndexResponse | null
   initialSelectedSlug?: string | null
   initialPageDetail?: WikiPageDetail | null
@@ -38,6 +40,7 @@ export function KnowledgeWikiTab({
   kbClient,
   kbV3Client,
   isLocalTarget,
+  compileManager,
   initialIndex = null,
   initialSelectedSlug = null,
   initialPageDetail = null,
@@ -71,17 +74,24 @@ export function KnowledgeWikiTab({
   const [draftBody, setDraftBody] = useState("")
   const [savingPage, setSavingPage] = useState(false)
 
-  // Compile estimate + SSE stream state
+  // Compile estimate + SSE stream state (delegated to lifted compileManager when provided)
   const [incremental, setIncremental] = useState(true)
   const [estimate, setEstimate] = useState<WikiCompileEstimate | null>(
     initialEstimate && initialEstimate.datasetId === dataset.id ? initialEstimate : null,
   )
   const [estimating, setEstimating] = useState(false)
-  const [compiling, setCompiling] = useState(false)
-  const [cancelling, setCancelling] = useState(false)
-  const [progress, setProgress] = useState<WikiCompileProgressEvent | null>(null)
+  const [localCompiling, setLocalCompiling] = useState(false)
+  const [localCancelling, setLocalCancelling] = useState(false)
+  const [localProgress, setLocalProgress] = useState<WikiCompileProgressEvent | null>(null)
   const compileAbortRef = useRef<AbortController | null>(null)
   const activeRunIdRef = useRef<string | null>(null)
+
+  const managedCompile = compileManager?.getDatasetState(dataset.id)
+  const compiling = compileManager ? Boolean(managedCompile?.compiling) : localCompiling
+  const cancelling = compileManager ? Boolean(managedCompile?.cancelling) : localCancelling
+  const progress = compileManager ? (managedCompile?.progress ?? null) : localProgress
+  const effectiveErrorMsg = errorMsg || (compileManager ? managedCompile?.errorMsg ?? null : null)
+  const lastCompletedSeqRef = useRef(managedCompile?.completedSeq ?? 0)
 
   // Monotonic request-sequence & dataset isolation guard
   const guardRef = useRef<WikiRequestGuard | null>(null)
@@ -175,21 +185,37 @@ export function KnowledgeWikiTab({
     setLoadingPage(false)
     setSavingPage(false)
     setEstimating(false)
-    setCompiling(false)
-    setCancelling(false)
-    setProgress(null)
+    setLocalCompiling(false)
+    setLocalCancelling(false)
+    setLocalProgress(null)
     setErrorMsg(null)
     setMirrorOpen(false)
+    lastCompletedSeqRef.current = compileManager?.getDatasetState(dataset.id).completedSeq ?? 0
     void loadIndex(dataset.id)
-  }, [dataset.id, initialIndex, loadIndex])
+  }, [dataset.id, initialIndex, loadIndex, compileManager])
+
+  // Reload Wiki index/page whenever a lifted background compile finishes for this dataset
+  useEffect(() => {
+    if (!compileManager || !managedCompile) return
+    if (managedCompile.completedSeq > lastCompletedSeqRef.current) {
+      lastCompletedSeqRef.current = managedCompile.completedSeq
+      setEstimate(null)
+      void loadIndex(dataset.id)
+      const currentSlug = selectedSlugRef.current
+      if (currentSlug && guardRef.current?.isDatasetCurrent(dataset.id)) {
+        void loadPage(currentSlug, dataset.id)
+      }
+    }
+  }, [compileManager, managedCompile?.completedSeq, dataset.id, loadIndex, loadPage])
 
   useEffect(() => {
+    if (compileManager) return
     return () => {
       const rid = activeRunIdRef.current
       if (rid) void kbV3Client.cancelWikiCompile(dataset.id, rid).catch(() => {})
       compileAbortRef.current?.abort()
     }
-  }, [dataset.id, kbV3Client])
+  }, [compileManager, dataset.id, kbV3Client])
 
   const handleSelectIndex = () => {
     guardRef.current?.invalidate("page")
@@ -237,13 +263,25 @@ export function KnowledgeWikiTab({
     const guard = guardRef.current
     if (!guard || compiling) return
     const targetDatasetId = dataset.id
+    setErrorMsg(null)
+
+    if (compileManager) {
+      compileManager.clearError(targetDatasetId)
+      setEstimate(null)
+      await compileManager.startCompile({
+        datasetId: targetDatasetId,
+        incremental,
+        language: i18n.language,
+      })
+      return
+    }
+
     const ctrl = new AbortController()
     compileAbortRef.current = ctrl
     activeRunIdRef.current = null
-    setCompiling(true)
-    setCancelling(false)
-    setProgress(null)
-    setErrorMsg(null)
+    setLocalCompiling(true)
+    setLocalCancelling(false)
+    setLocalProgress(null)
 
     try {
       const outcome = await kbV3Client.compileWikiStream(
@@ -251,7 +289,7 @@ export function KnowledgeWikiTab({
         { incremental, language: i18n.language },
         (ev) => {
           if (ev.runId) activeRunIdRef.current = ev.runId
-          if (guard.isDatasetCurrent(targetDatasetId)) setProgress(ev)
+          if (guard.isDatasetCurrent(targetDatasetId)) setLocalProgress(ev)
         },
         ctrl.signal,
       )
@@ -281,8 +319,8 @@ export function KnowledgeWikiTab({
       }
     } finally {
       if (guard.isDatasetCurrent(targetDatasetId)) {
-        setCompiling(false)
-        setCancelling(false)
+        setLocalCompiling(false)
+        setLocalCancelling(false)
       }
       compileAbortRef.current = null
       activeRunIdRef.current = null
@@ -291,7 +329,11 @@ export function KnowledgeWikiTab({
 
   const handleCancelCompile = () => {
     if (!compiling || cancelling) return
-    setCancelling(true)
+    if (compileManager) {
+      compileManager.cancelCompile(dataset.id)
+      return
+    }
+    setLocalCancelling(true)
     const rid = activeRunIdRef.current
     if (rid) void kbV3Client.cancelWikiCompile(dataset.id, rid).catch(() => {})
     compileAbortRef.current?.abort()
@@ -438,12 +480,12 @@ export function KnowledgeWikiTab({
         onConfirmCompile={() => void handleConfirmCompile()}
       />
 
-      {errorMsg && (
+      {effectiveErrorMsg && (
         <div
           role="alert"
           className="rounded-xl border border-[var(--ai4j-danger)] bg-[var(--ai4j-danger-soft)] px-3 py-2 text-[12px] text-[var(--ai4j-danger)]"
         >
-          {errorMsg}
+          {effectiveErrorMsg}
         </div>
       )}
 
