@@ -2,6 +2,7 @@ package io.github.lnyocly.ai4j.harness.fleet;
 
 import io.github.lnyocly.ai4j.harness.ContentPinnedConsentRecord;
 import io.github.lnyocly.ai4j.harness.EscalationRecord;
+import io.github.lnyocly.ai4j.harness.ExecutionExclusionMatcher;
 import io.github.lnyocly.ai4j.harness.ExecutionRecord;
 import io.github.lnyocly.ai4j.harness.ExecutionStatus;
 import io.github.lnyocly.ai4j.harness.HandoffRecord;
@@ -12,6 +13,7 @@ import io.github.lnyocly.ai4j.harness.HarnessDigests;
 import io.github.lnyocly.ai4j.harness.HarnessEntityRecord;
 import io.github.lnyocly.ai4j.harness.HarnessEventRecord;
 import io.github.lnyocly.ai4j.harness.HarnessJson;
+import io.github.lnyocly.ai4j.harness.HarnessLeaseCoordinator;
 import io.github.lnyocly.ai4j.harness.HarnessState;
 import io.github.lnyocly.ai4j.harness.HarnessSupport;
 import io.github.lnyocly.ai4j.harness.HarnessValidationException;
@@ -280,7 +282,10 @@ public class FleetCenterService implements FleetTransport {
                     continue;
                 }
                 TaskRecord task = candidate.getTaskId() == null ? null : state.getTasks().get(candidate.getTaskId());
-                if (task != null && !isClaimableTaskStatus(task.getStatus())) {
+                if (task != null && !isClaimableTaskStatus(task.getStatus(), candidate.reviewExecution())) {
+                    continue;
+                }
+                if (ExecutionExclusionMatcher.isExcluded(candidate, node.getNodeId(), workerId, null)) {
                     continue;
                 }
                 if (!matchesAgentFilter(task, request.getAgentId(), request.getAllowedAgents(), node)) {
@@ -732,6 +737,10 @@ public class FleetCenterService implements FleetTransport {
                                                   long leaseDurationMillis) {
         HarnessState state = gateway.getState();
         ExecutionRecord exec = HarnessSupport.requireExecution(state, executionId);
+        if (ExecutionExclusionMatcher.isExcluded(exec, node.getNodeId(), workerId, null)) {
+            throw new HarnessConflictException(HarnessLeaseCoordinator.ERROR_SELF_REVIEW_FORBIDDEN,
+                    "node " + node.getNodeId() + " or worker " + workerId + " is excluded from claiming " + executionId);
+        }
         if (!node.supportsScope(exec.getScopeKey())) {
             throw new HarnessValidationException(ERROR_SCOPE_DENIED,
                     "node " + node.getNodeId() + " cannot claim execution in scope: " + exec.getScopeKey());
@@ -956,7 +965,10 @@ public class FleetCenterService implements FleetTransport {
         return true;
     }
 
-    private static boolean isClaimableTaskStatus(TaskStatus status) {
+    private static boolean isClaimableTaskStatus(TaskStatus status, boolean reviewExecution) {
+        if (reviewExecution) {
+            return status == TaskStatus.IN_REVIEW;
+        }
         return status != TaskStatus.DONE
                 && status != TaskStatus.CANCELLED
                 && status != TaskStatus.BLOCKED

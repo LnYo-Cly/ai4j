@@ -2184,6 +2184,13 @@ public final class HarnessCommandGateway implements AutoCloseable {
                             }
                             HarnessEntityRecord taskRow = null;
                             TaskRecord task = null;
+                            String executionKind = HarnessSupport.trimToNull(spec.getExecutionKind());
+                            if (executionKind == null) {
+                                executionKind = ExecutionRecord.KIND_IMPLEMENTATION;
+                            } else {
+                                executionKind = executionKind.toUpperCase(java.util.Locale.ROOT);
+                            }
+                            boolean isReviewExecution = ExecutionRecord.KIND_REVIEW.equals(executionKind);
                             if (executionTaskId != null) {
                                 taskRow = ctx.getEntity(HarnessEntityIndex.TYPE_TASK, executionTaskId);
                                 task = taskRow == null ? null : taskRow.decode(TaskRecord.class);
@@ -2195,7 +2202,13 @@ public final class HarnessCommandGateway implements AutoCloseable {
                                     throw new HarnessValidationException(
                                             "cannot execute a terminal task: " + executionTaskId);
                                 }
-                                if (TaskStatus.BLOCKED.equals(task.getStatus())
+                                if (isReviewExecution) {
+                                    if (!TaskStatus.IN_REVIEW.equals(task.getStatus())) {
+                                        throw new HarnessConflictException(
+                                                "review execution requires task in IN_REVIEW status ("
+                                                        + task.getStatus() + "): " + executionTaskId);
+                                    }
+                                } else if (TaskStatus.BLOCKED.equals(task.getStatus())
                                         || TaskStatus.IN_REVIEW.equals(task.getStatus())) {
                                     String errCode = task.getBudgetUsage() != null
                                             && task.getBudgetUsage().isCircuitBroken()
@@ -2214,11 +2227,11 @@ public final class HarnessCommandGateway implements AutoCloseable {
                                                         + ": " + work.getBudgetUsage().getTrippedReason());
                                     }
                                 }
-                                if (!HarnessProjectionEngine.dependenciesSatisfied(ctx, executionTaskId)) {
+                                if (!isReviewExecution && !HarnessProjectionEngine.dependenciesSatisfied(ctx, executionTaskId)) {
                                     throw new HarnessConflictException(
                                             "task dependencies are not complete: " + executionTaskId);
                                 }
-                                if (HarnessProjectionEngine.hasOutstandingExecution(ctx, executionTaskId, null)) {
+                                if (!isReviewExecution && HarnessProjectionEngine.hasOutstandingExecution(ctx, executionTaskId, null)) {
                                     throw new HarnessConflictException("task already has an outstanding execution: "
                                             + executionTaskId);
                                 }
@@ -2228,11 +2241,11 @@ public final class HarnessCommandGateway implements AutoCloseable {
                             int effectivePriority = spec.getPriority() != 0
                                     ? spec.getPriority() : (task == null ? 0 : task.getPriority());
                             String effectiveTargetNode = HarnessSupport.trimToNull(spec.getTargetNodeId());
-                            if (effectiveTargetNode == null && task != null) {
+                            if (!isReviewExecution && effectiveTargetNode == null && task != null) {
                                 effectiveTargetNode = HarnessSupport.trimToNull(task.getTargetNodeId());
                             }
                             List<String> effectiveRequiredTags = HarnessSupport.copyList(spec.getRequiredTags());
-                            if (effectiveRequiredTags.isEmpty() && task != null) {
+                            if (!isReviewExecution && effectiveRequiredTags.isEmpty() && task != null) {
                                 effectiveRequiredTags = HarnessSupport.copyList(task.getRequiredTags());
                             }
                             ExecutionRecord execution = ExecutionRecord.builder()
@@ -2249,6 +2262,13 @@ public final class HarnessCommandGateway implements AutoCloseable {
                                     .targetNodeId(effectiveTargetNode)
                                     .requiredTags(effectiveRequiredTags)
                                     .targetModel(HarnessSupport.trimToNull(spec.getTargetModel()))
+                                    .executionKind(executionKind)
+                                    .agentId(HarnessSupport.trimToNull(spec.getAgentId()))
+                                    .squadId(HarnessSupport.trimToNull(spec.getSquadId()))
+                                    .reviewSubmissionId(HarnessSupport.trimToNull(spec.getReviewSubmissionId()))
+                                    .reviewSubmissionDigest(HarnessSupport.trimToNull(spec.getReviewSubmissionDigest()))
+                                    .excludedActors(HarnessSupport.copyList(spec.getExcludedActors()))
+                                    .excludedNodeIds(HarnessSupport.copyList(spec.getExcludedNodeIds()))
                                     .createdAtEpochMs(now)
                                     .updatedAtEpochMs(now)
                                     .version(1L)
@@ -2258,7 +2278,7 @@ public final class HarnessCommandGateway implements AutoCloseable {
                             ctx.insertEntity(execEntity);
                             ctx.enqueueReadyLease(executionId, executionTaskId, executionScope,
                                     effectiveTargetNode, effectivePriority, effectiveRequiredTags);
-                            if (task != null) {
+                            if (task != null && !isReviewExecution) {
                                 task.setLastExecutionId(executionId);
                                 task.setUpdatedAtEpochMs(now);
                                 task.setVersion(task.getVersion() + 1L);
@@ -2318,12 +2338,25 @@ public final class HarnessCommandGateway implements AutoCloseable {
                     }
                 }
                 TaskRecord task = null;
+                String executionKind = HarnessSupport.trimToNull(spec.getExecutionKind());
+                if (executionKind == null) {
+                    executionKind = ExecutionRecord.KIND_IMPLEMENTATION;
+                } else {
+                    executionKind = executionKind.toUpperCase(java.util.Locale.ROOT);
+                }
+                boolean isReviewExecution = ExecutionRecord.KIND_REVIEW.equals(executionKind);
                 if (executionTaskId != null) {
                     task = HarnessSupport.requireTask(state, executionTaskId);
                     if (TaskStatus.DONE.equals(task.getStatus()) || TaskStatus.CANCELLED.equals(task.getStatus())) {
                         throw new HarnessValidationException("cannot execute a terminal task: " + executionTaskId);
                     }
-                    if (TaskStatus.BLOCKED.equals(task.getStatus())
+                    if (isReviewExecution) {
+                        if (!TaskStatus.IN_REVIEW.equals(task.getStatus())) {
+                            throw new HarnessConflictException(
+                                    "review execution requires task in IN_REVIEW status ("
+                                            + task.getStatus() + "): " + executionTaskId);
+                        }
+                    } else if (TaskStatus.BLOCKED.equals(task.getStatus())
                             || TaskStatus.IN_REVIEW.equals(task.getStatus())) {
                         String errCode = task.getBudgetUsage() != null
                                 && task.getBudgetUsage().isCircuitBroken()
@@ -2341,10 +2374,10 @@ public final class HarnessCommandGateway implements AutoCloseable {
                                             + ": " + work.getBudgetUsage().getTrippedReason());
                         }
                     }
-                    if (!HarnessProjectionEngine.dependenciesSatisfied(state, executionTaskId)) {
+                    if (!isReviewExecution && !HarnessProjectionEngine.dependenciesSatisfied(state, executionTaskId)) {
                         throw new HarnessConflictException("task dependencies are not complete: " + executionTaskId);
                     }
-                    if (HarnessProjectionEngine.hasOutstandingExecution(state, executionTaskId)) {
+                    if (!isReviewExecution && HarnessProjectionEngine.hasOutstandingExecution(state, executionTaskId)) {
                         throw new HarnessConflictException("task already has an outstanding execution: "
                                 + executionTaskId);
                     }
@@ -2353,11 +2386,11 @@ public final class HarnessCommandGateway implements AutoCloseable {
                 int effectivePriority = spec.getPriority() != 0
                         ? spec.getPriority() : (task == null ? 0 : task.getPriority());
                 String effectiveTargetNode = HarnessSupport.trimToNull(spec.getTargetNodeId());
-                if (effectiveTargetNode == null && task != null) {
+                if (!isReviewExecution && effectiveTargetNode == null && task != null) {
                     effectiveTargetNode = HarnessSupport.trimToNull(task.getTargetNodeId());
                 }
                 List<String> effectiveRequiredTags = HarnessSupport.copyList(spec.getRequiredTags());
-                if (effectiveRequiredTags.isEmpty() && task != null) {
+                if (!isReviewExecution && effectiveRequiredTags.isEmpty() && task != null) {
                     effectiveRequiredTags = HarnessSupport.copyList(task.getRequiredTags());
                 }
                 ExecutionRecord execution = ExecutionRecord.builder()
@@ -2374,12 +2407,19 @@ public final class HarnessCommandGateway implements AutoCloseable {
                         .targetNodeId(effectiveTargetNode)
                         .requiredTags(effectiveRequiredTags)
                         .targetModel(HarnessSupport.trimToNull(spec.getTargetModel()))
+                        .executionKind(executionKind)
+                        .agentId(HarnessSupport.trimToNull(spec.getAgentId()))
+                        .squadId(HarnessSupport.trimToNull(spec.getSquadId()))
+                        .reviewSubmissionId(HarnessSupport.trimToNull(spec.getReviewSubmissionId()))
+                        .reviewSubmissionDigest(HarnessSupport.trimToNull(spec.getReviewSubmissionDigest()))
+                        .excludedActors(HarnessSupport.copyList(spec.getExcludedActors()))
+                        .excludedNodeIds(HarnessSupport.copyList(spec.getExcludedNodeIds()))
                         .createdAtEpochMs(HarnessSupport.now())
                         .updatedAtEpochMs(HarnessSupport.now())
                         .version(1L)
                         .build();
                 state.getExecutions().put(executionId, execution);
-                if (task != null) {
+                if (task != null && !isReviewExecution) {
                     task.setLastExecutionId(executionId);
                     task.setUpdatedAtEpochMs(HarnessSupport.now());
                     task.setVersion(task.getVersion() + 1L);
@@ -2907,7 +2947,9 @@ public final class HarnessCommandGateway implements AutoCloseable {
                 execution.setLeaseId(null);
                 execution.setFencingToken(0L);
                 if (task != null) {
-                    task.setLastExecutionId(executionKey);
+                    if (!execution.reviewExecution()) {
+                        task.setLastExecutionId(executionKey);
+                    }
                     if (cancelledByTask) {
                         // Cancellation is a terminal handoff boundary.
                     } else if (ExecutionStatus.WAITING.equals(persistedStatus)) {
@@ -3098,7 +3140,9 @@ public final class HarnessCommandGateway implements AutoCloseable {
 
                 boolean taskBlocked = false;
                 if (task != null) {
-                    task.setLastExecutionId(executionKey);
+                    if (!execution.reviewExecution()) {
+                        task.setLastExecutionId(executionKey);
+                    }
                     if (cancelledByTask) {
                         // Cancellation is a terminal handoff boundary.
                     } else if (ExecutionStatus.WAITING.equals(persistedStatus)) {
@@ -3134,7 +3178,7 @@ public final class HarnessCommandGateway implements AutoCloseable {
                     taskBlocked = TaskStatus.BLOCKED.equals(task.getStatus())
                             || TaskStatus.CANCELLED.equals(task.getStatus())
                             || TaskStatus.DONE.equals(task.getStatus())
-                            || TaskStatus.IN_REVIEW.equals(task.getStatus());
+                            || (!execution.reviewExecution() && TaskStatus.IN_REVIEW.equals(task.getStatus()));
                 }
 
                 if (ExecutionStatus.READY.equals(persistedStatus) && !taskBlocked) {

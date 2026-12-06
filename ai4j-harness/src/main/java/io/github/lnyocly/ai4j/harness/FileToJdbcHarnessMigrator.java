@@ -197,10 +197,13 @@ public final class FileToJdbcHarnessMigrator {
                             }
                             TaskRecord task = exec.getTaskId() == null
                                     ? null : finalState.getTasks().get(exec.getTaskId());
-                            if (task != null && (TaskStatus.BLOCKED.equals(task.getStatus())
+                            boolean taskBlocksReadySlot = task != null && (exec.reviewExecution()
+                                    ? !TaskStatus.IN_REVIEW.equals(task.getStatus())
+                                    : (TaskStatus.BLOCKED.equals(task.getStatus())
                                     || TaskStatus.CANCELLED.equals(task.getStatus())
                                     || TaskStatus.DONE.equals(task.getStatus())
-                                    || TaskStatus.IN_REVIEW.equals(task.getStatus()))) {
+                                    || TaskStatus.IN_REVIEW.equals(task.getStatus())));
+                            if (taskBlocksReadySlot) {
                                 continue;
                             }
                             if (JdbcHarnessTableOps.enqueueReadyLease(
