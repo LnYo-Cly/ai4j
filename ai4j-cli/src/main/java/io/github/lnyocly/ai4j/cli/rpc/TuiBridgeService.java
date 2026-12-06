@@ -87,8 +87,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -175,7 +173,6 @@ public class TuiBridgeService implements Closeable {
     private volatile String customWorkspaceName;
     private volatile List<WorkspaceFolder> additionalFolders = Collections.emptyList();
     private boolean pendingWorkspaceContextRebuild;
-    private String pendingWorkspaceResumeSessionId;
     private final TeamTaskBoardService teamTaskBoard;
     private final SessionMetadataStore sessionMetadataStore;
     private final DualScopeMemoryService dualScopeMemoryService;
@@ -191,34 +188,21 @@ public class TuiBridgeService implements Closeable {
     private final AtomicLong eventSeq = new AtomicLong(0L);
     private final java.util.ArrayDeque<BridgeEvent> recentEvents = new java.util.ArrayDeque<BridgeEvent>(256);
     private static final int MAX_RECENT_SSE_EVENTS = 256;
-    private final ExecutorService promptExecutor = Executors.newSingleThreadExecutor(new DaemonThreadFactory("ai4j-rpc-prompt"));
+    private final ExecutorService promptExecutor = DaemonRuntimeExecutors.newIoExecutor("ai4j-rpc-prompt");
     private final ExecutorService titleExecutor = DaemonRuntimeExecutors.newIoExecutor("ai4j-session-title");
 
     private final Object stateLock = new Object();
-    private final Map<String, FileChangeStats> modifiedFiles = new LinkedHashMap<String, FileChangeStats>();
-    private final List<Map<String, Object>> activeTodos = new ArrayList<Map<String, Object>>();
-    private final SessionTodoSupport.TurnTodoTracker todoTracker = new SessionTodoSupport.TurnTodoTracker();
-    private final List<Map<String, Object>> deliverables = new CopyOnWriteArrayList<Map<String, Object>>();
-    private final List<Map<String, Object>> queuedPrompts = new CopyOnWriteArrayList<Map<String, Object>>();
-    private final List<String> pendingSteerNotes = new CopyOnWriteArrayList<String>();
-    private final List<UndoTurnSnapshot> undoStack = new ArrayList<UndoTurnSnapshot>();
-    private final Map<String, Long> toolStartTimes = new ConcurrentHashMap<String, Long>();
-    private final Set<String> earlyFinishedCallIds = Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
+    private volatile TuiSessionSlot activeSlot = new TuiSessionSlot();
+    private final Map<String, TuiSessionSlot> backgroundSlots = new ConcurrentHashMap<String, TuiSessionSlot>();
+    private final Set<TuiSessionSlot> pendingBackgroundSlots = Collections.newSetFromMap(new ConcurrentHashMap<TuiSessionSlot, Boolean>());
+    private final InheritableThreadLocal<TuiSessionSlot> turnSlotContext = new InheritableThreadLocal<TuiSessionSlot>();
     private final Set<String> alwaysAllowedTools = Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
-    private final Map<String, PendingApproval> pendingApprovals = new ConcurrentHashMap<String, PendingApproval>();
-    private final Map<String, PendingQuestion> pendingQuestions = new ConcurrentHashMap<String, PendingQuestion>();
     private final Map<String, Map<String, Object>> modelCatalog = new ConcurrentHashMap<String, Map<String, Object>>();
     private final Set<String> warmedUpModelBaseUrls = Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
     private volatile String lastFetchedModelsBaseUrl;
-    private final TrajectoryLedger trajectoryLedger = new TrajectoryLedger();
     private final AtomicBoolean closed = new AtomicBoolean(false);
-    private final AtomicBoolean compacting = new AtomicBoolean(false);
     private final AtomicBoolean suppressReasoningForCompaction = new AtomicBoolean(false);
-    private volatile String activeTurnId;
     private volatile String activeOutputStyle = "auto";
-    private volatile UndoTurnSnapshot currentTurnUndo;
-    private volatile Map<String, Object> interruptedTurnSnapshot;
-    private volatile List<Map<String, Object>> activeTurnImageParts = Collections.emptyList();
     private volatile long cachedMemoryFilesAtMs = 0L;
     private volatile int cachedMemoryFilesTokens = 0;
     private volatile List<Map<String, Object>> cachedMemoryFiles = Collections.emptyList();
@@ -239,8 +223,6 @@ public class TuiBridgeService implements Closeable {
     private CompletableFuture<CodingCliAgentFactory.PreparedCodingAgent> prepareFuture;
     private long prepareGeneration = 0L;
     private CodingSessionManager sessionManager;
-    private ManagedCodingSession activeSession;
-    private HeadlessCodingSessionRuntime.PromptControl activePromptControl;
     private String activeMode = MODE_STANDARD;
     private boolean activePlanMode = false;
     private String activeReasoningEffort;
@@ -249,8 +231,34 @@ public class TuiBridgeService implements Closeable {
     private Integer activeMaxOutputTokens;
     private boolean autoCompactEnabled = true;
     private int autoCompactThresholdPercent = 85;
-    private boolean busy;
-    private int lastContextTokens;
+
+    private TuiSessionSlot currentSlot() { TuiSessionSlot bound = turnSlotContext.get(); return bound != null ? bound : activeSlot; }
+
+    private TuiSessionSlot findLiveSlotLocked(String sid) {
+        if (isBlank(sid)) { return null; }
+        if (sid.equals(activeSlot.sessionId())) { return activeSlot; }
+        return backgroundSlots.get(sid);
+    }
+
+    private boolean anySessionBusyLocked() {
+        if (activeSlot.busy || activeSlot.compacting.get()) { return true; }
+        for (TuiSessionSlot bg : backgroundSlots.values()) { if (bg.busy || bg.compacting.get()) { return true; } }
+        for (TuiSessionSlot pending : pendingBackgroundSlots) { if (pending.busy || pending.compacting.get()) { return true; } }
+        return false;
+    }
+
+    private void parkOrCloseActiveSlotLocked() {
+        TuiSessionSlot prev = activeSlot;
+        if (prev.hasLiveWork()) {
+            String prevSid = prev.sessionId();
+            if (!isBlank(prevSid)) { backgroundSlots.put(prevSid, prev); } else { pendingBackgroundSlots.add(prev); }
+        } else {
+            String prevSid = prev.sessionId();
+            if (!isBlank(prevSid)) { backgroundSlots.remove(prevSid, prev); }
+            pendingBackgroundSlots.remove(prev);
+            closeSessionLocked(prev);
+        }
+    }
 
     public TuiBridgeService(Path workspacePath,
                             Map<String, String> env,
@@ -331,7 +339,7 @@ public class TuiBridgeService implements Closeable {
         }
         this.harnessControlPlane = new HarnessControlPlaneService(
                 this.workspacePath,
-                () -> { synchronized (stateLock) { return activeSession == null ? null : activeSession.getSessionId(); } },
+                () -> { synchronized (stateLock) { return currentSlot().sessionId(); } },
                 () -> { synchronized (stateLock) { String m = currentOptions == null ? null : trimToNull(currentOptions.getModel()); return m == null ? "ai4j-agent" : m; } },
                 this::emitHarnessUpdated
         );
@@ -371,10 +379,11 @@ public class TuiBridgeService implements Closeable {
                                                   String summary,
                                                   String outputPreview,
                                                   Map<String, Object> metadata) {
-                        Map<String, Object> entry = trajectoryLedger.recordSubcall(
-                                trajectoryLedger.currentTurnNumber(),
-                                trajectoryLedger.currentStepNumber(),
-                                activeTurnId,
+                        TuiSessionSlot slot = currentSlot();
+                        Map<String, Object> entry = slot.trajectoryLedger.recordSubcall(
+                                slot.trajectoryLedger.currentTurnNumber(),
+                                slot.trajectoryLedger.currentStepNumber(),
+                                slot.activeTurnId,
                                 category,
                                 runtimeType,
                                 label,
@@ -384,7 +393,7 @@ public class TuiBridgeService implements Closeable {
                                 outputPreview,
                                 metadata
                         );
-                        emitEvent("trajectory.entry", entry);
+                        emitSlotEvent(slot, "trajectory.entry", entry);
                     }
                 }
         );
@@ -419,12 +428,13 @@ public class TuiBridgeService implements Closeable {
             @Override
             public void onJobCompleted(Map<String, Object> jobSummary, String completionNotice) {
                 if (!closed.get()) {
-                    Map<String, Object> ctx = trajectoryLedger.recordContextEvent(
+                    TuiSessionSlot slot = activeSlot;
+                    Map<String, Object> ctx = slot.trajectoryLedger.recordContextEvent(
                             "Background-job",
                             completionNotice,
                             jobSummary
                     );
-                    emitEvent("trajectory.entry", ctx);
+                    emitSlotEvent(slot, "trajectory.entry", ctx);
                 }
             }
         });
@@ -452,11 +462,11 @@ public class TuiBridgeService implements Closeable {
         this.dualScopeMemoryService = new DualScopeMemoryService(this.workspacePath);
         this.harnessAmbientDaemon.getDreamEngine().setDualScopeMemoryService(this.dualScopeMemoryService);
         this.turnCheckpointService = new TurnCheckpointService(this.workspacePath);
-        this.interruptedTurnSnapshot = scanInterruptedTurnMarker(null);
+        this.activeSlot.interruptedTurnSnapshot = scanInterruptedTurnMarker(null);
         this.mcpConfigManager = new CliMcpConfigManager(this.workspacePath);
         this.a2uiBridge = new TuiA2uiBridge(this.workspacePath, new TuiA2uiBridge.HostHooks() {
             @Override public void emitEvent(String type, Map<String, Object> data) { TuiBridgeService.this.emitEvent(type, data); }
-            @Override public void emitToolPhaseUpdate(String callId, String phase, String msg) { TuiBridgeService.this.emitToolPhaseUpdate(callId, phase, msg); }
+            @Override public void emitToolPhaseUpdate(String callId, String phase, String msg) { TuiBridgeService.this.emitToolPhaseUpdate(currentSlot(), callId, phase, msg); }
         });
         this.teamTaskBoard = new TeamTaskBoardService(
                 this.workspacePath,
@@ -922,7 +932,7 @@ public class TuiBridgeService implements Closeable {
 
     boolean isBusy() {
         synchronized (stateLock) {
-            return busy;
+            return anySessionBusyLocked();
         }
     }
 
@@ -956,13 +966,13 @@ public class TuiBridgeService implements Closeable {
 
         if (foldersChanged) {
             synchronized (stateLock) {
-                if (busy) {
+                if (anySessionBusyLocked()) {
                     pendingWorkspaceContextRebuild = true;
                 } else {
-                    String prevSid = activeSession != null ? activeSession.getSessionId() : pendingWorkspaceResumeSessionId;
+                    String prevSid = activeSlot.sessionId();
                     resetPreparedRuntimeLocked();
                     if (!isBlank(prevSid) && sessionManager != null) {
-                        pendingWorkspaceResumeSessionId = prevSid;
+                        activeSlot.pendingWorkspaceResumeSessionId = prevSid;
                     }
                 }
             }
@@ -1095,7 +1105,7 @@ public class TuiBridgeService implements Closeable {
 
         boolean shouldTriggerWarmup = false;
         synchronized (stateLock) {
-            if (busy) {
+            if (anySessionBusyLocked()) {
                 throw new IllegalStateException("Cannot switch model provider while a turn is running; abort first.");
             }
             String prevBase = lastFetchedModelsBaseUrl;
@@ -1802,14 +1812,21 @@ public class TuiBridgeService implements Closeable {
     }
 
     public Map<String, Object> buildSessionSnapshot() {
+        return buildSessionSnapshotForSlot(activeSlot);
+    }
+
+    private Map<String, Object> buildSessionSnapshotForSlot(TuiSessionSlot slot) {
         synchronized (stateLock) {
+            TuiSessionSlot target = slot == null ? activeSlot : slot;
             CodeCommandOptions opts = currentOptions;
-            int contextTokens = computeContextTokensLocked();
+            int messagesTokens = computeContextTokensLocked(target);
             int contextLimit = resolveActiveContextLimitLocked();
-            TrajectoryLedger.ContextBreakdownInput breakdownInput = buildContextBreakdownInputLocked(opts);
+            TrajectoryLedger.ContextBreakdownInput breakdownInput = buildContextBreakdownInputLocked(opts, target, messagesTokens);
+            Map<String, Object> stats = target.trajectoryLedger.buildStatsSnapshot(0, contextLimit, breakdownInput);
+            int contextTokens = stats.get("contextTokens") instanceof Number ? ((Number) stats.get("contextTokens")).intValue() : messagesTokens;
 
             Map<String, Object> map = new LinkedHashMap<String, Object>();
-            String snapSessionId = activeSession != null ? activeSession.getSessionId() : pendingWorkspaceResumeSessionId;
+            String snapSessionId = target.sessionId();
             map.put("sessionId", snapSessionId == null ? "" : snapSessionId);
             map.put("workspace", workspacePath.toString());
             map.put("workspaceName", resolveDisplayWorkspaceName());
@@ -1835,7 +1852,7 @@ public class TuiBridgeService implements Closeable {
             map.put("outputStyle", activeOutputStyle);
             map.put("teamBoard", teamTaskBoard.buildSnapshot());
             map.put("reasoningEffort", activeReasoningEffort);
-            map.put("busy", Boolean.valueOf(busy));
+            map.put("busy", Boolean.valueOf(target.busy));
             map.put("configured", Boolean.valueOf(isOptionsConfigured(opts)));
             map.put("provider", opts == null || opts.getProvider() == null ? "openai" : opts.getProvider().getPlatform());
             map.put("protocol", opts == null || opts.getProtocol() == null ? "chat" : opts.getProtocol().getValue());
@@ -1856,12 +1873,12 @@ public class TuiBridgeService implements Closeable {
                     map.put("modelCapabilities", cap);
                 }
             }
-            map.put("modifiedFiles", snapshotModifiedFilesLocked());
-            map.put("todos", snapshotTodosLocked());
+            map.put("modifiedFiles", snapshotModifiedFilesLocked(target));
+            map.put("todos", snapshotTodosLocked(target));
             map.put("mcpServers", snapshotMcpServersLocked());
-            map.put("pendingApprovals", snapshotPendingApprovals());
-            map.put("pendingQuestions", snapshotPendingQuestions());
-            map.put("undoAvailable", Boolean.valueOf(!undoStack.isEmpty()));
+            map.put("pendingApprovals", snapshotPendingApprovals(target));
+            map.put("pendingQuestions", snapshotPendingQuestions(target));
+            map.put("undoAvailable", Boolean.valueOf(!target.undoStack.isEmpty()));
             String sidForSnap = snapSessionId;
             map.put("canRedo", Boolean.valueOf(sidForSnap != null && turnCheckpointService.canRedo(sidForSnap)));
             map.put("shellProfile", settingsStore.getString("shell", "profile", "auto"));
@@ -1877,20 +1894,20 @@ public class TuiBridgeService implements Closeable {
                     }
                 }
             }
-            if (!busy) {
-                Map<String, Object> interrupted = resolveInterruptedTurnLocked();
+            if (!target.busy) {
+                Map<String, Object> interrupted = resolveInterruptedTurnLocked(target);
                 if (interrupted != null) {
                     map.put("interruptedTurn", interrupted);
                 }
             }
             map.put("plugins", buildPluginsSummary());
-            map.put("stats", trajectoryLedger.buildStatsSnapshot(contextTokens, contextLimit, breakdownInput));
+            map.put("stats", stats);
             map.put("activeGoal", harnessControlPlane.getActiveGoal());
             map.put("closeoutSettings", harnessControlPlane.getCloseoutSettings());
             map.put("agents", harnessOrchestrator.agentsSnapshot());
             map.put("jobs", backgroundJobManager.snapshot());
-            map.put("deliverables", new ArrayList<Map<String, Object>>(deliverables));
-            map.put("queuedPrompts", new ArrayList<Map<String, Object>>(queuedPrompts));
+            map.put("deliverables", new ArrayList<Map<String, Object>>(target.deliverables));
+            map.put("queuedPrompts", new ArrayList<Map<String, Object>>(target.queuedPrompts));
             map.put("webConfig", webToolsExecutor.describeConfig());
             return map;
         }
@@ -1966,11 +1983,12 @@ public class TuiBridgeService implements Closeable {
         return meta;
     }
 
-    private TrajectoryLedger.ContextBreakdownInput buildContextBreakdownInputLocked(CodeCommandOptions opts) {
+    private TrajectoryLedger.ContextBreakdownInput buildContextBreakdownInputLocked(CodeCommandOptions opts, TuiSessionSlot slot, int messagesTokens) {
         TrajectoryLedger.ContextBreakdownInput input = new TrajectoryLedger.ContextBreakdownInput();
         input.autoCompactEnabled = this.autoCompactEnabled;
         input.autoCompactThresholdPercent = this.autoCompactThresholdPercent;
-        input.fallbackSystemPromptTokens = estimateSystemPromptTokensLocked(opts);
+        input.messagesTokens = Math.max(0, messagesTokens);
+        input.fallbackSystemPromptTokens = estimateSystemPromptTokensLocked(opts, slot);
 
         // MCP breakdown (eager mounted vs gateway deferred)
         CliMcpRuntimeManager mcp = liveMcpRuntimeManager != null
@@ -2020,7 +2038,7 @@ public class TuiBridgeService implements Closeable {
         input.mcpToolCount = mcpToolCount;
         input.mcpServers = mcpServerRows;
 
-        input.fallbackSystemToolsTokens = estimateSystemToolsTokensLocked(mcp, deferredMode);
+        input.fallbackSystemToolsTokens = estimateSystemToolsTokensLocked(mcp, deferredMode, slot);
         input.skillsTokens = estimateSkillsMetadataTokens();
 
         refreshMemoryFilesCacheIfNeeded();
@@ -2029,12 +2047,13 @@ public class TuiBridgeService implements Closeable {
         return input;
     }
 
-    private int estimateSystemPromptTokensLocked(CodeCommandOptions opts) {
+    private int estimateSystemPromptTokensLocked(CodeCommandOptions opts, TuiSessionSlot slot) {
         StringBuilder sb = new StringBuilder();
+        ManagedCodingSession sess = slot == null ? null : slot.activeSession;
         io.github.lnyocly.ai4j.agent.AgentContext ctx = null;
-        if (activeSession != null && activeSession.getSession() != null
-                && activeSession.getSession().getDelegate() != null) {
-            ctx = activeSession.getSession().getDelegate().getContext();
+        if (sess != null && sess.getSession() != null
+                && sess.getSession().getDelegate() != null) {
+            ctx = sess.getSession().getDelegate().getContext();
         } else if (preparedAgent != null && preparedAgent.getAgent() != null
                 && preparedAgent.getAgent().getDelegate() != null) {
             ctx = preparedAgent.getAgent().getDelegate().getContext();
@@ -2065,15 +2084,16 @@ public class TuiBridgeService implements Closeable {
         if (a2uiBridge.isEnabled()) {
             sb.append('\n').append(a2uiBridge.buildStaticExpressPrompt());
         }
-        return estimateTextTokens(sb.toString());
+        return estimateTextTokens(PromptContextBreakdownMath.stripEmbeddedBreakdownSections(sb.toString()));
     }
 
-    private int estimateSystemToolsTokensLocked(CliMcpRuntimeManager mcp, boolean deferredMode) {
+    private int estimateSystemToolsTokensLocked(CliMcpRuntimeManager mcp, boolean deferredMode, TuiSessionSlot slot) {
         AgentToolRegistry registry = null;
-        if (activeSession != null && activeSession.getSession() != null
-                && activeSession.getSession().getDelegate() != null
-                && activeSession.getSession().getDelegate().getContext() != null) {
-            registry = activeSession.getSession().getDelegate().getContext().getToolRegistry();
+        ManagedCodingSession sess = slot == null ? null : slot.activeSession;
+        if (sess != null && sess.getSession() != null
+                && sess.getSession().getDelegate() != null
+                && sess.getSession().getDelegate().getContext() != null) {
+            registry = sess.getSession().getDelegate().getContext().getToolRegistry();
         } else if (preparedAgent != null && preparedAgent.getAgent() != null
                 && preparedAgent.getAgent().getDelegate() != null
                 && preparedAgent.getAgent().getDelegate().getContext() != null) {
@@ -2385,7 +2405,7 @@ public class TuiBridgeService implements Closeable {
             applyRuntimeSettings();
             if ("agent".equals(targetNs) || "shell".equals(targetNs)) {
                 synchronized (stateLock) {
-                    if (!busy) {
+                    if (!anySessionBusyLocked()) {
                         if ("shell".equals(targetNs)) {
                             resetPreparedRuntimeLocked();
                         }
@@ -2404,26 +2424,30 @@ public class TuiBridgeService implements Closeable {
         CodingSessionManager manager = ensureSessionManager();
         List<CodingSessionDescriptor> descriptors = manager.list();
         String currentId;
-        boolean currentBusy;
-        boolean hasApproval;
-        boolean hasQuestion;
+        Map<String, String> liveStatusBySid = new LinkedHashMap<String, String>();
+        Map<String, Boolean> liveRunningBySid = new LinkedHashMap<String, Boolean>();
         CodeCommandOptions optsForList;
         synchronized (stateLock) {
-            currentId = activeSession == null ? null : activeSession.getSessionId();
-            currentBusy = busy;
-            hasApproval = !pendingApprovals.isEmpty();
-            hasQuestion = !pendingQuestions.isEmpty();
+            currentId = activeSlot.sessionId();
+            if (!isBlank(currentId)) {
+                liveStatusBySid.put(currentId, activeSlot.liveStatus());
+                liveRunningBySid.put(currentId, Boolean.valueOf(activeSlot.busy || activeSlot.compacting.get()));
+            }
+            for (Map.Entry<String, TuiSessionSlot> bg : backgroundSlots.entrySet()) {
+                if (!isBlank(bg.getKey()) && bg.getValue() != null) {
+                    liveStatusBySid.put(bg.getKey(), bg.getValue().liveStatus());
+                    liveRunningBySid.put(bg.getKey(), Boolean.valueOf(bg.getValue().busy || bg.getValue().compacting.get()));
+                }
+            }
             optsForList = currentOptions;
         }
         List<Map<String, Object>> pinnedItems = new ArrayList<Map<String, Object>>();
         List<Map<String, Object>> normalItems = new ArrayList<Map<String, Object>>();
-        boolean sawCurrentInDescriptors = false;
+        Set<String> seenSids = new HashSet<String>();
         int hydratedCount = 0;
         for (CodingSessionDescriptor descriptor : descriptors) {
             String sid = descriptor.getSessionId();
-            if (currentId != null && currentId.equals(sid)) {
-                sawCurrentInDescriptors = true;
-            }
+            seenSids.add(sid);
             SessionMetadataStore.SessionMeta meta = sessionMetadataStore.get(sid);
             String title = meta != null && !isBlank(meta.title)
                     ? meta.title
@@ -2443,16 +2467,8 @@ public class TuiBridgeService implements Closeable {
             boolean pinned = meta != null && meta.pinned;
             boolean archived = meta != null && meta.archived;
             boolean isCur = currentId != null && currentId.equals(sid);
-            String liveStatus = "idle";
-            if (isCur) {
-                if (hasApproval) {
-                    liveStatus = "awaiting_approval";
-                } else if (hasQuestion) {
-                    liveStatus = "awaiting_question";
-                } else if (currentBusy) {
-                    liveStatus = "running";
-                }
-            }
+            String liveStatus = liveStatusBySid.containsKey(sid) ? liveStatusBySid.get(sid) : "idle";
+            boolean isRunning = Boolean.TRUE.equals(liveRunningBySid.get(sid));
             Map<String, Object> row = new LinkedHashMap<String, Object>();
             row.put("sessionId", sid);
             row.put("summary", title == null ? "" : title);
@@ -2462,7 +2478,7 @@ public class TuiBridgeService implements Closeable {
             row.put("pinned", Boolean.valueOf(pinned));
             row.put("archived", Boolean.valueOf(archived));
             row.put("status", liveStatus);
-            row.put("running", Boolean.valueOf(isCur && currentBusy));
+            row.put("running", Boolean.valueOf(isRunning));
             String parentSid = meta != null && !isBlank(meta.parentSessionId)
                     ? meta.parentSessionId
                     : trimToNull(descriptor.getParentSessionId());
@@ -2486,26 +2502,28 @@ public class TuiBridgeService implements Closeable {
                 normalItems.add(row);
             }
         }
-        if (currentId != null && !sawCurrentInDescriptors) {
-            SessionMetadataStore.SessionMeta meta = sessionMetadataStore.get(currentId);
+        for (Map.Entry<String, String> liveEntry : liveStatusBySid.entrySet()) {
+            String liveSid = liveEntry.getKey();
+            if (seenSids.contains(liveSid)) {
+                continue;
+            }
+            SessionMetadataStore.SessionMeta meta = sessionMetadataStore.get(liveSid);
             String title = meta != null && !isBlank(meta.title) ? meta.title : "";
             String titleSource = meta != null && !isBlank(meta.titleSource) ? meta.titleSource : null;
             boolean pinned = meta != null && meta.pinned;
             boolean archived = meta != null && meta.archived;
-            String liveStatus = hasApproval
-                    ? "awaiting_approval"
-                    : (hasQuestion ? "awaiting_question" : (currentBusy ? "running" : "idle"));
+            boolean isCur = currentId != null && currentId.equals(liveSid);
             long now = System.currentTimeMillis();
             Map<String, Object> liveRow = new LinkedHashMap<String, Object>();
-            liveRow.put("sessionId", currentId);
+            liveRow.put("sessionId", liveSid);
             liveRow.put("summary", title);
             if (titleSource != null) {
                 liveRow.put("titleSource", titleSource);
             }
             liveRow.put("pinned", Boolean.valueOf(pinned));
             liveRow.put("archived", Boolean.valueOf(archived));
-            liveRow.put("status", liveStatus);
-            liveRow.put("running", Boolean.valueOf(currentBusy));
+            liveRow.put("status", liveEntry.getValue());
+            liveRow.put("running", Boolean.valueOf(Boolean.TRUE.equals(liveRunningBySid.get(liveSid))));
             if (meta != null && !isBlank(meta.parentSessionId)) {
                 liveRow.put("parentSessionId", meta.parentSessionId);
             }
@@ -2519,7 +2537,7 @@ public class TuiBridgeService implements Closeable {
             liveRow.put("model", optsForList == null ? null : optsForList.getModel());
             liveRow.put("createdAt", Long.valueOf(now));
             liveRow.put("updatedAt", Long.valueOf(now));
-            liveRow.put("isCurrent", Boolean.TRUE);
+            liveRow.put("isCurrent", Boolean.valueOf(isCur));
             if (pinned && !archived) {
                 pinnedItems.add(0, liveRow);
             } else {
@@ -2576,7 +2594,7 @@ public class TuiBridgeService implements Closeable {
         String hint = params == null ? null : trimToNull(CliJson.getString(params, "prompt"));
         if (isBlank(sessionId)) {
             synchronized (stateLock) {
-                sessionId = activeSession == null ? null : activeSession.getSessionId();
+                sessionId = activeSlot.sessionId();
             }
         }
         if (isBlank(sessionId)) {
@@ -2868,40 +2886,73 @@ public class TuiBridgeService implements Closeable {
         if (isBlank(sessionId)) {
             throw new IllegalArgumentException("sessionId is required");
         }
+        TuiSessionSlot alreadyLive = null;
+        CodingSessionManager mgrForLive = null;
         synchronized (stateLock) {
-            if (busy) {
-                throw new IllegalStateException("Cannot switch session while a turn is running");
-            }
             if (!isOptionsConfigured(currentOptions)) {
                 throw new IllegalStateException("Configure a model provider before resuming a session");
             }
+            if (sessionId.equals(activeSlot.sessionId())) {
+                alreadyLive = activeSlot;
+                mgrForLive = sessionManager;
+            } else {
+                TuiSessionSlot bg = backgroundSlots.remove(sessionId);
+                if (bg != null) {
+                    parkOrCloseActiveSlotLocked();
+                    activeSlot = bg;
+                    alreadyLive = bg;
+                    mgrForLive = sessionManager;
+                }
+            }
+        }
+        if (alreadyLive != null) {
+            List<SessionEvent> persisted = mgrForLive == null
+                    ? Collections.<SessionEvent>emptyList()
+                    : mgrForLive.listEvents(sessionId, Integer.valueOf(200), null);
+            List<Map<String, Object>> turns = alreadyLive.mergeLiveTurnInto(replayEventsToTurns(persisted));
+            Map<String, Object> snapshot = buildSessionSnapshotForSlot(alreadyLive);
+            emitEvent("session.status", snapshot);
+            emitSessionsUpdated();
+            Map<String, Object> result = new LinkedHashMap<String, Object>();
+            result.put("session", snapshot);
+            result.put("turns", turns);
+            return result;
         }
         CodingCliAgentFactory.PreparedCodingAgent readyAgent = ensurePreparedAgent();
         List<SessionEvent> events;
+        TuiSessionSlot nextSlot;
         synchronized (stateLock) {
-            if (busy) {
-                throw new IllegalStateException("Cannot switch session while a turn is running");
-            }
             if (sessionManager == null) {
                 sessionManager = createSessionManager(currentOptions);
             }
-            closeSessionLocked();
-            activeSession = sessionManager.resume(readyAgent.getAgent(), readyAgent.getProtocol(), currentOptions, sessionId);
-            syncCompactionOptionsToActiveSessionLocked();
-            modifiedFiles.clear();
-            events = sessionManager.listEvents(sessionId, Integer.valueOf(200), null);
-            trajectoryLedger.replaySessionEvents(events);
-            SessionDeliverableSupport.restoreFromSessionEvents(deliverables, events, sessionId);
-            SessionTodoSupport.restoreAndTrackOnResume(activeTodos, todoTracker, sessionManager, sessionId);
-            interruptedTurnSnapshot = scanInterruptedTurnMarker(sessionId);
-            computeContextTokensLocked();
+            TuiSessionSlot racedBg = backgroundSlots.remove(sessionId);
+            if (racedBg != null) {
+                parkOrCloseActiveSlotLocked();
+                activeSlot = racedBg;
+                nextSlot = racedBg;
+                events = sessionManager.listEvents(sessionId, Integer.valueOf(200), null);
+            } else {
+                ManagedCodingSession resumed = sessionManager.resume(readyAgent.getAgent(), readyAgent.getProtocol(), currentOptions, sessionId);
+                parkOrCloseActiveSlotLocked();
+                nextSlot = new TuiSessionSlot();
+                nextSlot.activeSession = resumed;
+                activeSlot = nextSlot;
+                syncCompactionOptionsToSlotLocked(nextSlot);
+                events = sessionManager.listEvents(sessionId, Integer.valueOf(200), null);
+                nextSlot.trajectoryLedger.replaySessionEvents(events);
+                SessionDeliverableSupport.restoreFromSessionEvents(nextSlot.deliverables, events, sessionId);
+                SessionTodoSupport.restoreAndTrackOnResume(nextSlot.activeTodos, nextSlot.todoTracker, sessionManager, sessionId);
+                nextSlot.interruptedTurnSnapshot = scanInterruptedTurnMarker(sessionId);
+                computeContextTokensLocked(nextSlot);
+            }
         }
-        Map<String, Object> snapshot = buildSessionSnapshot();
+        Map<String, Object> snapshot = buildSessionSnapshotForSlot(nextSlot);
         emitEvent("session.status", snapshot);
+        emitSessionsUpdated();
 
         Map<String, Object> result = new LinkedHashMap<String, Object>();
         result.put("session", snapshot);
-        result.put("turns", replayEventsToTurns(events));
+        result.put("turns", nextSlot.mergeLiveTurnInto(replayEventsToTurns(events)));
         return result;
     }
 
@@ -2912,18 +2963,14 @@ public class TuiBridgeService implements Closeable {
         }
         CodingSessionManager manager;
         synchronized (stateLock) {
-            if (activeSession != null && sessionId.equals(activeSession.getSessionId())) {
-                if (busy) {
+            TuiSessionSlot targetSlot = findLiveSlotLocked(sessionId);
+            if (targetSlot != null) {
+                if (targetSlot.busy || targetSlot.compacting.get()) {
                     throw new IllegalStateException("Cannot delete active running session");
                 }
-                closeSessionLocked();
-                modifiedFiles.clear();
-                activeTodos.clear(); todoTracker.reset();
-                undoStack.clear();
-                deliverables.clear();
-                trajectoryLedger.reset();
-                interruptedTurnSnapshot = null;
-                lastContextTokens = 0;
+                backgroundSlots.remove(sessionId, targetSlot);
+                closeSessionLocked(targetSlot);
+                targetSlot.clearStateForReset();
             }
             manager = ensureSessionManager();
         }
@@ -2944,22 +2991,24 @@ public class TuiBridgeService implements Closeable {
                         trimToNull(CliJson.getString(params, "instructions")),
                         trimToNull(CliJson.getString(params, "focus"))
                 );
+        TuiSessionSlot slot;
         ManagedCodingSession sessionToCompact;
         CodingSessionManager managerSnapshot;
         CodeCommandOptions optionsSnapshot;
         synchronized (stateLock) {
-            if (busy || compacting.get()) {
+            slot = activeSlot;
+            if (slot.busy || slot.compacting.get()) {
                 throw new IllegalStateException("Cannot compact session while a turn or compaction is running");
             }
-            if (activeSession == null || activeSession.getSession() == null) {
+            if (slot.activeSession == null || slot.activeSession.getSession() == null) {
                 throw new IllegalStateException("No active conversation to compact yet");
             }
-            syncCompactionOptionsToActiveSessionLocked();
-            sessionToCompact = activeSession;
+            syncCompactionOptionsToSlotLocked(slot);
+            sessionToCompact = slot.activeSession;
             managerSnapshot = sessionManager;
             optionsSnapshot = currentOptions;
-            busy = true;
-            compacting.set(true);
+            slot.busy = true;
+            slot.compacting.set(true);
         }
 
         Map<String, Object> startingData = new LinkedHashMap<String, Object>();
@@ -2968,7 +3017,7 @@ public class TuiBridgeService implements Closeable {
         if (!isBlank(customInstructions)) {
             startingData.put("instructions", customInstructions);
         }
-        emitEvent("session.compacting", startingData);
+        emitSlotEvent(slot, "session.compacting", startingData);
 
         CodingSessionCompactResult compactResult;
         try {
@@ -2982,28 +3031,28 @@ public class TuiBridgeService implements Closeable {
                 if (managerSnapshot != null && optionsSnapshot != null && optionsSnapshot.isAutoSaveSession()) {
                     managerSnapshot.save(sessionToCompact);
                 }
-                computeContextTokensLocked();
+                computeContextTokensLocked(slot);
             }
         } catch (RuntimeException ex) {
             Map<String, Object> failedData = new LinkedHashMap<String, Object>();
             failedData.put("compacting", Boolean.FALSE);
             failedData.put("failed", Boolean.TRUE);
             failedData.put("error", safeMessage(ex));
-            emitEvent("session.compacting", failedData);
+            emitSlotEvent(slot, "session.compacting", failedData);
             throw ex;
         } catch (IOException ex) {
             Map<String, Object> failedData = new LinkedHashMap<String, Object>();
             failedData.put("compacting", Boolean.FALSE);
             failedData.put("failed", Boolean.TRUE);
             failedData.put("error", safeMessage(ex));
-            emitEvent("session.compacting", failedData);
+            emitSlotEvent(slot, "session.compacting", failedData);
             throw ex;
         } finally {
-            compacting.set(false);
+            slot.compacting.set(false);
             synchronized (stateLock) {
-                busy = false;
+                slot.busy = false;
             }
-            emitEvent("session.status", buildSessionSnapshot());
+            emitSlotEvent(slot, "session.status", buildSessionSnapshotForSlot(slot));
         }
 
         int beforeTokens = compactResult == null ? 0 : compactResult.getEstimatedTokensBefore();
@@ -3051,7 +3100,7 @@ public class TuiBridgeService implements Closeable {
             }
         }
 
-        List<Map<String, Object>> checkpointEntries = trajectoryLedger.recordCompactCheckpoint(
+        List<Map<String, Object>> checkpointEntries = slot.trajectoryLedger.recordCompactCheckpoint(
                 compactionId,
                 beforeTokens,
                 afterTokens,
@@ -3064,10 +3113,10 @@ public class TuiBridgeService implements Closeable {
                 compactSummary
         );
         for (Map<String, Object> cpEntry : checkpointEntries) {
-            emitEvent("trajectory.entry", cpEntry);
+            emitSlotEvent(slot, "trajectory.entry", cpEntry);
         }
-        synchronized (stateLock) { todoTracker.markCarryoverIfNonEmpty(activeTodos); }
-        Map<String, Object> snapshot = buildSessionSnapshot();
+        synchronized (stateLock) { slot.todoTracker.markCarryoverIfNonEmpty(slot.activeTodos); }
+        Map<String, Object> snapshot = buildSessionSnapshotForSlot(slot);
 
         Map<String, Object> result = new LinkedHashMap<String, Object>();
         result.put("compactionId", compactionId);
@@ -3082,8 +3131,8 @@ public class TuiBridgeService implements Closeable {
         result.put("summary", compactSummary);
         result.put("session", snapshot);
 
-        emitEvent("session.compacted", result);
-        emitEvent("session.status", snapshot);
+        emitSlotEvent(slot, "session.compacted", result);
+        emitSlotEvent(slot, "session.status", snapshot);
         return result;
     }
 
@@ -3148,11 +3197,12 @@ public class TuiBridgeService implements Closeable {
                                                   boolean automatic,
                                                   boolean forkedPrefix,
                                                   String summary) {
+        TuiSessionSlot slot = currentSlot();
         synchronized (stateLock) {
-            computeContextTokensLocked();
-            todoTracker.markCarryoverIfNonEmpty(activeTodos);
+            computeContextTokensLocked(slot);
+            slot.todoTracker.markCarryoverIfNonEmpty(slot.activeTodos);
         }
-        List<Map<String, Object>> checkpointEntries = trajectoryLedger.recordCompactCheckpoint(
+        List<Map<String, Object>> checkpointEntries = slot.trajectoryLedger.recordCompactCheckpoint(
                 compactionId,
                 beforeTokens,
                 afterTokens,
@@ -3165,9 +3215,9 @@ public class TuiBridgeService implements Closeable {
                 summary
         );
         for (Map<String, Object> cpEntry : checkpointEntries) {
-            emitEvent("trajectory.entry", cpEntry);
+            emitSlotEvent(slot, "trajectory.entry", cpEntry);
         }
-        Map<String, Object> snapshot = buildSessionSnapshot();
+        Map<String, Object> snapshot = buildSessionSnapshotForSlot(slot);
         Map<String, Object> compactEvent = new LinkedHashMap<String, Object>();
         compactEvent.put("compactionId", compactionId);
         compactEvent.put("beforeTokens", Integer.valueOf(beforeTokens));
@@ -3180,8 +3230,8 @@ public class TuiBridgeService implements Closeable {
         compactEvent.put("forkedPrefix", Boolean.valueOf(forkedPrefix));
         compactEvent.put("summary", summary);
         compactEvent.put("session", snapshot);
-        emitEvent("session.compacted", compactEvent);
-        emitEvent("session.status", snapshot);
+        emitSlotEvent(slot, "session.compacted", compactEvent);
+        emitSlotEvent(slot, "session.status", snapshot);
     }
 
     private static int intFromMap(Map<String, Object> map, String key, int fallback) {
@@ -3325,21 +3375,13 @@ public class TuiBridgeService implements Closeable {
 
     private Map<String, Object> handleClearSession() {
         synchronized (stateLock) {
-            if (busy) {
-                throw new IllegalStateException("Cannot clear session while a turn is running");
-            }
-            closeSessionLocked();
-            modifiedFiles.clear();
-            activeTodos.clear(); todoTracker.reset();
-            undoStack.clear();
-            deliverables.clear();
-            trajectoryLedger.reset();
+            parkOrCloseActiveSlotLocked();
+            activeSlot = new TuiSessionSlot();
             alwaysAllowedTools.clear();
-            interruptedTurnSnapshot = null;
-            lastContextTokens = 0;
         }
         Map<String, Object> snapshot = buildSessionSnapshot();
         emitEvent("session.status", snapshot);
+        emitSessionsUpdated();
         return snapshot;
     }
 
@@ -3502,6 +3544,7 @@ public class TuiBridgeService implements Closeable {
             }
         }
 
+        final TuiSessionSlot slot;
         final String modeForTurn;
         final HeadlessCodingSessionRuntime.PromptControl control;
         final CodeCommandOptions optsForTurn;
@@ -3510,63 +3553,64 @@ public class TuiBridgeService implements Closeable {
             if (!isOptionsConfigured(currentOptions)) {
                 throw new IllegalStateException("Model provider is not configured yet. Please configure a provider first.");
             }
-            if (busy) {
+            slot = this.activeSlot;
+            if (slot.busy) {
                 if ("steer".equals(behavior)) {
-                    pendingSteerNotes.add(effectiveUserInput);
+                    slot.pendingSteerNotes.add(effectiveUserInput);
                     Map<String, Object> steered = new LinkedHashMap<String, Object>();
                     steered.put("accepted", Boolean.TRUE);
                     steered.put("steered", Boolean.TRUE);
                     steered.put("input", effectiveUserInput);
-                    emitEvent("session.steered", steered);
-                    emitEvent("trajectory.entry", trajectoryLedger.recordContextEvent(
+                    emitSlotEvent(slot, "session.steered", steered);
+                    emitSlotEvent(slot, "trajectory.entry", slot.trajectoryLedger.recordContextEvent(
                             "User-steer",
                             "Mid-turn steer note queued: " + effectiveUserInput,
                             Collections.<String, Object>singletonMap("input", effectiveUserInput)
                     ));
                     // Also enqueue so if current turn finishes before next step, steer still executes
-                    enqueuePromptItem(effectiveUserInput, attachments);
-                    emitEvent("session.status", buildSessionSnapshot());
+                    enqueuePromptItem(slot, effectiveUserInput, attachments);
+                    emitSlotEvent(slot, "session.status", buildSessionSnapshotForSlot(slot));
                     return steered;
                 }
-                Map<String, Object> queued = enqueuePromptItem(effectiveUserInput, attachments);
-                emitEvent("session.status", buildSessionSnapshot());
+                Map<String, Object> queued = enqueuePromptItem(slot, effectiveUserInput, attachments);
+                emitSlotEvent(slot, "session.status", buildSessionSnapshotForSlot(slot));
                 Map<String, Object> resp = new LinkedHashMap<String, Object>();
                 resp.put("accepted", Boolean.TRUE);
                 resp.put("queued", Boolean.TRUE);
                 resp.put("item", queued);
-                resp.put("queueSize", Integer.valueOf(queuedPrompts.size()));
+                resp.put("queueSize", Integer.valueOf(slot.queuedPrompts.size()));
                 return resp;
             }
-            this.busy = true;
-            this.activePromptControl = new HeadlessCodingSessionRuntime.PromptControl();
-            control = this.activePromptControl;
+            slot.busy = true;
+            slot.activePromptControl = new HeadlessCodingSessionRuntime.PromptControl();
+            control = slot.activePromptControl;
             modeForTurn = this.activeMode;
             optsForTurn = this.currentOptions;
         }
 
-        launchPromptTurn(effectiveUserInput, attachments, modeForTurn, control, optsForTurn);
+        launchPromptTurn(slot, effectiveUserInput, attachments, modeForTurn, control, optsForTurn);
         Map<String, Object> result = new LinkedHashMap<String, Object>();
         result.put("accepted", Boolean.TRUE);
         return result;
     }
 
-    private Map<String, Object> enqueuePromptItem(String input, List<Map<String, Object>> attachments) {
+    private Map<String, Object> enqueuePromptItem(TuiSessionSlot slot, String input, List<Map<String, Object>> attachments) {
         Map<String, Object> item = new LinkedHashMap<String, Object>();
         item.put("id", "q-" + UUID.randomUUID().toString().substring(0, 8));
         item.put("input", input);
         item.put("attachments", attachments == null ? Collections.emptyList() : new ArrayList<Map<String, Object>>(attachments));
         item.put("createdAtMs", Long.valueOf(System.currentTimeMillis()));
-        queuedPrompts.add(item);
+        slot.queuedPrompts.add(item);
         return item;
     }
 
-    private Map<String, Object> removeQueuedPromptById(String id) {
-        if (isBlank(id)) {
+    private Map<String, Object> removeQueuedPromptById(TuiSessionSlot slot, String id) {
+        if (slot == null || isBlank(id)) {
             return null;
         }
-        for (Map<String, Object> item : queuedPrompts) {
+        for (Map<String, Object> item : slot.queuedPrompts) {
             if (item != null && id.equals(item.get("id"))) {
-                if (queuedPrompts.remove(item)) {
+                if (slot.queuedPrompts.remove(item)) {
                     return item;
                 }
             }
@@ -3576,20 +3620,21 @@ public class TuiBridgeService implements Closeable {
 
     private Map<String, Object> handleQueueClear(ObjectNode params) {
         String id = params == null ? null : trimToNull(CliJson.getString(params, "id"));
+        TuiSessionSlot slot = activeSlot;
         boolean removed = false;
         if (!isBlank(id)) {
-            removed = removeQueuedPromptById(id) != null;
+            removed = removeQueuedPromptById(slot, id) != null;
         } else {
-            queuedPrompts.clear();
+            slot.queuedPrompts.clear();
         }
-        emitEvent("session.status", buildSessionSnapshot());
+        emitSlotEvent(slot, "session.status", buildSessionSnapshotForSlot(slot));
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         out.put("cleared", Boolean.TRUE);
         if (!isBlank(id)) {
             out.put("id", id);
             out.put("removed", Boolean.valueOf(removed));
         }
-        out.put("queuedPrompts", new ArrayList<Map<String, Object>>(queuedPrompts));
+        out.put("queuedPrompts", new ArrayList<Map<String, Object>>(slot.queuedPrompts));
         return out;
     }
 
@@ -3598,12 +3643,13 @@ public class TuiBridgeService implements Closeable {
         if (isBlank(id)) {
             throw new IllegalArgumentException("id is required");
         }
-        boolean removed = removeQueuedPromptById(id) != null;
-        emitEvent("session.status", buildSessionSnapshot());
+        TuiSessionSlot slot = activeSlot;
+        boolean removed = removeQueuedPromptById(slot, id) != null;
+        emitSlotEvent(slot, "session.status", buildSessionSnapshotForSlot(slot));
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         out.put("removed", Boolean.valueOf(removed));
         out.put("id", id);
-        out.put("queuedPrompts", new ArrayList<Map<String, Object>>(queuedPrompts));
+        out.put("queuedPrompts", new ArrayList<Map<String, Object>>(slot.queuedPrompts));
         return out;
     }
 
@@ -3612,36 +3658,38 @@ public class TuiBridgeService implements Closeable {
         if (isBlank(id)) {
             throw new IllegalArgumentException("id is required");
         }
-        Map<String, Object> item = removeQueuedPromptById(id);
+        TuiSessionSlot slot = activeSlot;
+        Map<String, Object> item = removeQueuedPromptById(slot, id);
         if (item == null) {
             throw new IllegalArgumentException("Unknown queued prompt id: " + id);
         }
         String input = item.get("input") == null ? "" : String.valueOf(item.get("input"));
         if (!isBlank(input)) {
-            pendingSteerNotes.add(input);
+            slot.pendingSteerNotes.add(input);
         }
         Map<String, Object> steeredEvent = new LinkedHashMap<String, Object>();
         steeredEvent.put("accepted", Boolean.TRUE);
         steeredEvent.put("steered", Boolean.TRUE);
         steeredEvent.put("id", id);
         steeredEvent.put("input", input);
-        emitEvent("session.steered", steeredEvent);
-        emitEvent("trajectory.entry", trajectoryLedger.recordContextEvent(
+        emitSlotEvent(slot, "session.steered", steeredEvent);
+        emitSlotEvent(slot, "trajectory.entry", slot.trajectoryLedger.recordContextEvent(
                 "User-steer",
                 "Queued prompt steered immediately: " + input,
                 Collections.<String, Object>singletonMap("input", input)
         ));
-        emitEvent("session.status", buildSessionSnapshot());
+        emitSlotEvent(slot, "session.status", buildSessionSnapshotForSlot(slot));
 
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         out.put("steered", Boolean.TRUE);
         out.put("id", id);
         out.put("input", input);
-        out.put("queuedPrompts", new ArrayList<Map<String, Object>>(queuedPrompts));
+        out.put("queuedPrompts", new ArrayList<Map<String, Object>>(slot.queuedPrompts));
         return out;
     }
 
-    private void launchPromptTurn(final String rawInput,
+    private void launchPromptTurn(final TuiSessionSlot slot,
+                                  final String rawInput,
                                   final List<Map<String, Object>> attachments,
                                   final String modeForTurn,
                                   final HeadlessCodingSessionRuntime.PromptControl control,
@@ -3653,186 +3701,215 @@ public class TuiBridgeService implements Closeable {
         }
         // Keep HTTP thread zero-I/O: emit immediate busy status and offload skill scan,
         // attachment materialization, context deltas, and lock-free agent preparation to promptExecutor.
-        emitEvent("session.status", buildSessionSnapshot());
+        emitSlotEvent(slot, "session.status", buildSessionSnapshotForSlot(slot));
+        emitSessionsUpdated();
 
         promptExecutor.submit(new Runnable() {
             @Override
             public void run() {
-                String expandedInput = rawInput;
-                if (rawInput.startsWith("/")) {
-                    String firstToken = rawInput.split("\\s+")[0];
-                    String pluginCmdPrompt = pluginManager.resolvePluginSlashCommandPrompt(firstToken);
-                    if (!isBlank(pluginCmdPrompt)) {
-                        String rest = rawInput.length() > firstToken.length() ? rawInput.substring(firstToken.length()).trim() : "";
-                        expandedInput = rest.isEmpty() ? pluginCmdPrompt : (pluginCmdPrompt + "\n\nUser arguments: " + rest);
-                    }
-                }
-                activeTurnImageParts = new ArrayList<Map<String, Object>>(extractVisionImageParts(attachments));
-                String attachmentContext = materializeAndFormatAttachments(attachments);
-                final int preTurnTrajectorySeq = trajectoryLedger.currentSeq();
-                final int turnNumber = trajectoryLedger.nextTurnNumber();
-                Map<String, Object> userTrajectory = trajectoryLedger.recordUserInput(turnNumber, null, rawInput, attachments);
-                emitEvent("trajectory.entry", userTrajectory);
-
-                // DeepSeek Harness append-only /<skill-name> injection (text is single source of truth across GUI/TUI/IM)
-                List<SkillSlashInjector.SkillEntry> discoveredSkillEntries = discoverSkillEntries();
-                SkillSlashInjector.InjectionResult skillInjection =
-                        skillSlashInjector.scanAndBuildInjection(rawInput, discoveredSkillEntries);
-                if (skillInjection.hasInjections()) {
-                    for (Path skillRoot : skillInjection.readableRoots) {
-                        extraReadableRoots.add(skillRoot);
-                    }
-                    for (SkillSlashInjector.SkillEntry matchedSkill : skillInjection.matchedSkills) {
-                        String xml = skillInjection.perSkillXml.get(matchedSkill.name);
-                        Map<String, Object> rawSkillMeta = new LinkedHashMap<String, Object>();
-                        rawSkillMeta.put("skill", matchedSkill.name);
-                        if (matchedSkill.path != null) {
-                            rawSkillMeta.put("path", matchedSkill.path);
-                        }
-                        if (matchedSkill.directory != null) {
-                            rawSkillMeta.put("directory", matchedSkill.directory);
-                        }
-                        rawSkillMeta.put("source", matchedSkill.source);
-                        Map<String, Object> skillCtxEntry = trajectoryLedger.recordContextEvent(
-                                matchedSkill.name,
-                                xml != null ? xml : ("Injected skill /" + matchedSkill.name),
-                                rawSkillMeta
-                        );
-                        emitEvent("trajectory.entry", skillCtxEntry);
-                        if (xml != null && !xml.isEmpty()) {
-                            trajectoryLedger.recordLoadedSkillTokens(estimateTextTokens(xml));
-                        }
-                    }
-                }
-
-                // Seed workspace skills already baked into the static System Prompt so Turn 1 Skill-delta never duplicates them.
-                seedBaselineSystemSkillsFromWorkspace();
-
-                // Emit cache-preserving Context-Delta entries (Time-context, Mode-delta, Plugin-delta, Skill-delta, Mcp-delta,
-                // Memory-context across ALL modes, and Harness-context in harness mode)
-                // instead of mutating the static System Prompt or top-level tools on every turn.
-                String memoryExcerpt = null;
+                turnSlotContext.set(slot);
                 try {
-                    memoryExcerpt = dualScopeMemoryService.buildSessionContextExcerpt(8000);
-                } catch (Exception ignored) {
+                    runPromptTurnOnSlot(slot, rawInput, attachments, modeForTurn, planModeForTurn, control, optsForTurn, promptSubmittedAtMs);
+                } finally {
+                    turnSlotContext.remove();
                 }
-                String harnessWarmup = null;
-                if ("harness".equalsIgnoreCase(modeForTurn)) {
-                    try {
-                        harnessWarmup = harnessControlPlane.buildCompactContextWarmup(harnessOrchestrator.listRuntimeInstances());
-                    } catch (Exception ignored) {
-                    }
-                }
-                TrajectoryLedger.PreparedContextDeltas deltas = trajectoryLedger.prepareTurnContextDeltas(
-                        turnNumber,
-                        null,
-                        modeForTurn + (planModeForTurn ? "+plan" : ""),
-                        pluginManager.listActiveToolNames(),
-                        discoverAvailableSkills(),
-                        buildWorkspaceMcpServerList(),
-                        activeMcpToolMode,
-                        memoryExcerpt,
-                        harnessWarmup
-                );
-                for (Map<String, Object> ctxEntry : deltas.entries) {
-                    emitEvent("trajectory.entry", ctxEntry);
-                }
-
-                StringBuilder promptBuilder = new StringBuilder();
-                if (!isBlank(deltas.modelContextPrefix)) {
-                    promptBuilder.append(deltas.modelContextPrefix).append("\n");
-                }
-                String todoContextDelta;
-                boolean clearedCompletedTodos;
-                synchronized (stateLock) {
-                    clearedCompletedTodos = SessionTodoSupport.clearCompletedTodosOnNewTurn(activeTodos);
-                    if (clearedCompletedTodos) { todoTracker.markCompletedClearedForPersistence(); }
-                    todoContextDelta = todoTracker.consumeContextDelta(activeTodos, modeForTurn);
-                    todoTracker.beginTurn();
-                }
-                if (clearedCompletedTodos) { emitEvent("session.status", buildSessionSnapshot()); }
-                if (!isBlank(todoContextDelta)) {
-                    emitEvent("trajectory.entry", trajectoryLedger.recordContextEvent("Todo-state", todoContextDelta, Collections.<String, Object>singletonMap("mode", modeForTurn)));
-                    promptBuilder.append("<context source=\"Todo-state\">\n").append(todoContextDelta).append("\n</context>\n");
-                }
-                List<String> bgNotices = backgroundJobManager.drainCompletionNotices();
-                if (!bgNotices.isEmpty()) {
-                    promptBuilder.append("<background_job_updates>\n");
-                    for (String notice : bgNotices) {
-                        promptBuilder.append("- ").append(notice).append("\n");
-                    }
-                    promptBuilder.append("</background_job_updates>\n");
-                }
-                if (!pendingSteerNotes.isEmpty()) {
-                    List<String> drained = new ArrayList<String>(pendingSteerNotes);
-                    pendingSteerNotes.clear();
-                    promptBuilder.append("<user_steering_notes>\n");
-                    for (String note : drained) {
-                        promptBuilder.append("- ").append(note).append("\n");
-                    }
-                    promptBuilder.append("</user_steering_notes>\n");
-                }
-                if (!isBlank(attachmentContext)) {
-                    promptBuilder.append(attachmentContext).append("\n");
-                }
-                if (skillInjection.hasInjections() && !isBlank(skillInjection.injectedXml)) {
-                    promptBuilder.append(skillInjection.injectedXml).append("\n\n");
-                }
-                knowledgeSessionBinder.appendPreRetrievalContext(currentSessionIdForKnowledge(), expandedInput, promptBuilder, TuiBridgeService.this::emitEvent);
-                promptBuilder.append(expandedInput);
-                final String effectivePrompt = promptBuilder.toString();
-
-                ManagedCodingSession sessionForTurn;
-                CodingSessionManager managerForTurn;
-                try {
-                    synchronized (stateLock) {
-                        if (pendingWorkspaceContextRebuild) {
-                            pendingWorkspaceContextRebuild = false;
-                            String prevSid = activeSession != null ? activeSession.getSessionId() : pendingWorkspaceResumeSessionId;
-                            resetPreparedRuntimeLocked();
-                            if (!isBlank(prevSid) && sessionManager != null) {
-                                pendingWorkspaceResumeSessionId = prevSid;
-                            }
-                        }
-                    }
-                    CodingCliAgentFactory.PreparedCodingAgent readyAgent = ensurePreparedAgent();
-                    synchronized (stateLock) {
-                        if (sessionManager == null) {
-                            sessionManager = createSessionManager(currentOptions);
-                        }
-                        if (activeSession == null) {
-                            String resumeSid = pendingWorkspaceResumeSessionId;
-                            pendingWorkspaceResumeSessionId = null;
-                            if (!isBlank(resumeSid)) {
-                                try {
-                                    activeSession = sessionManager.resume(readyAgent.getAgent(), readyAgent.getProtocol(), currentOptions, resumeSid);
-                                } catch (Exception ignored) {
-                                    activeSession = sessionManager.create(readyAgent.getAgent(), readyAgent.getProtocol(), currentOptions);
-                                }
-                            } else {
-                                activeSession = sessionManager.create(readyAgent.getAgent(), readyAgent.getProtocol(), currentOptions);
-                            }
-                        }
-                        sessionForTurn = activeSession;
-                        managerForTurn = sessionManager;
-                    }
-                } catch (Exception ex) {
-                    synchronized (stateLock) {
-                        busy = false;
-                        activePromptControl = null;
-                    }
-                    Map<String, Object> err = new LinkedHashMap<String, Object>();
-                    err.put("message", safeMessage(ex));
-                    emitEvent("error", err);
-                    emitEvent("session.status", buildSessionSnapshot());
-                    return;
-                }
-                executeTurn(sessionForTurn, managerForTurn, optsForTurn, rawInput, effectivePrompt, attachments, preTurnTrajectorySeq, control, promptSubmittedAtMs);
             }
         });
     }
 
-    private void executeTurn(ManagedCodingSession session,
+    private void runPromptTurnOnSlot(final TuiSessionSlot slot,
+                                     final String rawInput,
+                                     final List<Map<String, Object>> attachments,
+                                     final String modeForTurn,
+                                     final boolean planModeForTurn,
+                                     final HeadlessCodingSessionRuntime.PromptControl control,
+                                     final CodeCommandOptions optsForTurn,
+                                     final long promptSubmittedAtMs) {
+        String expandedInput = rawInput;
+        if (rawInput.startsWith("/")) {
+            String firstToken = rawInput.split("\\s+")[0];
+            String pluginCmdPrompt = pluginManager.resolvePluginSlashCommandPrompt(firstToken);
+            if (!isBlank(pluginCmdPrompt)) {
+                String rest = rawInput.length() > firstToken.length() ? rawInput.substring(firstToken.length()).trim() : "";
+                expandedInput = rest.isEmpty() ? pluginCmdPrompt : (pluginCmdPrompt + "\n\nUser arguments: " + rest);
+            }
+        }
+        slot.activeTurnImageParts = new ArrayList<Map<String, Object>>(extractVisionImageParts(attachments));
+        String attachmentContext = materializeAndFormatAttachments(attachments);
+        final int preTurnTrajectorySeq = slot.trajectoryLedger.currentSeq();
+        final int turnNumber = slot.trajectoryLedger.nextTurnNumber();
+        Map<String, Object> userTrajectory = slot.trajectoryLedger.recordUserInput(turnNumber, null, rawInput, attachments);
+        emitSlotEvent(slot, "trajectory.entry", userTrajectory);
+
+        // DeepSeek Harness append-only /<skill-name> injection (text is single source of truth across GUI/TUI/IM)
+        List<SkillSlashInjector.SkillEntry> discoveredSkillEntries = discoverSkillEntries();
+        SkillSlashInjector.InjectionResult skillInjection =
+                skillSlashInjector.scanAndBuildInjection(rawInput, discoveredSkillEntries);
+        if (skillInjection.hasInjections()) {
+            for (Path skillRoot : skillInjection.readableRoots) {
+                extraReadableRoots.add(skillRoot);
+            }
+            for (SkillSlashInjector.SkillEntry matchedSkill : skillInjection.matchedSkills) {
+                String xml = skillInjection.perSkillXml.get(matchedSkill.name);
+                Map<String, Object> rawSkillMeta = new LinkedHashMap<String, Object>();
+                rawSkillMeta.put("skill", matchedSkill.name);
+                if (matchedSkill.path != null) {
+                    rawSkillMeta.put("path", matchedSkill.path);
+                }
+                if (matchedSkill.directory != null) {
+                    rawSkillMeta.put("directory", matchedSkill.directory);
+                }
+                rawSkillMeta.put("source", matchedSkill.source);
+                Map<String, Object> skillCtxEntry = slot.trajectoryLedger.recordContextEvent(
+                        matchedSkill.name,
+                        xml != null ? xml : ("Injected skill /" + matchedSkill.name),
+                        rawSkillMeta
+                );
+                emitSlotEvent(slot, "trajectory.entry", skillCtxEntry);
+                if (xml != null && !xml.isEmpty()) {
+                    slot.trajectoryLedger.recordLoadedSkillTokens(estimateTextTokens(xml));
+                }
+            }
+        }
+
+        // Seed workspace skills already baked into the static System Prompt so Turn 1 Skill-delta never duplicates them.
+        seedBaselineSystemSkillsFromWorkspace(slot);
+
+        // Emit cache-preserving Context-Delta entries instead of mutating the static System Prompt on every turn.
+        String memoryExcerpt = null;
+        try {
+            memoryExcerpt = dualScopeMemoryService.buildSessionContextExcerpt(8000);
+        } catch (Exception ignored) {
+        }
+        String harnessWarmup = null;
+        if ("harness".equalsIgnoreCase(modeForTurn)) {
+            try {
+                harnessWarmup = harnessControlPlane.buildCompactContextWarmup(harnessOrchestrator.listRuntimeInstances());
+            } catch (Exception ignored) {
+            }
+        }
+        TrajectoryLedger.PreparedContextDeltas deltas = slot.trajectoryLedger.prepareTurnContextDeltas(
+                turnNumber,
+                null,
+                modeForTurn + (planModeForTurn ? "+plan" : ""),
+                pluginManager.listActiveToolNames(),
+                discoverAvailableSkills(),
+                buildWorkspaceMcpServerList(),
+                activeMcpToolMode,
+                memoryExcerpt,
+                harnessWarmup
+        );
+        for (Map<String, Object> ctxEntry : deltas.entries) {
+            emitSlotEvent(slot, "trajectory.entry", ctxEntry);
+        }
+
+        StringBuilder promptBuilder = new StringBuilder();
+        if (!isBlank(deltas.modelContextPrefix)) {
+            promptBuilder.append(deltas.modelContextPrefix).append("\n");
+        }
+        String todoContextDelta;
+        boolean clearedCompletedTodos;
+        synchronized (stateLock) {
+            clearedCompletedTodos = SessionTodoSupport.clearCompletedTodosOnNewTurn(slot.activeTodos);
+            if (clearedCompletedTodos) { slot.todoTracker.markCompletedClearedForPersistence(); }
+            todoContextDelta = slot.todoTracker.consumeContextDelta(slot.activeTodos, modeForTurn);
+            slot.todoTracker.beginTurn();
+        }
+        if (clearedCompletedTodos) { emitSlotEvent(slot, "session.status", buildSessionSnapshotForSlot(slot)); }
+        if (!isBlank(todoContextDelta)) {
+            emitSlotEvent(slot, "trajectory.entry", slot.trajectoryLedger.recordContextEvent("Todo-state", todoContextDelta, Collections.<String, Object>singletonMap("mode", modeForTurn)));
+            promptBuilder.append("<context source=\"Todo-state\">\n").append(todoContextDelta).append("\n</context>\n");
+        }
+        List<String> bgNotices = backgroundJobManager.drainCompletionNotices();
+        if (!bgNotices.isEmpty()) {
+            promptBuilder.append("<background_job_updates>\n");
+            for (String notice : bgNotices) {
+                promptBuilder.append("- ").append(notice).append("\n");
+            }
+            promptBuilder.append("</background_job_updates>\n");
+        }
+        if (!slot.pendingSteerNotes.isEmpty()) {
+            List<String> drained = new ArrayList<String>(slot.pendingSteerNotes);
+            slot.pendingSteerNotes.clear();
+            promptBuilder.append("<user_steering_notes>\n");
+            for (String note : drained) {
+                promptBuilder.append("- ").append(note).append("\n");
+            }
+            promptBuilder.append("</user_steering_notes>\n");
+        }
+        if (!isBlank(attachmentContext)) {
+            promptBuilder.append(attachmentContext).append("\n");
+        }
+        if (skillInjection.hasInjections() && !isBlank(skillInjection.injectedXml)) {
+            promptBuilder.append(skillInjection.injectedXml).append("\n\n");
+        }
+        knowledgeSessionBinder.appendPreRetrievalContext(currentSessionIdForKnowledge(), expandedInput, promptBuilder,
+                (evName, payload) -> emitSlotEvent(slot, evName, payload));
+        promptBuilder.append(expandedInput);
+        final String effectivePrompt = promptBuilder.toString();
+
+        ManagedCodingSession sessionForTurn;
+        CodingSessionManager managerForTurn;
+        try {
+            synchronized (stateLock) {
+                if (pendingWorkspaceContextRebuild && backgroundSlots.isEmpty() && pendingBackgroundSlots.isEmpty()) {
+                    pendingWorkspaceContextRebuild = false;
+                    String prevSid = slot.sessionId();
+                    resetPreparedRuntimeLocked();
+                    if (!isBlank(prevSid) && sessionManager != null) {
+                        slot.pendingWorkspaceResumeSessionId = prevSid;
+                    }
+                }
+            }
+            CodingCliAgentFactory.PreparedCodingAgent readyAgent = ensurePreparedAgent();
+            synchronized (stateLock) {
+                if (sessionManager == null) {
+                    sessionManager = createSessionManager(currentOptions);
+                }
+                if (slot.activeSession == null) {
+                    String resumeSid = slot.pendingWorkspaceResumeSessionId;
+                    slot.pendingWorkspaceResumeSessionId = null;
+                    if (!isBlank(resumeSid)) {
+                        try {
+                            slot.activeSession = sessionManager.resume(readyAgent.getAgent(), readyAgent.getProtocol(), currentOptions, resumeSid);
+                        } catch (Exception ignored) {
+                            slot.activeSession = sessionManager.create(readyAgent.getAgent(), readyAgent.getProtocol(), currentOptions);
+                        }
+                    } else {
+                        slot.activeSession = sessionManager.create(readyAgent.getAgent(), readyAgent.getProtocol(), currentOptions);
+                    }
+                }
+                String resolvedSid = slot.sessionId();
+                if (slot != activeSlot && !isBlank(resolvedSid)) {
+                    pendingBackgroundSlots.remove(slot);
+                    backgroundSlots.put(resolvedSid, slot);
+                }
+                sessionForTurn = slot.activeSession;
+                managerForTurn = sessionManager;
+            }
+        } catch (Exception ex) {
+            synchronized (stateLock) {
+                slot.busy = false;
+                slot.activePromptControl = null;
+                if (slot != activeSlot && !slot.hasLiveWork()) {
+                    String sid = slot.sessionId();
+                    if (!isBlank(sid)) { backgroundSlots.remove(sid, slot); }
+                    pendingBackgroundSlots.remove(slot);
+                    slot.closeManagedSessionQuietly();
+                }
+            }
+            Map<String, Object> err = new LinkedHashMap<String, Object>();
+            err.put("message", safeMessage(ex));
+            emitSlotEvent(slot, "error", err);
+            emitSlotEvent(slot, "session.status", buildSessionSnapshotForSlot(slot));
+            emitSessionsUpdated();
+            return;
+        }
+        executeTurn(slot, sessionForTurn, managerForTurn, optsForTurn, rawInput, effectivePrompt, attachments, preTurnTrajectorySeq, control, promptSubmittedAtMs);
+    }
+
+    private void executeTurn(final TuiSessionSlot slot,
+                             ManagedCodingSession session,
                              CodingSessionManager manager,
                              CodeCommandOptions opts,
                              String displayInput,
@@ -3853,22 +3930,23 @@ public class TuiBridgeService implements Closeable {
         final StringBuilder thinkingBuffer = new StringBuilder();
         final StringBuilder stepThinkingBuffer = new StringBuilder();
         final StringBuilder stepTextBuffer = new StringBuilder();
-        final int turnNum = trajectoryLedger.currentTurnNumber();
+        final int turnNum = slot.trajectoryLedger.currentTurnNumber();
         final java.util.concurrent.atomic.AtomicReference<Map<String, Object>> pendingTurnCompletedData =
                 new java.util.concurrent.atomic.AtomicReference<Map<String, Object>>();
         final java.util.concurrent.atomic.AtomicReference<Object[]> pendingAssistantRecord =
                 new java.util.concurrent.atomic.AtomicReference<Object[]>();
-        earlyFinishedCallIds.clear();
+        slot.earlyFinishedCallIds.clear();
         final HeadlessUiEventBridge uiBridge = new HeadlessUiEventBridge(uiEventBus);
         HeadlessCodingSessionRuntime runtime = new HeadlessCodingSessionRuntime(opts, manager);
         HeadlessTurnObserver observer = new HeadlessTurnObserver() {
             @Override
             public void onTurnStarted(ManagedCodingSession s, String turnId, String input) {
-                activeTurnId = turnId;
-                if (todoTracker.consumeCompletedClearedForPersistence()) { SessionTodoSupport.persistTodosSnapshot(manager, s, turnId, Collections.<Map<String, Object>>emptyList(), "new_turn_clear_completed"); }
-                currentTurnUndo = new UndoTurnSnapshot(turnId);
-                trajectoryLedger.bindTurnIdForTurnNumber(turnNum, turnId);
+                slot.activeTurnId = turnId;
+                if (slot.todoTracker.consumeCompletedClearedForPersistence()) { SessionTodoSupport.persistTodosSnapshot(manager, s, turnId, Collections.<Map<String, Object>>emptyList(), "new_turn_clear_completed"); }
+                slot.currentTurnUndo = new TuiSessionSlot.UndoTurnSnapshot(turnId);
+                slot.trajectoryLedger.bindTurnIdForTurnNumber(turnNum, turnId);
                 long now = System.currentTimeMillis();
+                slot.beginLiveTurn(turnId, displayInput, formatEpochHHMM(now));
                 String sid = s == null ? sessionIdForTurn : s.getSessionId();
                 if (!isBlank(sid)) {
                     int preTurnMemCount = resolveCodingSessionMemoryCount(s);
@@ -3884,10 +3962,10 @@ public class TuiBridgeService implements Closeable {
                     } catch (RuntimeException ignored) {
                     }
                     writeActiveTurnMarker(sid, turnId, displayInput, 0, now);
-                    interruptedTurnSnapshot = null;
+                    slot.interruptedTurnSnapshot = null;
                 }
                 long prepMs = promptSubmittedAtMs > 0L ? Math.max(0L, now - promptSubmittedAtMs) : 0L;
-                trajectoryLedger.recordPrepDuration(prepMs);
+                slot.trajectoryLedger.recordPrepDuration(prepMs);
                 stepStartMs.set(now);
                 firstDeltaMs.set(-1L);
                 a2uiBridge.onTurnStarted(turnId);
@@ -3898,12 +3976,12 @@ public class TuiBridgeService implements Closeable {
                 data.put("input", displayInput);
                 data.put("prepMs", Long.valueOf(prepMs));
                 data.put("timestamp", Long.valueOf(now));
-                emitEvent("turn.started", data);
+                emitSlotEvent(slot, "turn.started", data);
                 if (s != null && !isBlank(s.getSessionId())) {
                     scheduleLlmSessionTitle(s.getSessionId(), displayInput, false);
                 }
                 emitSessionsUpdated();
-                emitEvent("session.status", buildSessionSnapshot());
+                emitSlotEvent(slot, "session.status", buildSessionSnapshotForSlot(slot));
             }
 
             @Override
@@ -3915,16 +3993,21 @@ public class TuiBridgeService implements Closeable {
                 firstDeltaMs.compareAndSet(-1L, now);
                 thinkingBuffer.append(delta);
                 stepThinkingBuffer.append(delta);
-                trajectoryLedger.updateLiveStreamProgress(delta.length(), Math.max(1L, now - stepStartMs.get()));
+                slot.appendLiveThinking(delta);
+                slot.trajectoryLedger.updateLiveStreamProgress(
+                        delta.length(),
+                        Math.max(1L, now - firstDeltaMs.get()),
+                        Math.max(1L, now - stepStartMs.get())
+                );
                 uiBridge.onReasoningDelta(s, turnId, step, delta);
                 Map<String, Object> data = new LinkedHashMap<String, Object>();
                 data.put("turnId", turnId);
                 data.put("step", step);
                 data.put("delta", delta);
-                emitEvent("thinking.delta", data);
+                emitSlotEvent(slot, "thinking.delta", data);
                 if (now - lastLiveStatusPushMs.get() >= 1200L) {
                     lastLiveStatusPushMs.set(now);
-                    emitEvent("session.status", buildSessionSnapshot());
+                    emitSlotEvent(slot, "session.status", buildSessionSnapshotForSlot(slot));
                 }
             }
 
@@ -3940,16 +4023,21 @@ public class TuiBridgeService implements Closeable {
                 long now = System.currentTimeMillis();
                 firstDeltaMs.compareAndSet(-1L, now);
                 stepTextBuffer.append(delta);
-                trajectoryLedger.updateLiveStreamProgress(delta.length(), Math.max(1L, now - stepStartMs.get()));
+                slot.appendLiveText(delta);
+                slot.trajectoryLedger.updateLiveStreamProgress(
+                        delta.length(),
+                        Math.max(1L, now - firstDeltaMs.get()),
+                        Math.max(1L, now - stepStartMs.get())
+                );
                 uiBridge.onAssistantDelta(s, turnId, step, delta);
                 Map<String, Object> data = new LinkedHashMap<String, Object>();
                 data.put("turnId", turnId);
                 data.put("step", step);
                 data.put("delta", delta);
-                emitEvent("assistant.delta", data);
+                emitSlotEvent(slot, "assistant.delta", data);
                 if (now - lastLiveStatusPushMs.get() >= 1200L) {
                     lastLiveStatusPushMs.set(now);
-                    emitEvent("session.status", buildSessionSnapshot());
+                    emitSlotEvent(slot, "session.status", buildSessionSnapshotForSlot(slot));
                 }
             }
 
@@ -3962,15 +4050,15 @@ public class TuiBridgeService implements Closeable {
                     long now = System.currentTimeMillis();
                     long reqStart = stepStartMs.get();
                     long fd = firstDeltaMs.get();
-                    long ttft = fd > 0L ? Math.max(0L, fd - reqStart) : Math.max(0L, now - reqStart);
+                    long ttft = fd > 0L ? Math.max(0L, fd - reqStart) : -1L;
                     String stepThinking = stepThinkingBuffer.toString();
                     stepThinkingBuffer.setLength(0);
                     String stepText = stepTextBuffer.toString();
                     stepTextBuffer.setLength(0);
-                    List<Map<String, Object>> stepEntries = trajectoryLedger.recordAssistantStepEntries(
+                    List<Map<String, Object>> stepEntries = slot.trajectoryLedger.recordAssistantStepEntries(
                             turnNum,
                             resolvedStep,
-                            trajectoryLedger.nextRequestNumber(),
+                            slot.trajectoryLedger.nextRequestNumber(),
                             turnId,
                             opts == null ? null : opts.getModel(),
                             stepThinking,
@@ -3980,15 +4068,15 @@ public class TuiBridgeService implements Closeable {
                             Math.max(0L, now - reqStart)
                     );
                     for (Map<String, Object> stepEntry : stepEntries) {
-                        emitEvent("trajectory.entry", stepEntry);
+                        emitSlotEvent(slot, "trajectory.entry", stepEntry);
                     }
                 }
                 String callId = call == null ? UUID.randomUUID().toString() : firstNonBlank(call.getCallId(), UUID.randomUUID().toString());
-                toolStartTimes.put(callId, Long.valueOf(System.currentTimeMillis()));
+                slot.toolStartTimes.put(callId, Long.valueOf(System.currentTimeMillis()));
                 String toolName = call == null ? "tool" : firstNonBlank(call.getName(), "tool");
-                todoTracker.recordToolCall(toolName);
+                slot.todoTracker.recordToolCall(toolName);
                 String args = call == null ? null : call.getArguments();
-                captureUndoSnapshotBeforeTool(toolName, args);
+                captureUndoSnapshotBeforeTool(slot, toolName, args);
                 int steps = activeTurnStepCount.incrementAndGet();
                 String sid = s == null ? sessionIdForTurn : s.getSessionId();
                 if (!isBlank(sid)) {
@@ -3997,6 +4085,7 @@ public class TuiBridgeService implements Closeable {
 
                 String verb = formatToolVerb(toolName);
                 String target = extractToolTarget(toolName, args);
+                slot.recordLiveToolStart(callId, verb, target, args);
                 Map<String, Object> data = new LinkedHashMap<String, Object>();
                 data.put("turnId", turnId);
                 data.put("step", step);
@@ -4005,10 +4094,10 @@ public class TuiBridgeService implements Closeable {
                 data.put("verb", verb);
                 data.put("target", target);
                 data.put("arguments", args);
-                emitEvent("tool.started", data);
-                emitEvent("trajectory.entry", trajectoryLedger.recordToolStarted(
+                emitSlotEvent(slot, "tool.started", data);
+                emitSlotEvent(slot, "trajectory.entry", slot.trajectoryLedger.recordToolStarted(
                         turnNum, step, turnId, callId, toolName, verb, target, args));
-                emitEvent("session.status", buildSessionSnapshot());
+                emitSlotEvent(slot, "session.status", buildSessionSnapshotForSlot(slot));
             }
 
             @Override
@@ -4025,10 +4114,10 @@ public class TuiBridgeService implements Closeable {
                 String callId = call == null ? null : call.getCallId();
                 // Skip duplicate emission if RpcAgentFactory already pushed real-time completion
                 // while a sibling tool in the same step was still waiting for user approval.
-                if (callId != null && earlyFinishedCallIds.remove(callId)) {
+                if (callId != null && slot.earlyFinishedCallIds.remove(callId)) {
                     return;
                 }
-                emitToolFinishedEvent(turnId, step, call, result == null ? null : result.getOutput(), failed);
+                emitToolFinishedEvent(slot, turnId, step, call, result == null ? null : result.getOutput(), failed);
             }
 
             @Override
@@ -4046,8 +4135,12 @@ public class TuiBridgeService implements Closeable {
                 int tokens;
                 int limit;
                 synchronized (stateLock) {
-                    tokens = computeContextTokensLocked();
+                    int msgTokens = computeContextTokensLocked(slot);
                     limit = resolveActiveContextLimitLocked();
+                    TrajectoryLedger.ContextBreakdownInput bdIn = buildContextBreakdownInputLocked(opts, slot, msgTokens);
+                    Map<String, Object> snapStats = slot.trajectoryLedger.buildStatsSnapshot(0, limit, bdIn);
+                    Object ct = snapStats.get("contextTokens");
+                    tokens = ct instanceof Number ? ((Number) ct).intValue() : msgTokens;
                 }
                 Map<String, Object> data = new LinkedHashMap<String, Object>();
                 data.put("turnId", turnId);
@@ -4084,8 +4177,8 @@ public class TuiBridgeService implements Closeable {
                     data.put("turnId", turnId);
                     data.put("step", step);
                     data.put("message", message);
-                    emitEvent("error", data);
-                    emitEvent("trajectory.entry", trajectoryLedger.recordError(turnNum, turnId, message));
+                    emitSlotEvent(slot, "error", data);
+                    emitSlotEvent(slot, "trajectory.entry", slot.trajectoryLedger.recordError(turnNum, turnId, message));
                 }
             }
 
@@ -4113,11 +4206,11 @@ public class TuiBridgeService implements Closeable {
                 data.put("delayMs", Long.valueOf(Math.max(0L, delayMs)));
                 data.put("resetPartial", Boolean.valueOf(resetPartial));
                 data.put("reason", reason == null ? "" : reason);
-                emitEvent("turn.retry", data);
+                emitSlotEvent(slot, "turn.retry", data);
                 String secLabel = delayMs > 0L
                         ? String.format(Locale.ROOT, "%.1fs", Double.valueOf(delayMs / 1000.0d))
                         : "now";
-                emitEvent("trajectory.entry", trajectoryLedger.recordContextEvent(
+                emitSlotEvent(slot, "trajectory.entry", slot.trajectoryLedger.recordContextEvent(
                         "Reconnecting",
                         "Model retry " + attempt + "/" + Math.max(attempt, maxRetries)
                                 + " (" + secLabel + "): " + (reason == null ? "transient error" : reason),
@@ -4149,7 +4242,7 @@ public class TuiBridgeService implements Closeable {
                 }
             }
             if (promptResult != null) {
-                trajectoryLedger.recordTurnUsage(
+                slot.trajectoryLedger.recordTurnUsage(
                         promptResult.getInputTokens(),
                         promptResult.getOutputTokens(),
                         promptResult.getTotalTokens(),
@@ -4172,39 +4265,43 @@ public class TuiBridgeService implements Closeable {
             if (!isBlank(sessionIdForTurn)) {
                 deleteActiveTurnMarker(sessionIdForTurn);
             }
-            UndoTurnSnapshot completedUndo = currentTurnUndo;
-            currentTurnUndo = null;
-            String finishedTurnId = activeTurnId;
-            activeTurnId = null;
-            activeTurnImageParts = Collections.emptyList();
-            earlyFinishedCallIds.clear();
+            TuiSessionSlot.UndoTurnSnapshot completedUndo = slot.currentTurnUndo;
+            slot.currentTurnUndo = null;
+            String finishedTurnId = slot.activeTurnId;
+            slot.activeTurnId = null;
+            slot.activeTurnImageParts = Collections.emptyList();
+            slot.earlyFinishedCallIds.clear();
+            slot.clearLiveTurn();
             List<Map<String, Object>> frozenTodosToPersist = null;
             synchronized (stateLock) {
                 if (completedUndo != null && !completedUndo.backups.isEmpty()) {
-                    undoStack.add(completedUndo);
-                    while (undoStack.size() > 20) {
-                        undoStack.remove(0);
+                    slot.undoStack.add(completedUndo);
+                    while (slot.undoStack.size() > 20) {
+                        slot.undoStack.remove(0);
                     }
                 }
-                this.busy = false;
-                this.activePromptControl = null;
-                if (todoTracker.finishTurn(control.isCancelled() || errorEmitted.get() || turnFailure != null, activeTodos)) { frozenTodosToPersist = SessionTodoSupport.copyTodos(activeTodos); }
+                slot.busy = false;
+                slot.activePromptControl = null;
+                if (slot.todoTracker.finishTurn(control.isCancelled() || errorEmitted.get() || turnFailure != null, slot.activeTodos)) { frozenTodosToPersist = SessionTodoSupport.copyTodos(slot.activeTodos); }
             }
             if (frozenTodosToPersist != null) { SessionTodoSupport.persistTodosSnapshot(manager, session, finishedTurnId, frozenTodosToPersist, "interrupt_freeze"); }
-            cancelPendingApprovals("turn_ended");
-            cancelPendingQuestions("");
-            flushPendingTurnCompleted(pendingTurnCompletedData, pendingAssistantRecord, promptResult, turnNum, opts);
+            cancelPendingApprovals(slot, "turn_ended");
+            cancelPendingQuestions(slot, "");
+            flushPendingTurnCompleted(slot, pendingTurnCompletedData, pendingAssistantRecord, promptResult, turnNum, opts);
             if (turnFailure != null && !control.isCancelled() && errorEmitted.compareAndSet(false, true)) {
                 Map<String, Object> err = new LinkedHashMap<String, Object>();
                 err.put("message", safeMessage(turnFailure));
-                emitEvent("error", err);
+                emitSlotEvent(slot, "error", err);
             }
-            emitEvent("session.status", buildSessionSnapshot());
+            emitSlotEvent(slot, "session.status", buildSessionSnapshotForSlot(slot));
+            boolean followUpStarted = false;
             if (control.isCancelled() || errorEmitted.get()) {
-                harnessControlPlane.disarmGoalContinuationOnInterrupt(control.isCancelled() ? "aborted" : "error");
-            } else if (!closed.get() && !queuedPrompts.isEmpty()) {
+                if (slot == activeSlot) {
+                    harnessControlPlane.disarmGoalContinuationOnInterrupt(control.isCancelled() ? "aborted" : "error");
+                }
+            } else if (!closed.get() && !slot.queuedPrompts.isEmpty()) {
                 // Human queued prompt always takes precedence over autonomous Goal Rounds
-                Map<String, Object> nextQueued = queuedPrompts.remove(0);
+                Map<String, Object> nextQueued = slot.queuedPrompts.remove(0);
                 if (nextQueued != null) {
                     final String nextInput = String.valueOf(nextQueued.get("input"));
                     @SuppressWarnings("unchecked")
@@ -4215,19 +4312,20 @@ public class TuiBridgeService implements Closeable {
                     HeadlessCodingSessionRuntime.PromptControl nextCtrl = null;
                     CodeCommandOptions nextOpts = null;
                     synchronized (stateLock) {
-                        if (!busy && isOptionsConfigured(currentOptions)) {
-                            busy = true;
-                            activePromptControl = new HeadlessCodingSessionRuntime.PromptControl();
-                            nextCtrl = activePromptControl;
+                        if (!slot.busy && isOptionsConfigured(currentOptions)) {
+                            slot.busy = true;
+                            slot.activePromptControl = new HeadlessCodingSessionRuntime.PromptControl();
+                            nextCtrl = slot.activePromptControl;
                             nextMode = activeMode;
                             nextOpts = currentOptions;
                         }
                     }
                     if (nextCtrl != null) {
-                        launchPromptTurn(nextInput, nextAtts, nextMode, nextCtrl, nextOpts);
+                        followUpStarted = true;
+                        launchPromptTurn(slot, nextInput, nextAtts, nextMode, nextCtrl, nextOpts);
                     }
                 }
-            } else if (!closed.get()) {
+            } else if (!closed.get() && slot == activeSlot) {
                 // Goal Round Driver (dsh-goal-round-driver parity): advance active autoContinue goal when idle
                 Map<String, Object> goalRound = harnessControlPlane.tryReserveNextGoalRound();
                 if (goalRound != null) {
@@ -4235,15 +4333,16 @@ public class TuiBridgeService implements Closeable {
                     HeadlessCodingSessionRuntime.PromptControl nextCtrl = null;
                     CodeCommandOptions nextOpts = null;
                     synchronized (stateLock) {
-                        if (!busy && isOptionsConfigured(currentOptions)) {
-                            busy = true;
-                            activePromptControl = new HeadlessCodingSessionRuntime.PromptControl();
-                            nextCtrl = activePromptControl;
+                        if (!slot.busy && isOptionsConfigured(currentOptions)) {
+                            slot.busy = true;
+                            slot.activePromptControl = new HeadlessCodingSessionRuntime.PromptControl();
+                            nextCtrl = slot.activePromptControl;
                             nextMode = activeMode;
                             nextOpts = currentOptions;
                         }
                     }
                     if (nextCtrl != null) {
+                        followUpStarted = true;
                         String roundPrompt = "<goal_round round=\"" + goalRound.get("round")
                                 + "\" maxRounds=\"" + goalRound.get("maxGoalRounds") + "\">\n"
                                 + "Goal: " + goalRound.get("title") + "\n"
@@ -4253,20 +4352,34 @@ public class TuiBridgeService implements Closeable {
                                 + "Call `goal_manage(operation=\"complete\", details=...)` as soon as the goal is fully achieved, "
                                 + "or `goal_manage(operation=\"block\", reason=...)` if human input is required.\n"
                                 + "</goal_round>";
-                        emitEvent("trajectory.entry", trajectoryLedger.recordContextEvent(
+                        emitSlotEvent(slot, "trajectory.entry", slot.trajectoryLedger.recordContextEvent(
                                 "Goal-round",
                                 "Autonomous Goal Round " + goalRound.get("round") + "/" + goalRound.get("maxGoalRounds")
                                         + ": " + goalRound.get("title"),
                                 goalRound
                         ));
-                        launchPromptTurn(roundPrompt, Collections.<Map<String, Object>>emptyList(), nextMode, nextCtrl, nextOpts);
+                        launchPromptTurn(slot, roundPrompt, Collections.<Map<String, Object>>emptyList(), nextMode, nextCtrl, nextOpts);
                     }
                 }
+            }
+            if (!followUpStarted) {
+                synchronized (stateLock) {
+                    if (slot != activeSlot && !slot.hasLiveWork()) {
+                        String sid = slot.sessionId();
+                        if (!isBlank(sid)) {
+                            backgroundSlots.remove(sid, slot);
+                        }
+                        pendingBackgroundSlots.remove(slot);
+                        slot.closeManagedSessionQuietly();
+                    }
+                }
+                emitSessionsUpdated();
             }
         }
     }
 
-    private void flushPendingTurnCompleted(java.util.concurrent.atomic.AtomicReference<Map<String, Object>> pendingTurnCompletedData,
+    private void flushPendingTurnCompleted(TuiSessionSlot slot,
+                                           java.util.concurrent.atomic.AtomicReference<Map<String, Object>> pendingTurnCompletedData,
                                            java.util.concurrent.atomic.AtomicReference<Object[]> pendingAssistantRecord,
                                            HeadlessCodingSessionRuntime.PromptResult promptResult,
                                            int turnNum,
@@ -4277,9 +4390,9 @@ public class TuiBridgeService implements Closeable {
             long exactOut = (promptResult != null && promptResult.getOutputTokens() != null && promptResult.getOutputTokens().longValue() > 0L)
                     ? promptResult.getOutputTokens().longValue()
                     : 0L;
-            List<Map<String, Object>> completedEntries = trajectoryLedger.recordAssistantCompletedEntries(
+            List<Map<String, Object>> completedEntries = slot.trajectoryLedger.recordAssistantCompletedEntries(
                     turnNum,
-                    trajectoryLedger.nextRequestNumber(),
+                    slot.trajectoryLedger.nextRequestNumber(),
                     (String) rec[0],
                     opts == null ? null : opts.getModel(),
                     (String) rec[1],
@@ -4292,7 +4405,7 @@ public class TuiBridgeService implements Closeable {
                     ((Boolean) rec[7]).booleanValue()
             );
             for (Map<String, Object> completedEntry : completedEntries) {
-                emitEvent("trajectory.entry", completedEntry);
+                emitSlotEvent(slot, "trajectory.entry", completedEntry);
             }
         }
         if (data != null) {
@@ -4308,7 +4421,7 @@ public class TuiBridgeService implements Closeable {
             usage.put("estimatedCostUsd", Double.valueOf(estimatedCost));
             data.put("usage", usage);
             dailyUsageStatsStore.recordTurn(modelId, inTok, outTok, cacheTok, estimatedCost);
-            emitEvent("turn.completed", data);
+            emitSlotEvent(slot, "turn.completed", data);
         }
     }
 
@@ -4348,13 +4461,14 @@ public class TuiBridgeService implements Closeable {
         return usage;
     }
 
-    private void emitToolFinishedEvent(String turnId,
+    private void emitToolFinishedEvent(TuiSessionSlot slot,
+                                       String turnId,
                                        Integer step,
                                        AgentToolCall call,
                                        String output,
                                        boolean failed) {
         String callId = call == null ? null : call.getCallId();
-        Long startedAt = callId == null ? null : toolStartTimes.remove(callId);
+        Long startedAt = callId == null ? null : slot.toolStartTimes.remove(callId);
         long durationMs = startedAt == null ? 0L : Math.max(0L, System.currentTimeMillis() - startedAt.longValue());
         String toolName = call == null ? "tool" : firstNonBlank(call.getName(), "tool");
         String args = call == null ? null : call.getArguments();
@@ -4362,6 +4476,7 @@ public class TuiBridgeService implements Closeable {
         String safeOutput = secretMaskingService.mask(output);
         ToolResultEnrichment enrichment = enrichToolResult(toolName, args, safeOutput, failed);
         String safeSummary = secretMaskingService.mask(enrichment.summary);
+        slot.recordLiveToolFinish(callId, safeSummary, safeOutput, failed, durationMs);
 
         Map<String, Object> data = new LinkedHashMap<String, Object>();
         data.put("turnId", turnId);
@@ -4382,21 +4497,21 @@ public class TuiBridgeService implements Closeable {
         if (enrichment.diff != null) {
             data.put("diff", enrichment.diff);
         }
-        emitEvent("tool.finished", data);
-        trajectoryLedger.recordToolDuration(durationMs);
+        emitSlotEvent(slot, "tool.finished", data);
+        slot.trajectoryLedger.recordToolDuration(durationMs);
         if (!failed && TuiHostTools.TOOL_SKILL.equals(toolName) && !isBlank(safeOutput)) {
-            trajectoryLedger.recordLoadedSkillTokens(estimateTextTokens(safeOutput));
+            slot.trajectoryLedger.recordLoadedSkillTokens(estimateTextTokens(safeOutput));
         }
-        Map<String, Object> updatedTrajectory = trajectoryLedger.recordToolFinished(
+        Map<String, Object> updatedTrajectory = slot.trajectoryLedger.recordToolFinished(
                 callId, safeSummary, safeOutput, failed, durationMs, enrichment.diff);
         if (updatedTrajectory != null) {
-            emitEvent("trajectory.entry", updatedTrajectory);
+            emitSlotEvent(slot, "trajectory.entry", updatedTrajectory);
         }
 
         if (enrichment.fileChangesUpdated) {
             maybeAutoRegisterArtifactDeliverable(turnId, toolName, args);
         }
-        emitEvent("session.status", buildSessionSnapshot());
+        emitSlotEvent(slot, "session.status", buildSessionSnapshotForSlot(slot));
     }
 
     private Map<String, Object> handlePreviewWorkspaceFile(ObjectNode params) throws IOException {
@@ -4522,113 +4637,116 @@ public class TuiBridgeService implements Closeable {
     }
 
     void registerDeliverable(Map<String, Object> deliverable) {
-        if (deliverable == null) {
-            return;
-        }
+        if (deliverable == null) { return; }
+        TuiSessionSlot slot = currentSlot();
         synchronized (stateLock) {
-            String sid = activeSession == null ? null : activeSession.getSessionId();
-            SessionDeliverableSupport.register(deliverables, deliverable, activeTurnId, sid);
+            SessionDeliverableSupport.register(slot.deliverables, deliverable, slot.activeTurnId, slot.sessionId());
         }
-        emitEvent("deliverable.presented", deliverable);
-        emitEvent("session.status", buildSessionSnapshot());
+        emitSlotEvent(slot, "deliverable.presented", deliverable);
+        emitSlotEvent(slot, "session.status", buildSessionSnapshotForSlot(slot));
     }
 
-    private void emitToolPhaseUpdate(String callId, String status, String summary) {
-        String turnId = this.activeTurnId;
-        if (isBlank(turnId) || isBlank(callId)) {
-            return;
-        }
+    private void emitToolPhaseUpdate(TuiSessionSlot slot, String callId, String status, String summary) {
+        String turnId = slot == null ? null : slot.activeTurnId;
+        if (isBlank(turnId) || isBlank(callId)) { return; }
+        slot.recordLiveToolPhase(callId, status, summary);
         Map<String, Object> data = new LinkedHashMap<String, Object>();
         data.put("turnId", turnId);
         data.put("callId", callId);
         data.put("status", status);
         data.put("summary", summary);
-        emitEvent("tool.updated", data);
-        Map<String, Object> updatedTrajectory = trajectoryLedger.updateToolPhase(callId, status, summary);
-        if (updatedTrajectory != null) {
-            emitEvent("trajectory.entry", updatedTrajectory);
-        }
+        emitSlotEvent(slot, "tool.updated", data);
+        Map<String, Object> updatedTrajectory = slot.trajectoryLedger.updateToolPhase(callId, status, summary);
+        if (updatedTrajectory != null) { emitSlotEvent(slot, "trajectory.entry", updatedTrajectory); }
     }
 
     private Map<String, Object> handleAbort() {
+        TuiSessionSlot slot;
         HeadlessCodingSessionRuntime.PromptControl control;
         synchronized (stateLock) {
-            control = this.activePromptControl;
+            slot = this.activeSlot;
+            control = slot.activePromptControl;
         }
         boolean cancelled = false;
         if (control != null) {
             control.cancel();
             cancelled = true;
         }
-        cancelPendingApprovals("aborted");
-        cancelPendingQuestions("");
+        cancelPendingApprovals(slot, "aborted");
+        cancelPendingQuestions(slot, "");
         Map<String, Object> result = new LinkedHashMap<String, Object>();
         result.put("aborted", Boolean.valueOf(cancelled));
         return result;
     }
 
+    private List<TuiSessionSlot> snapshotAllSlots() {
+        List<TuiSessionSlot> slots = new ArrayList<TuiSessionSlot>(1 + backgroundSlots.size() + pendingBackgroundSlots.size());
+        slots.add(activeSlot);
+        slots.addAll(backgroundSlots.values());
+        slots.addAll(pendingBackgroundSlots);
+        return slots;
+    }
+
     private Map<String, Object> handleAnswer(ObjectNode params) {
-        if (params == null) {
-            throw new IllegalArgumentException("answer payload is required");
-        }
+        if (params == null) { throw new IllegalArgumentException("answer payload is required"); }
         String questionId = trimToNull(CliJson.getString(params, "questionId"));
         String answer = CliJson.getString(params, "answer");
-        if (answer == null) {
-            answer = "";
+        if (answer == null) { answer = ""; }
+        TuiSessionSlot ownerSlot = null;
+        TuiSessionSlot.PendingQuestion pending = null;
+        if (questionId != null) {
+            for (TuiSessionSlot candidate : snapshotAllSlots()) {
+                pending = candidate.pendingQuestions.remove(questionId);
+                if (pending != null) { ownerSlot = candidate; break; }
+            }
         }
-        PendingQuestion pending = questionId == null ? null : pendingQuestions.remove(questionId);
-        if (pending == null) {
-            throw new IllegalArgumentException("Unknown or already answered questionId: " + questionId);
-        }
+        if (pending == null) { throw new IllegalArgumentException("Unknown or already answered questionId: " + questionId); }
         pending.future.complete(answer);
         Map<String, Object> resolved = new LinkedHashMap<String, Object>();
         resolved.put("questionId", questionId);
         resolved.put("answer", answer);
-        emitEvent("question.resolved", resolved);
+        emitSlotEvent(ownerSlot, "question.resolved", resolved);
+        emitSessionsUpdated();
         return resolved;
     }
 
     private Map<String, Object> handleUndo() throws IOException {
-        UndoTurnSnapshot target;
+        TuiSessionSlot slot;
+        TuiSessionSlot.UndoTurnSnapshot target;
         synchronized (stateLock) {
-            if (busy) {
-                throw new IllegalStateException("Cannot undo while a turn is running; abort first.");
-            }
-            if (undoStack.isEmpty()) {
+            slot = this.activeSlot;
+            if (slot.busy) { throw new IllegalStateException("Cannot undo while a turn is running; abort first."); }
+            if (slot.undoStack.isEmpty()) {
                 Map<String, Object> empty = new LinkedHashMap<String, Object>();
                 empty.put("undone", Boolean.FALSE);
                 empty.put("message", "No file changes available to undo in this session.");
                 empty.put("restoredFiles", Collections.emptyList());
                 return empty;
             }
-            target = undoStack.remove(undoStack.size() - 1);
+            target = slot.undoStack.remove(slot.undoStack.size() - 1);
         }
 
         List<String> restored = new ArrayList<String>();
-        for (Map.Entry<String, FileBackup> entry : target.backups.entrySet()) {
+        for (Map.Entry<String, TuiSessionSlot.FileBackup> entry : target.backups.entrySet()) {
             Path path = workspacePath.resolve(entry.getKey()).normalize();
-            if (!path.startsWith(workspacePath)) {
-                continue;
-            }
-            FileBackup backup = entry.getValue();
+            if (!path.startsWith(workspacePath)) { continue; }
+            TuiSessionSlot.FileBackup backup = entry.getValue();
             if (backup.existed) {
                 Path parent = path.getParent();
-                if (parent != null) {
-                    Files.createDirectories(parent);
-                }
+                if (parent != null) { Files.createDirectories(parent); }
                 Files.write(path, backup.bytes);
             } else {
                 Files.deleteIfExists(path);
             }
             restored.add(entry.getKey());
             synchronized (stateLock) {
-                modifiedFiles.remove(shortenPath(entry.getKey()));
-                modifiedFiles.remove(entry.getKey());
+                slot.modifiedFiles.remove(shortenPath(entry.getKey()));
+                slot.modifiedFiles.remove(entry.getKey());
             }
         }
 
-        Map<String, Object> snapshot = buildSessionSnapshot();
-        emitEvent("session.status", snapshot);
+        Map<String, Object> snapshot = buildSessionSnapshotForSlot(slot);
+        emitSlotEvent(slot, "session.status", snapshot);
         Map<String, Object> result = new LinkedHashMap<String, Object>();
         result.put("undone", Boolean.TRUE);
         result.put("turnId", target.turnId);
@@ -4656,7 +4774,7 @@ public class TuiBridgeService implements Closeable {
     private Map<String, Object> handleMemorySave(ObjectNode params) throws IOException {
         String sid;
         synchronized (stateLock) {
-            sid = activeSession == null ? null : activeSession.getSessionId();
+            sid = activeSlot.sessionId();
         }
         Map<String, Object> res = dualScopeMemoryService.saveMemory(params, sid);
         cachedMemoryFilesAtMs = 0L;
@@ -4688,9 +4806,7 @@ public class TuiBridgeService implements Closeable {
     private Map<String, Object> handleSessionCheckpoints(ObjectNode params) {
         String sid = params == null ? null : trimToNull(CliJson.getString(params, "sessionId"));
         if (isBlank(sid)) {
-            synchronized (stateLock) {
-                sid = activeSession == null ? null : activeSession.getSessionId();
-            }
+            synchronized (stateLock) { sid = activeSlot.sessionId(); }
         }
         return turnCheckpointService.buildCheckpointsPayload(sid);
     }
@@ -4703,69 +4819,63 @@ public class TuiBridgeService implements Closeable {
         String mode = params == null ? TurnCheckpointService.MODE_BOTH : CliJson.getString(params, "mode");
         String sidParam = params == null ? null : trimToNull(CliJson.getString(params, "sessionId"));
 
+        TuiSessionSlot slot;
         ManagedCodingSession managed;
         CodingSessionManager manager;
         String sid;
         synchronized (stateLock) {
-            if (busy) {
-                throw new IllegalStateException("Cannot rewind while a turn is running; abort first.");
-            }
-            managed = activeSession;
+            slot = this.activeSlot;
+            if (slot.busy) { throw new IllegalStateException("Cannot rewind while a turn is running; abort first."); }
+            managed = slot.activeSession;
             manager = sessionManager;
-            sid = !isBlank(sidParam) ? sidParam : (managed == null ? null : managed.getSessionId());
+            sid = !isBlank(sidParam) ? sidParam : slot.sessionId();
         }
-        if (isBlank(sid)) {
-            throw new IllegalStateException("No active session available to rewind.");
-        }
-        Map<String, Object> res = turnCheckpointService.rewind(
-                sid, targetTurnId, mode, managed, manager, trajectoryLedger
-        );
+        if (isBlank(sid)) { throw new IllegalStateException("No active session available to rewind."); }
+        Map<String, Object> res = turnCheckpointService.rewind(sid, targetTurnId, mode, managed, manager, slot.trajectoryLedger);
         synchronized (stateLock) {
             @SuppressWarnings("unchecked")
             List<String> restoredFiles = res.get("restoredFiles") instanceof List
                     ? (List<String>) res.get("restoredFiles")
                     : Collections.<String>emptyList();
             for (String f : restoredFiles) {
-                modifiedFiles.remove(shortenPath(f));
-                modifiedFiles.remove(f);
+                slot.modifiedFiles.remove(shortenPath(f));
+                slot.modifiedFiles.remove(f);
             }
-            SessionDeliverableSupport.pruneForRemainingTurnIds(deliverables, trajectoryLedger.snapshotEntries());
-            SessionTodoSupport.syncTodosAfterCheckpointTransition(activeTodos, todoTracker, manager, sid, res, trajectoryLedger.snapshotEntries());
-            computeContextTokensLocked();
+            SessionDeliverableSupport.pruneForRemainingTurnIds(slot.deliverables, slot.trajectoryLedger.snapshotEntries());
+            SessionTodoSupport.syncTodosAfterCheckpointTransition(slot.activeTodos, slot.todoTracker, manager, sid, res, slot.trajectoryLedger.snapshotEntries());
+            computeContextTokensLocked(slot);
         }
         a2uiBridge.archiveActiveSurfaces("session_rewound");
-        Map<String, Object> snapshot = buildSessionSnapshot();
+        Map<String, Object> snapshot = buildSessionSnapshotForSlot(slot);
         res.put("session", snapshot);
-        emitEvent("session.rewound", res);
-        emitEvent("session.status", snapshot);
+        emitSlotEvent(slot, "session.rewound", res);
+        emitSlotEvent(slot, "session.status", snapshot);
         return res;
     }
 
     private Map<String, Object> handleSessionRedo(ObjectNode params) throws IOException {
         String sidParam = params == null ? null : trimToNull(CliJson.getString(params, "sessionId"));
+        TuiSessionSlot slot;
         ManagedCodingSession managed;
         CodingSessionManager manager;
         String sid;
         synchronized (stateLock) {
-            if (busy) {
-                throw new IllegalStateException("Cannot redo while a turn is running; abort first.");
-            }
-            managed = activeSession;
+            slot = this.activeSlot;
+            if (slot.busy) { throw new IllegalStateException("Cannot redo while a turn is running; abort first."); }
+            managed = slot.activeSession;
             manager = sessionManager;
-            sid = !isBlank(sidParam) ? sidParam : (managed == null ? null : managed.getSessionId());
+            sid = !isBlank(sidParam) ? sidParam : slot.sessionId();
         }
-        if (isBlank(sid)) {
-            throw new IllegalStateException("No active session available to redo.");
-        }
-        Map<String, Object> res = turnCheckpointService.redo(sid, managed, manager, trajectoryLedger);
+        if (isBlank(sid)) { throw new IllegalStateException("No active session available to redo."); }
+        Map<String, Object> res = turnCheckpointService.redo(sid, managed, manager, slot.trajectoryLedger);
         synchronized (stateLock) {
-            SessionTodoSupport.syncTodosAfterCheckpointTransition(activeTodos, todoTracker, manager, sid, res, trajectoryLedger.snapshotEntries());
-            computeContextTokensLocked();
+            SessionTodoSupport.syncTodosAfterCheckpointTransition(slot.activeTodos, slot.todoTracker, manager, sid, res, slot.trajectoryLedger.snapshotEntries());
+            computeContextTokensLocked(slot);
         }
-        Map<String, Object> snapshot = buildSessionSnapshot();
+        Map<String, Object> snapshot = buildSessionSnapshotForSlot(slot);
         res.put("session", snapshot);
-        emitEvent("session.redone", res);
-        emitEvent("session.status", snapshot);
+        emitSlotEvent(slot, "session.redone", res);
+        emitSlotEvent(slot, "session.status", snapshot);
         return res;
     }
 
@@ -4778,33 +4888,26 @@ public class TuiBridgeService implements Closeable {
         String title = params == null ? null : trimToNull(CliJson.getString(params, "title"));
         String sourceSidParam = params == null ? null : trimToNull(CliJson.getString(params, "sessionId"));
 
+        TuiSessionSlot slot;
         ManagedCodingSession managed;
         CodingSessionManager manager;
         CodeCommandOptions opts;
         String sourceSid;
         synchronized (stateLock) {
-            managed = activeSession;
+            slot = this.activeSlot;
+            managed = slot.activeSession;
             manager = ensureSessionManager();
             opts = currentOptions;
-            sourceSid = !isBlank(sourceSidParam) ? sourceSidParam : (managed == null ? null : managed.getSessionId());
+            sourceSid = !isBlank(sourceSidParam) ? sourceSidParam : slot.sessionId();
         }
         Map<String, Object> res = turnCheckpointService.fork(
-                managed,
-                sourceSid,
-                fromTurnId,
-                createWorktree,
-                title,
-                manager,
-                sessionMetadataStore,
-                trajectoryLedger,
-                worktreeToolsExecutor,
-                opts
-        );
+                managed, sourceSid, fromTurnId, createWorktree, title,
+                manager, sessionMetadataStore, slot.trajectoryLedger, worktreeToolsExecutor, opts);
         a2uiBridge.archiveActiveSurfaces("session_forked");
-        Map<String, Object> snapshot = buildSessionSnapshot();
+        Map<String, Object> snapshot = buildSessionSnapshotForSlot(slot);
         res.put("session", snapshot);
         emitSessionsUpdated();
-        emitEvent("session.forked", res);
+        emitSlotEvent(slot, "session.forked", res);
         return res;
     }
 
@@ -4816,15 +4919,11 @@ public class TuiBridgeService implements Closeable {
     }
 
     private void writeActiveTurnMarker(String sessionId, String turnId, String userText, int stepCount, long startedAtMs) {
-        if (isBlank(sessionId) || isBlank(turnId)) {
-            return;
-        }
+        if (isBlank(sessionId) || isBlank(turnId)) { return; }
         try {
             Path marker = activeTurnMarkerFile(sessionId);
             Path parent = marker.getParent();
-            if (parent != null) {
-                Files.createDirectories(parent);
-            }
+            if (parent != null) { Files.createDirectories(parent); }
             long now = System.currentTimeMillis();
             Map<String, Object> payload = new LinkedHashMap<String, Object>();
             payload.put("sessionId", sessionId);
@@ -4839,85 +4938,65 @@ public class TuiBridgeService implements Closeable {
     }
 
     private void deleteActiveTurnMarker(String sessionId) {
-        if (isBlank(sessionId)) {
-            return;
-        }
-        try {
-            Files.deleteIfExists(activeTurnMarkerFile(sessionId));
-        } catch (IOException ignored) {
-        }
+        if (isBlank(sessionId)) { return; }
+        try { Files.deleteIfExists(activeTurnMarkerFile(sessionId)); } catch (IOException ignored) { }
     }
 
-    private Map<String, Object> resolveInterruptedTurnLocked() {
-        String sid = activeSession == null ? null : activeSession.getSessionId();
+    private Set<String> collectRunningTurnIds() {
+        Set<String> ids = new java.util.LinkedHashSet<String>();
+        for (TuiSessionSlot slot : snapshotAllSlots()) {
+            String tid = slot.activeTurnId;
+            if (!isBlank(tid)) { ids.add(tid); }
+        }
+        return ids;
+    }
+
+    private Map<String, Object> resolveInterruptedTurnLocked(TuiSessionSlot slot) {
+        String sid = slot == null ? null : slot.sessionId();
         Map<String, Object> live = scanInterruptedTurnMarker(sid);
-        this.interruptedTurnSnapshot = live;
+        if (slot != null) { slot.interruptedTurnSnapshot = live; }
         return live == null ? null : new LinkedHashMap<String, Object>(live);
     }
 
     private Map<String, Object> scanInterruptedTurnMarker(String preferredSessionId) {
         Path sessionsDir = workspacePath.resolve(".ai4j").resolve("sessions");
-        if (!Files.isDirectory(sessionsDir)) {
-            return null;
-        }
-        String runningTurn = this.activeTurnId;
+        if (!Files.isDirectory(sessionsDir)) { return null; }
+        Set<String> runningTurns = collectRunningTurnIds();
         if (!isBlank(preferredSessionId)) {
-            Path direct = activeTurnMarkerFile(preferredSessionId);
-            Map<String, Object> parsed = readInterruptedMarkerFile(direct, runningTurn);
-            if (parsed != null) {
-                return parsed;
-            }
+            Map<String, Object> parsed = readInterruptedMarkerFile(activeTurnMarkerFile(preferredSessionId), runningTurns);
+            if (parsed != null) { return parsed; }
         }
         Map<String, Object> newest = null;
         long newestMs = -1L;
         try (java.nio.file.DirectoryStream<Path> stream = Files.newDirectoryStream(sessionsDir, "*.active-turn.json")) {
             for (Path candidate : stream) {
-                if (!Files.isRegularFile(candidate)) {
-                    continue;
-                }
-                Map<String, Object> parsed = readInterruptedMarkerFile(candidate, runningTurn);
-                if (parsed == null) {
-                    continue;
-                }
-                long ts = parsed.get("interruptedAtMs") instanceof Number
-                        ? ((Number) parsed.get("interruptedAtMs")).longValue()
-                        : 0L;
-                if (newest == null || ts >= newestMs) {
-                    newest = parsed;
-                    newestMs = ts;
-                }
+                if (!Files.isRegularFile(candidate)) { continue; }
+                Map<String, Object> parsed = readInterruptedMarkerFile(candidate, runningTurns);
+                if (parsed == null) { continue; }
+                long ts = parsed.get("interruptedAtMs") instanceof Number ? ((Number) parsed.get("interruptedAtMs")).longValue() : 0L;
+                if (newest == null || ts >= newestMs) { newest = parsed; newestMs = ts; }
             }
         } catch (IOException ignored) {
         }
         return newest;
     }
 
-    private static Map<String, Object> readInterruptedMarkerFile(Path file, String runningTurnId) {
-        if (file == null || !Files.isRegularFile(file)) {
-            return null;
-        }
+    private static Map<String, Object> readInterruptedMarkerFile(Path file, Set<String> runningTurnIds) {
+        if (file == null || !Files.isRegularFile(file)) { return null; }
         try {
             ObjectNode obj = CliJson.parseObject(Files.readAllBytes(file));
-            if (obj == null) {
-                return null;
-            }
+            if (obj == null) { return null; }
             String turnId = trimToNull(CliJson.getString(obj, "turnId"));
-            if (turnId == null || (runningTurnId != null && runningTurnId.equals(turnId))) {
-                return null;
-            }
+            if (turnId == null || (runningTurnIds != null && runningTurnIds.contains(turnId))) { return null; }
             Map<String, Object> m = new LinkedHashMap<String, Object>();
             String sid = trimToNull(CliJson.getString(obj, "sessionId"));
-            if (sid != null) {
-                m.put("sessionId", sid);
-            }
+            if (sid != null) { m.put("sessionId", sid); }
             m.put("turnId", turnId);
             String userText = CliJson.getString(obj, "userText");
             m.put("userText", userText == null ? "" : userText);
             m.put("stepCount", Integer.valueOf(obj.has("stepCount") ? obj.get("stepCount").asInt(0) : 0));
             long interruptedAt = obj.has("interruptedAtMs") ? obj.get("interruptedAtMs").asLong(0L) : 0L;
-            if (interruptedAt <= 0L) {
-                interruptedAt = Files.getLastModifiedTime(file).toMillis();
-            }
+            if (interruptedAt <= 0L) { interruptedAt = Files.getLastModifiedTime(file).toMillis(); }
             m.put("interruptedAtMs", Long.valueOf(interruptedAt));
             return m;
         } catch (IOException | RuntimeException ignored) {
@@ -4929,30 +5008,22 @@ public class TuiBridgeService implements Closeable {
         String targetSid = params == null ? null : trimToNull(CliJson.getString(params, "sessionId"));
         boolean dismissed = false;
         if (!isBlank(targetSid)) {
-            try {
-                dismissed = Files.deleteIfExists(activeTurnMarkerFile(targetSid));
-            } catch (IOException ignored) {
-            }
+            try { dismissed = Files.deleteIfExists(activeTurnMarkerFile(targetSid)); } catch (IOException ignored) { }
         } else {
             Path sessionsDir = workspacePath.resolve(".ai4j").resolve("sessions");
             if (Files.isDirectory(sessionsDir)) {
-                String runningTurn = this.activeTurnId;
+                Set<String> runningTurns = collectRunningTurnIds();
                 try (java.nio.file.DirectoryStream<Path> stream = Files.newDirectoryStream(sessionsDir, "*.active-turn.json")) {
                     for (Path candidate : stream) {
-                        if (!Files.isRegularFile(candidate)) {
-                            continue;
-                        }
-                        Map<String, Object> parsed = readInterruptedMarkerFile(candidate, runningTurn);
-                        if (parsed != null && Files.deleteIfExists(candidate)) {
-                            dismissed = true;
-                        }
+                        if (!Files.isRegularFile(candidate)) { continue; }
+                        Map<String, Object> parsed = readInterruptedMarkerFile(candidate, runningTurns);
+                        if (parsed != null && Files.deleteIfExists(candidate)) { dismissed = true; }
                     }
-                } catch (IOException ignored) {
-                }
+                } catch (IOException ignored) { }
             }
         }
         synchronized (stateLock) {
-            this.interruptedTurnSnapshot = scanInterruptedTurnMarker(activeSession == null ? null : activeSession.getSessionId());
+            activeSlot.interruptedTurnSnapshot = scanInterruptedTurnMarker(activeSlot.sessionId());
         }
         Map<String, Object> snapshot = buildSessionSnapshot();
         emitEvent("session.status", snapshot);
@@ -4968,10 +5039,12 @@ public class TuiBridgeService implements Closeable {
         boolean includeTools = params != null && params.has("includeTools") && params.get("includeTools").asBoolean(false);
         String requestedSid = params == null ? null : trimToNull(CliJson.getString(params, "sessionId"));
 
+        TuiSessionSlot slot;
         String activeSid;
         CodeCommandOptions opts;
         synchronized (stateLock) {
-            activeSid = activeSession == null ? null : activeSession.getSessionId();
+            slot = this.activeSlot;
+            activeSid = slot.sessionId();
             opts = currentOptions;
         }
         String sid = !isBlank(requestedSid) ? requestedSid : activeSid;
@@ -4981,20 +5054,15 @@ public class TuiBridgeService implements Closeable {
                 : (isBlank(sid) ? "AI4J Session" : ("Session " + sid));
 
         List<Map<String, Object>> turns = null;
-        if (!isBlank(sid) && (!sid.equals(activeSid) || trajectoryLedger.snapshotEntries().isEmpty())) {
+        if (!isBlank(sid) && (!sid.equals(activeSid) || slot.trajectoryLedger.snapshotEntries().isEmpty())) {
             CodingSessionManager manager = ensureSessionManager();
             List<SessionEvent> events = manager.listEvents(sid, Integer.valueOf(1000), null);
-            if (events != null && !events.isEmpty()) {
-                turns = replayEventsToTurns(events);
-            }
+            if (events != null && !events.isEmpty()) { turns = replayEventsToTurns(events); }
         }
 
-        String markdown;
-        if (turns != null && !turns.isEmpty()) {
-            markdown = formatReplayedTurnsToMarkdown(title, sid, opts, turns, includeTools);
-        } else {
-            markdown = formatTrajectoryEntriesToMarkdown(title, sid, opts, trajectoryLedger.snapshotEntries(), includeTools);
-        }
+        String markdown = (turns != null && !turns.isEmpty())
+                ? formatReplayedTurnsToMarkdown(title, sid, opts, turns, includeTools)
+                : formatTrajectoryEntriesToMarkdown(title, sid, opts, slot.trajectoryLedger.snapshotEntries(), includeTools);
 
         String dateTag = java.time.LocalDate.now(java.time.ZoneId.systemDefault())
                 .format(java.time.format.DateTimeFormatter.BASIC_ISO_DATE);
@@ -5002,12 +5070,8 @@ public class TuiBridgeService implements Closeable {
                 .replaceAll("[^a-z0-9\\u4e00-\\u9fa5_-]+", "-")
                 .replaceAll("-+", "-")
                 .replaceAll("^-|-$", "");
-        if (safeSlug.isEmpty()) {
-            safeSlug = isBlank(sid) ? "session" : sid.replaceAll("[^a-zA-Z0-9_-]+", "-");
-        }
-        if (safeSlug.length() > 48) {
-            safeSlug = safeSlug.substring(0, 48).replaceAll("-+$", "");
-        }
+        if (safeSlug.isEmpty()) { safeSlug = isBlank(sid) ? "session" : sid.replaceAll("[^a-zA-Z0-9_-]+", "-"); }
+        if (safeSlug.length() > 48) { safeSlug = safeSlug.substring(0, 48).replaceAll("-+$", ""); }
         String filename = "ai4j-" + safeSlug + "-" + dateTag + ".md";
 
         Map<String, Object> out = new LinkedHashMap<String, Object>();
@@ -5167,15 +5231,16 @@ public class TuiBridgeService implements Closeable {
     }
 
     private Map<String, Object> handleGetTrajectory() {
-        int tokens;
+        TuiSessionSlot slot;
         int limit;
         TrajectoryLedger.ContextBreakdownInput breakdownInput;
         synchronized (stateLock) {
-            tokens = computeContextTokensLocked();
+            slot = this.activeSlot;
+            int messagesTokens = computeContextTokensLocked(slot);
             limit = resolveActiveContextLimitLocked();
-            breakdownInput = buildContextBreakdownInputLocked(currentOptions);
+            breakdownInput = buildContextBreakdownInputLocked(currentOptions, slot, messagesTokens);
         }
-        return trajectoryLedger.buildTrajectoryPayload(tokens, limit, breakdownInput);
+        return slot.trajectoryLedger.buildTrajectoryPayload(0, limit, breakdownInput);
     }
 
     private volatile List<Map<String, Object>> cachedSkills = null;
@@ -5219,7 +5284,7 @@ public class TuiBridgeService implements Closeable {
         return fresh;
     }
 
-    private void seedBaselineSystemSkillsFromWorkspace() {
+    private void seedBaselineSystemSkillsFromWorkspace(TuiSessionSlot slot) {
         try {
             CodingCliAgentFactory.PreparedCodingAgent agentRef;
             synchronized (stateLock) {
@@ -5236,7 +5301,7 @@ public class TuiBridgeService implements Closeable {
                         names.add(s.getName().trim());
                     }
                 }
-                trajectoryLedger.seedBaselineSkills(names);
+                slot.trajectoryLedger.seedBaselineSkills(names);
             }
         } catch (Exception ignored) {
         }
@@ -5360,13 +5425,14 @@ public class TuiBridgeService implements Closeable {
         cachedSkillsAtMs = 0L;
         Map<String, Object> payload = buildPluginsPayload();
         emitEvent("plugins.updated", payload);
-        Map<String, Object> ctxEv = trajectoryLedger.recordContextEvent(
+        TuiSessionSlot slot = activeSlot;
+        Map<String, Object> ctxEv = slot.trajectoryLedger.recordContextEvent(
                 "Plugin-runtime",
                 "Cordis plugins updated: active tools=" + pluginManager.listActiveToolNames(),
                 Collections.<String, Object>singletonMap("activeTools", pluginManager.listActiveToolNames())
         );
-        emitEvent("trajectory.entry", ctxEv);
-        emitEvent("session.status", buildSessionSnapshot());
+        emitSlotEvent(slot, "trajectory.entry", ctxEv);
+        emitSlotEvent(slot, "session.status", buildSessionSnapshotForSlot(slot));
     }
 
     private Map<String, Object> handleInstallPlugin(ObjectNode params) throws Exception {
@@ -5435,62 +5501,54 @@ public class TuiBridgeService implements Closeable {
     }
 
     private String askUserQuestion(String callId, String question, List<String> options, boolean allowFreeform) throws Exception {
+        TuiSessionSlot slot = currentSlot();
         String questionId = "q-" + UUID.randomUUID().toString().substring(0, 8);
         CompletableFuture<String> future = new CompletableFuture<String>();
-        PendingQuestion pending = new PendingQuestion(questionId, callId, question, options, allowFreeform, future);
-        pendingQuestions.put(questionId, pending);
+        TuiSessionSlot.PendingQuestion pending = new TuiSessionSlot.PendingQuestion(questionId, callId, question, options, allowFreeform, future);
+        slot.pendingQuestions.put(questionId, pending);
 
-        emitToolPhaseUpdate(callId, "awaiting_approval", "Awaiting user answer...");
+        emitToolPhaseUpdate(slot, callId, "awaiting_approval", "Awaiting user answer...");
 
         Map<String, Object> eventData = new LinkedHashMap<String, Object>();
         eventData.put("questionId", questionId);
-        if (!isBlank(callId)) {
-            eventData.put("callId", callId);
-        }
+        if (!isBlank(callId)) { eventData.put("callId", callId); }
         eventData.put("question", question);
         eventData.put("options", options == null ? Collections.emptyList() : new ArrayList<String>(options));
         eventData.put("allowFreeform", Boolean.valueOf(allowFreeform));
-        emitEvent("question.requested", eventData);
+        emitSlotEvent(slot, "question.requested", eventData);
+        emitSessionsUpdated();
 
         try {
             String answer = future.get();
-            emitToolPhaseUpdate(callId, "running", "Answered · continuing...");
+            emitToolPhaseUpdate(slot, callId, "running", "Answered · continuing...");
             return answer;
         } finally {
-            pendingQuestions.remove(questionId);
+            slot.pendingQuestions.remove(questionId);
+            emitSessionsUpdated();
         }
     }
 
     TuiA2uiBridge getA2uiBridge() { return a2uiBridge; }
 
-    private void cancelPendingQuestions(String fallbackAnswer) {
-        a2uiBridge.expirePendingBlockingSurfaces(fallbackAnswer);
-        for (Map.Entry<String, PendingQuestion> entry : new ArrayList<Map.Entry<String, PendingQuestion>>(pendingQuestions.entrySet())) {
-            PendingQuestion pending = pendingQuestions.remove(entry.getKey());
-            if (pending != null) {
-                pending.future.complete(fallbackAnswer);
-            }
+    private void cancelPendingQuestions(TuiSessionSlot slot, String fallbackAnswer) {
+        if (slot == null) { return; }
+        if (slot == activeSlot) { a2uiBridge.expirePendingBlockingSurfaces(fallbackAnswer); }
+        for (Map.Entry<String, TuiSessionSlot.PendingQuestion> entry : new ArrayList<Map.Entry<String, TuiSessionSlot.PendingQuestion>>(slot.pendingQuestions.entrySet())) {
+            TuiSessionSlot.PendingQuestion pending = slot.pendingQuestions.remove(entry.getKey());
+            if (pending != null) { pending.future.complete(fallbackAnswer); }
         }
     }
 
-    private void captureUndoSnapshotBeforeTool(String toolName, String args) {
-        UndoTurnSnapshot snap = currentTurnUndo;
-        if (snap == null || isBlank(toolName) || isBlank(args)) {
-            return;
-        }
+    private void captureUndoSnapshotBeforeTool(TuiSessionSlot slot, String toolName, String args) {
+        TuiSessionSlot.UndoTurnSnapshot snap = slot == null ? null : slot.currentTurnUndo;
+        if (snap == null || isBlank(toolName) || isBlank(args)) { return; }
         String lower = toolName.trim().toLowerCase(Locale.ROOT);
-        if (!"write".equals(lower) && !"edit".equals(lower) && !"apply_patch".equals(lower)) {
-            return;
-        }
+        if (!"write".equals(lower) && !"edit".equals(lower) && !"apply_patch".equals(lower)) { return; }
         ObjectNode obj = CliJson.parseObjectOrNull(args);
-        if (obj == null) {
-            return;
-        }
+        if (obj == null) { return; }
         List<String> paths = new ArrayList<String>();
         String directPath = firstNonBlank(CliJson.getString(obj, "path"), CliJson.getString(obj, "file"));
-        if (!isBlank(directPath)) {
-            paths.add(directPath);
-        }
+        if (!isBlank(directPath)) { paths.add(directPath); }
         String patch = CliJson.getString(obj, "patch");
         if (!isBlank(patch)) {
             for (String line : patch.replace("\r", "").split("\n")) {
@@ -5498,9 +5556,7 @@ public class TuiBridgeService implements Closeable {
                     int colon = line.indexOf(':');
                     if (colon >= 0) {
                         String p = line.substring(colon + 1).trim();
-                        if (!p.isEmpty()) {
-                            paths.add(p);
-                        }
+                        if (!p.isEmpty()) { paths.add(p); }
                     }
                 }
             }
@@ -5508,22 +5564,16 @@ public class TuiBridgeService implements Closeable {
         for (String rel : paths) {
             try {
                 Path resolved = workspacePath.resolve(rel).toAbsolutePath().normalize();
-                if (!resolved.startsWith(workspacePath)) {
-                    continue;
-                }
+                if (!resolved.startsWith(workspacePath)) { continue; }
                 String key = workspacePath.relativize(resolved).toString().replace('\\', '/');
-                if (snap.backups.containsKey(key)) {
-                    continue;
-                }
+                if (snap.backups.containsKey(key)) { continue; }
                 if (Files.isRegularFile(resolved)) {
-                    snap.backups.put(key, new FileBackup(true, Files.readAllBytes(resolved)));
+                    snap.backups.put(key, new TuiSessionSlot.FileBackup(true, Files.readAllBytes(resolved)));
                 } else {
-                    snap.backups.put(key, new FileBackup(false, new byte[0]));
+                    snap.backups.put(key, new TuiSessionSlot.FileBackup(false, new byte[0]));
                 }
                 String activeSid;
-                synchronized (stateLock) {
-                    activeSid = activeSession == null ? null : activeSession.getSessionId();
-                }
+                synchronized (stateLock) { activeSid = slot.sessionId(); }
                 if (!isBlank(activeSid) && !isBlank(snap.turnId)) {
                     turnCheckpointService.recordPreEditBackup(activeSid, snap.turnId, key);
                 }
@@ -5533,30 +5583,30 @@ public class TuiBridgeService implements Closeable {
     }
 
     private Map<String, Object> handleApprove(ObjectNode params) {
-        if (params == null) {
-            throw new IllegalArgumentException("approval payload is required");
-        }
+        if (params == null) { throw new IllegalArgumentException("approval payload is required"); }
         String approvalId = trimToNull(CliJson.getString(params, "approvalId"));
         String decision = firstNonBlank(trimToNull(CliJson.getString(params, "decision")), "reject").toLowerCase(Locale.ROOT);
-        PendingApproval pending = approvalId == null ? null : pendingApprovals.remove(approvalId);
-        if (pending == null) {
-            throw new IllegalArgumentException("Unknown or already resolved approvalId: " + approvalId);
+        TuiSessionSlot ownerSlot = null;
+        TuiSessionSlot.PendingApproval pending = null;
+        if (approvalId != null) {
+            for (TuiSessionSlot candidate : snapshotAllSlots()) {
+                pending = candidate.pendingApprovals.remove(approvalId);
+                if (pending != null) { ownerSlot = candidate; break; }
+            }
         }
+        if (pending == null) { throw new IllegalArgumentException("Unknown or already resolved approvalId: " + approvalId); }
         boolean approved = "allow".equals(decision) || "allow_once".equals(decision) || "always".equals(decision) || "allow_always".equals(decision);
-        if ("always".equals(decision) || "allow_always".equals(decision)) {
-            alwaysAllowedTools.add(pending.toolName);
-        }
+        if ("always".equals(decision) || "allow_always".equals(decision)) { alwaysAllowedTools.add(pending.toolName); }
         pending.future.complete(new AcpToolApprovalDecorator.PermissionDecision(approved, decision));
 
         Map<String, Object> resolvedEvent = new LinkedHashMap<String, Object>();
         resolvedEvent.put("approvalId", approvalId);
-        if (!isBlank(pending.callId)) {
-            resolvedEvent.put("callId", pending.callId);
-        }
+        if (!isBlank(pending.callId)) { resolvedEvent.put("callId", pending.callId); }
         resolvedEvent.put("tool", pending.toolName);
         resolvedEvent.put("decision", decision);
         resolvedEvent.put("approved", Boolean.valueOf(approved));
-        emitEvent("approval.resolved", resolvedEvent);
+        emitSlotEvent(ownerSlot, "approval.resolved", resolvedEvent);
+        emitSessionsUpdated();
 
         Map<String, Object> result = new LinkedHashMap<String, Object>();
         result.put("approvalId", approvalId);
@@ -5568,8 +5618,8 @@ public class TuiBridgeService implements Closeable {
     private AcpToolApprovalDecorator.PermissionDecision requestToolApproval(String toolName,
                                                                             AgentToolCall call,
                                                                             Map<String, Object> rawInput) throws Exception {
+        TuiSessionSlot slot = currentSlot();
         String normalizedTool = firstNonBlank(toolName, call == null ? null : call.getName(), "tool");
-        // In PLAN mode, reject mutating tools immediately unless explicitly approved
         if (alwaysAllowedTools.contains(normalizedTool)) {
             return new AcpToolApprovalDecorator.PermissionDecision(true, "allow_always");
         }
@@ -5578,51 +5628,43 @@ public class TuiBridgeService implements Closeable {
         String commandText = buildSafeApprovalCommand(normalizedTool, call);
         CompletableFuture<AcpToolApprovalDecorator.PermissionDecision> future =
                 new CompletableFuture<AcpToolApprovalDecorator.PermissionDecision>();
-        PendingApproval pending = new PendingApproval(approvalId, callId, normalizedTool, commandText, future);
-        pendingApprovals.put(approvalId, pending);
+        TuiSessionSlot.PendingApproval pending = new TuiSessionSlot.PendingApproval(approvalId, callId, normalizedTool, commandText, future);
+        slot.pendingApprovals.put(approvalId, pending);
 
-        emitToolPhaseUpdate(callId, "awaiting_approval", "Awaiting permission approval...");
+        emitToolPhaseUpdate(slot, callId, "awaiting_approval", "Awaiting permission approval...");
 
         Map<String, Object> eventData = new LinkedHashMap<String, Object>();
         eventData.put("approvalId", approvalId);
-        if (!isBlank(callId)) {
-            eventData.put("callId", callId);
-        }
+        if (!isBlank(callId)) { eventData.put("callId", callId); }
         eventData.put("tool", normalizedTool);
         eventData.put("command", commandText);
         eventData.put("rawInput", rawInput);
-        emitEvent("approval.requested", eventData);
+        emitSlotEvent(slot, "approval.requested", eventData);
         emitSessionsUpdated();
 
         uiEventBus.publish(CliUiEvent.builder(CliUiEvent.Type.APPROVAL_REQUESTED)
-                .title(normalizedTool)
-                .text(commandText)
-                .payload(eventData)
-                .build());
+                .title(normalizedTool).text(commandText).payload(eventData).build());
 
         long approvalWaitStartMs = System.currentTimeMillis();
         try {
             AcpToolApprovalDecorator.PermissionDecision decision = future.get();
             if (decision != null && decision.isApproved()) {
-                // Reset tool timer to measure actual execution duration after approval
-                if (!isBlank(callId)) {
-                    toolStartTimes.put(callId, Long.valueOf(System.currentTimeMillis()));
-                }
-                emitToolPhaseUpdate(callId, "running", "Approved · executing...");
+                if (!isBlank(callId)) { slot.toolStartTimes.put(callId, Long.valueOf(System.currentTimeMillis())); }
+                emitToolPhaseUpdate(slot, callId, "running", "Approved · executing...");
             }
             return decision;
         } finally {
-            trajectoryLedger.recordApprovalWaitDuration(Math.max(0L, System.currentTimeMillis() - approvalWaitStartMs));
-            pendingApprovals.remove(approvalId);
+            slot.trajectoryLedger.recordApprovalWaitDuration(Math.max(0L, System.currentTimeMillis() - approvalWaitStartMs));
+            slot.pendingApprovals.remove(approvalId);
+            emitSessionsUpdated();
         }
     }
 
-    private void cancelPendingApprovals(String reason) {
-        for (Map.Entry<String, PendingApproval> entry : new ArrayList<Map.Entry<String, PendingApproval>>(pendingApprovals.entrySet())) {
-            PendingApproval pending = pendingApprovals.remove(entry.getKey());
-            if (pending != null) {
-                pending.future.complete(new AcpToolApprovalDecorator.PermissionDecision(false, reason));
-            }
+    private void cancelPendingApprovals(TuiSessionSlot slot, String reason) {
+        if (slot == null) { return; }
+        for (Map.Entry<String, TuiSessionSlot.PendingApproval> entry : new ArrayList<Map.Entry<String, TuiSessionSlot.PendingApproval>>(slot.pendingApprovals.entrySet())) {
+            TuiSessionSlot.PendingApproval pending = slot.pendingApprovals.remove(entry.getKey());
+            if (pending != null) { pending.future.complete(new AcpToolApprovalDecorator.PermissionDecision(false, reason)); }
         }
     }
 
@@ -5679,12 +5721,19 @@ public class TuiBridgeService implements Closeable {
     }
 
     private void syncCompactionOptionsToActiveSessionLocked() {
-        if (this.activeSession == null || this.activeSession.getSession() == null) {
+        syncCompactionOptionsToSlotLocked(activeSlot);
+        for (TuiSessionSlot bg : backgroundSlots.values()) {
+            syncCompactionOptionsToSlotLocked(bg);
+        }
+    }
+
+    private void syncCompactionOptionsToSlotLocked(TuiSessionSlot slot) {
+        if (slot == null || slot.activeSession == null || slot.activeSession.getSession() == null) {
             return;
         }
         int effectiveContextLimit = resolveActiveContextLimitLocked();
         int effectiveReserveTokens = Math.max(1024, (int) Math.round(effectiveContextLimit * (100 - autoCompactThresholdPercent) / 100.0));
-        this.activeSession.getSession().updateCompactionOptions(
+        slot.activeSession.getSession().updateCompactionOptions(
                 autoCompactEnabled,
                 effectiveContextLimit,
                 effectiveReserveTokens,
@@ -5777,14 +5826,15 @@ public class TuiBridgeService implements Closeable {
         TuiHostTools hostTools = new TuiHostTools(workspacePath, pluginManager, new TuiHostTools.HostCallbacks() {
                 @Override
                 public void onTodosUpdated(List<Map<String, Object>> todos) {
+                    TuiSessionSlot slot = currentSlot();
                     CodingSessionManager mgr; ManagedCodingSession sess; String tid;
                     synchronized (stateLock) {
-                        activeTodos.clear();
-                        if (todos != null) { activeTodos.addAll(todos); }
-                        mgr = sessionManager; sess = activeSession; tid = activeTurnId;
+                        slot.activeTodos.clear();
+                        if (todos != null) { slot.activeTodos.addAll(todos); }
+                        mgr = sessionManager; sess = slot.activeSession; tid = slot.activeTurnId;
                     }
                     SessionTodoSupport.persistTodosSnapshot(mgr, sess, tid, todos, TuiHostTools.TOOL_TODO_WRITE);
-                    emitEvent("session.status", buildSessionSnapshot());
+                    emitSlotEvent(slot, "session.status", buildSessionSnapshotForSlot(slot));
                 }
 
                 @Override
@@ -5794,8 +5844,9 @@ public class TuiBridgeService implements Closeable {
 
                 @Override
                 public String askUserA2uiForm(String callId, io.github.lnyocly.ai4j.a2ui.protocol.A2uiEnvelope surface, String fallbackQuestion) throws Exception {
-                    return a2uiBridge.isEnabled()
-                            ? a2uiBridge.askUserA2uiForm(callId, activeTurnId, surface, fallbackQuestion)
+                    TuiSessionSlot slot = currentSlot();
+                    return a2uiBridge.isEnabled() && slot == activeSlot
+                            ? a2uiBridge.askUserA2uiForm(callId, slot.activeTurnId, surface, fallbackQuestion)
                             : TuiBridgeService.this.askUserQuestion(callId, fallbackQuestion, Collections.<String>emptyList(), true);
                 }
 
@@ -5860,12 +5911,13 @@ public class TuiBridgeService implements Closeable {
                 @Override
                 public void onImageRead(Map<String, Object> imagePart) {
                     if (imagePart == null) return;
-                    List<Map<String, Object>> next = new ArrayList<Map<String, Object>>(activeTurnImageParts);
+                    TuiSessionSlot slot = currentSlot();
+                    List<Map<String, Object>> next = new ArrayList<Map<String, Object>>(slot.activeTurnImageParts);
                     next.add(imagePart);
-                    activeTurnImageParts = next;
+                    slot.activeTurnImageParts = next;
                     Map<String, Object> mediaEvent = new LinkedHashMap<String, Object>();
-                    if (!isBlank(activeTurnId)) {
-                        mediaEvent.put("turnId", activeTurnId);
+                    if (!isBlank(slot.activeTurnId)) {
+                        mediaEvent.put("turnId", slot.activeTurnId);
                     }
                     mediaEvent.put("id", "img-" + System.currentTimeMillis() + "-" + next.size());
                     mediaEvent.put("kind", "image");
@@ -5879,7 +5931,7 @@ public class TuiBridgeService implements Closeable {
                     if (!inWs && imagePart.get("image_url") != null) {
                         mediaEvent.put("dataUrl", String.valueOf(imagePart.get("image_url")));
                     }
-                    emitEvent("turn.media", mediaEvent);
+                    emitSlotEvent(slot, "turn.media", mediaEvent);
                 }
 
                 @Override
@@ -5940,7 +5992,8 @@ public class TuiBridgeService implements Closeable {
 
                 @Override
                 public String buildParentContextSummary() {
-                    Map<String, Object> snap = buildSessionSnapshot();
+                    TuiSessionSlot slot = currentSlot();
+                    Map<String, Object> snap = buildSessionSnapshotForSlot(slot);
                     StringBuilder sb = new StringBuilder();
                     sb.append("Workspace: ").append(snap.get("workspaceName"))
                             .append(" | Preset: ").append(snap.get("mode"))
@@ -5949,8 +6002,8 @@ public class TuiBridgeService implements Closeable {
                     if (goal != null && !goal.isEmpty() && goal.get("title") != null) {
                         sb.append("Active Goal: ").append(goal.get("title")).append("\n");
                     }
-                    if (!activeTodos.isEmpty()) {
-                        sb.append("Current Todos: ").append(CliJson.toJson(activeTodos)).append("\n");
+                    if (!slot.activeTodos.isEmpty()) {
+                        sb.append("Current Todos: ").append(CliJson.toJson(slot.activeTodos)).append("\n");
                     }
                     return sb.toString();
                 }
@@ -6033,11 +6086,12 @@ public class TuiBridgeService implements Closeable {
                     new RpcAgentFactory.ToolLifecycleListener() {
                         @Override
                         public void onToolCompletedEarly(String toolName, AgentToolCall call, String output, boolean failed) {
-                            String turnId = activeTurnId;
+                            TuiSessionSlot slot = currentSlot();
+                            String turnId = slot.activeTurnId;
                             String callId = call == null ? null : call.getCallId();
                             if (!isBlank(turnId) && !isBlank(callId)) {
-                                earlyFinishedCallIds.add(callId);
-                                emitToolFinishedEvent(turnId, null, call, output, failed);
+                                slot.earlyFinishedCallIds.add(callId);
+                                emitToolFinishedEvent(slot, turnId, null, call, output, failed);
                             }
                         }
                     },
@@ -6122,7 +6176,7 @@ public class TuiBridgeService implements Closeable {
                 rpcFactory.setTurnImagePartsSupplier(new Supplier<List<Map<String, Object>>>() {
                     @Override
                     public List<Map<String, Object>> get() {
-                        return activeTurnImageParts;
+                        return currentSlot().activeTurnImageParts;
                     }
                 });
                 rpcFactory.setRetryPolicySupplier(new Supplier<RpcAgentFactory.RetryPolicy>() {
@@ -6159,7 +6213,7 @@ public class TuiBridgeService implements Closeable {
                 rpcFactory.setPromptBudgetListener(new RpcAgentFactory.PromptBudgetListener() {
                     @Override
                     public void onPromptBudgetMeasured(int systemPromptTokens, int toolDefTokens) {
-                        trajectoryLedger.recordPromptTokenBreakdown(systemPromptTokens, toolDefTokens);
+                        currentSlot().trajectoryLedger.recordPromptTokenBreakdown(systemPromptTokens, toolDefTokens);
                     }
                 });
             }
@@ -6176,7 +6230,7 @@ public class TuiBridgeService implements Closeable {
             public List<Map<String, Object>> listAvailableTools() {
                 ManagedCodingSession sess;
                 synchronized (stateLock) {
-                    sess = activeSession;
+                    sess = currentSlot().activeSession;
                 }
                 List<Map<String, Object>> out = new ArrayList<Map<String, Object>>();
                 if (sess == null || sess.getSession() == null || sess.getSession().getDelegate() == null
@@ -6210,7 +6264,7 @@ public class TuiBridgeService implements Closeable {
                 }
                 ManagedCodingSession sess;
                 synchronized (stateLock) {
-                    sess = activeSession;
+                    sess = currentSlot().activeSession;
                 }
                 if (sess == null || sess.getSession() == null || sess.getSession().getDelegate() == null
                         || sess.getSession().getDelegate().getContext() == null
@@ -6247,7 +6301,7 @@ public class TuiBridgeService implements Closeable {
     private void resetPreparedRuntimeLocked() {
         prepareGeneration++;
         prepareFuture = null;
-        closeSessionLocked();
+        closeSessionLocked(activeSlot);
         if (preparedAgent != null) {
             closePreparedAgentQuietly(preparedAgent);
             preparedAgent = null;
@@ -6635,35 +6689,33 @@ public class TuiBridgeService implements Closeable {
         }
     }
 
-    private void closeSessionLocked() {
-        pendingWorkspaceResumeSessionId = null;
-        a2uiBridge.expirePendingBlockingSurfaces("Session closed");
-        a2uiBridge.archiveActiveSurfaces("session_closed");
-        if (activeSession != null) {
-            try {
-                activeSession.close();
-            } catch (Exception ignored) {
-            }
-            activeSession = null;
+    private void closeSessionLocked(TuiSessionSlot slot) {
+        if (slot == null) { return; }
+        if (slot == activeSlot) {
+            a2uiBridge.expirePendingBlockingSurfaces("Session closed");
+            a2uiBridge.archiveActiveSurfaces("session_closed");
         }
+        slot.closeManagedSessionQuietly();
     }
 
-    private int computeContextTokensLocked() {
-        if (activeSession != null && activeSession.getSession() != null) {
+    private int computeContextTokensLocked(TuiSessionSlot slot) {
+        if (slot == null) { return 0; }
+        if (slot.activeSession != null && slot.activeSession.getSession() != null) {
             try {
-                CodingSessionSnapshot snap = activeSession.getSession().snapshot();
+                CodingSessionSnapshot snap = slot.activeSession.getSession().snapshot();
                 if (snap != null) {
-                    lastContextTokens = Math.max(0, snap.getEstimatedContextTokens());
+                    slot.lastContextTokens = Math.max(0, snap.getEstimatedContextTokens());
                 }
             } catch (Exception ignored) {
             }
         }
-        return lastContextTokens;
+        return slot.lastContextTokens;
     }
 
-    private List<Map<String, Object>> snapshotModifiedFilesLocked() {
+    private List<Map<String, Object>> snapshotModifiedFilesLocked(TuiSessionSlot slot) {
         List<Map<String, Object>> list = new ArrayList<Map<String, Object>>();
-        for (FileChangeStats stats : modifiedFiles.values()) {
+        if (slot == null) { return list; }
+        for (TuiSessionSlot.FileChangeStats stats : slot.modifiedFiles.values()) {
             Map<String, Object> item = new LinkedHashMap<String, Object>();
             item.put("path", stats.path);
             item.put("added", Integer.valueOf(stats.added));
@@ -6700,17 +6752,19 @@ public class TuiBridgeService implements Closeable {
         return list;
     }
 
-    private List<Map<String, Object>> snapshotTodosLocked() {
+    private List<Map<String, Object>> snapshotTodosLocked(TuiSessionSlot slot) {
         List<Map<String, Object>> list = new ArrayList<Map<String, Object>>();
-        for (Map<String, Object> item : activeTodos) {
+        if (slot == null) { return list; }
+        for (Map<String, Object> item : slot.activeTodos) {
             list.add(new LinkedHashMap<String, Object>(item));
         }
         return list;
     }
 
-    private List<Map<String, Object>> snapshotPendingQuestions() {
+    private List<Map<String, Object>> snapshotPendingQuestions(TuiSessionSlot slot) {
         List<Map<String, Object>> list = new ArrayList<Map<String, Object>>();
-        for (PendingQuestion q : pendingQuestions.values()) {
+        if (slot == null) { return list; }
+        for (TuiSessionSlot.PendingQuestion q : slot.pendingQuestions.values()) {
             Map<String, Object> item = new LinkedHashMap<String, Object>();
             item.put("questionId", q.questionId);
             if (!isBlank(q.callId)) {
@@ -6740,9 +6794,10 @@ public class TuiBridgeService implements Closeable {
         return summary;
     }
 
-    private List<Map<String, Object>> snapshotPendingApprovals() {
+    private List<Map<String, Object>> snapshotPendingApprovals(TuiSessionSlot slot) {
         List<Map<String, Object>> list = new ArrayList<Map<String, Object>>();
-        for (PendingApproval pending : pendingApprovals.values()) {
+        if (slot == null) { return list; }
+        for (TuiSessionSlot.PendingApproval pending : slot.pendingApprovals.values()) {
             Map<String, Object> item = new LinkedHashMap<String, Object>();
             item.put("approvalId", pending.approvalId);
             if (!isBlank(pending.callId)) {
@@ -6846,10 +6901,11 @@ public class TuiBridgeService implements Closeable {
 
     private void recordModifiedFile(String rawPath, int added, int removed) {
         String display = shortenPath(rawPath);
+        TuiSessionSlot slot = currentSlot();
         synchronized (stateLock) {
-            FileChangeStats existing = modifiedFiles.get(display);
+            TuiSessionSlot.FileChangeStats existing = slot.modifiedFiles.get(display);
             if (existing == null) {
-                modifiedFiles.put(display, new FileChangeStats(display, Math.max(0, added), Math.max(0, removed)));
+                slot.modifiedFiles.put(display, new TuiSessionSlot.FileChangeStats(display, Math.max(0, added), Math.max(0, removed)));
             } else {
                 existing.added += Math.max(0, added);
                 existing.removed += Math.max(0, removed);
@@ -7136,6 +7192,19 @@ public class TuiBridgeService implements Closeable {
         return missed;
     }
 
+    private void emitSlotEvent(TuiSessionSlot slot, String eventName, Map<String, Object> data) {
+        if (closed.get() || slot == null || slot != activeSlot) {
+            return;
+        }
+        String sid = slot.sessionId();
+        Map<String, Object> payload = data;
+        if (!isBlank(sid) && data != null && !data.containsKey("sessionId")) {
+            payload = new LinkedHashMap<String, Object>(data);
+            payload.put("sessionId", sid);
+        }
+        emitEvent(eventName, payload);
+    }
+
     private void emitEvent(String eventName, Map<String, Object> data) {
         if (closed.get()) {
             return;
@@ -7161,12 +7230,27 @@ public class TuiBridgeService implements Closeable {
         if (!closed.compareAndSet(false, true)) {
             return;
         }
-        cancelPendingApprovals("shutdown");
-        knowledgeBaseService.close();
-        cancelPendingQuestions("");
+        List<TuiSessionSlot> allSlots = new ArrayList<TuiSessionSlot>();
         synchronized (stateLock) {
-            if (activePromptControl != null) {
-                activePromptControl.cancel();
+            allSlots.add(activeSlot);
+            allSlots.addAll(backgroundSlots.values());
+            allSlots.addAll(pendingBackgroundSlots);
+            backgroundSlots.clear();
+            pendingBackgroundSlots.clear();
+        }
+        for (TuiSessionSlot s : allSlots) {
+            cancelPendingApprovals(s, "shutdown");
+            cancelPendingQuestions(s, "");
+        }
+        knowledgeBaseService.close();
+        synchronized (stateLock) {
+            for (TuiSessionSlot s : allSlots) {
+                if (s.activePromptControl != null) {
+                    s.activePromptControl.cancel();
+                }
+                if (s != activeSlot) {
+                    s.closeManagedSessionQuietly();
+                }
             }
             resetPreparedRuntimeLocked();
         }
@@ -7440,7 +7524,7 @@ public class TuiBridgeService implements Closeable {
         };
     }
 
-    private String currentSessionIdForKnowledge() { synchronized (stateLock) { String sid = activeSession != null ? activeSession.getSessionId() : pendingWorkspaceResumeSessionId; return isBlank(sid) ? io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeSessionBinder.DEFAULT_SESSION_KEY : sid; } }
+    private String currentSessionIdForKnowledge() { synchronized (stateLock) { String sid = currentSlot().sessionId(); return isBlank(sid) ? io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeSessionBinder.DEFAULT_SESSION_KEY : sid; } }
     private static ToolExecutor composeToolExecutors(final ToolExecutor hostExecutor, final ToolExecutor harnessExecutor, final ToolExecutor orchestratorExecutor, final ToolExecutor knowledgeExecutor) {
         return new ToolExecutor() {
             @Override
@@ -7556,80 +7640,6 @@ public class TuiBridgeService implements Closeable {
         return text.substring(0, Math.max(0, maxLen - 14)) + "\n...(truncated)";
     }
 
-    private static final class FileChangeStats {
-        final String path;
-        int added;
-        int removed;
-
-        FileChangeStats(String path, int added, int removed) {
-            this.path = path;
-            this.added = added;
-            this.removed = removed;
-        }
-    }
-
-    private static final class PendingApproval {
-        final String approvalId;
-        final String callId;
-        final String toolName;
-        final String command;
-        final CompletableFuture<AcpToolApprovalDecorator.PermissionDecision> future;
-
-        PendingApproval(String approvalId,
-                        String callId,
-                        String toolName,
-                        String command,
-                        CompletableFuture<AcpToolApprovalDecorator.PermissionDecision> future) {
-            this.approvalId = approvalId;
-            this.callId = callId;
-            this.toolName = toolName;
-            this.command = command;
-            this.future = future;
-        }
-    }
-
-    private static final class PendingQuestion {
-        final String questionId;
-        final String callId;
-        final String question;
-        final List<String> options;
-        final boolean allowFreeform;
-        final CompletableFuture<String> future;
-
-        PendingQuestion(String questionId,
-                        String callId,
-                        String question,
-                        List<String> options,
-                        boolean allowFreeform,
-                        CompletableFuture<String> future) {
-            this.questionId = questionId;
-            this.callId = callId;
-            this.question = question;
-            this.options = options == null ? Collections.<String>emptyList() : new ArrayList<String>(options);
-            this.allowFreeform = allowFreeform;
-            this.future = future;
-        }
-    }
-
-    private static final class UndoTurnSnapshot {
-        final String turnId;
-        final Map<String, FileBackup> backups = new LinkedHashMap<String, FileBackup>();
-
-        UndoTurnSnapshot(String turnId) {
-            this.turnId = turnId;
-        }
-    }
-
-    private static final class FileBackup {
-        final boolean existed;
-        final byte[] bytes;
-
-        FileBackup(boolean existed, byte[] bytes) {
-            this.existed = existed;
-            this.bytes = bytes;
-        }
-    }
-
     private static final class ToolResultEnrichment {
         final String summary;
         final Map<String, Object> diff;
@@ -7639,22 +7649,6 @@ public class TuiBridgeService implements Closeable {
             this.summary = summary;
             this.diff = diff;
             this.fileChangesUpdated = fileChangesUpdated;
-        }
-    }
-
-    private static final class DaemonThreadFactory implements ThreadFactory {
-        private final String prefix;
-        private final AtomicInteger counter = new AtomicInteger(1);
-
-        DaemonThreadFactory(String prefix) {
-            this.prefix = prefix;
-        }
-
-        @Override
-        public Thread newThread(Runnable runnable) {
-            Thread thread = new Thread(runnable, prefix + "-" + counter.getAndIncrement());
-            thread.setDaemon(true);
-            return thread;
         }
     }
 }

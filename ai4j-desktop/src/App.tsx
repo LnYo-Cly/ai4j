@@ -173,6 +173,11 @@ import {
   refreshPostTurnTelemetry,
   resolveSnapshotSessionId,
 } from "@/lib/sessionSync"
+import {
+  mapResumeTurns,
+  mergeHydratedAndLiveTurns,
+  shouldIgnoreSessionScopedSseEvent,
+} from "@/lib/sessionEventGuard"
 
 const CreateWorkspaceModal = lazy(() =>
   import("@/components/CreateWorkspaceModal").then((m) => ({ default: m.CreateWorkspaceModal })),
@@ -1085,6 +1090,7 @@ export default function App() {
 
   const handleSseEvent = useCallback(
     (event: string, data: Record<string, unknown>) => {
+      if (shouldIgnoreSessionScopedSseEvent(event, data, activeSessionIdRef.current)) return
       if (a2ui.handleA2uiSseEvent(event, data)) return
       switch (event) {
         case "session.status":
@@ -3467,14 +3473,11 @@ export default function App() {
   }
 
   const handleNewSession = async () => {
-    if (busy) {
-      showToast("当前回合正在执行中，请先停止后再新建对话")
-      return
-    }
-    sessionDataEpochRef.current += 1
+    const reqEpoch = ++sessionDataEpochRef.current
     streamingStore.resetEpoch()
     activeSessionIdRef.current = null
     setActiveSessionId(null)
+    setBusy(false)
     resetPromptHistory(promptHistoryStateRef.current)
     setNavPage("workbench")
     setWorkbenchTab("chat")
@@ -3497,9 +3500,11 @@ export default function App() {
     if (!connected) return
     try {
       const snap = await client.clearSession()
+      if (sessionDataEpochRef.current !== reqEpoch) return
       applySnapshot(snap)
       setSessions(await client.listSessions().catch(() => []))
     } catch (err) {
+      if (sessionDataEpochRef.current !== reqEpoch) return
       showToast(err instanceof Error ? err.message : String(err))
     }
   }
@@ -3508,72 +3513,49 @@ export default function App() {
   }
 
   const handleResumeSession = async (sessionId: string) => {
-    sessionDataEpochRef.current += 1
-    streamingStore.resetEpoch()
-    activeSessionIdRef.current = null
-    setActiveSessionId(null)
-    resetPromptHistory(promptHistoryStateRef.current)
-    setDeliverables([])
-    setSelectedDeliverable(null)
     setNavPage("workbench")
     setWorkbenchTab("chat")
+    if (sessionId && sessionId === activeSessionIdRef.current) return
     if (!connected) return
+    const reqEpoch = ++sessionDataEpochRef.current
     try {
       const res = await client.resumeSession(sessionId)
+      if (sessionDataEpochRef.current !== reqEpoch) return
+      streamingStore.resetEpoch()
+      resetPromptHistory(promptHistoryStateRef.current)
+      setDeliverables([])
+      setSelectedDeliverable(null)
       if (res.session.interruptedTurn === undefined) {
         setInterruptedTurn(null)
       }
       applySnapshot(res.session)
       void client
+        .listSessions()
+        .then((list) => {
+          if (sessionDataEpochRef.current === reqEpoch) setSessions(list)
+        })
+        .catch(() => {})
+      void client
         .listCheckpoints()
-        .then((cp) => setCanRedo(Boolean(cp.canRedo)))
-        .catch(() => setCanRedo(false))
-      const rawTurns = Array.isArray(res.turns) ? (res.turns as Array<Record<string, unknown>>) : []
-      const mapped: ChatTurn[] = rawTurns.map((item, idx) => ({
-        id: String(item.id || `hist-${idx}`),
-        role:
-          item.role === "user"
-            ? "user"
-            : item.role === "compact"
-              ? "compact"
-              : "assistant",
-        text: String(item.text ?? item.content ?? ""),
-        thinking: item.thinking ? String(item.thinking) : undefined,
-        compact:
-          item.role === "compact"
-            ? extractCompactInfoFromRecord(
-                (item.compact && typeof item.compact === "object"
-                  ? (item.compact as Record<string, unknown>)
-                  : item) as Record<string, unknown>,
-                String(item.text ?? item.content ?? ""),
-                String(item.id || `hist-${idx}`),
-              )
-            : undefined,
-        tools: Array.isArray(item.tools) ? (item.tools as ChatTurn["tools"]) : undefined,
-        error: item.error ? String(item.error) : undefined,
-        timestamp: String(item.timestamp || ""),
-      }))
+        .then((cp) => {
+          if (sessionDataEpochRef.current === reqEpoch) setCanRedo(Boolean(cp.canRedo))
+        })
+        .catch(() => {
+          if (sessionDataEpochRef.current === reqEpoch) setCanRedo(false)
+        })
+      const mapped = mapResumeTurns(res.turns, extractCompactInfoFromRecord)
       const traj = await client.getTrajectory().catch(() => null)
+      if (sessionDataEpochRef.current !== reqEpoch) return
       if (traj) {
         const entries = traj.entries || []
         setTrajectory(entries)
         if (traj.stats) setStats(traj.stats)
         const hydrated = hydrateTurnsFromTrajectory(entries)
-        const mappedUsers = mapped.filter((m) => m.role === "user")
-        let uIdx = 0
-        for (const h of hydrated) {
-          if (h.role === "user") {
-            const src = mappedUsers[uIdx++]
-            if (
-              src &&
-              !splitContextInjections(h.text).cleanText.trim() &&
-              splitContextInjections(src.text).cleanText.trim()
-            ) {
-              h.text = src.text
-            }
-          }
-        }
-        const nextTurns = hydrated.length > 0 ? hydrated : mapped
+        const nextTurns = mergeHydratedAndLiveTurns(
+          hydrated,
+          mapped,
+          (raw) => splitContextInjections(raw).cleanText,
+        )
         setTurns(nextTurns)
         resetPromptHistory(
           promptHistoryStateRef.current,
@@ -3587,6 +3569,7 @@ export default function App() {
         )
       }
     } catch (err) {
+      if (sessionDataEpochRef.current !== reqEpoch) return
       showToast(err instanceof Error ? err.message : String(err))
     }
   }

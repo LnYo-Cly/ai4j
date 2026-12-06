@@ -1145,10 +1145,10 @@ final class RpcAgentFactory extends DefaultCodingCliAgentFactory {
                 }
             }
 
-            // 2.6 Measure exact systemPromptTokens (Layer 1 systemPrompt + Layer 2 instructions) & toolDefTokens
+            // 2.6 Measure exact core systemPromptTokens (excluding embedded skills/memory sections) & toolDefTokens
             PromptBudgetListener budgetListener = this.promptBudgetListener;
             if (budgetListener != null) {
-                int sysTok = estimateTokens(appendGuidance(prompt.getSystemPrompt(), finalInstructions));
+                int sysTok = estimateTokens(PromptContextBreakdownMath.stripEmbeddedBreakdownSections(appendGuidance(prompt.getSystemPrompt(), finalInstructions)));
                 int toolTok = (filteredTools == null || filteredTools.isEmpty())
                         ? 0
                         : estimateTokens(CliJson.toJson(filteredTools));

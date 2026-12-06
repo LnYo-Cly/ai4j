@@ -549,9 +549,29 @@ public class TuiBridgeModelMetaAndBreakdownTest {
             Map<String, Object> overrideStats = (Map<String, Object>) afterOverride.get("stats");
             @SuppressWarnings("unchecked")
             Map<String, Object> overrideBd = (Map<String, Object>) overrideStats.get("contextBreakdown");
-            assertEquals(Integer.valueOf(25000), overrideBd.get("autoCompactBufferTokens"));
-            assertEquals(Integer.valueOf(75000), overrideBd.get("freeSpaceTokens"));
+            int usedWhenDisabled = ((Number) overrideStats.get("contextTokens")).intValue();
+            assertEquals(Integer.valueOf(0), overrideBd.get("autoCompactBufferTokens"));
+            assertEquals(Integer.valueOf(Math.max(0, 100000 - usedWhenDisabled)), overrideBd.get("freeSpaceTokens"));
             assertEquals(Boolean.FALSE, overrideBd.get("autoCompactEnabled"));
+
+            // Re-enable autoCompact at 75% and verify buffer + free space + used add up exactly to 100000
+            ObjectNode enableCompactParams = CliJson.newObject();
+            enableCompactParams.put("namespace", "agent");
+            ObjectNode enableCompactPatch = CliJson.newObject();
+            enableCompactPatch.put("autoCompactEnabled", true);
+            enableCompactPatch.put("autoCompactThresholdPercent", 75);
+            enableCompactParams.set("patch", enableCompactPatch);
+            service.handleRequest("settings.update", enableCompactParams);
+
+            Map<String, Object> afterCompactOn = service.handleRequest("session.get", null);
+            @SuppressWarnings("unchecked")
+            Map<String, Object> compactOnStats = (Map<String, Object>) afterCompactOn.get("stats");
+            @SuppressWarnings("unchecked")
+            Map<String, Object> compactOnBd = (Map<String, Object>) compactOnStats.get("contextBreakdown");
+            int usedWhenEnabled = ((Number) compactOnStats.get("contextTokens")).intValue();
+            assertEquals(Integer.valueOf(25000), compactOnBd.get("autoCompactBufferTokens"));
+            assertEquals(Integer.valueOf(Math.max(0, 75000 - usedWhenEnabled)), compactOnBd.get("freeSpaceTokens"));
+            assertEquals(Boolean.TRUE, compactOnBd.get("autoCompactEnabled"));
 
             // Reset contextWindow back to "auto"
             ObjectNode resetParams = CliJson.newObject();
@@ -583,13 +603,10 @@ public class TuiBridgeModelMetaAndBreakdownTest {
                 true,
                 false)) {
 
-            // Seed three queued prompts directly through package-private reflection or enqueue helper?
-            // Use reflection-free queue manipulation via package-private test hook or queuedPrompts?
-            // Let's access queuedPrompts via handleQueue tests after seeding via reflection on private field
-            java.lang.reflect.Field qField = TuiBridgeService.class.getDeclaredField("queuedPrompts");
-            qField.setAccessible(true);
-            @SuppressWarnings("unchecked")
-            List<Map<String, Object>> queue = (List<Map<String, Object>>) qField.get(service);
+            java.lang.reflect.Field slotField = TuiBridgeService.class.getDeclaredField("activeSlot");
+            slotField.setAccessible(true);
+            TuiSessionSlot slot = (TuiSessionSlot) slotField.get(service);
+            List<Map<String, Object>> queue = slot.queuedPrompts;
             Map<String, Object> q1 = new LinkedHashMap<String, Object>();
             q1.put("id", "q-1");
             q1.put("input", "First queued message");
@@ -656,5 +673,86 @@ public class TuiBridgeModelMetaAndBreakdownTest {
                 Long.valueOf(((Long) fallbackUsage.get("inputTokens")).longValue() + ((Long) fallbackUsage.get("outputTokens")).longValue()),
                 fallbackUsage.get("totalTokens")
         );
+    }
+
+    @Test
+    public void testPromptContextBreakdownStripsEmbeddedSectionsAndTotalsStayConsistent() {
+        String rawSystemPrompt = "Core system instructions.\n\n"
+                + "<available_skills>\n"
+                + "skill-a: huge catalog text\n"
+                + "</available_skills>\n\n"
+                + "<agents_md path=\"AGENTS.md\">\n"
+                + "Repo rules text\n"
+                + "</agents_md>\n\n"
+                + "<claude_md path=\"CLAUDE.md\">\n"
+                + "Claude rules text\n"
+                + "</claude_md>\n\n"
+                + "Tail guidance.";
+        String stripped = PromptContextBreakdownMath.stripEmbeddedBreakdownSections(rawSystemPrompt);
+        assertTrue(stripped.contains("Core system instructions."));
+        assertTrue(stripped.contains("Tail guidance."));
+        assertFalse(stripped.contains("<available_skills>"));
+        assertFalse(stripped.contains("huge catalog text"));
+        assertFalse(stripped.contains("<agents_md"));
+        assertFalse(stripped.contains("<claude_md"));
+
+        TrajectoryLedger.ContextBreakdownInput input = new TrajectoryLedger.ContextBreakdownInput();
+        input.messagesTokens = 7600;
+        input.fallbackSystemPromptTokens = 3400;
+        input.fallbackSystemToolsTokens = 6300;
+        input.skillsTokens = 9100;
+        input.memoryFilesTokens = 5500;
+        input.autoCompactEnabled = true;
+        input.autoCompactThresholdPercent = 85;
+
+        PromptContextBreakdownMath.Result r = PromptContextBreakdownMath.compute(0, 1_000_000, -1, -1, 0, input);
+        int sumUsed = r.messagesTokens + r.systemToolsTokens + r.mcpToolsTokens
+                + r.skillsTokens + r.systemPromptTokens + r.memoryFilesTokens;
+        assertEquals(7600, r.messagesTokens);
+        assertEquals(sumUsed, r.effectiveContextTokens);
+        assertEquals(150000, r.autoCompactBufferTokens);
+        assertEquals(1_000_000, r.effectiveContextTokens + r.autoCompactBufferTokens + r.freeSpaceTokens);
+
+        input.autoCompactEnabled = false;
+        PromptContextBreakdownMath.Result rOff = PromptContextBreakdownMath.compute(0, 1_000_000, -1, -1, 0, input);
+        assertEquals(0, rOff.autoCompactBufferTokens);
+        assertEquals(1_000_000, rOff.effectiveContextTokens + rOff.freeSpaceTokens);
+    }
+
+    @Test
+    public void testMultiStepToolCallingTelemetryResetsLiveStreamAndExcludesToolDuration() {
+        TrajectoryLedger ledger = new TrajectoryLedger();
+        int turn = ledger.nextTurnNumber();
+        ledger.recordUserInput(turn, "t-1", "Run 10 tool steps", null);
+
+        // Simulate 10 steps: each step streams 400 chars (~100 tok) over 2000ms (TTFT=400ms, model=2400ms -> ~50 tok/s)
+        // followed by 3000ms of tool execution time.
+        String stepText = new String(new char[400]).replace('\0', 'a');
+        for (int step = 1; step <= 10; step++) {
+            ledger.updateLiveStreamProgress(200, 1000L, 1400L);
+            ledger.updateLiveStreamProgress(200, 2000L, 2400L);
+            ledger.recordAssistantStepEntries(turn, step, ledger.nextRequestNumber(), "t-1", "mock-model", "", stepText, 1000L, 400L, 2400L);
+            ledger.recordToolDuration(3000L);
+        }
+
+        // Also add a pure tool-call step with zero text/reasoning deltas (ttft = -1, model = 1500ms)
+        ledger.recordAssistantStepEntries(turn, 11, ledger.nextRequestNumber(), "t-1", "mock-model", "", "", 1000L, -1L, 1500L);
+        ledger.recordToolDuration(2000L);
+
+        // Mid-turn streaming step 12: 100 chars over 500ms -> ~50 tok/s (must NOT carry over chars from steps 1..11!)
+        ledger.updateLiveStreamProgress(100, 500L, 900L);
+
+        Map<String, Object> midStats = ledger.buildStatsSnapshot(0, 128000);
+        int midTps = ((Number) midStats.get("tokensPerSec")).intValue();
+        long midTtft = ((Number) midStats.get("avgTtftMs")).longValue();
+        long midModelMs = ((Number) midStats.get("modelDurationMs")).longValue();
+        long midToolMs = ((Number) midStats.get("toolDurationMs")).longValue();
+
+        assertEquals("avgTtftMs must be populated mid-turn from tool steps (ignoring -1 pure-tool steps)", 400L, midTtft);
+        assertEquals("modelDurationMs must sum model step durations + live step only (excluding 32000ms tool time)",
+                10 * 2400L + 1500L + 900L, midModelMs);
+        assertEquals("toolDurationMs must track tool execution separately", 32000L, midToolMs);
+        assertTrue("tokensPerSec must stay realistic (~50 tok/s), never inflated to 700+, got: " + midTps,
+                midTps >= 40 && midTps <= 60);
     }
 }
