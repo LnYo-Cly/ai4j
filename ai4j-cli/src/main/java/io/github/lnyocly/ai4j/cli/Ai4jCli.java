@@ -181,6 +181,8 @@ public class Ai4jCli {
         terminal.println("  acp       Start the coding session as an ACP stdio server\n");
         terminal.println("  rpc       Start the coding session as an NDJSON stdio bridge for OpenTUI\n");
         terminal.println("  serve     Start a shared multi-workspace HTTP REST + SSE daemon (OpenCode-style)\n");
+        terminal.println("  kb-mcp    Start the read-only Knowledge Base stdio MCP bridge for external clients\n");
+        terminal.println("  doctor    Run local environment and Knowledge Base diagnostics (storage, manifest, ragModels, Ollama, MinerU)\n");
         terminal.println("  extension Inspect AI4J extension packages on the current classpath\n");
         terminal.println("  trust     Manage trusted workspace directories for hooks\n");
         terminal.println("Examples:");

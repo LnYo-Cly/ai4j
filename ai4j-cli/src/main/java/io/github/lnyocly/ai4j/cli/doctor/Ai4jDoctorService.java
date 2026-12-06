@@ -137,6 +137,7 @@ public final class Ai4jDoctorService {
         checks.add(checkMcp(normalizedWs));
         checks.add(checkRemote(bindHost, serverPort));
         checks.add(checkModelsRegistry());
+        checks.addAll(Ai4jDoctorKnowledgeChecks.runAll(ai4jHome, normalizedWs, safeEnv, safeProps));
 
         int okCount = 0;
         int warnCount = 0;
@@ -630,6 +631,7 @@ public final class Ai4jDoctorService {
         putRedactedJsonFile(out, "mcp", ai4jHome.resolve("mcp.json"));
         putRedactedJsonFile(out, "pluginRegistries", ai4jHome.resolve("plugin-registries.json"));
         putRedactedJsonFile(out, "workspaceConfig", workspace.resolve(".ai4j").resolve("workspace.json"));
+        putRedactedJsonFile(out, "knowledgeManifest", workspace.resolve(".ai4j").resolve("knowledge.json"));
         return out;
     }
 
@@ -857,11 +859,7 @@ public final class Ai4jDoctorService {
         return "****REDACTED****";
     }
 
-    private static Map<String, Object> buildCheck(String id,
-                                                  String name,
-                                                  String status,
-                                                  String summary,
-                                                  Map<String, Object> details) {
+    private static Map<String, Object> buildCheck(String id, String name, String status, String summary, Map<String, Object> details) {
         Map<String, Object> check = new LinkedHashMap<String, Object>();
         check.put("id", id);
         check.put("name", name);

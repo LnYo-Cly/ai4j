@@ -16,6 +16,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Thin HTTP connector to remote enterprise {@code ai4j-spring-boot-starter} {@code /api/rag}
@@ -30,6 +32,8 @@ public final class RemoteRagConnector {
 
     private static final int DEFAULT_CONNECT_TIMEOUT_MS = 8_000;
     private static final int DEFAULT_READ_TIMEOUT_MS = 30_000;
+    private static final Pattern ENV_PLACEHOLDER_PATTERN = Pattern.compile("^\\$\\{([A-Za-z_][A-Za-z0-9_]*)\\}$");
+    private static final Pattern BARE_ENV_VAR_PATTERN = Pattern.compile("^[A-Za-z_][A-Za-z0-9_]*$");
 
     public RagResult search(KnowledgeDatasetModels.RemoteConfig remote,
                             String bearerToken,
@@ -141,9 +145,36 @@ public final class RemoteRagConnector {
             }
         }
         if (remote != null && !isBlank(remote.authEnvVar)) {
-            return RagModelsConfig.resolvePlaceholderOrLiteral(remote.authEnvVar, env);
+            return resolveEnvVarReference(remote.authEnvVar, env);
         }
         return null;
+    }
+
+    private static String resolveEnvVarReference(String rawRef, Map<String, String> env) {
+        String trimmed = rawRef == null ? null : rawRef.trim();
+        if (trimmed == null || trimmed.isEmpty()) {
+            return null;
+        }
+        Matcher placeholder = ENV_PLACEHOLDER_PATTERN.matcher(trimmed);
+        if (placeholder.matches()) {
+            return lookupEnvVar(placeholder.group(1), env);
+        }
+        if (BARE_ENV_VAR_PATTERN.matcher(trimmed).matches()) {
+            return lookupEnvVar(trimmed, env);
+        }
+        return RagModelsConfig.resolvePlaceholderOrLiteral(trimmed, env);
+    }
+
+    private static String lookupEnvVar(String varName, Map<String, String> env) {
+        if (isBlank(varName)) {
+            return null;
+        }
+        if (env != null && env.containsKey(varName)) {
+            String val = env.get(varName);
+            return isBlank(val) ? null : val.trim();
+        }
+        String sys = System.getenv(varName);
+        return isBlank(sys) ? null : sys.trim();
     }
 
     private static void validateRemoteConfig(KnowledgeDatasetModels.RemoteConfig remote) {
