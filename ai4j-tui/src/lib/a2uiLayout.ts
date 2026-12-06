@@ -1,4 +1,11 @@
-import type { A2uiCallDescriptor, A2uiComponent, A2uiSurfaceState } from "../client/a2uiTypes.js"
+import type {
+  A2uiCallDescriptor,
+  A2uiComponent,
+  A2uiEnvelope,
+  A2uiLifecycleState,
+  A2uiSurfaceRecord,
+  A2uiSurfaceState,
+} from "../client/a2uiTypes.js"
 import type { ChatTurn, ChatTurnSegment } from "../data/demoSession.js"
 import { resolveCallDirective, resolveDynamicValue } from "./a2uiStore.js"
 
@@ -180,4 +187,131 @@ export function insertInlineA2uiSegment(turn: ChatTurn, surfaceId: string): Chat
   }
   existingSegs.push({ kind: "a2ui", surfaceId })
   return { ...turn, segments: existingSegs }
+}
+
+/** Removes an inline A2UI segment (e.g. an aborted open-tag streaming placeholder). */
+export function removeInlineA2uiSegment(turn: ChatTurn, surfaceId: string): ChatTurn {
+  if (!surfaceId || !turn.segments || turn.segments.length === 0) return turn
+  if (!turn.segments.some((s) => s.kind === "a2ui" && s.surfaceId === surfaceId)) return turn
+  const merged: ChatTurnSegment[] = []
+  for (const seg of turn.segments) {
+    if (seg.kind === "a2ui" && seg.surfaceId === surfaceId) continue
+    const prev = merged[merged.length - 1]
+    if (seg.kind === "text" && prev && prev.kind === "text") {
+      merged[merged.length - 1] = { kind: "text", text: prev.text + seg.text }
+    } else {
+      merged.push(seg)
+    }
+  }
+  const hasA2ui = merged.some((s) => s.kind === "a2ui")
+  return hasA2ui ? { ...turn, segments: merged } : { ...turn, segments: undefined }
+}
+
+const RAW_A2UI_TAG_RE = /<a2ui\b[^>]*>[\s\S]*?<\/a2ui>/gi
+const UNCLOSED_A2UI_TAG_RE = /<a2ui\b[^>]*>[\s\S]*$/i
+
+/** Strips residual raw `<a2ui>` protocol tags from persisted assistant prose. */
+export function stripRawA2uiTags(raw: string): string {
+  if (!raw || !raw.includes("<a2ui")) return raw
+  return raw.replace(RAW_A2UI_TAG_RE, "").replace(UNCLOSED_A2UI_TAG_RE, "").replace(/\n{3,}/g, "\n\n").trim()
+}
+
+/** Produces a concise 1-line summary hint for a collapsed historical A2UI surface. */
+export function buildCollapsedA2uiHint(surface: A2uiSurfaceState): string {
+  let tables = 0
+  let metrics = 0
+  let progress = 0
+  let actions = 0
+  for (const comp of Object.values(surface.components)) {
+    if (!comp) continue
+    if (comp.component === "DataTable") tables += 1
+    else if (comp.component === "KeyValueMetric") metrics += 1
+    else if (comp.component === "ProgressBar") progress += 1
+    else if (comp.component === "Button") actions += 1
+  }
+  const parts: string[] = []
+  if (tables > 0) parts.push(`${tables} ${tables === 1 ? "table" : "tables"}`)
+  if (metrics > 0) parts.push(`${metrics} ${metrics === 1 ? "metric" : "metrics"}`)
+  if (progress > 0) parts.push(`${progress} progress`)
+  if (actions > 0) parts.push(`${actions} ${actions === 1 ? "action" : "actions"}`)
+  return parts.join(" · ")
+}
+
+/**
+ * Normalizes `/api/session/resume` (and rewind) turns containing Slice A `segments`
+ * (`{ type: "text" | "a2ui", ... }`) into OpenTUI `ChatTurn[]` plus any embedded
+ * `A2uiSurfaceRecord[]` so replay places surfaces at exact chronological positions
+ * with zero flash or race against `/api/a2ui/surfaces`.
+ */
+export function normalizeReplayedTurnsAndSurfaces(rawTurns: unknown[]): {
+  turns: ChatTurn[]
+  seededSurfaces: A2uiSurfaceRecord[]
+} {
+  const seededSurfaces: A2uiSurfaceRecord[] = []
+  const seenSurfaceIds = new Set<string>()
+  const turns: ChatTurn[] = []
+
+  for (const item of rawTurns) {
+    if (!item || typeof item !== "object") continue
+    const rec = item as Record<string, unknown>
+    const baseTurn = item as ChatTurn
+    const cleanText = stripRawA2uiTags(typeof rec.text === "string" ? rec.text : "")
+    const rawSegs = Array.isArray(rec.segments) ? rec.segments : null
+    if (!rawSegs || rawSegs.length === 0) {
+      turns.push({ ...baseTurn, text: cleanText })
+      continue
+    }
+
+    const mappedSegs: ChatTurnSegment[] = []
+    let hasA2ui = false
+    for (const rawSeg of rawSegs) {
+      if (!rawSeg || typeof rawSeg !== "object") continue
+      const s = rawSeg as Record<string, unknown>
+      const kind = String(s.kind ?? s.type ?? "").toLowerCase()
+      if (kind === "a2ui") {
+        const sid = typeof s.surfaceId === "string" ? s.surfaceId.trim() : ""
+        if (!sid) continue
+        hasA2ui = true
+        if (!mappedSegs.some((m) => m.kind === "a2ui" && m.surfaceId === sid)) {
+          mappedSegs.push({ kind: "a2ui", surfaceId: sid })
+        }
+        if (s.envelope && typeof s.envelope === "object" && !seenSurfaceIds.has(sid)) {
+          seenSurfaceIds.add(sid)
+          const rawId = typeof rec.id === "string" ? rec.id : ""
+          const fallbackTurnId = rawId.startsWith("a-")
+            ? rawId.slice(2)
+            : rawId.endsWith("-a")
+              ? rawId.slice(0, -2)
+              : rawId
+          seededSurfaces.push({
+            surfaceId: sid,
+            title: typeof s.title === "string" ? s.title : undefined,
+            turnId: typeof s.turnId === "string" ? s.turnId : fallbackTurnId || undefined,
+            blocking: typeof s.blocking === "boolean" ? s.blocking : false,
+            state:
+              typeof s.state === "string" ? (s.state as A2uiLifecycleState) : "archived",
+            envelope: s.envelope as A2uiEnvelope,
+          })
+        }
+      } else if (kind === "text") {
+        const segText = stripRawA2uiTags(typeof s.text === "string" ? s.text : "")
+        if (segText) {
+          const prev = mappedSegs[mappedSegs.length - 1]
+          if (prev && prev.kind === "text") {
+            mappedSegs[mappedSegs.length - 1] = { kind: "text", text: `${prev.text}\n\n${segText}` }
+          } else {
+            mappedSegs.push({ kind: "text", text: segText })
+          }
+        }
+      }
+    }
+
+    turns.push({
+      ...baseTurn,
+      text: cleanText,
+      segments: hasA2ui ? mappedSegs : undefined,
+    })
+  }
+
+  return { turns, seededSurfaces }
 }

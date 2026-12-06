@@ -5,12 +5,14 @@ import type {
   A2uiEnvelope,
   A2uiLifecycleState,
   A2uiStoreState,
+  A2uiSurfaceRecord,
   A2uiSurfaceState,
 } from "../client/a2uiTypes.js"
 import type { Ai4jBackendClient } from "../client/types.js"
 import type { ChatTurn } from "../data/demoSession.js"
 import type { ToastLevel } from "../components/ToastOverlay.js"
 import {
+  abortStreamingA2uiSurface,
   applyA2uiEnvelope,
   buildOutboundActionEnvelope,
   buildOutboundRpcEnvelope,
@@ -18,8 +20,10 @@ import {
   createEmptyA2uiStore,
   insertInlineA2uiSegment,
   isRpcCallDescriptor,
+  removeInlineA2uiSegment,
   setSurfaceLifecycleState,
   setSurfaceValidationErrors,
+  startStreamingA2uiSurface,
   updateSurfaceDataPath,
   validateSurfaceChecks,
 } from "./a2uiStore.js"
@@ -65,6 +69,25 @@ export function createTuiA2uiController(opts: CreateTuiA2uiControllerOptions) {
   }
 
   const handleBackendEvent = (eventName: string, data: Record<string, unknown>): boolean => {
+    if (eventName === "a2ui.streaming") {
+      const sid = typeof data.surfaceId === "string" ? data.surfaceId.trim() : ""
+      if (!sid) return true
+      const rawState = typeof data.state === "string" ? data.state.trim().toLowerCase() : "streaming"
+      if (rawState === "aborted") {
+        setStore((prev) => abortStreamingA2uiSurface(prev, sid))
+        opts.setTurns((prev) => prev.map((t) => removeInlineA2uiSegment(t, sid)))
+        return true
+      }
+      const turnId = typeof data.turnId === "string" ? data.turnId : undefined
+      const title = typeof data.title === "string" ? data.title : undefined
+      const blocking = typeof data.blocking === "boolean" ? data.blocking : false
+      setStore((prev) => startStreamingA2uiSurface(prev, sid, { turnId, title, blocking }))
+      if (!blocking) {
+        attachInlineSurfaceToTurn(sid, turnId)
+      }
+      return true
+    }
+
     if (eventName === "a2ui.surface") {
       const envelope = data.envelope as A2uiEnvelope | undefined
       if (!envelope) return true
@@ -117,15 +140,11 @@ export function createTuiA2uiController(opts: CreateTuiA2uiControllerOptions) {
     return false
   }
 
-  const hydrate = async () => {
-    const api = resolveApiClient()
-    if (!api) return
-    const epoch = ++hydrationEpoch
-    try {
-      const res = await api.listSurfaces()
-      if (hydrationEpoch !== epoch) return
-      let next = createEmptyA2uiStore()
-      for (const rec of res.surfaces || []) {
+  const hydrateFromRecords = (records: A2uiSurfaceRecord[]) => {
+    if (!Array.isArray(records) || records.length === 0) return
+    setStore((prev) => {
+      let next = prev
+      for (const rec of records) {
         if (rec?.envelope) {
           next = applyA2uiEnvelope(next, rec.envelope, {
             turnId: rec.turnId,
@@ -135,7 +154,33 @@ export function createTuiA2uiController(opts: CreateTuiA2uiControllerOptions) {
           })
         }
       }
-      setStore(next)
+      return next
+    })
+  }
+
+  const hydrate = async () => {
+    const api = resolveApiClient()
+    if (!api) return
+    const epoch = ++hydrationEpoch
+    try {
+      const res = await api.listSurfaces()
+      if (hydrationEpoch !== epoch) return
+      const records = res.surfaces || []
+      if (records.length === 0) return
+      setStore((prev) => {
+        let next = prev
+        for (const rec of records) {
+          if (rec?.envelope) {
+            next = applyA2uiEnvelope(next, rec.envelope, {
+              turnId: rec.turnId,
+              callId: rec.callId,
+              state: rec.state,
+              blocking: rec.blocking,
+            })
+          }
+        }
+        return next
+      })
     } catch {
       // Older daemons without /a2ui/surfaces degrade silently
     }
@@ -290,7 +335,11 @@ export function createTuiA2uiController(opts: CreateTuiA2uiControllerOptions) {
     placedIds: Set<string>,
   ): A2uiSurfaceState[] => {
     const s = store()
-    const cleanId = rawTurnId.startsWith("a-") ? rawTurnId.slice(2) : rawTurnId
+    const cleanId = rawTurnId.startsWith("a-")
+      ? rawTurnId.slice(2)
+      : rawTurnId.endsWith("-a")
+        ? rawTurnId.slice(0, -2)
+        : rawTurnId
     const out: A2uiSurfaceState[] = []
     for (const sid of s.order) {
       if (placedIds.has(sid)) continue
@@ -344,6 +393,7 @@ export function createTuiA2uiController(opts: CreateTuiA2uiControllerOptions) {
     unplacedSurfacesForTurn,
     handleBackendEvent,
     hydrate,
+    hydrateFromRecords,
     reset,
     updatePath,
     triggerAction,
