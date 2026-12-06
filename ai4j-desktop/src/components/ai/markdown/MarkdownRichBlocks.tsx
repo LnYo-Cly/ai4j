@@ -72,6 +72,51 @@ const CALLOUT_STYLES = {
 
 type CalloutKind = keyof typeof CALLOUT_STYLES
 
+const CALLOUT_MARKER_RE = /^\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:[ \t]*\r?\n|[ \t]+|$)/i
+
+function stripLeadingMarkerFromInlineChildren(node: React.ReactNode): {
+  kind: CalloutKind | null
+  children: React.ReactNode[]
+} {
+  const flat = React.Children.toArray(node)
+  let firstIdx = -1
+  for (let i = 0; i < flat.length; i++) {
+    const item = flat[i]
+    if (typeof item === "string" && item.trim() === "") continue
+    firstIdx = i
+    break
+  }
+  if (firstIdx < 0) return { kind: null, children: flat }
+  const first = flat[firstIdx]
+  if (typeof first !== "string") return { kind: null, children: flat }
+
+  const match = CALLOUT_MARKER_RE.exec(first)
+  if (!match) return { kind: null, children: flat }
+
+  const kind = match[1].toUpperCase() as CalloutKind
+  const remainder = first.slice(match[0].length)
+  const next: React.ReactNode[] = []
+  if (remainder.length > 0) {
+    next.push(remainder)
+  }
+  for (let j = firstIdx + 1; j < flat.length; j++) {
+    next.push(flat[j])
+  }
+  while (next.length > 0) {
+    const head = next[0]
+    if (typeof head === "string" && head.trim() === "") {
+      next.shift()
+      continue
+    }
+    if (React.isValidElement(head) && head.type === "br") {
+      next.shift()
+      continue
+    }
+    break
+  }
+  return { kind, children: next }
+}
+
 function stripMarkerFromFirstParagraph(children: React.ReactNode): {
   kind: CalloutKind | null
   rest: React.ReactNode
@@ -79,15 +124,15 @@ function stripMarkerFromFirstParagraph(children: React.ReactNode): {
   const arr = React.Children.toArray(children)
   for (let i = 0; i < arr.length; i++) {
     const child = arr[i]
-    if (!React.isValidElement<{ children?: React.ReactNode }>(child)) continue
-    const text = extractNodeText(child).trim()
-    const match = text.match(/^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*([\s\S]*)$/i)
-    if (!match) return { kind: null, rest: children }
-    const kind = match[1].toUpperCase() as CalloutKind
-    const remainingText = match[2].trim()
+    if (typeof child === "string" && child.trim() === "") continue
+    if (!React.isValidElement<{ children?: React.ReactNode }>(child)) {
+      return { kind: null, rest: children }
+    }
+    const { kind, children: strippedChildren } = stripLeadingMarkerFromInlineChildren(child.props.children)
+    if (!kind) return { kind: null, rest: children }
     const nextArr = [...arr]
-    if (remainingText) {
-      nextArr[i] = <p key={`callout-p-${i}`}>{remainingText}</p>
+    if (strippedChildren.length > 0) {
+      nextArr[i] = React.cloneElement(child, undefined, ...strippedChildren)
     } else {
       nextArr.splice(i, 1)
     }
@@ -168,7 +213,7 @@ export function MarkdownCodeBlock({
   const isStreamingThisFence = Boolean(
     unterminatedFenceLang !== null &&
       unterminatedFenceLang !== undefined &&
-      (unterminatedFenceLang === "" || unterminatedFenceLang.toLowerCase() === lowerLang),
+      unterminatedFenceLang.toLowerCase() === lowerLang,
   )
 
   if (lowerLang === "mermaid" || lowerLang === "mmd") {

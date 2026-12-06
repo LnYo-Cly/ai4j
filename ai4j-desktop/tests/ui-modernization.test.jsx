@@ -4,6 +4,7 @@ import "../src/i18n"
 import { ConversationMinimap } from "../src/components/ai/ConversationMinimap"
 import { MarkdownRenderer } from "../src/components/ai/MarkdownRenderer"
 import { ThoughtChainGroup } from "../src/components/ai/ThoughtChainGroup"
+import { TooltipProvider } from "../src/components/ui/tooltip"
 import { EmptyLandingHero } from "../src/components/workbench/EmptyLandingHero"
 import { WorkbenchHeader } from "../src/components/workbench/WorkbenchHeader"
 import { modernUiEn, modernUiZh } from "../src/i18n/locales/viewsModernUi"
@@ -123,7 +124,11 @@ describe("Desktop UI Modernization (Phases 1-4)", () => {
       "Inline math $E=mc^2$.",
       "",
       "> [!WARNING]",
-      "> Watch out for contrast.",
+      "> Use `foo()`, **bold**, [docs](https://example.com), and $E=mc^2$.",
+      "",
+      "> [!TIP]",
+      ">",
+      "> Second paragraph with **emphasis**.",
       "",
       "```html",
       "<div>Hello Preview</div>",
@@ -132,7 +137,25 @@ describe("Desktop UI Modernization (Phases 1-4)", () => {
     const html = renderToStaticMarkup(<MarkdownRenderer content={md} />)
     expect(html).toContain("katex")
     expect(html).toContain('data-callout="warning"')
+    expect(html).toContain('data-callout="tip"')
+    expect(html).not.toContain("[!WARNING]")
+    expect(html).not.toContain("[!TIP]")
+    // F-03: Callout first paragraph preserves inline code, bold, links, and KaTeX math
+    expect(html).toContain("<code")
+    expect(html).toContain("foo()")
+    expect(html).toContain("<strong>bold</strong>")
+    expect(html).toContain('href="https://example.com"')
+    expect(html).toContain("<strong>emphasis</strong>")
     expect(html).toContain('data-testid="code-preview-html-btn"')
+
+    // N-01: Untagged streaming fence reports "" (not null) and activates streaming pulse fast-path
+    const untaggedTail = stabilizeStreamingMarkdownTail("```\nconst x = 1")
+    expect(untaggedTail.unterminatedFenceLang).toBe("")
+    const streamingUntaggedHtml = renderToStaticMarkup(
+      <MarkdownRenderer content={"```\nconst x = 1\nconst y = 2"} streaming />,
+    )
+    expect(streamingUntaggedHtml).toContain("animate-pulse")
+    expect(streamingUntaggedHtml).not.toContain("diffs-container")
   })
 
   test("ALL 10 built-in light and dark theme presets satisfy WCAG AA >= 4.5:1 contrast", () => {
@@ -179,41 +202,57 @@ describe("Desktop UI Modernization (Phases 1-4)", () => {
     expect(emptyHtml).toBe("")
   })
 
-  test("WorkbenchHeader hides on settings/harness pages and EmptyLandingHero exposes WorkspacePickerPopover", () => {
+  test("WorkbenchHeader hides on settings/harness pages, renders lean workbench chrome, and EmptyLandingHero exposes WorkspacePickerPopover", () => {
+    const baseHeaderProps = {
+      workbenchTab: "chat",
+      showWorkbenchTabs: false,
+      isEmptyLanding: false,
+      isMobileViewport: false,
+      isMac: false,
+      workspaceName: "ai4j-sdk",
+      activeWorkspacePath: "/repo/ai4j-sdk",
+      sessionTitle: "Refactor Desktop Shell",
+      hasPairedDeviceToken: false,
+      modeInfo: { label: "Daily Dev", desc: "Dev", icon: null },
+      agentsSnapshot: null,
+      jobs: { items: [], runningCount: 0, totalCount: 0 },
+      files: [],
+      deliverables: [],
+      activeGoal: null,
+      enabledPluginCount: 0,
+      turnsCount: 2,
+      trajectoryCount: 0,
+      pluginConversationViews: [],
+      rightDockOpen: false,
+      rightDockTab: "changes",
+      daemonReconnect: null,
+      connectError: null,
+      onOpenMobileDrawer: () => {},
+      onSelectNavPage: () => {},
+      onSelectWorkbenchTab: () => {},
+      onOpenRightDockTab: () => {},
+      onToggleRightDock: () => {},
+      onReconnectDaemon: () => {},
+      onExportMarkdown: () => {},
+      onOpenDistillKnowledge: () => {},
+      onOpenCommandPalette: () => {},
+      onUndo: () => {},
+    }
+
     const hiddenHtml = renderToStaticMarkup(
-      <WorkbenchHeader
-        navPage="settings"
-        tab="chat"
-        mode="standard"
-        isMac={false}
-        isMobileViewport={false}
-        sidebarOpen={false}
-        rightDockOpen={false}
-        rightDockTab="changes"
-        workspaceName="ai4j-sdk"
-        activeWorkspacePath="/repo/ai4j-sdk"
-        sessionTitle="Test"
-        reconnecting={null}
-        activeSubagentCount={0}
-        runningJobsCount={0}
-        changedFilesCount={0}
-        totalDiffAdded={0}
-        totalDiffRemoved={0}
-        turnsCount={0}
-        canUndo={false}
-        onOpenMobileSidebar={() => {}}
-        onOpenSidebar={() => {}}
-        onReconnectNow={() => {}}
-        onSelectTab={() => {}}
-        onOpenCommandPalette={() => {}}
-        onUndo={() => {}}
-        onExportMarkdown={() => {}}
-        onOpenDistillKnowledge={() => {}}
-        onOpenDockTab={() => {}}
-        onToggleRightDock={() => {}}
-      />,
+      <TooltipProvider>
+        <WorkbenchHeader {...baseHeaderProps} navPage="settings" />
+      </TooltipProvider>,
     )
     expect(hiddenHtml).toBe("")
+
+    const visibleHtml = renderToStaticMarkup(
+      <TooltipProvider>
+        <WorkbenchHeader {...baseHeaderProps} navPage="workbench" />
+      </TooltipProvider>,
+    )
+    expect(visibleHtml).toContain("Refactor Desktop Shell")
+    expect(visibleHtml).not.toContain("overview-popover")
 
     const landingHtml = renderToStaticMarkup(
       <EmptyLandingHero

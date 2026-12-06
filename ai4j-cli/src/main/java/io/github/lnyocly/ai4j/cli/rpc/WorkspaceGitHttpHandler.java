@@ -297,22 +297,27 @@ final class WorkspaceGitHttpHandler {
             throw new IllegalStateException("Workspace is not a Git repository");
         }
         String mainRootStr = String.valueOf(state.get("mainRepoRoot"));
+        String currentRepoRoot = String.valueOf(state.get("repoRoot"));
         Path mainRoot = Paths.get(mainRootStr);
         Path target = Paths.get(rawTargetPath.trim()).toAbsolutePath().normalize();
-        if (samePathKey(target.toString(), mainRootStr)) {
+        String targetNorm = normalizePathString(target.toString());
+        if (samePathKey(targetNorm, mainRootStr)) {
             throw new IllegalArgumentException("Cannot remove the primary Git worktree");
         }
+        boolean removingCurrent = samePathKey(targetNorm, currentRepoRoot)
+                || samePathKey(targetNorm, normalizePathString(workspaceDir.toString()));
         ExecResult res = force
                 ? runGit(mainRoot, "worktree", "remove", "--force", target.toString())
                 : runGit(mainRoot, "worktree", "remove", target.toString());
         if (res.exitCode != 0) {
             throw new IllegalStateException("git worktree remove failed: " + bestError(res));
         }
+        Path nextInspectDir = (!removingCurrent && Files.isDirectory(workspaceDir)) ? workspaceDir : mainRoot;
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         out.put("removed", Boolean.TRUE);
-        out.put("path", normalizePathString(target.toString()));
+        out.put("path", targetNorm);
         out.put("mainRepoRoot", mainRootStr);
-        out.put("gitState", inspectGitState(mainRoot));
+        out.put("gitState", inspectGitState(nextInspectDir));
         return out;
     }
 
@@ -322,25 +327,33 @@ final class WorkspaceGitHttpHandler {
         if (!Boolean.TRUE.equals(state.get("isGitRepo"))) {
             throw new IllegalStateException("Workspace is not a Git repository");
         }
-        Path mainRoot = Paths.get(String.valueOf(state.get("mainRepoRoot")));
+        String mainRootStr = String.valueOf(state.get("mainRepoRoot"));
+        String currentRepoRoot = String.valueOf(state.get("repoRoot"));
+        Path mainRoot = Paths.get(mainRootStr);
+        String sourceNorm = (sourcePath == null || sourcePath.trim().isEmpty())
+                ? ""
+                : normalizePathString(sourcePath);
         ExecResult mergeRes = runGit(mainRoot, "merge", "--no-edit", branch);
         if (mergeRes.exitCode != 0) {
             runGit(mainRoot, "merge", "--abort");
             throw new IllegalStateException("Merge conflict or failure for " + branch + ": " + bestError(mergeRes));
         }
         boolean removed = false;
-        if (removeAfter && sourcePath != null && !sourcePath.trim().isEmpty()
-                && !samePathKey(sourcePath, mainRoot.toString())) {
+        if (removeAfter && !sourceNorm.isEmpty() && !samePathKey(sourceNorm, mainRootStr)) {
             ExecResult rmRes = runGit(mainRoot, "worktree", "remove", sourcePath.trim());
             removed = rmRes.exitCode == 0;
         }
+        boolean removedCurrent = removed
+                && (samePathKey(sourceNorm, currentRepoRoot)
+                || samePathKey(sourceNorm, normalizePathString(workspaceDir.toString())));
+        Path nextInspectDir = (!removedCurrent && Files.isDirectory(workspaceDir)) ? workspaceDir : mainRoot;
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         out.put("merged", Boolean.TRUE);
         out.put("branch", branch);
         out.put("removed", Boolean.valueOf(removed));
         out.put("message", mergeRes.stdout.trim());
         out.put("mainRepoRoot", normalizePathString(mainRoot.toString()));
-        out.put("gitState", inspectGitState(mainRoot));
+        out.put("gitState", inspectGitState(nextInspectDir));
         return out;
     }
 
@@ -396,25 +409,72 @@ final class WorkspaceGitHttpHandler {
     }
 
     private static ExecResult runGit(Path cwd, String... args) {
+        return runGitWithTimeout(cwd, GIT_TIMEOUT_SEC, TimeUnit.SECONDS, args);
+    }
+
+    static ExecResult runGitWithTimeout(Path cwd, long timeout, TimeUnit unit, String... args) {
         List<String> cmd = new ArrayList<String>(args.length + 1);
         cmd.add("git");
         cmd.addAll(Arrays.asList(args));
         ProcessBuilder pb = new ProcessBuilder(cmd);
+        pb.environment().put("GIT_TERMINAL_PROMPT", "0");
         if (cwd != null && Files.isDirectory(cwd)) {
             pb.directory(cwd.toFile());
         }
         try {
-            Process proc = pb.start();
-            String stdout = readStream(proc.getInputStream());
-            String stderr = readStream(proc.getErrorStream());
-            boolean finished = proc.waitFor(GIT_TIMEOUT_SEC, TimeUnit.SECONDS);
+            final Process proc = pb.start();
+            try {
+                proc.getOutputStream().close();
+            } catch (IOException ignored) {
+            }
+            final String[] stdoutHolder = new String[]{""};
+            final String[] stderrHolder = new String[]{""};
+            Thread stdoutThread = startStreamDrainer("ai4j-git-stdout", proc.getInputStream(), stdoutHolder);
+            Thread stderrThread = startStreamDrainer("ai4j-git-stderr", proc.getErrorStream(), stderrHolder);
+
+            boolean finished = proc.waitFor(timeout, unit);
             if (!finished) {
                 proc.destroyForcibly();
-                return new ExecResult(-1, stdout, "git command timed out");
+                try {
+                    proc.waitFor(2L, TimeUnit.SECONDS);
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                }
+                joinQuietly(stdoutThread, 1000L);
+                joinQuietly(stderrThread, 1000L);
+                return new ExecResult(-1, stdoutHolder[0], "git command timed out");
             }
-            return new ExecResult(proc.exitValue(), stdout, stderr);
+            joinQuietly(stdoutThread, 2000L);
+            joinQuietly(stderrThread, 2000L);
+            return new ExecResult(proc.exitValue(), stdoutHolder[0], stderrHolder[0]);
         } catch (Exception ex) {
             return new ExecResult(-1, "", ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage());
+        }
+    }
+
+    private static Thread startStreamDrainer(String name, final java.io.InputStream in, final String[] holder) {
+        Thread thread = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    holder[0] = readStream(in);
+                } catch (IOException ignored) {
+                }
+            }
+        }, name);
+        thread.setDaemon(true);
+        thread.start();
+        return thread;
+    }
+
+    private static void joinQuietly(Thread thread, long millis) {
+        if (thread == null) {
+            return;
+        }
+        try {
+            thread.join(millis);
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
         }
     }
 
@@ -435,7 +495,7 @@ final class WorkspaceGitHttpHandler {
         return sb.toString();
     }
 
-    private static final class ExecResult {
+    static final class ExecResult {
         final int exitCode;
         final String stdout;
         final String stderr;

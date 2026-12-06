@@ -470,7 +470,7 @@ export function stabilizeStreamingMarkdownTail(raw: string): StabilizedMarkdownT
     const needsNewline = normalized.length > 0 && !normalized.endsWith("\n")
     return {
       content: `${normalized}${needsNewline ? "\n" : ""}${closing}`,
-      unterminatedFenceLang: openFence.lang,
+      unterminatedFenceLang: openFence.lang ?? "",
     }
   }
 
