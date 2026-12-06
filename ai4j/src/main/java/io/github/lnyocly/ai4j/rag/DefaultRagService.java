@@ -13,9 +13,7 @@ import java.util.function.Supplier;
 
 public class DefaultRagService implements RagService {
 
-    private static final float AMBIGUITY_SCORE_RATIO = 0.75f;
-    private static final float AMBIGUITY_ABS_TOLERANCE = 0.15f;
-    private static final int AMBIGUITY_TOP_WINDOW = 5;
+    private static final int DEFAULT_TOP_K = 5;
 
     private final Retriever retriever;
     private final Reranker reranker;
@@ -56,7 +54,7 @@ public class DefaultRagService implements RagService {
     @Override
     public RagResult search(RagQuery query) throws Exception {
         long t0 = System.nanoTime();
-        RagQuery effectiveQuery = redactQuery(query);
+        RagQuery effectiveQuery = applyDefaultTopK(redactQuery(query));
         RetrievalDiagnostics diagnostics = new RetrievalDiagnostics();
         if (effectiveQuery != null && effectiveQuery.getEntityHints() != null) {
             diagnostics.addDetectedEntities(effectiveQuery.getEntityHints());
@@ -84,8 +82,11 @@ public class DefaultRagService implements RagService {
             notifyStageStarted(stageListener, "rerank");
             List<RagHit> rerankOutput = reranker.rerank(effectiveQuery, rerankInput);
             long t2 = System.nanoTime();
-            List<RagHit> reranked = RagHitSupport.prepareRerankedHits(hits, rerankOutput, !(reranker instanceof NoopReranker));
-            List<RagHit> postCutoff = applyMinRerankScore(reranked, effectiveQuery == null ? null : effectiveQuery.getMinRerankScore());
+            boolean rerankApplied = !(reranker instanceof NoopReranker);
+            List<RagHit> reranked = RagHitSupport.prepareRerankedHits(hits, rerankOutput, rerankApplied);
+            List<RagHit> postCutoff = rerankApplied
+                    ? applyMinRerankScore(reranked, effectiveQuery == null ? null : effectiveQuery.getMinRerankScore())
+                    : reranked;
             List<RagHit> finalHits = trim(postCutoff, effectiveQuery == null ? null : effectiveQuery.getFinalTopK());
             notifyStageFinished(stageListener, "rerank", Math.max(0L, (t2 - t1) / 1_000_000L), finalHits.size());
 
@@ -141,6 +142,13 @@ public class DefaultRagService implements RagService {
         }
     }
 
+    private RagQuery applyDefaultTopK(RagQuery query) {
+        if (query == null || query.getTopK() != null) {
+            return query;
+        }
+        return query.toBuilder().topK(Integer.valueOf(DEFAULT_TOP_K)).build();
+    }
+
     private RagQuery redactQuery(RagQuery query) {
         if (query == null || query.getQuery() == null) {
             return query;
@@ -175,23 +183,7 @@ public class DefaultRagService implements RagService {
     }
 
     private List<RagHit> applyMinRerankScore(List<RagHit> reranked, Float minRerankScore) {
-        if (reranked == null || reranked.isEmpty() || minRerankScore == null) {
-            return reranked == null ? Collections.<RagHit>emptyList() : reranked;
-        }
-        float cutoff = minRerankScore.floatValue();
-        List<RagHit> kept = new ArrayList<RagHit>(reranked.size());
-        for (RagHit hit : reranked) {
-            if (hit == null) {
-                continue;
-            }
-            Float score = hit.getRerankScore() != null ? hit.getRerankScore() : hit.getScore();
-            if (score != null && score.floatValue() < cutoff) {
-                continue;
-            }
-            kept.add(hit);
-        }
-        RagHitSupport.assignRanks(kept);
-        return kept;
+        return RagScoreSupport.applyMinRerankScore(reranked, minRerankScore);
     }
 
     private ConfidenceAssessment assessConfidence(RagQuery query,
@@ -217,119 +209,11 @@ public class DefaultRagService implements RagService {
     }
 
     private List<String> detectAmbiguousEntities(List<RagHit> finalHits) {
-        int window = Math.min(AMBIGUITY_TOP_WINDOW, finalHits.size());
-        Map<String, EntityScore> entityBestScores = new LinkedHashMap<String, EntityScore>();
-        for (int i = 0; i < window; i++) {
-            RagHit hit = finalHits.get(i);
-            if (hit == null) {
-                continue;
-            }
-            String label = resolveHitEntityLabel(hit);
-            if (label == null) {
-                continue;
-            }
-            String normalized = EntityAliasRegistry.normalizeKey(label);
-            Float hitScore = hit.getScore();
-            EntityScore existing = entityBestScores.get(normalized);
-            if (existing == null) {
-                entityBestScores.put(normalized, new EntityScore(label, hitScore));
-            } else if (hitScore != null && (existing.score == null || hitScore.floatValue() > existing.score.floatValue())) {
-                existing.score = hitScore;
-            }
-        }
-        if (entityBestScores.size() < 2) {
-            return Collections.emptyList();
-        }
-        List<EntityScore> ranked = new ArrayList<EntityScore>(entityBestScores.values());
-        Collections.sort(ranked, new Comparator<EntityScore>() {
-            @Override
-            public int compare(EntityScore left, EntityScore right) {
-                float l = left.score == null ? Float.NEGATIVE_INFINITY : left.score.floatValue();
-                float r = right.score == null ? Float.NEGATIVE_INFINITY : right.score.floatValue();
-                return Float.compare(r, l);
-            }
-        });
-
-        Float topScore = ranked.get(0).score;
-        Float secondScore = ranked.get(1).score;
-        if (!areScoresClose(topScore, secondScore)) {
-            return Collections.emptyList();
-        }
-        List<String> candidates = new ArrayList<String>(ranked.size());
-        candidates.add(ranked.get(0).label);
-        for (int i = 1; i < ranked.size(); i++) {
-            if (areScoresClose(topScore, ranked.get(i).score)) {
-                candidates.add(ranked.get(i).label);
-            }
-        }
-        return candidates;
-    }
-
-    private boolean areScoresClose(Float topScore, Float candidateScore) {
-        if (topScore == null || candidateScore == null) {
-            return true;
-        }
-        float top = topScore.floatValue();
-        float cand = candidateScore.floatValue();
-        if (top > 0.0f) {
-            return cand >= top * AMBIGUITY_SCORE_RATIO;
-        }
-        return Math.abs(top - cand) <= AMBIGUITY_ABS_TOLERANCE;
-    }
-
-    private String resolveHitEntityLabel(RagHit hit) {
-        if (!isBlank(hit.getEntityLabel())) {
-            return hit.getEntityLabel().trim();
-        }
-        if (hit.getEntityKeys() != null) {
-            for (String key : hit.getEntityKeys()) {
-                if (!isBlank(key)) {
-                    return key.trim();
-                }
-            }
-        }
-        Map<String, Object> metadata = hit.getMetadata();
-        if (metadata != null && !metadata.isEmpty()) {
-            String metaLabel = RagHitSupport.metadataString(metadata, RagMetadataKeys.ENTITY_LABEL);
-            if (metaLabel != null) {
-                return metaLabel;
-            }
-            List<String> metaKeys = RagHitSupport.parseStringList(metadata.get(RagMetadataKeys.ENTITY_KEYS));
-            if (metaKeys != null && !metaKeys.isEmpty()) {
-                return metaKeys.get(0);
-            }
-        }
-        return null;
+        return RagScoreSupport.detectAmbiguousEntities(finalHits);
     }
 
     private Float topScoreOf(List<RagHit> hits) {
-        Float best = null;
-        for (RagHit hit : hits) {
-            Float candidate = confidenceScoreOf(hit);
-            if (candidate == null) {
-                continue;
-            }
-            if (best == null || candidate.floatValue() > best.floatValue()) {
-                best = candidate;
-            }
-        }
-        return best;
-    }
-
-    private Float confidenceScoreOf(RagHit hit) {
-        if (hit == null) {
-            return null;
-        }
-        Float rerankScore = hit.getRerankScore();
-        Float fusionScore = hit.getFusionScore();
-        if (rerankScore != null && (fusionScore == null || Float.compare(rerankScore.floatValue(), fusionScore.floatValue()) != 0)) {
-            return rerankScore;
-        }
-        Float retrievalScore = hit.getRetrievalScore();
-        if (fusionScore != null && retrievalScore != null) {
-            return retrievalScore;
-        }
-        return rerankScore != null ? rerankScore : hit.getScore();
+        return RagScoreSupport.topCalibratedConfidenceScore(hits);
     }
 
     private RagQueryPlan plan(RagQuery query) {
@@ -521,16 +405,6 @@ public class DefaultRagService implements RagService {
         private ConfidenceAssessment(RagConfidenceStatus status, List<String> candidateEntities) {
             this.status = status;
             this.candidateEntities = candidateEntities;
-        }
-    }
-
-    private static final class EntityScore {
-        private final String label;
-        private Float score;
-
-        private EntityScore(String label, Float score) {
-            this.label = label;
-            this.score = score;
         }
     }
 

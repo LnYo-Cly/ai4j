@@ -314,6 +314,7 @@ public class AiConfigAutoConfiguration implements InitializingBean {
     @Bean
     @Primary
     @ConditionalOnBean(VectorStore.class)
+    @ConditionalOnMissingBean(name = "vectorStore")
     public VectorStore vectorStore(ConfigurableListableBeanFactory beanFactory,
                                    ObjectProvider<PineconeVectorStore> pineconeStore,
                                    ObjectProvider<QdrantVectorStore> qdrantStore,
@@ -350,6 +351,9 @@ public class AiConfigAutoConfiguration implements InitializingBean {
                         + "' does not match an available VectorStore; available: " + candidates.keySet());
             }
             return selected;
+        }
+        if (candidates.isEmpty()) {
+            throw new IllegalStateException("No VectorStore beans are available");
         }
         if (candidates.size() == 1) {
             return candidates.values().iterator().next();
@@ -412,12 +416,7 @@ public class AiConfigAutoConfiguration implements InitializingBean {
         initTypeSafeConfig();
     }
 
-
-
     private void initOkHttp() {
-        //configuration.setProxy(new Proxy(Proxy.Type.HTTP, new InetSocketAddress("127.0.0.1",10809)));
-
-        // 鏃ュ織閰嶇疆
         HttpLoggingInterceptor httpLoggingInterceptor = new HttpLoggingInterceptor();
         httpLoggingInterceptor.setLevel(okHttpConfigProperties.getLog());
 

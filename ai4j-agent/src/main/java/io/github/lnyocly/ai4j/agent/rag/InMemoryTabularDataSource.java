@@ -173,6 +173,23 @@ public class InMemoryTabularDataSource implements TabularDataSource {
         return this;
     }
 
+    /**
+     * Attaches tenant/ACL or domain metadata to an already registered table for fail-closed
+     * {@link TabularQueryTool} access filtering.
+     */
+    public InMemoryTabularDataSource setTableMetadata(String tableName, Map<String, Object> metadata) {
+        String key = requireTableName(tableName);
+        TableEntry existing = tables.get(key);
+        if (existing == null) {
+            throw new IllegalArgumentException("Unknown table: " + key);
+        }
+        Map<String, Object> copied = metadata == null || metadata.isEmpty()
+                ? null
+                : Collections.unmodifiableMap(new LinkedHashMap<String, Object>(metadata));
+        tables.put(key, new TableEntry(existing.schema.toBuilder().metadata(copied).build(), existing.rows));
+        return this;
+    }
+
     @Override
     public List<String> listTables() {
         List<String> names = new ArrayList<String>(tables.keySet());

@@ -45,6 +45,7 @@ import io.github.lnyocly.ai4j.rag.tuning.HardNegativeTriplet;
 import io.github.lnyocly.ai4j.rag.tuning.HardNegativeTripletExporter;
 import io.github.lnyocly.ai4j.service.IChatService;
 import io.github.lnyocly.ai4j.service.IEmbeddingService;
+import io.github.lnyocly.ai4j.vector.store.FilterExpression;
 import io.github.lnyocly.ai4j.vector.store.memory.InMemoryVectorStore;
 import org.junit.Assert;
 import org.junit.Rule;
@@ -960,6 +961,143 @@ public class RagEvalAndFlywheelTest {
         Assert.assertNotEquals("LLM output must NEVER elevate candidate to OFFICIAL_DOC",
                 KnowledgeLayer.OFFICIAL_DOC, candidate.getLayer());
         Assert.assertEquals(KnowledgeLayer.EXPERIENCE, candidate.getLayer());
+    }
+
+    @Test
+    public void benchmarkRunnerDoesNotLeakTargetEntitiesAndClassifierAndDistillerRespectCalibrationAndAcl() throws Exception {
+        // 1. RagBenchmarkRunner MUST NOT inject EvalCase.targetEntities into RagQuery.entityHints (no ground-truth leakage)
+        final List<RagQuery> observedQueries = new ArrayList<RagQuery>();
+        RagService capturingService = new RagService() {
+            @Override
+            public RagResult search(RagQuery query) {
+                observedQueries.add(query);
+                RagHit hit = RagHit.builder()
+                        .id("c-pro")
+                        .documentId("doc-pro")
+                        .entityLabel("XR-3000 Pro")
+                        .content("XR-3000 Pro supports 240W charging.")
+                        .score(Float.valueOf(0.92f))
+                        .build();
+                return RagResult.builder()
+                        .query(query.getQuery())
+                        .hits(Collections.singletonList(hit))
+                        .context("XR-3000 Pro supports 240W charging.")
+                        .confidenceStatus(RagConfidenceStatus.SUFFICIENT)
+                        .build();
+            }
+        };
+        EvalCase evalCase = EvalCase.builder()
+                .caseId("leak-check")
+                .query("What is the charging power?")
+                .expectedChunkIds(Collections.singletonList("c-pro"))
+                .targetEntities(Collections.singletonList("XR-3000 Pro"))
+                .mustContain(Collections.singletonList("240W"))
+                .build();
+        RagBenchmarkRunner.builder()
+                .ragService(capturingService)
+                .answerGenerator(new RagBenchmarkRunner.AnswerGenerator() {
+                    @Override
+                    public String generate(EvalCase c, RagResult r) {
+                        return r.getContext();
+                    }
+                })
+                .build()
+                .run(EvalDataset.builder().name("no-leak").cases(Collections.singletonList(evalCase)).build());
+        Assert.assertEquals(1, observedQueries.size());
+        Assert.assertTrue("RagBenchmarkRunner must not leak targetEntities into entityHints",
+                observedQueries.get(0).getEntityHints() == null || observedQueries.get(0).getEntityHints().isEmpty());
+
+        // 2. FailureAttributionClassifier MUST NOT misattribute INGESTION_DEFECT when mustContainPassed == true
+        FailureAttributionClassifier classifier = new FailureAttributionClassifier();
+        RagHit paraphrasedHit = RagHit.builder()
+                .id("c-pro")
+                .documentId("doc-pro")
+                .entityLabel("XR-3000 Pro")
+                .content("XR-3000 Pro delivers two hundred forty watts fast charging.")
+                .score(Float.valueOf(0.92f))
+                .build();
+        RagResult paraphrasedResult = RagResult.builder()
+                .hits(Collections.singletonList(paraphrasedHit))
+                .trace(RagTrace.builder().retrievedHits(Collections.singletonList(paraphrasedHit)).build())
+                .build();
+        RagEvaluation fullRecall = RagEvaluation.builder().recallAtK(Double.valueOf(1.0d)).mrr(Double.valueOf(1.0d)).build();
+        RagJudgeEvaluation lowFaithfulness = RagJudgeEvaluation.builder()
+                .faithfulnessScore(Double.valueOf(0.20d))
+                .contextRelevanceScore(Double.valueOf(0.90d))
+                .answerRelevanceScore(Double.valueOf(0.85d))
+                .build();
+        Assert.assertEquals(FailureAttribution.AGENT_OR_GEN_DEFECT,
+                classifier.classify(evalCase, paraphrasedResult, fullRecall, lowFaithfulness, false, true, true));
+        Assert.assertEquals(FailureAttribution.NONE,
+                classifier.classify(evalCase, paraphrasedResult, fullRecall,
+                        RagJudgeEvaluation.builder()
+                                .faithfulnessScore(Double.valueOf(0.95d))
+                                .contextRelevanceScore(Double.valueOf(0.92d))
+                                .answerRelevanceScore(Double.valueOf(0.93d))
+                                .build(),
+                        false, true, true));
+
+        // 3. KnowledgeDistiller.checkConflicts uses calibrated score under RRF (not raw 0.016), ignores
+        //    unbounded BM25 without rerankScore, and forwards FilterExpression ACL.
+        final List<RagQuery> conflictQueries = new ArrayList<RagQuery>();
+        RagService rrfOfficialService = new RagService() {
+            @Override
+            public RagResult search(RagQuery query) {
+                conflictQueries.add(query);
+                RagHit rrfHit = RagHit.builder()
+                        .id("c-off")
+                        .documentId("doc-off")
+                        .content("Official limit is $100 per day.")
+                        .score(Float.valueOf(0.0164f))
+                        .fusionScore(Float.valueOf(0.0164f))
+                        .retrievalScore(Float.valueOf(0.91f))
+                        .retrieverSource("hybrid")
+                        .build();
+                return RagResult.builder()
+                        .query(query.getQuery())
+                        .hits(Collections.singletonList(rrfHit))
+                        .build();
+            }
+        };
+        KnowledgeDistiller distiller = KnowledgeDistiller.builder().conflictScoreThreshold(0.75f).build();
+        KnowledgeCandidate rrfCand = KnowledgeCandidate.builder()
+                .question("Daily meal allowance?")
+                .canonicalAnswer("$500 per day")
+                .build();
+        FilterExpression aclFilter = FilterExpression.eq("tenant", "tenant-a");
+        distiller.checkConflicts(rrfCand, rrfOfficialService, "policies", aclFilter);
+        Assert.assertEquals("Calibrated retrievalScore=0.91 must trigger CONFLICT_DETECTED even under RRF fusionScore=0.0164",
+                KnowledgeCandidate.Status.CONFLICT_DETECTED, rrfCand.getStatus());
+        Assert.assertEquals(1, conflictQueries.size());
+        Assert.assertSame(aclFilter, conflictQueries.get(0).getFilterExpression());
+        Assert.assertEquals(KnowledgeLayer.OFFICIAL_DOC.name(),
+                conflictQueries.get(0).getFilter().get(RagMetadataKeys.KNOWLEDGE_LAYER));
+
+        // Pure BM25-only hit (unbounded score=4.5f, no rerankScore) must NOT falsely trigger threshold 0.75
+        RagService bm25OnlyService = new RagService() {
+            @Override
+            public RagResult search(RagQuery query) {
+                RagHit bm25Hit = RagHit.builder()
+                        .id("c-bm25")
+                        .documentId("doc-bm25")
+                        .content("Official limit is $100 per day.")
+                        .score(Float.valueOf(4.5f))
+                        .retrievalScore(Float.valueOf(4.5f))
+                        .retrieverSource("bm25")
+                        .build();
+                return RagResult.builder()
+                        .query(query.getQuery())
+                        .hits(Collections.singletonList(bm25Hit))
+                        .build();
+            }
+        };
+        KnowledgeCandidate bm25Cand = KnowledgeCandidate.builder()
+                .question("Daily meal allowance?")
+                .canonicalAnswer("$500 per day")
+                .build();
+        distiller.checkConflicts(bm25Cand, bm25OnlyService, "policies", null);
+        Assert.assertNotEquals("Unbounded BM25 score must not be compared against [0,1] conflictScoreThreshold",
+                KnowledgeCandidate.Status.CONFLICT_DETECTED, bm25Cand.getStatus());
     }
 
     private static final class ConstantEmbeddingService implements IEmbeddingService {

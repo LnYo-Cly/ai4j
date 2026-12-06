@@ -1,5 +1,6 @@
 package io.github.lnyocly.ai4j.rag;
 
+import io.github.lnyocly.ai4j.codec.JsonCodec;
 import io.github.lnyocly.ai4j.config.ChromaConfig;
 import io.github.lnyocly.ai4j.config.ElasticsearchConfig;
 import io.github.lnyocly.ai4j.config.MilvusConfig;
@@ -713,5 +714,65 @@ public class FilterExpressionAndVectorStoreTest {
         } finally {
             server.shutdown();
         }
+    }
+
+    @Test
+    public void shouldRoundTripFilterExpressionAndRagQueryViaJackson() throws Exception {
+        FilterExpression expr = FilterExpression.and(
+                FilterExpression.eq("tenant", "acme"),
+                FilterExpression.ne("status", "ARCHIVED"),
+                FilterExpression.in("region", Arrays.<Object>asList("us-east", "eu-west")),
+                FilterExpression.containsAny("allowedRoles", Arrays.<Object>asList("finance", "admin")),
+                FilterExpression.or(
+                        FilterExpression.gte("version", 2),
+                        FilterExpression.lt("priority", 5)),
+                FilterExpression.not(FilterExpression.eq("deleted", Boolean.TRUE))
+        );
+
+        String exprJson = JsonCodec.toJson(expr);
+        FilterExpression decoded = JsonCodec.fromJson(exprJson, FilterExpression.class);
+        Assert.assertNotNull(decoded);
+        Assert.assertEquals(FilterExpression.Operator.AND, decoded.getOperator());
+        Assert.assertEquals(6, decoded.getChildren().size());
+
+        Map<String, Object> allowed = mapOf(
+                "tenant", "acme",
+                "status", "ACTIVE",
+                "region", "us-east",
+                "allowedRoles", Arrays.asList("finance"),
+                "version", 3,
+                "priority", 10,
+                "deleted", Boolean.FALSE);
+        Map<String, Object> blockedTenant = mapOf(
+                "tenant", "other",
+                "status", "ACTIVE",
+                "region", "us-east",
+                "allowedRoles", Arrays.asList("finance"),
+                "version", 3,
+                "priority", 10,
+                "deleted", Boolean.FALSE);
+        Map<String, Object> blockedDeleted = mapOf(
+                "tenant", "acme",
+                "status", "ACTIVE",
+                "region", "us-east",
+                "allowedRoles", Arrays.asList("finance"),
+                "version", 3,
+                "priority", 10,
+                "deleted", Boolean.TRUE);
+
+        Assert.assertTrue(FilterEvaluator.matches(allowed, decoded));
+        Assert.assertFalse(FilterEvaluator.matches(blockedTenant, decoded));
+        Assert.assertFalse(FilterEvaluator.matches(blockedDeleted, decoded));
+
+        // RagQuery carrying FilterExpression (e.g. REST POST /search JSON payload) must deserialize cleanly
+        RagQuery query = RagQuery.builder()
+                .query("reimbursement policy")
+                .dataset("corp")
+                .filterExpression(expr)
+                .build();
+        RagQuery decodedQuery = JsonCodec.fromJson(JsonCodec.toJson(query), RagQuery.class);
+        Assert.assertNotNull(decodedQuery.getFilterExpression());
+        Assert.assertTrue(FilterEvaluator.matches(allowed, decodedQuery.getFilterExpression()));
+        Assert.assertFalse(FilterEvaluator.matches(blockedTenant, decodedQuery.getFilterExpression()));
     }
 }

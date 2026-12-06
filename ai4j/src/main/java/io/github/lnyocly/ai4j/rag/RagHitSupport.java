@@ -123,8 +123,11 @@ final class RagHitSupport {
             }
             RagHit original = retrievedIndex.get(stableKey(current, i));
             RagHit mergedHit = merge(original, current);
-            if (rerankApplied && current.getScore() != null) {
-                mergedHit.setRerankScore(current.getScore());
+            if (rerankApplied) {
+                Float resolvedRerankScore = RagScoreSupport.resolveRerankScore(original, current);
+                if (resolvedRerankScore != null) {
+                    mergedHit.setRerankScore(resolvedRerankScore);
+                }
             }
             merged.add(mergedHit);
         }
@@ -186,10 +189,10 @@ final class RagHitSupport {
             effectiveScore = hit.getFusionScore();
         }
         if (effectiveScore == null) {
-            effectiveScore = hit.getRetrievalScore();
+            effectiveScore = hit.getScore();
         }
         if (effectiveScore == null) {
-            effectiveScore = hit.getScore();
+            effectiveScore = hit.getRetrievalScore();
         }
         hit.setScore(effectiveScore);
     }

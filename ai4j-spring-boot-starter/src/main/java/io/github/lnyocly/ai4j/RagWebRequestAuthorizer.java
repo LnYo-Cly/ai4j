@@ -28,4 +28,14 @@ public interface RagWebRequestAuthorizer {
     default boolean canAccessAsset(String assetId, MediaAsset asset) {
         return true;
     }
+
+    /**
+     * Checks whether the current HTTP caller is authorized to execute a write, delete, annotation,
+     * or distillation governance operation ({@code "ingest"}, {@code "delete_document"},
+     * {@code "feedback"}, {@code "annotation"}, {@code "distill"}, {@code "distill_approve"},
+     * {@code "distill_reject"}). Defaults to {@code true} for backward compatibility.
+     */
+    default boolean canMutate(String operation, String dataset, String resourceId) {
+        return true;
+    }
 }

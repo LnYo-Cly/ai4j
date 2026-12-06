@@ -85,12 +85,14 @@ public class ChatReranker implements Reranker {
                     .responseFormat(jsonObjectResponseFormat())
                     .build());
         } catch (Exception ex) {
-            return sourceHits;
+            recordWarning("chat rerank failed, fell back to retrieval order: " + ex.getMessage());
+            return clearUnscoredRerank(sourceHits);
         }
 
         List<ScoredIndex> scored = parseResults(extractContent(response), candidates.size());
         if (scored.isEmpty()) {
-            return sourceHits;
+            recordWarning("chat rerank returned no parseable scores, fell back to retrieval order");
+            return clearUnscoredRerank(sourceHits);
         }
 
         int keep = topN == null || topN <= 0 ? scored.size() : Math.min(topN, scored.size());
@@ -109,7 +111,8 @@ public class ChatReranker implements Reranker {
         }
 
         if (reranked.isEmpty()) {
-            return sourceHits;
+            recordWarning("chat rerank matched no candidates, fell back to retrieval order");
+            return clearUnscoredRerank(sourceHits);
         }
 
         if (appendRemainingHits) {
@@ -117,11 +120,29 @@ public class ChatReranker implements Reranker {
                 if (i < candidates.size() && consumed.contains(i)) {
                     continue;
                 }
-                reranked.add(RagHitSupport.copy(sourceHits.get(i)));
+                RagHit tail = RagHitSupport.copy(sourceHits.get(i));
+                tail.setRerankScore(null);
+                reranked.add(tail);
             }
         }
 
         return reranked;
+    }
+
+    private List<RagHit> clearUnscoredRerank(List<RagHit> hits) {
+        for (RagHit hit : hits) {
+            if (hit != null) {
+                hit.setRerankScore(null);
+            }
+        }
+        return hits;
+    }
+
+    private void recordWarning(String warning) {
+        RetrievalDiagnostics diagnostics = RetrievalDiagnostics.current();
+        if (diagnostics != null && warning != null) {
+            diagnostics.addWarning(warning);
+        }
     }
 
     private String systemPrompt() {
