@@ -72,6 +72,7 @@ export const viewsKnowledgeV3Zh = {
       autoCreateOption: "自动新建知识集「{{name}}」",
       savingBtn: "正在存入知识库…",
       savedToast: "已存入知识库「{{name}}」并挂载到当前会话（{{count}} 个文件）",
+      unsupportedPathsNotice: "已跳过 {{count}} 个不支持的路径：{{reasons}}",
     },
     wiki: {
       tabLabel: "知识 Wiki",

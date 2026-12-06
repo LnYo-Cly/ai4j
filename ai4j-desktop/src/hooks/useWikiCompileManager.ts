@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { KnowledgeV3ApiClient } from "@/api/knowledgeV3Client"
 import type { WikiCompileProgressEvent, WikiCompileResult } from "@/types/knowledgeV3"
@@ -49,6 +49,14 @@ export function useWikiCompileManager({
 }): WikiCompileManager {
   const { t } = useTranslation()
   const [stateByDataset, setStateByDataset] = useState<Record<string, WikiCompileDatasetState>>({})
+  const stateByDatasetRef = useRef(stateByDataset)
+  stateByDatasetRef.current = stateByDataset
+  const onRefreshDatasetsRef = useRef(onRefreshDatasets)
+  onRefreshDatasetsRef.current = onRefreshDatasets
+  const onToastRef = useRef(onToast)
+  onToastRef.current = onToast
+  const tRef = useRef(t)
+  tRef.current = t
   const controllersRef = useRef<Map<string, { abort: AbortController; runId: string | null }>>(
     new Map(),
   )
@@ -71,10 +79,14 @@ export function useWikiCompileManager({
   const patchDataset = useCallback(
     (datasetId: string, updater: (prev: WikiCompileDatasetState) => WikiCompileDatasetState) => {
       if (!mountedRef.current) return
-      setStateByDataset((prev) => ({
-        ...prev,
-        [datasetId]: updater(prev[datasetId] ?? IDLE_STATE),
-      }))
+      setStateByDataset((prev) => {
+        const next = {
+          ...prev,
+          [datasetId]: updater(prev[datasetId] ?? IDLE_STATE),
+        }
+        stateByDatasetRef.current = next
+        return next
+      })
     },
     [],
   )
@@ -113,21 +125,21 @@ export function useWikiCompileManager({
         )
         if (!mountedRef.current) return
         if (outcome.status === "completed") {
-          await onRefreshDatasets()
+          await onRefreshDatasetsRef.current()
           patchDataset(datasetId, (prev) => ({
             ...prev,
             completedSeq: prev.completedSeq + 1,
             lastResult: outcome.result,
           }))
-          onToast(
-            t("knowledgeV3.wiki.compileDoneToast", {
+          onToastRef.current(
+            tRef.current("knowledgeV3.wiki.compileDoneToast", {
               rev: outcome.result.wikiRevision,
               pages: outcome.result.pageCount,
               preserved: outcome.result.preservedHumanPageCount,
             }),
           )
         } else {
-          onToast(t("knowledgeV3.wiki.compileCancelledToast"))
+          onToastRef.current(tRef.current("knowledgeV3.wiki.compileCancelledToast"))
         }
       } catch (err) {
         patchDataset(datasetId, (prev) => ({
@@ -143,7 +155,7 @@ export function useWikiCompileManager({
         }))
       }
     },
-    [kbV3Client, onRefreshDatasets, onToast, patchDataset, t],
+    [kbV3Client, patchDataset],
   )
 
   const cancelCompile = useCallback(
@@ -167,17 +179,24 @@ export function useWikiCompileManager({
   )
 
   const getDatasetState = useCallback(
-    (datasetId: string): WikiCompileDatasetState => stateByDataset[datasetId] ?? IDLE_STATE,
+    (datasetId: string): WikiCompileDatasetState =>
+      stateByDatasetRef.current[datasetId] ?? IDLE_STATE,
+    [],
+  )
+
+  const isAnyCompiling = useMemo(
+    () => Object.values(stateByDataset).some((s) => s.compiling),
     [stateByDataset],
   )
 
-  const isAnyCompiling = Object.values(stateByDataset).some((s) => s.compiling)
-
-  return {
-    getDatasetState,
-    isAnyCompiling,
-    startCompile,
-    cancelCompile,
-    clearError,
-  }
+  return useMemo(
+    () => ({
+      getDatasetState,
+      isAnyCompiling,
+      startCompile,
+      cancelCompile,
+      clearError,
+    }),
+    [getDatasetState, isAnyCompiling, startCompile, cancelCompile, clearError],
+  )
 }

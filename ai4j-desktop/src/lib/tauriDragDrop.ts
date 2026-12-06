@@ -227,3 +227,163 @@ export function classifyInspectedLocalPaths(
 
   return { directories, supportedFiles, unsupported }
 }
+
+export type LocalAttachmentBlockType = "IMAGE" | "AUDIO" | "VIDEO" | "DOCUMENT"
+
+const IMAGE_MIME_BY_EXT: Record<string, string> = {
+  png: "image/png",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  gif: "image/gif",
+  webp: "image/webp",
+  bmp: "image/bmp",
+  svg: "image/svg+xml",
+}
+
+const AUDIO_MIME_BY_EXT: Record<string, string> = {
+  mp3: "audio/mpeg",
+  wav: "audio/wav",
+  ogg: "audio/ogg",
+  m4a: "audio/mp4",
+  flac: "audio/flac",
+}
+
+const VIDEO_MIME_BY_EXT: Record<string, string> = {
+  mp4: "video/mp4",
+  mov: "video/quicktime",
+  webm: "video/webm",
+  mkv: "video/x-matroska",
+}
+
+const DOC_MIME_BY_EXT: Record<string, string> = {
+  pdf: "application/pdf",
+  md: "text/markdown",
+  markdown: "text/markdown",
+  txt: "text/plain",
+  log: "text/plain",
+  csv: "text/csv",
+  tsv: "text/tab-separated-values",
+  json: "application/json",
+  xml: "application/xml",
+  html: "text/html",
+  htm: "text/html",
+  yaml: "text/yaml",
+  yml: "text/yaml",
+  doc: "application/msword",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  xls: "application/vnd.ms-excel",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  ppt: "application/vnd.ms-powerpoint",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+  rtf: "application/rtf",
+}
+
+const BLOCKED_LOCAL_MEDIA_REASON_RE =
+  /exceeds|too\s+large|limit|empty|unable\s+to\s+read|unreadable|not\s+a\s+regular|permission|denied/i
+
+function extractLowerExtension(fileName: string): string {
+  const dot = fileName.lastIndexOf(".")
+  return dot > 0 ? fileName.slice(dot + 1).toLowerCase() : ""
+}
+
+export function inferLocalBlockType(fileName: string): LocalAttachmentBlockType {
+  const ext = extractLowerExtension(fileName)
+  if (ext in IMAGE_MIME_BY_EXT) return "IMAGE"
+  if (ext in AUDIO_MIME_BY_EXT) return "AUDIO"
+  if (ext in VIDEO_MIME_BY_EXT) return "VIDEO"
+  return "DOCUMENT"
+}
+
+export function inferLocalMimeType(fileName: string): string {
+  const ext = extractLowerExtension(fileName)
+  return (
+    IMAGE_MIME_BY_EXT[ext] ??
+    AUDIO_MIME_BY_EXT[ext] ??
+    VIDEO_MIME_BY_EXT[ext] ??
+    DOC_MIME_BY_EXT[ext] ??
+    "application/octet-stream"
+  )
+}
+
+/**
+ * Converts a local POSIX, Windows drive, or Windows UNC path into a RFC 8089 `file://` URI
+ * with proper per-segment percent-encoding so `TuiBridgeService.materializeAndFormatAttachments`
+ * preserves the local path via `url=file:///...`.
+ */
+export function toLocalFileUrl(filePath: string): string {
+  const trimmed = (filePath || "").trim()
+  if (!trimmed) return ""
+  if (/^file:\/\//i.test(trimmed)) return trimmed
+  const normalized = trimmed.replace(/\\/g, "/")
+  if (normalized.startsWith("//")) {
+    const rest = normalized.slice(2)
+    const slashIdx = rest.indexOf("/")
+    if (slashIdx < 0) return `file://${encodeURIComponent(rest)}`
+    const host = rest.slice(0, slashIdx)
+    const segments = rest
+      .slice(slashIdx + 1)
+      .split("/")
+      .map((seg) => encodeURIComponent(seg))
+      .join("/")
+    return `file://${host}/${segments}`
+  }
+  if (/^[a-zA-Z]:(?:\/|$)/.test(normalized)) {
+    const drive = normalized.slice(0, 2)
+    const rest = normalized.slice(2).replace(/^\/+/, "")
+    if (!rest) return `file:///${drive}/`
+    const encoded = rest
+      .split("/")
+      .map((seg) => encodeURIComponent(seg))
+      .join("/")
+    return `file:///${drive}/${encoded}`
+  }
+  const withoutLeading = normalized.replace(/^\/+/, "")
+  const encoded = withoutLeading
+    .split("/")
+    .map((seg) => encodeURIComponent(seg))
+    .join("/")
+  return `file:///${encoded}`
+}
+
+export function isChatOnlyLocalMediaItem(item: InspectedLocalPathItem): boolean {
+  if (!item || !item.exists || item.isDir) return false
+  if (typeof item.sizeBytes !== "number" || item.sizeBytes <= 0) return false
+  const blockType = inferLocalBlockType(item.name)
+  if (blockType !== "IMAGE" && blockType !== "AUDIO" && blockType !== "VIDEO") return false
+  if (item.reason && BLOCKED_LOCAL_MEDIA_REASON_RE.test(item.reason)) return false
+  return true
+}
+
+export function partitionUnsupportedLocalPaths(items: InspectedLocalPathItem[]): {
+  chatOnlyMedia: InspectedLocalPathItem[]
+  rejected: InspectedLocalPathItem[]
+} {
+  const chatOnlyMedia: InspectedLocalPathItem[] = []
+  const rejected: InspectedLocalPathItem[] = []
+  for (const item of items) {
+    if (isChatOnlyLocalMediaItem(item)) {
+      chatOnlyMedia.push(item)
+    } else {
+      rejected.push(item)
+    }
+  }
+  return { chatOnlyMedia, rejected }
+}
+
+export function buildLocalChatAttachmentBlock(item: InspectedLocalPathItem): {
+  type: LocalAttachmentBlockType
+  name: string
+  mimeType: string
+  url: string
+  path: string
+  sizeBytes: number
+} {
+  return {
+    type: inferLocalBlockType(item.name),
+    name: item.name,
+    mimeType: inferLocalMimeType(item.name),
+    url: toLocalFileUrl(item.path),
+    path: item.path,
+    sizeBytes: item.sizeBytes,
+  }
+}

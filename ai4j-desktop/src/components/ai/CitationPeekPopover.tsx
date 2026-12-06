@@ -28,6 +28,7 @@ export function CitationPeekPopover({
   const [open, setOpen] = useState(false)
   const [activeIdx, setActiveIdx] = useState(0)
   const closeTimerRef = useRef<number | null>(null)
+  const pointerDownRef = useRef(false)
 
   useEffect(() => {
     return () => {
@@ -106,12 +107,23 @@ export function CitationPeekPopover({
           <button
             type="button"
             data-testid={`kb-citation-pill-${active.citationId}`}
+            onPointerDown={() => {
+              pointerDownRef.current = true
+            }}
+            onPointerCancel={() => {
+              pointerDownRef.current = false
+            }}
             onFocus={() => {
+              if (pointerDownRef.current) {
+                pointerDownRef.current = false
+                return
+              }
               cancelClose()
               setOpen(true)
             }}
             onKeyDown={handleKeyNavigation}
             onClick={(e) => {
+              pointerDownRef.current = false
               e.preventDefault()
               e.stopPropagation()
               if (!open && citations.length > 1) {

@@ -182,7 +182,6 @@ export function KnowledgeView({
 
   useEffect(() => {
     if (!activeDatasetId) return
-    setLivePreview(null)
     void loadDocuments(activeDatasetId)
   }, [activeDatasetId, loadDocuments])
 
@@ -196,6 +195,11 @@ export function KnowledgeView({
   )
 
   useEffect(() => {
+    previewSeqRef.current += 1
+    previewAbortRef.current?.abort()
+    previewAbortRef.current = null
+    setPreviewLoading(false)
+    setLivePreview(null)
     if (!canFetchDocDetail || !activeDatasetId || !activeDocumentId) {
       setActiveDocDetail(null)
       setDocLoading(false)
@@ -203,7 +207,6 @@ export function KnowledgeView({
     }
     let cancelled = false
     setDocLoading(true)
-    setLivePreview(null)
     void kbClient
       .getDocumentDetail(activeDatasetId, activeDocumentId)
       .then((detail) => { if (!cancelled) setActiveDocDetail(detail) })

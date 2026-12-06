@@ -1,7 +1,8 @@
-import { expect, test } from "bun:test"
+import { afterEach, expect, test } from "bun:test"
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
-import React from "react"
+import React, { act, useState } from "react"
+import { createRoot } from "react-dom/client"
 import { renderToStaticMarkup } from "react-dom/server"
 import "../src/i18n"
 import { KnowledgeApiClient, type KnowledgeHttpClient } from "../src/api/knowledgeClient"
@@ -11,8 +12,11 @@ import { CitationPeekPopover } from "../src/components/ai/CitationPeekPopover"
 import { KnowledgeDocCanvas } from "../src/components/knowledge/KnowledgeDocCanvas"
 import { KnowledgeRightDrawerHost } from "../src/components/knowledge/KnowledgeRightDrawerHost"
 import { KnowledgeWikiMarkdown } from "../src/components/knowledge/KnowledgeWikiMarkdown"
+import { KnowledgeWikiTab } from "../src/components/knowledge/KnowledgeWikiTab"
 import { KnowledgeComposerDropBody } from "../src/components/workbench/KnowledgeComposerDropDialog"
 import { KnowledgeMountPill } from "../src/components/workbench/KnowledgeMountPill"
+import { useComposerKnowledgeDrop } from "../src/hooks/useComposerKnowledgeDrop"
+import { useWikiCompileManager, type WikiCompileManager } from "../src/hooks/useWikiCompileManager"
 import { viewsKnowledgeEn } from "../src/i18n/locales/viewsKnowledgeEn"
 import { viewsKnowledgeV3En } from "../src/i18n/locales/viewsKnowledgeV3En"
 import { viewsKnowledgeV3Zh } from "../src/i18n/locales/viewsKnowledgeV3Zh"
@@ -30,16 +34,27 @@ import { createKnowledgeStateController } from "../src/lib/knowledgeStateGuard"
 import { buildSliceOverlayBlocks, getPresetDefaultProfile } from "../src/lib/knowledgeUtils"
 import { validatePipelineNumericInput } from "../src/lib/pipelineValidation"
 import {
+  buildLocalChatAttachmentBlock,
   canUseTauriNativeDragDrop,
   classifyInspectedLocalPaths,
+  inferLocalMimeType,
+  isChatOnlyLocalMediaItem,
   isPointInsideElement,
   subscribeTauriDragDrop,
+  toLocalFileUrl,
   type TauriEventEnvelope,
 } from "../src/lib/tauriDragDrop"
 import { findFirstMatchingSliceId, preprocessWikiMarkdown } from "../src/lib/wikiMarkdown"
-import type { TrajectoryEntry } from "../src/types"
+import type { TrajectoryEntry, TypedBlock } from "../src/types"
 import type { DatasetView, InspectedLocalPathItem, KnowledgeCitationItem } from "../src/types/knowledge"
-import type { WikiPageSummary, WikiSourceCitation } from "../src/types/knowledgeV3"
+import type {
+  WikiCompileProgressEvent,
+  WikiCompileResult,
+  WikiIndexResponse,
+  WikiPageDetail,
+  WikiPageSummary,
+  WikiSourceCitation,
+} from "../src/types/knowledgeV3"
 
 function collectLeafKeys(obj: Record<string, unknown>, prefix = ""): string[] {
   const keys: string[] = []
@@ -323,7 +338,7 @@ test("GUI-P1-1 & GUI-P1-2: early returns reset loading and switching canvas tabs
     join(import.meta.dir, "../src/components/knowledge/KnowledgeWikiTab.tsx"),
     "utf8",
   )
-  expect(wikiTabSrc).toMatch(/if\s*\(compileManager\)\s*return/)
+  expect(wikiTabSrc).toMatch(/if\s*\(hasCompileManager\)\s*return/)
 
   // When a compile is active and user switches canvas tab to "source", WikiTab stays mounted hidden
   const { http } = makeMockHttp()
@@ -831,4 +846,797 @@ test("PC-5: viewsKnowledge & viewsKnowledgeV3 EN/ZH locale keys stay strictly 1:
   expect(collectLeafKeys(viewsKnowledgeV3Zh as unknown as Record<string, unknown>)).toEqual(
     collectLeafKeys(viewsKnowledgeV3En as unknown as Record<string, unknown>),
   )
+})
+
+// ============================================================================
+// Minimal deterministic DOM shim for React 19 `createRoot` + `act` effect tests
+// ============================================================================
+interface FakeNode {
+  nodeType: number
+  nodeName: string
+  tagName?: string
+  ownerDocument: FakeDocument
+  parentNode: FakeNode | null
+  childNodes: FakeNode[]
+  nodeValue?: string
+  attributes?: Map<string, string>
+  listeners?: Map<string, Set<(ev: unknown) => void>>
+  style?: Record<string, string>
+  classList?: { contains: (cls: string) => boolean; add: (cls: string) => void; remove: (cls: string) => void }
+  value?: string
+  defaultValue?: string
+  type?: string
+  disabled?: boolean
+  checked?: boolean
+  defaultChecked?: boolean
+  namespaceURI?: string
+  readonly firstChild: FakeNode | null
+  readonly lastChild: FakeNode | null
+  readonly nextSibling: FakeNode | null
+  readonly previousSibling: FakeNode | null
+  textContent: string
+  appendChild(child: FakeNode): FakeNode
+  insertBefore(child: FakeNode, ref: FakeNode | null): FakeNode
+  removeChild(child: FakeNode): FakeNode
+  setAttribute?(name: string, val: string): void
+  setAttributeNS?(_ns: string | null, name: string, val: string): void
+  getAttribute?(name: string): string | null
+  removeAttribute?(name: string): void
+  hasAttribute?(name: string): boolean
+  addEventListener?(type: string, fn: (ev: unknown) => void): void
+  removeEventListener?(type: string, fn: (ev: unknown) => void): void
+  dispatchEvent?(ev: Record<string, unknown>): boolean
+  querySelectorAll?(selector: string): FakeNode[]
+}
+
+interface FakeDocument {
+  nodeType: number
+  nodeName: string
+  defaultView: unknown
+  body: FakeNode
+  documentElement: FakeNode
+  activeElement: FakeNode | null
+  createElement(tag: string): FakeNode
+  createElementNS(ns: string, tag: string): FakeNode
+  createTextNode(text: string): FakeNode
+  createComment(text: string): FakeNode
+  addEventListener(type: string, fn: (ev: unknown) => void): void
+  removeEventListener(type: string, fn: (ev: unknown) => void): void
+}
+
+function createMinimalDom() {
+  const docListeners = new Map<string, Set<(ev: unknown) => void>>()
+
+  function makeNode(nodeType: number, nodeName: string, ownerDocument: FakeDocument, ns?: string): FakeNode {
+    const attrs = new Map<string, string>()
+    const listeners = new Map<string, Set<(ev: unknown) => void>>()
+    const node: FakeNode = {
+      nodeType,
+      nodeName,
+      tagName: nodeType === 1 ? nodeName : undefined,
+      ownerDocument,
+      parentNode: null,
+      childNodes: [],
+      attributes: attrs,
+      listeners,
+      style: {},
+      classList: { contains: () => false, add: () => {}, remove: () => {} },
+      namespaceURI: ns,
+      get firstChild() {
+        return this.childNodes[0] ?? null
+      },
+      get lastChild() {
+        return this.childNodes[this.childNodes.length - 1] ?? null
+      },
+      get nextSibling() {
+        if (!this.parentNode) return null
+        const idx = this.parentNode.childNodes.indexOf(this)
+        return idx >= 0 ? (this.parentNode.childNodes[idx + 1] ?? null) : null
+      },
+      get previousSibling() {
+        if (!this.parentNode) return null
+        const idx = this.parentNode.childNodes.indexOf(this)
+        return idx > 0 ? (this.parentNode.childNodes[idx - 1] ?? null) : null
+      },
+      get textContent(): string {
+        if (this.nodeType === 3 || this.nodeType === 8) return this.nodeValue ?? ""
+        return this.childNodes.map((c) => c.textContent).join("")
+      },
+      set textContent(val: string) {
+        if (this.nodeType === 3 || this.nodeType === 8) {
+          this.nodeValue = String(val ?? "")
+          return
+        }
+        for (const c of this.childNodes) c.parentNode = null
+        this.childNodes = []
+        if (val) {
+          this.appendChild(ownerDocument.createTextNode(String(val)))
+        }
+      },
+      appendChild(child: FakeNode) {
+        if (child.parentNode) child.parentNode.removeChild(child)
+        child.parentNode = this
+        this.childNodes.push(child)
+        return child
+      },
+      insertBefore(child: FakeNode, ref: FakeNode | null) {
+        if (child.parentNode) child.parentNode.removeChild(child)
+        if (!ref) return this.appendChild(child)
+        const idx = this.childNodes.indexOf(ref)
+        if (idx < 0) return this.appendChild(child)
+        child.parentNode = this
+        this.childNodes.splice(idx, 0, child)
+        return child
+      },
+      removeChild(child: FakeNode) {
+        const idx = this.childNodes.indexOf(child)
+        if (idx >= 0) {
+          this.childNodes.splice(idx, 1)
+          child.parentNode = null
+        }
+        return child
+      },
+      setAttribute(name: string, val: string) {
+        attrs.set(name, String(val))
+        if (name === "value") this.value = String(val)
+      },
+      setAttributeNS(_ns: string | null, name: string, val: string) {
+        attrs.set(name, String(val))
+      },
+      getAttribute(name: string) {
+        return attrs.get(name) ?? null
+      },
+      removeAttribute(name: string) {
+        attrs.delete(name)
+      },
+      hasAttribute(name: string) {
+        return attrs.has(name)
+      },
+      addEventListener(type: string, fn: (ev: unknown) => void) {
+        let set = listeners.get(type)
+        if (!set) {
+          set = new Set()
+          listeners.set(type, set)
+        }
+        set.add(fn)
+      },
+      removeEventListener(type: string, fn: (ev: unknown) => void) {
+        listeners.get(type)?.delete(fn)
+      },
+      dispatchEvent(ev: Record<string, unknown>) {
+        ev.target = ev.target ?? this
+        ev.preventDefault = ev.preventDefault ?? (() => { ev.defaultPrevented = true })
+        ev.stopPropagation = ev.stopPropagation ?? (() => { ev.cancelBubble = true })
+        const path: FakeNode[] = []
+        let cur: FakeNode | null = this
+        while (cur) {
+          path.push(cur)
+          cur = cur.parentNode
+        }
+        for (const n of path) {
+          ev.currentTarget = n
+          for (const fn of n.listeners?.get(String(ev.type)) ?? []) fn(ev)
+          if (ev.cancelBubble) break
+        }
+        if (!ev.cancelBubble) {
+          ev.currentTarget = ownerDocument
+          for (const fn of docListeners.get(String(ev.type)) ?? []) fn(ev)
+        }
+        return !ev.defaultPrevented
+      },
+      querySelectorAll(selector: string) {
+        const out: FakeNode[] = []
+        const testIdMatch = /^\[data-testid="([^"]+)"\]$/.exec(selector)
+        const walk = (n: FakeNode) => {
+          if (n.nodeType === 1) {
+            if (testIdMatch) {
+              if (n.getAttribute?.("data-testid") === testIdMatch[1]) out.push(n)
+            } else if (n.tagName?.toLowerCase() === selector.toLowerCase()) {
+              out.push(n)
+            }
+          }
+          for (const c of n.childNodes) walk(c)
+        }
+        walk(this)
+        return out
+      },
+    }
+    return node
+  }
+
+  const doc: FakeDocument = {
+    nodeType: 9,
+    nodeName: "#document",
+    defaultView: null,
+    body: null as unknown as FakeNode,
+    documentElement: null as unknown as FakeNode,
+    activeElement: null,
+    createElement(tag: string) {
+      return makeNode(1, tag.toUpperCase(), doc, "http://www.w3.org/1999/xhtml")
+    },
+    createElementNS(ns: string, tag: string) {
+      return makeNode(1, tag.toUpperCase(), doc, ns)
+    },
+    createTextNode(text: string) {
+      const n = makeNode(3, "#text", doc)
+      n.nodeValue = String(text ?? "")
+      return n
+    },
+    createComment(text: string) {
+      const n = makeNode(8, "#comment", doc)
+      n.nodeValue = String(text ?? "")
+      return n
+    },
+    addEventListener(type: string, fn: (ev: unknown) => void) {
+      let set = docListeners.get(type)
+      if (!set) {
+        set = new Set()
+        docListeners.set(type, set)
+      }
+      set.add(fn)
+    },
+    removeEventListener(type: string, fn: (ev: unknown) => void) {
+      docListeners.get(type)?.delete(fn)
+    },
+  }
+
+  doc.documentElement = doc.createElement("html")
+  doc.body = doc.createElement("body")
+  doc.documentElement.appendChild(doc.body)
+
+  const win = {
+    document: doc,
+    window: null as unknown,
+    navigator: { userAgent: "bun-test" },
+    Node: { ELEMENT_NODE: 1, TEXT_NODE: 3, COMMENT_NODE: 8, DOCUMENT_NODE: 9 },
+    HTMLElement: function HTMLElement() {},
+    HTMLIFrameElement: function HTMLIFrameElement() {},
+    Element: function Element() {},
+    SVGElement: function SVGElement() {},
+    Event: class FakeEvent {
+      type: string
+      bubbles: boolean
+      cancelable: boolean
+      constructor(type: string, init?: { bubbles?: boolean; cancelable?: boolean }) {
+        this.type = type
+        this.bubbles = Boolean(init?.bubbles)
+        this.cancelable = Boolean(init?.cancelable)
+      }
+    },
+    addEventListener: doc.addEventListener,
+    removeEventListener: doc.removeEventListener,
+    setTimeout: globalThis.setTimeout.bind(globalThis),
+    clearTimeout: globalThis.clearTimeout.bind(globalThis),
+    requestAnimationFrame: (cb: (t: number) => void) => globalThis.setTimeout(() => cb(Date.now()), 0),
+    cancelAnimationFrame: (id: number) => globalThis.clearTimeout(id),
+    getComputedStyle: () => ({}),
+  }
+  win.window = win
+  doc.defaultView = win
+
+  return { doc, win }
+}
+
+let activeDomRestore: (() => void) | null = null
+afterEach(() => {
+  if (activeDomRestore) {
+    const restore = activeDomRestore
+    activeDomRestore = null
+    restore()
+  }
+})
+
+async function withMinimalDom<T>(fn: (ctx: { doc: FakeDocument; container: FakeNode }) => Promise<T>): Promise<T> {
+  const g = globalThis as Record<string, unknown>
+  const prevWindow = g.window
+  const prevDocument = g.document
+  const prevNode = g.Node
+  const prevHTMLElement = g.HTMLElement
+  const prevHTMLIFrameElement = g.HTMLIFrameElement
+  const prevElement = g.Element
+  const prevSVGElement = g.SVGElement
+  const prevEvent = g.Event
+  const prevAct = g.IS_REACT_ACT_ENVIRONMENT
+  const restore = () => {
+    g.window = prevWindow
+    g.document = prevDocument
+    g.Node = prevNode
+    g.HTMLElement = prevHTMLElement
+    g.HTMLIFrameElement = prevHTMLIFrameElement
+    g.Element = prevElement
+    g.SVGElement = prevSVGElement
+    g.Event = prevEvent
+    g.IS_REACT_ACT_ENVIRONMENT = prevAct
+  }
+  activeDomRestore = restore
+  const { doc, win } = createMinimalDom()
+  g.window = win
+  g.document = doc
+  g.Node = win.Node
+  g.HTMLElement = win.HTMLElement
+  g.HTMLIFrameElement = win.HTMLIFrameElement
+  g.Element = win.Element
+  g.SVGElement = win.SVGElement
+  g.Event = win.Event
+  g.IS_REACT_ACT_ENVIRONMENT = true
+  const container = doc.createElement("div")
+  doc.body.appendChild(container)
+  try {
+    return await fn({ doc, container })
+  } finally {
+    if (activeDomRestore === restore) activeDomRestore = null
+    restore()
+  }
+}
+
+function getReactProps(node: FakeNode): Record<string, unknown> {
+  const rec = node as unknown as Record<string, unknown>
+  const propsKey = Object.keys(rec).find((k) => k.startsWith("__reactProps$"))
+  return propsKey && rec[propsKey] && typeof rec[propsKey] === "object"
+    ? (rec[propsKey] as Record<string, unknown>)
+    : {}
+}
+
+// ============================================================================
+// Rework F-01 Regression & Positive Control:
+// useWikiCompileManager stability + KnowledgeWikiTab state preservation across
+// parent re-renders, compile progress ticks, and post-compile index/page reload
+// ============================================================================
+test("F-01 (Rework PC): useWikiCompileManager stays stable; KnowledgeWikiTab preserves unsaved edits & selected page across re-renders/progress ticks and reloads on completion", async () => {
+  await withMinimalDom(async ({ container }) => {
+    const samplePageSummary: WikiPageSummary = {
+      slug: "arch",
+      title: "Architecture",
+      summary: "Core architecture overview",
+      aliases: [],
+      tags: [],
+      humanEdited: false,
+      conflictCount: 0,
+      outboundLinks: [],
+      backlinks: [],
+      sourceDocIds: ["doc-1"],
+    }
+    const sampleIndex: WikiIndexResponse = {
+      datasetId: SAMPLE_DATASET.id,
+      datasetName: SAMPLE_DATASET.name,
+      wikiRevision: 1,
+      pageCount: 1,
+      obsidianVault: false,
+      indexMarkdown: "# Index\n- [[arch]]",
+      pages: [samplePageSummary],
+    }
+    const samplePageDetail: WikiPageDetail = {
+      datasetId: SAMPLE_DATASET.id,
+      slug: "arch",
+      title: "Architecture",
+      summary: "Core architecture overview",
+      markdownBody: "Original body content.",
+      humanEdited: false,
+      wikiRevision: 1,
+      aliases: [],
+      tags: [],
+      outboundLinks: [],
+      backlinks: [],
+      sourceDocIds: ["doc-1"],
+      sourceCitations: [],
+      conflicts: [],
+    }
+
+    let getWikiIndexCalls = 0
+    let getWikiPageCalls = 0
+    let onCompileProgress: ((ev: WikiCompileProgressEvent) => void) | null = null
+    let resolveCompile!: (outcome: { status: "completed"; result: WikiCompileResult }) => void
+
+    const { http } = makeMockHttp()
+    const kbClient = new KnowledgeApiClient(http)
+    const kbV3Client = new KnowledgeV3ApiClient(http)
+    kbV3Client.getWikiIndex = async () => {
+      getWikiIndexCalls += 1
+      return { ...sampleIndex, wikiRevision: getWikiIndexCalls }
+    }
+    kbV3Client.getWikiPage = async (_dsId, slug) => {
+      getWikiPageCalls += 1
+      return { ...samplePageDetail, slug, wikiRevision: getWikiPageCalls }
+    }
+    kbV3Client.compileWikiStream = async (_dsId, _req, onProgress) => {
+      onCompileProgress = onProgress ?? null
+      return new Promise((resolve) => {
+        resolveCompile = resolve
+      })
+    }
+
+    const observedManagers: WikiCompileManager[] = []
+    let triggerParentRerender!: () => void
+    let latestManager!: WikiCompileManager
+
+    function Harness() {
+      const [tick, setTick] = useState(0)
+      triggerParentRerender = () => setTick((n) => n + 1)
+      // Intentionally pass fresh inline callbacks on every render like KnowledgeView does
+      const compileManager = useWikiCompileManager({
+        kbV3Client,
+        onRefreshDatasets: async () => {},
+        onToast: () => {},
+      })
+      observedManagers.push(compileManager)
+      latestManager = compileManager
+      return (
+        <div data-tick={tick}>
+          <KnowledgeWikiTab
+            dataset={SAMPLE_DATASET}
+            kbClient={kbClient}
+            kbV3Client={kbV3Client}
+            isLocalTarget={true}
+            compileManager={compileManager}
+            onRefreshDatasets={async () => {}}
+            onToast={() => {}}
+          />
+        </div>
+      )
+    }
+
+    const root = createRoot(container as unknown as Element)
+    await act(async () => {
+      root.render(<Harness />)
+    })
+
+    // 1) Initial mount loads Wiki index exactly once
+    expect(getWikiIndexCalls).toBe(1)
+    expect(getWikiPageCalls).toBe(0)
+
+    // 2) Select Wiki page `arch`
+    const pageButtons = container.querySelectorAll?.("button") ?? []
+    const archBtn = pageButtons.find((b) => b.textContent.includes("Architecture"))
+    expect(archBtn).toBeDefined()
+    await act(async () => {
+      ;(getReactProps(archBtn!).onClick as () => void)?.()
+    })
+    expect(getWikiPageCalls).toBe(1)
+
+    // 3) Enter edit mode and write unsaved draft content
+    const editBtn = (container.querySelectorAll?.("button") ?? []).find(
+      (b) => b.getAttribute?.("data-testid") === "kb-wiki-edit-btn" || b.textContent.includes("Edit"),
+    )
+    expect(editBtn).toBeDefined()
+    await act(async () => {
+      ;(getReactProps(editBtn!).onClick as () => void)?.()
+    })
+    const inputs = container.querySelectorAll?.("input") ?? []
+    const textareas = container.querySelectorAll?.("textarea") ?? []
+    expect(inputs.length).toBeGreaterThan(0)
+    expect(textareas.length).toBeGreaterThan(0)
+    await act(async () => {
+      ;(getReactProps(inputs[0]).onChange as (e: { target: { value: string } }) => void)?.({
+        target: { value: "Unsaved Draft Title" },
+      })
+      ;(getReactProps(textareas[0]).onChange as (e: { target: { value: string } }) => void)?.({
+        target: { value: "Unsaved Draft Markdown Body" },
+      })
+    })
+    expect(getReactProps(inputs[0]).value).toBe("Unsaved Draft Title")
+    expect(getReactProps(textareas[0]).value).toBe("Unsaved Draft Markdown Body")
+
+    // 4) Unrelated parent re-renders MUST keep compileManager stable, preserve unsaved edits, and NOT re-fetch index
+    const mgrBeforeRerender = latestManager
+    await act(async () => {
+      triggerParentRerender()
+    })
+    await act(async () => {
+      triggerParentRerender()
+    })
+    expect(latestManager).toBe(mgrBeforeRerender)
+    expect(latestManager.getDatasetState).toBe(mgrBeforeRerender.getDatasetState)
+    expect(latestManager.startCompile).toBe(mgrBeforeRerender.startCompile)
+    expect(latestManager.cancelCompile).toBe(mgrBeforeRerender.cancelCompile)
+    expect(getWikiIndexCalls).toBe(1)
+    expect(getReactProps((container.querySelectorAll?.("input") ?? [])[0]).value).toBe("Unsaved Draft Title")
+    expect(getReactProps((container.querySelectorAll?.("textarea") ?? [])[0]).value).toBe("Unsaved Draft Markdown Body")
+
+    // 5) Start background Wiki compile and emit 3 SSE progress ticks
+    let compilePromise!: Promise<void>
+    await act(async () => {
+      compilePromise = latestManager.startCompile({
+        datasetId: SAMPLE_DATASET.id,
+        incremental: true,
+        language: "en",
+      })
+    })
+    const mgrWhileCompiling = latestManager
+    expect(mgrWhileCompiling.isAnyCompiling).toBe(true)
+    expect(mgrWhileCompiling.getDatasetState).toBe(mgrBeforeRerender.getDatasetState)
+    expect(mgrWhileCompiling.startCompile).toBe(mgrBeforeRerender.startCompile)
+    expect(mgrWhileCompiling.cancelCompile).toBe(mgrBeforeRerender.cancelCompile)
+
+    for (let step = 1; step <= 3; step++) {
+      await act(async () => {
+        onCompileProgress?.({
+          runId: "run-1",
+          datasetId: SAMPLE_DATASET.id,
+          phase: "SYNTHESIZING",
+          processedDocs: step,
+          totalDocs: 3,
+          pagesGenerated: step,
+          percent: step * 33,
+        })
+      })
+      // Manager object remains referentially identical during progress ticks
+      expect(latestManager).toBe(mgrWhileCompiling)
+    }
+
+    // CRITICAL F-01 invariant: zero spurious getWikiIndex calls & unsaved edits survive all progress ticks
+    expect(getWikiIndexCalls).toBe(1)
+    expect(getWikiPageCalls).toBe(1)
+    expect(getReactProps((container.querySelectorAll?.("input") ?? [])[0]).value).toBe("Unsaved Draft Title")
+    expect(getReactProps((container.querySelectorAll?.("textarea") ?? [])[0]).value).toBe("Unsaved Draft Markdown Body")
+
+    // 6) Complete compile -> completedSeq increments -> reloads index AND active selected page
+    await act(async () => {
+      resolveCompile({
+        status: "completed",
+        result: {
+          runId: "run-1",
+          datasetId: SAMPLE_DATASET.id,
+          wikiRevision: 5,
+          pageCount: 1,
+          processedDocCount: 3,
+          skippedDocCount: 0,
+          createdPageCount: 0,
+          updatedPageCount: 1,
+          preservedHumanPageCount: 0,
+          cancelled: false,
+          warnings: [],
+          mirrorSynced: false,
+        },
+      })
+      await compilePromise
+    })
+    expect(latestManager.getDatasetState(SAMPLE_DATASET.id).completedSeq).toBe(1)
+    expect(getWikiIndexCalls).toBe(2)
+    expect(getWikiPageCalls).toBe(2)
+
+    await act(async () => {
+      root.unmount()
+    })
+  })
+})
+
+// ============================================================================
+// Rework F-02 Regression & Positive Control:
+// Part A: handleAttachLocalChatOnly emits RFC 8089 file:/// URL + mimeType
+// Part B: Strict media-only classification + rejected toast in pure & mixed drops
+// ============================================================================
+test("F-02 (Rework PC): local chat attachment emits file:/// url + mimeType and rejects >20MiB/empty/binary/missing paths with unsupportedPathsNotice toast (including mixed drops)", async () => {
+  // Part A: Pure URL encoding + MIME inference checks across Windows drive, UNC, and POSIX paths
+  expect(toLocalFileUrl("D:\\Projects\\My Docs\\spec #1 (100%).pdf")).toBe(
+    "file:///D:/Projects/My%20Docs/spec%20%231%20(100%25).pdf",
+  )
+  expect(toLocalFileUrl("\\\\nas-01\\team share\\photo #2.png")).toBe(
+    "file://nas-01/team%20share/photo%20%232.png",
+  )
+  expect(toLocalFileUrl("/workspace/笔记/report #1?.md")).toBe(
+    "file:///workspace/%E7%AC%94%E8%AE%B0/report%20%231%3F.md",
+  )
+  expect(toLocalFileUrl("file:///already/encoded.pdf")).toBe("file:///already/encoded.pdf")
+
+  expect(inferLocalMimeType("spec.pdf")).toBe("application/pdf")
+  expect(inferLocalMimeType("notes.md")).toBe("text/markdown")
+  expect(inferLocalMimeType("diagram.png")).toBe("image/png")
+  expect(inferLocalMimeType("clip.mp3")).toBe("audio/mpeg")
+  expect(inferLocalMimeType("demo.mp4")).toBe("video/mp4")
+  expect(inferLocalMimeType("unknown.xyz")).toBe("application/octet-stream")
+
+  const builtBlock = buildLocalChatAttachmentBlock({
+    path: "D:\\Projects\\My Docs\\spec #1.pdf",
+    name: "spec #1.pdf",
+    exists: true,
+    isDir: false,
+    isObsidianVault: false,
+    sizeBytes: 4096,
+    supported: true,
+  })
+  expect(builtBlock).toEqual({
+    type: "DOCUMENT",
+    name: "spec #1.pdf",
+    mimeType: "application/pdf",
+    url: "file:///D:/Projects/My%20Docs/spec%20%231.pdf",
+    path: "D:\\Projects\\My Docs\\spec #1.pdf",
+    sizeBytes: 4096,
+  })
+
+  // Part B pure classifier check: oversized or empty media MUST NOT pass as chat-only media
+  expect(
+    isChatOnlyLocalMediaItem({
+      path: "/media/ok.png",
+      name: "ok.png",
+      exists: true,
+      isDir: false,
+      isObsidianVault: false,
+      sizeBytes: 12345,
+      supported: false,
+      reason: "Unsupported file type: .png",
+    }),
+  ).toBe(true)
+  expect(
+    isChatOnlyLocalMediaItem({
+      path: "/media/huge.png",
+      name: "huge.png",
+      exists: true,
+      isDir: false,
+      isObsidianVault: false,
+      sizeBytes: 25_000_000,
+      supported: false,
+      reason: "File exceeds 20 MiB limit",
+    }),
+  ).toBe(false)
+  expect(
+    isChatOnlyLocalMediaItem({
+      path: "/media/empty.png",
+      name: "empty.png",
+      exists: true,
+      isDir: false,
+      isObsidianVault: false,
+      sizeBytes: 0,
+      supported: false,
+      reason: "File is empty",
+    }),
+  ).toBe(false)
+
+  // End-to-end hook execution with React 19 createRoot + act
+  await withMinimalDom(async ({ container }) => {
+    let nextInspectResult: InspectedLocalPathItem[] = []
+    const appendedBatches: TypedBlock[][] = []
+    const toasts: string[] = []
+    const createdDatasets: Array<Record<string, unknown>> = []
+    const mountedIds: string[] = []
+
+    const { http } = makeMockHttp()
+    const kbClient = new KnowledgeApiClient(http)
+    kbClient.inspectLocalPaths = async () => nextInspectResult
+    kbClient.createDataset = async (input) => {
+      createdDatasets.push(input as unknown as Record<string, unknown>)
+      return { ...SAMPLE_DATASET, id: "kb-linked-1", name: input.name }
+    }
+    kbClient.syncDatasetStream = async () => ({})
+
+    let hookApi!: ReturnType<typeof useComposerKnowledgeDrop>
+    function DropHarness() {
+      hookApi = useComposerKnowledgeDrop({
+        active: true,
+        connected: true,
+        isLocalTarget: true,
+        kbClient,
+        datasets: [SAMPLE_DATASET],
+        refreshDatasets: async () => {},
+        ensureDatasetMounted: async (id) => {
+          mountedIds.push(id)
+        },
+        onAttachChatFiles: async () => {},
+        onAppendAttachments: (blocks) => {
+          appendedBatches.push(blocks)
+        },
+        onToast: (msg) => {
+          toasts.push(msg)
+        },
+      })
+      return <div />
+    }
+
+    const root = createRoot(container as unknown as Element)
+    await act(async () => {
+      root.render(<DropHarness />)
+    })
+
+    // 1) "Only attach to this chat" emits file:/// url + mimeType + path + sizeBytes
+    await act(async () => {
+      hookApi.handleAttachLocalChatOnly([
+        {
+          path: "D:\\Docs\\Quarterly Report #1.pdf",
+          name: "Quarterly Report #1.pdf",
+          exists: true,
+          isDir: false,
+          isObsidianVault: false,
+          sizeBytes: 8192,
+          supported: true,
+        },
+      ])
+    })
+    expect(appendedBatches).toHaveLength(1)
+    expect(appendedBatches[0][0]).toEqual({
+      type: "DOCUMENT",
+      name: "Quarterly Report #1.pdf",
+      mimeType: "application/pdf",
+      url: "file:///D:/Docs/Quarterly%20Report%20%231.pdf",
+      path: "D:\\Docs\\Quarterly Report #1.pdf",
+      sizeBytes: 8192,
+    })
+
+    // 2) Rejected-only drop (>20 MiB PDF, empty file, .exe, .zip, missing path, >20 MiB PNG, empty PNG)
+    appendedBatches.length = 0
+    toasts.length = 0
+    nextInspectResult = [
+      { path: "/docs/huge.pdf", name: "huge.pdf", exists: true, isDir: false, isObsidianVault: false, sizeBytes: 25_000_000, supported: false, reason: "File exceeds 20 MiB limit" },
+      { path: "/docs/empty.md", name: "empty.md", exists: true, isDir: false, isObsidianVault: false, sizeBytes: 0, supported: false, reason: "File is empty" },
+      { path: "/bin/setup.exe", name: "setup.exe", exists: true, isDir: false, isObsidianVault: false, sizeBytes: 4096, supported: false, reason: "Unsupported file type: .exe" },
+      { path: "/tmp/archive.zip", name: "archive.zip", exists: true, isDir: false, isObsidianVault: false, sizeBytes: 4096, supported: false, reason: "Unsupported file type: .zip" },
+      { path: "/missing/ghost.md", name: "ghost.md", exists: false, isDir: false, isObsidianVault: false, sizeBytes: 0, supported: false, reason: "Path does not exist" },
+      { path: "/media/huge.png", name: "huge.png", exists: true, isDir: false, isObsidianVault: false, sizeBytes: 25_000_000, supported: false, reason: "File exceeds 20 MiB limit" },
+      { path: "/media/empty.png", name: "empty.png", exists: true, isDir: false, isObsidianVault: false, sizeBytes: 0, supported: false, reason: "File is empty" },
+    ]
+    await act(async () => {
+      await hookApi.handleNativeDropPaths(nextInspectResult.map((i) => i.path))
+    })
+    expect(appendedBatches).toHaveLength(0)
+    expect(hookApi.pendingLocalItems).toBeNull()
+    expect(toasts).toHaveLength(1)
+    expect(toasts[0]).toContain("7")
+    expect(toasts[0]).toContain("File exceeds 20 MiB limit")
+
+    // 3) Mixed drop: directory + valid KB PDF + genuine PNG + oversized PDF + .exe
+    appendedBatches.length = 0
+    toasts.length = 0
+    createdDatasets.length = 0
+    mountedIds.length = 0
+    nextInspectResult = [
+      { path: "/vault/Notes", name: "Notes", exists: true, isDir: true, isObsidianVault: true, sizeBytes: 0, supported: true },
+      { path: "/docs/valid.pdf", name: "valid.pdf", exists: true, isDir: false, isObsidianVault: false, sizeBytes: 12000, supported: true },
+      { path: "/media/chart.png", name: "chart.png", exists: true, isDir: false, isObsidianVault: false, sizeBytes: 51200, supported: false, reason: "Unsupported file type: .png" },
+      { path: "/docs/oversized.pdf", name: "oversized.pdf", exists: true, isDir: false, isObsidianVault: false, sizeBytes: 30_000_000, supported: false, reason: "File exceeds 20 MiB limit" },
+      { path: "/bin/tool.exe", name: "tool.exe", exists: true, isDir: false, isObsidianVault: false, sizeBytes: 8192, supported: false, reason: "Unsupported file type: .exe" },
+    ]
+    await act(async () => {
+      await hookApi.handleNativeDropPaths(nextInspectResult.map((i) => i.path))
+    })
+    expect(createdDatasets).toHaveLength(1)
+    expect(createdDatasets[0]).toMatchObject({ sourceType: "LINKED_FOLDER", preset: "TECH_DOC" })
+    expect(mountedIds).toEqual(["kb-linked-1"])
+    expect(hookApi.pendingLocalItems?.map((i) => i.name)).toEqual(["valid.pdf"])
+    expect(appendedBatches).toHaveLength(1)
+    expect(appendedBatches[0]).toEqual([
+      {
+        type: "IMAGE",
+        name: "chart.png",
+        mimeType: "image/png",
+        url: "file:///media/chart.png",
+        path: "/media/chart.png",
+        sizeBytes: 51200,
+      },
+    ])
+    // Rejected items still emit unsupportedPathsNotice toast even alongside valid dir + KB file!
+    expect(toasts.some((m) => m.includes("2") && m.includes("File exceeds 20 MiB limit"))).toBe(true)
+
+    await act(async () => {
+      root.unmount()
+    })
+  })
+})
+
+// ============================================================================
+// Rework N-01..N-02 Cleanups Verification
+// ============================================================================
+test("N-01 & N-02 cleanups: popover pointer guard, stable Wiki container, preview abort on doc switch, and useEffect context sync", () => {
+  const popSrc = readFileSync(
+    join(import.meta.dir, "../src/components/ai/CitationPeekPopover.tsx"),
+    "utf8",
+  )
+  expect(popSrc).toContain("pointerDownRef")
+  expect(popSrc).toContain("onPointerDown=")
+
+  const canvasSrc = readFileSync(
+    join(import.meta.dir, "../src/components/knowledge/KnowledgeDocCanvas.tsx"),
+    "utf8",
+  )
+  expect(canvasSrc).not.toContain("const hiddenWikiHost")
+  expect(canvasSrc.match(/<KnowledgeWikiTab/g)?.length).toBe(1)
+
+  const viewSrc = readFileSync(
+    join(import.meta.dir, "../src/components/knowledge/KnowledgeView.tsx"),
+    "utf8",
+  )
+  expect(viewSrc).toMatch(/previewSeqRef\.current\s*\+=\s*1[\s\S]*?previewAbortRef\.current\?\.abort\(\)[\s\S]*?if\s*\(!canFetchDocDetail/)
+
+  const stateSrc = readFileSync(
+    join(import.meta.dir, "../src/hooks/useKnowledgeState.ts"),
+    "utf8",
+  )
+  expect(stateSrc).toMatch(/useEffect\(\(\)\s*=>\s*\{\s*controllerRef\.current\?\.setConnected\(connected\)\s*controllerRef\.current\?\.setContext\(\{\s*workspaceKey,\s*sessionKey\s*\}\)/)
 })

@@ -86,12 +86,17 @@ export function KnowledgeWikiTab({
   const compileAbortRef = useRef<AbortController | null>(null)
   const activeRunIdRef = useRef<string | null>(null)
 
+  const compileManagerRef = useRef(compileManager)
+  compileManagerRef.current = compileManager
+  const hasCompileManager = Boolean(compileManager)
+
   const managedCompile = compileManager?.getDatasetState(dataset.id)
-  const compiling = compileManager ? Boolean(managedCompile?.compiling) : localCompiling
-  const cancelling = compileManager ? Boolean(managedCompile?.cancelling) : localCancelling
-  const progress = compileManager ? (managedCompile?.progress ?? null) : localProgress
-  const effectiveErrorMsg = errorMsg || (compileManager ? managedCompile?.errorMsg ?? null : null)
-  const lastCompletedSeqRef = useRef(managedCompile?.completedSeq ?? 0)
+  const compiling = hasCompileManager ? Boolean(managedCompile?.compiling) : localCompiling
+  const cancelling = hasCompileManager ? Boolean(managedCompile?.cancelling) : localCancelling
+  const progress = hasCompileManager ? (managedCompile?.progress ?? null) : localProgress
+  const effectiveErrorMsg = errorMsg || (hasCompileManager ? managedCompile?.errorMsg ?? null : null)
+  const managedCompletedSeq = managedCompile?.completedSeq ?? 0
+  const lastCompletedSeqRef = useRef(managedCompletedSeq)
 
   // Monotonic request-sequence & dataset isolation guard
   const guardRef = useRef<WikiRequestGuard | null>(null)
@@ -190,15 +195,15 @@ export function KnowledgeWikiTab({
     setLocalProgress(null)
     setErrorMsg(null)
     setMirrorOpen(false)
-    lastCompletedSeqRef.current = compileManager?.getDatasetState(dataset.id).completedSeq ?? 0
+    lastCompletedSeqRef.current = compileManagerRef.current?.getDatasetState(dataset.id).completedSeq ?? 0
     void loadIndex(dataset.id)
-  }, [dataset.id, initialIndex, loadIndex, compileManager])
+  }, [dataset.id, initialIndex, loadIndex])
 
   // Reload Wiki index/page whenever a lifted background compile finishes for this dataset
   useEffect(() => {
-    if (!compileManager || !managedCompile) return
-    if (managedCompile.completedSeq > lastCompletedSeqRef.current) {
-      lastCompletedSeqRef.current = managedCompile.completedSeq
+    if (!hasCompileManager) return
+    if (managedCompletedSeq > lastCompletedSeqRef.current) {
+      lastCompletedSeqRef.current = managedCompletedSeq
       setEstimate(null)
       void loadIndex(dataset.id)
       const currentSlug = selectedSlugRef.current
@@ -206,16 +211,16 @@ export function KnowledgeWikiTab({
         void loadPage(currentSlug, dataset.id)
       }
     }
-  }, [compileManager, managedCompile?.completedSeq, dataset.id, loadIndex, loadPage])
+  }, [hasCompileManager, managedCompletedSeq, dataset.id, loadIndex, loadPage])
 
   useEffect(() => {
-    if (compileManager) return
+    if (hasCompileManager) return
     return () => {
       const rid = activeRunIdRef.current
       if (rid) void kbV3Client.cancelWikiCompile(dataset.id, rid).catch(() => {})
       compileAbortRef.current?.abort()
     }
-  }, [compileManager, dataset.id, kbV3Client])
+  }, [hasCompileManager, dataset.id, kbV3Client])
 
   const handleSelectIndex = () => {
     guardRef.current?.invalidate("page")

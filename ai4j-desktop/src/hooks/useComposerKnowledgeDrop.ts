@@ -8,26 +8,15 @@ import {
   hasKnowledgeDocumentFiles,
 } from "@/lib/knowledgeV3Utils"
 import {
+  buildLocalChatAttachmentBlock,
   canUseTauriNativeDragDrop,
   classifyInspectedLocalPaths,
   isPointInsideElement,
+  partitionUnsupportedLocalPaths,
   subscribeTauriDragDrop,
 } from "@/lib/tauriDragDrop"
 import type { TypedBlock } from "@/types"
 import type { DatasetView, InspectedLocalPathItem } from "@/types/knowledge"
-
-const IMAGE_EXTS = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp", "svg"])
-const AUDIO_EXTS = new Set(["mp3", "wav", "ogg", "m4a", "flac"])
-const VIDEO_EXTS = new Set(["mp4", "mov", "webm", "mkv"])
-
-function inferLocalBlockType(fileName: string): TypedBlock["type"] {
-  const dot = fileName.lastIndexOf(".")
-  const ext = dot > 0 ? fileName.slice(dot + 1).toLowerCase() : ""
-  if (IMAGE_EXTS.has(ext)) return "IMAGE"
-  if (AUDIO_EXTS.has(ext)) return "AUDIO"
-  if (VIDEO_EXTS.has(ext)) return "VIDEO"
-  return "DOCUMENT"
-}
 
 export function useComposerKnowledgeDrop({
   active,
@@ -80,12 +69,7 @@ export function useComposerKnowledgeDrop({
 
   const handleAttachLocalChatOnly = useCallback(
     (items: InspectedLocalPathItem[]) => {
-      const blocks: TypedBlock[] = items.map((item) => ({
-        type: inferLocalBlockType(item.name),
-        name: item.name,
-        path: item.path,
-        sizeBytes: item.sizeBytes,
-      }))
+      const blocks: TypedBlock[] = items.map((item) => buildLocalChatAttachmentBlock(item))
       if (blocks.length > 0) {
         stateRef.current.onAppendAttachments(blocks)
       }
@@ -118,23 +102,24 @@ export function useComposerKnowledgeDrop({
         if (supportedFiles.length > 0) {
           setPendingDropFiles(null)
           setPendingLocalItems(supportedFiles)
-        } else if (directories.length === 0) {
-          const existingLocalMedia = unsupported.filter((item) => item.exists && !item.isDir)
-          if (existingLocalMedia.length > 0) {
-            handleAttachLocalChatOnly(existingLocalMedia)
-          } else if (unsupported.length > 0) {
-            const reasons = unsupported
-              .map((item) => item.reason || item.name || item.path)
-              .filter(Boolean)
-              .slice(0, 2)
-              .join("; ")
-            stateRef.current.onToast(
-              t("knowledgeV3.welcome.unsupportedPathsNotice", {
-                count: unsupported.length,
-                reasons,
-              }),
-            )
-          }
+        }
+
+        const { chatOnlyMedia, rejected } = partitionUnsupportedLocalPaths(unsupported)
+        if (chatOnlyMedia.length > 0) {
+          handleAttachLocalChatOnly(chatOnlyMedia)
+        }
+        if (rejected.length > 0) {
+          const reasons = rejected
+            .map((item) => item.reason || item.name || item.path)
+            .filter(Boolean)
+            .slice(0, 2)
+            .join("; ")
+          stateRef.current.onToast(
+            t("knowledgeV3.composerDrop.unsupportedPathsNotice", {
+              count: rejected.length,
+              reasons,
+            }),
+          )
         }
       } catch (err) {
         stateRef.current.onToast(err instanceof Error ? err.message : String(err))

@@ -84,9 +84,6 @@ export function useKnowledgeState({
     )
   }
 
-  controllerRef.current.setConnected(connected)
-  controllerRef.current.setContext({ workspaceKey, sessionKey })
-
   const refreshDatasets = useCallback(async () => {
     await controllerRef.current?.refreshDatasets()
   }, [])
@@ -94,6 +91,11 @@ export function useKnowledgeState({
   const refreshSessionMount = useCallback(async () => {
     await controllerRef.current?.refreshSessionMount()
   }, [])
+
+  useEffect(() => {
+    controllerRef.current?.setConnected(connected)
+    controllerRef.current?.setContext({ workspaceKey, sessionKey })
+  }, [connected, workspaceKey, sessionKey, kbClient])
 
   const prevCitationCtxRef = useRef({ sessionKey, workspaceKey })
   useEffect(() => {

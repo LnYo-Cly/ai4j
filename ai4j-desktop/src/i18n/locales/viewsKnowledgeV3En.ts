@@ -72,6 +72,7 @@ export const viewsKnowledgeV3En = {
       autoCreateOption: "Auto-create dataset \"{{name}}\"",
       savingBtn: "Saving to Knowledge Base…",
       savedToast: "Saved {{count}} file(s) to \"{{name}}\" and mounted to chat",
+      unsupportedPathsNotice: "Skipped {{count}} unsupported path(s): {{reasons}}",
     },
     wiki: {
       tabLabel: "Wiki",
