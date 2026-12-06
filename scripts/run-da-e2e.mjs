@@ -10,7 +10,8 @@
  *      Starts the real executable `ai4j-harness-hub` Fat JAR (hosting real `ai4j-desktop/dist`)
  *      connected to a real PostgreSQL 15/17 database with non-superuser `NOBYPASSRLS` role
  *      enforcing `FORCE ROW LEVEL SECURITY` (via local `AI4J_TEST_PG_BIN` ephemeral cluster
- *      or external `AI4J_TEST_PG_URL` service container) and runs `03-hub-real-pg-e2e.yaml`.
+ *      or external `AI4J_TEST_PG_URL` service container) and runs all Hub cases
+ *      (`03-hub-real-pg-e2e.yaml` & `04-hub-m2-dispatch-peer-e2e.yaml`).
  *   3. External Center override (`AI4J_DA_CENTER_URL` + `AI4J_DA_DB_URL`):
  *      Targets an already-running Harness Center + SQLite/PostgreSQL database directly.
  *
@@ -39,14 +40,24 @@ const REPO_ROOT = path.resolve(__dirname, "..")
 const DESKTOP_DIR = path.join(REPO_ROOT, "ai4j-desktop")
 const DIST_INDEX = path.join(DESKTOP_DIR, "dist", "index.html")
 const CASES_DIR = path.join(REPO_ROOT, "e2e", "da", "cases")
-const HUB_CASE_FILE = path.join(CASES_DIR, "03-hub-real-pg-e2e.yaml")
+const HUB_CASE_PATTERN = /^\d+-hub-.*\.ya?ml$/i
 const SERVER_SCRIPT = path.join(REPO_ROOT, "e2e", "da", "server", "center-e2e-server.mjs")
 
 function resolveDefaultSqliteCases() {
   if (!fs.existsSync(CASES_DIR)) return [CASES_DIR]
   const files = fs
     .readdirSync(CASES_DIR)
-    .filter((name) => /\.ya?ml$/i.test(name) && !/hub-real-pg/i.test(name))
+    .filter((name) => /\.ya?ml$/i.test(name) && !HUB_CASE_PATTERN.test(name))
+    .sort()
+    .map((name) => path.join(CASES_DIR, name))
+  return files.length > 0 ? files : [CASES_DIR]
+}
+
+function resolveDefaultHubCases() {
+  if (!fs.existsSync(CASES_DIR)) return [CASES_DIR]
+  const files = fs
+    .readdirSync(CASES_DIR)
+    .filter((name) => HUB_CASE_PATTERN.test(name))
     .sort()
     .map((name) => path.join(CASES_DIR, name))
   return files.length > 0 ? files : [CASES_DIR]
@@ -90,7 +101,7 @@ export function parseArgs(argv) {
     throw new Error(`Unsupported --mode '${opts.mode}'. Expected 'sqlite' or 'hub'.`)
   }
   if (opts.casesPaths.length === 0) {
-    opts.casesPaths = opts.mode === "hub" ? [HUB_CASE_FILE] : resolveDefaultSqliteCases()
+    opts.casesPaths = opts.mode === "hub" ? resolveDefaultHubCases() : resolveDefaultSqliteCases()
   }
   return opts
 }

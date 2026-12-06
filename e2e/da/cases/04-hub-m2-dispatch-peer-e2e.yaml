@@ -1,0 +1,988 @@
+name: Real ai4j-harness-hub M2 Identity Packages, Capability Dispatch, Independent Review, Atomic Recovery & PeerInbox 4-Layer E2E
+project: ai4j-studio
+suite: hub-real-pg-e2e
+layer: e2e
+tags:
+  - hub
+  - postgresql
+  - rls
+  - m2
+  - dispatch
+  - review
+  - recovery
+  - peer-inbox
+
+vars:
+  base: "http://127.0.0.1:8080"
+  tenant_id: "tenant-hub-e2e"
+
+observe:
+  net:
+    browser.network: {}
+
+steps:
+  # ============================================================================
+  # Layer 1: Actuator Prometheus M2 SSE Fanout Gauge & Static-Token Auth
+  # ============================================================================
+  - http.request:
+      method: GET
+      url: ${base}/actuator/prometheus
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body
+        contains: "ai4j_harness_hub_status"
+      - path: $.body
+        contains: 'storage_mode="postgresql"'
+      - path: $.body
+        contains: 'sse_fanout_mode="LOCAL_ONLY"'
+      - path: $.body
+        contains: "ai4j_harness_hub_sse_subscribers"
+
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/auth/login
+      json:
+        providerId: "auth-local"
+        type: "LOCAL"
+        tenantId: ${tenant_id}
+        token: ${env:AI4J_HUB_LOCAL_TOKEN}
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.principal.tenantId
+        equals: "tenant-hub-e2e"
+      - path: $.body.accessToken
+        exists: true
+    save:
+      api_token: $.body.accessToken
+
+  # Seed M2 Work, Tasks, prerequisite Agent packages (referenced by squad.json), and 2 capability-tagged Edge nodes
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/works
+      headers:
+        Authorization: "Bearer ${api_token}"
+        X-Ai4j-Tenant-Id: ${tenant_id}
+        Idempotency-Key: "idem-m2-pg-work-1"
+      json:
+        workId: "work-hub-m2-1"
+        scopeKey: "repo/ai4j-m2"
+        title: "Hub M2 Dispatch & PeerInbox Milestone"
+        goal: "Verify M2 identity packages, capability dispatch, independent review, atomic recovery, and PeerInbox on PG FORCE RLS"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.work.workId
+        equals: "work-hub-m2-1"
+
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/tasks
+      headers:
+        Authorization: "Bearer ${api_token}"
+        X-Ai4j-Tenant-Id: ${tenant_id}
+        Idempotency-Key: "idem-m2-pg-task-impl"
+      json:
+        taskId: "task-hub-m2-impl"
+        workId: "work-hub-m2-1"
+        scopeKey: "repo/ai4j-m2"
+        title: "M2 Capability Dispatch & Independent Review"
+        priority: 20
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.task.taskId
+        equals: "task-hub-m2-impl"
+
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/tasks/task-hub-m2-impl/transition
+      headers:
+        Authorization: "Bearer ${api_token}"
+        X-Ai4j-Tenant-Id: ${tenant_id}
+        Idempotency-Key: "idem-m2-pg-trans-impl"
+      json:
+        targetStatus: "ACTIVE"
+        reason: "Activate M2 implementation task"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.task.status
+        equals: "ACTIVE"
+
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/tasks
+      headers:
+        Authorization: "Bearer ${api_token}"
+        X-Ai4j-Tenant-Id: ${tenant_id}
+        Idempotency-Key: "idem-m2-pg-task-recover"
+      json:
+        taskId: "task-hub-m2-recover"
+        workId: "work-hub-m2-1"
+        scopeKey: "repo/ai4j-m2"
+        title: "M2 Disconnected Worker Atomic Recovery"
+        priority: 15
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.task.taskId
+        equals: "task-hub-m2-recover"
+
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/tasks/task-hub-m2-recover/transition
+      headers:
+        Authorization: "Bearer ${api_token}"
+        X-Ai4j-Tenant-Id: ${tenant_id}
+        Idempotency-Key: "idem-m2-pg-trans-recover"
+      json:
+        targetStatus: "ACTIVE"
+        reason: "Activate M2 recovery task"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.task.status
+        equals: "ACTIVE"
+
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/packages/agents/install
+      headers:
+        Authorization: "Bearer ${api_token}"
+        X-Ai4j-Tenant-Id: ${tenant_id}
+        Idempotency-Key: "idem-m2-pkg-lead-architect"
+      json:
+        schema: "agent-package/v1"
+        name: "lead-architect"
+        displayName: "Lead Architect"
+        role: "leader"
+        model: "gpt-4.1"
+        reviewEligible: false
+        requiredTags: ["java"]
+        capabilities: ["architecture", "planning"]
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.package.name
+        equals: "lead-architect"
+
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/packages/agents/install
+      headers:
+        Authorization: "Bearer ${api_token}"
+        X-Ai4j-Tenant-Id: ${tenant_id}
+        Idempotency-Key: "idem-m2-pkg-coder-java"
+      json:
+        schema: "agent-package/v1"
+        name: "coder-java"
+        displayName: "Java Backend Coder"
+        role: "implementer"
+        model: "gpt-4.1"
+        reviewEligible: false
+        requiredTags: ["java", "backend"]
+        capabilities: ["java", "spring"]
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.package.name
+        equals: "coder-java"
+
+  # Register & approve Edge Node 1 (implementation worker: java, backend, m2-e2e)
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/nodes/invites
+      headers:
+        Authorization: "Bearer ${api_token}"
+        X-Ai4j-Tenant-Id: ${tenant_id}
+        Idempotency-Key: "idem-m2-inv-impl-01"
+      json:
+        preboundNodeId: "edge-m2-impl-01"
+        ttlMillis: 300000
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.inviteCode
+        exists: true
+    save:
+      impl_invite_code: $.body.inviteCode
+
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/nodes/enroll
+      headers:
+        X-Ai4j-Protocol-Version: "1"
+        X-Ai4j-Tenant-Id: ${tenant_id}
+      json:
+        inviteCode: ${impl_invite_code}
+        nodeId: "edge-m2-impl-01"
+        displayName: "M2 Impl Edge 01"
+        topology: "FLEET_EDGE"
+        tags: ["java", "backend", "m2-e2e"]
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.status
+        equals: "PENDING_APPROVAL"
+
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/nodes/edge-m2-impl-01/approve
+      headers:
+        Authorization: "Bearer ${api_token}"
+        X-Ai4j-Tenant-Id: ${tenant_id}
+        Idempotency-Key: "idem-m2-approve-impl-01"
+      json: {}
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.node.status
+        equals: "ACTIVE"
+      - path: $.body.credentialToken
+        exists: true
+    save:
+      impl_node_token: $.body.credentialToken
+
+  # Register & approve Edge Node 2 (independent reviewer & takeover worker: java, review, m2-e2e)
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/nodes/invites
+      headers:
+        Authorization: "Bearer ${api_token}"
+        X-Ai4j-Tenant-Id: ${tenant_id}
+        Idempotency-Key: "idem-m2-inv-rev-02"
+      json:
+        preboundNodeId: "edge-m2-rev-02"
+        ttlMillis: 300000
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.inviteCode
+        exists: true
+    save:
+      rev_invite_code: $.body.inviteCode
+
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/nodes/enroll
+      headers:
+        X-Ai4j-Protocol-Version: "1"
+        X-Ai4j-Tenant-Id: ${tenant_id}
+      json:
+        inviteCode: ${rev_invite_code}
+        nodeId: "edge-m2-rev-02"
+        displayName: "M2 Review Edge 02"
+        topology: "FLEET_EDGE"
+        tags: ["java", "review", "m2-e2e"]
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.status
+        equals: "PENDING_APPROVAL"
+
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/nodes/edge-m2-rev-02/approve
+      headers:
+        Authorization: "Bearer ${api_token}"
+        X-Ai4j-Tenant-Id: ${tenant_id}
+        Idempotency-Key: "idem-m2-approve-rev-02"
+      json: {}
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.node.status
+        equals: "ACTIVE"
+      - path: $.body.credentialToken
+        exists: true
+    save:
+      rev_node_token: $.body.credentialToken
+
+  # ============================================================================
+  # Layer 2: Real Browser UI (Compiled ai4j-desktop/dist served same-origin by Hub)
+  # ============================================================================
+  - browser.open:
+      url: ${base}
+      width: 1440
+      height: 900
+      locale: en-US
+  - browser.wait:
+      testid: web-hosted-hub-shell
+      timeout_ms: 15000
+  - browser.wait:
+      testid: public-board-sign-in-btn
+      timeout_ms: 15000
+  - browser.click:
+      testid: public-board-sign-in-btn
+  - browser.wait:
+      testid: center-auth-shell
+      timeout_ms: 15000
+  - browser.wait:
+      testid: center-auth-provider-auth-local
+      timeout_ms: 10000
+  - browser.click:
+      testid: center-auth-provider-auth-local
+  - browser.wait:
+      testid: center-auth-field-token
+      timeout_ms: 10000
+  - browser.type:
+      testid: center-auth-field-token
+      text: ${env:AI4J_HUB_LOCAL_TOKEN}
+  - browser.click:
+      testid: center-auth-submit
+  - browser.wait:
+      testid: center-auth-principal
+      timeout_ms: 15000
+  - browser.read:
+      testid: center-sse-badge
+    retry:
+      timeout_ms: 15000
+      interval_ms: 250
+      until:
+        - path: $.text
+          contains: "SSE Live Connected"
+
+  # 2A. Open Dispatch tab -> Validate & Install agent.json (reviewer-pro) and squad.json (core-delivery-squad)
+  - browser.click:
+      testid: center-subtab-dispatch
+  - browser.wait:
+      testid: center-dispatch-tab
+      timeout_ms: 10000
+
+  - browser.click:
+      testid: dispatch-open-package-modal
+  - browser.wait:
+      testid: dispatch-package-modal
+      timeout_ms: 10000
+  - browser.click:
+      testid: dispatch-package-validate-btn
+  - browser.wait:
+      testid: dispatch-package-validation-result
+      timeout_ms: 10000
+  - browser.read:
+      testid: dispatch-package-validation-result
+    expect:
+      - path: $.text
+        contains: "Valid manifest"
+  - browser.click:
+      testid: dispatch-package-install-btn
+  - browser.wait:
+      testid: dispatch-package-agent-reviewer-pro
+      timeout_ms: 10000
+  - browser.read:
+      testid: dispatch-agent-list
+    expect:
+      - path: $.text
+        contains: "reviewer-pro"
+      - path: $.text
+        contains: "Review Eligible"
+
+  - browser.click:
+      testid: dispatch-open-package-modal
+  - browser.wait:
+      testid: dispatch-package-modal
+      timeout_ms: 10000
+  - browser.click:
+      testid: dispatch-package-kind-squad
+  - browser.click:
+      testid: dispatch-package-validate-btn
+  - browser.wait:
+      testid: dispatch-package-validation-result
+      timeout_ms: 10000
+  - browser.read:
+      testid: dispatch-package-validation-result
+    expect:
+      - path: $.text
+        contains: "Valid manifest"
+  - browser.click:
+      testid: dispatch-package-install-btn
+  - browser.wait:
+      testid: dispatch-package-squad-core-delivery-squad
+      timeout_ms: 10000
+  - browser.read:
+      testid: dispatch-squad-list
+    expect:
+      - path: $.text
+        contains: "core-delivery-squad"
+      - path: $.text
+        contains: "lead-architect"
+
+  # 2B. Capability-tag Dispatch via UI (preview candidates + submit dispatch)
+  - browser.type:
+      testid: dispatch-task-input
+      text: "task-hub-m2-impl"
+  - browser.select:
+      testid: dispatch-agent-select
+      value: "coder-java"
+  - browser.type:
+      testid: dispatch-tags-input
+      text: "java, backend, m2-e2e"
+  - browser.type:
+      testid: dispatch-summary-input
+      text: "Implement M2 capability-tagged task from Studio Dispatch tab"
+  - browser.click:
+      testid: dispatch-preview-candidates-btn
+  - browser.wait:
+      testid: dispatch-candidates-list
+      timeout_ms: 10000
+  - browser.read:
+      testid: dispatch-candidate-edge-m2-impl-01
+    expect:
+      - path: $.text
+        contains: "Eligible"
+  - browser.read:
+      testid: dispatch-candidate-edge-m2-rev-02
+    expect:
+      - path: $.text
+        contains: "Mismatch"
+  - browser.click:
+      testid: dispatch-submit-btn
+  - browser.wait:
+      testid: dispatch-latest-result
+      timeout_ms: 10000
+  - browser.read:
+      testid: dispatch-latest-result
+    expect:
+      - path: $.text
+        contains: "READY"
+      - path: $.text
+        contains: "backend"
+
+  # 2C. Switch to PeerInbox tab -> Send message -> Verify inbox rendering -> Inline Reply -> Ack in UI
+  - browser.click:
+      testid: center-subtab-peers
+  - browser.wait:
+      testid: center-peers-tab
+      timeout_ms: 10000
+  - browser.type:
+      testid: peers-send-recipient
+      text: "hub-e2e-owner"
+  - browser.type:
+      testid: peers-send-topic
+      text: "m2-handoff"
+  - browser.type:
+      testid: peers-send-correlation
+      text: "corr-m2-e2e-1"
+  - browser.type:
+      testid: peers-send-body
+      text: "M2 peer handoff ready for independent verification"
+  - browser.click:
+      testid: peers-send-btn
+  - browser.read:
+      testid: peers-message-list
+    retry:
+      timeout_ms: 10000
+      interval_ms: 250
+      until:
+        - path: $.text
+          contains: "M2 peer handoff ready for independent verification"
+  - browser.click:
+      role: button
+      name: "Reply"
+      within:
+        testid: peers-message-list
+  - browser.type:
+      css: 'input[data-testid^="peers-reply-input-"]'
+      within:
+        testid: peers-message-list
+      text: "Confirmed handoff and launching independent reviewer"
+  - browser.click:
+      role: button
+      name: "Send Reply"
+      within:
+        testid: peers-message-list
+  - browser.read:
+      testid: peers-message-list
+    retry:
+      timeout_ms: 10000
+      interval_ms: 250
+      until:
+        - path: $.text
+          contains: "Confirmed handoff and launching independent reviewer"
+        - path: $.text
+          contains: "REPLIED"
+  - browser.click:
+      role: button
+      name: "Acknowledge"
+      within:
+        testid: peers-message-list
+  - browser.read:
+      testid: peers-message-list
+    retry:
+      timeout_ms: 10000
+      interval_ms: 250
+      until:
+        - path: $.text
+          contains: "ACKNOWLEDGED"
+
+  # ============================================================================
+  # Layer 3: Edge Claim by Capability Tags, Submit, dispatch-review (409 guard),
+  #          Independent REVIEW Claim, Atomic recover-dispatch & 409 EPOCH_FENCED
+  # ============================================================================
+  # 3A. Implementation Edge (edge-m2-impl-01) claims UI-dispatched execution by capability tags
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/edge/claim
+      headers:
+        X-Ai4j-Protocol-Version: "1"
+        X-Ai4j-Tenant-Id: ${tenant_id}
+        X-Fleet-Node-Id: "edge-m2-impl-01"
+        X-Fleet-Token: ${impl_node_token}
+      json:
+        nodeId: "edge-m2-impl-01"
+        workerId: "edge-worker:edge-m2-impl-01"
+        scopeKey: "repo/ai4j-m2"
+        workerTags: ["java", "backend", "m2-e2e"]
+        leaseDurationMillis: 60000
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.claimed
+        equals: true
+      - path: $.body.execution.taskId
+        equals: "task-hub-m2-impl"
+      - path: $.body.execution.status
+        equals: "RUNNING"
+      - path: $.body.execution.agentId
+        equals: "coder-java"
+    save:
+      impl_exec_id: $.body.execution.executionId
+      impl_lease_id: $.body.execution.leaseId
+      impl_fencing_token: $.body.execution.fencingToken
+
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/edge/outcome
+      headers:
+        X-Ai4j-Protocol-Version: "1"
+        X-Ai4j-Tenant-Id: ${tenant_id}
+        X-Fleet-Node-Id: "edge-m2-impl-01"
+        X-Fleet-Token: ${impl_node_token}
+        Idempotency-Key: "idem-m2-impl-outcome-1"
+      json:
+        executionId: ${impl_exec_id}
+        leaseId: ${impl_lease_id}
+        fencingToken: ${impl_fencing_token}
+        status: "SUCCEEDED"
+        outputText: "Implemented M2 capability-tagged task on edge-m2-impl-01"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.execution.status
+        equals: "SUCCEEDED"
+
+  # 3B. Submit implementation task -> IN_REVIEW
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/tasks/task-hub-m2-impl/submit
+      headers:
+        Authorization: "Bearer ${api_token}"
+        X-Ai4j-Tenant-Id: ${tenant_id}
+        Idempotency-Key: "idem-m2-submit-impl-1"
+      json:
+        executionId: ${impl_exec_id}
+        completionClaim: "Completed M2 backend slice for independent review"
+        verificationNotes: "Verified by edge-m2-impl-01"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.submission.submissionId
+        exists: true
+    save:
+      m2_submission_id: $.body.submission.submissionId
+
+  # 3C. Negative self-review dispatch probes (must fail with 409 SELF_REVIEW_FORBIDDEN)
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/tasks/task-hub-m2-impl/dispatch-review
+      headers:
+        Authorization: "Bearer ${api_token}"
+        X-Ai4j-Tenant-Id: ${tenant_id}
+        Idempotency-Key: "idem-m2-self-review-agent-probe"
+      json:
+        submissionId: ${m2_submission_id}
+        reviewerAgentId: "coder-java"
+        strictNodeIsolation: true
+    expect:
+      - path: $.status
+        equals: 409
+      - path: $.body.errorCode
+        equals: "SELF_REVIEW_FORBIDDEN"
+
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/tasks/task-hub-m2-impl/dispatch-review
+      headers:
+        Authorization: "Bearer ${api_token}"
+        X-Ai4j-Tenant-Id: ${tenant_id}
+        Idempotency-Key: "idem-m2-self-review-node-probe"
+      json:
+        submissionId: ${m2_submission_id}
+        reviewerAgentId: "reviewer-pro"
+        targetNodeId: "edge-m2-impl-01"
+        strictNodeIsolation: true
+    expect:
+      - path: $.status
+        equals: 409
+      - path: $.body.errorCode
+        equals: "SELF_REVIEW_FORBIDDEN"
+
+  # 3D. Valid independent dispatch-review -> creates REVIEW execution excluding impl node/agent
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/tasks/task-hub-m2-impl/dispatch-review
+      headers:
+        Authorization: "Bearer ${api_token}"
+        X-Ai4j-Tenant-Id: ${tenant_id}
+        Idempotency-Key: "idem-m2-dispatch-review-1"
+      json:
+        submissionId: ${m2_submission_id}
+        reviewerAgentId: "reviewer-pro"
+        strictNodeIsolation: true
+        requireEligibleNode: true
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.alreadyDispatched
+        equals: false
+      - path: $.body.execution.executionKind
+        equals: "REVIEW"
+      - path: $.body.execution.agentId
+        equals: "reviewer-pro"
+      - path: $.body.execution.reviewSubmissionId
+        contains: "submission_"
+      - path: $.body.reviewDispatch.excludedNodeIds
+        contains: "edge-m2-impl-01"
+    save:
+      review_exec_id: $.body.execution.executionId
+
+  # 3E. Implementation node cannot self-claim the REVIEW execution even if claiming with review tag
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/edge/claim
+      headers:
+        X-Ai4j-Protocol-Version: "1"
+        X-Ai4j-Tenant-Id: ${tenant_id}
+        X-Fleet-Node-Id: "edge-m2-impl-01"
+        X-Fleet-Token: ${impl_node_token}
+      json:
+        nodeId: "edge-m2-impl-01"
+        workerId: "edge-worker:edge-m2-impl-01"
+        scopeKey: "repo/ai4j-m2"
+        workerTags: ["java", "review", "m2-e2e"]
+        leaseDurationMillis: 60000
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.claimed
+        equals: false
+
+  # 3F. Independent reviewer node (edge-m2-rev-02) claims & completes the REVIEW execution
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/edge/claim
+      headers:
+        X-Ai4j-Protocol-Version: "1"
+        X-Ai4j-Tenant-Id: ${tenant_id}
+        X-Fleet-Node-Id: "edge-m2-rev-02"
+        X-Fleet-Token: ${rev_node_token}
+      json:
+        nodeId: "edge-m2-rev-02"
+        workerId: "edge-worker:edge-m2-rev-02"
+        scopeKey: "repo/ai4j-m2"
+        workerTags: ["java", "review", "m2-e2e"]
+        leaseDurationMillis: 60000
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.claimed
+        equals: true
+      - path: $.body.execution.executionId
+        exists: true
+      - path: $.body.execution.executionKind
+        equals: "REVIEW"
+      - path: $.body.execution.assignedNodeId
+        equals: "edge-m2-rev-02"
+    save:
+      review_lease_id: $.body.execution.leaseId
+      review_fencing_token: $.body.execution.fencingToken
+
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/edge/outcome
+      headers:
+        X-Ai4j-Protocol-Version: "1"
+        X-Ai4j-Tenant-Id: ${tenant_id}
+        X-Fleet-Node-Id: "edge-m2-rev-02"
+        X-Fleet-Token: ${rev_node_token}
+        Idempotency-Key: "idem-m2-review-outcome-1"
+      json:
+        executionId: ${review_exec_id}
+        leaseId: ${review_lease_id}
+        fencingToken: ${review_fencing_token}
+        status: "SUCCEEDED"
+        outputText: "Independent review verified by edge-m2-rev-02"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.execution.status
+        equals: "SUCCEEDED"
+
+  # 3G. Atomic disconnected-worker recovery (recover-dispatch) + 409 EPOCH_FENCED stale worker fencing
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/dispatch
+      headers:
+        Authorization: "Bearer ${api_token}"
+        X-Ai4j-Tenant-Id: ${tenant_id}
+        Idempotency-Key: "idem-m2-dispatch-recover-1"
+      json:
+        executionId: "exec-m2-recover-1"
+        taskId: "task-hub-m2-recover"
+        scopeKey: "repo/ai4j-m2"
+        requiredTags: ["java", "m2-e2e"]
+        inputSummary: "Execution to test atomic lease takeover and EPOCH_FENCED protection"
+        requireEligibleNode: true
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.execution.executionId
+        equals: "exec-m2-recover-1"
+      - path: $.body.execution.status
+        equals: "READY"
+
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/edge/claim
+      headers:
+        X-Ai4j-Protocol-Version: "1"
+        X-Ai4j-Tenant-Id: ${tenant_id}
+        X-Fleet-Node-Id: "edge-m2-impl-01"
+        X-Fleet-Token: ${impl_node_token}
+      json:
+        nodeId: "edge-m2-impl-01"
+        workerId: "edge-worker:edge-m2-impl-01"
+        scopeKey: "repo/ai4j-m2"
+        workerTags: ["java", "backend", "m2-e2e"]
+        leaseDurationMillis: 60000
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.claimed
+        equals: true
+      - path: $.body.execution.executionId
+        equals: "exec-m2-recover-1"
+      - path: $.body.execution.status
+        equals: "RUNNING"
+    save:
+      stale_lease_id: $.body.execution.leaseId
+      stale_fencing_token: $.body.execution.fencingToken
+
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/executions/exec-m2-recover-1/recover
+      headers:
+        Authorization: "Bearer ${api_token}"
+        X-Ai4j-Tenant-Id: ${tenant_id}
+        Idempotency-Key: "idem-m2-recover-exec-1"
+      json:
+        mode: "REQUEUE"
+        force: true
+        expectedLeaseId: ${stale_lease_id}
+        expectedFencingToken: ${stale_fencing_token}
+        reason: "Simulated disconnected worker atomic takeover"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.recovery.requeued
+        equals: true
+      - path: $.body.recovery.previousLeaseId
+        exists: true
+      - path: $.body.execution.status
+        equals: "READY"
+
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/edge/claim
+      headers:
+        X-Ai4j-Protocol-Version: "1"
+        X-Ai4j-Tenant-Id: ${tenant_id}
+        X-Fleet-Node-Id: "edge-m2-rev-02"
+        X-Fleet-Token: ${rev_node_token}
+      json:
+        nodeId: "edge-m2-rev-02"
+        workerId: "edge-worker:edge-m2-rev-02"
+        scopeKey: "repo/ai4j-m2"
+        workerTags: ["java", "review", "m2-e2e"]
+        leaseDurationMillis: 60000
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.claimed
+        equals: true
+      - path: $.body.execution.executionId
+        equals: "exec-m2-recover-1"
+      - path: $.body.execution.assignedNodeId
+        equals: "edge-m2-rev-02"
+      - path: $.body.execution.leaseId
+        exists: true
+      - path: $.body.execution.fencingToken
+        exists: true
+    save:
+      takeover_lease_id: $.body.execution.leaseId
+      takeover_fencing_token: $.body.execution.fencingToken
+
+  # Displaced stale worker reports back late -> MUST be rejected with 409 EPOCH_FENCED
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/edge/outcome
+      headers:
+        X-Ai4j-Protocol-Version: "1"
+        X-Ai4j-Tenant-Id: ${tenant_id}
+        X-Fleet-Node-Id: "edge-m2-impl-01"
+        X-Fleet-Token: ${impl_node_token}
+        Idempotency-Key: "idem-m2-stale-outcome-probe"
+      json:
+        executionId: "exec-m2-recover-1"
+        leaseId: ${stale_lease_id}
+        fencingToken: ${stale_fencing_token}
+        status: "SUCCEEDED"
+        outputText: "Stale worker late report must be fenced"
+    expect:
+      - path: $.status
+        equals: 409
+      - path: $.body.errorCode
+        equals: "EPOCH_FENCED"
+
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/edge/heartbeat
+      headers:
+        X-Ai4j-Protocol-Version: "1"
+        X-Ai4j-Tenant-Id: ${tenant_id}
+        X-Fleet-Node-Id: "edge-m2-impl-01"
+        X-Fleet-Token: ${impl_node_token}
+      json:
+        executionId: "exec-m2-recover-1"
+        leaseId: ${stale_lease_id}
+        fencingToken: ${stale_fencing_token}
+        workerId: "edge-worker:edge-m2-impl-01"
+        leaseDurationMillis: 60000
+    expect:
+      - path: $.status
+        equals: 409
+      - path: $.body.errorCode
+        equals: "EPOCH_FENCED"
+
+  # Active takeover worker completes cleanly with the strictly incremented fencingToken
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/edge/outcome
+      headers:
+        X-Ai4j-Protocol-Version: "1"
+        X-Ai4j-Tenant-Id: ${tenant_id}
+        X-Fleet-Node-Id: "edge-m2-rev-02"
+        X-Fleet-Token: ${rev_node_token}
+        Idempotency-Key: "idem-m2-takeover-outcome-1"
+      json:
+        executionId: "exec-m2-recover-1"
+        leaseId: ${takeover_lease_id}
+        fencingToken: ${takeover_fencing_token}
+        status: "SUCCEEDED"
+        outputText: "Takeover worker succeeded with strictly incremented fencingToken"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.execution.status
+        equals: "SUCCEEDED"
+
+  # ============================================================================
+  # Layer 4: Direct PostgreSQL FORCE RLS Verification via da db.query
+  # ============================================================================
+  # 4A. Fail-closed FORCE RLS negative probes without app.tenant_id (table-owner role sees 0 rows)
+  - db.query:
+      url: ${env:AI4J_DA_PG_UNBOUND_URL}
+      sql: SELECT (SELECT COUNT(*) FROM ai4j_harness_entities) + (SELECT COUNT(*) FROM ai4j_harness_leases) + (SELECT COUNT(*) FROM ai4j_harness_peer_inbox) AS unbound_visible_rows
+    expect:
+      - path: $.row_count
+        equals: 1
+      - path: $.rows[0].unbound_visible_rows
+        equals: 0
+
+  - db.query:
+      url: ${env:AI4J_DA_PG_DB_URL}
+      sql: SELECT COUNT(*) AS forced_m2_tables FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = current_schema() AND c.relname IN ('ai4j_harness_entities','ai4j_harness_leases','ai4j_harness_peer_inbox') AND c.relrowsecurity = true AND c.relforcerowsecurity = true
+    expect:
+      - path: $.row_count
+        equals: 1
+      - path: $.rows[0].forced_m2_tables
+        equals: 3
+
+  # 4B. Verify AGENT_BLUEPRINT, SQUAD_PACKAGE, and REVIEW EXECUTION persisted in ai4j_harness_entities
+  - db.query:
+      url: ${env:AI4J_DA_PG_DB_URL}
+      sql: SELECT entity_type, entity_id, status FROM ai4j_harness_entities WHERE tenant_id = '${tenant_id}' AND ((entity_type = 'AGENT_BLUEPRINT' AND entity_id = 'reviewer-pro@v1') OR (entity_type = 'SQUAD_PACKAGE' AND entity_id = 'core-delivery-squad@v1')) ORDER BY entity_type
+    expect:
+      - path: $.row_count
+        equals: 2
+      - path: $.rows[0].entity_type
+        equals: "AGENT_BLUEPRINT"
+      - path: $.rows[0].status
+        equals: "ACTIVE"
+      - path: $.rows[1].entity_type
+        equals: "SQUAD_PACKAGE"
+      - path: $.rows[1].status
+        equals: "ACTIVE"
+
+  - db.query:
+      url: ${env:AI4J_DA_PG_DB_URL}
+      sql: SELECT entity_id, status, payload_json->>'executionKind' AS execution_kind, payload_json->>'agentId' AS agent_id FROM ai4j_harness_entities WHERE tenant_id = '${tenant_id}' AND entity_type = 'EXECUTION' AND entity_id = '${review_exec_id}' AND payload_json->>'reviewSubmissionId' = '${m2_submission_id}'
+    expect:
+      - path: $.row_count
+        equals: 1
+      - path: $.rows[0].status
+        equals: "SUCCEEDED"
+      - path: $.rows[0].execution_kind
+        equals: "REVIEW"
+      - path: $.rows[0].agent_id
+        equals: "reviewer-pro"
+
+  # 4C. Verify ai4j_harness_leases: old lease released & takeover fencing_token strictly incremented
+  - db.query:
+      url: ${env:AI4J_DA_PG_DB_URL}
+      sql: SELECT COUNT(*) AS lease_count, SUM(CASE WHEN lease_id = '${stale_lease_id}' AND released_at > 0 THEN 1 ELSE 0 END) AS old_released, CASE WHEN MAX(CASE WHEN lease_id = '${takeover_lease_id}' THEN fencing_token ELSE 0 END) > MAX(CASE WHEN lease_id = '${stale_lease_id}' THEN fencing_token ELSE 0 END) THEN 1 ELSE 0 END AS fencing_strictly_incremented FROM ai4j_harness_leases WHERE tenant_id = '${tenant_id}' AND execution_id = 'exec-m2-recover-1' AND lease_id IN ('${stale_lease_id}', '${takeover_lease_id}')
+    expect:
+      - path: $.row_count
+        equals: 1
+      - path: $.rows[0].lease_count
+        equals: 2
+      - path: $.rows[0].old_released
+        equals: 1
+      - path: $.rows[0].fencing_strictly_incremented
+        equals: 1
+
+  # 4D. Verify ai4j_harness_peer_inbox: parent REPLIED + reply row ACKNOWLEDGED in PG
+  - db.query:
+      url: ${env:AI4J_DA_PG_DB_URL}
+      sql: SELECT COUNT(*) AS total_msgs, SUM(CASE WHEN status = 'REPLIED' AND reply_message_id IS NOT NULL THEN 1 ELSE 0 END) AS replied_parent_count, SUM(CASE WHEN status = 'ACKNOWLEDGED' AND reply_to_message_id IS NOT NULL AND acknowledged_at > 0 THEN 1 ELSE 0 END) AS acked_reply_count FROM ai4j_harness_peer_inbox WHERE tenant_id = '${tenant_id}' AND correlation_id = 'corr-m2-e2e-1'
+    expect:
+      - path: $.row_count
+        equals: 1
+      - path: $.rows[0].total_msgs
+        equals: 2
+      - path: $.rows[0].replied_parent_count
+        equals: 1
+      - path: $.rows[0].acked_reply_count
+        equals: 1
+
+  # 4E. Verify M2 durable event stream completeness in ai4j_harness_events
+  - db.query:
+      url: ${env:AI4J_DA_PG_DB_URL}
+      sql: SELECT COUNT(DISTINCT event_type) AS m2_event_types FROM ai4j_harness_events WHERE tenant_id = '${tenant_id}' AND event_type IN ('package.installed', 'execution.dispatched', 'review.dispatched', 'dispatch.recovered')
+    expect:
+      - path: $.row_count
+        equals: 1
+      - path: $.rows[0].m2_event_types
+        equals: 4

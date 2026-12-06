@@ -24,7 +24,8 @@ e2e/da/
   cases/
     01-center-auth-and-ledger.yaml        # 快速模式用例 1：认证发现、登录、游标分页、Fleet 视图、EasyTier 开关与 DB 核验
     02-center-governance-and-db.yaml      # 快速模式用例 2：审批闭环、Escalation 裁决、Steer、实时 SSE 推送、节点审批与 DB/事件一致性
-    03-hub-real-pg-e2e.yaml               # 真 Hub 模式用例 3：真实 Java ai4j-harness-hub + PostgreSQL FORCE RLS + Actuator + 公开看板 + UI/SSE/DB 四层真连
+    03-hub-real-pg-e2e.yaml               # 真 Hub 模式用例 3（M1）：真实 Java ai4j-harness-hub + PostgreSQL FORCE RLS + Actuator + 公开看板 + UI/SSE/DB 四层真连
+    04-hub-m2-dispatch-peer-e2e.yaml      # 真 Hub 模式用例 4（M2）：身份包校验安装、能力标签派发、独立审阅 dispatch-review、原子接管 409 EPOCH_FENCED、PeerInbox UI + PG FORCE RLS 四层真连
 scripts/
   run-da-e2e.mjs                          # 统一验收编排器（支持默认 --mode sqlite 与真机 --mode hub，自动完成 lint、启停、跑测、失败导出与清理）
 ```
@@ -37,13 +38,14 @@ scripts/
 
 ---
 
-## 2. 两条跨层验收用例覆盖矩阵
+## 2. 四条跨层验收用例覆盖矩阵
 
 | 用例文件 | 核心验证链路（Browser UI + HTTP + SSE + `db.query`） |
 | :--- | :--- |
 | `01-center-auth-and-ledger.yaml` | 1) `http.request` 校验 `GET /api/auth/methods` 与 `POST /api/harness/auth/login`（`${env:AI4J_DA_LOGIN_USER}` / `${env:AI4J_DA_LOGIN_PASSWORD}`）；<br />2) 浏览器打开 `1440x900` 页面进入 `nav-harness-control` → `harness-nav-center`，确认登录前 `center-mesh-state` 为 `STOPPED`；<br />3) `auth-local` 登录并确认 `center-sse-badge` 到达 `SSE Live Connected`；<br />4) 校验首屏 `Loaded 100 items · Page 1`，点击 `center-ledger-load-more` 游标加载至 `Loaded 103 items · Page 2`、`End of stream` 与 `task-e2e-103`；<br />5) 切换 `center-subtab-fleet` 检查节点状态，两次切换 `center-mesh-toggle` 校验 `STOPPED` → `CONNECTED`（`10.144.144.10` + `edge-gpu-01`）→ `STOPPED`；<br />6) `db.query` 校验 `ai4j_harness_entities` 中 `TASK` 总数为 `103` |
 | `02-center-governance-and-db.yaml` | 1) UI 一键批准 `center-agenda-approve-sub-e2e-001` → 校验 UI 状态 `DONE` + HTTP `GET /tasks?status=DONE` + `db.query`（`TASK=DONE`、`CONSENT=APPROVED`）；<br />2) UI 提交 Escalation 裁决（`esc-e2e-001`）→ 校验 `Awaiting 0` / `Follow-Up 1` + `db.query`（`ESCALATION=ANSWERED` 且 `task-e2e-002` 解阻为 `ACTIVE`）；<br />3) UI 对 `exec-e2e-002` 发送 Steer 指令 → `db.query` 校验 `STEER` 落库为 `PENDING`；<br />4) 外部 `http.request` `POST /api/harness/tasks`（带 `Idempotency-Key`）创建 `task-e2e-sse-live` → **不刷新页面**直接断言 DOM 经 SSE 实时出现该任务，并校验 `ai4j_harness_events` 已记录全部 4 类事件（`task.completed`、`escalation.answered`、`steer.injected`、`task.created`）；<br />5) 切至 Fleet 页审批 `edge-canary-02` → 断言 UI 变为 `ACTIVE` 且 `ai4j_harness_nodes` 状态落库为 `ACTIVE` |
 | `03-hub-real-pg-e2e.yaml`（`--mode hub`） | 1) 启动真实打包的 **`ai4j-harness-hub` Fat JAR（JDK 21 / `-Psb3` 虚拟线程）**，托管真实编译的 `ai4j-desktop/dist`，以非超管 `NOSUPERUSER NOBYPASSRLS` 角色连接真实 **PostgreSQL 15/17**；<br />2) 校验 `/actuator/health/readiness`（`UP`）与 `/actuator/prometheus`（`ai4j_harness_hub_status` 标签 `storage_mode="postgresql"`、`dialect="POSTGRESQL"`）；<br />3) 校验 `/api/auth/methods`、错误令牌 `401`、`${env:AI4J_HUB_LOCAL_TOKEN}` 登录与场景 4 公开只读看板 `GET /api/public/harness/board` 脱敏字段；<br />4) 浏览器自动进入 `web-hosted-hub-shell` → `public-board-view` → 点击 `public-board-sign-in-btn` 登录 `center-auth-shell` → `SSE Live Connected` → UI 发送 Steer（`steer.injected`）→ 外部创建 Task 经真实 SSE 落入浏览器 DOM → UI 审批 `edge-hub-pg-01` → 任务提交与自审拦截（`403 AUTH_SELF_REVIEW_DENIED`）；<br />5) 真实 PostgreSQL `da db.query` 校验未设 `app.tenant_id` 时表所有者查询返回 **0 行**（`FORCE RLS` 负向证明）、`pg_class` 7 张核心表全部启用 `FORCE RLS` 以及 `entities` / `events` / `nodes` 强一致 |
+| `04-hub-m2-dispatch-peer-e2e.yaml`（`--mode hub`） | 1) 校验 `/actuator/prometheus` 暴露 `sse_fanout_mode="LOCAL_ONLY"` 与 `ai4j_harness_hub_sse_subscribers`，并通过 `${env:AI4J_HUB_LOCAL_TOKEN}` 登录；<br />2) 无头 Chromium 登录同源 Web GUI → 切至 **Dispatch** 页签，通过弹窗校验并安装 `agent.json`（`reviewer-pro`）与 `squad.json`（`core-delivery-squad`），预览候选节点并发起能力标签派单 → 切至 **PeerInbox** 页签完成消息发送、行内回复与确认（Ack）；<br />3) REST / Edge 协议层完成能力标签认领、任务提交、`dispatch-review` 自审拦截（`409 SELF_REVIEW_FORBIDDEN`）与独立 `REVIEW` 执行认领、以及 `recover-dispatch` 原子接管并验证失联旧 Worker 迟到回传 `/edge/outcome` 与 `/edge/heartbeat` 均返回 `409 EPOCH_FENCED`；<br />4) 真实 PostgreSQL `FORCE RLS` 直查 `ai4j_harness_entities`（`AGENT_BLUEPRINT`、`SQUAD_PACKAGE`、`REVIEW EXECUTION`）、`ai4j_harness_leases`（旧租约已释放且新 `fencing_token` 严格递增）、`ai4j_harness_peer_inbox`（`REPLIED` 父行 + `ACKNOWLEDGED` 回复行）、`ai4j_harness_events`（4 类 M2 事件）及无租户探针 0 行 |
 
 ---
 
@@ -84,7 +86,7 @@ node scripts/run-da-e2e.mjs --mode hub
 | `--mode <sqlite\|hub>` | 运行模式：默认 `sqlite`（零依赖快速 PR 门禁）；`hub`（真实 `ai4j-harness-hub` Fat JAR + 真实 PostgreSQL 15/17 `FORCE RLS` + 真实 `ai4j-desktop/dist` 四层联调） |
 | `--hub-jar <path>` / `--skip-hub-build` | `--mode hub` 下显式指定 Fat JAR 路径或跳过 Maven `-Psb3` 打包 |
 | `--skip-build` | 复用已有 `ai4j-desktop/dist/index.html`（缺失时报错退出） |
-| `--cases <path>` | 覆盖用例目录或单文件路径（`sqlite` 默认 `01`/`02`；`hub` 默认 `03-hub-real-pg-e2e.yaml`） |
+| `--cases <path>` | 覆盖用例目录或单文件路径（`sqlite` 默认 `01`/`02`；`hub` 默认 `03-hub-real-pg-e2e.yaml` 与 `04-hub-m2-dispatch-peer-e2e.yaml`） |
 | `--repeat <N>` | 本地模式下每轮重建全新临时数据库与随机端口服务（`iter-1..iter-N`）；外部目标模式下直接透传 `--repeat N` 给 `da run` |
 | `--failure-artifact-dir <dir>` | 仅在运行失败时调用 `da report <recordDir> -o <dir>/report.html` 并复制 `evidence/`、`failures/`（`--mode hub` 额外保存 `hub-tail.log`） |
 | `AI4J_TEST_PG_BIN` 或 `AI4J_TEST_PG_URL` / `AI4J_TEST_PG_USER` / `AI4J_TEST_PG_PASSWORD` | `--mode hub` 的 PostgreSQL 来源：本地临时 PG 15+ 集群二进制目录，或外部/CI `postgres:17` 服务容器连接信息 |
