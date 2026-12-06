@@ -1,34 +1,24 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from "react"
+import { useTranslation } from "react-i18next"
 import {
   buildInlineTokenElement,
+  findTriggerRangeInEditor,
   isEditorCaretAtStart,
   isEditorCaretOnFirstLine,
   isEditorCaretOnLastLine,
-  normalizeEditorText,
   readTokenFromElement,
+  serializeEditorDom,
   type InlineTokenData,
   type InlineTokenKind,
+  type SerializedEditorSnapshot,
 } from "@/components/ai/inlineTokenDom"
 import { useImeGuard } from "@/hooks/useImeGuard"
 import { isEnterKeyboardEvent } from "@/lib/imeGuard"
-import { matchHashKnowledgeTrigger } from "@/lib/knowledgeUtils"
 import { cn } from "@/lib/utils"
 import type { QuotedSnippet } from "@/types"
 
 export type { InlineTokenData, InlineTokenKind }
-
-export interface InlineComposerSnapshot {
-  /** Plain typed text without quotes (skills & files serialized inline as `/name` and `@path`) */
-  inlineText: string
-  /** Raw typed characters only (excluding inline pill values) */
-  typedText: string
-  /** Text strictly before the caret in the active text node (for `/` and `@` autocomplete) */
-  textBeforeCaret: string
-  /** All inline tokens currently in DOM order */
-  tokens: InlineTokenData[]
-  /** True when both typed text and inline tokens are empty */
-  isEmpty: boolean
-}
+export type InlineComposerSnapshot = SerializedEditorSnapshot
 
 export interface InlineTokenComposerHandle {
   focus: (atEnd?: boolean) => void
@@ -68,6 +58,7 @@ export const InlineTokenComposer = forwardRef<InlineTokenComposerHandle, InlineT
     },
     ref,
   ) {
+    const { t } = useTranslation()
     const editorRef = useRef<HTMLDivElement | null>(null)
     const imeGuard = useImeGuard()
     const lastRangeRef = useRef<Range | null>(null)
@@ -75,89 +66,7 @@ export const InlineTokenComposer = forwardRef<InlineTokenComposerHandle, InlineT
     const [isComposing, setIsComposing] = useState(false)
     const [hoveredQuote, setHoveredQuote] = useState<{ id: string; text: string; left: number } | null>(null)
 
-    const serializeDom = useCallback((): InlineComposerSnapshot => {
-      const editor = editorRef.current
-      if (!editor) {
-        return {
-          inlineText: "",
-          typedText: "",
-          textBeforeCaret: "",
-          tokens: [],
-          isEmpty: true,
-        }
-      }
-
-      const tokens: InlineTokenData[] = []
-      const inlineParts: string[] = []
-      const typedParts: string[] = []
-
-      const walk = (node: Node) => {
-        if (node.nodeType === Node.TEXT_NODE) {
-          const t = normalizeEditorText(node.textContent || "")
-          inlineParts.push(t)
-          typedParts.push(t)
-          return
-        }
-        if (node.nodeType !== Node.ELEMENT_NODE) return
-        const el = node as HTMLElement
-        if (el.dataset.inlineToken === "1") {
-          const tok = readTokenFromElement(el)
-          tokens.push(tok)
-          if (tok.kind !== "quote") {
-            inlineParts.push(tok.value)
-          }
-          return
-        }
-        if (el.tagName === "BR") {
-          inlineParts.push("\n")
-          typedParts.push("\n")
-          return
-        }
-        const isBlock = el.tagName === "DIV" || el.tagName === "P"
-        if (isBlock && inlineParts.length > 0 && !inlineParts[inlineParts.length - 1].endsWith("\n")) {
-          inlineParts.push("\n")
-          typedParts.push("\n")
-        }
-        for (let i = 0; i < el.childNodes.length; i++) {
-          walk(el.childNodes[i])
-        }
-      }
-
-      for (let i = 0; i < editor.childNodes.length; i++) {
-        walk(editor.childNodes[i])
-      }
-
-      // Compute text immediately before caret inside current text node (for `/` & `@` popups)
-      let textBeforeCaret = ""
-      const sel = window.getSelection()
-      if (sel && sel.rangeCount > 0 && editor.contains(sel.anchorNode)) {
-        const anchorNode = sel.anchorNode
-        const anchorOffset = sel.anchorOffset
-        if (anchorNode && anchorNode.nodeType === Node.TEXT_NODE) {
-          textBeforeCaret = normalizeEditorText(
-            (anchorNode.textContent || "").slice(0, anchorOffset),
-          )
-        } else if (anchorNode && anchorNode.nodeType === Node.ELEMENT_NODE) {
-          // If caret sits right after a text node inside editor
-          const prevChild = anchorNode.childNodes[anchorOffset - 1]
-          if (prevChild && prevChild.nodeType === Node.TEXT_NODE) {
-            textBeforeCaret = normalizeEditorText(prevChild.textContent || "")
-          }
-        }
-      }
-
-      const inlineText = inlineParts.join("").replace(/\n+$/, "")
-      const typedText = typedParts.join("").replace(/\n+$/, "")
-      const empty = tokens.length === 0 && typedText.trim().length === 0
-
-      return {
-        inlineText,
-        typedText,
-        textBeforeCaret,
-        tokens,
-        isEmpty: empty,
-      }
-    }, [])
+    const serializeDom = useCallback(() => serializeEditorDom(editorRef.current), [])
 
     const emitSnapshot = useCallback(() => {
       const snap = serializeDom()
@@ -213,49 +122,8 @@ export const InlineTokenComposer = forwardRef<InlineTokenComposerHandle, InlineT
     }, [])
 
     const findActiveTriggerRange = useCallback(
-      (trigger: "/" | "@" | "#"): { node: Text; start: number; end: number } | null => {
-        const editor = editorRef.current
-        if (!editor) return null
-        const sel = window.getSelection()
-        const range =
-          sel && sel.rangeCount > 0 && editor.contains(sel.getRangeAt(0).startContainer)
-            ? sel.getRangeAt(0)
-            : lastRangeRef.current
-
-        const matchInText = (text: string): { start: number; end: number } | null => {
-          if (trigger === "#") {
-            const hm = matchHashKnowledgeTrigger(text)
-            return hm ? { start: hm.start, end: hm.end } : null
-          }
-          const pattern =
-            trigger === "/" ? /(?:^|[\s\u00A0])(\/[^\s\u00A0/]*)$/ : /(?:^|[\s\u00A0])(@[^\s\u00A0@]*)$/
-          const m = pattern.exec(text)
-          if (!m) return null
-          return { start: m.index + m[0].length - m[1].length, end: text.length }
-        }
-
-        if (range && range.startContainer.nodeType === Node.TEXT_NODE && editor.contains(range.startContainer)) {
-          const textNode = range.startContainer as Text
-          const before = (textNode.textContent || "").slice(0, range.startOffset)
-          const hit = matchInText(before)
-          if (hit) {
-            return { node: textNode, start: hit.start, end: range.startOffset }
-          }
-        }
-        // Fallback: check last text node inside editor
-        for (let i = editor.childNodes.length - 1; i >= 0; i--) {
-          const child = editor.childNodes[i]
-          if (child.nodeType === Node.TEXT_NODE) {
-            const textNode = child as Text
-            const content = textNode.textContent || ""
-            const hit = matchInText(content)
-            if (hit) {
-              return { node: textNode, start: hit.start, end: content.length }
-            }
-          }
-        }
-        return null
-      },
+      (trigger: "/" | "@" | "#") =>
+        findTriggerRangeInEditor(editorRef.current, lastRangeRef.current, trigger),
       [],
     )
 
@@ -307,7 +175,6 @@ export const InlineTokenComposer = forwardRef<InlineTokenComposerHandle, InlineT
           const editor = editorRef.current
           if (!editor) return
 
-          // Deduplicate non-quote tokens by canonical value
           if (token.kind !== "quote") {
             const existing = editor.querySelector(
               `[data-inline-token="1"][data-token-value="${CSS.escape(token.value)}"]`,
@@ -315,9 +182,7 @@ export const InlineTokenComposer = forwardRef<InlineTokenComposerHandle, InlineT
             if (existing) {
               if (replaceTrigger) {
                 const hit = findActiveTriggerRange(replaceTrigger)
-                if (hit) {
-                  hit.node.deleteData(hit.start, hit.end - hit.start)
-                }
+                if (hit) hit.node.deleteData(hit.start, hit.end - hit.start)
               }
               placeCaretAtEnd()
               emitSnapshot()
@@ -325,7 +190,7 @@ export const InlineTokenComposer = forwardRef<InlineTokenComposerHandle, InlineT
             }
           }
 
-          const tokenEl = buildInlineTokenElement(token)
+          const tokenEl = buildInlineTokenElement(token, t("common.remove"))
           const trailingSpace = document.createTextNode("\u00A0")
 
           if (replaceTrigger) {
@@ -369,7 +234,6 @@ export const InlineTokenComposer = forwardRef<InlineTokenComposerHandle, InlineT
           if (!editor) return
           const singleLine = quote.text.replace(/\s+/g, " ").trim()
           if (!singleLine) return
-          // Avoid duplicate identical quotes
           const existingQuotes = editor.querySelectorAll('[data-inline-token="1"][data-token-kind="quote"]')
           for (let i = 0; i < existingQuotes.length; i++) {
             const el = existingQuotes[i] as HTMLElement
@@ -379,16 +243,18 @@ export const InlineTokenComposer = forwardRef<InlineTokenComposerHandle, InlineT
             }
           }
           const preview = singleLine.length > 26 ? `${singleLine.slice(0, 26)} ...` : singleLine
-          const tokenEl = buildInlineTokenElement({
-            id: quote.id,
-            kind: "quote",
-            label: preview,
-            value: quote.text,
-            desc: quote.text,
-          })
+          const tokenEl = buildInlineTokenElement(
+            {
+              id: quote.id,
+              kind: "quote",
+              label: preview,
+              value: quote.text,
+              desc: quote.text,
+            },
+            t("common.remove"),
+          )
           const trailingSpace = document.createTextNode("\u00A0")
 
-          // Place inline quote at the beginning (right after any existing quote pills) so user types right next to it
           let insertAfter: Node | null = null
           for (let i = 0; i < editor.childNodes.length; i++) {
             const child = editor.childNodes[i]
@@ -427,10 +293,9 @@ export const InlineTokenComposer = forwardRef<InlineTokenComposerHandle, InlineT
         isCaretOnFirstLine: () => isEditorCaretOnFirstLine(editorRef.current),
         isCaretOnLastLine: () => isEditorCaretOnLastLine(editorRef.current),
       }),
-      [emitSnapshot, findActiveTriggerRange, placeCaretAfterNode, placeCaretAtEnd, serializeDom],
+      [emitSnapshot, findActiveTriggerRange, placeCaretAfterNode, placeCaretAtEnd, serializeDom, t],
     )
 
-    // Clean up stray empty <br> when editor becomes empty so placeholder stays crisp
     useEffect(() => {
       const editor = editorRef.current
       if (!editor) return
@@ -440,15 +305,21 @@ export const InlineTokenComposer = forwardRef<InlineTokenComposerHandle, InlineT
     }, [isEmpty])
 
     const handleInternalKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
-      if (imeGuard.isComposing && e.nativeEvent?.isComposing === false && e.keyCode !== 229 && e.nativeEvent?.keyCode !== 229 && e.key !== "Process") {
-        imeGuard.reset(); setIsComposing(false)
+      if (
+        imeGuard.isComposing &&
+        e.nativeEvent?.isComposing === false &&
+        e.keyCode !== 229 &&
+        e.nativeEvent?.keyCode !== 229 &&
+        e.key !== "Process"
+      ) {
+        imeGuard.reset()
+        setIsComposing(false)
       }
       if (imeGuard.shouldIgnoreKeyDown(e)) {
         if (!imeGuard.isComposing && isEnterKeyboardEvent(e)) e.preventDefault()
         return
       }
 
-      // Atomic Backspace deletion of inline pill directly before caret (even across a single trailing space)
       if (e.key === "Backspace" && !e.metaKey && !e.ctrlKey && !e.altKey) {
         const editor = editorRef.current
         const sel = window.getSelection()
@@ -472,7 +343,6 @@ export const InlineTokenComposer = forwardRef<InlineTokenComposerHandle, InlineT
             } else if (startOffset === 1 && /^[\s\u00A0]$/.test(text.slice(0, 1))) {
               const prev = startContainer.previousSibling
               if (prev?.nodeType === Node.ELEMENT_NODE && (prev as HTMLElement).dataset.inlineToken === "1") {
-                // Delete the trailing space AND the pill cleanly in one Backspace
                 e.preventDefault()
                 ;(startContainer as Text).deleteData(0, 1)
                 prev.parentNode?.removeChild(prev)
@@ -499,7 +369,6 @@ export const InlineTokenComposer = forwardRef<InlineTokenComposerHandle, InlineT
     const handleInternalPaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
       onPaste?.(e)
       if (e.defaultPrevented) return
-      // Insert plain text only so rich HTML formatting never pollutes the composer
       const text = e.clipboardData?.getData("text/plain")
       if (text !== undefined && text !== null) {
         e.preventDefault()
@@ -580,18 +449,17 @@ export const InlineTokenComposer = forwardRef<InlineTokenComposerHandle, InlineT
             data-quote-hover-card="1"
             style={{ left: hoveredQuote.left }}
             onMouseLeave={() => setHoveredQuote(null)}
-            className="absolute bottom-full z-[115] mb-2 w-[360px] max-w-[min(420px,calc(100vw-48px))] rounded-2xl border border-zinc-200/90 bg-white/98 p-3.5 text-[12.5px] leading-relaxed text-zinc-700 shadow-[0_14px_38px_rgba(15,23,42,0.14)] backdrop-blur-md ai4j-popover-anim dark:border-zinc-700/90 dark:bg-[#18181C]/98 dark:text-zinc-200 dark:shadow-[0_14px_38px_rgba(0,0,0,0.5)]"
+            className="absolute bottom-full z-[115] mb-2 w-[360px] max-w-[min(420px,calc(100vw-48px))] rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-overlay)] p-3.5 text-[12.5px] leading-relaxed text-[var(--ai4j-text-secondary)] shadow-[var(--ai4j-shadow-md)] backdrop-blur-md ai4j-popover-anim"
           >
             <div className="max-h-[200px] overflow-y-auto whitespace-pre-wrap break-words">
               {hoveredQuote.text}
             </div>
             {onSendQuoteToSideQuestion && (
-              <div className="mt-2 flex justify-end border-t border-zinc-100 pt-2 dark:border-zinc-800">
+              <div className="mt-2 flex justify-end border-t border-[var(--ai4j-border-subtle)] pt-2">
                 <button
                   type="button"
                   onClick={() => {
                     const q = { id: hoveredQuote.id, text: hoveredQuote.text }
-                    // Remove quote pill from editor
                     const el = editorRef.current?.querySelector(
                       `[data-inline-token="1"][data-token-id="${CSS.escape(hoveredQuote.id)}"]`,
                     )
@@ -600,9 +468,9 @@ export const InlineTokenComposer = forwardRef<InlineTokenComposerHandle, InlineT
                     emitSnapshot()
                     onSendQuoteToSideQuestion(q)
                   }}
-                  className="rounded-md px-2 py-1 text-[11px] font-medium text-blue-600 transition-colors hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-500/15 cursor-pointer"
+                  className="rounded-md px-2 py-1 text-[11px] font-medium text-[var(--ai4j-accent)] transition-colors hover:bg-[var(--ai4j-accent-soft)] cursor-pointer"
                 >
-                  转到侧边追问
+                  {t("composer.quoteSendToSide")}
                 </button>
               </div>
             )}
@@ -613,7 +481,7 @@ export const InlineTokenComposer = forwardRef<InlineTokenComposerHandle, InlineT
         {isEmpty && !isComposing && (
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute top-0 left-0 right-0 select-none truncate text-[14.5px] leading-relaxed text-zinc-400 dark:text-zinc-500"
+            className="pointer-events-none absolute top-0 left-0 right-0 select-none truncate text-[14.5px] leading-relaxed text-[var(--ai4j-text-dim)]"
           >
             {placeholder}
           </div>
@@ -658,7 +526,7 @@ export const InlineTokenComposer = forwardRef<InlineTokenComposerHandle, InlineT
           onPaste={handleInternalPaste}
           onClick={handleClick}
           className={cn(
-            "w-full min-w-0 overflow-y-auto bg-transparent text-[14.5px] leading-relaxed text-zinc-900 outline-none whitespace-pre-wrap break-words [overflow-wrap:anywhere] dark:text-zinc-100",
+            "w-full min-w-0 overflow-y-auto bg-transparent text-[14.5px] leading-relaxed text-[var(--ai4j-text-primary)] outline-none whitespace-pre-wrap break-words [overflow-wrap:anywhere]",
             minRows >= 2 ? "min-h-[52px]" : "min-h-[26px]",
             "max-h-[200px]",
             className,

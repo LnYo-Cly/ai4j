@@ -20,6 +20,7 @@ import { GitWorktreePopover } from "@/components/workbench/GitWorktreePopover"
 import {
   isNoProjectWorkspace,
   NO_PROJECT_WORKSPACE_ID,
+  resolveDisplayWorkspaceName,
   sanitizeSessionTitle,
 } from "@/lib/sessionTitle"
 import { DesktopDaemonClient } from "@/api/client"
@@ -36,7 +37,6 @@ import {
 } from "@/components/ai/ComposerParts"
 import { splitContextInjections, type ChatProcessMode } from "@/components/ai/AgentBlocks"
 import { type MinimapCompactBoundary, type MinimapTurnPair } from "@/components/ai/ConversationMinimap"
-import { TelemetryPopovers } from "@/components/ai/TelemetryPopovers"
 import { ImageLightboxModal } from "@/components/ai/DeliverableCard"
 import { GitHubPreviewProvider } from "@/components/ai/GitHubRefCard"
 import { extractSelectedTextInContainer } from "@/components/ai/SelectionQuoteToolbar"
@@ -65,9 +65,9 @@ import { EmptyLandingHero } from "@/components/workbench/EmptyLandingHero"
 import { FloatingTaskGoalTray } from "@/components/workbench/FloatingTaskGoalTray"
 import { WorkbenchHeader } from "@/components/workbench/WorkbenchHeader"
 import {
-  BUILTIN_SLASH_CMDS,
   BrandMark,
   ContextRing,
+  getBuiltinSlashCmds,
   modeDisplay,
 } from "@/components/workbench/studioMeta"
 import { DEMO_TRAJECTORY, EMPTY_STATS } from "@/lib/demoData"
@@ -305,7 +305,8 @@ export default function App() {
   const sessionDataEpochRef = useRef<number>(0)
   const liveStatusSeqRef = useRef<number>(0)
   const [activeWorkspacePath, setActiveWorkspacePath] = useState<string | null>(() => client.getWorkspace())
-  const [workspaceName, setWorkspaceName] = useState("默认工作区")
+  const [rawWorkspaceName, setWorkspaceName] = useState("")
+  const workspaceName = resolveDisplayWorkspaceName(rawWorkspaceName, t("appWave3.defaultWorkspace"))
   const [activeWorkspaceAdditionalFolders, setActiveWorkspaceAdditionalFolders] = useState<WorkspaceFolderItem[]>([])
   const [editingWorkspace, setEditingWorkspace] = useState<SessionSnapshot | null>(null)
   const [workspaces, setWorkspaces] = useState<SessionSnapshot[]>([])
@@ -692,18 +693,18 @@ export default function App() {
           void Notification.requestPermission()
             .then((perm) => {
               if (perm === "granted") {
-                showToast("已开启桌面系统通知")
+                showToast(t("appWave3.notifEnabled"))
               } else if (perm === "denied") {
-                showToast("系统通知权限被拒绝，请在浏览器或系统设置中允许")
+                showToast(t("appWave3.notifDenied"))
               }
             })
             .catch(() => {})
         } else if (Notification.permission === "denied") {
-          showToast("系统通知权限被禁用，请在浏览器或系统设置中开启")
+          showToast(t("appWave3.notifBlocked"))
         }
       }
     },
-    [showToast],
+    [showToast, t],
   )
 
   const handleOpenInApp = useCallback(
@@ -712,20 +713,20 @@ export default function App() {
         idea: "IntelliJ IDEA",
         vscode: "VS Code",
         cursor: "Cursor",
-        explorer: "系统文件夹",
+        explorer: "Explorer",
       }
       if (!connected) {
-        showToast("当前未连接 Daemon，无法调用外部应用打开")
+        showToast(t("appWave3.daemonDisconnectedExternal"))
         return
       }
       const res = await client.openInApp(filePath, app, line)
       if (res.opened) {
-        showToast(`已在 ${appLabels[app]} 中打开 ${filePath}`)
+        showToast(t("appWave3.openedInApp", { app: appLabels[app], path: filePath }))
       } else {
-        showToast(res.error || `无法在 ${appLabels[app]} 中打开 ${filePath}`)
+        showToast(res.error || t("appWave3.openInAppFailed", { app: appLabels[app], path: filePath }))
       }
     },
-    [client, connected, showToast],
+    [client, connected, showToast, t],
   )
 
   const skillsByName = useMemo(() => {
@@ -864,10 +865,10 @@ export default function App() {
           lastEscAtRef.current = 0
           flushAllStreamingToTurns()
           void client.abort()
-          showToast("已中止当前生成 (Esc Esc)")
+          showToast(t("appWave3.abortedGen"))
         } else {
           lastEscAtRef.current = now
-          showToast("再按一次 Esc 停止生成")
+          showToast(t("appWave3.pressEscAgain"))
         }
       }
     }
@@ -900,20 +901,20 @@ export default function App() {
     (pluginId: string) => {
       slotRegistry.disposeOwner(`plugin:${pluginId}`)
       if (!connected) {
-        showToast(`已停用插件插槽 ${pluginId}`)
+        showToast(t("appWave3.pluginSlotDisabled", { id: pluginId }))
         return
       }
       void client
         .togglePlugin(pluginId, false)
         .then((payload) => {
           applyPlugins(payload)
-          showToast(`已停用插件 ${pluginId}`)
+          showToast(t("appWave3.pluginDisabled", { id: pluginId }))
         })
         .catch(() => {
-          showToast(`已隔离插件插槽 ${pluginId}`)
+          showToast(t("appWave3.pluginSlotIsolated", { id: pluginId }))
         })
     },
-    [applyPlugins, client, connected, showToast, slotRegistry],
+    [applyPlugins, client, connected, showToast, slotRegistry, t],
   )
 
   const applySnapshot = useCallback((snap: SessionSnapshot, options?: { syncBusy?: boolean }) => {
@@ -1476,8 +1477,8 @@ export default function App() {
                 : t,
             ),
           )
-          showToast(`执行失败：${msg}`)
-          sendDesktopNotification("AI4J Studio · 执行出错", msg)
+          showToast(t("appWave3.execFailed", { msg }))
+          sendDesktopNotification(t("appWave3.notifErrorTitle"), msg)
           break
         }
         case "approval.requested": {
@@ -1501,7 +1502,10 @@ export default function App() {
           setQuestions((prev) =>
             prev.some((q) => q.questionId === item.questionId) ? prev : [...prev, item],
           )
-          sendDesktopNotification("AI4J Studio · 等待您的回答", item.question || "助手发起了澄清提问")
+          sendDesktopNotification(
+            t("appWave3.notifAskTitle"),
+            item.question || t("appWave3.notifAskFallback"),
+          )
           break
         }
         case "question.resolved": {
@@ -1557,7 +1561,11 @@ export default function App() {
           setSelectedDeliverable(item)
           setRightDockTab("deliverables")
           setRightDockOpen(true)
-          showToast(item.kind === "plan" ? `计划已就绪：${item.title}` : `交付物已就绪：${item.title}`)
+          showToast(
+            item.kind === "plan"
+              ? t("appWave3.planReady", { title: item.title })
+              : t("appWave3.deliverableReady", { title: item.title }),
+          )
           break
         }
         case "turn.media": {
@@ -1636,7 +1644,7 @@ export default function App() {
           } else if (drained.size > 0) {
             setTurns((prev) => applyDrainedOverlaysToTurns(prev, drained))
           }
-          showToast("已注入中途插话")
+          showToast(t("appWave3.steerInjected"))
           break
         }
       }
@@ -1828,7 +1836,7 @@ export default function App() {
           setConnected(true)
           setConnectError(null)
           setDaemonReconnect(null)
-          showToast("已自动重连 Daemon 并同步状态")
+          showToast(t("appWave3.reconnectedDaemon"))
           const statusSeqAtReconnect = liveStatusSeqRef.current
           void Promise.all([
             client.getSession().catch(() => null),
@@ -1952,7 +1960,7 @@ export default function App() {
       const res = await client.manageActiveGoal({ operation: "set", title })
       setActiveGoal(res.goal)
       setGoalEditing(false)
-      showToast("已更新进行中的目标")
+      showToast(t("appWave3.goalUpdated"))
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err))
     }
@@ -1975,7 +1983,7 @@ export default function App() {
       await client.manageActiveGoal({ operation: "clear" })
       setActiveGoal(null)
       setGoalEditing(false)
-      showToast("已清除当前目标")
+      showToast(t("appWave3.goalCleared"))
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err))
     }
@@ -1998,7 +2006,7 @@ export default function App() {
   const filteredSlashCmds = useMemo(() => {
     if (slashQuery === null) return []
     const q = slashQuery.slice(1).trim()
-    const builtinAndPlugin = [...BUILTIN_SLASH_CMDS, ...pluginCommands].filter(
+    const builtinAndPlugin = [...getBuiltinSlashCmds(t), ...pluginCommands].filter(
       (c) =>
         !q ||
         c.cmd.toLowerCase().includes(slashQuery) ||
@@ -2032,7 +2040,7 @@ export default function App() {
       }))
 
     return [...builtinAndPlugin, ...skillItems, ...mcpItems]
-  }, [mcpGateway?.servers, pluginCommands, skills, slashQuery])
+  }, [mcpGateway?.servers, pluginCommands, skills, slashQuery, t])
 
   const atToken = useMemo(() => {
     if (slashQuery !== null) return null
@@ -2097,12 +2105,12 @@ export default function App() {
   const handleCompact = useCallback(
     async (focus?: string) => {
       if (!connected) {
-        showToast("当前未连接 Daemon，无法压缩上下文")
+        showToast(t("appWave3.compactDisconnected"))
         return
       }
       if (compacting) return
       if (busy) {
-        showToast("当前回合正在执行中，请等待完成或中止后再压缩上下文")
+        showToast(t("appWave3.compactBusy"))
         return
       }
       setNavPage("workbench")
@@ -2162,7 +2170,7 @@ export default function App() {
 
   const handleRefreshModelMeta = useCallback(async () => {
     if (!connected) {
-      showToast("当前未连接 Daemon，无法同步模型元数据")
+      showToast(t("appWave3.syncMetaDisconnected"))
       return
     }
     setRefreshingModelMeta(true)
@@ -2191,14 +2199,14 @@ export default function App() {
       const levels = matched?.reasoningLevels?.filter((l) => l && l.toLowerCase() !== "off" && l.toLowerCase() !== "none") ?? []
       const parts: string[] = []
       if (win) parts.push(win)
-      if (levels.length > 0) parts.push(`支持 ${levels.join("/")}`)
-      showToast(parts.length > 0 ? `已同步模型元数据：${parts.join(" · ")}` : `已同步模型元数据：${model}`)
+      if (levels.length > 0) parts.push(levels.join("/"))
+      showToast(t("appWave3.syncMetaOk", { detail: parts.length > 0 ? parts.join(" · ") : model }))
     } catch (err) {
-      showToast(`同步模型元数据失败：${err instanceof Error ? err.message : String(err)}`)
+      showToast(t("appWave3.syncMetaFailed", { msg: err instanceof Error ? err.message : String(err) }))
     } finally {
       setRefreshingModelMeta(false)
     }
-  }, [applySnapshot, client, config?.baseUrl, config?.provider, connected, model, showToast, stats.contextLimit])
+  }, [applySnapshot, client, config?.baseUrl, config?.provider, connected, model, showToast, stats.contextLimit, t])
 
   const handleUpdateAutoCompact = useCallback(
     async (enabled: boolean, thresholdPercent: number) => {
@@ -2211,12 +2219,12 @@ export default function App() {
           autoCompactPercent: thresholdPercent,
         })
         setSettings(updated)
-        showToast(enabled ? `自动压缩已设为 ${thresholdPercent}%` : "已关闭自动压缩")
+        showToast(enabled ? t("appWave3.autoCompactSet", { pct: thresholdPercent }) : t("appWave3.autoCompactDisabled"))
       } catch (err) {
         showToast(err instanceof Error ? err.message : String(err))
       }
     },
-    [client, connected, showToast],
+    [client, connected, showToast, t],
   )
 
   const { minimapTurnPairs, minimapCompactBoundaries } = useMemo<{
@@ -2394,7 +2402,7 @@ export default function App() {
 
   const exportConversationMarkdown = useCallback(async () => {
     if (turns.length === 0) {
-      showToast("当前对话为空，暂无可导出内容")
+      showToast(t("appWave3.exportEmpty"))
       return
     }
     const now = new Date()
@@ -2415,7 +2423,7 @@ export default function App() {
       a.click()
       a.remove()
       URL.revokeObjectURL(url)
-      showToast(`已导出 ${filename}`)
+      showToast(t("appWave3.exportedFile", { file: filename }))
     }
 
     if (connected) {
@@ -2569,7 +2577,7 @@ export default function App() {
           delete next[key]
         } else {
           next[key] = nextVal
-          showToast(nextVal === "up" ? "已记录有帮助反馈" : "已记录待改进反馈")
+          showToast(nextVal === "up" ? t("appWave3.feedbackUp") : t("appWave3.feedbackDown"))
         }
         try {
           localStorage.setItem("ai4j-desktop-turn-feedback", JSON.stringify(next))
@@ -2587,7 +2595,7 @@ export default function App() {
     const lower = trimmed.toLowerCase()
     if (lower === "/new" || lower === "/clear") {
       await handleNewSession()
-      showToast("已开启新会话")
+      showToast(t("appWave3.newSessionStarted"))
       return true
     }
     if (lower === "/undo") {
@@ -2667,12 +2675,12 @@ export default function App() {
     const target = enabled !== undefined ? enabled : !planMode
     setPlanMode(target)
     if (!connected) {
-      showToast(target ? "已开启计划模式（只读规划）" : "已退出计划模式")
+      showToast(target ? t("appWave3.planModeOn") : t("appWave3.planModeOff"))
       return
     }
     try {
       applySnapshot(await client.setPlanMode(target), { syncBusy: false })
-      showToast(target ? "已开启计划模式（只读规划，KV 缓存保持稳定）" : "已退出计划模式")
+      showToast(target ? t("appWave3.planModeOnCached") : t("appWave3.planModeOff"))
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err))
     }
@@ -2680,18 +2688,14 @@ export default function App() {
 
   const handleApprovalModeChange = async (next: ApprovalMode) => {
     setApprovalMode(next)
-    const labelMap: Record<ApprovalMode, string> = {
-      manual: "仅可查看（所有写入与命令均需确认）",
-      safe: "工作区内修改（工作区读写放行，高危操作需确认）",
-      auto: "完全权限（自动执行工具与终端命令）",
-    }
+    const permLabel = t(`permissions.${next}.label`)
     if (!connected) {
-      showToast(`已切换权限模式：${labelMap[next]}`)
+      showToast(t("appWave3.permissionSwitched", { label: permLabel }))
       return
     }
     try {
       applySnapshot(await client.setApprovalMode(next), { syncBusy: false })
-      showToast(`已切换权限模式：${labelMap[next]}`)
+      showToast(t("appWave3.permissionSwitched", { label: permLabel }))
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err))
     }
@@ -2803,7 +2807,7 @@ export default function App() {
       const cur = composerRef.current?.getSnapshot().inlineText ?? input
       const nextVal = cur.trim() ? `${cur.trim()}\n\n${cleaned}` : cleaned
       setComposerText(nextVal, "end")
-      showToast("已带入主对话输入框")
+      showToast(t("appWave3.sentToMainComposer"))
     },
     [input, setComposerText, showToast],
   )
@@ -2831,9 +2835,9 @@ export default function App() {
           const dlUrl = client.resolveRawFileUrl(targetDeliverable.path, true)
           const outcome = await downloadFileUrl(dlUrl, targetDeliverable.path || targetDeliverable.title)
           if (outcome === "saved") {
-            showToast(`已保存：${targetDeliverable.title}`)
+            showToast(t("appWave3.savedDeliverable", { title: targetDeliverable.title }))
           } else if (outcome === "failed") {
-            showToast(`无法下载：${targetDeliverable.title}`)
+            showToast(t("appWave3.downloadDeliverableFailed", { title: targetDeliverable.title }))
           }
         }
         return
@@ -3081,7 +3085,7 @@ export default function App() {
         setActiveSessionId(null)
         resetPromptHistory(promptHistoryStateRef.current)
       }
-      showToast("会话已删除")
+      showToast(t("appWave3.sessionDeleted"))
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err))
     }
@@ -3128,7 +3132,7 @@ export default function App() {
     if (!connected) return
     try {
       applySnapshot(await client.setReasoning(normalized), { syncBusy: false })
-      showToast(normalized === "off" ? "已关闭推理思考" : `思考等级已设为 ${normalized}`)
+      showToast(normalized === "off" ? t("appWave3.reasoningOff") : t("appWave3.reasoningSet", { level: normalized }))
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err))
     }
@@ -3212,7 +3216,7 @@ export default function App() {
       try {
         await client.sendPrompt(text, attList, "queue")
         setQueuedTrayExpanded(true)
-        showToast("已加入待发送队列，当前任务完成后自动发送")
+        showToast(t("appWave3.queuedMessage"))
       } catch (err) {
         showToast(err instanceof Error ? err.message : String(err))
       }
@@ -3411,7 +3415,7 @@ export default function App() {
     setActiveNodeId(node.id)
     resetWorkspaceScopedState(client.getWorkspace())
     await connectDaemon()
-    showToast(`控制目标已切换至 ${node.name}`)
+    showToast(t("appWave3.targetSwitched", { name: node.name }))
   }
 
   const refreshHarnessOverview = async () => {
@@ -3590,7 +3594,7 @@ export default function App() {
     try {
       const res = await client.undoSession()
       if (res.session) applySnapshot(res.session)
-      showToast(res.message || (res.undone ? "已撤销上一轮修改" : "没有可撤销的检查点"))
+      showToast(res.message || (res.undone ? t("appWave3.undoDone") : t("appWave3.undoNone")))
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err))
     }
@@ -3600,7 +3604,7 @@ export default function App() {
     const target = rewindDialogTarget
     if (!target) return
     if (!connected) {
-      showToast("当前未连接 AI4J Daemon，无法执行撤回")
+      showToast(t("appWave3.rewindDisconnected"))
       setRewindDialogTarget(null)
       return
     }
@@ -3697,7 +3701,7 @@ export default function App() {
     const target = forkDialogTarget
     if (!target) return
     if (!connected) {
-      showToast("当前未连接 AI4J Daemon，无法创建分叉会话")
+      showToast(t("appWave3.forkDisconnected"))
       setForkDialogTarget(null)
       return
     }
@@ -3922,7 +3926,7 @@ export default function App() {
           setQueuedPrompts(res.queuedPrompts)
         }
         appendOptimisticSteer()
-        showToast("已立即插话并注入当前回合")
+        showToast(t("appWave3.steerInjectedNow"))
       } catch {
         // Fallback for older daemon without /session/queue/steer
         try {
@@ -3932,7 +3936,7 @@ export default function App() {
           for (const rem of remaining) {
             void client.sendPrompt(rem.input, undefined, "queue").catch(() => {})
           }
-          showToast("已立即插话并注入当前回合")
+          showToast(t("appWave3.steerInjectedNow"))
         } catch (err) {
           showToast(err instanceof Error ? err.message : String(err))
         }
@@ -4426,7 +4430,7 @@ export default function App() {
               if (matched) {
                 setActiveModelMeta(matched)
               }
-              showToast(`已切换模型至 ${inp.model}`)
+              showToast(t("appWave3.modelSwitched", { model: inp.model }))
             }}
             onOpenModelsPage={() => setNavPage("models")}
           />
@@ -4543,7 +4547,7 @@ export default function App() {
         try {
           const list = await client.removeWorkspace(wsPath)
           setWorkspaces(list)
-          showToast("已移除工作区")
+          showToast(t("appWave3.workspaceRemoved"))
         } catch (err) {
           showToast(err instanceof Error ? err.message : String(err))
         }
@@ -4556,7 +4560,7 @@ export default function App() {
         try {
           const list = await client.renameSession(sid, title)
           setSessions(list)
-          showToast("已重命名会话")
+          showToast(t("appWave3.sessionRenamed"))
         } catch (err) {
           showToast(err instanceof Error ? err.message : String(err))
         }
@@ -4565,7 +4569,7 @@ export default function App() {
         try {
           const list = await client.pinSession(sid, pinned)
           setSessions(list)
-          showToast(pinned ? "已置顶会话" : "已取消置顶")
+          showToast(pinned ? t("appWave3.sessionPinned") : t("appWave3.sessionUnpinned"))
         } catch (err) {
           showToast(err instanceof Error ? err.message : String(err))
         }
@@ -4574,7 +4578,7 @@ export default function App() {
         try {
           const list = await client.archiveSession(sid, archived)
           setSessions(list)
-          showToast(archived ? "已归档会话" : "已取消归档")
+          showToast(archived ? t("appWave3.sessionArchived") : t("appWave3.sessionUnarchived"))
         } catch (err) {
           showToast(err instanceof Error ? err.message : String(err))
         }
@@ -4582,7 +4586,7 @@ export default function App() {
       onAutoTitleSession={async (sid) => {
         try {
           await client.autoTitleSession(sid)
-          showToast("正在由模型自动生成标题...")
+          showToast(t("appWave3.generatingTitle"))
         } catch (err) {
           showToast(err instanceof Error ? err.message : String(err))
         }
@@ -4590,7 +4594,7 @@ export default function App() {
       onDeleteSession={(sid) => handleDeleteSession(sid)}
       onCopySessionId={(sid) => {
         void navigator.clipboard?.writeText(sid)
-        showToast(`已复制 Session ID: ${sid.slice(0, 12)}…`)
+        showToast(t("appWave3.copiedSessionId", { id: sid.slice(0, 12) }))
       }}
     />
   )
@@ -4808,7 +4812,7 @@ export default function App() {
                   applySnapshot(res.session, { syncBusy: false })
                   const matched = findModelDescriptor(modelCatalog, inp.model)
                   if (matched) setActiveModelMeta(matched)
-                  showToast(`已切换模型至 ${inp.model}`)
+                  showToast(t("appWave3.modelSwitched", { model: inp.model }))
                 }}
                 ragModelsSection={
                   <RagModelsSection
@@ -4950,13 +4954,13 @@ export default function App() {
               })
               setRegistrySources(res.sources)
               setRegistryCatalog(res.catalog)
-              showToast(`已添加插件源 ${name || url}`)
+              showToast(t("appWave3.pluginSourceAdded", { name: name || url }))
             }}
             onRemoveRegistry={async (id) => {
               const res = await client.mutatePluginRegistries({ action: "remove", id })
               setRegistrySources(res.sources)
               setRegistryCatalog(res.catalog)
-              showToast(`已移除插件源 ${id}`)
+              showToast(t("appWave3.pluginSourceRemoved", { id }))
             }}
             onRefreshRegistries={async (id) => {
               const res = await client.mutatePluginRegistries({
@@ -4965,11 +4969,11 @@ export default function App() {
               })
               setRegistrySources(res.sources)
               setRegistryCatalog(res.catalog)
-              showToast("插件源目录已刷新")
+              showToast(t("appWave3.pluginCatalogRefreshed"))
             }}
             onToggle={async (id, en) => {
               applyPlugins(await client.togglePlugin(id, en))
-              showToast(en ? `已启用插件 ${id}` : `已停用插件 ${id}`)
+              showToast(en ? t("appWave3.pluginEnabled", { id }) : t("appWave3.pluginDisabled", { id }))
             }}
             onInstall={async (src) => {
               applyPlugins(await client.installPlugin(src))
@@ -4978,15 +4982,15 @@ export default function App() {
                 setRegistrySources(refreshedReg.sources)
                 setRegistryCatalog(refreshedReg.catalog)
               }
-              showToast(`已安装插件 ${src}`)
+              showToast(t("appWave3.pluginInstalled", { src }))
             }}
             onUpdate={async (id) => {
               applyPlugins(await client.updatePlugin(id))
-              showToast(`已更新插件 ${id}`)
+              showToast(t("appWave3.pluginUpdated", { id }))
             }}
             onRemove={async (id) => {
               applyPlugins(await client.removePlugin(id))
-              showToast(`已卸载插件 ${id}`)
+              showToast(t("appWave3.pluginUninstalled", { id }))
             }}
             onReload={async () => {
               applyPlugins(await client.reloadPlugins())
@@ -5001,32 +5005,32 @@ export default function App() {
                 setRegistrySources(refreshedReg.sources)
                 setRegistryCatalog(refreshedReg.catalog)
               }
-              showToast("全局插件与 MCP 状态已刷新")
+              showToast(t("appWave3.mcpStatusRefreshed"))
             }}
             onToggleMcp={async (server, en) => {
               const snap = await client.toggleMcpServer(server, en)
               setMcpGateway(snap)
-              showToast(en ? `已启用 ${server}` : `已停用 ${server}`)
+              showToast(en ? t("appWave3.mcpEnabled", { server }) : t("appWave3.mcpDisabled", { server }))
             }}
             onResetMcpGateway={async () => {
               const snap = await client.resetMcpGateway()
               setMcpGateway(snap)
-              showToast("已重新连接 MCP 服务")
+              showToast(t("appWave3.mcpReconnected"))
             }}
             onChangeMcpMode={async (nextMode) => {
               const snap = await client.setMcpToolMode(nextMode)
               setMcpGateway(snap)
-              showToast(nextMode === "gateway" ? "已切换为网关按需模式" : "已切换为全量直连模式")
+              showToast(nextMode === "gateway" ? t("appWave3.mcpGatewayOn") : t("appWave3.mcpGatewayOff"))
             }}
             onSaveMcpServer={async (payload) => {
               const snap = await client.saveMcpServer(payload)
               setMcpGateway(snap)
-              showToast(payload.json ? "已导入 MCP 服务器配置" : `已保存 MCP: ${payload.name}`)
+              showToast(payload.json ? t("appWave3.mcpImported") : t("appWave3.mcpSaved", { name: payload.name }))
             }}
             onDeleteMcpServer={async (server) => {
               const snap = await client.deleteMcpServer(server)
               setMcpGateway(snap)
-              showToast(`已删除 MCP: ${server}`)
+              showToast(t("appWave3.mcpDeleted", { server }))
             }}
             onRefreshMcpGateway={async () => {
               const snap = await client.getMcpGateway().catch(() => null)
@@ -5372,7 +5376,7 @@ export default function App() {
             onOpenInApp={(p, app, line) => void handleOpenInApp(p, app, line)}
             onKillJob={(jobId) =>
               void client.killJob(jobId).then(() => {
-                showToast(`已终止后台任务 ${jobId}`)
+                showToast(t("appWave3.jobTerminated", { id: jobId }))
                 void client.listJobs().then(setJobs)
               })
             }
@@ -5429,7 +5433,7 @@ export default function App() {
           void client.saveProvider({ provider: config?.provider ?? "openai", protocol, model: m, ...(reasoningEffort && reasoningEffort !== "default" ? { reasoningEffort } : {}) }).then((res) => {
             setConfig(res.config)
             applySnapshot(res.session, { syncBusy: false })
-            showToast(`已切换模型至 ${m}`)
+            showToast(t("appWave3.modelSwitched", { model: m }))
           })
         }}
         onNewSession={() => void handleNewSession()}
@@ -5533,7 +5537,7 @@ export default function App() {
             onClose={() => setCreateWorkspaceOpen(false)}
             onCreated={(createdPath, allWorkspaces) => {
               setWorkspaces(allWorkspaces)
-              showToast("工作区已创建并切换")
+              showToast(t("appWave3.workspaceCreated"))
               if (createdPath) {
                 void handleSwitchWorkspace(createdPath)
               }
@@ -5566,7 +5570,7 @@ export default function App() {
             onRemoveWorkspace={async (wsPath) => {
               const list = await client.removeWorkspace(wsPath)
               setWorkspaces(list)
-              showToast("已移除工作区")
+              showToast(t("appWave3.workspaceRemoved"))
               const currentKey = (activeWorkspacePath || "").replace(/\\/g, "/").toLowerCase()
               if (currentKey === wsPath.replace(/\\/g, "/").toLowerCase() && list.length > 0 && list[0].workspace) {
                 void handleSwitchWorkspace(list[0].workspace)

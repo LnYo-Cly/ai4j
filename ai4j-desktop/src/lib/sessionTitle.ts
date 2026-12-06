@@ -1,5 +1,31 @@
 export const NO_PROJECT_WORKSPACE_ID = "__no_project__"
 
+const DEFAULT_WORKSPACE_SENTINELS = new Set([
+  "\u9ed8\u8ba4\u5de5\u4f5c\u533a",
+  "default workspace",
+])
+
+/**
+ * Returns true when a workspace name matches the built-in default workspace
+ * sentinel (legacy Chinese backend label or English label).
+ */
+export function isDefaultWorkspaceName(name?: string | null): boolean {
+  if (!name) return false
+  return DEFAULT_WORKSPACE_SENTINELS.has(name.trim().toLowerCase())
+}
+
+/**
+ * Localizes built-in default workspace labels cleanly when switching UI locale.
+ */
+export function resolveDisplayWorkspaceName(
+  rawName: string | null | undefined,
+  localizedDefault: string,
+): string {
+  const trimmed = (rawName || "").trim()
+  if (!trimmed || isDefaultWorkspaceName(trimmed)) return localizedDefault
+  return trimmed
+}
+
 /**
  * Returns true when the given workspace path represents the sentinel
  * "No Project" (general chat without a bound local repository) workspace.

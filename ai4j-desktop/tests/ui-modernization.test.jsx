@@ -4,10 +4,15 @@ import { resolve } from "node:path"
 import { renderToStaticMarkup } from "react-dom/server"
 import i18n from "../src/i18n"
 import { createGitWorktreeClient, normalizeWorkspaceGitState } from "../src/api/gitWorktreeClient"
+import { ContextInjectionBlock, UnifiedDiffView } from "../src/components/ai/AgentBlocks"
 import { ConversationMinimap } from "../src/components/ai/ConversationMinimap"
 import { MarkdownRenderer } from "../src/components/ai/MarkdownRenderer"
+import { MermaidDiagramBlock } from "../src/components/ai/MermaidDiagramBlock"
 import { SideQuestionPanel } from "../src/components/ai/SideQuestionPanel"
+import { TelemetryPopovers } from "../src/components/ai/TelemetryPopovers"
 import { ThoughtChainGroup } from "../src/components/ai/ThoughtChainGroup"
+import { FloatingTaskGoalTray } from "../src/components/workbench/FloatingTaskGoalTray"
+import { getBuiltinSlashCmds } from "../src/components/workbench/studioMeta"
 import { MemoryView } from "../src/components/MemoryView"
 import { ModelsView } from "../src/components/ModelsView"
 import { PluginsView } from "../src/components/PluginsView"
@@ -27,9 +32,11 @@ import { zhCN } from "../src/i18n/locales/zh-CN"
 import { en } from "../src/i18n/locales/en"
 import { splitMarkdownBlocks, stabilizeStreamingMarkdownTail } from "../src/lib/markdownBlocks"
 import {
+  isDefaultWorkspaceName,
   isNoProjectWorkspace,
   NO_PROJECT_WORKSPACE_ID,
   normalizeReviewPath,
+  resolveDisplayWorkspaceName,
   sanitizeSessionTitle,
 } from "../src/lib/sessionTitle"
 import {
@@ -646,10 +653,15 @@ describe("Desktop UI Modernization (Wave 3A — RightDockPanel)", () => {
               tasks: [
                 {
                   id: "t-1",
-                  title: "Verify Wave 3A",
+                  revision: 1,
+                  subject: "Verify Wave 3A",
+                  description: "",
                   status: "in_progress",
                   owner: "worker-1",
+                  blockedBy: [],
                   ready: true,
+                  writeScopes: [],
+                  writeScopeWarnings: [],
                 },
               ],
             }}
@@ -663,6 +675,175 @@ describe("Desktop UI Modernization (Wave 3A — RightDockPanel)", () => {
       )
       expect(agentsListHtml.length, "RightDockAgentsTab[list] rendered").toBeGreaterThan(100)
       expect(/[\u4e00-\u9fff]/.test(agentsListHtml), "RightDockAgentsTab[list] leaked CJK in EN").toBe(false)
+    } finally {
+      await i18n.changeLanguage(prevLang || "zh-CN")
+    }
+  })
+})
+
+describe("Desktop UI Modernization (Wave 3B — Composer, Popovers, Blocks & Overlays)", () => {
+  test("All 17 Wave 3B source files have zero zinc-*, zero hardcoded Chinese, and zero raw #hex surface literals", () => {
+    const root = resolve(import.meta.dir, "..")
+    const wave3bFiles = [
+      "src/components/ai/TelemetryPopovers.tsx",
+      "src/components/ai/ComposerParts.tsx",
+      "src/components/ai/ComposerContextTray.tsx",
+      "src/components/ai/ComposerAutocompletePopups.tsx",
+      "src/components/ai/AgentBlocks.tsx",
+      "src/components/ai/UnifiedDiffView.tsx",
+      "src/components/ai/InlineTokenComposer.tsx",
+      "src/components/ai/inlineTokenDom.ts",
+      "src/components/CommandPaletteModal.tsx",
+      "src/components/ShortcutsModal.tsx",
+      "src/components/modals/EditWorkspaceModal.tsx",
+      "src/components/modals/SessionActionModals.tsx",
+      "src/components/modals/UpdateAvailableModal.tsx",
+      "src/components/workbench/FloatingTaskGoalTray.tsx",
+      "src/components/ai/ConversationMinimap.tsx",
+      "src/components/ai/MermaidDiagramBlock.tsx",
+      "src/components/workbench/studioMeta.tsx",
+    ]
+    for (const rel of wave3bFiles) {
+      const src = readFileSync(resolve(root, rel), "utf8")
+      expect(/[\u4e00-\u9fff]/.test(src), `${rel} must not contain hardcoded Chinese`).toBe(false)
+      expect(
+        /\b(bg|text|border|divide)-zinc-\d{2,3}\b/.test(src),
+        `${rel} must use --ai4j-* tokens instead of zinc-*`,
+      ).toBe(false)
+      if (rel !== "src/components/workbench/studioMeta.tsx") {
+        expect(/#[0-9a-fA-F]{6}\b/.test(src), `${rel} must not contain raw #hex colors`).toBe(false)
+      }
+    }
+
+    const appSrc = readFileSync(resolve(root, "src/App.tsx"), "utf8")
+    expect(appSrc).not.toContain('import { TelemetryPopovers }')
+    expect(appSrc).not.toContain('useState("默认工作区")')
+
+    const jobsTabSrc = readFileSync(resolve(root, "src/components/dock/RightDockJobsTab.tsx"), "utf8")
+    expect(jobsTabSrc).not.toContain("--ai4j-code-bg")
+
+    // Verify every var(--ai4j-*) token referenced by Wave 3A/3B files is defined in tokens.css / styles.css / themeEngine.ts
+    const tokenDefSources = [
+      "src/styles/tokens.css",
+      "src/styles.css",
+      "src/lib/themeEngine.ts",
+    ]
+      .map((rel) => readFileSync(resolve(root, rel), "utf8"))
+      .join("\n")
+    const definedTokens = new Set(
+      [...tokenDefSources.matchAll(/(--ai4j-[a-z0-9-]+)\s*[:'"]/g)].map((m) => m[1]),
+    )
+    const tokenAuditFiles = [
+      ...wave3bFiles,
+      "src/components/dock/RightDockJobsTab.tsx",
+      "src/components/dock/RightDockHeader.tsx",
+      "src/components/dock/RightDockChangesTab.tsx",
+      "src/components/dock/RightDockFilesTab.tsx",
+      "src/components/dock/RightDockDeliverablesTab.tsx",
+      "src/components/dock/RightDockAgentsTab.tsx",
+      "src/components/dock/RightDockTeamBoardSection.tsx",
+      "src/components/RightDockPanel.tsx",
+    ]
+    const undefinedTokenRefs = []
+    for (const rel of tokenAuditFiles) {
+      const src = readFileSync(resolve(root, rel), "utf8")
+      for (const m of src.matchAll(/var\((--ai4j-[a-z0-9-]+)\)/g)) {
+        if (!definedTokens.has(m[1])) {
+          undefinedTokenRefs.push(`${rel}: ${m[1]}`)
+        }
+      }
+    }
+    expect(undefinedTokenRefs, "all referenced --ai4j-* CSS custom properties must be defined").toEqual([])
+  })
+
+  test("resolveDisplayWorkspaceName localizes legacy default workspace sentinel cleanly", () => {
+    expect(isDefaultWorkspaceName("默认工作区")).toBe(true)
+    expect(isDefaultWorkspaceName("Default Workspace")).toBe(true)
+    expect(isDefaultWorkspaceName("ai4j-sdk")).toBe(false)
+    expect(resolveDisplayWorkspaceName("默认工作区", "Default Workspace")).toBe("Default Workspace")
+    expect(resolveDisplayWorkspaceName("", "Default Workspace")).toBe("Default Workspace")
+    expect(resolveDisplayWorkspaceName("ai4j-sdk", "Default Workspace")).toBe("ai4j-sdk")
+  })
+
+  test("Wave 3B components SSR cleanly in English without leaking CJK text", async () => {
+    const prevLang = i18n.language
+    await i18n.changeLanguage("en")
+    try {
+      const tpHtml = renderToStaticMarkup(
+        <TooltipProvider>
+          <TelemetryPopovers
+            compactContextOnly
+            stats={{
+              turns: 2,
+              steps: 4,
+              totalTokens: 12000,
+              inputTokens: 9000,
+              outputTokens: 3000,
+              contextTokens: 4096,
+              contextLimit: 128000,
+            }}
+            contextTokens={4096}
+            contextLimit={128000}
+          />
+        </TooltipProvider>,
+      )
+      expect(tpHtml).toContain('data-testid="context-window-trigger"')
+      expect(tpHtml).not.toContain("会话统计")
+      expect(tpHtml).not.toContain("Token 用量")
+      expect(/[\u4e00-\u9fff]/.test(tpHtml)).toBe(false)
+
+      const blocksHtml = renderToStaticMarkup(
+        <div>
+          <ContextInjectionBlock
+            defaultOpen
+            block={{ source: "time_snapshot", body: "UTC now", supersedes: true }}
+          />
+          <UnifiedDiffView
+            file="src/App.tsx"
+            patch={"--- a/src/App.tsx\n+++ b/src/App.tsx\n@@ -1 +1 @@\n-old\n+new"}
+            onOpenInDock={() => {}}
+          />
+          <FloatingTaskGoalTray
+            todos={[{ id: "1", label: "Check build", status: "active", activeForm: "Checking build" }]}
+            taskTrayOpen
+            onToggleTaskTray={() => {}}
+            mode="harness"
+            activeGoal={{ title: "Ship Wave 3B", status: "active", autoContinue: true }}
+            goalEditing={false}
+            goalDraft=""
+            onChangeGoalDraft={() => {}}
+            onStartEditGoal={() => {}}
+            onCancelEditGoal={() => {}}
+            onSaveGoal={() => {}}
+            onDeleteGoal={() => {}}
+            onToggleGoalPause={() => {}}
+            onToggleGoalAutoContinue={() => {}}
+          />
+          <ConversationMinimap
+            activeTurnId="t1"
+            turnPairs={[1, 2, 3, 4].map((n) => ({
+              id: `t${n}`,
+              index: n - 1,
+              userText: `Turn ${n}`,
+              assistantPreview: `Reply ${n}`,
+              toolCount: 1,
+              hasError: false,
+            }))}
+            onJumpToTurn={() => {}}
+          />
+          <MermaidDiagramBlock source={"flowchart LR\nA --> B"} />
+        </div>,
+      )
+      expect(blocksHtml).toContain("Context injection")
+      expect(blocksHtml).toContain("Review")
+      expect(blocksHtml).toContain("Auto-continue")
+      expect(/[\u4e00-\u9fff]/.test(blocksHtml)).toBe(false)
+
+      const cmds = getBuiltinSlashCmds((k) => i18n.t(k))
+      expect(cmds.length).toBeGreaterThan(15)
+      for (const c of cmds) {
+        expect(/[\u4e00-\u9fff]/.test(c.desc), `slash cmd ${c.cmd} leaked CJK in EN`).toBe(false)
+      }
     } finally {
       await i18n.changeLanguage(prevLang || "zh-CN")
     }

@@ -1,5 +1,6 @@
 import { Code2, ShieldCheck, Sparkles, Zap } from "lucide-react"
 import type { SlashCmdItem } from "@/components/ai/ComposerParts"
+import i18n from "@/i18n"
 import { cn } from "@/lib/utils"
 import type { AgentMode } from "@/types"
 
@@ -17,7 +18,7 @@ export function ContextRing({ percent }: { percent: number }) {
         fill="none"
         stroke="currentColor"
         strokeWidth="2"
-        className="text-zinc-200 dark:text-zinc-700"
+        className="text-[var(--ai4j-border-strong)]"
       />
       <circle
         cx="8"
@@ -34,7 +35,7 @@ export function ContextRing({ percent }: { percent: number }) {
             ? "text-rose-500"
             : clamped > 60
               ? "text-amber-500"
-              : "text-zinc-600 dark:text-zinc-300",
+              : "text-[var(--ai4j-text-secondary)]",
         )}
       />
     </svg>
@@ -114,61 +115,67 @@ export function BrandMark({ className = "h-5 w-5 shrink-0" }: { className?: stri
   )
 }
 
-export function modeDisplay(mode: AgentMode) {
+export function modeDisplay(mode: AgentMode, translate: (k: string) => string = (k) => i18n.t(k)) {
   switch (mode) {
     case "harness":
       return {
-        label: "Harness CEO",
-        desc: "基于标准模式 + HA 强治理（任务租约 / 独立评审 / SubAgent·Team·Worker / SDK·ACP·A2A）",
+        label: translate("modes.harness.label"),
+        desc: translate("modes.harness.desc"),
         icon: <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />,
       }
     case "ptc":
       return {
-        label: "PTC 模式",
-        desc: "程序化工具调用 · 单一 run_code 批量编排全部工具，极致省上下文",
+        label: translate("modes.ptc.label"),
+        desc: translate("modes.ptc.desc"),
         icon: <Code2 className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />,
       }
     case "minimal":
       return {
-        label: "极简模式",
-        desc: "仅保留 Bash + 读图双原子工具 · 极低 Token 开销",
+        label: translate("modes.minimal.label"),
+        desc: translate("modes.minimal.desc"),
         icon: <Zap className="h-3.5 w-3.5 text-amber-500" />,
       }
     case "creator":
       return {
-        label: "创造模式",
-        desc: "基于标准模式 + Cordis 自扩展 · 现场编写/热加载 Java、TUI 与 GUI 插槽插件",
+        label: translate("modes.creator.label"),
+        desc: translate("modes.creator.desc"),
         icon: <Sparkles className="h-3.5 w-3.5 text-violet-500" />,
       }
     default:
       return {
-        label: "标准模式",
-        desc: "全能日常主力（文件/Shell/后台任务/联网/读图/Worktree/Goal/SubAgent & Fork）",
-        icon: <ShieldCheck className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />,
+        label: translate("modes.standard.label"),
+        desc: translate("modes.standard.desc"),
+        icon: <ShieldCheck className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />,
       }
   }
 }
 
-export const BUILTIN_SLASH_CMDS: SlashCmdItem[] = [
-  { cmd: "/goal ", desc: "设定并激活自动续跑目标（最多 5 轮）", source: "builtin", category: "workflow" },
-  { cmd: "/plan", desc: "开启计划模式（只读规划，不破坏缓存）", source: "builtin", category: "workflow" },
-  { cmd: "/plan off", desc: "退出计划模式", source: "builtin", category: "workflow" },
-  { cmd: "/new", desc: "清空上下文并新建会话", source: "builtin", category: "session" },
-  { cmd: "/compact", desc: "压缩当前会话上下文（支持 /compact 保留重点）", source: "builtin", category: "session" },
-  { cmd: "/undo", desc: "撤销上一轮文件修改", source: "builtin", category: "session" },
-  { cmd: "/export", desc: "导出当前对话为 Markdown 文件", source: "builtin", category: "session" },
-  { cmd: "/mode standard", desc: "切换至日常开发模式", source: "builtin", category: "workflow" },
-  { cmd: "/mode harness", desc: "切换至项目治理模式", source: "builtin", category: "workflow" },
-  { cmd: "/mode ptc", desc: "切换至脚本批处理模式", source: "builtin", category: "workflow" },
-  { cmd: "/mode minimal", desc: "切换至轻量极简模式", source: "builtin", category: "workflow" },
-  { cmd: "/mode creator", desc: "切换至插件扩展模式", source: "builtin", category: "workflow" },
-  { cmd: "/jobs", desc: "在右侧工作区打开后台任务", source: "builtin", category: "tools" },
-  { cmd: "/files", desc: "在右侧工作区打开文件树", source: "builtin", category: "tools" },
-  { cmd: "/preview", desc: "在右侧工作区打开实时预览", source: "builtin", category: "tools" },
-  { cmd: "/settings", desc: "打开统一设置中心", source: "builtin", category: "tools" },
-  { cmd: "/harness", desc: "打开 Harness 控制面", source: "builtin", category: "tools" },
-  { cmd: "/memory", desc: "打开长期记忆库", source: "builtin", category: "tools" },
-  { cmd: "/trajectory", desc: "打开执行轨迹检查器", source: "builtin", category: "tools" },
-  { cmd: "/models", desc: "打开模型与网关配置", source: "builtin", category: "tools" },
-  { cmd: "/plugins", desc: "打开插件与技能中心", source: "builtin", category: "tools" },
-]
+export function getBuiltinSlashCmds(
+  translate: (k: string) => string = (k) => i18n.t(k),
+): SlashCmdItem[] {
+  return [
+    { cmd: "/goal ", desc: translate("slashCmds.goal"), source: "builtin", category: "workflow" },
+    { cmd: "/plan", desc: translate("slashCmds.plan"), source: "builtin", category: "workflow" },
+    { cmd: "/plan off", desc: translate("slashCmds.planOff"), source: "builtin", category: "workflow" },
+    { cmd: "/new", desc: translate("slashCmds.newSession"), source: "builtin", category: "session" },
+    { cmd: "/compact", desc: translate("slashCmds.compact"), source: "builtin", category: "session" },
+    { cmd: "/undo", desc: translate("slashCmds.undo"), source: "builtin", category: "session" },
+    { cmd: "/export", desc: translate("slashCmds.exportMd"), source: "builtin", category: "session" },
+    { cmd: "/mode standard", desc: translate("slashCmds.modeStandard"), source: "builtin", category: "workflow" },
+    { cmd: "/mode harness", desc: translate("slashCmds.modeHarness"), source: "builtin", category: "workflow" },
+    { cmd: "/mode ptc", desc: translate("slashCmds.modePtc"), source: "builtin", category: "workflow" },
+    { cmd: "/mode minimal", desc: translate("slashCmds.modeMinimal"), source: "builtin", category: "workflow" },
+    { cmd: "/mode creator", desc: translate("slashCmds.modeCreator"), source: "builtin", category: "workflow" },
+    { cmd: "/jobs", desc: translate("slashCmds.jobs"), source: "builtin", category: "tools" },
+    { cmd: "/files", desc: translate("slashCmds.files"), source: "builtin", category: "tools" },
+    { cmd: "/preview", desc: translate("slashCmds.preview"), source: "builtin", category: "tools" },
+    { cmd: "/settings", desc: translate("slashCmds.settings"), source: "builtin", category: "tools" },
+    { cmd: "/harness", desc: translate("slashCmds.harness"), source: "builtin", category: "tools" },
+    { cmd: "/memory", desc: translate("slashCmds.memory"), source: "builtin", category: "tools" },
+    { cmd: "/trajectory", desc: translate("slashCmds.trajectory"), source: "builtin", category: "tools" },
+    { cmd: "/models", desc: translate("slashCmds.models"), source: "builtin", category: "tools" },
+    { cmd: "/plugins", desc: translate("slashCmds.plugins"), source: "builtin", category: "tools" },
+  ]
+}
+
+export const BUILTIN_SLASH_CMDS: SlashCmdItem[] = getBuiltinSlashCmds()

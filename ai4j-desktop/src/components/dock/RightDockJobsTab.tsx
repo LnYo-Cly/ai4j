@@ -146,7 +146,7 @@ export function RightDockJobsTab({
             ]}
           />
           {selectedJobId && (
-            <pre className="max-h-60 overflow-auto rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-code-bg)] p-2.5 font-mono text-[11px] text-[var(--ai4j-text-primary)]">
+            <pre className="max-h-60 overflow-auto rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-2)] p-2.5 font-mono text-[11px] text-[var(--ai4j-text-primary)]">
               {jobOutputText}
             </pre>
           )}
