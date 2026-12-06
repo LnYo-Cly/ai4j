@@ -1,6 +1,8 @@
+import type { SyntaxStyle } from "@opentui/core"
 import { useTerminalDimensions } from "@opentui/solid"
 import { For, Show, createMemo } from "solid-js"
 import type { A2uiComponent, A2uiSurfaceState } from "../client/a2uiTypes.js"
+import type { A2uiFocusState } from "../lib/a2uiFocusState.js"
 import {
   collectActiveActionButtons,
   findDuplicateLeadingTitleId,
@@ -12,18 +14,23 @@ import {
   resolvePointer,
   resolveSurfaceEffectiveRootId,
 } from "../lib/a2uiStore.js"
+import { isComponentDisabled, isComponentVisible } from "../lib/a2uiWave2.js"
 import type { ResolvedTheme } from "../theme/themes.js"
 import {
   TuiA2uiCollapsedBar,
   TuiA2uiStreamingRow,
   renderTuiDataWidget,
 } from "./TuiA2uiDataWidgets.js"
+import { renderTuiRichWidget } from "./TuiA2uiRichWidgets.js"
 
 export interface TuiA2uiSurfaceProps {
   theme: ResolvedTheme
   surface: A2uiSurfaceState
   compact?: boolean
   expanded?: boolean
+  diffView?: "unified" | "split"
+  syntaxStyle?: SyntaxStyle
+  focusState?: A2uiFocusState | null
 }
 
 const ICON_GLYPHS: Record<string, string> = {
@@ -147,9 +154,15 @@ export function TuiA2uiSurface(props: TuiA2uiSurfaceProps) {
   const renderNode = (id: string, depth: number): any => {
     if (depth > 14 || id === duplicateTitleId()) return null
     const comp = props.surface.components[id]
-    if (!comp) return null
-    const dataWidget = renderTuiDataWidget(comp, props.surface, props.theme, dims().width)
+    if (!comp || !isComponentVisible(comp, props.surface.dataModel)) return null
+    const dataWidget = renderTuiDataWidget(comp, props.surface, props.theme, dims().width, props.focusState)
     if (dataWidget !== undefined) return dataWidget
+    const richWidget = renderTuiRichWidget(comp, props.surface, props.theme, dims().width, {
+      diffView: props.diffView,
+      syntaxStyle: props.syntaxStyle,
+      buttonNumberById: buttonNumberById(),
+    })
+    if (richWidget !== undefined) return richWidget
     const dm = props.surface.dataModel
 
     switch (comp.component) {
@@ -493,7 +506,7 @@ export function TuiA2uiSurface(props: TuiA2uiSurfaceProps) {
         const label = resolveText(comp.label ?? comp.text ?? "Action")
         const variant = String(comp.variant ?? "primary").toLowerCase()
         const num = buttonNumberById().get(comp.id)
-        const isActive = props.surface.state === "active"
+        const isActive = props.surface.state === "active" && !isComponentDisabled(comp, dm)
         const fg = !isActive
           ? props.theme.textDim
           : variant === "danger" || variant === "destructive"
@@ -518,10 +531,15 @@ export function TuiA2uiSurface(props: TuiA2uiSurfaceProps) {
   const effectiveRoot = () => resolveSurfaceEffectiveRootId(props.surface)
   const isStreaming = () => props.surface.state === "streaming"
   const isCollapsed = () =>
-    props.surface.state !== "active" && props.surface.state !== "streaming" && !props.expanded
+    props.surface.state !== "active" &&
+    props.surface.state !== "streaming" &&
+    !props.expanded &&
+    props.focusState?.surfaceId !== props.surface.surfaceId
   const hasHeader = () => Boolean(props.surface.title?.trim() || badge())
+  const hasTable = () =>
+    Object.values(props.surface.components).some((c) => c?.component === "DataTable")
   const showInlineActionHint = () =>
-    !props.surface.blocking && props.surface.state === "active" && activeButtons().length > 0
+    !props.surface.blocking && props.surface.state === "active" && (activeButtons().length > 0 || hasTable())
 
   return (
     <Show
@@ -559,9 +577,9 @@ export function TuiA2uiSurface(props: TuiA2uiSurfaceProps) {
 
           <Show when={showInlineActionHint()}>
             <text fg={props.theme.textDim}>
-              {activeButtons().length === 1
-                ? "Run /a2ui 1 to trigger"
-                : `Run /a2ui 1..${activeButtons().length} to trigger`}
+              {activeButtons().length > 0
+                ? `Run /a2ui ${activeButtons().length === 1 ? "1" : `1..${activeButtons().length}`} to trigger · /a2ui focus · /a2ui copy`
+                : "/a2ui focus · /a2ui copy"}
             </text>
           </Show>
         </box>
