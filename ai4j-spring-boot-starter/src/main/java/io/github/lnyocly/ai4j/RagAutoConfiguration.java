@@ -20,7 +20,6 @@ import io.github.lnyocly.ai4j.rag.EntityAliasRegistry;
 import io.github.lnyocly.ai4j.rag.EntityAwareRetrievalRouter;
 import io.github.lnyocly.ai4j.rag.FusionStrategy;
 import io.github.lnyocly.ai4j.rag.HybridRetriever;
-import io.github.lnyocly.ai4j.rag.InMemoryLexicalIndexStore;
 import io.github.lnyocly.ai4j.rag.LexicalIndexStore;
 import io.github.lnyocly.ai4j.rag.ModelReranker;
 import io.github.lnyocly.ai4j.rag.NoopReranker;
@@ -51,11 +50,8 @@ import io.github.lnyocly.ai4j.rag.ingestion.DefaultMetadataEnricher;
 import io.github.lnyocly.ai4j.rag.ingestion.DelimiterQaChunker;
 import io.github.lnyocly.ai4j.rag.ingestion.DoclingDocumentLoader;
 import io.github.lnyocly.ai4j.rag.ingestion.DocumentLoader;
-import io.github.lnyocly.ai4j.rag.ingestion.InMemoryDocumentChunkStore;
-import io.github.lnyocly.ai4j.rag.ingestion.InMemoryMediaAssetStore;
 import io.github.lnyocly.ai4j.rag.ingestion.IngestionPipeline;
 import io.github.lnyocly.ai4j.rag.ingestion.LoadedDocumentProcessor;
-import io.github.lnyocly.ai4j.rag.ingestion.LocalFileMediaAssetStore;
 import io.github.lnyocly.ai4j.rag.ingestion.MarkdownStructureChunker;
 import io.github.lnyocly.ai4j.rag.ingestion.MediaAssetStore;
 import io.github.lnyocly.ai4j.rag.ingestion.MetadataEnricher;
@@ -69,7 +65,6 @@ import io.github.lnyocly.ai4j.rag.ingestion.TableAwareChunker;
 import io.github.lnyocly.ai4j.rag.ingestion.TabularSchemaChunker;
 import io.github.lnyocly.ai4j.rag.ingestion.TextDocumentLoader;
 import io.github.lnyocly.ai4j.rag.ingestion.TikaDocumentLoader;
-import io.github.lnyocly.ai4j.rag.ingestion.VectorStoreDocumentChunkStore;
 import io.github.lnyocly.ai4j.rag.ingestion.VisionDescriptionDocumentProcessor;
 import io.github.lnyocly.ai4j.rag.ingestion.WhitespaceNormalizingDocumentProcessor;
 import io.github.lnyocly.ai4j.rag.multihop.ChatMultiHopBridgePlanner;
@@ -111,7 +106,6 @@ import org.springframework.context.annotation.Primary;
 import org.springframework.core.type.AnnotatedTypeMetadata;
 
 import javax.sql.DataSource;
-import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -132,6 +126,7 @@ public class RagAutoConfiguration {
     private static final Logger log = LoggerFactory.getLogger(RagAutoConfiguration.class);
 
     @Configuration(proxyBeanMethods = false)
+    @Import(RagAutoConfigurationSupport.LocalFileVectorStoreConfiguration.class)
     static class RagCoreConfiguration {
 
         @Bean
@@ -153,37 +148,21 @@ public class RagAutoConfiguration {
         @Bean
         @ConditionalOnMissingBean
         public MediaAssetStore mediaAssetStore(RagProperties properties) {
-            RagProperties.Storage storage = properties.getStorage();
-            String urlPrefix = storage == null
-                    ? InMemoryMediaAssetStore.DEFAULT_URL_PREFIX
-                    : storage.getMediaUrlPrefix();
-            String rootDir = storage == null ? null : trimToNull(storage.getMediaRootDir());
-            if (rootDir != null) {
-                return new LocalFileMediaAssetStore(Paths.get(rootDir), urlPrefix);
-            }
-            return new InMemoryMediaAssetStore(urlPrefix);
+            return RagAutoConfigurationSupport.createMediaAssetStore(properties);
         }
 
         @Bean
         @ConditionalOnMissingBean
         public DocumentChunkStore documentChunkStore(RagProperties properties,
                                                      ObjectProvider<VectorStore> vectorStoreProvider) {
-            RagProperties.Storage storage = properties.getStorage();
-            String mode = storage == null ? null : trimToNull(storage.getParentStoreMode());
-            if ("vector-store".equalsIgnoreCase(mode)) {
-                VectorStore vectorStore = vectorStoreProvider.getIfAvailable();
-                if (vectorStore != null) {
-                    return new VectorStoreDocumentChunkStore(vectorStore);
-                }
-            }
-            return new InMemoryDocumentChunkStore();
+            return RagAutoConfigurationSupport.createDocumentChunkStore(properties, vectorStoreProvider);
         }
 
         @Bean
         @ConditionalOnMissingBean(LexicalIndexStore.class)
-        @Conditional(InMemoryLexicalStoreCondition.class)
-        public LexicalIndexStore lexicalIndexStore() {
-            return new InMemoryLexicalIndexStore();
+        @Conditional(RagAutoConfigurationSupport.DefaultOrLocalLexicalStoreCondition.class)
+        public LexicalIndexStore lexicalIndexStore(RagProperties properties) {
+            return RagAutoConfigurationSupport.createDefaultOrLocalLexicalStore(properties);
         }
 
         @Bean
@@ -422,11 +401,14 @@ public class RagAutoConfiguration {
             }
             RagProperties.SelfHostedMineru mineru = properties.getSelfHostedMineru();
             if (mineru != null && mineru.isEnabled() && trimToNull(mineru.getBaseUrl()) != null) {
-                loaders.add(SelfHostedMinerUDocumentLoader.builder()
+                SelfHostedMinerUDocumentLoader.Builder mineruBuilder = SelfHostedMinerUDocumentLoader.builder()
                         .baseUrl(mineru.getBaseUrl().trim())
                         .apiKey(trimToNull(mineru.getApiKey()))
-                        .okHttpClient(okHttpClient)
-                        .build());
+                        .okHttpClient(okHttpClient);
+                if (mineru.getReadTimeoutSeconds() > 0L) {
+                    mineruBuilder.readTimeoutSeconds(mineru.getReadTimeoutSeconds());
+                }
+                loaders.add(mineruBuilder.build());
             }
             loaders.add(new TikaDocumentLoader());
 
@@ -994,7 +976,8 @@ public class RagAutoConfiguration {
                 ObjectProvider<AiServiceRegistry> aiServiceRegistryProvider,
                 ObjectProvider<RagMcpServerAdapter.TenantFilterResolver> tenantFilterResolverProvider,
                 ObjectProvider<RagFilterExpressionResolver> filterExpressionResolverProvider,
-                ObjectProvider<RagMcpServerAdapter.TabularQueryHandler> tabularQueryHandlerProvider) {
+                ObjectProvider<RagMcpServerAdapter.TabularQueryHandler> tabularQueryHandlerProvider,
+                ObjectProvider<RagMcpServerAdapter.KnowledgeGrepDocumentProvider> grepDocumentProvider) {
             String dataset = firstNonBlank(properties.getDefaultDataset(), "default");
             String embeddingModel = trimToNull(properties.getEmbeddingModel());
             RagProperties.Retrieval retrieval = properties.getRetrieval();
@@ -1049,6 +1032,10 @@ public class RagAutoConfiguration {
             if (tabularQueryHandler != null) {
                 builder.tabularQueryHandler(tabularQueryHandler);
             }
+            RagMcpServerAdapter.KnowledgeGrepDocumentProvider grepProvider = grepDocumentProvider.getIfAvailable();
+            if (grepProvider != null) {
+                builder.knowledgeGrepDocumentProvider(grepProvider);
+            }
 
             return builder.build();
         }
@@ -1082,21 +1069,6 @@ public class RagAutoConfiguration {
         public RagAguiAdapter ragAguiAdapter(ObjectProvider<AguiSseCodec> aguiSseCodecProvider) {
             AguiSseCodec codec = aguiSseCodecProvider.getIfAvailable();
             return codec != null ? new RagAguiAdapter(codec) : new RagAguiAdapter();
-        }
-    }
-
-    static final class InMemoryLexicalStoreCondition extends AllNestedConditions {
-
-        InMemoryLexicalStoreCondition() {
-            super(ConfigurationPhase.REGISTER_BEAN);
-        }
-
-        @ConditionalOnProperty(prefix = "ai.rag.retrieval", name = "hybrid-enabled", havingValue = "true", matchIfMissing = true)
-        static class HybridEnabled {
-        }
-
-        @ConditionalOnProperty(prefix = "ai.rag.storage", name = "lexical-store-mode", havingValue = "memory", matchIfMissing = true)
-        static class MemoryLexicalMode {
         }
     }
 

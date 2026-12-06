@@ -307,19 +307,22 @@ public class RagAguiAdapterTest {
 
         List<JsonNode> events = parseEvents(sink.events);
         Assert.assertEquals(Arrays.asList(
-                "STEP_STARTED", "STATE_DELTA", "CUSTOM",
+                "STEP_STARTED", "STATE_DELTA", "CUSTOM", "STEP_FINISHED",
                 "STEP_STARTED", "STATE_DELTA", "CUSTOM",
                 "STATE_DELTA", "CUSTOM", "STEP_FINISHED",
-                "STATE_DELTA", "CUSTOM", "STEP_FINISHED"
+                "STEP_STARTED", "STATE_DELTA", "CUSTOM", "STEP_FINISHED"
         ), extractTypes(events));
 
         Assert.assertEquals("ingestion.loading", events.get(0).get("stepName").asText());
-        Assert.assertEquals("/rag/ingestion", events.get(4).get("delta").get(0).get("path").asText());
-        Assert.assertEquals(0.5d, events.get(5).get("value").get("progressRatio").asDouble(), 0.0001d);
-        Assert.assertEquals(RagAguiAdapter.CUSTOM_RAG_INGESTION_PROGRESS, events.get(5).get("name").asText());
-        Assert.assertEquals("ingestion.embedding", events.get(8).get("stepName").asText());
-        Assert.assertEquals("COMPLETED", events.get(10).get("value").get("stage").asText());
-        Assert.assertEquals("ingestion.completed", events.get(11).get("stepName").asText());
+        Assert.assertEquals("ingestion.loading", events.get(3).get("stepName").asText());
+        Assert.assertEquals("ingestion.embedding", events.get(4).get("stepName").asText());
+        Assert.assertEquals("/rag/ingestion", events.get(5).get("delta").get(0).get("path").asText());
+        Assert.assertEquals(0.5d, events.get(6).get("value").get("progressRatio").asDouble(), 0.0001d);
+        Assert.assertEquals(RagAguiAdapter.CUSTOM_RAG_INGESTION_PROGRESS, events.get(6).get("name").asText());
+        Assert.assertEquals("ingestion.embedding", events.get(9).get("stepName").asText());
+        Assert.assertEquals("ingestion.completed", events.get(10).get("stepName").asText());
+        Assert.assertEquals("COMPLETED", events.get(12).get("value").get("stage").asText());
+        Assert.assertEquals("ingestion.completed", events.get(13).get("stepName").asText());
 
         // Failure event maps to STATE_DELTA + CUSTOM + RUN_ERROR
         RecordingSink failSink = new RecordingSink();
@@ -334,6 +337,66 @@ public class RagAguiAdapterTest {
         Assert.assertEquals(Arrays.asList("STATE_DELTA", "CUSTOM", "RUN_ERROR"), extractTypes(failEvents));
         Assert.assertEquals("Corrupted PDF stream", failEvents.get(2).get("message").asText());
         Assert.assertEquals("INGESTION_FAILED", failEvents.get(2).get("code").asText());
+    }
+
+    @Test
+    public void shouldCloseOpenStepAvoidDoubleRunErrorAndPopulateHitCountOverride() throws Exception {
+        RagAguiAdapter adapter = new RagAguiAdapter(new AguiSseCodec(new ObjectMapper(), true));
+        RecordingSink failSink = new RecordingSink();
+        RagAguiAdapter.AguiIngestionProgressListener listener =
+                adapter.createIngestionProgressListener(failSink, "thread-fail", "run-fail");
+
+        listener.onProgress(IngestionProgressEvent.builder()
+                .stage(IngestionProgressEvent.Stage.LOADING)
+                .documentId("doc-err")
+                .current(0)
+                .total(1)
+                .message("Loading")
+                .build());
+        listener.onProgress(IngestionProgressEvent.builder()
+                .stage(IngestionProgressEvent.Stage.FAILED)
+                .documentId("doc-err")
+                .current(0)
+                .total(1)
+                .message("Boom")
+                .build());
+        // Simulates RagRestController catch block attempting to emit RUN_ERROR after FAILED progress
+        listener.emitRunErrorOnce("Boom", "RAG_INGEST_ERROR");
+
+        List<JsonNode> events = parseEvents(failSink.events);
+        Assert.assertEquals(Arrays.asList(
+                "STEP_STARTED", "STATE_DELTA", "CUSTOM",
+                "STEP_FINISHED", "STATE_DELTA", "CUSTOM", "RUN_ERROR"
+        ), extractTypes(events));
+        Assert.assertEquals("ingestion.loading", events.get(0).get("stepName").asText());
+        Assert.assertEquals("ingestion.loading", events.get(3).get("stepName").asText());
+        Assert.assertTrue(listener.isRunErrorEmitted());
+
+        int runErrorCount = 0;
+        for (JsonNode ev : events) {
+            if ("RUN_ERROR".equals(ev.get("type").asText())) {
+                runErrorCount++;
+            }
+        }
+        Assert.assertEquals("Must never emit duplicate RUN_ERROR on ingestion failure", 1, runErrorCount);
+
+        // Verify hitCount override and citation fallback in preliminary askAgui snapshot (where hits == null)
+        RecordingSink askSink = new RecordingSink();
+        RagResult preliminary = RagResult.builder()
+                .query("What is SLA?")
+                .citations(Arrays.asList(
+                        RagCitation.builder().citationId("S1").sourceName("sla.md").snippet("99.95%").build(),
+                        RagCitation.builder().citationId("S2").sourceName("sla.md").snippet("24/7").build()))
+                .confidenceStatus(RagConfidenceStatus.SUFFICIENT)
+                .build();
+        adapter.emitRagResultBeforeAnswer(askSink, preliminary, Integer.valueOf(5));
+        List<JsonNode> askEvents = parseEvents(askSink.events);
+        Assert.assertEquals(5, askEvents.get(0).get("snapshot").get("rag").get("traceSummary").get("hitCount").asInt());
+
+        RecordingSink fallbackSink = new RecordingSink();
+        adapter.emitRagResultBeforeAnswer(fallbackSink, preliminary);
+        List<JsonNode> fallbackEvents = parseEvents(fallbackSink.events);
+        Assert.assertEquals(2, fallbackEvents.get(0).get("snapshot").get("rag").get("traceSummary").get("hitCount").asInt());
     }
 
     @Test

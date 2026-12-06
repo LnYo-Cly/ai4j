@@ -40,6 +40,8 @@ public final class RagExtension implements Ai4jExtension {
     public static final String EXTENSION_ID = "rag";
     public static final String SEARCH_TOOL_NAME = "rag_search";
     public static final String READ_DOCUMENT_TOOL_NAME = "rag_read_document";
+    public static final String PERMISSION_SEARCH = "rag.search";
+    public static final String PERMISSION_READ_DOCUMENT = "rag.read_document";
     public static final String NAMESPACED_SEARCH_TOOL_NAME = "plugin__" + EXTENSION_ID + "__" + SEARCH_TOOL_NAME;
     public static final String NAMESPACED_READ_DOCUMENT_TOOL_NAME =
             "plugin__" + EXTENSION_ID + "__" + READ_DOCUMENT_TOOL_NAME;
@@ -161,7 +163,8 @@ public final class RagExtension implements Ai4jExtension {
                 .version(VERSION)
                 .vendor("ai4j")
                 .capability(ExtensionCapability.TOOL)
-                .permission("rag.search")
+                .permission(PERMISSION_SEARCH)
+                .permission(PERMISSION_READ_DOCUMENT)
                 .configPrefix("ai4j.extensions.rag")
                 .build();
     }

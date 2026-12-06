@@ -24,6 +24,7 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Document loader for enterprise self-hosted MinerU HTTP services (e.g. {@code POST /file_parse}).
@@ -36,7 +37,11 @@ import java.util.Map;
 public class SelfHostedMinerUDocumentLoader implements DocumentLoader {
 
     public static final String DEFAULT_PARSE_PATH = "/file_parse";
+    public static final long DEFAULT_CONNECT_TIMEOUT_SECONDS = 30L;
+    public static final long DEFAULT_WRITE_TIMEOUT_SECONDS = 120L;
+    public static final long DEFAULT_READ_TIMEOUT_SECONDS = 300L;
 
+    private static final long DEFAULT_READ_TIMEOUT_MILLIS = TimeUnit.SECONDS.toMillis(DEFAULT_READ_TIMEOUT_SECONDS);
     private static final MediaType OCTET_STREAM = MediaType.get("application/octet-stream");
 
     private final String baseUrl;
@@ -71,7 +76,36 @@ public class SelfHostedMinerUDocumentLoader implements DocumentLoader {
         this.extraHeaders = builder.extraHeaders == null
                 ? Collections.<String, String>emptyMap()
                 : new LinkedHashMap<String, String>(builder.extraHeaders);
-        this.okHttpClient = builder.okHttpClient == null ? new OkHttpClient() : builder.okHttpClient;
+        this.okHttpClient = resolveHttpClient(builder.okHttpClient, builder.readTimeoutMillis);
+    }
+
+    private static OkHttpClient resolveHttpClient(OkHttpClient supplied, Long explicitReadTimeoutMillis) {
+        if (supplied == null) {
+            long readTimeoutMs = explicitReadTimeoutMillis != null
+                    ? explicitReadTimeoutMillis.longValue()
+                    : DEFAULT_READ_TIMEOUT_MILLIS;
+            return new OkHttpClient.Builder()
+                    .connectTimeout(DEFAULT_CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                    .writeTimeout(DEFAULT_WRITE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                    .readTimeout(readTimeoutMs, TimeUnit.MILLISECONDS)
+                    .build();
+        }
+        if (explicitReadTimeoutMillis != null) {
+            return supplied.newBuilder()
+                    .readTimeout(explicitReadTimeoutMillis.longValue(), TimeUnit.MILLISECONDS)
+                    .build();
+        }
+        int existingReadMs = supplied.readTimeoutMillis();
+        if (existingReadMs > 0 && existingReadMs < DEFAULT_READ_TIMEOUT_MILLIS) {
+            return supplied.newBuilder()
+                    .readTimeout(DEFAULT_READ_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
+                    .build();
+        }
+        return supplied;
+    }
+
+    public long getReadTimeoutMillis() {
+        return okHttpClient.readTimeoutMillis();
     }
 
     public static Builder builder() {
@@ -279,6 +313,7 @@ public class SelfHostedMinerUDocumentLoader implements DocumentLoader {
         private String parseMethod;
         private Map<String, String> extraHeaders;
         private OkHttpClient okHttpClient;
+        private Long readTimeoutMillis;
 
         public Builder baseUrl(String baseUrl) {
             this.baseUrl = baseUrl;
@@ -317,6 +352,21 @@ public class SelfHostedMinerUDocumentLoader implements DocumentLoader {
 
         public Builder okHttpClient(OkHttpClient okHttpClient) {
             this.okHttpClient = okHttpClient;
+            return this;
+        }
+
+        public Builder readTimeoutSeconds(long readTimeoutSeconds) {
+            return readTimeout(readTimeoutSeconds, TimeUnit.SECONDS);
+        }
+
+        public Builder readTimeout(long timeout, TimeUnit unit) {
+            if (unit == null) {
+                throw new IllegalArgumentException("unit is required");
+            }
+            if (timeout <= 0L) {
+                throw new IllegalArgumentException("readTimeout must be positive");
+            }
+            this.readTimeoutMillis = Long.valueOf(unit.toMillis(timeout));
             return this;
         }
 

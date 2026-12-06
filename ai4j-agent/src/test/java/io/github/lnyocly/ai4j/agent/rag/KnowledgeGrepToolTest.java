@@ -80,4 +80,39 @@ public class KnowledgeGrepToolTest {
         Assert.assertTrue(filesOut.contains("auth-spec.pdf"));
         Assert.assertFalse(filesOut.contains("beta-only.pdf"));
     }
+
+    @Test
+    public void shouldReportExactTruncationCountsWithoutOffByOneAcrossAllModes() {
+        List<KnowledgeGrepDataSource.KnowledgeDocumentText> docs = Arrays.asList(
+                KnowledgeGrepDataSource.KnowledgeDocumentText.builder()
+                        .datasetId("ds").documentId("d1").sourceName("d1.txt")
+                        .content("KEY_X a\nKEY_X b\nKEY_X c").build(),
+                KnowledgeGrepDataSource.KnowledgeDocumentText.builder()
+                        .datasetId("ds").documentId("d2").sourceName("d2.txt")
+                        .content("KEY_X d\nKEY_X e").build(),
+                KnowledgeGrepDataSource.KnowledgeDocumentText.builder()
+                        .datasetId("ds").documentId("d3").sourceName("d3.txt")
+                        .content("KEY_X f").build());
+
+        KnowledgeGrepTool.GrepOutcome content = KnowledgeGrepTool.grepDocuments(
+                docs, "KEY_X", null, false, true, 0, "content", 2, null);
+        Assert.assertTrue(content.truncated);
+        Assert.assertEquals(2, content.items.size());
+        Assert.assertEquals(2, content.totalMatches);
+        Assert.assertEquals(1, content.documentsMatched);
+
+        KnowledgeGrepTool.GrepOutcome files = KnowledgeGrepTool.grepDocuments(
+                docs, "KEY_X", null, false, true, 0, "files_with_matches", 2, null);
+        Assert.assertTrue(files.truncated);
+        Assert.assertEquals(2, files.items.size());
+        Assert.assertEquals(2, files.documentsMatched);
+        Assert.assertEquals(2, files.totalMatches);
+
+        KnowledgeGrepTool.GrepOutcome counts = KnowledgeGrepTool.grepDocuments(
+                docs, "KEY_X", null, false, true, 0, "count", 2, null);
+        Assert.assertTrue(counts.truncated);
+        Assert.assertEquals(2, counts.items.size());
+        Assert.assertEquals(2, counts.documentsMatched);
+        Assert.assertEquals(5, counts.totalMatches);
+    }
 }

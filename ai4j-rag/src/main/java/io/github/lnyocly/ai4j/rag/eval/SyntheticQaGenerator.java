@@ -327,7 +327,7 @@ public class SyntheticQaGenerator {
         }
         String lower = content.toLowerCase(Locale.ROOT);
         return lower.contains("figure ") || lower.contains("fig.") || lower.contains("table ")
-                || content.contains("图") && content.contains("表");
+                || content.contains("图") || content.contains("表");
     }
 
     private static List<String> extractChunkEntities(RagChunk chunk) {

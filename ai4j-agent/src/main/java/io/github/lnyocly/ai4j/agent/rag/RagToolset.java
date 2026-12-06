@@ -10,8 +10,8 @@ import io.github.lnyocly.ai4j.agent.util.AgentJson;
 import io.github.lnyocly.ai4j.platform.openai.tool.Tool;
 import io.github.lnyocly.ai4j.rag.DocumentChunkStore;
 import io.github.lnyocly.ai4j.rag.RagChunk;
-import io.github.lnyocly.ai4j.rag.RagMediaRef;
 import io.github.lnyocly.ai4j.rag.RagService;
+import io.github.lnyocly.ai4j.rag.RagToolFormattingSupport;
 import io.github.lnyocly.ai4j.rag.ingestion.MediaAssetStore;
 import io.github.lnyocly.ai4j.service.IChatService;
 import io.github.lnyocly.ai4j.vector.store.FilterEvaluator;
@@ -24,10 +24,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.function.Supplier;
 
 /**
@@ -220,7 +218,8 @@ public class RagToolset {
             FilterExpression dynamicFilter = filterExpressionSupplier == null ? null : filterExpressionSupplier.get();
             FilterExpression effectiveFilter = FilterExpression.and(combinedFilter, dynamicFilter);
 
-            List<RagChunk> rawChunks = fetchCandidates(trimmedDocId, pageNumber, pageWindow, sectionTitle);
+            List<RagChunk> rawChunks = RagToolFormattingSupport.fetchDocumentChunks(
+                    chunkStore, dataset, trimmedDocId, pageNumber, pageWindow, sectionTitle);
             List<RagChunk> authorized = new ArrayList<RagChunk>();
             int filteredOut = 0;
 
@@ -251,103 +250,12 @@ public class RagToolset {
                 }
                 return "No additional content found for document: " + trimmedDocId;
             }
-            return formatChunks(trimmedDocId, authorized, maxChars);
+            return RagToolFormattingSupport.formatReadMoreChunks(trimmedDocId, authorized, maxChars);
         }
 
         @Override
         public Object lastTrace() {
             return lastTrace.get();
-        }
-
-        private List<RagChunk> fetchCandidates(String documentId,
-                                               Integer pageNumber,
-                                               Integer pageWindow,
-                                               String sectionTitle) throws Exception {
-            if (pageNumber != null && pageNumber.intValue() > 0) {
-                int window = pageWindow == null ? 0 : Math.max(0, Math.min(3, pageWindow.intValue()));
-                int startPage = Math.max(1, pageNumber.intValue() - window);
-                int endPage = pageNumber.intValue() + window;
-                Map<String, RagChunk> dedup = new LinkedHashMap<String, RagChunk>();
-                int anonCounter = 0;
-                for (int p = startPage; p <= endPage; p++) {
-                    List<RagChunk> pageChunks = chunkStore.listByDocumentAndPage(dataset, documentId, p);
-                    if (pageChunks == null) {
-                        continue;
-                    }
-                    for (RagChunk chunk : pageChunks) {
-                        if (chunk == null) {
-                            continue;
-                        }
-                        String key = isBlank(chunk.getChunkId()) ? ("anon-" + (anonCounter++)) : chunk.getChunkId().trim();
-                        if (!dedup.containsKey(key)) {
-                            dedup.put(key, chunk);
-                        }
-                    }
-                }
-                return new ArrayList<RagChunk>(dedup.values());
-            }
-            if (sectionTitle != null) {
-                List<RagChunk> sectionChunks = chunkStore.listByDocumentAndSection(dataset, documentId, sectionTitle);
-                return sectionChunks == null ? Collections.<RagChunk>emptyList() : sectionChunks;
-            }
-            List<RagChunk> allChunks = chunkStore.listByDocument(dataset, documentId);
-            return allChunks == null ? Collections.<RagChunk>emptyList() : allChunks;
-        }
-
-        private static String formatChunks(String documentId, List<RagChunk> chunks, int maxChars) {
-            StringBuilder out = new StringBuilder();
-            Set<String> seenMedia = new LinkedHashSet<String>();
-            boolean truncated = false;
-            for (RagChunk chunk : chunks) {
-                String text = trimToNull(chunk.getDisplayContent());
-                if (text == null) {
-                    text = trimToNull(chunk.getContent());
-                }
-                if (text == null) {
-                    continue;
-                }
-                StringBuilder segment = new StringBuilder();
-                if (out.length() > 0) {
-                    segment.append("\n\n");
-                }
-                segment.append('[').append(documentId);
-                if (chunk.getPageNumber() != null) {
-                    segment.append(" / p.").append(chunk.getPageNumber());
-                }
-                if (!isBlank(chunk.getSectionTitle())) {
-                    segment.append(" / ").append(chunk.getSectionTitle().trim());
-                }
-                segment.append("]\n").append(text);
-
-                if (chunk.getMediaRefs() != null) {
-                    for (RagMediaRef ref : chunk.getMediaRefs()) {
-                        if (ref == null || isBlank(ref.getAssetId())) {
-                            continue;
-                        }
-                        String assetId = ref.getAssetId().trim();
-                        if (seenMedia.add(assetId)) {
-                            segment.append("\n[IMG:").append(assetId).append(']');
-                            if (!isBlank(ref.getCaption())) {
-                                segment.append(' ').append(ref.getCaption().trim());
-                            }
-                        }
-                    }
-                }
-
-                if (out.length() + segment.length() > maxChars) {
-                    int remaining = maxChars - out.length();
-                    if (remaining > 0) {
-                        out.append(segment.substring(0, remaining));
-                    }
-                    truncated = true;
-                    break;
-                }
-                out.append(segment);
-            }
-            if (truncated) {
-                out.append("\n...[truncated]");
-            }
-            return out.toString();
         }
     }
 

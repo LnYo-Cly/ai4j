@@ -29,6 +29,7 @@ import java.util.regex.Pattern;
 public final class KnowledgeWikiPrompts {
 
     private static final Pattern CITATION_REF_PATTERN = Pattern.compile("\\[S(\\d+)\\]");
+    private static final Pattern STRICT_CITATION_ID_PATTERN = Pattern.compile("^S\\d+$");
 
     private KnowledgeWikiPrompts() {
     }
@@ -129,15 +130,19 @@ public final class KnowledgeWikiPrompts {
 
         Map<String, WikiSourceDoc> batchByRef = new LinkedHashMap<String, WikiSourceDoc>();
         Map<String, WikiSourceDoc> batchByDocId = new LinkedHashMap<String, WikiSourceDoc>();
+        Map<String, String> batchRefByDocId = new LinkedHashMap<String, String>();
         if (batch != null) {
             for (int i = 0; i < batch.size(); i++) {
                 WikiSourceDoc doc = batch.get(i);
                 if (doc == null) {
                     continue;
                 }
-                batchByRef.put("S" + (i + 1), doc);
+                String batchRef = "S" + (i + 1);
+                batchByRef.put(batchRef, doc);
                 if (!isBlank(doc.getDocumentId())) {
-                    batchByDocId.put(doc.getDocumentId().trim(), doc);
+                    String trimmedDocId = doc.getDocumentId().trim();
+                    batchByDocId.put(trimmedDocId, doc);
+                    batchRefByDocId.put(trimmedDocId, batchRef);
                 }
             }
         }
@@ -193,11 +198,18 @@ public final class KnowledgeWikiPrompts {
 
             List<WikiSourceCitation> citations = new ArrayList<WikiSourceCitation>();
             Set<String> sourceDocIds = new LinkedHashSet<String>();
+            Set<String> usedCitationIds = new LinkedHashSet<String>();
             int citationSeq = 1;
             for (String ref : referencedIds) {
-                WikiSourceDoc doc = batchByRef.get(ref.toUpperCase(Locale.ROOT));
+                String trimmedRef = trimToNull(ref);
+                if (trimmedRef == null) {
+                    continue;
+                }
+                String upperRef = trimmedRef.toUpperCase(Locale.ROOT);
+                boolean isStrictCitationRef = STRICT_CITATION_ID_PATTERN.matcher(upperRef).matches();
+                WikiSourceDoc doc = isStrictCitationRef ? batchByRef.get(upperRef) : null;
                 if (doc == null) {
-                    doc = batchByDocId.get(ref);
+                    doc = batchByDocId.get(trimmedRef);
                 }
                 if (doc == null) {
                     continue;
@@ -206,7 +218,19 @@ public final class KnowledgeWikiPrompts {
                 if (!sourceDocIds.add(docId)) {
                     continue;
                 }
-                String cid = ref.toUpperCase(Locale.ROOT).startsWith("S") ? ref.toUpperCase(Locale.ROOT) : "S" + citationSeq;
+                String cid;
+                if (isStrictCitationRef && batchByRef.containsKey(upperRef)) {
+                    cid = upperRef;
+                } else if (batchRefByDocId.containsKey(docId)) {
+                    cid = batchRefByDocId.get(docId);
+                } else {
+                    cid = "S" + citationSeq;
+                }
+                while (usedCitationIds.contains(cid)) {
+                    citationSeq++;
+                    cid = "S" + citationSeq;
+                }
+                usedCitationIds.add(cid);
                 String content = doc.getContent() == null ? "" : doc.getContent().trim();
                 int endOffset = Math.min(content.length(), 200);
                 citations.add(WikiSourceCitation.builder()

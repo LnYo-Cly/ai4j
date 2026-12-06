@@ -27,6 +27,38 @@ public class EntityAliasRegistry {
 
     private static final Pattern WHITESPACE = Pattern.compile("\\s+");
     private static final Pattern NON_ENTITY_REF = Pattern.compile("^(?:p\\.\\d+|s\\d+)$", Pattern.CASE_INSENSITIVE);
+    private static final Pattern UNIT_OR_MEASUREMENT_PATTERN = Pattern.compile(
+            "^(?:"
+            + "\\d+(?:\\.\\d+)?(?:[-/_]?)"
+            + "(?:ns|us|µs|ms|s|sec|secs|min|mins|h|hr|hrs|d|day|days|w|wk|wks|mo|yr|yrs|"
+            + "b|kb|mb|gb|tb|pb|kib|mib|gib|tib|bit|bits|bps|kbps|mbps|gbps|tbps|"
+            + "hz|khz|mhz|ghz|thz|w|mw|kw|gw|wh|kwh|mwh|v|mv|kv|vac|vdc|a|ma|ka|ah|mah|ohm|"
+            + "mm|cm|m|km|in|ft|mg|g|kg|lb|lbs|oz|ml|l|px|pt|em|rem|dpi|ppi|fps|rpm|db|lm|lux|"
+            + "k|c|f|pa|kpa|mpa|bar|psi|nm|um|p|x)"
+            + "(?:/(?:s|sec|min|h|hr|d|req|op|ops|call|calls))?"
+            + "|\\d+(?:st|nd|rd|th)"
+            + "|\\d+(?:\\.\\d+)?e[+-]?\\d+"
+            + ")$",
+            Pattern.CASE_INSENSITIVE
+    );
+    private static final Pattern VERSION_ONLY_PATTERN = Pattern.compile(
+            "^(?:"
+            + "[vV]\\d+\\.\\d+(?:\\.\\d+)*(?:[-_.](?:alpha|beta|rc|dev|pre|post|snapshot|patch)\\d*)?"
+            + "|v\\d{1,2}(?:[-_.](?:alpha|beta|rc|dev|pre|post|snapshot|patch)\\d*)?"
+            + "|(?:ver|version|rev)[-_.]?\\d+(?:\\.\\d+)*(?:[-_.](?:alpha|beta|rc|dev|pre|post|snapshot|patch)\\d*)?"
+            + ")$"
+    );
+    private static final Pattern ENCODING_OR_PROTOCOL_PATTERN = Pattern.compile(
+            "^(?:"
+            + "utf[-_]?\\d+|iso[-_]?8859[-_]?\\d+|gb(?:2312|18030|k)|big5|cp\\d{3,4}|"
+            + "win(?:dows)?[-_]?\\d{3,4}|latin[-_]?\\d+|ascii[-_]?\\d+|"
+            + "http/?\\d(?:\\.\\d+)?|tls[-_]?\\d(?:\\.\\d+)?|ssl[-_]?\\d(?:\\.\\d+)?|ipv[46]|"
+            + "sha[-_]?(?:1|224|256|384|512)|md[45]|crc\\d+|base(?:32|58|64)|"
+            + "aes[-_]?(?:128|192|256)|rsa[-_]?(?:1024|2048|4096)|pkcs[-_]?\\d+|x\\.?509|"
+            + "oauth[-_]?\\d(?:\\.\\d+)?|html\\d|css\\d|es(?:\\d|20\\d\\d)|mp[34]|h\\.?26[45]|vp[89]|av1"
+            + ")$",
+            Pattern.CASE_INSENSITIVE
+    );
     private static final Pattern PRODUCT_CODE_PATTERN = Pattern.compile(
             "(?<![A-Za-z0-9])"
             + "(?=[A-Za-z0-9_./-]*[A-Za-z])"
@@ -149,7 +181,7 @@ public class EntityAliasRegistry {
                 continue;
             }
             String candidate = matcher.group().trim();
-            if (candidate.length() < 3 || NON_ENTITY_REF.matcher(candidate).matches()) {
+            if (isNonEntityToken(candidate)) {
                 continue;
             }
             markConsumed(consumed, start, end);
@@ -178,6 +210,16 @@ public class EntityAliasRegistry {
             }
         }
         return result;
+    }
+
+    static boolean isNonEntityToken(String candidate) {
+        if (candidate == null || candidate.length() < 3) {
+            return true;
+        }
+        return NON_ENTITY_REF.matcher(candidate).matches()
+                || UNIT_OR_MEASUREMENT_PATTERN.matcher(candidate).matches()
+                || VERSION_ONLY_PATTERN.matcher(candidate).matches()
+                || ENCODING_OR_PROTOCOL_PATTERN.matcher(candidate).matches();
     }
 
     static String normalizeKey(String value) {

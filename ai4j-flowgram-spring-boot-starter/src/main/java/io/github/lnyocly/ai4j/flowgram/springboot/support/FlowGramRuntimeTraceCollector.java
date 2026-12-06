@@ -389,18 +389,6 @@ public class FlowGramRuntimeTraceCollector implements FlowGramRuntimeListener {
         return left != null ? left : right;
     }
 
-    private static Object firstNonNull(Object... values) {
-        if (values == null) {
-            return null;
-        }
-        for (Object value : values) {
-            if (value != null) {
-                return value;
-            }
-        }
-        return null;
-    }
-
     private static Long longObject(Object value) {
         if (value == null) {
             return null;

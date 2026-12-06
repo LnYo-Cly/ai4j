@@ -7,6 +7,7 @@ import io.github.lnyocly.ai4j.agent.tool.AgentToolCall;
 import io.github.lnyocly.ai4j.agent.tool.TraceableToolExecutor;
 import io.github.lnyocly.ai4j.agent.util.AgentJson;
 import io.github.lnyocly.ai4j.platform.openai.tool.Tool;
+import io.github.lnyocly.ai4j.rag.RagToolFormattingSupport;
 import io.github.lnyocly.ai4j.vector.store.FilterEvaluator;
 import io.github.lnyocly.ai4j.vector.store.FilterExpression;
 
@@ -400,31 +401,8 @@ public class TabularQueryTool {
             sb.append(", truncated=true");
         }
         sb.append(")");
-        List<String> cols = result.getColumns();
-        if (cols == null || cols.isEmpty() || result.getRows().isEmpty()) {
-            sb.append("\n(0 rows)");
-            return sb.toString();
-        }
-        sb.append("\n|");
-        for (String col : cols) {
-            sb.append(' ').append(escapeCell(col)).append(" |");
-        }
-        sb.append("\n|");
-        for (int i = 0; i < cols.size(); i++) {
-            sb.append(" --- |");
-        }
-        for (Map<String, Object> row : result.getRows()) {
-            sb.append("\n|");
-            for (String col : cols) {
-                Object val = row.get(col);
-                sb.append(' ').append(escapeCell(val == null ? "" : String.valueOf(val))).append(" |");
-            }
-        }
+        RagToolFormattingSupport.appendMarkdownTable(sb, result.getColumns(), result.getRows());
         return sb.toString();
-    }
-
-    private static String escapeCell(String text) {
-        return text.replace("|", "\\|").replace("\r\n", " ").replace('\n', ' ').replace('\r', ' ');
     }
 
     private static boolean isBlank(String value) {

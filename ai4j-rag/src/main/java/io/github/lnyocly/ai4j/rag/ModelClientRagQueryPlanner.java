@@ -33,7 +33,9 @@ public class ModelClientRagQueryPlanner implements RagQueryPlanner {
     private final boolean rewriteEnabled;
     private final boolean multiQueryEnabled;
     private final boolean hydeEnabled;
+    private final boolean stepBackEnabled;
     private final boolean lexicalExpansionEnabled;
+    private final boolean includeOriginal;
     private final int maxVariants;
     private final int maxHistoryItems;
     private final double temperature;
@@ -56,7 +58,9 @@ public class ModelClientRagQueryPlanner implements RagQueryPlanner {
         this.rewriteEnabled = builder.rewriteEnabled;
         this.multiQueryEnabled = builder.multiQueryEnabled;
         this.hydeEnabled = builder.hydeEnabled;
+        this.stepBackEnabled = builder.stepBackEnabled;
         this.lexicalExpansionEnabled = builder.lexicalExpansionEnabled;
+        this.includeOriginal = builder.includeOriginal;
         this.maxVariants = Math.max(1, builder.maxVariants);
         this.maxHistoryItems = Math.max(0, builder.maxHistoryItems);
         this.temperature = builder.temperature;
@@ -76,7 +80,8 @@ public class ModelClientRagQueryPlanner implements RagQueryPlanner {
         if (normalizedQuery == null) {
             return RagQueryPlan.fallback("", "blank_query");
         }
-        if (!rewriteEnabled && !multiQueryEnabled && !hydeEnabled && !lexicalExpansionEnabled) {
+        if (!rewriteEnabled && !multiQueryEnabled && !hydeEnabled
+                && !stepBackEnabled && !lexicalExpansionEnabled) {
             return RagQueryPlan.of(normalizedQuery, Collections.singletonList(RagQueryVariant.original(normalizedQuery)));
         }
 
@@ -119,7 +124,11 @@ public class ModelClientRagQueryPlanner implements RagQueryPlanner {
 
         List<RagQueryVariant> variants = new ArrayList<RagQueryVariant>();
         Set<String> seen = new LinkedHashSet<String>();
-        addVariant(variants, seen, RagQueryVariant.original(originalQuery));
+        if (includeOriginal) {
+            addVariant(variants, seen, RagQueryVariant.original(originalQuery));
+        } else {
+            seen.add(originalQuery.toLowerCase(Locale.ROOT));
+        }
 
         if (rewriteEnabled) {
             String rewrite = textField(root, "rewrite", "rewrittenQuery", "rewritten_query");
@@ -146,6 +155,22 @@ public class ModelClientRagQueryPlanner implements RagQueryPlanner {
             }
         }
 
+        if (stepBackEnabled) {
+            JsonNode stepBackNode = firstArray(root, "stepBack", "step_back", "stepBackQueries", "step_back_queries");
+            if (stepBackNode != null) {
+                for (JsonNode item : stepBackNode) {
+                    if (item != null && item.isTextual()) {
+                        addVariant(variants, seen, RagQueryVariant.of(item.asText(), RagQueryVariantType.STEP_BACK));
+                    }
+                }
+            } else {
+                String stepBack = textField(root, "stepBack", "step_back");
+                if (stepBack != null) {
+                    addVariant(variants, seen, RagQueryVariant.of(stepBack, RagQueryVariantType.STEP_BACK));
+                }
+            }
+        }
+
         if (lexicalExpansionEnabled) {
             JsonNode lexicalNode = firstArray(root, "lexicalExpansions", "lexical_expansions", "lexicalExpansion", "lexical_expansion");
             if (lexicalNode != null) {
@@ -168,17 +193,20 @@ public class ModelClientRagQueryPlanner implements RagQueryPlanner {
                 if (item == null || !item.isObject()) {
                     continue;
                 }
-                String text = textField(item, "query", "text");
+                String text = textField(item, "query", "text", "content");
                 if (text == null) {
                     continue;
                 }
-                RagQueryVariantType type = resolveType(textField(item, "type"));
+                RagQueryVariantType type = resolveType(textField(item, "type", "strategy"));
                 if (isTypeEnabled(type)) {
                     addVariant(variants, seen, RagQueryVariant.of(text, type));
                 }
             }
         }
 
+        if (variants.isEmpty()) {
+            return RagQueryPlan.fallback(originalQuery, "no_usable_variants");
+        }
         return RagQueryPlan.of(originalQuery, variants);
     }
 
@@ -207,6 +235,9 @@ public class ModelClientRagQueryPlanner implements RagQueryPlanner {
         if (type == RagQueryVariantType.HYDE) {
             return hydeEnabled;
         }
+        if (type == RagQueryVariantType.STEP_BACK) {
+            return stepBackEnabled;
+        }
         if (type == RagQueryVariantType.LEXICAL_EXPANSION) {
             return lexicalExpansionEnabled;
         }
@@ -218,6 +249,12 @@ public class ModelClientRagQueryPlanner implements RagQueryPlanner {
             return RagQueryVariantType.CUSTOM;
         }
         String normalized = rawType.trim().replace('-', '_').replace(' ', '_').toUpperCase(Locale.ROOT);
+        if ("MULTI".equals(normalized) || "MULTIQUERY".equals(normalized)) {
+            normalized = "MULTI_QUERY";
+        }
+        if ("STEPBACK".equals(normalized)) {
+            normalized = "STEP_BACK";
+        }
         if ("LEXICAL".equals(normalized) || "LEXICALEXPANSION".equals(normalized)
                 || "LEXICAL_EXPANSIONS".equals(normalized) || "LEXICALEXPANSIONS".equals(normalized)) {
             normalized = "LEXICAL_EXPANSION";
@@ -235,12 +272,15 @@ public class ModelClientRagQueryPlanner implements RagQueryPlanner {
                 + "Generate retrieval queries based strictly on the user's question and conversation context. "
                 + "Return JSON only without markdown fences using keys: "
                 + "{\"rewrite\": string or null, \"multiQueries\": string[], \"hyde\": string or null, "
-                + "\"lexicalExpansions\": string[]}.";
+                + "\"stepBack\": string or null, \"lexicalExpansions\": string[]}.";
     }
 
     private String buildUserPrompt(RagQuery query, String normalizedQuery) {
         StringBuilder sb = new StringBuilder();
         sb.append("Original query: ").append(normalizedQuery).append('\n');
+        if (trimToNull(query.getDataset()) != null) {
+            sb.append("Dataset: ").append(query.getDataset().trim()).append('\n');
+        }
         sb.append("Enabled strategies: ");
         List<String> strategies = new ArrayList<String>();
         if (rewriteEnabled) {
@@ -251,6 +291,9 @@ public class ModelClientRagQueryPlanner implements RagQueryPlanner {
         }
         if (hydeEnabled) {
             strategies.add("hyde (concise hypothetical answer passage)");
+        }
+        if (stepBackEnabled) {
+            strategies.add("stepBack (broader background retrieval query)");
         }
         if (lexicalExpansionEnabled) {
             strategies.add("lexicalExpansions (up to " + maxVariants
@@ -363,7 +406,9 @@ public class ModelClientRagQueryPlanner implements RagQueryPlanner {
         private boolean rewriteEnabled = true;
         private boolean multiQueryEnabled = false;
         private boolean hydeEnabled = false;
+        private boolean stepBackEnabled = false;
         private boolean lexicalExpansionEnabled = false;
+        private boolean includeOriginal = true;
         private int maxVariants = 4;
         private int maxHistoryItems = 6;
         private double temperature = 0.0;
@@ -397,8 +442,18 @@ public class ModelClientRagQueryPlanner implements RagQueryPlanner {
             return this;
         }
 
+        public Builder stepBackEnabled(boolean stepBackEnabled) {
+            this.stepBackEnabled = stepBackEnabled;
+            return this;
+        }
+
         public Builder lexicalExpansionEnabled(boolean lexicalExpansionEnabled) {
             this.lexicalExpansionEnabled = lexicalExpansionEnabled;
+            return this;
+        }
+
+        public Builder includeOriginal(boolean includeOriginal) {
+            this.includeOriginal = includeOriginal;
             return this;
         }
 

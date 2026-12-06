@@ -50,10 +50,30 @@ public final class LocalFileStoreSupport {
     }
 
     /**
-     * Validates that an identifier ({@code dataset}, {@code documentId}, etc.) contains no path
-     * traversal segments, directory separators, NUL bytes, or control characters.
+     * Validates an identifier ({@code dataset}, {@code documentId}, etc.).
+     *
+     * <p>Hierarchical {@code documentId} values containing relative {@code /} path separators
+     * (for example {@code docs/guide/intro.md}) are permitted while strictly rejecting path
+     * traversal ({@code ..}, {@code .} segments), leading/trailing/duplicate slashes, backslashes,
+     * NUL/control characters, and Windows drive prefixes. All other identifiers (such as
+     * {@code dataset} or {@code generation}) reject {@code /} as well.</p>
      */
     public static String validateSafeIdentifier(String label, String value) {
+        return validateSafeIdentifier(label, value, "documentId".equals(label));
+    }
+
+    /**
+     * Validates a hierarchical {@code documentId}, allowing clean relative {@code /} segments while
+     * strictly rejecting traversal, absolute paths, backslashes, drive prefixes, and control chars.
+     */
+    public static String validateSafeDocumentId(String documentId) {
+        return validateSafeIdentifier("documentId", documentId, true);
+    }
+
+    /**
+     * Validates an identifier with optional hierarchical {@code /} segment support.
+     */
+    public static String validateSafeIdentifier(String label, String value, boolean allowHierarchy) {
         if (value == null || value.trim().isEmpty()) {
             throw new IllegalArgumentException(label + " must not be null or blank");
         }
@@ -61,13 +81,34 @@ public final class LocalFileStoreSupport {
         if (".".equals(trimmed) || "..".equals(trimmed) || trimmed.contains("..")) {
             throw new IllegalArgumentException("Invalid " + label + " (path traversal not allowed): " + value);
         }
+        if (trimmed.length() >= 2 && isAsciiLetter(trimmed.charAt(0)) && trimmed.charAt(1) == ':') {
+            throw new IllegalArgumentException("Invalid " + label + " (drive prefix not allowed): " + value);
+        }
         for (int i = 0; i < trimmed.length(); i++) {
             char c = trimmed.charAt(i);
-            if (c == '/' || c == '\\' || c == '\0' || c < 0x20) {
+            if (c == '\\' || c == '\0' || c < 0x20 || c == 0x7F) {
+                throw new IllegalArgumentException("Invalid " + label + " (illegal path character): " + value);
+            }
+            if (!allowHierarchy && c == '/') {
                 throw new IllegalArgumentException("Invalid " + label + " (illegal path character): " + value);
             }
         }
+        if (allowHierarchy) {
+            if (trimmed.startsWith("/") || trimmed.endsWith("/") || trimmed.contains("//")) {
+                throw new IllegalArgumentException("Invalid " + label + " (illegal hierarchical path): " + value);
+            }
+            String[] segments = trimmed.split("/", -1);
+            for (String segment : segments) {
+                if (segment.isEmpty() || ".".equals(segment) || "..".equals(segment)) {
+                    throw new IllegalArgumentException("Invalid " + label + " (illegal path segment): " + value);
+                }
+            }
+        }
         return trimmed;
+    }
+
+    private static boolean isAsciiLetter(char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
     }
 
     /**
@@ -331,7 +372,7 @@ public final class LocalFileStoreSupport {
                 slug.append(c);
             } else if (c >= 'A' && c <= 'Z') {
                 slug.append(Character.toLowerCase(c));
-            } else if (c == '.' && slug.length() > 0 && slug.charAt(slug.length() - 1) != '.') {
+            } else if ((c == '.' || c == '/') && slug.length() > 0 && slug.charAt(slug.length() - 1) != '_') {
                 slug.append('_');
             }
         }

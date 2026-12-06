@@ -6,21 +6,16 @@ import io.github.lnyocly.ai4j.agent.tool.ToolExecutor;
 import io.github.lnyocly.ai4j.agent.tool.TraceableToolExecutor;
 import io.github.lnyocly.ai4j.agent.util.AgentJson;
 import io.github.lnyocly.ai4j.platform.openai.tool.Tool;
-import io.github.lnyocly.ai4j.rag.RagCitation;
-import io.github.lnyocly.ai4j.rag.RagConfidenceStatus;
-import io.github.lnyocly.ai4j.rag.RagMediaRef;
 import io.github.lnyocly.ai4j.rag.RagQuery;
 import io.github.lnyocly.ai4j.rag.RagResult;
 import io.github.lnyocly.ai4j.rag.RagService;
+import io.github.lnyocly.ai4j.rag.RagToolFormattingSupport;
 import io.github.lnyocly.ai4j.vector.store.FilterExpression;
 
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
-import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.function.Supplier;
 
 /**
@@ -258,141 +253,7 @@ public class RagTool {
      * </ul>
      */
     public static String formatLlmContext(RagResult result) {
-        if (result == null) {
-            return "";
-        }
-        StringBuilder out = new StringBuilder();
-        RagConfidenceStatus status = result.getConfidenceStatus();
-        if (status == RagConfidenceStatus.LOW_CONFIDENCE) {
-            out.append("[CONFIDENCE: LOW_CONFIDENCE]");
-        } else if (status == RagConfidenceStatus.AMBIGUOUS_ENTITIES) {
-            String candidates = joinNonBlank(result.getCandidateEntities());
-            if (!candidates.isEmpty()) {
-                out.append("[CONFIDENCE: AMBIGUOUS_ENTITIES | candidates: ").append(candidates).append("]");
-            } else {
-                out.append("[CONFIDENCE: AMBIGUOUS_ENTITIES]");
-            }
-        }
-
-        String contextBody = result.getContext();
-        if ((contextBody == null || contextBody.trim().isEmpty())
-                && result.getCitations() != null && !result.getCitations().isEmpty()) {
-            contextBody = synthesizeContextFromCitations(result.getCitations());
-        }
-
-        StringBuilder body = new StringBuilder();
-        if (contextBody != null && !contextBody.isEmpty()) {
-            body.append(contextBody);
-        }
-
-        appendMissingMediaHints(body, result);
-
-        if (body.length() > 0) {
-            if (out.length() > 0) {
-                out.append('\n');
-            }
-            out.append(body);
-        }
-        return out.toString();
-    }
-
-    private static String synthesizeContextFromCitations(List<RagCitation> citations) {
-        StringBuilder sb = new StringBuilder();
-        int idx = 1;
-        for (RagCitation citation : citations) {
-            if (citation == null) {
-                continue;
-            }
-            String snippet = trimToNull(citation.getSnippet());
-            if (snippet == null) {
-                continue;
-            }
-            if (sb.length() > 0) {
-                sb.append("\n\n");
-            }
-            String cid = trimToNull(citation.getCitationId());
-            sb.append('[').append(cid != null ? cid : ("S" + idx)).append("] ");
-            String source = trimToNull(citation.getSourceName());
-            if (source == null) {
-                source = trimToNull(citation.getDocumentId());
-            }
-            sb.append(source != null ? source : "source");
-            if (citation.getPageNumber() != null) {
-                sb.append(" / p.").append(citation.getPageNumber());
-            }
-            String section = trimToNull(citation.getSectionTitle());
-            if (section != null) {
-                sb.append(" / ").append(section);
-            }
-            String entity = trimToNull(citation.getEntityLabel());
-            if (entity != null) {
-                sb.append(" / ").append(entity);
-            }
-            sb.append('\n').append(snippet);
-            idx++;
-        }
-        return sb.toString();
-    }
-
-    private static void appendMissingMediaHints(StringBuilder body, RagResult result) {
-        Set<String> seenAssetIds = new LinkedHashSet<String>();
-        String existing = body.toString();
-        collectMissingMediaHints(body, existing, result.getMediaRefs(), seenAssetIds);
-        if (result.getCitations() != null) {
-            for (RagCitation citation : result.getCitations()) {
-                if (citation != null) {
-                    collectMissingMediaHints(body, existing, citation.getMediaRefs(), seenAssetIds);
-                }
-            }
-        }
-    }
-
-    private static void collectMissingMediaHints(StringBuilder body,
-                                                 String existing,
-                                                 List<RagMediaRef> refs,
-                                                 Set<String> seenAssetIds) {
-        if (refs == null || refs.isEmpty()) {
-            return;
-        }
-        for (RagMediaRef ref : refs) {
-            if (ref == null) {
-                continue;
-            }
-            String assetId = trimToNull(ref.getAssetId());
-            if (assetId == null || !seenAssetIds.add(assetId)) {
-                continue;
-            }
-            String token = "[IMG:" + assetId + "]";
-            if (existing.contains(token)) {
-                continue;
-            }
-            if (body.length() > 0) {
-                body.append('\n');
-            }
-            body.append(token);
-            String caption = trimToNull(ref.getCaption());
-            if (caption != null) {
-                body.append(' ').append(caption);
-            }
-        }
-    }
-
-    private static String joinNonBlank(List<String> values) {
-        if (values == null || values.isEmpty()) {
-            return "";
-        }
-        StringBuilder sb = new StringBuilder();
-        for (String v : values) {
-            String trimmed = trimToNull(v);
-            if (trimmed == null) {
-                continue;
-            }
-            if (sb.length() > 0) {
-                sb.append(", ");
-            }
-            sb.append(trimmed);
-        }
-        return sb.toString();
+        return RagToolFormattingSupport.formatLlmSearchContext(result);
     }
 
     private static String trimToNull(String value) {

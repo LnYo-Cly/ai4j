@@ -1,6 +1,7 @@
 package io.github.lnyocly.ai4j.flowgram.springboot.autoconfigure;
 
 import io.github.lnyocly.ai4j.AiConfigAutoConfiguration;
+import io.github.lnyocly.ai4j.RagAutoConfiguration;
 import io.github.lnyocly.ai4j.agent.flowgram.Ai4jFlowGramLlmNodeRunner;
 import io.github.lnyocly.ai4j.agent.flowgram.FlowGramLlmNodeRunner;
 import io.github.lnyocly.ai4j.agent.flowgram.FlowGramNodeExecutor;
@@ -30,6 +31,7 @@ import io.github.lnyocly.ai4j.flowgram.springboot.support.InMemoryFlowGramTaskSt
 import io.github.lnyocly.ai4j.flowgram.springboot.support.JdbcFlowGramTaskStore;
 import io.github.lnyocly.ai4j.flowgram.springboot.support.RegistryBackedFlowGramModelClientResolver;
 import io.github.lnyocly.ai4j.rag.RagContextAssembler;
+import io.github.lnyocly.ai4j.rag.RagService;
 import io.github.lnyocly.ai4j.rag.Reranker;
 import io.github.lnyocly.ai4j.service.factory.AiServiceRegistry;
 import io.github.lnyocly.ai4j.vector.store.VectorStore;
@@ -53,7 +55,7 @@ import javax.sql.DataSource;
 @ConditionalOnClass(DispatcherServlet.class)
 @ConditionalOnWebApplication(type = ConditionalOnWebApplication.Type.SERVLET)
 @ConditionalOnProperty(prefix = "ai4j.flowgram", name = "enabled", havingValue = "true", matchIfMissing = false)
-@AutoConfigureAfter(AiConfigAutoConfiguration.class)
+@AutoConfigureAfter({AiConfigAutoConfiguration.class, RagAutoConfiguration.class})
 @EnableConfigurationProperties(FlowGramProperties.class)
 public class FlowGramAutoConfiguration {
 
@@ -156,19 +158,43 @@ public class FlowGramAutoConfiguration {
     }
 
     @Bean
-    @ConditionalOnBean(AiServiceRegistry.class)
-    @ConditionalOnSingleCandidate(VectorStore.class)
+    @ConditionalOnBean(RagService.class)
     @ConditionalOnMissingBean(name = "flowGramKnowledgeRetrieveNodeExecutor")
-    public FlowGramNodeExecutor flowGramKnowledgeRetrieveNodeExecutor(AiServiceRegistry aiServiceRegistry,
-                                                                      VectorStore vectorStore,
-                                                                      Reranker ragReranker,
-                                                                      RagContextAssembler ragContextAssembler) {
+    public FlowGramNodeExecutor flowGramKnowledgeRetrieveNodeExecutor(
+            RagService ragService,
+            ObjectProvider<AiServiceRegistry> aiServiceRegistryProvider,
+            ObjectProvider<VectorStore> vectorStoreProvider,
+            ObjectProvider<Reranker> ragRerankerProvider,
+            ObjectProvider<RagContextAssembler> ragContextAssemblerProvider) {
         return new FlowGramKnowledgeRetrieveNodeExecutor(
-                aiServiceRegistry,
-                vectorStore,
-                ragReranker,
-                ragContextAssembler
+                ragService,
+                aiServiceRegistryProvider.getIfAvailable(),
+                vectorStoreProvider.getIfAvailable(),
+                ragRerankerProvider.getIfAvailable(),
+                ragContextAssemblerProvider.getIfAvailable()
         );
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnMissingBean(RagService.class)
+    static class LegacyKnowledgeNodeConfiguration {
+
+        @Bean(name = "flowGramKnowledgeRetrieveNodeExecutor")
+        @ConditionalOnBean(AiServiceRegistry.class)
+        @ConditionalOnSingleCandidate(VectorStore.class)
+        @ConditionalOnMissingBean(name = "flowGramKnowledgeRetrieveNodeExecutor")
+        public FlowGramNodeExecutor flowGramKnowledgeRetrieveNodeExecutor(
+                AiServiceRegistry aiServiceRegistry,
+                VectorStore vectorStore,
+                ObjectProvider<Reranker> ragRerankerProvider,
+                ObjectProvider<RagContextAssembler> ragContextAssemblerProvider) {
+            return new FlowGramKnowledgeRetrieveNodeExecutor(
+                    aiServiceRegistry,
+                    vectorStore,
+                    ragRerankerProvider.getIfAvailable(),
+                    ragContextAssemblerProvider.getIfAvailable()
+            );
+        }
     }
 
     @Bean

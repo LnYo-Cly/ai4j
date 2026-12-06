@@ -2,10 +2,8 @@ package io.github.lnyocly.ai4j.mcp.rag;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.sun.net.httpserver.Headers;
-import com.sun.net.httpserver.HttpContext;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
-import com.sun.net.httpserver.HttpPrincipal;
 import com.sun.net.httpserver.HttpServer;
 import io.github.lnyocly.ai4j.codec.JsonCodec;
 import io.github.lnyocly.ai4j.mcp.entity.McpError;
@@ -19,8 +17,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.BufferedReader;
-import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -28,13 +24,15 @@ import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
 import java.net.InetSocketAddress;
-import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -68,6 +66,10 @@ public class RagMcpServer implements McpServer {
     public static final String DEFAULT_PRINCIPAL_HEADER = "X-Principal";
     public static final String DEFAULT_HOST = "127.0.0.1";
     public static final String DEFAULT_ENDPOINT_PATH = "/mcp";
+    public static final String ATTR_AUTHENTICATED_CONTEXT = "ai4j.mcp.authenticatedContext";
+    public static final String ATTR_AUTHENTICATED_PRINCIPAL = "ai4j.mcp.authenticatedPrincipal";
+    public static final String ATTR_AUTHENTICATED_TENANT_ID = "ai4j.mcp.authenticatedTenantId";
+    public static final String ATTR_AUTHENTICATED_ROLES = "ai4j.mcp.authenticatedRoles";
 
     /**
      * Optional custom resolver mapping inbound request headers into a trusted server-side
@@ -80,6 +82,7 @@ public class RagMcpServer implements McpServer {
 
     private final RagMcpServerAdapter adapter;
     private final McpAuthProvider authProvider;
+    private final boolean trustIdentityHeaders;
     private final String tenantHeader;
     private final String rolesHeader;
     private final String principalHeader;
@@ -113,6 +116,7 @@ public class RagMcpServer implements McpServer {
         }
         this.adapter = builder.adapter;
         this.authProvider = builder.authProvider;
+        this.trustIdentityHeaders = builder.trustIdentityHeaders;
         this.tenantHeader = isBlank(builder.tenantHeader) ? DEFAULT_TENANT_HEADER : builder.tenantHeader.trim();
         this.rolesHeader = isBlank(builder.rolesHeader) ? DEFAULT_ROLES_HEADER : builder.rolesHeader.trim();
         this.principalHeader = isBlank(builder.principalHeader) ? DEFAULT_PRINCIPAL_HEADER : builder.principalHeader.trim();
@@ -260,15 +264,16 @@ public class RagMcpServer implements McpServer {
      */
     public String handleJsonRpc(String rawJson, Map<String, String> headers) {
         Map<String, String> safeHeaders = headers == null ? Collections.<String, String>emptyMap() : headers;
+        HeaderOnlyHttpExchange syntheticExchange = null;
         if (authProvider != null) {
-            HeaderOnlyHttpExchange syntheticExchange = new HeaderOnlyHttpExchange(safeHeaders, endpointPath);
+            syntheticExchange = new HeaderOnlyHttpExchange(safeHeaders, endpointPath);
             if (!authProvider.authenticate(syntheticExchange)) {
                 Object requestId = extractRequestIdBestEffort(rawJson);
                 return JsonCodec.toJson(createErrorResponse(
                         requestId, JSON_RPC_UNAUTHORIZED_CODE, "Unauthorized"));
             }
         }
-        RagMcpServerAdapter.McpRequestContext context = resolveRequestContext(safeHeaders);
+        RagMcpServerAdapter.McpRequestContext context = resolveRequestContext(syntheticExchange, safeHeaders);
         return handleJsonRpc(rawJson, context);
     }
 
@@ -328,17 +333,148 @@ public class RagMcpServer implements McpServer {
         }
     }
 
-    private RagMcpServerAdapter.McpRequestContext resolveRequestContext(Map<String, String> headers) {
+    private RagMcpServerAdapter.McpRequestContext resolveRequestContext(HttpExchange exchange,
+                                                                        Map<String, String> headers) {
+        Map<String, String> effectiveHeaders = (authProvider != null && !trustIdentityHeaders)
+                ? stripIdentityHeaders(headers)
+                : copyHeaders(headers);
         if (requestContextResolver != null) {
-            RagMcpServerAdapter.McpRequestContext resolved = requestContextResolver.resolve(headers);
+            RagMcpServerAdapter.McpRequestContext resolved = requestContextResolver.resolve(effectiveHeaders);
             return resolved == null ? RagMcpServerAdapter.McpRequestContext.empty() : resolved;
         }
-        RagMcpServerAdapter.McpRequestContext ctx = RagMcpServerAdapter.McpRequestContext.fromHeaders(
-                headers, tenantHeader, rolesHeader, principalHeader);
-        if (authProvider != null && isBlank(ctx.getPrincipal())) {
-            ctx = ctx.toBuilder().principal("authenticated").build();
+        if (authProvider == null) {
+            return RagMcpServerAdapter.McpRequestContext.fromHeaders(
+                    effectiveHeaders, tenantHeader, rolesHeader, principalHeader);
         }
-        return ctx;
+
+        if (exchange != null) {
+            Object attrCtx = exchange.getAttribute(ATTR_AUTHENTICATED_CONTEXT);
+            if (attrCtx instanceof RagMcpServerAdapter.McpRequestContext) {
+                RagMcpServerAdapter.McpRequestContext trusted = (RagMcpServerAdapter.McpRequestContext) attrCtx;
+                if (trusted.getHeaders() == null || trusted.getHeaders().isEmpty()) {
+                    return trusted.toBuilder().headers(effectiveHeaders).build();
+                }
+                return trusted;
+            }
+        }
+
+        String authPrincipal = resolveAuthenticatedPrincipal(exchange);
+        String authTenantId = resolveAuthenticatedString(exchange, ATTR_AUTHENTICATED_TENANT_ID);
+        List<String> authRoles = resolveAuthenticatedRoles(exchange);
+
+        if (trustIdentityHeaders) {
+            RagMcpServerAdapter.McpRequestContext fromHdr = RagMcpServerAdapter.McpRequestContext.fromHeaders(
+                    effectiveHeaders, tenantHeader, rolesHeader, principalHeader);
+            String resolvedPrincipal = !isBlank(authPrincipal)
+                    ? authPrincipal
+                    : (!isBlank(fromHdr.getPrincipal()) ? fromHdr.getPrincipal() : "authenticated");
+            String resolvedTenant = !isBlank(authTenantId) ? authTenantId : fromHdr.getTenantId();
+            List<String> resolvedRoles = !authRoles.isEmpty() ? authRoles : fromHdr.getRoles();
+            return fromHdr.toBuilder()
+                    .principal(resolvedPrincipal)
+                    .tenantId(resolvedTenant)
+                    .roles(resolvedRoles)
+                    .build();
+        }
+
+        // Default secure behavior when authProvider is configured: ignore raw client identity headers
+        // and derive identity strictly from the authenticated exchange principal/attributes.
+        return RagMcpServerAdapter.McpRequestContext.builder()
+                .principal(isBlank(authPrincipal) ? "authenticated" : authPrincipal)
+                .tenantId(authTenantId)
+                .roles(authRoles)
+                .headers(effectiveHeaders)
+                .build();
+    }
+
+    private Map<String, String> stripIdentityHeaders(Map<String, String> headers) {
+        if (headers == null || headers.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Map<String, String> sanitized = new LinkedHashMap<String, String>();
+        for (Map.Entry<String, String> entry : headers.entrySet()) {
+            String key = entry.getKey();
+            if (key == null || entry.getValue() == null) {
+                continue;
+            }
+            if (key.equalsIgnoreCase(tenantHeader)
+                    || key.equalsIgnoreCase(rolesHeader)
+                    || key.equalsIgnoreCase(principalHeader)) {
+                continue;
+            }
+            sanitized.put(key, entry.getValue());
+        }
+        return Collections.unmodifiableMap(sanitized);
+    }
+
+    private static Map<String, String> copyHeaders(Map<String, String> headers) {
+        if (headers == null || headers.isEmpty()) {
+            return Collections.emptyMap();
+        }
+        Map<String, String> copy = new LinkedHashMap<String, String>();
+        for (Map.Entry<String, String> entry : headers.entrySet()) {
+            if (entry.getKey() != null && entry.getValue() != null) {
+                copy.put(entry.getKey(), entry.getValue());
+            }
+        }
+        return Collections.unmodifiableMap(copy);
+    }
+
+    private static String resolveAuthenticatedPrincipal(HttpExchange exchange) {
+        String attr = resolveAuthenticatedString(exchange, ATTR_AUTHENTICATED_PRINCIPAL);
+        if (attr != null) {
+            return attr;
+        }
+        if (exchange != null && exchange.getPrincipal() != null) {
+            String name = exchange.getPrincipal().getName();
+            if (!isBlank(name)) {
+                return name.trim();
+            }
+        }
+        return null;
+    }
+
+    private static String resolveAuthenticatedString(HttpExchange exchange, String attributeName) {
+        if (exchange == null || isBlank(attributeName)) {
+            return null;
+        }
+        Object raw = exchange.getAttribute(attributeName);
+        if (raw == null) {
+            return null;
+        }
+        String text = String.valueOf(raw).trim();
+        return text.isEmpty() ? null : text;
+    }
+
+    private static List<String> resolveAuthenticatedRoles(HttpExchange exchange) {
+        if (exchange == null) {
+            return Collections.emptyList();
+        }
+        Object raw = exchange.getAttribute(ATTR_AUTHENTICATED_ROLES);
+        if (raw == null) {
+            return Collections.emptyList();
+        }
+        Set<String> roles = new LinkedHashSet<String>();
+        if (raw instanceof Collection<?>) {
+            for (Object item : (Collection<?>) raw) {
+                if (item != null) {
+                    String trimmed = String.valueOf(item).trim();
+                    if (!trimmed.isEmpty()) {
+                        roles.add(trimmed);
+                    }
+                }
+            }
+        } else if (raw instanceof String) {
+            String[] parts = ((String) raw).split(",");
+            for (String part : parts) {
+                if (!isBlank(part)) {
+                    roles.add(part.trim());
+                }
+            }
+        }
+        return roles.isEmpty()
+                ? Collections.<String>emptyList()
+                : Collections.unmodifiableList(new ArrayList<String>(roles));
     }
 
     private String transportLabel() {
@@ -454,7 +590,7 @@ public class RagMcpServer implements McpServer {
 
             String requestBody = McpHttpServerSupport.readRequestBody(exchange);
             Map<String, String> headers = flattenHeaders(exchange.getRequestHeaders());
-            RagMcpServerAdapter.McpRequestContext context = resolveRequestContext(headers);
+            RagMcpServerAdapter.McpRequestContext context = resolveRequestContext(exchange, headers);
             String responseJson = handleJsonRpc(requestBody, context);
             if (responseJson == null) {
                 McpHttpServerSupport.writeNoContent(exchange, 202);
@@ -483,119 +619,10 @@ public class RagMcpServer implements McpServer {
         }
     }
 
-    /**
-     * Lightweight {@link HttpExchange} adapter carrying only request headers so existing
-     * {@link McpAuthProvider} implementations can validate header maps from Spring MVC, Netty,
-     * Servlet, or unit tests without starting a live {@link HttpServer}.
-     */
-    private static final class HeaderOnlyHttpExchange extends HttpExchange {
-
-        private final Headers requestHeaders = new Headers();
-        private final Headers responseHeaders = new Headers();
-        private final Map<String, Object> attributes = new HashMap<String, Object>();
-        private final URI requestUri;
-        private int responseCode = -1;
-
-        HeaderOnlyHttpExchange(Map<String, String> headers, String path) {
-            this.requestUri = URI.create(normalizePath(path));
-            if (headers != null) {
-                for (Map.Entry<String, String> entry : headers.entrySet()) {
-                    if (entry.getKey() != null && entry.getValue() != null) {
-                        this.requestHeaders.add(entry.getKey(), entry.getValue());
-                    }
-                }
-            }
-        }
-
-        @Override
-        public Headers getRequestHeaders() {
-            return requestHeaders;
-        }
-
-        @Override
-        public Headers getResponseHeaders() {
-            return responseHeaders;
-        }
-
-        @Override
-        public URI getRequestURI() {
-            return requestUri;
-        }
-
-        @Override
-        public String getRequestMethod() {
-            return "POST";
-        }
-
-        @Override
-        public HttpContext getHttpContext() {
-            return null;
-        }
-
-        @Override
-        public void close() {
-            // No-op for synthetic exchange
-        }
-
-        @Override
-        public InputStream getRequestBody() {
-            return new ByteArrayInputStream(new byte[0]);
-        }
-
-        @Override
-        public OutputStream getResponseBody() {
-            return new ByteArrayOutputStream();
-        }
-
-        @Override
-        public void sendResponseHeaders(int rCode, long responseLength) {
-            this.responseCode = rCode;
-        }
-
-        @Override
-        public InetSocketAddress getRemoteAddress() {
-            return null;
-        }
-
-        @Override
-        public int getResponseCode() {
-            return responseCode;
-        }
-
-        @Override
-        public InetSocketAddress getLocalAddress() {
-            return null;
-        }
-
-        @Override
-        public String getProtocol() {
-            return "HTTP/1.1";
-        }
-
-        @Override
-        public Object getAttribute(String name) {
-            return attributes.get(name);
-        }
-
-        @Override
-        public void setAttribute(String name, Object value) {
-            attributes.put(name, value);
-        }
-
-        @Override
-        public void setStreams(InputStream i, OutputStream o) {
-            // No-op for synthetic exchange
-        }
-
-        @Override
-        public HttpPrincipal getPrincipal() {
-            return null;
-        }
-    }
-
     public static final class Builder {
         private final RagMcpServerAdapter adapter;
         private McpAuthProvider authProvider;
+        private boolean trustIdentityHeaders = false;
         private String tenantHeader = DEFAULT_TENANT_HEADER;
         private String rolesHeader = DEFAULT_ROLES_HEADER;
         private String principalHeader = DEFAULT_PRINCIPAL_HEADER;
@@ -615,6 +642,17 @@ public class RagMcpServer implements McpServer {
 
         public Builder authProvider(McpAuthProvider authProvider) {
             this.authProvider = authProvider;
+            return this;
+        }
+
+        /**
+         * Explicitly opt into trusting inbound {@code X-Tenant-Id} / {@code X-Roles} /
+         * {@code X-Principal} headers even when an {@link McpAuthProvider} is configured (for
+         * deployments behind a trusted authenticating reverse proxy). Defaults to {@code false}
+         * so raw client headers cannot spoof tenant or role identity.
+         */
+        public Builder trustIdentityHeaders(boolean trustIdentityHeaders) {
+            this.trustIdentityHeaders = trustIdentityHeaders;
             return this;
         }
 
