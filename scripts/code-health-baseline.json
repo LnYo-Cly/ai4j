@@ -44,7 +44,6 @@
     "ai4j-desktop/src/components/HarnessView.tsx": 910,
     "ai4j-desktop/src/components/LeftSidebar.tsx": 1213,
     "ai4j-desktop/src/components/RemoteAccessPanel.tsx": 658,
-    "ai4j-desktop/src/components/RightDockPanel.tsx": 2470,
     "ai4j-desktop/src/components/SettingsView.tsx": 673,
     "ai4j-desktop/src/components/StatsView.tsx": 926,
     "ai4j-desktop/src/components/ai/AgentBlocks.tsx": 748,
