@@ -1,0 +1,550 @@
+name: release-harness-hub
+
+on:
+  push:
+    tags:
+      - 'hub-v*'
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional release tag label (e.g. hub-v2.8.2; required when dry_run is false)'
+        required: false
+        default: ''
+        type: string
+      dry_run:
+        description: 'Validate, test, and build without pushing to GHCR or publishing a GitHub Release'
+        required: false
+        default: true
+        type: boolean
+  pull_request:
+    paths:
+      - 'deploy/harness-hub/**'
+      - '.github/workflows/release-harness-hub.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-harness-hub-${{ github.event.pull_request.number || inputs.release_tag || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  validate-deploy-assets:
+    name: validate-deploy-assets (Helm v3 + Observability + Compose + Zero-Secret Scan)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Guard release_tag format for live workflow_dispatch
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "workflow_dispatch" && "$DRY_RUN" == "false" ]]; then
+            if [[ -z "$INPUT_TAG" || ! "$INPUT_TAG" =~ ^hub-v[0-9A-Za-z._-]+$ ]]; then
+              echo "ERROR: release_tag matching ^hub-v[0-9A-Za-z._-]+$ is required when workflow_dispatch runs with dry_run=false (got: '${INPUT_TAG}')." >&2
+              exit 1
+            fi
+            echo "Validated live workflow_dispatch release_tag=${INPUT_TAG}"
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install PyYAML
+        run: python -m pip install --quiet pyyaml
+
+      - name: Setup Helm v3
+        uses: azure/setup-helm@v4
+        with:
+          version: 'v3.16.4'
+
+      - name: Helm lint --strict
+        run: helm lint --strict deploy/harness-hub/charts/ai4j-harness-hub
+
+      - name: Render and verify 3 Helm deployment profiles
+        shell: bash
+        run: |
+          set -euo pipefail
+          CHART="deploy/harness-hub/charts/ai4j-harness-hub"
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+
+          # Profile 1: Default HA PG + Redis
+          helm template hub-ha "$CHART" \
+            --set secrets.existingSecret=hub-secrets \
+            > "$TMP_DIR/profile-ha.yaml"
+
+          # Profile 2: Full production (Ingress SSE + HPA + PDB + ServiceMonitor + S3)
+          helm template hub-prod "$CHART" \
+            --set secrets.existingSecret=hub-secrets \
+            --set ingress.enabled=true \
+            --set ingress.hosts[0].host=hub.example.com \
+            --set ingress.hosts[0].paths[0].path=/ \
+            --set ingress.hosts[0].paths[0].pathType=Prefix \
+            --set autoscaling.enabled=true \
+            --set podDisruptionBudget.enabled=true \
+            --set serviceMonitor.enabled=true \
+            --set hub.blob.type=s3 \
+            --set hub.blob.endpoint=http://minio:9000 \
+            > "$TMP_DIR/profile-prod.yaml"
+
+          # Profile 3: Single-replica H2 dev
+          helm template hub-dev "$CHART" \
+            --set replicaCount=1 \
+            --set hub.storage.mode=h2 \
+            --set hub.redis.enabled=false \
+            > "$TMP_DIR/profile-h2.yaml"
+
+          python3 - "$TMP_DIR" <<'PY'
+          import os
+          import sys
+          import yaml
+
+          tmp_dir = sys.argv[1]
+
+          def load_docs(filename):
+              with open(os.path.join(tmp_dir, filename), "r", encoding="utf-8") as fh:
+                  docs = [d for d in yaml.safe_load_all(fh) if d is not None]
+              assert docs, f"{filename} produced no YAML documents"
+              return {d["kind"]: d for d in docs}
+
+          # 1. Default HA PG + Redis profile
+          ha = load_docs("profile-ha.yaml")
+          assert {"ServiceAccount", "ConfigMap", "Service", "Deployment"}.issubset(ha.keys())
+          ha_dep = ha["Deployment"]
+          assert ha_dep["spec"]["replicas"] == 2
+          ha_cm = ha["ConfigMap"]["data"]
+          assert ha_cm["SPRING_THREADS_VIRTUAL_ENABLED"] == "true"
+          assert ha_cm["AI4J_HARNESS_REDIS_ENABLED"] == "true"
+          assert ha_cm["AI4J_HARNESS_DB_URL"].startswith("jdbc:postgresql://")
+          assert "AI4J_HARNESS_BLOB_LOCAL_DIR" not in ha_cm, "Default hub.blob.localDir should stay unset so it follows hub.dataDir"
+          ha_env = {e["name"]: e for e in ha_dep["spec"]["template"]["spec"]["containers"][0]["env"]}
+          assert ha_env["AI4J_HARNESS_DB_PASSWORD"]["valueFrom"]["secretKeyRef"]["name"] == "hub-secrets"
+          assert ha_env["AI4J_HARNESS_REDIS_PASSWORD"]["valueFrom"]["secretKeyRef"]["name"] == "hub-secrets"
+          assert "AI4J_HARNESS_OIDC_CLIENT_SECRET" not in ha_env
+
+          # 2. Full production profile
+          prod = load_docs("profile-prod.yaml")
+          for kind in ("Deployment", "Service", "ConfigMap", "Ingress", "HorizontalPodAutoscaler", "PodDisruptionBudget", "ServiceMonitor"):
+              assert kind in prod, f"Missing {kind} in full production profile"
+
+          prod_dep = prod["Deployment"]
+          pod_spec = prod_dep["spec"]["template"]["spec"]
+          assert pod_spec["securityContext"]["runAsUser"] == 10001
+          assert pod_spec["securityContext"]["runAsNonRoot"] is True
+          container = pod_spec["containers"][0]
+          sec = container["securityContext"]
+          assert sec["readOnlyRootFilesystem"] is True
+          assert sec["allowPrivilegeEscalation"] is False
+          assert sec["capabilities"]["drop"] == ["ALL"]
+
+          prod_cm = prod["ConfigMap"]["data"]
+          assert prod_cm["AI4J_HARNESS_BLOB_TYPE"] == "s3"
+          assert prod_cm["AI4J_HARNESS_BLOB_ENDPOINT"] == "http://minio:9000"
+          prod_env = {e["name"]: e for e in container["env"]}
+          assert prod_env["AI4J_HARNESS_BLOB_ACCESS_KEY"]["valueFrom"]["secretKeyRef"]["name"] == "hub-secrets"
+          assert prod_env["AI4J_HARNESS_BLOB_SECRET_KEY"]["valueFrom"]["secretKeyRef"]["name"] == "hub-secrets"
+          assert "AI4J_HARNESS_OIDC_CLIENT_SECRET" not in prod_env
+
+          ingress = prod["Ingress"]
+          assert ingress["metadata"]["annotations"]["nginx.ingress.kubernetes.io/proxy-buffering"] == "off"
+          assert ingress["spec"]["rules"][0]["host"] == "hub.example.com"
+
+          assert prod["HorizontalPodAutoscaler"]["apiVersion"] == "autoscaling/v2"
+          assert prod["PodDisruptionBudget"]["apiVersion"] == "policy/v1"
+          sm = prod["ServiceMonitor"]
+          assert sm["apiVersion"] == "monitoring.coreos.com/v1"
+          assert sm["spec"]["endpoints"][0]["path"] == "/actuator/prometheus"
+          assert sm["spec"]["namespaceSelector"]["matchNames"], "ServiceMonitor must set spec.namespaceSelector.matchNames"
+
+          # 3. Single-replica H2 dev profile
+          h2 = load_docs("profile-h2.yaml")
+          assert h2["Deployment"]["spec"]["replicas"] == 1
+          h2_cm = h2["ConfigMap"]["data"]
+          assert h2_cm["AI4J_HARNESS_REDIS_ENABLED"] == "false"
+          assert "AI4J_HARNESS_DB_URL" not in h2_cm
+          for excluded in ("Ingress", "HorizontalPodAutoscaler", "PodDisruptionBudget", "ServiceMonitor"):
+              assert excluded not in h2, f"Unexpected {excluded} in H2 dev profile"
+
+          print("All 3 Helm deployment profiles rendered and verified cleanly.")
+          PY
+
+      - name: Validate Prometheus alerts and Grafana dashboard
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import yaml
+
+          with open("deploy/harness-hub/observability/prometheus-alerts.yaml", "r", encoding="utf-8") as fh:
+              rule = yaml.safe_load(fh)
+          assert rule["apiVersion"] == "monitoring.coreos.com/v1"
+          assert rule["kind"] == "PrometheusRule"
+          alerts = [
+              r
+              for g in rule["spec"]["groups"]
+              for r in g.get("rules", [])
+              if "alert" in r
+          ]
+          alert_names = {a["alert"] for a in alerts}
+          required = {
+              "Ai4jHarnessHubDown",
+              "Ai4jHarnessHubNoReadyReplicas",
+              "Ai4jHarnessHubRedisSseDegraded",
+              "Ai4jHarnessHubHighHttp5xxRate",
+              "Ai4jHarnessHubHighP95Latency",
+              "Ai4jHarnessHubHikariPoolSaturation",
+              "Ai4jHarnessHubHighHeapUsage",
+          }
+          missing = required - alert_names
+          assert not missing, f"Missing alerts: {sorted(missing)}"
+          degraded = [a for a in alerts if a["alert"] == "Ai4jHarnessHubRedisSseDegraded"][0]
+          assert "ai4j_harness_hub_sse_fanout_degraded" in degraded["expr"]
+
+          with open("deploy/harness-hub/observability/grafana-dashboard.json", "r", encoding="utf-8") as fh:
+              dash = json.load(fh)
+          panels = dash.get("panels", [])
+          assert isinstance(panels, list) and len(panels) > 0, "Grafana dashboard panels must be non-empty"
+          raw_dash = json.dumps(dash)
+          for metric in (
+              "ai4j_harness_hub_status",
+              "ai4j_harness_hub_sse_subscribers",
+              "ai4j_harness_hub_sse_fanout_degraded",
+              "http_server_requests_seconds_",
+              "hikaricp_connections_",
+              "jvm_memory_used_bytes",
+              "jvm_gc_pause_seconds_",
+              "jvm_threads_live_threads",
+          ):
+              assert metric in raw_dash, f"Grafana dashboard missing verified metric: {metric}"
+          panel4 = [p for p in panels if p.get("id") == 4][0]
+          assert "or vector(0)" in panel4["targets"][0]["expr"], "Panel 4 5xx numerator must guard empty vector with 'or vector(0)'"
+
+          print(f"Observability validation passed ({len(alerts)} alerts, {len(panels)} dashboard panels).")
+          PY
+
+      - name: Validate Docker Compose --profile ha configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          POSTGRES_PASSWORD="$(openssl rand -hex 12)" \
+          REDIS_PASSWORD="$(openssl rand -hex 12)" \
+          MINIO_ROOT_PASSWORD="$(openssl rand -hex 12)" \
+          docker compose -f deploy/harness-hub/docker-compose.yml --profile ha config -q
+          echo "docker compose --profile ha config -q PASSED"
+
+      - name: Zero-hardcoded-credential scan across deploy/harness-hub
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import re
+          import sys
+          import yaml
+
+          SECRET_REGEXES = [
+              ("OpenAI/Anthropic key", re.compile(r"\bsk-(?:proj-|ant-)?[A-Za-z0-9_-]{24,}\b")),
+              ("GitHub PAT", re.compile(r"\b(?:ghp|gho|ghu|ghs)_[A-Za-z0-9]{30,}\b|\bgithub_pat_[A-Za-z0-9_]{20,}\b")),
+              ("AWS Access Key ID", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
+              ("PEM Private Key", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")),
+              ("Weak literal password", re.compile(r"(?i)(?:POSTGRES_PASSWORD|REDIS_PASSWORD|MINIO_ROOT_PASSWORD|AI4J_HARNESS_DB_PASSWORD|AI4J_HARNESS_REDIS_PASSWORD|AI4J_HARNESS_BLOB_SECRET_KEY|AI4J_HARNESS_HUB_LOCAL_TOKEN)\s*[:=]\s*['\"]?(?:postgres|admin|root|password|123456|changeme|secret|minioadmin)['\"]?(?:\s|$)")),
+          ]
+
+          violations = []
+          for root, _, files in os.walk("deploy/harness-hub"):
+              for fn in sorted(files):
+                  path = os.path.join(root, fn)
+                  with open(path, "r", encoding="utf-8") as fh:
+                      content = fh.read()
+                  for name, pattern in SECRET_REGEXES:
+                      if pattern.search(content):
+                          violations.append(f"{path}: matched {name}")
+
+          with open("deploy/harness-hub/charts/ai4j-harness-hub/values.yaml", "r", encoding="utf-8") as fh:
+              values = yaml.safe_load(fh)
+          if values.get("secrets", {}).get("existingSecret"):
+              violations.append("values.yaml: secrets.existingSecret must be empty by default")
+
+          if violations:
+              print("Zero-credential scan FAILED:", file=sys.stderr)
+              for v in violations:
+                  print(f"  - {v}", file=sys.stderr)
+              sys.exit(1)
+
+          print("Zero-hardcoded-credential scan across deploy/harness-hub/** PASSED.")
+          PY
+
+  build-hub-fat-jar:
+    name: build-hub-fat-jar (JDK 21 -Psb3)
+    if: github.event_name != 'pull_request'
+    needs:
+      - validate-deploy-assets
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      jar_version: ${{ steps.stage.outputs.jar_version }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Install upstream modules for ai4j-harness-hub
+        run: >
+          mvn -B -ntp -T 1C
+          -pl ai4j-harness-hub -am
+          -DskipTests
+          -Droot.publish.skip=false
+          -Dspotbugs.skip=true
+          -Danimal.sniffer.skip=true
+          -Djacoco.skip=true
+          -Djapicmp.skip=true
+          install
+
+      - name: Test and package ai4j-harness-hub (-Psb3)
+        run: >
+          mvn -B -ntp
+          -pl ai4j-harness-hub -Psb3
+          -DskipTests=false
+          -Dspotbugs.skip=true
+          -Djacoco.skip=true
+          package
+
+      - name: Stage Fat JAR and SHA256SUMS
+        id: stage
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.release_tag }}
+          REF_NAME: ${{ github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          EXEC_JAR="$(find ai4j-harness-hub/target -maxdepth 1 -name 'ai4j-harness-hub-*-exec.jar' | sort | tail -n 1)"
+          if [[ -z "${EXEC_JAR}" || ! -f "${EXEC_JAR}" ]]; then
+            echo "ERROR: ai4j-harness-hub executable Fat JAR not found." >&2
+            exit 1
+          fi
+
+          RAW_TAG=""
+          if [[ "$EVENT_NAME" == "push" && "$REF_NAME" == hub-v* ]]; then
+            RAW_TAG="$REF_NAME"
+          elif [[ -n "${INPUT_TAG}" ]]; then
+            RAW_TAG="$INPUT_TAG"
+          fi
+
+          if [[ "$RAW_TAG" == hub-v* ]]; then
+            JAR_VERSION="${RAW_TAG#hub-v}"
+          else
+            POM_VER="$(basename "$EXEC_JAR")"
+            POM_VER="${POM_VER#ai4j-harness-hub-}"
+            JAR_VERSION="${POM_VER%-exec.jar}"
+          fi
+
+          mkdir -p dist
+          OUT_NAME="ai4j-harness-hub-${JAR_VERSION}.jar"
+          cp "${EXEC_JAR}" "dist/${OUT_NAME}"
+          (cd dist && sha256sum "${OUT_NAME}" > SHA256SUMS)
+          ls -lh dist/
+          cat dist/SHA256SUMS
+          echo "jar_version=${JAR_VERSION}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Fat JAR and SHA256SUMS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ai4j-harness-hub-fat-jar
+          path: dist/*
+          if-no-files-found: error
+
+  build-and-push-oci:
+    name: build-and-push-oci (linux/amd64, linux/arm64)
+    if: github.event_name != 'pull_request'
+    needs:
+      - validate-deploy-assets
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve normalized GHCR image name and release metadata
+        id: resolve
+        shell: bash
+        env:
+          REPO_OWNER: ${{ github.repository_owner }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          REF_NAME: ${{ github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" == "workflow_dispatch" && "$DRY_RUN" == "false" ]]; then
+            if [[ -z "$INPUT_TAG" || ! "$INPUT_TAG" =~ ^hub-v[0-9A-Za-z._-]+$ ]]; then
+              echo "ERROR: release_tag matching ^hub-v[0-9A-Za-z._-]+$ is required when workflow_dispatch runs with dry_run=false (got: '${INPUT_TAG}')." >&2
+              exit 1
+            fi
+          fi
+          OWNER_LOWER="$(printf '%s' "$REPO_OWNER" | tr '[:upper:]' '[:lower:]')"
+          IMAGE_NAME="ghcr.io/${OWNER_LOWER}/ai4j-harness-hub"
+          TAG_VERSION=""
+          if [[ "$EVENT_NAME" == "push" && "$REF_NAME" == hub-v* ]]; then
+            TAG_VERSION="${REF_NAME#hub-v}"
+          elif [[ "$INPUT_TAG" == hub-v* ]]; then
+            TAG_VERSION="${INPUT_TAG#hub-v}"
+          fi
+          IS_STABLE="false"
+          if [[ -n "$TAG_VERSION" && "$TAG_VERSION" != *-* ]]; then
+            IS_STABLE="true"
+          fi
+          echo "image=${IMAGE_NAME}" >> "$GITHUB_OUTPUT"
+          echo "tag_version=${TAG_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "is_stable=${IS_STABLE}" >> "$GITHUB_OUTPUT"
+          echo "Resolved OCI image=${IMAGE_NAME} tag_version=${TAG_VERSION:-none} is_stable=${IS_STABLE}"
+
+      - name: Setup QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to GitHub Container Registry (GHCR)
+        if: github.event_name == 'push' || inputs.dry_run == false
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata (tags & OCI labels)
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ steps.resolve.outputs.image }}
+          tags: |
+            type=match,pattern=hub-v(.*),group=1
+            type=match,pattern=hub-v(\d+\.\d+)\.\d+$,group=1
+            type=raw,value=${{ steps.resolve.outputs.tag_version }},enable=${{ github.event_name == 'workflow_dispatch' && steps.resolve.outputs.tag_version != '' }}
+            type=raw,value=latest,enable=${{ steps.resolve.outputs.is_stable == 'true' }}
+            type=sha,prefix=sha-
+
+      - name: Build and conditionally push multi-arch OCI image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/harness-hub/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: ${{ github.event_name == 'push' || inputs.dry_run == false }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  publish-github-release:
+    name: publish-github-release
+    if: github.event_name == 'push' || inputs.dry_run == false
+    needs:
+      - build-hub-fat-jar
+      - build-and-push-oci
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download Fat JAR and SHA256SUMS artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ai4j-harness-hub-fat-jar
+          path: release-assets
+
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO_OWNER: ${{ github.repository_owner }}
+          INPUT_TAG: ${{ inputs.release_tag }}
+          REF_NAME: ${{ github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
+          JAR_VERSION: ${{ needs.build-hub-fat-jar.outputs.jar_version }}
+        run: |
+          set -euo pipefail
+          TAG=""
+          if [[ "$EVENT_NAME" == "push" && "$REF_NAME" == hub-v* ]]; then
+            TAG="$REF_NAME"
+          elif [[ "$INPUT_TAG" == hub-v* ]]; then
+            TAG="$INPUT_TAG"
+          else
+            echo "ERROR: A hub-v* tag (e.g. hub-v2.8.2) is required to publish a GitHub Release." >&2
+            exit 1
+          fi
+
+          OWNER_LOWER="$(printf '%s' "$REPO_OWNER" | tr '[:upper:]' '[:lower:]')"
+          IMAGE_BASE="ghcr.io/${OWNER_LOWER}/ai4j-harness-hub"
+          VERSION="${TAG#hub-v}"
+          NOTES_FILE="${RUNNER_TEMP}/hub-release-notes.md"
+
+          cat > "$NOTES_FILE" <<EOF
+          ## AI4J Harness Hub ${TAG}
+
+          Standalone pure-center control plane for \`ai4j-harness\` (JDK 21 Virtual Threads + Spring Boot 3 \`-Psb3\`, zero local execution).
+
+          ### Multi-Arch OCI Container (\`linux/amd64\`, \`linux/arm64\`)
+
+          \`\`\`bash
+          docker pull ${IMAGE_BASE}:${VERSION}
+          \`\`\`
+
+          ### Executable Fat JAR & Verification
+
+          Download \`ai4j-harness-hub-${JAR_VERSION}.jar\` and \`SHA256SUMS\` from the assets below and verify integrity:
+
+          \`\`\`bash
+          sha256sum -c SHA256SUMS
+          java -jar ai4j-harness-hub-${JAR_VERSION}.jar --port 8080
+          \`\`\`
+
+          ### Kubernetes & Observability Assets
+
+          - Helm v3 Chart: \`deploy/harness-hub/charts/ai4j-harness-hub/\`
+          - Docker Compose HA (\`--profile ha\`): \`deploy/harness-hub/docker-compose.yml\`
+          - Prometheus Rules & Grafana Dashboard: \`deploy/harness-hub/observability/\`
+          EOF
+
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber release-assets/*
+            gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --notes-file "$NOTES_FILE"
+          else
+            PRERELEASE_ARGS=()
+            if [[ "$VERSION" == *-* ]]; then
+              PRERELEASE_ARGS+=(--prerelease)
+            fi
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "AI4J Harness Hub ${TAG}" \
+              --notes-file "$NOTES_FILE" \
+              "${PRERELEASE_ARGS[@]}" \
+              release-assets/*
+          fi

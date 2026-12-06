@@ -20,14 +20,18 @@ e2e/da/
   README.md                               # 套件说明与运行速查
   server/
     center-e2e-server.mjs                 # 零 npm 依赖（Node 22.5+ node:sqlite / Bun bun:sqlite）临时 Center + SSE + SQLite 托管服务
-    hub-pg-harness.mjs                    # 真实 ai4j-harness-hub Fat JAR + 真实 PostgreSQL 15/17 FORCE RLS 启停与清理编排器
+    hub-pg-harness.mjs                    # 真实 ai4j-harness-hub Fat JAR（单副本 / 双副本 HA）+ 真实 PostgreSQL 15/17 FORCE RLS + Redis 启停与清理编排器
+    resp-pubsub-broker.mjs                # 零依赖本地 RESP2 TCP Pub/Sub 代理与探针客户端（用于本地无外置 Redis 运行 --mode hub-ha）
+    knowledge-e2e-server.mjs              # Knowledge Wave 1 跨层本地托管服务（Wiki 编译 SSE、Pipeline 预览、真实路径探测）
   cases/
     01-center-auth-and-ledger.yaml        # 快速模式用例 1：认证发现、登录、游标分页、Fleet 视图、EasyTier 开关与 DB 核验
     02-center-governance-and-db.yaml      # 快速模式用例 2：审批闭环、Escalation 裁决、Steer、实时 SSE 推送、节点审批与 DB/事件一致性
     03-hub-real-pg-e2e.yaml               # 真 Hub 模式用例 3（M1）：真实 Java ai4j-harness-hub + PostgreSQL FORCE RLS + Actuator + 公开看板 + UI/SSE/DB 四层真连
     04-hub-m2-dispatch-peer-e2e.yaml      # 真 Hub 模式用例 4（M2）：身份包校验安装、能力标签派发、独立审阅 dispatch-review、原子接管 409 EPOCH_FENCED、PeerInbox UI + PG FORCE RLS 四层真连
+    05-knowledge-wave1-e2e.yaml           # Knowledge 模式用例 5：KnowledgeMountPill、Wiki GFM/wikilinks/编译 SSE、Pipeline 预览、Auto-Tune 只读保护与路径探测
+    06-hub-m3-ha-redis-sse-e2e.yaml       # 真 Hub HA 模式用例 6（M3）：双副本无状态 Hub（hub-a + hub-b）+ PG FORCE RLS + Redis 7 跨副本 SSE 扇出四层真连
 scripts/
-  run-da-e2e.mjs                          # 统一验收编排器（支持默认 --mode sqlite 与真机 --mode hub，自动完成 lint、启停、跑测、失败导出与清理）
+  run-da-e2e.mjs                          # 统一验收编排器（支持 --mode sqlite | hub | hub-ha | knowledge，自动完成 lint、启停、跑测、失败导出与清理）
 ```
 
 ### 临时托管服务（`e2e/da/server/center-e2e-server.mjs`）
@@ -38,7 +42,7 @@ scripts/
 
 ---
 
-## 2. 四条跨层验收用例覆盖矩阵
+## 2. 六条跨层验收用例覆盖矩阵
 
 | 用例文件 | 核心验证链路（Browser UI + HTTP + SSE + `db.query`） |
 | :--- | :--- |
@@ -46,6 +50,8 @@ scripts/
 | `02-center-governance-and-db.yaml` | 1) UI 一键批准 `center-agenda-approve-sub-e2e-001` → 校验 UI 状态 `DONE` + HTTP `GET /tasks?status=DONE` + `db.query`（`TASK=DONE`、`CONSENT=APPROVED`）；<br />2) UI 提交 Escalation 裁决（`esc-e2e-001`）→ 校验 `Awaiting 0` / `Follow-Up 1` + `db.query`（`ESCALATION=ANSWERED` 且 `task-e2e-002` 解阻为 `ACTIVE`）；<br />3) UI 对 `exec-e2e-002` 发送 Steer 指令 → `db.query` 校验 `STEER` 落库为 `PENDING`；<br />4) 外部 `http.request` `POST /api/harness/tasks`（带 `Idempotency-Key`）创建 `task-e2e-sse-live` → **不刷新页面**直接断言 DOM 经 SSE 实时出现该任务，并校验 `ai4j_harness_events` 已记录全部 4 类事件（`task.completed`、`escalation.answered`、`steer.injected`、`task.created`）；<br />5) 切至 Fleet 页审批 `edge-canary-02` → 断言 UI 变为 `ACTIVE` 且 `ai4j_harness_nodes` 状态落库为 `ACTIVE` |
 | `03-hub-real-pg-e2e.yaml`（`--mode hub`） | 1) 启动真实打包的 **`ai4j-harness-hub` Fat JAR（JDK 21 / `-Psb3` 虚拟线程）**，托管真实编译的 `ai4j-desktop/dist`，以非超管 `NOSUPERUSER NOBYPASSRLS` 角色连接真实 **PostgreSQL 15/17**；<br />2) 校验 `/actuator/health/readiness`（`UP`）与 `/actuator/prometheus`（`ai4j_harness_hub_status` 标签 `storage_mode="postgresql"`、`dialect="POSTGRESQL"`）；<br />3) 校验 `/api/auth/methods`、错误令牌 `401`、`${env:AI4J_HUB_LOCAL_TOKEN}` 登录与场景 4 公开只读看板 `GET /api/public/harness/board` 脱敏字段；<br />4) 浏览器自动进入 `web-hosted-hub-shell` → `public-board-view` → 点击 `public-board-sign-in-btn` 登录 `center-auth-shell` → `SSE Live Connected` → UI 发送 Steer（`steer.injected`）→ 外部创建 Task 经真实 SSE 落入浏览器 DOM → UI 审批 `edge-hub-pg-01` → 任务提交与自审拦截（`403 AUTH_SELF_REVIEW_DENIED`）；<br />5) 真实 PostgreSQL `da db.query` 校验未设 `app.tenant_id` 时表所有者查询返回 **0 行**（`FORCE RLS` 负向证明）、`pg_class` 7 张核心表全部启用 `FORCE RLS` 以及 `entities` / `events` / `nodes` 强一致 |
 | `04-hub-m2-dispatch-peer-e2e.yaml`（`--mode hub`） | 1) 校验 `/actuator/prometheus` 暴露 `sse_fanout_mode="LOCAL_ONLY"` 与 `ai4j_harness_hub_sse_subscribers`，并通过 `${env:AI4J_HUB_LOCAL_TOKEN}` 登录；<br />2) 无头 Chromium 登录同源 Web GUI → 切至 **Dispatch** 页签，通过弹窗校验并安装 `agent.json`（`reviewer-pro`）与 `squad.json`（`core-delivery-squad`），预览候选节点并发起能力标签派单 → 切至 **PeerInbox** 页签完成消息发送、行内回复与确认（Ack）；<br />3) REST / Edge 协议层完成能力标签认领、任务提交、`dispatch-review` 自审拦截（`409 SELF_REVIEW_FORBIDDEN`）与独立 `REVIEW` 执行认领、以及 `recover-dispatch` 原子接管并验证失联旧 Worker 迟到回传 `/edge/outcome` 与 `/edge/heartbeat` 均返回 `409 EPOCH_FENCED`；<br />4) 真实 PostgreSQL `FORCE RLS` 直查 `ai4j_harness_entities`（`AGENT_BLUEPRINT`、`SQUAD_PACKAGE`、`REVIEW EXECUTION`）、`ai4j_harness_leases`（旧租约已释放且新 `fencing_token` 严格递增）、`ai4j_harness_peer_inbox`（`REPLIED` 父行 + `ACKNOWLEDGED` 回复行）、`ai4j_harness_events`（4 类 M2 事件）及无租户探针 0 行 |
+| `05-knowledge-wave1-e2e.yaml`（`--mode knowledge`） | 验证 Knowledge Workbench Wave 1：`POST /knowledge/paths/inspect` 本地路径分类、Chat Composer `KnowledgeMountPill`（`TOOL_AUTO` ↔ `PRE_RETRIEVE`）、Wiki GFM / `[[wikilink]]` / `[S1]` 跳转、跨 Tab 不中断的 Wiki 编译 SSE、Pipeline 预览与只读 Auto-Tune 防穿透保护 |
+| `06-hub-m3-ha-redis-sse-e2e.yaml`（`--mode hub-ha`） | 1) 启动 **两个无状态 `ai4j-harness-hub` 副本**（`hub-a` `${base}` + `hub-b` `${replica_base}`），共享同一隔离 **PostgreSQL 15/17 `FORCE RLS`** Schema 与 **Redis 7**（或本地零依赖 `resp-pubsub-broker.mjs`）；<br />2) 校验双副本 `/actuator/health/readiness`（`UP`）与 `/actuator/prometheus`（`sse_fanout_mode="REDIS_PUBSUB"`），并通过空事件 `PUBLISH` 探针确认双副本 Pub/Sub 订阅均已就绪；<br />3) 无头 Chromium **仅连接 `hub-b`**，验证 `SSE Live Connected` 与副本级订阅者指标隔离（`hub-a` `0.0` vs `hub-b` `1.0`）；<br />4) 所有写请求（`POST /works`、`/tasks`、`/transition`、`/executions`、`/steer`、`/packages/agents/install`、`/peers/messages`）**全部发往 `hub-a`**，**零刷新**断言 `hub-b` 浏览器 DOM 实时收到 Ledger、`Dispatch`（`ha-worker-agent`）与 `PeerInbox`（`peers-sse-sync-badge`）跨副本 SSE 更新；<br />5) 直查 PostgreSQL `FORCE RLS` 无租户 0 行负向探针与 `entities` / `peer_inbox` / `events` 强一致落库 |
 
 ---
 
@@ -77,19 +83,25 @@ node scripts/run-da-e2e.mjs --skip-build --failure-artifact-dir /tmp/ai4j-da-fai
 # 4. 真 ai4j-harness-hub Fat JAR + 真实 PostgreSQL 15/17 FORCE RLS 四层联调验收（--mode hub）
 AI4J_TEST_PG_BIN=/usr/lib/postgresql/15/bin \
 node scripts/run-da-e2e.mjs --mode hub
+
+# 5. 双副本无状态 Hub + PostgreSQL FORCE RLS + Redis 跨副本 SSE 四层 HA 验收（--mode hub-ha）
+# 本地未配置外置 Redis 时自动拉起零依赖 resp-pubsub-broker.mjs；CI 接入真实 redis:7-alpine
+AI4J_TEST_PG_BIN=/usr/lib/postgresql/15/bin \
+node scripts/run-da-e2e.mjs --mode hub-ha --skip-build --skip-hub-build
 ```
 
 `scripts/run-da-e2e.mjs` 支持的全部参数与环境变量：
 
 | 参数 / 环境变量 | 说明 |
 | :--- | :--- |
-| `--mode <sqlite\|hub>` | 运行模式：默认 `sqlite`（零依赖快速 PR 门禁）；`hub`（真实 `ai4j-harness-hub` Fat JAR + 真实 PostgreSQL 15/17 `FORCE RLS` + 真实 `ai4j-desktop/dist` 四层联调） |
-| `--hub-jar <path>` / `--skip-hub-build` | `--mode hub` 下显式指定 Fat JAR 路径或跳过 Maven `-Psb3` 打包 |
+| `--mode <sqlite\|hub\|hub-ha\|knowledge>` | 运行模式：默认 `sqlite`（零依赖快速 PR 门禁）；`hub`（单副本真 `ai4j-harness-hub` + PG 15/17 `FORCE RLS` 跑 `03`/`04`）；`hub-ha`（双副本无状态 Hub + PG `FORCE RLS` + Redis 7 跨副本 SSE 跑 `06`）；`knowledge`（Knowledge Wave 1 跑 `05`） |
+| `--hub-jar <path>` / `--skip-hub-build` | `--mode hub` / `hub-ha` 下显式指定 Fat JAR 路径或跳过 Maven `-Psb3` 打包 |
 | `--skip-build` | 复用已有 `ai4j-desktop/dist/index.html`（缺失时报错退出） |
-| `--cases <path>` | 覆盖用例目录或单文件路径（`sqlite` 默认 `01`/`02`；`hub` 默认 `03-hub-real-pg-e2e.yaml` 与 `04-hub-m2-dispatch-peer-e2e.yaml`） |
+| `--cases <path>` | 覆盖用例目录或单文件路径（`sqlite` 默认 `01`/`02`；`hub` 默认 `03`/`04`；`hub-ha` 默认 `06-hub-m3-ha-redis-sse-e2e.yaml`；`knowledge` 默认 `05-knowledge-wave1-e2e.yaml`） |
 | `--repeat <N>` | 本地模式下每轮重建全新临时数据库与随机端口服务（`iter-1..iter-N`）；外部目标模式下直接透传 `--repeat N` 给 `da run` |
-| `--failure-artifact-dir <dir>` | 仅在运行失败时调用 `da report <recordDir> -o <dir>/report.html` 并复制 `evidence/`、`failures/`（`--mode hub` 额外保存 `hub-tail.log`） |
-| `AI4J_TEST_PG_BIN` 或 `AI4J_TEST_PG_URL` / `AI4J_TEST_PG_USER` / `AI4J_TEST_PG_PASSWORD` | `--mode hub` 的 PostgreSQL 来源：本地临时 PG 15+ 集群二进制目录，或外部/CI `postgres:17` 服务容器连接信息 |
+| `--failure-artifact-dir <dir>` | 仅在运行失败时调用 `da report <recordDir> -o <dir>/report.html` 并复制 `evidence/`、`failures/`（`--mode hub` / `hub-ha` 额外保存副本日志 `hub-tail.log`） |
+| `AI4J_TEST_PG_BIN` 或 `AI4J_TEST_PG_URL` / `AI4J_TEST_PG_USER` / `AI4J_TEST_PG_PASSWORD` | `--mode hub` / `hub-ha` 的 PostgreSQL 来源：本地临时 PG 15+ 集群二进制目录，或外部/CI `postgres:17` 服务容器连接信息 |
+| `AI4J_TEST_REDIS_HOST` / `AI4J_TEST_REDIS_PORT` / `AI4J_TEST_REDIS_PASSWORD` | `--mode hub-ha` 外置 Redis 7 服务连接参数（未设置时自动回退至带临时口令认证的本地 `resp-pubsub-broker.mjs`） |
 | `AI4J_DA_CENTER_URL` + `AI4J_DA_DB_URL` | **对接真实运行中的 Harness Center 与数据库**（两者需同时设置，跳过本地静态构建与内置临时服务） |
 | `AI4J_DA_TENANT_ID` | 目标租户 ID（`sqlite` 默认 `tenant-e2e`；`hub` 默认 `tenant-hub-e2e`） |
 | `AI4J_DA_LOGIN_USER` / `AI4J_DA_LOGIN_PASSWORD` / `AI4J_HUB_LOCAL_TOKEN` | 登录凭据环境变量（默认自动生成临时随机值并严格经 `${env:...}` 脱敏） |
@@ -151,13 +163,17 @@ da report /tmp/ai4j-da-evidence -o /tmp/ai4j-da-report.html
   6. 执行 `node scripts/run-da-e2e.mjs --skip-build --failure-artifact-dir "${{ runner.temp }}/da-e2e-failures"`；
   7. 仅当失败（`if: failure()`）时上传 artifact `desktop-da-e2e-failures`（保留 7 天），包含失败现场包与离线 HTML 报告，便于维护者下载排查。
 
-### 5.2 独立真 Hub + PostgreSQL 17 四层验收流水线（`.github/workflows/harness-hub-e2e.yml`）
+### 5.2 独立真 Hub + PostgreSQL 17 + Redis 7 四层验收流水线（`.github/workflows/harness-hub-e2e.yml`）
 
-为了在不拖慢 PR `desktop-da-e2e`（`< 1 min`）的前提下持续验证真 Java Hub 与真实 PostgreSQL 的四层契约一致性，仓库新增了独立工作流 **`.github/workflows/harness-hub-e2e.yml`**：
+为了在不拖慢 PR `desktop-da-e2e`（`< 1 min`）的前提下持续验证真 Java Hub、真实 PostgreSQL 17 `FORCE RLS` 与多副本 Redis 7 跨副本 SSE 契约一致性，独立工作流 **`.github/workflows/harness-hub-e2e.yml`** 提供两个并行 Job：
 
-- **触发策略**：`workflow_dispatch` 手动触发、每日夜间 `cron: '30 3 * * *'`，以及 `push`/`pull_request` 命中 `ai4j-harness-hub/**`、`deploy/harness-hub/**`、`e2e/da/**`、`scripts/run-da-e2e.mjs` 或该工作流自身时触发；
-- **真实四层环境**：挂接 `postgres:17-alpine` service container，配置 JDK 21（Temurin）以 `-Psb3` 打包 `ai4j-harness-hub-*-exec.jar`，用 Bun 编译 `ai4j-desktop/dist`，安装 SHA-256 校验的 `da` CLI，并执行 `node scripts/run-da-e2e.mjs --mode hub --skip-build --skip-hub-build`；
-- **失败现场留存**：仅在失败（`if: failure()`）时上传 `harness-hub-pg-da-e2e-failures`（含 `report.html`、录制证据、失败现场包与 `hub-tail.log`）。
+- **触发策略**：`workflow_dispatch` 手动触发、每日夜间 `cron: '30 3 * * *'`，以及 `push`/`pull_request` 命中 `ai4j-harness-hub/**`、`ai4j-plugin-redis/**`、`deploy/harness-hub/**`、`e2e/da/**`、`scripts/run-da-e2e.mjs` 或该工作流自身时触发；
+- **Job 1 — `hub-pg-da-e2e`（单副本 M1 + M2 四层验收）**：挂接 `postgres:17-alpine` service container，配置 JDK 21（Temurin）以 `-Psb3` 打包 `ai4j-harness-hub-*-exec.jar`，用 Bun 编译 `ai4j-desktop/dist`，安装 SHA-256 校验的 `da` CLI，并执行 `node scripts/run-da-e2e.mjs --mode hub --skip-build --skip-hub-build`（覆盖 `03` + `04`）；失败时上传 `harness-hub-pg-da-e2e-failures`；
+- **Job 2 — `hub-ha-redis-sse-e2e`（双副本 HA + Redis 7 跨副本 SSE 四层验收）**：同时挂接 `postgres:17-alpine` 与 `redis:7-alpine` service containers，拉起两个无状态 Hub 副本并执行 `node scripts/run-da-e2e.mjs --mode hub-ha --skip-build --skip-hub-build`（覆盖 `06-hub-m3-ha-redis-sse-e2e.yaml` 51 步全链路：写 `hub-a` → Redis 7 租户隔离 Pub/Sub 扇出 → `hub-b` 无头 Chromium 零刷新实时 DOM 更新 → PG `FORCE RLS` 直查）；失败时上传 `harness-hub-ha-redis-sse-e2e-failures`。
+
+### 5.3 部署资产与多架构发布校验门禁（`.github/workflows/release-harness-hub.yml`）
+
+当 PR 触及 `deploy/harness-hub/**` 或 `.github/workflows/release-harness-hub.yml` 时，自动运行 `validate-deploy-assets` 静态与模板校验门禁（`helm lint --strict`、3 套 Helm Profile 渲染与安全/SSE 注解断言、Prometheus/Grafana 模板校验、`docker compose --profile ha config -q` 与零硬编码凭据扫描）；在 `hub-v*` 标签推送或 `workflow_dispatch`（默认 `dry_run: true`）时进一步构建 JDK 21 `-Psb3` Fat JAR + `SHA256SUMS` 与 `linux/amd64,linux/arm64` 多架构 GHCR 镜像。
 
 ---
 

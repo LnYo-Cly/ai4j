@@ -1,15 +1,15 @@
 ---
 title: AI4J Studio 分布式控制面运维手册（Desktop GUI & OpenTUI）
-description: 全面介绍 AI4J Studio Desktop（CenterOpsPanel、后端驱动统一登录壳、O(Active) 游标分页、SSE 增量推送、Fleet/Mesh 控制面）与 OpenTUI（--attach / --center、/center 与 /mesh 命令集、全屏双栏模式与完整快捷键）连接与运维 Harness Center 的实操流程。
-tags: [concept, desktop, tui, harness, fleet, distributed]
+description: 全面介绍 AI4J Studio Desktop（CenterOpsPanel、后端驱动统一登录壳、O(Active) 游标分页、SSE 增量推送、Fleet/Dispatch/PeerInbox/Mesh 控制面）与 OpenTUI（--attach / --center、/center、/mesh、/packages、/dispatch、/dispatch-review、/recover、/peers 命令集、6 分区全屏双栏模式与完整快捷键）连接与运维 ai4j-harness-hub 的实操流程。
+tags: [concept, desktop, tui, harness, fleet, dispatch, distributed]
 ---
 
 # AI4J Studio 分布式控制面运维手册（Desktop GUI & OpenTUI）
 
-在接入中心化 PostgreSQL Harness Center 后，运维人员与人类 Owner 可以通过 **AI4J Studio Desktop GUI**（原生 Tauri 应用或 Web-hosted 静态托管）或 **OpenTUI（`ai4j-tui`）** 直接连接远端中心，完成统一登录、游标分页浏览账本、实时 SSE 观测、治理审批、执行纠偏（Steer）、边缘节点管理与 EasyTier 组网控制。
+在接入中心化 PostgreSQL `ai4j-harness-hub` 后，运维人员与人类 Owner 可以通过 **AI4J Studio Desktop GUI**（原生 Tauri 应用或 Web-hosted 静态托管）或 **OpenTUI（`ai4j-tui`）** 直接连接远端中心，完成统一登录、游标分页浏览账本、实时 SSE 增量观测、治理审批、执行纠偏（Steer）、边缘节点管理、M2 身份包/能力标签派发/独立审阅/原子恢复、同中心 PeerInbox 协同与 EasyTier 组网控制。
 
-:::note 当前 UI 覆盖范围说明
-AI4J Studio Desktop 已内置 **`Dispatch`（身份包、能力标签派发、独立审阅与断线恢复）** 与 **`PeerInbox`（同中心协同收件箱）** 图形面板；跨租户 A2A 桥接与 OpenTUI 端 PeerInbox 仍以 REST / SSE / SDK 接口为主，详见 [`ai4j-harness-hub` 独立控制面部署、M2 调度协同与四场景演进指南](/docs/agent/harness-hub-deployment) 与 [同中心 PeerInbox 与跨租户 A2A 安全桥接指南](/docs/agent/harness-peer-inbox-and-a2a-bridge)。
+:::note 当前 UI 与跨租户边界说明
+AI4J Studio Desktop 与 OpenTUI（`ai4j-tui`）均已内置完整的 **`Dispatch`（身份包、能力标签派发、独立审阅 `dispatch-review` 与断线恢复 `recover-dispatch`）** 与 **`PeerInbox`（同中心协同收件箱、行内回复与 Ack）** 控制面与 M2 增量 SSE 同步；跨租户 A2A 桥接仍以显式白名单 REST / SSE / SDK 接口为主，详见 [`ai4j-harness-hub` 独立控制面部署、M2 调度协同与四场景演进指南](/docs/agent/harness-hub-deployment) 与 [同中心 PeerInbox 与跨租户 A2A 安全桥接指南](/docs/agent/harness-peer-inbox-and-a2a-bridge)。
 :::
 
 ---
@@ -103,42 +103,55 @@ ai4j-tui --profile prod-acme
 | `--workspace <dir>` / `-w` | — | 指定工作区目录（默认当前目录） |
 | `--stdio` / `--jar <path>` / `--demo` | `AI4J_CLI_JAR` | 单窗口 STDIO 桥接 / 指定 fat JAR / 离线视觉演示 |
 
-### 2.2 `/center`、`/mesh` 与账本检查斜杠命令
+### 2.2 `/center`、`/mesh`、M2 调度协同与账本检查斜杠命令
 
 | 命令 | 作用 |
 | :--- | :--- |
-| `/center` 或 `/center open` | 打开 **Fullscreen Center Dual-Pane** 全屏双栏控制面 |
+| `/center` 或 `/center open` | 打开 **Fullscreen Center Dual-Pane** 6 分区全屏双栏控制面 |
 | `/center status` | 输出当前 Profile、URL、租户、登录状态与 `SSE: <status> (#<lastSeq>)` |
 | `/center methods`（别名 `/center auth`） | 查询 `GET /api/auth/methods`，列出服务端支持的认证插件与字段 |
 | `/center login [providerId] [username] [password]` | 按发现的 `authMode` 自动执行 `LOCAL`、`PASSWORD`、`OIDC_JWT` / Device Code 或 `NODE_TOKEN` 登录 |
 | `/center device [providerId]` / `/center device-complete` | 发起 OIDC RFC 8628 Device Code 流程（或输出 `interactiveLoginUrl`），并在授权后换取 Center 会话保存至 Profile |
 | `/center token <bearerToken>` | 写入 Bearer Token 并经 `GET /auth/me` 校验保存 |
 | `/center logout` | 调用 `POST /auth/logout` 并清除本地保存的 `accessToken` |
+| `/packages [agents\|squads\|inspect <agent\|squad> <name>] [--scope <s>]` | 查看当前租户活跃 Agent / Squad 身份包列表或检查单个包的版本、模型、能力与标签（别名 `/package`） |
+| `/dispatch <taskId> [--agent <id>] [--squad <id>] [--tags a,b] [--node <id>] [--model <m>] [--strict]` | 按能力标签向 Edge 派发任务；传入 `--preview` 时仅预览候选节点与剩余并发槽位（无需 `<taskId>`） |
+| `/dispatch-review <taskId> [--submission <id>] [--reviewer <agentId>] [--strict-node] [--tags a,b] [--node <id>] [--model <m>]` | 为已提交的 `IN_REVIEW` 任务自动派生独立 `REVIEW` 执行单（严格拦截自审 `409 SELF_REVIEW_FORBIDDEN`） |
+| `/recover <executionId\|stale> [--mode REQUEUE\|REASSIGN\|MARK_UNKNOWN] [--force] [--stale-ms <ms>] [--node <id>] [--tags a,b] [--limit <n>] [--reason <text>]` | 对单个执行单或租户级失联/超时执行（`stale`）发起原子接管恢复并递增 `fencingToken` |
+| `/peers [inbox [--status PENDING\|UNREAD\|REPLIED\|ACKNOWLEDGED] [--recipient <id>] [--corr <id>] [--include-expired] [--limit <n>]]` | 分页查看同中心租户隔离 `PeerInbox`（别名 `/peer`） |
+| `/peers send <toNode> <message> [--subject <s>] [--corr <id>]` | 向同租户 Actor / Edge 发送零凭据协同消息 |
+| `/peers reply <msgId> <message> [--subject <s>] [--corr <id>]` / `/peers ack <msgId>` | 行内关联回复（保留 `replyToMessageId`）或确认已读（`ACKNOWLEDGED`） |
 | `/mesh` / `/mesh status`（别名 `info`、`peers`） | 查询本地守护进程 `/api/mesh/status` 并输出状态、虚拟 IPv4、PID 与 Peer 拓扑（最多展示 8 条） |
 | `/mesh on [networkName] [--peer <uri>] [--ipv4 <cidr>] [--secret-env <ENV>]` | 开启 EasyTier 组网（别名 `start`、`enable`） |
 | `/mesh off` | 关闭 EasyTier 组网（别名 `stop`、`disable`） |
 | `/decisions [filter]` / `/facts [query]` / `/readset [executionId]` / `/blockers [targetId]` | 快速检查架构决策、已验证 Fact、`STALE_READ_SET` 因果读集合与 Work→Task 阻塞树 |
 
-### 2.3 全屏双栏控制面（`HarnessCenterDualPane`）与快捷键
+### 2.3 全屏双栏控制面（`HarnessCenterDualPane`）、M2 增量 SSE 与快捷键
 
-以 Center 模式启动、输入 `/center`，或在 `HarnessModal`（`Ctrl+G` / `Ctrl+H`）中按 **`f`** 均可进入全屏双栏控制面：
+以 Center 模式启动、输入 `/center`，或在 `HarnessModal`（`Ctrl+G` / `Ctrl+H`）中按 **`f`** 均可进入 6 分区全屏双栏控制面：
 
 - **顶栏**：显示当前模式（`FULLSCREEN DUAL-PANE` / `OVERLAY`）、Profile 与租户、实时 SSE 状态与序列号（`SSE:<STATUS> #<lastSeq>`）以及游标页码与可视行区间。
-- **左栏（52% 宽）**：4 个分区 Tab（`1:Tasks`、`2:Agenda`、`3:Works`、`4:Fleet`），每页 `50` 条服务端游标数据 + `18` 行滑动视口。
-- **右栏（Inspector）**：实时展示当前选中对象的完整审计详情；位于 `4:Fleet` 分区时同步显示 `EasyTier Mesh` 状态与 Peer 列表。
+- **左栏（52% 宽）**：6 个分区 Tab（`1:Tasks`、`2:Agenda`、`3:Works`、`4:Fleet`、**`5:Dispatch`**、**`6:Peers`**），每页 `50` 条服务端游标数据 + `18` 行滑动视口。
+- **右栏（Inspector）**：实时展示当前选中对象的完整审计详情；位于 `4:Fleet` 分区时同步显示 `EasyTier Mesh` 状态与 Peer 列表；位于 `5:Dispatch`（`CenterDispatchPane`）展示已安装 Agent/Squad 身份包、派发执行单与失联恢复摘要；位于 `6:Peers`（`CenterPeerInboxPane`）展示消息正文、`correlationId` / `replyToMessageId` 与已读状态。
+- **增量 M2 SSE 无轮询修补（`centerM2Sse.ts`）**：订阅 `package.installed`、`execution.dispatched`、`review.dispatched`、`dispatch.recovered` 及 `peer.*`（含 `peer.message_received`、`peer.message.replied`、`peer.message.acknowledged`）帧，严格校验租户一致与单调递增 `seq`，直接原地增量修补活跃视图，零全量 `/overview` 轮询。
 
 完整快捷键表（来自 `centerDualPaneState.ts`）：
 
 | 快捷键 | 行为 |
 | :--- | :--- |
 | `f` | 在全屏双栏（`FULLSCREEN DUAL-PANE`）与浮层（`OVERLAY`）之间切换 |
-| `1` / `2` / `3` / `4` / `Tab` | 切换分区（`Tasks` / `Agenda` / `Works` / `Fleet`） |
+| `1` / `2` / `3` / `4` / `5` / `6` / `Tab` | 切换分区（`Tasks` / `Agenda` / `Works` / `Fleet` / `Dispatch` / `Peers`） |
+| `d` / `i` | 直达 `5:Dispatch` / `6:Peers` 分区 |
 | `j` / `k` / `↑` / `↓` | 上下移动选中行（18 行滑动视口） |
 | `n` / `p` | 服务端游标翻页（下一页 / 上一页，`cursorStack`，每页 50 条） |
 | `y` | 单键批准：`4:Fleet` 中审批 `PENDING_APPROVAL` 节点；`2:Agenda` / `1:Tasks` 中执行 Review `APPROVED` + Consent + Complete 闭环 |
 | `x` | 单键退回：对选中 Submission 提交 `CHANGES_REQUESTED` |
 | `s` | 打开行内 `Steer >` 输入框，回车调用 `POST /executions/{id}/steer` |
 | `a` | 打开行内 `Answer Escalation >` 输入框（留空回车默认采纳 `recommend`），调用 `POST /escalations/{id}/answer` |
+| `v` | 对选中的 `IN_REVIEW` 任务一键发起独立审阅派发（`dispatch-review`） |
+| `R`（`Shift+R`） / `u` | 对当前选中执行单发起原子接管恢复（`recover-dispatch`） / 触发租户级失联超时扫描恢复（`recover stale`） |
+| `c` / `K`（`Shift+K`） | 在 `6:Peers` 中确认选中消息已读（Ack） |
+| `m` / `Enter` | 在 `6:Peers` 中打开行内回复输入框（`peer_reply`），回车提交并保留 `replyToMessageId` |
 | `l` | 后端驱动登录：自动续完挂起的 Device Code，或按 `/api/auth/methods` 自动登录 `LOCAL_SINGLE_OWNER`、发起 OIDC Device Code，或打开掩码输入框（支持 `username:password` 或 Bearer Token） |
 | `r` | 刷新当前游标页 |
 | `Esc` | 取消当前行内输入或退出全屏双栏 |
