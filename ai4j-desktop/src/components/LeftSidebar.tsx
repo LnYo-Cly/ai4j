@@ -69,6 +69,7 @@ import { WorkspaceRowActions } from "@/components/workbench/WorkspaceRowActions"
 import { useImeGuard } from "@/hooks/useImeGuard"
 import { useSessionAttention } from "@/hooks/useSessionAttention"
 import { toggleAppLanguage } from "@/i18n"
+import { isNoProjectWorkspace, sanitizeSessionTitle } from "@/lib/sessionTitle"
 import { cn } from "@/lib/utils"
 import type { KeyedSlotEntry } from "@/slots/UiSlotRegistry"
 import type { NavPage, SessionListItem, SessionSnapshot, WorkbenchTab } from "@/types"
@@ -118,18 +119,7 @@ interface LeftSidebarProps {
 type ArchiveFilter = "active" | "all" | "archived"
 
 function cleanDisplayTitle(s: SessionListItem, unnamedFallback: string): string {
-  const raw = (s.summary || "")
-    .replace(/^#+\s*/g, "")
-    .replace(/^Goal\s+Continue the current coding session\.?\s*/i, "")
-    .trim()
-  if (
-    !raw ||
-    /^constraints\s*(&|and)\s*preferences/i.test(raw) ||
-    raw === s.sessionId
-  ) {
-    return unnamedFallback
-  }
-  return raw
+  return sanitizeSessionTitle(s.summary, s.sessionId, unnamedFallback)
 }
 
 interface ThreadedSessionRow {
@@ -734,23 +724,6 @@ export function LeftSidebar({
           </button>
         </Tip>
 
-        {!open && (
-          <Tip content={t("sidebar.modelsAndGateway")} side="right">
-            <button
-              type="button"
-              onClick={() => onSelectNav("models")}
-              className={cn(
-                "flex h-9 w-9 items-center justify-center rounded-xl transition-colors active:scale-[0.98] cursor-pointer",
-                navPage === "models"
-                  ? "bg-zinc-200/80 text-zinc-900 dark:bg-zinc-800/90 dark:text-zinc-100"
-                  : "text-zinc-500 hover:bg-zinc-200/60 hover:text-zinc-900 dark:hover:text-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800",
-              )}
-            >
-              <Cpu className="h-4 w-4" />
-            </button>
-          </Tip>
-        )}
-
         {/* Plugin-contributed global main panels */}
         {open &&
           pluginMainPanels.map((panel) => (
@@ -761,48 +734,14 @@ export function LeftSidebar({
               className={cn(
                 "flex h-[var(--ai4j-control-h)] w-full items-center gap-2.5 overflow-hidden rounded-xl px-2.5 text-[length:var(--ai4j-font-size-body)] transition-colors cursor-pointer",
                 navPage === `plugin:${panel.key}`
-                  ? "bg-zinc-200/80 font-medium text-zinc-900 dark:bg-zinc-800/90 dark:text-zinc-100"
-                  : "text-zinc-600 hover:bg-zinc-200/50 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800/55 dark:hover:text-zinc-100",
+                  ? "bg-[var(--ai4j-alpha-soft)] font-medium text-[var(--ai4j-text-primary)]"
+                  : "text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]",
               )}
             >
-              <Puzzle className="h-4 w-4 shrink-0 text-blue-500" />
+              <Puzzle className="h-4 w-4 shrink-0 text-[var(--ai4j-accent)]" />
               <span className="min-w-0 flex-1 truncate whitespace-nowrap text-left">{panel.title}</span>
             </button>
           ))}
-
-        {/* "More" Secondary Views Menu powered by Radix DropdownMenu */}
-        {open && (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button
-                type="button"
-                className={cn(
-                  "flex h-[var(--ai4j-control-h)] w-full items-center gap-2.5 overflow-hidden rounded-xl px-2.5 text-[length:var(--ai4j-font-size-body)] transition-colors cursor-pointer",
-                  navPage === "models" || (navPage === "workbench" && workbenchTab === "stats")
-                    ? "bg-zinc-200/65 font-medium text-zinc-900 dark:bg-zinc-800/80 dark:text-zinc-100"
-                    : "text-zinc-500 hover:bg-zinc-200/50 hover:text-zinc-900 dark:hover:text-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800/55",
-                )}
-              >
-                <MoreHorizontal className="h-4 w-4 shrink-0 text-zinc-400" />
-                <span className="flex-1 whitespace-nowrap text-left">{t("common.more")}</span>
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="start" side="right" className="w-48">
-              <DropdownMenuItem onSelect={() => onSelectNav("models")}>
-                <Cpu className="h-3.5 w-3.5 text-zinc-400" />
-                <span className="flex-1">{t("sidebar.modelsAndGateway")}</span>
-                {navPage === "models" && <Check className="h-3.5 w-3.5 text-blue-500" />}
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => onSelectNav("workbench", "stats")}>
-                <BarChart3 className="h-3.5 w-3.5 text-zinc-400" />
-                <span className="flex-1">{t("sidebar.telemetryStats")}</span>
-                {navPage === "workbench" && workbenchTab === "stats" && (
-                  <Check className="h-3.5 w-3.5 text-blue-500" />
-                )}
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-        )}
       </nav>
 
       {/* Workspaces & Sessions Tree (visible smoothly when expanded) */}
@@ -919,7 +858,7 @@ export function LeftSidebar({
             {orderedWorkspaces.map((w) => {
               const active = isWorkspaceActive(w)
               const expanded = active && workspaceExpanded
-              const displayName = w.workspaceName || workspaceName
+              const displayName = isNoProjectWorkspace(w.workspace) ? t("workspacePicker.noProject") : (w.workspaceName || workspaceName)
               const isSwitchingThis = Boolean(
                 switchingWorkspacePath &&
                   w.workspace &&

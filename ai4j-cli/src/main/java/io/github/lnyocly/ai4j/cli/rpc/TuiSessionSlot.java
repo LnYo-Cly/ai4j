@@ -48,6 +48,8 @@ final class TuiSessionSlot {
     volatile String activeTurnId;
     volatile UndoTurnSnapshot currentTurnUndo;
     volatile List<Map<String, Object>> activeTurnImageParts = Collections.emptyList();
+    volatile Runnable onBeforeA2uiSurface;
+    volatile boolean a2uiFlushedStepText;
 
     private final Object liveLock = new Object();
     private String liveTurnId;

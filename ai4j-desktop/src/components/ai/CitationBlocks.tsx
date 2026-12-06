@@ -9,6 +9,8 @@ import {
   Globe,
 } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
+import { useTranslation } from "react-i18next"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { openExternalUrl } from "@/lib/externalLinks"
 import { cn } from "@/lib/utils"
 import type { ChatToolCall, ChatTurn } from "@/types"
@@ -291,114 +293,120 @@ export function InlineCitationPill({
   }
 
   return (
-    <span
-      className="relative mx-0.5 inline-flex align-baseline"
-      onMouseEnter={() => {
-        cancelClose()
-        setOpen(true)
-      }}
-      onMouseLeave={scheduleClose}
-    >
-      <button
-        type="button"
-        onClick={(e) => {
-          e.preventDefault()
-          e.stopPropagation()
-          if (sources.length === 1 && (active.url || active.path)) {
-            handleOpenActive()
-          } else {
-            setOpen((v) => !v)
-          }
+    <Popover open={open} onOpenChange={setOpen}>
+      <span
+        className="mx-0.5 inline-flex align-baseline"
+        onMouseEnter={() => {
+          cancelClose()
+          setOpen(true)
         }}
-        className="inline-flex items-center gap-1 rounded-full bg-zinc-100/95 px-1.5 py-[1px] align-middle font-mono text-[10.5px] font-medium leading-[1.35] text-zinc-600 transition-colors hover:bg-blue-50 hover:text-blue-700 dark:bg-zinc-800/90 dark:text-zinc-300 dark:hover:bg-blue-500/16 dark:hover:text-blue-300 cursor-pointer"
-        title={active.title}
+        onMouseLeave={scheduleClose}
       >
-        <span>{displayLabel}</span>
-      </button>
-
-      {open && (
-        <span
-          role="dialog"
-          onMouseEnter={cancelClose}
-          onMouseLeave={scheduleClose}
-          className="absolute bottom-full left-1/2 z-50 mb-1.5 block w-[308px] max-w-[calc(100vw-32px)] -translate-x-1/2 rounded-xl border border-zinc-200/90 bg-white/98 p-3 text-left shadow-xl backdrop-blur-xs dark:border-zinc-800 dark:bg-[#161619]/98"
-        >
-          {/* Card Header with multi-source carousel controls */}
-          <span className="mb-1.5 flex items-center justify-between gap-2 text-[11px] text-zinc-400">
-            <span className="flex min-w-0 items-center gap-1.5">
-              <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded bg-zinc-100 px-1 font-mono text-[10px] font-semibold text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
-                {active.index}
-              </span>
-              {active.kind === "web" ? (
-                <Globe className="h-3 w-3 shrink-0 text-blue-500" />
-              ) : (
-                <FileText className="h-3 w-3 shrink-0 text-emerald-500" />
-              )}
-              <span className="truncate font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
-                {active.domain}
-              </span>
-            </span>
-
-            {sources.length > 1 && (
-              <span className="flex shrink-0 items-center gap-1">
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    setActiveIdx((i) => (i - 1 + sources.length) % sources.length)
-                  }}
-                  aria-label="上一条来源"
-                  className="rounded p-0.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
-                >
-                  <ChevronLeft className="h-3 w-3" />
-                </button>
-                <span className="font-mono text-[10.5px] text-zinc-500 dark:text-zinc-400">
-                  {safeIdx + 1}/{sources.length}
-                </span>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    setActiveIdx((i) => (i + 1) % sources.length)
-                  }}
-                  aria-label="下一条来源"
-                  className="rounded p-0.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
-                >
-                  <ChevronRight className="h-3 w-3" />
-                </button>
-              </span>
-            )}
-          </span>
-
-          {/* Title + Link */}
+        <PopoverTrigger asChild>
           <button
             type="button"
             onClick={(e) => {
+              e.preventDefault()
               e.stopPropagation()
-              handleOpenActive()
+              if (sources.length === 1 && (active.url || active.path)) {
+                handleOpenActive()
+              } else {
+                setOpen((v) => !v)
+              }
             }}
-            className="group/link flex w-full items-start justify-between gap-2 text-left cursor-pointer"
+            className="inline-flex items-center gap-1 rounded-full border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-2)] px-1.5 py-[1px] align-middle font-mono text-[10.5px] font-medium leading-[1.35] text-[var(--ai4j-text-secondary)] transition-colors hover:border-[var(--ai4j-accent)] hover:bg-[var(--ai4j-accent-soft)] hover:text-[var(--ai4j-accent)] cursor-pointer"
+            title={active.title}
           >
-            <span className="line-clamp-2 text-[12.5px] font-semibold leading-snug text-zinc-900 group-hover/link:text-blue-600 dark:text-zinc-100 dark:group-hover/link:text-blue-400">
-              {active.title}
-            </span>
-            <ExternalLink className="mt-0.5 h-3.5 w-3.5 shrink-0 text-zinc-400 group-hover/link:text-blue-500" />
+            <span>{displayLabel}</span>
           </button>
+        </PopoverTrigger>
+      </span>
 
-          {active.snippet && (
-            <span className="mt-1.5 line-clamp-3 block text-[11.5px] leading-relaxed text-zinc-500 dark:text-zinc-400">
-              {active.snippet}
+      <PopoverContent
+        side="top"
+        align="center"
+        sideOffset={6}
+        collisionPadding={12}
+        onOpenAutoFocus={(e) => e.preventDefault()}
+        onMouseEnter={cancelClose}
+        onMouseLeave={scheduleClose}
+        className="w-[308px] max-w-[calc(100vw-32px)] rounded-xl border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-overlay)] p-3 text-left shadow-[var(--ai4j-shadow-md)] backdrop-blur-md"
+      >
+        {/* Card Header with multi-source carousel controls */}
+        <div className="mb-1.5 flex items-center justify-between gap-2 text-[11px] text-[var(--ai4j-text-muted)]">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded bg-[var(--ai4j-surface-2)] px-1 font-mono text-[10px] font-semibold text-[var(--ai4j-text-secondary)]">
+              {active.index}
             </span>
-          )}
+            {active.kind === "web" ? (
+              <Globe className="h-3 w-3 shrink-0 text-[var(--ai4j-accent)]" />
+            ) : (
+              <FileText className="h-3 w-3 shrink-0 text-emerald-500" />
+            )}
+            <span className="truncate font-mono text-[11px] text-[var(--ai4j-text-muted)]">
+              {active.domain}
+            </span>
+          </div>
 
-          {(active.url || active.path) && (
-            <span className="mt-1.5 block truncate font-mono text-[10px] text-zinc-400">
-              {active.url || active.path}
-            </span>
+          {sources.length > 1 && (
+            <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  setActiveIdx((i) => (i - 1 + sources.length) % sources.length)
+                }}
+                aria-label="Previous source"
+                className="rounded p-0.5 text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
+              >
+                <ChevronLeft className="h-3 w-3" />
+              </button>
+              <span className="font-mono text-[10.5px] text-[var(--ai4j-text-muted)]">
+                {safeIdx + 1}/{sources.length}
+              </span>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  setActiveIdx((i) => (i + 1) % sources.length)
+                }}
+                aria-label="Next source"
+                className="rounded p-0.5 text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
+              >
+                <ChevronRight className="h-3 w-3" />
+              </button>
+            </div>
           )}
-        </span>
-      )}
-    </span>
+        </div>
+
+        {/* Title + Link */}
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation()
+            handleOpenActive()
+          }}
+          className="group/link flex w-full items-start justify-between gap-2 text-left cursor-pointer"
+        >
+          <span className="line-clamp-2 text-[12.5px] font-semibold leading-snug text-[var(--ai4j-text-primary)] group-hover/link:text-[var(--ai4j-accent)]">
+            {active.title}
+          </span>
+          <ExternalLink className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)] group-hover/link:text-[var(--ai4j-accent)]" />
+        </button>
+
+        {active.snippet && (
+          <p className="mt-1.5 line-clamp-3 text-[11.5px] leading-relaxed text-[var(--ai4j-text-secondary)]">
+            {active.snippet}
+          </p>
+        )}
+
+        {(active.url || active.path) && (
+          <div className="mt-1.5 truncate font-mono text-[10px] text-[var(--ai4j-text-dim)]">
+            {active.url || active.path}
+          </div>
+        )}
+      </PopoverContent>
+    </Popover>
   )
 }
 
@@ -409,6 +417,8 @@ export function SourcesBlock({
   sources: CitationSource[]
   onOpenFile?: (path: string) => void
 }) {
+  const { i18n } = useTranslation()
+  const isEn = i18n.language?.startsWith("en")
   const [open, setOpen] = useState(false)
   if (sources.length === 0) return null
 
@@ -419,17 +429,17 @@ export function SourcesBlock({
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="inline-flex items-center gap-2 rounded-full border border-zinc-200/85 bg-zinc-50/80 px-2.5 py-1 text-[11.5px] text-zinc-600 transition-colors hover:border-zinc-300 hover:bg-zinc-100/80 hover:text-zinc-900 dark:hover:text-zinc-100 dark:border-zinc-800 dark:bg-zinc-900/70 dark:text-zinc-300 dark:hover:border-zinc-700 dark:hover:bg-zinc-800 cursor-pointer"
+        className="inline-flex items-center gap-2 rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2.5 py-1 text-[11.5px] text-[var(--ai4j-text-secondary)] transition-colors hover:border-[var(--ai4j-border-strong)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
       >
-        <BookOpen className="h-3.5 w-3.5 shrink-0 text-blue-500 dark:text-blue-400" />
-        <span className="font-medium">参考来源</span>
-        <span className="font-mono text-[11px] text-zinc-400">{sources.length}</span>
+        <BookOpen className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" />
+        <span className="font-medium">{isEn ? "Sources" : "参考来源"}</span>
+        <span className="font-mono text-[11px] text-[var(--ai4j-text-dim)]">{sources.length}</span>
         {uniqueDomains.length > 0 && (
-          <span className="hidden sm:inline-flex items-center gap-1 border-l border-zinc-200/80 pl-2 text-[10.5px] text-zinc-400 dark:border-zinc-700/80">
+          <span className="hidden sm:inline-flex items-center gap-1 border-l border-[var(--ai4j-border-subtle)] pl-2 text-[10.5px] text-[var(--ai4j-text-muted)]">
             {uniqueDomains.map((d) => (
               <span
                 key={d}
-                className="max-w-[96px] truncate rounded bg-white px-1.5 py-[1px] font-mono text-[10px] text-zinc-500 ring-1 ring-zinc-200/70 dark:bg-zinc-800 dark:text-zinc-400 dark:ring-zinc-700/70"
+                className="max-w-[96px] truncate rounded bg-[var(--ai4j-surface-0)] px-1.5 py-[1px] font-mono text-[10px] text-[var(--ai4j-text-muted)] ring-1 ring-[var(--ai4j-border-subtle)]"
               >
                 {d}
               </span>
@@ -437,9 +447,9 @@ export function SourcesBlock({
           </span>
         )}
         {open ? (
-          <ChevronUp className="h-3.5 w-3.5 text-zinc-400" />
+          <ChevronUp className="h-3.5 w-3.5 text-[var(--ai4j-text-dim)]" />
         ) : (
-          <ChevronDown className="h-3.5 w-3.5 text-zinc-400" />
+          <ChevronDown className="h-3.5 w-3.5 text-[var(--ai4j-text-dim)]" />
         )}
       </button>
 
@@ -458,29 +468,29 @@ export function SourcesBlock({
                     onOpenFile(src.path)
                   }
                 }}
-                className="group flex flex-col gap-1 rounded-xl border border-zinc-200/80 bg-[#FAFAFB] p-2.5 text-left transition-colors hover:border-blue-300/80 hover:bg-blue-50/35 dark:border-zinc-800 dark:bg-zinc-900/60 dark:hover:border-blue-800/70 dark:hover:bg-blue-500/12 cursor-pointer"
+                className="group flex flex-col gap-1 rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-2.5 text-left transition-colors hover:border-[var(--ai4j-accent)] hover:bg-[var(--ai4j-accent-soft)] cursor-pointer"
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex min-w-0 items-center gap-1.5">
-                    <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded bg-zinc-200/75 px-1 font-mono text-[10px] font-semibold text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">
+                    <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded bg-[var(--ai4j-surface-2)] px-1 font-mono text-[10px] font-semibold text-[var(--ai4j-text-secondary)]">
                       {src.index}
                     </span>
                     {isWeb ? (
-                      <Globe className="h-3 w-3 shrink-0 text-blue-500" />
+                      <Globe className="h-3 w-3 shrink-0 text-[var(--ai4j-accent)]" />
                     ) : (
                       <FileText className="h-3 w-3 shrink-0 text-emerald-500" />
                     )}
-                    <span className="truncate font-mono text-[10.5px] text-zinc-400">
+                    <span className="truncate font-mono text-[10.5px] text-[var(--ai4j-text-dim)]">
                       {src.domain}
                     </span>
                   </div>
-                  <ExternalLink className="h-3 w-3 shrink-0 text-zinc-400 opacity-0 transition-opacity group-hover:opacity-100" />
+                  <ExternalLink className="h-3 w-3 shrink-0 text-[var(--ai4j-text-dim)] opacity-0 transition-opacity group-hover:opacity-100" />
                 </div>
-                <div className="line-clamp-1 text-[12px] font-medium text-zinc-800 group-hover:text-blue-600 dark:text-zinc-200 dark:group-hover:text-blue-400">
+                <div className="line-clamp-1 text-[12px] font-medium text-[var(--ai4j-text-primary)] group-hover:text-[var(--ai4j-accent)]">
                   {src.title}
                 </div>
                 {src.snippet && (
-                  <div className="line-clamp-2 text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
+                  <div className="line-clamp-2 text-[11px] leading-relaxed text-[var(--ai4j-text-muted)]">
                     {src.snippet}
                   </div>
                 )}

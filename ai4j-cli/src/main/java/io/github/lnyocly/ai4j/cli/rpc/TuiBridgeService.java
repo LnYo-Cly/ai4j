@@ -181,6 +181,7 @@ public class TuiBridgeService implements Closeable {
     private final TuiA2uiBridge a2uiBridge;
     private final io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeBaseService knowledgeBaseService;
     private final io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeSessionBinder knowledgeSessionBinder;
+    private volatile Consumer<Map<String, Object>> ragModelsBroadcastListener;
     private volatile String activeMcpToolMode = "gateway";
     private volatile CliMcpRuntimeManager liveMcpRuntimeManager;
     private final CliUiEventBus uiEventBus = new CliUiEventBus();
@@ -271,17 +272,8 @@ public class TuiBridgeService implements Closeable {
                             ApprovalMode approvalMode,
                             boolean noSession,
                             boolean verbose) {
-        this(workspacePath,
-                env,
-                properties,
-                providerOverride,
-                protocolOverride,
-                modelOverride,
-                apiKeyOverride,
-                baseUrlOverride,
-                approvalMode,
-                noSession,
-                verbose,
+        this(workspacePath, env, properties, providerOverride, protocolOverride, modelOverride,
+                apiKeyOverride, baseUrlOverride, approvalMode, noSession, verbose,
                 new AgentFactorySupplier() {
                     @Override
                     public CodingCliAgentFactory create(AcpToolApprovalDecorator.PermissionGateway gateway,
@@ -289,31 +281,28 @@ public class TuiBridgeService implements Closeable {
                                                         RpcAgentFactory.ToolLifecycleListener lifecycleListener,
                                                         AgentToolRegistry additionalToolRegistry,
                                                         ToolExecutor additionalToolExecutor) {
-                        return new RpcAgentFactory(
-                                gateway,
-                                reasoningEffortSupplier,
-                                lifecycleListener,
-                                additionalToolRegistry,
-                                additionalToolExecutor
-                        );
+                        return new RpcAgentFactory(gateway, reasoningEffortSupplier, lifecycleListener,
+                                additionalToolRegistry, additionalToolExecutor);
                     }
-                },
-                null);
+                }, null, null);
     }
 
-    TuiBridgeService(Path workspacePath,
-                     Map<String, String> env,
-                     Properties properties,
-                     String providerOverride,
-                     String protocolOverride,
-                     String modelOverride,
-                     String apiKeyOverride,
-                     String baseUrlOverride,
-                     ApprovalMode approvalMode,
-                     boolean noSession,
-                     boolean verbose,
-                     AgentFactorySupplier agentFactorySupplier,
+    TuiBridgeService(Path workspacePath, Map<String, String> env, Properties properties,
+                     String providerOverride, String protocolOverride, String modelOverride,
+                     String apiKeyOverride, String baseUrlOverride, ApprovalMode approvalMode,
+                     boolean noSession, boolean verbose, AgentFactorySupplier agentFactorySupplier,
                      PluginManagerService sharedPluginManager) {
+        this(workspacePath, env, properties, providerOverride, protocolOverride, modelOverride,
+                apiKeyOverride, baseUrlOverride, approvalMode, noSession, verbose,
+                agentFactorySupplier, sharedPluginManager, null);
+    }
+
+    TuiBridgeService(Path workspacePath, Map<String, String> env, Properties properties,
+                     String providerOverride, String protocolOverride, String modelOverride,
+                     String apiKeyOverride, String baseUrlOverride, ApprovalMode approvalMode,
+                     boolean noSession, boolean verbose, AgentFactorySupplier agentFactorySupplier,
+                     PluginManagerService sharedPluginManager,
+                     io.github.lnyocly.ai4j.cli.rpc.knowledge.SharedPersonalKnowledgeContext sharedPersonalKnowledge) {
         this.workspacePath = workspacePath == null
                 ? Paths.get(".").toAbsolutePath().normalize()
                 : workspacePath.toAbsolutePath().normalize();
@@ -445,8 +434,11 @@ public class TuiBridgeService implements Closeable {
         this.modelsDevRegistry = ModelsDevRegistry.sharedDefault();
         this.skillSlashInjector = new SkillSlashInjector(this.workspacePath);
         this.documentParserService = new DocumentParserService(this.workspacePath);
-        this.knowledgeBaseService = new io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeBaseService(this.workspacePath, this.documentParserService, this.env);
-        this.knowledgeBaseService.setProviderConfigManager(this.providerConfigManager); this.knowledgeBaseService.setRagModelsSettingsPersister(patch -> settingsStore.updateSection("ragModels", patch)); this.knowledgeBaseService.setLiveModelSupplier(this::resolveLiveModelClient, () -> { synchronized (stateLock) { return currentOptions == null ? null : trimToNull(currentOptions.getModel()); } });
+        io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeStorageContext kbStorage = sharedPersonalKnowledge != null
+                ? new io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeStorageContext(sharedPersonalKnowledge.getKnowledgeRoot(), this.workspacePath, sharedPersonalKnowledge)
+                : new io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeStorageContext(this.workspacePath);
+        this.knowledgeBaseService = new io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeBaseService(kbStorage, this.documentParserService, this.env);
+        this.knowledgeBaseService.setProviderConfigManager(this.providerConfigManager); this.knowledgeBaseService.setRagModelsSettingsPersister(patch -> { settingsStore.updateSection("ragModels", patch); Consumer<Map<String, Object>> cb = this.ragModelsBroadcastListener; if (cb != null) cb.accept(patch); }); this.knowledgeBaseService.setLiveModelSupplier(this::resolveLiveModelClient, () -> { synchronized (stateLock) { return currentOptions == null ? null : trimToNull(currentOptions.getModel()); } });
         this.knowledgeSessionBinder = new io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeSessionBinder(this.knowledgeBaseService);
         this.knowledgeSessionBinder.setEventEmitter(this::emitEvent);
         this.knowledgeSessionBinder.setDefaultKnowledgePolicySuppliers(
@@ -466,6 +458,8 @@ public class TuiBridgeService implements Closeable {
         this.a2uiBridge = new TuiA2uiBridge(this.workspacePath, new TuiA2uiBridge.HostHooks() {
             @Override public void emitEvent(String type, Map<String, Object> data) { TuiBridgeService.this.emitEvent(type, data); }
             @Override public void emitToolPhaseUpdate(String callId, String phase, String msg) { TuiBridgeService.this.emitToolPhaseUpdate(currentSlot(), callId, phase, msg); }
+            @Override public void onSurfaceUpserted(String tid, io.github.lnyocly.ai4j.a2ui.protocol.A2uiSurfaceSnapshot snap, io.github.lnyocly.ai4j.a2ui.protocol.A2uiEnvelope env, String cid) { handleA2uiSurfaceUpserted(tid, snap, env, cid); }
+            @Override public void onSurfaceStateChanged(String sid, io.github.lnyocly.ai4j.a2ui.protocol.A2uiSurfaceLifecycleState st, String r, Map<String, Object> dm) { handleA2uiSurfaceStateChanged(sid, st, r, dm); }
         });
         this.teamTaskBoard = new TeamTaskBoardService(
                 this.workspacePath,
@@ -634,6 +628,8 @@ public class TuiBridgeService implements Closeable {
     }
 
     io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeBaseService getKnowledgeBaseService() { return knowledgeBaseService; }
+    void setRagModelsBroadcastListener(Consumer<Map<String, Object>> listener) { this.ragModelsBroadcastListener = listener; }
+    void reloadRagModelsConfig(Map<String, Object> section) { settingsStore.reloadFromDisk(); knowledgeBaseService.updateRagModelsConfig(section != null ? section : settingsStore.getRagModelsSection()); }
     io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeSessionBinder getKnowledgeSessionBinder() { return knowledgeSessionBinder; }
     void bindLocalDaemonEndpoint(java.util.function.Supplier<String> urlSupplier, String token) { this.knowledgeSessionBinder.bindLocalDaemonEndpoint(urlSupplier, token); }
 
@@ -2402,6 +2398,7 @@ public class TuiBridgeService implements Closeable {
             patch.remove("namespace");
             settingsStore.updateSection(targetNs, patch);
             applyRuntimeSettings();
+            if ("ragModels".equals(targetNs)) { Consumer<Map<String, Object>> cb = this.ragModelsBroadcastListener; if (cb != null) cb.accept(settingsStore.getRagModelsSection()); }
             if ("agent".equals(targetNs) || "shell".equals(targetNs)) {
                 synchronized (stateLock) {
                     if (!anySessionBusyLocked()) {
@@ -2905,10 +2902,9 @@ public class TuiBridgeService implements Closeable {
             }
         }
         if (alreadyLive != null) {
-            List<SessionEvent> persisted = mgrForLive == null
-                    ? Collections.<SessionEvent>emptyList()
-                    : mgrForLive.listEvents(sessionId, Integer.valueOf(200), null);
-            List<Map<String, Object>> turns = alreadyLive.mergeLiveTurnInto(replayEventsToTurns(persisted));
+            List<SessionEvent> persisted = mgrForLive == null ? Collections.<SessionEvent>emptyList() : mgrForLive.listEvents(sessionId, Integer.valueOf(200), null);
+            if (a2uiBridge.getDispatcher().snapshotSurfaces().isEmpty()) { a2uiBridge.restorePersistedSurfaces(A2uiTrajectorySupport.restoreSurfacesFromEvents(persisted)); }
+            List<Map<String, Object>> turns = alreadyLive.mergeLiveTurnInto(A2uiTrajectorySupport.decorateReplayedTurns(replayEventsToTurns(persisted), persisted));
             Map<String, Object> snapshot = buildSessionSnapshotForSlot(alreadyLive);
             emitEvent("session.status", snapshot);
             emitSessionsUpdated();
@@ -2921,9 +2917,7 @@ public class TuiBridgeService implements Closeable {
         List<SessionEvent> events;
         TuiSessionSlot nextSlot;
         synchronized (stateLock) {
-            if (sessionManager == null) {
-                sessionManager = createSessionManager(currentOptions);
-            }
+            if (sessionManager == null) { sessionManager = createSessionManager(currentOptions); }
             TuiSessionSlot racedBg = backgroundSlots.remove(sessionId);
             if (racedBg != null) {
                 parkOrCloseActiveSlotLocked();
@@ -2939,6 +2933,7 @@ public class TuiBridgeService implements Closeable {
                 syncCompactionOptionsToSlotLocked(nextSlot);
                 events = sessionManager.listEvents(sessionId, Integer.valueOf(200), null);
                 nextSlot.trajectoryLedger.replaySessionEvents(events);
+                a2uiBridge.restorePersistedSurfaces(A2uiTrajectorySupport.restoreSurfacesFromEvents(events));
                 SessionDeliverableSupport.restoreFromSessionEvents(nextSlot.deliverables, events, sessionId);
                 SessionTodoSupport.restoreAndTrackOnResume(nextSlot.activeTodos, nextSlot.todoTracker, sessionManager, sessionId);
                 computeContextTokensLocked(nextSlot);
@@ -2947,10 +2942,9 @@ public class TuiBridgeService implements Closeable {
         Map<String, Object> snapshot = buildSessionSnapshotForSlot(nextSlot);
         emitEvent("session.status", snapshot);
         emitSessionsUpdated();
-
         Map<String, Object> result = new LinkedHashMap<String, Object>();
         result.put("session", snapshot);
-        result.put("turns", nextSlot.mergeLiveTurnInto(replayEventsToTurns(events)));
+        result.put("turns", nextSlot.mergeLiveTurnInto(A2uiTrajectorySupport.decorateReplayedTurns(replayEventsToTurns(events), events)));
         return result;
     }
 
@@ -3377,6 +3371,7 @@ public class TuiBridgeService implements Closeable {
             activeSlot = new TuiSessionSlot();
             alwaysAllowedTools.clear();
         }
+        a2uiBridge.clearPersistedSurfaces();
         Map<String, Object> snapshot = buildSessionSnapshot();
         emitEvent("session.status", snapshot);
         emitSessionsUpdated();
@@ -3841,10 +3836,6 @@ public class TuiBridgeService implements Closeable {
         if (skillInjection.hasInjections() && !isBlank(skillInjection.injectedXml)) {
             promptBuilder.append(skillInjection.injectedXml).append("\n\n");
         }
-        knowledgeSessionBinder.appendPreRetrievalContext(currentSessionIdForKnowledge(), expandedInput, promptBuilder,
-                (evName, payload) -> emitSlotEvent(slot, evName, payload));
-        promptBuilder.append(expandedInput);
-        final String effectivePrompt = promptBuilder.toString();
 
         ManagedCodingSession sessionForTurn;
         CodingSessionManager managerForTurn;
@@ -3903,6 +3894,10 @@ public class TuiBridgeService implements Closeable {
             emitSessionsUpdated();
             return;
         }
+        knowledgeSessionBinder.appendPreRetrievalContext(currentSessionIdForKnowledge(), expandedInput, promptBuilder,
+                (evName, payload) -> emitSlotEvent(slot, evName, payload));
+        promptBuilder.append(expandedInput);
+        final String effectivePrompt = promptBuilder.toString();
         executeTurn(slot, sessionForTurn, managerForTurn, optsForTurn, rawInput, effectivePrompt, attachments, preTurnTrajectorySeq, control, promptSubmittedAtMs);
     }
 
@@ -3965,6 +3960,17 @@ public class TuiBridgeService implements Closeable {
                 slot.trajectoryLedger.recordPrepDuration(prepMs);
                 stepStartMs.set(now);
                 firstDeltaMs.set(-1L);
+                slot.a2uiFlushedStepText = false;
+                slot.onBeforeA2uiSurface = () -> {
+                    String preText = stepTextBuffer.toString();
+                    if (isBlank(preText)) { return; }
+                    stepTextBuffer.setLength(0);
+                    slot.a2uiFlushedStepText = true;
+                    long flushNow = System.currentTimeMillis();
+                    long reqS = stepStartMs.get();
+                    long fd0 = firstDeltaMs.get();
+                    for (Map<String, Object> pe : slot.trajectoryLedger.recordAssistantStepEntries(turnNum, slot.trajectoryLedger.currentStepNumber() + 1, slot.trajectoryLedger.nextRequestNumber(), turnId, opts == null ? null : opts.getModel(), "", preText, reqS, fd0 > 0L ? Math.max(0L, fd0 - reqS) : -1L, Math.max(0L, flushNow - reqS))) { emitSlotEvent(slot, "trajectory.entry", pe); }
+                };
                 a2uiBridge.onTurnStarted(turnId);
                 uiBridge.onTurnStarted(s, turnId, displayInput);
                 Map<String, Object> data = new LinkedHashMap<String, Object>();
@@ -4148,22 +4154,15 @@ public class TuiBridgeService implements Closeable {
                 data.put("contextLimit", Integer.valueOf(limit));
                 data.put("model", opts == null ? null : opts.getModel());
                 data.put("provider", opts == null || opts.getProvider() == null ? "openai" : opts.getProvider().getPlatform());
-                String stepThinking = stepThinkingBuffer.length() > 0
-                        ? stepThinkingBuffer.toString()
-                        : (hadToolCallInTurn.get() ? "" : thinkingBuffer.toString());
+                String stepThinking = stepThinkingBuffer.length() > 0 ? stepThinkingBuffer.toString() : (hadToolCallInTurn.get() ? "" : thinkingBuffer.toString());
+                String remainingStepText = stepTextBuffer.toString();
                 stepThinkingBuffer.setLength(0);
                 stepTextBuffer.setLength(0);
                 pendingTurnCompletedData.set(data);
-                pendingAssistantRecord.set(new Object[]{
-                        turnId,
-                        stepThinking,
-                        finalOutput,
-                        Long.valueOf(reqStart),
-                        Long.valueOf(ttft),
-                        Long.valueOf(reqDurationMs),
-                        Boolean.valueOf(cancelled),
-                        Boolean.valueOf(hadToolCallInTurn.get())
-                });
+                String ledgerOutput = (slot.a2uiFlushedStepText && !hadToolCallInTurn.get()) ? remainingStepText : finalOutput;
+                if (!slot.a2uiFlushedStepText || !isBlank(ledgerOutput) || !isBlank(stepThinking)) {
+                    pendingAssistantRecord.set(new Object[]{turnId, stepThinking, ledgerOutput, Long.valueOf(reqStart), Long.valueOf(ttft), Long.valueOf(reqDurationMs), Boolean.valueOf(cancelled), Boolean.valueOf(hadToolCallInTurn.get())});
+                }
             }
 
             @Override
@@ -4266,6 +4265,8 @@ public class TuiBridgeService implements Closeable {
             slot.currentTurnUndo = null;
             String finishedTurnId = slot.activeTurnId;
             slot.activeTurnId = null;
+            slot.onBeforeA2uiSurface = null;
+            slot.a2uiFlushedStepText = false;
             slot.activeTurnImageParts = Collections.emptyList();
             slot.earlyFinishedCallIds.clear();
             slot.clearLiveTurn();
@@ -5050,7 +5051,7 @@ public class TuiBridgeService implements Closeable {
         if (!isBlank(sid) && (!sid.equals(activeSid) || slot.trajectoryLedger.snapshotEntries().isEmpty())) {
             CodingSessionManager manager = ensureSessionManager();
             List<SessionEvent> events = manager.listEvents(sid, Integer.valueOf(1000), null);
-            if (events != null && !events.isEmpty()) { turns = replayEventsToTurns(events); }
+            if (events != null && !events.isEmpty()) { turns = A2uiTrajectorySupport.decorateReplayedTurns(replayEventsToTurns(events), events); }
         }
 
         String markdown = (turns != null && !turns.isEmpty())
@@ -5087,18 +5088,16 @@ public class TuiBridgeService implements Closeable {
             return md.toString();
         }
         for (Map<String, Object> e : entries) {
-            if (e == null) {
-                continue;
-            }
+            if (e == null) { continue; }
             String kind = e.get("kind") == null ? "" : String.valueOf(e.get("kind"));
             if ("user".equals(kind)) {
-                String text = extractEntryFullText(e);
-                md.append("## User\n\n").append(text).append("\n\n");
+                md.append("## User\n\n").append(extractEntryFullText(e)).append("\n\n");
             } else if ("assistant".equals(kind)) {
                 String text = extractEntryFullText(e);
-                if (!isBlank(text)) {
-                    md.append("## Assistant\n\n").append(text).append("\n\n");
-                }
+                if (!isBlank(text)) { md.append("## Assistant\n\n").append(text).append("\n\n"); }
+            } else if (A2uiTrajectorySupport.ENTRY_KIND_A2UI.equals(kind)) {
+                String a2uiMd = A2uiTrajectorySupport.formatLedgerEntryToMarkdown(e);
+                if (!isBlank(a2uiMd)) { md.append(a2uiMd).append("\n\n"); }
             } else if ("tool".equals(kind) && includeTools) {
                 String toolName = e.get("toolName") == null ? "tool" : String.valueOf(e.get("toolName"));
                 String status = e.get("status") == null ? "completed" : String.valueOf(e.get("status"));
@@ -5112,39 +5111,25 @@ public class TuiBridgeService implements Closeable {
                     args = raw.get("arguments") == null ? null : String.valueOf(raw.get("arguments"));
                     output = raw.get("output") == null ? null : String.valueOf(raw.get("output"));
                 }
-                if (isBlank(output) && e.get("preview") != null) {
-                    output = String.valueOf(e.get("preview"));
-                }
-                if (!isBlank(args)) {
-                    md.append("**Arguments:**\n```json\n").append(args.trim()).append("\n```\n\n");
-                }
-                if (!isBlank(output)) {
-                    md.append("**Output:**\n```text\n").append(output.trim()).append("\n```\n\n");
-                }
+                if (isBlank(output) && e.get("preview") != null) { output = String.valueOf(e.get("preview")); }
+                if (!isBlank(args)) { md.append("**Arguments:**\n```json\n").append(args.trim()).append("\n```\n\n"); }
+                if (!isBlank(output)) { md.append("**Output:**\n```text\n").append(output.trim()).append("\n```\n\n"); }
             }
         }
         return md.toString();
     }
 
-    private String formatReplayedTurnsToMarkdown(String title,
-                                                 String sessionId,
-                                                 CodeCommandOptions opts,
-                                                 List<Map<String, Object>> turns,
-                                                 boolean includeTools) {
+    private String formatReplayedTurnsToMarkdown(String title, String sessionId, CodeCommandOptions opts, List<Map<String, Object>> turns, boolean includeTools) {
         StringBuilder md = new StringBuilder();
         appendMarkdownExportHeader(md, title, sessionId, opts);
         for (Map<String, Object> turn : turns) {
-            if (turn == null) {
-                continue;
-            }
+            if (turn == null) { continue; }
             String role = turn.get("role") == null ? "" : String.valueOf(turn.get("role"));
             String text = turn.get("text") == null ? "" : String.valueOf(turn.get("text"));
             if ("user".equals(role)) {
                 md.append("## User\n\n").append(text).append("\n\n");
             } else if ("assistant".equals(role)) {
-                if (!isBlank(text)) {
-                    md.append("## Assistant\n\n").append(text).append("\n\n");
-                }
+                A2uiTrajectorySupport.appendAssistantTurnToMarkdown(md, turn);
                 if (includeTools && turn.get("tools") instanceof List) {
                     @SuppressWarnings("unchecked")
                     List<Map<String, Object>> tools = (List<Map<String, Object>>) turn.get("tools");
@@ -5153,19 +5138,11 @@ public class TuiBridgeService implements Closeable {
                         String verb = t.get("verb") == null ? "Tool" : String.valueOf(t.get("verb"));
                         String target = t.get("target") == null ? "" : String.valueOf(t.get("target"));
                         String status = t.get("status") == null ? "success" : String.valueOf(t.get("status"));
-                        md.append("### Tool: `").append(verb)
-                                .append(target.isEmpty() ? "" : (" " + target))
-                                .append("` (").append(status).append(")\n\n");
+                        md.append("### Tool: `").append(verb).append(target.isEmpty() ? "" : (" " + target)).append("` (").append(status).append(")\n\n");
                         String args = t.get("arguments") == null ? null : String.valueOf(t.get("arguments"));
-                        String rawOut = t.get("rawOutput") == null
-                                ? (t.get("summary") == null ? null : String.valueOf(t.get("summary")))
-                                : String.valueOf(t.get("rawOutput"));
-                        if (!isBlank(args)) {
-                            md.append("**Arguments:**\n```json\n").append(args.trim()).append("\n```\n\n");
-                        }
-                        if (!isBlank(rawOut)) {
-                            md.append("**Output:**\n```text\n").append(rawOut.trim()).append("\n```\n\n");
-                        }
+                        String rawOut = t.get("rawOutput") == null ? (t.get("summary") == null ? null : String.valueOf(t.get("summary"))) : String.valueOf(t.get("rawOutput"));
+                        if (!isBlank(args)) { md.append("**Arguments:**\n```json\n").append(args.trim()).append("\n```\n\n"); }
+                        if (!isBlank(rawOut)) { md.append("**Output:**\n```text\n").append(rawOut.trim()).append("\n```\n\n"); }
                     }
                 }
             }
@@ -5522,6 +5499,23 @@ public class TuiBridgeService implements Closeable {
     }
 
     TuiA2uiBridge getA2uiBridge() { return a2uiBridge; }
+
+    private void handleA2uiSurfaceUpserted(String turnId, io.github.lnyocly.ai4j.a2ui.protocol.A2uiSurfaceSnapshot snap, io.github.lnyocly.ai4j.a2ui.protocol.A2uiEnvelope env, String callId) {
+        TuiSessionSlot slot; CodingSessionManager mgr; String sid; String runId;
+        synchronized (stateLock) { slot = activeSlot; mgr = sessionManager; sid = slot.sessionId(); runId = slot.activeSession == null ? null : slot.activeSession.getRunId(); }
+        Runnable preFlush = slot.onBeforeA2uiSurface;
+        if (preFlush != null) { preFlush.run(); }
+        Map<String, Object> entry = slot.trajectoryLedger.recordA2uiSurface(slot.trajectoryLedger.currentTurnNumber(), slot.trajectoryLedger.currentStepNumber() + 1, turnId, snap, env, callId, System.currentTimeMillis());
+        if (entry != null) { emitSlotEvent(slot, "trajectory.entry", entry); }
+        A2uiTrajectorySupport.persistSurface(mgr, sid, runId, turnId, snap, env, callId);
+    }
+
+    private void handleA2uiSurfaceStateChanged(String surfaceId, io.github.lnyocly.ai4j.a2ui.protocol.A2uiSurfaceLifecycleState state, String reason, Map<String, Object> dm) {
+        TuiSessionSlot slot; CodingSessionManager mgr; String sid; String runId; String tid;
+        synchronized (stateLock) { slot = activeSlot; mgr = sessionManager; sid = slot.sessionId(); runId = slot.activeSession == null ? null : slot.activeSession.getRunId(); tid = slot.activeTurnId; }
+        slot.trajectoryLedger.updateA2uiSurfaceState(surfaceId, state, reason, dm);
+        A2uiTrajectorySupport.persistSurfaceState(mgr, sid, runId, tid, surfaceId, state, reason, dm);
+    }
 
     private void cancelPendingQuestions(TuiSessionSlot slot, String fallbackAnswer) {
         if (slot == null) { return; }

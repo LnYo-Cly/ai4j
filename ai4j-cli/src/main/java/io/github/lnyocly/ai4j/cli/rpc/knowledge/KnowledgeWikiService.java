@@ -29,7 +29,9 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 /**
  * Coordinates managed Knowledge Wiki storage, zero-LLM structural indexing, SHA-256 incremental
@@ -44,12 +46,19 @@ public final class KnowledgeWikiService {
     private final KnowledgeWikiCompiler compiler;
     private final ConcurrentHashMap<String, AtomicBoolean> activeCancels = new ConcurrentHashMap<String, AtomicBoolean>();
 
-    public KnowledgeWikiService(KnowledgeBaseService knowledgeService) {
+    public KnowledgeWikiService(final KnowledgeBaseService knowledgeService) {
         if (knowledgeService == null) {
             throw new IllegalArgumentException("knowledgeService is required");
         }
         this.knowledgeService = knowledgeService;
-        this.store = new KnowledgeWikiStore(knowledgeService.getStorage());
+        this.store = new KnowledgeWikiStore(knowledgeService.getStorage(),
+                new Function<String, KnowledgeDatasetModels.DatasetScope>() {
+                    @Override
+                    public KnowledgeDatasetModels.DatasetScope apply(String id) {
+                        KnowledgeDatasetModels.DatasetRecord rec = knowledgeService.findDatasetRecord(id);
+                        return rec == null ? KnowledgeDatasetModels.DatasetScope.PERSONAL : rec.scope;
+                    }
+                });
         this.mirrorService = new ObsidianWikiMirrorService();
         this.compiler = new KnowledgeWikiCompiler();
     }
@@ -63,7 +72,9 @@ public final class KnowledgeWikiService {
     }
 
     public int getCurrentWikiRevision(String datasetId) {
-        WikiManifest manifest = store.loadManifest(datasetId);
+        KnowledgeDatasetModels.DatasetRecord rec = knowledgeService.findDatasetRecord(datasetId);
+        KnowledgeDatasetModels.DatasetScope scope = rec == null ? KnowledgeDatasetModels.DatasetScope.PERSONAL : rec.scope;
+        WikiManifest manifest = store.loadManifest(scope, datasetId);
         return manifest == null ? 0 : Math.max(0, manifest.getWikiRevision());
     }
 
@@ -75,7 +86,7 @@ public final class KnowledgeWikiService {
             return summary;
         }
         summary.totalChars = KnowledgeWikiViewSupport.computeTotalChars(knowledgeService, rec);
-        WikiManifest manifest = store.loadManifest(rec.id);
+        WikiManifest manifest = store.loadManifest(rec.scope, rec.id);
         summary.wikiPageCount = manifest == null || manifest.getPages() == null ? 0 : manifest.getPages().size();
         summary.wikiRevision = manifest == null ? 0 : Math.max(0, manifest.getWikiRevision());
         summary.hasWiki = summary.wikiPageCount > 0;
@@ -106,9 +117,9 @@ public final class KnowledgeWikiService {
         KnowledgeDatasetModels.DatasetRecord rec = requireLocalDataset(datasetId);
         ensureStructuralIndexIfEmpty(rec);
 
-        WikiManifest manifest = store.loadManifest(rec.id);
-        Map<String, WikiPage> pages = store.loadAllPages(rec.id);
-        String indexMd = store.loadIndexMarkdown(rec.id);
+        WikiManifest manifest = store.loadManifest(rec.scope, rec.id);
+        Map<String, WikiPage> pages = store.loadAllPages(rec.scope, rec.id);
+        String indexMd = store.loadIndexMarkdown(rec.scope, rec.id);
         if (isBlank(indexMd) && manifest != null) {
             indexMd = KnowledgeWikiMarkdownCodec.renderIndexMarkdown(rec.id, rec.name, manifest, pages.values());
         }
@@ -144,8 +155,8 @@ public final class KnowledgeWikiService {
         KnowledgeDatasetModels.DatasetRecord rec = requireLocalDataset(datasetId);
         ensureStructuralIndexIfEmpty(rec);
 
-        WikiManifest manifest = store.loadManifest(rec.id);
-        Map<String, WikiPage> pages = store.loadAllPages(rec.id);
+        WikiManifest manifest = store.loadManifest(rec.scope, rec.id);
+        Map<String, WikiPage> pages = store.loadAllPages(rec.scope, rec.id);
         WikiGraphNavigator nav = WikiGraphNavigator.fromPages(pages.values());
 
         Map<String, Object> out = new LinkedHashMap<String, Object>();
@@ -165,8 +176,8 @@ public final class KnowledgeWikiService {
         }
         ensureStructuralIndexIfEmpty(rec);
 
-        WikiManifest manifest = store.loadManifest(rec.id);
-        Map<String, WikiPage> pages = store.loadAllPages(rec.id);
+        WikiManifest manifest = store.loadManifest(rec.scope, rec.id);
+        Map<String, WikiPage> pages = store.loadAllPages(rec.scope, rec.id);
         if (pages.isEmpty()) {
             return null;
         }
@@ -188,39 +199,44 @@ public final class KnowledgeWikiService {
         if (payload == null) {
             throw new IllegalArgumentException("Page update body is required");
         }
+        ReentrantLock wLock = knowledgeService.getStorage().wikiLock(rec.scope, rec.id);
+        wLock.lock();
+        try {
+            WikiManifest existingManifest = store.loadManifest(rec.scope, rec.id);
+            Map<String, WikiPage> pages = store.loadAllPages(rec.scope, rec.id);
+            if (!isBlank(rec.wikiMirrorDir)) {
+                pages = mirrorService.pullHumanEdits(rec.wikiMirrorDir, existingManifest, pages).pages;
+            }
 
-        WikiManifest existingManifest = store.loadManifest(rec.id);
-        Map<String, WikiPage> pages = store.loadAllPages(rec.id);
-        if (!isBlank(rec.wikiMirrorDir)) {
-            pages = mirrorService.pullHumanEdits(rec.wikiMirrorDir, existingManifest, pages).pages;
+            WikiPage current = pages.get(slug);
+            int nextRev = (existingManifest == null ? 0 : existingManifest.getWikiRevision()) + 1;
+            long now = System.currentTimeMillis();
+
+            WikiPage updated = buildUpdatedPage(slug, current, payload);
+            updated.setHumanEdited(true);
+            updated.setWikiRevision(Integer.valueOf(nextRev));
+            updated.setUpdatedAt(Long.valueOf(now));
+            updated.setContentSha256(KnowledgeWikiMarkdownCodec.sha256Hex(KnowledgeWikiMarkdownCodec.renderPageMarkdown(updated)));
+            pages.put(slug, updated);
+
+            WikiManifest nextManifest = KnowledgeWikiViewSupport.rebuildManifest(rec, existingManifest, nextRev, now, pages);
+            String nextIndex = KnowledgeWikiMarkdownCodec.renderIndexMarkdown(rec.id, rec.name, nextManifest, pages.values());
+            store.saveWiki(rec.scope, rec.id, nextManifest, pages, nextIndex);
+            if (!isBlank(rec.wikiMirrorDir)) {
+                mirrorService.pushOnly(rec.id, rec.wikiMirrorDir, pages, nextIndex);
+            }
+
+            WikiGraphNavigator nav = WikiGraphNavigator.fromPages(pages.values());
+            return KnowledgeWikiViewSupport.buildPageDetailMap(rec.id, nextRev, updated, pages, nav, true);
+        } finally {
+            wLock.unlock();
         }
-
-        WikiPage current = pages.get(slug);
-        int nextRev = (existingManifest == null ? 0 : existingManifest.getWikiRevision()) + 1;
-        long now = System.currentTimeMillis();
-
-        WikiPage updated = buildUpdatedPage(slug, current, payload);
-        updated.setHumanEdited(true);
-        updated.setWikiRevision(Integer.valueOf(nextRev));
-        updated.setUpdatedAt(Long.valueOf(now));
-        updated.setContentSha256(KnowledgeWikiMarkdownCodec.sha256Hex(KnowledgeWikiMarkdownCodec.renderPageMarkdown(updated)));
-        pages.put(slug, updated);
-
-        WikiManifest nextManifest = KnowledgeWikiViewSupport.rebuildManifest(rec, existingManifest, nextRev, now, pages);
-        String nextIndex = KnowledgeWikiMarkdownCodec.renderIndexMarkdown(rec.id, rec.name, nextManifest, pages.values());
-        store.saveWiki(rec.id, nextManifest, pages, nextIndex);
-        if (!isBlank(rec.wikiMirrorDir)) {
-            mirrorService.pushOnly(rec.id, rec.wikiMirrorDir, pages, nextIndex);
-        }
-
-        WikiGraphNavigator nav = WikiGraphNavigator.fromPages(pages.values());
-        return KnowledgeWikiViewSupport.buildPageDetailMap(rec.id, nextRev, updated, pages, nav, true);
     }
 
     public Map<String, Object> estimateCompile(String datasetId, boolean incremental) throws IOException {
         KnowledgeDatasetModels.DatasetRecord rec = requireLocalDataset(datasetId);
         List<WikiSourceDoc> sources = KnowledgeWikiViewSupport.collectSourceDocs(knowledgeService, rec);
-        WikiCompileEstimate estimate = compiler.estimateCompile(sources, store.loadManifest(rec.id), incremental);
+        WikiCompileEstimate estimate = compiler.estimateCompile(sources, store.loadManifest(rec.scope, rec.id), incremental);
         KnowledgeModelClientAdapter.ResolvedLlm llm = resolveWikiCompilerLlm();
 
         Map<String, Object> out = new LinkedHashMap<String, Object>();
@@ -266,23 +282,34 @@ public final class KnowledgeWikiService {
         final AtomicBoolean cancelFlag = externalCancelled != null ? externalCancelled : new AtomicBoolean(false);
         activeCancels.put(cancelKey, cancelFlag);
 
+        ReentrantLock compileLock = knowledgeService.getStorage().wikiCompileLock(rec.scope, rec.id);
+        ReentrantLock wLock = knowledgeService.getStorage().wikiLock(rec.scope, rec.id);
+        compileLock.lock();
         try {
-            WikiManifest existingManifest = store.loadManifest(rec.id);
-            Map<String, WikiPage> existingPages = store.loadAllPages(rec.id);
-
-            // Pull external Obsidian human edits BEFORE compiling so humanEdited=true is always honored
-            if (!isBlank(rec.wikiMirrorDir)) {
-                ObsidianWikiMirrorService.PullOutcome pulled = mirrorService.pullHumanEdits(
-                        rec.wikiMirrorDir, existingManifest, existingPages);
-                if (pulled.hasChanges) {
-                    existingPages = pulled.pages;
-                    int preRev = (existingManifest == null ? 0 : existingManifest.getWikiRevision()) + 1;
-                    existingManifest = KnowledgeWikiViewSupport.rebuildManifest(
-                            rec, existingManifest, preRev, System.currentTimeMillis(), existingPages);
-                    String preIdx = KnowledgeWikiMarkdownCodec.renderIndexMarkdown(
-                            rec.id, rec.name, existingManifest, existingPages.values());
-                    store.saveWiki(rec.id, existingManifest, existingPages, preIdx);
+            WikiManifest existingManifest;
+            Map<String, WikiPage> existingPages;
+            int baselineRevision;
+            wLock.lock();
+            try {
+                existingManifest = store.loadManifest(rec.scope, rec.id);
+                existingPages = store.loadAllPages(rec.scope, rec.id);
+                // Pull external Obsidian human edits BEFORE compiling so humanEdited=true is always honored
+                if (!isBlank(rec.wikiMirrorDir)) {
+                    ObsidianWikiMirrorService.PullOutcome pulled = mirrorService.pullHumanEdits(
+                            rec.wikiMirrorDir, existingManifest, existingPages);
+                    if (pulled.hasChanges) {
+                        existingPages = pulled.pages;
+                        int preRev = (existingManifest == null ? 0 : existingManifest.getWikiRevision()) + 1;
+                        existingManifest = KnowledgeWikiViewSupport.rebuildManifest(
+                                rec, existingManifest, preRev, System.currentTimeMillis(), existingPages);
+                        String preIdx = KnowledgeWikiMarkdownCodec.renderIndexMarkdown(
+                                rec.id, rec.name, existingManifest, existingPages.values());
+                        store.saveWiki(rec.scope, rec.id, existingManifest, existingPages, preIdx);
+                    }
                 }
+                baselineRevision = existingManifest == null ? 0 : existingManifest.getWikiRevision();
+            } finally {
+                wLock.unlock();
             }
 
             List<WikiSourceDoc> sources = KnowledgeWikiViewSupport.collectSourceDocs(knowledgeService, rec);
@@ -320,11 +347,44 @@ public final class KnowledgeWikiService {
                     llm.modelClient, llm.modelName, req, existingManifest, existingPages, adaptedProgress, cancelFlag);
 
             boolean mirrorSynced = false;
-            if (!result.isCancelled() && result.getManifest() != null) {
-                store.saveWiki(rec.id, result.getManifest(), result.getPages(), result.getIndexMarkdown());
-                if (!isBlank(rec.wikiMirrorDir)) {
-                    mirrorService.pushOnly(rec.id, rec.wikiMirrorDir, result.getPages(), result.getIndexMarkdown());
-                    mirrorSynced = true;
+            WikiManifest finalManifest = result.getManifest();
+            Map<String, WikiPage> finalPages = result.getPages();
+            String finalIndex = result.getIndexMarkdown();
+            int preservedHumanCount = result.getPreservedHumanPageCount();
+            if (!result.isCancelled() && finalManifest != null) {
+                wLock.lock();
+                try {
+                    WikiManifest latestManifest = store.loadManifest(rec.scope, rec.id);
+                    Map<String, WikiPage> latestPages = store.loadAllPages(rec.scope, rec.id);
+                    int latestRev = latestManifest == null ? 0 : latestManifest.getWikiRevision();
+                    if (latestRev > baselineRevision && latestPages != null) {
+                        Map<String, WikiPage> merged = new LinkedHashMap<String, WikiPage>();
+                        if (finalPages != null) {
+                            merged.putAll(finalPages);
+                        }
+                        int mergedHuman = 0;
+                        for (Map.Entry<String, WikiPage> e : latestPages.entrySet()) {
+                            WikiPage p = e.getValue();
+                            if (p != null && p.isHumanEdited()) {
+                                merged.put(e.getKey(), p);
+                                mergedHuman++;
+                            }
+                        }
+                        int bumpedRev = Math.max(finalManifest.getWikiRevision(), latestRev + 1);
+                        finalPages = merged;
+                        finalManifest = KnowledgeWikiViewSupport.rebuildManifest(
+                                rec, finalManifest, bumpedRev, System.currentTimeMillis(), finalPages);
+                        finalIndex = KnowledgeWikiMarkdownCodec.renderIndexMarkdown(
+                                rec.id, rec.name, finalManifest, finalPages.values());
+                        preservedHumanCount = Math.max(preservedHumanCount, mergedHuman);
+                    }
+                    store.saveWiki(rec.scope, rec.id, finalManifest, finalPages, finalIndex);
+                    if (!isBlank(rec.wikiMirrorDir)) {
+                        mirrorService.pushOnly(rec.id, rec.wikiMirrorDir, finalPages, finalIndex);
+                        mirrorSynced = true;
+                    }
+                } finally {
+                    wLock.unlock();
                 }
             }
 
@@ -332,19 +392,20 @@ public final class KnowledgeWikiService {
             out.put("runId", runId);
             out.put("datasetId", rec.id);
             out.put("compilerModel", llm.modelName);
-            out.put("wikiRevision", Integer.valueOf(result.getManifest() == null ? 0 : result.getManifest().getWikiRevision()));
-            out.put("pageCount", Integer.valueOf(result.getPages() == null ? 0 : result.getPages().size()));
+            out.put("wikiRevision", Integer.valueOf(finalManifest == null ? 0 : finalManifest.getWikiRevision()));
+            out.put("pageCount", Integer.valueOf(finalPages == null ? 0 : finalPages.size()));
             out.put("processedDocCount", Integer.valueOf(result.getProcessedDocCount()));
             out.put("skippedDocCount", Integer.valueOf(result.getSkippedDocCount()));
             out.put("createdPageCount", Integer.valueOf(result.getCreatedPageCount()));
             out.put("updatedPageCount", Integer.valueOf(result.getUpdatedPageCount()));
-            out.put("preservedHumanPageCount", Integer.valueOf(result.getPreservedHumanPageCount()));
+            out.put("preservedHumanPageCount", Integer.valueOf(preservedHumanCount));
             out.put("cancelled", Boolean.valueOf(result.isCancelled()));
             out.put("warnings", result.getWarnings());
             out.put("mirrorSynced", Boolean.valueOf(mirrorSynced));
-            out.put("indexMarkdown", result.getIndexMarkdown());
+            out.put("indexMarkdown", finalIndex);
             return out;
         } finally {
+            compileLock.unlock();
             activeCancels.remove(cancelKey);
         }
     }
@@ -372,74 +433,86 @@ public final class KnowledgeWikiService {
             synchronized (knowledgeService.getRegistry().lock()) {
                 rec.wikiMirrorDir = Paths.get(optionalMirrorDir.trim()).toAbsolutePath().normalize().toString();
                 rec.updatedAt = System.currentTimeMillis();
-                knowledgeService.getRegistry().saveLocked();
+                knowledgeService.getRegistry().saveLocked(rec.scope);
             }
             effectiveMirrorDir = rec.wikiMirrorDir;
         }
 
-        ensureStructuralIndexIfEmpty(rec);
-        WikiManifest manifest = store.loadManifest(rec.id);
-        Map<String, WikiPage> pages = store.loadAllPages(rec.id);
-        String indexMd = store.loadIndexMarkdown(rec.id);
+        ReentrantLock wLock = knowledgeService.getStorage().wikiLock(rec.scope, rec.id);
+        wLock.lock();
+        try {
+            ensureStructuralIndexIfEmpty(rec);
+            WikiManifest manifest = store.loadManifest(rec.scope, rec.id);
+            Map<String, WikiPage> pages = store.loadAllPages(rec.scope, rec.id);
+            String indexMd = store.loadIndexMarkdown(rec.scope, rec.id);
 
-        ObsidianWikiMirrorService.MirrorSyncReport report = mirrorService.syncMirror(
-                rec.id, rec.name, effectiveMirrorDir, manifest, pages, indexMd);
+            ObsidianWikiMirrorService.MirrorSyncReport report = mirrorService.syncMirror(
+                    rec.id, rec.name, effectiveMirrorDir, manifest, pages, indexMd);
 
-        if (report.managedStoreUpdated || manifest == null) {
-            store.saveWiki(rec.id, report.updatedManifest, report.updatedPages, report.updatedIndexMarkdown);
+            if (report.managedStoreUpdated || manifest == null) {
+                store.saveWiki(rec.scope, rec.id, report.updatedManifest, report.updatedPages, report.updatedIndexMarkdown);
+            }
+
+            Map<String, Object> out = new LinkedHashMap<String, Object>();
+            out.put("datasetId", rec.id);
+            out.put("mirrorDir", report.mirrorDir);
+            out.put("sentinelPath", report.sentinelPath);
+            out.put("pulledHumanEdits", report.pulledHumanEdits);
+            out.put("pushedPages", report.pushedPages);
+            out.put("wikiRevision", Integer.valueOf(report.wikiRevision));
+            out.put("managedStoreUpdated", Boolean.valueOf(report.managedStoreUpdated));
+            return out;
+        } finally {
+            wLock.unlock();
         }
-
-        Map<String, Object> out = new LinkedHashMap<String, Object>();
-        out.put("datasetId", rec.id);
-        out.put("mirrorDir", report.mirrorDir);
-        out.put("sentinelPath", report.sentinelPath);
-        out.put("pulledHumanEdits", report.pulledHumanEdits);
-        out.put("pushedPages", report.pushedPages);
-        out.put("wikiRevision", Integer.valueOf(report.wikiRevision));
-        out.put("managedStoreUpdated", Boolean.valueOf(report.managedStoreUpdated));
-        return out;
     }
 
     public WikiDistillPatchResult applyDistillMerge(String datasetId,
                                                     List<KnowledgeCandidate> approvedCandidates) throws IOException {
         KnowledgeDatasetModels.DatasetRecord rec = requireWritableLocalDataset(datasetId);
-        WikiManifest manifest = store.loadManifest(rec.id);
-        Map<String, WikiPage> pages = store.loadAllPages(rec.id);
+        ReentrantLock wLock = knowledgeService.getStorage().wikiLock(rec.scope, rec.id);
+        wLock.lock();
+        try {
+            WikiManifest manifest = store.loadManifest(rec.scope, rec.id);
+            Map<String, WikiPage> pages = store.loadAllPages(rec.scope, rec.id);
 
-        if (!isBlank(rec.wikiMirrorDir)) {
-            ObsidianWikiMirrorService.PullOutcome pulled = mirrorService.pullHumanEdits(
-                    rec.wikiMirrorDir, manifest, pages);
-            if (pulled.hasChanges) {
-                pages = pulled.pages;
-                int preRev = (manifest == null ? 0 : manifest.getWikiRevision()) + 1;
-                manifest = KnowledgeWikiViewSupport.rebuildManifest(
-                        rec, manifest, preRev, System.currentTimeMillis(), pages);
-            }
-        }
-
-        if (manifest == null) {
-            manifest = WikiManifest.builder()
-                    .datasetId(rec.id)
-                    .datasetName(rec.name)
-                    .wikiRevision(0)
-                    .compiledAt(Long.valueOf(System.currentTimeMillis()))
-                    .sourceSha256ByDocId(Collections.<String, String>emptyMap())
-                    .pages(Collections.<WikiPageMeta>emptyList())
-                    .build();
-        }
-
-        WikiDistillPatchResult patched = compiler.applyDistillPatch(manifest, pages, approvedCandidates);
-        if (patched.getMergedCandidateCount() > 0 && patched.getManifest() != null) {
-            store.saveWiki(rec.id, patched.getManifest(), patched.getPages(), patched.getIndexMarkdown());
             if (!isBlank(rec.wikiMirrorDir)) {
-                mirrorService.pushOnly(rec.id, rec.wikiMirrorDir, patched.getPages(), patched.getIndexMarkdown());
+                ObsidianWikiMirrorService.PullOutcome pulled = mirrorService.pullHumanEdits(
+                        rec.wikiMirrorDir, manifest, pages);
+                if (pulled.hasChanges) {
+                    pages = pulled.pages;
+                    int preRev = (manifest == null ? 0 : manifest.getWikiRevision()) + 1;
+                    manifest = KnowledgeWikiViewSupport.rebuildManifest(
+                            rec, manifest, preRev, System.currentTimeMillis(), pages);
+                }
             }
+
+            if (manifest == null) {
+                manifest = WikiManifest.builder()
+                        .datasetId(rec.id)
+                        .datasetName(rec.name)
+                        .wikiRevision(0)
+                        .compiledAt(Long.valueOf(System.currentTimeMillis()))
+                        .sourceSha256ByDocId(Collections.<String, String>emptyMap())
+                        .pages(Collections.<WikiPageMeta>emptyList())
+                        .build();
+            }
+
+            WikiDistillPatchResult patched = compiler.applyDistillPatch(manifest, pages, approvedCandidates);
+            if (patched.getMergedCandidateCount() > 0 && patched.getManifest() != null) {
+                store.saveWiki(rec.scope, rec.id, patched.getManifest(), patched.getPages(), patched.getIndexMarkdown());
+                if (!isBlank(rec.wikiMirrorDir)) {
+                    mirrorService.pushOnly(rec.id, rec.wikiMirrorDir, patched.getPages(), patched.getIndexMarkdown());
+                }
+            }
+            return patched;
+        } finally {
+            wLock.unlock();
         }
-        return patched;
     }
 
     private void ensureStructuralIndexIfEmpty(KnowledgeDatasetModels.DatasetRecord rec) throws IOException {
-        WikiManifest existing = store.loadManifest(rec.id);
+        WikiManifest existing = store.loadManifest(rec.scope, rec.id);
         if (existing != null && existing.getPages() != null && !existing.getPages().isEmpty()) {
             return;
         }
@@ -447,88 +520,94 @@ public final class KnowledgeWikiService {
     }
 
     private void refreshStructuralWikiIfEligible(KnowledgeDatasetModels.DatasetRecord rec) throws IOException {
-        WikiManifest existing = store.loadManifest(rec.id);
-        Map<String, WikiPage> existingPages = store.loadAllPages(rec.id);
+        ReentrantLock wLock = knowledgeService.getStorage().wikiLock(rec.scope, rec.id);
+        wLock.lock();
+        try {
+            WikiManifest existing = store.loadManifest(rec.scope, rec.id);
+            Map<String, WikiPage> existingPages = store.loadAllPages(rec.scope, rec.id);
 
-        boolean pulledMirrorChanges = false;
-        boolean mirrorAvailable = false;
-        if (!isBlank(rec.wikiMirrorDir)) {
-            try {
-                ObsidianWikiMirrorService.PullOutcome pulled = mirrorService.pullHumanEdits(
-                        rec.wikiMirrorDir, existing, existingPages);
-                mirrorAvailable = true;
-                if (pulled.hasChanges) {
-                    existingPages = pulled.pages;
-                    pulledMirrorChanges = true;
-                }
-            } catch (Exception ignored) {
-                mirrorAvailable = false;
-            }
-        }
-
-        if (hasLlmCompiledPages(existing, existingPages)) {
-            if (pulledMirrorChanges) {
-                int nextRev = Math.max(1, (existing == null ? 0 : existing.getWikiRevision()) + 1);
-                WikiManifest nextManifest = KnowledgeWikiViewSupport.rebuildManifest(
-                        rec, existing, nextRev, System.currentTimeMillis(), existingPages);
-                String nextIndex = KnowledgeWikiMarkdownCodec.renderIndexMarkdown(
-                        rec.id, rec.name, nextManifest, existingPages.values());
-                store.saveWiki(rec.id, nextManifest, existingPages, nextIndex);
-                if (mirrorAvailable) {
-                    pushMirrorQuietly(rec.id, rec.wikiMirrorDir, existingPages, nextIndex);
+            boolean pulledMirrorChanges = false;
+            boolean mirrorAvailable = false;
+            if (!isBlank(rec.wikiMirrorDir)) {
+                try {
+                    ObsidianWikiMirrorService.PullOutcome pulled = mirrorService.pullHumanEdits(
+                            rec.wikiMirrorDir, existing, existingPages);
+                    mirrorAvailable = true;
+                    if (pulled.hasChanges) {
+                        existingPages = pulled.pages;
+                        pulledMirrorChanges = true;
+                    }
+                } catch (Exception ignored) {
+                    mirrorAvailable = false;
                 }
             }
-            return;
-        }
 
-        Map<String, WikiPage> humanPages = extractHumanEditedPages(existingPages);
-        List<WikiSourceDoc> sources = KnowledgeWikiViewSupport.collectSourceDocs(knowledgeService, rec);
-        if (sources.isEmpty()) {
-            if (humanPages.isEmpty()) {
-                if (existing != null || !existingPages.isEmpty()) {
-                    store.deleteDatasetArtifacts(rec.id);
+            if (hasLlmCompiledPages(existing, existingPages)) {
+                if (pulledMirrorChanges) {
+                    int nextRev = Math.max(1, (existing == null ? 0 : existing.getWikiRevision()) + 1);
+                    WikiManifest nextManifest = KnowledgeWikiViewSupport.rebuildManifest(
+                            rec, existing, nextRev, System.currentTimeMillis(), existingPages);
+                    String nextIndex = KnowledgeWikiMarkdownCodec.renderIndexMarkdown(
+                            rec.id, rec.name, nextManifest, existingPages.values());
+                    store.saveWiki(rec.scope, rec.id, nextManifest, existingPages, nextIndex);
+                    if (mirrorAvailable) {
+                        pushMirrorQuietly(rec.id, rec.wikiMirrorDir, existingPages, nextIndex);
+                    }
                 }
-            } else if (pulledMirrorChanges || humanPages.size() != existingPages.size()) {
-                int nextRev = Math.max(1, (existing == null ? 0 : existing.getWikiRevision()) + 1);
-                WikiManifest nextManifest = KnowledgeWikiViewSupport.rebuildManifest(
-                        rec, existing, nextRev, System.currentTimeMillis(), humanPages);
-                String nextIndex = KnowledgeWikiMarkdownCodec.renderIndexMarkdown(
-                        rec.id, rec.name, nextManifest, humanPages.values());
-                store.saveWiki(rec.id, nextManifest, humanPages, nextIndex);
-                if (mirrorAvailable) {
-                    pushMirrorQuietly(rec.id, rec.wikiMirrorDir, humanPages, nextIndex);
+                return;
+            }
+
+            Map<String, WikiPage> humanPages = extractHumanEditedPages(existingPages);
+            List<WikiSourceDoc> sources = KnowledgeWikiViewSupport.collectSourceDocs(knowledgeService, rec);
+            if (sources.isEmpty()) {
+                if (humanPages.isEmpty()) {
+                    if (existing != null || !existingPages.isEmpty()) {
+                        store.deleteDatasetArtifacts(rec.scope, rec.id);
+                    }
+                } else if (pulledMirrorChanges || humanPages.size() != existingPages.size()) {
+                    int nextRev = Math.max(1, (existing == null ? 0 : existing.getWikiRevision()) + 1);
+                    WikiManifest nextManifest = KnowledgeWikiViewSupport.rebuildManifest(
+                            rec, existing, nextRev, System.currentTimeMillis(), humanPages);
+                    String nextIndex = KnowledgeWikiMarkdownCodec.renderIndexMarkdown(
+                            rec.id, rec.name, nextManifest, humanPages.values());
+                    store.saveWiki(rec.scope, rec.id, nextManifest, humanPages, nextIndex);
+                    if (mirrorAvailable) {
+                        pushMirrorQuietly(rec.id, rec.wikiMirrorDir, humanPages, nextIndex);
+                    }
+                }
+                return;
+            }
+
+            WikiCompileResult structural = compiler.buildStructuralIndex(rec.id, rec.name, sources, existing);
+            Map<String, WikiPage> mergedPages = new LinkedHashMap<String, WikiPage>();
+            if (structural.getPages() != null) {
+                mergedPages.putAll(structural.getPages());
+            }
+            for (Map.Entry<String, WikiPage> entry : humanPages.entrySet()) {
+                mergedPages.put(entry.getKey(), entry.getValue());
+            }
+
+            int currentRev = existing == null ? 0 : Math.max(0, existing.getWikiRevision());
+            int baseRev = currentRev == 0 ? 1 : currentRev;
+            long now = System.currentTimeMillis();
+            WikiManifest nextManifest = KnowledgeWikiViewSupport.rebuildManifest(rec, existing, baseRev, now, mergedPages);
+            String nextIndex = KnowledgeWikiMarkdownCodec.renderIndexMarkdown(rec.id, rec.name, nextManifest, mergedPages.values());
+            if (existing != null) {
+                String prevIndex = store.loadIndexMarkdown(rec.scope, rec.id);
+                boolean indexChanged = prevIndex == null || !prevIndex.equals(nextIndex);
+                if (pulledMirrorChanges || indexChanged) {
+                    int bumped = Math.max(1, currentRev) + 1;
+                    nextManifest = KnowledgeWikiViewSupport.rebuildManifest(rec, existing, bumped, now, mergedPages);
+                    nextIndex = KnowledgeWikiMarkdownCodec.renderIndexMarkdown(
+                            rec.id, rec.name, nextManifest, mergedPages.values());
                 }
             }
-            return;
-        }
-
-        WikiCompileResult structural = compiler.buildStructuralIndex(rec.id, rec.name, sources, existing);
-        Map<String, WikiPage> mergedPages = new LinkedHashMap<String, WikiPage>();
-        if (structural.getPages() != null) {
-            mergedPages.putAll(structural.getPages());
-        }
-        for (Map.Entry<String, WikiPage> entry : humanPages.entrySet()) {
-            mergedPages.put(entry.getKey(), entry.getValue());
-        }
-
-        int currentRev = existing == null ? 0 : Math.max(0, existing.getWikiRevision());
-        int baseRev = currentRev == 0 ? 1 : currentRev;
-        long now = System.currentTimeMillis();
-        WikiManifest nextManifest = KnowledgeWikiViewSupport.rebuildManifest(rec, existing, baseRev, now, mergedPages);
-        String nextIndex = KnowledgeWikiMarkdownCodec.renderIndexMarkdown(rec.id, rec.name, nextManifest, mergedPages.values());
-        if (existing != null) {
-            String prevIndex = store.loadIndexMarkdown(rec.id);
-            boolean indexChanged = prevIndex == null || !prevIndex.equals(nextIndex);
-            if (pulledMirrorChanges || indexChanged) {
-                int bumped = Math.max(1, currentRev) + 1;
-                nextManifest = KnowledgeWikiViewSupport.rebuildManifest(rec, existing, bumped, now, mergedPages);
-                nextIndex = KnowledgeWikiMarkdownCodec.renderIndexMarkdown(
-                        rec.id, rec.name, nextManifest, mergedPages.values());
+            store.saveWiki(rec.scope, rec.id, nextManifest, mergedPages, nextIndex);
+            if (mirrorAvailable) {
+                pushMirrorQuietly(rec.id, rec.wikiMirrorDir, mergedPages, nextIndex);
             }
-        }
-        store.saveWiki(rec.id, nextManifest, mergedPages, nextIndex);
-        if (mirrorAvailable) {
-            pushMirrorQuietly(rec.id, rec.wikiMirrorDir, mergedPages, nextIndex);
+        } finally {
+            wLock.unlock();
         }
     }
 

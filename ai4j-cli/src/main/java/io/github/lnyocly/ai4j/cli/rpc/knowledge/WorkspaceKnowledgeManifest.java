@@ -147,6 +147,9 @@ public final class WorkspaceKnowledgeManifest {
             throw new IllegalArgumentException("Manifest dataset entry must not be null");
         }
         rejectSecretLiteral("id", entry.id);
+        if (entry.id != null && !entry.id.trim().isEmpty()) {
+            SharedPersonalKnowledgeContext.validateDatasetId(entry.id);
+        }
         rejectSecretLiteral("name", entry.name);
         rejectSecretLiteral("description", entry.description);
 
@@ -370,6 +373,73 @@ public final class WorkspaceKnowledgeManifest {
 
         public LocalCredentialsStore(Path credentialsFile) {
             this.credentialsFile = credentialsFile.toAbsolutePath().normalize();
+        }
+
+        public static String scopedKey(KnowledgeDatasetModels.DatasetScope scope, String repoHash, String datasetId) {
+            String cleanId = SharedPersonalKnowledgeContext.validateDatasetId(datasetId);
+            if (scope == KnowledgeDatasetModels.DatasetScope.PERSONAL) {
+                return "personal/" + cleanId;
+            }
+            String cleanRepo = (repoHash == null || repoHash.trim().isEmpty())
+                    ? "default"
+                    : KnowledgeStorageContext.safeSegment(repoHash);
+            return "workspaces/" + cleanRepo + "/" + cleanId;
+        }
+
+        public String getToken(KnowledgeDatasetModels.DatasetScope scope, String repoHash, String datasetId) {
+            if (datasetId == null || datasetId.trim().isEmpty()) {
+                return null;
+            }
+            String key = scopedKey(scope, repoHash, datasetId);
+            synchronized (lock) {
+                Map<String, String> all = loadAllLocked();
+                String v = all.get(key);
+                if (v == null || v.trim().isEmpty()) {
+                    // Read-only backward-compatible fallback to legacy flat key
+                    v = all.get(datasetId.trim());
+                }
+                return v == null || v.trim().isEmpty() ? null : v.trim();
+            }
+        }
+
+        public boolean hasToken(KnowledgeDatasetModels.DatasetScope scope, String repoHash, String datasetId) {
+            return getToken(scope, repoHash, datasetId) != null;
+        }
+
+        public void saveToken(KnowledgeDatasetModels.DatasetScope scope,
+                              String repoHash,
+                              String datasetId,
+                              String token) throws IOException {
+            String key = scopedKey(scope, repoHash, datasetId);
+            synchronized (lock) {
+                Map<String, String> all = loadAllLocked();
+                if (token == null || token.trim().isEmpty()) {
+                    all.remove(key);
+                } else {
+                    all.put(key, token.trim());
+                }
+                saveAllLocked(all);
+            }
+        }
+
+        public void removeToken(KnowledgeDatasetModels.DatasetScope scope,
+                                String repoHash,
+                                String datasetId) throws IOException {
+            if (datasetId == null || datasetId.trim().isEmpty()) {
+                return;
+            }
+            String key;
+            try {
+                key = scopedKey(scope, repoHash, datasetId);
+            } catch (IllegalArgumentException ignored) {
+                return;
+            }
+            synchronized (lock) {
+                Map<String, String> all = loadAllLocked();
+                if (all.remove(key) != null) {
+                    saveAllLocked(all);
+                }
+            }
         }
 
         public String getToken(String datasetId) {

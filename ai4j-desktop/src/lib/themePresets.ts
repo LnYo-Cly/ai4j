@@ -181,7 +181,7 @@ export const BUILTIN_GUI_PRESETS: readonly BuiltinThemePreset[] = [
     light: {
       surface: "#faf7f2",
       ink: "#1f1d1a",
-      accent: "#c96442",
+      accent: "#b55130",
       contrast: 52,
       semanticColors: { diffAdded: "#2e7d4b", diffRemoved: "#d1435b", skill: "#7c5cbf" },
     },
@@ -201,7 +201,7 @@ export const BUILTIN_GUI_PRESETS: readonly BuiltinThemePreset[] = [
     light: {
       surface: "#fafafa",
       ink: "#141414",
-      accent: "#d97706",
+      accent: "#b45309",
       contrast: 54,
       semanticColors: { diffAdded: "#16a34a", diffRemoved: "#e11d48", skill: "#7c3aed" },
     },
@@ -240,10 +240,10 @@ export const BUILTIN_GUI_PRESETS: readonly BuiltinThemePreset[] = [
     descriptionEn: "Deep indigo night canvas with electric blue highlights",
     light: {
       surface: "#e1e2e7",
-      ink: "#3760bf",
-      accent: "#2e7de9",
+      ink: "#1e2a4a",
+      accent: "#2563d4",
       contrast: 52,
-      semanticColors: { diffAdded: "#587539", diffRemoved: "#f52a65", skill: "#7847bd" },
+      semanticColors: { diffAdded: "#3b6b28", diffRemoved: "#d61f55", skill: "#7847bd" },
     },
     dark: {
       surface: "#16161e",

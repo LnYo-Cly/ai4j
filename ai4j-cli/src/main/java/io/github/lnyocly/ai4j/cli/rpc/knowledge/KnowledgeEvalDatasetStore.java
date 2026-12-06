@@ -57,28 +57,68 @@ public final class KnowledgeEvalDatasetStore {
     }
 
     public Path resolveEvalFile(String datasetId) {
+        return resolveEvalFile(resolveScope(datasetId), datasetId);
+    }
+
+    public Path resolveEvalFile(KnowledgeDatasetModels.DatasetScope scope, String datasetId) {
+        SharedPersonalKnowledgeContext.validateDatasetId(datasetId);
         String safe = KnowledgeStorageContext.safeSegment(datasetId);
-        Path target = evalRootDir.resolve(safe + ".json").normalize();
-        if (!target.startsWith(evalRootDir)) {
+        Path scopeDir = resolveScopeEvalDir(scope);
+        Path target = scopeDir.resolve(safe + ".json").normalize();
+        if (!target.startsWith(scopeDir)) {
             throw new IllegalArgumentException("Invalid datasetId for eval dataset storage: " + datasetId);
         }
         return target;
     }
 
     public Path resolveLastTuneFile(String datasetId) {
+        return resolveLastTuneFile(resolveScope(datasetId), datasetId);
+    }
+
+    public Path resolveLastTuneFile(KnowledgeDatasetModels.DatasetScope scope, String datasetId) {
+        SharedPersonalKnowledgeContext.validateDatasetId(datasetId);
         String safe = KnowledgeStorageContext.safeSegment(datasetId);
-        Path target = evalRootDir.resolve(safe + "-last-tune.json").normalize();
-        if (!target.startsWith(evalRootDir)) {
+        Path scopeDir = resolveScopeEvalDir(scope);
+        Path target = scopeDir.resolve(safe + "-last-tune.json").normalize();
+        if (!target.startsWith(scopeDir)) {
             throw new IllegalArgumentException("Invalid datasetId for tune report storage: " + datasetId);
         }
         return target;
     }
 
+    private Path resolveScopeEvalDir(KnowledgeDatasetModels.DatasetScope scope) {
+        if (scope == KnowledgeDatasetModels.DatasetScope.PERSONAL) {
+            return evalRootDir.resolve("personal").normalize();
+        }
+        String repoHash = knowledgeService.getStorage().getRepoHash();
+        return evalRootDir.resolve("workspaces").resolve(KnowledgeStorageContext.safeSegment(repoHash)).normalize();
+    }
+
+    private Path resolveLegacyFlatEvalFile(String datasetId) {
+        String safe = KnowledgeStorageContext.safeSegment(datasetId);
+        Path target = evalRootDir.resolve(safe + ".json").normalize();
+        return target.startsWith(evalRootDir) ? target : null;
+    }
+
+    private Path resolveLegacyFlatLastTuneFile(String datasetId) {
+        String safe = KnowledgeStorageContext.safeSegment(datasetId);
+        Path target = evalRootDir.resolve(safe + "-last-tune.json").normalize();
+        return target.startsWith(evalRootDir) ? target : null;
+    }
+
+    private KnowledgeDatasetModels.DatasetScope resolveScope(String datasetId) {
+        KnowledgeDatasetModels.DatasetRecord rec = knowledgeService.findDatasetRecord(datasetId);
+        return rec == null || rec.scope == null ? KnowledgeDatasetModels.DatasetScope.PERSONAL : rec.scope;
+    }
+
     public EvalDatasetRecord getEvalDataset(String datasetId) throws IOException {
         KnowledgeDatasetModels.DatasetRecord ds = knowledgeService.getRegistry().require(datasetId);
         synchronized (lock) {
-            Path file = resolveEvalFile(ds.id);
+            Path file = resolveEvalFile(ds.scope, ds.id);
             EvalDatasetRecord loaded = readJsonOrNull(file, EvalDatasetRecord.class);
+            if (loaded == null) {
+                loaded = readJsonOrNull(resolveLegacyFlatEvalFile(ds.id), EvalDatasetRecord.class);
+            }
             if (loaded == null) {
                 EvalDatasetRecord empty = new EvalDatasetRecord();
                 empty.datasetId = ds.id;
@@ -116,7 +156,7 @@ public final class KnowledgeEvalDatasetStore {
             record.description = trimToNull(req.description);
             record.cases = normalized;
             record.updatedAt = System.currentTimeMillis();
-            writeJsonAtomically(resolveEvalFile(ds.id), record);
+            writeJsonAtomically(resolveEvalFile(ds.scope, ds.id), record);
             return record.copy();
         }
     }
@@ -167,7 +207,10 @@ public final class KnowledgeEvalDatasetStore {
 
         EvalDatasetRecord saved;
         synchronized (lock) {
-            EvalDatasetRecord existing = readJsonOrNull(resolveEvalFile(ds.id), EvalDatasetRecord.class);
+            EvalDatasetRecord existing = readJsonOrNull(resolveEvalFile(ds.scope, ds.id), EvalDatasetRecord.class);
+            if (existing == null) {
+                existing = readJsonOrNull(resolveLegacyFlatEvalFile(ds.id), EvalDatasetRecord.class);
+            }
             List<EvalCase> merged = new ArrayList<EvalCase>();
             Set<String> seenQueries = new LinkedHashSet<String>();
             if (!overwrite && existing != null && existing.cases != null) {
@@ -194,7 +237,7 @@ public final class KnowledgeEvalDatasetStore {
             next.description = existing != null ? existing.description : "Golden evaluation QA dataset";
             next.cases = normalizeCases(ds.id, merged);
             next.updatedAt = System.currentTimeMillis();
-            writeJsonAtomically(resolveEvalFile(ds.id), next);
+            writeJsonAtomically(resolveEvalFile(ds.scope, ds.id), next);
             saved = next.copy();
 
             GenerateEvalResult result = new GenerateEvalResult();
@@ -212,7 +255,12 @@ public final class KnowledgeEvalDatasetStore {
     public KnowledgeAutoTuneModels.AutoTuneReport getLastTuneReport(String datasetId) throws IOException {
         KnowledgeDatasetModels.DatasetRecord ds = knowledgeService.getRegistry().require(datasetId);
         synchronized (lock) {
-            return readJsonOrNull(resolveLastTuneFile(ds.id), KnowledgeAutoTuneModels.AutoTuneReport.class);
+            KnowledgeAutoTuneModels.AutoTuneReport report =
+                    readJsonOrNull(resolveLastTuneFile(ds.scope, ds.id), KnowledgeAutoTuneModels.AutoTuneReport.class);
+            if (report == null) {
+                report = readJsonOrNull(resolveLegacyFlatLastTuneFile(ds.id), KnowledgeAutoTuneModels.AutoTuneReport.class);
+            }
+            return report;
         }
     }
 
@@ -220,18 +268,26 @@ public final class KnowledgeEvalDatasetStore {
         if (isBlank(datasetId) || report == null) {
             return;
         }
+        KnowledgeDatasetModels.DatasetScope scope = resolveScope(datasetId);
         synchronized (lock) {
-            writeJsonAtomically(resolveLastTuneFile(datasetId), report);
+            writeJsonAtomically(resolveLastTuneFile(scope, datasetId), report);
         }
     }
 
     public void deleteDatasetArtifacts(String datasetId) {
+        deleteDatasetArtifacts(resolveScope(datasetId), datasetId);
+    }
+
+    public void deleteDatasetArtifacts(KnowledgeDatasetModels.DatasetScope scope, String datasetId) {
         if (isBlank(datasetId)) {
             return;
         }
         synchronized (lock) {
-            deleteQuietly(resolveEvalFile(datasetId));
-            deleteQuietly(resolveLastTuneFile(datasetId));
+            try {
+                deleteQuietly(resolveEvalFile(scope, datasetId));
+                deleteQuietly(resolveLastTuneFile(scope, datasetId));
+            } catch (IllegalArgumentException ignored) {
+            }
         }
     }
 

@@ -102,7 +102,7 @@ export function normalizeUnifiedPatch(rawPatch: string, filePath?: string): stri
 
 export const PIERRE_UNSAFE_CSS = `
   :host {
-    --diffs-font-family: "JetBrains Mono", "Cascadia Code", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --diffs-font-family: var(--ai4j-font-mono, "JetBrains Mono", "Cascadia Code", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
     --diffs-font-size: 12.5px;
     --diffs-line-height: 1.62;
     --diffs-overflow-override: auto;

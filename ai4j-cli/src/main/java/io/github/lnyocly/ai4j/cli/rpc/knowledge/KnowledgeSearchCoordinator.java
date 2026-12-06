@@ -112,7 +112,8 @@ final class KnowledgeSearchCoordinator {
             try {
                 RagResult result;
                 if (rec.scope == KnowledgeDatasetModels.DatasetScope.REMOTE) {
-                    String token = remoteConnector.resolveToken(rec.id, rec.remote, storage.getCredentialsStore(), env);
+                    String token = remoteConnector.resolveToken(
+                            rec.scope, storage.getRepoHash(), rec.id, rec.remote, storage.getCredentialsStore(), env);
                     RagQuery rq = RagQuery.builder()
                             .query(req.query.trim())
                             .dataset(rec.remote.remoteDataset)
@@ -390,7 +391,8 @@ final class KnowledgeSearchCoordinator {
 
     RemoteRagConnector.RemoteAsset loadAsset(KnowledgeDatasetModels.DatasetRecord rec, String assetId) throws IOException {
         if (rec.scope == KnowledgeDatasetModels.DatasetScope.REMOTE) {
-            String token = remoteConnector.resolveToken(rec.id, rec.remote, storage.getCredentialsStore(), env);
+            String token = remoteConnector.resolveToken(
+                    rec.scope, storage.getRepoHash(), rec.id, rec.remote, storage.getCredentialsStore(), env);
             return remoteConnector.fetchAsset(rec.remote, token, assetId);
         }
         MediaAsset asset = storage.storesFor(rec.scope).mediaStore.load(assetId);

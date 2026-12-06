@@ -25,15 +25,16 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 
 /**
  * Thread-safe, atomic managed Knowledge Wiki disk store persisting per-dataset artifacts under
- * {@code ~/.ai4j/knowledge/<safeDatasetId>/wiki/}:
+ * scope-isolated directories:
  * <ul>
- *   <li>{@code manifest.json} — schema version, {@code wikiRevision}, source SHA-256 map, page metadata</li>
- *   <li>{@code INDEX.md} — compact Obsidian-compatible navigation index</li>
- *   <li>{@code pages/<slug>.md} — Obsidian-compatible Markdown wiki pages</li>
+ *   <li>{@code ~/.ai4j/knowledge/personal/<safeDatasetId>/wiki/} — {@code PERSONAL} scope</li>
+ *   <li>{@code ~/.ai4j/knowledge/workspaces/<repoHash>/<safeDatasetId>/wiki/} — {@code WORKSPACE} scope</li>
  * </ul>
+ * with read-only compatibility fallback to legacy flat {@code ~/.ai4j/knowledge/<safeDatasetId>/wiki/}.
  */
 public final class KnowledgeWikiStore {
 
@@ -47,17 +48,34 @@ public final class KnowledgeWikiStore {
     );
 
     private final Path knowledgeRoot;
+    private final String repoHash;
+    private final Function<String, KnowledgeDatasetModels.DatasetScope> scopeResolver;
     private final Object lock = new Object();
 
     public KnowledgeWikiStore(KnowledgeStorageContext storage) {
-        this(storage == null ? null : storage.getKnowledgeRoot());
+        this(storage, null);
+    }
+
+    public KnowledgeWikiStore(KnowledgeStorageContext storage,
+                              Function<String, KnowledgeDatasetModels.DatasetScope> scopeResolver) {
+        this(storage == null ? null : storage.getKnowledgeRoot(),
+                storage == null ? null : storage.getRepoHash(),
+                scopeResolver);
     }
 
     public KnowledgeWikiStore(Path knowledgeRoot) {
+        this(knowledgeRoot, null, null);
+    }
+
+    private KnowledgeWikiStore(Path knowledgeRoot,
+                               String repoHash,
+                               Function<String, KnowledgeDatasetModels.DatasetScope> scopeResolver) {
         if (knowledgeRoot == null) {
             throw new IllegalArgumentException("knowledgeRoot is required");
         }
         this.knowledgeRoot = knowledgeRoot.toAbsolutePath().normalize();
+        this.repoHash = isBlank(repoHash) ? null : KnowledgeStorageContext.safeSegment(repoHash);
+        this.scopeResolver = scopeResolver;
     }
 
     public Path getKnowledgeRoot() {
@@ -65,12 +83,15 @@ public final class KnowledgeWikiStore {
     }
 
     public Path resolveWikiDir(String datasetId) {
-        if (isBlank(datasetId)) {
-            throw new IllegalArgumentException("datasetId is required");
-        }
+        return resolveWikiDir(resolveScope(datasetId), datasetId);
+    }
+
+    public Path resolveWikiDir(KnowledgeDatasetModels.DatasetScope scope, String datasetId) {
+        SharedPersonalKnowledgeContext.validateDatasetId(datasetId);
         String safeId = KnowledgeStorageContext.safeSegment(datasetId);
-        Path datasetDir = knowledgeRoot.resolve(safeId).normalize();
-        if (!datasetDir.startsWith(knowledgeRoot) || datasetDir.equals(knowledgeRoot)) {
+        Path scopeBase = resolveScopeBase(scope);
+        Path datasetDir = scopeBase.resolve(safeId).normalize();
+        if (!datasetDir.startsWith(scopeBase) || datasetDir.equals(scopeBase)) {
             throw new IllegalArgumentException("Invalid datasetId for wiki storage: " + datasetId);
         }
         Path wikiDir = datasetDir.resolve(WIKI_DIR_NAME).normalize();
@@ -84,17 +105,33 @@ public final class KnowledgeWikiStore {
         return resolveWikiDir(datasetId).resolve(MANIFEST_FILE_NAME);
     }
 
+    public Path resolveManifestFile(KnowledgeDatasetModels.DatasetScope scope, String datasetId) {
+        return resolveWikiDir(scope, datasetId).resolve(MANIFEST_FILE_NAME);
+    }
+
     public Path resolveIndexFile(String datasetId) {
         return resolveWikiDir(datasetId).resolve(INDEX_FILE_NAME);
+    }
+
+    public Path resolveIndexFile(KnowledgeDatasetModels.DatasetScope scope, String datasetId) {
+        return resolveWikiDir(scope, datasetId).resolve(INDEX_FILE_NAME);
     }
 
     public Path resolvePagesDir(String datasetId) {
         return resolveWikiDir(datasetId).resolve(PAGES_DIR_NAME);
     }
 
+    public Path resolvePagesDir(KnowledgeDatasetModels.DatasetScope scope, String datasetId) {
+        return resolveWikiDir(scope, datasetId).resolve(PAGES_DIR_NAME);
+    }
+
     public Path resolvePageFile(String datasetId, String slug) {
+        return resolvePageFile(resolveScope(datasetId), datasetId, slug);
+    }
+
+    public Path resolvePageFile(KnowledgeDatasetModels.DatasetScope scope, String datasetId, String slug) {
         String cleanSlug = validateSlug(slug);
-        Path pagesDir = resolvePagesDir(datasetId);
+        Path pagesDir = resolvePagesDir(scope, datasetId);
         Path target = pagesDir.resolve(cleanSlug + ".md").normalize();
         Path parent = target.getParent();
         if (!target.startsWith(pagesDir) || parent == null || !parent.equals(pagesDir)) {
@@ -104,23 +141,32 @@ public final class KnowledgeWikiStore {
     }
 
     public boolean exists(String datasetId) {
+        return exists(resolveScope(datasetId), datasetId);
+    }
+
+    public boolean exists(KnowledgeDatasetModels.DatasetScope scope, String datasetId) {
         if (isBlank(datasetId)) {
             return false;
         }
         try {
-            return Files.isRegularFile(resolveManifestFile(datasetId))
-                    || Files.isRegularFile(resolveIndexFile(datasetId));
+            Path wikiDir = resolveWikiDirForRead(scope, datasetId);
+            return Files.isRegularFile(wikiDir.resolve(MANIFEST_FILE_NAME))
+                    || Files.isRegularFile(wikiDir.resolve(INDEX_FILE_NAME));
         } catch (IllegalArgumentException ex) {
             return false;
         }
     }
 
     public WikiManifest loadManifest(String datasetId) {
+        return loadManifest(resolveScope(datasetId), datasetId);
+    }
+
+    public WikiManifest loadManifest(KnowledgeDatasetModels.DatasetScope scope, String datasetId) {
         if (isBlank(datasetId)) {
             return null;
         }
         synchronized (lock) {
-            Path file = resolveManifestFile(datasetId);
+            Path file = resolveWikiDirForRead(scope, datasetId).resolve(MANIFEST_FILE_NAME);
             if (!Files.isRegularFile(file)) {
                 return null;
             }
@@ -137,11 +183,15 @@ public final class KnowledgeWikiStore {
     }
 
     public String loadIndexMarkdown(String datasetId) {
+        return loadIndexMarkdown(resolveScope(datasetId), datasetId);
+    }
+
+    public String loadIndexMarkdown(KnowledgeDatasetModels.DatasetScope scope, String datasetId) {
         if (isBlank(datasetId)) {
             return null;
         }
         synchronized (lock) {
-            Path file = resolveIndexFile(datasetId);
+            Path file = resolveWikiDirForRead(scope, datasetId).resolve(INDEX_FILE_NAME);
             if (!Files.isRegularFile(file)) {
                 return null;
             }
@@ -154,13 +204,18 @@ public final class KnowledgeWikiStore {
     }
 
     public Map<String, WikiPage> loadAllPages(String datasetId) {
+        return loadAllPages(resolveScope(datasetId), datasetId);
+    }
+
+    public Map<String, WikiPage> loadAllPages(KnowledgeDatasetModels.DatasetScope scope, String datasetId) {
         Map<String, WikiPage> result = new LinkedHashMap<String, WikiPage>();
         if (isBlank(datasetId)) {
             return result;
         }
         synchronized (lock) {
-            WikiManifest manifest = loadManifest(datasetId);
-            Path pagesDir = resolvePagesDir(datasetId);
+            Path wikiDir = resolveWikiDirForRead(scope, datasetId);
+            WikiManifest manifest = loadManifest(scope, datasetId);
+            Path pagesDir = wikiDir.resolve(PAGES_DIR_NAME);
             if (!Files.isDirectory(pagesDir)) {
                 return result;
             }
@@ -196,17 +251,24 @@ public final class KnowledgeWikiStore {
     }
 
     public WikiPage loadPage(String datasetId, String slug) {
+        return loadPage(resolveScope(datasetId), datasetId, slug);
+    }
+
+    public WikiPage loadPage(KnowledgeDatasetModels.DatasetScope scope, String datasetId, String slug) {
         if (isBlank(datasetId) || isBlank(slug)) {
             return null;
         }
         synchronized (lock) {
-            Path file = resolvePageFile(datasetId, slug);
-            if (!Files.isRegularFile(file)) {
+            String cleanSlug = validateSlug(slug);
+            Path wikiDir = resolveWikiDirForRead(scope, datasetId);
+            Path pagesDir = wikiDir.resolve(PAGES_DIR_NAME);
+            Path file = pagesDir.resolve(cleanSlug + ".md").normalize();
+            if (!file.startsWith(pagesDir) || !Files.isRegularFile(file)) {
                 return null;
             }
-            WikiManifest manifest = loadManifest(datasetId);
-            WikiPageMeta meta = manifest == null ? null : manifest.findPage(slug.trim());
-            return readPageFileLocked(file, slug.trim(), meta);
+            WikiManifest manifest = loadManifest(scope, datasetId);
+            WikiPageMeta meta = manifest == null ? null : manifest.findPage(cleanSlug);
+            return readPageFileLocked(file, cleanSlug, meta);
         }
     }
 
@@ -214,12 +276,20 @@ public final class KnowledgeWikiStore {
                          WikiManifest manifest,
                          Map<String, WikiPage> pages,
                          String indexMarkdown) throws IOException {
+        saveWiki(resolveScope(datasetId), datasetId, manifest, pages, indexMarkdown);
+    }
+
+    public void saveWiki(KnowledgeDatasetModels.DatasetScope scope,
+                         String datasetId,
+                         WikiManifest manifest,
+                         Map<String, WikiPage> pages,
+                         String indexMarkdown) throws IOException {
         if (manifest == null) {
             throw new IllegalArgumentException("manifest is required");
         }
         synchronized (lock) {
-            Path wikiDir = resolveWikiDir(datasetId);
-            Path pagesDir = resolvePagesDir(datasetId);
+            Path wikiDir = resolveWikiDir(scope, datasetId);
+            Path pagesDir = resolvePagesDir(scope, datasetId);
             Files.createDirectories(pagesDir);
 
             Set<String> keepFileNames = new HashSet<String>();
@@ -235,7 +305,7 @@ public final class KnowledgeWikiStore {
                     if (isBlank(page.getContentSha256())) {
                         page.setContentSha256(KnowledgeWikiMarkdownCodec.sha256Hex(rendered));
                     }
-                    Path pageFile = resolvePageFile(datasetId, slug);
+                    Path pageFile = resolvePageFile(scope, datasetId, slug);
                     writeAtomicUtf8(pageFile, rendered);
                     Path pageFileName = pageFile.getFileName();
                     if (pageFileName != null) {
@@ -271,20 +341,27 @@ public final class KnowledgeWikiStore {
     }
 
     public void deleteDatasetArtifacts(String datasetId) {
+        deleteDatasetArtifacts(resolveScope(datasetId), datasetId);
+    }
+
+    public void deleteDatasetArtifacts(KnowledgeDatasetModels.DatasetScope scope, String datasetId) {
         if (isBlank(datasetId)) {
             return;
         }
         synchronized (lock) {
+            Path scopeBase;
             Path wikiDir;
             try {
-                wikiDir = resolveWikiDir(datasetId);
+                scopeBase = resolveScopeBase(scope);
+                wikiDir = resolveWikiDir(scope, datasetId);
             } catch (IllegalArgumentException ignored) {
                 return;
             }
             LocalFileStoreSupport.deleteQuietly(wikiDir);
             Path parent = wikiDir.getParent();
             if (parent != null
-                    && parent.startsWith(knowledgeRoot)
+                    && parent.startsWith(scopeBase)
+                    && !parent.equals(scopeBase)
                     && !parent.equals(knowledgeRoot)
                     && Files.isDirectory(parent)) {
                 Path parentName = parent.getFileName();
@@ -297,6 +374,53 @@ public final class KnowledgeWikiStore {
                 }
             }
         }
+    }
+
+    private KnowledgeDatasetModels.DatasetScope resolveScope(String datasetId) {
+        if (scopeResolver != null && !isBlank(datasetId)) {
+            KnowledgeDatasetModels.DatasetScope resolved = scopeResolver.apply(datasetId.trim());
+            if (resolved != null) {
+                return resolved;
+            }
+        }
+        return KnowledgeDatasetModels.DatasetScope.PERSONAL;
+    }
+
+    private Path resolveScopeBase(KnowledgeDatasetModels.DatasetScope scope) {
+        if (scope == KnowledgeDatasetModels.DatasetScope.PERSONAL || repoHash == null) {
+            return knowledgeRoot.resolve("personal").normalize();
+        }
+        return knowledgeRoot.resolve("workspaces").resolve(repoHash).normalize();
+    }
+
+    private Path resolveWikiDirForRead(KnowledgeDatasetModels.DatasetScope scope, String datasetId) {
+        Path scoped = resolveWikiDir(scope, datasetId);
+        if (hasWikiArtifacts(scoped)) {
+            return scoped;
+        }
+        Path legacy = resolveLegacyFlatWikiDir(datasetId);
+        if (legacy != null && hasWikiArtifacts(legacy)) {
+            return legacy;
+        }
+        return scoped;
+    }
+
+    private Path resolveLegacyFlatWikiDir(String datasetId) {
+        String safeId = KnowledgeStorageContext.safeSegment(datasetId);
+        if (RESERVED_ROOT_DIRS.contains(safeId.toLowerCase(Locale.ROOT))) {
+            return null;
+        }
+        Path datasetDir = knowledgeRoot.resolve(safeId).normalize();
+        if (!datasetDir.startsWith(knowledgeRoot) || datasetDir.equals(knowledgeRoot)) {
+            return null;
+        }
+        return datasetDir.resolve(WIKI_DIR_NAME).normalize();
+    }
+
+    private static boolean hasWikiArtifacts(Path wikiDir) {
+        return wikiDir != null && (Files.isRegularFile(wikiDir.resolve(MANIFEST_FILE_NAME))
+                || Files.isRegularFile(wikiDir.resolve(INDEX_FILE_NAME))
+                || Files.isDirectory(wikiDir.resolve(PAGES_DIR_NAME)));
     }
 
     private WikiPage readPageFileLocked(Path file, String slug, WikiPageMeta meta) {

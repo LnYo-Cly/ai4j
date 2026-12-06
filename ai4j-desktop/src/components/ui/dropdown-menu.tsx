@@ -45,7 +45,7 @@ export function DropdownMenuItem({
         "relative flex cursor-pointer select-none items-center gap-2 rounded-lg px-2.5 py-1.5 text-[12.5px] outline-none transition-colors data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
         variant === "destructive"
           ? "text-rose-600 focus:bg-rose-50 dark:text-rose-400 dark:focus:bg-rose-500/15"
-          : "text-zinc-700 focus:bg-zinc-100 focus:text-zinc-950 dark:text-zinc-200 dark:focus:bg-white/[0.07] dark:focus:text-white",
+          : "text-[var(--ai4j-text-secondary)] focus:bg-[var(--ai4j-alpha-soft)] focus:text-[var(--ai4j-text-primary)]",
         inset && "pl-8",
         className,
       )}
@@ -63,7 +63,7 @@ export function DropdownMenuCheckboxItem({
   return (
     <DropdownMenuPrimitive.CheckboxItem
       className={cn(
-        "relative flex cursor-pointer select-none items-center rounded-lg py-1.5 pr-2.5 pl-8 text-[12.5px] text-zinc-700 outline-none transition-colors focus:bg-zinc-100 focus:text-zinc-950 data-[disabled]:pointer-events-none data-[disabled]:opacity-50 dark:text-zinc-200 dark:focus:bg-zinc-800/85",
+        "relative flex cursor-pointer select-none items-center rounded-lg py-1.5 pr-2.5 pl-8 text-[12.5px] text-[var(--ai4j-text-secondary)] outline-none transition-colors focus:bg-[var(--ai4j-alpha-soft)] focus:text-[var(--ai4j-text-primary)] data-[disabled]:pointer-events-none data-[disabled]:opacity-50",
         className,
       )}
       checked={checked}
@@ -71,7 +71,7 @@ export function DropdownMenuCheckboxItem({
     >
       <span className="pointer-events-none absolute left-2.5 flex h-3.5 w-3.5 items-center justify-center">
         <DropdownMenuPrimitive.ItemIndicator>
-          <Check className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+          <Check className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />
         </DropdownMenuPrimitive.ItemIndicator>
       </span>
       {children}
@@ -87,7 +87,7 @@ export function DropdownMenuLabel({
   return (
     <DropdownMenuPrimitive.Label
       className={cn(
-        "px-2.5 py-1 text-[10.5px] font-semibold tracking-wider text-zinc-400 uppercase dark:text-zinc-500",
+        "px-2.5 py-1 text-[10.5px] font-semibold tracking-wider text-[var(--ai4j-text-dim)] uppercase",
         inset && "pl-8",
         className,
       )}
@@ -102,7 +102,7 @@ export function DropdownMenuSeparator({
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Separator>) {
   return (
     <DropdownMenuPrimitive.Separator
-      className={cn("-mx-1 my-1 h-px bg-zinc-100 dark:bg-zinc-800", className)}
+      className={cn("-mx-1 my-1 h-px bg-[var(--ai4j-border-subtle)]", className)}
       {...props}
     />
   )
@@ -117,14 +117,14 @@ export function DropdownMenuSubTrigger({
   return (
     <DropdownMenuPrimitive.SubTrigger
       className={cn(
-        "flex cursor-pointer select-none items-center gap-2 rounded-lg px-2.5 py-1.5 text-[12.5px] text-zinc-700 outline-none focus:bg-zinc-100 data-[state=open]:bg-zinc-100 dark:text-zinc-200 dark:focus:bg-zinc-800 dark:data-[state=open]:bg-zinc-800",
+        "flex cursor-pointer select-none items-center gap-2 rounded-lg px-2.5 py-1.5 text-[12.5px] text-[var(--ai4j-text-secondary)] outline-none focus:bg-[var(--ai4j-alpha-soft)] focus:text-[var(--ai4j-text-primary)] data-[state=open]:bg-[var(--ai4j-alpha-soft)]",
         inset && "pl-8",
         className,
       )}
       {...props}
     >
       {children}
-      <ChevronRight className="ml-auto h-3.5 w-3.5 text-zinc-400" />
+      <ChevronRight className="ml-auto h-3.5 w-3.5 text-[var(--ai4j-text-dim)]" />
     </DropdownMenuPrimitive.SubTrigger>
   )
 }

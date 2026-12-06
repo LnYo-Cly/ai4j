@@ -62,18 +62,32 @@ public class A2uiAguiWebIntegrationTest {
         bridge.finish();
 
         boolean sawActivitySnapshot = false;
+        boolean sawActivityDelta = false;
+        String snapshotMessageId = null;
         for (AiSseEvent ev : sink.events) {
             JsonNode json = MAPPER.readTree(ev.getData());
             if ("ACTIVITY_SNAPSHOT".equals(json.path("type").asText())) {
                 sawActivitySnapshot = true;
+                snapshotMessageId = json.path("messageId").asText();
                 Assert.assertEquals("a2ui-surface", json.path("activityType").asText());
                 Assert.assertTrue(json.path("replace").asBoolean());
+                Assert.assertEquals("streaming", json.path("content").path("status").asText());
                 Assert.assertEquals("1.0", json.path("content").path("a2ui_operations").get(0).path("version").asText());
                 Assert.assertEquals("s1", json.path("content").path("a2ui_operations").get(0)
+                        .path("createSurface").path("surfaceId").asText());
+            } else if ("ACTIVITY_DELTA".equals(json.path("type").asText())) {
+                sawActivityDelta = true;
+                Assert.assertEquals(snapshotMessageId, json.path("messageId").asText());
+                Assert.assertEquals("a2ui-surface", json.path("activityType").asText());
+                Assert.assertEquals("/status", json.path("patch").get(0).path("path").asText());
+                Assert.assertEquals("active", json.path("patch").get(0).path("value").asText());
+                Assert.assertEquals("/a2ui_operations", json.path("patch").get(1).path("path").asText());
+                Assert.assertEquals("s1", json.path("patch").get(1).path("value").get(0)
                         .path("createSurface").path("surfaceId").asText());
             }
         }
         Assert.assertTrue("Expected ACTIVITY_SNAPSHOT for a2ui-surface", sawActivitySnapshot);
+        Assert.assertTrue("Expected ACTIVITY_DELTA completing streaming anchor", sawActivityDelta);
         Assert.assertTrue(bridge.getCompactHistoryText().contains("[A2UI surface=s1"));
 
         // Invoke allowlisted callAgentFunction over inbound handler
@@ -131,6 +145,64 @@ public class A2uiAguiWebIntegrationTest {
         String basicJson = sink.events.get(2).getData();
         Assert.assertFalse(basicJson.contains("RagCitationCard"));
         Assert.assertTrue(basicJson.contains("ag-ui.md (p.3)"));
+    }
+
+    @Test
+    public void shouldEmitStreamingAnchorBeforeCloseAndAbortDeltaOnMalformedOrUnclosedBlock() throws Exception {
+        RecordingSink sink = new RecordingSink();
+        AguiSseCodec codec = new AguiSseCodec(MAPPER, true);
+        A2uiAguiStreamBridge bridge = new A2uiAguiStreamBridge(
+                sink, codec, A2uiCatalogRegistry.withStudioDefaults(), null);
+
+        // 1) Open tag immediately emits ACTIVITY_SNAPSHOT(status=streaming) BEFORE </a2ui>
+        bridge.onDelta("Intro <a2ui surface=\"bad_s1\" title=\"Broken\">");
+        boolean sawOpenStreaming = false;
+        String badMsgId = null;
+        for (AiSseEvent ev : sink.events) {
+            JsonNode json = MAPPER.readTree(ev.getData());
+            if ("ACTIVITY_SNAPSHOT".equals(json.path("type").asText())) {
+                sawOpenStreaming = true;
+                badMsgId = json.path("messageId").asText();
+                Assert.assertEquals("streaming", json.path("content").path("status").asText());
+                Assert.assertEquals("Broken", json.path("content").path("title").asText());
+            }
+        }
+        Assert.assertTrue("Open tag must emit ACTIVITY_SNAPSHOT(streaming) immediately", sawOpenStreaming);
+
+        // 2) Invalid body emits ACTIVITY_DELTA(status=aborted) followed by fallback TEXT_MESSAGE_CONTENT
+        bridge.onDelta("root = UnknownWidget(\"x\")</a2ui>");
+        boolean sawBadAbort = false;
+        boolean sawFallbackText = false;
+        for (AiSseEvent ev : sink.events) {
+            JsonNode json = MAPPER.readTree(ev.getData());
+            if ("ACTIVITY_DELTA".equals(json.path("type").asText())
+                    && badMsgId.equals(json.path("messageId").asText())) {
+                sawBadAbort = true;
+                Assert.assertEquals("aborted", json.path("patch").get(0).path("value").asText());
+            } else if ("TEXT_MESSAGE_CONTENT".equals(json.path("type").asText())
+                    && json.path("delta").asText().contains("UnknownWidget")) {
+                sawFallbackText = true;
+            }
+        }
+        Assert.assertTrue("Invalid A2UI must abort streaming anchor via ACTIVITY_DELTA", sawBadAbort);
+        Assert.assertTrue("Invalid A2UI must emit fallback text", sawFallbackText);
+
+        // 3) Unclosed block aborts on finish()
+        int beforeUnclosed = sink.events.size();
+        bridge.onDelta("<a2ui surface=\"cut_s2\">root = Text(\"cut\"");
+        bridge.finish();
+        boolean sawCutStart = false;
+        boolean sawCutAbort = false;
+        for (int i = beforeUnclosed; i < sink.events.size(); i++) {
+            JsonNode json = MAPPER.readTree(sink.events.get(i).getData());
+            if ("ACTIVITY_SNAPSHOT".equals(json.path("type").asText())) {
+                sawCutStart = "streaming".equals(json.path("content").path("status").asText());
+            } else if ("ACTIVITY_DELTA".equals(json.path("type").asText())) {
+                sawCutAbort = "aborted".equals(json.path("patch").get(0).path("value").asText());
+            }
+        }
+        Assert.assertTrue(sawCutStart);
+        Assert.assertTrue(sawCutAbort);
     }
 
     private static final class RecordingSink implements AiSseSink {

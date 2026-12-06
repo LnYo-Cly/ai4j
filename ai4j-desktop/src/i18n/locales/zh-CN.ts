@@ -60,7 +60,7 @@ export const zhCN = {
     memoryExplorer: "记忆库",
     pluginsAndSkills: "插件与技能",
     modelsAndGateway: "模型与网关",
-    telemetryStats: "遥测统计",
+    telemetryStats: "用量与成本",
     workspaces: "工作区",
     archiveFilter: "归档筛选",
     hideArchived: "隐藏已归档",
