@@ -3,7 +3,23 @@
 `ai4j-harness-hub` is the official standalone pure-center control plane for `ai4j-harness`.
 It strictly excludes `ai4j-coding`, `ai4j-cli`, `ai4j-sandbox`, and any local task/worker shell execution runtime.
 
-## 1. Zero-Config Single-File H2 Quickstart (Scenario 2)
+## 1. Official Release Artifacts (GHCR Multi-Arch OCI & Fat JAR)
+
+Official releases are built and published by `.github/workflows/release-harness-hub.yml` on `hub-v*` tags (and manual `workflow_dispatch` with `dry_run` preview):
+
+- **Multi-Arch OCI Container (`linux/amd64`, `linux/arm64`)**: `ghcr.io/lnyo-cly/ai4j-harness-hub:<version>` (and `:latest` for stable releases)
+  - Built from `deploy/harness-hub/Dockerfile` with `FROM --platform=$BUILDPLATFORM` for native host compilation of `ai4j-desktop/dist` (Bun/Vite) and the JDK 21 `-Psb3` Fat JAR, and `eclipse-temurin:21-jre-alpine` target runtime as non-root `ai4j` (uid `10001`) with `SPRING_THREADS_VIRTUAL_ENABLED=true`.
+- **Executable Fat JAR + `SHA256SUMS`**: Attached to GitHub Releases for `hub-v*` tags (`ai4j-harness-hub-<version>.jar` + `SHA256SUMS`).
+
+```bash
+# Pull the multi-arch container image from GHCR
+docker pull ghcr.io/lnyo-cly/ai4j-harness-hub:latest
+
+# Or verify a downloaded Fat JAR against SHA256SUMS
+sha256sum -c SHA256SUMS
+```
+
+## 2. Zero-Config Single-File H2 Quickstart (Scenario 2)
 
 Run directly with zero external database setup:
 
@@ -34,9 +50,9 @@ Readiness & discovery probes:
 - `GET /actuator/prometheus`
 - `GET /api/auth/methods`
 
-## 2. Smooth Idempotent H2 -> PostgreSQL 15+ Migration
+## 3. Smooth Idempotent H2 -> PostgreSQL 15+ Migration
 
-Migrate all Harness JDBC tables (preserving `tenant_id` ownership and enforcing PostgreSQL `FORCE ROW LEVEL SECURITY` via `set_config('app.tenant_id', ?, true)` per tenant transaction):
+Migrate all 13 Harness JDBC tables (preserving `tenant_id` ownership and enforcing PostgreSQL `FORCE ROW LEVEL SECURITY` via `set_config('app.tenant_id', ?, true)` per tenant transaction):
 
 ```bash
 export AI4J_HARNESS_PG_USER=ai4j_hub
@@ -49,44 +65,109 @@ java -jar ai4j-harness-hub-2.8.2-SNAPSHOT-exec.jar migrate \
 
 Add `--dry-run` to validate counts and rollback without committing changes. Re-running `migrate` is idempotent (`ON CONFLICT ... DO UPDATE`).
 
-## 3. Enterprise Team / Public Deployment (Docker Compose)
+## 4. Enterprise Team / Public Deployment (Docker Compose & `--profile ha`)
 
-Provide all credentials via environment variables (never hardcode secrets in compose files):
+Provide all credentials via environment variables (never hardcode secrets in compose files). Compose defaults to pulling `ghcr.io/lnyo-cly/ai4j-harness-hub:latest` (override via `AI4J_HARNESS_HUB_IMAGE` or build locally with `--build`):
 
 ```bash
 export POSTGRES_PASSWORD="<strong-postgres-password>"
 export REDIS_PASSWORD="<strong-redis-password>"
 export MINIO_ROOT_PASSWORD="<strong-minio-password>"
 
-docker compose -f deploy/harness-hub/docker-compose.yml up -d --build
+# Single replica (port 8080)
+docker compose -f deploy/harness-hub/docker-compose.yml up -d
+
+# Multi-replica stateless HA (ai4j-harness-hub:8080 + harness-hub-2:8081)
+docker compose -f deploy/harness-hub/docker-compose.yml --profile ha up -d
 ```
 
-The official multi-stage `Dockerfile` builds `ai4j-desktop/dist` + JDK 21 / Spring Boot 3 (`-Psb3`) with `SPRING_THREADS_VIRTUAL_ENABLED=true` and runs as non-root user `ai4j` (uid `10001`).
+Append `--build` when building from local source (`deploy/harness-hub/Dockerfile`).
 
 ### PostgreSQL Non-Superuser `FORCE RLS` Recommendation
 
 In production, connect `ai4j-harness-hub` as a dedicated `NOSUPERUSER NOBYPASSRLS` application role owning its schema so PostgreSQL `ENABLE + FORCE ROW LEVEL SECURITY` is enforced on every transaction.
 
-### Multi-Replica Stateless HA Deployment & Redis SSE Fanout (`--profile ha`)
+### Multi-Replica Stateless HA & Redis SSE Fan-Out
 
-To run two or more stateless `ai4j-harness-hub` replicas behind an L7 load balancer (without sticky SSE sessions), enable the `ha` profile so `ai4j-harness-hub` (port `8080`) and `harness-hub-2` (port `8081`) share the same `postgres:17-alpine`, `redis:7-alpine`, and `minio` instances:
-
-```bash
-export POSTGRES_PASSWORD="<strong-postgres-password>"
-export REDIS_PASSWORD="<strong-redis-password>"
-export MINIO_ROOT_PASSWORD="<strong-minio-password>"
-
-docker compose -f deploy/harness-hub/docker-compose.yml --profile ha up -d --build
-```
-
-How cross-replica SSE fanout and resilience work:
+Running two or more stateless `ai4j-harness-hub` replicas behind an L7 load balancer does **not** require sticky SSE sessions:
 
 - **Tenant-Isolated Pub/Sub Channels**: Each replica publishes zero-credential event envelopes (`{ replicaId, tenantId, publishedAtEpochMs, events }`) to `<ai4j.harness.redis.sse-key-prefix>tenant:<tenantId>:sse` (default `ai4j:harness:sse:tenant:<tenantId>:sse`) and subscribes to `tenant:*:sse`. Any malformed or cross-tenant payload whose channel tenant does not strictly equal the envelope `tenantId` is rejected fail-closed.
 - **Self-Echo Suppression & Deduplication**: Each replica drops its own `replicaId` echo frames, and `HarnessCenterSseHub` enforces per-subscriber monotonic `seq` ordering (for durable ledger events) plus a bounded `eventId` deduplication ring (for synthetic events such as `peer.message_received`).
 - **Automatic Redis Outage Degradation & Recovery**: When Redis is disabled (`AI4J_HARNESS_REDIS_ENABLED=false`), the Hub runs cleanly in `LOCAL_ONLY` mode. When Redis is enabled and temporarily unavailable, publishing never throws to HTTP callers: the Hub transitions to `REDIS_DEGRADED` while keeping local SSE delivery uninterrupted, reconnects the Pub/Sub listener with bounded exponential backoff, and automatically restores `REDIS_PUBSUB` mode when Redis recovers.
 - **Prometheus Observability**: Scrape `GET /actuator/prometheus` on each replica for `ai4j_harness_hub_status{...,sse_fanout_mode="REDIS_PUBSUB|REDIS_DEGRADED|LOCAL_ONLY"}` and `ai4j_harness_hub_sse_subscribers`.
 
-## 4. Scenario 4 Opt-In Public Read-Only Board
+## 5. Production Kubernetes Deployment (Helm v3 Chart)
+
+The official Helm v3 chart lives at `deploy/harness-hub/charts/ai4j-harness-hub/` and ships with:
+
+- **Stateless HA default**: `replicaCount: 2`, `SPRING_THREADS_VIRTUAL_ENABLED: "true"`, `startupProbe` / `readinessProbe` (`/actuator/health/readiness`) / `livenessProbe` (`/actuator/health/liveness`).
+- **Hardened security posture**: `runAsNonRoot: true`, `runAsUser: 10001`, `runAsGroup: 10001`, `fsGroup: 10001`, `seccompProfile: RuntimeDefault`, `allowPrivilegeEscalation: false`, `readOnlyRootFilesystem: true`, `capabilities.drop: ["ALL"]`, writable `emptyDir` mounts at `/tmp` and `/var/lib/ai4j/harness-hub` (optional PVC when `persistence.enabled=true`).
+- **Zero hardcoded credentials**: All passwords/tokens are injected strictly from a pre-existing Kubernetes Secret via `secrets.existingSecret` (`db-password`, `redis-password`, `blob-access-key`, `blob-secret-key`, `local-auth-token`, `oidc-client-secret`).
+- **SSE-safe Ingress defaults**: `nginx.ingress.kubernetes.io/proxy-buffering: "off"`, `proxy-read-timeout: "3600"`, `proxy-send-timeout: "3600"`, `proxy-http-version: "1.1"`.
+- **Optional HA & monitoring resources**: `HorizontalPodAutoscaler` (`autoscaling/v2`), `PodDisruptionBudget` (`policy/v1`), and Prometheus Operator `ServiceMonitor` (`monitoring.coreos.com/v1`) scraping `/actuator/prometheus`.
+
+### Step 1: Create the External Secret (Never Put Secrets in `values.yaml`)
+
+```bash
+kubectl create namespace ai4j-hub
+
+kubectl -n ai4j-hub create secret generic ai4j-harness-hub-secrets \
+  --from-literal=db-password="${POSTGRES_PASSWORD}" \
+  --from-literal=redis-password="${REDIS_PASSWORD}" \
+  --from-literal=blob-access-key="${S3_ACCESS_KEY}" \
+  --from-literal=blob-secret-key="${S3_SECRET_KEY}"
+```
+
+### Step 2: Install or Upgrade with Helm v3
+
+```bash
+# Production HA profile (PostgreSQL FORCE RLS + Redis 7 SSE fan-out + S3 + SSE Ingress + HPA/PDB/ServiceMonitor)
+helm upgrade --install ai4j-harness-hub deploy/harness-hub/charts/ai4j-harness-hub \
+  --namespace ai4j-hub \
+  --set image.tag="2.8.2" \
+  --set secrets.existingSecret="ai4j-harness-hub-secrets" \
+  --set hub.storage.dbUrl="jdbc:postgresql://pg.internal:5432/ai4j_harness" \
+  --set hub.storage.dbUsername="ai4j_hub" \
+  --set hub.redis.host="redis.internal" \
+  --set hub.blob.type="s3" \
+  --set hub.blob.endpoint="https://s3.internal:9000" \
+  --set ingress.enabled=true \
+  --set ingress.className="nginx" \
+  --set ingress.hosts[0].host="hub.example.com" \
+  --set ingress.hosts[0].paths[0].path="/" \
+  --set ingress.hosts[0].paths[0].pathType="Prefix" \
+  --set autoscaling.enabled=true \
+  --set podDisruptionBudget.enabled=true \
+  --set serviceMonitor.enabled=true
+
+# Single-replica H2 dev/sandbox profile (no external PG or Redis required)
+helm upgrade --install ai4j-harness-hub-dev deploy/harness-hub/charts/ai4j-harness-hub \
+  --namespace ai4j-hub-dev --create-namespace \
+  --set replicaCount=1 \
+  --set hub.storage.mode="h2" \
+  --set hub.redis.enabled=false \
+  --set hub.multiTenant=false \
+  --set hub.auth.localEnabled=true \
+  --set persistence.enabled=true
+```
+
+## 6. Prometheus Alerts & Grafana Dashboard
+
+Ready-to-use observability templates live under `deploy/harness-hub/observability/`:
+
+- **`deploy/harness-hub/observability/prometheus-alerts.yaml`**: `monitoring.coreos.com/v1` `PrometheusRule` covering:
+  - `Ai4jHarnessHubDown` (`up == 0`)
+  - `Ai4jHarnessHubNoReadyReplicas` (`absent(ai4j_harness_hub_status == 1) or sum(ai4j_harness_hub_status) == 0`)
+  - `Ai4jHarnessHubRedisSseDegraded` (`ai4j_harness_hub_status{sse_fanout_mode="REDIS_DEGRADED"} == 1`)
+  - `Ai4jHarnessHubHighHttp5xxRate`, `Ai4jHarnessHubHighP95Latency` (excluding `/actuator.*` and SSE streams)
+  - `Ai4jHarnessHubHikariPoolSaturation`, `Ai4jHarnessHubHighHeapUsage`
+- **`deploy/harness-hub/observability/grafana-dashboard.json`**: Import directly in Grafana (**Dashboards -> Import**) to monitor active Hub replicas, per-replica `ai4j_harness_hub_sse_subscribers`, `sse_fanout_mode` status, HTTP throughput & P50/P95 latency, HikariCP connection pool, JVM heap, GC pause duration, and live threads.
+
+```bash
+kubectl -n ai4j-hub apply -f deploy/harness-hub/observability/prometheus-alerts.yaml
+```
+
+## 7. Scenario 4 Opt-In Public Read-Only Board
 
 Disabled by default (`GET /api/public/harness/board` returns HTTP `404`). Enable explicitly for a single public tenant:
 

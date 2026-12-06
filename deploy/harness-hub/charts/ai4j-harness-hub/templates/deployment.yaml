@@ -1,0 +1,165 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "ai4j-harness-hub.fullname" . }}
+  labels:
+    {{- include "ai4j-harness-hub.labels" . | nindent 4 }}
+spec:
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: {{ .Values.replicaCount }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "ai4j-harness-hub.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "ai4j-harness-hub.labels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "ai4j-harness-hub.serviceAccountName" . }}
+      automountServiceAccountToken: {{ .Values.serviceAccount.automount }}
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: {{ .Chart.Name }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          image: {{ include "ai4j-harness-hub.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.hub.port }}
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: {{ include "ai4j-harness-hub.configMapName" . }}
+            {{- with .Values.extraEnvFrom }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- $secretName := .Values.secrets.existingSecret }}
+          {{- $keys := .Values.secrets.keys }}
+          {{- $hasSecretEnv := and $secretName (or (and (eq .Values.hub.storage.mode "postgresql") $keys.dbPasswordKey) (and .Values.hub.redis.enabled $keys.redisPasswordKey) (and (eq .Values.hub.blob.type "s3") (or $keys.blobAccessKeyKey $keys.blobSecretKeyKey)) $keys.localAuthSecretKey $keys.oidcClientSecretKey) }}
+          {{- if or $hasSecretEnv .Values.extraEnv }}
+          env:
+            {{- if and $secretName (eq .Values.hub.storage.mode "postgresql") $keys.dbPasswordKey }}
+            - name: AI4J_HARNESS_DB_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName | quote }}
+                  key: {{ $keys.dbPasswordKey | quote }}
+                  optional: true
+            {{- end }}
+            {{- if and $secretName .Values.hub.redis.enabled $keys.redisPasswordKey }}
+            - name: AI4J_HARNESS_REDIS_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName | quote }}
+                  key: {{ $keys.redisPasswordKey | quote }}
+                  optional: true
+            {{- end }}
+            {{- if and $secretName (eq .Values.hub.blob.type "s3") $keys.blobAccessKeyKey }}
+            - name: AI4J_HARNESS_BLOB_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName | quote }}
+                  key: {{ $keys.blobAccessKeyKey | quote }}
+                  optional: true
+            {{- end }}
+            {{- if and $secretName (eq .Values.hub.blob.type "s3") $keys.blobSecretKeyKey }}
+            - name: AI4J_HARNESS_BLOB_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName | quote }}
+                  key: {{ $keys.blobSecretKeyKey | quote }}
+                  optional: true
+            {{- end }}
+            {{- if and $secretName $keys.localAuthSecretKey }}
+            - name: AI4J_HARNESS_HUB_LOCAL_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName | quote }}
+                  key: {{ $keys.localAuthSecretKey | quote }}
+                  optional: true
+            {{- end }}
+            {{- if and $secretName $keys.oidcClientSecretKey }}
+            - name: AI4J_HARNESS_OIDC_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName | quote }}
+                  key: {{ $keys.oidcClientSecretKey | quote }}
+                  optional: true
+            {{- end }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- end }}
+          startupProbe:
+            httpGet:
+              path: {{ .Values.probes.startup.path }}
+              port: http
+            initialDelaySeconds: {{ .Values.probes.startup.initialDelaySeconds }}
+            periodSeconds: {{ .Values.probes.startup.periodSeconds }}
+            timeoutSeconds: {{ .Values.probes.startup.timeoutSeconds }}
+            failureThreshold: {{ .Values.probes.startup.failureThreshold }}
+          readinessProbe:
+            httpGet:
+              path: {{ .Values.probes.readiness.path }}
+              port: http
+            initialDelaySeconds: {{ .Values.probes.readiness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.probes.readiness.periodSeconds }}
+            timeoutSeconds: {{ .Values.probes.readiness.timeoutSeconds }}
+            failureThreshold: {{ .Values.probes.readiness.failureThreshold }}
+          livenessProbe:
+            httpGet:
+              path: {{ .Values.probes.liveness.path }}
+              port: http
+            initialDelaySeconds: {{ .Values.probes.liveness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.probes.liveness.periodSeconds }}
+            timeoutSeconds: {{ .Values.probes.liveness.timeoutSeconds }}
+            failureThreshold: {{ .Values.probes.liveness.failureThreshold }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            - name: hub-data
+              mountPath: {{ .Values.hub.dataDir }}
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        - name: hub-data
+          {{- if .Values.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ .Values.persistence.existingClaim | default (printf "%s-data" (include "ai4j-harness-hub.fullname" .)) }}
+          {{- else }}
+          emptyDir: {}
+          {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
