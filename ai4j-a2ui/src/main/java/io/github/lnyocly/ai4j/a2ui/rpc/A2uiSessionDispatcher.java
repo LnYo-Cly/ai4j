@@ -211,6 +211,25 @@ public class A2uiSessionDispatcher {
         return surfaceId == null ? null : surfaces.get(surfaceId);
     }
 
+    /**
+     * Hydrates a previously persisted surface snapshot (preserving its lifecycle state and data model)
+     * during session resume or daemon restart replay.
+     */
+    public void restoreSnapshot(A2uiSurfaceSnapshot snapshot) {
+        if (snapshot == null || snapshot.getSurfaceId() == null || snapshot.getSurfaceId().trim().isEmpty()) {
+            return;
+        }
+        surfaces.put(snapshot.getSurfaceId().trim(), snapshot);
+    }
+
+    /**
+     * Clears all tracked surfaces (expiring any pending blocking waits first), used on session switches or clears.
+     */
+    public void clearSurfaces() {
+        expirePendingBlockingSurfaces("Session cleared");
+        surfaces.clear();
+    }
+
     public List<A2uiSurfaceSnapshot> snapshotSurfaces() {
         return Collections.unmodifiableList(new ArrayList<A2uiSurfaceSnapshot>(surfaces.values()));
     }

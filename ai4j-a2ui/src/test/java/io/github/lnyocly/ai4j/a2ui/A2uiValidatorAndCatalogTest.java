@@ -37,6 +37,9 @@ public class A2uiValidatorAndCatalogTest {
         Assert.assertTrue(p1.contains("<example>"));
         Assert.assertTrue(p1.contains("RagCitationCard"));
         Assert.assertTrue(p1.contains("ChoicePicker"));
+        Assert.assertTrue(p1.contains("DataTable(columns, rows, caption)"));
+        Assert.assertTrue(p1.contains("ProgressBar(label, value, max, tone, hint)"));
+        Assert.assertTrue(p1.contains("StatusBadge(label, tone, detail)"));
 
         // Verify the embedded <example> in the system prompt compiles cleanly with zero validation errors
         int exStart = p1.indexOf("<example>") + "<example>".length();
@@ -177,5 +180,66 @@ public class A2uiValidatorAndCatalogTest {
         A2uiValidator.ValidationResult rDeep = validator.validate(deepEnv);
         Assert.assertFalse(rDeep.isValid());
         Assert.assertEquals("MAX_DATA_DEPTH_EXCEEDED", rDeep.getErrors().get(0).getCode());
+    }
+
+    @Test
+    public void studioCatalogShouldValidateDataTableProgressBarAndStatusBadge() {
+        A2uiCatalogRegistry registry = A2uiCatalogRegistry.withStudioDefaults();
+        Assert.assertEquals(7, io.github.lnyocly.ai4j.a2ui.catalog.A2uiStudioCatalog.instance().getComponents().size());
+        A2uiValidator validator = new A2uiValidator(registry);
+
+        List<Object> cols = Arrays.<Object>asList("Env", "Docs", "Gate");
+        List<Object> rows = Arrays.<Object>asList(
+                Arrays.<Object>asList("dev", "5", "PASS"),
+                Arrays.<Object>asList("prod", "8", "PASS"));
+        A2uiComponent table = A2uiComponent.of("t1", "DataTable")
+                .withCatalogId(A2uiVersion.STUDIO_CATALOG_ID)
+                .prop("columns", cols)
+                .prop("rows", rows)
+                .prop("caption", "Gate Results");
+        A2uiComponent bar = A2uiComponent.of("p1", "ProgressBar")
+                .withCatalogId(A2uiVersion.STUDIO_CATALOG_ID)
+                .prop("label", "Coverage")
+                .prop("value", Integer.valueOf(84))
+                .prop("max", Integer.valueOf(100))
+                .prop("tone", "success");
+        A2uiComponent badge = A2uiComponent.of("b1", "StatusBadge")
+                .withCatalogId(A2uiVersion.STUDIO_CATALOG_ID)
+                .prop("label", "PASS")
+                .prop("tone", "success")
+                .prop("detail", "lint + validate");
+        A2uiComponent root = A2uiComponent.of("root", "Column").addChild("t1").addChild("p1").addChild("b1");
+
+        A2uiEnvelope validEnv = A2uiEnvelope.createSurface(
+                "s-studio-3",
+                A2uiVersion.BASIC_CATALOG_ID,
+                Arrays.asList(root, table, bar, badge),
+                null);
+        A2uiValidator.ValidationResult ok = validator.validate(validEnv);
+        Assert.assertTrue("Valid Studio primitives should pass validation: " + ok.getErrors(), ok.isValid());
+
+        // Missing required props must be rejected
+        A2uiEnvelope missingRows = A2uiEnvelope.createSurface(
+                "s-bad-table",
+                A2uiVersion.STUDIO_CATALOG_ID,
+                Collections.singletonList(A2uiComponent.of("t1", "DataTable").prop("columns", cols)),
+                null);
+        A2uiValidator.ValidationResult rBadTable = validator.validate(missingRows);
+        Assert.assertFalse(rBadTable.isValid());
+        Assert.assertEquals("MISSING_REQUIRED_PROP", rBadTable.getErrors().get(0).getCode());
+
+        A2uiEnvelope missingValue = A2uiEnvelope.createSurface(
+                "s-bad-bar",
+                A2uiVersion.STUDIO_CATALOG_ID,
+                Collections.singletonList(A2uiComponent.of("p1", "ProgressBar").prop("label", "Build")),
+                null);
+        Assert.assertEquals("MISSING_REQUIRED_PROP", validator.validate(missingValue).getErrors().get(0).getCode());
+
+        A2uiEnvelope missingLabel = A2uiEnvelope.createSurface(
+                "s-bad-badge",
+                A2uiVersion.STUDIO_CATALOG_ID,
+                Collections.singletonList(A2uiComponent.of("b1", "StatusBadge").prop("tone", "success")),
+                null);
+        Assert.assertEquals("MISSING_REQUIRED_PROP", validator.validate(missingLabel).getErrors().get(0).getCode());
     }
 }

@@ -38,6 +38,7 @@ public class A2uiAguiStreamBridge {
     private int messageSeq;
     private int surfaceMsgSeq;
     private String activeMessageId;
+    private String pendingSurfaceMessageId;
     private IOException ioFailure;
 
     public A2uiAguiStreamBridge(AiSseSink sink,
@@ -73,9 +74,32 @@ public class A2uiAguiStreamBridge {
                     }
 
                     @Override
+                    public void onA2uiStreamingStart(String surfaceId, String title) {
+                        closeActiveTextIfOpen();
+                        String msgId = "a2ui-msg-" + (++surfaceMsgSeq);
+                        pendingSurfaceMessageId = msgId;
+                        sendA2uiStreamingStart(msgId, surfaceId, title);
+                    }
+
+                    @Override
                     public void onA2uiEnvelope(A2uiEnvelope envelope, A2uiSurfaceSnapshot snapshot) {
                         closeActiveTextIfOpen();
-                        sendA2uiOperations("a2ui-msg-" + (++surfaceMsgSeq), Collections.singletonList(envelope));
+                        String msgId = pendingSurfaceMessageId;
+                        pendingSurfaceMessageId = null;
+                        if (msgId != null) {
+                            sendA2uiStreamingComplete(msgId, Collections.singletonList(envelope));
+                        } else {
+                            sendA2uiOperations("a2ui-msg-" + (++surfaceMsgSeq), Collections.singletonList(envelope));
+                        }
+                    }
+
+                    @Override
+                    public void onA2uiStreamingAbort(String surfaceId, String reason) {
+                        String msgId = pendingSurfaceMessageId;
+                        pendingSurfaceMessageId = null;
+                        if (msgId != null) {
+                            sendA2uiStreamingAbort(msgId, reason);
+                        }
                     }
 
                     @Override
@@ -174,6 +198,44 @@ public class A2uiAguiStreamBridge {
         }
         try {
             sink.send(codec.a2uiSurfaceSnapshot(messageId, operations));
+        } catch (IOException ex) {
+            ioFailure = ex;
+        }
+    }
+
+    private void sendA2uiStreamingStart(String messageId, String surfaceId, String title) {
+        if (ioFailure != null || sink.isClosed()) {
+            return;
+        }
+        try {
+            sink.send(codec.a2uiSurfaceStreamingSnapshot(messageId, surfaceId, title));
+        } catch (IOException ex) {
+            ioFailure = ex;
+        }
+    }
+
+    private void sendA2uiStreamingComplete(String messageId, List<A2uiEnvelope> operations) {
+        if (operations == null || operations.isEmpty() || ioFailure != null || sink.isClosed()) {
+            return;
+        }
+        if (sessionDispatcher != null) {
+            for (A2uiEnvelope op : operations) {
+                sessionDispatcher.trackOutbound(op);
+            }
+        }
+        try {
+            sink.send(codec.a2uiSurfaceStreamingCompleteDelta(messageId, operations));
+        } catch (IOException ex) {
+            ioFailure = ex;
+        }
+    }
+
+    private void sendA2uiStreamingAbort(String messageId, String reason) {
+        if (ioFailure != null || sink.isClosed()) {
+            return;
+        }
+        try {
+            sink.send(codec.a2uiSurfaceStreamingAbortDelta(messageId, reason));
         } catch (IOException ex) {
             ioFailure = ex;
         }
