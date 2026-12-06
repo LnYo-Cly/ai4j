@@ -1,5 +1,43 @@
 import type { KnowledgeDatasetView, RagPipelineProfile } from "../client/knowledgeClient.js"
 
+export type TuneModalPhase =
+  | "loading"
+  | "ready"
+  | "running"
+  | "report"
+  | "confirm_reindex"
+  | "applying"
+  | "error"
+
+export interface TuneModalState {
+  dataset: KnowledgeDatasetView
+  mode: TuneMode
+  useLlmJudge: boolean
+  generateQa: boolean
+  phase: TuneModalPhase
+  evalDataset: EvalDatasetRecord | null
+  estimate: AutoTuneEstimate | null
+  progress: AutoTuneProgressEvent | null
+  report: AutoTuneReport | null
+  selectedVariantIdx: number
+  pendingApplyVariant: VariantOutcome | null
+  pendingApplySaved: boolean
+  applyResult: ApplyTuneResponse | null
+  statusMsg: string | null
+  statusError: boolean
+}
+
+export interface DistillModalState {
+  dataset: KnowledgeDatasetView
+  preview: DistillPreviewResponse
+  candidates: DistillCandidateView[]
+  selectedIdx: number
+  mergeToWiki: boolean
+  committing: boolean
+  statusMsg: string | null
+  statusError: boolean
+}
+
 export type TuneMode = "FAST_RETRIEVAL" | "DEEP_PIPELINE"
 export type ConflictStatus = "NONE" | "DUPLICATE" | "CONFLICT"
 

@@ -7,11 +7,11 @@ import type {
   KnowledgeSearchResponse,
   SessionRetrievalMode,
 } from "../client/knowledgeClient.js"
+import { clipDisplayWidth } from "../lib/displayWidth.js"
 import {
   formatCitationInsertText,
   formatInlineProgressBar,
   formatPipelineChain,
-  formatSearchHitHeader,
   groupDatasetsByScope,
   isDatasetReadOnly,
   sliceSlidingWindow,
@@ -19,14 +19,9 @@ import {
   type KbProgressState,
 } from "../lib/kbFormat.js"
 import type { ResolvedTheme } from "../theme/themes.js"
+import { KnowledgeModalDocsPane, KnowledgeModalSearchPane } from "./KnowledgeModalSearchPane.js"
 
 export { formatCitationInsertText, groupDatasetsByScope, type DatasetScopeBucket }
-
-function clipText(text: string, maxLen: number): string {
-  const clean = text.replace(/\s+/g, " ").trim()
-  if (clean.length <= maxLen) return clean
-  return `${clean.slice(0, Math.max(1, maxLen - 1))}…`
-}
 
 export interface KnowledgeModalInitialSearch {
   query: string
@@ -46,13 +41,26 @@ export interface KnowledgeModalProps {
   onToggleMount: (datasetId: string) => Promise<void>
   onToggleRetrievalMode?: () => Promise<void>
   onSyncDataset: (datasetId: string) => Promise<string>
+  onReindexDataset?: (datasetId: string) => Promise<string>
   onSearch: (query: string, datasetIds?: string[]) => Promise<KnowledgeSearchResponse>
   onInsertCitation: (citationText: string) => void
   onClose: () => void
 }
 
+type LeftRow =
+  | { kind: "header"; label: string }
+  | { kind: "dataset"; ds: KnowledgeDatasetView; datasetIdx: number }
+
 export function KnowledgeModal(props: KnowledgeModalProps) {
   const dims = useTerminalDimensions()
+  const isNarrow = () => dims().width < 92
+  const isShort = () => dims().height <= 26
+  const isCompact = () => isNarrow() || isShort()
+  const innerWidth = () => Math.max(40, dims().width - (isCompact() ? 6 : 10))
+  const leftPaneWidth = () =>
+    Math.max(24, Math.min(38, Math.floor((innerWidth() - 2) * (isNarrow() ? 0.36 : 0.38))))
+  const rightClip = () => Math.max(24, innerWidth() - leftPaneWidth() - 6)
+
   const [selectedIdx, setSelectedIdx] = createSignal(0)
   const [documents, setDocuments] = createSignal<KnowledgeDocumentSummary[]>([])
   const [docsLoading, setDocsLoading] = createSignal(false)
@@ -69,9 +77,36 @@ export function KnowledgeModal(props: KnowledgeModalProps) {
 
   const groupedBuckets = createMemo(() => groupDatasetsByScope(props.datasets))
   const orderedDatasets = createMemo(() => groupedBuckets().flatMap((b) => b.items))
-  const visibleSearchHits = createMemo(() =>
-    sliceSlidingWindow(searchResponse()?.hits ?? [], searchHitIdx(), 6),
-  )
+
+  const flatLeftRows = createMemo<LeftRow[]>(() => {
+    const rows: LeftRow[] = []
+    let dsIdx = 0
+    for (const bucket of groupedBuckets()) {
+      rows.push({ kind: "header", label: bucket.label })
+      for (const ds of bucket.items) {
+        rows.push({ kind: "dataset", ds, datasetIdx: dsIdx++ })
+      }
+    }
+    return rows
+  })
+
+  const visibleLeftRows = createMemo(() => {
+    const rows = flatLeftRows()
+    const maxRows = Math.max(6, dims().height - (isShort() ? 8 : 11))
+    const activeFlatIdx = Math.max(
+      0,
+      rows.findIndex((r) => r.kind === "dataset" && r.datasetIdx === selectedIdx()),
+    )
+    return sliceSlidingWindow(rows, activeFlatIdx, maxRows)
+  })
+
+  const visibleSearchHits = createMemo(() => {
+    const maxHits = isShort() ? 3 : Math.max(4, Math.min(6, Math.floor((dims().height - 16) / 2)))
+    return sliceSlidingWindow(searchResponse()?.hits ?? [], searchHitIdx(), maxHits)
+  })
+
+  const maxVisibleDocs = () => Math.max(3, Math.min(10, dims().height - (isShort() ? 14 : 18)))
+
   const selectedDataset = createMemo<KnowledgeDatasetView | null>(() => {
     const list = orderedDatasets()
     if (list.length === 0) return null
@@ -189,9 +224,7 @@ export function KnowledgeModal(props: KnowledgeModalProps) {
       }
       if (key.name === "tab") {
         key.preventDefault()
-        if (hits.length > 0) {
-          setSearchFocus((f) => (f === "input" ? "results" : "input"))
-        }
+        if (hits.length > 0) setSearchFocus((f) => (f === "input" ? "results" : "input"))
         return
       }
       if (searchFocus() === "input") {
@@ -199,11 +232,9 @@ export function KnowledgeModal(props: KnowledgeModalProps) {
           key.preventDefault()
           setSearchFocus("results")
           setSearchHitIdx(0)
-          return
         }
         return
       }
-      // searchFocus() === "results"
       if (key.name === "/" || key.name === "i") {
         key.preventDefault()
         setSearchFocus("input")
@@ -222,12 +253,10 @@ export function KnowledgeModal(props: KnowledgeModalProps) {
       if (key.name === "return" || key.name === "enter") {
         key.preventDefault()
         insertSelectedHit()
-        return
       }
       return
     }
 
-    // Browse mode keyboard handling
     if (key.name === "escape" || key.name === "q") {
       key.preventDefault()
       props.onClose()
@@ -241,10 +270,16 @@ export function KnowledgeModal(props: KnowledgeModalProps) {
     }
     if (key.name === "m" && props.onToggleRetrievalMode) {
       key.preventDefault()
-      void props.onToggleRetrievalMode().then(() => {
-        setStatusError(false)
-        setStatusMsg(`Session retrieval mode switched`)
-      })
+      void props
+        .onToggleRetrievalMode()
+        .then(() => {
+          setStatusError(false)
+          setStatusMsg("Session retrieval mode switched")
+        })
+        .catch((err) => {
+          setStatusError(true)
+          setStatusMsg(err instanceof Error ? err.message : String(err))
+        })
       return
     }
 
@@ -279,7 +314,31 @@ export function KnowledgeModal(props: KnowledgeModalProps) {
       return
     }
 
-    if (key.name === "r") {
+    const isUpperR = (key.name === "r" && key.shift) || key.sequence === "R"
+    if (isUpperR && props.onReindexDataset) {
+      key.preventDefault()
+      if (isDatasetReadOnly(ds)) {
+        setStatusError(true)
+        setStatusMsg(`Read-only remote dataset "${ds.name}" cannot be reindexed`)
+        return
+      }
+      setStatusError(false)
+      setStatusMsg(`Reindexing ${ds.name}...`)
+      void props
+        .onReindexDataset(ds.id)
+        .then((msg) => {
+          setStatusError(false)
+          setStatusMsg(msg)
+          loadSelectedDocs(selectedDataset())
+        })
+        .catch((err) => {
+          setStatusError(true)
+          setStatusMsg(err instanceof Error ? err.message : String(err))
+        })
+      return
+    }
+
+    if (key.name === "r" && !key.shift && key.sequence !== "R") {
       key.preventDefault()
       if (isDatasetReadOnly(ds)) {
         setStatusError(true)
@@ -302,44 +361,47 @@ export function KnowledgeModal(props: KnowledgeModalProps) {
     }
   })
 
-  const leftPaneWidth = () => Math.max(28, Math.min(40, Math.floor((dims().width - 10) * 0.38)))
-  const rightClip = () => Math.max(28, dims().width - leftPaneWidth() - 18)
-
   return (
     <Show when={props.open}>
       <box
         position="absolute"
-        top={2}
-        left={3}
-        right={3}
-        bottom={3}
+        top={isCompact() ? 1 : 2}
+        left={isCompact() ? 1 : 3}
+        right={isCompact() ? 1 : 3}
+        bottom={isCompact() ? 1 : 3}
         border={true}
         borderStyle="rounded"
         borderColor={props.theme.info}
         backgroundColor={props.theme.backgroundOverlay}
         flexDirection="column"
-        padding={1}
-        gap={1}
+        paddingLeft={1}
+        paddingRight={1}
+        paddingTop={isShort() ? 0 : 1}
+        paddingBottom={isShort() ? 0 : 1}
+        gap={isShort() ? 0 : 1}
         zIndex={55}
       >
         {/* Header */}
         <box flexDirection="row" justifyContent="space-between" width="100%" flexShrink={0}>
-          <box flexDirection="row" gap={1}>
-            <text fg={props.theme.info}>
+          <box flexDirection="row" gap={1} flexShrink={1}>
+            <text fg={props.theme.info} flexShrink={0}>
               <b>Knowledge Base</b>
             </text>
             <text fg={props.theme.textDim}>
-              ({props.datasets.length} datasets · {props.mountedDatasetIds.length} mounted · {props.retrievalMode})
+              {clipDisplayWidth(
+                `(${props.datasets.length} datasets · ${props.mountedDatasetIds.length} mounted · ${props.retrievalMode})`,
+                Math.max(16, innerWidth() - 28),
+              )}
             </text>
           </box>
-          <text fg={props.theme.textDim}>
-            {searchMode() ? "esc back · enter search/insert" : "esc close"}
+          <text fg={props.theme.textDim} flexShrink={0}>
+            {searchMode() ? "esc back" : "esc close"}
           </text>
         </box>
 
         {/* Dual-pane body */}
-        <box flexDirection="row" flexGrow={1} flexShrink={1} width="100%" gap={2}>
-          {/* Left Pane: Grouped datasets */}
+        <box flexDirection="row" flexGrow={1} flexShrink={1} width="100%" gap={isCompact() ? 1 : 2}>
+          {/* Left Pane: Grouped datasets with sliding window */}
           <box
             flexDirection="column"
             width={leftPaneWidth()}
@@ -349,10 +411,10 @@ export function KnowledgeModal(props: KnowledgeModalProps) {
             borderColor={props.theme.borderSubtle}
             paddingRight={1}
             paddingLeft={1}
-            gap={1}
+            gap={0}
           >
             <Show
-              when={groupedBuckets().length > 0}
+              when={flatLeftRows().length > 0}
               fallback={
                 <box flexDirection="column" gap={0} paddingTop={1}>
                   <text fg={props.theme.textMuted}>No knowledge datasets yet.</text>
@@ -360,60 +422,63 @@ export function KnowledgeModal(props: KnowledgeModalProps) {
                 </box>
               }
             >
-              <For each={groupedBuckets()}>
-                {(bucket) => (
-                  <box flexDirection="column" width="100%" gap={0}>
-                    <text fg={props.theme.accent}>
-                      <b>{bucket.label}</b>
-                    </text>
-                    <For each={bucket.items}>
-                      {(ds) => {
-                        const isSelected = () => selectedDataset()?.id === ds.id
-                        const isMounted = () => props.mountedDatasetIds.includes(ds.id)
-                        const readOnly = () => isDatasetReadOnly(ds)
-                        return (
-                          <box
-                            flexDirection="row"
-                            justifyContent="space-between"
-                            width="100%"
-                            backgroundColor={
-                              isSelected() ? props.theme.backgroundElement : props.theme.backgroundPanel
-                            }
-                            paddingLeft={1}
-                            paddingRight={1}
-                          >
-                            <box flexDirection="row" gap={1} flexShrink={1}>
-                              <text fg={isSelected() ? props.theme.primary : props.theme.textDim}>
-                                {isSelected() ? "▶" : " "}
-                              </text>
-                              <text fg={isMounted() ? props.theme.success : props.theme.textDim}>
-                                {isMounted() ? "[✓]" : "[ ]"}
-                              </text>
-                              <text fg={isSelected() ? props.theme.text : props.theme.textMuted}>
-                                {clipText(ds.name, Math.max(10, leftPaneWidth() - 18))}
-                              </text>
-                              <Show when={readOnly()}>
-                                <text fg={props.theme.warning}>🔒</text>
-                              </Show>
-                            </box>
-                            <box flexDirection="row" gap={1} flexShrink={0}>
-                              <Show when={ds.dirtyCount > 0}>
-                                <text fg={props.theme.warning}>↻ {ds.dirtyCount}</text>
-                              </Show>
-                              <text fg={props.theme.textDim}>{ds.documentCount}d</text>
-                            </box>
-                          </box>
-                        )
-                      }}
-                    </For>
-                  </box>
-                )}
+              <For each={visibleLeftRows().items}>
+                {(row) => {
+                  if (row.kind === "header") {
+                    return (
+                      <text fg={props.theme.accent}>
+                        <b>{clipDisplayWidth(row.label, Math.max(12, leftPaneWidth() - 3))}</b>
+                      </text>
+                    )
+                  }
+                  const ds = row.ds
+                  const isSelected = () => selectedDataset()?.id === ds.id
+                  const isMounted = () => props.mountedDatasetIds.includes(ds.id)
+                  const readOnly = () => isDatasetReadOnly(ds)
+                  const badgeCols = (readOnly() ? 3 : 0) + (ds.reindexRequired ? 3 : 0) + (ds.dirtyCount > 0 ? 5 : 0) + 4
+                  return (
+                    <box
+                      flexDirection="row"
+                      justifyContent="space-between"
+                      width="100%"
+                      backgroundColor={
+                        isSelected() ? props.theme.backgroundElement : props.theme.backgroundPanel
+                      }
+                      paddingLeft={1}
+                      paddingRight={1}
+                    >
+                      <box flexDirection="row" gap={1} flexShrink={1}>
+                        <text fg={isSelected() ? props.theme.primary : props.theme.textDim} flexShrink={0}>
+                          {isSelected() ? "▶" : " "}
+                        </text>
+                        <text fg={isMounted() ? props.theme.success : props.theme.textDim} flexShrink={0}>
+                          {isMounted() ? "[✓]" : "[ ]"}
+                        </text>
+                        <text fg={isSelected() ? props.theme.text : props.theme.textMuted}>
+                          {clipDisplayWidth(ds.name, Math.max(8, leftPaneWidth() - 10 - badgeCols))}
+                        </text>
+                        <Show when={readOnly()}>
+                          <text fg={props.theme.warning} flexShrink={0}>🔒</text>
+                        </Show>
+                        <Show when={ds.reindexRequired}>
+                          <text fg={props.theme.warning} flexShrink={0}>[!]</text>
+                        </Show>
+                      </box>
+                      <box flexDirection="row" gap={1} flexShrink={0}>
+                        <Show when={ds.dirtyCount > 0}>
+                          <text fg={props.theme.warning}>↻ {ds.dirtyCount}</text>
+                        </Show>
+                        <text fg={props.theme.textDim}>{ds.documentCount}d</text>
+                      </box>
+                    </box>
+                  )
+                }}
               </For>
             </Show>
           </box>
 
           {/* Right Pane: Pipeline summary + Documents OR Inline Search */}
-          <box flexDirection="column" flexGrow={1} flexShrink={1} gap={1}>
+          <box flexDirection="column" flexGrow={1} flexShrink={1} gap={isShort() ? 0 : 1}>
             <Show
               when={selectedDataset()}
               fallback={<text fg={props.theme.textDim}>Select a dataset on the left to inspect its pipeline.</text>}
@@ -421,17 +486,22 @@ export function KnowledgeModal(props: KnowledgeModalProps) {
               {(ds) => (
                 <box flexDirection="column" width="100%" gap={0}>
                   <box flexDirection="row" justifyContent="space-between" width="100%">
-                    <box flexDirection="row" gap={1}>
+                    <box flexDirection="row" gap={1} flexShrink={1}>
                       <text fg={props.theme.primary}>
-                        <b>{ds().name}</b>
+                        <b>{clipDisplayWidth(ds().name, Math.max(12, rightClip() - 22))}</b>
                       </text>
-                      <text fg={props.theme.textDim}>({ds().id})</text>
+                      <Show when={!isNarrow()}>
+                        <text fg={props.theme.textDim}>({ds().id})</text>
+                      </Show>
                       <Show when={isDatasetReadOnly(ds())}>
-                        <text fg={props.theme.warning}>🔒 Read-Only</text>
+                        <text fg={props.theme.warning} flexShrink={0}>🔒 Read-Only</text>
+                      </Show>
+                      <Show when={ds().reindexRequired}>
+                        <text fg={props.theme.warning} flexShrink={0}>[reindex]</text>
                       </Show>
                     </box>
-                    <text fg={props.theme.textMuted}>
-                      {ds().documentCount} docs · {ds().chunkCount} chunks
+                    <text fg={props.theme.textMuted} flexShrink={0}>
+                      {ds().documentCount}d · {ds().chunkCount}c
                     </text>
                   </box>
                   <box
@@ -442,17 +512,19 @@ export function KnowledgeModal(props: KnowledgeModalProps) {
                     borderColor={props.theme.info}
                     paddingLeft={1}
                     paddingRight={1}
-                    marginTop={0}
                   >
                     <text fg={props.theme.info}>
-                      <b>Pipeline:</b> {formatPipelineChain(ds())}
+                      <b>Pipeline:</b> {clipDisplayWidth(formatPipelineChain(ds()), Math.max(16, rightClip() - 12))}
                     </text>
                     <text fg={props.theme.textDim}>
-                      {ds().linkedFolderPath
-                        ? `Linked: ${clipText(ds().linkedFolderPath!, rightClip())}`
-                        : ds().remote?.endpointUrl
-                          ? `Endpoint: ${clipText(ds().remote!.endpointUrl, rightClip())}`
-                          : `Source: ${ds().sourceType} · Vectors: ${ds().vectorCount}`}
+                      {clipDisplayWidth(
+                        ds().linkedFolderPath
+                          ? `Linked: ${ds().linkedFolderPath!}`
+                          : ds().remote?.endpointUrl
+                            ? `Endpoint: ${ds().remote!.endpointUrl}`
+                            : `Source: ${ds().sourceType} · Vectors: ${ds().vectorCount}`,
+                        Math.max(16, rightClip() - 2),
+                      )}
                     </text>
                   </box>
                 </box>
@@ -463,129 +535,57 @@ export function KnowledgeModal(props: KnowledgeModalProps) {
             <Show
               when={searchMode()}
               fallback={
-                <box flexDirection="column" flexGrow={1} flexShrink={1} gap={0}>
-                  <box flexDirection="row" justifyContent="space-between" width="100%">
-                    <text fg={props.theme.accent}>
-                      <b>Documents</b>
-                    </text>
-                    <text fg={props.theme.textDim}>press / for inline search</text>
-                  </box>
-                  <Show
-                    when={!docsLoading()}
-                    fallback={<text fg={props.theme.textDim}>  Loading documents...</text>}
-                  >
-                    <Show
-                      when={documents().length > 0}
-                      fallback={
-                        <text fg={props.theme.textDim}>
-                          {selectedDataset()?.scope === "REMOTE"
-                            ? "  Remote shared dataset — press / to test live retrieval"
-                            : "  No indexed documents yet (use /kb add <path>)"}
-                        </text>
-                      }
-                    >
-                      <For each={documents().slice(0, 10)}>
-                        {(doc) => (
-                          <box flexDirection="row" justifyContent="space-between" width="100%" paddingLeft={1}>
-                            <text fg={props.theme.text}>
-                              • {clipText(doc.sourceName || doc.title || doc.documentId, rightClip() - 14)}
-                            </text>
-                            <text fg={props.theme.textDim}>{doc.chunkCount} chunks</text>
-                          </box>
-                        )}
-                      </For>
-                    </Show>
-                  </Show>
-                </box>
+                <KnowledgeModalDocsPane
+                  theme={props.theme}
+                  selectedDataset={selectedDataset()}
+                  documents={documents()}
+                  docsLoading={docsLoading()}
+                  maxVisibleDocs={maxVisibleDocs()}
+                  rightClip={rightClip()}
+                />
               }
             >
-              <box flexDirection="column" flexGrow={1} flexShrink={1} gap={1}>
-                <box
-                  flexDirection="row"
-                  width="100%"
-                  backgroundColor={props.theme.backgroundElement}
-                  border={["left"]}
-                  borderColor={searchFocus() === "input" ? props.theme.primary : props.theme.borderSubtle}
-                  paddingLeft={1}
-                  paddingRight={1}
-                  gap={1}
-                >
-                  <text fg={props.theme.primary}>/</text>
-                  <input
-                    focused={props.open && searchMode() && searchFocus() === "input"}
-                    value={searchQuery()}
-                    placeholder="Type query & press Enter to search..."
-                    placeholderColor={props.theme.textDim}
-                    backgroundColor={props.theme.backgroundElement}
-                    focusedBackgroundColor={props.theme.backgroundElement}
-                    textColor={props.theme.text}
-                    focusedTextColor={props.theme.text}
-                    width="100%"
-                    onInput={(v: string) => setSearchQuery(v)}
-                    onSubmit={runInlineSearch}
-                  />
-                </box>
-
-                <Show
-                  when={!searchLoading()}
-                  fallback={<text fg={props.theme.info}>  Searching knowledge base...</text>}
-                >
-                  <Show
-                    when={(searchResponse()?.hits?.length ?? 0) > 0}
-                    fallback={
-                      <text fg={props.theme.textDim}>
-                        {searchResponse()
-                          ? `  No matches for "${searchResponse()!.query}"`
-                          : "  Enter a query above to test retrieval without polluting chat"}
-                      </text>
-                    }
-                  >
-                    <For each={visibleSearchHits().items}>
-                      {(hit, idx) => {
-                        const active = () =>
-                          searchFocus() === "results" && visibleSearchHits().start + idx() === searchHitIdx()
-                        const snippet = clipText(hit.displayContent || hit.content || "", rightClip())
-                        return (
-                          <box
-                            flexDirection="column"
-                            width="100%"
-                            backgroundColor={active() ? props.theme.backgroundElement : props.theme.backgroundOverlay}
-                            paddingLeft={1}
-                            paddingRight={1}
-                          >
-                            <text fg={active() ? props.theme.primary : props.theme.info}>
-                              <b>{active() ? "▶ " : "  "}{formatSearchHitHeader(hit, searchResponse()?.degradedToLexical)}</b>
-                            </text>
-                            <text fg={active() ? props.theme.text : props.theme.textMuted}>
-                              {"  "}{snippet}
-                            </text>
-                          </box>
-                        )
-                      }}
-                    </For>
-                  </Show>
-                </Show>
-              </box>
+              <KnowledgeModalSearchPane
+                open={props.open && searchMode()}
+                theme={props.theme}
+                isShort={isShort()}
+                rightClip={rightClip()}
+                searchFocus={searchFocus()}
+                searchQuery={searchQuery()}
+                searchLoading={searchLoading()}
+                searchResponse={searchResponse()}
+                searchHitIdx={searchHitIdx()}
+                visibleSearchHits={visibleSearchHits()}
+                onQueryInput={(v: string) => setSearchQuery(v)}
+                onSubmitSearch={runInlineSearch}
+              />
             </Show>
           </box>
         </box>
 
         {/* Inline progress or status strip */}
         <Show when={props.progress}>
-          {(p) => <text fg={props.theme.info}>{formatInlineProgressBar(p())}</text>}
+          {(p) => <text fg={props.theme.info} flexShrink={0}>{clipDisplayWidth(formatInlineProgressBar(p()), innerWidth())}</text>}
         </Show>
         <Show when={statusMsg() && !props.progress}>
-          <text fg={statusError() ? props.theme.error : props.theme.success}>{statusMsg()}</text>
+          <text fg={statusError() ? props.theme.error : props.theme.success} flexShrink={0}>
+            {clipDisplayWidth(statusMsg()!, innerWidth())}
+          </text>
         </Show>
 
         {/* Footer keybindings */}
         <box flexDirection="row" justifyContent="space-between" width="100%" flexShrink={0}>
           <text fg={props.theme.textDim}>
-            {searchMode()
-              ? "Tab input/results · j/k hit · Enter insert citation · Esc browse"
-              : "j/k nav · Space mount · r sync · / search · m mode · /kb tune|distill|mcp · Esc close"}
+            {clipDisplayWidth(
+              searchMode()
+                ? "Tab input/results · j/k hit · Enter insert · Esc browse"
+                : isNarrow()
+                  ? "j/k · Space mount · r sync · R reindex · / search · m mode · Esc"
+                  : "j/k nav · Space mount · r sync · R reindex · / search · m mode · Esc close",
+              Math.max(24, innerWidth() - 5),
+            )}
           </text>
-          <text fg={props.theme.textDim}>/kb</text>
+          <text fg={props.theme.textDim} flexShrink={0}>/kb</text>
         </box>
       </box>
     </Show>

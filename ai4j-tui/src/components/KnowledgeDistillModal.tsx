@@ -1,6 +1,8 @@
 import type { KeyEvent } from "@opentui/core"
 import { useKeyboard, useTerminalDimensions } from "@opentui/solid"
 import { For, Show, createEffect, createMemo, createSignal } from "solid-js"
+import { clipDisplayWidth } from "../lib/displayWidth.js"
+import { sliceSlidingWindow } from "../lib/kbFormat.js"
 import type { DistillCandidateView } from "../lib/kbV2Client.js"
 import type { DistillModalState } from "../lib/kbV2State.js"
 import type { ResolvedTheme } from "../theme/themes.js"
@@ -15,12 +17,6 @@ export interface KnowledgeDistillModalProps {
   onEditCandidate: (idx: number, patch: { title?: string; canonicalAnswer?: string }) => void
   onCommit: () => void | Promise<void>
   onClose: () => void
-}
-
-function clip(text: string, maxLen: number): string {
-  const clean = text.replace(/\s+/g, " ").trim()
-  if (clean.length <= maxLen) return clean
-  return `${clean.slice(0, Math.max(1, maxLen - 1))}…`
 }
 
 export function formatConflictBadge(cand: DistillCandidateView): {
@@ -43,6 +39,9 @@ export function formatConflictBadge(cand: DistillCandidateView): {
 export function KnowledgeDistillModal(props: KnowledgeDistillModalProps) {
   const dims = useTerminalDimensions()
   const isNarrow = () => dims().width < 98
+  const isShort = () => dims().height <= 26
+  const isCompact = () => isNarrow() || isShort()
+  const innerWidth = () => Math.max(40, dims().width - (isCompact() ? 6 : 12))
   const [editField, setEditField] = createSignal<null | "title" | "answer">(null)
   const [draftTitle, setDraftTitle] = createSignal("")
   const [draftAnswer, setDraftAnswer] = createSignal("")
@@ -51,6 +50,12 @@ export function KnowledgeDistillModal(props: KnowledgeDistillModalProps) {
     const st = props.state
     if (!st || st.candidates.length === 0) return null
     return st.candidates[st.selectedIdx] ?? st.candidates[0] ?? null
+  })
+
+  const visibleCandidates = createMemo(() => {
+    const st = props.state
+    const maxItems = isShort() ? 3 : isNarrow() ? 4 : Math.max(4, Math.floor((dims().height - 10) / 2))
+    return sliceSlidingWindow(st?.candidates ?? [], st?.selectedIdx ?? 0, maxItems)
   })
 
   const selectedCount = createMemo(() => {
@@ -138,9 +143,9 @@ export function KnowledgeDistillModal(props: KnowledgeDistillModalProps) {
     }
   })
 
-  const leftWidth = () => Math.max(30, Math.min(46, Math.floor((dims().width - 10) * 0.44)))
+  const leftWidth = () => Math.max(28, Math.min(46, Math.floor((dims().width - 10) * 0.44)))
   const detailClip = () =>
-    isNarrow() ? Math.max(40, dims().width - 14) : Math.max(32, dims().width - leftWidth() - 18)
+    isNarrow() ? Math.max(36, innerWidth() - 4) : Math.max(28, innerWidth() - leftWidth() - 6)
 
   const badgeColor = (level: "error" | "warning" | "success") =>
     level === "error"
@@ -154,34 +159,42 @@ export function KnowledgeDistillModal(props: KnowledgeDistillModalProps) {
       {(st) => (
         <box
           position="absolute"
-          top={2}
-          left={isNarrow() ? 1 : 3}
-          right={isNarrow() ? 1 : 3}
-          bottom={2}
+          top={isCompact() ? 1 : 2}
+          left={isCompact() ? 1 : 3}
+          right={isCompact() ? 1 : 3}
+          bottom={isCompact() ? 1 : 2}
           border={true}
           borderStyle="rounded"
           borderColor={props.theme.accent}
           backgroundColor={props.theme.backgroundOverlay}
           flexDirection="column"
-          padding={1}
-          gap={1}
+          paddingLeft={1}
+          paddingRight={1}
+          paddingTop={isShort() ? 0 : 1}
+          paddingBottom={isShort() ? 0 : 1}
+          gap={isShort() ? 0 : 1}
           zIndex={62}
         >
           {/* Header */}
           <box flexDirection="row" justifyContent="space-between" width="100%" flexShrink={0}>
             <box flexDirection="row" gap={1} flexShrink={1}>
-              <text fg={props.theme.accent}>
+              <text fg={props.theme.accent} flexShrink={0}>
                 <b>Knowledge Distill Approval</b>
               </text>
               <text fg={props.theme.textMuted}>
-                → {clip(st().dataset.name, 22)} ({selectedCount()}/{st().candidates.length} selected)
+                {clipDisplayWidth(
+                  `→ ${st().dataset.name} (${selectedCount()}/${st().candidates.length} selected)`,
+                  Math.max(16, innerWidth() - (isNarrow() ? 42 : 52)),
+                )}
               </text>
-              <text fg={st().mergeToWiki ? props.theme.success : props.theme.textDim}>
-                {st().mergeToWiki ? "[✓ Merge to Wiki]" : "[ ] Merge to Wiki"}
-              </text>
+              <Show when={!isNarrow()}>
+                <text fg={st().mergeToWiki ? props.theme.success : props.theme.textDim} flexShrink={0}>
+                  {st().mergeToWiki ? "[✓ Merge to Wiki]" : "[ ] Merge to Wiki"}
+                </text>
+              </Show>
             </box>
-            <text fg={props.theme.textDim}>
-              {editField() ? "Tab switch · Enter save · Esc back" : "Esc discard"}
+            <text fg={props.theme.textDim} flexShrink={0}>
+              {editField() ? "Esc back" : "Esc discard"}
             </text>
           </box>
 
@@ -191,7 +204,7 @@ export function KnowledgeDistillModal(props: KnowledgeDistillModalProps) {
             flexGrow={1}
             flexShrink={1}
             width="100%"
-            gap={1}
+            gap={isShort() ? 0 : 1}
           >
             {/* Candidate list */}
             <box
@@ -205,17 +218,24 @@ export function KnowledgeDistillModal(props: KnowledgeDistillModalProps) {
               paddingRight={1}
               gap={0}
             >
-              <text fg={props.theme.info}>
-                <b>Candidates ({st().preview.analyzedTurnCount} exchange(s))</b>
-              </text>
-              <For each={st().candidates}>
-                {(cand, idx) => {
-                  const active = () => idx() === st().selectedIdx
+              <box flexDirection="row" justifyContent="space-between" width="100%">
+                <text fg={props.theme.info}>
+                  <b>Candidates ({st().preview.analyzedTurnCount} exchange(s))</b>
+                </text>
+                <Show when={visibleCandidates().total > visibleCandidates().items.length}>
+                  <text fg={props.theme.textDim}>
+                    {visibleCandidates().start + 1}-{visibleCandidates().end}/{visibleCandidates().total}
+                  </text>
+                </Show>
+              </box>
+              <For each={visibleCandidates().items}>
+                {(cand, localIdx) => {
+                  const active = () => visibleCandidates().start + localIdx() === st().selectedIdx
                   const checked = () => cand.selected !== false
                   const badge = formatConflictBadge(cand)
                   const titleMax = isNarrow()
-                    ? Math.max(24, dims().width - 18)
-                    : Math.max(18, leftWidth() - 12)
+                    ? Math.max(18, innerWidth() - (isShort() ? 28 : 16))
+                    : Math.max(14, leftWidth() - 12)
                   return (
                     <box
                       flexDirection="column"
@@ -224,25 +244,34 @@ export function KnowledgeDistillModal(props: KnowledgeDistillModalProps) {
                       paddingLeft={1}
                       paddingRight={1}
                     >
-                      <box flexDirection="row" width="100%" gap={1}>
-                        <text fg={active() ? props.theme.primary : props.theme.textDim} flexShrink={0}>
-                          {active() ? "▶" : " "}
-                        </text>
-                        <text fg={checked() ? props.theme.success : props.theme.textDim} flexShrink={0}>
-                          {checked() ? "[✓]" : "[ ]"}
-                        </text>
-                        <text fg={active() ? props.theme.text : props.theme.textMuted}>
-                          {clip(cand.title || cand.question, titleMax)}
-                        </text>
+                      <box flexDirection="row" justifyContent="space-between" width="100%" gap={1}>
+                        <box flexDirection="row" gap={1} flexShrink={1}>
+                          <text fg={active() ? props.theme.primary : props.theme.textDim} flexShrink={0}>
+                            {active() ? "▶" : " "}
+                          </text>
+                          <text fg={checked() ? props.theme.success : props.theme.textDim} flexShrink={0}>
+                            {checked() ? "[✓]" : "[ ]"}
+                          </text>
+                          <text fg={active() ? props.theme.text : props.theme.textMuted}>
+                            {clipDisplayWidth(cand.title || cand.question, titleMax)}
+                          </text>
+                        </box>
+                        <Show when={isShort()}>
+                          <text fg={badgeColor(badge.level)} flexShrink={0}>
+                            <b>{badge.label}</b>
+                          </text>
+                        </Show>
                       </box>
-                      <box flexDirection="row" justifyContent="space-between" width="100%" paddingLeft={6}>
-                        <text fg={badgeColor(badge.level)} flexShrink={0}>
-                          <b>{badge.label}</b>
-                        </text>
-                        <text fg={props.theme.textDim} flexShrink={0}>
-                          {cand.layer || "EXPERIENCE"}
-                        </text>
-                      </box>
+                      <Show when={!isShort()}>
+                        <box flexDirection="row" justifyContent="space-between" width="100%" paddingLeft={6}>
+                          <text fg={badgeColor(badge.level)} flexShrink={0}>
+                            <b>{badge.label}</b>
+                          </text>
+                          <text fg={props.theme.textDim} flexShrink={0}>
+                            {cand.layer || "EXPERIENCE"}
+                          </text>
+                        </box>
+                      </Show>
                     </box>
                   )
                 }}
@@ -250,7 +279,7 @@ export function KnowledgeDistillModal(props: KnowledgeDistillModalProps) {
             </box>
 
             {/* Detail / Inline Edit Pane */}
-            <box flexDirection="column" flexGrow={1} flexShrink={1} gap={1}>
+            <box flexDirection="column" flexGrow={1} flexShrink={1} gap={isShort() ? 0 : 1}>
               <Show when={currentCandidate()}>
                 {(cand) => {
                   const badge = createMemo(() => formatConflictBadge(cand()))
@@ -258,7 +287,7 @@ export function KnowledgeDistillModal(props: KnowledgeDistillModalProps) {
                     <Show
                       when={editField() === null}
                       fallback={
-                        <box flexDirection="column" width="100%" gap={1}>
+                        <box flexDirection="column" width="100%" gap={isShort() ? 0 : 1}>
                           <text fg={props.theme.primary}>
                             <b>Edit Candidate Card (local draft only)</b>
                           </text>
@@ -305,12 +334,12 @@ export function KnowledgeDistillModal(props: KnowledgeDistillModalProps) {
                         </box>
                       }
                     >
-                      <box flexDirection="column" width="100%" gap={1}>
+                      <box flexDirection="column" width="100%" gap={isShort() ? 0 : 1}>
                         <box flexDirection="row" justifyContent="space-between" width="100%">
                           <text fg={props.theme.primary}>
-                            <b>{clip(cand().title || "Untitled", detailClip() - 16)}</b>
+                            <b>{clipDisplayWidth(cand().title || "Untitled", Math.max(16, detailClip() - 18))}</b>
                           </text>
-                          <text fg={props.theme.textDim}>
+                          <text fg={props.theme.textDim} flexShrink={0}>
                             {cand().layer || "EXPERIENCE"}
                             {cand().confidence != null ? ` · ${(cand().confidence! * 100).toFixed(0)}%` : ""}
                           </text>
@@ -330,19 +359,23 @@ export function KnowledgeDistillModal(props: KnowledgeDistillModalProps) {
                           >
                             <text fg={badgeColor(badge().level)}>
                               <b>
-                                ⚠ {badge().label}
-                                {cand().matchedDocumentTitle ? ` · ${cand().matchedDocumentTitle}` : ""}
-                                {cand().conflictScore > 0 ? ` (${cand().conflictScore.toFixed(2)})` : ""}
+                                {clipDisplayWidth(
+                                  `⚠ ${badge().label}${cand().matchedDocumentTitle ? ` · ${cand().matchedDocumentTitle}` : ""}${cand().conflictScore > 0 ? ` (${cand().conflictScore.toFixed(2)})` : ""}`,
+                                  Math.max(20, detailClip() - 2),
+                                )}
                               </b>
                             </text>
                             <Show when={cand().conflictReason}>
                               <text fg={props.theme.text}>
-                                {clip(cand().conflictReason!, detailClip())}
+                                {clipDisplayWidth(cand().conflictReason!, Math.max(20, detailClip() - 2))}
                               </text>
                             </Show>
                             <Show when={cand().matchedSnippet}>
                               <text fg={props.theme.textMuted}>
-                                Matched: "{clip(cand().matchedSnippet!, detailClip() * 2)}"
+                                {clipDisplayWidth(
+                                  `Matched: "${cand().matchedSnippet!}"`,
+                                  isShort() ? Math.max(20, detailClip() - 2) : detailClip() * 2,
+                                )}
                               </text>
                             </Show>
                           </box>
@@ -358,14 +391,21 @@ export function KnowledgeDistillModal(props: KnowledgeDistillModalProps) {
                           gap={0}
                         >
                           <text fg={props.theme.info}>
-                            <b>Q:</b> {clip(cand().question || "", detailClip() - 4)}
+                            <b>Q:</b> {clipDisplayWidth(cand().question || "", Math.max(18, detailClip() - 5))}
                           </text>
                           <text fg={props.theme.text}>
-                            <b>A:</b> {clip(cand().canonicalAnswer || "", detailClip() * 2)}
+                            <b>A:</b>{" "}
+                            {clipDisplayWidth(
+                              cand().canonicalAnswer || "",
+                              isShort() ? Math.max(18, detailClip() - 5) : detailClip() * 2,
+                            )}
                           </text>
-                          <Show when={(cand().applicabilityEntities?.length ?? 0) > 0}>
+                          <Show when={!isShort() && (cand().applicabilityEntities?.length ?? 0) > 0}>
                             <text fg={props.theme.textDim}>
-                              Tags: {cand().applicabilityEntities.join(", ")}
+                              {clipDisplayWidth(
+                                `Tags: ${cand().applicabilityEntities.join(", ")}`,
+                                Math.max(18, detailClip() - 2),
+                              )}
                             </text>
                           </Show>
                         </box>
@@ -380,18 +420,23 @@ export function KnowledgeDistillModal(props: KnowledgeDistillModalProps) {
           {/* Status line */}
           <Show when={st().statusMsg}>
             <text fg={st().statusError ? props.theme.error : props.theme.success} flexShrink={0}>
-              {st().statusMsg}
+              {clipDisplayWidth(st().statusMsg!, innerWidth())}
             </text>
           </Show>
 
           {/* Footer keybindings */}
           <box flexDirection="row" justifyContent="space-between" width="100%" flexShrink={0}>
             <text fg={props.theme.textDim}>
-              {editField()
-                ? "Tab title/answer · Enter save draft · Esc cancel edit"
-                : `j/k nav · Space toggle · w wiki-merge · e edit · Enter commit (${selectedCount()}) · Esc discard`}
+              {clipDisplayWidth(
+                editField()
+                  ? "Tab title/answer · Enter save · Esc cancel"
+                  : isNarrow()
+                    ? `j/k · Space · w wiki · e edit · Enter commit(${selectedCount()}) · Esc`
+                    : `j/k nav · Space toggle · w wiki-merge · e edit · Enter commit (${selectedCount()}) · Esc discard`,
+                Math.max(24, innerWidth() - 12),
+              )}
             </text>
-            <text fg={props.theme.textDim}>/kb distill</text>
+            <text fg={props.theme.textDim} flexShrink={0}>/kb distill</text>
           </box>
         </box>
       )}

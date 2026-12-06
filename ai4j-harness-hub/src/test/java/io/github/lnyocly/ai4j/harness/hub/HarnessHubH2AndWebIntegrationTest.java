@@ -96,6 +96,10 @@ public class HarnessHubH2AndWebIntegrationTest {
             Assert.assertEquals(200, prometheus.status);
             Assert.assertTrue("Expected ai4j_harness_hub_status metric in prometheus scrape",
                     prometheus.body.contains("ai4j_harness_hub_status"));
+            Assert.assertTrue("Expected sse_fanout_mode label in prometheus scrape",
+                    prometheus.body.contains("sse_fanout_mode=\"LOCAL_ONLY\""));
+            Assert.assertTrue("Expected ai4j_harness_hub_sse_subscribers metric in prometheus scrape",
+                    prometheus.body.contains("ai4j_harness_hub_sse_subscribers"));
 
             // Sensitive actuator endpoints must NOT be exposed
             Assert.assertEquals(404, httpGet("http://127.0.0.1:" + port + "/actuator/env").status);

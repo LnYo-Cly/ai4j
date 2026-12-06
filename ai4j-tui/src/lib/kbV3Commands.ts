@@ -56,6 +56,7 @@ export interface KbV3CommandContext {
   datasets: KnowledgeDatasetView[]
   mount: KnowledgeSessionMount
   onProgress?: (state: KbProgressState | null) => void
+  listDatasets?: () => Promise<KnowledgeDatasetView[]>
 }
 
 export interface KbV3CommandResult {
@@ -100,11 +101,14 @@ function parseDatasetFlagOrPositional(
       if (!val) return { ok: false, message: `Missing value for --dir. Usage: ${usage}` }
       mirrorDir = val
     } else if (tok === "--lang" || tok === "--language") {
-      const val = args[++i]
+      const val = args[++i]?.trim()
       if (!val) return { ok: false, message: `Missing value for ${tok}. Usage: ${usage}` }
       language = val
-    } else if (tok.startsWith("--lang=")) {
-      language = tok.slice("--lang=".length).trim() || undefined
+    } else if (tok.startsWith("--lang=") || tok.startsWith("--language=")) {
+      const eqIdx = tok.indexOf("=")
+      const val = tok.slice(eqIdx + 1).trim()
+      if (!val) return { ok: false, message: `Missing value for ${tok.slice(0, eqIdx)}. Usage: ${usage}` }
+      language = val
     } else if (tok.startsWith("-")) {
       return { ok: false, message: `Unknown option "${tok}". Usage: ${usage}` }
     } else {
@@ -156,7 +160,9 @@ export function parseKbV3Subcommand(sub: string, args: string[]): ParsedKbV3Comm
           if (!val) return { kind: "error", message: "Missing value for --compiler" }
           compilerModel = val
         } else if (tok.startsWith("--compiler=")) {
-          compilerModel = tok.slice("--compiler=".length).trim() || undefined
+          const val = tok.slice("--compiler=".length).trim()
+          if (!val) return { kind: "error", message: "Missing value for --compiler" }
+          compilerModel = val
         } else if (tok.startsWith("-")) {
           return { kind: "error", message: `Unknown option "${tok}". Usage: /kb models apply <provider-or-model>` }
         } else {
@@ -440,12 +446,16 @@ export async function executeKbV3Command(
     const matched = resolveModelApplyRequest(discovered, parsed.target, parsed.compilerModel)
     if (!matched.ok) return matched
     const applied = await ctx.v3Client.applyModels(matched.request)
+    const refreshedDatasets = ctx.listDatasets
+      ? await ctx.listDatasets().catch(() => ctx.datasets)
+      : undefined
     const reindexNote = applied.reindexRequired
-      ? ` · reindex required (${applied.datasetsRequiringReindex.length} dataset(s))`
+      ? ` · reindex required (${applied.datasetsRequiringReindex.length} dataset(s) — run /kb reindex)`
       : ""
     return {
       ok: true,
       message: `Applied embedding preset: ${matched.label}${reindexNote}`,
+      ...(refreshedDatasets ? { datasets: refreshedDatasets } : {}),
       v3: { modelsDiscover: discovered, modelsApply: applied },
     }
   }
@@ -491,9 +501,13 @@ export async function executeKbV3Command(
 
   if (parsed.action === "mirror") {
     const res = await ctx.v3Client.syncWikiMirror(ds.id, parsed.mirrorDir)
+    const refreshedDatasets = ctx.listDatasets
+      ? await ctx.listDatasets().catch(() => ctx.datasets)
+      : undefined
     return {
       ok: true,
       message: `Obsidian mirror synced (${res.mirrorDir}): pulled ${res.pulledHumanEdits.length} human edit(s), pushed ${res.pushedPages.length} page(s) · rev ${res.wikiRevision}`,
+      ...(refreshedDatasets ? { datasets: refreshedDatasets } : {}),
       lines: [
         `Mirror Dir: ${res.mirrorDir}`,
         `Sentinel: ${res.sentinelPath}`,
@@ -556,9 +570,13 @@ export async function executeKbV3Command(
         },
       },
     )
+    const refreshedDatasets = ctx.listDatasets
+      ? await ctx.listDatasets().catch(() => ctx.datasets)
+      : undefined
     return {
       ok: true,
       message: `Compiled Wiki for "${ds.name}": rev ${result.wikiRevision} · ${result.pageCount} pages (${result.preservedHumanPageCount} human-edited preserved)`,
+      ...(refreshedDatasets ? { datasets: refreshedDatasets } : {}),
       v3: { wikiEstimate: estimate, wikiCompileResult: result },
     }
   } finally {

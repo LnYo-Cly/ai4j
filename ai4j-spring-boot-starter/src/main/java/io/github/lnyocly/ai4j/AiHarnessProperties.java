@@ -132,6 +132,10 @@ public class AiHarnessProperties {
         private long ttlSeconds = 300L;
         private long fallbackPollIntervalMs = 1_000L;
         private long recoveryProbeIntervalMs = 5_000L;
+        /** Enables multi-replica tenant-isolated Redis Pub/Sub SSE fanout when Redis is enabled. */
+        private boolean sseFanoutEnabled = true;
+        /** Redis Pub/Sub key prefix for tenant-isolated SSE fanout channels. */
+        private String sseKeyPrefix = "ai4j:harness:sse:";
     }
 
     @Data
