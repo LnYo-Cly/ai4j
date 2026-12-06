@@ -123,8 +123,19 @@ public final class RemoteRagConnector {
                                KnowledgeDatasetModels.RemoteConfig remote,
                                WorkspaceKnowledgeManifest.LocalCredentialsStore credentialsStore,
                                Map<String, String> env) {
+        return resolveToken(KnowledgeDatasetModels.DatasetScope.REMOTE, null, datasetId, remote, credentialsStore, env);
+    }
+
+    public String resolveToken(KnowledgeDatasetModels.DatasetScope scope,
+                               String repoHash,
+                               String datasetId,
+                               KnowledgeDatasetModels.RemoteConfig remote,
+                               WorkspaceKnowledgeManifest.LocalCredentialsStore credentialsStore,
+                               Map<String, String> env) {
         if (credentialsStore != null) {
-            String stored = credentialsStore.getToken(datasetId);
+            String stored = repoHash == null
+                    ? credentialsStore.getToken(datasetId)
+                    : credentialsStore.getToken(scope, repoHash, datasetId);
             if (!isBlank(stored)) {
                 return RagModelsConfig.resolvePlaceholderOrLiteral(stored, env);
             }

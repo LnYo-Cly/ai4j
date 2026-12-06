@@ -133,8 +133,9 @@ public final class RagModelsConfig {
         return createManagedEmbeddingService(env, null);
     }
 
-    ManagedService<IEmbeddingService> createManagedEmbeddingService(Map<String, String> env,
-                                                                    CliProviderConfigManager providerConfigManager) {
+    RagModelEndpointResolver.ResolvedEndpoint resolveEffectiveEmbeddingEndpoint(
+            Map<String, String> env,
+            CliProviderConfigManager providerConfigManager) {
         if (!isEmbeddingConfigured()) {
             return null;
         }
@@ -149,9 +150,26 @@ public final class RagModelsConfig {
                 if (isBlank(rawApiKey)) rawApiKey = profile.getApiKey();
             }
         }
-        String provider = normalizeProvider(rawProvider);
-        String baseUrl = resolveBaseUrl(provider, rawBaseUrl, false);
+        String provider = RagModelEndpointResolver.normalizeProvider(rawProvider);
         String apiKey = resolveSecret(rawApiKey, embedding.getApiKeyRef(), provider, env);
+        return RagModelEndpointResolver.resolveEmbeddingEndpoint(provider, rawBaseUrl, apiKey);
+    }
+
+    RagModelEndpointResolver.ResolvedEndpoint resolveEffectiveRerankEndpoint(Map<String, String> env) {
+        if (!isRerankerConfigured()) {
+            return null;
+        }
+        String provider = RagModelEndpointResolver.normalizeProvider(reranker.getProvider());
+        String apiKey = resolveSecret(reranker.getApiKey(), reranker.getApiKeyRef(), provider, env);
+        return RagModelEndpointResolver.resolveRerankEndpoint(provider, reranker.getBaseUrl(), apiKey);
+    }
+
+    ManagedService<IEmbeddingService> createManagedEmbeddingService(Map<String, String> env,
+                                                                    CliProviderConfigManager providerConfigManager) {
+        RagModelEndpointResolver.ResolvedEndpoint endpoint = resolveEffectiveEmbeddingEndpoint(env, providerConfigManager);
+        if (endpoint == null) {
+            return null;
+        }
         OkHttpClient client = io.github.lnyocly.ai4j.cli.net.DynamicProxyManager.getInstance()
                 .applyTo(new OkHttpClient.Builder(), io.github.lnyocly.ai4j.cli.net.DynamicProxyManager.Scope.MODEL)
                 .connectTimeout(15L, TimeUnit.SECONDS)
@@ -161,18 +179,20 @@ public final class RagModelsConfig {
         io.github.lnyocly.ai4j.cli.net.DynamicProxyManager.getInstance().registerClient(client);
         Configuration cfg = new Configuration();
         cfg.setOkHttpClient(client);
-        if ("ollama".equals(provider)) {
+        if ("ollama".equals(endpoint.provider)) {
             OllamaConfig ollama = new OllamaConfig();
-            ollama.setApiHost(baseUrl);
-            if (apiKey != null) {
-                ollama.setApiKey(apiKey);
+            ollama.setApiHost(endpoint.apiHost);
+            ollama.setEmbeddingUrl(endpoint.path);
+            if (!isBlank(endpoint.apiKey)) {
+                ollama.setApiKey(endpoint.apiKey);
             }
             cfg.setOllamaConfig(ollama);
             return new ManagedService<IEmbeddingService>(new OllamaEmbeddingService(cfg, ollama), client);
         }
         OpenAiConfig openAi = new OpenAiConfig();
-        openAi.setApiHost(baseUrl);
-        openAi.setApiKey(apiKey == null ? "" : apiKey);
+        openAi.setApiHost(endpoint.apiHost);
+        openAi.setEmbeddingUrl(endpoint.path);
+        openAi.setApiKey(endpoint.apiKey == null ? "" : endpoint.apiKey);
         cfg.setOpenAiConfig(openAi);
         return new ManagedService<IEmbeddingService>(new OpenAiEmbeddingService(cfg, openAi), client);
     }
@@ -183,13 +203,10 @@ public final class RagModelsConfig {
     }
 
     ManagedService<IRerankService> createManagedRerankService(Map<String, String> env) {
-        if (!isRerankerConfigured()) {
+        RagModelEndpointResolver.ResolvedEndpoint endpoint = resolveEffectiveRerankEndpoint(env);
+        if (endpoint == null) {
             return null;
         }
-        String provider = normalizeProvider(reranker.getProvider());
-        String baseUrl = resolveBaseUrl(provider, reranker.getBaseUrl(), true);
-        String apiKey = resolveSecret(reranker.getApiKey(), reranker.getApiKeyRef(), provider, env);
-        String rerankPath = resolveRerankPath(provider, baseUrl);
         OkHttpClient client = io.github.lnyocly.ai4j.cli.net.DynamicProxyManager.getInstance()
                 .applyTo(new OkHttpClient.Builder(), io.github.lnyocly.ai4j.cli.net.DynamicProxyManager.Scope.MODEL)
                 .connectTimeout(15L, TimeUnit.SECONDS)
@@ -197,7 +214,8 @@ public final class RagModelsConfig {
                 .writeTimeout(45L, TimeUnit.SECONDS)
                 .build();
         io.github.lnyocly.ai4j.cli.net.DynamicProxyManager.getInstance().registerClient(client);
-        return new ManagedService<IRerankService>(new StandardRerankService(client, baseUrl, apiKey, rerankPath), client);
+        return new ManagedService<IRerankService>(
+                new StandardRerankService(client, endpoint.apiHost, endpoint.apiKey, endpoint.path), client);
     }
 
     static void shutdownOkHttpClientQuietly(OkHttpClient client) {
@@ -250,8 +268,10 @@ public final class RagModelsConfig {
         private volatile RagModelsConfig activeConfig = RagModelsConfig.empty();
         private ManagedService<IEmbeddingService> cachedEmbedding;
         private RagModelsConfig cachedEmbeddingConfig;
+        private RagModelEndpointResolver.ResolvedEndpoint cachedEmbeddingEndpoint;
         private ManagedService<IRerankService> cachedRerank;
         private RagModelsConfig cachedRerankConfig;
+        private RagModelEndpointResolver.ResolvedEndpoint cachedRerankEndpoint;
 
         ClientCache(Map<String, String> env) {
             this.env = env == null
@@ -276,16 +296,26 @@ public final class RagModelsConfig {
             RagModelsConfig resolved = nextConfig == null ? RagModelsConfig.empty() : nextConfig;
             RagModelsConfig previous = this.activeConfig;
             this.activeConfig = resolved;
+            RagModelEndpointResolver.ResolvedEndpoint nextEmbEndpoint =
+                    resolved.resolveEffectiveEmbeddingEndpoint(env, providerConfigManager);
+            RagModelEndpointResolver.ResolvedEndpoint nextRrEndpoint =
+                    resolved.resolveEffectiveRerankEndpoint(env);
             synchronized (lock) {
-                if (cachedEmbedding != null && !resolved.sameEmbeddingConfig(cachedEmbeddingConfig)) {
+                if (cachedEmbedding != null
+                        && (!resolved.sameEmbeddingConfig(cachedEmbeddingConfig)
+                        || !Objects.equals(nextEmbEndpoint, cachedEmbeddingEndpoint))) {
                     cachedEmbedding.close();
                     cachedEmbedding = null;
                     cachedEmbeddingConfig = null;
+                    cachedEmbeddingEndpoint = null;
                 }
-                if (cachedRerank != null && !resolved.sameRerankerConfig(cachedRerankConfig)) {
+                if (cachedRerank != null
+                        && (!resolved.sameRerankerConfig(cachedRerankConfig)
+                        || !Objects.equals(nextRrEndpoint, cachedRerankEndpoint))) {
                     cachedRerank.close();
                     cachedRerank = null;
                     cachedRerankConfig = null;
+                    cachedRerankEndpoint = null;
                 }
             }
             String prevModel = previous == null || previous.getEmbedding() == null ? "" : previous.getEmbedding().getModel();
@@ -300,16 +330,21 @@ public final class RagModelsConfig {
             if (cfg == null || !cfg.isEmbeddingConfigured() || closed.get()) {
                 return null;
             }
+            RagModelEndpointResolver.ResolvedEndpoint resolvedEndpoint =
+                    cfg.resolveEffectiveEmbeddingEndpoint(env, providerConfigManager);
             synchronized (lock) {
                 if (closed.get()) {
                     return null;
                 }
-                if (cachedEmbedding != null && cfg.sameEmbeddingConfig(cachedEmbeddingConfig)) {
+                if (cachedEmbedding != null
+                        && cfg.sameEmbeddingConfig(cachedEmbeddingConfig)
+                        && Objects.equals(resolvedEndpoint, cachedEmbeddingEndpoint)) {
                     return cachedEmbedding.service;
                 }
                 ManagedService<IEmbeddingService> old = cachedEmbedding;
                 cachedEmbedding = cfg.createManagedEmbeddingService(env, providerConfigManager);
                 cachedEmbeddingConfig = cfg;
+                cachedEmbeddingEndpoint = resolvedEndpoint;
                 if (old != null) {
                     old.close();
                 }
@@ -322,16 +357,21 @@ public final class RagModelsConfig {
             if (cfg == null || !cfg.isRerankerConfigured() || closed.get()) {
                 return null;
             }
+            RagModelEndpointResolver.ResolvedEndpoint resolvedEndpoint =
+                    cfg.resolveEffectiveRerankEndpoint(env);
             synchronized (lock) {
                 if (closed.get()) {
                     return null;
                 }
-                if (cachedRerank != null && cfg.sameRerankerConfig(cachedRerankConfig)) {
+                if (cachedRerank != null
+                        && cfg.sameRerankerConfig(cachedRerankConfig)
+                        && Objects.equals(resolvedEndpoint, cachedRerankEndpoint)) {
                     return cachedRerank.service;
                 }
                 ManagedService<IRerankService> old = cachedRerank;
                 cachedRerank = cfg.createManagedRerankService(env);
                 cachedRerankConfig = cfg;
+                cachedRerankEndpoint = resolvedEndpoint;
                 if (old != null) {
                     old.close();
                 }
@@ -361,11 +401,13 @@ public final class RagModelsConfig {
                     cachedEmbedding.close();
                     cachedEmbedding = null;
                     cachedEmbeddingConfig = null;
+                    cachedEmbeddingEndpoint = null;
                 }
                 if (cachedRerank != null) {
                     cachedRerank.close();
                     cachedRerank = null;
                     cachedRerankConfig = null;
+                    cachedRerankEndpoint = null;
                 }
             }
         }
@@ -556,50 +598,6 @@ public final class RagModelsConfig {
             }
         }
         return trimToNull(System.getenv(varName));
-    }
-
-    private static String normalizeProvider(String provider) {
-        return isBlank(provider) ? "openai" : provider.trim().toLowerCase(Locale.ROOT);
-    }
-
-    private static String resolveBaseUrl(String provider, String configured, boolean rerank) {
-        String trimmed = trimToNull(configured);
-        if (trimmed != null) {
-            return trimmed;
-        }
-        if ("ollama".equals(provider)) {
-            return "http://127.0.0.1:11434/";
-        }
-        if ("jina".equals(provider)) {
-            return "https://api.jina.ai/";
-        }
-        if ("siliconflow".equals(provider)) {
-            return "https://api.siliconflow.cn/";
-        }
-        if ("dashscope".equals(provider) || "qwen".equals(provider)) {
-            return "https://dashscope.aliyuncs.com/compatible-mode/";
-        }
-        if ("zhipu".equals(provider)) {
-            return "https://open.bigmodel.cn/api/paas/";
-        }
-        if ("openrouter".equals(provider)) {
-            return "https://openrouter.ai/api/v1/";
-        }
-        if ("gemini".equals(provider)) {
-            return "https://generativelanguage.googleapis.com/v1beta/openai/";
-        }
-        return rerank ? "https://api.jina.ai/" : "https://api.openai.com/";
-    }
-
-    private static String resolveRerankPath(String provider, String baseUrl) {
-        String lower = baseUrl == null ? "" : baseUrl.toLowerCase(Locale.ROOT);
-        if (lower.endsWith("/rerank") || lower.endsWith("/v1/rerank")) {
-            return "";
-        }
-        if ("ollama".equals(provider)) {
-            return "api/rerank";
-        }
-        return "v1/rerank";
     }
 
     private static String strOrEmpty(Object value) {

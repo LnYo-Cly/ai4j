@@ -79,7 +79,7 @@ final class RuntimeSettingsSections {
                 numberField("maxFetchChars", "抓取正文上限 (字符)", "单页返回给模型的最大正文字符数", 2000, 120000)
         )));
 
-        sections.add(section("knowledge", "知识库检索", "默认开启，对话时自动按需检索已有知识集；无知识集时零开销，也可在输入框用 # 指定特定知识集", "book", 45, Arrays.asList(
+        sections.add(section("knowledge", "知识库检索", "默认开启，对话时自动按需检索已有知识集；无知识集时零开销，输入框输入 # 可快捷挂载知识集到当前会话", "book", 45, Arrays.asList(
                 boolField("enabled", "启用知识库检索", "默认开启：新会话自动挂载当前所有可用知识集并按需检索"),
                 selectField("retrievalMode", "默认检索触发方式", "TOOL_AUTO（由 Agent 按需调用知识库工具）/ PRE_RETRIEVE（每轮发送前自动预检索并注入上下文）",
                         Arrays.asList(
