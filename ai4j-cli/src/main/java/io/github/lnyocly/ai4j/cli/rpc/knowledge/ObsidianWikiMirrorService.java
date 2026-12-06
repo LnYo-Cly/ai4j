@@ -1,5 +1,9 @@
 package io.github.lnyocly.ai4j.cli.rpc.knowledge;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.fasterxml.jackson.annotation.JsonInclude;
+import io.github.lnyocly.ai4j.cli.CliJson;
+import io.github.lnyocly.ai4j.codec.JsonCodec;
 import io.github.lnyocly.ai4j.rag.wiki.KnowledgeWikiMarkdownCodec;
 import io.github.lnyocly.ai4j.rag.wiki.KnowledgeWikiModels.WikiManifest;
 import io.github.lnyocly.ai4j.rag.wiki.KnowledgeWikiModels.WikiPage;
@@ -35,6 +39,7 @@ import java.util.Map;
 public final class ObsidianWikiMirrorService {
 
     public static final String SENTINEL_FILE = ".ai4j-wiki-managed";
+    public static final String MIRROR_MANIFEST_FILE = ".ai4j-wiki-mirror-manifest.json";
 
     public Path validateMirrorDirectory(String rawMirrorDir, boolean createIfMissing) throws IOException {
         if (isBlank(rawMirrorDir)) {
@@ -103,6 +108,18 @@ public final class ObsidianWikiMirrorService {
         }
 
         List<Path> mdFiles = collectMirrorMarkdownFiles(mirrorDir);
+        Path pagesDir = mirrorDir.resolve(KnowledgeWikiStore.PAGES_DIR_NAME);
+        MirrorFileManifest mirrorManifest = loadMirrorManifest(mirrorDir);
+        Map<String, String> preferredFileBySlug = new LinkedHashMap<String, String>();
+        if (mirrorManifest.managedFiles != null) {
+            for (Map.Entry<String, MirrorFileEntry> e : mirrorManifest.managedFiles.entrySet()) {
+                if (e.getValue() != null && !isBlank(e.getValue().slug)
+                        && isSafeMirrorFileName(e.getKey())
+                        && Files.isRegularFile(pagesDir.resolve(e.getKey()))) {
+                    preferredFileBySlug.put(e.getValue().slug.trim(), e.getKey());
+                }
+            }
+        }
         List<String> pulledSlugs = new ArrayList<String>();
         long now = System.currentTimeMillis();
 
@@ -115,15 +132,21 @@ public final class ObsidianWikiMirrorService {
             if (KnowledgeWikiStore.INDEX_FILE_NAME.equalsIgnoreCase(fileName) || fileName.startsWith(".")) {
                 continue;
             }
-            String slug = stripMdExtension(fileName);
-            if (isBlank(slug)) {
+            String rawSlug = stripMdExtension(fileName);
+            if (isBlank(rawSlug)) {
                 continue;
             }
             String raw = new String(Files.readAllBytes(mdFile), StandardCharsets.UTF_8);
             String actualSha = KnowledgeWikiMarkdownCodec.sha256Hex(raw);
 
-            WikiPage existing = merged.get(slug);
-            WikiPageMeta meta = manifest == null ? null : manifest.findPage(slug);
+            MirrorFileEntry tracked = mirrorManifest.managedFiles == null
+                    ? null : mirrorManifest.managedFiles.get(fileName);
+            String canonicalSlug = tracked != null && !isBlank(tracked.slug)
+                    ? tracked.slug.trim()
+                    : (merged.containsKey(rawSlug) ? rawSlug : KnowledgeWikiMarkdownCodec.slugify(rawSlug));
+
+            WikiPage existing = merged.get(canonicalSlug);
+            WikiPageMeta meta = manifest == null ? null : manifest.findPage(canonicalSlug);
             String expectedSha = meta != null && !isBlank(meta.getContentSha256())
                     ? meta.getContentSha256()
                     : (existing != null ? existing.getContentSha256() : null);
@@ -131,10 +154,16 @@ public final class ObsidianWikiMirrorService {
             if (existing != null) {
                 String renderedExistingSha = KnowledgeWikiMarkdownCodec.sha256Hex(
                         KnowledgeWikiMarkdownCodec.renderPageMarkdown(existing));
+                boolean matchesTracked = tracked != null && !isBlank(tracked.sha256)
+                        && tracked.sha256.equalsIgnoreCase(actualSha);
                 boolean matchesStored = !isBlank(expectedSha) && expectedSha.equalsIgnoreCase(actualSha);
                 boolean matchesRendered = renderedExistingSha.equalsIgnoreCase(actualSha);
-                if (!matchesStored && !matchesRendered) {
-                    WikiPage imported = KnowledgeWikiMarkdownCodec.parsePageMarkdown(slug, raw, expectedSha);
+                if (!preferredFileBySlug.containsKey(canonicalSlug) || tracked != null) {
+                    preferredFileBySlug.put(canonicalSlug, fileName);
+                }
+                if (!matchesTracked && !matchesStored && !matchesRendered) {
+                    WikiPage imported = KnowledgeWikiMarkdownCodec.parsePageMarkdown(canonicalSlug, raw, expectedSha);
+                    imported.setSlug(canonicalSlug);
                     imported.setHumanEdited(true);
                     imported.setUpdatedAt(Long.valueOf(now));
                     if ((imported.getSourceDocIds() == null || imported.getSourceDocIds().isEmpty())
@@ -150,22 +179,31 @@ public final class ObsidianWikiMirrorService {
                     }
                     String normalizedRendered = KnowledgeWikiMarkdownCodec.renderPageMarkdown(imported);
                     imported.setContentSha256(KnowledgeWikiMarkdownCodec.sha256Hex(normalizedRendered));
-                    merged.put(slug, imported);
-                    pulledSlugs.add(slug);
+                    merged.put(canonicalSlug, imported);
+                    preferredFileBySlug.put(canonicalSlug, fileName);
+                    if (!pulledSlugs.contains(canonicalSlug)) {
+                        pulledSlugs.add(canonicalSlug);
+                    }
                 }
             } else {
-                String safeSlug = KnowledgeWikiMarkdownCodec.slugify(slug);
-                WikiPage imported = KnowledgeWikiMarkdownCodec.parsePageMarkdown(safeSlug, raw, null);
-                imported.setSlug(safeSlug);
+                // Prevent deleted managed pages from resurrecting when the mirror file was not edited by a human
+                if (tracked != null && !isBlank(tracked.sha256) && tracked.sha256.equalsIgnoreCase(actualSha)) {
+                    continue;
+                }
+                WikiPage imported = KnowledgeWikiMarkdownCodec.parsePageMarkdown(canonicalSlug, raw, null);
+                imported.setSlug(canonicalSlug);
                 imported.setHumanEdited(true);
                 imported.setUpdatedAt(Long.valueOf(now));
                 String normalizedRendered = KnowledgeWikiMarkdownCodec.renderPageMarkdown(imported);
                 imported.setContentSha256(KnowledgeWikiMarkdownCodec.sha256Hex(normalizedRendered));
-                merged.put(safeSlug, imported);
-                pulledSlugs.add(safeSlug);
+                merged.put(canonicalSlug, imported);
+                preferredFileBySlug.put(canonicalSlug, fileName);
+                if (!pulledSlugs.contains(canonicalSlug)) {
+                    pulledSlugs.add(canonicalSlug);
+                }
             }
         }
-        return new PullOutcome(merged, pulledSlugs, !pulledSlugs.isEmpty());
+        return new PullOutcome(merged, pulledSlugs, !pulledSlugs.isEmpty(), preferredFileBySlug);
     }
 
     /**
@@ -225,7 +263,7 @@ public final class ObsidianWikiMirrorService {
                 ? KnowledgeWikiMarkdownCodec.renderIndexMarkdown(datasetId, datasetName, nextManifest, finalPages.values())
                 : indexMarkdown;
 
-        List<String> pushedPages = pushPagesToMirror(mirrorDir, finalPages, nextIndex);
+        List<String> pushedPages = pushPagesToMirror(mirrorDir, finalPages, nextIndex, pulled.preferredFileBySlug);
 
         MirrorSyncReport report = new MirrorSyncReport();
         report.datasetId = datasetId;
@@ -247,14 +285,25 @@ public final class ObsidianWikiMirrorService {
                                  String indexMarkdown) throws IOException {
         Path mirrorDir = validateMirrorDirectory(rawMirrorDir, true);
         writeSentinel(mirrorDir.resolve(SENTINEL_FILE), datasetId);
-        return pushPagesToMirror(mirrorDir, pages, indexMarkdown);
+        return pushPagesToMirror(mirrorDir, pages, indexMarkdown, Collections.<String, String>emptyMap());
     }
 
     private List<String> pushPagesToMirror(Path mirrorDir,
                                            Map<String, WikiPage> pages,
-                                           String indexMarkdown) throws IOException {
+                                           String indexMarkdown,
+                                           Map<String, String> preferredFileBySlug) throws IOException {
         Path pagesDir = mirrorDir.resolve(KnowledgeWikiStore.PAGES_DIR_NAME);
         Files.createDirectories(pagesDir);
+        MirrorFileManifest prevManifest = loadMirrorManifest(mirrorDir);
+        Map<String, String> prevFileBySlug = new LinkedHashMap<String, String>();
+        if (prevManifest.managedFiles != null) {
+            for (Map.Entry<String, MirrorFileEntry> e : prevManifest.managedFiles.entrySet()) {
+                if (e.getValue() != null && !isBlank(e.getValue().slug) && isSafeMirrorFileName(e.getKey())) {
+                    prevFileBySlug.put(e.getValue().slug.trim(), e.getKey());
+                }
+            }
+        }
+        MirrorFileManifest nextManifest = new MirrorFileManifest();
 
         List<String> pushed = new ArrayList<String>();
         if (pages != null) {
@@ -264,20 +313,100 @@ public final class ObsidianWikiMirrorService {
                 }
                 String slug = KnowledgeWikiStore.validateSlug(page.getSlug());
                 String rendered = KnowledgeWikiMarkdownCodec.renderPageMarkdown(page);
-                page.setContentSha256(KnowledgeWikiMarkdownCodec.sha256Hex(rendered));
-                Path target = pagesDir.resolve(slug + ".md").normalize();
-                if (!target.startsWith(pagesDir)) {
-                    throw new IllegalArgumentException("Invalid slug for mirror export: " + slug);
+                String sha = KnowledgeWikiMarkdownCodec.sha256Hex(rendered);
+                page.setContentSha256(sha);
+
+                String targetFileName = resolveTargetMirrorFileName(slug, preferredFileBySlug, prevFileBySlug);
+                Path target = pagesDir.resolve(targetFileName).normalize();
+                if (!target.startsWith(pagesDir) || !pagesDir.equals(target.getParent())) {
+                    throw new IllegalArgumentException("Invalid mirror filename for slug: " + slug);
                 }
                 KnowledgeWikiStore.writeAtomicUtf8(target, rendered);
+                nextManifest.managedFiles.put(targetFileName, new MirrorFileEntry(slug, sha));
                 pushed.add(slug);
+            }
+        }
+
+        // Remove previously-managed mirror files whose pages were deleted (only if unmodified on disk)
+        if (prevManifest.managedFiles != null) {
+            for (Map.Entry<String, MirrorFileEntry> e : prevManifest.managedFiles.entrySet()) {
+                String oldFileName = e.getKey();
+                MirrorFileEntry oldEntry = e.getValue();
+                if (!isSafeMirrorFileName(oldFileName) || nextManifest.managedFiles.containsKey(oldFileName)) {
+                    continue;
+                }
+                Path stale = pagesDir.resolve(oldFileName).normalize();
+                if (!stale.startsWith(pagesDir) || !pagesDir.equals(stale.getParent()) || !Files.isRegularFile(stale)) {
+                    continue;
+                }
+                try {
+                    String diskRaw = new String(Files.readAllBytes(stale), StandardCharsets.UTF_8);
+                    String diskSha = KnowledgeWikiMarkdownCodec.sha256Hex(diskRaw);
+                    if (oldEntry == null || isBlank(oldEntry.sha256) || oldEntry.sha256.equalsIgnoreCase(diskSha)) {
+                        Files.deleteIfExists(stale);
+                    }
+                } catch (IOException ignored) {
+                }
             }
         }
 
         KnowledgeWikiStore.writeAtomicUtf8(
                 mirrorDir.resolve(KnowledgeWikiStore.INDEX_FILE_NAME),
                 indexMarkdown == null ? "" : indexMarkdown);
+        saveMirrorManifest(mirrorDir, nextManifest);
         return pushed;
+    }
+
+    private static String resolveTargetMirrorFileName(String slug,
+                                                      Map<String, String> preferredFileBySlug,
+                                                      Map<String, String> prevFileBySlug) {
+        String candidate = preferredFileBySlug == null ? null : preferredFileBySlug.get(slug);
+        if (isSafeMirrorFileName(candidate)) {
+            return candidate;
+        }
+        candidate = prevFileBySlug == null ? null : prevFileBySlug.get(slug);
+        if (isSafeMirrorFileName(candidate)) {
+            return candidate;
+        }
+        return slug + ".md";
+    }
+
+    private static boolean isSafeMirrorFileName(String fileName) {
+        if (isBlank(fileName)) {
+            return false;
+        }
+        String trimmed = fileName.trim();
+        if (!trimmed.toLowerCase(Locale.ROOT).endsWith(".md") || trimmed.startsWith(".")) {
+            return false;
+        }
+        return !trimmed.contains("/") && !trimmed.contains("\\") && !trimmed.contains("..")
+                && !KnowledgeWikiStore.INDEX_FILE_NAME.equalsIgnoreCase(trimmed);
+    }
+
+    private static MirrorFileManifest loadMirrorManifest(Path mirrorDir) {
+        Path file = mirrorDir.resolve(MIRROR_MANIFEST_FILE);
+        if (!Files.isRegularFile(file)) {
+            return new MirrorFileManifest();
+        }
+        try {
+            String raw = new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
+            if (raw.trim().isEmpty()) {
+                return new MirrorFileManifest();
+            }
+            MirrorFileManifest loaded = JsonCodec.fromJson(raw, MirrorFileManifest.class);
+            if (loaded != null) {
+                if (loaded.managedFiles == null) {
+                    loaded.managedFiles = new LinkedHashMap<String, MirrorFileEntry>();
+                }
+                return loaded;
+            }
+        } catch (IOException | RuntimeException ignored) {
+        }
+        return new MirrorFileManifest();
+    }
+
+    private static void saveMirrorManifest(Path mirrorDir, MirrorFileManifest manifest) throws IOException {
+        KnowledgeWikiStore.writeAtomicUtf8(mirrorDir.resolve(MIRROR_MANIFEST_FILE), CliJson.toPrettyJson(manifest));
     }
 
     private static List<Path> collectMirrorMarkdownFiles(Path mirrorDir) {
@@ -349,11 +478,44 @@ public final class ObsidianWikiMirrorService {
         public final Map<String, WikiPage> pages;
         public final List<String> pulledHumanEdits;
         public final boolean hasChanges;
+        final Map<String, String> preferredFileBySlug;
 
         public PullOutcome(Map<String, WikiPage> pages, List<String> pulledHumanEdits, boolean hasChanges) {
+            this(pages, pulledHumanEdits, hasChanges, Collections.<String, String>emptyMap());
+        }
+
+        PullOutcome(Map<String, WikiPage> pages,
+                    List<String> pulledHumanEdits,
+                    boolean hasChanges,
+                    Map<String, String> preferredFileBySlug) {
             this.pages = pages;
             this.pulledHumanEdits = pulledHumanEdits;
             this.hasChanges = hasChanges;
+            this.preferredFileBySlug = preferredFileBySlug == null
+                    ? Collections.<String, String>emptyMap()
+                    : preferredFileBySlug;
+        }
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    static final class MirrorFileManifest {
+        public int schemaVersion = 1;
+        public Map<String, MirrorFileEntry> managedFiles = new LinkedHashMap<String, MirrorFileEntry>();
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    static final class MirrorFileEntry {
+        public String slug;
+        public String sha256;
+
+        MirrorFileEntry() {
+        }
+
+        MirrorFileEntry(String slug, String sha256) {
+            this.slug = slug;
+            this.sha256 = sha256;
         }
     }
 

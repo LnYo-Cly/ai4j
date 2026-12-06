@@ -89,6 +89,7 @@ public final class KnowledgeSessionBinder {
         this.knowledgeService = knowledgeService;
         this.mountsFile = knowledgeService.getStorage().getSessionMountsFile();
         loadFromDisk();
+        this.knowledgeService.registerSessionBinder(this);
     }
 
     public void setEventEmitter(BiConsumer<String, Map<String, Object>> eventEmitter) {
@@ -232,9 +233,136 @@ public final class KnowledgeSessionBinder {
                         knowledgeService, this.defaultEnabledSupplier != null));
                 return auto;
             }
+            if (pruneMissingFromConfigLocked(cfg)) {
+                saveToDiskLocked();
+            }
             KnowledgeDatasetModels.SessionMountConfig copy = cfg.copy();
             copy.sessionId = key;
             return copy;
+        }
+    }
+
+    public void resetSessionObservations(String sessionId) {
+        String key = normalizeSessionKey(sessionId);
+        wikiSessionSupport.resetSessionObservations(key);
+        if (!DEFAULT_SESSION_KEY.equals(key) && isBlank(sessionId)) {
+            wikiSessionSupport.resetSessionObservations(DEFAULT_SESSION_KEY);
+        }
+    }
+
+    public boolean removeSessionMount(String sessionId) {
+        String key = normalizeSessionKey(sessionId);
+        wikiSessionSupport.resetSessionObservations(key);
+        synchronized (lock) {
+            boolean removed = mounts.remove(key) != null;
+            if (removed) {
+                saveToDiskLocked();
+            }
+            return removed;
+        }
+    }
+
+    public void clearSessionState(String previousSessionId) {
+        if (!isBlank(previousSessionId)) {
+            wikiSessionSupport.resetSessionObservations(previousSessionId.trim());
+        }
+        wikiSessionSupport.resetSessionObservations(DEFAULT_SESSION_KEY);
+        synchronized (lock) {
+            boolean dirty = mounts.remove(DEFAULT_SESSION_KEY) != null;
+            if (pruneStaleMountsLocked()) {
+                dirty = true;
+            }
+            if (dirty) {
+                saveToDiskLocked();
+            }
+        }
+    }
+
+    public boolean pruneStaleDatasetMounts() {
+        synchronized (lock) {
+            if (pruneStaleMountsLocked()) {
+                saveToDiskLocked();
+                return true;
+            }
+            return false;
+        }
+    }
+
+    public boolean pruneDatasetFromAllMounts(String datasetId) {
+        if (isBlank(datasetId)) {
+            return false;
+        }
+        String cleanId = datasetId.trim();
+        wikiSessionSupport.removeDatasetObservations(cleanId);
+        synchronized (lock) {
+            boolean changed = false;
+            for (KnowledgeDatasetModels.SessionMountConfig cfg : mounts.values()) {
+                if (cfg != null && cfg.mountedDatasetIds != null && cfg.mountedDatasetIds.remove(cleanId)) {
+                    cfg.updatedAt = System.currentTimeMillis();
+                    changed = true;
+                }
+            }
+            if (changed) {
+                saveToDiskLocked();
+            }
+            return changed;
+        }
+    }
+
+    static void pruneDeletedDataset(List<KnowledgeSessionBinder> binders, Path mountsFile, String datasetId) {
+        if (isBlank(datasetId)) return;
+        String cleanId = datasetId.trim();
+        boolean handled = false;
+        if (binders != null) {
+            for (KnowledgeSessionBinder binder : binders) {
+                if (binder != null) {
+                    binder.pruneDatasetFromAllMounts(cleanId);
+                    handled = true;
+                }
+            }
+        }
+        if (!handled && mountsFile != null && Files.isRegularFile(mountsFile)) {
+            pruneDatasetFromMountsFile(mountsFile, cleanId);
+        }
+    }
+
+    private boolean pruneStaleMountsLocked() {
+        boolean changed = false;
+        for (KnowledgeDatasetModels.SessionMountConfig cfg : mounts.values()) {
+            if (pruneMissingFromConfigLocked(cfg)) changed = true;
+        }
+        return changed;
+    }
+
+    private boolean pruneMissingFromConfigLocked(KnowledgeDatasetModels.SessionMountConfig cfg) {
+        if (cfg == null || cfg.mountedDatasetIds == null || cfg.mountedDatasetIds.isEmpty()) return false;
+        boolean changed = false;
+        List<String> kept = new ArrayList<String>(cfg.mountedDatasetIds.size());
+        for (String id : cfg.mountedDatasetIds) {
+            if (isBlank(id) || knowledgeService.findDatasetRecord(id) == null) changed = true;
+            else kept.add(id.trim());
+        }
+        if (changed) {
+            cfg.mountedDatasetIds = kept;
+            cfg.updatedAt = System.currentTimeMillis();
+        }
+        return changed;
+    }
+
+    private static void pruneDatasetFromMountsFile(Path mountsFile, String cleanId) {
+        try {
+            String json = new String(Files.readAllBytes(mountsFile), StandardCharsets.UTF_8);
+            Map<String, KnowledgeDatasetModels.SessionMountConfig> loaded = json.trim().isEmpty() ? null : JsonCodec.fromJson(json, MOUNTS_TYPE);
+            if (loaded == null || loaded.isEmpty()) return;
+            boolean changed = false;
+            for (KnowledgeDatasetModels.SessionMountConfig cfg : loaded.values()) {
+                if (cfg != null && cfg.mountedDatasetIds != null && cfg.mountedDatasetIds.remove(cleanId)) {
+                    cfg.updatedAt = System.currentTimeMillis();
+                    changed = true;
+                }
+            }
+            if (changed) Files.write(mountsFile, CliJson.toPrettyJsonBytes(loaded));
+        } catch (IOException | RuntimeException ignored) {
         }
     }
 

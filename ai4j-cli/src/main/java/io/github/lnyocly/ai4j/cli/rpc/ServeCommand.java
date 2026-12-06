@@ -224,6 +224,7 @@ public class ServeCommand {
         writeLine(err, "");
         writeLine(err, "Endpoints:");
         writeLine(err, "  GET  /health             Liveness check");
+        writeLine(err, "  GET  /doctor             Environment & Knowledge Base diagnostics JSON");
         writeLine(err, "  GET  /workspaces         List active workspaces hosted in this JVM");
         writeLine(err, "  GET  /config             Read current model provider config & presets");
         writeLine(err, "  POST /config/provider    Save & hot-reload model provider");
@@ -234,6 +235,8 @@ public class ServeCommand {
         writeLine(err, "  POST /session/approve    Approve or reject pending tool call");
         writeLine(err, "  GET  /event              SSE event stream (pass ?workspace=...&token=...)");
         writeLine(err, "  POST /rpc                Unified RPC dispatch ({ method, params })");
+        writeLine(err, "  *    /knowledge/*        Knowledge Base V1/V2/V3 REST + SSE routes (also /api/knowledge/*):");
+        writeLine(err, "                           datasets, documents, notes, search, sync, reindex, auto-tune, distill, wiki, models, mcp");
         writeLine(err, "  POST /shutdown           Stop the daemon cleanly");
     }
 

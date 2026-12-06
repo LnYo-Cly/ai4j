@@ -81,12 +81,27 @@ final class KnowledgeSyncCoordinator {
                                          String embModel,
                                          DocumentDeleter deleter,
                                          Consumer<KnowledgeDatasetModels.ProgressEvent> progressSink) throws Exception {
+        return syncLinkedFolder(rec, folderScanner, emb, embModel, deleter, progressSink, null);
+    }
+
+    Map<String, Object> syncLinkedFolder(KnowledgeDatasetModels.DatasetRecord rec,
+                                         LinkedFolderScanner folderScanner,
+                                         IEmbeddingService emb,
+                                         String embModel,
+                                         DocumentDeleter deleter,
+                                         Consumer<KnowledgeDatasetModels.ProgressEvent> progressSink,
+                                         AtomicBoolean cancelled) throws Exception {
         if (rec.scope == KnowledgeDatasetModels.DatasetScope.REMOTE || isBlank(rec.linkedFolderPath)) {
             throw new IllegalArgumentException("Dataset does not have a local linked folder: " + rec.id);
         }
         Path root = Paths.get(rec.linkedFolderPath);
         emit(progressSink, KnowledgeDatasetModels.ProgressEvent.of(
                 rec.id, "sync", "scanning", 0, 1, rec.linkedFolderPath, "Scanning linked folder for changes"));
+        if (cancelled != null && cancelled.get()) {
+            emit(progressSink, KnowledgeDatasetModels.ProgressEvent.of(
+                    rec.id, "sync", "cancelled", 0, 1, null, "Linked folder sync cancelled"));
+            throw new IllegalStateException("Linked folder sync cancelled");
+        }
         Map<String, KnowledgeDatasetModels.FileFingerprint> manifestSnapshot = snapshotFileManifest(rec);
         LinkedFolderScanner.ScanDiff diff = folderScanner.scanDiff(root, storage.getWorkspacePath(), manifestSnapshot);
 
@@ -99,6 +114,9 @@ final class KnowledgeSyncCoordinator {
         IncrementalIngestPlan ingestPlan = resolveIncrementalIngestPlan(stores, rec, emb, embModel);
 
         for (String delRel : diff.deleted) {
+            if (cancelled != null && cancelled.get()) {
+                persistPartialSyncAndThrowCancelled(rec, done, totalWork, progressSink);
+            }
             KnowledgeDatasetModels.FileFingerprint old = manifestSnapshot.get(delRel);
             if (old != null && !isBlank(old.documentId)) {
                 deleter.delete(rec.id, old.documentId);
@@ -119,6 +137,9 @@ final class KnowledgeSyncCoordinator {
         toIndex.addAll(diff.modified);
 
         for (LinkedFolderScanner.ScannedFile sf : toIndex) {
+            if (cancelled != null && cancelled.get()) {
+                persistPartialSyncAndThrowCancelled(rec, done, totalWork, progressSink);
+            }
             try {
                 String docId = documentIdForRelativePath(sf.relativePath);
                 Path fileNameObj = sf.absolutePath.getFileName();
@@ -324,6 +345,21 @@ final class KnowledgeSyncCoordinator {
 
     private static void emit(Consumer<KnowledgeDatasetModels.ProgressEvent> sink, KnowledgeDatasetModels.ProgressEvent ev) {
         if (sink != null && ev != null) sink.accept(ev);
+    }
+
+    private void persistPartialSyncAndThrowCancelled(KnowledgeDatasetModels.DatasetRecord rec,
+                                                     int done,
+                                                     int totalWork,
+                                                     Consumer<KnowledgeDatasetModels.ProgressEvent> progressSink) {
+        synchronized (registry.lock()) {
+            rec.updatedAt = System.currentTimeMillis();
+            registry.saveLocked(rec.scope);
+            registry.invalidateDirtyCache(rec.id);
+        }
+        emit(progressSink, KnowledgeDatasetModels.ProgressEvent.of(
+                rec.id, "sync", "cancelled", done, Math.max(1, totalWork), null,
+                "Linked folder sync cancelled after " + done + "/" + Math.max(1, totalWork)));
+        throw new IllegalStateException("Linked folder sync cancelled");
     }
 
     void startAutoSyncSchedulerIfNeeded(final KnowledgeBaseService service, final AtomicBoolean closed) {

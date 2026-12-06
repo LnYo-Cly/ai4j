@@ -28,6 +28,9 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
@@ -45,6 +48,9 @@ public final class KnowledgeWikiService {
     private final ObsidianWikiMirrorService mirrorService;
     private final KnowledgeWikiCompiler compiler;
     private final ConcurrentHashMap<String, AtomicBoolean> activeCancels = new ConcurrentHashMap<String, AtomicBoolean>();
+    private final Set<String> pendingAutoCompiles = Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
+    private final AtomicBoolean closed = new AtomicBoolean(false);
+    private volatile ExecutorService autoCompileExecutor;
 
     public KnowledgeWikiService(final KnowledgeBaseService knowledgeService) {
         if (knowledgeService == null) {
@@ -103,14 +109,42 @@ public final class KnowledgeWikiService {
         }
         try {
             refreshStructuralWikiIfEligible(rec);
-            if (fromLinkedFolderSync && rec.autoCompileWikiOnSync && !rec.readOnly) {
-                KnowledgeModelClientAdapter.ResolvedLlm llm = knowledgeService.resolveLiveLlm();
+            if (fromLinkedFolderSync && rec.autoCompileWikiOnSync && !rec.readOnly && !closed.get()) {
+                KnowledgeModelClientAdapter.ResolvedLlm llm = resolveWikiCompilerLlm();
                 if (llm != null && llm.isAvailable()) {
-                    compile(rec.id, true, null, null, null);
+                    scheduleAsyncAutoCompile(rec.id);
                 }
             }
         } catch (Exception ignored) {
         }
+    }
+
+    private void scheduleAsyncAutoCompile(final String datasetId) {
+        if (closed.get() || isBlank(datasetId) || !pendingAutoCompiles.add(datasetId)) return;
+        ExecutorService exec = ensureAutoCompileExecutor();
+        if (exec == null || exec.isShutdown()) { pendingAutoCompiles.remove(datasetId); return; }
+        try {
+            exec.submit(new Runnable() {
+                @Override public void run() {
+                    try { if (!closed.get()) compile(datasetId, true, null, null, null); } catch (Exception ignored) { } finally { pendingAutoCompiles.remove(datasetId); }
+                }
+            });
+        } catch (RuntimeException ignored) { pendingAutoCompiles.remove(datasetId); }
+    }
+
+    private synchronized ExecutorService ensureAutoCompileExecutor() {
+        if (closed.get()) return null;
+        if (autoCompileExecutor == null) {
+            autoCompileExecutor = Executors.newSingleThreadExecutor(new ThreadFactory() {
+                @Override public Thread newThread(Runnable r) { Thread t = new Thread(r, "ai4j-kb-wiki-autocompile"); t.setDaemon(true); return t; }
+            });
+        }
+        return autoCompileExecutor;
+    }
+
+    public synchronized void shutdown() {
+        closed.set(true);
+        if (autoCompileExecutor != null) autoCompileExecutor.shutdownNow();
     }
 
     public Map<String, Object> getIndex(String datasetId) throws IOException {
@@ -564,6 +598,7 @@ public final class KnowledgeWikiService {
                     if (existing != null || !existingPages.isEmpty()) {
                         store.deleteDatasetArtifacts(rec.scope, rec.id);
                     }
+                    if (mirrorAvailable) pushMirrorQuietly(rec.id, rec.wikiMirrorDir, Collections.<String, WikiPage>emptyMap(), "");
                 } else if (pulledMirrorChanges || humanPages.size() != existingPages.size()) {
                     int nextRev = Math.max(1, (existing == null ? 0 : existing.getWikiRevision()) + 1);
                     WikiManifest nextManifest = KnowledgeWikiViewSupport.rebuildManifest(
@@ -611,17 +646,9 @@ public final class KnowledgeWikiService {
         }
     }
 
-    private void pushMirrorQuietly(String datasetId,
-                                   String mirrorDir,
-                                   Map<String, WikiPage> pages,
-                                   String indexMarkdown) {
-        if (isBlank(mirrorDir)) {
-            return;
-        }
-        try {
-            mirrorService.pushOnly(datasetId, mirrorDir, pages, indexMarkdown);
-        } catch (Exception ignored) {
-        }
+    private boolean pushMirrorQuietly(String datasetId, String mirrorDir, Map<String, WikiPage> pages, String indexMarkdown) {
+        if (isBlank(mirrorDir)) return false;
+        try { mirrorService.pushOnly(datasetId, mirrorDir, pages, indexMarkdown); return true; } catch (IOException | RuntimeException ex) { return false; }
     }
 
     private static WikiPage buildUpdatedPage(String slug, WikiPage current, Map<String, Object> payload) {
@@ -722,64 +749,30 @@ public final class KnowledgeWikiService {
     }
 
     private boolean isEmbeddingReady(KnowledgeDatasetModels.DatasetRecord rec) {
-        try {
-            return knowledgeService.resolveEmbeddingService() != null
-                    && knowledgeService.getStorage().storesFor(rec.scope).vectorStore.size(rec.id) > 0;
-        } catch (Exception ignored) {
-            return false;
-        }
+        try { return knowledgeService.resolveEmbeddingService() != null && knowledgeService.getStorage().storesFor(rec.scope).vectorStore.size(rec.id) > 0; } catch (Exception ignored) { return false; }
     }
-
     private KnowledgeDatasetModels.DatasetRecord requireLocalDataset(String datasetId) {
         KnowledgeDatasetModels.DatasetRecord rec = knowledgeService.getRegistry().require(datasetId);
-        if (rec.scope == KnowledgeDatasetModels.DatasetScope.REMOTE) {
-            throw new IllegalArgumentException("Knowledge Wiki is only available for local/workspace datasets: " + rec.id);
-        }
+        if (rec.scope == KnowledgeDatasetModels.DatasetScope.REMOTE) throw new IllegalArgumentException("Knowledge Wiki is only available for local/workspace datasets: " + rec.id);
         return rec;
     }
-
     private KnowledgeDatasetModels.DatasetRecord requireWritableLocalDataset(String datasetId) {
         KnowledgeDatasetModels.DatasetRecord rec = requireLocalDataset(datasetId);
-        if (rec.readOnly) {
-            throw new IllegalStateException("Dataset is read-only: " + rec.id);
-        }
+        if (rec.readOnly) throw new IllegalStateException("Dataset is read-only: " + rec.id);
         return rec;
     }
 
-    private static String cancelKey(String datasetId, String runId) {
-        return datasetId + "::" + runId;
-    }
-
+    private static String cancelKey(String datasetId, String runId) { return datasetId + "::" + runId; }
     private static String stringField(Map<String, Object> map, String... keys) {
-        if (map == null) {
-            return null;
-        }
-        for (String k : keys) {
-            Object v = map.get(k);
-            if (v != null && !isBlank(String.valueOf(v))) {
-                return String.valueOf(v);
-            }
-        }
+        if (map == null) return null;
+        for (String k : keys) { Object v = map.get(k); if (v != null && !isBlank(String.valueOf(v))) return String.valueOf(v); }
         return null;
     }
-
-    private static String strOrEmpty(Object v) {
-        return v == null ? "" : String.valueOf(v);
-    }
-
-    private static String trimToNull(String v) {
-        return isBlank(v) ? null : v.trim();
-    }
-
-    private static boolean isBlank(String v) {
-        return v == null || v.trim().isEmpty();
-    }
-
+    private static String strOrEmpty(Object v) { return v == null ? "" : String.valueOf(v); }
+    private static String trimToNull(String v) { return isBlank(v) ? null : v.trim(); }
+    private static boolean isBlank(String v) { return v == null || v.trim().isEmpty(); }
     public static final class WikiViewSummary {
-        public long totalChars;
-        public boolean hasWiki;
-        public int wikiRevision;
-        public int wikiPageCount;
+        public long totalChars; public boolean hasWiki; public int wikiRevision; public int wikiPageCount;
         public String recommendedStrategy = WikiStrategy.HYBRID_OR_BM25.name();
         public List<String> starterQuestions = Collections.emptyList();
     }
