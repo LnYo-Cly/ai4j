@@ -14,6 +14,7 @@ import {
   resolvePointer,
   resolveSurfaceEffectiveRootId,
 } from "../lib/a2uiStore.js"
+import { isComponentVisible } from "../lib/a2uiWave2.js"
 import type { ResolvedTheme } from "../theme/themes.js"
 import { renderSliderBar } from "./TuiA2uiSurface.js"
 
@@ -36,7 +37,7 @@ function collectDockRows(surface: A2uiSurfaceState, duplicateTitleId: string | n
     if (!id || depth > 14 || visited.has(id) || id === duplicateTitleId) return
     visited.add(id)
     const comp = surface.components[id]
-    if (!comp) return
+    if (!comp || !isComponentVisible(comp, surface.dataModel)) return
     if (comp.component === "Card" || comp.component === "Column") {
       const kids = typeof comp.child === "string" ? [comp.child] : (comp.children ?? [])
       for (const cid of kids) walk(cid, depth + 1)
@@ -44,7 +45,7 @@ function collectDockRows(surface: A2uiSurfaceState, duplicateTitleId: string | n
     }
     if (comp.component === "Row") {
       const kids = (typeof comp.child === "string" ? [comp.child] : (comp.children ?? [])).filter(
-        (cid) => Boolean(surface.components[cid]) && cid !== duplicateTitleId,
+        (cid) => isComponentVisible(surface.components[cid], surface.dataModel) && cid !== duplicateTitleId,
       )
       if (kids.length > 0) {
         rows.push({ key: `row:${comp.id}:${kids.join(",")}`, kind: "row", ids: kids })
@@ -104,7 +105,24 @@ export function InlineA2uiDock(props: InlineA2uiDockProps) {
     return ids[clamped]
   }
 
+  const triggerFieldValidate = (comp: A2uiComponent | undefined) => {
+    if (!comp || !comp.validateCall) return
+    const call = resolveCallDirective(comp.validateCall, props.surface.dataModel)
+    if (!call) return
+    const ptr = resolveFieldPath(comp)
+    const val = resolveFieldValue(comp)
+    props.onDispatchCall(props.surface.surfaceId, comp.id, {
+      ...call,
+      args: { ...(call.args || {}), ...(ptr ? { path: ptr } : {}), value: val },
+    })
+  }
+
   const moveFocus = (delta: number) => {
+    const curId = focusedId()
+    const curComp = curId ? props.surface.components[curId] : undefined
+    if (curComp && (curComp.component === "TextField" || curComp.component === "DateTimeInput")) {
+      triggerFieldValidate(curComp)
+    }
     const len = controlIds().length
     if (len <= 0) return
     setFocusIdx((cur) => (cur + delta + len) % len)
@@ -178,6 +196,7 @@ export function InlineA2uiDock(props: InlineA2uiDockProps) {
         if (focusIdx() < ids.length - 1) {
           moveFocus(1)
         } else {
+          triggerFieldValidate(comp)
           triggerPrimaryButton()
         }
       }

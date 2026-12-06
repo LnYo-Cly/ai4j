@@ -10,6 +10,7 @@ import {
   type A2uiSurfaceEventMeta,
   type A2uiSurfaceState,
 } from "../client/a2uiTypes.js"
+import { isComponentVisible } from "./a2uiWave2.js"
 
 const VALID_INBOUND_VERSIONS = new Set(["1.0", "v1.0"])
 
@@ -402,6 +403,7 @@ export function setSurfaceValidationErrors(
 export function validateSurfaceChecks(surface: A2uiSurfaceState): Record<string, string> {
   const errors: Record<string, string> = {}
   for (const comp of Object.values(surface.components)) {
+    if (!isComponentVisible(comp, surface.dataModel)) continue
     const checks: A2uiCheckRule[] = Array.isArray(comp["@checks"]) ? comp["@checks"] : []
     for (const check of checks) {
       const targetPath =

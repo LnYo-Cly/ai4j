@@ -11,6 +11,9 @@ import type {
 import type { Ai4jBackendClient } from "../client/types.js"
 import type { ChatTurn } from "../data/demoSession.js"
 import type { ToastLevel } from "../components/ToastOverlay.js"
+import { copyTextToClipboard, type CopyClipboardResult } from "../utils/clipboard.js"
+import { createInitialFocusState, type A2uiFocusState } from "./a2uiFocusState.js"
+import { serializeA2uiSurfaceToMarkdown } from "./a2uiMarkdown.js"
 import {
   abortStreamingA2uiSurface,
   applyA2uiEnvelope,
@@ -19,7 +22,9 @@ import {
   collectActiveActionButtons,
   createEmptyA2uiStore,
   insertInlineA2uiSegment,
+  isPathDirective,
   isRpcCallDescriptor,
+  normalizePointer,
   removeInlineA2uiSegment,
   setSurfaceLifecycleState,
   setSurfaceValidationErrors,
@@ -31,6 +36,7 @@ import {
 export interface CreateTuiA2uiControllerOptions {
   client?: Ai4jBackendClient
   a2uiClient?: A2uiApiClient
+  onCopyClipboard?: (text: string) => Promise<CopyClipboardResult>
   setTurns: Setter<ChatTurn[]>
   flushPendingDeltas: () => void
   ensureAssistantTurn: (turnId: string) => void
@@ -42,6 +48,7 @@ export interface CreateTuiA2uiControllerOptions {
 export function createTuiA2uiController(opts: CreateTuiA2uiControllerOptions) {
   const [store, setStore] = createSignal<A2uiStoreState>(createEmptyA2uiStore())
   const [busyAction, setBusyAction] = createSignal<string | null>(null)
+  const [focusState, setFocusState] = createSignal<A2uiFocusState | null>(null)
   let hydrationEpoch = 0
 
   const resolveApiClient = (): A2uiApiClient | undefined =>
@@ -190,6 +197,7 @@ export function createTuiA2uiController(opts: CreateTuiA2uiControllerOptions) {
     hydrationEpoch += 1
     setStore(createEmptyA2uiStore())
     setBusyAction(null)
+    setFocusState(null)
   }
 
   const updatePath = (surfaceId: string, pointer: string, value: unknown) => {
@@ -285,6 +293,37 @@ export function createTuiA2uiController(opts: CreateTuiA2uiControllerOptions) {
           return next
         })
       }
+      if (resp.result && typeof resp.result === "object" && !Array.isArray(resp.result)) {
+        const rec = resp.result as Record<string, unknown>
+        if (typeof rec.valid === "boolean") {
+          const comp = sourceComponentId ? surface.components[sourceComponentId] : undefined
+          const rawPtr =
+            typeof args?.path === "string" && args.path.trim()
+              ? args.path
+              : comp && isPathDirective(comp.value)
+                ? comp.value["@path"]
+                : undefined
+          if (rawPtr) {
+            const normPtr = normalizePointer(rawPtr)
+            setStore((prev) => {
+              const cur = prev.surfaces[surfaceId]
+              if (!cur) return prev
+              const nextErrors = { ...cur.validationErrors }
+              if (rec.valid === false) {
+                const errs = Array.isArray(rec.errors) ? rec.errors.map(String).filter(Boolean) : []
+                const msg =
+                  errs[0] ||
+                  (typeof rec.message === "string" && rec.message.trim()) ||
+                  "Validation failed"
+                nextErrors[normPtr] = msg
+              } else {
+                delete nextErrors[normPtr]
+              }
+              return setSurfaceValidationErrors(prev, surfaceId, nextErrors)
+            })
+          }
+        }
+      }
       if (!resp.ok && resp.errorMessage) {
         opts.showToast(resp.errorMessage, "error")
       }
@@ -320,14 +359,62 @@ export function createTuiA2uiController(opts: CreateTuiA2uiControllerOptions) {
     () => store().surfaces,
   )
 
-  const latestActiveInlineSurface = (): A2uiSurfaceState | null => {
+  const focusedSurface: Accessor<A2uiSurfaceState | null> = createMemo(() => {
+    const fs = focusState()
+    if (!fs) return null
+    const surf = store().surfaces[fs.surfaceId]
+    return surf && surf.state !== "streaming" ? surf : null
+  })
+
+  const latestInlineSurface = (requireActionButtons: boolean): A2uiSurfaceState | null => {
     const s = store()
     for (let i = s.order.length - 1; i >= 0; i--) {
       const surf = s.surfaces[s.order[i]]
-      if (!surf || surf.blocking || surf.state !== "active") continue
-      if (collectActiveActionButtons(surf).length > 0) return surf
+      if (!surf || surf.blocking || surf.state === "streaming") continue
+      if (requireActionButtons) {
+        if (surf.state === "active" && collectActiveActionButtons(surf).length > 0) return surf
+      } else {
+        return surf
+      }
     }
     return null
+  }
+
+  const enterFocus = (surfaceId?: string) => {
+    const s = store()
+    const explicit = surfaceId ? s.surfaces[surfaceId] : undefined
+    const target = explicit && explicit.state !== "streaming" ? explicit : latestInlineSurface(false)
+    if (!target) {
+      opts.showToast("No inline A2UI surface available to focus", "info")
+      return
+    }
+    setFocusState(createInitialFocusState(target))
+    opts.setLastNotice(`Focused A2UI: ${target.title || target.surfaceId}`)
+  }
+
+  const exitFocus = () => {
+    if (focusState() !== null) setFocusState(null)
+  }
+
+  const copyLatestSurfaceMarkdown = async () => {
+    const target = focusedSurface() ?? latestInlineSurface(false) ?? activeBlockingSurface()
+    if (!target) {
+      opts.showToast("No A2UI surface available to copy", "info")
+      return
+    }
+    const md = serializeA2uiSurfaceToMarkdown(target)
+    if (!md) {
+      opts.showToast("A2UI surface has no exportable content", "info")
+      return
+    }
+    const copyFn = opts.onCopyClipboard ?? copyTextToClipboard
+    const res = await copyFn(md)
+    if (res.ok) {
+      opts.showToast(`Copied A2UI Markdown (${res.chars} chars)`, "success")
+      opts.setLastNotice(`Copied A2UI Markdown (${res.chars} chars)`)
+    } else {
+      opts.showToast(res.error || "Failed to copy A2UI Markdown", "warning")
+    }
   }
 
   const unplacedSurfacesForTurn = (
@@ -356,7 +443,16 @@ export function createTuiA2uiController(opts: CreateTuiA2uiControllerOptions) {
     const trimmed = rawInput.trim()
     if (!/^\/a2ui(?:\s|$)/i.test(trimmed)) return false
     const arg = trimmed.replace(/^\/a2ui\s*/i, "").trim()
-    const target = latestActiveInlineSurface()
+    const lowerArg = arg.toLowerCase()
+    if (lowerArg === "focus" || lowerArg.startsWith("focus ")) {
+      enterFocus(arg.slice(5).trim() || undefined)
+      return true
+    }
+    if (lowerArg === "copy") {
+      void copyLatestSurfaceMarkdown()
+      return true
+    }
+    const target = latestInlineSurface(true)
     if (!target) {
       opts.showToast("No active inline A2UI actions available", "info")
       return true
@@ -374,8 +470,8 @@ export function createTuiA2uiController(opts: CreateTuiA2uiControllerOptions) {
         ? buttons[idx - 1]
         : buttons.find(
             (b) =>
-              b.call.name.toLowerCase() === arg.toLowerCase() ||
-              b.label.toLowerCase().includes(arg.toLowerCase()),
+              b.call.name.toLowerCase() === lowerArg ||
+              b.label.toLowerCase().includes(lowerArg),
           )
     if (!matched) {
       opts.showToast(`Unknown A2UI action "${arg}" (1..${buttons.length})`, "warning")
@@ -388,6 +484,12 @@ export function createTuiA2uiController(opts: CreateTuiA2uiControllerOptions) {
   return {
     store,
     busyAction,
+    focusState,
+    setFocusState,
+    focusedSurface,
+    enterFocus,
+    exitFocus,
+    copyLatestSurfaceMarkdown,
     activeBlockingSurface,
     surfacesById,
     unplacedSurfacesForTurn,

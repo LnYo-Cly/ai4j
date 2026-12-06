@@ -2,7 +2,7 @@ import { existsSync, writeFileSync } from "node:fs"
 import { basename, join } from "node:path"
 import type { KeyEvent, SelectOption } from "@opentui/core"
 import { useKeyboard, useRenderer, useTerminalDimensions } from "@opentui/solid"
-import { Show, createMemo, createSignal, onCleanup, onMount } from "solid-js"
+import { Show, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js"
 import type {
   ActiveModelMeta, AgentMode, Ai4jBackendClient, BackendEvent, ContextBreakdown,
   HarnessOverviewPayload, InitializeResult, MarketplaceCatalogItem, McpGatewaySnapshot,
@@ -14,6 +14,7 @@ import type {
 import { Composer, SLASH_COMMANDS, type SlashCommandDef } from "./components/Composer.js"
 import { DynamicExtensionSlot } from "./components/DynamicExtensionSlot.js"
 import { InlineA2uiDock } from "./components/InlineA2uiDock.js"
+import { TuiA2uiFocusDock } from "./components/TuiA2uiFocusDock.js"
 import { InlineApprovalDock } from "./components/InlineApprovalDock.js"
 import { InlineQuestionDock } from "./components/InlineQuestionDock.js"
 import { MessageStream, type RecentSessionSummary } from "./components/MessageStream.js"
@@ -229,9 +230,10 @@ export function App(props: AppProps = {}) {
     setTurns, showToast, setLastNotice,
   })
   const a2uiCtrl = createTuiA2uiController({
-    client: props.client, a2uiClient: props.a2uiClient, setTurns, showToast, setLastNotice,
+    client: props.client, a2uiClient: props.a2uiClient, onCopyClipboard: props.onCopyClipboard, setTurns, showToast, setLastNotice,
     flushPendingDeltas: () => flushPendingDeltas(), ensureAssistantTurn: (tid) => ensureAssistantTurn(tid), onFollowupMessage: (msg) => handleSubmit(msg),
   })
+  createEffect(() => { if (activeApproval() !== null || activeQuestion() !== null || a2uiCtrl.activeBlockingSurface() !== null) a2uiCtrl.exitFocus() })
   const theme = appearanceCtrl.theme
   const syntaxStyle = createMemo(() => buildSyntaxStyle(theme(), renderer))
   const showSidebar = createMemo(() => sidebarPref() && dims().width >= 106)
@@ -242,7 +244,7 @@ export function App(props: AppProps = {}) {
     paletteOpen() || shortcutsModalOpen() || modelModalOpen() || sessionModalOpen() || pluginModalOpen() ||
     trajectoryModalOpen() || harnessModalOpen() || kbCtrl.anyModalOpen() || centerDualPaneOpen() ||
     jobsSettingsModalOpen() || providerModalOpen() || rewindModalOpen() ||
-    activeApproval() !== null || activeQuestion() !== null || a2uiCtrl.activeBlockingSurface() !== null
+    activeApproval() !== null || activeQuestion() !== null || a2uiCtrl.activeBlockingSurface() !== null || a2uiCtrl.focusedSurface() !== null
 
   const openRewindModal = (intent: RewindForkIntent = "rewind") => {
     setRewindModalIntent(intent)
@@ -1825,7 +1827,7 @@ export function App(props: AppProps = {}) {
       rewindModalOpen() ||
       activeApproval() !== null ||
       activeQuestion() !== null ||
-      a2uiCtrl.activeBlockingSurface() !== null
+      a2uiCtrl.activeBlockingSurface() !== null || (a2uiCtrl.focusedSurface() !== null && !key.ctrl)
     ) {
       lastEmptyEscAt = 0
       return
@@ -1959,7 +1961,7 @@ export function App(props: AppProps = {}) {
           recentSessions={recentSessions()}
           sidebarOpen={showSidebar()}
           a2uiSurfacesById={a2uiCtrl.surfacesById()}
-          a2uiUnplacedForTurn={a2uiCtrl.unplacedSurfacesForTurn}
+          a2uiUnplacedForTurn={a2uiCtrl.unplacedSurfacesForTurn} a2uiFocusState={a2uiCtrl.focusState()}
         />
 
         <TodoDockBar theme={theme()} todos={todos()} teamBoard={teamBoard()} sidebarOpen={showSidebar()} expanded={todoDockOpen()} />
@@ -1971,41 +1973,23 @@ export function App(props: AppProps = {}) {
             <Show
               when={activeQuestion()}
               fallback={
-                <Show
-                  when={Boolean(a2uiCtrl.activeBlockingSurface())}
-                  fallback={
+                <Show when={Boolean(a2uiCtrl.activeBlockingSurface())} fallback={
+                  <Show when={a2uiCtrl.focusedSurface()} fallback={
                     <Composer
-                      theme={theme()}
-                      mode={mode()}
-                      planMode={planMode()}
-                      model={modelName()}
-                      provider={providerName()}
-                      reasoningEffort={reasoningEffort()}
-                      focused={!anyModalOpen()}
-                      busy={busy()}
-                      commands={mergedSlashCommands()}
-                      knowledgeDatasets={kbCtrl.datasets()}
-                      mountedKnowledgeIds={kbCtrl.mount().mountedDatasetIds}
-                      knowledgeProgress={kbCtrl.progress()}
-                      onSelectKnowledgeDataset={(ds) => {
-                        void kbCtrl.mountDataset(ds).catch((err) => {
-                          showToast(`Failed to mount KB "${ds.name}": ${err instanceof Error ? err.message : String(err)}`, "error", 4200)
-                        })
-                      }}
+                      theme={theme()} mode={mode()} planMode={planMode()} model={modelName()} provider={providerName()}
+                      reasoningEffort={reasoningEffort()} focused={!anyModalOpen()} busy={busy()} commands={mergedSlashCommands()}
+                      knowledgeDatasets={kbCtrl.datasets()} mountedKnowledgeIds={kbCtrl.mount().mountedDatasetIds} knowledgeProgress={kbCtrl.progress()}
+                      onSelectKnowledgeDataset={(ds) => { void kbCtrl.mountDataset(ds).catch((err) => { showToast(`Failed to mount KB "${ds.name}": ${err instanceof Error ? err.message : String(err)}`, "error", 4200) }) }}
                       onSearchFiles={props.client ? (q) => props.client!.searchFiles(q, 16) : undefined}
-                      onPopupOpenChange={setComposerPopupOpen}
-                      onDraftChange={setComposerDraft}
+                      onPopupOpenChange={setComposerPopupOpen} onDraftChange={setComposerDraft}
                       onPasteFolded={(label) => showToast(label, "info")}
-                      onRegisterInsert={(fn) => {
-                        insertIntoComposer = fn
-                      }}
-                      onRegisterSetText={(fn) => {
-                        setComposerText = fn
-                      }}
+                      onRegisterInsert={(fn) => { insertIntoComposer = fn }} onRegisterSetText={(fn) => { setComposerText = fn }}
                       onSubmit={handleSubmit}
                     />
-                  }
-                >
+                  }>
+                    {(surf) => <TuiA2uiFocusDock theme={theme()} surface={surf()} focusState={a2uiCtrl.focusState()!} onChangeFocus={a2uiCtrl.setFocusState} onExitFocus={a2uiCtrl.exitFocus} onUpdatePath={a2uiCtrl.updatePath} onDispatchCall={a2uiCtrl.dispatchCall} onNotify={showToast} />}
+                  </Show>
+                }>
                   <InlineA2uiDock
                     theme={theme()}
                     surface={a2uiCtrl.activeBlockingSurface()!}
