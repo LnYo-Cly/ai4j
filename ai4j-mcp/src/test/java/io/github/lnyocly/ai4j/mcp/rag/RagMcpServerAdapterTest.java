@@ -518,8 +518,64 @@ public class RagMcpServerAdapterTest {
         Assert.assertEquals(Arrays.asList("analyst", "viewer"), extracted.getRoles());
 
         BearerTokenAuthProvider authProvider = new BearerTokenAuthProvider("secret-rag-token");
+        // Default secure mode: authProvider enabled without trustIdentityHeaders(true) MUST NOT trust spoofed headers!
+        RagMcpServer secureServer = RagMcpServer.builder(adapter)
+                .authProvider(authProvider)
+                .build();
+
+        Map<String, String> spoofedHeaders = new LinkedHashMap<String, String>();
+        spoofedHeaders.put("Authorization", "Bearer secret-rag-token");
+        spoofedHeaders.put("X-Tenant-Id", "spoofed-tenant");
+        spoofedHeaders.put("X-Roles", "superadmin");
+        spoofedHeaders.put("X-Principal", "attacker@evil.io");
+
+        String spoofedTabularReq = "{\"jsonrpc\":\"2.0\",\"id\":40,\"method\":\"tools/call\","
+                + "\"params\":{\"name\":\"tabular_query\",\"arguments\":{\"table_id\":\"sla_tbl\",\"query\":\"SELECT *\"}}}";
+        JsonNode spoofedResp = JsonCodec.readTree(secureServer.handleJsonRpc(spoofedTabularReq, spoofedHeaders));
+        Assert.assertFalse(spoofedResp.get("result").get("isError").asBoolean());
+        Assert.assertNotNull(tabularCtx.get());
+        Assert.assertEquals("authenticated", tabularCtx.get().getPrincipal());
+        Assert.assertNull("Raw X-Tenant-Id header must be ignored by default when authProvider is enabled",
+                tabularCtx.get().getTenantId());
+        Assert.assertTrue("Raw X-Roles header must be ignored by default when authProvider is enabled",
+                tabularCtx.get().getRoles().isEmpty());
+        Assert.assertNull("Spoofed X-Tenant-Id must be stripped from context headers",
+                tabularCtx.get().getHeader("X-Tenant-Id"));
+        Assert.assertNull("Spoofed X-Roles must be stripped from context headers",
+                tabularCtx.get().getHeader("X-Roles"));
+
+        // Authenticated principal/tenant/roles set by McpAuthProvider on exchange attributes ARE trusted
+        io.github.lnyocly.ai4j.mcp.server.McpAuthProvider principalAuth =
+                new io.github.lnyocly.ai4j.mcp.server.McpAuthProvider() {
+                    @Override
+                    public boolean authenticate(com.sun.net.httpserver.HttpExchange exchange) {
+                        String auth = exchange.getRequestHeaders().getFirst("Authorization");
+                        if (!"Bearer secret-rag-token".equals(auth)) {
+                            return false;
+                        }
+                        exchange.setAttribute(RagMcpServer.ATTR_AUTHENTICATED_PRINCIPAL, "alice@verified.io");
+                        exchange.setAttribute(RagMcpServer.ATTR_AUTHENTICATED_TENANT_ID, "tenant-verified");
+                        exchange.setAttribute(RagMcpServer.ATTR_AUTHENTICATED_ROLES, Arrays.asList("reader", "ops"));
+                        return true;
+                    }
+
+                    @Override
+                    public String describe() {
+                        return "Principal Bearer token";
+                    }
+                };
+        RagMcpServer attrServer = RagMcpServer.builder(adapter)
+                .authProvider(principalAuth)
+                .build();
+        attrServer.handleJsonRpc(spoofedTabularReq, spoofedHeaders);
+        Assert.assertEquals("alice@verified.io", tabularCtx.get().getPrincipal());
+        Assert.assertEquals("tenant-verified", tabularCtx.get().getTenantId());
+        Assert.assertEquals(Arrays.asList("reader", "ops"), tabularCtx.get().getRoles());
+
+        // Explicit opt-in trustIdentityHeaders(true) for trusted authenticating reverse-proxy deployments
         RagMcpServer server = RagMcpServer.builder(adapter)
                 .authProvider(authProvider)
+                .trustIdentityHeaders(true)
                 .build();
 
         Assert.assertFalse(server.isRunning());
@@ -592,6 +648,66 @@ public class RagMcpServerAdapterTest {
 
         server.stop().join();
         Assert.assertFalse(server.isRunning());
+    }
+
+    @Test
+    public void knowledgeGrepToolEnforcesServerAclAndReturnsDualChannelOutput() throws Exception {
+        CapturingRagService ragService = new CapturingRagService(RagResult.builder().context("ctx").build());
+        final List<io.github.lnyocly.ai4j.rag.RagGrepSupport.GrepDocument> docs = Arrays.asList(
+                io.github.lnyocly.ai4j.rag.RagGrepSupport.GrepDocument.builder()
+                        .datasetId("kb")
+                        .documentId("doc-a")
+                        .sourceName("alpha-errors.md")
+                        .content("Line 1\nERR_AUTH_401 invalid token\nLine 3\nERR_AUTH_401 expired\n")
+                        .metadata(Collections.<String, Object>singletonMap("tenant", "tenant-a"))
+                        .build(),
+                io.github.lnyocly.ai4j.rag.RagGrepSupport.GrepDocument.builder()
+                        .datasetId("kb")
+                        .documentId("doc-b")
+                        .sourceName("beta-secret.md")
+                        .content("ERR_AUTH_401 secret beta log\n")
+                        .metadata(Collections.<String, Object>singletonMap("tenant", "tenant-b"))
+                        .build()
+        );
+
+        RagMcpServerAdapter adapter = RagMcpServerAdapter.builder(ragService)
+                .dataset("kb")
+                .tenantFilterResolver(new RagMcpServerAdapter.TenantFilterResolver() {
+                    @Override
+                    public FilterExpression resolve(RagMcpServerAdapter.McpRequestContext ctx) {
+                        return ctx.getTenantId() == null ? null : FilterExpression.eq("tenant", ctx.getTenantId());
+                    }
+                })
+                .knowledgeGrepDocumentProvider(new RagMcpServerAdapter.KnowledgeGrepDocumentProvider() {
+                    @Override
+                    public List<io.github.lnyocly.ai4j.rag.RagGrepSupport.GrepDocument> listDocuments(
+                            RagMcpServerAdapter.McpRequestContext requestContext) {
+                        return docs;
+                    }
+                })
+                .build();
+
+        List<McpToolDefinition> tools = adapter.listTools();
+        Assert.assertEquals(2, tools.size());
+        Assert.assertEquals(RagMcpServerAdapter.TOOL_KNOWLEDGE_GREP, tools.get(0).getName());
+        Assert.assertEquals(RagMcpServerAdapter.TOOL_KNOWLEDGE_SEARCH, tools.get(1).getName());
+
+        Map<String, Object> args = new LinkedHashMap<String, Object>();
+        args.put("pattern", "ERR_AUTH_401");
+        args.put("fixed_strings", Boolean.TRUE);
+        args.put("max_results", Integer.valueOf(1));
+        RagMcpServerAdapter.McpRequestContext tenantACtx = RagMcpServerAdapter.McpRequestContext.builder()
+                .tenantId("tenant-a")
+                .build();
+
+        RagMcpServerAdapter.McpRagToolCallResult result =
+                adapter.callTool(RagMcpServerAdapter.TOOL_KNOWLEDGE_GREP, args, tenantACtx);
+        Assert.assertFalse(result.isError());
+        Assert.assertTrue(result.getTextContent().contains("alpha-errors.md"));
+        Assert.assertFalse("Server ACL must block tenant-b documents", result.getTextContent().contains("beta-secret.md"));
+        Assert.assertEquals(Boolean.TRUE, result.getStructuredContent().get("truncated"));
+        Assert.assertEquals(Integer.valueOf(1), result.getStructuredContent().get("totalMatches"));
+        Assert.assertEquals(Integer.valueOf(1), result.getStructuredContent().get("documentsMatched"));
     }
 
     @Test

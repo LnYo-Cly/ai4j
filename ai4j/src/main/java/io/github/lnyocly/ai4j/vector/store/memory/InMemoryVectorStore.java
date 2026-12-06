@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.lnyocly.ai4j.codec.JsonCodec;
 import io.github.lnyocly.ai4j.vector.store.FilterEvaluator;
+import io.github.lnyocly.ai4j.vector.store.LocalFileStoreSupport;
 import io.github.lnyocly.ai4j.vector.store.VectorDeleteRequest;
 import io.github.lnyocly.ai4j.vector.store.VectorExistsRequest;
 import io.github.lnyocly.ai4j.vector.store.VectorSearchRequest;
@@ -17,19 +18,18 @@ import io.github.lnyocly.ai4j.vector.store.VectorRecord;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 /**
  * Dependency-free in-process {@link VectorStore} backed by JVM memory.
@@ -56,33 +56,30 @@ public class InMemoryVectorStore implements VectorStore {
             new TypeReference<java.util.LinkedHashMap<String, Object>>() {
             };
 
-    private final Map<String, List<VectorRecord>> datasets = new ConcurrentHashMap<String, List<VectorRecord>>();
+    private final ReentrantReadWriteLock lock = new ReentrantReadWriteLock();
+    private final Map<String, LinkedHashMap<String, VectorRecord>> datasets =
+            new LinkedHashMap<String, LinkedHashMap<String, VectorRecord>>();
 
     @Override
     public int upsert(VectorUpsertRequest request) throws Exception {
         if (request == null || request.getRecords() == null) {
             return 0;
         }
-        List<VectorRecord> records = dataset(request.getDataset());
-        int count = 0;
-        for (VectorRecord record : request.getRecords()) {
-            if (record == null || isBlank(record.getId())) {
-                continue;
-            }
-            for (int i = 0; i < records.size(); i++) {
-                VectorRecord existing = records.get(i);
-                if (existing != null && record.getId().equals(existing.getId())) {
-                    records.set(i, record);
-                    record = null;
-                    break;
+        lock.writeLock().lock();
+        try {
+            LinkedHashMap<String, VectorRecord> records = datasetLocked(request.getDataset());
+            int count = 0;
+            for (VectorRecord record : request.getRecords()) {
+                if (record == null || isBlank(record.getId())) {
+                    continue;
                 }
+                records.put(record.getId(), record);
+                count++;
             }
-            if (record != null) {
-                records.add(record);
-            }
-            count++;
+            return count;
+        } finally {
+            lock.writeLock().unlock();
         }
-        return count;
     }
 
     @Override
@@ -90,7 +87,7 @@ public class InMemoryVectorStore implements VectorStore {
         if (request == null || request.getVector() == null || request.getVector().isEmpty()) {
             return Collections.emptyList();
         }
-        List<VectorRecord> records = records(request.getDataset());
+        List<VectorRecord> records = snapshotRecords(request.getDataset());
         if (records.isEmpty()) {
             return Collections.emptyList();
         }
@@ -129,39 +126,53 @@ public class InMemoryVectorStore implements VectorStore {
         if (request == null) {
             return false;
         }
-        List<VectorRecord> records = dataset(request.getDataset());
-        if (request.isDeleteAll()) {
-            boolean had = !records.isEmpty();
-            records.clear();
-            return had;
-        }
-        Set<String> ids = request.getIds() == null
-                ? Collections.<String>emptySet()
-                : new HashSet<String>(request.getIds());
-        boolean hasFilter = (request.getFilter() != null && !request.getFilter().isEmpty())
-                || request.getFilterExpression() != null;
-        boolean removed = false;
-        for (int i = records.size() - 1; i >= 0; i--) {
-            VectorRecord record = records.get(i);
-            if (record == null) {
-                continue;
+        lock.writeLock().lock();
+        try {
+            LinkedHashMap<String, VectorRecord> records = datasets.get(normalizeDataset(request.getDataset()));
+            if (records == null || records.isEmpty()) {
+                return false;
             }
-            if (ids.contains(record.getId())
-                    || (hasFilter && FilterEvaluator.matches(record.getMetadata(), request.getFilterExpression(), request.getFilter()))) {
-                records.remove(i);
-                removed = true;
+            if (request.isDeleteAll()) {
+                records.clear();
+                return true;
             }
+            Set<String> ids = request.getIds() == null
+                    ? Collections.<String>emptySet()
+                    : new HashSet<String>(request.getIds());
+            boolean hasFilter = (request.getFilter() != null && !request.getFilter().isEmpty())
+                    || request.getFilterExpression() != null;
+            boolean removed = false;
+            if (!hasFilter) {
+                for (String id : ids) {
+                    if (id != null && records.remove(id) != null) {
+                        removed = true;
+                    }
+                }
+                return removed;
+            }
+            Iterator<Map.Entry<String, VectorRecord>> iterator = records.entrySet().iterator();
+            while (iterator.hasNext()) {
+                Map.Entry<String, VectorRecord> entry = iterator.next();
+                VectorRecord record = entry.getValue();
+                if (record == null) {
+                    iterator.remove();
+                    continue;
+                }
+                if (ids.contains(record.getId())
+                        || FilterEvaluator.matches(record.getMetadata(), request.getFilterExpression(), request.getFilter())) {
+                    iterator.remove();
+                    removed = true;
+                }
+            }
+            return removed;
+        } finally {
+            lock.writeLock().unlock();
         }
-        return removed;
     }
 
     @Override
     public boolean exists(VectorExistsRequest request) throws Exception {
         if (request == null) {
-            return false;
-        }
-        List<VectorRecord> records = records(request.getDataset());
-        if (records.isEmpty()) {
             return false;
         }
         Set<String> ids = request.getIds() == null
@@ -172,15 +183,31 @@ public class InMemoryVectorStore implements VectorStore {
         if (!hasIds && !hasFilter) {
             return false;
         }
-        for (VectorRecord record : records) {
-            if (record == null) {
-                continue;
+        lock.readLock().lock();
+        try {
+            LinkedHashMap<String, VectorRecord> records = datasets.get(normalizeDataset(request.getDataset()));
+            if (records == null || records.isEmpty()) {
+                return false;
             }
-            if (ids.contains(record.getId()) || (hasFilter && matches(record, request.getFilter()))) {
-                return true;
+            if (hasIds) {
+                for (String id : ids) {
+                    if (id != null && records.containsKey(id)) {
+                        return true;
+                    }
+                }
             }
+            if (!hasFilter) {
+                return false;
+            }
+            for (VectorRecord record : records.values()) {
+                if (record != null && matches(record, request.getFilter())) {
+                    return true;
+                }
+            }
+            return false;
+        } finally {
+            lock.readLock().unlock();
         }
-        return false;
     }
 
     @Override
@@ -206,34 +233,29 @@ public class InMemoryVectorStore implements VectorStore {
     public void persistToFile(Path path) throws IOException {
         ObjectNode root = JsonCodec.createObjectNode();
         ObjectNode datasetsJson = JsonCodec.createObjectNode();
-        for (Map.Entry<String, List<VectorRecord>> entry : datasets.entrySet()) {
-            ArrayNode recordsJson = JsonCodec.createArrayNode();
-            for (VectorRecord record : entry.getValue()) {
-                if (record == null) {
-                    continue;
+        lock.readLock().lock();
+        try {
+            for (Map.Entry<String, LinkedHashMap<String, VectorRecord>> entry : datasets.entrySet()) {
+                ArrayNode recordsJson = JsonCodec.createArrayNode();
+                for (VectorRecord record : entry.getValue().values()) {
+                    if (record == null) {
+                        continue;
+                    }
+                    ObjectNode recordJson = JsonCodec.createObjectNode();
+                    recordJson.put("id", record.getId());
+                    recordJson.put("content", record.getContent());
+                    recordJson.set("vector", JsonCodec.valueToTree(record.getVector()));
+                    recordJson.set("metadata", JsonCodec.valueToTree(record.getMetadata()));
+                    recordsJson.add(recordJson);
                 }
-                ObjectNode recordJson = JsonCodec.createObjectNode();
-                recordJson.put("id", record.getId());
-                recordJson.put("content", record.getContent());
-                recordJson.set("vector", JsonCodec.valueToTree(record.getVector()));
-                recordJson.set("metadata", JsonCodec.valueToTree(record.getMetadata()));
-                recordsJson.add(recordJson);
+                datasetsJson.set(entry.getKey(), recordsJson);
             }
-            datasetsJson.set(entry.getKey(), recordsJson);
+        } finally {
+            lock.readLock().unlock();
         }
         root.set("datasets", datasetsJson);
-        Path parent = path.getParent();
-        if (parent != null) {
-            Files.createDirectories(parent);
-        }
         byte[] payload = JsonCodec.toJson(root).getBytes(StandardCharsets.UTF_8);
-        Path temp = path.resolveSibling(path.getFileName() + ".tmp");
-        Files.write(temp, payload);
-        try {
-            Files.move(temp, path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-        } catch (AtomicMoveNotSupportedException e) {
-            Files.move(temp, path, StandardCopyOption.REPLACE_EXISTING);
-        }
+        LocalFileStoreSupport.atomicWriteBytes(path, payload);
     }
 
     /**
@@ -251,60 +273,78 @@ public class InMemoryVectorStore implements VectorStore {
         if (datasetsJson == null || !datasetsJson.isObject()) {
             return store;
         }
-        java.util.Iterator<Map.Entry<String, JsonNode>> fields = datasetsJson.fields();
-        while (fields.hasNext()) {
-            Map.Entry<String, JsonNode> entry = fields.next();
-            String dataset = entry.getKey();
-            JsonNode recordsJson = entry.getValue();
-            if (recordsJson == null || !recordsJson.isArray()) {
-                continue;
-            }
-            for (int i = 0; i < recordsJson.size(); i++) {
-                JsonNode recordJson = recordsJson.get(i);
-                if (recordJson == null || !recordJson.isObject()) {
+        store.lock.writeLock().lock();
+        try {
+            java.util.Iterator<Map.Entry<String, JsonNode>> fields = datasetsJson.fields();
+            while (fields.hasNext()) {
+                Map.Entry<String, JsonNode> entry = fields.next();
+                String dataset = entry.getKey();
+                JsonNode recordsJson = entry.getValue();
+                if (recordsJson == null || !recordsJson.isArray()) {
                     continue;
                 }
-                List<Float> vector = null;
-                JsonNode vectorJson = recordJson.get("vector");
-                if (vectorJson != null && vectorJson.isArray()) {
-                    vector = new ArrayList<Float>(vectorJson.size());
-                    for (int j = 0; j < vectorJson.size(); j++) {
-                        vector.add(vectorJson.get(j).floatValue());
+                LinkedHashMap<String, VectorRecord> target = store.datasetLocked(dataset);
+                for (int i = 0; i < recordsJson.size(); i++) {
+                    JsonNode recordJson = recordsJson.get(i);
+                    if (recordJson == null || !recordJson.isObject()) {
+                        continue;
                     }
+                    List<Float> vector = null;
+                    JsonNode vectorJson = recordJson.get("vector");
+                    if (vectorJson != null && vectorJson.isArray()) {
+                        vector = new ArrayList<Float>(vectorJson.size());
+                        for (int j = 0; j < vectorJson.size(); j++) {
+                            vector.add(vectorJson.get(j).floatValue());
+                        }
+                    }
+                    JsonNode idNode = recordJson.get("id");
+                    JsonNode contentNode = recordJson.get("content");
+                    JsonNode metadataNode = recordJson.get("metadata");
+                    Map<String, Object> metadata = metadataNode != null && metadataNode.isObject()
+                            ? JsonCodec.mapper().convertValue(metadataNode, METADATA_MAP_TYPE)
+                            : null;
+                    String id = idNode == null || idNode.isNull() ? null : idNode.asText();
+                    VectorRecord record = VectorRecord.builder()
+                            .id(id)
+                            .content(contentNode == null || contentNode.isNull() ? null : contentNode.asText())
+                            .vector(vector)
+                            .metadata(metadata)
+                            .build();
+                    String key = (id == null || id.trim().isEmpty()) ? "__loaded_" + i : id;
+                    target.put(key, record);
                 }
-                JsonNode idNode = recordJson.get("id");
-                JsonNode contentNode = recordJson.get("content");
-                JsonNode metadataNode = recordJson.get("metadata");
-                Map<String, Object> metadata = metadataNode != null && metadataNode.isObject()
-                        ? JsonCodec.mapper().convertValue(metadataNode, METADATA_MAP_TYPE)
-                        : null;
-                store.dataset(dataset).add(VectorRecord.builder()
-                        .id(idNode == null || idNode.isNull() ? null : idNode.asText())
-                        .content(contentNode == null || contentNode.isNull() ? null : contentNode.asText())
-                        .vector(vector)
-                        .metadata(metadata)
-                        .build());
             }
+        } finally {
+            store.lock.writeLock().unlock();
         }
         return store;
     }
 
-    private List<VectorRecord> dataset(String dataset) {
-        String key = isBlank(dataset) ? "" : dataset;
-        List<VectorRecord> records = datasets.get(key);
+    private LinkedHashMap<String, VectorRecord> datasetLocked(String dataset) {
+        String key = normalizeDataset(dataset);
+        LinkedHashMap<String, VectorRecord> records = datasets.get(key);
         if (records == null) {
-            records = new CopyOnWriteArrayList<VectorRecord>();
-            List<VectorRecord> previous = datasets.putIfAbsent(key, records);
-            if (previous != null) {
-                records = previous;
-            }
+            records = new LinkedHashMap<String, VectorRecord>();
+            datasets.put(key, records);
         }
         return records;
     }
 
-    private List<VectorRecord> records(String dataset) {
-        List<VectorRecord> records = datasets.get(isBlank(dataset) ? "" : dataset);
-        return records == null ? Collections.<VectorRecord>emptyList() : records;
+    private List<VectorRecord> snapshotRecords(String dataset) {
+        lock.readLock().lock();
+        try {
+            LinkedHashMap<String, VectorRecord> records = datasets.get(normalizeDataset(dataset));
+            if (records == null || records.isEmpty()) {
+                return Collections.emptyList();
+            }
+            return new ArrayList<VectorRecord>(records.values());
+        } finally {
+            lock.readLock().unlock();
+        }
+    }
+
+    private String normalizeDataset(String dataset) {
+        return isBlank(dataset) ? "" : dataset;
     }
 
     private boolean matches(VectorRecord record, Map<String, Object> filter) {

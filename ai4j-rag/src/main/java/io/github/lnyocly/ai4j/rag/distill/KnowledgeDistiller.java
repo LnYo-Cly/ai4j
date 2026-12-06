@@ -24,7 +24,9 @@ import io.github.lnyocly.ai4j.rag.pipeline.RagPipeline;
 import io.github.lnyocly.ai4j.service.IChatService;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -46,6 +48,27 @@ import java.util.regex.Pattern;
 public class KnowledgeDistiller {
 
     private static final Pattern TOKEN_PATTERN = Pattern.compile("[\\p{IsHan}]|[A-Za-z0-9_./-]{2,}");
+    private static final String CHINESE_STOP_CHARS =
+            "的地得之所了着过吗呢吧啊是在有不没无非否和与或及等为以于对把被让从向而但却是并且如果因则若虽然故由即便"
+                    + "就都也很太最更只才又再还仍已经正将要会能可应当需须"
+                    + "我你他她它们自己这那其该此谁哪什么怎样请个些每各某一";
+    private static final Set<String> STOP_TOKENS = buildStopTokens();
+
+    private static Set<String> buildStopTokens() {
+        Set<String> set = new HashSet<String>();
+        for (int i = 0; i < CHINESE_STOP_CHARS.length(); i++) {
+            set.add(String.valueOf(CHINESE_STOP_CHARS.charAt(i)));
+        }
+        set.addAll(Arrays.asList(
+                "the", "and", "for", "are", "with", "that", "this", "from", "have", "not",
+                "but", "you", "your", "can", "will", "was", "were", "has", "had", "been",
+                "into", "onto", "about", "what", "when", "where", "which", "who", "how", "why",
+                "does", "did", "should", "could", "would", "may", "might", "must", "all", "any",
+                "some", "each", "more", "most", "other", "such", "only", "than", "then", "also",
+                "very", "just", "its", "our", "their"
+        ));
+        return Collections.unmodifiableSet(set);
+    }
 
     private final float conflictScoreThreshold;
     private final double lexicalOverlapThreshold;
@@ -460,14 +483,17 @@ public class KnowledgeDistiller {
         return new ArrayList<String>(entities);
     }
 
-    private static Set<String> tokenize(String text) {
+    static Set<String> tokenize(String text) {
         if (text == null || text.trim().isEmpty()) {
             return Collections.emptySet();
         }
         Set<String> tokens = new LinkedHashSet<String>();
         Matcher matcher = TOKEN_PATTERN.matcher(text.toLowerCase(Locale.ROOT));
         while (matcher.find()) {
-            tokens.add(matcher.group());
+            String token = matcher.group();
+            if (!STOP_TOKENS.contains(token)) {
+                tokens.add(token);
+            }
         }
         return tokens;
     }

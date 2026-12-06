@@ -149,12 +149,16 @@ public class ElasticsearchLexicalIndexStore implements LexicalIndexStore {
         String safeDataset = requiredDataset(query.getDataset());
         int topK = query.getTopK() == null || query.getTopK() <= 0 ? 10 : query.getTopK().intValue();
 
-        ObjectNode matchContent = JsonCodec.createObjectNode();
-        matchContent.put("query", query.getQuery().trim());
-        ObjectNode matchField = JsonCodec.createObjectNode();
-        matchField.set("content", matchContent);
+        ObjectNode multiMatch = JsonCodec.createObjectNode();
+        multiMatch.put("query", query.getQuery().trim());
+        ArrayNode fields = JsonCodec.createArrayNode();
+        fields.add("title^2");
+        fields.add("sectionTitle^1.5");
+        fields.add("content");
+        multiMatch.set("fields", fields);
+        multiMatch.put("type", "best_fields");
         ObjectNode matchClause = JsonCodec.createObjectNode();
-        matchClause.set("match", matchField);
+        matchClause.set("multi_match", multiMatch);
 
         ArrayNode must = JsonCodec.createArrayNode();
         must.add(matchClause);
@@ -179,8 +183,11 @@ public class ElasticsearchLexicalIndexStore implements LexicalIndexStore {
         }
         body.set("query", queryNode);
 
-        ObjectNode response = executePost(url("/_search"), body);
-        JsonNode hitsNode = response == null ? null : response.get("hits");
+        ObjectNode response = executePostAllowMissingIndex(url("/_search"), body);
+        if (response == null) {
+            return Collections.emptyList();
+        }
+        JsonNode hitsNode = response.get("hits");
         JsonNode hitList = hitsNode == null ? null : hitsNode.get("hits");
         if (hitList == null || !hitList.isArray() || hitList.isEmpty()) {
             return Collections.emptyList();
@@ -349,8 +356,11 @@ public class ElasticsearchLexicalIndexStore implements LexicalIndexStore {
         boolQuery.set("bool", bool);
         ObjectNode body = JsonCodec.createObjectNode();
         body.set("query", boolQuery);
-        execute(url("/_delete_by_query?refresh=true&conflicts=proceed"), JsonCodec.toJson(body), JSON_MEDIA_TYPE);
-        return true;
+        String response = executeAllowMissingIndex(
+                url("/_delete_by_query?refresh=true&conflicts=proceed"),
+                JsonCodec.toJson(body),
+                JSON_MEDIA_TYPE);
+        return response != null;
     }
 
     private ObjectNode toDocument(String dataset, String chunkId, RagChunk chunk) {
@@ -401,10 +411,25 @@ public class ElasticsearchLexicalIndexStore implements LexicalIndexStore {
             doc.set("entityKeys", JsonCodec.valueToTree(chunk.getEntityKeys()));
         }
         Map<String, Object> metadata = RagHitSupport.effectiveMetadata(chunk, dataset);
+        String title = extractTitle(metadata);
+        if (title != null) {
+            doc.put("title", title);
+        }
         if (!metadata.isEmpty()) {
             doc.set("metadata", JsonCodec.valueToTree(metadata));
         }
         return doc;
+    }
+
+    private String extractTitle(Map<String, Object> metadata) {
+        if (metadata == null || metadata.isEmpty()) {
+            return null;
+        }
+        String title = RagHitSupport.firstNonBlank(
+                RagHitSupport.metadataString(metadata, "title"),
+                RagHitSupport.metadataString(metadata, "docTitle"),
+                RagHitSupport.metadataString(metadata, "documentTitle"));
+        return isBlank(title) ? null : title.trim();
     }
 
     private RagHit fromEsHit(JsonNode item, Float score) {
@@ -468,6 +493,7 @@ public class ElasticsearchLexicalIndexStore implements LexicalIndexStore {
         ObjectNode displayContent = typedField("text");
         displayContent.put("index", Boolean.FALSE);
         properties.set("displayContent", displayContent);
+        properties.set("title", typedField("text"));
         properties.set("sectionTitle", typedField("text"));
         properties.set("sectionPath", typedField("keyword"));
         properties.set("entityKeys", typedField("keyword"));
@@ -534,9 +560,12 @@ public class ElasticsearchLexicalIndexStore implements LexicalIndexStore {
         }
     }
 
-    private ObjectNode executePost(String url, ObjectNode body) throws Exception {
-        String text = execute(url, body == null ? "{}" : JsonCodec.toJson(body), JSON_MEDIA_TYPE);
-        if (text == null || text.trim().isEmpty()) {
+    private ObjectNode executePostAllowMissingIndex(String url, ObjectNode body) throws Exception {
+        String text = executeAllowMissingIndex(url, body == null ? "{}" : JsonCodec.toJson(body), JSON_MEDIA_TYPE);
+        if (text == null) {
+            return null;
+        }
+        if (text.trim().isEmpty()) {
             return JsonCodec.createObjectNode();
         }
         JsonNode node = JsonCodec.readTree(text);
@@ -544,6 +573,14 @@ public class ElasticsearchLexicalIndexStore implements LexicalIndexStore {
     }
 
     private String execute(String url, String payload, MediaType mediaType) throws Exception {
+        return executeInternal(url, payload, mediaType, false);
+    }
+
+    private String executeAllowMissingIndex(String url, String payload, MediaType mediaType) throws Exception {
+        return executeInternal(url, payload, mediaType, true);
+    }
+
+    private String executeInternal(String url, String payload, MediaType mediaType, boolean allowMissingIndex) throws Exception {
         Request.Builder builder = new Request.Builder()
                 .url(url)
                 .post(RequestBody.create(payload, mediaType))
@@ -554,11 +591,22 @@ public class ElasticsearchLexicalIndexStore implements LexicalIndexStore {
             ResponseBody responseBody = response.body();
             String text = responseBody == null ? "" : responseBody.string();
             if (!response.isSuccessful()) {
-                throw new IOException("Elasticsearch lexical request failed: " + response.message()
-                        + " " + abbreviate(text));
+                if (allowMissingIndex && isMissingIndexResponse(response.code(), text)) {
+                    indexEnsured = false;
+                    return null;
+                }
+                throw new IOException("Elasticsearch lexical request failed (" + response.code() + "): "
+                        + response.message() + " " + abbreviate(text));
             }
             return text;
         }
+    }
+
+    private boolean isMissingIndexResponse(int statusCode, String responseText) {
+        if (statusCode == 404) {
+            return true;
+        }
+        return responseText != null && responseText.contains("index_not_found_exception");
     }
 
     private void verifyBulkResponse(String responseText) throws IOException {

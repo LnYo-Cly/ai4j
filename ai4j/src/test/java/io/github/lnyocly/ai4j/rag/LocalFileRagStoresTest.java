@@ -416,8 +416,8 @@ public class LocalFileRagStoresTest {
         LocalFileLexicalIndexStore lex = new LocalFileLexicalIndexStore(root.resolve("lex"));
         LocalFileDocumentChunkStore chunks = new LocalFileDocumentChunkStore(root.resolve("chunks"));
 
-        List<String> malicious = Arrays.asList("../escape", "..\\escape", "a/b", "a\\b", "..", ".");
-        for (String bad : malicious) {
+        List<String> maliciousDataset = Arrays.asList("../escape", "..\\escape", "a/b", "a\\b", "..", ".");
+        for (String bad : maliciousDataset) {
             assertThrowsIllegalArg("vector dataset " + bad, new ThrowingRunnable() {
                 @Override
                 public void run() throws Exception {
@@ -435,16 +435,22 @@ public class LocalFileRagStoresTest {
                             .chunkId("c1").documentId("doc1").content("hello").build()));
                 }
             });
-            assertThrowsIllegalArg("lexical documentId " + bad, new ThrowingRunnable() {
-                @Override
-                public void run() throws Exception {
-                    lex.deleteByDocument("safe-ds", bad);
-                }
-            });
             assertThrowsIllegalArg("chunk dataset " + bad, new ThrowingRunnable() {
                 @Override
                 public void run() throws Exception {
                     chunks.listDocuments(bad);
+                }
+            });
+        }
+
+        List<String> maliciousDocIds = Arrays.asList(
+                "../escape", "..\\escape", "a\\b", "/leading/doc.md", "trailing/",
+                "a//b", "a/./b", "a/../b", "C:/Windows/System32", "doc\0nul", "..", ".");
+        for (String bad : maliciousDocIds) {
+            assertThrowsIllegalArg("lexical documentId " + bad, new ThrowingRunnable() {
+                @Override
+                public void run() throws Exception {
+                    lex.deleteByDocument("safe-ds", bad);
                 }
             });
             assertThrowsIllegalArg("chunk documentId " + bad, new ThrowingRunnable() {
@@ -454,6 +460,19 @@ public class LocalFileRagStoresTest {
                 }
             });
         }
+
+        // Hierarchical relative documentIds with '/' are safely accepted across lexical and chunk stores
+        String hierarchicalDocId = "docs/guide/intro.md";
+        Assert.assertEquals(1, lex.upsert("safe-ds", Collections.singletonList(RagChunk.builder()
+                .chunkId("hier-1").documentId(hierarchicalDocId).content("Hierarchical guide intro").build())));
+        Assert.assertEquals(1, lex.search(RagQuery.builder().dataset("safe-ds").query("Hierarchical").build()).size());
+        Assert.assertTrue(lex.deleteByDocument("safe-ds", hierarchicalDocId));
+
+        chunks.save("safe-ds", Collections.singletonList(RagChunk.builder()
+                .chunkId("hier-p1").documentId(hierarchicalDocId).content("Hierarchical parent content").build()));
+        Assert.assertEquals(1, chunks.listByDocument("safe-ds", hierarchicalDocId).size());
+        Assert.assertTrue(chunks.deleteByDocument("safe-ds", hierarchicalDocId));
+
         Assert.assertFalse("Escape file must never exist", Files.exists(root.resolve("escape")));
     }
 

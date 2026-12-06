@@ -278,14 +278,8 @@ public class LocalFileLexicalIndexStore implements LexicalIndexStore {
             return Collections.emptyList();
         }
 
-        List<IndexedChunk> snapshot = new ArrayList<IndexedChunk>(state.chunks.values());
-        List<Bm25FieldSupport.FieldDocument> fieldDocs = new ArrayList<Bm25FieldSupport.FieldDocument>(snapshot.size());
-        for (IndexedChunk indexed : snapshot) {
-            if (indexed != null && indexed.fields != null) {
-                fieldDocs.add(indexed.fields);
-            }
-        }
-        Bm25FieldSupport.CorpusStats stats = Bm25FieldSupport.buildCorpusStats(fieldDocs);
+        List<IndexedChunk> snapshot = state.snapshot;
+        Bm25FieldSupport.CorpusStats stats = state.getOrBuildCorpusStats();
         Float minLexicalScore = query.getMinLexicalScore();
 
         List<RagHit> hits = new ArrayList<RagHit>();
@@ -614,13 +608,44 @@ public class LocalFileLexicalIndexStore implements LexicalIndexStore {
         return value == null || value.trim().isEmpty();
     }
 
+    Bm25FieldSupport.CorpusStats cachedCorpusStats(String dataset) {
+        String datasetName = LocalFileStoreSupport.normalizeDataset(dataset);
+        DatasetState state = cache.get(LocalFileStoreSupport.toDatasetKey(datasetName));
+        return state == null ? null : state.corpusStats;
+    }
+
     private static final class DatasetState {
         private final String datasetName;
         private final LinkedHashMap<String, IndexedChunk> chunks;
+        private final List<IndexedChunk> snapshot;
+        private volatile Bm25FieldSupport.CorpusStats corpusStats;
 
         private DatasetState(String datasetName, LinkedHashMap<String, IndexedChunk> chunks) {
             this.datasetName = datasetName;
             this.chunks = chunks;
+            this.snapshot = Collections.unmodifiableList(new ArrayList<IndexedChunk>(chunks.values()));
+        }
+
+        private Bm25FieldSupport.CorpusStats getOrBuildCorpusStats() {
+            Bm25FieldSupport.CorpusStats stats = this.corpusStats;
+            if (stats != null) {
+                return stats;
+            }
+            synchronized (this) {
+                stats = this.corpusStats;
+                if (stats == null) {
+                    List<Bm25FieldSupport.FieldDocument> fieldDocs =
+                            new ArrayList<Bm25FieldSupport.FieldDocument>(snapshot.size());
+                    for (IndexedChunk indexed : snapshot) {
+                        if (indexed != null && indexed.fields != null) {
+                            fieldDocs.add(indexed.fields);
+                        }
+                    }
+                    stats = Bm25FieldSupport.buildCorpusStats(fieldDocs);
+                    this.corpusStats = stats;
+                }
+                return stats;
+            }
         }
     }
 

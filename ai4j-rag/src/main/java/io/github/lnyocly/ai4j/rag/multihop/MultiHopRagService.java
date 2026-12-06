@@ -6,6 +6,7 @@ import io.github.lnyocly.ai4j.rag.RagCitation;
 import io.github.lnyocly.ai4j.rag.RagConfidenceStatus;
 import io.github.lnyocly.ai4j.rag.RagContext;
 import io.github.lnyocly.ai4j.rag.RagContextAssembler;
+import io.github.lnyocly.ai4j.rag.RagExecutors;
 import io.github.lnyocly.ai4j.rag.RagHit;
 import io.github.lnyocly.ai4j.rag.RagHopTrace;
 import io.github.lnyocly.ai4j.rag.RagMediaRef;
@@ -322,7 +323,7 @@ public class MultiHopRagService implements RagService {
                         throw new CompletionException(e);
                     }
                 }
-            }));
+            }, RagExecutors.retrievalExecutor()));
         }
 
         List<RagResult> results = new ArrayList<RagResult>(subQueries.size());

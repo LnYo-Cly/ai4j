@@ -173,7 +173,7 @@ public class EntityAwareRetrievalRouter implements Retriever {
                         RetrievalDiagnostics.restore(previous);
                     }
                 }
-            }));
+            }, RagExecutors.retrievalExecutor()));
         }
 
         List<List<RagHit>> perEntityLists = new ArrayList<List<RagHit>>(entities.size());

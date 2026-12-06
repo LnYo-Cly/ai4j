@@ -2,8 +2,12 @@ package io.github.lnyocly.ai4j;
 
 import io.github.lnyocly.ai4j.rag.DbsfFusionStrategy;
 import io.github.lnyocly.ai4j.rag.DefaultRagService;
+import io.github.lnyocly.ai4j.rag.DocumentChunkStore;
 import io.github.lnyocly.ai4j.rag.EntityAwareRetrievalRouter;
 import io.github.lnyocly.ai4j.rag.FusionStrategy;
+import io.github.lnyocly.ai4j.rag.InMemoryLexicalIndexStore;
+import io.github.lnyocly.ai4j.rag.LexicalIndexStore;
+import io.github.lnyocly.ai4j.rag.LocalFileLexicalIndexStore;
 import io.github.lnyocly.ai4j.rag.NoopReranker;
 import io.github.lnyocly.ai4j.rag.RagContextAssembler;
 import io.github.lnyocly.ai4j.rag.RagQuery;
@@ -14,7 +18,26 @@ import io.github.lnyocly.ai4j.rag.Retriever;
 import io.github.lnyocly.ai4j.rag.RrfFusionStrategy;
 import io.github.lnyocly.ai4j.rag.RsfFusionStrategy;
 import io.github.lnyocly.ai4j.rag.TextRedactor;
+import io.github.lnyocly.ai4j.rag.ingestion.InMemoryDocumentChunkStore;
+import io.github.lnyocly.ai4j.rag.ingestion.InMemoryMediaAssetStore;
+import io.github.lnyocly.ai4j.rag.ingestion.LocalFileDocumentChunkStore;
+import io.github.lnyocly.ai4j.rag.ingestion.LocalFileMediaAssetStore;
+import io.github.lnyocly.ai4j.rag.ingestion.MediaAssetStore;
+import io.github.lnyocly.ai4j.rag.ingestion.VectorStoreDocumentChunkStore;
+import io.github.lnyocly.ai4j.vector.store.LocalFileVectorStore;
+import io.github.lnyocly.ai4j.vector.store.VectorStore;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.condition.ConditionOutcome;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.boot.autoconfigure.condition.SpringBootCondition;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.ConditionContext;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.core.type.AnnotatedTypeMetadata;
 
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.Locale;
 
 /**
@@ -146,6 +169,93 @@ final class RagAutoConfigurationSupport {
             return EntityAwareRetrievalRouter.Mode.STRICT_FILTER;
         }
         return EntityAwareRetrievalRouter.Mode.BOOST_AND_PENALIZE;
+    }
+
+    static boolean isLocalFileStorageMode(RagProperties properties) {
+        RagProperties.Storage storage = properties == null ? null : properties.getStorage();
+        String mode = storage == null ? null : trimToNull(storage.getMode());
+        return "local-file".equalsIgnoreCase(mode);
+    }
+
+    static Path resolveLocalSubdir(RagProperties properties, String childDir) {
+        RagProperties.Storage storage = properties == null ? null : properties.getStorage();
+        String root = storage == null ? null : trimToNull(storage.getLocalRootDir());
+        if (root == null) {
+            root = ".ai4j/rag";
+        }
+        return Paths.get(root).resolve(childDir);
+    }
+
+    static MediaAssetStore createMediaAssetStore(RagProperties properties) {
+        RagProperties.Storage storage = properties == null ? null : properties.getStorage();
+        String urlPrefix = storage == null
+                ? InMemoryMediaAssetStore.DEFAULT_URL_PREFIX
+                : storage.getMediaUrlPrefix();
+        String rootDir = storage == null ? null : trimToNull(storage.getMediaRootDir());
+        if (rootDir != null) {
+            return new LocalFileMediaAssetStore(Paths.get(rootDir), urlPrefix);
+        }
+        if (isLocalFileStorageMode(properties)) {
+            return new LocalFileMediaAssetStore(resolveLocalSubdir(properties, "media"), urlPrefix);
+        }
+        return new InMemoryMediaAssetStore(urlPrefix);
+    }
+
+    static DocumentChunkStore createDocumentChunkStore(RagProperties properties,
+                                                       ObjectProvider<VectorStore> vectorStoreProvider) {
+        RagProperties.Storage storage = properties == null ? null : properties.getStorage();
+        String mode = storage == null ? null : trimToNull(storage.getParentStoreMode());
+        if ("vector-store".equalsIgnoreCase(mode)) {
+            VectorStore vectorStore = vectorStoreProvider == null ? null : vectorStoreProvider.getIfAvailable();
+            if (vectorStore != null) {
+                return new VectorStoreDocumentChunkStore(vectorStore);
+            }
+        }
+        if ("local-file".equalsIgnoreCase(mode)
+                || (isLocalFileStorageMode(properties) && (mode == null || "memory".equalsIgnoreCase(mode)))) {
+            return new LocalFileDocumentChunkStore(resolveLocalSubdir(properties, "chunks"));
+        }
+        return new InMemoryDocumentChunkStore();
+    }
+
+    static LexicalIndexStore createDefaultOrLocalLexicalStore(RagProperties properties) {
+        RagProperties.Storage storage = properties == null ? null : properties.getStorage();
+        String lexicalMode = storage == null ? null : trimToNull(storage.getLexicalStoreMode());
+        if ("local-file".equalsIgnoreCase(lexicalMode)
+                || (isLocalFileStorageMode(properties)
+                && (lexicalMode == null || "memory".equalsIgnoreCase(lexicalMode)))) {
+            return new LocalFileLexicalIndexStore(resolveLocalSubdir(properties, "lexical"));
+        }
+        return new InMemoryLexicalIndexStore();
+    }
+
+    @Configuration(proxyBeanMethods = false)
+    static class LocalFileVectorStoreConfiguration {
+
+        @Bean
+        @ConditionalOnMissingBean(VectorStore.class)
+        @ConditionalOnProperty(prefix = "ai.rag.storage", name = "mode", havingValue = "local-file")
+        public VectorStore localFileVectorStore(RagProperties properties) {
+            return new LocalFileVectorStore(resolveLocalSubdir(properties, "vectors"));
+        }
+    }
+
+    static final class DefaultOrLocalLexicalStoreCondition extends SpringBootCondition {
+
+        @Override
+        public ConditionOutcome getMatchOutcome(ConditionContext context, AnnotatedTypeMetadata metadata) {
+            boolean hybridEnabled = context.getEnvironment()
+                    .getProperty("ai.rag.retrieval.hybrid-enabled", Boolean.class, Boolean.TRUE)
+                    .booleanValue();
+            if (!hybridEnabled) {
+                return ConditionOutcome.noMatch("ai.rag.retrieval.hybrid-enabled is false");
+            }
+            String mode = trimToNull(context.getEnvironment().getProperty("ai.rag.storage.lexical-store-mode"));
+            if (mode == null || "memory".equalsIgnoreCase(mode) || "local-file".equalsIgnoreCase(mode)) {
+                return ConditionOutcome.match("Default/local lexical store enabled (mode=" + (mode == null ? "default" : mode) + ")");
+            }
+            return ConditionOutcome.noMatch("External/disabled lexical-store-mode=" + mode);
+        }
     }
 
     private static String trimToNull(String value) {

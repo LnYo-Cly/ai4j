@@ -290,7 +290,7 @@ public class RagContextProjector {
         private String instructionHeader = DEFAULT_INSTRUCTION;
         private int maxContextChars = 12000;
         private int maxCitations = 16;
-        private boolean injectAsSystemMessage = true;
+        private boolean injectAsSystemMessage = false;
 
         private Builder() {
         }

@@ -152,6 +152,7 @@ public class HybridRetriever implements Retriever {
         }
         List<CompletableFuture<RetrieverOutcome>> futures =
                 new ArrayList<CompletableFuture<RetrieverOutcome>>(active.size());
+        Executor effectiveExecutor = executor == null ? RagExecutors.retrievalExecutor() : executor;
         for (final Retriever retriever : active) {
             Supplier<RetrieverOutcome> task = new Supplier<RetrieverOutcome>() {
                 @Override
@@ -159,9 +160,7 @@ public class HybridRetriever implements Retriever {
                     return runSingle(retriever, query, diagnostics);
                 }
             };
-            futures.add(executor == null
-                    ? CompletableFuture.supplyAsync(task)
-                    : CompletableFuture.supplyAsync(task, executor));
+            futures.add(CompletableFuture.supplyAsync(task, effectiveExecutor));
         }
         List<RetrieverOutcome> outcomes = new ArrayList<RetrieverOutcome>(active.size());
         for (CompletableFuture<RetrieverOutcome> future : futures) {

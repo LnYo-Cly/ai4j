@@ -220,6 +220,7 @@ public class RagRestController {
                 }
 
                 final AtomicBoolean answerStarted = new AtomicBoolean(false);
+                final AtomicInteger latestHitCount = new AtomicInteger(-1);
                 final StringBuilder answerBuffer = new StringBuilder();
                 final Set<String> startedStages = Collections.newSetFromMap(new ConcurrentHashMap<String, Boolean>());
 
@@ -253,6 +254,9 @@ public class RagRestController {
                             return;
                         }
                         String normalized = stage.trim();
+                        if (!"plan".equalsIgnoreCase(normalized) && hitCount >= 0) {
+                            latestHitCount.set(hitCount);
+                        }
                         try {
                             if (!startedStages.remove(normalized)) {
                                 ragAguiAdapter.emitRagStageStarted(sink, normalized);
@@ -280,8 +284,9 @@ public class RagRestController {
                                 .confidenceStatus(status == null ? RagConfidenceStatus.SUFFICIENT : status)
                                 .candidateEntities(candidateEntities == null ? Collections.<String>emptyList() : candidateEntities)
                                 .build();
+                        Integer resolvedHitCount = latestHitCount.get() >= 0 ? Integer.valueOf(latestHitCount.get()) : null;
                         try {
-                            ragAguiAdapter.emitRagResultBeforeAnswer(sink, preliminary);
+                            ragAguiAdapter.emitRagResultBeforeAnswer(sink, preliminary, resolvedHitCount);
                         } catch (IOException ex) {
                             log.debug("Failed to emit AG-UI citation snapshot", ex);
                             sink.completeWithError(ex);
@@ -454,12 +459,13 @@ public class RagRestController {
                     sink.completeWithError(ex);
                     return;
                 }
+                RagAguiAdapter.AguiIngestionProgressListener progressListener =
+                        ragAguiAdapter.createIngestionProgressListener(sink, threadId, runId);
                 try {
-                    IngestionProgressListener progressListener =
-                            ragAguiAdapter.toIngestionProgressListener(sink, threadId, runId);
                     IngestionRequest streamRequest = withProgressListener(validated, progressListener);
                     IngestionResult result = ragPipeline.ingest(streamRequest);
                     if (!sink.isClosed()) {
+                        progressListener.finishOpenStepIfNeeded();
                         ragAguiAdapter.emitRunFinished(sink, threadId, runId, result);
                         sink.complete();
                     }
@@ -469,7 +475,7 @@ public class RagRestController {
                                 ? ex.getMessage().trim()
                                 : "RAG ingestion stream failed";
                         try {
-                            ragAguiAdapter.emitRunError(sink, message, "RAG_INGEST_ERROR");
+                            progressListener.emitRunErrorOnce(message, "RAG_INGEST_ERROR");
                         } catch (IOException ignored) {
                             // Fall through to sink.completeWithError.
                         }

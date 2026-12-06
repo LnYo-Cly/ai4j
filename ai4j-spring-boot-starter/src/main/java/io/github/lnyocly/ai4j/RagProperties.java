@@ -107,11 +107,21 @@ public class RagProperties {
 
     @Data
     public static class Storage {
+        /**
+         * Overall local storage mode: {@code memory} (default) or {@code local-file}.
+         * When set to {@code local-file}, auto-configures zero-dependency local file-backed
+         * {@code LocalFileVectorStore}, {@code LocalFileLexicalIndexStore},
+         * {@code LocalFileDocumentChunkStore}, and {@code LocalFileMediaAssetStore} under
+         * {@link #localRootDir}.
+         */
+        private String mode = "memory";
+        /** Root directory used when {@code mode=local-file} (or per-store {@code local-file} mode). */
+        private String localRootDir = ".ai4j/rag";
         private String mediaRootDir;
         private String mediaUrlPrefix = "/api/rag/assets/";
-        /** Parent chunk store mode: {@code memory} or {@code vector-store}. */
+        /** Parent chunk store mode: {@code memory}, {@code local-file}, or {@code vector-store}. */
         private String parentStoreMode = "memory";
-        /** Lexical BM25 store mode: {@code memory}, {@code elasticsearch}, {@code postgres}, or {@code none}. */
+        /** Lexical BM25 store mode: {@code memory}, {@code local-file}, {@code elasticsearch}, {@code postgres}, or {@code none}. */
         private String lexicalStoreMode = "memory";
     }
 
@@ -142,6 +152,7 @@ public class RagProperties {
         private boolean enabled = false;
         private String baseUrl;
         private String apiKey;
+        private long readTimeoutSeconds = 300L;
     }
 
     @Data

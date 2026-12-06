@@ -118,21 +118,38 @@ public class ParentExpandingRetriever implements Retriever {
 
     private Map<String, RagChunk> loadParents(String dataset, List<String> parentIds) throws Exception {
         Map<String, RagChunk> parents = new LinkedHashMap<String, RagChunk>();
-        List<RagChunk> batch = chunkStore.getByIds(dataset, parentIds);
+        if (parentIds == null || parentIds.isEmpty()) {
+            return parents;
+        }
+        Set<String> uniqueIds = new LinkedHashSet<String>();
+        for (String parentId : parentIds) {
+            if (!isBlank(parentId)) {
+                uniqueIds.add(parentId.trim());
+            }
+        }
+        if (uniqueIds.isEmpty()) {
+            return parents;
+        }
+        List<RagChunk> batch = chunkStore.getByIds(dataset, new ArrayList<String>(uniqueIds));
         if (batch != null) {
             for (RagChunk chunk : batch) {
                 if (chunk != null && !isBlank(chunk.getChunkId())) {
                     parents.put(chunk.getChunkId().trim(), chunk);
                 }
             }
+            return parents;
         }
-        for (String parentId : parentIds) {
-            if (!parents.containsKey(parentId)) {
-                RagChunk single = chunkStore.getById(dataset, parentId);
-                if (single != null) {
-                    String key = isBlank(single.getChunkId()) ? parentId : single.getChunkId().trim();
-                    parents.put(key, single);
-                }
+        Set<String> missingIds = new LinkedHashSet<String>();
+        for (String parentId : uniqueIds) {
+            if (parents.containsKey(parentId) || missingIds.contains(parentId)) {
+                continue;
+            }
+            RagChunk single = chunkStore.getById(dataset, parentId);
+            if (single != null) {
+                String key = isBlank(single.getChunkId()) ? parentId : single.getChunkId().trim();
+                parents.put(key, single);
+            } else {
+                missingIds.add(parentId);
             }
         }
         return parents;
