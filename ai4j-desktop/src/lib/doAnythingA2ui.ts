@@ -1,5 +1,5 @@
 /**
- * Pure Studio A2UI surface synthesizer for `do-anything` (`da`) plugin outputs
+ * Pure Studio A2UI surface synthesizer strictly scoped to `do-anything` (`da`) plugin outputs
  * (`da_run`, `da_session`, `da_report`).
  * Zero React/component imports — obeys unidirectional `src/lib/` layering.
  */
@@ -43,9 +43,24 @@ function extractFailureLines(cleanText: string): string[] {
   return cleanText
     .split("\n")
     .map((l) => l.trim())
-    .filter((l) => l.startsWith("└─") || l.startsWith("✗ "))
+    .filter((l) => l.startsWith("└─") || l.startsWith("✗ ") || l.startsWith("! "))
     .filter((l) => !l.startsWith("└─ bundle:"))
-    .slice(0, 4)
+    .slice(0, 6)
+}
+
+function extractBodyDetailLines(cleanText: string): string[] {
+  if (!cleanText) return []
+  return cleanText
+    .split("\n")
+    .map((l) => l.trimEnd())
+    .filter((l) => {
+      const t = l.trim()
+      if (!t) return false
+      if (t.startsWith("[do-anything")) return false
+      if (t.startsWith("└─ bundle:")) return false
+      return true
+    })
+    .slice(0, 10)
 }
 
 function parseAssertionRows(lines: string[]): Array<Record<string, string>> {
@@ -78,7 +93,8 @@ function buildSurface(surfaceId: string, components: A2uiComponent[]): A2uiSurfa
     },
   }
   const store = applyA2uiEnvelope(createEmptyA2uiStore(), envelope, { state: "active" })
-  return store.surfaces[surfaceId] || null
+  const surface = store.surfaces[surfaceId] || null
+  return surface && surface.components[surface.rootId] ? surface : null
 }
 
 function addOpenFileButtons(
@@ -105,29 +121,25 @@ function addOpenFileButtons(
 
 export function synthesizeDoAnythingSurface(
   surfaceId: string,
+  pluginId: string,
   pluginTool: string,
   json: Record<string, unknown>,
   cleanText: string,
 ): SynthesizedPluginA2ui | null {
+  const normPlugin = pluginId.trim().toLowerCase()
+  const normTool = pluginTool.trim().toLowerCase()
+  // Strict scope guard: never hijack unrelated plugins that happen to share generic JSON keys.
+  if (normPlugin !== "do-anything" && !normTool.startsWith("da_")) {
+    return null
+  }
+
   const ok = json.ok === true
   const mode = strVal(json.mode)
   const action = strVal(json.action)
-  const isDoAnything =
-    pluginTool.startsWith("da_") ||
-    mode === "run" ||
-    mode === "lint" ||
-    mode === "schema" ||
-    action === "doctor" ||
-    action === "replay" ||
-    action === "export" ||
-    typeof json.report === "string"
-
-  if (!isDoAnything) return null
-
   const rootChildren: string[] = []
   const components: A2uiComponent[] = []
 
-  // 1. da_run (mode === "run")
+  // 1. da_run (mode === "run" | "lint" | "schema")
   if (mode === "run") {
     const cases = numVal(json.cases) ?? 0
     const passed = numVal(json.passed) ?? 0
@@ -188,8 +200,13 @@ export function synthesizeDoAnythingSurface(
     }
 
     const failures = extractFailureLines(cleanText)
-    if (failures.length > 0) {
-      const assertionRows = parseAssertionRows(failures)
+    const fallbackDetails = !ok && failures.length === 0 ? extractBodyDetailLines(cleanText) : []
+    const filterError = strVal(json.filterError)
+    const allFailureLines =
+      failures.length > 0 ? failures : filterError ? [filterError, ...fallbackDetails] : fallbackDetails
+
+    if (allFailureLines.length > 0) {
+      const assertionRows = parseAssertionRows(allFailureLines)
       if (assertionRows.length > 0) {
         components.push({
           id: "fail_table",
@@ -206,8 +223,8 @@ export function synthesizeDoAnythingSurface(
         rootChildren.push("fail_table")
       } else {
         components.push(
-          { id: "fail_text", component: "Text", text: failures.join("\n"), variant: "caption" },
-          { id: "fail_card", component: "Card", title: "Failure Details", children: ["fail_text"] },
+          { id: "fail_text", component: "Text", text: allFailureLines.join("\n"), variant: "caption" },
+          { id: "fail_card", component: "Card", title: "Diagnostics", children: ["fail_text"] },
         )
         rootChildren.push("fail_card")
       }
@@ -226,6 +243,44 @@ export function synthesizeDoAnythingSurface(
     return {
       surface: buildSurface(surfaceId, components),
       headerSummary: summaryParts.slice(0, 3).join(" · "),
+      verdictTone: ok ? "success" : "error",
+    }
+  }
+
+  if (mode === "lint") {
+    const files = numVal(json.files) ?? 0
+    const cases = numVal(json.cases) ?? 0
+    const errors = numVal(json.errors) ?? 0
+    const warnings = numVal(json.warnings) ?? 0
+    components.push(
+      {
+        id: "banner",
+        component: "FormStatusBanner",
+        tone: ok ? "success" : "error",
+        message: `${ok ? "Lint OK" : "Lint Invalid"} · ${files} files · ${cases} cases · ${errors} errors`,
+      },
+      { id: "m_files", component: "KeyValueMetric", label: "Files", value: String(files), tone: "neutral" },
+      { id: "m_cases", component: "KeyValueMetric", label: "Cases", value: String(cases), tone: "accent" },
+      {
+        id: "m_err",
+        component: "KeyValueMetric",
+        label: "Errors",
+        value: String(errors),
+        tone: errors === 0 ? "pass" : "fail",
+        hint: warnings > 0 ? `${warnings} warnings` : undefined,
+      },
+      { id: "metrics_row", component: "Row", children: ["m_files", "m_cases", "m_err"] },
+    )
+    rootChildren.push("banner", "metrics_row")
+    const details = extractBodyDetailLines(cleanText)
+    if (!ok && details.length > 0) {
+      components.push({ id: "lint_text", component: "Text", text: details.join("\n"), variant: "caption" })
+      rootChildren.push("lint_text")
+    }
+    components.unshift({ id: "root", component: "Card", children: rootChildren })
+    return {
+      surface: buildSurface(surfaceId, components),
+      headerSummary: `${ok ? "Lint OK" : `${errors} lint errors`} · ${cases} cases`,
       verdictTone: ok ? "success" : "error",
     }
   }
@@ -275,6 +330,13 @@ export function synthesizeDoAnythingSurface(
         { id: "metrics_row", component: "Row", children: ["m_zero", "m_heal", "m_state"] },
       )
       rootChildren.push("metrics_row")
+    }
+
+    // Preserve session listings, step outputs, saved vars, and error lines so nothing useful is dropped.
+    const detailLines = extractBodyDetailLines(cleanText)
+    if (detailLines.length > 0 && action !== "replay") {
+      components.push({ id: "sess_detail", component: "Text", text: detailLines.join("\n"), variant: "caption" })
+      rootChildren.push("sess_detail")
     }
 
     if (outPath) {

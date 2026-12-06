@@ -76,6 +76,18 @@ function truncateText(text: string, maxLen: number): string {
   return `${text.slice(0, Math.max(0, maxLen - 1))}…`
 }
 
+function hasValidA2uiComponents(raw: unknown): boolean {
+  if (!Array.isArray(raw) || raw.length === 0) return false
+  return raw.every(
+    (item) =>
+      isRecord(item) &&
+      typeof item.id === "string" &&
+      item.id.trim().length > 0 &&
+      typeof item.component === "string" &&
+      item.component.trim().length > 0,
+  )
+}
+
 /**
  * Formats plugin tool JSON arguments into compact inline pills rather than oversized grid boxes.
  * Shallow key-value maps (e.g. `vars: { env: "staging" }`) collapse to `env=staging` pills.
@@ -192,18 +204,35 @@ export function splitPluginOutput(rawOutput?: string | null): ParsedPluginOutput
   }
 }
 
-function toA2uiEnvelope(candidate: unknown, fallbackSurfaceId: string): A2uiEnvelope | null {
+function toA2uiEnvelope(
+  candidate: unknown,
+  fallbackSurfaceId: string,
+  allowBareComponents: boolean,
+): A2uiEnvelope | null {
   if (!isRecord(candidate)) return null
-  if (isAcceptedA2uiVersion(candidate.version) && isRecord(candidate.createSurface)) {
+
+  if (
+    isAcceptedA2uiVersion(candidate.version) &&
+    isRecord(candidate.createSurface) &&
+    typeof candidate.createSurface.surfaceId === "string" &&
+    candidate.createSurface.surfaceId.trim().length > 0 &&
+    hasValidA2uiComponents(candidate.createSurface.components)
+  ) {
     return candidate as unknown as A2uiEnvelope
   }
-  if (typeof candidate.surfaceId === "string" && Array.isArray(candidate.components)) {
+
+  if (
+    typeof candidate.surfaceId === "string" &&
+    candidate.surfaceId.trim().length > 0 &&
+    hasValidA2uiComponents(candidate.components)
+  ) {
     return {
       version: A2UI_VERSION_V1,
       createSurface: candidate as unknown as CreateSurfaceOp,
     }
   }
-  if (Array.isArray(candidate.components)) {
+
+  if (allowBareComponents && hasValidA2uiComponents(candidate.components)) {
     return {
       version: A2UI_VERSION_V1,
       createSurface: {
@@ -212,13 +241,14 @@ function toA2uiEnvelope(candidate: unknown, fallbackSurfaceId: string): A2uiEnve
       } as unknown as CreateSurfaceOp,
     }
   }
+
   return null
 }
 
 /**
  * Resolves an A2UI surface for any plugin tool call:
- * 1. Explicit A2UI v1.0 envelope (`a2ui` property or root `createSurface`) emitted by any plugin.
- * 2. Built-in Studio A2UI synthesis for `do-anything` verification/RPA outputs.
+ * 1. Explicit A2UI v1.0 envelope (`a2ui` property or valid root `createSurface`) emitted by any plugin.
+ * 2. Built-in Studio A2UI synthesis strictly scoped to `do-anything` (`da_*`) outputs.
  */
 export function extractPluginA2uiSurface(params: {
   toolId?: string
@@ -231,12 +261,13 @@ export function extractPluginA2uiSurface(params: {
   const surfaceId = `plugin-tool-${params.toolId || params.pluginTool || "surface"}`
 
   if (json) {
-    const explicitEnvelope = toA2uiEnvelope(json.a2ui ?? json, surfaceId)
+    const explicitEnvelope =
+      toA2uiEnvelope(json.a2ui, surfaceId, true) || toA2uiEnvelope(json, surfaceId, false)
     if (explicitEnvelope) {
       const store = applyA2uiEnvelope(createEmptyA2uiStore(), explicitEnvelope, { state: "active" })
       const sid = explicitEnvelope.createSurface?.surfaceId || surfaceId
       const surface = store.surfaces[sid] || null
-      if (surface) {
+      if (surface && Boolean(surface.components[surface.rootId])) {
         return {
           surface,
           headerSummary: surface.title || null,
@@ -247,6 +278,7 @@ export function extractPluginA2uiSurface(params: {
 
     const synthesized = synthesizeDoAnythingSurface(
       surfaceId,
+      params.pluginId || "",
       params.pluginTool || "",
       json,
       parsed.cleanText,

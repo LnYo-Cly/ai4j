@@ -22,12 +22,25 @@ export interface PluginToolCardProps {
   ) => void
 }
 
+/** Handles standard plugin A2UI actions (`open_file`) cleanly without coupling to host internals. */
+export function dispatchPluginA2uiAction(
+  name: string,
+  context: Record<string, unknown> | undefined,
+  onOpenFile?: PluginToolCardProps["onOpenFile"],
+): boolean {
+  if (name === "open_file" && typeof context?.path === "string" && context.path.trim()) {
+    onOpenFile?.(context.path.trim())
+    return Boolean(onOpenFile)
+  }
+  return false
+}
+
 /**
  * Editorial, compact expanded card for `plugin__<id>__<tool>` extension calls:
  * - Distinct `Plugin` badge (never mislabeled as MCP)
  * - Inline parameter pills instead of oversized multi-column grid boxes
  * - Native A2UI surface rendering when plugin output carries an A2UI envelope or supported structured payload
- * - Trailing machine `JSON:` payload tucked behind a quiet collapsible drawer
+ * - Trailing machine `JSON:` payload tucked behind a quiet collapsible drawer (auto-opened only when JSON is the sole output)
  */
 export function PluginToolCard({
   tool,
@@ -36,9 +49,6 @@ export function PluginToolCard({
   onOpenFile,
 }: PluginToolCardProps) {
   const { t } = useTranslation()
-  const [showRawJson, setShowRawJson] = useState(false)
-  const [expandedArgKey, setExpandedArgKey] = useState<string | null>(null)
-
   const argPills = useMemo(() => parsePluginArgPills(tool.arguments), [tool.arguments])
   const parsedOutput = useMemo(
     () => splitPluginOutput(tool.rawOutput || tool.summary),
@@ -55,15 +65,17 @@ export function PluginToolCard({
     [tool.id, pluginId, pluginTool, tool.rawOutput, tool.summary],
   )
 
+  const hasPrimaryBody = Boolean(a2uiResult.surface || parsedOutput.cleanText)
+  const [showRawJson, setShowRawJson] = useState(!hasPrimaryBody && Boolean(parsedOutput.rawJsonText))
+  const [expandedArgKey, setExpandedArgKey] = useState<string | null>(null)
+
   const handleA2uiAction = (
     _surfaceId: string,
     name: string,
     _sourceComponentId?: string,
     context?: Record<string, unknown>,
   ) => {
-    if (name === "open_file" && typeof context?.path === "string" && context.path.trim()) {
-      onOpenFile?.(context.path.trim())
-    }
+    dispatchPluginA2uiAction(name, context, onOpenFile)
   }
 
   const expandedPill = expandedArgKey
@@ -154,7 +166,7 @@ export function PluginToolCard({
             compact
             onUpdatePath={NOOP_UPDATE_PATH}
             onAction={handleA2uiAction}
-            onOpenFile={(path) => onOpenFile?.(path)}
+            onOpenFile={onOpenFile}
           />
         </div>
       ) : parsedOutput.cleanText ? (
@@ -172,7 +184,7 @@ export function PluginToolCard({
         </div>
       ) : null}
 
-      {/* Collapsible Raw JSON Drawer (hidden by default so machine payloads never clutter UI) */}
+      {/* Collapsible Raw JSON Drawer (hidden when primary body exists; auto-shown when raw JSON is the sole output) */}
       {parsedOutput.rawJsonText && (
         <div className="border-t border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)]/45 px-3 py-1.5">
           <div className="flex items-center justify-between gap-2">

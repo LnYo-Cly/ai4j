@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import "../src/i18n"
 import { ToolCallCard } from "../src/components/ai/AgentBlocks"
 import { BuiltInToolDetailCard } from "../src/components/ai/tools/BuiltInToolCards"
+import { dispatchPluginA2uiAction } from "../src/components/ai/tools/PluginToolCard"
 import {
   extractPluginA2uiSurface,
   formatPluginCollapsedSubtitle,
@@ -60,7 +61,7 @@ describe("Plugin Tool Classification, Compact Card & A2UI Rendering", () => {
     expect(split.rawJsonText).toContain('"durationMs": 42')
   })
 
-  test("extractPluginA2uiSurface renders explicit A2UI envelopes emitted by ANY plugin", () => {
+  test("extractPluginA2uiSurface renders explicit A2UI envelopes and rejects non-A2UI components arrays", () => {
     const envelopeOutput = JSON.stringify({
       ok: true,
       a2ui: {
@@ -107,11 +108,35 @@ describe("Plugin Tool Classification, Compact Card & A2UI Rendering", () => {
     expect(html).toContain("Synced 12 records")
     expect(html).toContain('data-plugin-raw-json-toggle="true"')
     expect(html).not.toContain("MCP ·")
-    // Raw JSON body is collapsed by default
     expect(html).not.toContain('data-plugin-raw-json-body="true"')
+
+    // Negative control: unrelated plugin JSON with arbitrary `components` array must NOT be hijacked as A2UI
+    const nonA2ui = extractPluginA2uiSurface({
+      toolId: "c2",
+      pluginId: "service-health",
+      pluginTool: "inspect",
+      rawOutput: JSON.stringify({
+        components: ["auth", "billing"],
+        summary: "2 components healthy",
+      }),
+    })
+    expect(nonA2ui.surface).toBeNull()
+
+    // Negative control: unrelated plugin with `action: "doctor"` or `mode: "run"` must NOT synthesize do-anything card
+    const unrelatedDoctor = extractPluginA2uiSurface({
+      toolId: "c3",
+      pluginId: "other-tool",
+      pluginTool: "check_env",
+      rawOutput: JSON.stringify({
+        ok: true,
+        action: "doctor",
+        summary: "Other plugin diagnostics passed",
+      }),
+    })
+    expect(unrelatedDoctor.surface).toBeNull()
   })
 
-  test("renders do-anything da_run failure & da_report build through real A2UI SurfaceRenderer", () => {
+  test("renders do-anything da_run, da_session, and da_report through real A2UI SurfaceRenderer without dropping diagnostics", () => {
     const failOutput = [
       "[do-anything] FAIL · 0/1 cases · 1 failed · 1/2 steps · 118 ms (exit 1)",
       "────────────────────────────────────────────────────────────",
@@ -150,7 +175,45 @@ describe("Plugin Tool Classification, Compact Card & A2UI Rendering", () => {
     expect(expandedHtml).toContain("Bundle: order_verify")
     expect(expandedHtml).not.toContain("MCP ·")
 
-    // da_report HTML build renders Open report.html A2UI button
+    // cases === 0 filterError preserves diagnostics text
+    const zeroCaseHtml = renderToStaticMarkup(
+      <BuiltInToolDetailCard
+        tool={{
+          id: "da-err-0",
+          verb: "plugin__do-anything__da_run",
+          rawName: "plugin__do-anything__da_run",
+          target: "cases/",
+          arguments: '{"mode":"run","target":"cases/","tag":"missing"}',
+          rawOutput:
+            '[do-anything] INVALID (exit 3)\n! No cases matched tag "missing"\nJSON: {"ok":false,"exitCode":3,"mode":"run","cases":0,"passed":0,"failed":0,"errored":0,"filterError":"No cases matched tag missing"}',
+          summary: "",
+          status: "error",
+          durationMs: 4,
+        }}
+      />,
+    )
+    expect(zeroCaseHtml).toContain("No cases matched tag")
+
+    // da_session list & step preserve body lines inside synthesized surface
+    const listHtml = renderToStaticMarkup(
+      <BuiltInToolDetailCard
+        tool={{
+          id: "da-list-1",
+          verb: "plugin__do-anything__da_session",
+          rawName: "plugin__do-anything__da_session",
+          target: "list",
+          arguments: '{"action":"list"}',
+          rawOutput:
+            '[do-anything session] OK · list (exit 0)\nActive:  1 session(s)\n  • s-42\nJSON: {"ok":true,"exitCode":0,"action":"list","count":1}',
+          summary: "",
+          status: "done",
+          durationMs: 6,
+        }}
+      />,
+    )
+    expect(listHtml).toContain("s-42")
+
+    // da_report HTML build renders Open report.html A2UI button and open_file dispatch invokes callback
     const reportHtml = renderToStaticMarkup(
       <BuiltInToolDetailCard
         tool={{
@@ -170,7 +233,12 @@ describe("Plugin Tool Classification, Compact Card & A2UI Rendering", () => {
     expect(reportHtml).toContain("Open report.html")
     expect(reportHtml).toContain("15.0 KB")
 
-    // da_report doctor (installed & missing) + da_session replay/export
+    const openedPaths = []
+    expect(dispatchPluginA2uiAction("open_file", { path: "out/report.html" }, (p) => openedPaths.push(p))).toBe(true)
+    expect(openedPaths).toEqual(["out/report.html"])
+    expect(dispatchPluginA2uiAction("open_file", { path: "out/report.html" }, undefined)).toBe(false)
+
+    // da_report doctor (installed & missing) + da_session replay
     const doctorReadyHtml = renderToStaticMarkup(
       <BuiltInToolDetailCard
         tool={{
@@ -230,7 +298,7 @@ describe("Plugin Tool Classification, Compact Card & A2UI Rendering", () => {
     expect(replayHtml).toContain("5 0-token · 1 healed")
   })
 
-  test("degrades gracefully on plain text or malformed JSON plugin output and preserves MCP card", () => {
+  test("degrades gracefully on plain text, pure JSON without summary, malformed args, and preserves MCP card", () => {
     const plainHtml = renderToStaticMarkup(
       <BuiltInToolDetailCard
         tool={{
@@ -251,6 +319,25 @@ describe("Plugin Tool Classification, Compact Card & A2UI Rendering", () => {
     expect(plainHtml).not.toContain('data-plugin-a2ui="true"')
     expect(plainHtml).not.toContain("MCP ·")
 
+    // Pure JSON with no summary/content/a2ui auto-expands raw JSON body so the card is never blank
+    const bareJsonHtml = renderToStaticMarkup(
+      <BuiltInToolDetailCard
+        tool={{
+          id: "bare-json-1",
+          verb: "plugin__github-ops__github_repo_inspect",
+          rawName: "plugin__github-ops__github_repo_inspect",
+          target: "LnYo-Cly/ai4j",
+          arguments: '{"repo":"LnYo-Cly/ai4j"}',
+          rawOutput: '{"stars":128,"openIssues":4}',
+          summary: "",
+          status: "done",
+          durationMs: 30,
+        }}
+      />,
+    )
+    expect(bareJsonHtml).toContain('data-plugin-raw-json-body="true"')
+    expect(bareJsonHtml).toContain("128")
+
     // Negative control: mcp__* still renders as MCP card
     const mcpHtml = renderToStaticMarkup(
       <BuiltInToolDetailCard
@@ -268,7 +355,7 @@ describe("Plugin Tool Classification, Compact Card & A2UI Rendering", () => {
       />,
     )
     expect(mcpHtml).toContain("MCP · github / list_prs")
-    expect(mcpHtml).not.toContain('data-plugin-tool-card=')
+    expect(mcpHtml).not.toContain("data-plugin-tool-card=")
 
     expect(
       formatPluginCollapsedSubtitle({
