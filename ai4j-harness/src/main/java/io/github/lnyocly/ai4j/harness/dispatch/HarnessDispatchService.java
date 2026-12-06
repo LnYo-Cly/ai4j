@@ -16,6 +16,7 @@ import io.github.lnyocly.ai4j.harness.HarnessLeaseCoordinator;
 import io.github.lnyocly.ai4j.harness.HarnessStore;
 import io.github.lnyocly.ai4j.harness.HarnessSupport;
 import io.github.lnyocly.ai4j.harness.HarnessValidationException;
+import io.github.lnyocly.ai4j.harness.LeaseRecord;
 import io.github.lnyocly.ai4j.harness.SubmissionRecord;
 import io.github.lnyocly.ai4j.harness.TaskRecord;
 import io.github.lnyocly.ai4j.harness.TaskStatus;
@@ -388,16 +389,17 @@ public class HarnessDispatchService {
             implExecId = HarnessSupport.trimToNull(task.getLastExecutionId());
         }
         ExecutionRecord implExecution = implExecId == null ? null : gateway.getExecution(implExecId);
-        String implementationNodeId = resolveImplementationNodeId(implExecution);
+        String implWorkerId = resolveImplementationWorkerId(implExecution, implExecId);
+        String implementationNodeId = resolveImplementationNodeId(implExecution, implWorkerId);
         String implAgentId = implExecution == null ? null : HarnessSupport.trimToNull(implExecution.getAgentId());
-        String implWorkerId = implExecution == null ? null : HarnessSupport.trimToNull(implExecution.getWorkerId());
 
         // Resolve reviewer agent package & enforce explicit self-review hard block.
         String requestedReviewer = HarnessSupport.trimToNull(request.getReviewerAgentId());
         if (requestedReviewer != null) {
             if (ExecutionExclusionMatcher.sameActor(requestedReviewer, submitterKey)
                     || ExecutionExclusionMatcher.sameActor(requestedReviewer, submitterId)
-                    || ExecutionExclusionMatcher.sameActor(requestedReviewer, implAgentId)) {
+                    || ExecutionExclusionMatcher.sameActor(requestedReviewer, implAgentId)
+                    || ExecutionExclusionMatcher.sameActor(requestedReviewer, implWorkerId)) {
                 throw new HarnessConflictException(ERROR_SELF_REVIEW_FORBIDDEN,
                         "reviewerAgentId '" + requestedReviewer + "' cannot match the implementation submitter/agent");
             }
@@ -407,7 +409,8 @@ public class HarnessDispatchService {
         if (requestedReviewer != null) {
             reviewerBlueprint = gateway.getActiveAgentBlueprint(requestedReviewer);
         } else {
-            reviewerBlueprint = selectEligibleReviewerPackage(task.getScopeKey(), submitterKey, submitterId, implAgentId);
+            reviewerBlueprint = selectEligibleReviewerPackage(
+                    task.getScopeKey(), submitterKey, submitterId, implAgentId, implWorkerId);
             if (reviewerBlueprint != null) {
                 resolvedReviewerAgentId = reviewerBlueprint.getName();
             }
@@ -511,7 +514,9 @@ public class HarnessDispatchService {
                     + " (digest=" + submissionDigest + ")";
         }
 
+        String candidateExecutionId = HarnessSupport.valueOrGenerated(null, "exe_");
         HarnessExecutionSpec spec = HarnessExecutionSpec.builder()
+                .executionId(candidateExecutionId)
                 .taskId(taskId)
                 .scopeKey(task.getScopeKey())
                 .inputSummary(summary)
@@ -528,6 +533,23 @@ public class HarnessDispatchService {
                 .excludedNodeIds(excludedNodes)
                 .build();
         ExecutionRecord reviewExecution = gateway.createExecution(spec, effectiveActor);
+        boolean alreadyDispatched = !candidateExecutionId.equals(reviewExecution.getExecutionId());
+        if (alreadyDispatched) {
+            return ReviewDispatchResult.builder()
+                    .execution(reviewExecution)
+                    .taskId(taskId)
+                    .submissionId(submissionId)
+                    .submissionDigest(submissionDigest)
+                    .reviewerAgentId(reviewExecution.getAgentId())
+                    .submitterActor(submitterKey != null ? submitterKey : submitterId)
+                    .implementationNodeId(implementationNodeId)
+                    .excludedActors(HarnessSupport.copyList(reviewExecution.getExcludedActors()))
+                    .excludedNodeIds(HarnessSupport.copyList(reviewExecution.getExcludedNodeIds()))
+                    .alreadyDispatched(true)
+                    .eligibleNodeCount(eligibleCount)
+                    .candidates(candidates)
+                    .build();
+        }
 
         Map<String, Object> evtPayload = new LinkedHashMap<String, Object>();
         evtPayload.put("executionId", reviewExecution.getExecutionId());
@@ -572,14 +594,42 @@ public class HarnessDispatchService {
     private AgentBlueprintRecord selectEligibleReviewerPackage(String scopeKey,
                                                                String submitterKey,
                                                                String submitterId,
-                                                               String implAgentId) {
-        for (AgentBlueprintRecord bp : packageService.listActiveAgentPackages(scopeKey)) {
+                                                               String implAgentId,
+                                                               String implWorkerId) {
+        String normalizedScope = HarnessSupport.normalizeScope(scopeKey);
+        if (normalizedScope != null) {
+            AgentBlueprintRecord scoped = findFirstEligibleReviewer(
+                    packageService.listActiveAgentPackages(normalizedScope),
+                    submitterKey, submitterId, implAgentId, implWorkerId, false);
+            if (scoped != null) {
+                return scoped;
+            }
+            return findFirstEligibleReviewer(
+                    packageService.listActiveAgentPackages(null),
+                    submitterKey, submitterId, implAgentId, implWorkerId, true);
+        }
+        return findFirstEligibleReviewer(
+                packageService.listActiveAgentPackages(null),
+                submitterKey, submitterId, implAgentId, implWorkerId, false);
+    }
+
+    private static AgentBlueprintRecord findFirstEligibleReviewer(List<AgentBlueprintRecord> candidates,
+                                                                  String submitterKey,
+                                                                  String submitterId,
+                                                                  String implAgentId,
+                                                                  String implWorkerId,
+                                                                  boolean tenantGlobalOnly) {
+        for (AgentBlueprintRecord bp : candidates) {
             if (bp == null || !IdentityPackageService.isReviewEligible(bp)) {
+                continue;
+            }
+            if (tenantGlobalOnly && HarnessSupport.normalizeScope(bp.getScopeKey()) != null) {
                 continue;
             }
             if (ExecutionExclusionMatcher.sameActor(bp.getName(), submitterKey)
                     || ExecutionExclusionMatcher.sameActor(bp.getName(), submitterId)
-                    || ExecutionExclusionMatcher.sameActor(bp.getName(), implAgentId)) {
+                    || ExecutionExclusionMatcher.sameActor(bp.getName(), implAgentId)
+                    || ExecutionExclusionMatcher.sameActor(bp.getName(), implWorkerId)) {
                 continue;
             }
             return bp;
@@ -657,12 +707,67 @@ public class HarnessDispatchService {
         return counts;
     }
 
-    private static String resolveImplementationNodeId(ExecutionRecord implExecution) {
-        if (implExecution == null) {
+    private String resolveImplementationWorkerId(ExecutionRecord implExecution, String implExecId) {
+        if (implExecution != null) {
+            String direct = HarnessSupport.trimToNull(implExecution.getWorkerId());
+            if (direct != null) {
+                return direct;
+            }
+        }
+        if (implExecId == null) {
             return null;
         }
-        String assigned = HarnessRecoveryCoordinator.resolveExecutionNodeId(implExecution);
-        return assigned != null ? assigned : HarnessSupport.trimToNull(implExecution.getTargetNodeId());
+        List<LeaseRecord> leases;
+        HarnessStore store = gateway.getStore();
+        if (store instanceof HarnessIncrementalStore) {
+            leases = ((HarnessIncrementalStore) store).listLeasesByExecution(implExecId);
+        } else {
+            leases = new ArrayList<LeaseRecord>();
+            for (LeaseRecord lease : gateway.getState().getLeases().values()) {
+                if (lease != null && implExecId.equals(lease.getExecutionId())) {
+                    leases.add(lease);
+                }
+            }
+        }
+        if (leases == null || leases.isEmpty()) {
+            return null;
+        }
+        LeaseRecord latest = null;
+        for (LeaseRecord lease : leases) {
+            if (lease == null || HarnessSupport.trimToNull(lease.getWorkerId()) == null) {
+                continue;
+            }
+            if (latest == null || compareLeaseRecency(lease, latest) > 0) {
+                latest = lease;
+            }
+        }
+        return latest == null ? null : HarnessSupport.trimToNull(latest.getWorkerId());
+    }
+
+    private static int compareLeaseRecency(LeaseRecord left, LeaseRecord right) {
+        int tokenCmp = Long.compare(left.getFencingToken(), right.getFencingToken());
+        if (tokenCmp != 0) {
+            return tokenCmp;
+        }
+        int acqCmp = Long.compare(left.getAcquiredAtEpochMs(), right.getAcquiredAtEpochMs());
+        if (acqCmp != 0) {
+            return acqCmp;
+        }
+        return Long.compare(left.getReleasedAtEpochMs(), right.getReleasedAtEpochMs());
+    }
+
+    private static String resolveImplementationNodeId(ExecutionRecord implExecution, String implWorkerId) {
+        if (implExecution != null) {
+            String assigned = HarnessRecoveryCoordinator.resolveExecutionNodeId(implExecution);
+            if (assigned != null) {
+                return assigned;
+            }
+        }
+        String fromWorker = ExecutionExclusionMatcher.extractNodeIdFromWorkerId(implWorkerId);
+        if (fromWorker != null) {
+            return fromWorker;
+        }
+        return implExecution == null ? null : HarnessSupport.trimToNull(implExecution.getTargetNodeId());
     }
 
     private static int countEligible(List<DispatchCandidateMatch> candidates) {

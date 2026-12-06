@@ -2208,6 +2208,17 @@ public final class HarnessCommandGateway implements AutoCloseable {
                                                 "review execution requires task in IN_REVIEW status ("
                                                         + task.getStatus() + "): " + executionTaskId);
                                     }
+                                    String reviewSubId = HarnessSupport.trimToNull(spec.getReviewSubmissionId());
+                                    if (reviewSubId != null && task.getSubmissionId() != null
+                                            && !reviewSubId.equals(task.getSubmissionId())) {
+                                        throw new HarnessConflictException(
+                                                "submission is no longer current for task: " + executionTaskId);
+                                    }
+                                    ExecutionRecord activeReview = findActiveReviewExecutionIncremental(
+                                            ctx, executionTaskId, reviewSubId, spec.getReviewSubmissionDigest());
+                                    if (activeReview != null) {
+                                        return activeReview.copy();
+                                    }
                                 } else if (TaskStatus.BLOCKED.equals(task.getStatus())
                                         || TaskStatus.IN_REVIEW.equals(task.getStatus())) {
                                     String errCode = task.getBudgetUsage() != null
@@ -2356,6 +2367,17 @@ public final class HarnessCommandGateway implements AutoCloseable {
                                     "review execution requires task in IN_REVIEW status ("
                                             + task.getStatus() + "): " + executionTaskId);
                         }
+                        String reviewSubId = HarnessSupport.trimToNull(spec.getReviewSubmissionId());
+                        if (reviewSubId != null && task.getSubmissionId() != null
+                                && !reviewSubId.equals(task.getSubmissionId())) {
+                            throw new HarnessConflictException(
+                                    "submission is no longer current for task: " + executionTaskId);
+                        }
+                        ExecutionRecord activeReview = findActiveReviewExecutionState(
+                                state, executionTaskId, reviewSubId, spec.getReviewSubmissionDigest());
+                        if (activeReview != null) {
+                            return activeReview.copy();
+                        }
                     } else if (TaskStatus.BLOCKED.equals(task.getStatus())
                             || TaskStatus.IN_REVIEW.equals(task.getStatus())) {
                         String errCode = task.getBudgetUsage() != null
@@ -2432,6 +2454,50 @@ public final class HarnessCommandGateway implements AutoCloseable {
                 return execution.copy();
             }
         });
+    }
+
+    private static ExecutionRecord findActiveReviewExecutionIncremental(HarnessIncrementalStore.ReadContext ctx,
+                                                                        String taskId,
+                                                                        String submissionId,
+                                                                        String submissionDigest) {
+        String subId = HarnessSupport.trimToNull(submissionId);
+        String subDigest = HarnessSupport.trimToNull(submissionDigest);
+        if (taskId == null || subId == null || subDigest == null) {
+            return null;
+        }
+        for (HarnessEntityRecord row : ctx.listEntitiesByTask(HarnessEntityIndex.TYPE_EXECUTION, taskId)) {
+            ExecutionRecord exec = row == null ? null : row.decode(ExecutionRecord.class);
+            if (isMatchingActiveReview(exec, subId, subDigest)) {
+                return exec;
+            }
+        }
+        return null;
+    }
+
+    private static ExecutionRecord findActiveReviewExecutionState(HarnessState state,
+                                                                  String taskId,
+                                                                  String submissionId,
+                                                                  String submissionDigest) {
+        String subId = HarnessSupport.trimToNull(submissionId);
+        String subDigest = HarnessSupport.trimToNull(submissionDigest);
+        if (taskId == null || subId == null || subDigest == null) {
+            return null;
+        }
+        for (ExecutionRecord exec : state.getExecutions().values()) {
+            if (exec != null && taskId.equals(exec.getTaskId())
+                    && isMatchingActiveReview(exec, subId, subDigest)) {
+                return exec;
+            }
+        }
+        return null;
+    }
+
+    private static boolean isMatchingActiveReview(ExecutionRecord exec, String subId, String subDigest) {
+        return exec != null
+                && exec.reviewExecution()
+                && (exec.getStatus() == ExecutionStatus.READY || exec.getStatus() == ExecutionStatus.RUNNING)
+                && subId.equals(HarnessSupport.trimToNull(exec.getReviewSubmissionId()))
+                && subDigest.equals(HarnessSupport.trimToNull(exec.getReviewSubmissionDigest()));
     }
 
     public ExecutionRecord attachExecutionToTask(String executionId, String taskId) {
@@ -2952,6 +3018,8 @@ public final class HarnessCommandGateway implements AutoCloseable {
                     }
                     if (cancelledByTask) {
                         // Cancellation is a terminal handoff boundary.
+                    } else if (execution.reviewExecution() && TaskStatus.IN_REVIEW.equals(task.getStatus())) {
+                        // Preserve IN_REVIEW while a REVIEW execution enters WAITING, UNKNOWN, or completes.
                     } else if (ExecutionStatus.WAITING.equals(persistedStatus)) {
                         task.setStatus(TaskStatus.WAITING);
                     } else if (ExecutionStatus.UNKNOWN.equals(persistedStatus)) {
@@ -3145,6 +3213,8 @@ public final class HarnessCommandGateway implements AutoCloseable {
                     }
                     if (cancelledByTask) {
                         // Cancellation is a terminal handoff boundary.
+                    } else if (execution.reviewExecution() && TaskStatus.IN_REVIEW.equals(task.getStatus())) {
+                        // Preserve IN_REVIEW while a REVIEW execution enters WAITING, UNKNOWN, or completes.
                     } else if (ExecutionStatus.WAITING.equals(persistedStatus)) {
                         task.setStatus(TaskStatus.WAITING);
                     } else if (ExecutionStatus.UNKNOWN.equals(persistedStatus)) {

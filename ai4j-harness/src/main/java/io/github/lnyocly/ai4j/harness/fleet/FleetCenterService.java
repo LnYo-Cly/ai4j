@@ -285,10 +285,10 @@ public class FleetCenterService implements FleetTransport {
                 if (task != null && !isClaimableTaskStatus(task.getStatus(), candidate.reviewExecution())) {
                     continue;
                 }
-                if (ExecutionExclusionMatcher.isExcluded(candidate, node.getNodeId(), workerId, null)) {
+                if (ExecutionExclusionMatcher.isExcluded(candidate, node.getNodeId(), workerId, request.getAgentId())) {
                     continue;
                 }
-                if (!matchesAgentFilter(task, request.getAgentId(), request.getAllowedAgents(), node)) {
+                if (!matchesAgentFilter(candidate, task, request.getAgentId(), request.getAllowedAgents(), node)) {
                     continue;
                 }
                 NodeAffinity affinity = resolveAffinity(candidate, task);
@@ -914,16 +914,29 @@ public class FleetCenterService implements FleetTransport {
     }
 
     private static NodeAffinity resolveAffinity(ExecutionRecord exec, TaskRecord task) {
-        String targetNode = exec.getTargetNodeId();
-        if (targetNode == null && task != null) {
-            targetNode = task.getTargetNodeId();
+        String targetNode = HarnessSupport.trimToNull(exec.getTargetNodeId());
+        List<String> execTags = exec.getRequiredTags();
+        if (exec.reviewExecution()) {
+            return NodeAffinity.builder()
+                    .targetNodeId(targetNode)
+                    .requiredTags(execTags == null ? new ArrayList<String>() : new ArrayList<String>(execTags))
+                    .build();
         }
-        List<String> tags = exec.getRequiredTags() != null && !exec.getRequiredTags().isEmpty()
-                ? exec.getRequiredTags()
-                : (task != null ? task.getRequiredTags() : Collections.<String>emptyList());
+        boolean recoveredOrCleared = exec.getStartedAtEpochMs() > 0L || exec.getVersion() > 1L;
+        if (targetNode == null && !recoveredOrCleared && task != null) {
+            targetNode = HarnessSupport.trimToNull(task.getTargetNodeId());
+        }
+        List<String> tags;
+        if (execTags != null && !execTags.isEmpty()) {
+            tags = execTags;
+        } else if (!recoveredOrCleared && task != null && task.getRequiredTags() != null) {
+            tags = task.getRequiredTags();
+        } else {
+            tags = Collections.emptyList();
+        }
         return NodeAffinity.builder()
                 .targetNodeId(targetNode)
-                .requiredTags(tags == null ? new ArrayList<String>() : new ArrayList<String>(tags))
+                .requiredTags(new ArrayList<String>(tags))
                 .build();
     }
 
@@ -944,23 +957,27 @@ public class FleetCenterService implements FleetTransport {
         return false;
     }
 
-    private static boolean matchesAgentFilter(TaskRecord task,
+    private static boolean matchesAgentFilter(ExecutionRecord candidate,
+                                              TaskRecord task,
                                               String requestedAgentId,
                                               List<String> requestAllowedAgents,
                                               FleetNodeRecord node) {
-        String taskAgent = task == null ? null : HarnessSupport.trimToNull(task.getAssignedAgentId());
+        String effectiveAgent = candidate == null ? null : HarnessSupport.trimToNull(candidate.getAgentId());
+        if (effectiveAgent == null && (candidate == null || !candidate.reviewExecution()) && task != null) {
+            effectiveAgent = HarnessSupport.trimToNull(task.getAssignedAgentId());
+        }
         if (requestedAgentId != null && !requestedAgentId.trim().isEmpty()) {
-            if (taskAgent != null && !requestedAgentId.trim().equals(taskAgent)) {
+            if (effectiveAgent != null && !requestedAgentId.trim().equals(effectiveAgent)) {
                 return false;
             }
         }
-        if (requestAllowedAgents != null && !requestAllowedAgents.isEmpty() && taskAgent != null) {
-            if (!requestAllowedAgents.contains(taskAgent)) {
+        if (requestAllowedAgents != null && !requestAllowedAgents.isEmpty() && effectiveAgent != null) {
+            if (!requestAllowedAgents.contains(effectiveAgent)) {
                 return false;
             }
         }
-        if (node.getAllowedAgents() != null && !node.getAllowedAgents().isEmpty() && taskAgent != null) {
-            return node.getAllowedAgents().contains(taskAgent);
+        if (node.getAllowedAgents() != null && !node.getAllowedAgents().isEmpty() && effectiveAgent != null) {
+            return node.getAllowedAgents().contains(effectiveAgent);
         }
         return true;
     }

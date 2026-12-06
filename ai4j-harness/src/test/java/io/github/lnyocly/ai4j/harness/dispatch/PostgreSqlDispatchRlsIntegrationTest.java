@@ -263,12 +263,53 @@ public class PostgreSqlDispatchRlsIntegrationTest {
                 gw.submitTask(task.getTaskId(), implClaimed.getExecutionId(),
                         HarnessSubmissionSpec.builder().completionClaim("Ready").build(), CODER);
 
-                ReviewDispatchResult rev = dispatchService.dispatchReview(ReviewDispatchRequest.builder()
-                        .taskId(task.getTaskId())
-                        .strictNodeIsolation(true)
-                        .requireEligibleNode(true)
-                        .build(), ADMIN);
-                Assert.assertFalse(rev.isAlreadyDispatched());
+                // Concurrent PG dispatchReview across 6 threads without identical idempotency keys -> strictly 1 execution
+                int reviewThreads = 6;
+                ExecutorService reviewPool = Executors.newFixedThreadPool(reviewThreads);
+                final CountDownLatch revReady = new CountDownLatch(reviewThreads);
+                final CountDownLatch revStart = new CountDownLatch(1);
+                List<Future<ReviewDispatchResult>> revFutures = new ArrayList<Future<ReviewDispatchResult>>();
+                for (int i = 0; i < reviewThreads; i++) {
+                    final int idx = i;
+                    revFutures.add(reviewPool.submit(new Callable<ReviewDispatchResult>() {
+                        @Override
+                        public ReviewDispatchResult call() throws Exception {
+                            try (TenantContext.Scope s = TenantContext.open("tenant-pg-a")) {
+                                revReady.countDown();
+                                revStart.await(5L, TimeUnit.SECONDS);
+                                return dispatchService.dispatchReview(ReviewDispatchRequest.builder()
+                                        .taskId(task.getTaskId())
+                                        .idempotencyKey("pg-rev-idem-" + idx)
+                                        .strictNodeIsolation(true)
+                                        .requireEligibleNode(true)
+                                        .build(), ADMIN);
+                            }
+                        }
+                    }));
+                }
+                Assert.assertTrue(revReady.await(5L, TimeUnit.SECONDS));
+                revStart.countDown();
+
+                ReviewDispatchResult rev = null;
+                int freshReviewCount = 0;
+                int reusedReviewCount = 0;
+                for (Future<ReviewDispatchResult> future : revFutures) {
+                    ReviewDispatchResult r = future.get(20L, TimeUnit.SECONDS);
+                    if (rev == null) {
+                        rev = r;
+                    } else {
+                        Assert.assertEquals(rev.getExecution().getExecutionId(), r.getExecution().getExecutionId());
+                    }
+                    if (r.isAlreadyDispatched()) {
+                        reusedReviewCount++;
+                    } else {
+                        freshReviewCount++;
+                    }
+                }
+                reviewPool.shutdownNow();
+                Assert.assertNotNull(rev);
+                Assert.assertEquals("Strictly 1 concurrent PG dispatchReview must create execution", 1, freshReviewCount);
+                Assert.assertEquals(reviewThreads - 1, reusedReviewCount);
                 Assert.assertEquals("pg-reviewer", rev.getReviewerAgentId());
 
                 // Excluded implementation node gets NULL on PG SKIP LOCKED query; READY slot remains intact!
