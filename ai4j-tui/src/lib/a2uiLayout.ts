@@ -8,6 +8,7 @@ import type {
 } from "../client/a2uiTypes.js"
 import type { ChatTurn, ChatTurnSegment } from "../data/demoSession.js"
 import { resolveCallDirective, resolveDynamicValue } from "./a2uiStore.js"
+import { isComponentDisabled, isComponentVisible } from "./a2uiWave2.js"
 
 export interface NormalizedChoiceOption {
   value: string
@@ -110,8 +111,8 @@ export function collectInteractiveControlIds(surface: A2uiSurfaceState): string[
     if (!id || visited.has(id)) return
     visited.add(id)
     const comp = surface.components[id]
-    if (!comp) return
-    if (INTERACTIVE_TYPES.has(comp.component)) {
+    if (!comp || !isComponentVisible(comp, surface.dataModel)) return
+    if (INTERACTIVE_TYPES.has(comp.component) && !isComponentDisabled(comp, surface.dataModel)) {
       out.push(comp.id)
     }
     if (typeof comp.child === "string") walk(comp.child)
@@ -135,24 +136,63 @@ export function collectInteractiveControlIds(surface: A2uiSurfaceState): string[
 export function collectActiveActionButtons(surface: A2uiSurfaceState): SurfaceActionButtonRef[] {
   if (surface.state !== "active") return []
   const buttons: SurfaceActionButtonRef[] = []
-  const ids = collectInteractiveControlIds(surface)
-  for (const id of ids) {
+  const visited = new Set<string>()
+  const walk = (id: string) => {
+    if (!id || visited.has(id)) return
+    visited.add(id)
     const comp = surface.components[id]
-    if (!comp || comp.component !== "Button") continue
-    const call = resolveCallDirective(comp.action ?? comp.onClick, surface.dataModel)
-    if (!call) continue
-    const label = String(
-      resolveDynamicValue(comp.label ?? comp.text ?? "Submit", surface.dataModel) ?? "Submit",
-    )
-    const variant = String(comp.variant ?? "primary").toLowerCase()
-    buttons.push({
-      index: buttons.length + 1,
-      componentId: comp.id,
-      label,
-      variant,
-      call,
-    })
+    if (!comp || !isComponentVisible(comp, surface.dataModel)) return
+    if (comp.component === "Button" && !isComponentDisabled(comp, surface.dataModel)) {
+      const call = resolveCallDirective(comp.action ?? comp.onClick, surface.dataModel)
+      if (call) {
+        const label = String(
+          resolveDynamicValue(comp.label ?? comp.text ?? "Submit", surface.dataModel) ?? "Submit",
+        )
+        const variant = String(comp.variant ?? "primary").toLowerCase()
+        buttons.push({
+          index: buttons.length + 1,
+          componentId: comp.id,
+          label,
+          variant,
+          call,
+        })
+      }
+    } else if (comp.component === "DiffView" && !isComponentDisabled(comp, surface.dataModel) && Array.isArray(comp.actions)) {
+      const filePath = String(resolveDynamicValue(comp.filePath ?? comp.path, surface.dataModel) ?? "").trim()
+      comp.actions.forEach((rawAct, idx) => {
+        if (!rawAct || typeof rawAct !== "object") return
+        const rec = rawAct as Record<string, unknown>
+        const call = resolveCallDirective(rec.action, surface.dataModel)
+        if (!call) return
+        const label = String(resolveDynamicValue(rec.label ?? "Action", surface.dataModel) ?? "Action")
+        const variant = String(rec.variant ?? "primary").toLowerCase()
+        const args = filePath && !(call.args && "filePath" in call.args)
+          ? { ...(call.args || {}), filePath }
+          : call.args
+        buttons.push({
+          index: buttons.length + 1,
+          componentId: `${comp.id}:action:${idx}`,
+          label,
+          variant,
+          call: { ...call, args },
+        })
+      })
+    }
+    if (typeof comp.child === "string") walk(comp.child)
+    if (Array.isArray(comp.children)) {
+      for (const c of comp.children) {
+        if (typeof c === "string") walk(c)
+      }
+    }
+    if (Array.isArray(comp.tabs)) {
+      for (const t of comp.tabs) {
+        if (t && typeof t === "object" && typeof (t as Record<string, unknown>).child === "string") {
+          walk(String((t as Record<string, unknown>).child))
+        }
+      }
+    }
   }
+  walk(resolveSurfaceEffectiveRootId(surface))
   return buttons
 }
 
@@ -218,19 +258,25 @@ export function stripRawA2uiTags(raw: string): string {
 
 /** Produces a concise 1-line summary hint for a collapsed historical A2UI surface. */
 export function buildCollapsedA2uiHint(surface: A2uiSurfaceState): string {
+  let charts = 0
   let tables = 0
+  let diffs = 0
   let metrics = 0
   let progress = 0
   let actions = 0
   for (const comp of Object.values(surface.components)) {
     if (!comp) continue
-    if (comp.component === "DataTable") tables += 1
+    if (comp.component === "Chart") charts += 1
+    else if (comp.component === "DataTable") tables += 1
+    else if (comp.component === "DiffView") diffs += 1
     else if (comp.component === "KeyValueMetric") metrics += 1
     else if (comp.component === "ProgressBar") progress += 1
     else if (comp.component === "Button") actions += 1
   }
   const parts: string[] = []
+  if (charts > 0) parts.push(`${charts} ${charts === 1 ? "chart" : "charts"}`)
   if (tables > 0) parts.push(`${tables} ${tables === 1 ? "table" : "tables"}`)
+  if (diffs > 0) parts.push(`${diffs} ${diffs === 1 ? "diff" : "diffs"}`)
   if (metrics > 0) parts.push(`${metrics} ${metrics === 1 ? "metric" : "metrics"}`)
   if (progress > 0) parts.push(`${progress} progress`)
   if (actions > 0) parts.push(`${actions} ${actions === 1 ? "action" : "actions"}`)

@@ -1,15 +1,14 @@
 import { For, Show } from "solid-js"
 import type { A2uiComponent, A2uiSurfaceState } from "../client/a2uiTypes.js"
+import {
+  deriveTableView,
+  type A2uiFocusState,
+  type NormalizedTuiTableColumn,
+} from "../lib/a2uiFocusState.js"
 import { buildCollapsedA2uiHint, resolveDynamicValue } from "../lib/a2uiStore.js"
 import { clipDisplayWidth, stringDisplayWidth } from "../lib/displayWidth.js"
 import type { ResolvedTheme } from "../theme/themes.js"
 import { Spinner } from "./Spinner.js"
-
-interface NormalizedTableColumn {
-  key: string
-  label: string
-  align: "left" | "right" | "center"
-}
 
 function asString(val: unknown, fallback = ""): string {
   if (val === undefined || val === null) return fallback
@@ -77,49 +76,6 @@ function classifyCellTone(rawText: string, theme: ResolvedTheme): { fg: string; 
   return null
 }
 
-function normalizeColumns(rawColumns: unknown, rawRows: unknown[]): NormalizedTableColumn[] {
-  if (Array.isArray(rawColumns) && rawColumns.length > 0) {
-    return rawColumns
-      .map((col, idx): NormalizedTableColumn | null => {
-        if (typeof col === "string" || typeof col === "number") {
-          const text = String(col).trim()
-          return text ? { key: text, label: text, align: "left" } : null
-        }
-        if (col && typeof col === "object") {
-          const rec = col as Record<string, unknown>
-          const key = asString(rec.key ?? rec.id ?? rec.field ?? rec.label, `col_${idx}`).trim()
-          const label = asString(rec.label ?? rec.title ?? rec.header ?? key, key).trim()
-          const alignRaw = asString(rec.align, "left").toLowerCase()
-          const align: "left" | "right" | "center" =
-            alignRaw === "right" ? "right" : alignRaw === "center" ? "center" : "left"
-          return { key, label, align }
-        }
-        return null
-      })
-      .filter((c): c is NormalizedTableColumn => c !== null)
-  }
-  const first = rawRows[0]
-  if (first && typeof first === "object" && !Array.isArray(first)) {
-    return Object.keys(first as Record<string, unknown>).map((k) => ({
-      key: k,
-      label: k,
-      align: "left",
-    }))
-  }
-  return []
-}
-
-function extractRowCells(row: unknown, columns: NormalizedTableColumn[]): string[] {
-  if (Array.isArray(row)) {
-    return columns.map((_, idx) => asString(row[idx], "—"))
-  }
-  if (row && typeof row === "object") {
-    const rec = row as Record<string, unknown>
-    return columns.map((col) => asString(rec[col.key] ?? rec[col.label], "—"))
-  }
-  return columns.map((_, idx) => (idx === 0 ? asString(row, "—") : "—"))
-}
-
 export function padCellDisplay(
   text: string,
   width: number,
@@ -137,14 +93,16 @@ export function padCellDisplay(
 }
 
 function computeColumnWidths(
-  columns: NormalizedTableColumn[],
+  columns: NormalizedTuiTableColumn[],
   rows: string[][],
   maxTableWidth: number,
   theme: ResolvedTheme,
+  sortColIdx: number | null,
 ): number[] {
   const colGap = 2
   const natural = columns.map((col, idx) => {
-    let w = stringDisplayWidth(col.label)
+    const headerText = sortColIdx === idx ? `${col.label} ↑` : col.label
+    let w = stringDisplayWidth(headerText)
     for (const r of rows) {
       const cell = r[idx] ?? ""
       const tone = classifyCellTone(cell, theme)
@@ -180,64 +138,125 @@ export function renderProgressTrack(percent: number, width = 28): { filled: stri
 }
 
 /**
- * Native OpenTUI editorial renderers for Slice A/C Studio data primitives:
- * `DataTable`, `ProgressBar`, and `StatusBadge`.
+ * Native OpenTUI editorial renderers for Studio data primitives:
+ * `DataTable` (interactive sort/filter/select/rowActions via `/a2ui focus`), `ProgressBar`, and `StatusBadge`.
  */
 export function renderTuiDataWidget(
   comp: A2uiComponent,
   surface: A2uiSurfaceState,
   theme: ResolvedTheme,
   availableWidth: number,
+  focusState?: A2uiFocusState | null,
 ): any | undefined {
   switch (comp.component) {
     case "DataTable": {
       const caption = asString(resolveProp(comp, "caption", surface) ?? resolveProp(comp, "title", surface))
-      const rawRowsVal = resolveProp(comp, "rows", surface)
-      const rawRows = Array.isArray(rawRowsVal) ? rawRowsVal : []
-      const columns = normalizeColumns(resolveProp(comp, "columns", surface), rawRows)
-      if (columns.length === 0) return null
+      const view = deriveTableView(comp, surface, focusState)
+      if (view.columns.length === 0) return null
 
-      const matrix = rawRows.map((row) => extractRowCells(row, columns))
-      const maxWidth = Math.max(32, availableWidth - 8)
-      const widths = computeColumnWidths(columns, matrix, maxWidth, theme)
-      const dividerWidth = Math.min(
-        maxWidth,
-        widths.reduce((acc, w) => acc + w, 0) + Math.max(0, widths.length - 1) * 2,
+      const isFocusedTable = Boolean(
+        focusState && focusState.surfaceId === surface.surfaceId && focusState.tableId === comp.id,
       )
+      const isReadOnly = surface.state !== "active"
+      const selectedSet = new Set(view.selectedValues)
+      const activeRowIdx =
+        isFocusedTable && view.visibleRows.length > 0
+          ? Math.max(0, Math.min(focusState!.selectedRowIndex, view.visibleRows.length - 1))
+          : -1
+
+      const actionTag = view.rowActions.length > 0 ? view.rowActions.map((a) => `[${a.label}]`).join(" ") : ""
+      const prefixWidth = (isFocusedTable ? 2 : 0) + (view.selectableEnabled ? 4 : 0)
+      const actionWidth = actionTag ? stringDisplayWidth(actionTag) + 2 : 0
+      const maxWidth = Math.max(24, availableWidth - 8 - prefixWidth - actionWidth)
+      const matrix = view.visibleRows.map((r) => r.cells)
+      const widths = computeColumnWidths(view.columns, matrix, maxWidth, theme, view.sortColIdx)
+      const dividerWidth = Math.min(
+        Math.max(12, availableWidth - 8),
+        prefixWidth +
+          widths.reduce((acc, w) => acc + w, 0) +
+          Math.max(0, widths.length - 1) * 2 +
+          actionWidth,
+      )
+      const sortArrow = view.sortDir === "asc" ? " ↑" : " ↓"
 
       return (
         <box flexDirection="column" width="100%" gap={0}>
-          <Show when={caption.length > 0}>
-            <text fg={theme.textDim}>{caption}</text>
+          <Show when={caption.length > 0 || view.filterQuery.length > 0 || view.selectedValues.length > 0}>
+            <box flexDirection="row" justifyContent="space-between" width="100%">
+              <text fg={theme.textDim}>{caption}</text>
+              <box flexDirection="row" gap={2}>
+                <Show when={view.filterQuery.length > 0}>
+                  <text fg={theme.info}>
+                    /{view.filterQuery} ({view.visibleRows.length}/{view.totalRows})
+                  </text>
+                </Show>
+                <Show when={view.selectedValues.length > 0}>
+                  <text fg={theme.primary}>{view.selectedValues.length} selected</text>
+                </Show>
+              </box>
+            </box>
           </Show>
           <box flexDirection="row" gap={2} width="100%">
-            <For each={columns}>
-              {(col, idx) => (
-                <text fg={theme.textDim}>
-                  <b>{padCellDisplay(col.label, widths[idx()], col.align)}</b>
-                </text>
-              )}
+            <Show when={isFocusedTable}>
+              <text fg={theme.textDim}>{" "}</text>
+            </Show>
+            <Show when={view.selectableEnabled}>
+              <text fg={theme.textDim}>{"   "}</text>
+            </Show>
+            <For each={view.columns}>
+              {(col, idx) => {
+                const label = view.sortColIdx === idx() ? `${col.label}${sortArrow}` : col.label
+                return (
+                  <text fg={view.sortColIdx === idx() ? theme.primary : theme.textDim}>
+                    <b>{padCellDisplay(label, widths[idx()], col.align)}</b>
+                  </text>
+                )
+              }}
             </For>
           </box>
           <text fg={theme.borderSubtle}>{"─".repeat(Math.max(12, dividerWidth))}</text>
           <Show
-            when={matrix.length > 0}
-            fallback={<text fg={theme.textDim}>No rows</text>}
+            when={view.visibleRows.length > 0}
+            fallback={<text fg={theme.textDim}>{view.filterQuery ? "No matching rows" : "No rows"}</text>}
           >
-            <For each={matrix}>
-              {(rowCells) => (
-                <box flexDirection="row" gap={2} width="100%">
-                  <For each={columns}>
-                    {(col, idx) => {
-                      const raw = rowCells[idx()] ?? "—"
-                      const tone = classifyCellTone(raw, theme)
-                      const text = tone ? `${tone.prefix}${raw}` : raw
-                      const fg = tone ? tone.fg : idx() === 0 ? theme.text : theme.textMuted
-                      return <text fg={fg}>{padCellDisplay(text, widths[idx()], col.align)}</text>
-                    }}
-                  </For>
-                </box>
-              )}
+            <For each={view.visibleRows}>
+              {(row, rIdx) => {
+                const isRowActive = () => activeRowIdx === rIdx()
+                const isChecked = () => selectedSet.has(row.selectionValue)
+                return (
+                  <box
+                    flexDirection="row"
+                    gap={2}
+                    width="100%"
+                    backgroundColor={isRowActive() ? theme.backgroundElement : undefined}
+                  >
+                    <Show when={isFocusedTable}>
+                      <text fg={isRowActive() ? theme.primary : theme.textDim}>
+                        {isRowActive() ? "▸" : " "}
+                      </text>
+                    </Show>
+                    <Show when={view.selectableEnabled}>
+                      <text fg={isReadOnly ? theme.textDim : isChecked() ? theme.primary : theme.textDim}>
+                        {isChecked() ? "[✓]" : "[ ]"}
+                      </text>
+                    </Show>
+                    <For each={view.columns}>
+                      {(col, idx) => {
+                        const raw = row.cells[idx()] ?? "—"
+                        const tone = classifyCellTone(raw, theme)
+                        const text = tone ? `${tone.prefix}${raw}` : raw
+                        const fg = tone ? tone.fg : idx() === 0 ? theme.text : theme.textMuted
+                        return <text fg={fg}>{padCellDisplay(text, widths[idx()], col.align)}</text>
+                      }}
+                    </For>
+                    <Show when={actionTag.length > 0}>
+                      <text fg={isReadOnly ? theme.textDim : isRowActive() ? theme.accent : theme.primary}>
+                        {actionTag}
+                      </text>
+                    </Show>
+                  </box>
+                )
+              }}
             </For>
           </Show>
         </box>

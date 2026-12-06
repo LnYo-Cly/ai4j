@@ -10,10 +10,13 @@ e2e/da/
   server/
     center-e2e-server.mjs                   # Lightweight SQLite-backed Harness Center + static dist host (fast PR gate)
     hub-pg-harness.mjs                      # Real ai4j-harness-hub Fat JAR + real PostgreSQL 15/17 FORCE RLS orchestrator
+    knowledge-e2e-server.mjs                # Stateful Knowledge V1/V2/V3 HTTP/SSE + real path-inspect + static dist host
   cases/
     01-center-auth-and-ledger.yaml          # Fast mode: Auth discovery, login, 2-page cursor pagination, Fleet, Mesh toggle, DB count
     02-center-governance-and-db.yaml        # Fast mode: Approval/consent, Escalation, Steer, live SSE push, Fleet approval + DB checks
-    03-hub-real-pg-e2e.yaml                 # Hub mode: Real Java ai4j-harness-hub + PG FORCE RLS + Actuator + Public Board + UI/SSE/DB
+    03-hub-real-pg-e2e.yaml                 # Hub mode (M1): Real Java ai4j-harness-hub + PG FORCE RLS + Actuator + Public Board + UI/SSE/DB
+    04-hub-m2-dispatch-peer-e2e.yaml        # Hub mode (M2): Identity packages, capability dispatch, dispatch-review (409 guard), recover-dispatch (409 EPOCH_FENCED), PeerInbox UI + PG FORCE RLS
+    05-knowledge-wave1-e2e.yaml             # Knowledge mode: KnowledgeMountPill, Wiki GFM/wikilinks/compile SSE, Pipeline preview, Auto-Tune read-only guard, one-shot citation, path inspect
 scripts/run-da-e2e.mjs                      # Cross-platform Node 20+ orchestrator (Windows & Ubuntu Linux CI)
 ```
 
@@ -56,18 +59,34 @@ AI4J_TEST_PG_PASSWORD='<from-secret-manager>' \
 node scripts/run-da-e2e.mjs --mode hub --skip-build --skip-hub-build
 ```
 
-What `--mode hub` verifies end-to-end (`03-hub-real-pg-e2e.yaml`, wired into `.github/workflows/harness-hub-e2e.yml`):
+What `--mode hub` verifies end-to-end (`03-hub-real-pg-e2e.yaml` + `04-hub-m2-dispatch-peer-e2e.yaml`, wired into `.github/workflows/harness-hub-e2e.yml`):
 1. Provisions a dedicated `NOSUPERUSER NOBYPASSRLS` application role (`ai4j_hub_app_*`) and a tenant-scoped read-only `NOSUPERUSER NOBYPASSRLS` verification role (`ai4j_hub_ro_*`) inside an isolated PostgreSQL schema.
 2. Launches the real `ai4j-harness-hub` executable Fat JAR (JDK 21 Virtual Threads + Spring Boot 3.4.5 `-Psb3`) hosting the real compiled `ai4j-desktop/dist` same-origin with `public-board.enabled=true` and env-injected static token.
-3. Verifies `/actuator/health/readiness` (`UP`) and `/actuator/prometheus` (`ai4j_harness_hub_status` with `storage_mode="postgresql"`, `dialect="POSTGRESQL"`).
+3. Verifies `/actuator/health/readiness` (`UP`) and `/actuator/prometheus` (`ai4j_harness_hub_status` with `storage_mode="postgresql"`, `dialect="POSTGRESQL"`, `sse_fanout_mode="LOCAL_ONLY"`, plus `ai4j_harness_hub_sse_subscribers`).
 4. Verifies `/api/auth/methods`, negative invalid-token `401`, static-token login, and sanitized `GET /api/public/harness/board` (no `metadata`, `nodes`, `escalations`, or `peerInbox`).
-5. Drives real headless Chromium: `web-hosted-hub-shell` → `public-board-view` → `public-board-sign-in-btn` → `center-auth-shell` token sign-in → `SSE Live Connected` → UI Steer (`steer.injected`) → live external `POST /api/harness/tasks` SSE DOM update without refresh → UI Fleet node approval (`edge-hub-pg-01` → `ACTIVE`).
-6. Verifies Task submission (`IN_REVIEW`) + Kernel Iron Law 2 (`403 AUTH_SELF_REVIEW_DENIED` on self-review) + live public board reflection.
-7. Runs real PostgreSQL `da db.query` assertions:
-   - Negative `FORCE RLS` probe using the table owner role without `app.tenant_id` (`visible_without_tenant == 0`);
-   - PostgreSQL `pg_class` catalog check verifying `7/7` core tables have `relrowsecurity = true AND relforcerowsecurity = true`;
-   - Committed row checks across `ai4j_harness_entities`, `ai4j_harness_events` (`work.created`, `task.created`, `execution.created`, `steer.injected`, `submission.created`), and `ai4j_harness_nodes`.
+5. Drives real headless Chromium (`03` M1): `web-hosted-hub-shell` → `public-board-view` → `public-board-sign-in-btn` → `center-auth-shell` token sign-in → `SSE Live Connected` → UI Steer (`steer.injected`) → live external `POST /api/harness/tasks` SSE DOM update without refresh → UI Fleet node approval (`edge-hub-pg-01` → `ACTIVE`), plus Task submission (`IN_REVIEW`) & Kernel Iron Law 2 (`403 AUTH_SELF_REVIEW_DENIED`).
+6. Drives real headless Chromium + REST/Edge (`04` M2): **Dispatch** tab validate & install `agent.json` (`reviewer-pro`) and `squad.json` (`core-delivery-squad`) → capability-tag candidate preview & dispatch → **PeerInbox** tab compose, inline Reply, and Acknowledge (`Ack`); Edge capability-tag claim & outcome → `dispatch-review` self-review rejection (`409 SELF_REVIEW_FORBIDDEN`) & independent `REVIEW` execution claim → `recover-dispatch` atomic lease takeover with strictly incremented `fencing_token` & displaced stale worker `409 EPOCH_FENCED` on both `/edge/outcome` and `/edge/heartbeat`.
+7. Runs real PostgreSQL `da db.query` assertions across both cases:
+   - Negative `FORCE RLS` probes using the table owner role without `app.tenant_id` (`0` visible rows across `entities`, `leases`, and `peer_inbox`);
+   - PostgreSQL `pg_class` catalog checks verifying `FORCE RLS` on core tables and `ai4j_harness_peer_inbox`;
+   - Committed row checks across `ai4j_harness_entities` (`AGENT_BLUEPRINT`, `SQUAD_PACKAGE`, `REVIEW` `EXECUTION`, `TASK`, `STEER`), `ai4j_harness_leases` (old lease released + strictly incremented `fencing_token`), `ai4j_harness_peer_inbox` (`REPLIED` parent + `ACKNOWLEDGED` reply), `ai4j_harness_events`, and `ai4j_harness_nodes`.
 8. Guaranteed cleanup in `finally`: stops the Hub JVM, stops the ephemeral PG cluster (or drops the isolated schema on external PG), and deletes temp dirs with zero zombie processes or `.da/` residue.
+
+## Mode 3: Knowledge Workbench Wave 1 E2E (`--mode knowledge`)
+
+```bash
+node scripts/run-da-e2e.mjs --mode knowledge
+node scripts/run-da-e2e.mjs --mode knowledge --skip-build
+```
+
+Runs `05-knowledge-wave1-e2e.yaml` against `e2e/da/server/knowledge-e2e-server.mjs` + compiled `ai4j-desktop/dist` with zero external API keys or database dependencies (kept isolated from `--mode sqlite`'s `resolveDefaultSqliteCases()` so PR `desktop-da-e2e` stays focused on Center SQLite checks):
+1. `POST /knowledge/paths/inspect` real local filesystem classification (Obsidian vault dir containing `.obsidian/`, plain directory, supported `.md` file, missing path, and unsupported `.exe` binary).
+2. Chat Composer `KnowledgeMountPill` popover toggle + `TOOL_AUTO` ↔ `PRE_RETRIEVE` switching asserted in both UI (`KB · 1`) and `GET /knowledge/session-mount`.
+3. One-shot Citation focus jump (`[S1]` pill → Citation Dock → `Open in Knowledge` → highlighted slice in `Runbook Secondary KB`, then `Back to Chat` → `Knowledge` nav button opens default `Wiki Architecture KB` without hijacking back to the old citation).
+4. Knowledge Wiki tab GFM `<table>` + `[[wikilink]]` page navigation + `[S1]` slice jump without Markdown tearing.
+5. Lifted Wiki compile SSE stream surviving `Wiki → Source → Slice X-Ray → Wiki` tab navigation with zero silent cancellation (`wikiRevision == 2`, `wikiCompileCancelCount == 0`, `wikiCompileAbortedCount == 0`).
+6. Pipeline drawer numeric input editing (`chunkSize = 120`) + debounced `/preview` live slice update.
+7. Read-only dataset Auto-Tune drawer displaying its `role="alert"` read-only guard without falling through to Pipeline drawer.
 
 ## Running Against an Existing Live Harness Center
 
