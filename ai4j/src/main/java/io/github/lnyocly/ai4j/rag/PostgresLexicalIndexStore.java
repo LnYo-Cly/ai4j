@@ -16,19 +16,30 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /**
- * PostgreSQL-backed {@link LexicalIndexStore} using native {@code to_tsvector('simple', content)},
- * {@code plainto_tsquery('simple', ?)}, {@code ts_rank_cd}, strict {@code dataset}/{@code document_id}
- * columns, JSONB equality push-down ({@code metadata @> cast(? as jsonb)}), and fail-closed
- * {@link FilterEvaluator} evaluation for expressive {@link FilterExpression} trees.
+ * PostgreSQL-backed {@link LexicalIndexStore} using weighted multi-field
+ * {@code to_tsvector('simple', ...)} across {@code title}, {@code section_title}, and {@code content},
+ * {@code plainto_tsquery('simple', ?)}, {@code ts_rank_cd}, CJK bigram/token {@code ILIKE} fallback
+ * for Chinese/Japanese/Korean queries without requiring external PostgreSQL CJK extensions,
+ * strict {@code dataset}/{@code document_id} columns, JSONB equality push-down
+ * ({@code metadata @> cast(? as jsonb)}), and fail-closed {@link FilterEvaluator} evaluation.
  */
 public class PostgresLexicalIndexStore implements LexicalIndexStore {
 
     public static final String TABLE_NAME = "ai4j_lexical_chunks";
+    private static final String CJK_TERM_DELIMITER = "\u001F";
+    private static final int MAX_CJK_TERMS = 24;
+
+    private static final String MULTI_FIELD_TSVECTOR =
+            "(setweight(to_tsvector('simple', coalesce(metadata->>'title', '')), 'A') "
+            + "|| setweight(to_tsvector('simple', coalesce(section_title, '')), 'B') "
+            + "|| setweight(to_tsvector('simple', content), 'C'))";
 
     public static final String SQL_CREATE_TABLE =
             "create table if not exists ai4j_lexical_chunks ("
@@ -52,7 +63,7 @@ public class PostgresLexicalIndexStore implements LexicalIndexStore {
 
     public static final String SQL_CREATE_FTS_INDEX =
             "create index if not exists idx_ai4j_lexical_chunks_fts "
-            + "on ai4j_lexical_chunks using gin (to_tsvector('simple', content))";
+            + "on ai4j_lexical_chunks using gin (" + MULTI_FIELD_TSVECTOR + ")";
 
     public static final String SQL_CREATE_METADATA_INDEX =
             "create index if not exists idx_ai4j_lexical_chunks_metadata "
@@ -91,10 +102,34 @@ public class PostgresLexicalIndexStore implements LexicalIndexStore {
             "select id, document_id, parent_chunk_id, chunk_role, content, display_content, "
             + "chunk_index, page_number, page_end, section_title, char_start, char_end, "
             + "metadata::text as metadata_json, chunk_json::text as chunk_payload, "
-            + "ts_rank_cd(to_tsvector('simple', content), plainto_tsquery('simple', ?)) as rank_score "
+            + "ts_rank_cd(" + MULTI_FIELD_TSVECTOR + ", plainto_tsquery('simple', ?)) as rank_score "
             + "from ai4j_lexical_chunks "
             + "where dataset = ? "
-            + "and to_tsvector('simple', content) @@ plainto_tsquery('simple', ?) "
+            + "and " + MULTI_FIELD_TSVECTOR + " @@ plainto_tsquery('simple', ?) "
+            + "and (? = '{}' or metadata @> cast(? as jsonb)) "
+            + "order by rank_score desc, id asc "
+            + "limit ?";
+
+    private static final String SQL_SEARCH_CJK =
+            "with terms as ("
+            + "select term from unnest(string_to_array(?, chr(31))) as term where term <> ''"
+            + ") "
+            + "select id, document_id, parent_chunk_id, chunk_role, content, display_content, "
+            + "chunk_index, page_number, page_end, section_title, char_start, char_end, "
+            + "metadata::text as metadata_json, chunk_json::text as chunk_payload, "
+            + "(ts_rank_cd(" + MULTI_FIELD_TSVECTOR + ", plainto_tsquery('simple', ?)) "
+            + "+ coalesce((select sum("
+            + "case when coalesce(metadata->>'title', '') ilike term escape '\\' then 2.0 else 0.0 end "
+            + "+ case when coalesce(section_title, '') ilike term escape '\\' then 1.5 else 0.0 end "
+            + "+ case when content ilike term escape '\\' then 1.0 else 0.0 end"
+            + ") from terms), 0.0)) as rank_score "
+            + "from ai4j_lexical_chunks "
+            + "where dataset = ? "
+            + "and (" + MULTI_FIELD_TSVECTOR + " @@ plainto_tsquery('simple', ?) "
+            + "or exists (select 1 from terms "
+            + "where coalesce(metadata->>'title', '') ilike term escape '\\' "
+            + "or coalesce(section_title, '') ilike term escape '\\' "
+            + "or content ilike term escape '\\')) "
             + "and (? = '{}' or metadata @> cast(? as jsonb)) "
             + "order by rank_score desc, id asc "
             + "limit ?";
@@ -277,15 +312,25 @@ public class PostgresLexicalIndexStore implements LexicalIndexStore {
                 : null;
         Float minLexicalScore = query.getMinLexicalScore();
 
+        List<String> cjkTerms = containsCjk(queryText)
+                ? extractCjkSearchTerms(queryText)
+                : Collections.<String>emptyList();
+        boolean useCjkFallback = !cjkTerms.isEmpty();
+        String sql = useCjkFallback ? SQL_SEARCH_CJK : SQL_SEARCH;
+
         List<RagHit> hits = new ArrayList<RagHit>();
         try (Connection connection = connectionSupplier.get();
-             PreparedStatement statement = connection.prepareStatement(SQL_SEARCH)) {
-            statement.setString(1, queryText);
-            statement.setString(2, safeDataset);
-            statement.setString(3, queryText);
-            statement.setString(4, pushdownJson);
-            statement.setString(5, pushdownJson);
-            statement.setInt(6, fetchTopK);
+             PreparedStatement statement = connection.prepareStatement(sql)) {
+            int idx = 1;
+            if (useCjkFallback) {
+                statement.setString(idx++, buildLikePatternList(cjkTerms));
+            }
+            statement.setString(idx++, queryText);
+            statement.setString(idx++, safeDataset);
+            statement.setString(idx++, queryText);
+            statement.setString(idx++, pushdownJson);
+            statement.setString(idx++, pushdownJson);
+            statement.setInt(idx, fetchTopK);
             try (ResultSet rs = statement.executeQuery()) {
                 while (rs.next()) {
                     float score = rs.getFloat("rank_score");
@@ -307,6 +352,85 @@ public class PostgresLexicalIndexStore implements LexicalIndexStore {
             }
         }
         return RagHitSupport.prepareRetrievedHits(hits, "bm25");
+    }
+
+    static boolean containsCjk(String text) {
+        if (text == null || text.isEmpty()) {
+            return false;
+        }
+        for (int i = 0; i < text.length(); i++) {
+            if (LexicalTextAnalyzer.isCjk(text.charAt(i))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static List<String> extractCjkSearchTerms(String queryText) {
+        if (queryText == null || queryText.trim().isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<String> tokens = LexicalTextAnalyzer.analyze(queryText);
+        if (tokens.isEmpty()) {
+            return Collections.emptyList();
+        }
+        Set<String> preferred = new LinkedHashSet<String>();
+        Set<String> singleCjkFallback = new LinkedHashSet<String>();
+        for (String token : tokens) {
+            if (token == null || token.isEmpty()) {
+                continue;
+            }
+            if (token.length() == 1 && LexicalTextAnalyzer.isCjk(token.charAt(0))) {
+                singleCjkFallback.add(token);
+            } else if (token.length() >= 2) {
+                preferred.add(token);
+            }
+        }
+        List<String> selected = new ArrayList<String>();
+        for (String term : preferred) {
+            selected.add(term);
+            if (selected.size() >= MAX_CJK_TERMS) {
+                break;
+            }
+        }
+        if (selected.isEmpty()) {
+            for (String term : singleCjkFallback) {
+                selected.add(term);
+                if (selected.size() >= MAX_CJK_TERMS) {
+                    break;
+                }
+            }
+        }
+        return selected;
+    }
+
+    static String buildLikePatternList(List<String> terms) {
+        if (terms == null || terms.isEmpty()) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < terms.size(); i++) {
+            if (i > 0) {
+                sb.append(CJK_TERM_DELIMITER);
+            }
+            sb.append('%').append(escapeLikePattern(terms.get(i))).append('%');
+        }
+        return sb.toString();
+    }
+
+    static String escapeLikePattern(String term) {
+        if (term == null || term.isEmpty()) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder(term.length() + 4);
+        for (int i = 0; i < term.length(); i++) {
+            char c = term.charAt(i);
+            if (c == '\\' || c == '%' || c == '_') {
+                sb.append('\\');
+            }
+            sb.append(c);
+        }
+        return sb.toString();
     }
 
     private RagHit readHit(ResultSet rs, Float score) throws Exception {

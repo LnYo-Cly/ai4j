@@ -231,7 +231,10 @@ public class EnterpriseRetrievalAndAntiConfusionTest {
             Assert.assertTrue(bulkReq.getBody().readUtf8().contains("\"documentId\":\"doc-1\""));
             RecordedRequest searchReq = esServer.takeRequest();
             String searchJson = searchReq.getBody().readUtf8();
-            Assert.assertTrue(searchJson.contains("\"match\""));
+            Assert.assertTrue(searchJson.contains("\"multi_match\""));
+            Assert.assertTrue(searchJson.contains("\"title^2\""));
+            Assert.assertTrue(searchJson.contains("\"sectionTitle^1.5\""));
+            Assert.assertTrue(searchJson.contains("\"content\""));
             Assert.assertTrue(searchJson.contains("\"terms\""));
             Assert.assertTrue(searchJson.contains("\"range\""));
             Assert.assertTrue(searchJson.contains("\"must_not\""));

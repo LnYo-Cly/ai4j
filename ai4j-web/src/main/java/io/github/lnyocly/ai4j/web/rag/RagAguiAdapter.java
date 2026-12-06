@@ -1,12 +1,10 @@
 package io.github.lnyocly.ai4j.web.rag;
 
 import io.github.lnyocly.ai4j.rag.CitationResolver;
-import io.github.lnyocly.ai4j.rag.RagBoundingBox;
 import io.github.lnyocly.ai4j.rag.RagCitation;
 import io.github.lnyocly.ai4j.rag.RagConfidenceStatus;
 import io.github.lnyocly.ai4j.rag.RagMediaRef;
 import io.github.lnyocly.ai4j.rag.RagResult;
-import io.github.lnyocly.ai4j.rag.RagTrace;
 import io.github.lnyocly.ai4j.rag.ingestion.IngestionProgressEvent;
 import io.github.lnyocly.ai4j.rag.ingestion.IngestionProgressListener;
 import io.github.lnyocly.ai4j.web.codec.AguiSseCodec;
@@ -49,6 +47,8 @@ public class RagAguiAdapter {
     public static final String STATE_PATH_EVAL = "/rag/eval";
 
     private final AguiSseCodec codec;
+    private final ThreadLocal<AguiIngestionProgressListener> activeIngestionListener =
+            new ThreadLocal<AguiIngestionProgressListener>();
 
     public RagAguiAdapter() {
         this(new AguiSseCodec());
@@ -146,6 +146,17 @@ public class RagAguiAdapter {
      * </ol>
      */
     public void emitRagResultBeforeAnswer(AiSseSink sink, RagResult result) throws IOException {
+        emitRagResultBeforeAnswer(sink, result, null);
+    }
+
+    /**
+     * Hydrates frontend RAG state before answer tokens begin streaming, accepting an optional
+     * {@code hitCountOverride} when {@code result.getHits()} is not populated (for example during
+     * streaming {@code onCitations} callbacks after retrieval/rerank stages).
+     */
+    public void emitRagResultBeforeAnswer(AiSseSink sink,
+                                          RagResult result,
+                                          Integer hitCountOverride) throws IOException {
         requireSink(sink);
         if (result == null) {
             throw new IllegalArgumentException("result must not be null");
@@ -154,13 +165,13 @@ public class RagAguiAdapter {
         RagConfidenceStatus confidenceStatus = result.getConfidenceStatus() != null
                 ? result.getConfidenceStatus()
                 : RagConfidenceStatus.SUFFICIENT;
-        List<String> candidateEntities = copyStringList(result.getCandidateEntities());
+        List<String> candidateEntities = RagAguiPayloadSupport.copyStringList(result.getCandidateEntities());
         List<RagCitation> citations = resolveCitations(result);
         List<RagMediaRef> mediaRefs = resolveMediaRefs(result, citations);
-        List<Map<String, Object>> citationMaps = toCitationMaps(citations);
-        List<Map<String, Object>> mediaRefMaps = toMediaRefMaps(mediaRefs);
-        List<String> usedCitationIds = copyStringList(result.getUsedCitationIds());
-        Map<String, Object> traceSummary = buildTraceSummary(result, citations);
+        List<Map<String, Object>> citationMaps = RagAguiPayloadSupport.toCitationMaps(citations);
+        List<Map<String, Object>> mediaRefMaps = RagAguiPayloadSupport.toMediaRefMaps(mediaRefs);
+        List<String> usedCitationIds = RagAguiPayloadSupport.copyStringList(result.getUsedCitationIds());
+        Map<String, Object> traceSummary = RagAguiPayloadSupport.buildTraceSummary(result, citations, hitCountOverride);
 
         Map<String, Object> ragState = new LinkedHashMap<String, Object>();
         ragState.put("query", result.getQuery());
@@ -269,15 +280,15 @@ public class RagAguiAdapter {
         List<RagCitation> citations = resolveCitations(sideChannelResult);
         List<RagMediaRef> mediaRefs = resolveMediaRefs(sideChannelResult, citations);
         List<Map<String, Object>> ops = new ArrayList<Map<String, Object>>();
-        ops.add(AguiSseCodec.patchReplace(STATE_PATH_CITATIONS, toCitationMaps(citations)));
-        ops.add(AguiSseCodec.patchReplace(STATE_PATH_MEDIA_REFS, toMediaRefMaps(mediaRefs)));
+        ops.add(AguiSseCodec.patchReplace(STATE_PATH_CITATIONS, RagAguiPayloadSupport.toCitationMaps(citations)));
+        ops.add(AguiSseCodec.patchReplace(STATE_PATH_MEDIA_REFS, RagAguiPayloadSupport.toMediaRefMaps(mediaRefs)));
         if (sideChannelResult.getConfidenceStatus() != null) {
             ops.add(AguiSseCodec.patchReplace(
                     STATE_PATH_CONFIDENCE_STATUS,
                     sideChannelResult.getConfidenceStatus().name()
             ));
         }
-        List<String> candidateEntities = copyStringList(sideChannelResult.getCandidateEntities());
+        List<String> candidateEntities = RagAguiPayloadSupport.copyStringList(sideChannelResult.getCandidateEntities());
         if (alwaysReplaceCandidateEntities || !candidateEntities.isEmpty()) {
             ops.add(AguiSseCodec.patchReplace(STATE_PATH_CANDIDATE_ENTITIES, candidateEntities));
         }
@@ -375,16 +386,27 @@ public class RagAguiAdapter {
             progress.put("message", event.getMessage());
         }
 
+        AguiIngestionProgressListener state = activeIngestionListener.get();
+
         if (stage == IngestionProgressEvent.Stage.FAILED) {
+            if (state != null) {
+                state.closeOpenStepLocked(sink);
+            }
             sink.send(codec.stateDelta(Collections.singletonList(
                     AguiSseCodec.patchAdd(STATE_PATH_INGESTION, progress)
             )));
             sink.send(codec.custom(CUSTOM_RAG_INGESTION_PROGRESS, progress));
-            sink.send(codec.runError(event.getMessage(), "INGESTION_FAILED"));
+            if (state == null || state.markRunErrorEmittedIfAbsent()) {
+                emitRunError(sink, event.getMessage(), "INGESTION_FAILED");
+            }
             return;
         }
 
         if (stage == IngestionProgressEvent.Stage.COMPLETED) {
+            if (state != null) {
+                state.closeOpenStepLocked(sink);
+            }
+            sink.send(codec.stepStarted(stageName));
             sink.send(codec.stateDelta(Collections.singletonList(
                     AguiSseCodec.patchAdd(STATE_PATH_INGESTION, progress)
             )));
@@ -394,9 +416,19 @@ public class RagAguiAdapter {
         }
 
         boolean stageCompleted = event.getTotal() > 0 && event.getCurrent() >= event.getTotal();
-        if (!stageCompleted) {
-            sink.send(codec.stepStarted(stageName));
+        if (state != null) {
+            state.ensureStepStartedLocked(sink, stageName);
+            sink.send(codec.stateDelta(Collections.singletonList(
+                    AguiSseCodec.patchAdd(STATE_PATH_INGESTION, progress)
+            )));
+            sink.send(codec.custom(CUSTOM_RAG_INGESTION_PROGRESS, progress));
+            if (stageCompleted) {
+                state.closeOpenStepLocked(sink);
+            }
+            return;
         }
+
+        sink.send(codec.stepStarted(stageName));
         sink.send(codec.stateDelta(Collections.singletonList(
                 AguiSseCodec.patchAdd(STATE_PATH_INGESTION, progress)
         )));
@@ -407,27 +439,112 @@ public class RagAguiAdapter {
     }
 
     /**
-     * Creates an {@link IngestionProgressListener} forwarding every progress event directly to
-     * {@link #emitIngestionProgress(AiSseSink, String, String, IngestionProgressEvent)}.
+     * Creates a stateful {@link IngestionProgressListener} that guarantees strictly paired
+     * {@code STEP_STARTED}/{@code STEP_FINISHED} frames across stage transitions and prevents
+     * duplicate {@code RUN_ERROR} emission on failure.
      */
     public IngestionProgressListener toIngestionProgressListener(final AiSseSink sink,
                                                                  final String threadId,
                                                                  final String runId) {
+        return createIngestionProgressListener(sink, threadId, runId);
+    }
+
+    /**
+     * Creates a stateful {@link AguiIngestionProgressListener} exposing explicit lifecycle hooks
+     * ({@link AguiIngestionProgressListener#finishOpenStepIfNeeded()} and
+     * {@link AguiIngestionProgressListener#emitRunErrorOnce(String, String)}) for SSE endpoints.
+     */
+    public AguiIngestionProgressListener createIngestionProgressListener(final AiSseSink sink,
+                                                                         final String threadId,
+                                                                         final String runId) {
         requireSink(sink);
-        return new IngestionProgressListener() {
-            @Override
-            public void onProgress(IngestionProgressEvent event) {
-                if (event == null || sink.isClosed()) {
-                    return;
-                }
-                try {
-                    emitIngestionProgress(sink, threadId, runId, event);
-                } catch (IOException ex) {
-                    log.debug("Failed to emit ingestion progress event to AG-UI SSE sink", ex);
-                    sink.completeWithError(ex);
+        return new AguiIngestionProgressListener(sink, threadId, runId);
+    }
+
+    /**
+     * Stateful AG-UI ingestion progress listener that maintains paired {@code STEP_STARTED} /
+     * {@code STEP_FINISHED} frames and deduplicates terminal {@code RUN_ERROR} emission.
+     */
+    public final class AguiIngestionProgressListener implements IngestionProgressListener {
+
+        private final AiSseSink sink;
+        private final String threadId;
+        private final String runId;
+        private String openStepName;
+        private boolean runErrorEmitted;
+
+        private AguiIngestionProgressListener(AiSseSink sink, String threadId, String runId) {
+            this.sink = sink;
+            this.threadId = threadId;
+            this.runId = runId;
+        }
+
+        @Override
+        public synchronized void onProgress(IngestionProgressEvent event) {
+            if (event == null || sink.isClosed()) {
+                return;
+            }
+            AguiIngestionProgressListener previous = activeIngestionListener.get();
+            activeIngestionListener.set(this);
+            try {
+                emitIngestionProgress(sink, threadId, runId, event);
+            } catch (IOException ex) {
+                log.debug("Failed to emit ingestion progress event to AG-UI SSE sink", ex);
+                sink.completeWithError(ex);
+            } finally {
+                if (previous == null) {
+                    activeIngestionListener.remove();
+                } else {
+                    activeIngestionListener.set(previous);
                 }
             }
-        };
+        }
+
+        public synchronized void finishOpenStepIfNeeded() throws IOException {
+            if (!sink.isClosed()) {
+                closeOpenStepLocked(sink);
+            }
+        }
+
+        public synchronized boolean isRunErrorEmitted() {
+            return runErrorEmitted;
+        }
+
+        public synchronized void emitRunErrorOnce(String message, String code) throws IOException {
+            if (sink.isClosed()) {
+                return;
+            }
+            closeOpenStepLocked(sink);
+            if (markRunErrorEmittedIfAbsent()) {
+                emitRunError(sink, message, code);
+            }
+        }
+
+        private void ensureStepStartedLocked(AiSseSink targetSink, String stageName) throws IOException {
+            if (openStepName != null && !openStepName.equals(stageName)) {
+                closeOpenStepLocked(targetSink);
+            }
+            if (openStepName == null) {
+                targetSink.send(codec.stepStarted(stageName));
+                openStepName = stageName;
+            }
+        }
+
+        private void closeOpenStepLocked(AiSseSink targetSink) throws IOException {
+            if (openStepName != null) {
+                String toClose = openStepName;
+                openStepName = null;
+                targetSink.send(codec.stepFinished(toClose));
+            }
+        }
+
+        private boolean markRunErrorEmittedIfAbsent() {
+            if (runErrorEmitted) {
+                return false;
+            }
+            runErrorEmitted = true;
+            return true;
+        }
     }
 
     /**
@@ -504,7 +621,7 @@ public class RagAguiAdapter {
         List<String> extracted = CitationResolver.extractUsedCitationIds(fullAnswer);
         if (extracted.isEmpty()) {
             if (ragResult != null && ragResult.getUsedCitationIds() != null && !ragResult.getUsedCitationIds().isEmpty()) {
-                return copyStringList(ragResult.getUsedCitationIds());
+                return RagAguiPayloadSupport.copyStringList(ragResult.getUsedCitationIds());
             }
             return Collections.emptyList();
         }
@@ -570,153 +687,6 @@ public class RagAguiAdapter {
             if (key == null || seen.add(key)) {
                 target.add(ref);
             }
-        }
-    }
-
-    private static List<Map<String, Object>> toCitationMaps(List<RagCitation> citations) {
-        if (citations == null || citations.isEmpty()) {
-            return Collections.emptyList();
-        }
-        List<Map<String, Object>> list = new ArrayList<Map<String, Object>>(citations.size());
-        for (RagCitation citation : citations) {
-            if (citation == null) {
-                continue;
-            }
-            list.add(toCitationMap(citation));
-        }
-        return list;
-    }
-
-    private static Map<String, Object> toCitationMap(RagCitation citation) {
-        Map<String, Object> map = new LinkedHashMap<String, Object>();
-        putIfNotNull(map, "citationId", citation.getCitationId());
-        putIfNotNull(map, "documentId", citation.getDocumentId());
-        putIfNotNull(map, "chunkId", citation.getChunkId());
-        putIfNotNull(map, "sourceName", citation.getSourceName());
-        putIfNotNull(map, "sourcePath", citation.getSourcePath());
-        putIfNotNull(map, "sourceUri", citation.getSourceUri());
-        putIfNotNull(map, "previewUrl", citation.getPreviewUrl());
-        putIfNotNull(map, "pageNumber", citation.getPageNumber());
-        putIfNotNull(map, "pageEnd", citation.getPageEnd());
-        putIfNotNull(map, "sectionTitle", citation.getSectionTitle());
-        if (citation.getSectionPath() != null && !citation.getSectionPath().isEmpty()) {
-            map.put("sectionPath", copyStringList(citation.getSectionPath()));
-        }
-        putIfNotNull(map, "charStart", citation.getCharStart());
-        putIfNotNull(map, "charEnd", citation.getCharEnd());
-        if (citation.getBboxes() != null && !citation.getBboxes().isEmpty()) {
-            map.put("bboxes", toBoundingBoxMaps(citation.getBboxes()));
-        }
-        if (citation.getMediaRefs() != null && !citation.getMediaRefs().isEmpty()) {
-            map.put("mediaRefs", toMediaRefMaps(citation.getMediaRefs()));
-        }
-        putIfNotNull(map, "score", citation.getScore());
-        putIfNotNull(map, "entityLabel", citation.getEntityLabel());
-        putIfNotNull(map, "version", citation.getVersion());
-        putIfNotNull(map, "knowledgeLayer", citation.getKnowledgeLayer());
-        putIfNotNull(map, "snippet", citation.getSnippet());
-        return map;
-    }
-
-    private static List<Map<String, Object>> toBoundingBoxMaps(List<RagBoundingBox> bboxes) {
-        List<Map<String, Object>> list = new ArrayList<Map<String, Object>>(bboxes.size());
-        for (RagBoundingBox bbox : bboxes) {
-            if (bbox == null) {
-                continue;
-            }
-            list.add(toBoundingBoxMap(bbox));
-        }
-        return list;
-    }
-
-    private static Map<String, Object> toBoundingBoxMap(RagBoundingBox bbox) {
-        Map<String, Object> map = new LinkedHashMap<String, Object>();
-        putIfNotNull(map, "page", bbox.getPage());
-        putIfNotNull(map, "x1", bbox.getX1());
-        putIfNotNull(map, "y1", bbox.getY1());
-        putIfNotNull(map, "x2", bbox.getX2());
-        putIfNotNull(map, "y2", bbox.getY2());
-        putIfNotNull(map, "coordSpace", bbox.getCoordSpace());
-        return map;
-    }
-
-    private static List<Map<String, Object>> toMediaRefMaps(List<RagMediaRef> mediaRefs) {
-        if (mediaRefs == null || mediaRefs.isEmpty()) {
-            return Collections.emptyList();
-        }
-        List<Map<String, Object>> list = new ArrayList<Map<String, Object>>(mediaRefs.size());
-        for (RagMediaRef ref : mediaRefs) {
-            if (ref == null) {
-                continue;
-            }
-            Map<String, Object> map = new LinkedHashMap<String, Object>();
-            putIfNotNull(map, "assetId", ref.getAssetId());
-            putIfNotNull(map, "kind", ref.getKind());
-            putIfNotNull(map, "url", ref.getUrl());
-            putIfNotNull(map, "thumbnailUrl", ref.getThumbnailUrl());
-            putIfNotNull(map, "mimeType", ref.getMimeType());
-            putIfNotNull(map, "caption", ref.getCaption());
-            putIfNotNull(map, "visualDescription", ref.getVisualDescription());
-            putIfNotNull(map, "pageNumber", ref.getPageNumber());
-            if (ref.getBbox() != null) {
-                map.put("bbox", toBoundingBoxMap(ref.getBbox()));
-            }
-            list.add(map);
-        }
-        return list;
-    }
-
-    private static Map<String, Object> buildTraceSummary(RagResult result, List<RagCitation> citations) {
-        Map<String, Object> summary = new LinkedHashMap<String, Object>();
-        int hitCount = result.getHits() == null ? 0 : result.getHits().size();
-        summary.put("hitCount", Integer.valueOf(hitCount));
-        summary.put("citationCount", Integer.valueOf(citations.size()));
-
-        RagTrace trace = result.getTrace();
-        if (trace == null) {
-            return summary;
-        }
-        summary.put("planningDurationMs", Long.valueOf(trace.getPlanningDurationMs()));
-        summary.put("retrieveDurationMs", Long.valueOf(trace.getRetrieveDurationMs()));
-        summary.put("rerankDurationMs", Long.valueOf(trace.getRerankDurationMs()));
-        summary.put("assembleDurationMs", Long.valueOf(trace.getAssembleDurationMs()));
-        summary.put("expandDurationMs", Long.valueOf(trace.getExpandDurationMs()));
-        summary.put("totalDurationMs", Long.valueOf(trace.getTotalDurationMs()));
-        summary.put("retrievedHitCount", Integer.valueOf(trace.getRetrievedHits() == null ? 0 : trace.getRetrievedHits().size()));
-        summary.put("rerankedHitCount", Integer.valueOf(trace.getRerankedHits() == null ? 0 : trace.getRerankedHits().size()));
-        summary.put("degradedSources", copyStringList(trace.getDegradedSources()));
-        summary.put("warnings", copyStringList(trace.getWarnings()));
-        summary.put("detectedEntities", copyStringList(trace.getDetectedEntities()));
-        if (trace.getQueryPlan() != null) {
-            int variantCount = trace.getQueryPlan().getVariants() == null ? 0 : trace.getQueryPlan().getVariants().size();
-            summary.put("queryVariantCount", Integer.valueOf(variantCount));
-            summary.put("queryPlanFallback", Boolean.valueOf(trace.getQueryPlan().isFallback()));
-        }
-        if (trace.getGenerationUsage() != null) {
-            summary.put("generationUsage", trace.getGenerationUsage());
-        }
-        if (trace.getJudgeEvaluation() != null) {
-            summary.put("judgeEvaluation", trace.getJudgeEvaluation());
-        }
-        return summary;
-    }
-
-    private static List<String> copyStringList(List<String> values) {
-        if (values == null || values.isEmpty()) {
-            return Collections.emptyList();
-        }
-        List<String> copy = new ArrayList<String>(values.size());
-        for (String value : values) {
-            if (value != null) {
-                copy.add(value);
-            }
-        }
-        return copy;
-    }
-
-    private static void putIfNotNull(Map<String, Object> target, String key, Object value) {
-        if (value != null) {
-            target.put(key, value);
         }
     }
 

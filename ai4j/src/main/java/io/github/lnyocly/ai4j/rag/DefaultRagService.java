@@ -306,7 +306,7 @@ public class DefaultRagService implements RagService {
                         RetrievalDiagnostics.restore(previous);
                     }
                 }
-            }));
+            }, RagExecutors.retrievalExecutor()));
         }
         List<PlannedHit> merged = new ArrayList<PlannedHit>();
         Map<String, PlannedHit> index = new LinkedHashMap<String, PlannedHit>();

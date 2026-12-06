@@ -8,17 +8,17 @@ import io.github.lnyocly.ai4j.mcp.entity.McpToolDefinition;
 import io.github.lnyocly.ai4j.platform.openai.chat.entity.ChatCompletion;
 import io.github.lnyocly.ai4j.platform.openai.chat.entity.ChatCompletionResponse;
 import io.github.lnyocly.ai4j.platform.openai.chat.entity.ChatMessage;
-import io.github.lnyocly.ai4j.platform.openai.chat.entity.Choice;
-import io.github.lnyocly.ai4j.platform.openai.chat.entity.Content;
 import io.github.lnyocly.ai4j.rag.DocumentChunkStore;
 import io.github.lnyocly.ai4j.rag.RagBoundingBox;
 import io.github.lnyocly.ai4j.rag.RagChunk;
 import io.github.lnyocly.ai4j.rag.RagCitation;
 import io.github.lnyocly.ai4j.rag.RagConfidenceStatus;
+import io.github.lnyocly.ai4j.rag.RagGrepSupport;
 import io.github.lnyocly.ai4j.rag.RagMediaRef;
 import io.github.lnyocly.ai4j.rag.RagQuery;
 import io.github.lnyocly.ai4j.rag.RagResult;
 import io.github.lnyocly.ai4j.rag.RagService;
+import io.github.lnyocly.ai4j.rag.RagToolFormattingSupport;
 import io.github.lnyocly.ai4j.rag.ingestion.MediaAsset;
 import io.github.lnyocly.ai4j.rag.ingestion.MediaAssetStore;
 import io.github.lnyocly.ai4j.service.IChatService;
@@ -66,6 +66,7 @@ public class RagMcpServerAdapter {
 
     public static final String TOOL_KNOWLEDGE_SEARCH = "knowledge_search";
     public static final String TOOL_KNOWLEDGE_READ_MORE = "knowledge_read_more";
+    public static final String TOOL_KNOWLEDGE_GREP = "knowledge_grep";
     public static final String TOOL_INSPECT_IMAGE = "inspect_image";
     public static final String TOOL_TABULAR_QUERY = "tabular_query";
     public static final int DEFAULT_MAX_READ_MORE_CHARS = 12000;
@@ -96,6 +97,15 @@ public class RagMcpServerAdapter {
                                    McpRequestContext requestContext) throws Exception;
     }
 
+    /**
+     * SPI for providing normalized full-text documents to {@code knowledge_grep} with trusted
+     * server-side {@link McpRequestContext} propagation (further filtered by effective ACL filter).
+     */
+    @FunctionalInterface
+    public interface KnowledgeGrepDocumentProvider {
+        List<RagGrepSupport.GrepDocument> listDocuments(McpRequestContext requestContext) throws Exception;
+    }
+
     private final String serverName;
     private final String serverVersion;
     private final RagService ragService;
@@ -115,6 +125,7 @@ public class RagMcpServerAdapter {
     private final String visionSystemPrompt;
     private final TabularQueryHandler tabularQueryHandler;
     private final int defaultTabularLimit;
+    private final KnowledgeGrepDocumentProvider knowledgeGrepDocumentProvider;
     private final List<McpToolDefinition> toolDefinitions;
 
     private RagMcpServerAdapter(Builder builder) {
@@ -149,6 +160,7 @@ public class RagMcpServerAdapter {
         this.defaultTabularLimit = builder.defaultTabularLimit <= 0
                 ? DEFAULT_TABULAR_LIMIT
                 : Math.min(builder.defaultTabularLimit, MAX_TABULAR_LIMIT);
+        this.knowledgeGrepDocumentProvider = builder.knowledgeGrepDocumentProvider;
         this.toolDefinitions = buildSortedToolDefinitions();
     }
 
@@ -203,6 +215,12 @@ public class RagMcpServerAdapter {
                 return errorResult("Tool not enabled: " + TOOL_TABULAR_QUERY);
             }
             return executeTabularQuery(args, ctx);
+        }
+        if (TOOL_KNOWLEDGE_GREP.equals(name)) {
+            if (knowledgeGrepDocumentProvider == null) {
+                return errorResult("Tool not enabled: " + TOOL_KNOWLEDGE_GREP);
+            }
+            return executeKnowledgeGrep(args, ctx);
         }
         return errorResult("Unknown RAG MCP tool: " + name);
     }
@@ -278,7 +296,7 @@ public class RagMcpServerAdapter {
         }
 
         RagResult result = ragService.search(qb.build());
-        String llmText = formatSearchText(result);
+        String llmText = RagToolFormattingSupport.formatLlmSearchContext(result);
         Map<String, Object> structured = buildSearchStructuredContent(result);
 
         return McpRagToolCallResult.builder()
@@ -300,7 +318,8 @@ public class RagMcpServerAdapter {
         String sectionTitle = trimToNull(stringValue(args.get("section_title")));
         FilterExpression effectiveFilter = resolveEffectiveFilter(requestContext);
 
-        List<RagChunk> rawChunks = fetchDocumentChunks(documentId, pageNumber, pageWindow, sectionTitle);
+        List<RagChunk> rawChunks = RagToolFormattingSupport.fetchDocumentChunks(
+                documentChunkStore, dataset, documentId, pageNumber, pageWindow, sectionTitle);
         List<RagChunk> authorized = new ArrayList<RagChunk>();
         int filteredOut = 0;
         for (RagChunk chunk : rawChunks) {
@@ -321,7 +340,7 @@ public class RagMcpServerAdapter {
             if (chunk.getBboxes() != null) {
                 bboxes.addAll(chunk.getBboxes());
             }
-            collectUniqueMediaRefs(chunk.getMediaRefs(), mediaRefs, seenMediaIds);
+            RagToolFormattingSupport.collectUniqueMediaRefs(chunk.getMediaRefs(), mediaRefs, seenMediaIds);
         }
 
         String text;
@@ -330,7 +349,7 @@ public class RagMcpServerAdapter {
                     ? ("Access denied or no authorized content available for document: " + documentId)
                     : ("No additional content found for document: " + documentId);
         } else {
-            text = formatReadMoreText(documentId, authorized, maxReadMoreChars);
+            text = RagToolFormattingSupport.formatReadMoreChunks(documentId, authorized, maxReadMoreChars);
         }
 
         Map<String, Object> structured = new LinkedHashMap<String, Object>();
@@ -389,7 +408,7 @@ public class RagMcpServerAdapter {
                 .messages(messages)
                 .build();
         ChatCompletionResponse response = visionChatService.chatCompletion(completion);
-        String answer = extractResponseText(response);
+        String answer = RagToolFormattingSupport.extractChatCompletionText(response);
         if (answer == null) {
             answer = "";
         }
@@ -436,14 +455,16 @@ public class RagMcpServerAdapter {
         List<Map<String, Object>> rows = (response != null && response.getRows() != null)
                 ? response.getRows()
                 : Collections.<Map<String, Object>>emptyList();
-        List<String> columns = resolveTabularColumns(response == null ? null : response.getColumns(), rows);
+        List<String> columns = RagToolFormattingSupport.resolveTabularColumns(
+                response == null ? null : response.getColumns(), rows);
         int totalRowCount = (response != null && response.getTotalRowCount() > 0)
                 ? response.getTotalRowCount()
                 : rows.size();
         boolean truncated = response != null && response.isTruncated();
         String summary = response == null ? null : trimToNull(response.getSummary());
 
-        String llmText = formatTabularText(effectiveTableId, columns, rows, totalRowCount, truncated, summary);
+        String llmText = RagToolFormattingSupport.formatTabularMarkdown(
+                effectiveTableId, columns, rows, totalRowCount, truncated, summary);
 
         Map<String, Object> structured = new LinkedHashMap<String, Object>();
         structured.put("tableId", effectiveTableId);
@@ -463,6 +484,40 @@ public class RagMcpServerAdapter {
                 .build();
     }
 
+    private McpRagToolCallResult executeKnowledgeGrep(Map<String, Object> args,
+                                                      McpRequestContext requestContext) throws Exception {
+        String pattern = trimToNull(stringValue(args.get("pattern")));
+        if (pattern == null) {
+            return errorResult("pattern is required");
+        }
+        String documentId = trimToNull(stringValue(args.get("document_id")));
+        boolean caseInsensitive = booleanValue(args.get("case_insensitive"), false);
+        boolean fixedStrings = booleanValue(args.get("fixed_strings"), false);
+        Integer ctxObj = intValue(args.get("context_lines"));
+        int contextLines = ctxObj == null ? RagGrepSupport.DEFAULT_CONTEXT_LINES : ctxObj.intValue();
+        String outputMode = trimToNull(stringValue(args.get("output_mode")));
+        Integer maxResObj = intValue(args.get("max_results"));
+        int maxResults = maxResObj == null ? RagGrepSupport.DEFAULT_MAX_RESULTS : maxResObj.intValue();
+
+        FilterExpression effectiveFilter = resolveEffectiveFilter(requestContext);
+        List<RagGrepSupport.GrepDocument> docs = knowledgeGrepDocumentProvider.listDocuments(requestContext);
+        RagGrepSupport.GrepOutcome outcome;
+        try {
+            outcome = RagGrepSupport.grepDocuments(
+                    docs, pattern, documentId, caseInsensitive, fixedStrings,
+                    contextLines, outputMode, maxResults, effectiveFilter);
+        } catch (IllegalArgumentException ex) {
+            return errorResult(ex.getMessage());
+        }
+        String llmText = RagGrepSupport.formatOutcomeText(outcome);
+        return McpRagToolCallResult.builder()
+                .textContent(llmText)
+                .content(Collections.singletonList(textBlock(llmText)))
+                .structuredContent(outcome.toStructuredMap())
+                .error(false)
+                .build();
+    }
+
     private FilterExpression resolveEffectiveFilter(McpRequestContext requestContext) {
         FilterExpression base = FilterExpression.combine(defaultFilterExpression, defaultFilter);
         FilterExpression dynamic = tenantFilterResolver == null ? null : tenantFilterResolver.resolve(requestContext);
@@ -475,46 +530,14 @@ public class RagMcpServerAdapter {
         return FilterExpression.and(base, dynamic);
     }
 
-    private List<RagChunk> fetchDocumentChunks(String documentId,
-                                               Integer pageNumber,
-                                               Integer pageWindow,
-                                               String sectionTitle) throws Exception {
-        if (pageNumber != null && pageNumber.intValue() > 0) {
-            int window = pageWindow == null ? 0 : Math.max(0, Math.min(3, pageWindow.intValue()));
-            int startPage = Math.max(1, pageNumber.intValue() - window);
-            int endPage = pageNumber.intValue() + window;
-            Map<String, RagChunk> dedup = new LinkedHashMap<String, RagChunk>();
-            int anon = 0;
-            for (int p = startPage; p <= endPage; p++) {
-                List<RagChunk> pageChunks = documentChunkStore.listByDocumentAndPage(dataset, documentId, p);
-                if (pageChunks == null) {
-                    continue;
-                }
-                for (RagChunk chunk : pageChunks) {
-                    if (chunk == null) {
-                        continue;
-                    }
-                    String key = isBlank(chunk.getChunkId()) ? ("anon-" + (anon++)) : chunk.getChunkId().trim();
-                    if (!dedup.containsKey(key)) {
-                        dedup.put(key, chunk);
-                    }
-                }
-            }
-            return new ArrayList<RagChunk>(dedup.values());
-        }
-        if (sectionTitle != null) {
-            List<RagChunk> sectionChunks = documentChunkStore.listByDocumentAndSection(dataset, documentId, sectionTitle);
-            return sectionChunks == null ? Collections.<RagChunk>emptyList() : sectionChunks;
-        }
-        List<RagChunk> allChunks = documentChunkStore.listByDocument(dataset, documentId);
-        return allChunks == null ? Collections.<RagChunk>emptyList() : allChunks;
-    }
-
     private List<McpToolDefinition> buildSortedToolDefinitions() {
         List<McpToolDefinition> defs = new ArrayList<McpToolDefinition>();
         defs.add(buildSearchDefinition());
         if (documentChunkStore != null) {
             defs.add(buildReadMoreDefinition());
+        }
+        if (knowledgeGrepDocumentProvider != null) {
+            defs.add(buildKnowledgeGrepDefinition());
         }
         if (isVisionEnabled()) {
             defs.add(buildInspectImageDefinition());
@@ -620,64 +643,35 @@ public class RagMcpServerAdapter {
                 .build();
     }
 
-    private static List<String> resolveTabularColumns(List<String> declaredColumns,
-                                                      List<Map<String, Object>> rows) {
-        if (declaredColumns != null && !declaredColumns.isEmpty()) {
-            return declaredColumns;
-        }
-        if (rows == null || rows.isEmpty()) {
-            return Collections.emptyList();
-        }
-        Set<String> inferred = new LinkedHashSet<String>();
-        for (Map<String, Object> row : rows) {
-            if (row != null) {
-                inferred.addAll(row.keySet());
-            }
-        }
-        return new ArrayList<String>(inferred);
-    }
+    private static McpToolDefinition buildKnowledgeGrepDefinition() {
+        Map<String, Object> properties = new LinkedHashMap<String, Object>();
+        properties.put("case_insensitive", schemaProp("boolean",
+                "Perform case-insensitive matching. Defaults to false."));
+        properties.put("context_lines", schemaProp("integer",
+                "Lines of context before and after each match (0-5, default 1)."));
+        properties.put("document_id", schemaProp("string",
+                "Optional document ID to restrict search to a single document."));
+        properties.put("fixed_strings", schemaProp("boolean",
+                "Treat pattern as a literal string instead of a regular expression. Defaults to false."));
+        properties.put("max_results", schemaProp("integer",
+                "Maximum matches (or documents) to return (default 30, max 100)."));
+        Map<String, Object> outputModeProp = schemaProp("string",
+                "Output format: content (matching lines with context), files_with_matches (matching documents only), or count (match count per document). Defaults to content.");
+        outputModeProp.put("enum", Arrays.asList("content", "files_with_matches", "count"));
+        properties.put("output_mode", outputModeProp);
+        properties.put("pattern", schemaProp("string",
+                "Regular expression or literal string (when fixed_strings=true) to search for."));
 
-    private static String formatTabularText(String tableId,
-                                            List<String> columns,
-                                            List<Map<String, Object>> rows,
-                                            int totalRowCount,
-                                            boolean truncated,
-                                            String summary) {
-        StringBuilder sb = new StringBuilder();
-        sb.append("Table: ").append(tableId)
-                .append(" (returned=").append(rows.size())
-                .append('/').append(totalRowCount);
-        if (truncated) {
-            sb.append(", truncated=true");
-        }
-        sb.append(')');
-        if (summary != null) {
-            sb.append('\n').append(summary);
-        }
-        if (columns.isEmpty() || rows.isEmpty()) {
-            sb.append("\n(0 rows)");
-            return sb.toString();
-        }
-        sb.append("\n|");
-        for (String col : columns) {
-            sb.append(' ').append(escapeMarkdownCell(col == null ? "" : col)).append(" |");
-        }
-        sb.append("\n|");
-        for (int i = 0; i < columns.size(); i++) {
-            sb.append(" --- |");
-        }
-        for (Map<String, Object> row : rows) {
-            sb.append("\n|");
-            for (String col : columns) {
-                Object value = row == null ? null : row.get(col);
-                sb.append(' ').append(escapeMarkdownCell(value == null ? "" : String.valueOf(value))).append(" |");
-            }
-        }
-        return sb.toString();
-    }
+        Map<String, Object> schema = new LinkedHashMap<String, Object>();
+        schema.put("type", "object");
+        schema.put("properties", properties);
+        schema.put("required", Collections.singletonList("pattern"));
 
-    private static String escapeMarkdownCell(String text) {
-        return text.replace("|", "\\|").replace("\r\n", " ").replace('\n', ' ').replace('\r', ' ');
+        return McpToolDefinition.builder()
+                .name(TOOL_KNOWLEDGE_GREP)
+                .description("Exact or regular-expression line search across normalized full text of authorized knowledge documents.")
+                .inputSchema(schema)
+                .build();
     }
 
     private static Map<String, Object> schemaProp(String type, String description) {
@@ -685,53 +679,6 @@ public class RagMcpServerAdapter {
         prop.put("type", type);
         prop.put("description", description);
         return prop;
-    }
-
-    private static String formatSearchText(RagResult result) {
-        if (result == null) {
-            return "";
-        }
-        StringBuilder out = new StringBuilder();
-        RagConfidenceStatus status = result.getConfidenceStatus();
-        if (status == RagConfidenceStatus.LOW_CONFIDENCE) {
-            out.append("[CONFIDENCE: LOW_CONFIDENCE]");
-        } else if (status == RagConfidenceStatus.AMBIGUOUS_ENTITIES) {
-            String candidates = joinNonBlank(result.getCandidateEntities());
-            if (!candidates.isEmpty()) {
-                out.append("[CONFIDENCE: AMBIGUOUS_ENTITIES | candidates: ").append(candidates).append(']');
-            } else {
-                out.append("[CONFIDENCE: AMBIGUOUS_ENTITIES]");
-            }
-        }
-
-        String contextBody = result.getContext();
-        if (isBlank(contextBody) && result.getCitations() != null && !result.getCitations().isEmpty()) {
-            contextBody = synthesizeContextFromCitations(result.getCitations());
-        }
-
-        StringBuilder body = new StringBuilder();
-        if (contextBody != null && !contextBody.isEmpty()) {
-            body.append(contextBody);
-        }
-
-        Set<String> seenAssets = new LinkedHashSet<String>();
-        String existing = body.toString();
-        appendMissingMediaHints(body, existing, result.getMediaRefs(), seenAssets);
-        if (result.getCitations() != null) {
-            for (RagCitation citation : result.getCitations()) {
-                if (citation != null) {
-                    appendMissingMediaHints(body, existing, citation.getMediaRefs(), seenAssets);
-                }
-            }
-        }
-
-        if (body.length() > 0) {
-            if (out.length() > 0) {
-                out.append('\n');
-            }
-            out.append(body);
-        }
-        return out.toString();
     }
 
     private static Map<String, Object> buildSearchStructuredContent(RagResult result) {
@@ -750,7 +697,7 @@ public class RagMcpServerAdapter {
         List<RagBoundingBox> bboxes = new ArrayList<RagBoundingBox>();
         List<RagMediaRef> mediaRefs = new ArrayList<RagMediaRef>();
         Set<String> seenMediaIds = new LinkedHashSet<String>();
-        collectUniqueMediaRefs(result.getMediaRefs(), mediaRefs, seenMediaIds);
+        RagToolFormattingSupport.collectUniqueMediaRefs(result.getMediaRefs(), mediaRefs, seenMediaIds);
         for (RagCitation citation : citations) {
             if (citation == null) {
                 continue;
@@ -758,7 +705,7 @@ public class RagMcpServerAdapter {
             if (citation.getBboxes() != null) {
                 bboxes.addAll(citation.getBboxes());
             }
-            collectUniqueMediaRefs(citation.getMediaRefs(), mediaRefs, seenMediaIds);
+            RagToolFormattingSupport.collectUniqueMediaRefs(citation.getMediaRefs(), mediaRefs, seenMediaIds);
         }
 
         RagConfidenceStatus status = result.getConfidenceStatus() == null
@@ -779,171 +726,6 @@ public class RagMcpServerAdapter {
             structured.put("trace", result.getTrace());
         }
         return structured;
-    }
-
-    private static String formatReadMoreText(String documentId, List<RagChunk> chunks, int maxChars) {
-        StringBuilder out = new StringBuilder();
-        Set<String> seenMedia = new LinkedHashSet<String>();
-        boolean truncated = false;
-        for (RagChunk chunk : chunks) {
-            String text = trimToNull(chunk.getDisplayContent());
-            if (text == null) {
-                text = trimToNull(chunk.getContent());
-            }
-            if (text == null) {
-                continue;
-            }
-            StringBuilder segment = new StringBuilder();
-            if (out.length() > 0) {
-                segment.append("\n\n");
-            }
-            segment.append('[').append(documentId);
-            if (chunk.getPageNumber() != null) {
-                segment.append(" / p.").append(chunk.getPageNumber());
-            }
-            if (!isBlank(chunk.getSectionTitle())) {
-                segment.append(" / ").append(chunk.getSectionTitle().trim());
-            }
-            segment.append("]\n").append(text);
-
-            if (chunk.getMediaRefs() != null) {
-                for (RagMediaRef ref : chunk.getMediaRefs()) {
-                    if (ref == null || isBlank(ref.getAssetId())) {
-                        continue;
-                    }
-                    String assetId = ref.getAssetId().trim();
-                    if (seenMedia.add(assetId)) {
-                        segment.append("\n[IMG:").append(assetId).append(']');
-                        if (!isBlank(ref.getCaption())) {
-                            segment.append(' ').append(ref.getCaption().trim());
-                        }
-                    }
-                }
-            }
-
-            if (out.length() + segment.length() > maxChars) {
-                int remaining = maxChars - out.length();
-                if (remaining > 0) {
-                    out.append(segment.substring(0, remaining));
-                }
-                truncated = true;
-                break;
-            }
-            out.append(segment);
-        }
-        if (truncated) {
-            out.append("\n...[truncated]");
-        }
-        return out.toString();
-    }
-
-    private static String synthesizeContextFromCitations(List<RagCitation> citations) {
-        StringBuilder sb = new StringBuilder();
-        int idx = 1;
-        for (RagCitation citation : citations) {
-            if (citation == null) {
-                continue;
-            }
-            String snippet = trimToNull(citation.getSnippet());
-            if (snippet == null) {
-                continue;
-            }
-            if (sb.length() > 0) {
-                sb.append("\n\n");
-            }
-            String cid = trimToNull(citation.getCitationId());
-            sb.append('[').append(cid != null ? cid : ("S" + idx)).append("] ");
-            String source = trimToNull(citation.getSourceName());
-            if (source == null) {
-                source = trimToNull(citation.getDocumentId());
-            }
-            sb.append(source != null ? source : "source");
-            if (citation.getPageNumber() != null) {
-                sb.append(" / p.").append(citation.getPageNumber());
-            }
-            if (!isBlank(citation.getSectionTitle())) {
-                sb.append(" / ").append(citation.getSectionTitle().trim());
-            }
-            sb.append('\n').append(snippet);
-            idx++;
-        }
-        return sb.toString();
-    }
-
-    private static void appendMissingMediaHints(StringBuilder body,
-                                                String existing,
-                                                List<RagMediaRef> refs,
-                                                Set<String> seenAssetIds) {
-        if (refs == null || refs.isEmpty()) {
-            return;
-        }
-        for (RagMediaRef ref : refs) {
-            if (ref == null) {
-                continue;
-            }
-            String assetId = trimToNull(ref.getAssetId());
-            if (assetId == null || !seenAssetIds.add(assetId)) {
-                continue;
-            }
-            String token = "[IMG:" + assetId + "]";
-            if (existing.contains(token)) {
-                continue;
-            }
-            if (body.length() > 0) {
-                body.append('\n');
-            }
-            body.append(token);
-            String caption = trimToNull(ref.getCaption());
-            if (caption != null) {
-                body.append(' ').append(caption);
-            }
-        }
-    }
-
-    private static void collectUniqueMediaRefs(List<RagMediaRef> source,
-                                               List<RagMediaRef> target,
-                                               Set<String> seenIds) {
-        if (source == null || source.isEmpty()) {
-            return;
-        }
-        for (RagMediaRef ref : source) {
-            if (ref == null) {
-                continue;
-            }
-            String key = trimToNull(ref.getAssetId());
-            if (key == null) {
-                target.add(ref);
-            } else if (seenIds.add(key)) {
-                target.add(ref);
-            }
-        }
-    }
-
-    private static String extractResponseText(ChatCompletionResponse response) {
-        if (response == null || response.getChoices() == null || response.getChoices().isEmpty()) {
-            return null;
-        }
-        Choice choice = response.getChoices().get(0);
-        if (choice == null || choice.getMessage() == null || choice.getMessage().getContent() == null) {
-            return null;
-        }
-        Content content = choice.getMessage().getContent();
-        if (!isBlank(content.getText())) {
-            return content.getText();
-        }
-        if (content.getMultiModals() != null) {
-            StringBuilder sb = new StringBuilder();
-            for (Content.MultiModal part : content.getMultiModals()) {
-                if (part != null && !isBlank(part.getText())) {
-                    if (sb.length() > 0) {
-                        sb.append('\n');
-                    }
-                    sb.append(part.getText().trim());
-                }
-            }
-            return sb.length() == 0 ? null : sb.toString();
-        }
-        return null;
     }
 
     private static McpRagToolCallResult errorResult(String message) {
@@ -996,22 +778,21 @@ public class RagMcpServerAdapter {
         }
     }
 
-    private static String joinNonBlank(List<String> values) {
-        if (values == null || values.isEmpty()) {
-            return "";
+    private static boolean booleanValue(Object value, boolean defaultValue) {
+        if (value == null) {
+            return defaultValue;
         }
-        StringBuilder sb = new StringBuilder();
-        for (String v : values) {
-            String trimmed = trimToNull(v);
-            if (trimmed == null) {
-                continue;
-            }
-            if (sb.length() > 0) {
-                sb.append(", ");
-            }
-            sb.append(trimmed);
+        if (value instanceof Boolean) {
+            return ((Boolean) value).booleanValue();
         }
-        return sb.toString();
+        String text = String.valueOf(value).trim();
+        if ("true".equalsIgnoreCase(text)) {
+            return true;
+        }
+        if ("false".equalsIgnoreCase(text)) {
+            return false;
+        }
+        return defaultValue;
     }
 
     private static String stringValue(Object value) {
@@ -1201,6 +982,7 @@ public class RagMcpServerAdapter {
         private String visionSystemPrompt = DEFAULT_VISION_SYSTEM_PROMPT;
         private TabularQueryHandler tabularQueryHandler;
         private int defaultTabularLimit = DEFAULT_TABULAR_LIMIT;
+        private KnowledgeGrepDocumentProvider knowledgeGrepDocumentProvider;
 
         public Builder(RagService ragService) {
             this.ragService = ragService;
@@ -1293,6 +1075,11 @@ public class RagMcpServerAdapter {
 
         public Builder defaultTabularLimit(int defaultTabularLimit) {
             this.defaultTabularLimit = defaultTabularLimit;
+            return this;
+        }
+
+        public Builder knowledgeGrepDocumentProvider(KnowledgeGrepDocumentProvider knowledgeGrepDocumentProvider) {
+            this.knowledgeGrepDocumentProvider = knowledgeGrepDocumentProvider;
             return this;
         }
 

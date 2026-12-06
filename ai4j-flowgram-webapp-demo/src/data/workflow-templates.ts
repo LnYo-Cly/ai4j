@@ -1,5 +1,5 @@
 import { FlowDocumentJSON } from '../typings';
-import { WorkflowNodeType } from '../nodes';
+import { WorkflowNodeType } from '../nodes/constants';
 import { FlowValueUtils } from '@flowgram.ai/form-materials';
 
 export interface WorkflowTemplate {
@@ -716,7 +716,7 @@ const loopTemplate: WorkflowTemplate = {
 const knowledgeTemplate: WorkflowTemplate = {
   id: 'knowledge-qa',
   name: '知识问答',
-  description: '演示 Knowledge 节点接入向量检索后的问答链路。',
+  description: '演示 Knowledge 节点接入统一 RAG 检索（dataset、retrievalMode、filter 与引用输出）的问答链路。',
   badge: 'Optional',
   inputs: {
     question: '请总结产品退款规则的要点',
@@ -755,25 +755,27 @@ const knowledgeTemplate: WorkflowTemplate = {
           title: '知识检索',
           inputs: objectSchema(
             {
-              serviceId: stringSchema('glm-coding'),
-              embeddingModel: stringSchema('embedding-3'),
-              namespace: stringSchema('default'),
+              dataset: stringSchema('default'),
               query: stringSchema(),
-              topK: numberSchema(3),
+              retrievalMode: stringSchema('hybrid'),
+              topK: numberSchema(5),
+              filter: stringSchema(''),
               delimiter: stringSchema('\n\n'),
             },
-            ['serviceId', 'embeddingModel', 'namespace', 'query']
+            ['dataset', 'query']
           ),
           inputsValues: {
-            serviceId: constantValue('glm-coding'),
-            embeddingModel: constantValue('embedding-3'),
-            namespace: constantValue('default'),
+            dataset: constantValue('default'),
             query: refValue('start_0', 'question'),
-            topK: constantValue(3),
+            retrievalMode: constantValue('hybrid'),
+            topK: constantValue(5),
+            filter: constantValue(''),
             delimiter: constantValue('\n\n'),
           },
           outputs: objectSchema({
             context: stringSchema(),
+            citations: arraySchema(objectSchema({})),
+            confidenceStatus: stringSchema(),
             count: numberSchema(0),
             matches: arraySchema(objectSchema({})),
           }),

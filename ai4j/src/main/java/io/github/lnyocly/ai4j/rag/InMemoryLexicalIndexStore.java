@@ -16,20 +16,22 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 /**
- * Thread-safe, multi-tenant in-memory {@link LexicalIndexStore} with dynamic BM25F field-weighted
- * scoring, full {@link FilterEvaluator} support, and optional JSONL file persistence.
+ * Thread-safe, multi-tenant in-memory {@link LexicalIndexStore} with cached BM25F corpus statistics,
+ * field-weighted scoring, full {@link FilterEvaluator} support, and optional JSONL file persistence.
  */
 public class InMemoryLexicalIndexStore implements LexicalIndexStore {
 
-    private final ConcurrentHashMap<String, ConcurrentHashMap<String, IndexedChunk>> datasets =
-            new ConcurrentHashMap<String, ConcurrentHashMap<String, IndexedChunk>>();
+    private final ConcurrentHashMap<String, DatasetBucket> datasets =
+            new ConcurrentHashMap<String, DatasetBucket>();
     private final TextTokenizer tokenizer;
     private final double k1;
     private final double b;
@@ -54,18 +56,29 @@ public class InMemoryLexicalIndexStore implements LexicalIndexStore {
             return 0;
         }
         String datasetKey = normalizeDataset(dataset);
-        ConcurrentHashMap<String, IndexedChunk> store = datasetMap(datasetKey);
-        int count = 0;
+        DatasetBucket bucket = datasetBucket(datasetKey);
+        List<IndexedChunk> prepared = new ArrayList<IndexedChunk>(chunks.size());
         for (RagChunk chunk : chunks) {
             if (chunk == null || isBlank(chunk.getContent())) {
                 continue;
             }
             String chunkId = resolveChunkId(chunk);
             RagChunk normalized = copyChunkWithDataset(chunk, chunkId, datasetKey);
-            store.put(chunkId, new IndexedChunk(normalized, Bm25FieldSupport.indexChunk(normalized, tokenizer)));
-            count++;
+            prepared.add(new IndexedChunk(chunkId, normalized, Bm25FieldSupport.indexChunk(normalized, tokenizer)));
         }
-        return count;
+        if (prepared.isEmpty()) {
+            return 0;
+        }
+        bucket.lock.writeLock().lock();
+        try {
+            for (IndexedChunk indexed : prepared) {
+                bucket.chunks.put(indexed.chunkId, indexed);
+            }
+            bucket.snapshot = null;
+            return prepared.size();
+        } finally {
+            bucket.lock.writeLock().unlock();
+        }
     }
 
     @Override
@@ -73,27 +86,39 @@ public class InMemoryLexicalIndexStore implements LexicalIndexStore {
         if (isBlank(documentId)) {
             return false;
         }
-        ConcurrentHashMap<String, IndexedChunk> store = datasets.get(normalizeDataset(dataset));
-        if (store == null || store.isEmpty()) {
+        DatasetBucket bucket = datasets.get(normalizeDataset(dataset));
+        if (bucket == null) {
             return false;
         }
         String target = documentId.trim();
-        boolean removed = false;
-        for (Map.Entry<String, IndexedChunk> entry : store.entrySet()) {
-            IndexedChunk indexed = entry.getValue();
-            if (indexed == null || indexed.chunk == null) {
-                continue;
+        bucket.lock.writeLock().lock();
+        try {
+            if (bucket.chunks.isEmpty()) {
+                return false;
             }
-            String chunkDocId = RagHitSupport.firstNonBlank(
-                    indexed.chunk.getDocumentId(),
-                    RagHitSupport.metadataString(indexed.chunk.getMetadata(), RagMetadataKeys.DOCUMENT_ID));
-            if (target.equals(chunkDocId)) {
-                if (store.remove(entry.getKey()) != null) {
+            boolean removed = false;
+            Iterator<Map.Entry<String, IndexedChunk>> iterator = bucket.chunks.entrySet().iterator();
+            while (iterator.hasNext()) {
+                Map.Entry<String, IndexedChunk> entry = iterator.next();
+                IndexedChunk indexed = entry.getValue();
+                if (indexed == null || indexed.chunk == null) {
+                    continue;
+                }
+                String chunkDocId = RagHitSupport.firstNonBlank(
+                        indexed.chunk.getDocumentId(),
+                        RagHitSupport.metadataString(indexed.chunk.getMetadata(), RagMetadataKeys.DOCUMENT_ID));
+                if (target.equals(chunkDocId)) {
+                    iterator.remove();
                     removed = true;
                 }
             }
+            if (removed) {
+                bucket.snapshot = null;
+            }
+            return removed;
+        } finally {
+            bucket.lock.writeLock().unlock();
         }
-        return removed;
     }
 
     @Override
@@ -101,23 +126,45 @@ public class InMemoryLexicalIndexStore implements LexicalIndexStore {
         if (chunkIds == null || chunkIds.isEmpty()) {
             return false;
         }
-        ConcurrentHashMap<String, IndexedChunk> store = datasets.get(normalizeDataset(dataset));
-        if (store == null || store.isEmpty()) {
+        DatasetBucket bucket = datasets.get(normalizeDataset(dataset));
+        if (bucket == null) {
             return false;
         }
-        boolean removed = false;
-        for (String chunkId : chunkIds) {
-            if (!isBlank(chunkId) && store.remove(chunkId.trim()) != null) {
-                removed = true;
+        bucket.lock.writeLock().lock();
+        try {
+            if (bucket.chunks.isEmpty()) {
+                return false;
             }
+            boolean removed = false;
+            for (String chunkId : chunkIds) {
+                if (!isBlank(chunkId) && bucket.chunks.remove(chunkId.trim()) != null) {
+                    removed = true;
+                }
+            }
+            if (removed) {
+                bucket.snapshot = null;
+            }
+            return removed;
+        } finally {
+            bucket.lock.writeLock().unlock();
         }
-        return removed;
     }
 
     @Override
     public boolean deleteDataset(String dataset) {
-        ConcurrentHashMap<String, IndexedChunk> removed = datasets.remove(normalizeDataset(dataset));
-        return removed != null && !removed.isEmpty();
+        DatasetBucket removed = datasets.remove(normalizeDataset(dataset));
+        if (removed == null) {
+            return false;
+        }
+        removed.lock.writeLock().lock();
+        try {
+            boolean had = !removed.chunks.isEmpty();
+            removed.chunks.clear();
+            removed.snapshot = null;
+            return had;
+        } finally {
+            removed.lock.writeLock().unlock();
+        }
     }
 
     @Override
@@ -125,8 +172,9 @@ public class InMemoryLexicalIndexStore implements LexicalIndexStore {
         if (query == null || isBlank(query.getQuery())) {
             return Collections.emptyList();
         }
-        ConcurrentHashMap<String, IndexedChunk> store = datasets.get(normalizeDataset(query.getDataset()));
-        if (store == null || store.isEmpty()) {
+        String datasetKey = normalizeDataset(query.getDataset());
+        DatasetBucket bucket = datasets.get(datasetKey);
+        if (bucket == null) {
             return Collections.emptyList();
         }
         List<String> queryTerms = tokenizer.tokenize(query.getQuery());
@@ -134,22 +182,15 @@ public class InMemoryLexicalIndexStore implements LexicalIndexStore {
             return Collections.emptyList();
         }
 
-        List<IndexedChunk> snapshot = new ArrayList<IndexedChunk>(store.values());
-        if (snapshot.isEmpty()) {
+        DatasetSnapshot snap = bucket.getOrBuildSnapshot();
+        if (snap.chunks.isEmpty()) {
             return Collections.emptyList();
         }
-        List<Bm25FieldSupport.FieldDocument> fieldDocs = new ArrayList<Bm25FieldSupport.FieldDocument>(snapshot.size());
-        for (IndexedChunk indexed : snapshot) {
-            if (indexed != null && indexed.fields != null) {
-                fieldDocs.add(indexed.fields);
-            }
-        }
-        Bm25FieldSupport.CorpusStats stats = Bm25FieldSupport.buildCorpusStats(fieldDocs);
+        Bm25FieldSupport.CorpusStats stats = snap.stats;
         Float minLexicalScore = query.getMinLexicalScore();
-        String datasetKey = normalizeDataset(query.getDataset());
 
         List<RagHit> hits = new ArrayList<RagHit>();
-        for (IndexedChunk indexed : snapshot) {
+        for (IndexedChunk indexed : snap.chunks) {
             if (indexed == null || indexed.chunk == null) {
                 continue;
             }
@@ -189,8 +230,25 @@ public class InMemoryLexicalIndexStore implements LexicalIndexStore {
     }
 
     public int size(String dataset) {
-        ConcurrentHashMap<String, IndexedChunk> store = datasets.get(normalizeDataset(dataset));
-        return store == null ? 0 : store.size();
+        DatasetBucket bucket = datasets.get(normalizeDataset(dataset));
+        if (bucket == null) {
+            return 0;
+        }
+        bucket.lock.readLock().lock();
+        try {
+            return bucket.chunks.size();
+        } finally {
+            bucket.lock.readLock().unlock();
+        }
+    }
+
+    Bm25FieldSupport.CorpusStats cachedCorpusStats(String dataset) {
+        DatasetBucket bucket = datasets.get(normalizeDataset(dataset));
+        if (bucket == null) {
+            return null;
+        }
+        DatasetSnapshot snap = bucket.snapshot;
+        return snap == null ? null : snap.stats;
     }
 
     /**
@@ -208,13 +266,14 @@ public class InMemoryLexicalIndexStore implements LexicalIndexStore {
         Path fileName = path.getFileName();
         Path temp = path.resolveSibling((fileName == null ? "lexical-index" : fileName.toString()) + ".tmp");
         try (BufferedWriter writer = Files.newBufferedWriter(temp, StandardCharsets.UTF_8)) {
-            for (Map.Entry<String, ConcurrentHashMap<String, IndexedChunk>> dsEntry : datasets.entrySet()) {
+            for (Map.Entry<String, DatasetBucket> dsEntry : datasets.entrySet()) {
                 String dataset = dsEntry.getKey();
-                ConcurrentHashMap<String, IndexedChunk> chunks = dsEntry.getValue();
-                if (chunks == null) {
+                DatasetBucket bucket = dsEntry.getValue();
+                if (bucket == null) {
                     continue;
                 }
-                for (IndexedChunk indexed : chunks.values()) {
+                List<IndexedChunk> snapshot = bucket.snapshotChunks();
+                for (IndexedChunk indexed : snapshot) {
                     if (indexed == null || indexed.chunk == null) {
                         continue;
                     }
@@ -268,16 +327,16 @@ public class InMemoryLexicalIndexStore implements LexicalIndexStore {
         return store;
     }
 
-    private ConcurrentHashMap<String, IndexedChunk> datasetMap(String datasetKey) {
-        ConcurrentHashMap<String, IndexedChunk> map = datasets.get(datasetKey);
-        if (map == null) {
-            map = new ConcurrentHashMap<String, IndexedChunk>();
-            ConcurrentHashMap<String, IndexedChunk> existing = datasets.putIfAbsent(datasetKey, map);
+    private DatasetBucket datasetBucket(String datasetKey) {
+        DatasetBucket bucket = datasets.get(datasetKey);
+        if (bucket == null) {
+            bucket = new DatasetBucket();
+            DatasetBucket existing = datasets.putIfAbsent(datasetKey, bucket);
             if (existing != null) {
-                map = existing;
+                bucket = existing;
             }
         }
-        return map;
+        return bucket;
     }
 
     private RagChunk copyChunkWithDataset(RagChunk chunk, String chunkId, String datasetKey) {
@@ -312,11 +371,72 @@ public class InMemoryLexicalIndexStore implements LexicalIndexStore {
         return value == null || value.trim().isEmpty();
     }
 
+    private static final class DatasetBucket {
+        private final ReentrantReadWriteLock lock = new ReentrantReadWriteLock();
+        private final Object snapshotMonitor = new Object();
+        private final LinkedHashMap<String, IndexedChunk> chunks = new LinkedHashMap<String, IndexedChunk>();
+        private volatile DatasetSnapshot snapshot;
+
+        private DatasetSnapshot getOrBuildSnapshot() {
+            DatasetSnapshot current = this.snapshot;
+            if (current != null) {
+                return current;
+            }
+            lock.readLock().lock();
+            try {
+                synchronized (snapshotMonitor) {
+                    current = this.snapshot;
+                    if (current == null) {
+                        List<IndexedChunk> chunkList =
+                                Collections.unmodifiableList(new ArrayList<IndexedChunk>(chunks.values()));
+                        List<Bm25FieldSupport.FieldDocument> fieldDocs =
+                                new ArrayList<Bm25FieldSupport.FieldDocument>(chunkList.size());
+                        for (IndexedChunk indexed : chunkList) {
+                            if (indexed != null && indexed.fields != null) {
+                                fieldDocs.add(indexed.fields);
+                            }
+                        }
+                        current = new DatasetSnapshot(chunkList, Bm25FieldSupport.buildCorpusStats(fieldDocs));
+                        this.snapshot = current;
+                    }
+                    return current;
+                }
+            } finally {
+                lock.readLock().unlock();
+            }
+        }
+
+        private List<IndexedChunk> snapshotChunks() {
+            DatasetSnapshot current = this.snapshot;
+            if (current != null) {
+                return current.chunks;
+            }
+            lock.readLock().lock();
+            try {
+                return new ArrayList<IndexedChunk>(chunks.values());
+            } finally {
+                lock.readLock().unlock();
+            }
+        }
+    }
+
+    private static final class DatasetSnapshot {
+        private final List<IndexedChunk> chunks;
+        private final Bm25FieldSupport.CorpusStats stats;
+
+        private DatasetSnapshot(List<IndexedChunk> chunks, Bm25FieldSupport.CorpusStats stats) {
+            this.chunks = chunks;
+            this.stats = stats;
+        }
+    }
+
     private static final class IndexedChunk {
+        private final String chunkId;
         private final RagChunk chunk;
         private final Bm25FieldSupport.FieldDocument fields;
 
-        private IndexedChunk(RagChunk chunk, Bm25FieldSupport.FieldDocument fields) {
+        private IndexedChunk(String chunkId, RagChunk chunk, Bm25FieldSupport.FieldDocument fields) {
+            this.chunkId = chunkId;
             this.chunk = chunk;
             this.fields = fields;
         }
