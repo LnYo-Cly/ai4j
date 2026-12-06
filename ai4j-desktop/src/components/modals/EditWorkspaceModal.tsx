@@ -1,10 +1,12 @@
-import React, { useEffect, useState } from "react"
+import type React from "react"
+import { useEffect, useState } from "react"
 import { AlertCircle, Folder, Loader2, X } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import type { DesktopDaemonClient } from "@/api/client"
 import { WorkspaceFolderListEditor } from "@/components/modals/WorkspaceFolderListEditor"
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { canUseNativeFolderPicker, pickNativeFolder } from "@/lib/nativeDialog"
+import { isDefaultWorkspaceName, resolveDisplayWorkspaceName } from "@/lib/sessionTitle"
 import {
   addAdditionalFolder,
   folderBasename,
@@ -34,7 +36,10 @@ export const EditWorkspaceModal: React.FC<EditWorkspaceModalProps> = ({
   const { t } = useTranslation()
   const open = Boolean(workspace)
   const isBuiltinDefault = Boolean(
-    workspace && (workspace.sourceType === "default" || workspace.kind === "default" || workspace.workspaceName === "默认工作区"),
+    workspace &&
+      (workspace.sourceType === "default" ||
+        workspace.kind === "default" ||
+        isDefaultWorkspaceName(workspace.workspaceName)),
   )
   const nativePickerAvailable = canUseNativeFolderPicker({
     isLocalTarget: client.getTarget().isLocal,
@@ -51,14 +56,18 @@ export const EditWorkspaceModal: React.FC<EditWorkspaceModalProps> = ({
 
   useEffect(() => {
     if (!workspace) return
-    setName(workspace.workspaceName || folderBasename(workspace.workspace))
+    setName(
+      isDefaultWorkspaceName(workspace.workspaceName)
+        ? resolveDisplayWorkspaceName(workspace.workspaceName, t("appWave3.defaultWorkspace"))
+        : workspace.workspaceName || folderBasename(workspace.workspace),
+    )
     setPrimaryPath(workspace.workspace)
     setAdditionalFolders(normalizeAdditionalFolders(workspace.workspace, workspace.additionalFolders))
     setConfirmRemove(false)
     setRemoving(false)
     setSaving(false)
     setError(null)
-  }, [workspace])
+  }, [workspace, t])
 
   if (!workspace) return null
 
@@ -117,25 +126,25 @@ export const EditWorkspaceModal: React.FC<EditWorkspaceModalProps> = ({
 
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next && !saving && !removing && !picking) onClose() }}>
-      <DialogContent className="w-[min(92vw,520px)] max-w-[520px] gap-0 overflow-hidden rounded-2xl border border-zinc-200/90 bg-white p-0 shadow-2xl dark:border-zinc-800 dark:bg-[#18181B]">
+      <DialogContent hideClose className="w-[min(92vw,520px)] max-w-[520px] gap-0 overflow-hidden rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] p-0 shadow-[var(--ai4j-shadow-lg)]">
         <div className="flex items-center justify-between px-5 pt-5 pb-3">
-          <DialogTitle className="text-[17px] font-semibold text-zinc-900 dark:text-zinc-100">
+          <DialogTitle className="text-[17px] font-semibold text-[var(--ai4j-text-primary)]">
             {t("workspaceFolders.editProjectTitle")}
           </DialogTitle>
           <button
             type="button"
             disabled={saving || removing}
             onClick={onClose}
-            className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
+            aria-label={t("common.close")}
+            className="flex h-7 w-7 items-center justify-center rounded-lg text-[var(--ai4j-text-dim)] transition hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         <div className="space-y-4 px-5 pb-5">
-          {/* Project display name input (matches Fig 2) */}
-          <div className="flex items-center overflow-hidden rounded-xl border border-zinc-200 bg-zinc-50/60 focus-within:border-blue-500 focus-within:bg-white focus-within:ring-2 focus-within:ring-blue-500/15 dark:border-zinc-700/80 dark:bg-[#111114] dark:focus-within:border-blue-500/70 dark:focus-within:bg-[#141418]">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center border-r border-zinc-200/80 text-zinc-500 dark:border-zinc-800 dark:text-zinc-400">
+          <div className="flex items-center overflow-hidden rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] focus-within:border-[var(--ai4j-accent)] focus-within:bg-[var(--ai4j-surface-0)] focus-within:ring-2 focus-within:ring-[var(--ai4j-accent-soft)]">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center border-r border-[var(--ai4j-border-subtle)] text-[var(--ai4j-text-muted)]">
               <Folder className="h-4 w-4" />
             </div>
             <input
@@ -149,14 +158,13 @@ export const EditWorkspaceModal: React.FC<EditWorkspaceModalProps> = ({
                 }
               }}
               placeholder={t("workspaceFolders.projectNamePlaceholder")}
-              className="h-10 flex-1 bg-transparent px-3 text-[13.5px] font-medium text-zinc-900 outline-none disabled:opacity-60 dark:text-zinc-100"
+              className="h-10 flex-1 bg-transparent px-3 text-[13.5px] font-medium text-[var(--ai4j-text-primary)] outline-none disabled:opacity-60"
             />
           </div>
 
-          {/* Source folders list */}
           <div className="space-y-2">
             <div className="flex items-baseline justify-between gap-2">
-              <span className="text-[12.5px] font-medium text-zinc-700 dark:text-zinc-300">
+              <span className="text-[12.5px] font-medium text-[var(--ai4j-text-secondary)]">
                 {t("workspaceFolders.sourceFolders")}
               </span>
             </div>
@@ -190,7 +198,7 @@ export const EditWorkspaceModal: React.FC<EditWorkspaceModalProps> = ({
                 setAdditionalFolders(next.additionalFolders)
               }}
             />
-            <p className="text-[11px] leading-relaxed text-zinc-400 dark:text-zinc-500">
+            <p className="text-[11px] leading-relaxed text-[var(--ai4j-text-dim)]">
               {isBuiltinDefault
                 ? t("workspaceFolders.defaultWorkspacePrimaryLocked")
                 : t("workspaceFolders.sourceFoldersHint")}
@@ -205,11 +213,11 @@ export const EditWorkspaceModal: React.FC<EditWorkspaceModalProps> = ({
           )}
 
           {confirmRemove ? (
-            <div className="rounded-xl border border-rose-500/30 bg-rose-50/70 p-3 dark:bg-rose-500/10">
+            <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3">
               <div className="text-[12.5px] font-medium text-rose-700 dark:text-rose-300">
                 {t("workspaceFolders.removeConfirmTitle", { name: name || workspace.workspaceName })}
               </div>
-              <p className="mt-1 text-[11.5px] text-rose-600/80 dark:text-rose-300/80">
+              <p className="mt-1 text-[11.5px] text-rose-600/85 dark:text-rose-300/85">
                 {t("workspaceFolders.removeConfirmDesc")}
               </p>
               <div className="mt-3 flex items-center justify-end gap-2">
@@ -217,7 +225,7 @@ export const EditWorkspaceModal: React.FC<EditWorkspaceModalProps> = ({
                   type="button"
                   disabled={removing}
                   onClick={() => setConfirmRemove(false)}
-                  className="h-8 rounded-lg px-3 text-[12px] text-zinc-600 hover:bg-zinc-200/70 dark:text-zinc-300 dark:hover:bg-zinc-800 cursor-pointer"
+                  className="h-8 rounded-lg px-3 text-[12px] text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-soft)] cursor-pointer"
                 >
                   {t("common.cancel")}
                 </button>
@@ -239,7 +247,7 @@ export const EditWorkspaceModal: React.FC<EditWorkspaceModalProps> = ({
                   type="button"
                   disabled={saving}
                   onClick={() => setConfirmRemove(true)}
-                  className="h-9 rounded-xl bg-rose-50 px-3.5 text-[12.5px] font-medium text-rose-600 transition hover:bg-rose-100 disabled:opacity-50 dark:bg-rose-500/14 dark:text-rose-300 dark:hover:bg-rose-500/22 cursor-pointer"
+                  className="h-9 rounded-xl bg-rose-500/12 px-3.5 text-[12.5px] font-medium text-rose-600 transition hover:bg-rose-500/20 disabled:opacity-50 dark:text-rose-300 cursor-pointer"
                 >
                   {t("workspaceFolders.removeLocalProject")}
                 </button>
@@ -252,7 +260,7 @@ export const EditWorkspaceModal: React.FC<EditWorkspaceModalProps> = ({
                   type="button"
                   disabled={saving}
                   onClick={onClose}
-                  className="h-9 rounded-xl px-4 text-[13px] font-medium text-zinc-500 transition hover:bg-zinc-100 hover:text-zinc-800 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100 cursor-pointer"
+                  className="h-9 rounded-xl px-4 text-[13px] font-medium text-[var(--ai4j-text-muted)] transition hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
                 >
                   {t("common.cancel")}
                 </button>
@@ -260,7 +268,7 @@ export const EditWorkspaceModal: React.FC<EditWorkspaceModalProps> = ({
                   type="button"
                   disabled={saving || !primaryPath.trim()}
                   onClick={() => void handleSave()}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-zinc-900 px-4 text-[13px] font-medium text-white shadow-2xs transition hover:bg-zinc-700 disabled:opacity-50 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-white cursor-pointer"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[var(--ai4j-accent)] px-4 text-[13px] font-medium text-[var(--ai4j-accent-fg)] shadow-2xs transition hover:opacity-90 disabled:opacity-50 cursor-pointer"
                 >
                   {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                   <span>{t("common.save")}</span>

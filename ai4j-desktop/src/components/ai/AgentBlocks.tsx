@@ -1,34 +1,35 @@
 import {
   Bot,
   Brain,
-  Check,
   ChevronRight,
   ChevronUp,
   Code2,
-  Columns2,
-  Copy,
   Cpu,
-  ExternalLink,
   FileText,
   Layers,
   Loader2,
-  Rows2,
   ShieldCheck,
   Sparkles,
   Terminal,
   Users,
-  WrapText,
   Wrench,
   XCircle,
 } from "lucide-react"
 import { useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { MarkdownRenderer } from "@/components/ai/MarkdownRenderer"
-import { PierreDiffSurface } from "@/components/ai/PierreCodeViewer"
 import { Shimmer } from "@/components/ai/Shimmer"
 import { TodoToolCard } from "@/components/ai/TodoToolCard"
 import { BuiltInToolDetailCard } from "@/components/ai/tools/BuiltInToolCards"
 import { TerminalToolCard } from "@/components/ai/tools/TerminalToolCard"
+import {
+  computeDiffStats,
+  detectLanguage,
+  ExpandedAgentRosterCard,
+  parseJsonSafe,
+  tryParseSubagentRoster,
+  UnifiedDiffView,
+} from "@/components/ai/UnifiedDiffView"
 import { WebSearchToolCard } from "@/components/ai/WebSearchToolCard"
 import { parseFileRef, WorkspaceFileIcon } from "@/components/ui/file-icon"
 import { isTodoToolVerb } from "@/lib/todoHelpers"
@@ -36,6 +37,8 @@ import { classifyToolArchetype } from "@/lib/toolParsers"
 import { cn, formatDuration } from "@/lib/utils"
 import { isWebToolVerb } from "@/lib/webSearchParser"
 import type { ChatToolCall } from "@/types"
+
+export { UnifiedDiffView }
 
 function firstLine(text: string, max = 140): string {
   const flat = text.replace(/\r/g, "").replace(/\s+/g, " ").trim()
@@ -97,32 +100,37 @@ export function ContextInjectionBlock({
   block: ParsedContextBlock
   defaultOpen?: boolean
 }) {
+  const { t } = useTranslation()
   const [open, setOpen] = useState(defaultOpen)
   return (
     <div className="my-0.5">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="group flex w-full items-center gap-1.5 rounded-md px-1 py-[3px] text-left text-[12.5px] text-zinc-500 transition-colors hover:bg-zinc-100/75 hover:text-zinc-800 dark:text-zinc-400 dark:hover:bg-zinc-800/55 dark:hover:text-zinc-200 cursor-pointer"
+        className="group flex w-full items-center gap-1.5 rounded-md px-1 py-[3px] text-left text-[12.5px] text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
       >
         {open ? (
-          <ChevronUp className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+          <ChevronUp className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />
         ) : (
-          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />
         )}
-        <Layers className="h-3.5 w-3.5 shrink-0 text-zinc-400/90" />
-        <span className="shrink-0 font-medium text-zinc-500 dark:text-zinc-400">上下文注入</span>
-        <span className="shrink-0 text-zinc-300 dark:text-zinc-600">·</span>
-        <span className="truncate font-mono text-[12px] text-zinc-400 dark:text-zinc-500">{block.source}</span>
+        <Layers className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />
+        <span className="shrink-0 font-medium text-[var(--ai4j-text-muted)]">
+          {t("agentBlocks.contextInjection")}
+        </span>
+        <span className="shrink-0 text-[var(--ai4j-border-strong)]">·</span>
+        <span className="truncate font-mono text-[12px] text-[var(--ai4j-text-dim)]">{block.source}</span>
       </button>
 
       {open && (
-        <div className="mt-1 mb-2 ml-5 rounded-xl bg-[#F7F8FA] px-3.5 py-2.5 text-[12px] leading-relaxed dark:bg-zinc-900/75">
+        <div className="mt-1 mb-2 ml-5 rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3.5 py-2.5 text-[12px] leading-relaxed">
           {block.supersedes && (
-            <div className="mb-1 text-[11px] font-medium text-zinc-400 dark:text-zinc-500">取代先前的快照</div>
+            <div className="mb-1 text-[11px] font-medium text-[var(--ai4j-text-dim)]">
+              {t("agentBlocks.supersedesSnapshot")}
+            </div>
           )}
-          <div className="mb-1 font-mono text-[11.5px] text-zinc-400 dark:text-zinc-500">{block.source}</div>
-          <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words font-mono text-[12px] text-zinc-700 dark:text-zinc-300">
+          <div className="mb-1 font-mono text-[11.5px] text-[var(--ai4j-text-dim)]">{block.source}</div>
+          <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-words font-mono text-[12px] text-[var(--ai4j-text-secondary)]">
             {block.body}
           </pre>
         </div>
@@ -149,15 +157,15 @@ export function ReasoningBlock({
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        className="group flex w-full items-center gap-1.5 rounded-md px-1 py-[3px] text-left text-[12.5px] text-zinc-500 transition-colors hover:bg-zinc-100/70 hover:text-zinc-800 dark:text-zinc-400 dark:hover:bg-zinc-800/50 dark:hover:text-zinc-200 cursor-pointer"
+        className="group flex w-full items-center gap-1.5 rounded-md px-1 py-[3px] text-left text-[12.5px] text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
       >
         {open ? (
-          <ChevronUp className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+          <ChevronUp className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />
         ) : (
           <Brain
             className={cn(
               "h-3.5 w-3.5 shrink-0",
-              streaming ? "animate-pulse text-blue-500" : "text-zinc-400",
+              streaming ? "animate-pulse text-[var(--ai4j-accent)]" : "text-[var(--ai4j-text-dim)]",
             )}
           />
         )}
@@ -180,8 +188,12 @@ export function ReasoningBlock({
         )}
       </button>
       {open && (
-        <div className="mt-1 mb-2 ml-5 border-l-2 border-zinc-200/90 pl-3 text-[12.5px] leading-relaxed text-zinc-500 dark:border-zinc-700/80 dark:text-zinc-400">
-          <MarkdownRenderer content={text} streaming={streaming} className="text-[12.5px] leading-relaxed text-zinc-500 dark:text-zinc-400 [&_p]:my-1 [&_strong]:font-semibold [&_strong]:text-zinc-700 dark:[&_strong]:text-zinc-200" />
+        <div className="mt-1 mb-2 ml-5 border-l-2 border-[var(--ai4j-border-default)] pl-3 text-[12.5px] leading-relaxed text-[var(--ai4j-text-muted)]">
+          <MarkdownRenderer
+            content={text}
+            streaming={streaming}
+            className="text-[12.5px] leading-relaxed text-[var(--ai4j-text-muted)] [&_p]:my-1 [&_strong]:font-semibold [&_strong]:text-[var(--ai4j-text-primary)]"
+          />
         </div>
       )}
     </div>
@@ -194,43 +206,13 @@ function localizedVerb(verb: string, rawName: string | undefined, t: (k: string)
   return verb
 }
 
-function detectLanguage(path?: string): string {
-  if (!path) return "diff"
-  const ext = path.split(".").pop()?.toLowerCase() || ""
-  const map: Record<string, string> = {
-    java: "java",
-    py: "python",
-    ts: "typescript",
-    tsx: "tsx",
-    js: "javascript",
-    jsx: "jsx",
-    json: "json",
-    md: "markdown",
-    yml: "yaml",
-    yaml: "yaml",
-    xml: "xml",
-    html: "html",
-    css: "css",
-    sh: "bash",
-    ps1: "powershell",
-    sql: "sql",
-    go: "go",
-    rs: "rust",
-  }
-  return map[ext] || "diff"
-}
-
-function FileTypeBadge({ path }: { path?: string }) {
-  return <WorkspaceFileIcon fileName={path} className="h-3.5 w-3.5 shrink-0" />
-}
-
 function ToolIcon({ verb, target }: { verb: string; target?: string }) {
   const lower = (verb || "").toLowerCase()
   if (lower === "subagent" || lower === "agent_list") {
     return <Bot className="h-3.5 w-3.5 shrink-0 text-violet-500 dark:text-violet-400" />
   }
   if (lower === "teamrun") {
-    return <Users className="h-3.5 w-3.5 shrink-0 text-blue-500 dark:text-blue-400" />
+    return <Users className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" />
   }
   if (lower === "worker" || lower === "reviewer") {
     return <Cpu className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
@@ -242,239 +224,19 @@ function ToolIcon({ verb, target }: { verb: string; target?: string }) {
     return <Code2 className="h-3.5 w-3.5 shrink-0 text-indigo-500 dark:text-indigo-400" />
   }
   if (lower.includes("bash") || lower.includes("shell") || lower.includes("run") || lower.includes("exec")) {
-    return <Terminal className="h-3.5 w-3.5 shrink-0 text-zinc-400 dark:text-zinc-500" />
+    return <Terminal className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />
   }
   if (lower.includes("skill")) {
     return <Sparkles className="h-3.5 w-3.5 shrink-0 text-violet-500 dark:text-violet-400" />
   }
   if (lower.includes("read") || lower.includes("write") || lower.includes("edit") || lower.includes("patch")) {
-    return target ? <FileTypeBadge path={target} /> : <FileText className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+    return target ? (
+      <WorkspaceFileIcon fileName={target} className="h-3.5 w-3.5 shrink-0" />
+    ) : (
+      <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />
+    )
   }
-  return <Wrench className="h-3.5 w-3.5 shrink-0 text-zinc-400 dark:text-zinc-500" />
-}
-
-function parseJsonSafe(raw?: string): Record<string, unknown> | null {
-  if (!raw) return null
-  const trimmed = raw.trim()
-  if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return null
-  try {
-    const parsed = JSON.parse(trimmed)
-    return parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : null
-  } catch {
-    return null
-  }
-}
-
-function computeDiffStats(patch?: string): { added: number; removed: number; sizeLabel?: string } {
-  if (!patch) return { added: 0, removed: 0 }
-  let added = 0
-  let removed = 0
-  for (const line of patch.split(/\r?\n/)) {
-    if (line.startsWith("+") && !line.startsWith("+++")) added++
-    else if (line.startsWith("-") && !line.startsWith("---")) removed++
-  }
-  const bytes = new Blob([patch]).size
-  const sizeLabel = bytes >= 1024 ? `${Math.max(1, Math.round(bytes / 1024))}KB` : `${bytes}B`
-  return { added, removed, sizeLabel }
-}
-
-/**
- * Pierre Diffs powered expanded Diff card:
- * - Shiki syntax highlighting + collapsible `+10` context lines + unified/split switch + wrap + copy
- */
-export function UnifiedDiffView({
-  file,
-  patch,
-  onOpenInDock,
-}: {
-  file?: string
-  patch: string
-  onOpenInDock?: () => void
-}) {
-  const [wrapLines, setWrapLines] = useState(false)
-  const [diffStyle, setDiffStyle] = useState<"unified" | "split">("unified")
-  const [copied, setCopied] = useState(false)
-  const lang = detectLanguage(file)
-  const parsedFile = file ? parseFileRef(file) : null
-
-  const handleCopy = () => {
-    void navigator.clipboard?.writeText(patch)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 1500)
-  }
-
-  return (
-    <div className="overflow-hidden rounded-xl border border-zinc-200/85 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.02)] dark:border-zinc-800 dark:bg-[#0C0C0E]">
-      {/* File + Diff Mode + Wrap + Copy Utility Bar */}
-      <div className="flex items-center justify-between gap-2 border-b border-zinc-200/70 bg-[#FAFAFB] px-3 py-1.5 text-[11.5px] text-zinc-500 dark:border-zinc-800/80 dark:bg-[#161619] dark:text-zinc-400">
-        <div className="flex min-w-0 items-center gap-1.5">
-          <WorkspaceFileIcon fileName={parsedFile?.basename} lang={lang} className="h-3.5 w-3.5" />
-          <span className="truncate font-mono text-zinc-700 dark:text-zinc-200">
-            {file || lang}
-          </span>
-        </div>
-        <div className="flex shrink-0 items-center gap-1">
-          {onOpenInDock && (
-            <button
-              type="button"
-              onClick={onOpenInDock}
-              title="在右侧工作台全览 Diff"
-              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] text-zinc-500 transition-colors hover:bg-zinc-200/70 hover:text-zinc-800 dark:hover:bg-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
-            >
-              <ExternalLink className="h-3 w-3" />
-              <span>审阅</span>
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => setDiffStyle((s) => (s === "unified" ? "split" : "unified"))}
-            title={diffStyle === "unified" ? "切换双栏对比" : "切换单栏对比"}
-            className="rounded p-1 text-zinc-400 transition-colors hover:bg-zinc-200/60 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
-          >
-            {diffStyle === "unified" ? (
-              <Columns2 className="h-3.5 w-3.5" />
-            ) : (
-              <Rows2 className="h-3.5 w-3.5" />
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => setWrapLines((v) => !v)}
-            title={wrapLines ? "取消自动换行" : "切换自动换行"}
-            className={cn(
-              "rounded p-1 transition-colors cursor-pointer",
-              wrapLines
-                ? "bg-zinc-200/80 text-zinc-800 dark:bg-zinc-800 dark:text-zinc-100"
-                : "text-zinc-400 hover:bg-zinc-200/60 hover:text-zinc-700 dark:hover:text-zinc-100 dark:hover:bg-zinc-800",
-            )}
-          >
-            <WrapText className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={handleCopy}
-            title="复制 Diff"
-            className="rounded p-1 text-zinc-400 transition-colors hover:bg-zinc-200/60 hover:text-zinc-700 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
-          >
-            {copied ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
-          </button>
-        </div>
-      </div>
-
-      <div className="max-h-80 overflow-auto">
-        <PierreDiffSurface
-          patch={patch}
-          fileName={file}
-          diffStyle={diffStyle}
-          wrap={wrapLines}
-        />
-      </div>
-    </div>
-  )
-}
-
-interface RosterRow {
-  title: string
-  subtitle: string
-  status: "running" | "idle" | "completed" | "error"
-  statusLabel: string
-}
-
-function tryParseSubagentRoster(raw?: string): RosterRow[] | null {
-  if (!raw) return null
-  const parsed = parseJsonSafe(raw)
-  if (!parsed) return null
-  const arr = Array.isArray(parsed)
-    ? parsed
-    : Array.isArray(parsed.agents)
-      ? parsed.agents
-      : Array.isArray(parsed.activities)
-        ? parsed.activities
-        : Array.isArray(parsed.subagents)
-          ? parsed.subagents
-          : Array.isArray(parsed.members)
-            ? parsed.members
-            : null
-  if (!arr || arr.length === 0) return null
-  const rows: RosterRow[] = []
-  for (const item of arr) {
-    if (!item || typeof item !== "object") continue
-    const obj = item as Record<string, unknown>
-    const title = String(obj.task || obj.summary || obj.role || obj.name || obj.title || obj.id || "agent")
-    const subtitle = String(obj.id || obj.agentId || obj.name || obj.role || "")
-    const rawSt = String(obj.status || obj.state || "idle").toLowerCase()
-    let status: RosterRow["status"] = "idle"
-    let statusLabel = "未运行"
-    if (rawSt === "running" || rawSt === "active" || rawSt === "in_progress") {
-      status = "running"
-      statusLabel = "运行中"
-    } else if (rawSt === "completed" || rawSt === "done" || rawSt === "success") {
-      status = "completed"
-      statusLabel = "已完成"
-    } else if (rawSt === "error" || rawSt === "failed") {
-      status = "error"
-      statusLabel = "失败"
-    }
-    rows.push({ title, subtitle, status, statusLabel })
-  }
-  return rows.length > 0 ? rows : null
-}
-
-/**
- * DeepSeek Harness style expanded Subagent Roster Card (Image 2):
- * Clean divided rows: task title + monospace id/role subtitle + right colored status dot.
- */
-function ExpandedAgentRosterCard({ rows }: { rows: RosterRow[] }) {
-  return (
-    <div className="overflow-hidden rounded-xl border border-zinc-200/85 bg-[#FAFAFC] dark:border-zinc-800 dark:bg-zinc-900/60">
-      <div className="border-b border-zinc-200/70 px-3.5 py-2 text-[11.5px] font-medium text-zinc-400 dark:border-zinc-800">
-        调用结果
-      </div>
-      <div className="max-h-72 divide-y divide-zinc-200/70 overflow-auto dark:divide-zinc-800/80">
-        {rows.map((r, i) => (
-          <div
-            key={`${r.subtitle}-${i}`}
-            className="flex items-center justify-between gap-3 bg-white/80 px-3.5 py-2.5 dark:bg-[#0C0C0E]/80"
-          >
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-[13px] font-medium text-zinc-800 dark:text-zinc-100">{r.title}</div>
-              {r.subtitle && r.subtitle !== r.title && (
-                <div className="mt-0.5 truncate font-mono text-[11.5px] text-zinc-400 dark:text-zinc-500">
-                  {r.subtitle}
-                </div>
-              )}
-            </div>
-            <span
-              className={cn(
-                "inline-flex shrink-0 items-center gap-1.5 text-[12px] font-medium",
-                r.status === "running"
-                  ? "text-blue-600 dark:text-blue-400"
-                  : r.status === "completed"
-                    ? "text-emerald-600 dark:text-emerald-400"
-                    : r.status === "error"
-                      ? "text-rose-600 dark:text-rose-400"
-                      : "text-amber-500 dark:text-amber-400",
-              )}
-            >
-              <span
-                className={cn(
-                  "h-1.5 w-1.5 rounded-full",
-                  r.status === "running"
-                    ? "animate-pulse bg-blue-500"
-                    : r.status === "completed"
-                      ? "bg-emerald-500"
-                      : r.status === "error"
-                        ? "bg-rose-500"
-                        : "bg-amber-500",
-                )}
-              />
-              <span>{r.statusLabel}</span>
-            </span>
-          </div>
-        ))}
-      </div>
-    </div>
-  )
+  return <Wrench className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />
 }
 
 export function ToolCallCard({
@@ -499,9 +261,14 @@ export function ToolCallCard({
 
   const isTerminalTool =
     lowerVerb === "bash" || lowerVerb === "shell" || lowerVerb === "run_command" || lowerVerb === "jobstart"
-  const isDiffTool = Boolean(tool.diff?.patch) || lowerVerb === "edit" || lowerVerb === "edit_file" || lowerVerb === "apply_patch"
+  const isDiffTool =
+    Boolean(tool.diff?.patch) || lowerVerb === "edit" || lowerVerb === "edit_file" || lowerVerb === "apply_patch"
   const isFileTool =
-    isDiffTool || lowerVerb === "read" || lowerVerb === "read_file" || lowerVerb === "write" || lowerVerb === "write_file"
+    isDiffTool ||
+    lowerVerb === "read" ||
+    lowerVerb === "read_file" ||
+    lowerVerb === "write" ||
+    lowerVerb === "write_file"
   const isAgentTool = ["subagent", "agent_list", "teamrun", "worker", "reviewer"].includes(lowerVerb)
 
   const commandText =
@@ -544,7 +311,7 @@ export function ToolCallCard({
       return commandDesc || firstLine(commandText || tool.target || tool.summary || "", 120)
     }
     if (rosterRows) {
-      return `${rosterRows.length} 个智能体`
+      return t("agentBlocks.agentCount", { count: rosterRows.length })
     }
     if (parsedFileInfo) {
       return parsedFileInfo.basename
@@ -570,19 +337,19 @@ export function ToolCallCard({
         className={cn(
           "group flex w-full items-center gap-1.5 rounded-md px-1.5 py-[3.5px] text-left text-[12.5px] transition-colors",
           isError
-            ? "bg-rose-50/90 text-rose-700 hover:bg-rose-100/80 dark:bg-rose-500/12 dark:text-rose-300 dark:hover:bg-rose-500/16"
-            : "hover:bg-zinc-100/75 dark:hover:bg-zinc-800/55",
+            ? "bg-rose-500/10 text-rose-700 hover:bg-rose-500/15 dark:text-rose-300"
+            : "hover:bg-[var(--ai4j-alpha-subtle)]",
           hasDetails && "cursor-pointer",
         )}
       >
         {hasDetails ? (
           open ? (
-            <ChevronUp className={cn("h-3.5 w-3.5 shrink-0", isError ? "text-rose-500" : "text-zinc-400")} />
+            <ChevronUp className={cn("h-3.5 w-3.5 shrink-0", isError ? "text-rose-500" : "text-[var(--ai4j-text-dim)]")} />
           ) : (
             <ChevronRight
               className={cn(
                 "h-3.5 w-3.5 shrink-0 transition-transform",
-                isError ? "text-rose-500" : "text-zinc-400/75",
+                isError ? "text-rose-500" : "text-[var(--ai4j-text-dim)]",
               )}
             />
           )
@@ -590,7 +357,6 @@ export function ToolCallCard({
           <span className="w-3.5 shrink-0" />
         )}
 
-        {/* Image 4 rhythm for file tools: Verb -> File Icon -> Basename -> #L120-175 or +9 -0 */}
         {isFileTool && parsedFileInfo ? (
           <>
             {tool.status === "running" ? (
@@ -599,7 +365,7 @@ export function ToolCallCard({
               <span
                 className={cn(
                   "shrink-0",
-                  isError ? "font-medium text-rose-700 dark:text-rose-300" : "text-zinc-500 dark:text-zinc-400",
+                  isError ? "font-medium text-rose-700 dark:text-rose-300" : "text-[var(--ai4j-text-muted)]",
                 )}
               >
                 {label}
@@ -618,18 +384,20 @@ export function ToolCallCard({
                     preferDiff: Boolean(tool.diff?.patch),
                   })
                 }}
-                title={`在右侧工作台打开 ${parsedFileInfo.path}${lineBounds.label ? ` ${lineBounds.label}` : ""}`}
+                title={t("agentBlocks.openInDockTip", {
+                  target: `${parsedFileInfo.path}${lineBounds.label ? ` ${lineBounds.label}` : ""}`,
+                })}
                 className={cn(
                   "min-w-0 truncate text-[12.5px] font-medium transition-colors hover:underline cursor-pointer",
                   isError
                     ? "text-rose-700 dark:text-rose-300"
-                    : "text-zinc-800 hover:text-blue-600 dark:text-zinc-200 dark:hover:text-blue-400",
+                    : "text-[var(--ai4j-text-primary)] hover:text-[var(--ai4j-accent)]",
                 )}
               >
                 {parsedFileInfo.basename}
               </button>
             ) : (
-              <span className="min-w-0 truncate text-[12.5px] font-medium text-zinc-800 dark:text-zinc-200">
+              <span className="min-w-0 truncate text-[12.5px] font-medium text-[var(--ai4j-text-primary)]">
                 {parsedFileInfo.basename}
               </span>
             )}
@@ -646,8 +414,8 @@ export function ToolCallCard({
                   isError
                     ? "text-rose-700 dark:text-rose-300"
                     : isAgentTool
-                      ? "text-zinc-800 dark:text-zinc-200"
-                      : "text-zinc-600 dark:text-zinc-300",
+                      ? "text-[var(--ai4j-text-primary)]"
+                      : "text-[var(--ai4j-text-secondary)]",
                 )}
               >
                 {label}
@@ -655,11 +423,11 @@ export function ToolCallCard({
             )}
             {headerSubtitle && (
               <>
-                <span className={cn("shrink-0", isError ? "text-rose-300 dark:text-rose-700" : "text-zinc-300 dark:text-zinc-600")}>·</span>
+                <span className={cn("shrink-0", isError ? "text-rose-400" : "text-[var(--ai4j-border-strong)]")}>·</span>
                 <span
                   className={cn(
                     "min-w-0 truncate font-mono text-[12px]",
-                    isError ? "text-rose-700 dark:text-rose-300" : "text-zinc-500 dark:text-zinc-400",
+                    isError ? "text-rose-700 dark:text-rose-300" : "text-[var(--ai4j-text-muted)]",
                   )}
                 >
                   {headerSubtitle}
@@ -670,7 +438,7 @@ export function ToolCallCard({
         )}
 
         {lineBounds.label && (
-          <span className={cn("shrink-0 font-mono text-[11.5px]", isError ? "text-rose-500" : "text-zinc-400 dark:text-zinc-500")}>
+          <span className={cn("shrink-0 font-mono text-[11.5px]", isError ? "text-rose-500" : "text-[var(--ai4j-text-dim)]")}>
             {lineBounds.label}
           </span>
         )}
@@ -685,12 +453,14 @@ export function ToolCallCard({
         <span className="min-w-2 flex-1" />
 
         {tool.status === "running" || tool.status === "awaiting_approval" ? (
-          <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-blue-600 dark:text-blue-400">
+          <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-[var(--ai4j-accent)]">
             <Loader2 className="h-3 w-3 animate-spin" />
             {tool.status === "awaiting_approval" ? (
-              <span>待确认</span>
+              <span>{t("agentBlocks.awaitingApproval")}</span>
             ) : (
-              <Shimmer variant="blue" duration={1.8}>运行中</Shimmer>
+              <Shimmer variant="blue" duration={1.8}>
+                {t("agentBlocks.running")}
+              </Shimmer>
             )}
           </span>
         ) : isError ? (
@@ -698,7 +468,7 @@ export function ToolCallCard({
         ) : null}
 
         {tool.durationMs > 0 && (
-          <span className={cn("shrink-0 font-mono text-[11px]", isError ? "text-rose-600 dark:text-rose-400" : "text-zinc-400")}>
+          <span className={cn("shrink-0 font-mono text-[11px]", isError ? "text-rose-600 dark:text-rose-400" : "text-[var(--ai4j-text-dim)]")}>
             {formatDuration(tool.durationMs)}
           </span>
         )}

@@ -14,7 +14,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { isNoProjectWorkspace } from "@/lib/sessionTitle"
+import { isNoProjectWorkspace, resolveDisplayWorkspaceName } from "@/lib/sessionTitle"
 import { cn } from "@/lib/utils"
 import type { SessionSnapshot } from "@/types"
 
@@ -90,7 +90,10 @@ export function WorkspacePickerPopover({
     })
   }, [workspaces, query])
 
-  const displayLabel = isNoProject ? t("workspacePicker.noProject") : workspaceName
+  const defaultWsLabel = t("appWave3.defaultWorkspace")
+  const displayLabel = isNoProject
+    ? t("workspacePicker.noProject")
+    : resolveDisplayWorkspaceName(workspaceName, defaultWsLabel)
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -159,8 +162,9 @@ export function WorkspacePickerPopover({
               const wsPath = ws.workspace || ""
               const wsKey = wsPath.replace(/\\/g, "/").toLowerCase()
               const selected = !isNoProject && wsKey === activeKey
-              const label =
-                ws.workspaceName || wsPath.split(/[\\/]/).filter(Boolean).pop() || wsPath
+              const label = ws.workspaceName
+                ? resolveDisplayWorkspaceName(ws.workspaceName, defaultWsLabel)
+                : wsPath.split(/[\\/]/).filter(Boolean).pop() || wsPath
               return (
                 <button
                   key={wsPath}
