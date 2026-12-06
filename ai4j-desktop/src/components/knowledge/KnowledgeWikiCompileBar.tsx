@@ -1,4 +1,4 @@
-import { Sparkles } from "lucide-react"
+import { Loader2, Sparkles } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import { Switch } from "@/components/ui/switch"
@@ -6,6 +6,7 @@ import type { WikiCompileEstimate, WikiCompileProgressEvent } from "@/types/know
 
 export interface KnowledgeWikiCompileBarProps {
   estimate: WikiCompileEstimate | null
+  estimating?: boolean
   incremental: boolean
   compiling: boolean
   progress: WikiCompileProgressEvent | null
@@ -16,6 +17,7 @@ export interface KnowledgeWikiCompileBarProps {
 
 export function KnowledgeWikiCompileBar({
   estimate,
+  estimating = false,
   incremental,
   compiling,
   progress,
@@ -43,8 +45,18 @@ export function KnowledgeWikiCompileBar({
               </p>
             </div>
             <label className="inline-flex items-center gap-2 text-[11px] text-[var(--ai4j-text-secondary)] cursor-pointer">
+              {estimating && (
+                <Loader2
+                  data-testid="kb-wiki-estimate-loading"
+                  className="h-3 w-3 animate-spin text-[var(--ai4j-accent)]"
+                />
+              )}
               <span>{t("knowledgeV3.wiki.incrementalToggle")}</span>
-              <Switch checked={incremental} onCheckedChange={onToggleIncremental} />
+              <Switch
+                disabled={estimating}
+                checked={incremental}
+                onCheckedChange={onToggleIncremental}
+              />
             </label>
           </div>
 
@@ -87,7 +99,7 @@ export function KnowledgeWikiCompileBar({
               variant="primary"
               size="sm"
               data-testid="kb-wiki-confirm-compile-btn"
-              disabled={!estimate.llmAvailable}
+              disabled={!estimate.llmAvailable || estimating}
               onClick={onConfirmCompile}
             >
               <Sparkles className="h-3.5 w-3.5" />

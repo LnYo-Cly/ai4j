@@ -65,7 +65,7 @@ export function KnowledgeWikiPageList({
                     className="shrink-0 rounded-full bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 text-[9.5px] font-semibold text-[var(--ai4j-success)]"
                   >
                     <ShieldCheck className="mr-0.5 inline h-2.5 w-2.5" />
-                    Human
+                    {t("knowledgeV3.wiki.humanShortBadge")}
                   </span>
                 )}
               </div>

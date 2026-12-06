@@ -33,6 +33,7 @@ export interface KnowledgeRightDrawerHostProps {
   onRequestShadowReindex: (draft: RagPipelineProfile) => void
   onRefreshDatasets: () => Promise<void>
   onOpenAutoTune: () => void
+  onEvalDirtyChange?: (dirty: boolean) => void
   onToast: (msg: string) => void
   onClose: () => void
 }
@@ -59,6 +60,7 @@ export function KnowledgeRightDrawerHost({
   onRequestShadowReindex,
   onRefreshDatasets,
   onOpenAutoTune,
+  onEvalDirtyChange,
   onToast,
   onClose,
 }: KnowledgeRightDrawerHostProps) {
@@ -90,6 +92,7 @@ export function KnowledgeRightDrawerHost({
         kbV2Client={kbV2Client}
         onRefreshDatasets={onRefreshDatasets}
         onRequestShadowReindex={onRequestShadowReindex}
+        onEvalDirtyChange={onEvalDirtyChange}
         onToast={onToast}
         onClose={onClose}
       />

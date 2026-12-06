@@ -138,6 +138,7 @@ export function ConnectRemoteModal({
             <Globe className="h-4 w-4 text-[var(--ai4j-accent)]" />
             <span>{t("knowledge.modals.remoteTitle")}</span>
           </DialogTitle>
+          <DialogDescription>{t("knowledge.modals.remoteDesc")}</DialogDescription>
         </DialogHeader>
 
         <div className="mt-3 space-y-3">

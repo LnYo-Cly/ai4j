@@ -54,21 +54,33 @@ export function useKnowledgeV3Actions({
         sourceType: "UPLOAD",
         preset: analysis.recommendedPreset,
       })
-      for (const item of files) {
-        const base64 = await fileToBase64(item.file)
-        await kbClient.uploadDocument(created.id, {
-          fileName: item.relativePath || item.file.name,
-          title: item.file.name,
-          contentBase64: base64,
-          mimeType: item.file.type || undefined,
-        })
+      let uploadedCount = 0
+      try {
+        for (const item of files) {
+          const base64 = await fileToBase64(item.file)
+          await kbClient.uploadDocument(created.id, {
+            fileName: item.relativePath || item.file.name,
+            title: item.file.name,
+            contentBase64: base64,
+            mimeType: item.file.type || undefined,
+          })
+          uploadedCount += 1
+        }
+      } finally {
+        await onRefreshDatasets().catch(() => {})
+        onSelectDataset(created.id)
+        if (uploadedCount > 0) {
+          await onLoadDocuments(created.id).catch(() => {})
+        }
       }
-      await onRefreshDatasets()
-      onSelectDataset(created.id)
-      await onLoadDocuments(created.id)
-      onToast(`${files.length} file(s) indexed into ${created.name}`)
+      onToast(
+        t("knowledgeV3.welcome.indexedIntoDatasetToast", {
+          count: uploadedCount,
+          name: created.name,
+        }),
+      )
     },
-    [kbClient, onRefreshDatasets, onSelectDataset, onLoadDocuments, onToast],
+    [kbClient, onRefreshDatasets, onSelectDataset, onLoadDocuments, onToast, t],
   )
 
   const handleNativeLocalPathsDrop = useCallback(
@@ -121,15 +133,31 @@ export function useKnowledgeV3Actions({
           sourceType: "UPLOAD",
           preset: analysis.recommendedPreset,
         })
-        for (const fileItem of supportedFiles) {
-          await kbClient.uploadDocument(created.id, {
-            fileName: fileItem.name,
-            title: fileItem.name,
-            localFilePath: fileItem.path,
-          })
+        let uploadedCount = 0
+        try {
+          for (const fileItem of supportedFiles) {
+            await kbClient.uploadDocument(created.id, {
+              fileName: fileItem.name,
+              title: fileItem.name,
+              localFilePath: fileItem.path,
+            })
+            uploadedCount += 1
+          }
+        } catch (err) {
+          if (uploadedCount > 0) {
+            await onRefreshDatasets().catch(() => {})
+            onSelectDataset(created.id)
+            await onLoadDocuments(created.id).catch(() => {})
+          }
+          throw err
         }
         lastSelectedId = created.id
-        onToast(`${supportedFiles.length} file(s) indexed into ${created.name}`)
+        onToast(
+          t("knowledgeV3.welcome.indexedIntoDatasetToast", {
+            count: uploadedCount,
+            name: created.name,
+          }),
+        )
       }
 
       if (unsupported.length > 0) {

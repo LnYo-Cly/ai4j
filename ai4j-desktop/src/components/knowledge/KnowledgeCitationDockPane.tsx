@@ -1,16 +1,60 @@
-import { BookOpen, ExternalLink, FileText, Image as ImageIcon, Loader2 } from "lucide-react"
+import {
+  BookOpen,
+  ChevronLeft,
+  ChevronRight,
+  ExternalLink,
+  FileText,
+  Image as ImageIcon,
+  Loader2,
+} from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { KnowledgeApiClient } from "@/api/knowledgeClient"
 import { Button } from "@/components/ui/button"
+import { cn } from "@/lib/utils"
 import type {
   KnowledgeCitationFocusTarget,
+  KnowledgeCitationItem,
   KnowledgeDocumentDetail,
 } from "@/types/knowledge"
+
+function citationMatchKey(item: KnowledgeCitationItem): string {
+  return `${item.citationId}::${item.datasetId}::${item.documentId}::${item.chunkId ?? ""}`
+}
+
+function buildCitationBatch(target: KnowledgeCitationFocusTarget | null): {
+  batch: KnowledgeCitationItem[]
+  initialIndex: number
+} {
+  if (!target?.citation) return { batch: [], initialIndex: 0 }
+  const rawList =
+    Array.isArray(target.allCitations) && target.allCitations.length > 0
+      ? target.allCitations
+      : [target.citation]
+  const seen = new Set<string>()
+  const batch: KnowledgeCitationItem[] = []
+  for (const item of rawList) {
+    const key = citationMatchKey(item)
+    if (seen.has(key)) continue
+    seen.add(key)
+    batch.push(item)
+  }
+  const targetKey = citationMatchKey(target.citation)
+  let idx = batch.findIndex((item) => citationMatchKey(item) === targetKey)
+  if (idx < 0) {
+    idx = batch.findIndex((item) => item.citationId === target.citation.citationId)
+  }
+  if (idx < 0) {
+    batch.unshift(target.citation)
+    idx = 0
+  }
+  return { batch, initialIndex: idx }
+}
 
 export interface KnowledgeCitationDockPaneProps {
   kbClient: KnowledgeApiClient
   target: KnowledgeCitationFocusTarget | null
+  onSelectTarget?: (next: KnowledgeCitationFocusTarget) => void
   onOpenInKnowledge?: (
     datasetId: string,
     documentId: string,
@@ -22,6 +66,7 @@ export interface KnowledgeCitationDockPaneProps {
 export function KnowledgeCitationDockPane({
   kbClient,
   target,
+  onSelectTarget,
   onOpenInKnowledge,
   onZoomImage,
 }: KnowledgeCitationDockPaneProps) {
@@ -30,7 +75,25 @@ export function KnowledgeCitationDockPane({
   const [loading, setLoading] = useState(false)
   const highlightRef = useRef<HTMLDivElement | null>(null)
 
-  const citation = target?.citation ?? null
+  const { batch, initialIndex } = useMemo(() => buildCitationBatch(target), [target])
+  const [activeIndex, setActiveIndex] = useState(initialIndex)
+
+  useEffect(() => {
+    setActiveIndex(initialIndex)
+  }, [initialIndex, target])
+
+  const safeIndex = batch.length > 0 ? Math.max(0, Math.min(activeIndex, batch.length - 1)) : 0
+  const citation = batch[safeIndex] ?? null
+
+  const selectIndex = (nextIdx: number) => {
+    if (batch.length === 0) return
+    const wrapped = ((nextIdx % batch.length) + batch.length) % batch.length
+    setActiveIndex(wrapped)
+    const nextCitation = batch[wrapped]
+    if (nextCitation && onSelectTarget) {
+      onSelectTarget({ citation: nextCitation, allCitations: batch })
+    }
+  }
 
   useEffect(() => {
     if (!citation || !citation.datasetId || !citation.documentId || citation.scope === "REMOTE") {
@@ -106,9 +169,62 @@ export function KnowledgeCitationDockPane({
   }
 
   return (
-    <div className="flex h-full flex-col bg-[var(--ai4j-surface-0)]">
+    <div className="flex h-full flex-col bg-[var(--ai4j-surface-0)]" data-testid="kb-citation-dock-pane">
       {/* Citation Header */}
       <div className="border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-3.5 space-y-2">
+        {batch.length > 1 && (
+          <div
+            data-testid="kb-dock-citation-batch-bar"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] px-2 py-1"
+          >
+            <div className="flex min-w-0 flex-wrap items-center gap-1">
+              {batch.map((item, idx) => (
+                <button
+                  key={citationMatchKey(item)}
+                  type="button"
+                  data-testid={`kb-dock-citation-chip-${item.citationId}`}
+                  aria-current={idx === safeIndex ? "true" : undefined}
+                  onClick={() => selectIndex(idx)}
+                  className={cn(
+                    "rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold transition-colors cursor-pointer",
+                    idx === safeIndex
+                      ? "bg-[var(--ai4j-accent)] text-[var(--ai4j-accent-fg)]"
+                      : "bg-[var(--ai4j-surface-2)] text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-accent-soft)] hover:text-[var(--ai4j-accent)]",
+                  )}
+                >
+                  {item.citationId}
+                </button>
+              ))}
+            </div>
+            <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                data-testid="kb-dock-citation-prev"
+                aria-label={t("knowledge.chat.prevCitation")}
+                onClick={() => selectIndex(safeIndex - 1)}
+                className="rounded p-0.5 text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+              </button>
+              <span
+                data-testid="kb-dock-citation-counter"
+                className="font-mono text-[10.5px] tabular-nums text-[var(--ai4j-text-muted)]"
+              >
+                {safeIndex + 1}/{batch.length}
+              </span>
+              <button
+                type="button"
+                data-testid="kb-dock-citation-next"
+                aria-label={t("knowledge.chat.nextCitation")}
+                onClick={() => selectIndex(safeIndex + 1)}
+                className="rounded p-0.5 text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
+              >
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="flex items-start justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
             <span className="shrink-0 rounded bg-[var(--ai4j-accent)] px-1.5 py-0.5 font-mono text-[10.5px] font-semibold text-[var(--ai4j-accent-fg)]">

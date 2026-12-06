@@ -5,6 +5,7 @@ import type { KnowledgeV2ApiClient } from "@/api/knowledgeV2Client"
 import { KnowledgeAutoTuneResults } from "@/components/knowledge/KnowledgeAutoTuneResults"
 import { KnowledgeAutoTuneRunPanel } from "@/components/knowledge/KnowledgeAutoTuneRunPanel"
 import { KnowledgeEvalEditor } from "@/components/knowledge/KnowledgeEvalEditor"
+import { KnowledgeUnsavedConfirmDialog } from "@/components/knowledge/KnowledgeUnsavedConfirmDialog"
 import {
   canAutoTuneDataset,
   createAutoTuneDatasetGuard,
@@ -36,6 +37,7 @@ export interface KnowledgeAutoTuneDrawerProps {
   initialMode?: TuneMode
   onRefreshDatasets: () => Promise<void>
   onRequestShadowReindex: (profile: RagPipelineProfile) => void
+  onEvalDirtyChange?: (dirty: boolean) => void
   onToast: (msg: string) => void
   onClose: () => void
 }
@@ -51,6 +53,7 @@ export function KnowledgeAutoTuneDrawer({
   initialMode = "FAST_RETRIEVAL",
   onRefreshDatasets,
   onRequestShadowReindex,
+  onEvalDirtyChange,
   onToast,
   onClose,
 }: KnowledgeAutoTuneDrawerProps) {
@@ -78,6 +81,24 @@ export function KnowledgeAutoTuneDrawer({
 
   const [applying, setApplying] = useState(false)
   const [applyError, setApplyError] = useState<string | null>(null)
+  const [evalDirty, setEvalDirty] = useState(false)
+  const [pendingDiscardAction, setPendingDiscardAction] = useState<(() => void) | null>(null)
+
+  const handleEvalDirtyChange = useCallback(
+    (dirty: boolean) => {
+      setEvalDirty(dirty)
+      onEvalDirtyChange?.(dirty)
+    },
+    [onEvalDirtyChange],
+  )
+
+  const guardEvalUnsaved = (action: () => void) => {
+    if (tab === "eval" && evalDirty) {
+      setPendingDiscardAction(() => action)
+      return
+    }
+    action()
+  }
 
   const cancelServerRun = useCallback(
     (targetId: string, runId: string) => {
@@ -308,7 +329,7 @@ export function KnowledgeAutoTuneDrawer({
         <button
           type="button"
           aria-label={t("common.close")}
-          onClick={onClose}
+          onClick={() => guardEvalUnsaved(onClose)}
           className="rounded-lg p-1 text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
         >
           <X className="h-3.5 w-3.5" />
@@ -339,7 +360,10 @@ export function KnowledgeAutoTuneDrawer({
                 key={id}
                 type="button"
                 data-testid={`kb-autotune-tab-${id}`}
-                onClick={() => setTab(id)}
+                onClick={() => {
+                  if (id === tab) return
+                  guardEvalUnsaved(() => setTab(id))
+                }}
                 className={cn(
                   "rounded-lg px-2.5 py-1 text-[11.5px] font-medium transition-colors cursor-pointer",
                   tab === id
@@ -365,6 +389,7 @@ export function KnowledgeAutoTuneDrawer({
                 evalDataset={evalDataset}
                 loading={evalLoading}
                 disabled={running}
+                onDirtyChange={handleEvalDirtyChange}
                 onSave={handleSaveEval}
                 onGenerate={handleGenerateEval}
               />
@@ -410,6 +435,16 @@ export function KnowledgeAutoTuneDrawer({
           </div>
         </>
       )}
+      <KnowledgeUnsavedConfirmDialog
+        open={pendingDiscardAction !== null}
+        onStay={() => setPendingDiscardAction(null)}
+        onDiscard={() => {
+          const next = pendingDiscardAction
+          setPendingDiscardAction(null)
+          handleEvalDirtyChange(false)
+          next?.()
+        }}
+      />
     </aside>
   )
 }
