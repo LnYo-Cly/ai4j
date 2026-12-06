@@ -38,6 +38,7 @@ export function A2uiTurnSurfaces({
         <A2uiSurfaceRenderer
           key={surface.surfaceId}
           surface={surface}
+          defaultCollapsed={surface.state !== "active" && surface.state !== "streaming"}
           busyAction={busyAction}
           onUpdatePath={onUpdatePath}
           onAction={onAction}

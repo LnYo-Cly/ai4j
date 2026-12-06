@@ -1,3 +1,7 @@
+import {
+  buildTimelineFromReplayedSegments,
+  mergeReplayedA2uiSegmentsIntoTurns,
+} from "@/lib/a2uiTimeline"
 import type { ChatTurn } from "@/types"
 
 const SESSION_SCOPED_SSE_EVENTS = new Set([
@@ -107,7 +111,7 @@ export function mergeHydratedAndLiveTurns(
     }
     out.push({ ...live, streaming: true })
   }
-  return out
+  return mergeReplayedA2uiSegmentsIntoTurns(out, mapped)
 }
 
 export function mapResumeTurns(
@@ -115,25 +119,37 @@ export function mapResumeTurns(
   extractCompact: (rec: Record<string, unknown>, fallbackSummary?: string, fallbackId?: string) => ChatTurn["compact"],
 ): ChatTurn[] {
   const list = Array.isArray(rawTurns) ? (rawTurns as Array<Record<string, unknown>>) : []
-  return list.map((item, idx) => ({
-    id: String(item.id || `hist-${idx}`),
-    role: item.role === "user" ? "user" : item.role === "compact" ? "compact" : "assistant",
-    text: String(item.text ?? item.content ?? ""),
-    thinking: item.thinking ? String(item.thinking) : undefined,
-    compact:
-      item.role === "compact"
-        ? extractCompact(
-            (item.compact && typeof item.compact === "object"
-              ? (item.compact as Record<string, unknown>)
-              : item) as Record<string, unknown>,
-            String(item.text ?? item.content ?? ""),
-            String(item.id || `hist-${idx}`),
-          )
-        : undefined,
-    tools: Array.isArray(item.tools) ? (item.tools as ChatTurn["tools"]) : undefined,
-    streaming: Boolean(item.streaming),
-    error: item.error ? String(item.error) : undefined,
-    timestamp: String(item.timestamp || ""),
-  }))
+  return list.map((item, idx) => {
+    const id = String(item.id || `hist-${idx}`)
+    const role: ChatTurn["role"] =
+      item.role === "user" ? "user" : item.role === "compact" ? "compact" : "assistant"
+    const thinking = item.thinking ? String(item.thinking) : undefined
+    const tools = Array.isArray(item.tools) ? (item.tools as ChatTurn["tools"]) : undefined
+    const timeline =
+      role === "assistant"
+        ? buildTimelineFromReplayedSegments(id, item.segments, thinking, tools)
+        : undefined
+    return {
+      id,
+      role,
+      text: String(item.text ?? item.content ?? ""),
+      thinking,
+      compact:
+        role === "compact"
+          ? extractCompact(
+              (item.compact && typeof item.compact === "object"
+                ? (item.compact as Record<string, unknown>)
+                : item) as Record<string, unknown>,
+              String(item.text ?? item.content ?? ""),
+              id,
+            )
+          : undefined,
+      tools,
+      timeline,
+      streaming: Boolean(item.streaming),
+      error: item.error ? String(item.error) : undefined,
+      timestamp: String(item.timestamp || ""),
+    }
+  })
 }
 

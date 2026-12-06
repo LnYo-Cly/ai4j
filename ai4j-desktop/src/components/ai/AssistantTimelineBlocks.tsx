@@ -186,6 +186,7 @@ export const AssistantTimelineBlocks = React.memo(function AssistantTimelineBloc
             <div key={item.id} className={itemGap}>
               <A2uiSurfaceRenderer
                 surface={surface}
+                defaultCollapsed={surface.state !== "active" && surface.state !== "streaming"}
                 {...a2uiCallbacks}
                 onOpenFile={(p) => onOpenFile(p)}
               />

@@ -4,6 +4,7 @@ import path from "node:path"
 import test from "node:test"
 import { fileURLToPath } from "node:url"
 import {
+  abortStreamingA2uiSurface,
   applyA2uiEnvelope,
   buildOutboundActionEnvelope,
   buildOutboundRpcEnvelope,
@@ -12,6 +13,7 @@ import {
   resolveCallDirective,
   resolvePointer,
   setSurfaceLifecycleState,
+  startStreamingA2uiSurface,
   updateSurfaceDataPath,
   validateSurfaceChecks,
 } from "./a2uiStore.ts"
@@ -141,4 +143,44 @@ test("resolveCallDirective resolves @path bindings inside @call arguments includ
     targets: ["deploy/prod.yaml", "production"],
     mode: "rpc",
   })
+})
+
+test("SurfaceStore supports open-tag streaming placeholder, in-place upgrade, and abort cleanup", () => {
+  let store = createEmptyA2uiStore()
+  store = startStreamingA2uiSurface(store, {
+    surfaceId: "s_stream_1",
+    turnId: "turn-4",
+    title: "Gate Matrix",
+  })
+  assert.equal(store.surfaces.s_stream_1?.state, "streaming")
+  assert.equal(store.surfaces.s_stream_1?.title, "Gate Matrix")
+  assert.deepEqual(store.order, ["s_stream_1"])
+
+  // In-place upgrade when compiled createSurface arrives preserves order and switches to active
+  store = applyA2uiEnvelope(
+    store,
+    {
+      version: "1.0",
+      createSurface: {
+        surfaceId: "s_stream_1",
+        rootId: "root",
+        components: [{ id: "root", component: "StatusBadge", label: "PASS", tone: "success" }],
+      },
+    },
+    { turnId: "turn-4", state: "active", blocking: false },
+  )
+  assert.equal(store.surfaces.s_stream_1?.state, "active")
+  assert.equal(store.surfaces.s_stream_1?.title, "Gate Matrix")
+  assert.deepEqual(store.order, ["s_stream_1"])
+
+  // Aborting an already-active surface must be a no-op
+  const unchanged = abortStreamingA2uiSurface(store, "s_stream_1")
+  assert.equal(unchanged.surfaces.s_stream_1?.state, "active")
+
+  // Aborting a streaming placeholder removes it cleanly
+  store = startStreamingA2uiSurface(store, { surfaceId: "s_bad_2", turnId: "turn-4" })
+  assert.equal(store.surfaces.s_bad_2?.state, "streaming")
+  store = abortStreamingA2uiSurface(store, "s_bad_2")
+  assert.equal(store.surfaces.s_bad_2, undefined)
+  assert.deepEqual(store.order, ["s_stream_1"])
 })

@@ -328,6 +328,59 @@ export function setSurfaceLifecycleState(
   }
 }
 
+/**
+ * Inserts an in-place `"streaming"` placeholder surface when an `<a2ui>` open tag arrives
+ * so Desktop can anchor a calm skeleton at the exact chronological slot before close.
+ */
+export function startStreamingA2uiSurface(
+  store: A2uiStoreState,
+  params: { surfaceId: string; turnId?: string; title?: string },
+): A2uiStoreState {
+  const sid = (params.surfaceId || "").trim()
+  if (!sid) return store
+  const existing = store.surfaces[sid]
+  if (existing && existing.state !== "streaming") return store
+  const placeholder: A2uiSurfaceState = {
+    surfaceId: sid,
+    catalogId: A2UI_BASIC_CATALOG_ID,
+    rootId: "root",
+    title: params.title?.trim() || existing?.title,
+    blocking: false,
+    sendDataModel: true,
+    state: "streaming",
+    turnId: params.turnId?.trim() || existing?.turnId,
+    components: {},
+    componentOrder: [],
+    dataModel: {},
+    validationErrors: {},
+    updatedAt: Date.now(),
+  }
+  const nextOrder = store.order.includes(sid) ? store.order : [...store.order, sid]
+  return {
+    surfaces: { ...store.surfaces, [sid]: placeholder },
+    order: nextOrder,
+  }
+}
+
+/**
+ * Removes an in-place `"streaming"` placeholder when the backend aborts compilation (parse/validation
+ * error or truncated unclosed `<a2ui>` block) so fallback Markdown renders cleanly without a ghost box.
+ */
+export function abortStreamingA2uiSurface(
+  store: A2uiStoreState,
+  surfaceId: string,
+): A2uiStoreState {
+  const sid = (surfaceId || "").trim()
+  const existing = sid ? store.surfaces[sid] : undefined
+  if (!existing || existing.state !== "streaming") return store
+  const nextSurfaces = { ...store.surfaces }
+  delete nextSurfaces[sid]
+  return {
+    surfaces: nextSurfaces,
+    order: store.order.filter((id) => id !== sid),
+  }
+}
+
 export function setSurfaceValidationErrors(
   store: A2uiStoreState,
   surfaceId: string,
