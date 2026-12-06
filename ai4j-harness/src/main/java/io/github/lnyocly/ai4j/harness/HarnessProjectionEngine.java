@@ -3,6 +3,7 @@ package io.github.lnyocly.ai4j.harness;
 import io.github.lnyocly.ai4j.agent.session.AgentSessionSnapshot;
 import io.github.lnyocly.ai4j.harness.decisions.DecisionsProviderRecord;
 import io.github.lnyocly.ai4j.harness.decisions.DecisionsSettingsRecord;
+import io.github.lnyocly.ai4j.harness.dispatch.SquadPackageRecord;
 import io.github.lnyocly.ai4j.harness.fleet.FleetNodeRecord;
 import io.github.lnyocly.ai4j.harness.fleet.OrphanHandoffExport;
 
@@ -1036,6 +1037,7 @@ public final class HarnessProjectionEngine {
             case STEER: return state.getSteers().containsKey(id);
             case HANDOFF: return state.getHandoffs().containsKey(id);
             case AGENT_BLUEPRINT: return state.getAgentBlueprints().containsKey(id);
+            case SQUAD_PACKAGE: return state.getSquadPackages().containsKey(id);
             case SQUAD_RUN: return state.getSquadRuns().containsKey(id);
             case TYPED_ARTIFACT: return state.getTypedArtifacts().containsKey(id);
             case TODO: return state.getTodos().containsKey(id);
@@ -1400,6 +1402,13 @@ public final class HarnessProjectionEngine {
                         r.isActive() ? "ACTIVE" : "INACTIVE", r.getCreatedAtEpochMs(), r));
             }
         }
+        for (SquadPackageRecord r : state.getSquadPackages().values()) {
+            if (r != null && r.getSquadPackageId() != null) {
+                putEntity(result, toEntityRecord(hid, HarnessEntityIndex.TYPE_SQUAD_PACKAGE, r.getSquadPackageId(),
+                        Math.max(1L, r.getVersion()), r.isActive() ? "ACTIVE" : "INACTIVE",
+                        r.getCreatedAtEpochMs(), r));
+            }
+        }
         for (SquadRunRecord r : state.getSquadRuns().values()) {
             if (r != null && r.getSquadRunId() != null) {
                 putEntity(result, toEntityRecord(hid, "SQUAD_RUN", r.getSquadRunId(), Math.max(1L, r.getVersion()),
@@ -1666,6 +1675,14 @@ public final class HarnessProjectionEngine {
                     state.getAgentBlueprints().put(id, r);
                     return true;
                 }
+            } else if (HarnessEntityIndex.TYPE_SQUAD_PACKAGE.equals(type)) {
+                SquadPackageRecord r = HarnessJson.fromJson(json, SquadPackageRecord.class);
+                if (r != null) {
+                    if (r.getSquadPackageId() == null) r.setSquadPackageId(id);
+                    if (r.getVersion() <= 0L) r.setVersion(entity.getEntityVersion());
+                    state.getSquadPackages().put(id, r);
+                    return true;
+                }
             } else if ("SQUAD_RUN".equals(type)) {
                 SquadRunRecord r = HarnessJson.fromJson(json, SquadRunRecord.class);
                 if (r != null) {
@@ -1828,7 +1845,8 @@ public final class HarnessProjectionEngine {
         }
         String lower = eventType.toLowerCase();
         if (lower.startsWith("task.")) return "TASK";
-        if (lower.startsWith("execution.")) return "EXECUTION";
+        if (lower.startsWith("execution.") || lower.startsWith("dispatch.")) return "EXECUTION";
+        if (lower.equals("review.dispatched")) return "EXECUTION";
         if (lower.startsWith("wait.")) return "WAIT";
         if (lower.startsWith("wakeup.")) return "WAKEUP";
         if (lower.startsWith("fact.")) return "FACT";

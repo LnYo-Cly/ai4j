@@ -39,7 +39,7 @@ public final class HarnessSupport {
         return normalized.isEmpty() ? null : normalized;
     }
 
-    static String normalizeScope(String value) {
+    public static String normalizeScope(String value) {
         return trimToNull(value);
     }
 
@@ -73,7 +73,7 @@ public final class HarnessSupport {
         return System.currentTimeMillis();
     }
 
-    static String actorKey(HarnessActor actor, HarnessActor fallback) {
+    public static String actorKey(HarnessActor actor, HarnessActor fallback) {
         HarnessActor effective = normalizeActor(actor, fallback);
         return effective.getKind() + ":" + effective.getId();
     }
@@ -86,7 +86,7 @@ public final class HarnessSupport {
         return source;
     }
 
-    static HarnessActor copyActor(HarnessActor actor) {
+    public static HarnessActor copyActor(HarnessActor actor) {
         return actor == null ? null : HarnessActor.builder()
                 .kind(actor.getKind())
                 .id(actor.getId())
@@ -94,7 +94,7 @@ public final class HarnessSupport {
                 .build();
     }
 
-    static Map<String, Object> copyMap(Map<String, Object> source) {
+    public static Map<String, Object> copyMap(Map<String, Object> source) {
         return source == null ? new LinkedHashMap<String, Object>() : new LinkedHashMap<String, Object>(source);
     }
 
@@ -113,7 +113,7 @@ public final class HarnessSupport {
         return map;
     }
 
-    static boolean safeEquals(Object left, Object right) {
+    public static boolean safeEquals(Object left, Object right) {
         return left == null ? right == null : left.equals(right);
     }
 

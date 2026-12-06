@@ -18,6 +18,7 @@ public enum EntityKind {
     STEER,
     HANDOFF,
     AGENT_BLUEPRINT,
+    SQUAD_PACKAGE,
     SQUAD_RUN,
     TYPED_ARTIFACT,
     TODO,
