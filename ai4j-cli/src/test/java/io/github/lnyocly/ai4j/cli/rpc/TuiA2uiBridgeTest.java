@@ -60,7 +60,10 @@ public class TuiA2uiBridgeTest {
 
         Assert.assertTrue(prose.toString().contains("Summary below."));
         Assert.assertFalse("Raw <a2ui> tag must not leak into prose", prose.toString().contains("<a2ui"));
+        Assert.assertTrue("Open tag must emit a2ui.streaming before close", events.contains("a2ui.streaming:card_1:streaming"));
         Assert.assertTrue(events.contains("a2ui.surface:card_1:active"));
+        Assert.assertTrue("a2ui.streaming must precede a2ui.surface",
+                events.indexOf("a2ui.streaming:card_1:streaming") < events.indexOf("a2ui.surface:card_1:active"));
         Assert.assertEquals(A2uiSurfaceLifecycleState.ACTIVE, bridge.getDispatcher().getSurface("card_1").getState());
 
         // Starting a new turn archives the previous active inline surface (D3)
@@ -388,6 +391,32 @@ public class TuiA2uiBridgeTest {
         TuiA2uiBridge.TurnFinishResult offFinish = bridge.finishTurn("turn-off", raw, false);
         Assert.assertEquals(raw, offFinish.cleanFinalOutput);
         Assert.assertTrue(offFinish.surfaceIds.isEmpty());
+    }
+
+    @Test
+    public void shouldEmitStreamingAnchorAbortEventOnInvalidOrUnclosedInlineA2ui() {
+        final List<String> events = new CopyOnWriteArrayList<String>();
+        TuiA2uiBridge bridge = new TuiA2uiBridge(tmp.getRoot().toPath(), new TuiA2uiBridge.HostHooks() {
+            @Override
+            public void emitEvent(String type, Map<String, Object> data) {
+                events.add(type + ":" + data.get("surfaceId") + ":" + data.get("state"));
+            }
+
+            @Override
+            public void emitToolPhaseUpdate(String callId, String phase, String message) {
+            }
+        });
+
+        bridge.onTurnStarted("turn-err");
+        bridge.filterAssistantDelta("turn-err", "Start <a2ui surface=\"bad_1\" title=\"Bad\">");
+        Assert.assertTrue(events.contains("a2ui.streaming:bad_1:streaming"));
+        bridge.filterAssistantDelta("turn-err", "root = UnknownWidget(\"x\")</a2ui>");
+        Assert.assertTrue(events.contains("a2ui.streaming:bad_1:aborted"));
+
+        bridge.filterAssistantDelta("turn-err", "<a2ui surface=\"cut_2\">root = Text(\"cut\"");
+        Assert.assertTrue(events.contains("a2ui.streaming:cut_2:streaming"));
+        bridge.finishTurn("turn-err", "Start", false);
+        Assert.assertTrue(events.contains("a2ui.streaming:cut_2:aborted"));
     }
 
     private static String readStream(InputStream in) throws Exception {

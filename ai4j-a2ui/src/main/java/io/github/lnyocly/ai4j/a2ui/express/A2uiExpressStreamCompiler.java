@@ -38,7 +38,13 @@ public class A2uiExpressStreamCompiler {
     public interface Sink {
         void onTextDelta(String text);
 
+        default void onA2uiStreamingStart(String surfaceId, String title) {
+        }
+
         void onA2uiEnvelope(A2uiEnvelope envelope, A2uiSurfaceSnapshot snapshot);
+
+        default void onA2uiStreamingAbort(String surfaceId, String reason) {
+        }
 
         void onValidationError(A2uiOperations.A2uiErrorReport error);
 
@@ -152,6 +158,7 @@ public class A2uiExpressStreamCompiler {
                 pendingText.delete(0, tagEnd + 1);
                 expressBuffer.setLength(0);
                 insideA2ui = true;
+                sink.onA2uiStreamingStart(activeSurfaceId, activeTitle);
             } else {
                 int closeIdx = indexOfIgnoreCase(pendingText, CLOSE_TAG);
                 if (closeIdx < 0) {
@@ -214,7 +221,9 @@ public class A2uiExpressStreamCompiler {
                 for (A2uiOperations.A2uiErrorReport err : result.getErrors()) {
                     sink.onValidationError(err);
                 }
-                emitMarkdownFallback(body, result.getErrors().get(0).getMessage());
+                String reason = result.getErrors().get(0).getMessage();
+                sink.onA2uiStreamingAbort(activeSurfaceId, reason);
+                emitMarkdownFallback(body, reason);
                 return;
             }
             A2uiSurfaceSnapshot snapshot = new A2uiSurfaceSnapshot(activeSurfaceId, defaultCatalogId);
@@ -225,6 +234,7 @@ public class A2uiExpressStreamCompiler {
         } catch (RuntimeException ex) {
             sink.onValidationError(new A2uiOperations.A2uiErrorReport(
                     activeSurfaceId, null, "EXPRESS_PARSE_ERROR", ex.getMessage()));
+            sink.onA2uiStreamingAbort(activeSurfaceId, ex.getMessage());
             emitMarkdownFallback(body, ex.getMessage());
         }
     }
@@ -233,6 +243,7 @@ public class A2uiExpressStreamCompiler {
         String body = expressBuffer.toString();
         sink.onValidationError(new A2uiOperations.A2uiErrorReport(
                 activeSurfaceId, null, "UNCLOSED_A2UI_TAG", "Stream ended before closing </a2ui> tag"));
+        sink.onA2uiStreamingAbort(activeSurfaceId, "unclosed <a2ui> block");
         emitMarkdownFallback(body, "unclosed <a2ui> block");
     }
 

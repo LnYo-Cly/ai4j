@@ -49,6 +49,12 @@ final class TuiA2uiBridge {
         void emitEvent(String type, Map<String, Object> data);
 
         void emitToolPhaseUpdate(String callId, String phase, String message);
+
+        default void onSurfaceUpserted(String turnId, A2uiSurfaceSnapshot snapshot, A2uiEnvelope envelope, String callId) {
+        }
+
+        default void onSurfaceStateChanged(String surfaceId, A2uiSurfaceLifecycleState state, String reason, Map<String, Object> dataModel) {
+        }
     }
 
     private static final int MAX_SEARCH_RESULTS = 20;
@@ -231,6 +237,9 @@ final class TuiA2uiBridge {
         CompletableFuture<A2uiOperations.A2uiActionEvent> future = dispatcher.registerBlockingSurface(createSurface);
         emitToolPhase(callId, "awaiting_approval", "Awaiting structured form input...");
         emitSurfaceEnvelope(createSurface, surfaceId, A2uiSurfaceLifecycleState.ACTIVE, true, callId, turnId);
+        if (hooks != null) {
+            hooks.onSurfaceUpserted(turnId, dispatcher.getSurface(surfaceId), createSurface, callId);
+        }
 
         try {
             A2uiOperations.A2uiActionEvent action = future.get();
@@ -364,14 +373,87 @@ final class TuiA2uiBridge {
         return out;
     }
 
+    /** Hydrates persisted A2UI surfaces on session resume or daemon restart. */
+    void restorePersistedSurfaces(List<A2uiTrajectorySupport.RestoredSurface> restored) {
+        clearPersistedSurfaces();
+        if (restored == null || restored.isEmpty()) {
+            return;
+        }
+        for (A2uiTrajectorySupport.RestoredSurface item : restored) {
+            if (item == null || item.snapshot == null) {
+                continue;
+            }
+            dispatcher.restoreSnapshot(item.snapshot);
+            if (item.turnId != null && !item.turnId.trim().isEmpty()) {
+                surfaceTurnIds.put(item.surfaceId, item.turnId.trim());
+            }
+            if (item.callId != null && !item.callId.trim().isEmpty()) {
+                surfaceCallIds.put(item.surfaceId, item.callId.trim());
+            }
+        }
+        int minSeq = restored.size();
+        while (true) {
+            int cur = turnSequence.get();
+            if (cur >= minSeq || turnSequence.compareAndSet(cur, minSeq)) {
+                break;
+            }
+        }
+    }
+
+    /** Clears all tracked surfaces when resetting or switching away to an empty session. */
+    void clearPersistedSurfaces() {
+        synchronized (streamLock) {
+            activeTurnCompiler = null;
+        }
+        dispatcher.clearSurfaces();
+        surfaceTurnIds.clear();
+        surfaceCallIds.clear();
+    }
+
+    private void onInlineStreamingStart(String turnId, String surfaceId, String title) {
+        if (hooks == null || surfaceId == null) {
+            return;
+        }
+        Map<String, Object> data = new LinkedHashMap<String, Object>();
+        data.put("surfaceId", surfaceId);
+        data.put("state", "streaming");
+        if (turnId != null && !turnId.trim().isEmpty()) {
+            data.put("turnId", turnId.trim());
+        }
+        if (title != null && !title.trim().isEmpty()) {
+            data.put("title", title.trim());
+        }
+        hooks.emitEvent("a2ui.streaming", data);
+    }
+
+    private void onInlineStreamingAbort(String turnId, String surfaceId, String reason) {
+        if (hooks == null || surfaceId == null) {
+            return;
+        }
+        Map<String, Object> data = new LinkedHashMap<String, Object>();
+        data.put("surfaceId", surfaceId);
+        data.put("state", "aborted");
+        if (turnId != null && !turnId.trim().isEmpty()) {
+            data.put("turnId", turnId.trim());
+        }
+        if (reason != null && !reason.trim().isEmpty()) {
+            data.put("reason", reason.trim());
+        }
+        hooks.emitEvent("a2ui.streaming", data);
+    }
+
     private void onInlineSurfaceEmitted(String turnId, A2uiEnvelope envelope, A2uiSurfaceSnapshot snapshot) {
         String surfaceId = envelope.resolvedSurfaceId();
         if (surfaceId != null && turnId != null && !turnId.trim().isEmpty()) {
             surfaceTurnIds.put(surfaceId, turnId.trim());
         }
         dispatcher.trackOutbound(envelope);
+        A2uiSurfaceSnapshot tracked = dispatcher.getSurface(surfaceId);
         emitSurfaceEnvelope(envelope, surfaceId, A2uiSurfaceLifecycleState.ACTIVE,
                 snapshot != null && snapshot.isBlocking(), null, turnId);
+        if (hooks != null) {
+            hooks.onSurfaceUpserted(turnId, tracked != null ? tracked : snapshot, envelope, null);
+        }
     }
 
     private void emitSurfaceEnvelope(A2uiEnvelope envelope,
@@ -408,6 +490,8 @@ final class TuiA2uiBridge {
             data.put("reason", reason);
         }
         hooks.emitEvent("a2ui.state", data);
+        A2uiSurfaceSnapshot snap = dispatcher.getSurface(surfaceId);
+        hooks.onSurfaceStateChanged(surfaceId, state, reason, snap == null ? null : snap.getDataModel());
     }
 
     private void emitToolPhase(String callId, String phase, String message) {
@@ -642,12 +726,22 @@ final class TuiA2uiBridge {
                         }
 
                         @Override
+                        public void onA2uiStreamingStart(String surfaceId, String title) {
+                            owner.onInlineStreamingStart(turnId, surfaceId, title);
+                        }
+
+                        @Override
                         public void onA2uiEnvelope(A2uiEnvelope envelope, A2uiSurfaceSnapshot snapshot) {
                             String sid = envelope.resolvedSurfaceId();
                             if (sid != null) {
                                 emittedSurfaceIds.add(sid);
                             }
                             owner.onInlineSurfaceEmitted(turnId, envelope, snapshot);
+                        }
+
+                        @Override
+                        public void onA2uiStreamingAbort(String surfaceId, String reason) {
+                            owner.onInlineStreamingAbort(turnId, surfaceId, reason);
                         }
 
                         @Override
