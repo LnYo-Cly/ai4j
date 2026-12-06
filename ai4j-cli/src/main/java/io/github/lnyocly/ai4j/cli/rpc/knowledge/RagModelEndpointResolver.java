@@ -12,7 +12,7 @@ import java.util.regex.Pattern;
  * Gemini, Zhipu, DashScope, Jina, SiliconFlow, and version-suffixed custom gateways so paths like
  * {@code /v1/v1/embeddings}, {@code /v4/v1/embeddings}, or {@code /v1/v1/rerank} are never produced.
  */
-final class RagModelEndpointResolver {
+public final class RagModelEndpointResolver {
 
     private static final Pattern VERSIONED_API_SUFFIX = Pattern.compile(
             ".*/v\\d+(?:(?:alpha|beta)\\d*)?(?:/openai)?$",
@@ -22,7 +22,7 @@ final class RagModelEndpointResolver {
     private RagModelEndpointResolver() {
     }
 
-    static String normalizeProvider(String provider) {
+    public static String normalizeProvider(String provider) {
         if (isBlank(provider)) {
             return "openai";
         }
@@ -33,7 +33,7 @@ final class RagModelEndpointResolver {
         return lower;
     }
 
-    static String defaultBaseUrl(String normalizedProvider, boolean rerank) {
+    public static String defaultBaseUrl(String normalizedProvider, boolean rerank) {
         if ("ollama".equals(normalizedProvider)) {
             return "http://127.0.0.1:11434/";
         }
@@ -58,7 +58,7 @@ final class RagModelEndpointResolver {
         return rerank ? "https://api.jina.ai/" : "https://api.openai.com/";
     }
 
-    static ResolvedEndpoint resolveEmbeddingEndpoint(String rawProvider, String configuredBaseUrl, String apiKey) {
+    public static ResolvedEndpoint resolveEmbeddingEndpoint(String rawProvider, String configuredBaseUrl, String apiKey) {
         String provider = normalizeProvider(rawProvider);
         String base = isBlank(configuredBaseUrl) ? defaultBaseUrl(provider, false) : configuredBaseUrl.trim();
         String noSlash = stripTrailingSlashes(base);
@@ -96,7 +96,7 @@ final class RagModelEndpointResolver {
         return new ResolvedEndpoint(provider, noSlash + "/", "v1/embeddings", apiKey);
     }
 
-    static ResolvedEndpoint resolveRerankEndpoint(String rawProvider, String configuredBaseUrl, String apiKey) {
+    public static ResolvedEndpoint resolveRerankEndpoint(String rawProvider, String configuredBaseUrl, String apiKey) {
         String provider = normalizeProvider(rawProvider);
         String base = isBlank(configuredBaseUrl) ? defaultBaseUrl(provider, true) : configuredBaseUrl.trim();
         String noSlash = stripTrailingSlashes(base);
@@ -174,11 +174,11 @@ final class RagModelEndpointResolver {
         return value == null || value.trim().isEmpty();
     }
 
-    static final class ResolvedEndpoint {
-        final String provider;
-        final String apiHost;
-        final String path;
-        final String apiKey;
+    public static final class ResolvedEndpoint {
+        public final String provider;
+        public final String apiHost;
+        public final String path;
+        public final String apiKey;
 
         ResolvedEndpoint(String provider, String apiHost, String path, String apiKey) {
             this.provider = provider == null ? "" : provider;
@@ -187,7 +187,7 @@ final class RagModelEndpointResolver {
             this.apiKey = apiKey == null ? "" : apiKey;
         }
 
-        String fullUrl() {
+        public String fullUrl() {
             return UrlUtils.concatUrl(apiHost, path);
         }
 

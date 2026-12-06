@@ -40,7 +40,7 @@ public final class WorkspaceKnowledgeManifest {
     public static final int CURRENT_SCHEMA_VERSION = 1;
 
     private static final Pattern ENV_PLACEHOLDER_PATTERN = Pattern.compile("^\\$\\{[A-Z_][A-Z0-9_]*\\}$");
-    private static final Pattern WINDOWS_ABS_PATH_PATTERN = Pattern.compile("^[A-Za-z]:.*");
+    private static final Pattern WINDOWS_ABS_PATH_PATTERN = Pattern.compile("^[A-Za-z]:[\\\\/]");
     private static final Pattern UNC_ABS_PATH_PATTERN = Pattern.compile("^\\\\\\\\[^\\\\]+\\\\.*");
     private static final Pattern SECRET_TOKEN_PATTERN = Pattern.compile(
             "(?i)(?:^|[\\s\"'=:])(?:sk-[a-z0-9_-]{4,}|sk_[a-z0-9_-]{4,}|ghp_[a-z0-9]{6,}|gho_[a-z0-9]{6,}|"
@@ -280,7 +280,7 @@ public final class WorkspaceKnowledgeManifest {
         if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
             return false;
         }
-        if (WINDOWS_ABS_PATH_PATTERN.matcher(trimmed).matches()) {
+        if (WINDOWS_ABS_PATH_PATTERN.matcher(trimmed).find()) {
             return true;
         }
         if (UNC_ABS_PATH_PATTERN.matcher(trimmed).matches()) {

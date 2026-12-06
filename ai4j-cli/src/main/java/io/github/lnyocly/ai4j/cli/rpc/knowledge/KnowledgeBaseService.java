@@ -64,6 +64,7 @@ public final class KnowledgeBaseService implements Closeable {
     private volatile Function<String, List<KnowledgeDistillModels.ConversationTurn>> sessionTurnLoader;
     private volatile Consumer<Map<String, Object>> ragModelsSettingsPersister;
     private volatile KnowledgeExecutionEngine.ShadowFaultInjector shadowFaultInjector;
+    private final List<KnowledgeSessionBinder> sessionBinders = new java.util.concurrent.CopyOnWriteArrayList<KnowledgeSessionBinder>();
     private final AtomicBoolean closed = new AtomicBoolean(false);
 
     public KnowledgeBaseService(Path workspacePath, DocumentParserService parserService, Map<String, String> env) {
@@ -118,27 +119,13 @@ public final class KnowledgeBaseService implements Closeable {
         return loader == null ? null : loader.apply(sessionId);
     }
 
-    public void setFolderScanner(LinkedFolderScanner folderScanner) {
-        if (folderScanner != null) {
-            this.folderScanner = folderScanner;
-        }
-    }
-
-    public void setEmbeddingServiceOverride(IEmbeddingService embeddingService) {
-        this.embeddingServiceOverride = embeddingService;
-    }
-
-    public void setRerankServiceOverride(IRerankService rerankService) {
-        this.rerankServiceOverride = rerankService;
-    }
-
-    public void setShadowFaultInjector(KnowledgeExecutionEngine.ShadowFaultInjector injector) {
-        this.shadowFaultInjector = injector;
-    }
-
-    public void updateRagModelsConfig(Map<String, Object> sectionMap) {
-        updateRagModelsConfig(RagModelsConfig.fromSectionMap(sectionMap));
-    }
+    void registerSessionBinder(KnowledgeSessionBinder binder) { if (binder != null && !sessionBinders.contains(binder)) sessionBinders.add(binder); }
+    public void resetSessionObservations(String sessionId) { for (KnowledgeSessionBinder binder : sessionBinders) binder.resetSessionObservations(sessionId); }
+    public void setFolderScanner(LinkedFolderScanner folderScanner) { if (folderScanner != null) this.folderScanner = folderScanner; }
+    public void setEmbeddingServiceOverride(IEmbeddingService embeddingService) { this.embeddingServiceOverride = embeddingService; }
+    public void setRerankServiceOverride(IRerankService rerankService) { this.rerankServiceOverride = rerankService; }
+    public void setShadowFaultInjector(KnowledgeExecutionEngine.ShadowFaultInjector injector) { this.shadowFaultInjector = injector; }
+    public void updateRagModelsConfig(Map<String, Object> sectionMap) { updateRagModelsConfig(RagModelsConfig.fromSectionMap(sectionMap)); }
 
     public void updateRagModelsConfig(RagModelsConfig nextConfig) {
         RagModelsConfig resolved = nextConfig == null ? RagModelsConfig.empty() : nextConfig;
@@ -150,9 +137,7 @@ public final class KnowledgeBaseService implements Closeable {
         }
     }
 
-    public RagModelsConfig getRagModelsConfig() {
-        return modelClientCache.getConfig();
-    }
+    public RagModelsConfig getRagModelsConfig() { return modelClientCache.getConfig(); }
 
     public List<Map<String, Object>> listPresets() {
         List<Map<String, Object>> out = new ArrayList<Map<String, Object>>();
@@ -295,6 +280,7 @@ public final class KnowledgeBaseService implements Closeable {
                 rec.updatedAt = System.currentTimeMillis();
                 if (rec.persistToManifest) WorkspaceKnowledgeManifest.fromDatasetRecord(rec, storage.getWorkspacePath());
                 registry.saveLocked(rec.scope);
+                registry.invalidateDirtyCache(rec.id);
                 if (rec.persistToManifest || Boolean.FALSE.equals(req.persistToManifest)) {
                     registry.syncWorkspaceManifestLocked();
                 }
@@ -320,6 +306,7 @@ public final class KnowledgeBaseService implements Closeable {
             if (removed == null) {
                 return false;
             }
+            KnowledgeSessionBinder.pruneDeletedDataset(sessionBinders, storage.getSessionMountsFile(), removed.id);
             storage.getCredentialsStore().removeToken(removed.scope, storage.getRepoHash(), removed.id);
             evalDatasetStore.deleteDatasetArtifacts(removed.scope, removed.id);
             wikiService.getStore().deleteDatasetArtifacts(removed.scope, removed.id);
@@ -428,6 +415,7 @@ public final class KnowledgeBaseService implements Closeable {
                 }
                 rec.updatedAt = sr.updatedAt;
                 registry.saveLocked(rec.scope);
+                registry.invalidateDirtyCache(rec.id);
             }
             wikiService.onDatasetDocumentsChanged(rec.id, false);
             return result;
@@ -509,6 +497,7 @@ public final class KnowledgeBaseService implements Closeable {
                 }
                 rec.updatedAt = sr.updatedAt;
                 registry.saveLocked(rec.scope);
+                registry.invalidateDirtyCache(rec.id);
             }
             wikiService.onDatasetDocumentsChanged(rec.id, false);
             return result;
@@ -564,6 +553,7 @@ public final class KnowledgeBaseService implements Closeable {
                 }
                 rec.updatedAt = System.currentTimeMillis();
                 registry.saveLocked(rec.scope);
+                registry.invalidateDirtyCache(rec.id);
             }
             boolean deletedAny = vDel || lDel || cDel || mDel;
             if (deletedAny) {
@@ -599,11 +589,17 @@ public final class KnowledgeBaseService implements Closeable {
     }
 
     public KnowledgeDatasetModels.SyncStatus getSyncStatus(String datasetId) throws IOException {
-        return syncCoordinator.getSyncStatus(registry.require(datasetId), folderScanner);
+        KnowledgeDatasetModels.DatasetRecord rec = registry.require(datasetId);
+        KnowledgeDatasetModels.SyncStatus status = syncCoordinator.getSyncStatus(rec, folderScanner);
+        registry.cacheDirtyCount(rec, status.dirtyCount);
+        return status;
     }
 
-    public Map<String, Object> syncLinkedFolder(String datasetId,
-                                                Consumer<KnowledgeDatasetModels.ProgressEvent> progressSink) throws Exception {
+    public Map<String, Object> syncLinkedFolder(String datasetId, Consumer<KnowledgeDatasetModels.ProgressEvent> progressSink) throws Exception {
+        return syncLinkedFolder(datasetId, progressSink, null);
+    }
+
+    public Map<String, Object> syncLinkedFolder(String datasetId, Consumer<KnowledgeDatasetModels.ProgressEvent> progressSink, AtomicBoolean cancelled) throws Exception {
         KnowledgeDatasetModels.DatasetRecord existing = registry.require(datasetId);
         ReentrantLock dsLock = storage.datasetLock(existing.scope, existing.id);
         dsLock.lock();
@@ -612,11 +608,9 @@ public final class KnowledgeBaseService implements Closeable {
             Map<String, Object> out = syncCoordinator.syncLinkedFolder(
                     rec, folderScanner, resolveEmbeddingService(), resolveEmbeddingModel(rec.profile),
                     new KnowledgeSyncCoordinator.DocumentDeleter() {
-                        @Override
-                        public boolean delete(String dsId, String docId) throws Exception {
-                            return deleteDocumentInternal(dsId, docId, true);
-                        }
-                    }, progressSink);
+                        @Override public boolean delete(String dsId, String docId) throws Exception { return deleteDocumentInternal(dsId, docId, true); }
+                    }, progressSink, cancelled);
+            registry.invalidateDirtyCache(rec.id);
             wikiService.onDatasetDocumentsChanged(rec.id, true);
             return out;
         } finally {
@@ -624,17 +618,17 @@ public final class KnowledgeBaseService implements Closeable {
         }
     }
 
-    public Map<String, Object> reindexDatasetShadow(String datasetId,
-                                                    Consumer<KnowledgeDatasetModels.ProgressEvent> progressSink,
-                                                    AtomicBoolean cancelled) throws Exception {
+    public Map<String, Object> reindexDatasetShadow(String datasetId, Consumer<KnowledgeDatasetModels.ProgressEvent> progressSink, AtomicBoolean cancelled) throws Exception {
         KnowledgeDatasetModels.DatasetRecord existing = registry.require(datasetId);
         ReentrantLock dsLock = storage.datasetLock(existing.scope, existing.id);
         dsLock.lock();
         try {
             KnowledgeDatasetModels.DatasetRecord rec = registry.require(datasetId);
-            return syncCoordinator.reindexDatasetShadow(
+            Map<String, Object> out = syncCoordinator.reindexDatasetShadow(
                     rec, resolveEmbeddingService(), resolveEmbeddingModel(rec.profile),
                     progressSink, cancelled, shadowFaultInjector);
+            registry.invalidateDirtyCache(rec.id);
+            return out;
         } finally {
             dsLock.unlock();
         }
@@ -686,10 +680,9 @@ public final class KnowledgeBaseService implements Closeable {
 
     @Override
     public void close() {
-        if (!closed.compareAndSet(false, true)) {
-            return;
-        }
+        if (!closed.compareAndSet(false, true)) return;
         syncCoordinator.shutdownAutoSyncScheduler();
+        wikiService.shutdown();
         modelClientCache.close();
     }
 

@@ -33,7 +33,7 @@ import java.util.regex.Pattern;
  * Duplicate and authoritative {@link KnowledgeLayer#OFFICIAL_DOC} conflict analyzer plus
  * persisted session turn reader supporting {@link KnowledgeDistillService}.
  */
-final class KnowledgeDistillConflictAnalyzer {
+public final class KnowledgeDistillConflictAnalyzer {
 
     private static final Pattern TOKEN_PATTERN = Pattern.compile("[\\p{IsHan}]|[A-Za-z0-9_./-]{2,}");
     private static final Pattern NUMBER_PATTERN = Pattern.compile(
@@ -206,6 +206,66 @@ final class KnowledgeDistillConflictAnalyzer {
                         }
                     }
                 }
+            }
+        }
+        return turns;
+    }
+
+    public static List<KnowledgeDistillModels.ConversationTurn> extractTurnsFromLiveSession(
+            List<SessionEvent> events,
+            List<Map<String, Object>> liveReplayedTurns,
+            Object memorySnapshot) {
+        List<KnowledgeDistillModels.ConversationTurn> turns = new ArrayList<KnowledgeDistillModels.ConversationTurn>();
+        if (liveReplayedTurns != null && !liveReplayedTurns.isEmpty()) {
+            for (Map<String, Object> row : liveReplayedTurns) {
+                if (row == null) continue;
+                String role = row.get("role") == null ? "" : String.valueOf(row.get("role")).trim().toLowerCase(Locale.ROOT);
+                if (!"user".equals(role) && !"assistant".equals(role)) continue;
+                String text = row.get("text") != null ? String.valueOf(row.get("text"))
+                        : (row.get("content") != null ? String.valueOf(row.get("content")) : null);
+                if (!isBlank(text)) {
+                    turns.add(new KnowledgeDistillModels.ConversationTurn(role, text.trim()));
+                }
+            }
+            if (!turns.isEmpty()) {
+                return turns;
+            }
+        }
+        if (events != null && !events.isEmpty()) {
+            for (SessionEvent ev : events) {
+                if (ev == null || ev.getType() == null) continue;
+                Map<String, Object> payload = ev.getPayload();
+                if (ev.getType() == SessionEventType.USER_MESSAGE) {
+                    String txt = payload != null && payload.get("input") != null
+                            ? String.valueOf(payload.get("input")) : ev.getSummary();
+                    if (!isBlank(txt)) turns.add(new KnowledgeDistillModels.ConversationTurn("user", txt.trim()));
+                } else if (ev.getType() == SessionEventType.ASSISTANT_MESSAGE) {
+                    String kind = payload != null && payload.get("kind") != null ? String.valueOf(payload.get("kind")) : "";
+                    if ("reasoning".equalsIgnoreCase(kind) || "thinking".equalsIgnoreCase(kind)) continue;
+                    String txt = payload != null && payload.get("output") != null
+                            ? String.valueOf(payload.get("output")) : ev.getSummary();
+                    if (!isBlank(txt)) turns.add(new KnowledgeDistillModels.ConversationTurn("assistant", txt.trim()));
+                }
+            }
+            if (!turns.isEmpty()) {
+                return turns;
+            }
+        }
+        if (memorySnapshot != null) {
+            try {
+                JsonNode snapNode = CliJson.parseObjectOrNull(CliJson.toJson(memorySnapshot));
+                JsonNode items = snapNode == null ? null : snapNode.path("items");
+                if (items != null && items.isArray()) {
+                    for (JsonNode item : items) {
+                        String role = item.path("role").asText("");
+                        if (!"user".equalsIgnoreCase(role) && !"assistant".equalsIgnoreCase(role)) continue;
+                        String content = extractMemoryItemText(item.get("content"));
+                        if (!isBlank(content)) {
+                            turns.add(new KnowledgeDistillModels.ConversationTurn(role.toLowerCase(Locale.ROOT), content.trim()));
+                        }
+                    }
+                }
+            } catch (RuntimeException ignored) {
             }
         }
         return turns;

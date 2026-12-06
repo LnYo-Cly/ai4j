@@ -180,6 +180,32 @@ final class KnowledgeWikiViewSupport {
                 .build();
     }
 
+    static boolean hasPageBodyChanges(Map<String, WikiPage> prev, Map<String, WikiPage> next) {
+        if (prev == null || next == null || prev.size() != next.size()) {
+            return true;
+        }
+        for (Map.Entry<String, WikiPage> e : next.entrySet()) {
+            WikiPage p = prev.get(e.getKey());
+            WikiPage n = e.getValue();
+            if (p == null || n == null) {
+                return true;
+            }
+            String pt = p.getTitle() == null ? "" : p.getTitle();
+            String nt = n.getTitle() == null ? "" : n.getTitle();
+            if (!pt.equals(nt)) {
+                return true;
+            }
+            WikiPage norm = KnowledgeWikiMarkdownCodec.parsePageMarkdown(
+                    e.getKey(), KnowledgeWikiMarkdownCodec.renderPageMarkdown(n), null);
+            String pb = p.getMarkdownBody() == null ? "" : p.getMarkdownBody();
+            String nb = norm.getMarkdownBody() == null ? "" : norm.getMarkdownBody();
+            if (!pb.equals(nb)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     static List<Map<String, Object>> buildPageSummaryRows(Collection<WikiPage> pages, WikiGraphNavigator nav) {
         List<WikiPage> sorted = new ArrayList<WikiPage>();
         for (WikiPage p : pages) {
