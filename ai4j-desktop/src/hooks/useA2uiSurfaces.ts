@@ -12,6 +12,8 @@ import {
   buildOutboundActionEnvelope,
   buildOutboundRpcEnvelope,
   createEmptyA2uiStore,
+  isPathDirective,
+  normalizePointer,
   setSurfaceLifecycleState,
   setSurfaceValidationErrors,
   startStreamingA2uiSurface,
@@ -197,9 +199,9 @@ export function useA2uiSurfaces({
           catalogId,
         )
         const resp = await callA2uiAgentFunction(transport, envelope)
-        if (resp.dataModelUpdates) {
-          setStore((prev) => {
-            let next = prev
+        setStore((prev) => {
+          let next = prev
+          if (resp.dataModelUpdates) {
             if (Array.isArray(resp.dataModelUpdates)) {
               for (const op of resp.dataModelUpdates) {
                 if (op && op.path !== undefined) {
@@ -213,9 +215,38 @@ export function useA2uiSurfaces({
                 next = updateSurfaceDataPath(next, surfaceId, ptr, val)
               }
             }
-            return next
-          })
-        }
+          }
+          const resultObj =
+            resp.result && typeof resp.result === "object" && !Array.isArray(resp.result)
+              ? (resp.result as Record<string, unknown>)
+              : null
+          if (resultObj && typeof resultObj.valid === "boolean") {
+            const latestSurface = next.surfaces[surfaceId]
+            const srcComp = sourceComponentId ? latestSurface?.components[sourceComponentId] : undefined
+            const boundPath =
+              srcComp && isPathDirective(srcComp.value)
+                ? normalizePointer(srcComp.value["@path"])
+                : typeof args?.field === "string" && args.field.trim()
+                  ? normalizePointer(args.field)
+                  : null
+            if (latestSurface && boundPath) {
+              const nextErrors = { ...latestSurface.validationErrors }
+              if (resultObj.valid) {
+                delete nextErrors[boundPath]
+              } else {
+                const rawErrs = Array.isArray(resultObj.errors) ? resultObj.errors : []
+                const msg =
+                  (typeof rawErrs[0] === "string" && rawErrs[0].trim()) ||
+                  (typeof resultObj.message === "string" && resultObj.message.trim()) ||
+                  resp.errorMessage ||
+                  "Validation failed"
+                nextErrors[boundPath] = msg
+              }
+              next = setSurfaceValidationErrors(next, surfaceId, nextErrors)
+            }
+          }
+          return next
+        })
         if (!resp.ok && resp.errorMessage) {
           onToast?.(resp.errorMessage)
         }

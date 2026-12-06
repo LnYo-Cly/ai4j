@@ -400,10 +400,52 @@ export function setSurfaceValidationErrors(
   }
 }
 
-/** Evaluates declarative `@checks` rules across all components of a surface before submit. */
+function isTruthyCond(val: unknown): boolean {
+  if (val === undefined || val === null) return false
+  if (typeof val === "boolean") return val
+  if (typeof val === "number") return Number.isFinite(val) && Math.abs(val) > 0
+  if (typeof val === "string") return val.trim().length > 0
+  if (Array.isArray(val)) return val.length > 0
+  if (typeof val === "object") return Object.keys(val as Record<string, unknown>).length > 0
+  return true
+}
+
+function condEq(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (a == null || b == null) return false
+  if (typeof a === "number" && typeof b === "number") return Math.abs(a - b) < 1e-9
+  return String(a) === String(b)
+}
+
+function evalCondForChecks(pred: unknown, dm: Record<string, unknown>, depth = 0): boolean {
+  if (pred === undefined || pred === null || depth > 8) return true
+  if (typeof pred === "boolean") return pred
+  if (typeof pred !== "object" || Array.isArray(pred)) return isTruthyCond(pred)
+  const m = pred as Record<string, unknown>
+  if (Array.isArray(m.all) && m.all.some((item) => !evalCondForChecks(item, dm, depth + 1))) return false
+  if (Array.isArray(m.any) && !m.any.some((item) => evalCondForChecks(item, dm, depth + 1))) return false
+  if ("not" in m && evalCondForChecks(m.not, dm, depth + 1)) return false
+  if (typeof m.path === "string" && m.path.trim().length > 0) {
+    const actual = resolvePointer(dm, m.path)
+    let explicit = false
+    if ("eq" in m) { explicit = true; if (!condEq(actual, m.eq)) return false }
+    if ("neq" in m) { explicit = true; if (condEq(actual, m.neq)) return false }
+    if ("in" in m) { explicit = true; if (!Array.isArray(m.in) || !m.in.some((i) => condEq(actual, i))) return false }
+    if ("notIn" in m) { explicit = true; if (Array.isArray(m.notIn) && m.notIn.some((i) => condEq(actual, i))) return false }
+    if ("truthy" in m) { explicit = true; if (isTruthyCond(actual) !== (m.truthy === true)) return false }
+    if ("falsy" in m) { explicit = true; if (!isTruthyCond(actual) !== (m.falsy === true)) return false }
+    if (!explicit) return isTruthyCond(actual)
+  }
+  return true
+}
+
+/** Evaluates declarative `@checks` rules across all visible components of a surface before submit. */
 export function validateSurfaceChecks(surface: A2uiSurfaceState): Record<string, string> {
   const errors: Record<string, string> = {}
   for (const comp of Object.values(surface.components)) {
+    if (comp.visibleWhen !== undefined && comp.visibleWhen !== null && !evalCondForChecks(comp.visibleWhen, surface.dataModel)) {
+      continue
+    }
     const checks: A2uiCheckRule[] = Array.isArray(comp["@checks"]) ? comp["@checks"] : []
     for (const check of checks) {
       const targetPath =
