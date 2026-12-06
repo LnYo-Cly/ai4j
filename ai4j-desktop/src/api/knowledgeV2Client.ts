@@ -1,5 +1,6 @@
 import type { DesktopDaemonClient } from "./client"
 import { buildStreamHeaders, type KnowledgeHttpClient } from "./knowledgeClient"
+import { consumeSseResponseBody, isStreamAbortError } from "./knowledgeSse"
 import { appendWorkspaceQuery } from "./workspaceTransport"
 import type {
   ApplyTuneRequest,
@@ -39,15 +40,6 @@ function parseErrorBody(raw: string, status: number): string {
   return trimmed
 }
 
-function isAbortError(err: unknown, signal?: AbortSignal): boolean {
-  if (signal?.aborted) return true
-  return (
-    typeof err === "object" &&
-    err !== null &&
-    (err as { name?: unknown }).name === "AbortError"
-  )
-}
-
 /**
  * Streams `POST /knowledge/datasets/{id}/auto-tune?stream=true` using `buildStreamHeaders`
  * (which exclusively propagates `client.getAuthToken()`, never leaking localStorage device tokens).
@@ -67,44 +59,6 @@ async function readAutoTuneSseStream(
   let completedReport: AutoTuneReport | null = null
   let cancelledMsg: string | null = null
   let streamError: string | null = null
-  let reader: ReadableStreamDefaultReader<Uint8Array> | null = null
-
-  const processFrame = (frame: string) => {
-    let eventName = "message"
-    const dataLines: string[] = []
-    for (const line of frame.split(/\r?\n/)) {
-      if (line.startsWith("event:")) {
-        eventName = line.slice(6).trim()
-      } else if (line.startsWith("data:")) {
-        dataLines.push(line.slice(5).trim())
-      }
-    }
-    if (dataLines.length === 0) return
-    const rawData = dataLines.join("\n")
-    try {
-      const parsed = JSON.parse(rawData) as Record<string, unknown>
-      if (eventName === "progress") {
-        onProgress?.(parsed as unknown as AutoTuneProgressEvent)
-      } else if (eventName === "done") {
-        const resultObj =
-          parsed && typeof parsed.result === "object" && parsed.result !== null
-            ? (parsed.result as AutoTuneReport)
-            : (parsed as unknown as AutoTuneReport)
-        completedReport = resultObj
-      } else if (eventName === "cancelled") {
-        cancelledMsg =
-          typeof parsed.message === "string" && parsed.message.trim()
-            ? parsed.message.trim()
-            : "Auto-tune cancelled"
-      } else if (eventName === "error") {
-        streamError = typeof parsed.error === "string" ? parsed.error : rawData
-      }
-    } catch {
-      if (eventName === "error") {
-        streamError = rawData
-      }
-    }
-  }
 
   try {
     const res = await fetch(url, {
@@ -125,28 +79,37 @@ async function readAutoTuneSseStream(
       return { status: "completed", report: parsed }
     }
 
-    reader = res.body.getReader()
-    const decoder = new TextDecoder("utf-8")
-    let buffer = ""
-
-    while (true) {
-      const { value, done } = await reader.read()
-      if (done) break
-      buffer += decoder.decode(value, { stream: true })
-      let splitIdx = buffer.indexOf("\n\n")
-      while (splitIdx !== -1) {
-        const frame = buffer.slice(0, splitIdx)
-        buffer = buffer.slice(splitIdx + 2)
-        if (frame.trim()) processFrame(frame)
-        splitIdx = buffer.indexOf("\n\n")
-      }
-    }
-    if (buffer.trim()) processFrame(buffer)
+    await consumeSseResponseBody(
+      res.body,
+      ({ eventName, rawData }) => {
+        try {
+          const parsed = JSON.parse(rawData) as Record<string, unknown>
+          if (eventName === "progress") {
+            onProgress?.(parsed as unknown as AutoTuneProgressEvent)
+          } else if (eventName === "done") {
+            const resultObj =
+              parsed && typeof parsed.result === "object" && parsed.result !== null
+                ? (parsed.result as AutoTuneReport)
+                : (parsed as unknown as AutoTuneReport)
+            completedReport = resultObj
+          } else if (eventName === "cancelled") {
+            cancelledMsg =
+              typeof parsed.message === "string" && parsed.message.trim()
+                ? parsed.message.trim()
+                : "Auto-tune cancelled"
+          } else if (eventName === "error") {
+            streamError = typeof parsed.error === "string" ? parsed.error : rawData
+          }
+        } catch {
+          if (eventName === "error") {
+            streamError = rawData
+          }
+        }
+      },
+      signal,
+    )
   } catch (err) {
-    if (isAbortError(err, signal)) {
-      if (reader) {
-        void reader.cancel().catch(() => {})
-      }
+    if (isStreamAbortError(err, signal)) {
       return { status: "cancelled", message: "Auto-tune cancelled" }
     }
     throw err

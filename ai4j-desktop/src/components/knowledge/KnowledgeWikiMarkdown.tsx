@@ -1,13 +1,10 @@
-import { AlertTriangle, FileText, Info, Link2 } from "lucide-react"
-import React, { useMemo } from "react"
+import { AlertTriangle, FileText, Info } from "lucide-react"
+import { useCallback, useMemo } from "react"
 import { useTranslation } from "react-i18next"
 import { MarkdownRenderer } from "@/components/ai/MarkdownRenderer"
-import {
-  resolveCitationForTag,
-  resolveWikiPageSlug,
-  splitWikiCalloutBlocks,
-} from "@/lib/knowledgeV3Utils"
+import { resolveCitationForTag, splitWikiCalloutBlocks } from "@/lib/knowledgeV3Utils"
 import { cn } from "@/lib/utils"
+import { preprocessWikiMarkdown } from "@/lib/wikiMarkdown"
 import type { WikiPageSummary, WikiSourceCitation } from "@/types/knowledgeV3"
 
 export interface WikiSourceJumpTarget {
@@ -26,87 +23,13 @@ export interface KnowledgeWikiMarkdownProps {
   onJumpToSourceDoc?: (target: WikiSourceJumpTarget) => void
 }
 
-function renderInlineWikiTokens(
-  line: string,
-  pages: WikiPageSummary[],
-  citations: WikiSourceCitation[] | undefined,
-  sourceDocIds: string[] | undefined,
-  onNavigateSlug: (slug: string) => void,
-  onJumpToSourceDoc?: (target: WikiSourceJumpTarget) => void,
-  keyPrefix = "tok",
-): React.ReactNode[] {
-  const tokenRegex = /(\[\[[^[\]]+\]\]|\[S\d+\])/gi
-  const parts = line.split(tokenRegex)
-  return parts.map((part, idx) => {
-    if (!part) return null
-    const wikiMatch = /^\[\[([^[\]|#]+)(?:#[^[\]|]*)?(?:\|([^[\]]+))?\]\]$/.exec(part)
-    if (wikiMatch) {
-      const targetRaw = (wikiMatch[1] || "").trim()
-      const display = (wikiMatch[2] || targetRaw).trim()
-      const slug = resolveWikiPageSlug(targetRaw, pages)
-      return (
-        <button
-          key={`${keyPrefix}-wl-${idx}`}
-          type="button"
-          data-wikilink-slug={slug}
-          onClick={() => onNavigateSlug(slug)}
-          className="mx-0.5 inline-flex items-center gap-0.5 rounded-md border border-[var(--ai4j-border-default)] bg-[var(--ai4j-accent-soft)] px-1.5 py-0.5 text-[12px] font-medium text-[var(--ai4j-accent)] transition-colors hover:border-[var(--ai4j-accent)] cursor-pointer"
-        >
-          <Link2 className="h-3 w-3 shrink-0" />
-          <span>{display}</span>
-        </button>
-      )
-    }
-
-    const citeMatch = /^\[(S\d+)\]$/i.exec(part)
-    if (citeMatch) {
-      const tag = citeMatch[1].toUpperCase()
-      const resolved = resolveCitationForTag(tag, citations, sourceDocIds)
-      if (resolved && onJumpToSourceDoc) {
-        return (
-          <button
-            key={`${keyPrefix}-ct-${idx}`}
-            type="button"
-            data-wiki-citation={tag}
-            title={resolved.sourceName || resolved.documentId}
-            onClick={() =>
-              onJumpToSourceDoc({
-                documentId: resolved.documentId,
-                citationId: resolved.citationId,
-                startOffset: resolved.startOffset,
-                endOffset: resolved.endOffset,
-              })
-            }
-            className="mx-0.5 inline-flex items-center gap-0.5 rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--ai4j-accent)] transition-colors hover:bg-[var(--ai4j-accent-soft)] cursor-pointer"
-          >
-            [{tag}]
-          </button>
-        )
-      }
-      return (
-        <span
-          key={`${keyPrefix}-ct-static-${idx}`}
-          className="mx-0.5 rounded bg-[var(--ai4j-surface-2)] px-1 py-0.5 font-mono text-[11px] text-[var(--ai4j-text-muted)]"
-        >
-          [{tag}]
-        </span>
-      )
-    }
-
-    return <React.Fragment key={`${keyPrefix}-tx-${idx}`}>{part}</React.Fragment>
-  })
-}
-
-function hasInteractiveWikiSyntax(text: string): boolean {
-  return /\[\[[^[\]]+\]\]|\[S\d+\]/i.test(text)
-}
-
 /**
  * Renders Knowledge Wiki prose with:
  * - Prominent styled `> [!warning]` / `> [!caution]` conflict callout boxes
- * - Interactive `[[wikilink]]` buttons navigating between Wiki pages
- * - Interactive `[S1]` provenance tags jumping straight to source documents
- * - Standard GFM Markdown rendering for regular prose blocks
+ * - Interactive `[[wikilink]]` buttons navigating between Wiki pages (via `wikilink://`)
+ * - Interactive `[S1]` provenance tags jumping straight to source documents (via `wikicite://`)
+ * - Full GFM Markdown rendering (tables, inline formatting, lists, code fences, backtick guards)
+ *   delegated cleanly to `MarkdownRenderer`.
  */
 export function KnowledgeWikiMarkdown({
   content,
@@ -119,6 +42,20 @@ export function KnowledgeWikiMarkdown({
   const { t } = useTranslation()
   const blocks = useMemo(() => splitWikiCalloutBlocks(content), [content])
 
+  const wikiContextKey = useMemo(() => {
+    const pageSig = pages.map((p) => `${p.slug}:${p.title}`).join("|")
+    const citeSig = (citations || [])
+      .map((c) => `${c.citationId}:${c.documentId}:${c.startOffset ?? ""}:${c.endOffset ?? ""}`)
+      .join("|")
+    const srcSig = (sourceDocIds || []).join("|")
+    return `${pageSig}#${citeSig}#${srcSig}#${onJumpToSourceDoc ? "1" : "0"}`
+  }, [pages, citations, sourceDocIds, onJumpToSourceDoc])
+
+  const resolveWikiCitation = useCallback(
+    (tag: string) => resolveCitationForTag(tag, citations, sourceDocIds),
+    [citations, sourceDocIds],
+  )
+
   if (!content.trim()) return null
 
   return (
@@ -126,6 +63,7 @@ export function KnowledgeWikiMarkdown({
       {blocks.map((block, bIdx) => {
         if (block.kind === "callout") {
           const isWarn = block.calloutType === "warning" || block.calloutType === "caution"
+          const processedCallout = preprocessWikiMarkdown(block.body, pages)
           return (
             <div
               key={`callout-${bIdx}`}
@@ -148,132 +86,35 @@ export function KnowledgeWikiMarkdown({
                 ) : (
                   <Info className="h-3.5 w-3.5 shrink-0" />
                 )}
-                <span>{block.title || (isWarn ? t("knowledgeV3.wiki.calloutConflictTitle") : block.calloutType)}</span>
+                <span>
+                  {block.title ||
+                    (isWarn ? t("knowledgeV3.wiki.calloutConflictTitle") : block.calloutType)}
+                </span>
               </div>
               {block.body && (
-                <div className="whitespace-pre-wrap text-[12px] text-[var(--ai4j-text-secondary)]">
-                  {renderInlineWikiTokens(
-                    block.body,
-                    pages,
-                    citations,
-                    sourceDocIds,
-                    onNavigateSlug,
-                    onJumpToSourceDoc,
-                    `c-${bIdx}`,
-                  )}
-                </div>
+                <MarkdownRenderer
+                  content={processedCallout}
+                  className="text-[12px] text-[var(--ai4j-text-secondary)]"
+                  wikiContextKey={wikiContextKey}
+                  onOpenWikiLink={onNavigateSlug}
+                  resolveWikiCitation={resolveWikiCitation}
+                  onJumpToWikiSource={onJumpToSourceDoc}
+                />
               )}
             </div>
           )
         }
 
-        if (!hasInteractiveWikiSyntax(block.markdown)) {
-          return <MarkdownRenderer key={`prose-${bIdx}`} content={block.markdown} />
-        }
-
-        // Split prose by code fences and lines so code blocks keep full syntax highlighting
-        // while lines containing `[[wikilinks]]` or `[S1]` stay directly interactive.
-        const lines = block.markdown.split(/\r?\n/)
-        const renderedChunks: React.ReactNode[] = []
-        let mdAccum: string[] = []
-        let inFence = false
-
-        const flushMd = (idxKey: number) => {
-          const joined = mdAccum.join("\n")
-          if (joined.trim()) {
-            renderedChunks.push(
-              <MarkdownRenderer key={`md-${bIdx}-${idxKey}`} content={joined} />,
-            )
-          }
-          mdAccum = []
-        }
-
-        lines.forEach((line, lIdx) => {
-          const trimmed = line.trim()
-          if (trimmed.startsWith("```") || trimmed.startsWith("~~~")) {
-            inFence = !inFence
-            mdAccum.push(line)
-            return
-          }
-          if (!inFence && hasInteractiveWikiSyntax(line)) {
-            flushMd(lIdx)
-            const headingMatch = /^(#{1,4})\s+(.*)$/.exec(trimmed)
-            if (headingMatch) {
-              const level = headingMatch[1].length
-              renderedChunks.push(
-                <div
-                  key={`hl-${bIdx}-${lIdx}`}
-                  className={cn(
-                    "font-semibold text-[var(--ai4j-text-primary)]",
-                    level === 1 && "mt-2 text-[17px]",
-                    level === 2 && "mt-2 text-[15px]",
-                    level >= 3 && "mt-1.5 text-[13.5px]",
-                  )}
-                >
-                  {renderInlineWikiTokens(
-                    headingMatch[2],
-                    pages,
-                    citations,
-                    sourceDocIds,
-                    onNavigateSlug,
-                    onJumpToSourceDoc,
-                    `h-${bIdx}-${lIdx}`,
-                  )}
-                </div>,
-              )
-              return
-            }
-
-            const bulletMatch = /^\s*[-*]\s+(.*)$/.exec(line)
-            if (bulletMatch) {
-              renderedChunks.push(
-                <div
-                  key={`li-${bIdx}-${lIdx}`}
-                  className="flex items-start gap-2 pl-2 text-[13px] leading-relaxed text-[var(--ai4j-text-primary)]"
-                >
-                  <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--ai4j-text-dim)]" />
-                  <div className="min-w-0 flex-1">
-                    {renderInlineWikiTokens(
-                      bulletMatch[1],
-                      pages,
-                      citations,
-                      sourceDocIds,
-                      onNavigateSlug,
-                      onJumpToSourceDoc,
-                      `b-${bIdx}-${lIdx}`,
-                    )}
-                  </div>
-                </div>,
-              )
-              return
-            }
-
-            renderedChunks.push(
-              <p
-                key={`p-${bIdx}-${lIdx}`}
-                className="text-[13px] leading-relaxed text-[var(--ai4j-text-primary)]"
-              >
-                {renderInlineWikiTokens(
-                  line,
-                  pages,
-                  citations,
-                  sourceDocIds,
-                  onNavigateSlug,
-                  onJumpToSourceDoc,
-                  `p-${bIdx}-${lIdx}`,
-                )}
-              </p>,
-            )
-            return
-          }
-          mdAccum.push(line)
-        })
-        flushMd(lines.length)
-
+        const processedProse = preprocessWikiMarkdown(block.markdown, pages)
         return (
-          <div key={`block-${bIdx}`} className="space-y-1.5">
-            {renderedChunks}
-          </div>
+          <MarkdownRenderer
+            key={`prose-${bIdx}`}
+            content={processedProse}
+            wikiContextKey={wikiContextKey}
+            onOpenWikiLink={onNavigateSlug}
+            resolveWikiCitation={resolveWikiCitation}
+            onJumpToWikiSource={onJumpToSourceDoc}
+          />
         )
       })}
 

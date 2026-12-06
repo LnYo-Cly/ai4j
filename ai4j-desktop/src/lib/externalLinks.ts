@@ -3,7 +3,7 @@ import type { DeliverableItem } from "@/types"
 
 const EXTERNAL_HTTP_RE = /^https?:\/\//i
 const ALLOWED_MARKDOWN_CUSTOM_URL_RE =
-  /^(?:mark:\/\/|cite:\/\/|kbcite:\/\/|ghref:\/\/|file:\/\/|sandbox:|computer:|attachment:|deliverable:|[a-zA-Z]:[\\/])/i
+  /^(?:mark:\/\/|cite:\/\/|kbcite:\/\/|wikilink:\/\/|wikicite:\/\/|ghref:\/\/|file:\/\/|sandbox:|computer:|attachment:|deliverable:|[a-zA-Z]:[\\/])/i
 
 const BINARY_DELIVERABLE_EXTENSIONS = new Set([
   "docx",

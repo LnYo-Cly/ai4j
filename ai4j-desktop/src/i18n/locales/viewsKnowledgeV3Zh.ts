@@ -57,6 +57,9 @@ export const viewsKnowledgeV3Zh = {
       starterHeading: "试试这样提问（零成本推荐问题）",
       askInChatBtn: "去对话提问",
       testInXrayBtn: "检索测试",
+      noSupportedFilesError: "拖入内容中未检测到可索引的文档（已自动忽略 .obsidian / .git 等系统目录或不支持的文件）。",
+      linkedFolderToast: "已零拷贝关联本地目录「{{name}}」并开始增量同步",
+      unsupportedPathsNotice: "已跳过 {{count}} 个不支持的路径：{{reasons}}",
     },
     composerDrop: {
       title: "发现可沉淀的知识文档",
@@ -69,6 +72,7 @@ export const viewsKnowledgeV3Zh = {
       autoCreateOption: "自动新建知识集「{{name}}」",
       savingBtn: "正在存入知识库…",
       savedToast: "已存入知识库「{{name}}」并挂载到当前会话（{{count}} 个文件）",
+      unsupportedPathsNotice: "已跳过 {{count}} 个不支持的路径：{{reasons}}",
     },
     wiki: {
       tabLabel: "知识 Wiki",

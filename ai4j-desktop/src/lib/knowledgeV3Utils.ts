@@ -154,9 +154,17 @@ export function splitWikiCalloutBlocks(markdown: string): WikiMarkdownBlock[] {
     proseBuf = []
   }
 
+  let inFence = false
   while (i < lines.length) {
     const line = lines[i]
-    const calloutMatch = /^\s*>\s*\[!(warning|caution|note|tip)\]\s*(.*)$/i.exec(line)
+    const trimmedLine = line.trim()
+    if (trimmedLine.startsWith("```") || trimmedLine.startsWith("~~~")) {
+      inFence = !inFence
+      proseBuf.push(line)
+      i += 1
+      continue
+    }
+    const calloutMatch = !inFence ? /^\s*>\s*\[!(warning|caution|note|tip)\]\s*(.*)$/i.exec(line) : null
     if (calloutMatch) {
       flushProse()
       const calloutType = calloutMatch[1].toLowerCase() as "warning" | "note" | "tip" | "caution"
