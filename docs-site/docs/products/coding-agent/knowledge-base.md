@@ -92,11 +92,12 @@ AI4J Studio 不再要求用户一开始就配置 Embedding API Key，而是根�
 | 方法与路径 | 说明 |
 | :--- | :--- |
 | `GET /api/knowledge/presets` | 列出 `RagPipelineProfile` 4 大内置预设（`AUTO_ROUTING` / `TECH_DOC` / `TABULAR_DATA` / `MULTIMODAL_DOC`） |
+| `POST /api/knowledge/paths/inspect` | **仅限本机回环**：供 Desktop Tauri v2 原生拖放桥接分类 OS 本地路径，返回 `exists`、`isDir`、`isObsidianVault`、`sizeBytes`、`supported` 与 `reason` |
 | `GET /api/knowledge/datasets` | 列出数据集视图（支持 `?scope=PERSONAL\|WORKSPACE\|REMOTE`，含 `dirtyCount`、`documentCount`、`totalChars`、`hasWiki`、`wikiRevision`、`wikiPageCount`、`obsidianVault`、`wikiMirrorDir`、`autoCompileWikiOnSync`、`autoMountWorkspace`、`recommendedStrategy`、`starterQuestions`、`effectiveRetrievalMode`） |
 | `POST /api/knowledge/datasets` | 创建本地上传库、关联目录库（自动识别 Obsidian Vault）、笔记库或远端代理库 |
-| `GET \| PATCH \| PUT \| DELETE /api/knowledge/datasets/{id}` | 查询详情、更新名称/Profile/同步配置/`autoMountWorkspace`/`wikiMirrorDir`/`autoCompileWikiOnSync`（检索侧热生效，摄取侧变更自动标 `reindexRequired = true`）或删除库 |
+| `GET \| PATCH \| PUT \| DELETE /api/knowledge/datasets/{id}` | 查询详情、更新名称/Profile/同步配置/`autoMountWorkspace`/`wikiMirrorDir`/`autoCompileWikiOnSync`（检索侧热生效，摄取侧变更自动标 `reindexRequired = true`）或删除库（同时清理会话挂载与 Wiki/Eval/凭据产物） |
 | `GET /api/knowledge/datasets/{id}/documents` | 列出库内文档摘要 |
-| `POST /api/knowledge/datasets/{id}/documents/upload` | 上传纯文本或 Base64 二进制文档（Markdown/PDF/Word/Excel/PPT/CSV 等） |
+| `POST /api/knowledge/datasets/{id}/documents/upload` | 上传纯文本（`content`）、Base64 二进制（`contentBase64`）或 **本机回环直连路径（`localFilePath`，与前两者互斥且强制 `<= 20 MiB`，超限返回 HTTP `413`）** 文档（Markdown/PDF/Word/Excel/PPT/CSV 等） |
 | `GET \| DELETE /api/knowledge/datasets/{id}/documents/{docId}` | 获取文档规范化全文与带 `startOffset`/`endOffset` 的有序切片，或级联删除文档 |
 | `POST /api/knowledge/datasets/{id}/notes`、`PUT /api/knowledge/datasets/{id}/notes/{docId}` | 新增或更新内联 Markdown 笔记 |
 | `POST /api/knowledge/datasets/{id}/preview` | 无副作用切块预览，传入临时 `preset` 或 `profile` 即时查看切片结果 |
@@ -167,6 +168,14 @@ AI4J Studio 不再要求用户一开始就配置 Embedding API Key，而是根�
 | `GET /api/knowledge/models/discover` | 扫描已配置的 Chat Provider Profile（`CliProviderConfigManager`）与宿主机环境变量中支持 Embedding 的提供方，同时静默探测本机 Ollama（`GET http://127.0.0.1:11434/api/tags`，硬超时 `<= 1200ms`），识别已安装的本地向量模型（如 `nomic-embed-text`、`bge-m3`、`qwen3-embedding` 等）并给出拉取建议。**零明文密钥泄漏**：仅返回 `apiKeyConfigured`、`secretMasked` 与 `reuseProviderProfile` / `apiKeyRef` |
 | `POST /api/knowledge/models/apply` | 一键应用模型配置：支持传入 `reuseProviderProfile`（后端运行时直接复用既有 Chat Provider 凭据，不向 `ragModels` 复制明文 API Key）、本机 Ollama 模型、`clearEmbedding: true` 切回纯零向量模式，以及可选的独立轻量 `wikiCompilerModel`；返回 `reindexRequired` 与 `datasetsRequiringReindex` 清单 |
 
+### 3.6 诊断自检：`ai4j-cli doctor` 与 `GET /doctor` 知识库健康检查
+
+知识库交互入口统一收口于 `ai4j-cli serve` 守护进程、Desktop GUI、OpenTUI 与 `ai4j-cli kb-mcp`，并通过 `ai4j-cli doctor` 及守护进程 `GET /doctor`（支持 `POST /doctor/export` 导出脱敏诊断包）提供零外网泄漏的本地知识库健康体检：
+
+- **存储拓扑与写权限校验**：检查 `~/.ai4j/knowledge/`（及 `-Dai4j.knowledge.home` 覆写路径）下 `personal/` 与 `workspaces/<repoHash>/` 目录存在性与可写性；
+- **工作区共享清单安全门禁**：校验 `<workspace>/.ai4j/knowledge.json` 的 JSON 结构、相对路径约束与零明文密钥规则，发现非法配置时明确返回告警/错误诊断项；
+- **模型配置与 URL 规范体检**：核查 `ragModels` 的 Embedding / Reranker / `wikiCompilerModel` 配置与规范化 Endpoint URL（避免 `/v1/v1` 等拼接异常）、静默探测本机 Ollama 向量模型可用性，并校验可选 MinerU 解析器配置。
+
 ---
 
 ## 4. 本地只读 MCP Server、KV-Cache 安全协议与外部 ACP 协同
@@ -183,7 +192,7 @@ AI4J Studio 不再要求用户一开始就配置 Embedding API Key，而是根�
 | :--- | :--- | :--- | :--- |
 | `kb_list_datasets` | 无 | `scope`（`PERSONAL` / `WORKSPACE` / `REMOTE`） | 列出可读知识库元数据、文档/切片数、**`totalChars`、`hasWiki`、`wikiRevision`、`obsidianVault`、`recommendedStrategy`**、有效检索模式与当前会话挂载状态 |
 | `kb_search` | `query` | `datasetIds`、`topK`（默认 `6`，上限 `30`） | 检索并返回带 `[S1]` 引用编号与坐标的片段；未传 `datasetIds` 且携带 `sessionId` 时默认检索已挂载库，并实时向 Studio 广播 `knowledge.citations` 事件 |
-| `kb_grep` | `pattern` | `datasetIds`、`caseInsensitive`、`fixedStrings`、`maxMatches`（默认 `30`，上限 `100`）、`contextLines`（默认 `1`，上限 `5`） | 在已解析入库的本地/工作区文档规范化全文（含 PDF/Office/Markdown）上执行精确字面量或正则检索，与语义/BM25F `kb_search` 互补 |
+| `kb_grep` | `pattern` | `datasetIds`、`documentId`、`caseInsensitive`、`fixedStrings`、`contextLines`（`0`–`5`，默认 `1`）、`outputMode`（`content` \| `files_with_matches` \| `count`，默认 `content`）、`maxResults`（默认 `30`，上限 `100`） | 在已解析入库的本地/工作区文档规范化全文（含 PDF/Office/Markdown）上执行精确字面量或正则检索，支持按 `documentId` 限域与三种输出模式，与语义/BM25F `kb_search` 互补 |
 | `kb_get_document` | `datasetId`、`documentId` | `offset`（默认 `0`）、`maxChars`（默认 `12000`，上限 `100000`） | 分页读取本地/工作区文档规范化全文与切片索引，内置截断提示；`REMOTE` 库返回提示改用 `kb_search` |
 | `kb_get_chunk` | `datasetId`、`documentId`、`chunkId` | `neighborRadius`（默认 `1`，上限 `5`） | 读取目标切片、`startOffset`/`endOffset` 坐标、所属 `parentChunk` 及前后邻接切片 |
 | **`kb_get_index`**（V3） | 无 | `datasetId`（单挂载库/单本地库时可省）、`maxChars`（默认 `12000`，上限 `100000`） | 按需读取受管 Knowledge Wiki 紧凑 `INDEX.md`；当 `totalChars <= 30,000` 时一并附带 `DIRECT_CONTEXT` 核心摘要；绝不改写 System Prompt |
@@ -233,11 +242,14 @@ ai4j-cli kb-mcp \
 
 Desktop 在主导航内置独立 **知识库工作台（`KnowledgeView`）**，V3 将上手门槛降至“拖放 1 秒即用”，并与主对话流深度协同：
 
-- **空画布拖放建库与零成本推荐问题（`KnowledgeZeroFrictionWelcome`、`KnowledgeStarterChipsBar`）**：
-  - 首次进入或未选定知识集时，直接把 `.md` / `.pdf` / `.docx` / `.txt` / `.csv` 文件或本地文件夹（含 Obsidian Vault）拖放到画布即可自动建库、推荐最佳 Preset 并即时索引（检测到 `.obsidian/` 自动亮起 Obsidian Vault 徽章）。
+- **Tauri v2 原生拖放直连与 Web HTML5 降级（`KnowledgeZeroFrictionWelcome`、`KnowledgeComposerDropDialog`、`KnowledgeStarterChipsBar`）**：
+  - **Desktop Tauri v2 桌面端**：监听系统级原生 `tauri://drag-drop` 拖放事件拿到真实 OS 绝对路径，交由本机回环专属的 `POST /api/knowledge/paths/inspect` 分类：拖入目录时**零拷贝**直接创建 `LINKED_FOLDER`（检测到 `.obsidian/` 自动亮起 Obsidian Vault 徽章并增量同步）；拖入文件时通过 `POST /api/knowledge/datasets/{id}/documents/upload` 的 `localFilePath` 参数直连入库（强制校验 `<= 20 MiB` 上限，避免 WebView 内存拷贝与 Base64 膨胀）。
+  - **Web 浏览器开发/托管模式**：自动保留标准 HTML5 `DataTransfer` 拖放降级路径，支持 `.md` / `.pdf` / `.docx` / `.txt` / `.csv` 等文件上传。
   - 索引就绪后立即展示零成本生成的 **推荐问题胶囊**，支持一键「去对话提问」或「检索测试」。
-- **对话输入框文件拖入分流（`KnowledgeComposerDropDialog`）**：
   - 在主对话 Composer 拖入文档文件时，自动弹出轻量化分流确认：**「仅本次对话临时参考」**（作为普通附件随当前消息发送）或 **「存入知识库并自动挂载」**（可选既有知识库或自动新建并挂载到当前会话，后续随时溯源 `[S1]`）。
+- **主对话统一 `#dataset` 会话快捷挂载与 `KnowledgeMountPill` 胶囊**：
+  - Desktop GUI 与 OpenTUI 统一采用 **「`#dataset` 快捷挂载到当前会话」** 语义：在主对话输入框选中 `#dataset` 即刻持久化调用 `PUT /api/knowledge/sessions/{sessionId}/mount`（而非仅对单条消息临时生效）。
+  - Desktop Chat Composer 工具栏内置 **`KnowledgeMountPill`** 胶囊：直观显示当前会话已挂载知识库数量与名称，支持随时点击卸载已挂载知识库，并按会话一键切换 **`TOOL_AUTO`（Agent 按需工具检索）** 与 **`PRE_RETRIEVE`（轮前自动预检索注入）** 两种检索模式。
 - **通俗模式徽章与一键语义升级浮层（`KnowledgeHeaderBar`、`KnowledgeSemanticUpgradePopover`、`RagModelsSection`）**：
   - 顶栏用通俗中文/英文徽章替代 `BM25 / LEXICAL_ONLY` 术语（**本地极速模式** / **知识 Wiki 模式** / **语义增强模式**），并列展示 **Obsidian 笔记库**徽章与 **工作区自动挂载（`autoMountWorkspace`）** 开关。
   - 点击模式徽章弹出语义升级浮层：自动探测可一键复用的已有 Chat Provider（不暴露明文 API Key）与本机 Ollama 向量模型，应用后一键引导零停机影子重建；在设置中心的 `RagModelsSection` 还可单独配置轻量的 **Wiki 编译专用模型（`wikiCompilerModel`）**。
@@ -265,9 +277,12 @@ Desktop 在主导航内置独立 **知识库工作台（`KnowledgeView`）**，V
 | `/kb status` | 查看当前会话挂载的数据集、检索模式（`TOOL_AUTO`/`PRE_RETRIEVE`）、通俗模式徽章、文档数、脏文件数、`wiki r<N>`、`Obsidian Vault` 与 `auto-mount` 标记 |
 | `/kb use <dataset>...` | 挂载一个或多个数据集（支持按 ID 或名称匹配）到当前会话 |
 | `/kb off [dataset]` | 卸载指定数据集，省略参数时清空当前会话全部挂载 |
-| `/kb add <path> [--dataset <id>] [--preset <AUTO_ROUTING\|TECH_DOC\|TABULAR_DATA\|MULTIMODAL_DOC>]` | 传入目录时自动创建/同步 `WORKSPACE` 作用域的 `LINKED_FOLDER`（自动识别 Obsidian Vault）；传入单文件时上传至指定或当前可写本地库 |
+| `/kb add <path> [--dataset <id>] [--preset <AUTO_ROUTING\|TECH_DOC\|TABULAR_DATA\|MULTIMODAL_DOC>]` | 传入目录时自动创建/同步 `WORKSPACE` 作用域的 `LINKED_FOLDER`（自动识别 Obsidian Vault）；传入单文件时校验 `<= 20 MiB` 后上传至指定或当前可写本地库 |
 | `/kb sync [dataset]` | 增量同步指定或全部可写关联目录库，终端底部实时渲染 SSE 行内进度条 |
-| `/kb search <query> [--dataset <id>] [--top-k <n>]` | 执行跨库检索（含 trace），打开结果列表并显示 `BM25` 或 `Hybrid/Vec` 标识与耗时 |
+| `/kb reindex [dataset]` | 对指定数据集（或省略参数时全部标记 `reindexRequired = true` 的本地库）执行原子影子重建，实时渲染 SSE 进度条，完成语义升级闭环 |
+| `/kb inspect [dataset]` | 查看目标（或当前首个挂载）知识库的完整元数据、V3 通俗徽章、Pipeline 链、文档/切片/向量计数与已索引文档摘要 |
+| `/kb delete <dataset>` | 删除指定知识库（远程库仅移除本地代理注册），自动清理当前会话挂载并刷新数据集列表 |
+| `/kb search <query> [--dataset <id>] [--top-k <n>]` | 执行跨库检索（含 trace），打开结果列表并显示 `BM25` 或 `Hybrid/Vec` 标识、当前检索范围与耗时 |
 | **`/kb wiki [dataset]`**（V3） | 打开全键盘交互式 **`KnowledgeWikiModal`** 浏览 `INDEX.md` 与 Wiki 页面 |
 | **`/kb wiki index [dataset]`**（V3） | 读取并打开目标知识库的紧凑 `INDEX.md` 总览（含 `wikiRevision`、策略与镜像目录） |
 | **`/kb wiki page <slug> [dataset]`**（V3） | 打开指定 `slug`（或标题/别名）的 Wiki 页面，展示正文、人工保护标识与 1-hop 关联节点 |
@@ -276,19 +291,22 @@ Desktop 在主导航内置独立 **知识库工作台（`KnowledgeView`）**，V
 | **`/kb models`**（V3） | 打开 **`KnowledgeModelsModal`** 展示当前模式、可复用 Chat Provider 预设与本机 Ollama 探测状态 |
 | **`/kb models apply <provider-or-model\|clear> [--compiler <model>]`**（V3） | 一键应用探测到的 Embedding 预设（或 `clear` 切回零向量模式），支持 `--compiler` 指定独立 Wiki 编译模型 |
 | **`/kb automount <dataset> on\|off`**（V3） | 开启或关闭指定数据集的工作区默认自动挂载（`autoMountWorkspace`） |
-| `/kb tune [dataset] [--deep \| --fast] [--judge] [--generate-qa]` | 打开全键盘 **`KnowledgeTuneModal`**（默认 `FAST_RETRIEVAL`；`--deep` 切换 `DEEP_PIPELINE`；`--judge` 启用 LLM Judge；`--generate-qa` 无评测集时自动生成） |
+| `/kb tune [dataset] [--deep \| --fast] [--judge] [--generate-qa] [--yes]` | 打开全键盘 **`KnowledgeTuneModal`**，默认先加载历史报告与成本预估进入确认态（`--yes` 跳过确认立即开跑；`--deep` 切换 `DEEP_PIPELINE`；`--judge` 启用 LLM Judge；`--generate-qa` 自动生成评测集） |
 | `/kb distill [--last N] [--dataset <id>]` | 对当前会话（或最近 `N` 轮对话）执行蒸馏预览并打开 **`KnowledgeDistillModal`**（支持按 `w` 切换 `mergeToWiki`） |
-| `/kb mcp [--copy http\|stdio\|claude\|codex\|cursor]` | 打开 **`KnowledgeMcpModal`** 展示 7 工具只读 MCP 信息；附带 `--copy` 直接写入系统剪贴板 |
+| `/kb mcp [--copy claude\|claude-stdio\|codex\|codex-stdio\|cursor\|stdio\|http]` | 打开 **`KnowledgeMcpModal`** 展示 7 工具只读 MCP 信息；附带 `--copy` 直接写入系统剪贴板 |
 | `/kb help` | 显示 `/kb` 速查用法 |
 
-### 6.2 键盘交互与 `#dataset` 补全
+### 6.2 键盘交互、`#dataset` 补全与引用导出
 
-- **Composer `#dataset` 浮层（`KnowledgeMentionPopup`）**：在输入区键入 `#` 触发数据集过滤（严格忽略 `# ` / `## ` Markdown 标题以防误触），使用 `↑` / `↓` 选择、`Tab` / `Enter` 快速挂载、`Esc` 关闭。
-- **`KnowledgeWikiModal`（V3）**：用 `↑`/`↓` 或 `j`/`k` 在 `INDEX.md` 与各 Wiki 页面间切换，按 `i` 快速回到 `INDEX.md`，按 `c` 触发成本预估并进入编译确认（确认态按 `y`/`Enter` 开编、`f` 切换增量/全量、`n`/`Esc` 返回；编译中按 `Esc` 立即取消服务端任务），按 `m` 执行 Obsidian 镜像同步，按 `r` 刷新，按 `Esc`/`q` 关闭。
-- **`KnowledgeModelsModal`（V3）**：用 `↑`/`↓` 或 `j`/`k` 选择可复用 Chat Provider、本机 Ollama 模型或清空 Embedding 选项，按 `a`/`Enter` 一键应用，按 `r` 重新探测，按 `Esc`/`q` 关闭。
-- **`KnowledgeTuneModal`**：运行中按 `Esc` 立即取消服务端调优任务；完成后用 `↑`/`↓` 或 `j`/`k` 浏览变体排名与指标增量，按 `a` 应用选中配置，若需要影子重建则按 `y`/`Enter` 确认或 `n`/`Esc` 取消。
-- **`KnowledgeDistillModal`**：用 `↑`/`↓` 或 `j`/`k` 切换候选卡，按 `Space` 勾选/取消（直观标注 `NEW` / `DUPLICATE` / `CONFLICT (OFFICIAL_DOC)`），按 `w` 切换是否同步合并进 Knowledge Wiki（`mergeToWiki`），按 `e` 进入行内编辑（`Tab` 切标题/回答），按 `Enter` 批量写入。
-- **`KnowledgeMcpModal`**：按数字键 `1`–`5` 或 `←`/`→`/`Tab` 在 Claude Code / Codex / Cursor / HTTP JSON / Stdio JSON 间切换（展示 7 只读工具），按 `c` 或 `Enter` 复制，按 `Esc` 或 `q` 关闭。
+- **Composer `#dataset` 浮层（`KnowledgeMentionPopup`）**：与 Desktop 统一采用**会话快捷挂载**语义；在输入区键入 `#` 仅按数据集 `id`/`name` 过滤（不匹配 `scope` 字段，严格忽略 `# ` / `## ` Markdown 标题，且在 `#TODO`/`#123` 等无匹配输入时不强弹「无匹配」浮层、绝不劫持 `Esc` 或 `↑`/`↓` 历史回溯），支持在文本**任意光标居中位置**插入 `#dataset` 并用 `Tab` / `Enter` 快捷挂载。
+- **6 弹窗严格互斥与异步防竞态**：`KnowledgeModal`、`KnowledgeWikiModal`、`KnowledgeModelsModal`、`KnowledgeTuneModal`、`KnowledgeDistillModal` 与 `KnowledgeMcpModal` 之间严格互斥打开（打开任意新弹窗自动关闭其余弹窗并取消进行中的异步状态），同时在 `Ctrl+P` 命令面板、`Ctrl+/` 快捷键、`Sidebar` 与 `ai4j --help` 均提供统一入口提示。
+- **`KnowledgeModal`**：展示 V3 通俗模式徽章与 `reindexRequired` 提示；`Space` 挂载/卸载、`r` 增量同步（自动拦截只读库及非 `LINKED_FOLDER` 上传库并给出清晰提示）、`Shift+R` 原地影子重建、`m` 切换 `TOOL_AUTO`/`PRE_RETRIEVE`、`/` 进入检索模式（清晰展示当前检索范围，支持 `Ctrl+S` 或结果区按 `s` 在单库与全部已挂载库之间切换）。
+- **`KnowledgeWikiModal`（V3）**：用 `↑`/`↓` 或 `j`/`k` 在 `INDEX.md` 与各 Wiki 页面间切换，支持 `PageUp`/`PageDown`/`Ctrl+U`/`Ctrl+D` 长正文滚动与 `1`–`9`/`l`/`Enter` 沿 `[[wikilinks]]` 跳转，按 `i` 回到 `INDEX.md`，按 `c` 触发成本预估并进入编译确认（确认态按 `y`/`Enter` 开编、`f` 切换增量/全量、`n`/`Esc` 返回；编译中按 `Esc` 立即取消服务端任务），按 `m` 执行 Obsidian 镜像同步，按 `r` 刷新，按 `Esc`/`q` 关闭。
+- **`KnowledgeModelsModal`（V3）**：用 `↑`/`↓` 或 `j`/`k` 选择可复用 Chat Provider、本机 Ollama 模型或清空 Embedding 选项，按 `a`/`Enter` 一键应用，应用后若提示 `Reindex Required` 可直接按 `R`/`y` 一键重索引，按 `r` 重新探测，按 `Esc`/`q` 关闭。
+- **`KnowledgeTuneModal`**：`loading` 态拦截 `d`/`r`/`g` 防止并发误触；`ready` 确认态按 `y`/`Enter` 开跑；运行中按 `Esc` 立即取消服务端调优任务；完成后用 `↑`/`↓` 或 `j`/`k` 浏览变体排名与指标增量，按 `a` 或 `Enter` 应用选中配置（`applying` 态保持底栏提示一致），若需要影子重建则按 `y`/`Enter` 确认或 `n`/`Esc` 取消。
+- **`KnowledgeDistillModal`**：用 `↑`/`↓` 或 `j`/`k` 切换候选卡，按 `Space` 勾选/取消（直观标注 `NEW` / `DUPLICATE` / `CONFLICT (OFFICIAL_DOC)`），按 `w` 切换是否同步合并进 Knowledge Wiki（`mergeToWiki`），按 `e` 进入行内编辑（标题按 `Enter` 自动跳至多行 `<textarea>` 回答框，回答框支持 `Enter` 换行、`Tab` 切字段、`Ctrl+S` 保存草稿、`Esc` 取消），按 `Enter` 批量写入。
+- **`KnowledgeMcpModal`**：每次重开自动重置临时复制提示与选中页签；按数字键 `1`–`6` 或 `←`/`→`/`Tab`/`Shift+Tab` 在 6 组去重模板（Claude HTTP / Codex HTTP / Claude Stdio / Codex Stdio / Cursor HTTP / Stdio JSON）间正反向切换（展示全部 7 个只读工具），按 `c` 或 `Enter` 复制，按 `Esc` 或 `q` 关闭。
+- **消息流 `[S1]` 引用展开与 `/export` 导出**：默认紧凑展示前 6 条引用并在超过 6 条时标注 `"+N more"`；按 **`Ctrl+O`** 展开全部引用并显示 `sourcePath` 与 `snippet` 片段；执行 `/export` 导出 Markdown 时完整保留所有轮次的全部引用列表。
 
 ---
 

@@ -11,7 +11,14 @@ import {
   type TuneMode,
 } from "./kbV2Client.js"
 
-export type McpCopyTarget = "http" | "stdio" | "claude" | "codex" | "cursor"
+export type McpCopyTarget =
+  | "http"
+  | "stdio"
+  | "claude"
+  | "claude-stdio"
+  | "codex"
+  | "codex-stdio"
+  | "cursor"
 
 export type ParsedKbV2Command =
   | { kind: "tune"; datasetRef?: string; mode: TuneMode; useLlmJudge: boolean; generateQa: boolean; yes?: boolean }
@@ -67,10 +74,18 @@ const VALID_MCP_TARGETS = new Map<string, McpCopyTarget>([
   ["http", "http"],
   ["stdio", "stdio"],
   ["claude", "claude"],
+  ["claude-http", "claude"],
   ["claude-code", "claude"],
   ["claudecode", "claude"],
+  ["claude-stdio", "claude-stdio"],
+  ["claudestdio", "claude-stdio"],
   ["codex", "codex"],
+  ["codex-http", "codex"],
+  ["codex-stdio", "codex-stdio"],
+  ["codexstdio", "codex-stdio"],
   ["cursor", "cursor"],
+  ["cursor-http", "cursor"],
+  ["cursor-stdio", "stdio"],
 ])
 
 export function parseKbV2Subcommand(sub: string, args: string[]): ParsedKbV2Command | null {
@@ -168,14 +183,14 @@ export function parseKbV2Subcommand(sub: string, args: string[]): ParsedKbV2Comm
         if (!raw) {
           return {
             kind: "error",
-            message: "Missing target for --copy. Allowed: http, stdio, claude, codex, cursor",
+            message: "Missing target for --copy. Allowed: claude, claude-stdio, codex, codex-stdio, cursor, http, stdio",
           }
         }
         const norm = VALID_MCP_TARGETS.get(raw.trim().toLowerCase())
         if (!norm) {
           return {
             kind: "error",
-            message: `Invalid --copy target "${raw}". Allowed: http, stdio, claude, codex, cursor`,
+            message: `Invalid --copy target "${raw}". Allowed: claude, claude-stdio, codex, codex-stdio, cursor, http, stdio`,
           }
         }
         copyTarget = norm
@@ -185,14 +200,14 @@ export function parseKbV2Subcommand(sub: string, args: string[]): ParsedKbV2Comm
         if (!norm) {
           return {
             kind: "error",
-            message: `Invalid --copy target "${raw}". Allowed: http, stdio, claude, codex, cursor`,
+            message: `Invalid --copy target "${raw}". Allowed: claude, claude-stdio, codex, codex-stdio, cursor, http, stdio`,
           }
         }
         copyTarget = norm
       } else {
         return {
           kind: "error",
-          message: `Unknown argument for /kb mcp: ${tok}. Usage: /kb mcp [--copy http|stdio|claude|codex|cursor]`,
+          message: `Unknown argument for /kb mcp: ${tok}. Usage: /kb mcp [--copy claude|claude-stdio|codex|codex-stdio|cursor|http|stdio]`,
         }
       }
     }
@@ -243,17 +258,31 @@ export function extractMcpCopyPayload(
       text: cfg.clients?.claudeCode?.http?.cliCommand || httpJson,
     }
   }
+  if (target === "claude-stdio") {
+    return {
+      target,
+      label: "Claude Code (Stdio CLI)",
+      text: cfg.clients?.claudeCode?.stdio?.cliCommand || stdioJson,
+    }
+  }
   if (target === "codex") {
     return {
       target,
-      label: "Codex (TOML)",
+      label: "Codex (HTTP TOML)",
       text: cfg.clients?.codex?.http?.toml || httpJson,
+    }
+  }
+  if (target === "codex-stdio") {
+    return {
+      target,
+      label: "Codex (Stdio TOML)",
+      text: cfg.clients?.codex?.stdio?.toml || stdioJson,
     }
   }
   if (target === "cursor") {
     return {
       target,
-      label: "Cursor (mcpServers JSON)",
+      label: "Cursor (HTTP mcpServers JSON)",
       text: httpJson,
     }
   }
@@ -279,7 +308,7 @@ export function formatMcpSummaryLines(cfg: McpConfigPayload): string[] {
     `Auth: ${cfg.authRequired ? `${cfg.tokenHeader} / $${cfg.tokenEnvVar}` : "optional"}`,
     `Stdio Bridge: ${cfg.stdioCommand} ${(cfg.stdioArgs ?? []).join(" ")}`,
     `Read-Only Tools (${toolNames.length}): ${toolNames.join(", ")}`,
-    `Copy templates: /kb mcp --copy claude | codex | cursor | http | stdio`,
+    `Copy templates: /kb mcp --copy claude | claude-stdio | codex | codex-stdio | cursor | stdio`,
   ]
   return lines
 }

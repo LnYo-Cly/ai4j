@@ -37,6 +37,7 @@ export interface CreateKnowledgeV2ControllerDeps {
   refreshDatasets: () => Promise<void>
   reindexDataset: (datasetId: string) => Promise<void>
   onCopyClipboard?: (text: string) => Promise<CopyClipboardResult>
+  onBeforeOpenModal?: () => void
   showToast: (text: string, level?: ToastLevel, durationMs?: number) => void
   setLastNotice: (notice: string) => void
 }
@@ -233,6 +234,9 @@ export function createTuiKnowledgeV2Controller(deps: CreateKnowledgeV2Controller
     generateQa: boolean
     yes?: boolean
   }) => {
+    deps.onBeforeOpenModal?.()
+    closeDistillModal()
+    closeMcpModal()
     setTuneOpen(true)
     void prepareTuneSession(opts.dataset, opts.mode, opts.useLlmJudge, opts.generateQa, Boolean(opts.yes))
   }
@@ -269,26 +273,26 @@ export function createTuiKnowledgeV2Controller(deps: CreateKnowledgeV2Controller
 
   const switchTuneModeAndRerun = () => {
     const st = tuneState()
-    if (!st || st.phase === "running" || st.phase === "applying") return
+    if (!st || st.phase === "loading" || st.phase === "running" || st.phase === "applying") return
     const nextMode: TuneMode = st.mode === "FAST_RETRIEVAL" ? "DEEP_PIPELINE" : "FAST_RETRIEVAL"
     void prepareTuneSession(st.dataset, nextMode, st.useLlmJudge, false, false)
   }
 
   const rerunTune = () => {
     const st = tuneState()
-    if (!st || st.phase === "running" || st.phase === "applying") return
+    if (!st || st.phase === "loading" || st.phase === "running" || st.phase === "applying") return
     void executeTuneRun(st.dataset, st.mode, st.useLlmJudge, false, st.evalDataset, st.estimate)
   }
 
   const generateEvalQaAndRerun = () => {
     const st = tuneState()
-    if (!st || st.phase === "running" || st.phase === "applying") return
+    if (!st || st.phase === "loading" || st.phase === "running" || st.phase === "applying") return
     void executeTuneRun(st.dataset, st.mode, st.useLlmJudge, true)
   }
 
   const applySelectedOrRecommended = async (explicitVariant?: VariantOutcome) => {
     const st = tuneState()
-    if (!st || !st.report || st.phase === "running" || st.phase === "applying") return
+    if (!st || !st.report || st.phase === "loading" || st.phase === "running" || st.phase === "applying") return
     const variant =
       explicitVariant ??
       st.report.variants[st.selectedVariantIdx] ??
@@ -395,6 +399,9 @@ export function createTuiKnowledgeV2Controller(deps: CreateKnowledgeV2Controller
 
   // --- Distill Modal State ---
   const openDistillModal = (opts: { dataset: KnowledgeDatasetView; preview: DistillPreviewResponse }) => {
+    deps.onBeforeOpenModal?.()
+    closeTuneModal()
+    closeMcpModal()
     const copied = opts.preview.candidates.map((c) => ({
       ...c,
       selected: c.selected !== false,
@@ -503,12 +510,21 @@ export function createTuiKnowledgeV2Controller(deps: CreateKnowledgeV2Controller
 
   // --- MCP Modal State ---
   const openMcpModal = (cfg: McpConfigPayload) => {
+    deps.onBeforeOpenModal?.()
+    closeTuneModal()
+    closeDistillModal()
     setMcpConfig(cfg)
     setMcpOpen(true)
   }
 
   const closeMcpModal = () => {
     setMcpOpen(false)
+  }
+
+  const closeAllModals = () => {
+    closeTuneModal()
+    closeDistillModal()
+    closeMcpModal()
   }
 
   const copyMcpTarget = async (target: McpCopyTarget): Promise<string> => {
@@ -538,6 +554,7 @@ export function createTuiKnowledgeV2Controller(deps: CreateKnowledgeV2Controller
   return {
     getV2Client,
     anyModalOpen,
+    closeAllModals,
     tuneOpen,
     tuneState,
     openTuneModal,

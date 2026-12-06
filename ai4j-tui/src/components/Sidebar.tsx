@@ -24,6 +24,9 @@ export interface SidebarProps {
   runningJobsCount?: number
   totalJobsCount?: number
   webSearchSummary?: string | null
+  kbMountedCount?: number
+  kbTotalCount?: number
+  kbRetrievalMode?: string
   customSlot?: JSX.Element
 }
 
@@ -336,6 +339,17 @@ export function Sidebar(props: SidebarProps) {
             <text fg={props.theme.textDim}>Jobs</text>
             <text fg={props.theme.textMuted}>
               {props.runningJobsCount ?? 0} running / {props.totalJobsCount ?? 0}
+            </text>
+          </box>
+        </Show>
+        <Show when={props.kbTotalCount !== undefined || (props.kbMountedCount ?? 0) > 0}>
+          <box flexDirection="row" gap={1}>
+            <text fg={(props.kbMountedCount ?? 0) > 0 ? props.theme.info : props.theme.textDim}>●</text>
+            <text fg={props.theme.textDim}>KB</text>
+            <text fg={props.theme.textMuted}>
+              {(props.kbMountedCount ?? 0) > 0
+                ? `${props.kbMountedCount}/${props.kbTotalCount ?? props.kbMountedCount} mounted · /kb`
+                : `${props.kbTotalCount ?? 0} datasets · /kb · #ds`}
             </text>
           </box>
         </Show>

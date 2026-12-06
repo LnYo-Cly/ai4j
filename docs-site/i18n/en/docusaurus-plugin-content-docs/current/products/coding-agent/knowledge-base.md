@@ -92,11 +92,12 @@ Sources: `KnowledgeDatasetModels.java`, `LinkedFolderScanner.java`, `DocumentPar
 | Method & Path | Description |
 | :--- | :--- |
 | `GET /api/knowledge/presets` | Lists the 4 built-in `RagPipelineProfile` presets (`AUTO_ROUTING`, `TECH_DOC`, `TABULAR_DATA`, `MULTIMODAL_DOC`) |
+| `POST /api/knowledge/paths/inspect` | **Loopback-only**: classifies OS local paths from Desktop Tauri v2 native drag-and-drop, returning `exists`, `isDir`, `isObsidianVault`, `sizeBytes`, `supported`, and `reason` |
 | `GET /api/knowledge/datasets` | Lists dataset views (optional `?scope=PERSONAL\|WORKSPACE\|REMOTE`, including `dirtyCount`, `documentCount`, `totalChars`, `hasWiki`, `wikiRevision`, `wikiPageCount`, `obsidianVault`, `wikiMirrorDir`, `autoCompileWikiOnSync`, `autoMountWorkspace`, `recommendedStrategy`, `starterQuestions`, and `effectiveRetrievalMode`) |
 | `POST /api/knowledge/datasets` | Creates an upload, linked-folder (auto-detecting Obsidian Vaults), inline-note, or remote proxy dataset |
-| `GET \| PATCH \| PUT \| DELETE /api/knowledge/datasets/{id}` | Reads, updates name/profile/sync settings/`autoMountWorkspace`/`wikiMirrorDir`/`autoCompileWikiOnSync` (retrieval fields hot-apply; ingestion changes mark `reindexRequired = true`), or deletes a dataset |
+| `GET \| PATCH \| PUT \| DELETE /api/knowledge/datasets/{id}` | Reads, updates name/profile/sync settings/`autoMountWorkspace`/`wikiMirrorDir`/`autoCompileWikiOnSync` (retrieval fields hot-apply; ingestion changes mark `reindexRequired = true`), or deletes a dataset (cleaning up session mounts and Wiki/Eval/credential artifacts) |
 | `GET /api/knowledge/datasets/{id}/documents` | Lists document summaries in the dataset |
-| `POST /api/knowledge/datasets/{id}/documents/upload` | Uploads plain-text or Base64 binary documents (Markdown, PDF, Word, Excel, PowerPoint, CSV, etc.) |
+| `POST /api/knowledge/datasets/{id}/documents/upload` | Uploads plain-text (`content`), Base64 binary (`contentBase64`), or **loopback-only local file path (`localFilePath`, mutually exclusive with `content`/`contentBase64`, enforcing `<= 20 MiB` cap with HTTP `413` on overflow)** documents (Markdown, PDF, Word, Excel, PowerPoint, CSV, etc.) |
 | `GET \| DELETE /api/knowledge/datasets/{id}/documents/{docId}` | Returns normalized source text and ordered chunks with `startOffset`/`endOffset`, or cascade-deletes the document |
 | `POST /api/knowledge/datasets/{id}/notes`, `PUT /api/knowledge/datasets/{id}/notes/{docId}` | Creates or updates inline Markdown notes |
 | `POST /api/knowledge/datasets/{id}/preview` | Side-effect-free live chunk preview with a candidate `preset` or `profile` |
@@ -167,6 +168,14 @@ Sources: `KnowledgeModelDiscoveryService.java`, `RagModelsConfig.java`
 | `GET /api/knowledge/models/discover` | Scans configured Chat Provider profiles (`CliProviderConfigManager`) and host environment variables for embedding-capable presets, and silently probes local Ollama (`GET http://127.0.0.1:11434/api/tags`, hard timeout `<= 1200ms`) for installed embedding models (e.g., `nomic-embed-text`, `bge-m3`, `qwen3-embedding`). **Zero raw API keys exposed**: returns only `apiKeyConfigured`, `secretMasked`, and `reuseProviderProfile` / `apiKeyRef` |
 | `POST /api/knowledge/models/apply` | Applies a discovered model in 1 click: accepts `reuseProviderProfile` (resolves credentials server-side at runtime without copying plaintext keys into `ragModels`), a local Ollama or explicit embedding model, `clearEmbedding: true` to return to zero-embedding mode, and/or an optional lightweight `wikiCompilerModel`; returns `reindexRequired` and `datasetsRequiringReindex` |
 
+### 3.6 Diagnostics: `ai4j-cli doctor` & `GET /doctor` Knowledge Base Health Checks
+
+Knowledge Base entry points stay consolidated around `ai4j-cli serve`, Desktop GUI, OpenTUI, and `ai4j-cli kb-mcp`, backed by zero-external-leakage local diagnostics in `ai4j-cli doctor` and `GET /doctor` (plus redacted bundle export via `POST /doctor/export`):
+
+- **Local storage & writeability check**: verifies `~/.ai4j/knowledge/` (or `-Dai4j.knowledge.home` override) and `personal/` + `workspaces/<repoHash>/` directory health and write access;
+- **Workspace manifest gate check**: validates `<workspace>/.ai4j/knowledge.json` JSON syntax, workspace-relative path constraints, and zero-plaintext-secret rules, flagging invalid or unsafe manifests as explicit warning/error diagnostics;
+- **Model config & URL hygiene check**: inspects `ragModels` Embedding / Reranker / `wikiCompilerModel` settings and normalized endpoint URLs (preventing `/v1/v1` duplication bugs), silently probes local Ollama availability, and checks optional MinerU parser configuration.
+
 ---
 
 ## 4. Local Read-Only MCP Server, KV-Cache-Safe Protocol & External ACP
@@ -183,7 +192,7 @@ Every exposed tool advertises `readOnlyHint = true`, `destructiveHint = false`, 
 | :--- | :--- | :--- | :--- |
 | `kb_list_datasets` | None | `scope` (`PERSONAL`, `WORKSPACE`, `REMOTE`) | Lists readable dataset metadata, doc/chunk counts, **`totalChars`, `hasWiki`, `wikiRevision`, `obsidianVault`, `recommendedStrategy`**, effective retrieval mode, and session mount status |
 | `kb_search` | `query` | `datasetIds`, `topK` (default `6`, max `30`) | Searches datasets and returns `[S1]`-cited snippets with coordinates; defaults to mounted session datasets when `sessionId` is bound and emits `knowledge.citations` events to Studio |
-| `kb_grep` | `pattern` | `datasetIds`, `caseInsensitive`, `fixedStrings`, `maxMatches` (default `30`, max `100`), `contextLines` (default `1`, max `5`) | Performs exact literal or regex grep over normalized full document text (including parsed PDF/Office/Markdown) in local/workspace datasets, complementing semantic/BM25F `kb_search` |
+| `kb_grep` | `pattern` | `datasetIds`, `documentId`, `caseInsensitive`, `fixedStrings`, `contextLines` (`0`–`5`, default `1`), `outputMode` (`content` \| `files_with_matches` \| `count`, default `content`), `maxResults` (default `30`, max `100`) | Performs exact literal or regex grep over normalized full document text (including parsed PDF/Office/Markdown) in local/workspace datasets, with optional single-document scoping (`documentId`) and three output modes, complementing semantic/BM25F `kb_search` |
 | `kb_get_document` | `datasetId`, `documentId` | `offset` (default `0`), `maxChars` (default `12000`, max `100000`) | Paginated read of normalized document text and chunk index with truncation guidance; returns a read-only hint to use `kb_search` for `REMOTE` datasets |
 | `kb_get_chunk` | `datasetId`, `documentId`, `chunkId` | `neighborRadius` (default `1`, max `5`) | Reads target chunk, `startOffset`/`endOffset` coordinates, `parentChunk`, and adjacent preceding/following neighbor chunks |
 | **`kb_get_index`** (V3) | None | `datasetId` (optional when a single dataset is mounted/local), `maxChars` (default `12000`, max `100000`) | Reads the compact managed Knowledge Wiki `INDEX.md` on demand, plus the small-corpus `DIRECT_CONTEXT` digest when `totalChars <= 30,000`, without mutating System Prompt |
@@ -233,11 +242,14 @@ Environment fallbacks (CLI flags take precedence; when URL is omitted, the bridg
 
 Desktop integrates a dedicated **Knowledge Workbench (`KnowledgeView`)** with Chat and Right DockKit, redesigned in V3 for 1-second zero-friction onboarding:
 
-- **Zero-Friction Drag-and-Drop & Starter Chips (`KnowledgeZeroFrictionWelcome`, `KnowledgeStarterChipsBar`)**:
-  - Drop `.md` / `.pdf` / `.docx` / `.txt` / `.csv` files or a local folder (including Obsidian Vaults, which light up an `Obsidian Vault` badge) onto the empty canvas to auto-create a dataset with a recommended preset and index immediately.
+- **Tauri v2 Native Drag-and-Drop Bridging & Web HTML5 Fallback (`KnowledgeZeroFrictionWelcome`, `KnowledgeComposerDropDialog`, `KnowledgeStarterChipsBar`)**:
+  - **Desktop Tauri v2 shell**: subscribes to native OS `tauri://drag-drop` events to receive true local paths and classifies them via loopback-only `POST /api/knowledge/paths/inspect`: dropped folders create a zero-copy `LINKED_FOLDER` dataset (auto-detecting `.obsidian/` to light up the Obsidian Vault badge and syncing incrementally), while dropped files ingest directly via `POST /api/knowledge/datasets/{id}/documents/upload` using `localFilePath` (enforcing the `<= 20 MiB` cap without WebView Base64 memory bloat).
+  - **Web / browser mode**: cleanly preserves standard HTML5 `DataTransfer` drag-and-drop fallback for `.md` / `.pdf` / `.docx` / `.txt` / `.csv` files.
   - Displays zero-cost **starter question chips** right away with 1-click "Ask in Chat" and "Test Search" actions.
-- **Chat Composer Drop Routing (`KnowledgeComposerDropDialog`)**:
   - Dropping document files onto the Chat Composer opens a lightweight routing dialog: **"This Chat Only"** (ephemeral message attachment) vs. **"Save to Knowledge Base"** (pick an existing dataset or auto-create one and mount it to the active chat for persistent `[S1]` recall).
+- **Unified `#dataset` Session Quick-Mount & `KnowledgeMountPill` in Chat Composer**:
+  - Both Desktop GUI and OpenTUI unify `#dataset` mentions as **session quick-mount** actions: picking `#dataset` immediately persists `PUT /api/knowledge/sessions/{sessionId}/mount` rather than acting as a single-message ephemeral filter.
+  - Desktop's Chat Composer toolbar renders **`KnowledgeMountPill`**, showing mounted dataset count and names, 1-click unmount controls, and a per-session **`TOOL_AUTO` / `PRE_RETRIEVE`** retrieval mode switcher right next to the chat input.
 - **Plain-Language Mode Badge & 1-Click Semantic Upgrade Popover (`KnowledgeHeaderBar`, `KnowledgeSemanticUpgradePopover`, `RagModelsSection`)**:
   - Replaces raw `BM25 / LEXICAL_ONLY` jargon with clear badges (**Local Fast Mode**, **Knowledge Wiki Mode**, **Semantic Enhanced Mode**), alongside the **Obsidian Vault** badge and **Auto-mount Workspace (`autoMountWorkspace`)** switch.
   - Clicking the mode badge opens the upgrade popover with live 1-click Chat Provider reuse (zero plaintext keys exposed) and local Ollama model discovery, plus an immediate shadow-rebuild prompt; `RagModelsSection` in Settings also lets you configure an optional lightweight **Dedicated Wiki Compiler Model (`wikiCompilerModel`)**.
@@ -265,9 +277,12 @@ Sources: `ai4j-tui/src/lib/kbCommands.ts`, `kbV2Commands.ts`, `kbV3Commands.ts`,
 | `/kb status` | Displays mounted datasets, retrieval mode (`TOOL_AUTO` / `PRE_RETRIEVE`), plain-language mode badges, doc/dirty counts, `wiki r<N>`, `Obsidian Vault`, and `auto-mount` tags |
 | `/kb use <dataset>...` | Mounts one or more datasets (matched by ID or name) to the active session |
 | `/kb off [dataset]` | Unmounts a specific dataset, or unmounts all datasets when omitted |
-| `/kb add <path> [--dataset <id>] [--preset <AUTO_ROUTING\|TECH_DOC\|TABULAR_DATA\|MULTIMODAL_DOC>]` | Links and syncs a `WORKSPACE` `LINKED_FOLDER` when given a directory (auto-detecting Obsidian Vaults), or uploads a file into a writable local dataset |
+| `/kb add <path> [--dataset <id>] [--preset <AUTO_ROUTING\|TECH_DOC\|TABULAR_DATA\|MULTIMODAL_DOC>]` | Links and syncs a `WORKSPACE` `LINKED_FOLDER` when given a directory (auto-detecting Obsidian Vaults), or validates `<= 20 MiB` and uploads a file into a writable local dataset |
 | `/kb sync [dataset]` | Incrementally syncs one or all writable linked-folder datasets with an inline SSE progress bar |
-| `/kb search <query> [--dataset <id>] [--top-k <n>]` | Runs traced search across mounted/selected datasets and opens results with `BM25` / `Hybrid/Vec` and latency badges |
+| `/kb reindex [dataset]` | Runs atomic shadow reindexing with an inline SSE progress bar for the specified dataset (or all local datasets flagged `reindexRequired = true` when omitted), closing the semantic upgrade loop |
+| `/kb inspect [dataset]` | Inspects metadata, V3 plain-language badges, pipeline chain, document/chunk/vector counts, and indexed document summaries for the specified (or first mounted) dataset |
+| `/kb delete <dataset>` | Deletes the specified dataset (or removes the local proxy registration for `REMOTE` datasets), automatically unmounting it from the active session and refreshing dataset state |
+| `/kb search <query> [--dataset <id>] [--top-k <n>]` | Runs traced search across mounted/selected datasets and opens results with `BM25` / `Hybrid/Vec`, active search scope, and latency badges |
 | **`/kb wiki [dataset]`** (V3) | Opens the keyboard-first **`KnowledgeWikiModal`** to browse `INDEX.md` and Wiki pages |
 | **`/kb wiki index [dataset]`** (V3) | Fetches and opens the compact `INDEX.md` overview (with `wikiRevision`, strategy, and mirror directory) |
 | **`/kb wiki page <slug> [dataset]`** (V3) | Opens a specific Wiki page by slug/title/alias with `humanEdited` status, citations, and 1-hop neighbors |
@@ -276,19 +291,22 @@ Sources: `ai4j-tui/src/lib/kbCommands.ts`, `kbV2Commands.ts`, `kbV3Commands.ts`,
 | **`/kb models`** (V3) | Opens **`KnowledgeModelsModal`** showing active mode, reusable Chat Providers, and local Ollama probe status |
 | **`/kb models apply <provider-or-model\|clear> [--compiler <model>]`** (V3) | Applies a discovered embedding preset (or `clear` to revert to zero-embedding mode), with optional `--compiler` Wiki compiler override |
 | **`/kb automount <dataset> on\|off`** (V3) | Enables or disables workspace default auto-mount (`autoMountWorkspace`) on a dataset |
-| `/kb tune [dataset] [--deep \| --fast] [--judge] [--generate-qa]` | Opens the keyboard-first **`KnowledgeTuneModal`** (defaults to `FAST_RETRIEVAL`; `--deep` selects `DEEP_PIPELINE`; `--judge` enables LLM Judge; `--generate-qa` synthesizes eval cases if empty) |
+| `/kb tune [dataset] [--deep \| --fast] [--judge] [--generate-qa] [--yes]` | Opens the keyboard-first **`KnowledgeTuneModal`** with last-report & cost-estimate confirmation by default (`--yes` starts immediately; `--deep` selects `DEEP_PIPELINE`; `--judge` enables LLM Judge; `--generate-qa` synthesizes eval cases if empty) |
 | `/kb distill [--last N] [--dataset <id>]` | Previews knowledge distillation over the current session (or last `N` exchanges) and opens **`KnowledgeDistillModal`** (press `w` to toggle `mergeToWiki`) |
-| `/kb mcp [--copy http\|stdio\|claude\|codex\|cursor]` | Opens **`KnowledgeMcpModal`** (7 read-only tools) or copies the target client config straight to the system clipboard |
+| `/kb mcp [--copy claude\|claude-stdio\|codex\|codex-stdio\|cursor\|stdio\|http]` | Opens **`KnowledgeMcpModal`** (7 read-only tools) or copies the target client config straight to the system clipboard |
 | `/kb help` | Prints the `/kb` command cheat line |
 
-### 6.2 Keyboard Controls & `#dataset` Mention Popup
+### 6.2 Keyboard Controls, `#dataset` Mention Popup & Citation Export
 
-- **Composer `#dataset` popup (`KnowledgeMentionPopup`)**: typing `#` opens live dataset completion (strictly ignores `# ` / `## ` Markdown headings so prose never misfires); navigate with `↑` / `↓`, mount with `Tab` / `Enter`, dismiss with `Esc`.
-- **`KnowledgeWikiModal` (V3)**: navigate `INDEX.md` and pages with `↑`/`↓` or `j`/`k`, jump to `INDEX.md` with `i`, request cost estimate & compile confirmation with `c` (`y`/`Enter` to start, `f` to toggle incremental/full, `n`/`Esc` to dismiss; press `Esc` during compilation to cancel server-side), sync Obsidian mirror with `m`, refresh with `r`, close with `Esc`/`q`.
-- **`KnowledgeModelsModal` (V3)**: select a reusable Chat Provider, local Ollama model, or clear-embedding option with `↑`/`↓` or `j`/`k`, apply with `a`/`Enter`, re-scan with `r`, close with `Esc`/`q`.
-- **`KnowledgeTuneModal`**: press `Esc` while running to cancel server-side; once finished, browse ranked variants with `↑`/`↓` or `j`/`k`, press `a` to apply, and confirm shadow reindex with `y`/`Enter` (or `n`/`Esc`).
-- **`KnowledgeDistillModal`**: navigate candidates with `↑`/`↓` or `j`/`k`, toggle selection with `Space` (with `NEW` / `DUPLICATE` / `CONFLICT (OFFICIAL_DOC)` badges), toggle `mergeToWiki` with `w`, edit title/answer inline with `e` (`Tab` switches field), and commit with `Enter`.
-- **`KnowledgeMcpModal`**: switch targets (`Claude Code` / `Codex` / `Cursor` / `HTTP JSON` / `Stdio JSON`) using `1`–`5` or `←`/`→`/`Tab` (displaying all 7 read-only tools), press `c` or `Enter` to copy, and `Esc`/`q` to close.
+- **Composer `#dataset` popup (`KnowledgeMentionPopup`)**: shares the unified **session quick-mount** semantics with Desktop; typing `#` matches strictly against dataset `id` and `name` (never `scope`), ignores `# ` / `## ` Markdown headings, suppresses blocking "no match" popups on noise like `#TODO` or `#123` so `Esc` and `↑`/`↓` prompt history are never hijacked, and inserts `#dataset` cleanly at mid-text cursor positions via `Tab` / `Enter`.
+- **Strict 6-Modal Mutual Exclusion & Async Sequence Guards**: opening any of the 6 Knowledge modals (`KnowledgeModal`, `KnowledgeWikiModal`, `KnowledgeModelsModal`, `KnowledgeTuneModal`, `KnowledgeDistillModal`, `KnowledgeMcpModal`) automatically closes all others so modals never stack or fight for key events, with monotonic sequence guards preventing stale async responses from overwriting newer state. Discoverability hints are wired into `Ctrl+P` Command Palette, `Ctrl+/` Shortcuts, `Sidebar`, and `ai4j --help`.
+- **`KnowledgeModal`**: displays V3 plain-language badges and `reindexRequired` indicators; press `Space` to toggle mount, `r` to sync linked folders (guarding read-only and non-`LINKED_FOLDER` datasets with clear feedback), `Shift+R` to trigger shadow reindex, `m` to switch `TOOL_AUTO`/`PRE_RETRIEVE`, and `/` for inline search (showing active scope with `Ctrl+S` or `s` in results to toggle between selected dataset and all mounted datasets).
+- **`KnowledgeWikiModal` (V3)**: navigate `INDEX.md` and pages with `↑`/`↓` or `j`/`k`, scroll long bodies with `PageUp`/`PageDown`/`Ctrl+U`/`Ctrl+D`, follow `[[wikilinks]]` via `1`–`9`/`l`/`Enter`, jump to `INDEX.md` with `i`, request cost estimate & compile confirmation with `c` (`y`/`Enter` to start, `f` to toggle incremental/full, `n`/`Esc` to dismiss; press `Esc` during compilation to cancel server-side), sync Obsidian mirror with `m`, refresh with `r`, close with `Esc`/`q`.
+- **`KnowledgeModelsModal` (V3)**: select a reusable Chat Provider, local Ollama model, or clear-embedding option with `↑`/`↓` or `j`/`k`, apply with `a`/`Enter`, immediately trigger pending shadow rebuilds with `R`/`y` when `Reindex Required` appears, re-scan with `r`, close with `Esc`/`q`.
+- **`KnowledgeTuneModal`**: guards `d`/`r`/`g` during `loading`; press `y`/`Enter` in `ready` to start and `Esc` while running to cancel server-side; once finished, browse ranked variants with `↑`/`↓` or `j`/`k`, press `a` or `Enter` to apply (with consistent `applying` footer state), and confirm shadow reindex with `y`/`Enter` (or `n`/`Esc`).
+- **`KnowledgeDistillModal`**: navigate candidates with `↑`/`↓` or `j`/`k`, toggle selection with `Space` (with `NEW` / `DUPLICATE` / `CONFLICT (OFFICIAL_DOC)` badges), toggle `mergeToWiki` with `w`, edit inline with `e` (`Enter` on title moves focus to the multiline `<textarea>` answer editor; `Enter` inserts newlines, `Tab` switches fields, `Ctrl+S` saves draft, `Esc` cancels edit), and commit with `Enter`.
+- **`KnowledgeMcpModal`**: resets transient copy/selection state on reopen; switch across 6 deduplicated targets (`Claude HTTP` / `Codex HTTP` / `Claude Stdio` / `Codex Stdio` / `Cursor HTTP` / `Stdio JSON`) using `1`–`6` or `←`/`→`/`Tab`/`Shift+Tab` (displaying all 7 read-only tools), press `c` or `Enter` to copy, and `Esc`/`q` to close.
+- **Message Stream `[S1]` Citation Expansion & `/export`**: displays up to 6 citations compactly with `"+N more"` overflow; press **`Ctrl+O`** to expand all citations along with `sourcePath` and `snippet` details; `/export` preserves every turn's full citation list in exported Markdown.
 
 ---
 
