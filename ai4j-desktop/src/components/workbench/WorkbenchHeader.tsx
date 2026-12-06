@@ -149,7 +149,7 @@ export function WorkbenchHeader({
       : navPage === "plugins"
         ? t("plugins.title")
         : navPage === "knowledge"
-          ? t("sidebar.knowledgeBase")
+          ? t("knowledge.pageTitle")
           : isEmptyLanding
             ? "AI4J Studio"
             : (sessionTitle && sessionTitle.trim()) ||
@@ -202,7 +202,7 @@ export function WorkbenchHeader({
             </h1>
           </div>
         ) : (
-          (!isEmptyLanding || isMobileViewport) && (
+          (navPage !== "workbench" || !isEmptyLanding || isMobileViewport) && (
             <h1 className="min-w-0 shrink truncate text-[14px] font-semibold tracking-tight text-[var(--ai4j-text-primary)]">
               {headingText}
             </h1>

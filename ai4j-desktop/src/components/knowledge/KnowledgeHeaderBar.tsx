@@ -1,4 +1,4 @@
-import { Activity, BookOpen, Check, Database, Lock, Pin, Plug, RefreshCw, Sliders, Sparkles } from "lucide-react"
+import { Activity, BookOpen, Check, Database, Lock, Pin, Plug, RefreshCw, Sliders, Sparkles, Square } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import type { KnowledgeV3ApiClient } from "@/api/knowledgeV3Client"
 import { KnowledgeSemanticUpgradePopover } from "@/components/knowledge/KnowledgeSemanticUpgradePopover"
@@ -16,10 +16,12 @@ export function KnowledgeHeaderBar({
   rightDrawer,
   syncingDatasetId,
   syncProgress,
+  syncingByDataset,
   kbV3Client,
   onToggleMount,
   onToggleAutoMountWorkspace,
   onRequestReindex,
+  onCancelSync,
   onRefreshDatasets,
   onRefreshSettings,
   onOpenRagModelsSettings,
@@ -32,10 +34,12 @@ export function KnowledgeHeaderBar({
   rightDrawer: RightDrawerMode
   syncingDatasetId: string | null
   syncProgress: KnowledgeProgressEvent | null
+  syncingByDataset?: Record<string, KnowledgeProgressEvent | null>
   kbV3Client?: KnowledgeV3ApiClient
   onToggleMount: (datasetId: string) => void
   onToggleAutoMountWorkspace?: (dataset: DatasetView) => void
   onRequestReindex: (dataset: DatasetView) => void
+  onCancelSync?: (datasetId: string) => void
   onRefreshDatasets?: () => Promise<void>
   onRefreshSettings?: () => Promise<void>
   onOpenRagModelsSettings?: () => void
@@ -45,6 +49,16 @@ export function KnowledgeHeaderBar({
 }) {
   const { t } = useTranslation()
   const canAutoTune = canAutoTuneDataset(activeDataset)
+  const activeSyncId =
+    activeDataset && syncingByDataset && activeDataset.id in syncingByDataset
+      ? activeDataset.id
+      : syncingByDataset
+        ? Object.keys(syncingByDataset)[0] ?? null
+        : syncingDatasetId
+  const activeSyncProgress =
+    activeSyncId && syncingByDataset && activeSyncId in syncingByDataset
+      ? syncingByDataset[activeSyncId]
+      : syncProgress
 
   return (
     <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-4 py-2">
@@ -94,14 +108,32 @@ export function KnowledgeHeaderBar({
       </div>
 
       <div className="flex flex-wrap items-center gap-1.5">
-        {syncingDatasetId && syncProgress && (
-          <span className="mr-2 font-mono text-[11px] text-[var(--ai4j-accent)]">
-            {t("knowledge.modals.syncProgress", {
-              current: syncProgress.current,
-              total: syncProgress.total,
-              stage: syncProgress.stage,
-            })}
-          </span>
+        {activeSyncId && (
+          <div className="mr-1 inline-flex items-center gap-1.5 rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2.5 py-0.5 text-[11px] text-[var(--ai4j-accent)]">
+            <RefreshCw className="h-3 w-3 animate-spin" />
+            <span className="font-mono">
+              {activeSyncProgress
+                ? t("knowledge.modals.syncProgress", {
+                    current: activeSyncProgress.current,
+                    total: activeSyncProgress.total,
+                    stage: activeSyncProgress.stage,
+                  })
+                : t("knowledge.modes.syncing")}
+            </span>
+            {onCancelSync && (
+              <button
+                type="button"
+                data-testid="kb-cancel-sync-btn"
+                onClick={() => onCancelSync(activeSyncId)}
+                title={t("knowledge.actions.cancelSync")}
+                aria-label={t("knowledge.actions.cancelSync")}
+                className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[10px] font-medium text-[var(--ai4j-danger)] hover:bg-[var(--ai4j-danger-soft)] cursor-pointer"
+              >
+                <Square className="h-2.5 w-2.5" />
+                <span>{t("knowledge.actions.cancelSync")}</span>
+              </button>
+            )}
+          </div>
         )}
         {activeDataset && onToggleAutoMountWorkspace && activeDataset.scope !== "REMOTE" && (
           <label

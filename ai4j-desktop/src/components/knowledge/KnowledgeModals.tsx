@@ -1,10 +1,12 @@
 import { FolderOpen, Loader2, Plus, StickyNote } from "lucide-react"
 import { useEffect, useState } from "react"
 import { useTranslation } from "react-i18next"
+import { KnowledgeRemoteFolderBrowser } from "@/components/knowledge/KnowledgeRemoteFolderBrowser"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -14,6 +16,7 @@ import { Switch } from "@/components/ui/switch"
 import { useImeGuard } from "@/hooks/useImeGuard"
 import { canUseNativeFolderPicker, inferFolderDisplayName, pickNativeFolder } from "@/lib/nativeDialog"
 import { cn } from "@/lib/utils"
+import type { FsBrowseResult } from "@/types"
 import type { CreateDatasetInput, DatasetScope, RagPresetId } from "@/types/knowledge"
 
 export {
@@ -87,6 +90,7 @@ export function CreateDatasetModal({
             <Plus className="h-4 w-4 text-[var(--ai4j-accent)]" />
             <span>{t("knowledge.modals.createTitle")}</span>
           </DialogTitle>
+          <DialogDescription>{t("knowledge.modals.createDesc")}</DialogDescription>
         </DialogHeader>
 
         <div className="mt-3 space-y-3.5">
@@ -216,11 +220,13 @@ export function LinkFolderModal({
   open,
   onOpenChange,
   isLocalTarget,
+  browseDirectory,
   onSubmit,
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   isLocalTarget: boolean
+  browseDirectory?: (path?: string) => Promise<FsBrowseResult>
   onSubmit: (input: CreateDatasetInput) => Promise<void>
 }) {
   const { t } = useTranslation()
@@ -232,7 +238,9 @@ export function LinkFolderModal({
   const [autoMountWorkspace, setAutoMountWorkspace] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
+  const [browserOpen, setBrowserOpen] = useState(false)
   const canPickNative = canUseNativeFolderPicker({ isLocalTarget })
+  const canBrowseDaemon = Boolean(browseDirectory)
 
   useEffect(() => {
     if (open) {
@@ -242,18 +250,25 @@ export function LinkFolderModal({
       setAutoSync(false)
       setAutoMountWorkspace(false)
       setErrorMsg(null)
+      setBrowserOpen(false)
     }
   }, [open])
 
   const handleBrowse = async () => {
-    try {
-      const picked = await pickNativeFolder({ title: t("knowledge.modals.linkFolderTitle") })
-      if (picked) {
-        setFolderPath(picked)
-        if (!name.trim()) setName(inferFolderDisplayName(picked))
+    if (canPickNative) {
+      try {
+        const picked = await pickNativeFolder({ title: t("knowledge.modals.linkFolderTitle") })
+        if (picked) {
+          setFolderPath(picked)
+          if (!name.trim()) setName(inferFolderDisplayName(picked))
+          return
+        }
+      } catch {
+        // fallback to daemon directory browser if available
       }
-    } catch {
-      // fallback to manual input
+    }
+    if (canBrowseDaemon) {
+      setBrowserOpen((v) => !v)
     }
   }
 
@@ -289,6 +304,7 @@ export function LinkFolderModal({
             <FolderOpen className="h-4 w-4 text-[var(--ai4j-accent)]" />
             <span>{t("knowledge.modals.linkFolderTitle")}</span>
           </DialogTitle>
+          <DialogDescription>{t("knowledge.modals.linkFolderDesc")}</DialogDescription>
         </DialogHeader>
 
         <div className="mt-3 space-y-3.5">
@@ -305,12 +321,30 @@ export function LinkFolderModal({
                 placeholder={t("knowledge.modals.folderPathPlaceholder")}
                 className="font-mono text-[12px]"
               />
-              {canPickNative && (
-                <Button variant="secondary" size="sm" onClick={() => void handleBrowse()}>
+              {(canPickNative || canBrowseDaemon) && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  data-testid="kb-link-folder-browse-btn"
+                  onClick={() => void handleBrowse()}
+                >
                   {t("knowledge.actions.chooseFolder")}
                 </Button>
               )}
             </div>
+            {browserOpen && browseDirectory && (
+              <div className="mt-2">
+                <KnowledgeRemoteFolderBrowser
+                  initialPath={folderPath}
+                  browseDirectory={browseDirectory}
+                  onSelectPath={(picked) => {
+                    setFolderPath(picked)
+                    if (!name.trim()) setName(inferFolderDisplayName(picked))
+                  }}
+                  onClose={() => setBrowserOpen(false)}
+                />
+              </div>
+            )}
           </div>
 
           <div>
@@ -439,6 +473,7 @@ export function CreateNoteModal({
             <StickyNote className="h-4 w-4 text-[var(--ai4j-accent)]" />
             <span>{t("knowledge.modals.newNoteTitle")}</span>
           </DialogTitle>
+          <DialogDescription>{t("knowledge.modals.newNoteDesc")}</DialogDescription>
         </DialogHeader>
 
         <div className="mt-3 space-y-3">

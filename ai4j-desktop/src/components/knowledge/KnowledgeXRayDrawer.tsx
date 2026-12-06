@@ -1,5 +1,6 @@
 import {
   Activity,
+  AlertTriangle,
   ArrowRight,
   FileText,
   Loader2,
@@ -86,6 +87,14 @@ export function KnowledgeXRayDrawer({
         : "var(--ai4j-success)"
 
   const trace = result?.trace
+  const datasetErrorEntries = Object.entries(result?.datasetErrors || {}).filter(
+    ([, msg]) => Boolean(msg && String(msg).trim()),
+  )
+  const traceWarnings = (trace?.warnings || []).filter((w) => Boolean(w && w.trim()))
+  const candidateEntities =
+    result?.candidateEntities && result.candidateEntities.length > 0
+      ? result.candidateEntities
+      : trace?.detectedEntities || []
 
   return (
     <aside
@@ -226,8 +235,66 @@ export function KnowledgeXRayDrawer({
 
               {trace?.queryPlan?.rewrittenQuery && trace.queryPlan.rewrittenQuery !== result.query && (
                 <div className="rounded-lg bg-[var(--ai4j-surface-1)] px-2.5 py-1.5 text-[11px] text-[var(--ai4j-text-muted)]">
-                  <span className="font-medium text-[var(--ai4j-text-secondary)]">Rewrite: </span>
+                  <span className="font-medium text-[var(--ai4j-text-secondary)]">
+                    {t("knowledge.xray.rewriteLabel")}{" "}
+                  </span>
                   <span>{trace.queryPlan.rewrittenQuery}</span>
+                </div>
+              )}
+
+              {candidateEntities.length > 0 && (
+                <div
+                  data-testid="xray-candidate-entities"
+                  className="flex flex-wrap items-center gap-1.5 rounded-lg bg-[var(--ai4j-surface-1)] px-2.5 py-1.5 text-[11px]"
+                >
+                  <span className="font-medium text-[var(--ai4j-text-secondary)]">
+                    {t("knowledge.xray.candidateEntitiesLabel")}
+                  </span>
+                  {candidateEntities.map((entity) => (
+                    <span
+                      key={entity}
+                      className="rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2 py-0.5 font-mono text-[10px] text-[var(--ai4j-accent)]"
+                    >
+                      {entity}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {traceWarnings.length > 0 && (
+                <div
+                  data-testid="xray-trace-warnings"
+                  className="rounded-lg border border-[var(--ai4j-warning)] bg-[var(--ai4j-surface-1)] px-2.5 py-2 text-[11px] text-[var(--ai4j-warning)] space-y-1"
+                >
+                  <div className="flex items-center gap-1.5 font-semibold">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                    <span>{t("knowledge.xray.warningsHeading")}</span>
+                  </div>
+                  <ul className="space-y-0.5 pl-5 list-disc text-[var(--ai4j-text-secondary)]">
+                    {traceWarnings.map((w, idx) => (
+                      <li key={idx}>{w}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {datasetErrorEntries.length > 0 && (
+                <div
+                  role="alert"
+                  data-testid="xray-dataset-errors"
+                  className="rounded-lg border border-[var(--ai4j-danger)] bg-[var(--ai4j-danger-soft)] px-2.5 py-2 text-[11px] text-[var(--ai4j-danger)] space-y-1"
+                >
+                  <div className="flex items-center gap-1.5 font-semibold">
+                    <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+                    <span>{t("knowledge.xray.datasetErrorsHeading")}</span>
+                  </div>
+                  <ul className="space-y-0.5 pl-4 list-disc">
+                    {datasetErrorEntries.map(([dsId, msg]) => (
+                      <li key={dsId}>
+                        <span className="font-mono font-semibold">{dsId}</span>: {msg}
+                      </li>
+                    ))}
+                  </ul>
                 </div>
               )}
             </div>
@@ -268,11 +335,13 @@ export function KnowledgeXRayDrawer({
                         </span>
                       </div>
 
-                      {(hit.sectionTitle || hit.pageNumber != null || hit.retrieverSource) && (
+                      {(hit.datasetName || hit.datasetId || hit.sectionTitle || hit.pageNumber != null || hit.retrieverSource) && (
                         <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10.5px] text-[var(--ai4j-text-muted)]">
-                          {hit.datasetName && <span>{hit.datasetName}</span>}
+                          <span data-testid="xray-hit-dataset-name">{hit.datasetName || hit.datasetId}</span>
                           {hit.sectionTitle && <span>· {hit.sectionTitle}</span>}
-                          {hit.pageNumber != null && <span>· p.{hit.pageNumber}</span>}
+                          {hit.pageNumber != null && (
+                            <span>· {t("knowledge.chat.citationPage", { page: hit.pageNumber })}</span>
+                          )}
                           {hit.retrieverSource && (
                             <span className="rounded bg-[var(--ai4j-surface-2)] px-1.5 py-0 font-mono text-[10px]">
                               {hit.retrieverSource}

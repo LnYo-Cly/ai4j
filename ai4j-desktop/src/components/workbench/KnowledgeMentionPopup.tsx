@@ -1,4 +1,5 @@
 import { Database, Globe, Lock } from "lucide-react"
+import { useEffect, useRef } from "react"
 import { useTranslation } from "react-i18next"
 import { cn } from "@/lib/utils"
 import type { DatasetView } from "@/types/knowledge"
@@ -12,6 +13,16 @@ export interface KnowledgeMentionPopupProps {
   onPick: (dataset: DatasetView) => void
 }
 
+function resolveMentionModeBadge(
+  mode: string | null | undefined,
+  t: (key: string) => string,
+): string {
+  const normalized = (mode || "").toUpperCase()
+  if (normalized === "HYBRID") return t("knowledge.modes.hybrid")
+  if (normalized === "DENSE_ONLY") return t("knowledge.modes.dense")
+  return t("knowledge.modes.bm25")
+}
+
 export function KnowledgeMentionPopup({
   query,
   datasets,
@@ -21,6 +32,15 @@ export function KnowledgeMentionPopup({
   onPick,
 }: KnowledgeMentionPopupProps) {
   const { t } = useTranslation()
+  const itemRefs = useRef<Array<HTMLButtonElement | null>>([])
+
+  useEffect(() => {
+    const activeEl = itemRefs.current[activeIndex]
+    if (activeEl && typeof activeEl.scrollIntoView === "function") {
+      activeEl.scrollIntoView({ block: "nearest" })
+    }
+  }, [activeIndex, datasets.length])
+
   if (datasets.length === 0) return null
 
   const mountedSet = new Set(mountedDatasetIds)
@@ -40,14 +60,25 @@ export function KnowledgeMentionPopup({
         </span>
       </div>
 
-      <div className="max-h-56 overflow-y-auto p-1.5">
+      <div
+        role="listbox"
+        aria-label={t("knowledge.chat.hashPopupTitle")}
+        className="max-h-56 overflow-y-auto p-1.5"
+      >
         {datasets.map((ds, idx) => {
           const active = idx === activeIndex
           const mounted = mountedSet.has(ds.id)
+          const modeLabel = resolveMentionModeBadge(ds.effectiveRetrievalMode, t)
           return (
             <button
               key={ds.id}
+              ref={(el) => {
+                itemRefs.current[idx] = el
+              }}
+              id={`kb-mention-option-${ds.id}`}
               type="button"
+              role="option"
+              aria-selected={active}
               onMouseEnter={() => onHoverIndex(idx)}
               onMouseDown={(e) => {
                 e.preventDefault()
@@ -83,8 +114,11 @@ export function KnowledgeMentionPopup({
                   </div>
                 )}
               </div>
-              <span className="shrink-0 font-mono text-[10.5px] text-[var(--ai4j-text-dim)]">
-                {ds.effectiveRetrievalMode === "HYBRID" ? "Hybrid" : "BM25"}
+              <span
+                data-testid={`kb-mention-mode-${ds.id}`}
+                className="shrink-0 font-mono text-[10.5px] text-[var(--ai4j-text-dim)]"
+              >
+                {modeLabel}
               </span>
             </button>
           )

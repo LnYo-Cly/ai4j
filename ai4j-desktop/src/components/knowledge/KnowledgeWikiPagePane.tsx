@@ -28,6 +28,7 @@ export interface KnowledgeWikiPagePaneProps {
   onCancelEdit: () => void
   onSavePage: () => void
   onNavigateSlug: (slug: string) => void
+  onBackToIndex?: () => void
   onJumpToSourceDoc?: (target: WikiSourceJumpTarget) => void
 }
 
@@ -50,6 +51,7 @@ export function KnowledgeWikiPagePane({
   onCancelEdit,
   onSavePage,
   onNavigateSlug,
+  onBackToIndex,
   onJumpToSourceDoc,
 }: KnowledgeWikiPagePaneProps) {
   const { t } = useTranslation()
@@ -179,6 +181,21 @@ export function KnowledgeWikiPagePane({
                 </div>
               )}
             </>
+          )}
+        </div>
+      ) : selectedSlug && !scopedPage ? (
+        <div className="py-10 text-center space-y-2.5" data-testid="kb-wiki-page-not-found">
+          <BookOpen className="mx-auto h-8 w-8 text-[var(--ai4j-text-dim)]" />
+          <h4 className="text-[14px] font-semibold text-[var(--ai4j-text-primary)]">
+            {t("knowledgeV3.wiki.pageNotFoundTitle")}
+          </h4>
+          <p className="mx-auto max-w-md text-[12px] leading-relaxed text-[var(--ai4j-text-muted)]">
+            {t("knowledgeV3.wiki.pageNotFoundDesc", { slug: selectedSlug })}
+          </p>
+          {onBackToIndex && (
+            <Button variant="secondary" size="sm" onClick={onBackToIndex}>
+              {t("knowledgeV3.wiki.backToIndexBtn")}
+            </Button>
           )}
         </div>
       ) : scopedIndex?.indexMarkdown ? (

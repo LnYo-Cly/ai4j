@@ -183,19 +183,29 @@ export function useComposerKnowledgeDrop({
         dsId = created.id
         dsName = created.name
       }
-      for (const file of dropped) {
-        const base64 = await fileToBase64(file)
-        await stateRef.current.kbClient.uploadDocument(dsId, {
-          fileName: file.name,
-          title: file.name,
-          contentBase64: base64,
-          mimeType: file.type || undefined,
-        })
+      let uploadedCount = 0
+      try {
+        for (const file of dropped) {
+          const base64 = await fileToBase64(file)
+          await stateRef.current.kbClient.uploadDocument(dsId, {
+            fileName: file.name,
+            title: file.name,
+            contentBase64: base64,
+            mimeType: file.type || undefined,
+          })
+          uploadedCount += 1
+        }
+      } catch (err) {
+        if (uploadedCount > 0 || !targetDatasetId) {
+          await stateRef.current.refreshDatasets().catch(() => {})
+          await stateRef.current.ensureDatasetMounted(dsId).catch(() => {})
+        }
+        throw err
       }
       await stateRef.current.refreshDatasets()
       await stateRef.current.ensureDatasetMounted(dsId)
       stateRef.current.onToast(
-        t("knowledgeV3.composerDrop.savedToast", { name: dsName, count: dropped.length }),
+        t("knowledgeV3.composerDrop.savedToast", { name: dsName, count: uploadedCount }),
       )
     },
     [t],
@@ -219,17 +229,27 @@ export function useComposerKnowledgeDrop({
         dsId = created.id
         dsName = created.name
       }
-      for (const item of items) {
-        await stateRef.current.kbClient.uploadDocument(dsId, {
-          fileName: item.name,
-          title: item.name,
-          localFilePath: item.path,
-        })
+      let uploadedCount = 0
+      try {
+        for (const item of items) {
+          await stateRef.current.kbClient.uploadDocument(dsId, {
+            fileName: item.name,
+            title: item.name,
+            localFilePath: item.path,
+          })
+          uploadedCount += 1
+        }
+      } catch (err) {
+        if (uploadedCount > 0 || !targetDatasetId) {
+          await stateRef.current.refreshDatasets().catch(() => {})
+          await stateRef.current.ensureDatasetMounted(dsId).catch(() => {})
+        }
+        throw err
       }
       await stateRef.current.refreshDatasets()
       await stateRef.current.ensureDatasetMounted(dsId)
       stateRef.current.onToast(
-        t("knowledgeV3.composerDrop.savedToast", { name: dsName, count: items.length }),
+        t("knowledgeV3.composerDrop.savedToast", { name: dsName, count: uploadedCount }),
       )
     },
     [t],

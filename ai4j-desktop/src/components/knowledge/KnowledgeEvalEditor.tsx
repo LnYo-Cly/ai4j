@@ -21,6 +21,7 @@ export interface KnowledgeEvalEditorProps {
   evalDataset: EvalDatasetRecord | null
   loading: boolean
   disabled?: boolean
+  onDirtyChange?: (dirty: boolean) => void
   onSave: (req: EvalDatasetSaveRequest) => Promise<void>
   onGenerate: (req: GenerateEvalRequest) => Promise<void>
 }
@@ -30,6 +31,7 @@ export function KnowledgeEvalEditor({
   evalDataset,
   loading,
   disabled = false,
+  onDirtyChange,
   onSave,
   onGenerate,
 }: KnowledgeEvalEditorProps) {
@@ -49,6 +51,11 @@ export function KnowledgeEvalEditor({
     setDirty(false)
     setErrorMsg(null)
   }, [datasetId, evalDataset])
+
+  useEffect(() => {
+    onDirtyChange?.(dirty)
+    return () => onDirtyChange?.(false)
+  }, [dirty, onDirtyChange])
 
   const updateRow = (localKey: string, patch: Partial<EvalDraftCaseRow>) => {
     setRows((prev) => prev.map((r) => (r.localKey === localKey ? { ...r, ...patch } : r)))

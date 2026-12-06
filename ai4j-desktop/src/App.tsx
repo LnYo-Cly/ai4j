@@ -4813,6 +4813,10 @@ export default function App() {
                 ragModelsSection={
                   <RagModelsSection
                     value={ragModelsSettings}
+                    kbV3Client={knowledge.kbV3Client}
+                    onRefreshDatasets={knowledge.refreshDatasets}
+                    onRefreshSettings={handleRefreshSettings}
+                    onToast={showToast}
                     onSave={async (next) => {
                       try {
                         await handleUpdateSettingsSection("ragModels", next as unknown as Record<string, unknown>)
@@ -5333,6 +5337,7 @@ export default function App() {
             client={client}
             kbClient={knowledge.kbClient}
             knowledgeCitationTarget={knowledge.activeCitationTarget}
+            onSelectKnowledgeCitation={knowledge.setActiveCitationTarget}
             onOpenInKnowledge={(datasetId, documentId, focus) => {
               setKnowledgeFocus({
                 datasetId,

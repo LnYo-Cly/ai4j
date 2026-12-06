@@ -1,37 +1,49 @@
 import { Check, Database, Info, Save, Sparkles, X } from "lucide-react"
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
+import type { KnowledgeV3ApiClient } from "@/api/knowledgeV3Client"
+import { executeSemanticUpgradeApply } from "@/components/knowledge/KnowledgeSemanticUpgradePopover"
+import { RagModelsDiscoveryBar } from "@/components/settings/RagModelsDiscoveryBar"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { useImeGuard } from "@/hooks/useImeGuard"
 import { resolveEmbeddingReuseProfile } from "@/lib/knowledgeV3Utils"
+import {
+  BASE_EMBEDDING_PROVIDERS,
+  BASE_RERANKER_PROVIDERS,
+  mergeRagProviderOptions,
+  resolveSelectedProviderValue,
+} from "@/lib/ragProviders"
 import { cn } from "@/lib/utils"
 import type { RagModelsSettings } from "@/types/knowledge"
-
-const EMBEDDING_PROVIDERS = [
-  { id: "openai", label: "OpenAI / Compatible" },
-  { id: "ollama", label: "Ollama (Local)" },
-  { id: "siliconflow", label: "SiliconFlow" },
-  { id: "dashscope", label: "DashScope / Qwen" },
-  { id: "jina", label: "Jina AI" },
-  { id: "zhipu", label: "Zhipu AI" },
-] as const
-
-const RERANKER_PROVIDERS = [
-  { id: "jina", label: "Jina AI" },
-  { id: "siliconflow", label: "SiliconFlow" },
-  { id: "dashscope", label: "DashScope / Qwen" },
-  { id: "ollama", label: "Ollama (Local)" },
-  { id: "openai", label: "Custom Standard" },
-] as const
+import type {
+  ApplyDiscoveredModelRequest,
+  DiscoveredProviderOption,
+  ModelDiscoveryResponse,
+} from "@/types/knowledgeV3"
 
 export interface RagModelsSectionProps {
   value: RagModelsSettings
   onSave: (next: RagModelsSettings) => Promise<void>
+  kbV3Client?: KnowledgeV3ApiClient
+  initialDiscovery?: ModelDiscoveryResponse | null
+  discoveredProviders?: DiscoveredProviderOption[]
+  onRefreshDatasets?: () => Promise<void>
+  onRefreshSettings?: () => Promise<void>
+  onToast?: (msg: string) => void
 }
 
-export function RagModelsSection({ value, onSave }: RagModelsSectionProps) {
+export function RagModelsSection({
+  value,
+  onSave,
+  kbV3Client,
+  initialDiscovery = null,
+  discoveredProviders,
+  onRefreshDatasets,
+  onRefreshSettings,
+  onToast,
+}: RagModelsSectionProps) {
   const { t } = useTranslation()
   const ime = useImeGuard()
   const [embProvider, setEmbProvider] = useState(value.embedding.provider || "openai")
@@ -54,6 +66,9 @@ export function RagModelsSection({ value, onSave }: RagModelsSectionProps) {
   const [rrApiKey, setRrApiKey] = useState(value.reranker.apiKey)
   const [wikiCompilerModel, setWikiCompilerModel] = useState(value.wikiCompilerModel || "")
 
+  const [discovery, setDiscovery] = useState<ModelDiscoveryResponse | null>(initialDiscovery)
+  const [discovering, setDiscovering] = useState(false)
+  const [applyingId, setApplyingId] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [savedFlash, setSavedFlash] = useState(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
@@ -76,17 +91,134 @@ export function RagModelsSection({ value, onSave }: RagModelsSectionProps) {
     setErrorMsg(null)
   }, [value])
 
+  useEffect(() => {
+    if (initialDiscovery) setDiscovery(initialDiscovery)
+  }, [initialDiscovery])
+
+  const loadDiscovery = useCallback(async () => {
+    if (!kbV3Client) return
+    setDiscovering(true)
+    setErrorMsg(null)
+    try {
+      const res = await kbV3Client.discoverModels()
+      setDiscovery(res)
+    } catch (err) {
+      setErrorMsg(
+        t("knowledgeV3.upgrade.discoverFailed", {
+          message: err instanceof Error ? err.message : String(err),
+        }),
+      )
+    } finally {
+      setDiscovering(false)
+    }
+  }, [kbV3Client, t])
+
+  useEffect(() => {
+    if (kbV3Client && !initialDiscovery) {
+      void loadDiscovery()
+    }
+  }, [kbV3Client, initialDiscovery, loadDiscovery])
+
+  const allDiscoveredProviders = useMemo<DiscoveredProviderOption[]>(() => {
+    const out: DiscoveredProviderOption[] = []
+    const seen = new Set<string>()
+    for (const item of [...(discoveredProviders || []), ...(discovery?.reusableProviders || [])]) {
+      const key = `${item.id}:${item.provider}`.toLowerCase()
+      if (seen.has(key)) continue
+      seen.add(key)
+      out.push(item)
+    }
+    return out
+  }, [discoveredProviders, discovery?.reusableProviders])
+
+  const embeddingProviderOptions = useMemo(
+    () =>
+      mergeRagProviderOptions({
+        baseOptions: BASE_EMBEDDING_PROVIDERS,
+        currentProvider: embProvider,
+        discoveredProviders: allDiscoveredProviders,
+      }),
+    [embProvider, allDiscoveredProviders],
+  )
+
+  const rerankerProviderOptions = useMemo(
+    () =>
+      mergeRagProviderOptions({
+        baseOptions: BASE_RERANKER_PROVIDERS,
+        currentProvider: rrProvider,
+        discoveredProviders: allDiscoveredProviders,
+      }),
+    [rrProvider, allDiscoveredProviders],
+  )
+
+  const selectedEmbProvider = resolveSelectedProviderValue(
+    embProvider,
+    embeddingProviderOptions,
+    "openai",
+  )
+  const selectedRrProvider = resolveSelectedProviderValue(
+    rrProvider,
+    rerankerProviderOptions,
+    "jina",
+  )
+
   const embeddingConfigured = embModel.trim().length > 0
   const effectiveReuseProfile = resolveEmbeddingReuseProfile({
     initialProvider: value.embedding.provider || "openai",
     initialBaseUrl: value.embedding.baseUrl || "",
     currentReuseProfile: embReuseProfile,
-    provider: embProvider,
+    provider: selectedEmbProvider,
     model: embModel,
     baseUrl: embBaseUrl,
     apiKeyRef: embApiKeyRef,
     apiKey: embApiKey,
   })
+
+  const applyDiscoveredToForm = (req: ApplyDiscoveredModelRequest) => {
+    if (req.provider) setEmbProvider(req.provider)
+    if (req.model) setEmbModel(req.model)
+    if (req.baseUrl !== undefined) setEmbBaseUrl(req.baseUrl || "")
+    if (req.dimensions) setEmbDimensions(String(req.dimensions))
+    if (req.apiKeyRef) setEmbApiKeyRef(req.apiKeyRef)
+    setEmbApiKey("")
+    setEmbReuseProfile(req.reuseProviderProfile || "")
+  }
+
+  const handleApplyDiscovered = async (id: string, req: ApplyDiscoveredModelRequest) => {
+    if (applyingId) return
+    if (!kbV3Client) {
+      applyDiscoveredToForm(req)
+      return
+    }
+    setApplyingId(id)
+    setErrorMsg(null)
+    try {
+      const res = await executeSemanticUpgradeApply({
+        kbV3Client,
+        req,
+        onRefreshDatasets,
+        onRefreshSettings,
+      })
+      applyDiscoveredToForm({
+        provider: res.ragModels.embedding.provider || req.provider,
+        model: res.ragModels.embedding.model || req.model,
+        baseUrl: res.ragModels.embedding.baseUrl || req.baseUrl,
+        dimensions: res.ragModels.embedding.dimensions ?? req.dimensions,
+        apiKeyRef: res.ragModels.embedding.apiKeyRef || req.apiKeyRef,
+        reuseProviderProfile:
+          res.ragModels.embedding.reuseProviderProfile || req.reuseProviderProfile,
+      })
+      onToast?.(
+        t("knowledgeV3.upgrade.appliedToast", {
+          model: res.ragModels.embedding.model || req.model || "",
+        }),
+      )
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err))
+    } finally {
+      setApplyingId(null)
+    }
+  }
 
   const handleSave = async () => {
     setSaving(true)
@@ -95,7 +227,7 @@ export function RagModelsSection({ value, onSave }: RagModelsSectionProps) {
       const parsedDim = /^\d+$/.test(embDimensions.trim()) ? Number(embDimensions.trim()) : null
       await onSave({
         embedding: {
-          provider: embProvider.trim(),
+          provider: selectedEmbProvider.trim(),
           model: embModel.trim(),
           baseUrl: embBaseUrl.trim(),
           apiKeyRef: embApiKeyRef.trim(),
@@ -105,7 +237,7 @@ export function RagModelsSection({ value, onSave }: RagModelsSectionProps) {
         },
         reranker: {
           enabled: rrEnabled,
-          provider: rrProvider.trim(),
+          provider: selectedRrProvider.trim(),
           model: rrModel.trim(),
           baseUrl: rrBaseUrl.trim(),
           apiKeyRef: rrApiKeyRef.trim(),
@@ -130,6 +262,10 @@ export function RagModelsSection({ value, onSave }: RagModelsSectionProps) {
       void handleSave()
     }
   }
+
+  const ollamaModels = discovery?.ollama?.reachable ? discovery.ollama.installedModels || [] : []
+  const showDiscoveryPanel =
+    Boolean(kbV3Client) || allDiscoveredProviders.length > 0 || ollamaModels.length > 0
 
   return (
     <section
@@ -182,6 +318,19 @@ export function RagModelsSection({ value, onSave }: RagModelsSectionProps) {
         </div>
       </div>
 
+      {/* Integrated V3 1-Click Provider & Ollama Discovery */}
+      {showDiscoveryPanel && (
+        <RagModelsDiscoveryBar
+          canRefresh={Boolean(kbV3Client)}
+          discovering={discovering}
+          applyingId={applyingId}
+          providers={allDiscoveredProviders}
+          discovery={discovery}
+          onRefresh={() => void loadDiscovery()}
+          onApplyOption={(id, req) => void handleApplyDiscovered(id, req)}
+        />
+      )}
+
       <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
         {/* Embedding Model Card */}
         <div className="space-y-3 rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-4">
@@ -220,11 +369,12 @@ export function RagModelsSection({ value, onSave }: RagModelsSectionProps) {
                 {t("ragModels.providerLabel")}
               </label>
               <select
-                value={embProvider}
+                data-testid="rag-embedding-provider-select"
+                value={selectedEmbProvider}
                 onChange={(e) => setEmbProvider(e.target.value)}
                 className="h-8 w-full rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2 text-[12px] text-[var(--ai4j-text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--ai4j-accent-soft)]"
               >
-                {EMBEDDING_PROVIDERS.map((p) => (
+                {embeddingProviderOptions.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.label}
                   </option>
@@ -323,11 +473,12 @@ export function RagModelsSection({ value, onSave }: RagModelsSectionProps) {
                 {t("ragModels.providerLabel")}
               </label>
               <select
-                value={rrProvider}
+                data-testid="rag-reranker-provider-select"
+                value={selectedRrProvider}
                 onChange={(e) => setRrProvider(e.target.value)}
                 className="h-8 w-full rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2 text-[12px] text-[var(--ai4j-text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--ai4j-accent-soft)]"
               >
-                {RERANKER_PROVIDERS.map((p) => (
+                {rerankerProviderOptions.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.label}
                   </option>

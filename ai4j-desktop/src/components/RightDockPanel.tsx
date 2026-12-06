@@ -101,6 +101,7 @@ export interface RightDockPanelProps {
   ledgerBackend?: string
   kbClient?: KnowledgeApiClient
   knowledgeCitationTarget?: KnowledgeCitationFocusTarget | null
+  onSelectKnowledgeCitation?: (target: KnowledgeCitationFocusTarget) => void
   onOpenInKnowledge?: (
     datasetId: string,
     documentId: string,
@@ -162,6 +163,7 @@ export function RightDockPanel(props: RightDockPanelProps) {
     ledgerBackend,
     kbClient,
     knowledgeCitationTarget = null,
+    onSelectKnowledgeCitation,
     onOpenInKnowledge,
   } = props
 
@@ -187,6 +189,10 @@ export function RightDockPanel(props: RightDockPanelProps) {
 
   const totalAgents =
     (agents?.subagentTotal ?? 0) + (agents?.teamTotal ?? 0) + (agents?.workerTotal ?? 0)
+  const hasKnowledgeCitation = Boolean(kbClient && knowledgeCitationTarget?.citation)
+  const knowledgeCitationCount =
+    knowledgeCitationTarget?.allCitations?.length ??
+    (knowledgeCitationTarget?.citation ? 1 : 0)
   const hasSecondaryPanelActive =
     activeTab !== "overview" && activeTab !== "files" && !activeTab.startsWith("file:")
   const htmlDeliverables = deliverables.filter((d) => {
@@ -258,6 +264,8 @@ export function RightDockPanel(props: RightDockPanelProps) {
           jobsRunningCount={jobs.runningCount}
           totalAgents={totalAgents}
           sideQuestionTurnsCount={sideQuestionTurns.length}
+          hasKnowledgeCitation={hasKnowledgeCitation}
+          knowledgeCitationCount={knowledgeCitationCount}
           pluginTabs={pluginTabs}
           onSelectTab={onSelectTab}
           onCloseFileTab={onCloseFileTab}
@@ -309,6 +317,7 @@ export function RightDockPanel(props: RightDockPanelProps) {
             <KnowledgeCitationDockPane
               kbClient={kbClient}
               target={knowledgeCitationTarget}
+              onSelectTarget={onSelectKnowledgeCitation}
               onOpenInKnowledge={onOpenInKnowledge}
               onZoomImage={(img) => onZoomImage?.(img)}
             />

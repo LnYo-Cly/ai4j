@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { KnowledgeApiClient } from "@/api/knowledgeClient"
 import type { KnowledgeV3ApiClient } from "@/api/knowledgeV3Client"
+import { KnowledgeRemoteFolderBrowser } from "@/components/knowledge/KnowledgeRemoteFolderBrowser"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -50,7 +51,9 @@ export function KnowledgeWikiMirrorModal({
   const [syncing, setSyncing] = useState(false)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
   const [result, setResult] = useState<WikiMirrorSyncResponse | null>(null)
+  const [browserOpen, setBrowserOpen] = useState(false)
   const canPickNative = canUseNativeFolderPicker({ isLocalTarget })
+  const canBrowseDaemon = typeof kbClient.browseDirectory === "function"
   const latestMirrorDefaultsRef = useRef({
     wikiMirrorDir: dataset.wikiMirrorDir || "",
     autoCompileWikiOnSync: Boolean(dataset.autoCompileWikiOnSync),
@@ -66,18 +69,25 @@ export function KnowledgeWikiMirrorModal({
       setAutoCompile(latestMirrorDefaultsRef.current.autoCompileWikiOnSync)
       setErrorMsg(null)
       setResult(null)
+      setBrowserOpen(false)
     }
   }, [open, dataset.id])
 
   const handleBrowse = async () => {
-    try {
-      const picked = await pickNativeFolder({ title: t("knowledgeV3.mirror.title") })
-      if (picked) {
-        setMirrorDir(picked)
-        setErrorMsg(null)
+    if (canPickNative) {
+      try {
+        const picked = await pickNativeFolder({ title: t("knowledgeV3.mirror.title") })
+        if (picked) {
+          setMirrorDir(picked)
+          setErrorMsg(null)
+          return
+        }
+      } catch {
+        // fallback to daemon directory browser
       }
-    } catch {
-      // fallback to manual input
+    }
+    if (canBrowseDaemon) {
+      setBrowserOpen((v) => !v)
     }
   }
 
@@ -156,12 +166,30 @@ export function KnowledgeWikiMirrorModal({
                 className="font-mono text-[12px]"
                 data-testid="kb-wiki-mirror-dir-input"
               />
-              {canPickNative && (
-                <Button variant="secondary" size="sm" onClick={() => void handleBrowse()}>
+              {(canPickNative || canBrowseDaemon) && (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  data-testid="kb-wiki-mirror-browse-btn"
+                  onClick={() => void handleBrowse()}
+                >
                   {t("knowledgeV3.mirror.browseBtn")}
                 </Button>
               )}
             </div>
+            {browserOpen && canBrowseDaemon && (
+              <div className="mt-2">
+                <KnowledgeRemoteFolderBrowser
+                  initialPath={mirrorDir}
+                  browseDirectory={(p) => kbClient.browseDirectory(p)}
+                  onSelectPath={(picked) => {
+                    setMirrorDir(picked)
+                    setErrorMsg(null)
+                  }}
+                  onClose={() => setBrowserOpen(false)}
+                />
+              </div>
+            )}
           </div>
 
           <label className="flex items-center justify-between gap-3 rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-2.5 text-[12px] text-[var(--ai4j-text-secondary)] cursor-pointer">

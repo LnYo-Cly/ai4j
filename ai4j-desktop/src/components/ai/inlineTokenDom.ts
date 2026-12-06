@@ -1,3 +1,5 @@
+import i18n from "@/i18n"
+
 export type InlineTokenKind = "skill" | "mcp" | "file" | "quote" | "knowledge"
 
 export interface InlineTokenData {
@@ -124,11 +126,12 @@ export function buildInlineTokenElement(token: InlineTokenData): HTMLSpanElement
     span.appendChild(textEl)
   }
 
+  const removeLabel = i18n.t("common.remove")
   const removeBtn = document.createElement("button")
   removeBtn.type = "button"
   removeBtn.dataset.tokenRemove = token.id
-  removeBtn.setAttribute("aria-label", "移除")
-  removeBtn.title = "移除"
+  removeBtn.setAttribute("aria-label", removeLabel)
+  removeBtn.title = removeLabel
   removeBtn.className =
     "ml-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded text-zinc-400 opacity-60 transition-all hover:bg-black/10 hover:text-zinc-800 hover:opacity-100 dark:hover:bg-white/15 dark:hover:text-zinc-100 cursor-pointer"
   removeBtn.appendChild(createCloseSvg())
