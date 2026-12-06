@@ -125,7 +125,7 @@ export function LivePreviewPane({
   return (
     <div className="flex h-full flex-col">
       {/* Address / Source Toolbar */}
-      <div className="space-y-1.5 border-b border-zinc-200/80 bg-zinc-50/60 px-2.5 py-2 dark:border-zinc-800 dark:bg-zinc-900/40">
+      <div className="space-y-1.5 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-2.5 py-2">
         <form
           onSubmit={(e) => {
             e.preventDefault()
@@ -134,13 +134,13 @@ export function LivePreviewPane({
           className="flex items-center gap-1"
         >
           <div className="relative flex min-w-0 flex-1 items-center">
-            <Globe className="pointer-events-none absolute left-2 h-3.5 w-3.5 text-zinc-400" />
+            <Globe className="pointer-events-none absolute left-2 h-3.5 w-3.5 text-[var(--ai4j-text-dim)]" />
             <input
               type="text"
               value={previewInput}
               onChange={(e) => onPreviewInputChange(e.target.value)}
               placeholder={t("rightDock.preview.urlPlaceholder")}
-              className="h-7 w-full rounded-md border border-zinc-200/90 bg-white pr-6 pl-7 font-mono text-[11px] text-zinc-800 placeholder:text-zinc-400 focus:border-blue-400 focus:outline-none dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+              className="h-7 w-full rounded-md border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] pr-6 pl-7 font-mono text-[11px] text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] focus:border-[var(--ai4j-accent)] focus:outline-none"
             />
             {previewInput && (
               <button
@@ -148,7 +148,7 @@ export function LivePreviewPane({
                 onClick={onClearPreview}
                 title={t("rightDock.preview.clearUrl")}
                 aria-label={t("rightDock.preview.clearUrl")}
-                className="absolute right-1.5 rounded p-0.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 dark:hover:text-zinc-100 dark:hover:bg-zinc-800 cursor-pointer"
+                className="absolute right-1.5 rounded p-0.5 text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
               >
                 <X className="h-3 w-3" />
               </button>

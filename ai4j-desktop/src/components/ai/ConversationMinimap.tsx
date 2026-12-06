@@ -231,7 +231,8 @@ export function ConversationMinimap({
       }
     }
 
-    if (normalizedBoundaries.length === 0 && turnPairs.length < 1) return []
+    // Suppress stray dot on short 1-3 turn chats (prevents floating visual clutter)
+    if (normalizedBoundaries.length === 0 && turnPairs.length < 4) return []
 
     const result: RailNode[] = []
     let cursor = 0
@@ -301,8 +302,8 @@ export function ConversationMinimap({
     <div
       ref={railRef}
       onMouseLeave={scheduleClose}
-      aria-label="对话轮次导航导览"
-      className="pointer-events-auto absolute top-1/2 left-2.5 z-20 hidden max-h-[72%] w-6 -translate-y-1/2 flex-col items-center md:flex"
+      aria-label="Conversation turns minimap"
+      className="pointer-events-auto absolute top-1/2 right-2.5 z-20 hidden max-h-[72%] w-6 -translate-y-1/2 flex-col items-center opacity-35 transition-opacity duration-200 hover:opacity-100 focus-within:opacity-100 md:flex"
     >
       <div className="flex max-h-full w-full flex-col items-center gap-1 overflow-y-auto py-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
         {nodes.map((node) => {
@@ -374,7 +375,7 @@ export function ConversationMinimap({
           onMouseLeave={scheduleClose}
           style={{ top: `${hovered.topPx}px` }}
           className={cn(
-            "absolute left-7 z-30 -translate-y-1/2 rounded-xl border border-zinc-200/90 bg-white/95 shadow-lg backdrop-blur-xs dark:border-zinc-800 dark:bg-[#161619]/95",
+            "absolute right-7 z-30 -translate-y-1/2 rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-overlay)] shadow-[var(--ai4j-shadow-md)] backdrop-blur-md",
             hoveredNode.kind === "single" ? "w-[270px] p-3" : "w-[310px] overflow-hidden",
           )}
         >

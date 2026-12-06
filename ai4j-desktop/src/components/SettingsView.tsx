@@ -1,23 +1,14 @@
 import {
-  Activity,
   AlertCircle,
   Bell,
-  BookOpen,
-  Bot,
   Check,
   ChevronRight,
-  Globe,
-  Info,
   Languages,
-  Network,
-  Palette,
-  Puzzle,
-  Search,
-  ShieldCheck,
-  Sliders,
   Smartphone,
+  Users,
   X,
 } from "lucide-react"
+import type React from "react"
 import { useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { DesktopDaemonClient } from "@/api/client"
@@ -26,6 +17,19 @@ import { AboutUpdatesPanel } from "@/components/settings/AboutUpdatesPanel"
 import { AppearanceSettingsPanel } from "@/components/settings/AppearanceSettingsPanel"
 import { NetworkProxySettingsPanel } from "@/components/settings/NetworkProxySettingsPanel"
 import { SettingsDoctorPanel } from "@/components/settings/SettingsDoctorPanel"
+import {
+  SETTINGS_ABOUT_ID,
+  SETTINGS_APPEARANCE_ID,
+  SETTINGS_DOCTOR_ID,
+  SETTINGS_MODELS_ID,
+  SETTINGS_REMOTE_ID,
+  SETTINGS_USAGE_ID,
+  SettingsSidebar,
+} from "@/components/settings/SettingsSidebar"
+import {
+  handleTitlebarMouseDown,
+  hasOverlayWindowControls,
+} from "@/components/WindowControls"
 import { ResizeHandle, useResizablePane } from "@/components/ui/resize-handle"
 import { SegmentedControl } from "@/components/ui/segmented-control"
 import { SelectMenu } from "@/components/ui/select-menu"
@@ -43,11 +47,6 @@ import type {
   WebConfigSnapshot,
 } from "@/types"
 
-const APPEARANCE_SECTION_ID = "appearance"
-const REMOTE_ACCESS_SECTION_ID = "__remote_access__"
-const DOCTOR_SECTION_ID = "__doctor__"
-const ABOUT_SECTION_ID = "__about__"
-
 interface SettingsViewProps {
   client: DesktopDaemonClient
   connected?: boolean
@@ -55,22 +54,17 @@ interface SettingsViewProps {
   webConfig?: WebConfigSnapshot | null
   desktopNotificationsEnabled?: boolean
   onToggleDesktopNotifications?: (next: boolean) => void
+  teamCollaborationEnabled?: boolean
+  onToggleTeamCollaboration?: (next: boolean) => void
   onUpdateSection: (namespace: string, patch: Record<string, unknown>) => Promise<void>
-  onOpenModels: () => void
+  onOpenModels?: () => void
+  onBackToWorkbench?: () => void
+  initialSection?: string | null
+  modelsPanel?: React.ReactNode
+  usagePanel?: React.ReactNode
   onToast?: (message: string) => void
   autoCheckUpdateToken?: number
   onConsumeUpdateCheckToken?: () => void
-}
-
-function SectionIcon({ icon }: { icon?: string }) {
-  if (icon === "palette") return <Palette className="h-4 w-4" />
-  if (icon === "bot") return <Bot className="h-4 w-4" />
-  if (icon === "shield") return <ShieldCheck className="h-4 w-4" />
-  if (icon === "globe") return <Globe className="h-4 w-4" />
-  if (icon === "book") return <BookOpen className="h-4 w-4" />
-  if (icon === "network") return <Network className="h-4 w-4" />
-  if (icon === "puzzle") return <Puzzle className="h-4 w-4" />
-  return <Sliders className="h-4 w-4" />
 }
 
 export function SettingsView({
@@ -80,8 +74,13 @@ export function SettingsView({
   webConfig,
   desktopNotificationsEnabled = true,
   onToggleDesktopNotifications,
+  teamCollaborationEnabled = false,
+  onToggleTeamCollaboration,
   onUpdateSection,
-  onOpenModels,
+  onBackToWorkbench,
+  initialSection = null,
+  modelsPanel,
+  usagePanel,
   onToast,
   autoCheckUpdateToken = 0,
   onConsumeUpdateCheckToken,
@@ -89,7 +88,9 @@ export function SettingsView({
   const { t, i18n } = useTranslation()
   const activeLocale: AppLocale = i18n.language?.startsWith("en") ? "en" : "zh-CN"
   const sections = settings?.sections ?? []
-  const [activeId, setActiveId] = useState<string>(sections[0]?.id ?? REMOTE_ACCESS_SECTION_ID)
+  const [activeId, setActiveId] = useState<string>(
+    initialSection || sections[0]?.id || SETTINGS_APPEARANCE_ID,
+  )
   const [savingKey, setSavingKey] = useState<string | null>(null)
   const [savedToast, setSavedToast] = useState<string | null>(null)
   const [errorToast, setErrorToast] = useState<string | null>(null)
@@ -100,6 +101,13 @@ export function SettingsView({
   const [doctorExporting, setDoctorExporting] = useState(false)
   const [doctorExportResult, setDoctorExportResult] = useState<DoctorExportResponse | null>(null)
   const [doctorError, setDoctorError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (initialSection) {
+      setActiveId(initialSection)
+      setSearchQuery("")
+    }
+  }, [initialSection])
 
   useEffect(() => {
     let active = true
@@ -113,7 +121,7 @@ export function SettingsView({
 
   useEffect(() => {
     if (autoCheckUpdateToken > 0) {
-      setActiveId(ABOUT_SECTION_ID)
+      setActiveId(SETTINGS_ABOUT_ID)
       setSearchQuery("")
       onConsumeUpdateCheckToken?.()
     }
@@ -121,10 +129,12 @@ export function SettingsView({
 
   useEffect(() => {
     if (
-      activeId === APPEARANCE_SECTION_ID ||
-      activeId === REMOTE_ACCESS_SECTION_ID ||
-      activeId === DOCTOR_SECTION_ID ||
-      activeId === ABOUT_SECTION_ID
+      activeId === SETTINGS_APPEARANCE_ID ||
+      activeId === SETTINGS_MODELS_ID ||
+      activeId === SETTINGS_USAGE_ID ||
+      activeId === SETTINGS_REMOTE_ID ||
+      activeId === SETTINGS_DOCTOR_ID ||
+      activeId === SETTINGS_ABOUT_ID
     ) {
       return
     }
@@ -133,14 +143,21 @@ export function SettingsView({
     }
   }, [sections, activeId])
 
-  const hasAppearanceInSections = sections.some((s) => s.id === APPEARANCE_SECTION_ID)
-  const isAppearanceSectionActive = activeId === APPEARANCE_SECTION_ID
-  const isRemoteSectionActive = activeId === REMOTE_ACCESS_SECTION_ID
-  const isDoctorSectionActive = activeId === DOCTOR_SECTION_ID
-  const isAboutSectionActive = activeId === ABOUT_SECTION_ID
-  const railPane = useResizablePane("ai4j:pane:settings-rail", 208, 176, 320)
+  const hasAppearanceInSections = sections.some((s) => s.id === SETTINGS_APPEARANCE_ID)
+  const isAppearanceSectionActive = activeId === SETTINGS_APPEARANCE_ID
+  const isModelsSectionActive = activeId === SETTINGS_MODELS_ID
+  const isUsageSectionActive = activeId === SETTINGS_USAGE_ID
+  const isRemoteSectionActive = activeId === SETTINGS_REMOTE_ID
+  const isDoctorSectionActive = activeId === SETTINGS_DOCTOR_ID
+  const isAboutSectionActive = activeId === SETTINGS_ABOUT_ID
+  const railPane = useResizablePane("ai4j:pane:settings-rail", 224, 188, 300)
   const activeSection: SettingsSectionDescriptor | undefined =
-    isAppearanceSectionActive || isRemoteSectionActive || isDoctorSectionActive || isAboutSectionActive
+    isAppearanceSectionActive ||
+    isModelsSectionActive ||
+    isUsageSectionActive ||
+    isRemoteSectionActive ||
+    isDoctorSectionActive ||
+    isAboutSectionActive
       ? undefined
       : (sections.find((s) => s.id === activeId) ?? sections[0])
 
@@ -325,383 +342,330 @@ export function SettingsView({
     )
   }
 
+  const needsWindowControlsInset = hasOverlayWindowControls()
+
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-[var(--ai4j-surface-0)] sm:flex-row">
-      {/* Settings Section Sidebar (Horizontal scrollable tabs on mobile <640px, resizable vertical rail on sm+) */}
-      <div
-        style={{ ["--settings-rail-w" as string]: `${railPane.size}px` }}
-        className="shrink-0 border-b border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] p-2.5 sm:w-[var(--settings-rail-w)] sm:border-r sm:border-b-0 sm:p-3"
-      >
-        <div className="flex items-center gap-1 overflow-x-auto sm:block sm:space-y-0.5">
-          {sections.map((s) => {
-            const locSec = localizeSettingsSection(activeLocale, s.id, s.title, s.description)
-            const isSelected = !normalizedQuery && (s.id === APPEARANCE_SECTION_ID ? isAppearanceSectionActive : activeSection?.id === s.id)
-            return (
-              <button
-                key={s.id}
-                type="button"
-                onClick={() => {
-                  setActiveId(s.id)
-                  setSearchQuery("")
-                }}
-                className={cn(
-                  "flex shrink-0 items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[12.5px] transition-colors sm:w-full sm:gap-2.5 cursor-pointer",
-                  isSelected
-                    ? "bg-[var(--ai4j-alpha-soft)] font-medium text-[var(--ai4j-text-primary)]"
-                    : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]",
-                )}
-              >
-                <SectionIcon icon={s.icon} />
-                <span className="truncate">{locSec.title}</span>
-              </button>
-            )
-          })}
-          {!hasAppearanceInSections && (
-            <button
-              type="button"
-              onClick={() => {
-                setActiveId(APPEARANCE_SECTION_ID)
-                setSearchQuery("")
-              }}
-              className={cn(
-                "flex shrink-0 items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[12.5px] transition-colors sm:w-full sm:gap-2.5 cursor-pointer",
-                !normalizedQuery && isAppearanceSectionActive
-                  ? "bg-[var(--ai4j-alpha-soft)] font-medium text-[var(--ai4j-text-primary)]"
-                  : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]",
-              )}
-            >
-              <Palette className="h-4 w-4 shrink-0" />
-              <span className="min-w-0 flex-1 truncate">{t("appearance.navTitle")}</span>
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => {
-              setActiveId(REMOTE_ACCESS_SECTION_ID)
-              setSearchQuery("")
-            }}
-            className={cn(
-              "flex shrink-0 items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[12.5px] transition-colors sm:w-full sm:gap-2.5 cursor-pointer",
-              !normalizedQuery && isRemoteSectionActive
-                ? "bg-zinc-100 font-medium text-zinc-900 dark:bg-white/[0.08] dark:text-zinc-100"
-                : "text-zinc-500 hover:bg-zinc-100/60 hover:text-zinc-800 dark:text-zinc-400 dark:hover:bg-white/[0.04] dark:hover:text-zinc-200",
-            )}
-          >
-            <Smartphone className="h-4 w-4 shrink-0" />
-            <span className="min-w-0 flex-1 truncate">{t("settingsView.remoteAccessNav")}</span>
-            {remoteStatus?.enabled && (
-              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" />
-            )}
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setActiveId(DOCTOR_SECTION_ID)
-              setSearchQuery("")
-            }}
-            className={cn(
-              "flex shrink-0 items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[12.5px] transition-colors sm:w-full sm:gap-2.5 cursor-pointer",
-              !normalizedQuery && isDoctorSectionActive
-                ? "bg-zinc-100 font-medium text-zinc-900 dark:bg-white/[0.08] dark:text-zinc-100"
-                : "text-zinc-500 hover:bg-zinc-100/60 hover:text-zinc-800 dark:text-zinc-400 dark:hover:bg-white/[0.04] dark:hover:text-zinc-200",
-            )}
-          >
-            <Activity className="h-4 w-4 shrink-0" />
-            <span className="min-w-0 flex-1 truncate">
-              {activeLocale === "en" ? "Diagnostics (Doctor)" : "环境诊断 (Doctor)"}
-            </span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setActiveId(ABOUT_SECTION_ID)
-              setSearchQuery("")
-            }}
-            className={cn(
-              "flex shrink-0 items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[12.5px] transition-colors sm:w-full sm:gap-2.5 cursor-pointer",
-              !normalizedQuery && isAboutSectionActive
-                ? "bg-zinc-100 font-medium text-zinc-900 dark:bg-white/[0.08] dark:text-zinc-100"
-                : "text-zinc-500 hover:bg-zinc-100/60 hover:text-zinc-800 dark:text-zinc-400 dark:hover:bg-white/[0.04] dark:hover:text-zinc-200",
-            )}
-          >
-            <Info className="h-4 w-4 shrink-0" />
-            <span className="min-w-0 flex-1 truncate">
-              {activeLocale === "en" ? "About & Updates" : "关于与更新"}
-            </span>
-          </button>
-        </div>
-        <div className="mt-3 hidden border-t border-zinc-100 pt-3 sm:block dark:border-white/[0.07]">
-          <button
-            type="button"
-            onClick={onOpenModels}
-            className="flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-[12.5px] text-zinc-500 transition-colors hover:bg-zinc-100/60 hover:text-zinc-800 dark:text-zinc-400 dark:hover:bg-white/[0.04] dark:hover:text-zinc-200 cursor-pointer"
-          >
-            <span>{t("sidebar.modelsAndGateway")}</span>
-            <ChevronRight className="h-3.5 w-3.5 text-zinc-400" />
-          </button>
-        </div>
-      </div>
+      {/* Unified Single-Track Settings Sidebar (replaces LeftSidebar) */}
+      <SettingsSidebar
+        width={railPane.size}
+        sections={sections}
+        activeId={activeId}
+        searchQuery={searchQuery}
+        activeLocale={activeLocale}
+        remoteStatus={remoteStatus}
+        hasAppearanceInSections={hasAppearanceInSections}
+        onSelectSection={(id) => {
+          setActiveId(id)
+          setSearchQuery("")
+        }}
+        onSearchChange={setSearchQuery}
+        onBackToWorkbench={onBackToWorkbench}
+      />
       <ResizeHandle
         edge="grow-right"
         currentSize={railPane.size}
-        minSize={176}
-        maxSize={320}
+        minSize={188}
+        maxSize={300}
         onResize={railPane.setSize}
         onReset={railPane.resetSize}
         className="hidden sm:block"
       />
 
-      {/* Active Section Panel */}
-      <div className="min-w-0 flex-1 overflow-y-auto px-[var(--ai4j-panel-px)] py-5 sm:px-8 sm:py-6">
-        {isAppearanceSectionActive && !normalizedQuery ? (
-          <AppearanceSettingsPanel settings={settings} activeLocale={activeLocale} onUpdateSection={onUpdateSection} onToast={onToast} />
-        ) : activeSection?.id === "network" && !normalizedQuery ? (
-          <NetworkProxySettingsPanel client={client} connected={connected} settings={settings} activeLocale={activeLocale} onUpdateSection={onUpdateSection} onToast={onToast} />
-        ) : isRemoteSectionActive && !normalizedQuery ? (
-          <div className="mx-auto max-w-2xl">
-            <RemoteAccessPanel
-              client={client}
-              connected={connected}
-              onStatusChange={setRemoteStatus}
-              onToast={onToast}
-            />
-          </div>
-        ) : isAboutSectionActive && !normalizedQuery ? (
-          <AboutUpdatesPanel
-            autoCheckToken={autoCheckUpdateToken}
-            onToast={onToast}
-          />
-        ) : isDoctorSectionActive && !normalizedQuery ? (
-          <SettingsDoctorPanel
-            activeLocale={activeLocale}
-            doctorReport={doctorReport}
-            doctorLoading={doctorLoading}
-            doctorExporting={doctorExporting}
-            doctorExportResult={doctorExportResult}
-            doctorError={doctorError}
-            onRunChecks={() => void runDoctorChecks()}
-            onExportDoctor={() => void handleExportDoctor()}
-          />
-        ) : activeSection ? (
-          <div className="mx-auto max-w-2xl space-y-4">
-            {/* Appearance & Display Language + Desktop Notifications + Mobile Remote Quick Entry Card */}
-            {!normalizedQuery && activeSection.id === sections[0]?.id && (
-              <div className="divide-y divide-[var(--ai4j-border-subtle)] rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)]">
-                <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 px-[var(--ai4j-panel-px)] py-[var(--ai4j-row-py)]">
-                  <div className="min-w-[180px] flex-1">
-                    <div className="flex items-center gap-1.5 text-[length:var(--ai4j-font-size-body)] font-medium text-zinc-800 dark:text-zinc-100">
-                      <Languages className="h-3.5 w-3.5 text-blue-500 dark:text-blue-400" />
-                      <span>{t("settings.displayLanguage")}</span>
-                    </div>
-                    <div className="mt-0.5 text-[length:var(--ai4j-font-size-meta)] leading-relaxed text-zinc-400">
-                      {t("settings.displayLanguageDesc")}
-                    </div>
-                  </div>
-                  <SegmentedControl<"zh-CN" | "en">
-                    size="sm"
-                    value={activeLocale === "en" ? "en" : "zh-CN"}
-                    onValueChange={(code) => setAppLanguage(code)}
-                    options={[
-                      { value: "zh-CN", label: t("settingsView.localeZh") },
-                      { value: "en", label: "English" },
-                    ]}
-                  />
-                </div>
-                {onToggleDesktopNotifications && (
-                  <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 px-[var(--ai4j-panel-px)] py-[var(--ai4j-row-py)]">
-                    <div className="min-w-[180px] flex-1">
-                      <div className="flex items-center gap-1.5 text-[length:var(--ai4j-font-size-body)] font-medium text-zinc-800 dark:text-zinc-100">
-                        <Bell className="h-3.5 w-3.5 text-indigo-500 dark:text-indigo-400" />
-                        <span>{t("settings.desktopNotifications")}</span>
-                      </div>
-                      <div className="mt-0.5 text-[length:var(--ai4j-font-size-meta)] leading-relaxed text-zinc-400">
-                        {typeof window !== "undefined" &&
-                        "Notification" in window &&
-                        Notification.permission === "denied"
-                          ? t("settings.desktopNotificationsDenied")
-                          : t("settings.desktopNotificationsDesc")}
-                      </div>
-                    </div>
-                    <Switch
-                      checked={desktopNotificationsEnabled}
-                      onCheckedChange={(next) => onToggleDesktopNotifications(next)}
-                    />
-                  </div>
-                )}
-                <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 px-[var(--ai4j-panel-px)] py-[var(--ai4j-row-py)]">
-                  <div className="min-w-[180px] flex-1">
-                    <div className="flex items-center gap-1.5 text-[length:var(--ai4j-font-size-body)] font-medium text-zinc-800 dark:text-zinc-100">
-                      <Smartphone className="h-3.5 w-3.5 text-emerald-500 dark:text-emerald-400" />
-                      <span>{t("settingsView.remote.title")}</span>
-                      <span
-                        className={cn(
-                          "rounded-full px-1.5 py-0.5 font-mono text-[10px]",
-                          remoteStatus?.enabled
-                            ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300"
-                            : "bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400",
-                        )}
-                      >
-                        {remoteStatus?.enabled ? t("common.enabled") : "127.0.0.1"}
-                      </span>
-                    </div>
-                    <div className="mt-0.5 text-[length:var(--ai4j-font-size-meta)] leading-relaxed text-zinc-400">
-                      {t("settingsView.remoteAccessQuickDesc")}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setActiveId(REMOTE_ACCESS_SECTION_ID)}
-                    className="inline-flex items-center gap-1 rounded-lg border border-zinc-200/85 bg-zinc-50 px-2.5 py-1.5 text-[12px] font-medium text-zinc-700 transition-colors hover:border-zinc-300 hover:bg-zinc-100 hover:text-zinc-900 dark:border-white/[0.08] dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-zinc-800 cursor-pointer"
-                  >
-                    <span>{t("settingsView.remoteAccessManage")}</span>
-                    <ChevronRight className="h-3.5 w-3.5 text-zinc-400" />
-                  </button>
-                </div>
+      {/* Right Content Canvas */}
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--ai4j-surface-0)]">
+        {/* Subtle Tauri Window Drag Strip (reserves space for overlay window controls) */}
+        <div
+          data-tauri-drag-region
+          onMouseDown={handleTitlebarMouseDown}
+          className={cn(
+            "flex h-10 shrink-0 select-none items-center justify-end px-6",
+            needsWindowControlsInset && "pr-[148px]",
+          )}
+        >
+          {savedToast && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-[var(--ai4j-accent-soft)] px-2.5 py-0.5 text-[11.5px] font-medium text-[var(--ai4j-accent)]">
+              <Check className="h-3 w-3" />
+              <span>{savedToast}</span>
+            </span>
+          )}
+        </div>
+
+        <div className="min-h-0 flex-1 overflow-y-auto px-[var(--ai4j-panel-px)] pb-8 sm:px-8">
+          {errorToast && (
+            <div className="mx-auto mb-4 flex max-w-2xl items-center justify-between gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2 text-[12px] text-rose-600 dark:text-rose-300">
+              <div className="flex min-w-0 items-center gap-2">
+                <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">{errorToast}</span>
               </div>
-            )}
-            {/* Filter Search Bar across all settings */}
-            <div className="flex items-center gap-2.5">
-              <div className="relative flex-1">
-                <Search className="pointer-events-none absolute top-1/2 left-3 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder={t("settingsView.searchPlaceholder")}
-                  className="h-9 w-full rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] pr-8 pl-9 text-[12.5px] text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] transition-colors focus:border-[var(--ai4j-accent)] focus:outline-none"
-                />
-                {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setErrorToast(null)}
+                className="shrink-0 rounded p-0.5 hover:bg-rose-500/15 cursor-pointer"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
+          )}
+
+          {normalizedQuery ? (
+            <div className="mx-auto max-w-2xl space-y-3">
+              <div className="flex items-center justify-between px-1 text-[12px] text-[var(--ai4j-text-muted)]">
+                <span>{t("settingsView.searchResultsTitle")}</span>
+                <span className="font-mono tabular-nums">
+                  {t("settingsView.searchMatchCount", { count: searchResults.length })}
+                </span>
+              </div>
+              {searchResults.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-6 py-12 text-center">
+                  <p className="text-[13px] text-[var(--ai4j-text-muted)]">
+                    {t("settingsView.noSearchMatch", { query: searchQuery })}
+                  </p>
                   <button
                     type="button"
                     onClick={() => setSearchQuery("")}
-                    aria-label={t("common.clearSearch")}
-                    className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded-md p-0.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
+                    className="mt-2 text-[12px] font-medium text-[var(--ai4j-accent)] hover:underline cursor-pointer"
                   >
-                    <X className="h-3.5 w-3.5" />
+                    {t("common.clearSearch")}
                   </button>
-                )}
-              </div>
-              {savedToast && (
-                <span className="inline-flex shrink-0 items-center gap-1 text-[12px] text-emerald-600 dark:text-emerald-400">
-                  <Check className="h-3.5 w-3.5" />
-                  <span>{savedToast}</span>
-                </span>
+                </div>
+              ) : (
+                <div className="divide-y divide-[var(--ai4j-border-subtle)] rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)]">
+                  {searchResults.map(({ section, field }) => (
+                    <div
+                      key={`${section.namespace}.${field.key}`}
+                      className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 px-[var(--ai4j-panel-px)] py-[var(--ai4j-row-py)]"
+                    >
+                      <div className="min-w-[180px] flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className="text-[length:var(--ai4j-font-size-body)] font-medium text-[var(--ai4j-text-primary)]">
+                            {field.label}
+                          </span>
+                          <span className="rounded-md bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 text-[10.5px] text-[var(--ai4j-text-muted)]">
+                            {section.title}
+                          </span>
+                        </div>
+                        {field.description && (
+                          <div className="mt-0.5 text-[length:var(--ai4j-font-size-meta)] leading-relaxed text-[var(--ai4j-text-muted)]">
+                            {field.description}
+                          </div>
+                        )}
+                      </div>
+                      <div className="shrink-0">{renderField(section, field)}</div>
+                    </div>
+                  ))}
+                </div>
               )}
             </div>
-
-            {errorToast && (
-              <div className="flex items-center justify-between gap-2 rounded-xl border border-rose-200/90 bg-rose-50/80 px-3.5 py-2 text-[12px] text-rose-700 dark:border-rose-900/60 dark:bg-rose-500/12 dark:text-rose-300">
-                <div className="flex min-w-0 items-center gap-2">
-                  <AlertCircle className="h-3.5 w-3.5 shrink-0" />
-                  <span className="truncate">{errorToast}</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setErrorToast(null)}
-                  className="shrink-0 rounded p-0.5 hover:bg-rose-100 dark:hover:bg-rose-900/50 cursor-pointer"
-                >
-                  <X className="h-3 w-3" />
-                </button>
+          ) : isModelsSectionActive && modelsPanel ? (
+            <div className="-mx-[var(--ai4j-panel-px)] -mt-2 sm:-mx-8">{modelsPanel}</div>
+          ) : isUsageSectionActive && usagePanel ? (
+            <div className="-mx-[var(--ai4j-panel-px)] -mt-2 sm:-mx-8">{usagePanel}</div>
+          ) : isAppearanceSectionActive ? (
+            <AppearanceSettingsPanel
+              settings={settings}
+              activeLocale={activeLocale}
+              onUpdateSection={onUpdateSection}
+              onToast={onToast}
+            />
+          ) : activeSection?.id === "network" ? (
+            <NetworkProxySettingsPanel
+              client={client}
+              connected={connected}
+              settings={settings}
+              activeLocale={activeLocale}
+              onUpdateSection={onUpdateSection}
+              onToast={onToast}
+            />
+          ) : isRemoteSectionActive ? (
+            <div className="mx-auto max-w-2xl">
+              <RemoteAccessPanel
+                client={client}
+                connected={connected}
+                onStatusChange={setRemoteStatus}
+                onToast={onToast}
+              />
+            </div>
+          ) : isAboutSectionActive ? (
+            <AboutUpdatesPanel autoCheckToken={autoCheckUpdateToken} onToast={onToast} />
+          ) : isDoctorSectionActive ? (
+            <SettingsDoctorPanel
+              activeLocale={activeLocale}
+              doctorReport={doctorReport}
+              doctorLoading={doctorLoading}
+              doctorExporting={doctorExporting}
+              doctorExportResult={doctorExportResult}
+              doctorError={doctorError}
+              onRunChecks={() => void runDoctorChecks()}
+              onExportDoctor={() => void handleExportDoctor()}
+            />
+          ) : activeSection ? (
+            <div className="mx-auto max-w-2xl space-y-5">
+              <div className="px-1">
+                <h2 className="text-[16px] font-semibold tracking-tight text-[var(--ai4j-text-primary)]">
+                  {
+                    localizeSettingsSection(
+                      activeLocale,
+                      activeSection.id,
+                      activeSection.title,
+                      activeSection.description,
+                    ).title
+                  }
+                </h2>
+                {activeSection.description && (
+                  <p className="mt-0.5 text-[12px] text-[var(--ai4j-text-muted)]">
+                    {
+                      localizeSettingsSection(
+                        activeLocale,
+                        activeSection.id,
+                        activeSection.title,
+                        activeSection.description,
+                      ).description
+                    }
+                  </p>
+                )}
               </div>
-            )}
 
-            {normalizedQuery ? (
-              <div className="space-y-3">
-                <div className="flex items-center justify-between px-1 text-[12px] text-zinc-400">
-                  <span>{t("settingsView.searchResultsTitle")}</span>
-                  <span className="font-mono">
-                    {t("settingsView.searchMatchCount", { count: searchResults.length })}
-                  </span>
-                </div>
-                {searchResults.length === 0 ? (
-                  <div className="rounded-2xl border border-dashed border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-6 py-12 text-center">
-                    <p className="text-[13px] text-zinc-500 dark:text-zinc-400">
-                      {t("settingsView.noSearchMatch", { query: searchQuery })}
-                    </p>
+              {/* General Quick Preferences Card (Language, Notifications, Agent Team, Remote shortcut) */}
+              {activeSection.id === sections[0]?.id && (
+                <div className="divide-y divide-[var(--ai4j-border-subtle)] rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)]">
+                  <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 px-[var(--ai4j-panel-px)] py-[var(--ai4j-row-py)]">
+                    <div className="min-w-[180px] flex-1">
+                      <div className="flex items-center gap-1.5 text-[length:var(--ai4j-font-size-body)] font-medium text-[var(--ai4j-text-primary)]">
+                        <Languages className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />
+                        <span>{t("settings.displayLanguage")}</span>
+                      </div>
+                      <div className="mt-0.5 text-[length:var(--ai4j-font-size-meta)] leading-relaxed text-[var(--ai4j-text-muted)]">
+                        {t("settings.displayLanguageDesc")}
+                      </div>
+                    </div>
+                    <SegmentedControl<"zh-CN" | "en">
+                      size="sm"
+                      value={activeLocale === "en" ? "en" : "zh-CN"}
+                      onValueChange={(code) => setAppLanguage(code)}
+                      options={[
+                        { value: "zh-CN", label: t("settingsView.localeZh") },
+                        { value: "en", label: "English" },
+                      ]}
+                    />
+                  </div>
+
+                  {onToggleTeamCollaboration && (
+                    <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 px-[var(--ai4j-panel-px)] py-[var(--ai4j-row-py)]">
+                      <div className="min-w-[180px] flex-1">
+                        <div className="flex items-center gap-1.5 text-[length:var(--ai4j-font-size-body)] font-medium text-[var(--ai4j-text-primary)]">
+                          <Users className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />
+                          <span>{t("settingsNav.teamCollabTitle")}</span>
+                        </div>
+                        <div className="mt-0.5 text-[length:var(--ai4j-font-size-meta)] leading-relaxed text-[var(--ai4j-text-muted)]">
+                          {t("settingsNav.teamCollabDesc")}
+                        </div>
+                      </div>
+                      <Switch
+                        checked={teamCollaborationEnabled}
+                        onCheckedChange={(next) => onToggleTeamCollaboration(next)}
+                      />
+                    </div>
+                  )}
+
+                  {onToggleDesktopNotifications && (
+                    <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 px-[var(--ai4j-panel-px)] py-[var(--ai4j-row-py)]">
+                      <div className="min-w-[180px] flex-1">
+                        <div className="flex items-center gap-1.5 text-[length:var(--ai4j-font-size-body)] font-medium text-[var(--ai4j-text-primary)]">
+                          <Bell className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />
+                          <span>{t("settings.desktopNotifications")}</span>
+                        </div>
+                        <div className="mt-0.5 text-[length:var(--ai4j-font-size-meta)] leading-relaxed text-[var(--ai4j-text-muted)]">
+                          {typeof window !== "undefined" &&
+                          "Notification" in window &&
+                          Notification.permission === "denied"
+                            ? t("settings.desktopNotificationsDenied")
+                            : t("settings.desktopNotificationsDesc")}
+                        </div>
+                      </div>
+                      <Switch
+                        checked={desktopNotificationsEnabled}
+                        onCheckedChange={(next) => onToggleDesktopNotifications(next)}
+                      />
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 px-[var(--ai4j-panel-px)] py-[var(--ai4j-row-py)]">
+                    <div className="min-w-[180px] flex-1">
+                      <div className="flex items-center gap-1.5 text-[length:var(--ai4j-font-size-body)] font-medium text-[var(--ai4j-text-primary)]">
+                        <Smartphone className="h-3.5 w-3.5 text-emerald-500" />
+                        <span>{t("settingsView.remote.title")}</span>
+                        <span
+                          className={cn(
+                            "rounded-full px-1.5 py-0.5 font-mono text-[10px]",
+                            remoteStatus?.enabled
+                              ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-300"
+                              : "bg-[var(--ai4j-surface-2)] text-[var(--ai4j-text-muted)]",
+                          )}
+                        >
+                          {remoteStatus?.enabled ? t("common.enabled") : "127.0.0.1"}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 text-[length:var(--ai4j-font-size-meta)] leading-relaxed text-[var(--ai4j-text-muted)]">
+                        {t("settingsView.remoteAccessQuickDesc")}
+                      </div>
+                    </div>
                     <button
                       type="button"
-                      onClick={() => setSearchQuery("")}
-                      className="mt-2 text-[12px] font-medium text-blue-600 hover:underline dark:text-blue-400 cursor-pointer"
+                      onClick={() => setActiveId(SETTINGS_REMOTE_ID)}
+                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2.5 py-1.5 text-[12px] font-medium text-[var(--ai4j-text-secondary)] transition-colors hover:border-[var(--ai4j-border-strong)] hover:bg-[var(--ai4j-surface-2)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
                     >
-                      {t("common.clearSearch")}
+                      <span>{t("settingsView.remoteAccessManage")}</span>
+                      <ChevronRight className="h-3.5 w-3.5 text-[var(--ai4j-text-dim)]" />
                     </button>
                   </div>
-                ) : (
-                  <div className="rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] divide-y divide-[var(--ai4j-border-subtle)]">
-                    {searchResults.map(({ section, field }) => (
-                      <div key={`${section.namespace}.${field.key}`} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 px-[var(--ai4j-panel-px)] py-[var(--ai4j-row-py)]">
-                        <div className="min-w-[180px] flex-1">
-                          <div className="flex items-center gap-2">
-                            <span className="text-[length:var(--ai4j-font-size-body)] font-medium text-zinc-800 dark:text-zinc-100">
-                              {field.label}
-                            </span>
-                            <span className="rounded-md bg-zinc-100 px-1.5 py-0.5 text-[10.5px] text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">
-                              {section.title}
-                            </span>
-                          </div>
-                          {field.description && (
-                            <div className="mt-0.5 text-[length:var(--ai4j-font-size-meta)] leading-relaxed text-zinc-400">
-                              {field.description}
-                            </div>
-                          )}
-                        </div>
-                        <div className="shrink-0">{renderField(section, field)}</div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            ) : (
-              <>
-                <div className="flex items-center justify-between px-1">
-                  <div>
-                    <h2 className="text-[15px] font-semibold text-zinc-900 dark:text-zinc-100">
-                      {localizeSettingsSection(activeLocale, activeSection.id, activeSection.title, activeSection.description).title}
-                    </h2>
-                    {activeSection.description && (
-                      <p className="mt-0.5 text-[12px] text-zinc-400">
-                        {localizeSettingsSection(activeLocale, activeSection.id, activeSection.title, activeSection.description).description}
-                      </p>
-                    )}
-                  </div>
                 </div>
+              )}
 
-                {activeSection.namespace === "web" && webConfig && (
-                  <div className="px-1 text-[12px] text-zinc-500 dark:text-zinc-400">
-                    {t("settingsView.webStrategySummary", {
-                      searchMode: webConfig.searchMode,
-                      clientProvider: webConfig.effectiveClientSearchProvider,
-                      fetchProvider: webConfig.fetchProvider,
-                    })}
-                  </div>
-                )}
-
-                <div className="rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] divide-y divide-[var(--ai4j-border-subtle)]">
-                  {activeSection.fields.map((field) => {
-                    const locField = localizeSettingsField(activeLocale, activeSection.id, field.key, field.label, field.description)
-                    return (
-                      <div key={field.key} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 px-[var(--ai4j-panel-px)] py-[var(--ai4j-row-py)]">
-                        <div className="min-w-[180px] flex-1">
-                          <div className="text-[length:var(--ai4j-font-size-body)] font-medium text-zinc-800 dark:text-zinc-100">
-                            {locField.label}
-                          </div>
-                          {locField.description && (
-                            <div className="mt-0.5 text-[length:var(--ai4j-font-size-meta)] leading-relaxed text-zinc-400">
-                              {locField.description}
-                            </div>
-                          )}
-                        </div>
-                        <div className="shrink-0">{renderField(activeSection, field)}</div>
-                      </div>
-                    )
+              {activeSection.namespace === "web" && webConfig && (
+                <div className="px-1 text-[12px] text-[var(--ai4j-text-muted)]">
+                  {t("settingsView.webStrategySummary", {
+                    searchMode: webConfig.searchMode,
+                    clientProvider: webConfig.effectiveClientSearchProvider,
+                    fetchProvider: webConfig.fetchProvider,
                   })}
                 </div>
-              </>
-            )}
-          </div>
-        ) : (
-          <div className="text-[12px] text-zinc-400">{t("common.loading")}</div>
-        )}
+              )}
+
+              <div className="divide-y divide-[var(--ai4j-border-subtle)] rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)]">
+                {activeSection.fields.map((field) => {
+                  const locField = localizeSettingsField(
+                    activeLocale,
+                    activeSection.id,
+                    field.key,
+                    field.label,
+                    field.description,
+                  )
+                  return (
+                    <div
+                      key={field.key}
+                      className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 px-[var(--ai4j-panel-px)] py-[var(--ai4j-row-py)]"
+                    >
+                      <div className="min-w-[180px] flex-1">
+                        <div className="text-[length:var(--ai4j-font-size-body)] font-medium text-[var(--ai4j-text-primary)]">
+                          {locField.label}
+                        </div>
+                        {locField.description && (
+                          <div className="mt-0.5 text-[length:var(--ai4j-font-size-meta)] leading-relaxed text-[var(--ai4j-text-muted)]">
+                            {locField.description}
+                          </div>
+                        )}
+                      </div>
+                      <div className="shrink-0">{renderField(activeSection, field)}</div>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          ) : (
+            <div className="text-[12px] text-[var(--ai4j-text-dim)]">{t("common.loading")}</div>
+          )}
+        </div>
       </div>
     </div>
   )

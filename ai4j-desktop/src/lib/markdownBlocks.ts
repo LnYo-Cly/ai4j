@@ -19,6 +19,7 @@ interface FenceState {
 }
 
 const FENCE_OPEN_RE = /^ {0,3}(`{3,}|~{3,})([^\n]*)$/
+const MATH_BLOCK_DELIM_RE = /^ {0,3}\$\$[ \t]*$/
 const ATX_HEADING_RE = /^ {0,3}#{1,6}(?:[ \t]+|$)/
 const SETEXT_UNDERLINE_RE = /^ {0,3}(?:=+|-+)[ \t]*$/
 const HR_RE = /^ {0,3}(?:(\*[ \t]*){3,}|(-[ \t]*){3,}|(_[ \t]*){3,})$/
@@ -139,7 +140,7 @@ export function splitMarkdownBlocks(markdown: string, isStreaming: boolean): Mar
     fenceLang: string | null
   }> = []
 
-  type BlockKind = "none" | "paragraph" | "fence" | "blockquote" | "list" | "table"
+  type BlockKind = "none" | "paragraph" | "fence" | "math" | "blockquote" | "list" | "table"
 
   let curKind: BlockKind = "none"
   let curLines: string[] = []
@@ -175,6 +176,15 @@ export function splitMarkdownBlocks(markdown: string, isStreaming: boolean): Mar
       curLines.push(line)
       if (isClosingFence(line, openFence)) {
         openFence = null
+        flushCurrent(null)
+      }
+      continue
+    }
+
+    // 1b. Inside top-level $$ display math block
+    if (curKind === "math") {
+      curLines.push(line)
+      if (MATH_BLOCK_DELIM_RE.test(line)) {
         flushCurrent(null)
       }
       continue
@@ -274,6 +284,14 @@ export function splitMarkdownBlocks(markdown: string, isStreaming: boolean): Mar
       if (curKind !== "none") flushCurrent(null)
       curKind = "fence"
       openFence = openedFence
+      curLines = [line]
+      continue
+    }
+
+    // 6b. Opening $$ display math block
+    if (MATH_BLOCK_DELIM_RE.test(line)) {
+      if (curKind !== "none") flushCurrent(null)
+      curKind = "math"
       curLines = [line]
       continue
     }
@@ -453,6 +471,16 @@ export function stabilizeStreamingMarkdownTail(raw: string): StabilizedMarkdownT
     return {
       content: `${normalized}${needsNewline ? "\n" : ""}${closing}`,
       unterminatedFenceLang: openFence.lang,
+    }
+  }
+
+  // 1b. Unterminated $$ display math block — close cleanly to avoid partial KaTeX error flash
+  const mathFenceLines = normalized.split("\n").filter((l) => MATH_BLOCK_DELIM_RE.test(l))
+  if (mathFenceLines.length % 2 === 1) {
+    const needsNewline = normalized.length > 0 && !normalized.endsWith("\n")
+    return {
+      content: `${normalized}${needsNewline ? "\n" : ""}$$`,
+      unterminatedFenceLang: null,
     }
   }
 

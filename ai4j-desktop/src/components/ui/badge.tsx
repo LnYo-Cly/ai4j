@@ -7,10 +7,10 @@ const badgeVariants = cva(
   {
     variants: {
       variant: {
-        default: "bg-zinc-100 text-zinc-700 dark:bg-white/[0.07] dark:text-zinc-300",
+        default: "bg-[var(--ai4j-surface-2)] text-[var(--ai4j-text-secondary)]",
         outline:
-          "border border-zinc-200/90 bg-white text-zinc-600 dark:border-white/[0.1] dark:bg-white/[0.03] dark:text-zinc-400",
-        blue: "bg-blue-50 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300",
+          "border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] text-[var(--ai4j-text-secondary)]",
+        blue: "bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent)]",
         sky: "bg-sky-50 text-sky-700 dark:bg-sky-500/15 dark:text-sky-300",
         teal: "bg-teal-50 text-teal-700 dark:bg-teal-500/15 dark:text-teal-300",
         emerald: "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300",
@@ -18,7 +18,7 @@ const badgeVariants = cva(
         skill: "bg-[var(--ai4j-skill-soft)] text-[var(--ai4j-skill)]",
         amber: "bg-amber-50 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300",
         rose: "bg-rose-50 text-rose-700 dark:bg-rose-500/15 dark:text-rose-300",
-        dark: "bg-zinc-900 text-white dark:bg-white/[0.1] dark:text-zinc-200 dark:ring-1 dark:ring-white/[0.1]",
+        dark: "bg-[var(--ai4j-text-primary)] text-[var(--ai4j-surface-0)]",
       },
     },
     defaultVariants: {

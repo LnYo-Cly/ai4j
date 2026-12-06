@@ -111,16 +111,16 @@ export function ModeDropdownButton({
         onSelect={() => onSelectMode(m)}
         className={cn(
           "items-start gap-2.5 px-2.5 py-2",
-          active && "bg-blue-50/80 text-blue-700 focus:bg-blue-50 dark:bg-blue-500/16 dark:text-blue-300",
+          active && "bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent)] focus:bg-[var(--ai4j-accent-soft)]",
         )}
       >
         <span className="mt-0.5 shrink-0">{getModeIcon(m)}</span>
         <span className="min-w-0 flex-1">
           <span className="flex items-center justify-between gap-2">
             <span className="text-[12.5px] font-medium">{t(`modes.${m}.label`)}</span>
-            {active && <Check className="h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-blue-400" />}
+            {active && <Check className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" />}
           </span>
-          <span className="mt-0.5 block text-[11px] leading-snug text-zinc-400 dark:text-zinc-500">
+          <span className="mt-0.5 block text-[11px] leading-snug text-[var(--ai4j-text-dim)]">
             {t(`modes.${m}.desc`)}
           </span>
         </span>
@@ -136,17 +136,17 @@ export function ModeDropdownButton({
           className={cn(
             "inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg text-[12px] transition-colors active:scale-[0.98] cursor-pointer",
             bordered
-              ? "border border-zinc-200/85 bg-white px-2.5 text-zinc-700 hover:border-zinc-300 hover:bg-zinc-50 dark:border-zinc-800 dark:bg-[#161619] dark:text-zinc-200 dark:hover:border-zinc-700 dark:hover:bg-zinc-800/80"
-              : "px-2 text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:hover:text-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800",
+              ? "border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] px-2.5 text-[var(--ai4j-text-primary)] hover:border-[var(--ai4j-border-strong)] hover:bg-[var(--ai4j-alpha-soft)]"
+              : "px-2 text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]",
           )}
         >
           {switching ? (
-            <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-500" />
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--ai4j-accent)]" />
           ) : (
             getModeIcon(activeKey)
           )}
           <span className="font-medium">{t(`modes.${activeKey}.label`)}</span>
-          <ChevronDown className="h-3.5 w-3.5 text-zinc-400" />
+          <ChevronDown className="h-3.5 w-3.5 text-[var(--ai4j-text-dim)]" />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent side={side} align="start" className="w-[312px]">
@@ -181,11 +181,11 @@ export function PermissionDropdownButton({
         <DropdownMenuTrigger asChild>
           <button
             type="button"
-            className="inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-[12px] text-zinc-600 transition-colors hover:bg-zinc-100 hover:text-zinc-900 active:scale-[0.98] dark:text-zinc-300 dark:hover:bg-zinc-800 dark:hover:text-zinc-100 cursor-pointer"
+            className="inline-flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 text-[12px] text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] active:scale-[0.98] cursor-pointer"
           >
             {iconFor(approvalMode)}
             <span>{t(`permissions.${approvalMode}.label`)}</span>
-            <ChevronDown className="h-3.5 w-3.5 text-zinc-400" />
+            <ChevronDown className="h-3.5 w-3.5 text-[var(--ai4j-text-dim)]" />
           </button>
         </DropdownMenuTrigger>
       </Tip>

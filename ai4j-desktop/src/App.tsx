@@ -1,73 +1,27 @@
 import {
   AlertTriangle,
-  ArrowDown,
-  ArrowRight,
   ArrowUp,
-  BarChart3,
-  Bot,
-  Check,
-  ChevronDown,
-  ChevronUp,
-  Clock,
-  Code2,
   Compass,
-  Copy,
-  Cpu,
-  Database,
-  Download,
-  Edit3,
-  FileAudio,
-  FileCode2,
-  FileText,
-  FileVideo,
-  Flag,
-  Folder,
-  GitBranch,
-  HelpCircle,
-  Image as ImageIcon,
-  LayoutList,
-  ListTodo,
   Loader2,
-  Menu,
-  MessageSquare,
-  MessagesSquare,
-  Moon,
-  PanelLeft,
-  PanelRight,
-  Paperclip,
-  Pause,
-  PauseCircle,
-  Play,
-  PlayCircle,
-  Plus,
-  Puzzle,
-  Redo2,
-  RefreshCw,
-  RotateCcw,
-  Scissors,
-  Search,
-  Server,
-  Settings,
-  Shield,
-  ShieldAlert,
   ShieldCheck,
-  Smartphone,
-  Sparkles,
   Square,
-  Sun,
-  Target,
-  Terminal,
-  ThumbsDown,
-  ThumbsUp,
-  Trash2,
-  Undo2,
-  Users,
   X,
-  Zap,
 } from "lucide-react"
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Toaster, toast as sonnerToast } from "sonner"
+import { createGitWorktreeClient } from "@/api/gitWorktreeClient"
+import {
+  SETTINGS_MODELS_ID,
+  SETTINGS_USAGE_ID,
+} from "@/components/settings/SettingsSidebar"
+import { ComposerMetadataBar } from "@/components/workbench/ComposerMetadataBar"
+import { GitWorktreePopover } from "@/components/workbench/GitWorktreePopover"
+import {
+  isNoProjectWorkspace,
+  NO_PROJECT_WORKSPACE_ID,
+  sanitizeSessionTitle,
+} from "@/lib/sessionTitle"
 import { DesktopDaemonClient } from "@/api/client"
 import {
   ComposerContextTray,
@@ -101,7 +55,6 @@ import { ResizeHandle, useResizablePane } from "@/components/ui/resize-handle"
 import { LeftSidebar } from "@/components/LeftSidebar"
 import { SessionActionModals } from "@/components/modals/SessionActionModals"
 import { ModelConfigPopover } from "@/components/ModelConfigPopover"
-import { OverviewPopover } from "@/components/OverviewPopover"
 import { ShortcutsModal } from "@/components/ShortcutsModal"
 import { handleTitlebarMouseDown, hasOverlayWindowControls, WindowControls, getCollapsedSidebarWidth } from "@/components/WindowControls"
 import { ChatMessageStream } from "@/components/workbench/ChatMessageStream"
@@ -273,6 +226,7 @@ export default function App() {
     clientRef.current = new DesktopDaemonClient()
   }
   const client = clientRef.current
+  const gitWorktreeClient = useMemo(() => createGitWorktreeClient(client), [client])
 
   const [sidebarOpen, setSidebarOpen] = useState(() =>
     typeof window === "undefined" ? true : window.innerWidth >= 860,
@@ -3447,16 +3401,22 @@ export default function App() {
 
   const handleSwitchWorkspace = async (workspacePath: string) => {
     if (switchingWorkspacePath) return
+    const isGeneral = isNoProjectWorkspace(workspacePath)
     const matched = workspaces.find(
       (w) => w.workspace && w.workspace.toLowerCase() === workspacePath.toLowerCase(),
     )
-    const fallbackName = workspacePath.split(/[\\/]/).filter(Boolean).pop() || workspacePath
+    const fallbackName = isGeneral
+      ? t("workspacePicker.noProject")
+      : workspacePath.split(/[\\/]/).filter(Boolean).pop() || workspacePath
+    if (isGeneral) {
+      setRightDockOpen(false)
+    }
     setSwitchingWorkspacePath(workspacePath)
     setHarnessLoading(true)
     setHarnessOverview(null)
     try {
       client.setWorkspace(workspacePath)
-      resetWorkspaceScopedState(workspacePath, matched?.workspaceName || fallbackName)
+      resetWorkspaceScopedState(workspacePath, isGeneral ? fallbackName : (matched?.workspaceName || fallbackName))
       await connectDaemon()
     } finally {
       setSwitchingWorkspacePath(null)
@@ -4419,26 +4379,12 @@ export default function App() {
             }}
           />
 
-          <PermissionDropdownButton
-            approvalMode={approvalMode}
-            onSelectApprovalMode={(next) => void handleApprovalModeChange(next)}
-          />
-
-          {!isEmptyLanding && (
-            <ModeDropdownButton
-              mode={mode}
-              switching={modeSwitching}
-              side="top"
-              onSelectMode={(m) => void handleModeChange(m)}
-            />
-          )}
-
           {planMode && (
             <button
               type="button"
               onClick={() => void handleTogglePlanMode(false)}
               title={t("composer.planActiveTooltip")}
-              className="group inline-flex h-6 shrink-0 items-center gap-1 rounded-full bg-blue-50 px-2 text-[11.5px] font-medium text-blue-700 transition-colors hover:bg-blue-100 dark:bg-blue-500/16 dark:text-blue-300 cursor-pointer"
+              className="group inline-flex h-6 shrink-0 items-center gap-1 rounded-full bg-[var(--ai4j-accent-soft)] px-2 text-[11.5px] font-medium text-[var(--ai4j-accent)] transition-colors hover:opacity-90 cursor-pointer"
             >
               <Compass className="h-3 w-3 group-hover:hidden" />
               <X className="hidden h-3 w-3 group-hover:inline" />
@@ -4472,8 +4418,6 @@ export default function App() {
               const matched = findModelDescriptor(items, model)
               if (matched) setActiveModelMeta(matched)
             }}
-            teamCollaborationEnabled={teamCollaborationEnabled}
-            onToggleTeamCollaboration={(next) => void handleToggleTeamCollaboration(next)}
             onSetReasoning={(lvl) => void handleSetReasoning(lvl)}
             onFetchModels={(inp) => client.fetchModels(inp)}
             onSelectModel={async (inp) => {
@@ -4506,7 +4450,7 @@ export default function App() {
                 flushAllStreamingToTurns()
                 void client.abort()
               }}
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-rose-200 bg-rose-50 text-rose-600 shadow-2xs transition-all hover:bg-rose-100 active:scale-95 dark:border-rose-900/70 dark:bg-rose-500/16 dark:text-rose-400 dark:hover:bg-rose-900/60 cursor-pointer"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-rose-500/30 bg-rose-500/12 text-rose-600 shadow-2xs transition-all hover:bg-rose-500/20 active:scale-95 dark:text-rose-400 cursor-pointer"
               title={`${t("composer.stop")} (Esc Esc)`}
             >
               <Square className="h-3.5 w-3.5 fill-current" />
@@ -4516,7 +4460,7 @@ export default function App() {
               type="button"
               disabled={!hasComposerPayload}
               onClick={() => void handleSend()}
-              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-blue-600 text-white shadow-xs transition-all hover:bg-blue-700 active:scale-95 disabled:bg-zinc-200 disabled:text-zinc-400 dark:disabled:bg-zinc-800 dark:disabled:text-zinc-600 cursor-pointer"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--ai4j-accent)] text-[var(--ai4j-accent-fg)] shadow-xs transition-all hover:bg-[var(--ai4j-accent-hover)] active:scale-95 disabled:bg-[var(--ai4j-surface-2)] disabled:text-[var(--ai4j-text-dim)] cursor-pointer"
               title={busy ? `${t("composer.enqueue")} (Enter)` : `${t("composer.send")} (Enter)`}
             >
               <ArrowUp className="h-4 w-4" />
@@ -4549,15 +4493,9 @@ export default function App() {
           fallback={
             <div className="flex min-w-0 items-center gap-2">
               <BrandMark />
-              <span className="truncate text-[14.5px] font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+              <span className="truncate text-[14.5px] font-semibold tracking-tight text-[var(--ai4j-text-primary)]">
                 AI4J Studio
               </span>
-              <Badge
-                variant="dark"
-                className="max-w-[74px] shrink-0 truncate px-1.5 py-[2px] text-[9.5px] font-semibold tracking-wide"
-              >
-                {modeInfo.label}
-              </Badge>
             </div>
           }
         />
@@ -4710,8 +4648,12 @@ export default function App() {
           </div>
         </div>
       )}
-      {/* LEFT SIDEBAR — Desktop resizable rail (>=640px) or Slide-over Drawer Overlay (<640px mobile portrait) */}
-      {navPage !== "harness" && !isMobileViewport && (
+      {/* LEFT SIDEBAR — Single-track shell: hidden on Harness / Settings / Models / Knowledge */}
+      {navPage !== "harness" &&
+        navPage !== "settings" &&
+        navPage !== "models" &&
+        navPage !== "knowledge" &&
+        !isMobileViewport && (
         <>
           {leftSidebarElement}
           {sidebarOpen && (
@@ -4727,7 +4669,12 @@ export default function App() {
           )}
         </>
       )}
-      {navPage !== "harness" && isMobileViewport && mobileDrawerOpen && (
+      {navPage !== "harness" &&
+        navPage !== "settings" &&
+        navPage !== "models" &&
+        navPage !== "knowledge" &&
+        isMobileViewport &&
+        mobileDrawerOpen && (
         <div
           className="fixed inset-0 z-50 flex"
           role="dialog"
@@ -4764,6 +4711,16 @@ export default function App() {
           isMobileViewport={isMobileViewport}
           isMac={isMac}
           workspaceName={workspaceName}
+          activeWorkspacePath={activeWorkspacePath}
+          sessionTitle={
+            activeSessionId
+              ? sanitizeSessionTitle(
+                  sessions.find((s) => s.sessionId === activeSessionId)?.summary,
+                  activeSessionId,
+                  "",
+                ) || null
+              : null
+          }
           hasPairedDeviceToken={hasPairedDeviceToken}
           modeInfo={modeInfo}
           agentsSnapshot={agentsSnapshot}
@@ -4824,7 +4781,7 @@ export default function App() {
               onDisablePlugin={handleDisablePlugin}
             />
           </div>
-        ) : navPage === "settings" ? (
+        ) : navPage === "settings" || navPage === "models" ? (
           <SettingsView
             client={client}
             connected={connected}
@@ -4832,8 +4789,76 @@ export default function App() {
             webConfig={webConfig}
             desktopNotificationsEnabled={desktopNotificationsEnabled}
             onToggleDesktopNotifications={handleToggleDesktopNotifications}
+            teamCollaborationEnabled={teamCollaborationEnabled}
+            onToggleTeamCollaboration={(next) => void handleToggleTeamCollaboration(next)}
             onUpdateSection={handleUpdateSettingsSection}
             onOpenModels={() => setNavPage("models")}
+            onBackToWorkbench={() => setNavPage("workbench")}
+            initialSection={
+              navPage === "models"
+                ? SETTINGS_MODELS_ID
+                : workbenchTab === "stats"
+                  ? SETTINGS_USAGE_ID
+                  : null
+            }
+            modelsPanel={
+              <ModelsView
+                config={config}
+                activeModel={model}
+                activeProtocol={protocol}
+                activeEffort={reasoningEffort}
+                onFetchModels={async (inp) => {
+                  const res = await client.fetchModels(inp)
+                  if (Array.isArray(res.items) && res.items.length > 0) {
+                    setModelCatalog(res.items)
+                  }
+                  return res
+                }}
+                onSelectModel={async (inp) => {
+                  const res = await client.saveProvider(inp)
+                  setConfig(res.config)
+                  applySnapshot(res.session, { syncBusy: false })
+                  const matched = findModelDescriptor(modelCatalog, inp.model)
+                  if (matched) setActiveModelMeta(matched)
+                  showToast(`已切换模型至 ${inp.model}`)
+                }}
+                ragModelsSection={
+                  <RagModelsSection
+                    value={ragModelsSettings}
+                    onSave={async (next) => {
+                      try {
+                        await handleUpdateSettingsSection("ragModels", next as unknown as Record<string, unknown>)
+                        await knowledge.refreshDatasets()
+                        showToast(t("ragModels.savedToast"))
+                      } catch (err) {
+                        const message = err instanceof Error ? err.message : String(err)
+                        showToast(t("ragModels.saveFailed", { message }))
+                        throw err
+                      }
+                    }}
+                  />
+                }
+              />
+            }
+            usagePanel={
+              <StatsView
+                stats={stats}
+                model={model}
+                sessions={sessions}
+                activeSessionId={activeSessionId}
+                workspaceName={workspaceName}
+                contextLimit={effectiveContextLimit}
+                compacting={compacting}
+                fetchHeatmap={(days) => client.getStatsHeatmap(days)}
+                onCompact={() => void handleCompact()}
+                onOpenTrajectory={() => {
+                  setNavPage("workbench")
+                  setWorkbenchTab("trajectory")
+                }}
+                onResumeSession={(sid) => void handleResumeSession(sid)}
+                onRefreshModelMeta={() => void handleRefreshModelMeta()}
+              />
+            }
             onToast={showToast}
             autoCheckUpdateToken={updateCheckToken}
             onConsumeUpdateCheckToken={() => setUpdateCheckToken(0)}
@@ -4907,44 +4932,6 @@ export default function App() {
               void handleOpenWorkspaceFile(p, opts)
             }}
             onToast={showToast}
-          />
-        ) : navPage === "models" ? (
-          <ModelsView
-            config={config}
-            activeModel={model}
-            activeProtocol={protocol}
-            activeEffort={reasoningEffort}
-            onFetchModels={async (inp) => {
-              const res = await client.fetchModels(inp)
-              if (Array.isArray(res.items) && res.items.length > 0) {
-                setModelCatalog(res.items)
-              }
-              return res
-            }}
-            onSelectModel={async (inp) => {
-              const res = await client.saveProvider(inp)
-              setConfig(res.config)
-              applySnapshot(res.session, { syncBusy: false })
-              const matched = findModelDescriptor(modelCatalog, inp.model)
-              if (matched) setActiveModelMeta(matched)
-              showToast(`已切换模型至 ${inp.model}`)
-            }}
-            ragModelsSection={
-              <RagModelsSection
-                value={ragModelsSettings}
-                onSave={async (next) => {
-                  try {
-                    await handleUpdateSettingsSection("ragModels", next as unknown as Record<string, unknown>)
-                    await knowledge.refreshDatasets()
-                    showToast(t("ragModels.savedToast"))
-                  } catch (err) {
-                    const message = err instanceof Error ? err.message : String(err)
-                    showToast(t("ragModels.saveFailed", { message }))
-                    throw err
-                  }
-                }}
-              />
-            }
           />
         ) : navPage === "plugins" ? (
           <PluginsView
@@ -5052,21 +5039,6 @@ export default function App() {
           />
         ) : workbenchTab === "trajectory" ? (
           <TrajectoryView entries={trajectory} />
-        ) : workbenchTab === "stats" ? (
-          <StatsView
-            stats={stats}
-            model={model}
-            sessions={sessions}
-            activeSessionId={activeSessionId}
-            workspaceName={workspaceName}
-            contextLimit={effectiveContextLimit}
-            compacting={compacting}
-            fetchHeatmap={(days) => client.getStatsHeatmap(days)}
-            onCompact={() => void handleCompact()}
-            onOpenTrajectory={() => setWorkbenchTab("trajectory")}
-            onResumeSession={(sid) => void handleResumeSession(sid)}
-            onRefreshModelMeta={() => void handleRefreshModelMeta()}
-          />
         ) : workbenchTab.startsWith("plugin:") &&
           slotRegistry.getKeyed("conversation.view", workbenchTab.slice(7)) ? (
           <div className="min-h-0 flex-1 overflow-y-auto p-6">
@@ -5137,6 +5109,8 @@ export default function App() {
                 workspaceName={workspaceName}
                 activeWorkspacePath={activeWorkspacePath}
                 activeWorkspaceBranch={activeWorkspaceBranch}
+                workspaces={workspaces}
+                switchingWorkspacePath={switchingWorkspacePath}
                 gitChangedFilesCount={gitChangedFilesCount}
                 mode={mode}
                 modeSwitching={modeSwitching}
@@ -5145,11 +5119,17 @@ export default function App() {
                 busy={busy}
                 isMac={isMac}
                 composerCard={composerCardElement}
+                branchSlot={
+                  <GitWorktreePopover gitClient={gitWorktreeClient} workspacePath={activeWorkspacePath} fallbackBranch={activeWorkspaceBranch} fallbackDirtyCount={gitChangedFilesCount} bordered side="bottom" align="start" onSwitchWorkspace={(wsPath) => void handleSwitchWorkspace(wsPath)} onBranchChanged={() => void connectDaemon()} onToast={showToast} />
+                }
                 onOpenHarnessBrief={() => {
                   setNavPage("harness")
                   void refreshHarnessOverview()
                 }}
                 onSelectMode={(m) => void handleModeChange(m)}
+                onSwitchWorkspace={(wsPath) => void handleSwitchWorkspace(wsPath)}
+                onSelectNoProject={() => void handleSwitchWorkspace(NO_PROJECT_WORKSPACE_ID)}
+                onOpenCreateWorkspace={() => setCreateWorkspaceOpen(true)}
                 onOpenRightWorkspaceFiles={() => {
                   setRightDockTab("files")
                   setRightDockOpen(true)
@@ -5204,6 +5184,10 @@ export default function App() {
               onToggleUsage={handleToggleTurnUsage}
               onDisablePlugin={handleDisablePlugin}
               onOpenWorkspaceFile={handleOpenWorkspaceFileCb}
+              onReviewChanges={() => {
+                setRightDockTab("overview")
+                setRightDockOpen(true)
+              }}
               onOpenInApp={handleOpenInAppCb}
               resolveRawFileUrl={resolveRawFileUrl}
               onZoomImage={setLightboxImage}
@@ -5288,39 +5272,44 @@ export default function App() {
                 {/* Shared Floating Rounded-2xl Composer Card */}
                 {composerCardElement}
 
-                {/* Minimal Centered DeepSeek Harness Interactive Telemetry Footer + Live Plugin `composer.dock` Slots */}
-                {showTelemetryFooter && (
-                  <div
-                    data-slot-rev={slotRevision}
-                    className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 text-[11.5px] text-zinc-400 select-none"
-                  >
-                    <TelemetryPopovers
-                      stats={stats}
-                      contextTokens={stats.contextTokens}
-                      contextLimit={effectiveContextLimit}
-                      busy={busy}
-                      busyElapsedSec={busyElapsedSec}
-                      activeModelMeta={activeModelMeta}
-                      mcpGateway={mcpGateway}
-                      plugins={plugins}
-                      settings={settings}
-                      autoCompactEnabled={autoCompactEnabled}
-                      autoCompactThresholdPercent={autoCompactThresholdPercent}
-                      refreshingModelMeta={refreshingModelMeta}
-                      compacting={compacting}
-                      onRefreshModelMeta={() => void handleRefreshModelMeta()}
-                      onUpdateAutoCompact={(enabled, pct) => void handleUpdateAutoCompact(enabled, pct)}
-                      onCompact={(focus) => void handleCompact(focus)}
-                    />
-                    <SlotListView
-                      registry={slotRegistry}
-                      slotId="composer.dock"
-                      props={sharedSlotProps}
-                      compact
-                      onDisablePlugin={handleDisablePlugin}
-                    />
-                  </div>
-                )}
+                {/* Clean Two-Sided Composer Metadata Bar */}
+                <ComposerMetadataBar
+                  workspaceName={workspaceName}
+                  activeWorkspacePath={activeWorkspacePath}
+                  workspaces={workspaces}
+                  switchingWorkspacePath={switchingWorkspacePath}
+                  branchSlot={
+                    <GitWorktreePopover gitClient={gitWorktreeClient} workspacePath={activeWorkspacePath} fallbackBranch={activeWorkspaceBranch} fallbackDirtyCount={gitChangedFilesCount} compact side="top" align="start" onSwitchWorkspace={(wsPath) => void handleSwitchWorkspace(wsPath)} onBranchChanged={() => void connectDaemon()} onToast={showToast} />
+                  }
+                  approvalMode={approvalMode}
+                  mode={mode}
+                  modeSwitching={modeSwitching}
+                  showTelemetryFooter={showTelemetryFooter}
+                  stats={stats}
+                  contextLimit={effectiveContextLimit}
+                  busy={busy}
+                  busyElapsedSec={busyElapsedSec}
+                  activeModelMeta={activeModelMeta}
+                  mcpGateway={mcpGateway}
+                  plugins={plugins}
+                  settings={settings}
+                  autoCompactEnabled={autoCompactEnabled}
+                  autoCompactThresholdPercent={autoCompactThresholdPercent}
+                  refreshingModelMeta={refreshingModelMeta}
+                  compacting={compacting}
+                  slotRevision={slotRevision}
+                  slotRegistry={slotRegistry}
+                  sharedSlotProps={sharedSlotProps}
+                  onSwitchWorkspace={(wsPath) => void handleSwitchWorkspace(wsPath)}
+                  onSelectNoProject={() => void handleSwitchWorkspace(NO_PROJECT_WORKSPACE_ID)}
+                  onOpenCreateWorkspace={() => setCreateWorkspaceOpen(true)}
+                  onSelectApprovalMode={(next) => void handleApprovalModeChange(next)}
+                  onSelectMode={(m) => void handleModeChange(m)}
+                  onRefreshModelMeta={() => void handleRefreshModelMeta()}
+                  onUpdateAutoCompact={(enabled, pct) => void handleUpdateAutoCompact(enabled, pct)}
+                  onCompact={(focus) => void handleCompact(focus)}
+                  onDisablePlugin={handleDisablePlugin}
+                />
               </div>
             </div>
             </>
@@ -5423,6 +5412,18 @@ export default function App() {
         rightDockOpen={rightDockOpen}
         sessions={sessions}
         activeSessionId={activeSessionId}
+        workspaces={workspaces}
+        activeWorkspacePath={activeWorkspacePath}
+        onSelectWorkspace={(wsPath) => void handleSwitchWorkspace(wsPath)}
+        models={modelCatalog.map((m) => m.id)}
+        activeModel={model}
+        onSelectModel={(m) => {
+          void client.saveProvider({ provider: config?.provider ?? "openai", protocol, model: m, ...(reasoningEffort && reasoningEffort !== "default" ? { reasoningEffort } : {}) }).then((res) => {
+            setConfig(res.config)
+            applySnapshot(res.session, { syncBusy: false })
+            showToast(`已切换模型至 ${m}`)
+          })
+        }}
         onNewSession={() => void handleNewSession()}
         onCompact={() => void handleCompact()}
         onUndo={() => void handleUndo()}

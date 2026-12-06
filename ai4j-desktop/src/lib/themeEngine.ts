@@ -74,8 +74,40 @@ export function relativeLuminance(hex: string): number {
   return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2]
 }
 
+export function contrastRatio(hex1: string, hex2: string): number {
+  const l1 = relativeLuminance(hex1)
+  const l2 = relativeLuminance(hex2)
+  const lighter = Math.max(l1, l2)
+  const darker = Math.min(l1, l2)
+  return (lighter + 0.05) / (darker + 0.05)
+}
+
 export function contrastForeground(bgHex: string): string {
-  return relativeLuminance(bgHex) > 0.42 ? "#09090b" : "#ffffff"
+  return contrastRatio(bgHex, "#09090b") >= contrastRatio(bgHex, "#ffffff")
+    ? "#09090b"
+    : "#ffffff"
+}
+
+function ensureMinContrast(
+  fgHex: string,
+  bgHex: string,
+  inkHex: string,
+  minRatio: number,
+): string {
+  if (contrastRatio(fgHex, bgHex) >= minRatio) return fgHex
+  if (contrastRatio(inkHex, bgHex) < minRatio) return inkHex
+  // Binary search blend ratio from fgHex toward inkHex until WCAG ratio is met
+  let lo = 0
+  let hi = 1
+  for (let i = 0; i < 10; i++) {
+    const mid = (lo + hi) / 2
+    if (contrastRatio(mixHex(fgHex, inkHex, mid), bgHex) >= minRatio) {
+      hi = mid
+    } else {
+      lo = mid
+    }
+  }
+  return mixHex(fgHex, inkHex, hi)
 }
 
 function rgba(hex: string, alpha: number): string {
@@ -236,9 +268,9 @@ export function deriveThemeTokens(spec: {
   const surfaceOverlay = rgba(isDark ? surface3 : "#ffffff", isDark ? 0.96 : 0.98)
 
   const textPrimary = ink
-  const textSecondary = mixHex(ink, surface0, 0.24 - cf * 0.1)
-  const textMuted = mixHex(ink, surface0, 0.44 - cf * 0.12)
-  const textDim = mixHex(ink, surface0, 0.58 - cf * 0.1)
+  const textSecondary = ensureMinContrast(mixHex(ink, surface0, 0.24 - cf * 0.1), surface0, ink, 7.0)
+  const textMuted = ensureMinContrast(mixHex(ink, surface0, 0.44 - cf * 0.12), surface0, ink, 4.5)
+  const textDim = ensureMinContrast(mixHex(ink, surface0, 0.58 - cf * 0.1), surface0, ink, 3.2)
 
   const alphaBase = isDark ? "#ffffff" : ink
   const alphaSubtle = rgba(alphaBase, (isDark ? 0.04 : 0.035) * scale)

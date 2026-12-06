@@ -665,16 +665,16 @@ public class Ai4jHttpDaemonServer implements Closeable {
                 Map<String, Object> result = new LinkedHashMap<String, Object>();
                 result.put("shutdown", Boolean.TRUE);
                 writeJsonResponse(rawOut, 200, "OK", result, requestOrigin);
-                workerPool.submit(new Runnable() {
-                    @Override
-                    public void run() {
-                        close();
-                    }
-                });
+                workerPool.submit(new Runnable() { @Override public void run() { close(); } });
                 return;
             }
 
             String workspaceParam = resolveWorkspaceParam(req);
+            if (WorkspaceGitHttpHandler.isGitWorkspaceRoute(req.path)) {
+                Path wsPath = isBlank(workspaceParam) ? this.defaultWorkspace : resolveCanonicalWorkspacePath(Paths.get(workspaceParam));
+                writeJsonResponse(rawOut, 200, "OK", WorkspaceGitHttpHandler.handle(req.method, req.path, parseJsonBody(req.body), wsPath), requestOrigin);
+                return;
+            }
             if ("GET".equalsIgnoreCase(req.method) && "/github/context".equals(req.path)) {
                 Path wsPath = isBlank(workspaceParam) ? this.defaultWorkspace : resolveCanonicalWorkspacePath(Paths.get(workspaceParam));
                 writeJsonResponse(rawOut, 200, "OK", gitHubPreviewService.resolveWorkspaceContext(wsPath), requestOrigin);

@@ -1,6 +1,26 @@
 @import "tailwindcss";
+@import "katex/dist/katex.min.css";
 @import "./styles/tokens.css";
 @custom-variant dark (&:where(.dark, .dark *, [data-mode="dark"], [data-mode="dark"] *));
+
+@theme {
+  --color-surface-0: var(--ai4j-surface-0);
+  --color-surface-1: var(--ai4j-surface-1);
+  --color-surface-2: var(--ai4j-surface-2);
+  --color-surface-3: var(--ai4j-surface-3);
+  --color-surface-elevated: var(--ai4j-surface-elevated);
+  --color-surface-overlay: var(--ai4j-surface-overlay);
+  --color-fg-primary: var(--ai4j-text-primary);
+  --color-fg-secondary: var(--ai4j-text-secondary);
+  --color-fg-muted: var(--ai4j-text-muted);
+  --color-fg-dim: var(--ai4j-text-dim);
+  --color-line-subtle: var(--ai4j-border-subtle);
+  --color-line-default: var(--ai4j-border-default);
+  --color-line-strong: var(--ai4j-border-strong);
+  --color-accent: var(--ai4j-accent);
+  --color-accent-hover: var(--ai4j-accent-hover);
+  --color-accent-fg: var(--ai4j-accent-fg);
+}
 
 @layer base {
   :root {
@@ -270,13 +290,20 @@
 .ai4j-prose blockquote {
   margin: 0.65em 0;
   padding: 0.15em 0.9em;
-  border-left: 3px solid #d4d4d8;
-  color: #71717a;
+  border-left: 3px solid var(--ai4j-border-strong);
+  color: var(--ai4j-text-muted);
 }
 
-.dark .ai4j-prose blockquote {
-  border-left-color: #3f3f46;
-  color: #a1a1aa;
+.ai4j-prose .katex-display {
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.35em 0;
+}
+
+.ai4j-prose input[type="checkbox"] {
+  accent-color: var(--ai4j-accent);
+  margin-right: 0.45em;
+  transform: translateY(1px);
 }
 
 .ai4j-prose table {
@@ -288,17 +315,13 @@
 }
 
 .ai4j-prose thead tr {
-  background: #f4f5f7;
-}
-
-.dark .ai4j-prose thead tr {
-  background: #18181b;
+  background: var(--ai4j-surface-1);
 }
 
 .ai4j-prose th,
 .ai4j-prose td {
-  border-bottom: 1px solid #eceef2;
-  border-right: 1px solid #eceef2;
+  border-bottom: 1px solid var(--ai4j-border-subtle);
+  border-right: 1px solid var(--ai4j-border-subtle);
   padding: var(--ai4j-space-sm) var(--ai4j-space-md);
   text-align: left;
   vertical-align: top;
@@ -313,47 +336,26 @@
   border-bottom: 0;
 }
 
-.dark .ai4j-prose th,
-.dark .ai4j-prose td {
-  border-color: rgba(39, 39, 42, 0.85);
-}
-
 .ai4j-prose th {
   font-weight: 500;
-  color: #52525b;
+  color: var(--ai4j-text-muted);
   white-space: nowrap;
 }
 
-.dark .ai4j-prose th {
-  color: #a1a1aa;
-}
-
 .ai4j-prose tbody tr:hover td {
-  background: rgba(244, 244, 245, 0.45);
-}
-
-.dark .ai4j-prose tbody tr:hover td {
-  background: rgba(39, 39, 42, 0.3);
+  background: var(--ai4j-alpha-subtle);
 }
 
 .ai4j-prose hr {
   border: 0;
-  border-top: 1px solid #e4e4e7;
+  border-top: 1px solid var(--ai4j-border-default);
   margin: 1em 0;
 }
 
-.dark .ai4j-prose hr {
-  border-top-color: #27272a;
-}
-
 .ai4j-prose a {
-  color: #2563eb;
+  color: var(--ai4j-accent);
   text-decoration: underline;
   text-underline-offset: 2px;
-}
-
-.dark .ai4j-prose a {
-  color: #60a5fa;
 }
 
 .ai4j-prose a.ai4j-gh-pill {

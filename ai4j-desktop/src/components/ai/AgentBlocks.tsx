@@ -22,13 +22,17 @@ import {
   XCircle,
 } from "lucide-react"
 import { useMemo, useState } from "react"
+import { useTranslation } from "react-i18next"
 import { MarkdownRenderer } from "@/components/ai/MarkdownRenderer"
 import { PierreDiffSurface } from "@/components/ai/PierreCodeViewer"
 import { Shimmer } from "@/components/ai/Shimmer"
 import { TodoToolCard } from "@/components/ai/TodoToolCard"
+import { BuiltInToolDetailCard } from "@/components/ai/tools/BuiltInToolCards"
+import { TerminalToolCard } from "@/components/ai/tools/TerminalToolCard"
 import { WebSearchToolCard } from "@/components/ai/WebSearchToolCard"
 import { parseFileRef, WorkspaceFileIcon } from "@/components/ui/file-icon"
 import { isTodoToolVerb } from "@/lib/todoHelpers"
+import { classifyToolArchetype } from "@/lib/toolParsers"
 import { cn, formatDuration } from "@/lib/utils"
 import { isWebToolVerb } from "@/lib/webSearchParser"
 import type { ChatToolCall } from "@/types"
@@ -136,6 +140,7 @@ export function ReasoningBlock({
   streaming?: boolean
   processMode?: ChatProcessMode
 }) {
+  const { t } = useTranslation()
   const [open, setOpen] = useState(processMode === "expanded")
   if (!text.trim()) return null
 
@@ -158,17 +163,17 @@ export function ReasoningBlock({
         )}
         {streaming ? (
           <>
-            <Shimmer className="shrink-0 font-medium">思考中</Shimmer>
-            <span className="shrink-0 text-zinc-300 dark:text-zinc-600">·</span>
+            <Shimmer className="shrink-0 font-medium">{t("thoughtChain.thinkingLive")}</Shimmer>
+            <span className="shrink-0 text-[var(--ai4j-border-strong)]">·</span>
             <Shimmer duration={2.4} className="min-w-0 flex-1 truncate">
               {firstLine(text, 160)}
             </Shimmer>
           </>
         ) : (
           <>
-            <span className="shrink-0 font-medium text-zinc-500 dark:text-zinc-400">思考</span>
-            <span className="shrink-0 text-zinc-300 dark:text-zinc-600">·</span>
-            <span className="min-w-0 flex-1 truncate text-zinc-400 dark:text-zinc-500">
+            <span className="shrink-0 font-medium text-[var(--ai4j-text-muted)]">{t("thoughtChain.thinkingContent")}</span>
+            <span className="shrink-0 text-[var(--ai4j-border-strong)]">·</span>
+            <span className="min-w-0 flex-1 truncate text-[var(--ai4j-text-dim)]">
               {firstLine(text, 160)}
             </span>
           </>
@@ -183,34 +188,9 @@ export function ReasoningBlock({
   )
 }
 
-function localizedVerb(verb: string): string {
-  const lower = (verb || "").toLowerCase()
-  if (lower === "bash" || lower === "shell" || lower === "run_command") return "运行命令"
-  if (lower === "read" || lower === "read_file") return "分析"
-  if (lower === "write" || lower === "write_file") return "写入"
-  if (lower === "edit" || lower === "edit_file" || lower === "apply_patch") return "编辑"
-  if (lower === "grep" || lower === "search") return "检索"
-  if (lower === "glob") return "查找文件"
-  if (lower === "runcode" || lower === "run_code") return "执行脚本"
-  if (lower === "skill") return "加载技能"
-  if (lower === "jobstart") return "启动后台任务"
-  if (lower === "joblist") return "查看后台任务"
-  if (lower === "jobout") return "读取任务输出"
-  if (lower === "jobkill") return "终止任务"
-  if (lower === "webfetch" || lower === "web_fetch") return "抓取网页"
-  if (lower === "websearch" || lower === "web_search") return "联网搜索"
-  if (lower === "readimg" || lower === "read_image") return "读取图片"
-  if (lower === "present") return "交付产物"
-  if (lower === "worktree") return "Git 隔离树"
-  if (lower === "exitplan") return "提交计划审阅"
-  if (lower === "goal" || lower === "harnessgoal") return "更新目标"
-  if (lower === "inspect") return "运行态自省"
-  if (lower === "pluginmgr") return "插件管理"
-  if (lower === "subagent" || lower === "agent_list") return "查看子智能体"
-  if (lower === "teamrun") return "Team 小队"
-  if (lower === "worker") return "派发 Worker"
-  if (lower === "reviewer") return "独立评审"
-  if (lower.startsWith("harness")) return verb
+function localizedVerb(verb: string, rawName: string | undefined, t: (k: string) => string): string {
+  const cls = classifyToolArchetype(verb, rawName)
+  if (cls.verbKey) return t(cls.verbKey)
   return verb
 }
 
@@ -393,91 +373,6 @@ export function UnifiedDiffView({
   )
 }
 
-/**
- * DeepSeek Harness style expanded 2-Zone Terminal Card (Image 5):
- * - Top muted command zone: status dot + cwd basename + `$` prefixed lines + Copy
- * - Bottom white stdout/stderr zone: max-h scrollable output
- */
-function ExpandedTerminalCard({
-  command,
-  cwd,
-  output,
-  status,
-}: {
-  command: string
-  cwd?: string
-  output?: string
-  status: ChatToolCall["status"]
-}) {
-  const [copied, setCopied] = useState(false)
-  const cwdBase = cwd ? cwd.split(/[\\/]/).filter(Boolean).pop() || cwd : undefined
-  const cmdLines = command.replace(/\r/g, "").split("\n")
-
-  const handleCopy = () => {
-    void navigator.clipboard?.writeText(command)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 1500)
-  }
-
-  return (
-    <div className="overflow-hidden rounded-xl border border-zinc-200/85 bg-white shadow-2xs dark:border-zinc-800 dark:bg-[#0C0C0E]">
-      {/* Top Command Zone */}
-      <div className="bg-[#F7F8FA] px-3.5 py-2.5 dark:bg-zinc-900/75">
-        <div className="flex items-start justify-between gap-2">
-          <div className="flex min-w-0 flex-1 items-start gap-2 font-mono text-[12px]">
-            <span
-              className={cn(
-                "mt-1.5 h-2 w-2 shrink-0 rounded-full",
-                status === "error"
-                  ? "bg-rose-500"
-                  : status === "running" || status === "awaiting_approval"
-                    ? "animate-pulse bg-blue-500"
-                    : "bg-emerald-500",
-              )}
-            />
-            {cwdBase && (
-              <span className="shrink-0 font-sans text-[12px] text-zinc-500 dark:text-zinc-400">{cwdBase}</span>
-            )}
-            <span className="min-w-0 flex-1 break-all text-zinc-800 dark:text-zinc-200">{cmdLines[0]}</span>
-          </div>
-          <button
-            type="button"
-            onClick={handleCopy}
-            className="shrink-0 rounded px-1.5 py-0.5 text-[11.5px] text-zinc-400 transition-colors hover:bg-zinc-200/60 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
-          >
-            {copied ? "已复制" : "复制"}
-          </button>
-        </div>
-
-        {cmdLines.length > 1 && (
-          <div className="mt-1.5 max-h-40 space-y-0.5 overflow-auto pl-0.5 font-mono text-[12px] leading-[1.55] text-zinc-700 dark:text-zinc-300">
-            {cmdLines.slice(1).map((line, i) => (
-              <div key={i} className="flex gap-2 whitespace-pre-wrap break-all">
-                <span className="select-none text-zinc-400">$</span>
-                <span>{line}</span>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {/* Bottom White Output Zone */}
-      {output && output.trim() && (
-        <div className="border-t border-zinc-200/75 bg-white px-3.5 py-2.5 dark:border-zinc-800 dark:bg-[#0C0C0E]">
-          <pre
-            className={cn(
-              "max-h-64 overflow-auto whitespace-pre-wrap break-words font-mono text-[12px] leading-[1.6]",
-              status === "error" ? "text-rose-600 dark:text-rose-400" : "text-zinc-700 dark:text-zinc-300",
-            )}
-          >
-            {output.trim()}
-          </pre>
-        </div>
-      )}
-    </div>
-  )
-}
-
 interface RosterRow {
   title: string
   subtitle: string
@@ -594,6 +489,7 @@ export function ToolCallCard({
     opts?: { startLine?: number; endLine?: number; diffPatch?: string; preferDiff?: boolean },
   ) => void
 }) {
+  const { t } = useTranslation()
   const [open, setOpen] = useState(processMode === "expanded")
 
   const lowerVerb = (tool.verb || "").toLowerCase()
@@ -641,7 +537,7 @@ export function ToolCallCard({
   }, [parsedArgs])
 
   const hasDetails = Boolean(tool.rawOutput || tool.arguments || tool.summary || tool.diff?.patch || commandText)
-  const label = localizedVerb(tool.verb)
+  const label = localizedVerb(tool.verb, tool.rawName, t)
 
   const headerSubtitle = (() => {
     if (isTerminalTool) {
@@ -826,34 +722,23 @@ export function ToolCallCard({
               }
             />
           ) : isTerminalTool && commandText ? (
-            <ExpandedTerminalCard
+            <TerminalToolCard
               command={commandText}
               cwd={commandCwd}
               output={tool.rawOutput || tool.summary}
+              summary={tool.summary}
               status={tool.status}
             />
           ) : rosterRows ? (
             <ExpandedAgentRosterCard rows={rosterRows} />
           ) : (
-            <div className="space-y-2 rounded-xl border border-zinc-200/80 bg-[#F7F8FA] px-3.5 py-2.5 font-mono text-[11.5px] leading-relaxed text-zinc-600 dark:border-zinc-800 dark:bg-zinc-900/65 dark:text-zinc-300">
-              {tool.arguments && <div className="break-all text-zinc-400">{tool.arguments}</div>}
-              {tool.summary && tool.status !== "running" && (
-                <div
-                  className={
-                    tool.status === "error"
-                      ? "text-rose-600 dark:text-rose-400"
-                      : "text-zinc-700 dark:text-zinc-200"
-                  }
-                >
-                  {tool.summary}
-                </div>
-              )}
-              {tool.rawOutput && tool.rawOutput !== tool.summary && (
-                <pre className="max-h-60 overflow-auto whitespace-pre-wrap break-words border-t border-zinc-200/70 pt-2 text-[11.5px] text-zinc-600 dark:border-zinc-800 dark:text-zinc-300">
-                  {tool.rawOutput}
-                </pre>
-              )}
-            </div>
+            <BuiltInToolDetailCard
+              tool={tool}
+              filePath={parsedFileInfo?.path || filePath}
+              startLine={lineBounds.startLine}
+              language={detectLanguage(parsedFileInfo?.path || filePath)}
+              onOpenFile={onOpenFile}
+            />
           )}
         </div>
       )}

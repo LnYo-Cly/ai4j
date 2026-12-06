@@ -10,6 +10,7 @@ import {
   ShieldCheck,
   Trash2,
 } from "lucide-react"
+import { useEffect } from "react"
 import { useTranslation } from "react-i18next"
 import type { A2uiSurfaceState } from "@/a2ui/types"
 import { A2uiSurfaceRenderer } from "@/components/a2ui/A2uiSurfaceRenderer"
@@ -84,6 +85,75 @@ export function ComposerInteractionCards({
 }: ComposerInteractionCardsProps) {
   const { t } = useTranslation()
   const questionIme = useImeGuard()
+
+  // Desktop keyboard accelerators: Y / A / N for active approval, 1-9 for clarification options
+  useEffect(() => {
+    if (isMobileViewport) return
+    if (!activeApproval && !activeQuestion) return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return
+      const target = e.target as HTMLElement | null
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return
+      }
+      const key = e.key.toLowerCase()
+      if (activeApproval && !pendingHighRiskApproval) {
+        const needsTwoStep =
+          (isMobileViewport || hasPairedDeviceToken) && isHighRiskApproval(activeApproval)
+        if (key === "y") {
+          e.preventDefault()
+          if (needsTwoStep) {
+            onSetPendingHighRisk({ approvalId: activeApproval.approvalId, decision: "allow" })
+          } else {
+            onApprove(activeApproval.approvalId, "allow")
+          }
+          return
+        }
+        if (key === "a") {
+          e.preventDefault()
+          if (needsTwoStep) {
+            onSetPendingHighRisk({ approvalId: activeApproval.approvalId, decision: "always" })
+          } else {
+            onApprove(activeApproval.approvalId, "always")
+          }
+          return
+        }
+        if (key === "n") {
+          e.preventDefault()
+          onSetPendingHighRisk(null)
+          onApprove(activeApproval.approvalId, "reject")
+          return
+        }
+      }
+      if (!activeApproval && activeQuestion && activeQuestion.options && activeQuestion.options.length > 0) {
+        const num = Number.parseInt(e.key, 10)
+        if (!Number.isNaN(num) && num >= 1 && num <= activeQuestion.options.length && num <= 9) {
+          e.preventDefault()
+          const opt = activeQuestion.options[num - 1]
+          onAnswerQuestion(activeQuestion.questionId, opt)
+          onChangeQuestionDraft("")
+        }
+      }
+    }
+    window.addEventListener("keydown", onKeyDown)
+    return () => window.removeEventListener("keydown", onKeyDown)
+  }, [
+    isMobileViewport,
+    activeApproval,
+    activeQuestion,
+    pendingHighRiskApproval,
+    hasPairedDeviceToken,
+    onSetPendingHighRisk,
+    onApprove,
+    onAnswerQuestion,
+    onChangeQuestionDraft,
+  ])
 
   return (
     <>
@@ -230,6 +300,17 @@ export function ComposerInteractionCards({
           )
         }
 
+        const highRisk = isHighRiskApproval(activeApproval)
+        const lowerTool = (activeApproval.tool || "").toLowerCase()
+        const isWriteRisk =
+          !highRisk &&
+          (lowerTool.includes("write") ||
+            lowerTool.includes("edit") ||
+            lowerTool.includes("patch") ||
+            lowerTool.includes("bash") ||
+            lowerTool.includes("shell") ||
+            lowerTool.includes("run_code"))
+
         return (
           <div className="rounded-xl border border-amber-200/90 bg-amber-50/75 px-3.5 py-2.5 shadow-2xs dark:border-amber-900/60 dark:bg-amber-500/12">
             <div className="flex flex-wrap items-center justify-between gap-2.5">
@@ -238,35 +319,42 @@ export function ComposerInteractionCards({
                 <span className="shrink-0 text-[12.5px] font-semibold text-amber-900 dark:text-amber-200">
                   {t("approval.title", { tool: activeApproval.tool })}
                 </span>
+                <Badge variant={highRisk ? "rose" : isWriteRisk ? "amber" : "default"}>
+                  {highRisk
+                    ? t("tools.highRiskBadge")
+                    : isWriteRisk
+                      ? t("tools.writeRiskBadge")
+                      : t("tools.readRiskBadge")}
+                </Badge>
                 {approvalsCount > 1 && (
                   <Badge variant="amber">
                     {t("approval.queueBadge", { total: approvalsCount })}
                   </Badge>
                 )}
                 {activeApproval.command && !activeApproval.command.includes("\n") && (
-                  <code className="min-w-0 truncate rounded-md bg-white/85 px-2 py-0.5 font-mono text-[11.5px] text-zinc-700 dark:bg-zinc-950/60 dark:text-zinc-300">
+                  <code className="min-w-0 truncate rounded-md bg-[var(--ai4j-surface-0)]/85 px-2 py-0.5 font-mono text-[11.5px] text-[var(--ai4j-text-secondary)]">
                     {activeApproval.command}
                   </code>
                 )}
               </div>
               <div className="flex shrink-0 items-center gap-1.5">
                 <Button variant="primary" size="sm" onClick={() => handleDecisionClick("allow")}>
-                  {t("approval.allow")}
+                  {t("tools.approvalAllowKey")}
                 </Button>
                 <Button variant="outline" size="sm" onClick={() => handleDecisionClick("always")}>
-                  {t("approval.alwaysAllow")}
+                  {t("tools.approvalAlwaysKey")}
                 </Button>
                 <Button
                   variant="destructive"
                   size="sm"
                   onClick={() => handleDecisionClick("reject")}
                 >
-                  {t("approval.reject")}
+                  {t("tools.approvalDenyKey")}
                 </Button>
               </div>
             </div>
             {activeApproval.command && activeApproval.command.includes("\n") && (
-              <pre className="mt-2 max-h-28 overflow-auto rounded-lg bg-white/85 px-2.5 py-1.5 font-mono text-[11.5px] text-zinc-700 dark:bg-zinc-950/60 dark:text-zinc-300">
+              <pre className="mt-2 max-h-28 overflow-auto rounded-lg bg-[var(--ai4j-surface-0)]/85 px-2.5 py-1.5 font-mono text-[11.5px] text-[var(--ai4j-text-secondary)]">
                 {activeApproval.command}
               </pre>
             )}
@@ -276,14 +364,14 @@ export function ComposerInteractionCards({
 
       {/* Active User Clarification Question Card */}
       {activeQuestion && (
-        <div className="rounded-2xl border border-blue-200/90 bg-blue-50/65 px-4 py-3 dark:border-blue-900/60 dark:bg-blue-500/12">
-          <div className="flex items-center gap-1.5 text-[13px] font-semibold text-blue-900 dark:text-blue-200">
-            <HelpCircle className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+        <div className="rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-accent-soft)] px-4 py-3">
+          <div className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--ai4j-text-primary)]">
+            <HelpCircle className="h-4 w-4 text-[var(--ai4j-accent)]" />
             <span>{activeQuestion.question}</span>
           </div>
           {activeQuestion.options && activeQuestion.options.length > 0 && (
             <div className="mt-2 flex flex-wrap gap-1.5">
-              {activeQuestion.options.map((opt) => (
+              {activeQuestion.options.map((opt, idx) => (
                 <Button
                   key={opt}
                   variant="outline"
@@ -293,7 +381,12 @@ export function ComposerInteractionCards({
                     onChangeQuestionDraft("")
                   }}
                 >
-                  {opt}
+                  {idx < 9 && (
+                    <span className="mr-1 font-mono text-[10.5px] text-[var(--ai4j-text-dim)]">
+                      {idx + 1}
+                    </span>
+                  )}
+                  <span>{opt}</span>
                 </Button>
               ))}
             </div>

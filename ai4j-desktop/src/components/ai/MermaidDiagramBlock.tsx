@@ -6,12 +6,14 @@ import {
   Download,
   Eye,
   GitBranch,
+  Image as ImageIcon,
   Loader2,
   Maximize2,
   X,
 } from "lucide-react"
 import { useEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
+import { useTranslation } from "react-i18next"
 import type { Mounted, RenderResult } from "pele/lazy"
 import { cn } from "@/lib/utils"
 
@@ -54,6 +56,8 @@ function formatErrorMessage(err: unknown): string {
 }
 
 export function MermaidDiagramBlock({ source, title, className }: MermaidDiagramBlockProps) {
+  const { t, i18n } = useTranslation()
+  const isEn = i18n.language?.startsWith("en")
   const trimmedSource = source.trim()
   const [viewMode, setViewMode] = useState<"diagram" | "code">("diagram")
   const [copied, setCopied] = useState(false)
@@ -199,6 +203,44 @@ export function MermaidDiagramBlock({ source, title, className }: MermaidDiagram
     URL.revokeObjectURL(url)
   }
 
+  const handleDownloadPng = () => {
+    const svgEl = inlineHostRef.current?.querySelector("svg")
+    const svg = svgMarkup || svgEl?.outerHTML
+    if (!svg) return
+    const box = svgEl?.getBoundingClientRect()
+    const width = Math.max(320, Math.round(box?.width || 960))
+    const height = Math.max(200, Math.round(box?.height || 640))
+    const scale = 2
+    const blob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" })
+    const url = URL.createObjectURL(blob)
+    const img = new Image()
+    img.onload = () => {
+      try {
+        const canvas = document.createElement("canvas")
+        canvas.width = width * scale
+        canvas.height = height * scale
+        const ctx = canvas.getContext("2d")
+        if (ctx) {
+          ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue("--ai4j-surface-0").trim() || "#ffffff"
+          ctx.fillRect(0, 0, canvas.width, canvas.height)
+          ctx.scale(scale, scale)
+          ctx.drawImage(img, 0, 0, width, height)
+          const pngUrl = canvas.toDataURL("image/png")
+          const link = document.createElement("a")
+          link.href = pngUrl
+          link.download = `${(title || diagramType || "mermaid-diagram").replace(/[^a-zA-Z0-9._-]+/g, "-")}.png`
+          document.body.appendChild(link)
+          link.click()
+          link.remove()
+        }
+      } finally {
+        URL.revokeObjectURL(url)
+      }
+    }
+    img.onerror = () => URL.revokeObjectURL(url)
+    img.src = url
+  }
+
   const typeLabel = diagramType ? DIAGRAM_TYPE_LABELS[diagramType] || diagramType : null
 
   return (
@@ -206,22 +248,22 @@ export function MermaidDiagramBlock({ source, title, className }: MermaidDiagram
       <div
         data-mermaid-block="pele"
         className={cn(
-          "my-3 overflow-hidden rounded-xl border border-zinc-200/85 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.025)] dark:border-zinc-800 dark:bg-[#161619]",
+          "my-3 overflow-hidden rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] shadow-[var(--ai4j-shadow-xs)]",
           className,
         )}
       >
-        {/* Header Bar — responsive zero-overlap layout for both Chat & narrow Right Dock */}
-        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-zinc-200/75 bg-[#FAFAFB] px-3 py-1.5 text-[11px] text-zinc-500 dark:border-zinc-800/90 dark:bg-[#111113] dark:text-zinc-400">
+        {/* Header Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-1.5 text-[11px] text-[var(--ai4j-text-muted)]">
           <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
-            <GitBranch className="h-3.5 w-3.5 shrink-0 text-blue-500/85 dark:text-blue-400" />
+            <GitBranch className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" />
             <span
               title={title || "mermaid"}
-              className="min-w-0 truncate font-mono font-medium lowercase text-zinc-700 dark:text-zinc-200"
+              className="min-w-0 truncate font-mono font-medium lowercase text-[var(--ai4j-text-primary)]"
             >
               {title || "mermaid"}
             </span>
             {typeLabel && (
-              <span className="shrink-0 rounded-full bg-zinc-200/75 px-1.5 py-0 text-[10px] font-medium text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
+              <span className="shrink-0 rounded-full bg-[var(--ai4j-surface-2)] px-1.5 py-0 text-[10px] font-medium text-[var(--ai4j-text-secondary)]">
                 {typeLabel}
               </span>
             )}
@@ -229,20 +271,20 @@ export function MermaidDiagramBlock({ source, title, className }: MermaidDiagram
 
           <div className="flex shrink-0 items-center gap-1">
             {/* Diagram / Source segmented switch */}
-            <div className="inline-flex shrink-0 rounded-lg border border-zinc-200/85 bg-white p-0.5 dark:border-zinc-700/80 dark:bg-zinc-900">
+            <div className="inline-flex shrink-0 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] p-0.5">
               <button
                 type="button"
                 onClick={() => setViewMode("diagram")}
                 className={cn(
                   "inline-flex items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 text-[10.5px] transition-colors cursor-pointer",
                   viewMode === "diagram"
-                    ? "bg-zinc-100 font-medium text-zinc-900 dark:bg-zinc-800 dark:text-zinc-100"
-                    : "text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200",
+                    ? "bg-[var(--ai4j-surface-2)] font-medium text-[var(--ai4j-text-primary)]"
+                    : "text-[var(--ai4j-text-muted)] hover:text-[var(--ai4j-text-primary)]",
                 )}
-                title="查看渲染图表"
+                title={isEn ? "Diagram view" : "查看渲染图表"}
               >
                 <Eye className="h-3 w-3 shrink-0" />
-                <span>图表</span>
+                <span>{isEn ? "Diagram" : "图表"}</span>
               </button>
               <button
                 type="button"
@@ -250,22 +292,22 @@ export function MermaidDiagramBlock({ source, title, className }: MermaidDiagram
                 className={cn(
                   "inline-flex items-center gap-1 whitespace-nowrap rounded-md px-1.5 py-0.5 text-[10.5px] transition-colors cursor-pointer",
                   viewMode === "code"
-                    ? "bg-zinc-100 font-medium text-zinc-900 dark:bg-zinc-800 dark:text-zinc-100"
-                    : "text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200",
+                    ? "bg-[var(--ai4j-surface-2)] font-medium text-[var(--ai4j-text-primary)]"
+                    : "text-[var(--ai4j-text-muted)] hover:text-[var(--ai4j-text-primary)]",
                 )}
-                title="查看 Mermaid 源码"
+                title={isEn ? "Mermaid source" : "查看 Mermaid 源码"}
               >
                 <Code2 className="h-3 w-3 shrink-0" />
-                <span>源码</span>
+                <span>{isEn ? "Source" : "源码"}</span>
               </button>
             </div>
 
             <button
               type="button"
               onClick={handleCopySource}
-              className="inline-flex shrink-0 items-center justify-center rounded-md p-1 text-zinc-500 transition-colors hover:bg-zinc-200/70 hover:text-zinc-800 dark:hover:bg-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
-              title={copied ? "已复制 Mermaid 源码" : "复制 Mermaid 源码"}
-              aria-label="复制 Mermaid 源码"
+              className="inline-flex shrink-0 items-center justify-center rounded-md p-1 text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
+              title={copied ? t("chatModern.copied") : isEn ? "Copy source" : "复制 Mermaid 源码"}
+              aria-label="Copy Mermaid source"
             >
               {copied ? <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
             </button>
@@ -274,19 +316,28 @@ export function MermaidDiagramBlock({ source, title, className }: MermaidDiagram
               <>
                 <button
                   type="button"
+                  onClick={handleDownloadPng}
+                  className="inline-flex shrink-0 items-center justify-center rounded-md p-1 text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
+                  title={t("chatModern.exportPng")}
+                  aria-label={t("chatModern.exportPng")}
+                >
+                  <ImageIcon className="h-3.5 w-3.5" />
+                </button>
+                <button
+                  type="button"
                   onClick={handleDownloadSvg}
-                  className="inline-flex shrink-0 items-center justify-center rounded-md p-1 text-zinc-500 transition-colors hover:bg-zinc-200/70 hover:text-zinc-800 dark:hover:bg-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
-                  title="导出 SVG 矢量图"
-                  aria-label="导出 SVG 矢量图"
+                  className="inline-flex shrink-0 items-center justify-center rounded-md p-1 text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
+                  title={isEn ? "Export SVG" : "导出 SVG 矢量图"}
+                  aria-label="Export SVG"
                 >
                   <Download className="h-3.5 w-3.5" />
                 </button>
                 <button
                   type="button"
                   onClick={() => setMaximized(true)}
-                  className="inline-flex shrink-0 items-center justify-center rounded-md p-1 text-zinc-500 transition-colors hover:bg-zinc-200/70 hover:text-zinc-800 dark:hover:bg-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
-                  title="全屏交互缩放查看"
-                  aria-label="全屏交互缩放查看"
+                  className="inline-flex shrink-0 items-center justify-center rounded-md p-1 text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
+                  title={isEn ? "Fullscreen zoom" : "全屏交互缩放查看"}
+                  aria-label="Fullscreen zoom"
                 >
                   <Maximize2 className="h-3.5 w-3.5" />
                 </button>
@@ -297,15 +348,15 @@ export function MermaidDiagramBlock({ source, title, className }: MermaidDiagram
 
         {/* Body */}
         {viewMode === "code" ? (
-          <div className="overflow-x-auto bg-[#F8F9FB] p-3.5 text-[12.5px] leading-relaxed dark:bg-[#161619]">
-            <pre className="m-0 font-mono text-zinc-800 dark:text-zinc-200">{trimmedSource}</pre>
+          <div className="overflow-x-auto bg-[var(--ai4j-surface-code)] p-3.5 text-[12.5px] leading-relaxed">
+            <pre className="m-0 font-mono text-[var(--ai4j-text-primary)]">{trimmedSource}</pre>
           </div>
         ) : (
-          <div className="relative bg-white p-4 dark:bg-[#161619]">
+          <div className="relative bg-[var(--ai4j-surface-0)] p-4">
             {rendering && !svgMarkup && !errorMsg && (
-              <div className="flex h-24 items-center justify-center gap-2 text-[12px] text-zinc-400">
+              <div className="flex h-24 items-center justify-center gap-2 text-[12px] text-[var(--ai4j-text-muted)]">
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                <span>正在渲染 Mermaid 图表...</span>
+                <span>{isEn ? "Rendering Mermaid diagram..." : "正在渲染 Mermaid 图表..."}</span>
               </div>
             )}
 
@@ -349,50 +400,58 @@ export function MermaidDiagramBlock({ source, title, className }: MermaidDiagram
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="flex h-[84vh] w-full max-w-[92vw] flex-col overflow-hidden rounded-2xl border border-zinc-200/90 bg-white shadow-2xl dark:border-zinc-800 dark:bg-[#161619]"
+              className="flex h-[84vh] w-full max-w-[92vw] flex-col overflow-hidden rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] shadow-2xl"
             >
-              <div className="flex shrink-0 items-center justify-between border-b border-zinc-200/80 bg-[#FAFAFB] px-4 py-2.5 dark:border-zinc-800 dark:bg-[#111113]">
-                <div className="flex items-center gap-2 text-[12.5px] font-medium text-zinc-700 dark:text-zinc-200">
-                  <GitBranch className="h-4 w-4 text-blue-500" />
-                  <span>{title || "Mermaid 图表全屏视图"}</span>
+              <div className="flex shrink-0 items-center justify-between border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-4 py-2.5">
+                <div className="flex items-center gap-2 text-[12.5px] font-medium text-[var(--ai4j-text-primary)]">
+                  <GitBranch className="h-4 w-4 text-[var(--ai4j-accent)]" />
+                  <span>{title || (isEn ? "Mermaid Fullscreen" : "Mermaid 图表全屏视图")}</span>
                   {typeLabel && (
-                    <span className="rounded-full bg-zinc-200/80 px-2 py-0.5 text-[10.5px] text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
+                    <span className="rounded-full bg-[var(--ai4j-surface-2)] px-2 py-0.5 text-[10.5px] text-[var(--ai4j-text-secondary)]">
                       {typeLabel}
                     </span>
                   )}
-                  <span className="text-[11px] font-normal text-zinc-400">
-                    支持滚轮/按钮缩放与拖拽平移
+                  <span className="text-[11px] font-normal text-[var(--ai4j-text-dim)]">
+                    {isEn ? "Scroll or drag to zoom & pan" : "支持滚轮/按钮缩放与拖拽平移"}
                   </span>
                 </div>
                 <div className="flex items-center gap-1.5">
                   <button
                     type="button"
                     onClick={handleCopySource}
-                    className="inline-flex items-center gap-1 rounded-lg border border-zinc-200/85 bg-white px-2.5 py-1 text-[11.5px] text-zinc-600 transition-colors hover:bg-zinc-50 hover:text-zinc-900 dark:hover:text-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 cursor-pointer"
+                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2.5 py-1 text-[11.5px] text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
                   >
                     {copied ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
-                    <span>{copied ? "已复制源码" : "复制源码"}</span>
+                    <span>{copied ? t("chatModern.copied") : isEn ? "Copy source" : "复制源码"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDownloadPng}
+                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2.5 py-1 text-[11.5px] text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
+                  >
+                    <ImageIcon className="h-3 w-3" />
+                    <span>{t("chatModern.exportPng")}</span>
                   </button>
                   <button
                     type="button"
                     onClick={handleDownloadSvg}
-                    className="inline-flex items-center gap-1 rounded-lg border border-zinc-200/85 bg-white px-2.5 py-1 text-[11.5px] text-zinc-600 transition-colors hover:bg-zinc-50 hover:text-zinc-900 dark:hover:text-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:bg-zinc-800 cursor-pointer"
+                    className="inline-flex items-center gap-1 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2.5 py-1 text-[11.5px] text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
                   >
                     <Download className="h-3 w-3" />
-                    <span>导出 SVG</span>
+                    <span>{isEn ? "Export SVG" : "导出 SVG"}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setMaximized(false)}
-                    title="关闭 (Esc)"
-                    aria-label="关闭全屏视图"
-                    className="ml-1 rounded-lg p-1 text-zinc-400 transition-colors hover:bg-zinc-200/70 hover:text-zinc-800 dark:hover:bg-zinc-800 dark:hover:text-zinc-100 cursor-pointer"
+                    title={isEn ? "Close (Esc)" : "关闭 (Esc)"}
+                    aria-label="Close fullscreen"
+                    className="ml-1 rounded-lg p-1 text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
                   >
                     <X className="h-4 w-4" />
                   </button>
                 </div>
               </div>
-              <div className="relative min-h-0 flex-1 overflow-hidden bg-white p-4 dark:bg-[#161619]">
+              <div className="relative min-h-0 flex-1 overflow-hidden bg-[var(--ai4j-surface-0)] p-4">
                 <div
                   ref={modalHostRef}
                   className="ai4j-pele ai4j-pele-fullscreen flex h-full w-full items-center justify-center"
