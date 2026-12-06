@@ -1,0 +1,283 @@
+import { describe, expect, test } from "bun:test"
+import { renderToStaticMarkup } from "react-dom/server"
+import "../src/i18n"
+import { ToolCallCard } from "../src/components/ai/AgentBlocks"
+import { BuiltInToolDetailCard } from "../src/components/ai/tools/BuiltInToolCards"
+import {
+  extractPluginA2uiSurface,
+  formatPluginCollapsedSubtitle,
+  parsePluginArgPills,
+  splitPluginOutput,
+} from "../src/lib/pluginToolParser"
+import { classifyToolArchetype } from "../src/lib/toolParsers"
+
+describe("Plugin Tool Classification, Compact Card & A2UI Rendering", () => {
+  test("classifies plugin__* distinctly from mcp__* without regressing MCP", () => {
+    const pluginCls = classifyToolArchetype("plugin__do-anything__da_run", "plugin__do-anything__da_run")
+    expect(pluginCls.archetype).toBe("plugin")
+    expect(pluginCls.verbKey).toBe("tools.verbs.plugin_call")
+    expect(pluginCls.pluginId).toBe("do-anything")
+    expect(pluginCls.pluginTool).toBe("da_run")
+    expect(pluginCls.mcpServer).toBeUndefined()
+
+    const mcpCls = classifyToolArchetype("mcp__github__list_prs", "mcp__github__list_prs")
+    expect(mcpCls.archetype).toBe("mcp")
+    expect(mcpCls.verbKey).toBe("tools.verbs.mcp_call")
+    expect(mcpCls.mcpServer).toBe("github")
+    expect(mcpCls.mcpTool).toBe("list_prs")
+    expect(mcpCls.pluginId).toBeUndefined()
+  })
+
+  test("parsePluginArgPills collapses shallow objects like vars into compact inline pills", () => {
+    const pills = parsePluginArgPills(
+      JSON.stringify({
+        mode: "run",
+        target: "cases/checkout.yaml",
+        vars: { env: "staging", user: "qa_bot" },
+        traceSteps: true,
+      }),
+    )
+    expect(pills.map((p) => p.key)).toEqual(["mode", "target", "vars", "traceSteps"])
+    const varsPill = pills.find((p) => p.key === "vars")
+    expect(varsPill?.display).toBe("env=staging, user=qa_bot")
+    expect(varsPill?.isLong).toBe(false)
+  })
+
+  test("splitPluginOutput strips ANSI, decorative rules, and tucks trailing JSON trailer cleanly", () => {
+    const raw = [
+      "\x1b[32m[do-anything] PASS · 1/1 cases · 3/3 steps · 42 ms (exit 0)\x1b[0m",
+      "────────────────────────────────────────────────────────────",
+      "✓ PASS  cases/checkout.yaml [checkout] 42 ms (3 steps)",
+      'JSON: {"ok":true,"exitCode":0,"mode":"run","cases":1,"passed":1,"failed":0,"steps":3,"durationMs":42}',
+    ].join("\n")
+
+    const split = splitPluginOutput(raw)
+    expect(split.cleanText).not.toContain("────")
+    expect(split.cleanText).not.toContain("JSON:")
+    expect(split.cleanText).toContain("checkout")
+    expect(split.structuredJson?.ok).toBe(true)
+    expect(split.structuredJson?.durationMs).toBe(42)
+    expect(split.rawJsonText).toContain('"durationMs": 42')
+  })
+
+  test("extractPluginA2uiSurface renders explicit A2UI envelopes emitted by ANY plugin", () => {
+    const envelopeOutput = JSON.stringify({
+      ok: true,
+      a2ui: {
+        version: "1.0",
+        createSurface: {
+          surfaceId: "custom-plugin-view",
+          title: "Custom Plugin Report",
+          rootId: "root",
+          components: [
+            { id: "root", component: "Card", children: ["b1", "m1"] },
+            { id: "b1", component: "FormStatusBanner", tone: "success", message: "Synced 12 records" },
+            { id: "m1", component: "KeyValueMetric", label: "Synced", value: "12", tone: "pass" },
+          ],
+        },
+      },
+    })
+
+    const res = extractPluginA2uiSurface({
+      toolId: "c1",
+      pluginId: "custom-sync",
+      pluginTool: "sync_now",
+      rawOutput: envelopeOutput,
+    })
+    expect(res.surface).not.toBeNull()
+    expect(res.surface?.surfaceId).toBe("custom-plugin-view")
+
+    const html = renderToStaticMarkup(
+      <BuiltInToolDetailCard
+        tool={{
+          id: "c1",
+          verb: "plugin__custom-sync__sync_now",
+          rawName: "plugin__custom-sync__sync_now",
+          target: "sync_now",
+          arguments: '{"dryRun":false}',
+          rawOutput: envelopeOutput,
+          summary: "",
+          status: "done",
+          durationMs: 28,
+        }}
+      />,
+    )
+    expect(html).toContain('data-plugin-tool-card="custom-sync"')
+    expect(html).toContain('data-plugin-a2ui="true"')
+    expect(html).toContain("Synced 12 records")
+    expect(html).toContain('data-plugin-raw-json-toggle="true"')
+    expect(html).not.toContain("MCP ·")
+    // Raw JSON body is collapsed by default
+    expect(html).not.toContain('data-plugin-raw-json-body="true"')
+  })
+
+  test("renders do-anything da_run failure & da_report build through real A2UI SurfaceRenderer", () => {
+    const failOutput = [
+      "[do-anything] FAIL · 0/1 cases · 1 failed · 1/2 steps · 118 ms (exit 1)",
+      "────────────────────────────────────────────────────────────",
+      "✗ FAIL  cases/order_verify.yaml [order_verify] 118 ms (2 steps)",
+      '  └─ step 2 (check_db): rows[0].status equals "paid" (actual "pending")',
+      "  └─ bundle: .da/bundles/order_verify",
+      'JSON: {"ok":false,"exitCode":1,"mode":"run","cases":1,"passed":0,"failed":1,"errored":0,"steps":2,"durationMs":118,"bundles":[".da/bundles/order_verify"]}',
+    ].join("\n")
+
+    const tool = {
+      id: "da-fail-1",
+      verb: "plugin__do-anything__da_run",
+      rawName: "plugin__do-anything__da_run",
+      target: "cases/order_verify.yaml",
+      arguments: '{"mode":"run","target":"cases/order_verify.yaml","vars":{"env":"staging"}}',
+      rawOutput: failOutput,
+      summary: "",
+      status: "error",
+      durationMs: 118,
+    }
+
+    const collapsedHtml = renderToStaticMarkup(<ToolCallCard tool={tool} processMode="concise" />)
+    expect(collapsedHtml).toContain("do-anything / da_run")
+    expect(collapsedHtml).toContain("cases/order_verify.yaml")
+    expect(collapsedHtml).not.toContain("MCP")
+
+    const expandedHtml = renderToStaticMarkup(<BuiltInToolDetailCard tool={tool} />)
+    expect(expandedHtml).toContain('data-plugin-arg-pills="true"')
+    expect(expandedHtml).toContain("env=staging")
+    expect(expandedHtml).toContain('data-plugin-a2ui="true"')
+    expect(expandedHtml).toContain('data-a2ui-grid="metrics"')
+    expect(expandedHtml).toContain('role="progressbar"')
+    expect(expandedHtml).toContain("Failed Assertions")
+    expect(expandedHtml).toContain("rows[0].status")
+    expect(expandedHtml).toContain("pending")
+    expect(expandedHtml).toContain("Bundle: order_verify")
+    expect(expandedHtml).not.toContain("MCP ·")
+
+    // da_report HTML build renders Open report.html A2UI button
+    const reportHtml = renderToStaticMarkup(
+      <BuiltInToolDetailCard
+        tool={{
+          id: "da-rep-1",
+          verb: "plugin__do-anything__da_report",
+          rawName: "plugin__do-anything__da_report",
+          target: "out/rec",
+          arguments: '{"action":"build","recordDir":"out/rec","outPath":"out/report.html"}',
+          rawOutput:
+            '[do-anything report] OK\nJSON: {"ok":true,"report":"out/report.html","passed":3,"failed":0,"images_embedded":4,"bytes":15360}',
+          summary: "",
+          status: "done",
+          durationMs: 35,
+        }}
+      />,
+    )
+    expect(reportHtml).toContain("Open report.html")
+    expect(reportHtml).toContain("15.0 KB")
+
+    // da_report doctor (installed & missing) + da_session replay/export
+    const doctorReadyHtml = renderToStaticMarkup(
+      <BuiltInToolDetailCard
+        tool={{
+          id: "da-doc-1",
+          verb: "plugin__do-anything__da_report",
+          rawName: "plugin__do-anything__da_report",
+          target: "doctor",
+          arguments: '{"action":"doctor"}',
+          rawOutput:
+            '[do-anything doctor] READY\nJSON: {"ok":true,"action":"doctor","installed":true,"version":"da 0.3.0","binary":"da","drivers":["http","browser","desktop","redis"]}',
+          summary: "",
+          status: "done",
+          durationMs: 12,
+        }}
+      />,
+    )
+    expect(doctorReadyHtml).toContain("READY · da 0.3.0")
+    expect(doctorReadyHtml).toContain("browser")
+    expect(doctorReadyHtml).toContain("redis")
+
+    const doctorMissingHtml = renderToStaticMarkup(
+      <BuiltInToolDetailCard
+        tool={{
+          id: "da-doc-2",
+          verb: "plugin__do-anything__da_report",
+          rawName: "plugin__do-anything__da_report",
+          target: "doctor",
+          arguments: '{"action":"doctor"}',
+          rawOutput:
+            '[do-anything doctor] NOT INSTALLED\nJSON: {"ok":false,"action":"doctor","installed":false,"error":"da_not_found"}',
+          summary: "",
+          status: "error",
+          durationMs: 5,
+        }}
+      />,
+    )
+    expect(doctorMissingHtml).toContain("Install do-anything (da)")
+
+    const replayHtml = renderToStaticMarkup(
+      <BuiltInToolDetailCard
+        tool={{
+          id: "da-sess-1",
+          verb: "plugin__do-anything__da_session",
+          rawName: "plugin__do-anything__da_session",
+          target: "cases/erp.yaml",
+          arguments: '{"action":"replay","sessionId":"s-42","casePath":"cases/erp.yaml","onFailure":"ai-heal"}',
+          rawOutput:
+            '[do-anything session] OK\nJSON: {"ok":true,"action":"replay","sessionId":"s-42","caseName":"erp_sync","replayedSteps":5,"healedSteps":1,"sessionAlive":true}',
+          summary: "",
+          status: "done",
+          durationMs: 920,
+        }}
+      />,
+    )
+    expect(replayHtml).toContain("0-Token Replayed")
+    expect(replayHtml).toContain("AI-Healed")
+    expect(replayHtml).toContain("5 0-token · 1 healed")
+  })
+
+  test("degrades gracefully on plain text or malformed JSON plugin output and preserves MCP card", () => {
+    const plainHtml = renderToStaticMarkup(
+      <BuiltInToolDetailCard
+        tool={{
+          id: "plain-1",
+          verb: "plugin__jina-reader__jina_read_url",
+          rawName: "plugin__jina-reader__jina_read_url",
+          target: "https://example.com",
+          arguments: "{bad json",
+          rawOutput: "# Example Page\nClean markdown body.",
+          summary: "",
+          status: "done",
+          durationMs: 50,
+        }}
+      />,
+    )
+    expect(plainHtml).toContain('data-plugin-tool-card="jina-reader"')
+    expect(plainHtml).toContain("Clean markdown body.")
+    expect(plainHtml).not.toContain('data-plugin-a2ui="true"')
+    expect(plainHtml).not.toContain("MCP ·")
+
+    // Negative control: mcp__* still renders as MCP card
+    const mcpHtml = renderToStaticMarkup(
+      <BuiltInToolDetailCard
+        tool={{
+          id: "mcp-1",
+          verb: "mcp__github__list_prs",
+          rawName: "mcp__github__list_prs",
+          target: "list_prs",
+          arguments: '{"repo":"LnYo-Cly/ai4j"}',
+          rawOutput: "[]",
+          summary: "",
+          status: "done",
+          durationMs: 20,
+        }}
+      />,
+    )
+    expect(mcpHtml).toContain("MCP · github / list_prs")
+    expect(mcpHtml).not.toContain('data-plugin-tool-card=')
+
+    expect(
+      formatPluginCollapsedSubtitle({
+        id: "s1",
+        verb: "plugin__do-anything__da_session",
+        rawName: "plugin__do-anything__da_session",
+        arguments: '{"action":"replay","casePath":"cases/erp.yaml"}',
+        rawOutput: 'JSON: {"ok":true,"action":"replay","replayedSteps":5,"healedSteps":1,"sessionAlive":true}',
+      }),
+    ).toContain("5 0-token · 1 healed")
+  })
+})

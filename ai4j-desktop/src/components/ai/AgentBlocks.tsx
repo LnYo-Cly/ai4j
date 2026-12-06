@@ -12,6 +12,7 @@ import {
   FileText,
   Layers,
   Loader2,
+  Puzzle,
   Rows2,
   ShieldCheck,
   Sparkles,
@@ -32,6 +33,7 @@ import { TerminalToolCard } from "@/components/ai/tools/TerminalToolCard"
 import { WebSearchToolCard } from "@/components/ai/WebSearchToolCard"
 import { parseFileRef, WorkspaceFileIcon } from "@/components/ui/file-icon"
 import { isTodoToolVerb } from "@/lib/todoHelpers"
+import { formatPluginCollapsedSubtitle } from "@/lib/pluginToolParser"
 import { classifyToolArchetype } from "@/lib/toolParsers"
 import { cn, formatDuration } from "@/lib/utils"
 import { isWebToolVerb } from "@/lib/webSearchParser"
@@ -224,32 +226,19 @@ function FileTypeBadge({ path }: { path?: string }) {
   return <WorkspaceFileIcon fileName={path} className="h-3.5 w-3.5 shrink-0" />
 }
 
-function ToolIcon({ verb, target }: { verb: string; target?: string }) {
+function ToolIcon({ verb, rawName, target }: { verb: string; rawName?: string; target?: string }) {
+  if (classifyToolArchetype(verb, rawName).archetype === "plugin") {
+    return <Puzzle className="h-3.5 w-3.5 shrink-0 text-indigo-500 dark:text-indigo-400" />
+  }
   const lower = (verb || "").toLowerCase()
-  if (lower === "subagent" || lower === "agent_list") {
-    return <Bot className="h-3.5 w-3.5 shrink-0 text-violet-500 dark:text-violet-400" />
-  }
-  if (lower === "teamrun") {
-    return <Users className="h-3.5 w-3.5 shrink-0 text-blue-500 dark:text-blue-400" />
-  }
-  if (lower === "worker" || lower === "reviewer") {
-    return <Cpu className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-  }
-  if (lower.startsWith("harness")) {
-    return <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
-  }
-  if (lower.includes("runcode") || lower.includes("run_code") || lower.includes("ptc")) {
-    return <Code2 className="h-3.5 w-3.5 shrink-0 text-indigo-500 dark:text-indigo-400" />
-  }
-  if (lower.includes("bash") || lower.includes("shell") || lower.includes("run") || lower.includes("exec")) {
-    return <Terminal className="h-3.5 w-3.5 shrink-0 text-zinc-400 dark:text-zinc-500" />
-  }
-  if (lower.includes("skill")) {
-    return <Sparkles className="h-3.5 w-3.5 shrink-0 text-violet-500 dark:text-violet-400" />
-  }
-  if (lower.includes("read") || lower.includes("write") || lower.includes("edit") || lower.includes("patch")) {
-    return target ? <FileTypeBadge path={target} /> : <FileText className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
-  }
+  if (lower === "subagent" || lower === "agent_list") return <Bot className="h-3.5 w-3.5 shrink-0 text-violet-500 dark:text-violet-400" />
+  if (lower === "teamrun") return <Users className="h-3.5 w-3.5 shrink-0 text-blue-500 dark:text-blue-400" />
+  if (lower === "worker" || lower === "reviewer") return <Cpu className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+  if (lower.startsWith("harness")) return <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+  if (lower.includes("runcode") || lower.includes("run_code") || lower.includes("ptc")) return <Code2 className="h-3.5 w-3.5 shrink-0 text-indigo-500 dark:text-indigo-400" />
+  if (lower.includes("bash") || lower.includes("shell") || lower.includes("run") || lower.includes("exec")) return <Terminal className="h-3.5 w-3.5 shrink-0 text-zinc-400 dark:text-zinc-500" />
+  if (lower.includes("skill")) return <Sparkles className="h-3.5 w-3.5 shrink-0 text-violet-500 dark:text-violet-400" />
+  if (lower.includes("read") || lower.includes("write") || lower.includes("edit") || lower.includes("patch")) return target ? <FileTypeBadge path={target} /> : <FileText className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
   return <Wrench className="h-3.5 w-3.5 shrink-0 text-zinc-400 dark:text-zinc-500" />
 }
 
@@ -540,15 +529,14 @@ export function ToolCallCard({
   const label = localizedVerb(tool.verb, tool.rawName, t)
 
   const headerSubtitle = (() => {
+    if (classifyToolArchetype(tool.verb, tool.rawName).archetype === "plugin") {
+      return formatPluginCollapsedSubtitle(tool) || tool.target || tool.summary || ""
+    }
     if (isTerminalTool) {
       return commandDesc || firstLine(commandText || tool.target || tool.summary || "", 120)
     }
-    if (rosterRows) {
-      return `${rosterRows.length} 个智能体`
-    }
-    if (parsedFileInfo) {
-      return parsedFileInfo.basename
-    }
+    if (rosterRows) return `${rosterRows.length} 个智能体`
+    if (parsedFileInfo) return parsedFileInfo.basename
     return tool.target || tool.summary || ""
   })()
 
@@ -636,7 +624,7 @@ export function ToolCallCard({
           </>
         ) : (
           <>
-            {!isTerminalTool && <ToolIcon verb={tool.verb} target={filePath} />}
+            {!isTerminalTool && <ToolIcon verb={tool.verb} rawName={tool.rawName} target={filePath} />}
             {tool.status === "running" ? (
               <Shimmer className="shrink-0 font-medium">{label}</Shimmer>
             ) : (
