@@ -12,7 +12,13 @@ import {
   type SlashCommandDef,
 } from "../lib/slashCommands.js"
 import type { ResolvedTheme } from "../theme/themes.js"
-import { KnowledgeMentionPopup, KnowledgeProgressBar, applyHashMentionSelection, extractActiveHashMention, filterDatasetsForHashMention } from "./KnowledgeMentionPopup.js"
+import {
+  KnowledgeMentionPopup,
+  KnowledgeProgressBar,
+  applyHashMentionSelectionWithCursor,
+  extractActiveHashMention,
+  filterDatasetsForHashMention,
+} from "./KnowledgeMentionPopup.js"
 import { Spinner } from "./Spinner.js"
 
 export { SLASH_COMMANDS, type SlashCommandDef }
@@ -69,6 +75,7 @@ export function Composer(props: ComposerProps) {
   const pasteDecoder = new TextDecoder()
 
   const [draft, setDraft] = createSignal("")
+  const [cursorIdx, setCursorIdx] = createSignal(0)
   const [selectedIdx, setSelectedIdx] = createSignal(0)
   const [dismissedDraft, setDismissedDraft] = createSignal<string | null>(null)
 
@@ -112,12 +119,47 @@ export function Composer(props: ComposerProps) {
   }
   const allCommands = () => props.commands ?? SLASH_COMMANDS
 
-  const setEditorText = (text: string) => {
+  const readCursorIndex = (ed?: TextareaRenderable): number => {
+    if (!ed) return draft().length
+    try {
+      const cellOffset = ed.cursorOffset
+      if (typeof ed.editBuffer?.cellOffsetToStringIndex === "function") {
+        return ed.editBuffer.cellOffsetToStringIndex(cellOffset)
+      }
+      return Math.min(ed.plainText.length, Math.max(0, cellOffset))
+    } catch {
+      return ed.plainText.length
+    }
+  }
+
+  const applyCursorIndex = (ed: TextareaRenderable, idx: number) => {
+    try {
+      const cellOffset =
+        typeof ed.editBuffer?.stringIndexToCellOffset === "function"
+          ? ed.editBuffer.stringIndexToCellOffset(idx)
+          : idx
+      ed.cursorOffset = cellOffset
+    } catch {
+      ed.gotoBufferEnd()
+    }
+  }
+
+  const setEditorText = (text: string, targetCursorIdx?: number) => {
     setDraft(text)
+    const nextCursor =
+      targetCursorIdx === undefined ? text.length : Math.max(0, Math.min(text.length, targetCursorIdx))
+    setCursorIdx(nextCursor)
     if (editorRef) {
       editorRef.setText(text)
-      editorRef.gotoBufferEnd()
-      queueMicrotask(() => editorRef?.gotoBufferEnd())
+      if (targetCursorIdx === undefined) {
+        editorRef.gotoBufferEnd()
+        queueMicrotask(() => editorRef?.gotoBufferEnd())
+      } else {
+        applyCursorIndex(editorRef, nextCursor)
+        queueMicrotask(() => {
+          if (editorRef) applyCursorIndex(editorRef, nextCursor)
+        })
+      }
     }
   }
 
@@ -155,6 +197,10 @@ export function Composer(props: ComposerProps) {
 
   const syncDraft = () => {
     const next = editorRef?.plainText ?? ""
+    const nextCursor = readCursorIndex(editorRef)
+    if (nextCursor !== cursorIdx()) {
+      setCursorIdx(nextCursor)
+    }
     if (next !== draft()) {
       setDraft(next)
       setSelectedIdx(0)
@@ -180,13 +226,13 @@ export function Composer(props: ComposerProps) {
     return extractActiveAtMention(text)
   })
 
-  // #knowledge mention detection (suppressed on `# ` space and when no datasets exist)
+  // #knowledge mention detection (cursor-aware; suppressed on `# ` space, empty datasets, and non-matching noise like #TODO/#123)
   const activeHashMention = createMemo(() => {
     if (!props.focused || isSlashQuery() || activeAtMention() !== null) return null
     if ((props.knowledgeDatasets?.length ?? 0) === 0) return null
     const text = draft()
     if (dismissedDraft() === text) return null
-    return extractActiveHashMention(text)
+    return extractActiveHashMention(text, cursorIdx())
   })
 
   const filteredKnowledge = createMemo(() => {
@@ -202,7 +248,7 @@ export function Composer(props: ComposerProps) {
 
   const slashMenuOpen = createMemo(() => isSlashQuery())
   const fileMenuOpen = createMemo(() => activeAtMention() !== null)
-  const hashMenuOpen = createMemo(() => activeHashMention() !== null)
+  const hashMenuOpen = createMemo(() => activeHashMention() !== null && filteredKnowledge().length > 0)
   const anyPopupOpen = createMemo(() => slashMenuOpen() || fileMenuOpen() || hashMenuOpen())
 
   createEffect(() => {
@@ -298,7 +344,8 @@ export function Composer(props: ComposerProps) {
     if (!mention || items.length === 0) return false
     const chosen = items[selectedIdx()] ?? items[0]
     if (!chosen) return false
-    setEditorText(applyHashMentionSelection(draft(), mention, chosen))
+    const next = applyHashMentionSelectionWithCursor(draft(), mention, chosen, cursorIdx())
+    setEditorText(next.text, next.cursorIdx)
     setSelectedIdx(0)
     setDismissedDraft(null)
     props.onSelectKnowledgeDataset?.(chosen)
@@ -581,6 +628,7 @@ export function Composer(props: ComposerProps) {
             { name: "linefeed", action: "newline" },
           ]}
           onContentChange={() => syncDraft()}
+          onCursorChange={() => setCursorIdx(readCursorIndex(editorRef))}
           onSubmit={handleSubmit}
         />
 

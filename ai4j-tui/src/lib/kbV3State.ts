@@ -31,6 +31,7 @@ export interface CreateKnowledgeV3ControllerDeps {
   workspacePath: Accessor<string>
   refreshDatasets: () => Promise<void>
   reindexDataset?: (datasetId: string) => Promise<string | void>
+  onBeforeOpenModal?: () => void
   showToast: (text: string, level?: ToastLevel, durationMs?: number) => void
   setLastNotice: (notice: string) => void
 }
@@ -131,8 +132,7 @@ export function createTuiKnowledgeV3Controller(deps: CreateKnowledgeV3Controller
 
   let activeCompileAbort: AbortController | null = null
   let activeCompileRunId: string | null = null
-  let wikiSeq = 0
-  let pageSeq = 0
+  let wikiSeq = 0, pageSeq = 0, estimateSeq = 0, mirrorSeq = 0, refreshWikiSeq = 0, modelsSeq = 0
 
   const patchWiki = (patch: Partial<WikiModalState>) =>
     setWikiState((prev) => (prev ? { ...prev, ...patch } : prev))
@@ -174,8 +174,11 @@ export function createTuiKnowledgeV3Controller(deps: CreateKnowledgeV3Controller
     estimate?: WikiCompileEstimate
     incremental?: boolean
   }) => {
+    deps.onBeforeOpenModal?.()
+    closeModelsModal()
     cancelActiveCompileRun()
     const seq = ++wikiSeq
+    pageSeq++; estimateSeq++; mirrorSeq++; refreshWikiSeq++
     setWikiOpen(true)
 
     const initialIdx =
@@ -221,8 +224,7 @@ export function createTuiKnowledgeV3Controller(deps: CreateKnowledgeV3Controller
 
   const closeWikiModal = () => {
     cancelActiveCompileRun()
-    wikiSeq++
-    pageSeq++
+    wikiSeq++; pageSeq++; estimateSeq++; mirrorSeq++; refreshWikiSeq++
     setWikiOpen(false)
     setWikiState(null)
   }
@@ -259,6 +261,8 @@ export function createTuiKnowledgeV3Controller(deps: CreateKnowledgeV3Controller
     const st = wikiState()
     if (!st || st.phase === "compiling" || st.phase === "mirroring") return
     const nextInc = incremental ?? st.incremental
+    const openSeq = wikiSeq
+    const seq = ++estimateSeq
     patchWiki({
       incremental: nextInc,
       statusMsg: `Estimating ${nextInc ? "incremental" : "full"} Wiki compile...`,
@@ -266,7 +270,7 @@ export function createTuiKnowledgeV3Controller(deps: CreateKnowledgeV3Controller
     })
     try {
       const estimate = await getV3Client().estimateWikiCompile(st.dataset.id, nextInc)
-      if (!wikiOpen()) return
+      if (seq !== estimateSeq || openSeq !== wikiSeq || !wikiOpen()) return
       patchWiki({
         phase: "confirm_compile",
         estimate,
@@ -275,6 +279,7 @@ export function createTuiKnowledgeV3Controller(deps: CreateKnowledgeV3Controller
         statusError: false,
       })
     } catch (err) {
+      if (seq !== estimateSeq || openSeq !== wikiSeq || !wikiOpen()) return
       const msg = err instanceof Error ? err.message : String(err)
       patchWiki({ phase: "browse", statusMsg: msg, statusError: true })
     }
@@ -325,7 +330,9 @@ export function createTuiKnowledgeV3Controller(deps: CreateKnowledgeV3Controller
       activeCompileAbort = null
       activeCompileRunId = null
       const refreshedIndex = await getV3Client().getWikiIndex(st.dataset.id).catch(() => st.index)
+      if (seq !== wikiSeq || !wikiOpen()) return
       await deps.refreshDatasets()
+      if (seq !== wikiSeq || !wikiOpen()) return
       const msg = `Wiki compiled: rev ${result.wikiRevision} · ${result.pageCount} pages (${result.preservedHumanPageCount} human-edited preserved)`
       patchWiki({
         phase: "browse",
@@ -369,22 +376,22 @@ export function createTuiKnowledgeV3Controller(deps: CreateKnowledgeV3Controller
   const triggerWikiMirrorSync = async () => {
     const st = wikiState()
     if (!st || st.phase === "compiling" || st.phase === "mirroring") return
+    const openSeq = wikiSeq
+    const seq = ++mirrorSeq
     patchWiki({ phase: "mirroring", statusMsg: "Syncing Obsidian mirror (.ai4j-wiki-managed)...", statusError: false })
     try {
       const res = await getV3Client().syncWikiMirror(st.dataset.id)
+      if (seq !== mirrorSeq || openSeq !== wikiSeq || !wikiOpen()) return
       const refreshedIndex = await getV3Client().getWikiIndex(st.dataset.id).catch(() => st.index)
+      if (seq !== mirrorSeq || openSeq !== wikiSeq || !wikiOpen()) return
       await deps.refreshDatasets()
+      if (seq !== mirrorSeq || openSeq !== wikiSeq || !wikiOpen()) return
       const msg = `Mirror synced (${res.mirrorDir}): pulled ${res.pulledHumanEdits.length} human edit(s), pushed ${res.pushedPages.length} page(s) · rev ${res.wikiRevision}`
-      patchWiki({
-        phase: "browse",
-        index: refreshedIndex,
-        mirrorResult: res,
-        statusMsg: msg,
-        statusError: false,
-      })
+      patchWiki({ phase: "browse", index: refreshedIndex, mirrorResult: res, statusMsg: msg, statusError: false })
       deps.setLastNotice(msg)
       deps.showToast(msg, "success", 4200)
     } catch (err) {
+      if (seq !== mirrorSeq || openSeq !== wikiSeq || !wikiOpen()) return
       const msg = err instanceof Error ? err.message : String(err)
       patchWiki({ phase: "browse", statusMsg: msg, statusError: true })
       deps.showToast(`Mirror sync error: ${msg}`, "error", 4800)
@@ -393,70 +400,70 @@ export function createTuiKnowledgeV3Controller(deps: CreateKnowledgeV3Controller
 
   const refreshWiki = async () => {
     const st = wikiState()
-    if (!st || st.phase === "compiling") return
+    if (!st || st.phase === "compiling" || st.phase === "mirroring") return
+    const openSeq = wikiSeq
+    const seq = ++refreshWikiSeq
     try {
       const index = await getV3Client().getWikiIndex(st.dataset.id)
+      if (seq !== refreshWikiSeq || openSeq !== wikiSeq || !wikiOpen()) return
       patchWiki({ index, statusMsg: `Refreshed Wiki rev ${index.wikiRevision}`, statusError: false })
       if (st.selectedIdx > 0) {
         const row = index.pages[st.selectedIdx - 1]
         if (row) void loadWikiPageBySlug(st.dataset.id, row.slug)
       }
     } catch (err) {
+      if (seq !== refreshWikiSeq || openSeq !== wikiSeq || !wikiOpen()) return
       patchWiki({ statusMsg: err instanceof Error ? err.message : String(err), statusError: true })
     }
   }
 
   // --- Models Modal State ---
   const openModelsModal = async (preloaded?: KnowledgeModelsDiscoverResponse) => {
+    deps.onBeforeOpenModal?.()
+    closeWikiModal()
+    modelsSeq++
     setModelsOpen(true)
     if (preloaded) {
       const options = buildModelsModalOptions(preloaded)
       setModelsState({
-        loading: false,
-        applying: false,
-        discovered: preloaded,
-        options,
-        selectedIdx: 0,
-        statusMsg: null,
-        statusError: false,
+        loading: false, applying: false, discovered: preloaded, options,
+        selectedIdx: 0, statusMsg: null, statusError: false,
       })
       return
     }
     setModelsState({
-      loading: true,
-      applying: false,
-      discovered: null,
-      options: [],
-      selectedIdx: 0,
-      statusMsg: "Discovering reusable Chat Providers & local Ollama models...",
-      statusError: false,
+      loading: true, applying: false, discovered: null, options: [], selectedIdx: 0,
+      statusMsg: "Discovering reusable Chat Providers & local Ollama models...", statusError: false,
     })
     await refreshModels()
   }
 
   const refreshModels = async () => {
+    const seq = ++modelsSeq
     setModelsState((prev) => (prev ? { ...prev, loading: true, statusMsg: "Scanning providers & local Ollama...", statusError: false } : prev))
     try {
       const discovered = await getV3Client().discoverModels()
+      if (seq !== modelsSeq || !modelsOpen()) return
       const options = buildModelsModalOptions(discovered)
       setModelsState({
-        loading: false,
-        applying: false,
-        discovered,
-        options,
-        selectedIdx: 0,
-        statusMsg: null,
-        statusError: false,
+        loading: false, applying: false, discovered, options, selectedIdx: 0, statusMsg: null, statusError: false,
       })
     } catch (err) {
+      if (seq !== modelsSeq || !modelsOpen()) return
       const msg = err instanceof Error ? err.message : String(err)
       setModelsState((prev) => (prev ? { ...prev, loading: false, statusMsg: msg, statusError: true } : prev))
     }
   }
 
   const closeModelsModal = () => {
+    modelsSeq++
     setModelsOpen(false)
     setModelsState(null)
+  }
+
+  const closeAllModals = () => {
+    closeWikiModal()
+    closeModelsModal()
   }
 
   const selectModelOption = (idx: number) => {
@@ -471,12 +478,16 @@ export function createTuiKnowledgeV3Controller(deps: CreateKnowledgeV3Controller
     if (!st || st.applying || st.loading || st.reindexing) return
     const opt = explicitOption ?? st.options[st.selectedIdx]
     if (!opt) return
+    const seq = ++modelsSeq
     setModelsState((prev) => (prev ? { ...prev, applying: true, statusMsg: `Applying ${opt.label}...`, statusError: false } : prev))
     try {
       const res = await getV3Client().applyModels(opt.request)
+      if (seq !== modelsSeq || !modelsOpen()) return
       const refreshed = await getV3Client().discoverModels()
+      if (seq !== modelsSeq || !modelsOpen()) return
       const nextOptions = buildModelsModalOptions(refreshed)
       await deps.refreshDatasets()
+      if (seq !== modelsSeq || !modelsOpen()) return
       const pendingIds = res.reindexRequired ? res.datasetsRequiringReindex : []
       const reindexNote =
         pendingIds.length > 0
@@ -484,19 +495,15 @@ export function createTuiKnowledgeV3Controller(deps: CreateKnowledgeV3Controller
           : ""
       const msg = `Applied: ${opt.label}${reindexNote}`
       setModelsState({
-        loading: false,
-        applying: false,
-        reindexing: false,
-        pendingReindexDatasetIds: pendingIds,
-        discovered: refreshed,
-        options: nextOptions,
+        loading: false, applying: false, reindexing: false, pendingReindexDatasetIds: pendingIds,
+        discovered: refreshed, options: nextOptions,
         selectedIdx: Math.min(st.selectedIdx, Math.max(0, nextOptions.length - 1)),
-        statusMsg: msg,
-        statusError: false,
+        statusMsg: msg, statusError: false,
       })
       deps.setLastNotice(msg)
       deps.showToast(msg, "success", 4200)
     } catch (err) {
+      if (seq !== modelsSeq || !modelsOpen()) return
       const msg = err instanceof Error ? err.message : String(err)
       setModelsState((prev) => (prev ? { ...prev, applying: false, statusMsg: msg, statusError: true } : prev))
       deps.showToast(`Apply model failed: ${msg}`, "error", 4800)
@@ -512,6 +519,7 @@ export function createTuiKnowledgeV3Controller(deps: CreateKnowledgeV3Controller
       setModelsState((prev) => (prev ? { ...prev, statusMsg: msg, statusError: false } : prev))
       return
     }
+    const seq = ++modelsSeq
     setModelsState((prev) =>
       prev ? { ...prev, reindexing: true, statusMsg: `Reindexing ${targetIds.length} dataset(s)...`, statusError: false } : prev,
     )
@@ -520,6 +528,7 @@ export function createTuiKnowledgeV3Controller(deps: CreateKnowledgeV3Controller
         await deps.reindexDataset(id)
       }
       await deps.refreshDatasets()
+      if (seq !== modelsSeq || !modelsOpen()) return
       const msg = `Reindexed ${targetIds.length} dataset(s) with updated embedding model`
       setModelsState((prev) =>
         prev ? { ...prev, reindexing: false, pendingReindexDatasetIds: [], statusMsg: msg, statusError: false } : prev,
@@ -527,6 +536,7 @@ export function createTuiKnowledgeV3Controller(deps: CreateKnowledgeV3Controller
       deps.setLastNotice(msg)
       deps.showToast(msg, "success", 4200)
     } catch (err) {
+      if (seq !== modelsSeq || !modelsOpen()) return
       const msg = err instanceof Error ? err.message : String(err)
       setModelsState((prev) => (prev ? { ...prev, reindexing: false, statusMsg: msg, statusError: true } : prev))
       deps.showToast(`Reindex failed: ${msg}`, "error", 4800)
@@ -542,6 +552,7 @@ export function createTuiKnowledgeV3Controller(deps: CreateKnowledgeV3Controller
   return {
     getV3Client,
     anyModalOpen,
+    closeAllModals,
     wikiOpen,
     wikiState,
     openWikiModal,

@@ -61,6 +61,7 @@ export interface KnowledgeMcpBodyProps {
   initialTransportTab?: McpTransportTab
   initialCopiedKey?: string | null
   onCopy?: (text: string) => Promise<boolean> | boolean
+  onToast?: (msg: string) => void
   onClose: () => void
 }
 
@@ -72,12 +73,14 @@ export function KnowledgeMcpBody({
   initialTransportTab = "http",
   initialCopiedKey = null,
   onCopy,
+  onToast,
   onClose,
 }: KnowledgeMcpBodyProps) {
   const { t } = useTranslation()
   const [config, setConfig] = useState<McpClientConfigPayload | null>(initialConfig)
   const [loading, setLoading] = useState(!initialConfig)
   const [errorMsg, setErrorMsg] = useState<string | null>(null)
+  const [copyError, setCopyError] = useState<string | null>(null)
   const [clientTab, setClientTab] = useState<McpClientTab>(initialClientTab)
   const [transportTab, setTransportTab] = useState<McpTransportTab>(initialTransportTab)
   const [copiedKey, setCopiedKey] = useState<string | null>(initialCopiedKey)
@@ -112,6 +115,7 @@ export function KnowledgeMcpBody({
   const handleCopy = async (key: string, text: string) => {
     const ok = onCopy ? await onCopy(text) : await copyTextToClipboard(text)
     if (ok) {
+      setCopyError(null)
       setCopiedKey(key)
       if (copyTimerRef.current !== null) {
         window.clearTimeout(copyTimerRef.current)
@@ -120,6 +124,10 @@ export function KnowledgeMcpBody({
         setCopiedKey((prev) => (prev === key ? null : prev))
         copyTimerRef.current = null
       }, 2200)
+    } else {
+      const msg = t("knowledgeV2.mcp.copyFailed")
+      setCopyError(msg)
+      onToast?.(msg)
     }
   }
 
@@ -268,6 +276,15 @@ export function KnowledgeMcpBody({
             </div>
 
             {/* Snippets */}
+            {copyError && (
+              <div
+                role="alert"
+                data-testid="kb-mcp-copy-error"
+                className="rounded-xl border border-[var(--ai4j-danger)] bg-[var(--ai4j-danger-soft)] px-3 py-2 text-[11.5px] text-[var(--ai4j-danger)]"
+              >
+                {copyError}
+              </div>
+            )}
             <div className="space-y-2.5" data-testid="kb-mcp-snippets">
               {activeClientEntry?.cliCommand && (
                 <div className="rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-2.5 space-y-1.5">
@@ -391,6 +408,7 @@ export interface KnowledgeMcpModalProps {
   onOpenChange: (open: boolean) => void
   kbV2Client: KnowledgeV2ApiClient
   sessionId?: string | null
+  onToast?: (msg: string) => void
 }
 
 export function KnowledgeMcpModal({
@@ -398,6 +416,7 @@ export function KnowledgeMcpModal({
   onOpenChange,
   kbV2Client,
   sessionId,
+  onToast,
 }: KnowledgeMcpModalProps) {
   const { t } = useTranslation()
 
@@ -416,6 +435,7 @@ export function KnowledgeMcpModal({
           <KnowledgeMcpBody
             kbV2Client={kbV2Client}
             sessionId={sessionId}
+            onToast={onToast}
             onClose={() => onOpenChange(false)}
           />
         )}

@@ -117,6 +117,20 @@ export function createDemoKnowledgeClient(): KnowledgeApiClient {
       datasets = [...datasets, created]
       return created
     },
+    deleteDataset: async (datasetId: string) => {
+      const exists = datasets.some((d) => d.id === datasetId)
+      if (!exists) return { datasetId, deleted: false }
+      datasets = datasets.filter((d) => d.id !== datasetId)
+      for (const [key, m] of mounts.entries()) {
+        if (m.mountedDatasetIds.includes(datasetId)) {
+          mounts.set(key, {
+            ...m,
+            mountedDatasetIds: m.mountedDatasetIds.filter((id) => id !== datasetId),
+          })
+        }
+      }
+      return { datasetId, deleted: true }
+    },
     listDocuments: async (datasetId) => DEMO_DOCS[datasetId] ?? [],
     uploadDocument: async (datasetId: string, req: UploadKnowledgeDocumentRequest) => {
       const ds = datasets.find((d) => d.id === datasetId)

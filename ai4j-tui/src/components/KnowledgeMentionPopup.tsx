@@ -14,13 +14,20 @@ export interface ActiveHashMention {
 }
 
 /**
- * Extracts an active `#dataset` mention at the end of the draft.
+ * Extracts an active `#dataset` mention ending at `cursorIdx` (or end of draft when omitted).
  * Strictly returns `null` when `#` is followed by whitespace (e.g. `# Heading`, `## Title`),
  * protecting Markdown headings from misfiring knowledge completion.
  */
-export function extractActiveHashMention(text: string): ActiveHashMention | null {
+export function extractActiveHashMention(
+  text: string,
+  cursorIdx?: number,
+): ActiveHashMention | null {
   if (!text) return null
-  const match = /(?:^|\s)#([^\s#]*)$/.exec(text)
+  const prefix =
+    cursorIdx === undefined
+      ? text
+      : text.slice(0, Math.max(0, Math.min(text.length, cursorIdx)))
+  const match = /(?:^|\s)#([^\s#]*)$/.exec(prefix)
   if (!match) return null
   const hashOffset = match.index + (match[0].startsWith("#") ? 0 : 1)
   return { query: match[1] ?? "", startIdx: hashOffset }
@@ -35,19 +42,49 @@ export function filterDatasetsForHashMention(
   if (!q) return datasets.slice(0, 10)
   return datasets
     .filter((d) => {
-      const hay = `${d.id} ${d.name} ${d.scope}`.toLowerCase()
+      const hay = `${d.id} ${d.name}`.toLowerCase()
       return hay.includes(q)
     })
     .slice(0, 10)
+}
+
+export function applyHashMentionSelectionWithCursor(
+  draft: string,
+  mention: ActiveHashMention,
+  dataset: KnowledgeDatasetView,
+  cursorIdx?: number,
+): { text: string; cursorIdx: number } {
+  const token = dataset.id.includes(" ") ? `"${dataset.id}"` : dataset.id
+  const replaceEnd =
+    cursorIdx !== undefined
+      ? Math.max(mention.startIdx + 1, Math.min(draft.length, cursorIdx))
+      : Math.min(draft.length, mention.startIdx + 1 + mention.query.length)
+  const before = draft.slice(0, mention.startIdx)
+  const after = draft.slice(replaceEnd)
+  const inserted = `#${token}`
+  if (!after) {
+    const text = `${before}${inserted} `
+    return { text, cursorIdx: text.length }
+  }
+  if (after.startsWith(" ")) {
+    const text = `${before}${inserted}${after}`
+    return { text, cursorIdx: before.length + inserted.length + 1 }
+  }
+  if (/^\s/.test(after)) {
+    const text = `${before}${inserted}${after}`
+    return { text, cursorIdx: before.length + inserted.length }
+  }
+  const text = `${before}${inserted} ${after}`
+  return { text, cursorIdx: before.length + inserted.length + 1 }
 }
 
 export function applyHashMentionSelection(
   draft: string,
   mention: ActiveHashMention,
   dataset: KnowledgeDatasetView,
+  cursorIdx?: number,
 ): string {
-  const token = dataset.id.includes(" ") ? `"${dataset.id}"` : dataset.id
-  return `${draft.slice(0, mention.startIdx)}#${token} `
+  return applyHashMentionSelectionWithCursor(draft, mention, dataset, cursorIdx).text
 }
 
 export interface KnowledgeMentionPopupProps {

@@ -16,6 +16,7 @@ import type { KnowledgeV3ApiClient } from "@/api/knowledgeV3Client"
 import { MarkdownRenderer } from "@/components/ai/MarkdownRenderer"
 import { KnowledgeDocAssetsTab } from "@/components/knowledge/KnowledgeDocAssetsTab"
 import { KnowledgeStarterChipsBar } from "@/components/knowledge/KnowledgeStarterChipsBar"
+import { KnowledgeUnsavedConfirmDialog } from "@/components/knowledge/KnowledgeUnsavedConfirmDialog"
 import type { WikiSourceJumpTarget } from "@/components/knowledge/KnowledgeWikiMarkdown"
 import { KnowledgeWikiTab } from "@/components/knowledge/KnowledgeWikiTab"
 import {
@@ -78,6 +79,7 @@ export interface KnowledgeDocCanvasProps {
   onTestStarterQuestion?: (question: string) => void
   onAskStarterInChat?: (question: string) => void
   onRefreshDatasets?: () => Promise<void>
+  onDirtyChange?: (dirty: boolean) => void
   onToast?: (msg: string) => void
   onZoomImage?: (img: { src: string; name: string }) => void
 }
@@ -108,6 +110,7 @@ export function KnowledgeDocCanvas({
   onTestStarterQuestion,
   onAskStarterInChat,
   onRefreshDatasets,
+  onDirtyChange,
   onToast,
   onZoomImage,
 }: KnowledgeDocCanvasProps) {
@@ -119,6 +122,8 @@ export function KnowledgeDocCanvas({
   const [noteTags, setNoteTags] = useState("")
   const [savingNote, setSavingNote] = useState(false)
   const [noteError, setNoteError] = useState<string | null>(null)
+  const [wikiDirty, setWikiDirty] = useState(false)
+  const [pendingNoteDiscard, setPendingNoteDiscard] = useState<(() => void) | null>(null)
   const [mountedWikiDatasetIds, setMountedWikiDatasetIds] = useState<Record<string, boolean>>({})
   const sliceRefs = useRef<Record<string, HTMLDivElement | null>>({})
 
@@ -130,6 +135,20 @@ export function KnowledgeDocCanvas({
 
   const writable = canMutateDataset(dataset)
   const isNote = isInlineNoteDocument(document)
+  const baseNoteTags = Array.isArray(document?.metadata?.tags) ? document.metadata.tags.map(String).join(", ") : ""
+  const isNoteDirty = Boolean(
+    editingNote && document && (noteTitle !== (document.title || document.sourceName || "") || noteContent !== (document.normalizedContent || "") || noteTags !== baseNoteTags),
+  )
+
+  useEffect(() => {
+    onDirtyChange?.(isNoteDirty || wikiDirty)
+    return () => onDirtyChange?.(false)
+  }, [isNoteDirty, wikiDirty, onDirtyChange])
+
+  const guardNoteDiscard = (action: () => void) => {
+    if (isNoteDirty) { setPendingNoteDiscard(() => action); return }
+    action()
+  }
 
   useEffect(() => {
     setEditingNote(false)
@@ -137,10 +156,9 @@ export function KnowledgeDocCanvas({
     if (document) {
       setNoteTitle(document.title || document.sourceName || "")
       setNoteContent(document.normalizedContent || "")
-      const rawTags = document.metadata?.tags
-      setNoteTags(Array.isArray(rawTags) ? rawTags.map(String).join(", ") : "")
+      setNoteTags(baseNoteTags)
     }
-  }, [document])
+  }, [document, baseNoteTags])
 
   const effectiveContent = livePreview?.normalizedContent ?? document?.normalizedContent ?? ""
   const effectiveChunks = livePreview?.chunks ?? document?.chunks ?? []
@@ -292,7 +310,7 @@ export function KnowledgeDocCanvas({
               <SegmentedControl
                 size="sm"
                 value={activeTab}
-                onValueChange={(v) => onTabChange(v as DocCanvasTab)}
+                onValueChange={(v) => guardNoteDiscard(() => onTabChange(v as DocCanvasTab))}
                 options={tabOptions}
               />
             </div>
@@ -378,6 +396,7 @@ export function KnowledgeDocCanvas({
               isLocalTarget={isLocalTarget}
               compileManager={wikiCompileManager}
               onJumpToSourceDoc={onJumpToWikiSource}
+              onDirtyChange={setWikiDirty}
               onRefreshDatasets={onRefreshDatasets ?? (async () => {})}
               onToast={onToast ?? (() => {})}
             />
@@ -419,10 +438,7 @@ export function KnowledgeDocCanvas({
                   <Button
                     variant="ghost"
                     size="sm"
-                    onClick={() => {
-                      setNoteError(null)
-                      setEditingNote(false)
-                    }}
+                    onClick={() => guardNoteDiscard(() => { setNoteError(null); setEditingNote(false) })}
                   >
                     {t("knowledge.actions.cancelEdit")}
                   </Button>
@@ -563,6 +579,18 @@ export function KnowledgeDocCanvas({
           />
         )}
       </div>
+
+      <KnowledgeUnsavedConfirmDialog
+        open={pendingNoteDiscard !== null}
+        onStay={() => setPendingNoteDiscard(null)}
+        onDiscard={() => {
+          const next = pendingNoteDiscard
+          setPendingNoteDiscard(null)
+          setNoteError(null)
+          setEditingNote(false)
+          next?.()
+        }}
+      />
     </div>
   )
 }

@@ -1,6 +1,6 @@
 import type { KeyEvent } from "@opentui/core"
 import { useKeyboard, useTerminalDimensions } from "@opentui/solid"
-import { For, Show, createEffect, createMemo, createSignal, untrack } from "solid-js"
+import { Show, createEffect, createMemo, createSignal, untrack } from "solid-js"
 import type {
   KnowledgeDatasetView,
   KnowledgeDocumentSummary,
@@ -11,7 +11,6 @@ import { clipDisplayWidth } from "../lib/displayWidth.js"
 import {
   formatCitationInsertText,
   formatInlineProgressBar,
-  formatPipelineChain,
   groupDatasetsByScope,
   isDatasetReadOnly,
   sliceSlidingWindow,
@@ -19,7 +18,13 @@ import {
   type KbProgressState,
 } from "../lib/kbFormat.js"
 import type { ResolvedTheme } from "../theme/themes.js"
-import { KnowledgeModalDocsPane, KnowledgeModalSearchPane } from "./KnowledgeModalSearchPane.js"
+import {
+  KnowledgeDatasetHeaderCard,
+  KnowledgeModalDocsPane,
+  KnowledgeModalLeftPane,
+  KnowledgeModalSearchPane,
+  type KnowledgeLeftRow,
+} from "./KnowledgeModalSearchPane.js"
 
 export { formatCitationInsertText, groupDatasetsByScope, type DatasetScopeBucket }
 
@@ -47,10 +52,6 @@ export interface KnowledgeModalProps {
   onClose: () => void
 }
 
-type LeftRow =
-  | { kind: "header"; label: string }
-  | { kind: "dataset"; ds: KnowledgeDatasetView; datasetIdx: number }
-
 export function KnowledgeModal(props: KnowledgeModalProps) {
   const dims = useTerminalDimensions()
   const isNarrow = () => dims().width < 92
@@ -70,16 +71,18 @@ export function KnowledgeModal(props: KnowledgeModalProps) {
   // Inline search state (activated via `/` or `/kb search <query>`)
   const [searchMode, setSearchMode] = createSignal(false)
   const [searchFocus, setSearchFocus] = createSignal<"input" | "results">("input")
+  const [searchScope, setSearchScope] = createSignal<"selected" | "mounted">("selected")
   const [searchQuery, setSearchQuery] = createSignal("")
   const [searchLoading, setSearchLoading] = createSignal(false)
   const [searchResponse, setSearchResponse] = createSignal<KnowledgeSearchResponse | null>(null)
   const [searchHitIdx, setSearchHitIdx] = createSignal(0)
+  let searchSeq = 0
 
   const groupedBuckets = createMemo(() => groupDatasetsByScope(props.datasets))
   const orderedDatasets = createMemo(() => groupedBuckets().flatMap((b) => b.items))
 
-  const flatLeftRows = createMemo<LeftRow[]>(() => {
-    const rows: LeftRow[] = []
+  const flatLeftRows = createMemo<KnowledgeLeftRow[]>(() => {
+    const rows: KnowledgeLeftRow[] = []
     let dsIdx = 0
     for (const bucket of groupedBuckets()) {
       rows.push({ kind: "header", label: bucket.label })
@@ -147,6 +150,7 @@ export function KnowledgeModal(props: KnowledgeModalProps) {
       setStatusError(false)
       if (initSearch) {
         setSearchMode(true)
+        setSearchScope("mounted")
         setSearchQuery(initSearch.query)
         setSearchResponse(initSearch.response ?? null)
         setSearchHitIdx(0)
@@ -154,6 +158,7 @@ export function KnowledgeModal(props: KnowledgeModalProps) {
       } else {
         setSearchMode(false)
         setSearchFocus("input")
+        setSearchScope("selected")
         setSearchQuery("")
         setSearchResponse(null)
         setSearchHitIdx(0)
@@ -173,6 +178,26 @@ export function KnowledgeModal(props: KnowledgeModalProps) {
     loadSelectedDocs(selectedDataset())
   })
 
+  const searchScopeLabel = createMemo(() => {
+    if (searchScope() === "mounted") {
+      return props.mountedDatasetIds.length > 0
+        ? `All mounted (${props.mountedDatasetIds.length})`
+        : "All datasets"
+    }
+    return selectedDataset()?.name ?? "All datasets"
+  })
+
+  const toggleSearchScope = () => {
+    const next = searchScope() === "selected" ? "mounted" : "selected"
+    setSearchScope(next)
+    setStatusError(false)
+    setStatusMsg(
+      next === "mounted"
+        ? `Search scope: ${props.mountedDatasetIds.length > 0 ? `all mounted (${props.mountedDatasetIds.length})` : "all datasets"}`
+        : `Search scope: ${selectedDataset()?.name ?? "all datasets"}`,
+    )
+  }
+
   const runInlineSearch = () => {
     const q = searchQuery().trim()
     if (!q) {
@@ -181,13 +206,22 @@ export function KnowledgeModal(props: KnowledgeModalProps) {
       return
     }
     const target = selectedDataset()
-    const targetIds = target ? [target.id] : undefined
+    const targetIds =
+      searchScope() === "mounted"
+        ? props.mountedDatasetIds.length > 0
+          ? props.mountedDatasetIds
+          : undefined
+        : target
+          ? [target.id]
+          : undefined
+    const seq = ++searchSeq
     setSearchLoading(true)
     setStatusError(false)
-    setStatusMsg(`Searching "${q}"...`)
+    setStatusMsg(`Searching "${q}" (${searchScopeLabel()})...`)
     void props
       .onSearch(q, targetIds)
       .then((res) => {
+        if (seq !== searchSeq || !props.open) return
         setSearchResponse(res)
         setSearchHitIdx(0)
         setSearchLoading(false)
@@ -197,6 +231,7 @@ export function KnowledgeModal(props: KnowledgeModalProps) {
         )
       })
       .catch((err) => {
+        if (seq !== searchSeq || !props.open) return
         setSearchLoading(false)
         setStatusError(true)
         setStatusMsg(err instanceof Error ? err.message : String(err))
@@ -222,6 +257,11 @@ export function KnowledgeModal(props: KnowledgeModalProps) {
         setSearchFocus("input")
         return
       }
+      if (key.ctrl && key.name === "s") {
+        key.preventDefault()
+        toggleSearchScope()
+        return
+      }
       if (key.name === "tab") {
         key.preventDefault()
         if (hits.length > 0) setSearchFocus((f) => (f === "input" ? "results" : "input"))
@@ -233,6 +273,11 @@ export function KnowledgeModal(props: KnowledgeModalProps) {
           setSearchFocus("results")
           setSearchHitIdx(0)
         }
+        return
+      }
+      if (key.name === "s") {
+        key.preventDefault()
+        toggleSearchScope()
         return
       }
       if (key.name === "/" || key.name === "i") {
@@ -264,6 +309,7 @@ export function KnowledgeModal(props: KnowledgeModalProps) {
     }
     if (key.name === "/") {
       key.preventDefault()
+      setSearchScope(selectedDataset() ? "selected" : "mounted")
       setSearchMode(true)
       setSearchFocus("input")
       return
@@ -345,6 +391,11 @@ export function KnowledgeModal(props: KnowledgeModalProps) {
         setStatusMsg(`Read-only remote dataset "${ds.name}" cannot be synced or modified`)
         return
       }
+      if (ds.sourceType !== "LINKED_FOLDER" && !ds.linkedFolderPath) {
+        setStatusError(true)
+        setStatusMsg(`Dataset "${ds.name}" (${ds.sourceType}) is not a linked folder — press R to reindex`)
+        return
+      }
       setStatusError(false)
       setStatusMsg(`Syncing ${ds.name}...`)
       void props
@@ -402,80 +453,14 @@ export function KnowledgeModal(props: KnowledgeModalProps) {
         {/* Dual-pane body */}
         <box flexDirection="row" flexGrow={1} flexShrink={1} width="100%" gap={isCompact() ? 1 : 2}>
           {/* Left Pane: Grouped datasets with sliding window */}
-          <box
-            flexDirection="column"
-            width={leftPaneWidth()}
-            flexShrink={0}
-            backgroundColor={props.theme.backgroundPanel}
-            border={["right"]}
-            borderColor={props.theme.borderSubtle}
-            paddingRight={1}
-            paddingLeft={1}
-            gap={0}
-          >
-            <Show
-              when={flatLeftRows().length > 0}
-              fallback={
-                <box flexDirection="column" gap={0} paddingTop={1}>
-                  <text fg={props.theme.textMuted}>No knowledge datasets yet.</text>
-                  <text fg={props.theme.textDim}>Run /kb add &lt;path&gt; to ingest.</text>
-                </box>
-              }
-            >
-              <For each={visibleLeftRows().items}>
-                {(row) => {
-                  if (row.kind === "header") {
-                    return (
-                      <text fg={props.theme.accent}>
-                        <b>{clipDisplayWidth(row.label, Math.max(12, leftPaneWidth() - 3))}</b>
-                      </text>
-                    )
-                  }
-                  const ds = row.ds
-                  const isSelected = () => selectedDataset()?.id === ds.id
-                  const isMounted = () => props.mountedDatasetIds.includes(ds.id)
-                  const readOnly = () => isDatasetReadOnly(ds)
-                  const badgeCols = (readOnly() ? 3 : 0) + (ds.reindexRequired ? 3 : 0) + (ds.dirtyCount > 0 ? 5 : 0) + 4
-                  return (
-                    <box
-                      flexDirection="row"
-                      justifyContent="space-between"
-                      width="100%"
-                      backgroundColor={
-                        isSelected() ? props.theme.backgroundElement : props.theme.backgroundPanel
-                      }
-                      paddingLeft={1}
-                      paddingRight={1}
-                    >
-                      <box flexDirection="row" gap={1} flexShrink={1}>
-                        <text fg={isSelected() ? props.theme.primary : props.theme.textDim} flexShrink={0}>
-                          {isSelected() ? "▶" : " "}
-                        </text>
-                        <text fg={isMounted() ? props.theme.success : props.theme.textDim} flexShrink={0}>
-                          {isMounted() ? "[✓]" : "[ ]"}
-                        </text>
-                        <text fg={isSelected() ? props.theme.text : props.theme.textMuted}>
-                          {clipDisplayWidth(ds.name, Math.max(8, leftPaneWidth() - 10 - badgeCols))}
-                        </text>
-                        <Show when={readOnly()}>
-                          <text fg={props.theme.warning} flexShrink={0}>🔒</text>
-                        </Show>
-                        <Show when={ds.reindexRequired}>
-                          <text fg={props.theme.warning} flexShrink={0}>[!]</text>
-                        </Show>
-                      </box>
-                      <box flexDirection="row" gap={1} flexShrink={0}>
-                        <Show when={ds.dirtyCount > 0}>
-                          <text fg={props.theme.warning}>↻ {ds.dirtyCount}</text>
-                        </Show>
-                        <text fg={props.theme.textDim}>{ds.documentCount}d</text>
-                      </box>
-                    </box>
-                  )
-                }}
-              </For>
-            </Show>
-          </box>
+          <KnowledgeModalLeftPane
+            theme={props.theme}
+            leftPaneWidth={leftPaneWidth()}
+            hasRows={flatLeftRows().length > 0}
+            visibleRows={visibleLeftRows()}
+            selectedDatasetId={selectedDataset()?.id ?? null}
+            mountedDatasetIds={props.mountedDatasetIds}
+          />
 
           {/* Right Pane: Pipeline summary + Documents OR Inline Search */}
           <box flexDirection="column" flexGrow={1} flexShrink={1} gap={isShort() ? 0 : 1}>
@@ -484,50 +469,13 @@ export function KnowledgeModal(props: KnowledgeModalProps) {
               fallback={<text fg={props.theme.textDim}>Select a dataset on the left to inspect its pipeline.</text>}
             >
               {(ds) => (
-                <box flexDirection="column" width="100%" gap={0}>
-                  <box flexDirection="row" justifyContent="space-between" width="100%">
-                    <box flexDirection="row" gap={1} flexShrink={1}>
-                      <text fg={props.theme.primary}>
-                        <b>{clipDisplayWidth(ds().name, Math.max(12, rightClip() - 22))}</b>
-                      </text>
-                      <Show when={!isNarrow()}>
-                        <text fg={props.theme.textDim}>({ds().id})</text>
-                      </Show>
-                      <Show when={isDatasetReadOnly(ds())}>
-                        <text fg={props.theme.warning} flexShrink={0}>🔒 Read-Only</text>
-                      </Show>
-                      <Show when={ds().reindexRequired}>
-                        <text fg={props.theme.warning} flexShrink={0}>[reindex]</text>
-                      </Show>
-                    </box>
-                    <text fg={props.theme.textMuted} flexShrink={0}>
-                      {ds().documentCount}d · {ds().chunkCount}c
-                    </text>
-                  </box>
-                  <box
-                    flexDirection="column"
-                    width="100%"
-                    backgroundColor={props.theme.backgroundPanel}
-                    border={["left"]}
-                    borderColor={props.theme.info}
-                    paddingLeft={1}
-                    paddingRight={1}
-                  >
-                    <text fg={props.theme.info}>
-                      <b>Pipeline:</b> {clipDisplayWidth(formatPipelineChain(ds()), Math.max(16, rightClip() - 12))}
-                    </text>
-                    <text fg={props.theme.textDim}>
-                      {clipDisplayWidth(
-                        ds().linkedFolderPath
-                          ? `Linked: ${ds().linkedFolderPath!}`
-                          : ds().remote?.endpointUrl
-                            ? `Endpoint: ${ds().remote!.endpointUrl}`
-                            : `Source: ${ds().sourceType} · Vectors: ${ds().vectorCount}`,
-                        Math.max(16, rightClip() - 2),
-                      )}
-                    </text>
-                  </box>
-                </box>
+                <KnowledgeDatasetHeaderCard
+                  theme={props.theme}
+                  dataset={ds()}
+                  isNarrow={isNarrow()}
+                  isShort={isShort()}
+                  rightClip={rightClip()}
+                />
               )}
             </Show>
 
@@ -551,6 +499,8 @@ export function KnowledgeModal(props: KnowledgeModalProps) {
                 isShort={isShort()}
                 rightClip={rightClip()}
                 searchFocus={searchFocus()}
+                searchScope={searchScope()}
+                searchScopeLabel={searchScopeLabel()}
                 searchQuery={searchQuery()}
                 searchLoading={searchLoading()}
                 searchResponse={searchResponse()}
@@ -578,7 +528,7 @@ export function KnowledgeModal(props: KnowledgeModalProps) {
           <text fg={props.theme.textDim}>
             {clipDisplayWidth(
               searchMode()
-                ? "Tab input/results · j/k hit · Enter insert · Esc browse"
+                ? "Tab input/results · Ctrl+S/s scope · j/k hit · Enter insert · Esc back"
                 : isNarrow()
                   ? "j/k · Space mount · r sync · R reindex · / search · m mode · Esc"
                   : "j/k nav · Space mount · r sync · R reindex · / search · m mode · Esc close",
