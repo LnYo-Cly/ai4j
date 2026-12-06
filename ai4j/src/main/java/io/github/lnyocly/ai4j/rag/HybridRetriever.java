@@ -89,6 +89,7 @@ public class HybridRetriever implements Retriever {
                 continue;
             }
             List<Double> contributions = fusionStrategy.scoreContributions(hits);
+            boolean lexical = RagScoreSupport.isLexicalSource(outcome.source);
             for (int i = 0; i < hits.size(); i++) {
                 RagHit hit = hits.get(i);
                 if (hit == null) {
@@ -97,15 +98,13 @@ public class HybridRetriever implements Retriever {
                 String key = keyOf(hit, i);
                 RankedHit ranked = merged.get(key);
                 if (ranked == null) {
-                    ranked = new RankedHit(hit);
+                    ranked = new RankedHit(hit, lexical);
                     merged.put(key, ranked);
                 }
                 double contribution = contributionOf(contributions, i);
                 ranked.score += contribution;
-                ranked.addDetail(outcome.source, i + 1, retrievalScoreOf(hit), (float) contribution);
-                if (ranked.hit.getScore() == null || (hit.getScore() != null && hit.getScore() > ranked.hit.getScore())) {
-                    ranked.hit = RagHitSupport.copy(hit);
-                }
+                ranked.addDetail(outcome.source, i + 1, retrievalScoreOf(hit), (float) contribution, lexical);
+                ranked.maybeUpgradeHit(hit, lexical);
             }
         }
         lastDegradedSources.set(degraded.isEmpty()
@@ -119,7 +118,7 @@ public class HybridRetriever implements Retriever {
         for (RankedHit ranked : merged.values()) {
             RagHit hit = RagHitSupport.copy(ranked.hit);
             hit.setRetrieverSource(retrieverSource());
-            hit.setRetrievalScore(ranked.bestRetrievalScore);
+            hit.setRetrievalScore(ranked.resolvedRetrievalScore());
             hit.setFusionScore((float) ranked.score);
             hit.setScore((float) ranked.score);
             hit.setScoreDetails(ranked.details);
@@ -133,9 +132,10 @@ public class HybridRetriever implements Retriever {
                 return Float.compare(r, l);
             }
         });
-        int limit = query == null || query.getTopK() == null || query.getTopK() <= 0
-                ? result.size()
-                : Math.min(query.getTopK(), result.size());
+        int topK = query == null || query.getTopK() == null
+                ? 5
+                : query.getTopK().intValue();
+        int limit = topK <= 0 ? result.size() : Math.min(topK, result.size());
         return RagHitSupport.prepareRetrievedHits(new ArrayList<RagHit>(result.subList(0, limit)), retrieverSource());
     }
 
@@ -246,26 +246,65 @@ public class HybridRetriever implements Retriever {
 
     private static class RankedHit {
         private RagHit hit;
+        private boolean hitFromLexical;
         private double score;
-        private Float bestRetrievalScore;
+        private Float bestCalibratedRetrievalScore;
+        private Float bestLexicalRetrievalScore;
         private List<RagScoreDetail> details;
 
-        private RankedHit(RagHit hit) {
+        private RankedHit(RagHit hit, boolean lexical) {
             this.hit = copyStatic(hit);
-            this.bestRetrievalScore = hit == null ? null : (hit.getRetrievalScore() != null ? hit.getRetrievalScore() : hit.getScore());
+            this.hitFromLexical = lexical;
             this.details = new ArrayList<RagScoreDetail>();
         }
 
-        private void addDetail(String source, int rank, Float retrievalScore, Float fusionContribution) {
+        private void addDetail(String source, int rank, Float retrievalScore, Float fusionContribution, boolean lexical) {
             details.add(RagScoreDetail.builder()
                     .source(source)
                     .rank(rank)
                     .retrievalScore(retrievalScore)
                     .fusionContribution(fusionContribution)
                     .build());
-            if (retrievalScore != null && (bestRetrievalScore == null || retrievalScore > bestRetrievalScore)) {
-                bestRetrievalScore = retrievalScore;
+            if (retrievalScore == null) {
+                return;
             }
+            if (lexical) {
+                if (bestLexicalRetrievalScore == null || retrievalScore > bestLexicalRetrievalScore) {
+                    bestLexicalRetrievalScore = retrievalScore;
+                }
+            } else {
+                if (bestCalibratedRetrievalScore == null || retrievalScore > bestCalibratedRetrievalScore) {
+                    bestCalibratedRetrievalScore = retrievalScore;
+                }
+            }
+        }
+
+        private void maybeUpgradeHit(RagHit candidate, boolean candidateLexical) {
+            if (candidate == null) {
+                return;
+            }
+            if (hit == null) {
+                hit = copyStatic(candidate);
+                hitFromLexical = candidateLexical;
+                return;
+            }
+            // Never let an unbounded lexical (BM25) score overwrite a calibrated dense hit's metadata.
+            if (!hitFromLexical && candidateLexical) {
+                return;
+            }
+            if (hitFromLexical && !candidateLexical) {
+                hit = copyStatic(candidate);
+                hitFromLexical = false;
+                return;
+            }
+            if (hit.getScore() == null || (candidate.getScore() != null && candidate.getScore() > hit.getScore())) {
+                hit = copyStatic(candidate);
+                hitFromLexical = candidateLexical;
+            }
+        }
+
+        private Float resolvedRetrievalScore() {
+            return bestCalibratedRetrievalScore != null ? bestCalibratedRetrievalScore : bestLexicalRetrievalScore;
         }
 
         private static RagHit copyStatic(RagHit hit) {

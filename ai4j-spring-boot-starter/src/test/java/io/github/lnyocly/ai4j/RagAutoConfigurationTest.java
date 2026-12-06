@@ -28,9 +28,11 @@ import io.github.lnyocly.ai4j.rag.ModelReranker;
 import io.github.lnyocly.ai4j.rag.NoopReranker;
 import io.github.lnyocly.ai4j.rag.PostgresLexicalIndexStore;
 import io.github.lnyocly.ai4j.rag.RagChunk;
+import io.github.lnyocly.ai4j.rag.RagConfidenceStatus;
 import io.github.lnyocly.ai4j.rag.RagContext;
 import io.github.lnyocly.ai4j.rag.RagContextAssembler;
 import io.github.lnyocly.ai4j.rag.RagHit;
+import io.github.lnyocly.ai4j.rag.RagMetadataKeys;
 import io.github.lnyocly.ai4j.rag.RagQuery;
 import io.github.lnyocly.ai4j.rag.RagResult;
 import io.github.lnyocly.ai4j.rag.RagService;
@@ -44,6 +46,8 @@ import io.github.lnyocly.ai4j.rag.eval.AnnotationCase;
 import io.github.lnyocly.ai4j.rag.eval.AnnotationStore;
 import io.github.lnyocly.ai4j.rag.eval.AuditSampler;
 import io.github.lnyocly.ai4j.rag.multihop.MultiHopBridgePlanner;
+import io.github.lnyocly.ai4j.rag.multihop.MultiHopDecision;
+import io.github.lnyocly.ai4j.rag.multihop.MultiHopPlanRequest;
 import io.github.lnyocly.ai4j.rag.multihop.MultiHopRagService;
 import io.github.lnyocly.ai4j.rag.eval.FailureAttribution;
 import io.github.lnyocly.ai4j.rag.eval.FeedbackRecord;
@@ -84,6 +88,8 @@ import org.junit.rules.TemporaryFolder;
 import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.FilteredClassLoader;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -114,6 +120,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.sql.DataSource;
 
@@ -1151,6 +1158,359 @@ public class RagAutoConfigurationTest {
                     MultiHopRagService multiHop = (MultiHopRagService) pipeline.getRagService();
                     Assert.assertEquals(4, multiHop.getDefaultMaxHops());
                 });
+    }
+
+    @Test
+    public void defaultStackHonorsTopKBlankEmbeddingCustomVectorStoreAndMultiHopSingleRerankScope() throws Exception {
+        // 1. Combined auto-config + user @Bean public VectorStore vectorStore() + blank embeddingModel + top-k=2
+        combinedRunner
+                .withUserConfiguration(CustomVectorStoreBeanConfig.class)
+                .withPropertyValues(
+                        "ai.rag.default-dataset=bm25_kb",
+                        "ai.rag.retrieval.top-k=2",
+                        "ai.rag.web.enabled=true"
+                )
+                .run(context -> {
+                    Assert.assertNull(context.getStartupFailure());
+                    RagService ragService = context.getBean(RagService.class);
+                    LexicalIndexStore lexicalStore = context.getBean(LexicalIndexStore.class);
+                    RagToolset toolset = context.getBean(RagToolset.class);
+
+                    Assert.assertNull("Blank ai.rag.embedding-model must not become 'default'",
+                            toolset.getRagTool().getEmbeddingModel());
+
+                    // Populate 4 BM25 chunks and verify ai.rag.retrieval.top-k=2 is actually honored
+                    lexicalStore.upsert("bm25_kb", Arrays.asList(
+                            RagChunk.builder().chunkId("b1").documentId("d1").content("alpha reset guide step one").build(),
+                            RagChunk.builder().chunkId("b2").documentId("d2").content("alpha reset guide step two").build(),
+                            RagChunk.builder().chunkId("b3").documentId("d3").content("alpha reset guide step three").build(),
+                            RagChunk.builder().chunkId("b4").documentId("d4").content("alpha reset guide step four").build()
+                    ));
+                    RagResult result = ragService.search(RagQuery.builder()
+                            .dataset("bm25_kb")
+                            .query("alpha reset guide")
+                            .build());
+                    Assert.assertEquals("ai.rag.retrieval.top-k=2 must bound results when query.topK is unset",
+                            2, result.getHits().size());
+                    Assert.assertEquals(RagConfidenceStatus.SUFFICIENT, result.getConfidenceStatus());
+                    Assert.assertNull("NoopReranker must not fabricate rerankScore",
+                            result.getHits().get(0).getRerankScore());
+                });
+
+        // 2. MultiHop enabled: single RagService bean shared across RagService/RagPipeline/RagToolset/RagMcpServerAdapter,
+        //    and counting Reranker runs exactly once per query (zero double rerank).
+        final AtomicInteger rerankCalls = new AtomicInteger(0);
+        Reranker countingReranker = new Reranker() {
+            @Override
+            public List<RagHit> rerank(String query, List<RagHit> hits) {
+                rerankCalls.incrementAndGet();
+                List<RagHit> out = new ArrayList<RagHit>(hits.size());
+                for (RagHit hit : hits) {
+                    RagHit copy = RagHit.builder()
+                            .id(hit.getId())
+                            .documentId(hit.getDocumentId())
+                            .content(hit.getContent())
+                            .sourceName(hit.getSourceName())
+                            .score(Float.valueOf(0.89f))
+                            .retrievalScore(hit.getRetrievalScore())
+                            .fusionScore(hit.getFusionScore())
+                            .rerankScore(Float.valueOf(0.89f))
+                            .retrieverSource(hit.getRetrieverSource())
+                            .metadata(hit.getMetadata())
+                            .build();
+                    out.add(copy);
+                }
+                return out;
+            }
+        };
+        MultiHopBridgePlanner twoHopPlanner = new MultiHopBridgePlanner() {
+            @Override
+            public MultiHopDecision planNextHop(MultiHopPlanRequest request) {
+                if (request.getCurrentHop() == 1) {
+                    return MultiHopDecision.continueWith(
+                            Collections.singletonList("XR-3000 Pro PoE voltage"),
+                            Collections.singletonList("XR-3000 Pro"),
+                            "need PoE spec");
+                }
+                return MultiHopDecision.sufficient("done");
+            }
+        };
+
+        standaloneRunner
+                .withBean(VectorStore.class, InMemoryVectorStore::new)
+                .withBean(IEmbeddingService.class, FakeEmbeddingService::new)
+                .withBean(IChatService.class, FakeChatService::new)
+                .withBean(Reranker.class, () -> countingReranker)
+                .withBean(MultiHopBridgePlanner.class, () -> twoHopPlanner)
+                .withPropertyValues(
+                        "ai.rag.default-dataset=mh_kb",
+                        "ai.rag.embedding-model=fake-embed",
+                        "ai.rag.chat-model=fake-chat",
+                        "ai.rag.multi-hop.enabled=true",
+                        "ai.rag.multi-hop.max-hops=3"
+                )
+                .run(context -> {
+                    Assert.assertNull(context.getStartupFailure());
+                    RagService ragService = context.getBean(RagService.class);
+                    RagPipeline pipeline = context.getBean(RagPipeline.class);
+                    RagToolset toolset = context.getBean(RagToolset.class);
+                    Assert.assertTrue("Primary RagService bean must be MultiHopRagService",
+                            ragService instanceof MultiHopRagService);
+                    Assert.assertSame("RagPipeline must share the MultiHopRagService bean",
+                            ragService, pipeline.getRagService());
+
+                    LexicalIndexStore lex = context.getBean(LexicalIndexStore.class);
+                    lex.upsert("mh_kb", Arrays.asList(
+                            RagChunk.builder().chunkId("m1").documentId("doc-1")
+                                    .content("Reset XR-3000 Pro via button for 10 seconds.").build(),
+                            RagChunk.builder().chunkId("m2").documentId("doc-2")
+                                    .content("XR-3000 Pro PoE voltage is 48V.").build()
+                    ));
+
+                    // Multi-hop query -> reranker invoked exactly once
+                    rerankCalls.set(0);
+                    RagResult multiRes = ragService.search(RagQuery.builder()
+                            .dataset("mh_kb")
+                            .query("Reset XR-3000 Pro")
+                            .build());
+                    Assert.assertEquals("Multi-hop must invoke reranker exactly once (no double rerank)",
+                            1, rerankCalls.get());
+                    Assert.assertFalse(multiRes.getHits().isEmpty());
+
+                    // RagToolset must ALSO route through the same MultiHopRagService bean with single rerank
+                    rerankCalls.set(0);
+                    io.github.lnyocly.ai4j.agent.tool.TraceableToolExecutor toolExec = toolset.executor();
+                    String toolOut = toolExec.execute(AgentToolCall.builder()
+                            .name("knowledge_search")
+                            .arguments("{\"query\":\"Reset XR-3000 Pro\"}")
+                            .build());
+                    Assert.assertTrue(toolOut.contains("48V"));
+                    Assert.assertEquals("RagToolset multi-hop must invoke reranker exactly once",
+                            1, rerankCalls.get());
+                    Assert.assertEquals(2, ((RagResult) toolExec.lastTrace()).getTrace().getHops().size());
+
+                    // RagMcpServerAdapter must ALSO route through the same MultiHopRagService bean with single rerank
+                    rerankCalls.set(0);
+                    RagMcpServerAdapter mcpAdapter = context.getBean(RagMcpServerAdapter.class);
+                    Map<String, Object> mcpArgs = new LinkedHashMap<String, Object>();
+                    mcpArgs.put("query", "Reset XR-3000 Pro");
+                    RagMcpServerAdapter.McpRagToolCallResult mcpRes =
+                            mcpAdapter.callTool(RagMcpServerAdapter.TOOL_KNOWLEDGE_SEARCH, mcpArgs);
+                    Assert.assertFalse(mcpRes.isError());
+                    Assert.assertTrue(mcpRes.getTextContent().contains("48V"));
+                    Assert.assertEquals("RagMcpServerAdapter multi-hop must invoke reranker exactly once",
+                            1, rerankCalls.get());
+
+                    // Single-hop override (maxHops=1) -> reranker invoked exactly once
+                    rerankCalls.set(0);
+                    ragService.search(RagQuery.builder()
+                            .dataset("mh_kb")
+                            .query("Reset XR-3000 Pro")
+                            .maxHops(Integer.valueOf(1))
+                            .build());
+                    Assert.assertEquals("Single-hop override must invoke reranker exactly once",
+                            1, rerankCalls.get());
+                });
+    }
+
+    @Test
+    public void restControllerEnforcesAssetAclDistillAclMutationAuthConflict409SlashDeleteAndSourceUriGuard() throws Exception {
+        final AtomicReference<String> activeTenant = new AtomicReference<String>("tenant-a");
+        final AtomicBoolean allowMutations = new AtomicBoolean(true);
+
+        RagWebRequestAuthorizer authorizer = new RagWebRequestAuthorizer() {
+            @Override
+            public FilterExpression resolveFilter() {
+                return FilterExpression.eq("tenant", activeTenant.get());
+            }
+
+            @Override
+            public boolean canMutate(String operation, String dataset, String resourceId) {
+                return allowMutations.get();
+            }
+        };
+
+        standaloneRunner
+                .withBean(VectorStore.class, InMemoryVectorStore::new)
+                .withBean(IEmbeddingService.class, FakeEmbeddingService::new)
+                .withBean(IChatService.class, FakeChatService::new)
+                .withBean(RagWebRequestAuthorizer.class, () -> authorizer)
+                .withPropertyValues(
+                        "ai.rag.default-dataset=sec_rest_kb",
+                        "ai.rag.embedding-model=fake-embed",
+                        "ai.rag.chat-model=fake-chat",
+                        "ai.rag.web.enabled=true",
+                        "ai.rag.web.allowed-source-uri-hosts[0]=docs.example.com"
+                )
+                .run(context -> {
+                    Assert.assertNull(context.getStartupFailure());
+                    RagRestController controller = context.getBean(RagRestController.class);
+                    MediaAssetStore assetStore = context.getBean(MediaAssetStore.class);
+
+                    // 1. Ingest tenant-a and tenant-b docs (including slash-containing documentId)
+                    //    Note: FakeEmbeddingService maps "poe"/"48v" vs "reset" to orthogonal high dimensions (cosine ~0.59 < 0.75)
+                    controller.ingest(RagRestController.IngestPayload.builder()
+                            .dataset("sec_rest_kb")
+                            .documentId("folder/sub/doc-a")
+                            .tenant("tenant-a")
+                            .knowledgeLayer("OFFICIAL_DOC")
+                            .content("Tenant A official PoE policy: 48V power limit.")
+                            .build());
+                    controller.ingest(RagRestController.IngestPayload.builder()
+                            .dataset("sec_rest_kb")
+                            .documentId("doc-b")
+                            .tenant("tenant-b")
+                            .knowledgeLayer("OFFICIAL_DOC")
+                            .content("Tenant B secret reset code is 9999.")
+                            .build());
+
+                    // 2. GET /assets/{assetId} fail-closed via server ACL filter (no explicit canAccessAsset override needed)
+                    assetStore.save(MediaAsset.builder()
+                            .assetId("asset-a")
+                            .dataset("sec_rest_kb")
+                            .documentId("folder/sub/doc-a")
+                            .mimeType("image/png")
+                            .bytes(new byte[]{1, 2})
+                            .build());
+                    assetStore.save(MediaAsset.builder()
+                            .assetId("asset-b")
+                            .dataset("sec_rest_kb")
+                            .documentId("doc-b")
+                            .mimeType("image/png")
+                            .bytes(new byte[]{3, 4})
+                            .build());
+                    assetStore.save(MediaAsset.builder()
+                            .assetId("asset-orphan")
+                            .mimeType("image/png")
+                            .bytes(new byte[]{5, 6})
+                            .build());
+
+                    activeTenant.set("tenant-a");
+                    Assert.assertEquals(HttpStatus.OK, controller.getAsset("asset-a").getStatusCode());
+                    Assert.assertEquals(HttpStatus.FORBIDDEN, controller.getAsset("asset-b").getStatusCode());
+                    Assert.assertEquals("Unverifiable asset without metadata must fail closed with 403",
+                            HttpStatus.FORBIDDEN, controller.getAsset("asset-orphan").getStatusCode());
+
+                    // 3. POST /distill/candidates forwards server ACL to checkConflicts (tenant-a cannot conflict with tenant-b doc)
+                    List<KnowledgeCandidate> tenantACandidates = controller.distillCandidates(
+                            RagRestController.DistillCandidatesRequest.builder()
+                                    .dataset("sec_rest_kb")
+                                    .checkConflicts(true)
+                                    .feedbackRecords(Collections.singletonList(FeedbackRecord.builder()
+                                            .query("Tenant B secret reset code")
+                                            .correctedAnswer("Reset code is 1234")
+                                            .rating(FeedbackRecord.Rating.CORRECTED)
+                                            .build()))
+                                    .build());
+                    Assert.assertEquals(1, tenantACandidates.size());
+                    Assert.assertEquals("Tenant-A conflict check must not see Tenant-B private docs",
+                            KnowledgeCandidate.Status.PENDING_REVIEW, tenantACandidates.get(0).getStatus());
+
+                    // Positive control: Tenant-B running the same distill sees its own doc-b -> CONFLICT_DETECTED
+                    activeTenant.set("tenant-b");
+                    List<KnowledgeCandidate> tenantBCandidates = controller.distillCandidates(
+                            RagRestController.DistillCandidatesRequest.builder()
+                                    .dataset("sec_rest_kb")
+                                    .checkConflicts(true)
+                                    .feedbackRecords(Collections.singletonList(FeedbackRecord.builder()
+                                            .query("Tenant B secret reset code")
+                                            .correctedAnswer("Reset code is 1234")
+                                            .rating(FeedbackRecord.Rating.CORRECTED)
+                                            .build()))
+                                    .build());
+                    Assert.assertEquals(1, tenantBCandidates.size());
+                    Assert.assertEquals("Tenant-B conflict check must detect conflict against its own official doc",
+                            KnowledgeCandidate.Status.CONFLICT_DETECTED, tenantBCandidates.get(0).getStatus());
+                    activeTenant.set("tenant-a");
+
+                    // 4. IllegalStateException on CONFLICT_DETECTED approve maps to HTTP 409 Conflict
+                    KnowledgeCandidateStore candStore = context.getBean(KnowledgeCandidateStore.class);
+                    KnowledgeCandidate conflictCand = KnowledgeCandidate.builder()
+                            .candidateId("kc-conflict")
+                            .question("meal limit")
+                            .canonicalAnswer("$999")
+                            .status(KnowledgeCandidate.Status.CONFLICT_DETECTED)
+                            .build();
+                    candStore.save(conflictCand);
+                    try {
+                        controller.approveCandidate("kc-conflict",
+                                RagRestController.ApproveCandidateRequest.builder()
+                                        .approvedBy("admin")
+                                        .dataset("sec_rest_kb")
+                                        .forceApproveConflicts(false)
+                                        .build());
+                        Assert.fail("Expected IllegalStateException for unforced conflict approval");
+                    } catch (IllegalStateException ex) {
+                        ResponseEntity<Map<String, Object>> resp = controller.handleIllegalState(ex);
+                        Assert.assertEquals(HttpStatus.CONFLICT, resp.getStatusCode());
+                    }
+
+                    // 5. DELETE /documents/{dataset}?documentId=folder/sub/doc-a handles slash-containing documentId
+                    ResponseEntity<Map<String, Object>> delResp =
+                            controller.deleteDocumentByQuery("sec_rest_kb", "folder/sub/doc-a");
+                    Assert.assertEquals(HttpStatus.OK, delResp.getStatusCode());
+                    Assert.assertEquals("folder/sub/doc-a", delResp.getBody().get("documentId"));
+                    Assert.assertEquals(Boolean.TRUE, delResp.getBody().get("deleted"));
+
+                    // 6. sourceUri SSRF/scheme/whitelist validation
+                    try {
+                        controller.ingest(RagRestController.IngestPayload.builder()
+                                .dataset("sec_rest_kb")
+                                .sourceUri("file:///etc/passwd")
+                                .build());
+                        Assert.fail("file:// scheme must be rejected");
+                    } catch (IllegalArgumentException expected) {
+                        Assert.assertTrue(expected.getMessage().contains("scheme"));
+                    }
+                    try {
+                        controller.ingest(RagRestController.IngestPayload.builder()
+                                .dataset("sec_rest_kb")
+                                .sourceUri("http://127.0.0.1:8080/internal")
+                                .build());
+                        Assert.fail("Loopback host must be rejected");
+                    } catch (IllegalArgumentException expected) {
+                        Assert.assertTrue(expected.getMessage().contains("host") || expected.getMessage().contains("allowed"));
+                    }
+                    try {
+                        controller.ingest(RagRestController.IngestPayload.builder()
+                                .dataset("sec_rest_kb")
+                                .sourceUri("https://evil.example.org/doc.pdf")
+                                .build());
+                        Assert.fail("Non-allowlisted host must be rejected");
+                    } catch (IllegalArgumentException expected) {
+                        Assert.assertTrue(expected.getMessage().contains("allowed-source-uri-hosts"));
+                    }
+
+                    // 7. canMutate == false blocks write/delete/annotation/distill endpoints with 403 handler
+                    allowMutations.set(false);
+                    try {
+                        controller.ingest(RagRestController.IngestPayload.builder()
+                                .dataset("sec_rest_kb").content("blocked").build());
+                        Assert.fail("Expected RagAccessDeniedException on ingest");
+                    } catch (RagRestSecuritySupport.RagAccessDeniedException ex) {
+                        Assert.assertEquals(HttpStatus.FORBIDDEN, controller.handleAccessDenied(ex).getStatusCode());
+                    }
+                    try {
+                        controller.deleteDocumentByQuery("sec_rest_kb", "doc-b");
+                        Assert.fail("Expected RagAccessDeniedException on delete");
+                    } catch (RagRestSecuritySupport.RagAccessDeniedException expected) {
+                        Assert.assertTrue(expected.getMessage().contains("delete_document"));
+                    }
+                    try {
+                        controller.rejectCandidate("kc-conflict");
+                        Assert.fail("Expected RagAccessDeniedException on reject");
+                    } catch (RagRestSecuritySupport.RagAccessDeniedException expected) {
+                        Assert.assertTrue(expected.getMessage().contains("distill_reject"));
+                    }
+                });
+    }
+
+    @Configuration
+    static class CustomVectorStoreBeanConfig {
+        @Bean
+        public VectorStore vectorStore() {
+            return new InMemoryVectorStore();
+        }
     }
 
     static class RecordingRagAguiAdapter extends RagAguiAdapter {

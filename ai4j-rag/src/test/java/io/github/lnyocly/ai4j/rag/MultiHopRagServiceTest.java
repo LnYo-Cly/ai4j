@@ -248,6 +248,158 @@ public class MultiHopRagServiceTest {
     }
 
     @Test
+    public void testCalibratedConfidenceNoFabricatedRerankAndSingleRerankOnSingleHopAndEarlyStop() throws Exception {
+        // 1. Hybrid RRF hit (fusionScore=0.016, retrievalScore=0.88) + NoopReranker + minRerankScore=0.70
+        //    must return SUFFICIENT, keep hits, and keep rerankScore == null.
+        RagService hybridRrfDelegate = new RagService() {
+            @Override
+            public RagResult search(RagQuery query) {
+                RagHit hit = RagHit.builder()
+                        .id("c-rrf")
+                        .documentId("doc-rrf")
+                        .content("Calibrated dense hybrid hit")
+                        .score(Float.valueOf(0.0164f))
+                        .fusionScore(Float.valueOf(0.0164f))
+                        .retrievalScore(Float.valueOf(0.88f))
+                        .retrieverSource("hybrid")
+                        .build();
+                return RagResult.builder()
+                        .query(query.getQuery())
+                        .hits(Collections.singletonList(hit))
+                        .context("[S1] Calibrated dense hybrid hit")
+                        .confidenceStatus(RagConfidenceStatus.SUFFICIENT)
+                        .trace(RagTrace.builder().retrievedHits(Collections.singletonList(hit)).build())
+                        .build();
+            }
+        };
+        MultiHopBridgePlanner twoHopPlanner = new MultiHopBridgePlanner() {
+            @Override
+            public MultiHopDecision planNextHop(MultiHopPlanRequest request) {
+                if (request.getCurrentHop() == 1) {
+                    return MultiHopDecision.continueWith(
+                            Collections.singletonList("second hop query"),
+                            Collections.singletonList("EntityX"),
+                            "expand");
+                }
+                return MultiHopDecision.sufficient("done");
+            }
+        };
+        MultiHopRagService noopRerankMultiHop = MultiHopRagService.builder()
+                .delegate(hybridRrfDelegate)
+                .bridgePlanner(twoHopPlanner)
+                .reranker(new NoopReranker())
+                .maxHops(2)
+                .stopWhenNoNewHits(false)
+                .build();
+        RagResult rrfResult = noopRerankMultiHop.search(RagQuery.builder()
+                .query("calibrated multi-hop")
+                .minRerankScore(Float.valueOf(0.70f))
+                .confidenceThreshold(Float.valueOf(0.50f))
+                .build());
+        Assert.assertEquals(RagConfidenceStatus.SUFFICIENT, rrfResult.getConfidenceStatus());
+        Assert.assertEquals(1, rrfResult.getHits().size());
+        Assert.assertNull("NoopReranker must not fabricate rerankScore", rrfResult.getHits().get(0).getRerankScore());
+
+        // 2. Fallback reranker (returns hits unchanged without real rerank scores) must neither fabricate
+        //    rerankScore nor let minRerankScore wipe all hits.
+        Reranker fallbackReranker = new Reranker() {
+            @Override
+            public List<RagHit> rerank(String query, List<RagHit> hits) {
+                return hits;
+            }
+        };
+        MultiHopRagService fallbackMultiHop = MultiHopRagService.builder()
+                .delegate(hybridRrfDelegate)
+                .bridgePlanner(twoHopPlanner)
+                .reranker(fallbackReranker)
+                .maxHops(2)
+                .stopWhenNoNewHits(false)
+                .build();
+        RagResult fallbackRes = fallbackMultiHop.search(RagQuery.builder()
+                .query("fallback multi-hop")
+                .minRerankScore(Float.valueOf(0.70f))
+                .confidenceThreshold(Float.valueOf(0.50f))
+                .build());
+        Assert.assertEquals(RagConfidenceStatus.SUFFICIENT, fallbackRes.getConfidenceStatus());
+        Assert.assertEquals(1, fallbackRes.getHits().size());
+        Assert.assertNull("Fallback reranker must not fabricate rerankScore", fallbackRes.getHits().get(0).getRerankScore());
+
+        // 3. Single-hop (maxHops=1) and CRAG early-stop with delegate using NoopReranker and outer real Reranker:
+        //    reranker MUST run exactly once (never 0 times, never twice).
+        final AtomicInteger rerankCalls = new AtomicInteger(0);
+        Reranker countingReranker = new Reranker() {
+            @Override
+            public List<RagHit> rerank(String query, List<RagHit> hits) {
+                rerankCalls.incrementAndGet();
+                List<RagHit> out = new ArrayList<RagHit>(hits.size());
+                for (RagHit hit : hits) {
+                    RagHit copy = RagHitSupport.copy(hit);
+                    copy.setScore(Float.valueOf(0.91f));
+                    copy.setRerankScore(Float.valueOf(0.91f));
+                    out.add(copy);
+                }
+                return out;
+            }
+        };
+        MultiHopBridgePlanner earlyStopPlanner = new MultiHopBridgePlanner() {
+            @Override
+            public MultiHopDecision planNextHop(MultiHopPlanRequest request) {
+                return MultiHopDecision.sufficient("hop 1 enough");
+            }
+        };
+        DefaultRagService delegateNoRerank = new DefaultRagService(
+                new Retriever() {
+                    @Override
+                    public List<RagHit> retrieve(RagQuery query) {
+                        return Collections.singletonList(RagHit.builder()
+                                .id("c-1")
+                                .documentId("doc-1")
+                                .content("Reset takes 10 seconds.")
+                                .score(Float.valueOf(0.82f))
+                                .retrievalScore(Float.valueOf(0.82f))
+                                .retrieverSource("dense")
+                                .build());
+                    }
+                },
+                new NoopReranker(),
+                new DefaultRagContextAssembler());
+        MultiHopRagService singleRerankService = MultiHopRagService.builder()
+                .delegate(delegateNoRerank)
+                .bridgePlanner(earlyStopPlanner)
+                .reranker(countingReranker)
+                .maxHops(3)
+                .build();
+
+        // 3a) maxHops=1 path
+        RagResult singleHopRes = singleRerankService.search(RagQuery.builder()
+                .query("single hop rerank")
+                .maxHops(Integer.valueOf(1))
+                .build());
+        Assert.assertEquals("Single-hop must invoke reranker exactly once", 1, rerankCalls.get());
+        Assert.assertEquals(0.91f, singleHopRes.getHits().get(0).getRerankScore().floatValue(), 0.0001f);
+
+        // 3b) CRAG early-stop path
+        rerankCalls.set(0);
+        RagResult earlyStopRes = singleRerankService.search(RagQuery.builder()
+                .query("early stop rerank")
+                .build());
+        Assert.assertEquals("CRAG early-stop must invoke reranker exactly once", 1, rerankCalls.get());
+        Assert.assertEquals(0.91f, earlyStopRes.getHits().get(0).getRerankScore().floatValue(), 0.0001f);
+
+        // 3c) Multi-hop (2 hops) path
+        rerankCalls.set(0);
+        MultiHopRagService twoHopSingleRerank = MultiHopRagService.builder()
+                .delegate(delegateNoRerank)
+                .bridgePlanner(twoHopPlanner)
+                .reranker(countingReranker)
+                .maxHops(2)
+                .stopWhenNoNewHits(false)
+                .build();
+        twoHopSingleRerank.search(RagQuery.builder().query("two hop rerank").build());
+        Assert.assertEquals("Multi-hop must invoke reranker exactly once at final merge", 1, rerankCalls.get());
+    }
+
+    @Test
     public void testChatAndModelClientBridgePlannersParseJsonAndDeduplicateQueries() throws Exception {
         // 1. ChatMultiHopBridgePlanner with markdown-fenced JSON and duplicate query
         IChatService mockChat = new StubChatService(

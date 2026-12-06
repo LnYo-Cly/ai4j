@@ -682,6 +682,28 @@ public class RagMcpServerAdapterTest {
         }
     }
 
+    @Test
+    public void knowledgeSearchWorksWithoutEmbeddingModelForPureBm25() throws Exception {
+        CapturingRagService ragService = new CapturingRagService(RagResult.builder()
+                .query("bm25 only")
+                .context("[S1] pure lexical match")
+                .confidenceStatus(RagConfidenceStatus.SUFFICIENT)
+                .build());
+        RagMcpServerAdapter adapter = RagMcpServerAdapter.builder(ragService)
+                .dataset("lexical-kb")
+                .build();
+
+        Map<String, Object> args = new LinkedHashMap<String, Object>();
+        args.put("query", "bm25 only");
+        RagMcpServerAdapter.McpRagToolCallResult result = adapter.callTool(
+                RagMcpServerAdapter.TOOL_KNOWLEDGE_SEARCH, args, RagMcpServerAdapter.McpRequestContext.empty());
+        Assert.assertFalse(result.isError());
+        Assert.assertTrue(result.getTextContent().contains("pure lexical match"));
+        Assert.assertNotNull(ragService.lastQuery);
+        Assert.assertNull("Null embeddingModel must pass through without default placeholder",
+                ragService.lastQuery.getEmbeddingModel());
+    }
+
     private static final class CapturingRagService implements RagService {
         private final RagResult result;
         RagQuery lastQuery;

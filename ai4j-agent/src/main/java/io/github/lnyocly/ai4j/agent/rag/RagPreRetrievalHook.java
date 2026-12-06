@@ -12,6 +12,8 @@ import io.github.lnyocly.ai4j.vector.store.FilterExpression;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -35,6 +37,7 @@ import java.util.function.Supplier;
  */
 public class RagPreRetrievalHook implements PromptInterceptor {
 
+    private static final Logger log = LoggerFactory.getLogger(RagPreRetrievalHook.class);
     public static final String DEFAULT_CONTEXT_OPEN_TAG = "<retrieved_context>";
     public static final String DEFAULT_CONTEXT_CLOSE_TAG = "</retrieved_context>";
 
@@ -60,12 +63,9 @@ public class RagPreRetrievalHook implements PromptInterceptor {
         if (isBlank(builder.dataset)) {
             throw new IllegalArgumentException("dataset is required");
         }
-        if (isBlank(builder.embeddingModel)) {
-            throw new IllegalArgumentException("embeddingModel is required");
-        }
         this.ragService = builder.ragService;
         this.dataset = builder.dataset.trim();
-        this.embeddingModel = builder.embeddingModel.trim();
+        this.embeddingModel = isBlank(builder.embeddingModel) ? null : builder.embeddingModel.trim();
         this.topK = builder.topK <= 0 ? 5 : builder.topK;
         this.filter = builder.filter == null || builder.filter.isEmpty()
                 ? null
@@ -163,7 +163,7 @@ public class RagPreRetrievalHook implements PromptInterceptor {
         }
 
         List<Object> updatedItems = new ArrayList<Object>(originalItems);
-        updatedItems.set(latestUserIndex, AgentInputItem.userMessage(pre.getEnrichedUserMessage()));
+        updatedItems.set(latestUserIndex, enrichUserItemPreservingMultimodal(originalItems.get(latestUserIndex), pre));
         AgentPrompt enrichedPrompt = prompt.toBuilder()
                 .items(updatedItems)
                 .build();
@@ -194,9 +194,40 @@ public class RagPreRetrievalHook implements PromptInterceptor {
             }
             return PromptDecision.modify(result.getEnrichedUserMessage());
         } catch (Exception e) {
+            log.warn("Pre-retrieval failed for dataset '{}'; continuing with unmodified prompt: {}",
+                    dataset, e.getMessage(), e);
             lastResult.remove();
             return PromptDecision.allow();
         }
+    }
+
+    private Object enrichUserItemPreservingMultimodal(Object originalUserItem, PreRetrievalResult pre) {
+        if (!(originalUserItem instanceof Map)) {
+            return AgentInputItem.userMessage(pre.getEnrichedUserMessage());
+        }
+        Map<Object, Object> copiedItem = new LinkedHashMap<Object, Object>((Map<?, ?>) originalUserItem);
+        Object content = copiedItem.get("content");
+        if (content instanceof List) {
+            List<Object> copiedParts = new ArrayList<Object>((List<?>) content);
+            String contextBlock = formatContextBlock(pre.getFormattedContext());
+            if (!isBlank(contextBlock)) {
+                copiedParts.add(AgentInputItem.inputText(contextBlock));
+            }
+            copiedItem.put("content", copiedParts);
+            return copiedItem;
+        }
+        if (content instanceof String) {
+            copiedItem.put("content", pre.getEnrichedUserMessage());
+            return copiedItem;
+        }
+        return AgentInputItem.userMessage(pre.getEnrichedUserMessage());
+    }
+
+    private String formatContextBlock(String formattedContext) {
+        if (isBlank(formattedContext)) {
+            return "";
+        }
+        return contextOpenTag + "\n" + formattedContext + "\n" + contextCloseTag;
     }
 
     /** Side-channel full {@link RagResult} from the most recent enrichment on this thread. */

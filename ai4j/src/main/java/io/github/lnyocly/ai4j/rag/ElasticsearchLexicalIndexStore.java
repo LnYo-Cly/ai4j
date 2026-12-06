@@ -174,8 +174,8 @@ public class ElasticsearchLexicalIndexStore implements LexicalIndexStore {
 
         ObjectNode body = JsonCodec.createObjectNode();
         body.put("size", topK);
-        if (query.getMinScore() != null) {
-            body.put("min_score", query.getMinScore().floatValue());
+        if (query.getMinLexicalScore() != null) {
+            body.put("min_score", query.getMinLexicalScore().floatValue());
         }
         body.set("query", queryNode);
 
@@ -186,7 +186,7 @@ public class ElasticsearchLexicalIndexStore implements LexicalIndexStore {
             return Collections.emptyList();
         }
 
-        Float minScore = query.getMinScore();
+        Float minLexicalScore = query.getMinLexicalScore();
         List<RagHit> hits = new ArrayList<RagHit>(hitList.size());
         for (int i = 0; i < hitList.size(); i++) {
             JsonNode item = hitList.get(i);
@@ -195,7 +195,7 @@ public class ElasticsearchLexicalIndexStore implements LexicalIndexStore {
             }
             JsonNode scoreNode = item.get("_score");
             Float score = scoreNode == null || scoreNode.isNull() ? null : Float.valueOf(scoreNode.floatValue());
-            if (minScore != null && score != null && score.floatValue() < minScore.floatValue()) {
+            if (minLexicalScore != null && score != null && score.floatValue() < minLexicalScore.floatValue()) {
                 continue;
             }
             RagHit hit = fromEsHit(item, score);

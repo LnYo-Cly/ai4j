@@ -275,7 +275,7 @@ public class PostgresLexicalIndexStore implements LexicalIndexStore {
         FilterExpression combinedFilter = needPostFilter
                 ? FilterExpression.combine(query.getFilterExpression(), query.getFilter())
                 : null;
-        Float minScore = query.getMinScore();
+        Float minLexicalScore = query.getMinLexicalScore();
 
         List<RagHit> hits = new ArrayList<RagHit>();
         try (Connection connection = connectionSupplier.get();
@@ -289,7 +289,7 @@ public class PostgresLexicalIndexStore implements LexicalIndexStore {
             try (ResultSet rs = statement.executeQuery()) {
                 while (rs.next()) {
                     float score = rs.getFloat("rank_score");
-                    if (minScore != null && score < minScore.floatValue()) {
+                    if (minLexicalScore != null && score < minLexicalScore.floatValue()) {
                         continue;
                     }
                     RagHit hit = readHit(rs, Float.valueOf(score));

@@ -65,9 +65,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collections;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -93,9 +91,6 @@ public class RagRestController {
 
     private static final Logger log = LoggerFactory.getLogger(RagRestController.class);
     private static final Executor DEFAULT_STREAM_EXECUTOR = createDefaultStreamExecutor();
-    private static final Set<String> PLAIN_TEXT_EXTENSIONS = Collections.unmodifiableSet(
-            new HashSet<String>(Arrays.asList(
-                    ".txt", ".md", ".markdown", ".csv", ".tsv", ".json", ".yaml", ".yml", ".xml", ".log")));
 
     private final RagPipeline ragPipeline;
     private final RagProperties ragProperties;
@@ -172,6 +167,20 @@ public class RagRestController {
         Map<String, Object> body = new LinkedHashMap<String, Object>();
         body.put("error", ex.getMessage() == null ? "Invalid request" : ex.getMessage());
         return ResponseEntity.badRequest().body(body);
+    }
+
+    @ExceptionHandler(IllegalStateException.class)
+    public ResponseEntity<Map<String, Object>> handleIllegalState(IllegalStateException ex) {
+        Map<String, Object> body = new LinkedHashMap<String, Object>();
+        body.put("error", ex.getMessage() == null ? "Conflict" : ex.getMessage());
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(body);
+    }
+
+    @ExceptionHandler(RagRestSecuritySupport.RagAccessDeniedException.class)
+    public ResponseEntity<Map<String, Object>> handleAccessDenied(RagRestSecuritySupport.RagAccessDeniedException ex) {
+        Map<String, Object> body = new LinkedHashMap<String, Object>();
+        body.put("error", ex.getMessage() == null ? "Forbidden" : ex.getMessage());
+        return ResponseEntity.status(HttpStatus.FORBIDDEN).body(body);
     }
 
     @PostMapping("/search")
@@ -343,11 +352,17 @@ public class RagRestController {
 
     @PostMapping("/ingest")
     public IngestionResult ingest(@RequestBody IngestPayload payload) throws Exception {
+        RagRestSecuritySupport.authorizeMutation(webRequestAuthorizer, "ingest",
+                payload == null ? null : payload.getDataset(),
+                payload == null ? null : payload.getDocumentId());
         return ragPipeline.ingest(toIngestionRequest(payload, null));
     }
 
     @PostMapping("/ingest/preview")
     public List<RagChunk> previewIngest(@RequestBody IngestPayload payload) throws Exception {
+        RagRestSecuritySupport.authorizeMutation(webRequestAuthorizer, "ingest",
+                payload == null ? null : payload.getDataset(),
+                payload == null ? null : payload.getDocumentId());
         return ragPipeline.previewChunks(toIngestionRequest(payload, null));
     }
 
@@ -361,10 +376,11 @@ public class RagRestController {
             @RequestParam(value = "biz", required = false) String biz,
             @RequestParam(value = "version", required = false) String version,
             @RequestParam(value = "knowledgeLayer", required = false) String knowledgeLayer) throws Exception {
+        RagRestSecuritySupport.authorizeMutation(webRequestAuthorizer, "ingest", dataset, documentId);
         if (file == null || file.isEmpty()) {
             throw new IllegalArgumentException("file must not be null or empty");
         }
-        String safeFileName = sanitizeFileName(file.getOriginalFilename());
+        String safeFileName = RagRestSecuritySupport.sanitizeFileName(file.getOriginalFilename());
         String contentType = trimToNull(file.getContentType());
         byte[] bytes = file.getBytes();
 
@@ -379,10 +395,10 @@ public class RagRestController {
             IngestionSource.IngestionSourceBuilder sourceBuilder = IngestionSource.builder()
                     .name(safeFileName)
                     .metadata(metadata);
-            if (isPlainTextUpload(safeFileName, contentType)) {
+            if (RagRestSecuritySupport.isPlainTextUpload(safeFileName, contentType)) {
                 sourceBuilder.content(new String(bytes, StandardCharsets.UTF_8));
             } else {
-                tempFile = Files.createTempFile("ai4j-rag-upload-", extractSafeExtension(safeFileName));
+                tempFile = Files.createTempFile("ai4j-rag-upload-", RagRestSecuritySupport.extractSafeExtension(safeFileName));
                 Files.write(tempFile, bytes);
                 sourceBuilder.file(tempFile.toFile());
             }
@@ -417,6 +433,9 @@ public class RagRestController {
 
     @PostMapping(value = "/ingest/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter ingestStream(@RequestBody final IngestPayload payload) {
+        RagRestSecuritySupport.authorizeMutation(webRequestAuthorizer, "ingest",
+                payload == null ? null : payload.getDataset(),
+                payload == null ? null : payload.getDocumentId());
         // Validate payload and sourcePath security synchronously before opening the SSE stream.
         final IngestionRequest validated = toIngestionRequest(payload, null);
         final String threadId = "ingest-" + shortUuid();
@@ -463,12 +482,23 @@ public class RagRestController {
     @DeleteMapping("/documents/{dataset}/{documentId}")
     public ResponseEntity<Map<String, Object>> deleteDocument(@PathVariable("dataset") String dataset,
                                                               @PathVariable("documentId") String documentId) throws Exception {
+        if (trimToNull(documentId) == null) {
+            throw new IllegalArgumentException("documentId must not be blank");
+        }
+        RagRestSecuritySupport.authorizeMutation(webRequestAuthorizer, "delete_document", dataset, documentId);
         boolean deleted = ragPipeline.deleteDocument(dataset, documentId);
         Map<String, Object> body = new LinkedHashMap<String, Object>();
         body.put("dataset", dataset);
         body.put("documentId", documentId);
         body.put("deleted", Boolean.valueOf(deleted));
         return ResponseEntity.ok(body);
+    }
+
+    @DeleteMapping("/documents/{dataset}")
+    public ResponseEntity<Map<String, Object>> deleteDocumentByQuery(
+            @PathVariable("dataset") String dataset,
+            @RequestParam("documentId") String documentId) throws Exception {
+        return deleteDocument(dataset, documentId);
     }
 
     @GetMapping("/assets/{assetId}")
@@ -484,6 +514,9 @@ public class RagRestController {
         if (webRequestAuthorizer != null && !webRequestAuthorizer.canAccessAsset(trimmedAssetId, asset)) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }
+        if (!RagRestSecuritySupport.isAssetAuthorizedByFilter(asset, trimmedAssetId, ragPipeline, resolveServerAclFilter())) {
+            return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
+        }
         MediaType mediaType = resolveMediaType(asset.getMimeType());
         return ResponseEntity.ok()
                 .contentType(mediaType)
@@ -496,6 +529,8 @@ public class RagRestController {
         if (record == null || trimToNull(record.getQuery()) == null) {
             throw new IllegalArgumentException("feedback record with non-blank query is required");
         }
+        RagRestSecuritySupport.authorizeMutation(webRequestAuthorizer, "feedback",
+                firstNonBlank(record.getDataset(), ragPipeline.getDefaultDataset()), record.getFeedbackId());
         String feedbackId = trimToNull(record.getFeedbackId()) != null
                 ? record.getFeedbackId().trim()
                 : "fb-" + shortUuid();
@@ -542,6 +577,7 @@ public class RagRestController {
     public ResponseEntity<AnnotationCase> updateAnnotation(
             @PathVariable("caseId") String caseId,
             @RequestBody AnnotationUpdateRequest update) {
+        RagRestSecuritySupport.authorizeMutation(webRequestAuthorizer, "annotation", null, caseId);
         AnnotationCase existing = annotationStore.findById(caseId);
         if (existing == null) {
             return ResponseEntity.notFound().build();
@@ -597,6 +633,10 @@ public class RagRestController {
     @PostMapping("/distill/candidates")
     public List<KnowledgeCandidate> distillCandidates(
             @RequestBody(required = false) DistillCandidatesRequest request) throws Exception {
+        String dataset = firstNonBlank(
+                request == null ? null : request.getDataset(),
+                ragPipeline.getDefaultDataset());
+        RagRestSecuritySupport.authorizeMutation(webRequestAuthorizer, "distill", dataset, null);
         List<FeedbackRecord> sourceRecords = request != null && request.getFeedbackRecords() != null
                 && !request.getFeedbackRecords().isEmpty()
                 ? request.getFeedbackRecords()
@@ -606,11 +646,9 @@ public class RagRestController {
                 sourceRecords, knowledgeDistiller);
         boolean checkConflicts = request == null || request.isCheckConflicts();
         if (checkConflicts && ragPipeline.getRagService() != null && !candidates.isEmpty()) {
-            String dataset = firstNonBlank(
-                    request == null ? null : request.getDataset(),
-                    ragPipeline.getDefaultDataset());
+            FilterExpression serverAcl = resolveServerAclFilter();
             for (KnowledgeCandidate candidate : candidates) {
-                knowledgeDistiller.checkConflicts(candidate, ragPipeline.getRagService(), dataset);
+                knowledgeDistiller.checkConflicts(candidate, ragPipeline.getRagService(), dataset, serverAcl);
             }
         }
         return knowledgeCandidateStore.saveAll(candidates);
@@ -635,6 +673,8 @@ public class RagRestController {
     public ResponseEntity<Map<String, Object>> approveCandidate(
             @PathVariable("candidateId") String candidateId,
             @RequestBody(required = false) ApproveCandidateRequest request) throws Exception {
+        RagRestSecuritySupport.authorizeMutation(webRequestAuthorizer, "distill_approve",
+                request == null ? null : request.getDataset(), candidateId);
         KnowledgeCandidate candidate = knowledgeCandidateStore.findById(candidateId);
         if (candidate == null) {
             return ResponseEntity.notFound().build();
@@ -660,6 +700,7 @@ public class RagRestController {
 
     @PostMapping("/distill/candidates/{candidateId}/reject")
     public ResponseEntity<KnowledgeCandidate> rejectCandidate(@PathVariable("candidateId") String candidateId) {
+        RagRestSecuritySupport.authorizeMutation(webRequestAuthorizer, "distill_reject", null, candidateId);
         KnowledgeCandidate candidate = knowledgeCandidateStore.findById(candidateId);
         if (candidate == null) {
             return ResponseEntity.notFound().build();
@@ -714,14 +755,14 @@ public class RagRestController {
         }
         String content = trimToNull(payload.getContent());
         String sourcePath = trimToNull(payload.getSourcePath());
-        String sourceUri = trimToNull(payload.getSourceUri());
+        String sourceUri = RagRestSecuritySupport.validateSourceUri(payload.getSourceUri(), ragProperties);
         if (content == null && sourcePath == null && sourceUri == null) {
             throw new IllegalArgumentException("At least one of content, sourcePath, or sourceUri is required");
         }
 
         File resolvedFile = null;
         if (sourcePath != null) {
-            resolvedFile = validateAndCanonicalizeSourcePath(sourcePath);
+            resolvedFile = RagRestSecuritySupport.validateAndCanonicalizeSourcePath(sourcePath, ragProperties);
             sourcePath = resolvedFile.getPath();
         }
 
@@ -742,7 +783,7 @@ public class RagRestController {
             sourceBuilder.content(payload.getContent());
         } else if (resolvedFile != null) {
             sourceBuilder.file(resolvedFile);
-            if (resolvedFile.isFile() && isPlainTextFileName(resolvedFile.getName())) {
+            if (resolvedFile.isFile() && RagRestSecuritySupport.isPlainTextFileName(resolvedFile.getName())) {
                 try {
                     byte[] rawBytes = Files.readAllBytes(resolvedFile.toPath());
                     sourceBuilder.content(new String(rawBytes, StandardCharsets.UTF_8));
@@ -789,46 +830,6 @@ public class RagRestController {
         return reqBuilder.build();
     }
 
-    private File validateAndCanonicalizeSourcePath(String sourcePath) {
-        List<String> configuredRoots = ragProperties.getWeb() == null
-                ? null
-                : ragProperties.getWeb().getAllowedSourceRoots();
-        List<Path> canonicalRoots = new ArrayList<Path>();
-        if (configuredRoots != null) {
-            for (String root : configuredRoots) {
-                String trimmedRoot = trimToNull(root);
-                if (trimmedRoot == null) {
-                    continue;
-                }
-                try {
-                    canonicalRoots.add(new File(trimmedRoot).getCanonicalFile().toPath());
-                } catch (IOException ex) {
-                    throw new IllegalArgumentException(
-                            "Invalid configured ai.rag.web.allowed-source-roots entry: " + trimmedRoot, ex);
-                }
-            }
-        }
-        if (canonicalRoots.isEmpty()) {
-            throw new IllegalArgumentException(
-                    "Local sourcePath ingestion over HTTP is disabled unless ai.rag.web.allowed-source-roots is configured");
-        }
-
-        File canonicalTarget;
-        try {
-            canonicalTarget = new File(sourcePath).getCanonicalFile();
-        } catch (IOException ex) {
-            throw new IllegalArgumentException("Invalid sourcePath: " + sourcePath, ex);
-        }
-        Path targetPath = canonicalTarget.toPath();
-        for (Path allowedRoot : canonicalRoots) {
-            if (targetPath.startsWith(allowedRoot)) {
-                return canonicalTarget;
-            }
-        }
-        throw new IllegalArgumentException(
-                "sourcePath is outside configured ai.rag.web.allowed-source-roots: " + sourcePath);
-    }
-
     private static IngestionRequest withProgressListener(IngestionRequest base,
                                                          IngestionProgressListener listener) {
         return IngestionRequest.builder()
@@ -863,57 +864,6 @@ public class RagRestController {
         } catch (IllegalArgumentException ignored) {
             return null;
         }
-    }
-
-    private static String sanitizeFileName(String rawName) {
-        String trimmed = trimToNull(rawName);
-        if (trimmed == null) {
-            return "upload.bin";
-        }
-        String normalized = trimmed.replace('\\', '/');
-        int lastSlash = normalized.lastIndexOf('/');
-        String base = lastSlash >= 0 ? normalized.substring(lastSlash + 1) : normalized;
-        String clean = trimToNull(base);
-        return clean == null ? "upload.bin" : clean;
-    }
-
-    private static String extractSafeExtension(String fileName) {
-        int dot = fileName.lastIndexOf('.');
-        if (dot <= 0 || dot >= fileName.length() - 1) {
-            return ".bin";
-        }
-        String ext = fileName.substring(dot);
-        if (ext.length() > 16) {
-            return ".bin";
-        }
-        for (int i = 1; i < ext.length(); i++) {
-            char c = ext.charAt(i);
-            if (!Character.isLetterOrDigit(c) && c != '_' && c != '-') {
-                return ".bin";
-            }
-        }
-        return ext.toLowerCase(Locale.ROOT);
-    }
-
-    private static boolean isPlainTextUpload(String fileName, String contentType) {
-        if (contentType != null) {
-            String lower = contentType.toLowerCase(Locale.ROOT);
-            if (lower.startsWith("text/") || lower.startsWith("application/json")) {
-                return true;
-            }
-        }
-        return isPlainTextFileName(fileName);
-    }
-
-    private static boolean isPlainTextFileName(String fileName) {
-        if (fileName == null) {
-            return false;
-        }
-        int dot = fileName.lastIndexOf('.');
-        if (dot < 0) {
-            return false;
-        }
-        return PLAIN_TEXT_EXTENSIONS.contains(fileName.substring(dot).toLowerCase(Locale.ROOT));
     }
 
     private static MediaType resolveMediaType(String mimeType) {

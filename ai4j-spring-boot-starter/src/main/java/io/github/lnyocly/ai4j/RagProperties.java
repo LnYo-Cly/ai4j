@@ -154,6 +154,12 @@ public class RagProperties {
          * Empty by default to disallow arbitrary local filesystem reads over HTTP.
          */
         private List<String> allowedSourceRoots = new ArrayList<String>();
+        /**
+         * Optional whitelist of allowed hostnames (exact or {@code .suffix} match) for HTTP
+         * {@code sourceUri} ingestion. When empty, only {@code http}/{@code https} URLs with a
+         * non-blank host (excluding embedded credentials and cloud metadata IP) are permitted.
+         */
+        private List<String> allowedSourceUriHosts = new ArrayList<String>();
     }
 
     @Data

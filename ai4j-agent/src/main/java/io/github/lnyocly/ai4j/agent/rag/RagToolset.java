@@ -609,7 +609,12 @@ public class RagToolset {
 
             TabularQueryTool resolvedTabularTool = this.tabularQueryTool;
             if (resolvedTabularTool == null && this.tabularDataSource != null) {
-                resolvedTabularTool = TabularQueryTool.builder(this.tabularDataSource).build();
+                resolvedTabularTool = TabularQueryTool.builder(this.tabularDataSource)
+                        .filterExpression(combinedStaticFilter)
+                        .filterExpressionSupplier(combinedSupplier)
+                        .build();
+            } else if (resolvedTabularTool != null && (combinedStaticFilter != null || combinedSupplier != null)) {
+                resolvedTabularTool = resolvedTabularTool.withAdditionalFilter(combinedStaticFilter, combinedSupplier);
             }
             if (resolvedTabularTool != null) {
                 tools.add(resolvedTabularTool.tool());

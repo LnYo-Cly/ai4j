@@ -115,12 +115,9 @@ public class RagTool {
         if (dataset == null || dataset.trim().isEmpty()) {
             throw new IllegalArgumentException("dataset is required");
         }
-        if (embeddingModel == null || embeddingModel.trim().isEmpty()) {
-            throw new IllegalArgumentException("embeddingModel is required");
-        }
         this.ragService = ragService;
         this.dataset = dataset;
-        this.embeddingModel = embeddingModel;
+        this.embeddingModel = trimToNull(embeddingModel);
         this.topK = topK <= 0 ? 5 : topK;
         this.filter = filter == null || filter.isEmpty()
                 ? null

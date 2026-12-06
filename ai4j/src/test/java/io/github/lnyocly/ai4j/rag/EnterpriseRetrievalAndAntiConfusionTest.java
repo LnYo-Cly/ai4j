@@ -804,8 +804,8 @@ public class EnterpriseRetrievalAndAntiConfusionTest {
         Assert.assertTrue(hybridResult.getHits().get(0).getFusionScore().floatValue() < 0.05f);
         Assert.assertEquals(0.88f, hybridResult.getHits().get(0).getRetrievalScore().floatValue(), 0.0001f);
 
-        // 3. Positive: Fallback Reranker (non-NoopReranker returning hits unchanged, so rerankScore == fusionScore)
-        //    MUST still use underlying retrievalScore and return SUFFICIENT.
+        // 3. Positive: Fallback Reranker (non-NoopReranker returning hits unchanged)
+        //    MUST NOT fabricate rerankScore and MUST still use underlying retrievalScore to return SUFFICIENT.
         Reranker fallbackReranker = new Reranker() {
             @Override
             public List<RagHit> rerank(String query, List<RagHit> hits) {
@@ -819,9 +819,7 @@ public class EnterpriseRetrievalAndAntiConfusionTest {
                 .confidenceThreshold(Float.valueOf(0.30f))
                 .build());
         Assert.assertEquals(RagConfidenceStatus.SUFFICIENT, fallbackResult.getConfidenceStatus());
-        Assert.assertEquals(
-                fallbackResult.getHits().get(0).getFusionScore(),
-                fallbackResult.getHits().get(0).getRerankScore());
+        Assert.assertNull(fallbackResult.getHits().get(0).getRerankScore());
 
         // 4. Negative control (a): Un-reranked RRF hit with weak retrievalScore (< confidenceThreshold)
         //    MUST still return LOW_CONFIDENCE.
@@ -890,6 +888,214 @@ public class EnterpriseRetrievalAndAntiConfusionTest {
                 .build());
         Assert.assertEquals(RagConfidenceStatus.SUFFICIENT, promotedResult.getConfidenceStatus());
         Assert.assertEquals(0.82f, promotedResult.getHits().get(0).getRerankScore().floatValue(), 0.0001f);
+    }
+
+    @Test
+    public void shouldCalibrateRrfBm25DenseScoresPreventFabricatedRerankAndGateMinScorePerRetriever() throws Exception {
+        // 1. HybridRetriever keeps calibrated dense retrievalScore (0.82f) and dense metadata even when BM25 score is unbounded (12.5f)
+        Retriever denseOne = new Retriever() {
+            @Override
+            public List<RagHit> retrieve(RagQuery query) {
+                Map<String, Object> denseMeta = new LinkedHashMap<String, Object>();
+                denseMeta.put("origin", "dense-rich");
+                return Collections.singletonList(RagHit.builder()
+                        .id("shared-1")
+                        .documentId("doc-1")
+                        .entityLabel("XR-3000 Pro")
+                        .content("XR-3000 Pro supports 240W charging.")
+                        .score(Float.valueOf(0.82f))
+                        .retrievalScore(Float.valueOf(0.82f))
+                        .retrieverSource("dense")
+                        .metadata(denseMeta)
+                        .build());
+            }
+
+            @Override
+            public String retrieverSource() {
+                return "dense";
+            }
+        };
+        Retriever bm25Unbounded = new Retriever() {
+            @Override
+            public List<RagHit> retrieve(RagQuery query) {
+                Map<String, Object> bm25Meta = new LinkedHashMap<String, Object>();
+                bm25Meta.put("origin", "bm25-minimal");
+                return Collections.singletonList(RagHit.builder()
+                        .id("shared-1")
+                        .documentId("doc-1")
+                        .entityLabel("XR-3000 Pro")
+                        .content("XR-3000 Pro supports 240W charging.")
+                        .score(Float.valueOf(12.5f))
+                        .retrievalScore(Float.valueOf(12.5f))
+                        .retrieverSource("bm25")
+                        .metadata(bm25Meta)
+                        .build());
+            }
+
+            @Override
+            public String retrieverSource() {
+                return "bm25";
+            }
+        };
+        HybridRetriever hybrid = new HybridRetriever(Arrays.asList(denseOne, bm25Unbounded));
+        List<RagHit> merged = hybrid.retrieve(RagQuery.builder().query("XR-3000 Pro 240W").build());
+        Assert.assertEquals(1, merged.size());
+        Assert.assertEquals("Dense calibrated score must win over unbounded BM25 score",
+                0.82f, merged.get(0).getRetrievalScore().floatValue(), 0.0001f);
+        Assert.assertEquals("Dense metadata must not be overwritten by BM25 hit",
+                "dense-rich", merged.get(0).getMetadata().get("origin"));
+
+        // 2. EntityAwareRetrievalRouter preserves original calibrated retrievalScore under Hybrid RRF
+        EntityAliasRegistry registry = new EntityAliasRegistry();
+        registry.register("XR-3000 Pro", "XR-3000 Pro", "xr-3000-pro");
+        EntityAwareRetrievalRouter router = new EntityAwareRetrievalRouter(hybrid, registry);
+        List<RagHit> routed = router.retrieve(RagQuery.builder().query("XR-3000 Pro 240W").build());
+        Assert.assertEquals(1, routed.size());
+        Assert.assertTrue("Fusion score remains in RRF scale", routed.get(0).getFusionScore().floatValue() < 0.1f);
+        Assert.assertEquals("Router must preserve calibrated retrievalScore instead of overwriting with weighted RRF",
+                0.82f, routed.get(0).getRetrievalScore().floatValue(), 0.0001f);
+
+        // 3. NoopReranker + minRerankScore must NOT drop all hits
+        DefaultRagService noopService = new DefaultRagService(router, new NoopReranker(), new DefaultRagContextAssembler());
+        RagResult noopRes = noopService.search(RagQuery.builder()
+                .query("XR-3000 Pro 240W")
+                .minRerankScore(Float.valueOf(0.80f))
+                .confidenceThreshold(Float.valueOf(0.50f))
+                .build());
+        Assert.assertEquals(1, noopRes.getHits().size());
+        Assert.assertEquals(RagConfidenceStatus.SUFFICIENT, noopRes.getConfidenceStatus());
+        Assert.assertNull(noopRes.getHits().get(0).getRerankScore());
+
+        // 4. ChatReranker fallback (chat exception) leaves rerankScore == null and skips minRerankScore cutoff;
+        //    un-reranked tail hit also keeps rerankScore == null.
+        IChatService failingChat = new IChatService() {
+            @Override
+            public ChatCompletionResponse chatCompletion(String baseUrl, String apiKey, ChatCompletion chatCompletion) {
+                throw new RuntimeException("rerank upstream down");
+            }
+
+            @Override
+            public ChatCompletionResponse chatCompletion(ChatCompletion chatCompletion) {
+                throw new RuntimeException("rerank upstream down");
+            }
+
+            @Override
+            public void chatCompletionStream(String baseUrl, String apiKey, ChatCompletion chatCompletion, SseListener listener) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public void chatCompletionStream(ChatCompletion chatCompletion, SseListener listener) {
+                throw new UnsupportedOperationException();
+            }
+        };
+        DefaultRagService failingChatRerankSvc = new DefaultRagService(
+                router,
+                new ChatReranker(failingChat, "gpt-4o-mini"),
+                new DefaultRagContextAssembler());
+        RagResult fallbackRes = failingChatRerankSvc.search(RagQuery.builder()
+                .query("XR-3000 Pro 240W")
+                .minRerankScore(Float.valueOf(0.85f))
+                .confidenceThreshold(Float.valueOf(0.50f))
+                .build());
+        Assert.assertEquals("Fallback reranker must not drop hits via minRerankScore", 1, fallbackRes.getHits().size());
+        Assert.assertNull("Fallback reranker must not fabricate rerankScore", fallbackRes.getHits().get(0).getRerankScore());
+        Assert.assertEquals(RagConfidenceStatus.SUFFICIENT, fallbackRes.getConfidenceStatus());
+
+        IChatService partialChat = new IChatService() {
+            @Override
+            public ChatCompletionResponse chatCompletion(String baseUrl, String apiKey, ChatCompletion chatCompletion) {
+                return chatCompletion(chatCompletion);
+            }
+
+            @Override
+            public ChatCompletionResponse chatCompletion(ChatCompletion chatCompletion) {
+                Choice choice = new Choice();
+                choice.setMessage(ChatMessage.withAssistant("{\"results\":[{\"index\":0,\"score\":0.91}]}"));
+                ChatCompletionResponse resp = new ChatCompletionResponse();
+                resp.setChoices(Collections.singletonList(choice));
+                return resp;
+            }
+
+            @Override
+            public void chatCompletionStream(String baseUrl, String apiKey, ChatCompletion chatCompletion, SseListener listener) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public void chatCompletionStream(ChatCompletion chatCompletion, SseListener listener) {
+                throw new UnsupportedOperationException();
+            }
+        };
+        Retriever twoHitRetriever = new Retriever() {
+            @Override
+            public List<RagHit> retrieve(RagQuery query) {
+                return Arrays.asList(
+                        RagHit.builder().id("h1").content("First hit").score(0.80f).retrievalScore(0.80f).retrieverSource("dense").build(),
+                        RagHit.builder().id("h2").content("Tail hit").score(0.70f).retrievalScore(0.70f).retrieverSource("dense").build());
+            }
+        };
+        DefaultRagService partialRerankSvc = new DefaultRagService(
+                twoHitRetriever,
+                new ChatReranker(partialChat, "gpt-4o-mini"),
+                new DefaultRagContextAssembler());
+        RagResult partialRes = partialRerankSvc.search(RagQuery.builder().query("test partial").build());
+        Assert.assertEquals(2, partialRes.getHits().size());
+        Assert.assertEquals(0.91f, partialRes.getHits().get(0).getRerankScore().floatValue(), 0.0001f);
+        Assert.assertNull("Un-reranked tail hit must not receive fabricated rerankScore",
+                partialRes.getHits().get(1).getRerankScore());
+
+        // 5. detectAmbiguousEntities under Hybrid RRF:
+        //    Clearly separated dense scores (0.92 vs 0.50) MUST NOT falsely trigger AMBIGUOUS_ENTITIES
+        //    just because RRF fusion scores (0.0164 vs 0.0161) are within 0.05!
+        Retriever separatedEntitiesRrf = new Retriever() {
+            @Override
+            public List<RagHit> retrieve(RagQuery query) {
+                return Arrays.asList(
+                        RagHit.builder().id("e1").entityLabel("XR-3000 Pro").content("Pro spec")
+                                .score(0.0164f).fusionScore(0.0164f).retrievalScore(0.92f).retrieverSource("hybrid").build(),
+                        RagHit.builder().id("e2").entityLabel("XR-3000S").content("S spec")
+                                .score(0.0161f).fusionScore(0.0161f).retrievalScore(0.50f).retrieverSource("hybrid").build());
+            }
+        };
+        DefaultRagService sepSvc = new DefaultRagService(separatedEntitiesRrf, new NoopReranker(), new DefaultRagContextAssembler());
+        RagResult sepRes = sepSvc.search(RagQuery.builder().query("charging power").build());
+        Assert.assertEquals("Separated calibrated scores must NOT falsely trigger AMBIGUOUS_ENTITIES under RRF",
+                RagConfidenceStatus.SUFFICIENT, sepRes.getConfidenceStatus());
+
+        // Truly close calibrated scores (0.86 vs 0.84) MUST still trigger AMBIGUOUS_ENTITIES
+        Retriever closeEntitiesRrf = new Retriever() {
+            @Override
+            public List<RagHit> retrieve(RagQuery query) {
+                return Arrays.asList(
+                        RagHit.builder().id("e1").entityLabel("XR-3000 Pro").content("Pro spec")
+                                .score(0.0164f).fusionScore(0.0164f).retrievalScore(0.86f).retrieverSource("hybrid").build(),
+                        RagHit.builder().id("e2").entityLabel("XR-3000S").content("S spec")
+                                .score(0.0161f).fusionScore(0.0161f).retrievalScore(0.84f).retrieverSource("hybrid").build());
+            }
+        };
+        DefaultRagService closeSvc = new DefaultRagService(closeEntitiesRrf, new NoopReranker(), new DefaultRagContextAssembler());
+        RagResult closeRes = closeSvc.search(RagQuery.builder().query("charging power").build());
+        Assert.assertEquals(RagConfidenceStatus.AMBIGUOUS_ENTITIES, closeRes.getConfidenceStatus());
+
+        // 6. RagQuery.minScore applies to Dense only; BM25 ignores minScore and honors minLexicalScore
+        InMemoryLexicalIndexStore lexStore = new InMemoryLexicalIndexStore();
+        lexStore.upsert("kb-scale", Collections.singletonList(
+                RagChunk.builder().chunkId("lex-1").documentId("doc-lex").content("quantum widget calibration procedure").build()));
+        Bm25Retriever bm25Retriever = new Bm25Retriever(lexStore);
+        List<RagHit> bm25WithDenseMin = bm25Retriever.retrieve(RagQuery.builder()
+                .dataset("kb-scale")
+                .query("quantum widget")
+                .minScore(Float.valueOf(0.95f))
+                .build());
+        Assert.assertEquals("Dense minScore must NOT drop BM25 hits", 1, bm25WithDenseMin.size());
+
+        List<RagHit> bm25WithHighLexMin = bm25Retriever.retrieve(RagQuery.builder()
+                .dataset("kb-scale")
+                .query("quantum widget")
+                .minLexicalScore(Float.valueOf(999.0f))
+                .build());
+        Assert.assertTrue("Explicit minLexicalScore must filter BM25 hits", bm25WithHighLexMin.isEmpty());
     }
 
     private static Connection createMockPgLexicalConnection(final List<String> sqlLog,

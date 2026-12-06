@@ -13,6 +13,7 @@ import java.util.function.Supplier;
 
 public class DefaultRagService implements RagService {
 
+    private static final int DEFAULT_TOP_K = 5;
     private static final float AMBIGUITY_SCORE_RATIO = 0.75f;
     private static final float AMBIGUITY_ABS_TOLERANCE = 0.15f;
     private static final int AMBIGUITY_TOP_WINDOW = 5;
@@ -56,7 +57,7 @@ public class DefaultRagService implements RagService {
     @Override
     public RagResult search(RagQuery query) throws Exception {
         long t0 = System.nanoTime();
-        RagQuery effectiveQuery = redactQuery(query);
+        RagQuery effectiveQuery = applyDefaultTopK(redactQuery(query));
         RetrievalDiagnostics diagnostics = new RetrievalDiagnostics();
         if (effectiveQuery != null && effectiveQuery.getEntityHints() != null) {
             diagnostics.addDetectedEntities(effectiveQuery.getEntityHints());
@@ -84,8 +85,11 @@ public class DefaultRagService implements RagService {
             notifyStageStarted(stageListener, "rerank");
             List<RagHit> rerankOutput = reranker.rerank(effectiveQuery, rerankInput);
             long t2 = System.nanoTime();
-            List<RagHit> reranked = RagHitSupport.prepareRerankedHits(hits, rerankOutput, !(reranker instanceof NoopReranker));
-            List<RagHit> postCutoff = applyMinRerankScore(reranked, effectiveQuery == null ? null : effectiveQuery.getMinRerankScore());
+            boolean rerankApplied = !(reranker instanceof NoopReranker);
+            List<RagHit> reranked = RagHitSupport.prepareRerankedHits(hits, rerankOutput, rerankApplied);
+            List<RagHit> postCutoff = rerankApplied
+                    ? applyMinRerankScore(reranked, effectiveQuery == null ? null : effectiveQuery.getMinRerankScore())
+                    : reranked;
             List<RagHit> finalHits = trim(postCutoff, effectiveQuery == null ? null : effectiveQuery.getFinalTopK());
             notifyStageFinished(stageListener, "rerank", Math.max(0L, (t2 - t1) / 1_000_000L), finalHits.size());
 
@@ -141,6 +145,13 @@ public class DefaultRagService implements RagService {
         }
     }
 
+    private RagQuery applyDefaultTopK(RagQuery query) {
+        if (query == null || query.getTopK() != null) {
+            return query;
+        }
+        return query.toBuilder().topK(Integer.valueOf(DEFAULT_TOP_K)).build();
+    }
+
     private RagQuery redactQuery(RagQuery query) {
         if (query == null || query.getQuery() == null) {
             return query;
@@ -175,23 +186,7 @@ public class DefaultRagService implements RagService {
     }
 
     private List<RagHit> applyMinRerankScore(List<RagHit> reranked, Float minRerankScore) {
-        if (reranked == null || reranked.isEmpty() || minRerankScore == null) {
-            return reranked == null ? Collections.<RagHit>emptyList() : reranked;
-        }
-        float cutoff = minRerankScore.floatValue();
-        List<RagHit> kept = new ArrayList<RagHit>(reranked.size());
-        for (RagHit hit : reranked) {
-            if (hit == null) {
-                continue;
-            }
-            Float score = hit.getRerankScore() != null ? hit.getRerankScore() : hit.getScore();
-            if (score != null && score.floatValue() < cutoff) {
-                continue;
-            }
-            kept.add(hit);
-        }
-        RagHitSupport.assignRanks(kept);
-        return kept;
+        return RagScoreSupport.applyMinRerankScore(reranked, minRerankScore);
     }
 
     private ConfidenceAssessment assessConfidence(RagQuery query,
@@ -218,6 +213,17 @@ public class DefaultRagService implements RagService {
 
     private List<String> detectAmbiguousEntities(List<RagHit> finalHits) {
         int window = Math.min(AMBIGUITY_TOP_WINDOW, finalHits.size());
+        boolean hasRerank = false;
+        boolean hasCalibratedNonLexical = false;
+        for (int i = 0; i < window; i++) {
+            RagHit hit = finalHits.get(i);
+            if (RagScoreSupport.hasRealRerankScore(hit)) {
+                hasRerank = true;
+            } else if (hit != null && !RagScoreSupport.isLexicalOnlyHit(hit)
+                    && RagScoreSupport.calibratedConfidenceScore(hit) != null) {
+                hasCalibratedNonLexical = true;
+            }
+        }
         Map<String, EntityScore> entityBestScores = new LinkedHashMap<String, EntityScore>();
         for (int i = 0; i < window; i++) {
             RagHit hit = finalHits.get(i);
@@ -228,12 +234,15 @@ public class DefaultRagService implements RagService {
             if (label == null) {
                 continue;
             }
+            Float hitScore = ambiguityScoreOf(hit, hasRerank, hasCalibratedNonLexical);
+            if (hitScore == null) {
+                continue;
+            }
             String normalized = EntityAliasRegistry.normalizeKey(label);
-            Float hitScore = hit.getScore();
             EntityScore existing = entityBestScores.get(normalized);
             if (existing == null) {
                 entityBestScores.put(normalized, new EntityScore(label, hitScore));
-            } else if (hitScore != null && (existing.score == null || hitScore.floatValue() > existing.score.floatValue())) {
+            } else if (existing.score == null || hitScore.floatValue() > existing.score.floatValue()) {
                 existing.score = hitScore;
             }
         }
@@ -265,9 +274,19 @@ public class DefaultRagService implements RagService {
         return candidates;
     }
 
+    private Float ambiguityScoreOf(RagHit hit, boolean hasRerank, boolean hasCalibratedNonLexical) {
+        if (hasRerank) {
+            return RagScoreSupport.hasRealRerankScore(hit) ? hit.getRerankScore() : null;
+        }
+        if (hasCalibratedNonLexical && RagScoreSupport.isLexicalOnlyHit(hit)) {
+            return null;
+        }
+        return RagScoreSupport.calibratedConfidenceScore(hit);
+    }
+
     private boolean areScoresClose(Float topScore, Float candidateScore) {
         if (topScore == null || candidateScore == null) {
-            return true;
+            return false;
         }
         float top = topScore.floatValue();
         float cand = candidateScore.floatValue();
@@ -303,33 +322,7 @@ public class DefaultRagService implements RagService {
     }
 
     private Float topScoreOf(List<RagHit> hits) {
-        Float best = null;
-        for (RagHit hit : hits) {
-            Float candidate = confidenceScoreOf(hit);
-            if (candidate == null) {
-                continue;
-            }
-            if (best == null || candidate.floatValue() > best.floatValue()) {
-                best = candidate;
-            }
-        }
-        return best;
-    }
-
-    private Float confidenceScoreOf(RagHit hit) {
-        if (hit == null) {
-            return null;
-        }
-        Float rerankScore = hit.getRerankScore();
-        Float fusionScore = hit.getFusionScore();
-        if (rerankScore != null && (fusionScore == null || Float.compare(rerankScore.floatValue(), fusionScore.floatValue()) != 0)) {
-            return rerankScore;
-        }
-        Float retrievalScore = hit.getRetrievalScore();
-        if (fusionScore != null && retrievalScore != null) {
-            return retrievalScore;
-        }
-        return rerankScore != null ? rerankScore : hit.getScore();
+        return RagScoreSupport.topCalibratedConfidenceScore(hits);
     }
 
     private RagQueryPlan plan(RagQuery query) {
