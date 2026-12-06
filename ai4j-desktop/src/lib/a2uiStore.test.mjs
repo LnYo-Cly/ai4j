@@ -17,6 +17,13 @@ import {
   updateSurfaceDataPath,
   validateSurfaceChecks,
 } from "./a2uiStore.ts"
+import { serializeA2uiSurfaceToMarkdown } from "./a2uiMarkdown.ts"
+import {
+  buildUnifiedDiff,
+  evaluateA2uiCondition,
+  normalizeChartModel,
+  serializeTableToCsv,
+} from "./a2uiWave2.ts"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const GOLDEN_PATH = path.resolve(
@@ -183,4 +190,76 @@ test("SurfaceStore supports open-tag streaming placeholder, in-place upgrade, an
   store = abortStreamingA2uiSurface(store, "s_bad_2")
   assert.equal(store.surfaces.s_bad_2, undefined)
   assert.deepEqual(store.order, ["s_stream_1"])
+})
+
+test("Wave 2 helpers match shared wave2RichSurface golden fixture and Java parity rules", () => {
+  const golden = JSON.parse(fs.readFileSync(GOLDEN_PATH, "utf8"))
+  let store = applyA2uiEnvelope(createEmptyA2uiStore(), golden.wave2RichSurface, { turnId: "t-w2" })
+  const surface = store.surfaces.wave2_ops_1
+  assert.ok(surface, "wave2_ops_1 should be created from golden fixture")
+
+  // Condition evaluator parity: eq / neq / in / notIn / truthy / falsy / all / any / not
+  assert.equal(evaluateA2uiCondition({ path: "/targetEnv", eq: "staging" }, surface.dataModel), true)
+  assert.equal(evaluateA2uiCondition({ path: "/targetEnv", eq: "prod" }, surface.dataModel), false)
+  assert.equal(evaluateA2uiCondition({ path: "/targetEnv", in: ["dev", "staging"] }, surface.dataModel), true)
+  assert.equal(evaluateA2uiCondition({ path: "/selectedEnvs", falsy: true }, surface.dataModel), true)
+  assert.equal(
+    evaluateA2uiCondition(
+      { all: [{ path: "/targetEnv", neq: "prod" }, { not: { path: "/selectedEnvs", truthy: true } }] },
+      surface.dataModel,
+    ),
+    true,
+  )
+
+  // Chart normalization supports both multi-series and shorthand data
+  const chartModel = normalizeChartModel(surface.components.lat_chart, surface.dataModel)
+  assert.ok(chartModel)
+  assert.equal(chartModel.chartType, "line")
+  assert.equal(chartModel.series.length, 2)
+  assert.equal(chartModel.referenceLine?.value, 150)
+
+  // LCS unified diff synthesis
+  const unified = buildUnifiedDiff("deploy/gateway.yaml", "replicas: 2\ntimeoutMs: 5000", "replicas: 4\ntimeoutMs: 3000")
+  assert.ok(unified.includes("--- a/deploy/gateway.yaml"))
+  assert.ok(unified.includes("-replicas: 2"))
+  assert.ok(unified.includes("+replicas: 4"))
+
+  // Markdown export respects visibleWhen (Change Ticket hidden on staging, shown on prod)
+  const stagingMd = serializeA2uiSurfaceToMarkdown(surface)
+  assert.ok(stagingMd.includes("### Release Telemetry & Patch Review"))
+  assert.ok(stagingMd.includes("| Label | Gateway | Worker |"))
+  assert.ok(stagingMd.includes("```diff"))
+  assert.ok(!stagingMd.includes("**Change Ticket**"))
+
+  store = updateSurfaceDataPath(store, "wave2_ops_1", "/targetEnv", "prod")
+  const prodMd = serializeA2uiSurfaceToMarkdown(store.surfaces.wave2_ops_1)
+  assert.ok(prodMd.includes("**Change Ticket**"))
+
+  // Hidden component @checks must not fail validation
+  const hiddenCheckStore = applyA2uiEnvelope(createEmptyA2uiStore(), {
+    version: "1.0",
+    createSurface: {
+      surfaceId: "cond_check",
+      rootId: "root",
+      components: [
+        { id: "root", component: "Column", children: ["t"] },
+        {
+          id: "t",
+          component: "TextField",
+          label: "Ticket",
+          value: { "@path": "/ticket" },
+          visibleWhen: { path: "/env", eq: "prod" },
+          "@checks": [{ rule: "required", message: "Ticket required in prod" }],
+        },
+      ],
+      dataModel: { env: "staging", ticket: "" },
+    },
+  })
+  assert.deepEqual(validateSurfaceChecks(hiddenCheckStore.surfaces.cond_check), {})
+  const prodCheckStore = updateSurfaceDataPath(hiddenCheckStore, "cond_check", "/env", "prod")
+  assert.equal(validateSurfaceChecks(prodCheckStore.surfaces.cond_check)["/ticket"], "Ticket required in prod")
+
+  // CSV serialization escapes commas and quotes per RFC 4180
+  const csv = serializeTableToCsv([{ label: "Env" }, { label: "Note" }], [["prod", 'ok, "fast"']])
+  assert.equal(csv, 'Env,Note\nprod,"ok, ""fast"""')
 })

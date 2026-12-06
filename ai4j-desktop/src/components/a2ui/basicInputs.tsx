@@ -30,6 +30,18 @@ export function renderBasicInputComponent(
   ctx: A2uiRenderContext,
   depth: number,
 ): ReactNode | undefined {
+  const isDisabled = ctx.readOnly || Boolean(ctx.disabled)
+
+  const triggerValidateCall = () => {
+    if (isDisabled || !comp.validateCall) return
+    const call =
+      resolveCallDirective(comp.validateCall, ctx.surface.dataModel) ||
+      (typeof comp.validateCall === "string" ? { name: comp.validateCall } : null)
+    if (call) {
+      ctx.onTriggerCall(comp.id, call, { forceRpc: true })
+    }
+  }
+
   switch (comp.component) {
     case "Button": {
       const label = asString(resolveProp(comp, "label", ctx), "Action")
@@ -52,7 +64,8 @@ export function renderBasicInputComponent(
           type="button"
           size="sm"
           variant={btnVariant}
-          disabled={ctx.readOnly || isBusy || !call}
+          data-a2ui-field={comp.id}
+          disabled={isDisabled || isBusy || !call}
           onClick={() => call && ctx.onTriggerCall(comp.id, call)}
           className="h-8 rounded-lg px-3.5 text-[12.5px]"
         >
@@ -69,7 +82,7 @@ export function renderBasicInputComponent(
       const currentVal = asString(resolveProp(comp, "value", ctx))
       const errorMsg = boundPath ? ctx.surface.validationErrors[boundPath] : undefined
       return (
-        <label className="block space-y-1.5">
+        <label data-a2ui-field={comp.id} className="block space-y-1.5">
           {label && (
             <span className="block text-[12px] font-medium text-[var(--ai4j-text-secondary)]">
               {label}
@@ -78,8 +91,9 @@ export function renderBasicInputComponent(
           <Input
             value={currentVal}
             placeholder={placeholder}
-            disabled={ctx.readOnly}
+            disabled={isDisabled}
             onChange={(e) => boundPath && ctx.onUpdatePath(boundPath, e.target.value)}
+            onBlur={triggerValidateCall}
             className={cn(
               "h-8.5 text-[12.5px]",
               errorMsg &&
@@ -97,15 +111,16 @@ export function renderBasicInputComponent(
       const checked = Boolean(resolveProp(comp, "value", ctx))
       return (
         <label
+          data-a2ui-field={comp.id}
           className={cn(
             "inline-flex items-center gap-2.5 py-0.5 text-[13px] text-[var(--ai4j-text-primary)] select-none",
-            ctx.readOnly ? "opacity-65" : "cursor-pointer",
+            isDisabled ? "opacity-65" : "cursor-pointer",
           )}
         >
           <input
             type="checkbox"
             checked={checked}
-            disabled={ctx.readOnly}
+            disabled={isDisabled}
             onChange={(e) => boundPath && ctx.onUpdatePath(boundPath, e.target.checked)}
             className="h-4 w-4 rounded border-[var(--ai4j-border-strong)] accent-[var(--ai4j-accent)]"
           />
@@ -140,7 +155,7 @@ export function renderBasicInputComponent(
         options.every((opt) => opt.label.length <= 18)
 
       const toggleOption = (val: string) => {
-        if (ctx.readOnly || !boundPath) return
+        if (isDisabled || !boundPath) return
         if (multiple) {
           const next = selectedList.includes(val)
             ? selectedList.filter((x) => x !== val)
@@ -152,7 +167,7 @@ export function renderBasicInputComponent(
       }
 
       return (
-        <div className="space-y-1.5">
+        <div data-a2ui-field={comp.id} className="space-y-1.5">
           {label && (
             <div className="text-[12px] font-medium text-[var(--ai4j-text-secondary)]">{label}</div>
           )}
@@ -164,14 +179,15 @@ export function renderBasicInputComponent(
                   <button
                     key={opt.value}
                     type="button"
-                    disabled={ctx.readOnly}
+                    data-a2ui-choice-option={opt.value}
+                    disabled={isDisabled}
                     onClick={() => toggleOption(opt.value)}
                     className={cn(
                       "rounded-md px-3 py-1 text-[12px] font-medium transition-colors",
                       active
                         ? "bg-[var(--ai4j-surface-elevated)] text-[var(--ai4j-text-primary)] shadow-2xs"
                         : "text-[var(--ai4j-text-muted)] hover:text-[var(--ai4j-text-primary)]",
-                      ctx.readOnly ? "opacity-65 cursor-not-allowed" : "cursor-pointer",
+                      isDisabled ? "opacity-65 cursor-not-allowed" : "cursor-pointer",
                     )}
                   >
                     {opt.label}
@@ -187,14 +203,15 @@ export function renderBasicInputComponent(
                   <button
                     key={opt.value}
                     type="button"
-                    disabled={ctx.readOnly}
+                    data-a2ui-choice-option={opt.value}
+                    disabled={isDisabled}
                     onClick={() => toggleOption(opt.value)}
                     className={cn(
                       "inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[12px] font-medium transition-colors",
                       active
                         ? "bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent)] ring-1 ring-inset ring-[var(--ai4j-accent)]/30"
                         : "bg-[var(--ai4j-alpha-soft)] text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-medium)] hover:text-[var(--ai4j-text-primary)]",
-                      ctx.readOnly ? "opacity-65 cursor-not-allowed" : "cursor-pointer",
+                      isDisabled ? "opacity-65 cursor-not-allowed" : "cursor-pointer",
                     )}
                   >
                     {active && <Check className="h-3 w-3 shrink-0" />}
@@ -218,7 +235,7 @@ export function renderBasicInputComponent(
       const current = Number(resolveProp(comp, "value", ctx) ?? min)
       const safeCurrent = Number.isNaN(current) ? min : current
       return (
-        <div className="space-y-1.5">
+        <div data-a2ui-field={comp.id} className="space-y-1.5">
           <div className="flex items-center justify-between text-[12px]">
             <span className="font-medium text-[var(--ai4j-text-secondary)]">{label}</span>
             <span className="font-mono text-[12px] font-semibold tabular-nums text-[var(--ai4j-text-primary)]">
@@ -230,7 +247,7 @@ export function renderBasicInputComponent(
             min={min}
             max={max}
             step={step}
-            disabled={ctx.readOnly}
+            disabled={isDisabled}
             value={safeCurrent}
             onChange={(e) => boundPath && ctx.onUpdatePath(boundPath, Number(e.target.value))}
             className="h-1.5 w-full cursor-pointer accent-[var(--ai4j-accent)] disabled:cursor-not-allowed"
@@ -259,7 +276,7 @@ export function renderBasicInputComponent(
       const inputType = mode === "time" ? "time" : mode === "datetime" ? "datetime-local" : "date"
       const current = asString(resolveProp(comp, "value", ctx))
       return (
-        <label className="block space-y-1.5">
+        <label data-a2ui-field={comp.id} className="block space-y-1.5">
           {label && (
             <span className="block text-[12px] font-medium text-[var(--ai4j-text-secondary)]">
               {label}
@@ -268,8 +285,9 @@ export function renderBasicInputComponent(
           <Input
             type={inputType}
             value={current}
-            disabled={ctx.readOnly}
+            disabled={isDisabled}
             onChange={(e) => boundPath && ctx.onUpdatePath(boundPath, e.target.value)}
+            onBlur={triggerValidateCall}
             className="h-8.5 text-[12.5px]"
           />
         </label>

@@ -25,12 +25,14 @@ import { cn } from "@/lib/utils"
 export interface A2uiRenderContext {
   surface: A2uiSurfaceState
   readOnly: boolean
+  disabled?: boolean
   busyAction?: string | null
   renderChild: (id: string, depth: number) => ReactNode
   onUpdatePath: (pointer: string, value: unknown) => void
   onTriggerCall: (
     componentId: string,
     call: { name: string; catalogId?: string; args?: Record<string, unknown> },
+    options?: { forceRpc?: boolean },
   ) => void
   onOpenFile?: (path: string) => void
 }
