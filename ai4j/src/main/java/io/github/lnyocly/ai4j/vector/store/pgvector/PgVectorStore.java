@@ -60,8 +60,7 @@ public class PgVectorStore implements VectorStore {
                 identifier(config.getMetadataColumn()) + ", " +
                 identifier(config.getVectorColumn()) +
                 ") values (?, ?, ?, cast(? as jsonb), cast(? as vector)) " +
-                "on conflict (" + identifier(config.getIdColumn()) + ") do update set " +
-                identifier(config.getDatasetColumn()) + " = excluded." + identifier(config.getDatasetColumn()) + ", " +
+                "on conflict (" + identifier(config.getDatasetColumn()) + ", " + identifier(config.getIdColumn()) + ") do update set " +
                 identifier(config.getContentColumn()) + " = excluded." + identifier(config.getContentColumn()) + ", " +
                 identifier(config.getMetadataColumn()) + " = excluded." + identifier(config.getMetadataColumn()) + ", " +
                 identifier(config.getVectorColumn()) + " = excluded." + identifier(config.getVectorColumn());
@@ -108,12 +107,13 @@ public class PgVectorStore implements VectorStore {
         int fetchTopK = needPostFilter ? FilterEvaluator.oversampledTopK(topK) : topK;
         Map<String, Object> pushdownFilter = FilterEvaluator.mergePushdownFilters(request.getFilterExpression(), request.getFilter());
 
+        String operator = distanceOperator();
         StringBuilder sql = new StringBuilder();
         sql.append("select ")
                 .append(identifier(config.getIdColumn())).append(", ")
                 .append(identifier(config.getContentColumn())).append(", ")
                 .append(identifier(config.getMetadataColumn())).append("::text as metadata_json, ")
-                .append(identifier(config.getVectorColumn())).append(" ").append(distanceOperator()).append(" cast(? as vector) as distance ")
+                .append(identifier(config.getVectorColumn())).append(" ").append(operator).append(" cast(? as vector) as distance ")
                 .append("from ").append(identifier(config.getTableName()))
                 .append(" where ").append(identifier(config.getDatasetColumn())).append(" = ?");
 
@@ -122,7 +122,7 @@ public class PgVectorStore implements VectorStore {
         parameters.add(dataset);
         appendMetadataFilters(sql, parameters, pushdownFilter);
         sql.append(" order by ").append(identifier(config.getVectorColumn()))
-                .append(" ").append(distanceOperator()).append(" cast(? as vector)")
+                .append(" ").append(operator).append(" cast(? as vector)")
                 .append(" limit ?");
         parameters.add(vectorLiteral(request.getVector()));
         parameters.add(Integer.valueOf(fetchTopK));
@@ -141,7 +141,7 @@ public class PgVectorStore implements VectorStore {
                                     resultSet.getString(identifier(config.getContentColumn())),
                                     stringValue(metadata.get(Constants.METADATA_KEY))))
                             .metadata(metadata)
-                            .score(1.0f - resultSet.getFloat("distance"))
+                            .score(toSimilarityScore(operator, resultSet.getFloat("distance")))
                             .build());
                 }
             }
@@ -226,10 +226,41 @@ public class PgVectorStore implements VectorStore {
                 .build();
     }
 
+    /**
+     * Generates a recommended DDL statement for creating the backing pgvector table
+     * with composite primary key {@code (dataset, id)} so multiple datasets can safely
+     * coexist without cross-dataset overwrites.
+     */
+    public String createTableSql(int vectorDimensions) {
+        if (vectorDimensions <= 0) {
+            throw new IllegalArgumentException("vectorDimensions must be positive");
+        }
+        String dsCol = identifier(config.getDatasetColumn());
+        String idCol = identifier(config.getIdColumn());
+        return "create table if not exists " + identifier(config.getTableName()) + " ("
+                + idCol + " text not null, "
+                + dsCol + " text not null, "
+                + identifier(config.getContentColumn()) + " text, "
+                + identifier(config.getMetadataColumn()) + " jsonb, "
+                + identifier(config.getVectorColumn()) + " vector(" + vectorDimensions + "), "
+                + "primary key (" + dsCol + ", " + idCol + "))";
+    }
+
+    static float toSimilarityScore(String operator, float distance) {
+        if ("<#>".equals(operator)) {
+            return -distance;
+        }
+        if ("<->".equals(operator) || "<+>".equals(operator) || "<~>".equals(operator)) {
+            return 1.0f / (1.0f + Math.max(0.0f, distance));
+        }
+        return 1.0f - distance;
+    }
+
     private void appendMetadataFilters(StringBuilder sql, List<Object> parameters, Map<String, Object> filter) {
         if (filter == null || filter.isEmpty()) {
             return;
         }
+        String metaCol = identifier(config.getMetadataColumn());
         for (Map.Entry<String, Object> entry : filter.entrySet()) {
             if (entry == null || safeMetadataKey(entry.getKey()) == null || entry.getValue() == null) {
                 continue;
@@ -239,12 +270,14 @@ public class PgVectorStore implements VectorStore {
             if (value instanceof Iterable) {
                 List<Object> values = new ArrayList<Object>();
                 for (Object item : (Iterable<?>) value) {
-                    values.add(item);
+                    if (item != null) {
+                        values.add(item);
+                    }
                 }
                 if (values.isEmpty()) {
                     continue;
                 }
-                sql.append(" and ").append(identifier(config.getMetadataColumn())).append(" ->> '").append(key).append("' in (");
+                sql.append(" and (").append(metaCol).append(" ->> '").append(key).append("' in (");
                 for (int i = 0; i < values.size(); i++) {
                     if (i > 0) {
                         sql.append(", ");
@@ -252,15 +285,29 @@ public class PgVectorStore implements VectorStore {
                     sql.append("?");
                     parameters.add(String.valueOf(values.get(i)));
                 }
-                sql.append(")");
+                sql.append(") or (jsonb_typeof(").append(metaCol).append(" -> '").append(key)
+                        .append("') = 'array' and exists (select 1 from jsonb_array_elements_text(")
+                        .append(metaCol).append(" -> '").append(key).append("') as elem where elem in (");
+                for (int i = 0; i < values.size(); i++) {
+                    if (i > 0) {
+                        sql.append(", ");
+                    }
+                    sql.append("?");
+                    parameters.add(String.valueOf(values.get(i)));
+                }
+                sql.append("))))");
             } else {
-                sql.append(" and ").append(identifier(config.getMetadataColumn())).append(" ->> '").append(key).append("' = ?");
+                sql.append(" and (").append(metaCol).append(" ->> '").append(key).append("' = ?")
+                        .append(" or (jsonb_typeof(").append(metaCol).append(" -> '").append(key)
+                        .append("') = 'array' and (").append(metaCol).append(" -> '").append(key)
+                        .append("') @> cast(? as jsonb)))");
                 parameters.add(String.valueOf(value));
+                parameters.add(JsonCodec.toJson(Collections.singletonList(value)));
             }
         }
     }
 
-    private Connection connection() throws Exception {
+    protected Connection connection() throws Exception {
         if (trimToNull(config.getUsername()) == null) {
             return DriverManager.getConnection(config.getJdbcUrl());
         }

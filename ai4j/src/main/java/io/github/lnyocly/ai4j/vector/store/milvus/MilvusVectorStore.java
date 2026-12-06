@@ -235,16 +235,30 @@ public class MilvusVectorStore implements VectorStore {
         }
 
         try (Response response = okHttpClient.newCall(builder.build()).execute()) {
-            if (!response.isSuccessful()) {
-                throw new IOException("Milvus request failed: " + response.message());
-            }
             ResponseBody responseBody = response.body();
-            String body = responseBody == null ? "{}" : responseBody.string();
+            String body = responseBody == null ? "" : responseBody.string();
+            if (!response.isSuccessful()) {
+                String detail = body.trim().isEmpty() ? "" : (": " + body.trim());
+                throw new IOException("Milvus request failed (HTTP " + response.code()
+                        + " " + response.message() + ")" + detail);
+            }
             if (body.trim().isEmpty()) {
                 return JsonCodec.createObjectNode();
             }
             JsonNode node = JsonCodec.readTree(body);
-            return node != null && node.isObject() ? (ObjectNode) node : JsonCodec.createObjectNode();
+            if (node == null || !node.isObject()) {
+                return JsonCodec.createObjectNode();
+            }
+            ObjectNode result = (ObjectNode) node;
+            JsonNode codeNode = result.get("code");
+            if (codeNode != null && !codeNode.isNull()) {
+                int code = codeNode.asInt(0);
+                if (code != 0) {
+                    String msg = result.hasNonNull("message") ? result.get("message").asText() : body.trim();
+                    throw new IOException("Milvus API error (code=" + code + "): " + msg);
+                }
+            }
+            return result;
         }
     }
 
@@ -285,9 +299,21 @@ public class MilvusVectorStore implements VectorStore {
             return Float.valueOf(item.get("score").floatValue());
         }
         if (item.hasNonNull("distance")) {
-            return Float.valueOf(1.0f - item.get("distance").floatValue());
+            return Float.valueOf(toSimilarityScore(config.getMetricType(), item.get("distance").floatValue()));
         }
         return null;
+    }
+
+    static float toSimilarityScore(String metricType, float distance) {
+        String metric = metricType == null ? "COSINE" : metricType.trim().toUpperCase(java.util.Locale.ROOT);
+        if ("L2".equals(metric) || "HAMMING".equals(metric)) {
+            return 1.0f / (1.0f + Math.max(0.0f, distance));
+        }
+        if ("JACCARD".equals(metric)) {
+            return 1.0f - distance;
+        }
+        // In Milvus REST v2, COSINE and IP return similarity directly in the "distance" field.
+        return distance;
     }
 
     private String toFilterExpression(Map<String, Object> filter) {

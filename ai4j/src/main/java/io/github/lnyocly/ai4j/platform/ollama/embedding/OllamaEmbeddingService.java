@@ -5,6 +5,8 @@ import io.github.lnyocly.ai4j.config.OllamaConfig;
 import io.github.lnyocly.ai4j.constant.Constants;
 import io.github.lnyocly.ai4j.convert.embedding.EmbeddingParameterConvert;
 import io.github.lnyocly.ai4j.convert.embedding.EmbeddingResultConvert;
+import io.github.lnyocly.ai4j.exception.AiHttpException;
+import io.github.lnyocly.ai4j.exception.HttpErrorDecoder;
 import io.github.lnyocly.ai4j.platform.ollama.embedding.entity.OllamaEmbedding;
 import io.github.lnyocly.ai4j.platform.ollama.embedding.entity.OllamaEmbeddingResponse;
 import io.github.lnyocly.ai4j.platform.openai.embedding.entity.Embedding;
@@ -17,6 +19,7 @@ import io.github.lnyocly.ai4j.network.UrlUtils;
 import okhttp3.*;
 import org.apache.commons.lang3.StringUtils;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -55,12 +58,28 @@ public class OllamaEmbeddingService implements IEmbeddingService, EmbeddingParam
         }
         Request request = builder.build();
 
-        Response execute = okHttpClient.newCall(request).execute();
-        if (execute.isSuccessful() && execute.body() != null) {
-            OllamaEmbeddingResponse ollamaEmbeddingResponse = JsonCodec.fromJson(execute.body().string(), OllamaEmbeddingResponse.class);
+        try (Response execute = okHttpClient.newCall(request).execute()) {
+            if (!execute.isSuccessful()) {
+                AiHttpException decoded = HttpErrorDecoder.decode(execute);
+                String codeStr = String.valueOf(decoded.getStatusCode());
+                String msg = decoded.getMessage();
+                if (msg == null || !msg.contains(codeStr)) {
+                    throw HttpErrorDecoder.decode(decoded.getStatusCode(),
+                            "Ollama embedding request failed (HTTP " + codeStr + "): " + msg);
+                }
+                throw decoded;
+            }
+            ResponseBody body = execute.body();
+            String bodyText = body == null ? "" : body.string();
+            if (bodyText.trim().isEmpty()) {
+                throw new IOException("Ollama embedding response body is empty (HTTP " + execute.code() + ")");
+            }
+            OllamaEmbeddingResponse ollamaEmbeddingResponse = JsonCodec.fromJson(bodyText, OllamaEmbeddingResponse.class);
+            if (ollamaEmbeddingResponse == null) {
+                throw new IOException("Ollama embedding response parsed to null (HTTP " + execute.code() + ")");
+            }
             return convertEmbeddingResponse(ollamaEmbeddingResponse);
         }
-        return null;
     }
 
     @Override
@@ -91,12 +110,14 @@ public class OllamaEmbeddingService implements IEmbeddingService, EmbeddingParam
                 .usage(new Usage(ollamaEmbeddingResponse.getPromptEvalCount(), 0, ollamaEmbeddingResponse.getPromptEvalCount()));
         List<EmbeddingObject> embeddingObjects = new ArrayList<>();
         List<List<Float>> embeddings = ollamaEmbeddingResponse.getEmbeddings();
-        for (int i = 0; i < embeddings.size(); i++) {
-            EmbeddingObject embeddingObject = new EmbeddingObject();
-            embeddingObject.setIndex(i);
-            embeddingObject.setEmbedding(embeddings.get(i));
-            embeddingObject.setObject("embedding");
-            embeddingObjects.add(embeddingObject);
+        if (embeddings != null) {
+            for (int i = 0; i < embeddings.size(); i++) {
+                EmbeddingObject embeddingObject = new EmbeddingObject();
+                embeddingObject.setIndex(i);
+                embeddingObject.setEmbedding(embeddings.get(i));
+                embeddingObject.setObject("embedding");
+                embeddingObjects.add(embeddingObject);
+            }
         }
         builder.data(embeddingObjects);
         return builder.build();

@@ -23,9 +23,26 @@ import java.io.InputStream;
  */
 public class TikaDocumentParser implements DocumentParser {
 
+    /** Unlimited character extraction by default (disables Tika's 100KB BodyContentHandler cap). */
+    public static final int DEFAULT_WRITE_LIMIT = -1;
+
+    private final int writeLimit;
+
+    public TikaDocumentParser() {
+        this(DEFAULT_WRITE_LIMIT);
+    }
+
+    public TikaDocumentParser(int writeLimit) {
+        this.writeLimit = writeLimit;
+    }
+
+    public int getWriteLimit() {
+        return writeLimit;
+    }
+
     @Override
     public String parse(InputStream in, String filename) throws IOException {
-        BodyContentHandler handler = new BodyContentHandler();
+        BodyContentHandler handler = new BodyContentHandler(writeLimit);
         Metadata metadata = new Metadata();
         if (filename != null) {
             metadata.set("resourceName", filename);
