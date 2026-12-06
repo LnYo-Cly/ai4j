@@ -82,13 +82,27 @@ export interface TuiCenterTask {
 
 export interface TuiCenterExecution {
   executionId: string
+  parentExecutionId?: string | null
   taskId: string
   scopeKey?: string | null
   status: string
+  attempt?: number
   workerId?: string | null
   leaseId?: string | null
   fencingToken?: number
   assignedNodeId?: string | null
+  targetNodeId?: string | null
+  requiredTags?: string[]
+  targetModel?: string | null
+  priority?: number
+  error?: string | null
+  executionKind?: "IMPLEMENTATION" | "REVIEW" | string | null
+  agentId?: string | null
+  squadId?: string | null
+  reviewSubmissionId?: string | null
+  reviewSubmissionDigest?: string | null
+  excludedActors?: string[]
+  excludedNodeIds?: string[]
   version?: number
 }
 
@@ -178,6 +192,27 @@ export class TuiCenterApiError extends Error {
   }
 }
 
+const HIGHLIGHTED_TUI_CONFLICT_CODES = new Set<string>([
+  "NO_ELIGIBLE_NODE",
+  "SELF_REVIEW_FORBIDDEN",
+  "AUTH_SELF_REVIEW_DENIED",
+  "SELF_REVIEW_DENIED",
+  "EPOCH_FENCED",
+  "STALE_READ_SET",
+  "RECOVERY_PRECONDITION_FAILED",
+  "EXECUTION_LEASE_STILL_ACTIVE",
+  "EXECUTION_NOT_RECOVERABLE",
+  "ZERO_CREDENTIAL_VIOLATION",
+  "PROTOCOL_VERSION_UNSUPPORTED",
+  "IDEMPOTENCY_KEY_CONFLICT",
+  "NODE_PENDING_APPROVAL",
+  "NODE_DRAINING",
+])
+
+export function isTuiConflictErrorCode(code: string | undefined | null): boolean {
+  return Boolean(code && HIGHLIGHTED_TUI_CONFLICT_CODES.has(code))
+}
+
 export function parseTuiCenterApiError(
   status: number,
   body: unknown,
@@ -185,10 +220,16 @@ export function parseTuiCenterApiError(
 ): TuiCenterApiError {
   if (body && typeof body === "object") {
     const rec = body as Record<string, unknown>
+    const errorCode =
+      typeof rec.errorCode === "string"
+        ? rec.errorCode
+        : typeof rec.code === "string"
+          ? rec.code
+          : undefined
     return new TuiCenterApiError(
       status,
       {
-        errorCode: typeof rec.errorCode === "string" ? rec.errorCode : undefined,
+        errorCode,
         message: typeof rec.message === "string" ? rec.message : undefined,
         upgradeGuidance: typeof rec.upgradeGuidance === "string" ? rec.upgradeGuidance : undefined,
         minEdgeProtocolVersion:

@@ -901,20 +901,20 @@ export default function App() {
     (pluginId: string) => {
       slotRegistry.disposeOwner(`plugin:${pluginId}`)
       if (!connected) {
-        showToast(`已停用插件插槽 ${pluginId}`)
+        showToast(t("appWave3.pluginSlotDisabled", { id: pluginId }))
         return
       }
       void client
         .togglePlugin(pluginId, false)
         .then((payload) => {
           applyPlugins(payload)
-          showToast(`已停用插件 ${pluginId}`)
+          showToast(t("appWave3.pluginDisabled", { id: pluginId }))
         })
         .catch(() => {
-          showToast(`已隔离插件插槽 ${pluginId}`)
+          showToast(t("appWave3.pluginSlotIsolated", { id: pluginId }))
         })
     },
-    [applyPlugins, client, connected, showToast, slotRegistry],
+    [applyPlugins, client, connected, showToast, slotRegistry, t],
   )
 
   const applySnapshot = useCallback((snap: SessionSnapshot, options?: { syncBusy?: boolean }) => {
@@ -2423,7 +2423,7 @@ export default function App() {
       a.click()
       a.remove()
       URL.revokeObjectURL(url)
-      showToast(`已导出 ${filename}`)
+      showToast(t("appWave3.exportedFile", { file: filename }))
     }
 
     if (connected) {
@@ -2835,9 +2835,9 @@ export default function App() {
           const dlUrl = client.resolveRawFileUrl(targetDeliverable.path, true)
           const outcome = await downloadFileUrl(dlUrl, targetDeliverable.path || targetDeliverable.title)
           if (outcome === "saved") {
-            showToast(`已保存：${targetDeliverable.title}`)
+            showToast(t("appWave3.savedDeliverable", { title: targetDeliverable.title }))
           } else if (outcome === "failed") {
-            showToast(`无法下载：${targetDeliverable.title}`)
+            showToast(t("appWave3.downloadDeliverableFailed", { title: targetDeliverable.title }))
           }
         }
         return
@@ -3132,7 +3132,7 @@ export default function App() {
     if (!connected) return
     try {
       applySnapshot(await client.setReasoning(normalized), { syncBusy: false })
-      showToast(normalized === "off" ? "已关闭推理思考" : `思考等级已设为 ${normalized}`)
+      showToast(normalized === "off" ? t("appWave3.reasoningOff") : t("appWave3.reasoningSet", { level: normalized }))
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err))
     }
@@ -3415,7 +3415,7 @@ export default function App() {
     setActiveNodeId(node.id)
     resetWorkspaceScopedState(client.getWorkspace())
     await connectDaemon()
-    showToast(`控制目标已切换至 ${node.name}`)
+    showToast(t("appWave3.targetSwitched", { name: node.name }))
   }
 
   const refreshHarnessOverview = async () => {
@@ -3594,7 +3594,7 @@ export default function App() {
     try {
       const res = await client.undoSession()
       if (res.session) applySnapshot(res.session)
-      showToast(res.message || (res.undone ? "已撤销上一轮修改" : "没有可撤销的检查点"))
+      showToast(res.message || (res.undone ? t("appWave3.undoDone") : t("appWave3.undoNone")))
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err))
     }
@@ -4430,7 +4430,7 @@ export default function App() {
               if (matched) {
                 setActiveModelMeta(matched)
               }
-              showToast(`已切换模型至 ${inp.model}`)
+              showToast(t("appWave3.modelSwitched", { model: inp.model }))
             }}
             onOpenModelsPage={() => setNavPage("models")}
           />
@@ -4812,11 +4812,15 @@ export default function App() {
                   applySnapshot(res.session, { syncBusy: false })
                   const matched = findModelDescriptor(modelCatalog, inp.model)
                   if (matched) setActiveModelMeta(matched)
-                  showToast(`已切换模型至 ${inp.model}`)
+                  showToast(t("appWave3.modelSwitched", { model: inp.model }))
                 }}
                 ragModelsSection={
                   <RagModelsSection
                     value={ragModelsSettings}
+                    kbV3Client={knowledge.kbV3Client}
+                    onRefreshDatasets={knowledge.refreshDatasets}
+                    onRefreshSettings={handleRefreshSettings}
+                    onToast={showToast}
                     onSave={async (next) => {
                       try {
                         await handleUpdateSettingsSection("ragModels", next as unknown as Record<string, unknown>)
@@ -4950,13 +4954,13 @@ export default function App() {
               })
               setRegistrySources(res.sources)
               setRegistryCatalog(res.catalog)
-              showToast(`已添加插件源 ${name || url}`)
+              showToast(t("appWave3.pluginSourceAdded", { name: name || url }))
             }}
             onRemoveRegistry={async (id) => {
               const res = await client.mutatePluginRegistries({ action: "remove", id })
               setRegistrySources(res.sources)
               setRegistryCatalog(res.catalog)
-              showToast(`已移除插件源 ${id}`)
+              showToast(t("appWave3.pluginSourceRemoved", { id }))
             }}
             onRefreshRegistries={async (id) => {
               const res = await client.mutatePluginRegistries({
@@ -4965,11 +4969,11 @@ export default function App() {
               })
               setRegistrySources(res.sources)
               setRegistryCatalog(res.catalog)
-              showToast("插件源目录已刷新")
+              showToast(t("appWave3.pluginCatalogRefreshed"))
             }}
             onToggle={async (id, en) => {
               applyPlugins(await client.togglePlugin(id, en))
-              showToast(en ? `已启用插件 ${id}` : `已停用插件 ${id}`)
+              showToast(en ? t("appWave3.pluginEnabled", { id }) : t("appWave3.pluginDisabled", { id }))
             }}
             onInstall={async (src) => {
               applyPlugins(await client.installPlugin(src))
@@ -4978,15 +4982,15 @@ export default function App() {
                 setRegistrySources(refreshedReg.sources)
                 setRegistryCatalog(refreshedReg.catalog)
               }
-              showToast(`已安装插件 ${src}`)
+              showToast(t("appWave3.pluginInstalled", { src }))
             }}
             onUpdate={async (id) => {
               applyPlugins(await client.updatePlugin(id))
-              showToast(`已更新插件 ${id}`)
+              showToast(t("appWave3.pluginUpdated", { id }))
             }}
             onRemove={async (id) => {
               applyPlugins(await client.removePlugin(id))
-              showToast(`已卸载插件 ${id}`)
+              showToast(t("appWave3.pluginUninstalled", { id }))
             }}
             onReload={async () => {
               applyPlugins(await client.reloadPlugins())
@@ -5001,32 +5005,32 @@ export default function App() {
                 setRegistrySources(refreshedReg.sources)
                 setRegistryCatalog(refreshedReg.catalog)
               }
-              showToast("全局插件与 MCP 状态已刷新")
+              showToast(t("appWave3.mcpStatusRefreshed"))
             }}
             onToggleMcp={async (server, en) => {
               const snap = await client.toggleMcpServer(server, en)
               setMcpGateway(snap)
-              showToast(en ? `已启用 ${server}` : `已停用 ${server}`)
+              showToast(en ? t("appWave3.mcpEnabled", { server }) : t("appWave3.mcpDisabled", { server }))
             }}
             onResetMcpGateway={async () => {
               const snap = await client.resetMcpGateway()
               setMcpGateway(snap)
-              showToast("已重新连接 MCP 服务")
+              showToast(t("appWave3.mcpReconnected"))
             }}
             onChangeMcpMode={async (nextMode) => {
               const snap = await client.setMcpToolMode(nextMode)
               setMcpGateway(snap)
-              showToast(nextMode === "gateway" ? "已切换为网关按需模式" : "已切换为全量直连模式")
+              showToast(nextMode === "gateway" ? t("appWave3.mcpGatewayOn") : t("appWave3.mcpGatewayOff"))
             }}
             onSaveMcpServer={async (payload) => {
               const snap = await client.saveMcpServer(payload)
               setMcpGateway(snap)
-              showToast(payload.json ? "已导入 MCP 服务器配置" : `已保存 MCP: ${payload.name}`)
+              showToast(payload.json ? t("appWave3.mcpImported") : t("appWave3.mcpSaved", { name: payload.name }))
             }}
             onDeleteMcpServer={async (server) => {
               const snap = await client.deleteMcpServer(server)
               setMcpGateway(snap)
-              showToast(`已删除 MCP: ${server}`)
+              showToast(t("appWave3.mcpDeleted", { server }))
             }}
             onRefreshMcpGateway={async () => {
               const snap = await client.getMcpGateway().catch(() => null)
@@ -5337,6 +5341,7 @@ export default function App() {
             client={client}
             kbClient={knowledge.kbClient}
             knowledgeCitationTarget={knowledge.activeCitationTarget}
+            onSelectKnowledgeCitation={knowledge.setActiveCitationTarget}
             onOpenInKnowledge={(datasetId, documentId, focus) => {
               setKnowledgeFocus({
                 datasetId,
@@ -5371,7 +5376,7 @@ export default function App() {
             onOpenInApp={(p, app, line) => void handleOpenInApp(p, app, line)}
             onKillJob={(jobId) =>
               void client.killJob(jobId).then(() => {
-                showToast(`已终止后台任务 ${jobId}`)
+                showToast(t("appWave3.jobTerminated", { id: jobId }))
                 void client.listJobs().then(setJobs)
               })
             }
@@ -5428,7 +5433,7 @@ export default function App() {
           void client.saveProvider({ provider: config?.provider ?? "openai", protocol, model: m, ...(reasoningEffort && reasoningEffort !== "default" ? { reasoningEffort } : {}) }).then((res) => {
             setConfig(res.config)
             applySnapshot(res.session, { syncBusy: false })
-            showToast(`已切换模型至 ${m}`)
+            showToast(t("appWave3.modelSwitched", { model: m }))
           })
         }}
         onNewSession={() => void handleNewSession()}

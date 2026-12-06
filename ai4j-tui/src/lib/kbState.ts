@@ -241,6 +241,8 @@ export function createTuiKnowledgeController(deps: CreateKnowledgeControllerDeps
     }
   }
 
+  let closeSiblingModals: () => void = () => {}
+
   const openModal = (initialSearch: KnowledgeModalInitialSearch | null = null) => {
     const api = getApi()
     if (!api) {
@@ -248,6 +250,7 @@ export function createTuiKnowledgeController(deps: CreateKnowledgeControllerDeps
       deps.showToast(KB_HTTP_REQUIRED_MSG, "warning", 4600)
       return
     }
+    closeSiblingModals()
     setModalInitialSearch(initialSearch)
     setModalOpen(true)
     void refresh()
@@ -386,6 +389,7 @@ export function createTuiKnowledgeController(deps: CreateKnowledgeControllerDeps
     }
   }
 
+  let v3Ref: ReturnType<typeof createTuiKnowledgeV3Controller> | null = null
   const v2 = createTuiKnowledgeV2Controller({
     getKbApi: getApi,
     v2ClientOverride: deps.v2Client,
@@ -397,6 +401,10 @@ export function createTuiKnowledgeController(deps: CreateKnowledgeControllerDeps
       await reindexDataset(id)
     },
     onCopyClipboard: deps.onCopyClipboard,
+    onBeforeOpenModal: () => {
+      closeModal()
+      v3Ref?.closeAllModals()
+    },
     showToast: deps.showToast,
     setLastNotice: deps.setLastNotice,
   })
@@ -411,9 +419,24 @@ export function createTuiKnowledgeController(deps: CreateKnowledgeControllerDeps
     workspacePath: deps.workspacePath,
     refreshDatasets: refresh,
     reindexDataset,
+    onBeforeOpenModal: () => {
+      closeModal()
+      v2.closeAllModals()
+    },
     showToast: deps.showToast,
     setLastNotice: deps.setLastNotice,
   })
+  v3Ref = v3
+  closeSiblingModals = () => {
+    v2.closeAllModals()
+    v3.closeAllModals()
+  }
+
+  const closeAllModals = () => {
+    closeModal()
+    v2.closeAllModals()
+    v3.closeAllModals()
+  }
 
   const anyModalOpen = () => modalOpen() || v2.anyModalOpen() || v3.anyModalOpen()
 
@@ -543,6 +566,7 @@ export function createTuiKnowledgeController(deps: CreateKnowledgeControllerDeps
     mount,
     modalOpen,
     anyModalOpen,
+    closeAllModals,
     modalInitialSearch,
     progress,
     topBarBadge,

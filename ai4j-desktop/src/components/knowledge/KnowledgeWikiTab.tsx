@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { KnowledgeApiClient } from "@/api/knowledgeClient"
 import type { KnowledgeV3ApiClient } from "@/api/knowledgeV3Client"
+import { KnowledgeUnsavedConfirmDialog } from "@/components/knowledge/KnowledgeUnsavedConfirmDialog"
 import { KnowledgeWikiCompileBar } from "@/components/knowledge/KnowledgeWikiCompileBar"
 import type { WikiSourceJumpTarget } from "@/components/knowledge/KnowledgeWikiMarkdown"
 import { KnowledgeWikiMirrorModal } from "@/components/knowledge/KnowledgeWikiMirrorModal"
@@ -31,6 +32,7 @@ export interface KnowledgeWikiTabProps {
   initialPageDetail?: WikiPageDetail | null
   initialEstimate?: WikiCompileEstimate | null
   onJumpToSourceDoc?: (target: WikiSourceJumpTarget) => void
+  onDirtyChange?: (dirty: boolean) => void
   onRefreshDatasets: () => Promise<void>
   onToast: (msg: string) => void
 }
@@ -46,6 +48,7 @@ export function KnowledgeWikiTab({
   initialPageDetail = null,
   initialEstimate = null,
   onJumpToSourceDoc,
+  onDirtyChange,
   onRefreshDatasets,
   onToast,
 }: KnowledgeWikiTabProps) {
@@ -73,6 +76,7 @@ export function KnowledgeWikiTab({
   const [draftSummary, setDraftSummary] = useState("")
   const [draftBody, setDraftBody] = useState("")
   const [savingPage, setSavingPage] = useState(false)
+  const [pendingDiscardAction, setPendingDiscardAction] = useState<(() => void) | null>(null)
 
   // Compile estimate + SSE stream state (delegated to lifted compileManager when provided)
   const [incremental, setIncremental] = useState(true)
@@ -159,6 +163,10 @@ export function KnowledgeWikiTab({
         setDraftBody(detail.markdownBody || "")
       } catch (err) {
         if (!token.isCurrent()) return
+        setPageDetail(null)
+        setDraftTitle("")
+        setDraftSummary("")
+        setDraftBody("")
         setErrorMsg(err instanceof Error ? err.message : String(err))
       } finally {
         if (token.isCurrent()) {
@@ -178,23 +186,10 @@ export function KnowledgeWikiTab({
       setErrorMsg(null)
       return
     }
-    setIndexData(null)
-    setSelectedSlug(null)
-    selectedSlugRef.current = null
-    setPageDetail(null)
-    setEstimate(null)
-    setEditing(false)
-    setDraftTitle("")
-    setDraftSummary("")
-    setDraftBody("")
-    setLoadingPage(false)
-    setSavingPage(false)
-    setEstimating(false)
-    setLocalCompiling(false)
-    setLocalCancelling(false)
-    setLocalProgress(null)
-    setErrorMsg(null)
-    setMirrorOpen(false)
+    setIndexData(null); setSelectedSlug(null); selectedSlugRef.current = null; setPageDetail(null)
+    setEstimate(null); setEditing(false); setDraftTitle(""); setDraftSummary(""); setDraftBody("")
+    setLoadingPage(false); setSavingPage(false); setEstimating(false); setLocalCompiling(false)
+    setLocalCancelling(false); setLocalProgress(null); setErrorMsg(null); setMirrorOpen(false)
     lastCompletedSeqRef.current = compileManagerRef.current?.getDatasetState(dataset.id).completedSeq ?? 0
     void loadIndex(dataset.id)
   }, [dataset.id, initialIndex, loadIndex])
@@ -256,12 +251,22 @@ export function KnowledgeWikiTab({
     setIncremental(next)
     if (!guard) return
     const token = guard.begin("estimate", dataset.id)
+    setEstimating(true)
+    setErrorMsg(null)
     void kbV3Client
       .estimateWikiCompile(token.datasetId, next)
       .then((est) => {
         if (token.isCurrent()) setEstimate(est)
       })
-      .catch(() => {})
+      .catch((err) => {
+        if (!token.isCurrent()) return
+        const msg = err instanceof Error ? err.message : String(err)
+        setErrorMsg(msg)
+        onToast(msg)
+      })
+      .finally(() => {
+        if (token.isCurrent()) setEstimating(false)
+      })
   }
 
   const handleConfirmCompile = async () => {
@@ -404,6 +409,26 @@ export function KnowledgeWikiTab({
       ? pageDetail
       : null
   const pages = scopedIndex?.pages || []
+  const isWikiDirty = Boolean(
+    editing &&
+      scopedPage &&
+      (draftTitle !== (scopedPage.title || scopedPage.slug) ||
+        draftSummary !== (scopedPage.summary || "") ||
+        draftBody !== (scopedPage.markdownBody || "")),
+  )
+
+  useEffect(() => {
+    onDirtyChange?.(isWikiDirty)
+    return () => onDirtyChange?.(false)
+  }, [isWikiDirty, onDirtyChange])
+
+  const guardUnsaved = (action: () => void) => {
+    if (isWikiDirty) {
+      setPendingDiscardAction(() => action)
+      return
+    }
+    action()
+  }
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-3" data-testid="kb-wiki-workbench">
@@ -477,6 +502,7 @@ export function KnowledgeWikiTab({
 
       <KnowledgeWikiCompileBar
         estimate={estimate}
+        estimating={estimating}
         incremental={incremental}
         compiling={compiling}
         progress={progress}
@@ -505,8 +531,8 @@ export function KnowledgeWikiTab({
           <KnowledgeWikiPageList
             pages={pages}
             selectedSlug={selectedSlug}
-            onSelectIndex={handleSelectIndex}
-            onSelectPage={(slug) => void loadPage(slug)}
+            onSelectIndex={() => guardUnsaved(handleSelectIndex)}
+            onSelectPage={(slug) => guardUnsaved(() => void loadPage(slug))}
           />
           <KnowledgeWikiPagePane
             loadingPage={loadingPage}
@@ -524,13 +550,25 @@ export function KnowledgeWikiTab({
             onChangeDraftSummary={setDraftSummary}
             onChangeDraftBody={setDraftBody}
             onStartEdit={handleStartEdit}
-            onCancelEdit={() => setEditing(false)}
+            onCancelEdit={() => guardUnsaved(() => setEditing(false))}
             onSavePage={() => void handleSavePage()}
-            onNavigateSlug={(slug) => void loadPage(slug)}
+            onNavigateSlug={(slug) => guardUnsaved(() => void loadPage(slug))}
+            onBackToIndex={() => guardUnsaved(handleSelectIndex)}
             onJumpToSourceDoc={onJumpToSourceDoc}
           />
         </div>
       )}
+
+      <KnowledgeUnsavedConfirmDialog
+        open={pendingDiscardAction !== null}
+        onStay={() => setPendingDiscardAction(null)}
+        onDiscard={() => {
+          const next = pendingDiscardAction
+          setPendingDiscardAction(null)
+          setEditing(false)
+          next?.()
+        }}
+      />
 
       {writable && (
         <KnowledgeWikiMirrorModal

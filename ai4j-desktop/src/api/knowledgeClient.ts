@@ -1,3 +1,4 @@
+import type { FsBrowseResult } from "../types"
 import type { DesktopDaemonClient } from "./client"
 import { consumeSseResponseBody, createAbortError, isStreamAbortError } from "./knowledgeSse"
 import { appendWorkspaceQuery, applyWorkspaceHeaders } from "./workspaceTransport"
@@ -161,13 +162,15 @@ export class KnowledgeApiClient {
     )
   }
 
-  async inspectLocalPaths(paths: string[]): Promise<InspectedLocalPathItem[]> {
-    const res = await this.client.request<InspectLocalPathsResponse>(
-      "POST",
-      "/knowledge/paths/inspect",
-      { paths },
-    )
-    return Array.isArray(res?.items) ? res.items : []
+  inspectLocalPaths(paths: string[]): Promise<InspectedLocalPathItem[]> {
+    return this.client
+      .request<InspectLocalPathsResponse>("POST", "/knowledge/paths/inspect", { paths })
+      .then((res) => (Array.isArray(res?.items) ? res.items : []))
+  }
+
+  browseDirectory(path?: string): Promise<FsBrowseResult> {
+    const qs = path?.trim() ? `?path=${enc(path.trim())}` : ""
+    return this.client.request<FsBrowseResult>("GET", `/fs/browse${qs}`)
   }
 
   uploadDocument(

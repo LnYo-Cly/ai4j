@@ -721,6 +721,39 @@ describe("Desktop UI Modernization (Wave 3B — Composer, Popovers, Blocks & Ove
 
     const jobsTabSrc = readFileSync(resolve(root, "src/components/dock/RightDockJobsTab.tsx"), "utf8")
     expect(jobsTabSrc).not.toContain("--ai4j-code-bg")
+
+    // Verify every var(--ai4j-*) token referenced by Wave 3A/3B files is defined in tokens.css / styles.css / themeEngine.ts
+    const tokenDefSources = [
+      "src/styles/tokens.css",
+      "src/styles.css",
+      "src/lib/themeEngine.ts",
+    ]
+      .map((rel) => readFileSync(resolve(root, rel), "utf8"))
+      .join("\n")
+    const definedTokens = new Set(
+      [...tokenDefSources.matchAll(/(--ai4j-[a-z0-9-]+)\s*[:'"]/g)].map((m) => m[1]),
+    )
+    const tokenAuditFiles = [
+      ...wave3bFiles,
+      "src/components/dock/RightDockJobsTab.tsx",
+      "src/components/dock/RightDockHeader.tsx",
+      "src/components/dock/RightDockChangesTab.tsx",
+      "src/components/dock/RightDockFilesTab.tsx",
+      "src/components/dock/RightDockDeliverablesTab.tsx",
+      "src/components/dock/RightDockAgentsTab.tsx",
+      "src/components/dock/RightDockTeamBoardSection.tsx",
+      "src/components/RightDockPanel.tsx",
+    ]
+    const undefinedTokenRefs = []
+    for (const rel of tokenAuditFiles) {
+      const src = readFileSync(resolve(root, rel), "utf8")
+      for (const m of src.matchAll(/var\((--ai4j-[a-z0-9-]+)\)/g)) {
+        if (!definedTokens.has(m[1])) {
+          undefinedTokenRefs.push(`${rel}: ${m[1]}`)
+        }
+      }
+    }
+    expect(undefinedTokenRefs, "all referenced --ai4j-* CSS custom properties must be defined").toEqual([])
   })
 
   test("resolveDisplayWorkspaceName localizes legacy default workspace sentinel cleanly", () => {

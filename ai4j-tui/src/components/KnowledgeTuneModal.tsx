@@ -88,6 +88,14 @@ export function KnowledgeTuneModal(props: KnowledgeTuneModalProps) {
       return
     }
 
+    if (phase === "loading") {
+      if (key.name === "escape" || key.name === "q") {
+        key.preventDefault()
+        props.onClose()
+      }
+      return
+    }
+
     if (phase === "confirm_reindex") {
       if (key.name === "y" || key.name === "return" || key.name === "enter") {
         key.preventDefault()
@@ -128,7 +136,10 @@ export function KnowledgeTuneModal(props: KnowledgeTuneModalProps) {
       props.onSelectVariant(Math.max(0, props.state.selectedVariantIdx - 1))
       return
     }
-    if (key.name === "a" && props.state.report) {
+    if (
+      (key.name === "a" || (phase === "report" && (key.name === "return" || key.name === "enter"))) &&
+      props.state.report
+    ) {
       key.preventDefault()
       void props.onApply()
       return
@@ -185,7 +196,11 @@ export function KnowledgeTuneModal(props: KnowledgeTuneModalProps) {
               </Show>
             </box>
             <text fg={props.theme.textDim} flexShrink={0}>
-              {st().phase === "running" ? "Esc cancel" : "Esc close"}
+              {st().phase === "running"
+                ? "Esc cancel"
+                : st().phase === "applying"
+                  ? "Applying..."
+                  : "Esc close"}
             </text>
           </box>
 
@@ -469,11 +484,15 @@ export function KnowledgeTuneModal(props: KnowledgeTuneModalProps) {
               {clipDisplayWidth(
                 st().phase === "running"
                   ? "Esc cancel active run"
-                  : st().phase === "confirm_reindex"
-                    ? "y/Enter confirm shadow reindex · n/Esc back"
-                    : st().phase === "ready"
-                      ? "y/Enter start run · d fast/deep · g gen-qa · Esc close"
-                      : "j/k variant · a apply · d fast/deep · g gen-qa · r rerun · Esc",
+                  : st().phase === "applying"
+                    ? "Applying profile & updating index... please wait"
+                    : st().phase === "loading"
+                      ? "Loading estimate & report... · Esc close"
+                      : st().phase === "confirm_reindex"
+                        ? "y/Enter confirm shadow reindex · n/Esc back"
+                        : st().phase === "ready"
+                          ? "y/Enter start run · d fast/deep · g gen-qa · Esc close"
+                          : "j/k variant · a/Enter apply · d fast/deep · g gen-qa · r rerun · Esc",
                 Math.max(24, innerWidth() - 10),
               )}
             </text>

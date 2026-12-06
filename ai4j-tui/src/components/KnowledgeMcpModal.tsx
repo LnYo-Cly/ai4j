@@ -1,6 +1,6 @@
 import type { KeyEvent } from "@opentui/core"
 import { useKeyboard, useTerminalDimensions } from "@opentui/solid"
-import { For, Show, createMemo, createSignal } from "solid-js"
+import { For, Show, createEffect, createMemo, createSignal } from "solid-js"
 import { clipDisplayWidth } from "../lib/displayWidth.js"
 import type { McpConfigPayload } from "../lib/kbV2Client.js"
 import { extractMcpCopyPayload, type McpCopyTarget } from "../lib/kbV2Commands.js"
@@ -10,11 +10,12 @@ import { KnowledgeDistillModal } from "./KnowledgeDistillModal.js"
 import { KnowledgeTuneModal } from "./KnowledgeTuneModal.js"
 
 const MCP_TARGETS: Array<{ id: McpCopyTarget; key: string; label: string; shortLabel: string }> = [
-  { id: "claude", key: "1", label: "Claude Code", shortLabel: "Claude" },
-  { id: "codex", key: "2", label: "Codex", shortLabel: "Codex" },
-  { id: "cursor", key: "3", label: "Cursor", shortLabel: "Cursor" },
-  { id: "http", key: "4", label: "HTTP JSON", shortLabel: "HTTP" },
-  { id: "stdio", key: "5", label: "Stdio JSON", shortLabel: "Stdio" },
+  { id: "claude", key: "1", label: "Claude HTTP", shortLabel: "Claude" },
+  { id: "codex", key: "2", label: "Codex HTTP", shortLabel: "Codex" },
+  { id: "claude-stdio", key: "3", label: "Claude Stdio", shortLabel: "Cl-Stdio" },
+  { id: "codex-stdio", key: "4", label: "Codex Stdio", shortLabel: "Cx-Stdio" },
+  { id: "cursor", key: "5", label: "Cursor HTTP", shortLabel: "Cursor" },
+  { id: "stdio", key: "6", label: "Stdio JSON", shortLabel: "Stdio" },
 ]
 
 export interface KnowledgeMcpModalProps {
@@ -35,6 +36,14 @@ export function KnowledgeMcpModal(props: KnowledgeMcpModalProps) {
   const [targetIdx, setTargetIdx] = createSignal(0)
   const [statusMsg, setStatusMsg] = createSignal<string | null>(null)
   const [statusErr, setStatusErr] = createSignal(false)
+
+  createEffect(() => {
+    if (props.open) {
+      setTargetIdx(0)
+      setStatusMsg(null)
+      setStatusErr(false)
+    }
+  })
 
   const activeTarget = createMemo<McpCopyTarget>(() => MCP_TARGETS[targetIdx()]?.id ?? "claude")
   const snippetLines = createMemo(() => {
@@ -69,12 +78,12 @@ export function KnowledgeMcpModal(props: KnowledgeMcpModalProps) {
       props.onClose()
       return
     }
-    if (key.name === "left" || key.name === "h") {
+    if (key.name === "left" || key.name === "h" || key.name === "backtab" || (key.name === "tab" && key.shift)) {
       key.preventDefault()
       setTargetIdx((i) => (i - 1 + MCP_TARGETS.length) % MCP_TARGETS.length)
       return
     }
-    if (key.name === "right" || key.name === "l" || key.name === "tab") {
+    if (key.name === "right" || key.name === "l" || (key.name === "tab" && !key.shift)) {
       key.preventDefault()
       setTargetIdx((i) => (i + 1) % MCP_TARGETS.length)
       return
@@ -232,8 +241,8 @@ export function KnowledgeMcpModal(props: KnowledgeMcpModalProps) {
             <text fg={props.theme.textDim}>
               {clipDisplayWidth(
                 isNarrow()
-                  ? "1-5/Tab target · c/Enter copy · Esc close"
-                  : "1-5 / Tab target · c / Enter copy to clipboard · Esc close",
+                  ? "1-6/Tab/S-Tab · c/Enter copy · Esc close"
+                  : "1-6 / Tab / Shift+Tab target · c / Enter copy to clipboard · Esc close",
                 Math.max(20, innerWidth() - 9),
               )}
             </text>

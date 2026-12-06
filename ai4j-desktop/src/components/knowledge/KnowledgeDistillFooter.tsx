@@ -6,6 +6,8 @@ import { DialogFooter } from "@/components/ui/dialog"
 export interface KnowledgeDistillFooterProps {
   candidateCount: number
   selectedCount: number
+  invalidSelectedCount?: number
+  committedDone?: boolean
   targetDatasetId: string
   committing: boolean
   extracting: boolean
@@ -18,6 +20,8 @@ export interface KnowledgeDistillFooterProps {
 export function KnowledgeDistillFooter({
   candidateCount,
   selectedCount,
+  invalidSelectedCount = 0,
+  committedDone = false,
   targetDatasetId,
   committing,
   extracting,
@@ -35,7 +39,7 @@ export function KnowledgeDistillFooter({
           type="checkbox"
           data-testid="kb-distill-merge-wiki-toggle"
           checked={mergeToWiki}
-          disabled={committing || extracting}
+          disabled={committing || extracting || committedDone}
           onChange={(e) => onChangeMergeToWiki(e.target.checked)}
           className="h-4 w-4 rounded accent-[var(--ai4j-accent)]"
         />
@@ -52,23 +56,25 @@ export function KnowledgeDistillFooter({
             : ""}
         </span>
         <div className="flex items-center gap-2">
-          <Button variant="ghost" size="sm" disabled={committing} onClick={onClose}>
-            {t("common.cancel")}
+          <Button variant={committedDone ? "primary" : "ghost"} size="sm" disabled={committing} onClick={onClose}>
+            {committedDone ? t("common.close") : t("common.cancel")}
           </Button>
-          <Button
-            variant="primary"
-            size="sm"
-            data-testid="distill-commit-btn"
-            disabled={!targetDatasetId || selectedCount === 0 || committing || extracting}
-            onClick={onCommit}
-          >
-            {committing && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-            <span>
-              {committing
-                ? t("knowledgeV2.distill.committing")
-                : t("knowledgeV2.distill.commitBtn", { count: selectedCount })}
-            </span>
-          </Button>
+          {!committedDone && (
+            <Button
+              variant="primary"
+              size="sm"
+              data-testid="distill-commit-btn"
+              disabled={!targetDatasetId || selectedCount === 0 || invalidSelectedCount > 0 || committing || extracting}
+              onClick={onCommit}
+            >
+              {committing && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              <span>
+                {committing
+                  ? t("knowledgeV2.distill.committing")
+                  : t("knowledgeV2.distill.commitBtn", { count: selectedCount })}
+              </span>
+            </Button>
+          )}
         </div>
       </DialogFooter>
     </div>

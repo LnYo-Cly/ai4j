@@ -268,7 +268,7 @@ export const EditWorkspaceModal: React.FC<EditWorkspaceModalProps> = ({
                   type="button"
                   disabled={saving || !primaryPath.trim()}
                   onClick={() => void handleSave()}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[var(--ai4j-accent)] px-4 text-[13px] font-medium text-[var(--ai4j-accent-contrast)] shadow-2xs transition hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-[var(--ai4j-accent)] px-4 text-[13px] font-medium text-[var(--ai4j-accent-fg)] shadow-2xs transition hover:opacity-90 disabled:opacity-50 cursor-pointer"
                 >
                   {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                   <span>{t("common.save")}</span>

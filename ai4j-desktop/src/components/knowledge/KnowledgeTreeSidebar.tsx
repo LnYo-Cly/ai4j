@@ -26,7 +26,7 @@ import {
   type DocumentTreeNode,
 } from "@/lib/knowledgeUtils"
 import { cn } from "@/lib/utils"
-import type { DatasetScope, DatasetView, KnowledgeDocumentSummary } from "@/types/knowledge"
+import type { DatasetScope, DatasetView, KnowledgeDocumentSummary, KnowledgeProgressEvent } from "@/types/knowledge"
 
 export interface KnowledgeTreeSidebarProps {
   width: number
@@ -35,6 +35,7 @@ export interface KnowledgeTreeSidebarProps {
   activeDocumentId: string | null
   documentsByDataset: Record<string, KnowledgeDocumentSummary[]>
   syncingDatasetId: string | null
+  syncingByDataset?: Record<string, KnowledgeProgressEvent | null>
   uploadingDatasetId: string | null
   onSelectDataset: (datasetId: string) => void
   onSelectDocument: (datasetId: string, documentId: string) => void
@@ -44,6 +45,7 @@ export interface KnowledgeTreeSidebarProps {
   onOpenConnectRemote: () => void
   onUploadFiles: (datasetId: string, files: FileList) => void
   onSyncDataset: (datasetId: string) => void
+  onCancelSyncDataset?: (datasetId: string) => void
   onRequestDeleteDataset: (dataset: DatasetView) => void
   onRequestDeleteDocument: (dataset: DatasetView, doc: KnowledgeDocumentSummary) => void
 }
@@ -57,6 +59,7 @@ export function KnowledgeTreeSidebar({
   activeDocumentId,
   documentsByDataset,
   syncingDatasetId,
+  syncingByDataset,
   uploadingDatasetId,
   onSelectDataset,
   onSelectDocument,
@@ -66,6 +69,7 @@ export function KnowledgeTreeSidebar({
   onOpenConnectRemote,
   onUploadFiles,
   onSyncDataset,
+  onCancelSyncDataset,
   onRequestDeleteDataset,
   onRequestDeleteDocument,
 }: KnowledgeTreeSidebarProps) {
@@ -265,7 +269,9 @@ export function KnowledgeTreeSidebar({
                   {list.map((ds) => {
                     const isActive = activeDatasetId === ds.id
                     const isExpanded = expandedDatasets[ds.id] ?? isActive
-                    const isSyncing = syncingDatasetId === ds.id
+                    const isSyncing = syncingByDataset
+                      ? ds.id in syncingByDataset
+                      : syncingDatasetId === ds.id
                     const isUploading = uploadingDatasetId === ds.id
                     const writable = canMutateDataset(ds)
                     const docs = documentsByDataset[ds.id] || []
@@ -342,12 +348,16 @@ export function KnowledgeTreeSidebar({
                           {ds.linkedFolderPath && writable && (ds.dirtyCount > 0 || isSyncing) && (
                             <button
                               type="button"
-                              disabled={isSyncing}
+                              disabled={isSyncing && !onCancelSyncDataset}
                               onClick={(e) => {
                                 e.stopPropagation()
-                                onSyncDataset(ds.id)
+                                if (isSyncing) {
+                                  onCancelSyncDataset?.(ds.id)
+                                } else {
+                                  onSyncDataset(ds.id)
+                                }
                               }}
-                              title={t("knowledge.actions.syncNow")}
+                              title={isSyncing ? t("knowledge.actions.cancelSync") : t("knowledge.actions.syncNow")}
                               className="inline-flex shrink-0 items-center gap-1 rounded-full bg-[var(--ai4j-surface-3)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--ai4j-warning)] transition-colors hover:bg-[var(--ai4j-accent-soft)] hover:text-[var(--ai4j-accent)] cursor-pointer"
                             >
                               <RefreshCw className={cn("h-2.5 w-2.5", isSyncing && "animate-spin")} />

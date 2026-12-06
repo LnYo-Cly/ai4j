@@ -1,0 +1,518 @@
+name: Dual-Replica Stateless ai4j-harness-hub + PostgreSQL FORCE RLS + Redis Cross-Replica SSE 4-Layer E2E
+project: ai4j-studio
+suite: hub-ha-redis-sse-e2e
+layer: e2e
+tags:
+  - hub
+  - hub-ha
+  - postgresql
+  - rls
+  - redis
+  - sse
+  - m3
+
+vars:
+  base: "http://127.0.0.1:8080"
+  replica_base: "http://127.0.0.1:8081"
+  tenant_id: "tenant-hub-ha-e2e"
+
+observe:
+  net:
+    browser.network: {}
+
+steps:
+  # ============================================================================
+  # Layer 1: Dual-Replica Actuator Readiness, Prometheus REDIS_PUBSUB Gauge & Auth
+  # ============================================================================
+  - http.request:
+      method: GET
+      url: ${base}/actuator/health/readiness
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.status
+        equals: "UP"
+
+  - http.request:
+      method: GET
+      url: ${replica_base}/actuator/health/readiness
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.status
+        equals: "UP"
+
+  - http.request:
+      method: GET
+      url: ${base}/actuator/prometheus
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body
+        contains: "ai4j_harness_hub_status"
+      - path: $.body
+        contains: 'storage_mode="postgresql"'
+      - path: $.body
+        contains: 'dialect="POSTGRESQL"'
+      - path: $.body
+        contains: 'sse_fanout_mode="REDIS_PUBSUB"'
+      - path: $.body
+        contains: "ai4j_harness_hub_sse_subscribers"
+
+  - http.request:
+      method: GET
+      url: ${replica_base}/actuator/prometheus
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body
+        contains: "ai4j_harness_hub_status"
+      - path: $.body
+        contains: 'storage_mode="postgresql"'
+      - path: $.body
+        contains: 'dialect="POSTGRESQL"'
+      - path: $.body
+        contains: 'sse_fanout_mode="REDIS_PUBSUB"'
+      - path: $.body
+        contains: "ai4j_harness_hub_sse_subscribers"
+
+  # Authenticate independently against both stateless Hub replicas
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/auth/login
+      json:
+        providerId: "auth-local"
+        type: "LOCAL"
+        tenantId: ${tenant_id}
+        token: ${env:AI4J_HUB_LOCAL_TOKEN}
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.principal.tenantId
+        equals: "tenant-hub-ha-e2e"
+      - path: $.body.principal.displayName
+        equals: "Hub E2E Owner"
+      - path: $.body.accessToken
+        exists: true
+    save:
+      api_token_a: $.body.accessToken
+
+  - http.request:
+      method: POST
+      url: ${replica_base}/api/harness/auth/login
+      json:
+        providerId: "auth-local"
+        type: "LOCAL"
+        tenantId: ${tenant_id}
+        token: ${env:AI4J_HUB_LOCAL_TOKEN}
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.principal.tenantId
+        equals: "tenant-hub-ha-e2e"
+      - path: $.body.accessToken
+        exists: true
+    save:
+      api_token_b: $.body.accessToken
+
+  # ============================================================================
+  # Layer 2: Browser Connected EXCLUSIVELY to hub-b (${replica_base}) Live SSE
+  # ============================================================================
+  - browser.open:
+      url: ${replica_base}
+      width: 1440
+      height: 900
+      locale: en-US
+  - browser.wait:
+      testid: web-hosted-hub-shell
+      timeout_ms: 15000
+  - browser.wait:
+      testid: public-board-sign-in-btn
+      timeout_ms: 15000
+  - browser.click:
+      testid: public-board-sign-in-btn
+  - browser.wait:
+      testid: center-auth-shell
+      timeout_ms: 15000
+  - browser.wait:
+      testid: center-auth-provider-auth-local
+      timeout_ms: 10000
+  - browser.click:
+      testid: center-auth-provider-auth-local
+  - browser.wait:
+      testid: center-auth-field-token
+      timeout_ms: 10000
+  - browser.type:
+      testid: center-auth-field-token
+      text: ${env:AI4J_HUB_LOCAL_TOKEN}
+  - browser.click:
+      testid: center-auth-submit
+  - browser.wait:
+      testid: center-auth-principal
+      timeout_ms: 15000
+  - browser.read:
+      testid: center-auth-principal
+    expect:
+      - path: $.text
+        contains: "Hub E2E Owner"
+      - path: $.text
+        contains: "tenant-hub-ha-e2e"
+  - browser.read:
+      testid: center-sse-badge
+    retry:
+      timeout_ms: 15000
+      interval_ms: 250
+      until:
+        - path: $.text
+          contains: "SSE Live Connected"
+
+  # Proof of replica isolation: hub-a has 0 SSE subscribers, hub-b holds the live Chromium SSE stream
+  - http.request:
+      method: GET
+      url: ${base}/actuator/prometheus
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body
+        contains: "ai4j_harness_hub_sse_subscribers 0.0"
+
+  - http.request:
+      method: GET
+      url: ${replica_base}/actuator/prometheus
+    retry:
+      timeout_ms: 10000
+      interval_ms: 250
+      until:
+        - path: $.status
+          equals: 200
+        - path: $.body
+          contains: "ai4j_harness_hub_sse_subscribers 1.0"
+
+  # ============================================================================
+  # Layer 3: Write ONLY to hub-a (${base}), Observe Zero-Reload Live SSE DOM
+  #          Push on hub-b (${replica_base}) Across Ledger, Dispatch & PeerInbox
+  # ============================================================================
+  # 3A. Work + Task + Transition + Execution written ONLY to hub-a -> live DOM push on hub-b
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/works
+      headers:
+        Authorization: "Bearer ${api_token_a}"
+        X-Ai4j-Tenant-Id: ${tenant_id}
+        Idempotency-Key: "idem-ha-work-1"
+      json:
+        workId: "work-ha-cross-1"
+        scopeKey: "repo/ai4j-ha"
+        title: "Hub HA Redis SSE Milestone"
+        goal: "Verify dual-replica stateless Hub + Redis Pub/Sub cross-replica SSE fan-out"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.work.workId
+        equals: "work-ha-cross-1"
+
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/tasks
+      headers:
+        Authorization: "Bearer ${api_token_a}"
+        X-Ai4j-Tenant-Id: ${tenant_id}
+        Idempotency-Key: "idem-ha-task-1"
+      json:
+        taskId: "task-ha-cross-1"
+        workId: "work-ha-cross-1"
+        scopeKey: "repo/ai4j-ha"
+        title: "Cross-Replica Redis SSE Task"
+        priority: 10
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.task.taskId
+        equals: "task-ha-cross-1"
+
+  # Zero-reload live DOM assertion on hub-b Chromium
+  - browser.wait:
+      testid: center-work-work-ha-cross-1
+      timeout_ms: 15000
+  - browser.wait:
+      testid: center-task-task-ha-cross-1
+      timeout_ms: 15000
+  - browser.read:
+      testid: center-task-task-ha-cross-1
+    expect:
+      - path: $.text
+        contains: "Cross-Replica Redis SSE Task"
+
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/tasks/task-ha-cross-1/transition
+      headers:
+        Authorization: "Bearer ${api_token_a}"
+        X-Ai4j-Tenant-Id: ${tenant_id}
+        Idempotency-Key: "idem-ha-trans-1"
+      json:
+        targetStatus: "ACTIVE"
+        reason: "Activate on hub-a for cross-replica SSE verification"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.task.status
+        equals: "ACTIVE"
+
+  - browser.click:
+      testid: center-task-task-ha-cross-1
+  - browser.read:
+      testid: center-selected-task-status
+    retry:
+      timeout_ms: 15000
+      interval_ms: 250
+      until:
+        - path: $.text
+          equals: "ACTIVE"
+
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/executions
+      headers:
+        Authorization: "Bearer ${api_token_a}"
+        X-Ai4j-Tenant-Id: ${tenant_id}
+        Idempotency-Key: "idem-ha-exec-1"
+      json:
+        executionId: "exec-ha-cross-1"
+        taskId: "task-ha-cross-1"
+        scopeKey: "repo/ai4j-ha"
+        inputSummary: "Cross-replica execution seeded on hub-a"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.execution.executionId
+        equals: "exec-ha-cross-1"
+
+  # Steer input only renders when execution.created reaches hub-b Chromium via Redis SSE
+  - browser.wait:
+      testid: center-steer-input
+      timeout_ms: 15000
+
+  # Inject Steer ONLY on hub-a -> verify hub-b REST immediately reflects committed PG state
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/executions/exec-ha-cross-1/steer
+      headers:
+        Authorization: "Bearer ${api_token_a}"
+        X-Ai4j-Tenant-Id: ${tenant_id}
+        Idempotency-Key: "idem-ha-steer-1"
+      json:
+        expectedTaskId: "task-ha-cross-1"
+        expectedVersion: 1
+        instructions: "Cross-replica safe-point steer injected via hub-a"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.steer.executionId
+        equals: "exec-ha-cross-1"
+      - path: $.body.steer.status
+        equals: "PENDING"
+
+  - http.request:
+      method: GET
+      url: ${replica_base}/api/harness/tasks?scope=repo/ai4j-ha
+      headers:
+        Authorization: "Bearer ${api_token_b}"
+        X-Ai4j-Tenant-Id: ${tenant_id}
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.items[0].taskId
+        equals: "task-ha-cross-1"
+      - path: $.body.items[0].status
+        equals: "ACTIVE"
+
+  - http.request:
+      method: GET
+      url: ${replica_base}/api/harness/executions?scope=repo/ai4j-ha
+      headers:
+        Authorization: "Bearer ${api_token_b}"
+        X-Ai4j-Tenant-Id: ${tenant_id}
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.items[0].executionId
+        equals: "exec-ha-cross-1"
+      - path: $.body.items[0].taskId
+        equals: "task-ha-cross-1"
+
+  # 3B. Install Agent identity package ONLY on hub-a -> zero-reload SSE push to hub-b Dispatch tab
+  - browser.click:
+      testid: center-subtab-dispatch
+  - browser.wait:
+      testid: center-dispatch-tab
+      timeout_ms: 10000
+
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/packages/agents/install
+      headers:
+        Authorization: "Bearer ${api_token_a}"
+        X-Ai4j-Tenant-Id: ${tenant_id}
+        Idempotency-Key: "idem-ha-pkg-worker"
+      json:
+        schema: "agent-package/v1"
+        name: "ha-worker-agent"
+        displayName: "HA Cross-Replica Worker Agent"
+        role: "implementer"
+        model: "gpt-4.1"
+        reviewEligible: false
+        requiredTags: ["java", "ha"]
+        capabilities: ["java", "redis-sse"]
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.package.name
+        equals: "ha-worker-agent"
+
+  - browser.wait:
+      testid: dispatch-package-agent-ha-worker-agent
+      timeout_ms: 15000
+  - browser.read:
+      testid: dispatch-agent-list
+    expect:
+      - path: $.text
+        contains: "ha-worker-agent"
+      - path: $.text
+        contains: "gpt-4.1"
+
+  # 3C. Send PeerInbox message ONLY on hub-a -> zero-reload Redis SSE push to hub-b PeerInbox tab
+  - browser.click:
+      testid: center-subtab-peers
+  - browser.wait:
+      testid: center-peers-tab
+      timeout_ms: 10000
+
+  - http.request:
+      method: POST
+      url: ${base}/api/harness/peers/messages
+      headers:
+        Authorization: "Bearer ${api_token_a}"
+        X-Ai4j-Tenant-Id: ${tenant_id}
+        Idempotency-Key: "idem-ha-peer-msg-1"
+      json:
+        recipientActorId: "hub-e2e-owner"
+        topic: "ha-cross-replica-sse"
+        correlationId: "corr-ha-sse-1"
+        body: "Cross-replica Redis Pub/Sub peer alert from hub-a to hub-b"
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.messageId
+        exists: true
+      - path: $.body.status
+        equals: "UNREAD"
+    save:
+      ha_peer_message_id: $.body.messageId
+
+  - browser.wait:
+      testid: peers-sse-sync-badge
+      timeout_ms: 15000
+  - browser.read:
+      testid: peers-message-list
+    retry:
+      timeout_ms: 15000
+      interval_ms: 250
+      until:
+        - path: $.text
+          contains: "Cross-replica Redis Pub/Sub peer alert from hub-a to hub-b"
+        - path: $.text
+          contains: "ha-cross-replica-sse"
+        - path: $.text
+          contains: "corr-ha-sse-1"
+
+  - http.request:
+      method: GET
+      url: ${replica_base}/api/harness/peers/inbox?recipient=hub-e2e-owner&correlationId=corr-ha-sse-1
+      headers:
+        Authorization: "Bearer ${api_token_b}"
+        X-Ai4j-Tenant-Id: ${tenant_id}
+    expect:
+      - path: $.status
+        equals: 200
+      - path: $.body.items[0].correlationId
+        equals: "corr-ha-sse-1"
+      - path: $.body.items[0].topic
+        equals: "ha-cross-replica-sse"
+
+  # ============================================================================
+  # Layer 4: Direct PostgreSQL FORCE RLS Verification via da db.query
+  # ============================================================================
+  # 4A. Fail-closed FORCE RLS unbound table-owner role sees 0 rows across entities, events & peer_inbox
+  - db.query:
+      url: ${env:AI4J_DA_PG_UNBOUND_URL}
+      sql: SELECT (SELECT COUNT(*) FROM ai4j_harness_entities) + (SELECT COUNT(*) FROM ai4j_harness_events) + (SELECT COUNT(*) FROM ai4j_harness_peer_inbox) AS unbound_visible_rows
+    expect:
+      - path: $.row_count
+        equals: 1
+      - path: $.rows[0].unbound_visible_rows
+        equals: 0
+
+  - db.query:
+      url: ${env:AI4J_DA_PG_DB_URL}
+      sql: SELECT COUNT(*) AS forced_ha_tables FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = current_schema() AND c.relname IN ('ai4j_harness_entities','ai4j_harness_events','ai4j_harness_peer_inbox') AND c.relrowsecurity = true AND c.relforcerowsecurity = true
+    expect:
+      - path: $.row_count
+        equals: 1
+      - path: $.rows[0].forced_ha_tables
+        equals: 3
+
+  # 4B. Verify persisted Work, Task, Execution, Steer, and AGENT_BLUEPRINT in ai4j_harness_entities
+  - db.query:
+      url: ${env:AI4J_DA_PG_DB_URL}
+      sql: SELECT entity_type, entity_id, status FROM ai4j_harness_entities WHERE tenant_id = '${tenant_id}' AND ((entity_type = 'WORK' AND entity_id = 'work-ha-cross-1') OR (entity_type = 'TASK' AND entity_id = 'task-ha-cross-1') OR (entity_type = 'EXECUTION' AND entity_id = 'exec-ha-cross-1') OR (entity_type = 'AGENT_BLUEPRINT' AND entity_id = 'ha-worker-agent@v1')) ORDER BY entity_type
+    expect:
+      - path: $.row_count
+        equals: 4
+      - path: $.rows[0].entity_type
+        equals: "AGENT_BLUEPRINT"
+      - path: $.rows[0].status
+        equals: "ACTIVE"
+      - path: $.rows[1].entity_type
+        equals: "EXECUTION"
+      - path: $.rows[2].entity_type
+        equals: "TASK"
+      - path: $.rows[2].status
+        equals: "ACTIVE"
+      - path: $.rows[3].entity_type
+        equals: "WORK"
+      - path: $.rows[3].status
+        equals: "OPEN"
+
+  - db.query:
+      url: ${env:AI4J_DA_PG_DB_URL}
+      sql: SELECT execution_id, status FROM ai4j_harness_entities WHERE tenant_id = '${tenant_id}' AND entity_type = 'STEER' AND execution_id = 'exec-ha-cross-1'
+    expect:
+      - path: $.row_count
+        equals: 1
+      - path: $.rows[0].status
+        equals: "PENDING"
+
+  # 4C. Verify persisted cross-replica peer message in ai4j_harness_peer_inbox
+  - db.query:
+      url: ${env:AI4J_DA_PG_DB_URL}
+      sql: SELECT message_id, recipient_actor_id, topic, correlation_id, status FROM ai4j_harness_peer_inbox WHERE tenant_id = '${tenant_id}' AND message_id = '${ha_peer_message_id}' AND correlation_id = 'corr-ha-sse-1'
+    expect:
+      - path: $.row_count
+        equals: 1
+      - path: $.rows[0].recipient_actor_id
+        equals: "hub-e2e-owner"
+      - path: $.rows[0].topic
+        equals: "ha-cross-replica-sse"
+      - path: $.rows[0].status
+        equals: "UNREAD"
+
+  # 4D. Verify durable event stream in ai4j_harness_events
+  - db.query:
+      url: ${env:AI4J_DA_PG_DB_URL}
+      sql: SELECT COUNT(DISTINCT event_type) AS ha_event_types FROM ai4j_harness_events WHERE tenant_id = '${tenant_id}' AND event_type IN ('work.created', 'task.created', 'task.transitioned', 'execution.created', 'steer.injected', 'package.installed')
+    expect:
+      - path: $.row_count
+        equals: 1
+      - path: $.rows[0].ha_event_types
+        equals: 6

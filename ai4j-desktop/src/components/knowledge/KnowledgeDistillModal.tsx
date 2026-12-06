@@ -2,15 +2,16 @@ import {
   AlertTriangle,
   BookOpen,
   CheckCircle2,
-  Loader2,
   ShieldAlert,
-  Sparkles,
 } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { KnowledgeV2ApiClient } from "@/api/knowledgeV2Client"
 import { KnowledgeDistillFooter } from "@/components/knowledge/KnowledgeDistillFooter"
-import { Button } from "@/components/ui/button"
+import {
+  KnowledgeDistillTargetBar,
+  type DistillScopeOption,
+} from "@/components/knowledge/KnowledgeDistillTargetBar"
 import {
   Dialog,
   DialogContent,
@@ -38,8 +39,6 @@ import type {
   DistillCommitResponse,
   DistillPreviewResponse,
 } from "@/types/knowledgeV2"
-
-type DistillScopeOption = "all" | "3" | "5" | "10"
 
 export function shouldShowDistillEmptyHint(writableDatasetCount: number, candidateCount: number): boolean {
   return writableDatasetCount > 0 && candidateCount === 0
@@ -103,6 +102,7 @@ export function KnowledgeDistillBody({
     ),
   )
   const [commitBanner, setCommitBanner] = useState<string | null>(null)
+  const [committedDone, setCommittedDone] = useState(false)
   const [mergeToWiki, setMergeToWiki] = useState(false)
 
   useEffect(() => {
@@ -113,6 +113,14 @@ export function KnowledgeDistillBody({
     }
   }, [targetDatasetId, writableDatasets])
 
+  const checkedCandidates = useMemo(
+    () => candidates.filter((c) => c.selected === true),
+    [candidates],
+  )
+  const invalidSelectedCount = useMemo(
+    () => checkedCandidates.filter((c) => !c.question.trim() || !c.canonicalAnswer.trim()).length,
+    [checkedCandidates],
+  )
   const selectedCandidates = useMemo(
     () => filterSelectedDistillCandidates(candidates),
     [candidates],
@@ -131,22 +139,20 @@ export function KnowledgeDistillBody({
   }
 
   const handleExtract = async () => {
-    if (!targetDatasetId || extracting) return
+    if (!targetDatasetId || !hasTurns || extracting) return
     setExtracting(true)
     setErrorMsg(null)
     setCommitBanner(null)
+    setCommittedDone(false)
     try {
       const resp = await kbV2Client.previewDistill({
         sessionId: sessionId || undefined,
         datasetId: targetDatasetId,
         lastNTurns: scope === "all" ? undefined : Number(scope),
         maxCandidates: 5,
-        turns: distillTurns.length > 0 ? distillTurns : undefined,
+        turns: distillTurns,
       })
-      setPreviewMeta({
-        analyzedTurnCount: resp.analyzedTurnCount,
-        datasetName: resp.datasetName,
-      })
+      setPreviewMeta({ analyzedTurnCount: resp.analyzedTurnCount, datasetName: resp.datasetName })
       const prepared = prepareDistillCandidatesForApproval(resp.candidates || [])
       setCandidates(prepared)
       setEntitiesDrafts(buildDistillEntitiesDraftMap(prepared))
@@ -158,10 +164,15 @@ export function KnowledgeDistillBody({
   }
 
   const handleCommit = async () => {
+    if (!targetDatasetId || committing || checkedCandidates.length === 0) return
+    if (invalidSelectedCount > 0) {
+      setErrorMsg(t("knowledgeV2.distill.validationMissingFields", { count: invalidSelectedCount }))
+      return
+    }
     const resolvedSelected = filterSelectedDistillCandidates(
       applyDistillEntitiesDrafts(candidates, entitiesDrafts),
     )
-    if (!targetDatasetId || resolvedSelected.length === 0 || committing) return
+    if (resolvedSelected.length === 0) return
     setCommitting(true)
     setErrorMsg(null)
     try {
@@ -179,8 +190,8 @@ export function KnowledgeDistillBody({
           skipped: Math.max(0, candidates.length - resolvedSelected.length + (res.skippedCount || 0)),
         }),
       )
+      setCommittedDone(true)
       await onCommitted(res, activeDatasetName)
-      onClose()
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err))
     } finally {
@@ -188,89 +199,31 @@ export function KnowledgeDistillBody({
     }
   }
 
-  const hasTurns = distillTurns.length > 0 || Boolean(sessionId)
+  const hasTurns = distillTurns.length > 0
 
   return (
     <div className="mt-3 space-y-3" data-testid="kb-distill-body">
       {/* Target Dataset & Scope Bar */}
-      {writableDatasets.length === 0 ? (
-        <div
-          role="alert"
-          className="rounded-xl border border-[var(--ai4j-warning)] bg-[var(--ai4j-surface-1)] p-3 text-[12px] text-[var(--ai4j-warning)]"
-        >
-          {t("knowledgeV2.distill.noWritableDataset")}
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 gap-2.5 rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-3 sm:grid-cols-12">
-          <div className="sm:col-span-5">
-            <label className="mb-1 block text-[11px] font-medium text-[var(--ai4j-text-muted)]">
-              {t("knowledgeV2.distill.targetDatasetLabel")}
-            </label>
-            <select
-              data-testid="distill-dataset-select"
-              disabled={extracting || committing}
-              value={targetDatasetId}
-              onChange={(e) => {
-                setTargetDatasetId(e.target.value)
-                setCandidates([])
-                setEntitiesDrafts({})
-                setPreviewMeta(null)
-                setCommitBanner(null)
-                setErrorMsg(null)
-              }}
-              className="h-8 w-full rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2 text-[12px] text-[var(--ai4j-text-primary)]"
-            >
-              {writableDatasets.map((ds) => (
-                <option key={ds.id} value={ds.id}>
-                  {ds.name} ({ds.scope})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="sm:col-span-4">
-            <label className="mb-1 block text-[11px] font-medium text-[var(--ai4j-text-muted)]">
-              {t("knowledgeV2.distill.scopeLabel")}
-            </label>
-            <select
-              data-testid="distill-scope-select"
-              disabled={extracting || committing}
-              value={scope}
-              onChange={(e) => setScope(e.target.value as DistillScopeOption)}
-              className="h-8 w-full rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2 text-[12px] text-[var(--ai4j-text-primary)]"
-            >
-              <option value="all">{t("knowledgeV2.distill.scopeFull")}</option>
-              <option value="3">{t("knowledgeV2.distill.scopeLastN", { count: 3 })}</option>
-              <option value="5">{t("knowledgeV2.distill.scopeLastN", { count: 5 })}</option>
-              <option value="10">{t("knowledgeV2.distill.scopeLastN", { count: 10 })}</option>
-            </select>
-          </div>
-
-          <div className="flex items-end sm:col-span-3">
-            <Button
-              variant="secondary"
-              size="sm"
-              className="w-full"
-              data-testid="distill-extract-btn"
-              disabled={!targetDatasetId || !hasTurns || extracting || committing}
-              onClick={() => void handleExtract()}
-            >
-              {extracting ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Sparkles className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />
-              )}
-              <span>
-                {extracting
-                  ? t("knowledgeV2.distill.extracting")
-                  : candidates.length > 0
-                    ? t("knowledgeV2.distill.reExtractBtn")
-                    : t("knowledgeV2.distill.extractBtn")}
-              </span>
-            </Button>
-          </div>
-        </div>
-      )}
+      <KnowledgeDistillTargetBar
+        writableDatasets={writableDatasets}
+        targetDatasetId={targetDatasetId}
+        scope={scope}
+        hasTurns={hasTurns}
+        extracting={extracting}
+        committing={committing}
+        candidateCount={candidates.length}
+        onChangeTargetDataset={(nextId) => {
+          setTargetDatasetId(nextId)
+          setCandidates([])
+          setEntitiesDrafts({})
+          setPreviewMeta(null)
+          setCommitBanner(null)
+          setCommittedDone(false)
+          setErrorMsg(null)
+        }}
+        onChangeScope={setScope}
+        onExtract={() => void handleExtract()}
+      />
 
       {!hasTurns && (
         <div className="rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-2 text-[11.5px] text-[var(--ai4j-text-muted)]">
@@ -289,8 +242,21 @@ export function KnowledgeDistillBody({
       )}
 
       {commitBanner && (
-        <div className="rounded-xl border border-[var(--ai4j-success)] bg-[var(--ai4j-surface-1)] px-3 py-2 text-[12px] text-[var(--ai4j-success)]">
+        <div
+          data-testid="distill-commit-banner"
+          className="rounded-xl border border-[var(--ai4j-success)] bg-[var(--ai4j-surface-1)] px-3 py-2 text-[12px] text-[var(--ai4j-success)]"
+        >
           {commitBanner}
+        </div>
+      )}
+
+      {invalidSelectedCount > 0 && !committedDone && (
+        <div
+          role="alert"
+          data-testid="distill-validation-warning"
+          className="rounded-xl border border-[var(--ai4j-warning)] bg-[var(--ai4j-surface-1)] px-3 py-2 text-[11.5px] text-[var(--ai4j-warning)]"
+        >
+          {t("knowledgeV2.distill.validationMissingFields", { count: invalidSelectedCount })}
         </div>
       )}
 
@@ -505,6 +471,8 @@ export function KnowledgeDistillBody({
       <KnowledgeDistillFooter
         candidateCount={candidates.length}
         selectedCount={selectedCandidates.length}
+        invalidSelectedCount={invalidSelectedCount}
+        committedDone={committedDone}
         targetDatasetId={targetDatasetId}
         committing={committing}
         extracting={extracting}
@@ -544,7 +512,7 @@ export function KnowledgeDistillModal({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl">
+      <DialogContent className="max-w-2xl max-h-[88vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <BookOpen className="h-4 w-4 text-[var(--ai4j-accent)]" />

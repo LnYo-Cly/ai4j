@@ -302,7 +302,7 @@ export function UpdateAvailableModal() {
               type="button"
               disabled={installing}
               onClick={() => void installAndRestart()}
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--ai4j-accent)] px-3.5 text-[12.5px] font-medium text-[var(--ai4j-accent-contrast)] shadow-xs transition-opacity hover:opacity-90 disabled:opacity-60 cursor-pointer"
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--ai4j-accent)] px-3.5 text-[12.5px] font-medium text-[var(--ai4j-accent-fg)] shadow-xs transition-opacity hover:opacity-90 disabled:opacity-60 cursor-pointer"
             >
               {installing ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />

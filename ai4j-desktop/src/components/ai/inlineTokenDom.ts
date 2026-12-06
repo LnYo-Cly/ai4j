@@ -1,3 +1,4 @@
+import i18n from "@/i18n"
 import { matchHashKnowledgeTrigger } from "@/lib/knowledgeUtils"
 
 export type InlineTokenKind = "skill" | "mcp" | "file" | "quote" | "knowledge"
@@ -68,7 +69,7 @@ function createCloseSvg(): SVGSVGElement {
   return svg
 }
 
-export function buildInlineTokenElement(token: InlineTokenData, removeLabel = "Remove"): HTMLSpanElement {
+export function buildInlineTokenElement(token: InlineTokenData, removeLabel?: string): HTMLSpanElement {
   const span = document.createElement("span")
   span.contentEditable = "false"
   span.dataset.inlineToken = "1"
@@ -133,11 +134,12 @@ export function buildInlineTokenElement(token: InlineTokenData, removeLabel = "R
     span.appendChild(textEl)
   }
 
+  const effectiveRemoveLabel = removeLabel ?? i18n.t("common.remove")
   const removeBtn = document.createElement("button")
   removeBtn.type = "button"
   removeBtn.dataset.tokenRemove = token.id
-  removeBtn.setAttribute("aria-label", removeLabel)
-  removeBtn.title = removeLabel
+  removeBtn.setAttribute("aria-label", effectiveRemoveLabel)
+  removeBtn.title = effectiveRemoveLabel
   removeBtn.className =
     "ml-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded text-[var(--ai4j-text-dim)] opacity-60 transition-all hover:bg-[var(--ai4j-alpha-medium)] hover:text-[var(--ai4j-text-primary)] hover:opacity-100 cursor-pointer"
   removeBtn.appendChild(createCloseSvg())

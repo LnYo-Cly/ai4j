@@ -83,7 +83,7 @@ export function UnifiedDiffView({
   }
 
   return (
-    <div className="overflow-hidden rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] shadow-[var(--ai4j-shadow-xs)]">
+    <div className="overflow-hidden rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] shadow-[var(--ai4j-shadow-sm)]">
       {/* File + Diff Mode + Wrap + Copy Utility Bar */}
       <div className="flex items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-1.5 text-[11.5px] text-[var(--ai4j-text-muted)]">
         <div className="flex min-w-0 items-center gap-1.5">

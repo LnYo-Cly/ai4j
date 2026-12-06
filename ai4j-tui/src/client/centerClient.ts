@@ -91,6 +91,10 @@ export class TuiCenterClient {
     return this.tenantId
   }
 
+  get fetchImpl(): typeof fetch {
+    return this.fetchFn
+  }
+
   setSession(accessToken: string, tenantId?: string) {
     this.accessToken = accessToken.trim()
     if (tenantId) this.tenantId = tenantId.trim()

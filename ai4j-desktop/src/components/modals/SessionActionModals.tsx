@@ -124,7 +124,7 @@ export function SessionActionModals({
                         className={cn(
                           "mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border",
                           selected
-                            ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent)] text-[var(--ai4j-accent-contrast)]"
+                            ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent)] text-[var(--ai4j-accent-fg)]"
                             : "border-[var(--ai4j-border-strong)]",
                         )}
                       >

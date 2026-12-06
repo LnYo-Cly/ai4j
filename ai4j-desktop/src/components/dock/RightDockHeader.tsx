@@ -1,4 +1,5 @@
 import {
+  BookOpen,
   Check,
   ChevronLeft,
   FileCode2,
@@ -48,6 +49,8 @@ export interface RightDockHeaderProps {
   jobsRunningCount: number
   totalAgents: number
   sideQuestionTurnsCount: number
+  hasKnowledgeCitation?: boolean
+  knowledgeCitationCount?: number
   pluginTabs: KeyedSlotEntry[]
   onSelectTab: (tab: RightDockTab) => void
   onCloseFileTab?: (path: string) => void
@@ -68,6 +71,8 @@ export function RightDockHeader({
   jobsRunningCount,
   totalAgents,
   sideQuestionTurnsCount,
+  hasKnowledgeCitation = false,
+  knowledgeCitationCount = 0,
   pluginTabs,
   onSelectTab,
   onCloseFileTab,
@@ -92,17 +97,22 @@ export function RightDockHeader({
     agents: { label: t("dock.agents"), icon: <Users className="h-3.5 w-3.5 text-violet-500" /> },
     knowledge: {
       label: t("knowledge.chat.citationDockTitle"),
-      icon: <FileText className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />,
+      icon: <BookOpen className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />,
     },
   }
 
-  const moreMenuBadgeCount = deliverablesCount + jobsRunningCount + totalAgents
+  const moreMenuBadgeCount =
+    deliverablesCount +
+    jobsRunningCount +
+    totalAgents +
+    (hasKnowledgeCitation ? knowledgeCitationCount : 0)
   const moreMenuActive =
     activeTab === "deliverables" ||
     activeTab === "jobs" ||
     activeTab === "agents" ||
     Boolean(activePluginTab) ||
-    (compactHeaderActions && (activeTab === "preview" || activeTab === "side-question"))
+    (compactHeaderActions &&
+      (activeTab === "preview" || activeTab === "side-question" || activeTab === "knowledge"))
 
   return (
     <div
@@ -244,6 +254,28 @@ export function RightDockHeader({
           </Tip>
         )}
 
+        {!compactHeaderActions && hasKnowledgeCitation && (
+          <Tip content={t("knowledge.chat.citationDockTitle")}>
+            <button
+              type="button"
+              data-testid="right-dock-knowledge-tab-btn"
+              aria-label={t("knowledge.chat.citationDockTitle")}
+              onClick={() => onSelectTab(activeTab === "knowledge" ? "overview" : "knowledge")}
+              className={cn(
+                "relative flex h-7 w-7 items-center justify-center rounded-lg transition-colors cursor-pointer",
+                activeTab === "knowledge"
+                  ? "bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent)]"
+                  : "text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]",
+              )}
+            >
+              <BookOpen className="h-3.5 w-3.5" />
+              {knowledgeCitationCount > 0 && (
+                <span className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-[var(--ai4j-accent)]" />
+              )}
+            </button>
+          </Tip>
+        )}
+
         {!compactHeaderActions && (
           <Tip content={t("dock.preview")}>
             <button
@@ -350,6 +382,23 @@ export function RightDockHeader({
                 </DropdownMenuItem>
                 <DropdownMenuSeparator />
               </>
+            )}
+            {hasKnowledgeCitation && (
+              <DropdownMenuItem
+                data-testid="right-dock-more-knowledge"
+                onSelect={() => onSelectTab("knowledge")}
+              >
+                <BookOpen className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />
+                <span className="flex-1 truncate">{t("knowledge.chat.citationDockTitle")}</span>
+                {knowledgeCitationCount > 0 && (
+                  <span className="font-mono text-[11px] text-[var(--ai4j-accent)]">
+                    {knowledgeCitationCount}
+                  </span>
+                )}
+                {activeTab === "knowledge" && (
+                  <Check className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />
+                )}
+              </DropdownMenuItem>
             )}
             <DropdownMenuItem onSelect={() => onSelectTab("deliverables")}>
               <FileText className="h-3.5 w-3.5 text-[var(--ai4j-text-dim)]" />

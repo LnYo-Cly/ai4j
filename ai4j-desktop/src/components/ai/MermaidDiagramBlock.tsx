@@ -248,7 +248,7 @@ export function MermaidDiagramBlock({ source, title, className }: MermaidDiagram
       <div
         data-mermaid-block="pele"
         className={cn(
-          "my-3 overflow-hidden rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] shadow-[var(--ai4j-shadow-xs)]",
+          "my-3 overflow-hidden rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] shadow-[var(--ai4j-shadow-sm)]",
           className,
         )}
       >
@@ -345,7 +345,7 @@ export function MermaidDiagramBlock({ source, title, className }: MermaidDiagram
         </div>
 
         {viewMode === "code" ? (
-          <div className="overflow-x-auto bg-[var(--ai4j-surface-code)] p-3.5 text-[12.5px] leading-relaxed">
+          <div className="overflow-x-auto bg-[var(--ai4j-surface-2)] p-3.5 text-[12.5px] leading-relaxed">
             <pre className="m-0 font-mono text-[var(--ai4j-text-primary)]">{trimmedSource}</pre>
           </div>
         ) : (
@@ -374,7 +374,7 @@ export function MermaidDiagramBlock({ source, title, className }: MermaidDiagram
                     <div className="mt-0.5 break-all font-mono text-[11px] opacity-85">{errorMsg}</div>
                   </div>
                 </div>
-                <pre className="max-h-56 overflow-auto rounded-lg bg-[var(--ai4j-surface-code)] p-3 font-mono text-[11.5px] leading-relaxed text-[var(--ai4j-text-secondary)]">
+                <pre className="max-h-56 overflow-auto rounded-lg bg-[var(--ai4j-surface-2)] p-3 font-mono text-[11.5px] leading-relaxed text-[var(--ai4j-text-secondary)]">
                   {trimmedSource}
                 </pre>
               </div>

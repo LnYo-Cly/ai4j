@@ -40,7 +40,7 @@ import { parseCenterSlashCommand } from "./client/centerCommands.js"
 import { executeCenterSlashCommand } from "./client/centerRuntimeController.js"
 import { resolveDecisionsClient, tryDispatchDecisionsSlashCommand, type DecisionsApiClient } from "./client/decisionsCommands.js"
 import type { TuiCenterProfile } from "./client/centerProfileStore.js"
-import { DEMO_MEMORIES_PAYLOAD, buildDemoTurnPair, completeDemoAssistantTurn, formatTurnsAsMarkdown, isNotFoundError, summarizeMemoryPayload, truncateTurnsAtCheckpoint } from "./utils/sessionHelpers.js"
+import { DEMO_MEMORIES_PAYLOAD, appendMissingCitationsToExport, buildDemoTurnPair, completeDemoAssistantTurn, formatTurnsAsMarkdown, isNotFoundError, summarizeMemoryPayload, truncateTurnsAtCheckpoint } from "./utils/sessionHelpers.js"
 import { JobsAndSettingsModal, type BackgroundJobRow } from "./components/JobsAndSettingsModal.js"
 import { KnowledgeModal } from "./components/KnowledgeModal.js"
 import { KnowledgeV2Modals } from "./components/KnowledgeMcpModal.js"
@@ -50,6 +50,7 @@ import { INITIAL_FILES, INITIAL_TODOS, INITIAL_TURNS, type ChatTurn, type Modifi
 import { createTuiA2uiController } from "./lib/a2uiState.js"
 import { appendTurnTextDelta, normalizeReplayedTurnsAndSurfaces } from "./lib/a2uiStore.js"
 import { createTuiKnowledgeController } from "./lib/kbState.js"
+import { buildKbSecondaryPaletteOptions } from "./lib/kbOpsCommands.js"
 import type { KnowledgeV2ApiClient } from "./lib/kbV2Client.js"
 import type { KnowledgeV3ApiClient } from "./lib/kbV3Client.js"
 import { createTuiAppearanceController } from "./theme/appearanceState.js"
@@ -1164,6 +1165,9 @@ export function App(props: AppProps = {}) {
     if (props.client?.exportSessionMarkdown) {
       try {
         exported = await props.client.exportSessionMarkdown(includeTools)
+        if (exported?.markdown) {
+          exported = { ...exported, markdown: appendMissingCitationsToExport(exported.markdown, turns()) }
+        }
       } catch (err) {
         if (!isNotFoundError(err)) {
           showToast(err instanceof Error ? err.message : String(err), "error")
@@ -1603,7 +1607,7 @@ export function App(props: AppProps = {}) {
       },
       {
         name: `Knowledge Base (${kbCtrl.mount().mountedDatasetIds.length} mounted)`,
-        description: "Browse Personal/Workspace/Remote datasets, toggle mounts, sync & inline search (/kb)",
+        description: "Browse Personal/Workspace/Remote datasets, toggle mounts, sync, reindex & search (/kb)",
         value: "knowledge",
       },
       {
@@ -1701,6 +1705,7 @@ export function App(props: AppProps = {}) {
         description: "Reset current session conversation and context window",
         value: "clear",
       },
+      ...buildKbSecondaryPaletteOptions(),
     ]
     for (const s of skills()) {
       const trimmed = s.name.trim()
@@ -1747,6 +1752,8 @@ export function App(props: AppProps = {}) {
       setModelModalOpen(true)
     } else if (action === "knowledge") {
       kbCtrl.openModal()
+    } else if (action.startsWith("kb:")) {
+      kbCtrl.handleKbCommand(action.slice(3))
     } else if (action === "plugins") {
       setPluginModalOpen(true)
     } else if (action === "harness") {
@@ -2047,6 +2054,7 @@ export function App(props: AppProps = {}) {
           runningJobsCount={runningJobsCount()}
           totalJobsCount={totalJobsCount()}
           webSearchSummary={webSearchSummary()}
+          kbMountedCount={kbCtrl.mount().mountedDatasetIds.length} kbTotalCount={kbCtrl.datasets().length} kbRetrievalMode={kbCtrl.mount().retrievalMode}
           customSlot={
             <DynamicExtensionSlot
               theme={theme()}

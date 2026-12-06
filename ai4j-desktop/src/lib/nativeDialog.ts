@@ -1,3 +1,5 @@
+import i18n from "@/i18n"
+
 interface TauriInvokeGlobal {
   __TAURI__?: {
     core?: {
@@ -35,11 +37,14 @@ export function canUseNativeFolderPicker(options: {
 export async function pickNativeFolder(options?: {
   defaultPath?: string
   title?: string
+  unsupportedMessage?: string
   win?: unknown
 }): Promise<string | null> {
   const invoke = getTauriInvoke(options?.win)
   if (!invoke) {
-    throw new Error("当前环境不支持系统原生文件夹选择器")
+    throw new Error(
+      options?.unsupportedMessage || i18n.t("knowledge.modals.nativePickerUnsupported"),
+    )
   }
   const args: Record<string, unknown> = {}
   const defaultPath = options?.defaultPath?.trim()
