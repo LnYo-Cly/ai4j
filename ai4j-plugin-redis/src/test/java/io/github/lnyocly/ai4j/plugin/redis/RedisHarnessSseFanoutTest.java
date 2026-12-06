@@ -6,17 +6,33 @@ import io.github.lnyocly.ai4j.harness.HarnessValidationException;
 import io.github.lnyocly.ai4j.harness.TenantContext;
 import org.junit.Assert;
 import org.junit.Test;
+import redis.clients.jedis.Jedis;
 import redis.clients.jedis.JedisPool;
 import redis.clients.jedis.JedisPoolConfig;
 
+import java.io.BufferedInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetAddress;
 import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.regex.Pattern;
 
@@ -245,6 +261,390 @@ public class RedisHarnessSseFanoutTest {
             handle.close();
             // Idempotent second close must not fail.
             handle.close();
+        }
+    }
+
+    @Test
+    public void jedisLivePsubscribePmessageAndCloseKeepsJedisPoolHealthy() throws Exception {
+        Set<Long> existingWorkerIds = snapshotPsubWorkerThreadIds();
+        try (FakeRespPubSubServer server = new FakeRespPubSubServer(false, null)) {
+            JedisPoolConfig poolConfig = new JedisPoolConfig();
+            poolConfig.setMaxTotal(1);
+            poolConfig.setMaxIdle(1);
+            JedisPool pool = new JedisPool(poolConfig, "127.0.0.1", server.getPort(), 2_000);
+            try (JedisClientAdapter jedisAdapter = new JedisClientAdapter(pool, true)) {
+                final CountDownLatch messageLatch = new CountDownLatch(1);
+                final AtomicReference<String> receivedChannel = new AtomicReference<String>();
+                final AtomicReference<String> receivedPayload = new AtomicReference<String>();
+
+                AutoCloseable handle = jedisAdapter.psubscribe(
+                        "ai4j:harness:sse:tenant:*:sse",
+                        (channel, payload) -> {
+                            receivedChannel.set(channel);
+                            receivedPayload.set(payload);
+                            messageLatch.countDown();
+                        });
+                Assert.assertTrue("Server must send PSUBSCRIBE ack",
+                        server.awaitPsubscribeAck(3L, TimeUnit.SECONDS));
+                Thread workerThread = findNewPsubWorkerThread(existingWorkerIds);
+                Assert.assertNotNull("Expected active ai4j-redis-psub worker thread", workerThread);
+
+                server.sendPMessage(
+                        "ai4j:harness:sse:tenant:*:sse",
+                        "ai4j:harness:sse:tenant:tenant-a:sse",
+                        "{\"replicaId\":\"hub_peer\",\"tenantId\":\"tenant-a\"}");
+
+                Assert.assertTrue("Subscriber must receive PMESSAGE payload",
+                        messageLatch.await(3L, TimeUnit.SECONDS));
+                Assert.assertEquals("ai4j:harness:sse:tenant:tenant-a:sse", receivedChannel.get());
+                Assert.assertEquals("{\"replicaId\":\"hub_peer\",\"tenantId\":\"tenant-a\"}", receivedPayload.get());
+
+                handle.close();
+                handle.close();
+
+                Assert.assertFalse("Worker thread must exit after graceful close", workerThread.isAlive());
+                Assert.assertEquals("Server must observe graceful PUNSUBSCRIBE", 1, server.getPunsubscribeCount());
+                Assert.assertEquals("No active connections may remain borrowed", 0, pool.getNumActive());
+                Assert.assertEquals("Healthy socket must be returned once to JedisPool", 1, pool.getNumIdle());
+
+                // Verify JedisPool health: borrowing and issuing PING reuses the exact pooled connection cleanly.
+                try (Jedis borrowed = pool.getResource()) {
+                    Assert.assertEquals("PONG", borrowed.ping());
+                }
+                Assert.assertTrue("JedisClientAdapter.ping() must succeed after close", jedisAdapter.ping());
+                Assert.assertEquals("Exact pooled connection must be reused without corruption or double-close",
+                        1, server.getAcceptedConnections());
+            }
+        }
+    }
+
+    @Test
+    public void jedisCloseRacingBeforePsubscribeAckTriggersOnPSubscribePunsubscribe() throws Exception {
+        Set<Long> existingWorkerIds = snapshotPsubWorkerThreadIds();
+        final CountDownLatch releasePsubscribeAck = new CountDownLatch(1);
+        try (FakeRespPubSubServer server = new FakeRespPubSubServer(false, releasePsubscribeAck)) {
+            JedisPoolConfig poolConfig = new JedisPoolConfig();
+            poolConfig.setMaxTotal(1);
+            poolConfig.setMaxIdle(1);
+            JedisPool pool = new JedisPool(poolConfig, "127.0.0.1", server.getPort(), 2_000);
+            try (JedisClientAdapter jedisAdapter = new JedisClientAdapter(pool, true)) {
+                AutoCloseable handle = jedisAdapter.psubscribe(
+                        "ai4j:harness:sse:tenant:*:sse",
+                        (channel, payload) -> {
+                        });
+                Assert.assertTrue("Server must receive PSUBSCRIBE before close race",
+                        server.awaitPsubscribe(3L, TimeUnit.SECONDS));
+                Thread workerThread = findNewPsubWorkerThread(existingWorkerIds);
+                Assert.assertNotNull("Expected active ai4j-redis-psub worker thread", workerThread);
+
+                // Release PSUBSCRIBE ack shortly after close() sets closed=true so onPSubscribe observes the race.
+                Thread releaser = new Thread(new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            Thread.sleep(40L);
+                        } catch (InterruptedException ignored) {
+                            Thread.currentThread().interrupt();
+                        }
+                        releasePsubscribeAck.countDown();
+                    }
+                }, "fake-resp-ack-releaser");
+                releaser.setDaemon(true);
+                releaser.start();
+
+                handle.close();
+
+                Assert.assertFalse("Worker thread must exit cleanly after startup-close race", workerThread.isAlive());
+                Assert.assertEquals("onPSubscribe must send PUNSUBSCRIBE when close() raced before ack",
+                        1, server.getPunsubscribeCount());
+                Assert.assertTrue("JedisPool must remain healthy for PING after startup-close race",
+                        jedisAdapter.ping());
+                Assert.assertEquals("Pooled socket must remain reusable without double-close",
+                        1, server.getAcceptedConnections());
+            }
+        }
+    }
+
+    @Test
+    public void jedisStalledSocketCloseUnwindsCleanlyWithoutLeakingWorkerThread() throws Exception {
+        Set<Long> existingWorkerIds = snapshotPsubWorkerThreadIds();
+        try (FakeRespPubSubServer stalledServer = new FakeRespPubSubServer(true, null)) {
+            JedisPoolConfig poolConfig = new JedisPoolConfig();
+            poolConfig.setMaxTotal(1);
+            poolConfig.setMaxIdle(1);
+            JedisPool pool = new JedisPool(poolConfig, "127.0.0.1", stalledServer.getPort(), 10_000);
+            try (JedisClientAdapter jedisAdapter = new JedisClientAdapter(pool, true)) {
+                AutoCloseable handle = jedisAdapter.psubscribe(
+                        "ai4j:harness:sse:tenant:*:sse",
+                        (channel, payload) -> {
+                        });
+                Assert.assertTrue("Stalled server must receive PSUBSCRIBE request",
+                        stalledServer.awaitPsubscribe(3L, TimeUnit.SECONDS));
+                Thread workerThread = findNewPsubWorkerThread(existingWorkerIds);
+                Assert.assertNotNull("Expected active ai4j-redis-psub worker thread", workerThread);
+
+                long startMs = System.currentTimeMillis();
+                handle.close();
+                long elapsedMs = System.currentTimeMillis() - startMs;
+
+                Assert.assertTrue("Stalled socket close() must unwind well within timeout, took " + elapsedMs + " ms",
+                        elapsedMs < 1_500L);
+                Assert.assertFalse("Worker thread must not leak after stalled socket close()", workerThread.isAlive());
+                Assert.assertEquals("Broken stalled connection must not remain active in pool",
+                        0, pool.getNumActive());
+                Assert.assertEquals("Broken stalled connection must be evicted, not returned idle to pool",
+                        0, pool.getNumIdle());
+            }
+        }
+    }
+
+    private static Set<Long> snapshotPsubWorkerThreadIds() {
+        Set<Long> ids = new HashSet<Long>();
+        for (Thread thread : Thread.getAllStackTraces().keySet()) {
+            if (thread.getName().startsWith("ai4j-redis-psub-") && thread.isAlive()) {
+                ids.add(Long.valueOf(thread.getId()));
+            }
+        }
+        return ids;
+    }
+
+    private static Thread findNewPsubWorkerThread(Set<Long> existingIds) {
+        for (Thread thread : Thread.getAllStackTraces().keySet()) {
+            if (thread.getName().startsWith("ai4j-redis-psub-")
+                    && thread.isAlive()
+                    && !existingIds.contains(Long.valueOf(thread.getId()))) {
+                return thread;
+            }
+        }
+        return null;
+    }
+
+    /** Minimal deterministic loopback RESP server for testing live &amp; stalled Jedis Pub/Sub lifecycles. */
+    private static final class FakeRespPubSubServer implements AutoCloseable {
+        private final ServerSocket serverSocket;
+        private final boolean stallAfterPsubscribe;
+        private final CountDownLatch releasePsubscribeAck;
+        private final AtomicBoolean stopped = new AtomicBoolean(false);
+        private final AtomicInteger acceptedConnections = new AtomicInteger(0);
+        private final AtomicInteger punsubscribeCount = new AtomicInteger(0);
+        private final CountDownLatch psubscribeReceived = new CountDownLatch(1);
+        private final CountDownLatch psubscribeAckSent = new CountDownLatch(1);
+        private final List<Socket> clientSockets = new CopyOnWriteArrayList<Socket>();
+        private final AtomicReference<OutputStream> activeSubscriberOut = new AtomicReference<OutputStream>();
+        private final Object writeLock = new Object();
+        private final Thread acceptThread;
+
+        FakeRespPubSubServer(boolean stallAfterPsubscribe, CountDownLatch releasePsubscribeAck) throws IOException {
+            this.stallAfterPsubscribe = stallAfterPsubscribe;
+            this.releasePsubscribeAck = releasePsubscribeAck;
+            this.serverSocket = new ServerSocket(0, 16, InetAddress.getLoopbackAddress());
+            this.acceptThread = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    acceptLoop();
+                }
+            }, "fake-resp-accept");
+            this.acceptThread.setDaemon(true);
+            this.acceptThread.start();
+        }
+
+        int getPort() {
+            return serverSocket.getLocalPort();
+        }
+
+        int getAcceptedConnections() {
+            return acceptedConnections.get();
+        }
+
+        int getPunsubscribeCount() {
+            return punsubscribeCount.get();
+        }
+
+        boolean awaitPsubscribe(long timeout, TimeUnit unit) throws InterruptedException {
+            return psubscribeReceived.await(timeout, unit);
+        }
+
+        boolean awaitPsubscribeAck(long timeout, TimeUnit unit) throws InterruptedException {
+            return psubscribeAckSent.await(timeout, unit);
+        }
+
+        void sendPMessage(String pattern, String channel, String payload) throws IOException {
+            OutputStream out = activeSubscriberOut.get();
+            Assert.assertNotNull("Active subscriber output stream must exist", out);
+            synchronized (writeLock) {
+                writeRespArray(out, "pmessage", pattern, channel, payload);
+                out.flush();
+            }
+        }
+
+        private void acceptLoop() {
+            while (!stopped.get()) {
+                try {
+                    final Socket socket = serverSocket.accept();
+                    acceptedConnections.incrementAndGet();
+                    clientSockets.add(socket);
+                    Thread handlerThread = new Thread(new Runnable() {
+                        @Override
+                        public void run() {
+                            handleClient(socket);
+                        }
+                    }, "fake-resp-client-" + acceptedConnections.get());
+                    handlerThread.setDaemon(true);
+                    handlerThread.start();
+                } catch (IOException ex) {
+                    if (stopped.get()) {
+                        break;
+                    }
+                }
+            }
+        }
+
+        private void handleClient(Socket socket) {
+            try (Socket managed = socket) {
+                BufferedInputStream in = new BufferedInputStream(managed.getInputStream());
+                OutputStream out = managed.getOutputStream();
+                String subscribedPattern = "*";
+                while (!stopped.get()) {
+                    List<String> command = readRespCommand(in);
+                    if (command == null || command.isEmpty()) {
+                        break;
+                    }
+                    String verb = command.get(0).toUpperCase(Locale.ROOT);
+                    if ("PING".equals(verb)) {
+                        synchronized (writeLock) {
+                            out.write("+PONG\r\n".getBytes(StandardCharsets.UTF_8));
+                            out.flush();
+                        }
+                    } else if ("PSUBSCRIBE".equals(verb)) {
+                        if (command.size() > 1) {
+                            subscribedPattern = command.get(1);
+                        }
+                        activeSubscriberOut.set(out);
+                        psubscribeReceived.countDown();
+                        if (stallAfterPsubscribe) {
+                            // Blackhole socket: keep connection open and never send any bytes until closed.
+                            while (!stopped.get() && in.read() != -1) {
+                                // Drain any client bytes without replying.
+                            }
+                            break;
+                        }
+                        if (releasePsubscribeAck != null) {
+                            try {
+                                releasePsubscribeAck.await(2L, TimeUnit.SECONDS);
+                            } catch (InterruptedException ex) {
+                                Thread.currentThread().interrupt();
+                                break;
+                            }
+                        }
+                        synchronized (writeLock) {
+                            writeRespSubscribeReply(out, "psubscribe", subscribedPattern, 1);
+                            out.flush();
+                        }
+                        psubscribeAckSent.countDown();
+                    } else if ("PUNSUBSCRIBE".equals(verb)) {
+                        punsubscribeCount.incrementAndGet();
+                        synchronized (writeLock) {
+                            writeRespSubscribeReply(out, "punsubscribe", subscribedPattern, 0);
+                            out.flush();
+                        }
+                    } else {
+                        synchronized (writeLock) {
+                            out.write("+OK\r\n".getBytes(StandardCharsets.UTF_8));
+                            out.flush();
+                        }
+                    }
+                }
+            } catch (IOException ignored) {
+                // Client disconnected or server closed.
+            }
+        }
+
+        private static List<String> readRespCommand(InputStream in) throws IOException {
+            String header = readLine(in);
+            if (header == null) {
+                return null;
+            }
+            if (!header.startsWith("*")) {
+                return Collections.singletonList(header.trim());
+            }
+            int count = Integer.parseInt(header.substring(1).trim());
+            List<String> args = new ArrayList<String>(count);
+            for (int i = 0; i < count; i++) {
+                String lenLine = readLine(in);
+                if (lenLine == null || !lenLine.startsWith("$")) {
+                    return null;
+                }
+                int len = Integer.parseInt(lenLine.substring(1).trim());
+                byte[] buf = new byte[len];
+                int offset = 0;
+                while (offset < len) {
+                    int read = in.read(buf, offset, len - offset);
+                    if (read < 0) {
+                        return null;
+                    }
+                    offset += read;
+                }
+                // Consume trailing CRLF
+                if (in.read() < 0 || in.read() < 0) {
+                    return null;
+                }
+                args.add(new String(buf, StandardCharsets.UTF_8));
+            }
+            return args;
+        }
+
+        private static String readLine(InputStream in) throws IOException {
+            ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+            int prev = -1;
+            int ch;
+            while ((ch = in.read()) != -1) {
+                if (ch == '\n' && prev == '\r') {
+                    byte[] raw = buffer.toByteArray();
+                    return new String(raw, 0, raw.length - 1, StandardCharsets.UTF_8);
+                }
+                buffer.write(ch);
+                prev = ch;
+            }
+            return buffer.size() == 0 ? null : new String(buffer.toByteArray(), StandardCharsets.UTF_8);
+        }
+
+        private static void writeRespSubscribeReply(OutputStream out, String type, String pattern, int count)
+                throws IOException {
+            out.write("*3\r\n".getBytes(StandardCharsets.UTF_8));
+            writeBulkString(out, type);
+            writeBulkString(out, pattern);
+            out.write((":" + count + "\r\n").getBytes(StandardCharsets.UTF_8));
+        }
+
+        private static void writeRespArray(OutputStream out, String... items) throws IOException {
+            out.write(("*" + items.length + "\r\n").getBytes(StandardCharsets.UTF_8));
+            for (String item : items) {
+                writeBulkString(out, item);
+            }
+        }
+
+        private static void writeBulkString(OutputStream out, String value) throws IOException {
+            byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
+            out.write(("$" + bytes.length + "\r\n").getBytes(StandardCharsets.UTF_8));
+            out.write(bytes);
+            out.write("\r\n".getBytes(StandardCharsets.UTF_8));
+        }
+
+        @Override
+        public void close() throws IOException {
+            stopped.set(true);
+            try {
+                serverSocket.close();
+            } catch (IOException ignored) {
+                // Ignore close error.
+            }
+            for (Socket socket : clientSockets) {
+                try {
+                    socket.close();
+                } catch (IOException ignored) {
+                    // Ignore close error.
+                }
+            }
         }
     }
 
