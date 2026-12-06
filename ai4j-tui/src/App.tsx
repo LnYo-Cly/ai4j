@@ -239,16 +239,10 @@ export function App(props: AppProps = {}) {
   const appearanceCtrl = createTuiAppearanceController({ client: props.client, showToast })
   const activeDecisionsClient = createMemo(() => resolveDecisionsClient(props.client, { override: props.decisionsClient, workspace: workspacePath }))
   const kbCtrl = createTuiKnowledgeController({
-    client: props.client,
-    v2Client: props.knowledgeV2Client,
-    v3Client: props.knowledgeV3Client,
-    workspacePath,
-    sessionId: currentSessionId,
-    turns,
-    onCopyClipboard: props.onCopyClipboard,
-    setTurns,
-    showToast,
-    setLastNotice,
+    client: props.client, v2Client: props.knowledgeV2Client, v3Client: props.knowledgeV3Client,
+    disableDemo: !props.client && !props.demoMode && Boolean(props.initialCenterOpen || props.initialCenterProfile || props.centerClient),
+    workspacePath, sessionId: currentSessionId, turns, onCopyClipboard: props.onCopyClipboard,
+    setTurns, showToast, setLastNotice,
   })
   const theme = appearanceCtrl.theme
   const syntaxStyle = createMemo(() => buildSyntaxStyle(theme(), renderer))
@@ -877,6 +871,7 @@ export function App(props: AppProps = {}) {
         }
         setBusy(false)
         setReconnectingLabel(null)
+        kbCtrl.clearPendingCitations()
         setTurns((prev) =>
           prev.map((t) => {
             if (t.id !== `a-${turnId}`) return t
@@ -901,6 +896,7 @@ export function App(props: AppProps = {}) {
         const msg = String(d.message ?? "Unknown backend error")
         setBusy(false)
         setReconnectingLabel(null)
+        kbCtrl.clearPendingCitations()
         setLastNotice(`Error: ${msg.slice(0, 44)}`)
         setTurns((prev) => {
           if (turnId && prev.some((t) => t.id === `a-${turnId}`)) {
@@ -2007,7 +2003,9 @@ export function App(props: AppProps = {}) {
                   mountedKnowledgeIds={kbCtrl.mount().mountedDatasetIds}
                   knowledgeProgress={kbCtrl.progress()}
                   onSelectKnowledgeDataset={(ds) => {
-                    void kbCtrl.mountDataset(ds)
+                    void kbCtrl.mountDataset(ds).catch((err) => {
+                      showToast(`Failed to mount KB "${ds.name}": ${err instanceof Error ? err.message : String(err)}`, "error", 4200)
+                    })
                   }}
                   onSearchFiles={props.client ? (q) => props.client!.searchFiles(q, 16) : undefined}
                   onPopupOpenChange={setComposerPopupOpen}
@@ -2399,6 +2397,7 @@ export function App(props: AppProps = {}) {
         onToggleMount={(id) => kbCtrl.toggleDatasetMount(id)}
         onToggleRetrievalMode={() => kbCtrl.toggleRetrievalMode()}
         onSyncDataset={(id) => kbCtrl.syncDataset(id)}
+        onReindexDataset={(id) => kbCtrl.reindexDataset(id)}
         onSearch={(q, ids) => kbCtrl.searchKnowledge(q, ids)}
         onInsertCitation={(text) => {
           insertIntoComposer?.(`${text} `)
