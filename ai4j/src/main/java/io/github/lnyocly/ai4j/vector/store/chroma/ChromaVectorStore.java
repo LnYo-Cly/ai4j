@@ -8,6 +8,7 @@ import io.github.lnyocly.ai4j.codec.JsonCodec;
 import io.github.lnyocly.ai4j.config.ChromaConfig;
 import io.github.lnyocly.ai4j.constant.Constants;
 import io.github.lnyocly.ai4j.network.UrlUtils;
+import io.github.lnyocly.ai4j.rag.RagMetadataKeys;
 import io.github.lnyocly.ai4j.service.Configuration;
 import io.github.lnyocly.ai4j.vector.store.FilterEvaluator;
 import io.github.lnyocly.ai4j.vector.store.FilterExpression;
@@ -28,11 +29,14 @@ import okhttp3.ResponseBody;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * {@link VectorStore} backed by a Chroma collection via the Chroma v2 REST API.
@@ -49,6 +53,18 @@ public class ChromaVectorStore implements VectorStore {
 
     private static final MediaType JSON_MEDIA_TYPE = MediaType.get(Constants.APPLICATION_JSON);
     private static final String DATASET_KEY = "dataset";
+    static final String ORIGINAL_ID_KEY = "_ai4j_original_id";
+    static final String JSON_META_PREFIX = "__ai4j_json__:";
+    private static final String ID_DELIMITER = "::";
+    private static final Set<String> SERIALIZED_ARRAY_KEYS = Collections.unmodifiableSet(new HashSet<String>(
+            Arrays.asList(
+                    RagMetadataKeys.ALLOWED_ROLES,
+                    RagMetadataKeys.ENTITY_KEYS,
+                    RagMetadataKeys.SECTION_PATH,
+                    RagMetadataKeys.BBOXES,
+                    RagMetadataKeys.MEDIA_REFS
+            )
+    ));
     private static final TypeReference<LinkedHashMap<String, Object>> MAP_TYPE =
             new TypeReference<LinkedHashMap<String, Object>>() {
             };
@@ -92,18 +108,20 @@ public class ChromaVectorStore implements VectorStore {
                 index++;
                 continue;
             }
-            ids.add(resolveId(record.getId(), index));
+            String rawId = resolveId(record.getId(), index);
+            ids.add(scopedId(dataset, rawId));
             embeddings.add(JsonCodec.valueToTree(record.getVector()));
             documents.add(record.getContent() == null ? "" : record.getContent());
             ObjectNode metadata = JsonCodec.createObjectNode();
             if (record.getMetadata() != null) {
                 for (Map.Entry<String, Object> entry : record.getMetadata().entrySet()) {
                     if (entry != null && entry.getKey() != null && entry.getValue() != null) {
-                        metadata.set(entry.getKey(), JsonCodec.valueToTree(entry.getValue()));
+                        putChromaMetadataValue(metadata, entry.getKey(), entry.getValue());
                     }
                 }
             }
             metadata.put(DATASET_KEY, dataset);
+            metadata.put(ORIGINAL_ID_KEY, rawId);
             metadatas.add(metadata);
             index++;
         }
@@ -129,8 +147,19 @@ public class ChromaVectorStore implements VectorStore {
 
         int topK = request.getTopK() == null || request.getTopK() <= 0 ? 10 : request.getTopK().intValue();
         boolean needPostFilter = FilterEvaluator.requiresPostFilter(request.getFilterExpression(), request.getFilter());
-        int fetchTopK = needPostFilter ? FilterEvaluator.oversampledTopK(topK) : topK;
         Map<String, Object> pushdownFilter = FilterEvaluator.mergePushdownFilters(request.getFilterExpression(), request.getFilter());
+        if (pushdownFilter != null && !pushdownFilter.isEmpty()) {
+            Map<String, Object> nativeFilter = new LinkedHashMap<String, Object>();
+            for (Map.Entry<String, Object> entry : pushdownFilter.entrySet()) {
+                if (SERIALIZED_ARRAY_KEYS.contains(entry.getKey())) {
+                    needPostFilter = true;
+                } else {
+                    nativeFilter.put(entry.getKey(), entry.getValue());
+                }
+            }
+            pushdownFilter = nativeFilter.isEmpty() ? null : nativeFilter;
+        }
+        int fetchTopK = needPostFilter ? FilterEvaluator.oversampledTopK(topK) : topK;
         FilterExpression combinedFilter = needPostFilter
                 ? FilterExpression.combine(request.getFilterExpression(), request.getFilter())
                 : null;
@@ -164,8 +193,13 @@ public class ChromaVectorStore implements VectorStore {
         List<VectorSearchResult> results = new ArrayList<VectorSearchResult>();
         for (int i = 0; i < hitIds.size(); i++) {
             Map<String, Object> metadata = toMetadataMap(hitMeta == null ? null : hitMeta.get(i));
+            String originalId = null;
             if (metadata != null) {
                 metadata.remove(DATASET_KEY);
+                Object rawOrig = metadata.remove(ORIGINAL_ID_KEY);
+                if (rawOrig != null) {
+                    originalId = trimToNull(String.valueOf(rawOrig));
+                }
             }
             if (needPostFilter && !FilterEvaluator.matches(metadata, combinedFilter)) {
                 continue;
@@ -174,8 +208,11 @@ public class ChromaVectorStore implements VectorStore {
             Float distance = distNode == null || distNode.isNull() ? null : Float.valueOf(distNode.floatValue());
             JsonNode idNode = hitIds.get(i);
             JsonNode docNode = hitDocs == null ? null : hitDocs.get(i);
+            String resolvedId = originalId != null
+                    ? originalId
+                    : stripScopedId(dataset, idNode == null || idNode.isNull() ? null : idNode.asText());
             results.add(VectorSearchResult.builder()
-                    .id(idNode == null || idNode.isNull() ? null : idNode.asText())
+                    .id(resolvedId)
                     .score(distance == null ? null : 1.0f - distance)
                     .content(docNode == null || docNode.isNull() ? null : docNode.asText())
                     .metadata(Boolean.FALSE.equals(request.getIncludeMetadata()) || metadata == null
@@ -206,7 +243,7 @@ public class ChromaVectorStore implements VectorStore {
 
         ObjectNode body = JsonCodec.createObjectNode();
         if (hasIds) {
-            body.set("ids", JsonCodec.valueToTree(request.getIds()));
+            body.set("ids", JsonCodec.valueToTree(scopedIds(dataset, request.getIds())));
         }
         body.set("where", where(dataset, pushdownFilter));
         executePost(collectionUrl("/delete"), body);
@@ -227,7 +264,7 @@ public class ChromaVectorStore implements VectorStore {
 
         ObjectNode body = JsonCodec.createObjectNode();
         if (hasIds) {
-            body.set("ids", JsonCodec.valueToTree(request.getIds()));
+            body.set("ids", JsonCodec.valueToTree(scopedIds(dataset, request.getIds())));
         }
         body.set("where", where(dataset, request.getFilter()));
         body.put("limit", 1);
@@ -358,11 +395,74 @@ public class ChromaVectorStore implements VectorStore {
         return inner != null && inner.isArray() ? inner : null;
     }
 
+    private void putChromaMetadataValue(ObjectNode metadata, String key, Object value) {
+        if (value instanceof String) {
+            metadata.put(key, (String) value);
+        } else if (value instanceof Boolean) {
+            metadata.put(key, ((Boolean) value).booleanValue());
+        } else if (value instanceof Integer) {
+            metadata.put(key, ((Integer) value).intValue());
+        } else if (value instanceof Long) {
+            metadata.put(key, ((Long) value).longValue());
+        } else if (value instanceof Float) {
+            metadata.put(key, ((Float) value).floatValue());
+        } else if (value instanceof Double) {
+            metadata.put(key, ((Double) value).doubleValue());
+        } else if (value instanceof Number) {
+            metadata.put(key, ((Number) value).doubleValue());
+        } else {
+            // Chroma v2 metadata accepts only scalar values; encode lists/maps safely as JSON strings.
+            metadata.put(key, JSON_META_PREFIX + JsonCodec.toJson(value));
+        }
+    }
+
     private Map<String, Object> toMetadataMap(JsonNode node) {
         if (node == null || !node.isObject()) {
             return null;
         }
-        return JsonCodec.mapper().convertValue(node, MAP_TYPE);
+        Map<String, Object> raw = JsonCodec.mapper().convertValue(node, MAP_TYPE);
+        if (raw == null || raw.isEmpty()) {
+            return raw;
+        }
+        for (Map.Entry<String, Object> entry : raw.entrySet()) {
+            Object val = entry.getValue();
+            if (val instanceof String) {
+                String text = (String) val;
+                if (text.startsWith(JSON_META_PREFIX)) {
+                    String json = text.substring(JSON_META_PREFIX.length());
+                    try {
+                        JsonNode parsed = JsonCodec.readTree(json);
+                        entry.setValue(JsonCodec.mapper().convertValue(parsed, Object.class));
+                    } catch (Exception ignored) {
+                        // Keep raw string if malformed.
+                    }
+                }
+            }
+        }
+        return raw;
+    }
+
+    static String scopedId(String dataset, String rawId) {
+        return dataset + ID_DELIMITER + rawId;
+    }
+
+    private List<String> scopedIds(String dataset, List<String> ids) {
+        List<String> scoped = new ArrayList<String>(ids.size());
+        for (String id : ids) {
+            String trimmed = trimToNull(id);
+            if (trimmed != null) {
+                scoped.add(scopedId(dataset, trimmed));
+            }
+        }
+        return scoped;
+    }
+
+    private String stripScopedId(String dataset, String chromaId) {
+        if (chromaId == null) {
+            return null;
+        }
+        String prefix = dataset + ID_DELIMITER;
+        return chromaId.startsWith(prefix) ? chromaId.substring(prefix.length()) : chromaId;
     }
 
     private List<Float> vectorValue(JsonNode values) {
