@@ -1,10 +1,11 @@
 /**
  * Pure deterministic keyboard state machine and sliding viewport windowing for
- * OpenTUI `HarnessCenterDualPane`.
+ * OpenTUI `HarnessCenterDualPane` (Ledger / Fleet / Dispatch / Peers).
  */
 
-export type CenterPaneSection = "tasks" | "agenda" | "works" | "fleet"
-export type CenterPromptMode = null | "steer" | "escalation" | "login_token"
+export type CenterPaneSection = "tasks" | "agenda" | "works" | "fleet" | "dispatch" | "peers"
+export type CenterViewMode = "ledger" | "fleet" | "dispatch" | "peers"
+export type CenterPromptMode = null | "steer" | "escalation" | "login_token" | "peer_reply"
 
 export interface CenterDualPaneState {
   fullscreen: boolean
@@ -28,9 +29,14 @@ export interface CenterDualPaneKeyEffect {
     | "approve"
     | "reject"
     | "login"
+    | "dispatch_review"
+    | "recover_dispatch"
+    | "recover_stale"
+    | "ack_peer"
     | "submit_steer"
     | "submit_escalation"
     | "submit_login_token"
+    | "submit_peer_reply"
 }
 
 export interface VisibleWindow<T> {
@@ -38,6 +44,11 @@ export interface VisibleWindow<T> {
   end: number
   total: number
   items: T[]
+}
+
+export function getCenterViewMode(section: CenterPaneSection): CenterViewMode {
+  if (section === "fleet" || section === "dispatch" || section === "peers") return section
+  return "ledger"
 }
 
 export function createCenterDualPaneState(): CenterDualPaneState {
@@ -84,23 +95,29 @@ export function computeVisibleWindow<T>(
   }
 }
 
-const SECTION_ORDER: CenterPaneSection[] = ["tasks", "agenda", "works", "fleet"]
+const SECTION_ORDER: CenterPaneSection[] = ["tasks", "agenda", "works", "fleet", "dispatch", "peers"]
 
 /**
  * Pure deterministic keyboard state machine for the OpenTUI Center Dual-Pane console:
  * - `f`: toggle fullscreen dual-pane vs split overlay
- * - `1`-`4` / `tab`: switch section (`tasks` / `agenda` / `works` / `fleet`)
+ * - `1`-`6` / `tab`: switch section (`tasks` / `agenda` / `works` / `fleet` / `dispatch` / `peers`)
+ * - `d` / `i`: direct jump to `dispatch` / `peers` views
  * - `j`/`k` / `up`/`down`: navigate list (with sliding viewport window)
  * - `n`/`p`: server-side cursor pagination next/previous page
  * - `y`: single-key approve (submission or pending fleet node)
  * - `x`: single-key reject / request changes
  * - `s`: trigger inline `steer` prompt for selected task/execution
  * - `a`: trigger inline `escalation` answer prompt
- * - `l`: trigger `/api/auth/methods`-driven login (Local / Device Code / OIDC / Token or user:pass)
+ * - `l`: trigger `/api/auth/methods`-driven login
+ * - `v`: trigger automatic independent `dispatch-review` on selected `IN_REVIEW` task
+ * - `R` (Shift+R) / `u`: trigger atomic `recover-dispatch` / stale dispatch recovery
+ * - `r`: refresh current view
+ * - `c` / `K` (Shift+K) in `peers`: acknowledge selected peer message
+ * - `m` / `Enter` in `peers`: open inline peer reply prompt
  */
 export function reduceCenterDualPaneKey(
   state: CenterDualPaneState,
-  key: { name?: string; sequence?: string; ctrl?: boolean },
+  key: { name?: string; sequence?: string; ctrl?: boolean; shift?: boolean },
   listLength: number,
 ): CenterDualPaneKeyEffect {
   const name = (key.name || "").toLowerCase()
@@ -115,7 +132,9 @@ export function reduceCenterDualPaneKey(
           ? "submit_steer"
           : state.promptMode === "escalation"
             ? "submit_escalation"
-            : "submit_login_token"
+            : state.promptMode === "peer_reply"
+              ? "submit_peer_reply"
+              : "submit_login_token"
       return { state, action }
     }
     if (name === "backspace") {
@@ -129,15 +148,27 @@ export function reduceCenterDualPaneKey(
 
   if (name === "escape") return { state, action: "close" }
   if (name === "f") return { state: { ...state, fullscreen: !state.fullscreen } }
+  if ((key.shift && name === "r") || key.sequence === "R") {
+    return { state, action: "recover_dispatch" }
+  }
   if (name === "r") return { state, action: "refresh" }
+  if (name === "u") return { state, action: "recover_stale" }
   if (name === "l") return { state, action: "login" }
   if (name === "1") return { state: { ...state, section: "tasks", selectedIndex: 0 } }
   if (name === "2") return { state: { ...state, section: "agenda", selectedIndex: 0 } }
   if (name === "3") return { state: { ...state, section: "works", selectedIndex: 0 } }
   if (name === "4") return { state: { ...state, section: "fleet", selectedIndex: 0 } }
+  if (name === "5" || name === "d") return { state: { ...state, section: "dispatch", selectedIndex: 0 } }
+  if (name === "6" || name === "i") return { state: { ...state, section: "peers", selectedIndex: 0 } }
   if (name === "tab") {
     const nextIdx = (SECTION_ORDER.indexOf(state.section) + 1) % SECTION_ORDER.length
     return { state: { ...state, section: SECTION_ORDER[nextIdx], selectedIndex: 0 } }
+  }
+  if (state.section === "peers" && ((key.shift && name === "k") || key.sequence === "K" || name === "c")) {
+    return { state, action: "ack_peer" }
+  }
+  if (state.section === "peers" && (name === "m" || name === "return" || name === "enter")) {
+    return { state: { ...state, promptMode: "peer_reply", promptBuffer: "" } }
   }
   if (name === "up" || name === "k") {
     return { state: { ...state, selectedIndex: Math.max(0, state.selectedIndex - 1) } }
@@ -172,6 +203,7 @@ export function reduceCenterDualPaneKey(
       action: "prev_page",
     }
   }
+  if (name === "v") return { state, action: "dispatch_review" }
   if (name === "y") return { state, action: "approve" }
   if (name === "x") return { state, action: "reject" }
   if (name === "s") return { state: { ...state, promptMode: "steer", promptBuffer: "" } }

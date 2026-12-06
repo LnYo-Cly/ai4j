@@ -13,6 +13,7 @@ import type {
   TuiSupervisoryAgenda,
 } from "./centerClient.js"
 import { parseMeshSlashCommand, type MeshSlashCommand } from "../commands/meshCommand.js"
+import { parseCenterM2SlashCommand, type CenterM2SlashCommand } from "./centerM2Commands.js"
 import type { TuiCenterProfile } from "./centerProfileStore.js"
 import type { HarnessOverviewPayload } from "./types.js"
 
@@ -22,6 +23,7 @@ export type CenterSlashCommand =
   | { kind: "facts"; query?: string }
   | { kind: "blockers"; targetId?: string }
   | { kind: "center"; subcommand?: string; args: string[] }
+  | CenterM2SlashCommand
   | MeshSlashCommand
 
 export interface ReadSetSummaryEntry {
@@ -70,6 +72,8 @@ export function parseCenterSlashCommand(rawInput: string): CenterSlashCommand | 
   if (head === "/center") {
     return { kind: "center", subcommand: rest[0]?.toLowerCase(), args: rest.slice(1) }
   }
+  const m2Cmd = parseCenterM2SlashCommand(trimmed)
+  if (m2Cmd) return m2Cmd
   return parseMeshSlashCommand(trimmed)
 }
 

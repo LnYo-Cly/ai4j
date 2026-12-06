@@ -25,6 +25,14 @@ import {
   formatFactsLookup,
   formatReadSetLookup,
 } from "./centerCommands.js"
+import { TuiCenterM2Client } from "./centerM2Client.js"
+import { executeCenterM2SlashCommand, isCenterM2SlashCommand } from "./centerM2Commands.js"
+export {
+  type CenterM2LiveState,
+  type CenterM2SsePatchResult,
+  applyCenterM2SseEvent,
+  syncCenterM2SseIncrementally,
+} from "./centerM2Sse.js"
 import {
   type TuiCenterProfile,
   sanitizeTuiCenterProfile,
@@ -49,6 +57,7 @@ export interface CenterLiveSnapshot {
 
 export interface CenterSlashRuntimeDeps {
   client: TuiCenterClient | null
+  m2Client?: TuiCenterM2Client | null
   profile: TuiCenterProfile | null
   overview: HarnessOverviewPayload | null
   liveState: CenterLiveSnapshot
@@ -184,6 +193,16 @@ export async function executeCenterSlashCommand(
   cmd: CenterSlashCommand,
   deps: CenterSlashRuntimeDeps,
 ): Promise<CenterSlashExecutionResult> {
+  if (isCenterM2SlashCommand(cmd)) {
+    const m2 =
+      deps.m2Client !== undefined
+        ? deps.m2Client
+        : deps.client
+          ? TuiCenterM2Client.fromCenterClient(deps.client)
+          : null
+    const res = await executeCenterM2SlashCommand(cmd, m2)
+    return { text: res.text, level: res.level }
+  }
   if (cmd.kind === "mesh") {
     const transport =
       deps.meshTransport !== undefined
