@@ -265,7 +265,13 @@ final class Ai4jDoctorKnowledgeChecks {
                 && isLoopbackHttpUrl(cfg.getEmbedding().getBaseUrl())) {
             rawUrl = cfg.getEmbedding().getBaseUrl().trim();
         }
-        String base = stripTrailingSlashes(rawUrl == null ? KnowledgeModelDiscoveryService.DEFAULT_OLLAMA_BASE_URL : rawUrl);
+        if (rawUrl == null && cfg != null && cfg.isRerankerConfigured()
+                && "ollama".equalsIgnoreCase(cfg.getReranker().getProvider())
+                && !isBlank(cfg.getReranker().getBaseUrl())
+                && isLoopbackHttpUrl(cfg.getReranker().getBaseUrl())) {
+            rawUrl = cfg.getReranker().getBaseUrl().trim();
+        }
+        String base = normalizeOllamaRootUrl(rawUrl);
         int timeoutMs = resolveOllamaTimeoutMs(properties);
 
         Map<String, Object> details = new LinkedHashMap<String, Object>();
@@ -632,6 +638,22 @@ final class Ai4jDoctorKnowledgeChecks {
         check.put("summary", summary);
         check.put("details", details);
         return check;
+    }
+
+    static String normalizeOllamaRootUrl(String rawUrl) {
+        String candidate = isBlank(rawUrl) ? KnowledgeModelDiscoveryService.DEFAULT_OLLAMA_BASE_URL : rawUrl.trim();
+        RagModelEndpointResolver.ResolvedEndpoint resolved =
+                RagModelEndpointResolver.resolveEmbeddingEndpoint("ollama", candidate, null);
+        String root = stripTrailingSlashes(resolved == null || isBlank(resolved.apiHost) ? candidate : resolved.apiHost);
+        String lower = root.toLowerCase(Locale.ROOT);
+        if (lower.endsWith("/api/tags")) {
+            root = stripTrailingSlashes(root.substring(0, root.length() - "/api/tags".length()));
+        } else if (lower.endsWith("/api/rerank")) {
+            root = stripTrailingSlashes(root.substring(0, root.length() - "/api/rerank".length()));
+        } else if (lower.endsWith("/api")) {
+            root = stripTrailingSlashes(root.substring(0, root.length() - "/api".length()));
+        }
+        return root;
     }
 
     private static String stripTrailingSlashes(String value) {

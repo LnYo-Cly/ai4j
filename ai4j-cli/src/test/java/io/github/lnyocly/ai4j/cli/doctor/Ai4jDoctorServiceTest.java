@@ -412,6 +412,89 @@ public class Ai4jDoctorServiceTest {
         assertFalse(okJson.contains("sk-mineru-valid-secret-123"));
     }
 
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testOllamaDoctorNormalizesV1AndApiSuffixes() throws Exception {
+        assertEquals("http://127.0.0.1:11434", Ai4jDoctorKnowledgeChecks.normalizeOllamaRootUrl("http://127.0.0.1:11434/v1"));
+        assertEquals("http://127.0.0.1:11434", Ai4jDoctorKnowledgeChecks.normalizeOllamaRootUrl("http://127.0.0.1:11434/v1/"));
+        assertEquals("http://127.0.0.1:11434", Ai4jDoctorKnowledgeChecks.normalizeOllamaRootUrl("http://127.0.0.1:11434/v1/embeddings"));
+        assertEquals("http://127.0.0.1:11434", Ai4jDoctorKnowledgeChecks.normalizeOllamaRootUrl("http://127.0.0.1:11434/api"));
+        assertEquals("http://127.0.0.1:11434", Ai4jDoctorKnowledgeChecks.normalizeOllamaRootUrl("http://127.0.0.1:11434/api/embed"));
+        assertEquals("http://127.0.0.1:11434", Ai4jDoctorKnowledgeChecks.normalizeOllamaRootUrl("http://127.0.0.1:11434/api/embeddings"));
+        assertEquals("http://127.0.0.1:11434", Ai4jDoctorKnowledgeChecks.normalizeOllamaRootUrl("http://127.0.0.1:11434/api/tags"));
+
+        Path workspace = tempFolder.newFolder("ws-doctor-ollama-v1").toPath();
+        Path ai4jHome = tempFolder.newFolder("ai4j-home-ollama-v1").toPath();
+        final java.util.concurrent.CopyOnWriteArrayList<String> observedPaths = new java.util.concurrent.CopyOnWriteArrayList<String>();
+
+        try (java.net.ServerSocket mockOllama = new java.net.ServerSocket(0, 5, java.net.InetAddress.getByName("127.0.0.1"))) {
+            final int ollamaPort = mockOllama.getLocalPort();
+            Thread serverThread = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try (java.net.Socket s = mockOllama.accept()) {
+                        java.io.BufferedReader r = new java.io.BufferedReader(
+                                new java.io.InputStreamReader(s.getInputStream(), StandardCharsets.UTF_8));
+                        String requestLine = r.readLine();
+                        String path = "";
+                        if (requestLine != null) {
+                            String[] parts = requestLine.split(" ");
+                            if (parts.length >= 2) {
+                                path = parts[1];
+                            }
+                        }
+                        observedPaths.add(path);
+                        while (true) {
+                            String line = r.readLine();
+                            if (line == null || line.isEmpty()) break;
+                        }
+                        OutputStream out = s.getOutputStream();
+                        if ("/api/tags".equals(path)) {
+                            byte[] body = "{\"models\":[{\"name\":\"nomic-embed-text:latest\"}]}"
+                                    .getBytes(StandardCharsets.UTF_8);
+                            out.write(("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
+                                    + body.length + "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+                            out.write(body);
+                        } else {
+                            byte[] body = "{\"error\":\"not found\"}".getBytes(StandardCharsets.UTF_8);
+                            out.write(("HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: "
+                                    + body.length + "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+                            out.write(body);
+                        }
+                        out.flush();
+                    } catch (Exception ignored) {
+                    }
+                }
+            }, "mock-doctor-ollama-v1");
+            serverThread.setDaemon(true);
+            serverThread.start();
+
+            String settings = "{\n"
+                    + "  \"values\": {\n"
+                    + "    \"ragModels\": {\n"
+                    + "      \"embedding\": { \"provider\": \"ollama\", \"model\": \"nomic-embed-text\", \"baseUrl\": \"http://127.0.0.1:" + ollamaPort + "/v1\" }\n"
+                    + "    }\n"
+                    + "  }\n"
+                    + "}";
+            Files.write(ai4jHome.resolve("settings.json"), settings.getBytes(StandardCharsets.UTF_8));
+
+            Properties props = new Properties();
+            props.setProperty("ai4j.doctor.ollama.timeoutMs", "1000");
+
+            Map<String, Object> report = new Ai4jDoctorService(ai4jHome)
+                    .runChecks(workspace, Collections.<String, String>emptyMap(), props);
+            Map<String, Map<String, Object>> byId = indexChecksById((List<Map<String, Object>>) report.get("checks"));
+            Map<String, Object> ollamaCheck = byId.get("kb_ollama");
+            assertNotNull("kb_ollama check missing", ollamaCheck);
+            assertEquals("kb_ollama must return OK when baseUrl has /v1 suffix",
+                    Ai4jDoctorService.STATUS_OK, ollamaCheck.get("status"));
+            Map<String, Object> details = (Map<String, Object>) ollamaCheck.get("details");
+            assertEquals(Boolean.TRUE, details.get("reachable"));
+            assertEquals("http://127.0.0.1:" + ollamaPort, details.get("baseUrl"));
+            assertEquals(Collections.singletonList("/api/tags"), observedPaths);
+        }
+    }
+
     private static Map<String, Map<String, Object>> indexChecksById(List<Map<String, Object>> checks) {
         Map<String, Map<String, Object>> map = new LinkedHashMap<String, Map<String, Object>>();
         if (checks != null) {

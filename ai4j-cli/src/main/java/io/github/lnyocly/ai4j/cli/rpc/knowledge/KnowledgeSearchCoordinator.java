@@ -608,9 +608,9 @@ final class KnowledgeSearchCoordinator {
             Collections.sort(merged, new Comparator<ScoredHit>() {
                 @Override
                 public int compare(ScoredHit a, ScoredHit b) {
-                    float diff = b.sortScore - a.sortScore;
-                    if (Math.abs(diff) > 1e-6f) {
-                        return diff > 0.0f ? 1 : -1;
+                    int scoreCmp = Long.compare(quantizeNormalizedScore(b.sortScore), quantizeNormalizedScore(a.sortScore));
+                    if (scoreCmp != 0) {
+                        return scoreCmp;
                     }
                     int stratCmp = Integer.compare(b.strategy.priority, a.strategy.priority);
                     return stratCmp != 0 ? stratCmp : Integer.compare(a.insertionOrder, b.insertionOrder);
@@ -624,5 +624,13 @@ final class KnowledgeSearchCoordinator {
             result.add(merged.get(i).hit);
         }
         return result;
+    }
+
+    private static long quantizeNormalizedScore(float score) {
+        if (!Float.isFinite(score)) {
+            return Long.MIN_VALUE;
+        }
+        double clamped = Math.max(0.0d, Math.min(1.0d, (double) score));
+        return Math.round(clamped * 1_000_000.0d);
     }
 }

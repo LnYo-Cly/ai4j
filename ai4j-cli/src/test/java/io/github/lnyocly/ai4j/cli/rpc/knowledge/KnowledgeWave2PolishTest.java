@@ -10,8 +10,9 @@ import io.github.lnyocly.ai4j.platform.openai.embedding.entity.Embedding;
 import io.github.lnyocly.ai4j.platform.openai.embedding.entity.EmbeddingObject;
 import io.github.lnyocly.ai4j.platform.openai.embedding.entity.EmbeddingResponse;
 import io.github.lnyocly.ai4j.rag.RagPipelineProfile;
+import io.github.lnyocly.ai4j.rag.distill.KnowledgeCandidate;
 import io.github.lnyocly.ai4j.rag.eval.EvalCase;
-import io.github.lnyocly.ai4j.rag.wiki.KnowledgeWikiMarkdownCodec;
+import io.github.lnyocly.ai4j.rag.wiki.KnowledgeWikiModels.WikiDistillPatchResult;
 import io.github.lnyocly.ai4j.rag.wiki.KnowledgeWikiModels.WikiManifest;
 import io.github.lnyocly.ai4j.rag.wiki.KnowledgeWikiModels.WikiPage;
 import io.github.lnyocly.ai4j.service.IChatService;
@@ -31,9 +32,11 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -516,6 +519,141 @@ public class KnowledgeWave2PolishTest {
             KnowledgeAutoTuneModels.AutoTuneReport report = kb.getAutoTuneService().run("zero-vec-ds", tuneReq, null, null);
             assertNotNull(report);
             assertEquals("AutoTune baseline with 0 vectors must NOT invoke LLM QueryPlanner", 0, llmCalls.get());
+        }
+    }
+
+    @Test
+    public void testWikiServicePreservesSpacedObsidianFilenameAcrossAllFourPaths() throws Exception {
+        Path kbHome = temp.newFolder("kb-wiki-b1").toPath();
+        Path ws = temp.newFolder("ws-wiki-b1").toPath();
+        Path mirrorDir = temp.newFolder("obsidian-b1-mirror").toPath();
+        Path pagesDir = mirrorDir.resolve("pages");
+
+        IChatService wikiChat = new KnowledgeWikiServiceTest.MockChatService() {
+            @Override
+            public ChatCompletionResponse chatCompletion(ChatCompletion req) {
+                return KnowledgeWikiServiceTest.wrapChatResponse(req.getModel(),
+                        "{\"pages\":[{\"slug\":\"service-guide\",\"title\":\"Service Guide\","
+                                + "\"summary\":\"Compiled guide.\",\"markdownBody\":\"## Compiled\\n\\nBody [S1].\","
+                                + "\"outboundLinks\":[],\"sourceDocIds\":[\"doc-guide\"]}]}");
+            }
+        };
+
+        try (KnowledgeBaseService kb = new KnowledgeBaseService(
+                new KnowledgeStorageContext(kbHome, ws), new DocumentParserService(ws), Collections.<String, String>emptyMap())) {
+            kb.setChatServiceOverride(wikiChat, "mock-wiki-model");
+
+            KnowledgeBaseService.CreateDatasetRequest req = new KnowledgeBaseService.CreateDatasetRequest();
+            req.id = "b1-mirror-kb";
+            req.name = "B1 Mirror KB";
+            req.scope = KnowledgeDatasetModels.DatasetScope.PERSONAL;
+            req.wikiMirrorDir = mirrorDir.toString();
+            kb.createDataset(req);
+
+            // Initial document bootstraps sentinel & pages/ via structural refresh (no manual syncMirror)
+            kb.upsertInlineNote("b1-mirror-kb", "doc-guide", "Service Guide",
+                    "# Service Guide\n\nProduction checklist.", null);
+            assertTrue(Files.isDirectory(pagesDir));
+
+            // Path 4 (refreshStructuralWikiIfEligible): brand-new spaced Obsidian file without manual syncMirror
+            Path refreshSpaced = pagesDir.resolve("Refresh Spaced Note.md");
+            Path refreshDup = pagesDir.resolve("refresh-spaced-note.md");
+            Files.write(refreshSpaced, "# Refresh Spaced Note\n\nHuman authored refresh note.\n".getBytes(StandardCharsets.UTF_8));
+            kb.getWikiService().onDatasetDocumentsChanged("b1-mirror-kb", false);
+            assertTrue("Spaced mirror file must remain present after refresh", Files.isRegularFile(refreshSpaced));
+            assertFalse("Refresh must NOT create duplicate pages/refresh-spaced-note.md", Files.exists(refreshDup));
+            int revAfterRefresh = kb.getWikiService().getCurrentWikiRevision("b1-mirror-kb");
+
+            // Repeated structural refresh MUST keep wikiRevision stable and not overwrite/duplicate
+            kb.getWikiService().onDatasetDocumentsChanged("b1-mirror-kb", false);
+            assertEquals("Repeated structural refresh must keep wikiRevision stable",
+                    revAfterRefresh, kb.getWikiService().getCurrentWikiRevision("b1-mirror-kb"));
+            assertTrue(Files.isRegularFile(refreshSpaced));
+            assertFalse(Files.exists(refreshDup));
+
+            // Path 1 (updatePage): brand-new spaced Obsidian file pulled & pushed by updatePage
+            Path updateSpaced = pagesDir.resolve("Update Spaced Note.md");
+            Path updateDup = pagesDir.resolve("update-spaced-note.md");
+            Files.write(updateSpaced, "# Update Spaced Note\n\nInitial spaced content.\n".getBytes(StandardCharsets.UTF_8));
+            Map<String, Object> updateBody = new LinkedHashMap<String, Object>();
+            updateBody.put("title", "Update Spaced Note");
+            updateBody.put("markdownBody", "Updated managed human note.");
+            kb.getWikiService().updatePage("b1-mirror-kb", "update-spaced-note", updateBody);
+            assertTrue(Files.isRegularFile(updateSpaced));
+            assertFalse("updatePage must NOT create duplicate pages/update-spaced-note.md", Files.exists(updateDup));
+            String afterUpdateDisk = new String(Files.readAllBytes(updateSpaced), StandardCharsets.UTF_8);
+            assertTrue("Spaced file must receive updatePage content", afterUpdateDisk.contains("Updated managed human note."));
+
+            // Path 2 (compile): brand-new spaced Obsidian file pulled & pushed by compile
+            Path compileSpaced = pagesDir.resolve("Compile Spaced Note.md");
+            Path compileDup = pagesDir.resolve("compile-spaced-note.md");
+            Files.write(compileSpaced, "# Compile Spaced Note\n\nHuman note before compile.\n".getBytes(StandardCharsets.UTF_8));
+            kb.getWikiService().compile("b1-mirror-kb", false, "en", null, new AtomicBoolean(false));
+            assertTrue(Files.isRegularFile(compileSpaced));
+            assertFalse("compile must NOT create duplicate pages/compile-spaced-note.md", Files.exists(compileDup));
+            String afterCompileDisk = new String(Files.readAllBytes(compileSpaced), StandardCharsets.UTF_8);
+            assertTrue("compile must not overwrite managed human edits", afterCompileDisk.contains("Human note before compile."));
+            assertTrue(new String(Files.readAllBytes(updateSpaced), StandardCharsets.UTF_8).contains("Updated managed human note."));
+
+            // Path 3 (applyDistillMerge): brand-new spaced Obsidian file pulled & pushed by applyDistillMerge
+            Path distillSpaced = pagesDir.resolve("Distill Spaced Note.md");
+            Path distillDup = pagesDir.resolve("distill-spaced-note.md");
+            Files.write(distillSpaced, "# Distill Spaced Note\n\nHuman note before distill.\n".getBytes(StandardCharsets.UTF_8));
+            KnowledgeCandidate cand = KnowledgeCandidate.builder()
+                    .candidateId("cand-b1")
+                    .status(KnowledgeCandidate.Status.APPROVED)
+                    .question("What is the retry backoff?")
+                    .canonicalAnswer("Use exponential backoff starting at 250ms.")
+                    .build();
+            WikiDistillPatchResult patched = kb.getWikiService().applyDistillMerge(
+                    "b1-mirror-kb", Collections.singletonList(cand));
+            assertTrue(patched.getMergedCandidateCount() > 0);
+            assertTrue(Files.isRegularFile(distillSpaced));
+            assertFalse("applyDistillMerge must NOT create duplicate pages/distill-spaced-note.md", Files.exists(distillDup));
+            assertFalse(Files.exists(refreshDup));
+            assertFalse(Files.exists(updateDup));
+            assertFalse(Files.exists(compileDup));
+        }
+    }
+
+    @Test
+    public void testCrossDatasetComparatorStrictWeakOrderUnderTimSort() {
+        // 48 mixed-strategy hits (>= 32 triggers Java 8 TimSort merge) with scores clustered around 1e-6f
+        List<KnowledgeSearchCoordinator.ScoredHit> hits = new ArrayList<KnowledgeSearchCoordinator.ScoredHit>();
+        int order = 0;
+        for (int i = 0; i < 24; i++) {
+            float bm25Raw = 10.0f - (i * 1.1e-6f);
+            float rrfRaw = 0.016f - (i * 1.1e-9f);
+            hits.add(scoredHit("bm25-ds", "b-" + i, bm25Raw, KnowledgeSearchCoordinator.ScoreStrategy.BM25, order++));
+            hits.add(scoredHit("rrf-ds", "r-" + i, rrfRaw, KnowledgeSearchCoordinator.ScoreStrategy.HYBRID_RRF, order++));
+        }
+        // Also verify determinism across several shuffled input orders (stress-tests TimSort contract)
+        Random rng = new Random(42L);
+        List<String> baselineChunkOrder = null;
+        for (int trial = 0; trial < 5; trial++) {
+            List<KnowledgeSearchCoordinator.ScoredHit> copy = new ArrayList<KnowledgeSearchCoordinator.ScoredHit>(hits.size());
+            for (KnowledgeSearchCoordinator.ScoredHit sh : hits) {
+                copy.add(scoredHit(sh.hit.datasetId, sh.hit.chunkId, sh.sortScore, sh.strategy, sh.insertionOrder));
+            }
+            if (trial > 0) {
+                Collections.shuffle(copy, rng);
+            }
+            List<KnowledgeDatasetModels.SearchHitView> sorted = KnowledgeSearchCoordinator.mergeAndNormalizeHits(copy, 48);
+            assertEquals(48, sorted.size());
+            // Rank-0 top-1 tie (normalized == 1.0f) must prefer HYBRID_RRF over BM25
+            assertEquals("rrf-ds", sorted.get(0).datasetId);
+            assertEquals("r-0", sorted.get(0).chunkId);
+            assertEquals("bm25-ds", sorted.get(1).datasetId);
+            assertEquals("b-0", sorted.get(1).chunkId);
+            List<String> ids = new ArrayList<String>(48);
+            for (KnowledgeDatasetModels.SearchHitView v : sorted) {
+                ids.add(v.chunkId);
+            }
+            if (baselineChunkOrder == null) {
+                baselineChunkOrder = ids;
+            } else {
+                assertEquals("Strict weak order must yield identical ranking regardless of shuffle", baselineChunkOrder, ids);
+            }
         }
     }
 

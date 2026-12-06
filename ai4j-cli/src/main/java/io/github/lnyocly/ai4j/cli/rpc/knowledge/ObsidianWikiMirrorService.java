@@ -283,9 +283,18 @@ public final class ObsidianWikiMirrorService {
                                  String rawMirrorDir,
                                  Map<String, WikiPage> pages,
                                  String indexMarkdown) throws IOException {
+        return pushOnly(datasetId, rawMirrorDir, pages, indexMarkdown, Collections.<String, String>emptyMap());
+    }
+
+    public List<String> pushOnly(String datasetId,
+                                 String rawMirrorDir,
+                                 Map<String, WikiPage> pages,
+                                 String indexMarkdown,
+                                 Map<String, String> preferredFileBySlug) throws IOException {
         Path mirrorDir = validateMirrorDirectory(rawMirrorDir, true);
         writeSentinel(mirrorDir.resolve(SENTINEL_FILE), datasetId);
-        return pushPagesToMirror(mirrorDir, pages, indexMarkdown, Collections.<String, String>emptyMap());
+        return pushPagesToMirror(mirrorDir, pages, indexMarkdown,
+                preferredFileBySlug == null ? Collections.<String, String>emptyMap() : preferredFileBySlug);
     }
 
     private List<String> pushPagesToMirror(Path mirrorDir,
