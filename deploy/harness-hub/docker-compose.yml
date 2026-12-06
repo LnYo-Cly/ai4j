@@ -71,6 +71,8 @@ services:
       AI4J_HARNESS_REDIS_HOST: "redis"
       AI4J_HARNESS_REDIS_PORT: "6379"
       AI4J_HARNESS_REDIS_PASSWORD: "${REDIS_PASSWORD:?Set REDIS_PASSWORD in environment or .env}"
+      AI4J_HARNESS_REDIS_SSE_FANOUT_ENABLED: "${AI4J_HARNESS_REDIS_SSE_FANOUT_ENABLED:-true}"
+      AI4J_HARNESS_REDIS_SSE_KEY_PREFIX: "${AI4J_HARNESS_REDIS_SSE_KEY_PREFIX:-ai4j:harness:sse:}"
       AI4J_HARNESS_BLOB_TYPE: "s3"
       AI4J_HARNESS_BLOB_ENDPOINT: "http://minio:9000"
       AI4J_HARNESS_BLOB_BUCKET: "${AI4J_HARNESS_BLOB_BUCKET:-ai4j-harness-blobs}"
@@ -91,8 +93,59 @@ services:
       start_period: 25s
       retries: 4
 
+  harness-hub-2:
+    profiles: ["ha"]
+    image: ${AI4J_HARNESS_HUB_IMAGE:-ai4j/harness-hub:latest}
+    build:
+      context: ../..
+      dockerfile: deploy/harness-hub/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_healthy
+    ports:
+      - "${AI4J_HARNESS_HUB_2_PORT:-8081}:8080"
+    environment:
+      SPRING_THREADS_VIRTUAL_ENABLED: "true"
+      AI4J_HARNESS_MODE: "center"
+      AI4J_HARNESS_MULTI_TENANT: "${AI4J_HARNESS_MULTI_TENANT:-true}"
+      AI4J_HARNESS_AUTO_INITIALIZE_SCHEMA: "${AI4J_HARNESS_AUTO_INITIALIZE_SCHEMA:-true}"
+      AI4J_HARNESS_DB_URL: "jdbc:postgresql://postgres:5432/${POSTGRES_DB:-ai4j_harness}"
+      AI4J_HARNESS_DB_USERNAME: "${POSTGRES_USER:-ai4j_hub}"
+      AI4J_HARNESS_DB_PASSWORD: "${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in environment or .env}"
+      AI4J_HARNESS_REDIS_ENABLED: "true"
+      AI4J_HARNESS_REDIS_HOST: "redis"
+      AI4J_HARNESS_REDIS_PORT: "6379"
+      AI4J_HARNESS_REDIS_PASSWORD: "${REDIS_PASSWORD:?Set REDIS_PASSWORD in environment or .env}"
+      AI4J_HARNESS_REDIS_SSE_FANOUT_ENABLED: "${AI4J_HARNESS_REDIS_SSE_FANOUT_ENABLED:-true}"
+      AI4J_HARNESS_REDIS_SSE_KEY_PREFIX: "${AI4J_HARNESS_REDIS_SSE_KEY_PREFIX:-ai4j:harness:sse:}"
+      AI4J_HARNESS_BLOB_TYPE: "s3"
+      AI4J_HARNESS_BLOB_ENDPOINT: "http://minio:9000"
+      AI4J_HARNESS_BLOB_BUCKET: "${AI4J_HARNESS_BLOB_BUCKET:-ai4j-harness-blobs}"
+      AI4J_HARNESS_BLOB_ACCESS_KEY: "${MINIO_ROOT_USER:-ai4j_minio}"
+      AI4J_HARNESS_BLOB_SECRET_KEY: "${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD in environment or .env}"
+      AI4J_HARNESS_BLOB_PATH_STYLE: "true"
+      AI4J_HARNESS_HUB_LOCAL_AUTH_ENABLED: "${AI4J_HARNESS_HUB_LOCAL_AUTH_ENABLED:-false}"
+      AI4J_HARNESS_HUB_UI_ENABLED: "${AI4J_HARNESS_HUB_UI_ENABLED:-true}"
+      AI4J_HARNESS_PUBLIC_BOARD_ENABLED: "${AI4J_HARNESS_PUBLIC_BOARD_ENABLED:-false}"
+      AI4J_HARNESS_PUBLIC_BOARD_TENANT_ID: "${AI4J_HARNESS_PUBLIC_BOARD_TENANT_ID:-default}"
+      AI4J_HARNESS_PUBLIC_BOARD_TITLE: "${AI4J_HARNESS_PUBLIC_BOARD_TITLE:-AI4J Harness Public Board}"
+    volumes:
+      - hub_data_2:/var/lib/ai4j/harness-hub
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:8080/actuator/health/readiness | grep -q '\"UP\"' || exit 1"]
+      interval: 15s
+      timeout: 5s
+      start_period: 25s
+      retries: 4
+
 volumes:
   pg_data:
   redis_data:
   minio_data:
   hub_data:
+  hub_data_2:
