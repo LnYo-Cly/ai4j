@@ -47,7 +47,7 @@ import { KnowledgeV3Modals } from "./components/KnowledgeModelsModal.js"
 import { TrajectoryModal } from "./components/TrajectoryModal.js"
 import { INITIAL_FILES, INITIAL_TODOS, INITIAL_TURNS, type ChatTurn, type ModifiedFile, type TodoItem, type ToolCallItem } from "./data/demoSession.js"
 import { createTuiA2uiController } from "./lib/a2uiState.js"
-import { appendTurnTextDelta } from "./lib/a2uiStore.js"
+import { appendTurnTextDelta, normalizeReplayedTurnsAndSurfaces } from "./lib/a2uiStore.js"
 import { createTuiKnowledgeController } from "./lib/kbState.js"
 import type { KnowledgeV2ApiClient } from "./lib/kbV2Client.js"
 import type { KnowledgeV3ApiClient } from "./lib/kbV3Client.js"
@@ -863,7 +863,7 @@ export function App(props: AppProps = {}) {
       case "team.board.updated": { setTeamBoard(d as unknown as TeamBoardSnapshot); break }
       case "agents.updated": { const ag = d as unknown as HarnessOverviewPayload["agents"]; setLiveAgents(ag); setHarnessOverview((prev) => prev ? { ...prev, agents: ag } : prev); break }
       case "knowledge.citations": { kbCtrl.handleKnowledgeCitationsEvent(d); break }
-      case "a2ui.surface": case "a2ui.state": case "a2ui.dataModel": { a2uiCtrl.handleBackendEvent(ev.event, d); break }
+      case "a2ui.streaming": case "a2ui.surface": case "a2ui.state": case "a2ui.dataModel": { a2uiCtrl.handleBackendEvent(ev.event, d); break }
       case "error": {
         flushPendingDeltas()
         pendingOptimisticTurn = null
@@ -1010,7 +1010,8 @@ export function App(props: AppProps = {}) {
         if (rewound && rewindMode !== "code_only") {
           localRedoTurns = snapshotBefore
           if (Array.isArray(res.turns)) {
-            setTurns(res.turns as ChatTurn[])
+            const replayed = normalizeReplayedTurnsAndSurfaces(res.turns)
+            setTurns(replayed.turns); a2uiCtrl.hydrateFromRecords(replayed.seededSurfaces)
           } else {
             setTurns((prev) => truncateTurnsAtCheckpoint(prev, checkpoint))
           }
@@ -1271,7 +1272,8 @@ export function App(props: AppProps = {}) {
     kbCtrl.clearPendingCitations(); a2uiCtrl.reset()
     if (res.session) applySessionSnapshot(res.session)
     if (Array.isArray(res.turns)) {
-      setTurns(res.turns as ChatTurn[])
+      const replayed = normalizeReplayedTurnsAndSurfaces(res.turns)
+      setTurns(replayed.turns); a2uiCtrl.hydrateFromRecords(replayed.seededSurfaces)
     }
     void a2uiCtrl.hydrate()
     showToast(`Resumed session ${sessionId.slice(0, 12)}`, "success")

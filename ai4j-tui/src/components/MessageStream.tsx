@@ -456,7 +456,7 @@ export function MessageStream(props: MessageStreamProps) {
                           }
                         >
                           <Show when={seg.kind === "a2ui" ? props.a2uiSurfacesById?.[seg.surfaceId] : undefined}>
-                            {(surf) => <TuiA2uiSurface theme={props.theme} surface={surf()} />}
+                            {(surf) => <TuiA2uiSurface theme={props.theme} surface={surf()} expanded={props.toolsExpanded} />}
                           </Show>
                         </Show>
                       )}
@@ -476,7 +476,7 @@ export function MessageStream(props: MessageStreamProps) {
                     return (
                       <Show when={unplaced().length > 0}>
                         <For each={unplaced()}>
-                          {(surf) => <TuiA2uiSurface theme={props.theme} surface={surf} />}
+                          {(surf) => <TuiA2uiSurface theme={props.theme} surface={surf} expanded={props.toolsExpanded} />}
                         </For>
                       </Show>
                     )

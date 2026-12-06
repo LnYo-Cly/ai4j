@@ -253,7 +253,7 @@ export interface HarnessOverviewPayload {
 export interface TrajectoryEntryItem {
   id: string
   seq: number
-  kind: "user" | "context" | "thinking" | "assistant" | "tool" | "system"
+  kind: "user" | "context" | "thinking" | "assistant" | "tool" | "a2ui" | "system"
   role: string
   source: string
   turnNumber: number

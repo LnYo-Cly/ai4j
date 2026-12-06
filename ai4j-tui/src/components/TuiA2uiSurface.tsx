@@ -13,11 +13,17 @@ import {
   resolveSurfaceEffectiveRootId,
 } from "../lib/a2uiStore.js"
 import type { ResolvedTheme } from "../theme/themes.js"
+import {
+  TuiA2uiCollapsedBar,
+  TuiA2uiStreamingRow,
+  renderTuiDataWidget,
+} from "./TuiA2uiDataWidgets.js"
 
 export interface TuiA2uiSurfaceProps {
   theme: ResolvedTheme
   surface: A2uiSurfaceState
   compact?: boolean
+  expanded?: boolean
 }
 
 const ICON_GLYPHS: Record<string, string> = {
@@ -142,6 +148,8 @@ export function TuiA2uiSurface(props: TuiA2uiSurfaceProps) {
     if (depth > 14 || id === duplicateTitleId()) return null
     const comp = props.surface.components[id]
     if (!comp) return null
+    const dataWidget = renderTuiDataWidget(comp, props.surface, props.theme, dims().width)
+    if (dataWidget !== undefined) return dataWidget
     const dm = props.surface.dataModel
 
     switch (comp.component) {
@@ -508,43 +516,56 @@ export function TuiA2uiSurface(props: TuiA2uiSurfaceProps) {
 
   const badge = () => lifecycleLabel(props.surface, props.theme)
   const effectiveRoot = () => resolveSurfaceEffectiveRootId(props.surface)
+  const isStreaming = () => props.surface.state === "streaming"
+  const isCollapsed = () =>
+    props.surface.state !== "active" && props.surface.state !== "streaming" && !props.expanded
   const hasHeader = () => Boolean(props.surface.title?.trim() || badge())
   const showInlineActionHint = () =>
     !props.surface.blocking && props.surface.state === "active" && activeButtons().length > 0
 
   return (
-    <box
-      flexDirection="column"
-      width="100%"
-      backgroundColor={props.theme.backgroundPanel}
-      border={["left"]}
-      borderColor={props.surface.blocking ? props.theme.accent : props.theme.border}
-      paddingLeft={2}
-      paddingRight={2}
-      paddingTop={props.compact ? 0 : 1}
-      paddingBottom={props.compact ? 0 : 1}
-      gap={1}
+    <Show
+      when={!isStreaming()}
+      fallback={<TuiA2uiStreamingRow theme={props.theme} title={props.surface.title} />}
     >
-      <Show when={hasHeader()}>
-        <box flexDirection="row" justifyContent="space-between" width="100%">
-          <text fg={props.theme.text}>
-            <b>{props.surface.title || ""}</b>
-          </text>
-          <Show when={badge()}>
-            {(b) => <text fg={b().fg}>{b().text}</text>}
+      <Show
+        when={!isCollapsed()}
+        fallback={<TuiA2uiCollapsedBar theme={props.theme} surface={props.surface} badge={badge()} />}
+      >
+        <box
+          flexDirection="column"
+          width="100%"
+          backgroundColor={props.theme.backgroundPanel}
+          border={["left"]}
+          borderColor={props.surface.blocking ? props.theme.accent : props.theme.border}
+          paddingLeft={2}
+          paddingRight={2}
+          paddingTop={props.compact ? 0 : 1}
+          paddingBottom={props.compact ? 0 : 1}
+          gap={1}
+        >
+          <Show when={hasHeader()}>
+            <box flexDirection="row" justifyContent="space-between" width="100%">
+              <text fg={props.theme.text}>
+                <b>{props.surface.title || ""}</b>
+              </text>
+              <Show when={badge()}>
+                {(b) => <text fg={b().fg}>{b().text}</text>}
+              </Show>
+            </box>
+          </Show>
+
+          {renderNode(effectiveRoot(), 0)}
+
+          <Show when={showInlineActionHint()}>
+            <text fg={props.theme.textDim}>
+              {activeButtons().length === 1
+                ? "Run /a2ui 1 to trigger"
+                : `Run /a2ui 1..${activeButtons().length} to trigger`}
+            </text>
           </Show>
         </box>
       </Show>
-
-      {renderNode(effectiveRoot(), 0)}
-
-      <Show when={showInlineActionHint()}>
-        <text fg={props.theme.textDim}>
-          {activeButtons().length === 1
-            ? "Run /a2ui 1 to trigger"
-            : `Run /a2ui 1..${activeButtons().length} to trigger`}
-        </text>
-      </Show>
-    </box>
+    </Show>
   )
 }
