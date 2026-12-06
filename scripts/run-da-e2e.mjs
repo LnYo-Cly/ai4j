@@ -12,16 +12,22 @@
  *      enforcing `FORCE ROW LEVEL SECURITY` (via local `AI4J_TEST_PG_BIN` ephemeral cluster
  *      or external `AI4J_TEST_PG_URL` service container) and runs all non-HA Hub cases
  *      (`03-hub-real-pg-e2e.yaml` & `04-hub-m2-dispatch-peer-e2e.yaml`).
- *   3. Dual-Replica Stateless Hub + PostgreSQL + Redis SSE (`--mode hub-ha`):
+ *   3. Knowledge Wave 1 Workbench (`--mode knowledge`):
+ *      Zero-dependency Knowledge E2E server + compiled `ai4j-desktop/dist` running
+ *      `05-knowledge-wave1-e2e.yaml` covering KnowledgeMountPill, Wiki GFM/wikilinks/citations,
+ *      lifted Wiki compile stream survival, Pipeline debounced preview, read-only Auto-Tune guard,
+ *      one-shot Citation focus jump, and real `POST /knowledge/paths/inspect` classification.
+ *   4. Dual-Replica Stateless Hub + PostgreSQL + Redis SSE (`--mode hub-ha`):
  *      Starts TWO real `ai4j-harness-hub` Fat JAR replicas (`hub-a` + `hub-b`) sharing the same
  *      real PostgreSQL `FORCE RLS` schema and Redis Pub/Sub (`AI4J_TEST_REDIS_HOST` or local
- *      ephemeral RESP2 Pub/Sub broker), running `05-hub-m3-ha-redis-sse-e2e.yaml`.
- *   4. External Center override (`AI4J_DA_CENTER_URL` + `AI4J_DA_DB_URL`):
+ *      ephemeral RESP2 Pub/Sub broker), running `06-hub-m3-ha-redis-sse-e2e.yaml`.
+ *   5. External Center override (`AI4J_DA_CENTER_URL` + `AI4J_DA_DB_URL`):
  *      Targets an already-running Harness Center + SQLite/PostgreSQL database directly.
  *
  * Usage:
  *   node scripts/run-da-e2e.mjs
  *   node scripts/run-da-e2e.mjs --skip-build
+ *   node scripts/run-da-e2e.mjs --mode knowledge --skip-build
  *   node scripts/run-da-e2e.mjs --mode hub
  *   node scripts/run-da-e2e.mjs --mode hub-ha
  *   node scripts/run-da-e2e.mjs --mode hub --skip-build --hub-jar ai4j-harness-hub/target/ai4j-harness-hub-2.8.2-SNAPSHOT-exec.jar
@@ -48,13 +54,15 @@ const DIST_INDEX = path.join(DESKTOP_DIR, "dist", "index.html")
 const CASES_DIR = path.join(REPO_ROOT, "e2e", "da", "cases")
 const HUB_CASE_PATTERN = /^\d+-hub-.*\.ya?ml$/i
 const HUB_HA_CASE_PATTERN = /^\d+-hub-.*-ha-.*\.ya?ml$/i
+const KNOWLEDGE_CASE_PATTERN = /^\d+-knowledge-.*\.ya?ml$/i
 const SERVER_SCRIPT = path.join(REPO_ROOT, "e2e", "da", "server", "center-e2e-server.mjs")
+const KNOWLEDGE_SERVER_SCRIPT = path.join(REPO_ROOT, "e2e", "da", "server", "knowledge-e2e-server.mjs")
 
 function resolveDefaultSqliteCases() {
   if (!fs.existsSync(CASES_DIR)) return [CASES_DIR]
   const files = fs
     .readdirSync(CASES_DIR)
-    .filter((name) => /\.ya?ml$/i.test(name) && !HUB_CASE_PATTERN.test(name))
+    .filter((name) => /\.ya?ml$/i.test(name) && !HUB_CASE_PATTERN.test(name) && !KNOWLEDGE_CASE_PATTERN.test(name))
     .sort()
     .map((name) => path.join(CASES_DIR, name))
   return files.length > 0 ? files : [CASES_DIR]
@@ -75,6 +83,16 @@ function resolveDefaultHubHaCases() {
   const files = fs
     .readdirSync(CASES_DIR)
     .filter((name) => HUB_HA_CASE_PATTERN.test(name))
+    .sort()
+    .map((name) => path.join(CASES_DIR, name))
+  return files.length > 0 ? files : [CASES_DIR]
+}
+
+function resolveDefaultKnowledgeCases() {
+  if (!fs.existsSync(CASES_DIR)) return [CASES_DIR]
+  const files = fs
+    .readdirSync(CASES_DIR)
+    .filter((name) => KNOWLEDGE_CASE_PATTERN.test(name))
     .sort()
     .map((name) => path.join(CASES_DIR, name))
   return files.length > 0 ? files : [CASES_DIR]
@@ -114,14 +132,23 @@ export function parseArgs(argv) {
       opts.repeat = Math.max(1, Number(argv[++i]) || 1)
     }
   }
-  if (opts.mode !== "sqlite" && opts.mode !== "hub" && opts.mode !== "hub-ha") {
-    throw new Error(`Unsupported --mode '${opts.mode}'. Expected 'sqlite', 'hub', or 'hub-ha'.`)
+  if (
+    opts.mode !== "sqlite" &&
+    opts.mode !== "hub" &&
+    opts.mode !== "knowledge" &&
+    opts.mode !== "hub-ha"
+  ) {
+    throw new Error(
+      `Unsupported --mode '${opts.mode}'. Expected 'sqlite', 'hub', 'knowledge', or 'hub-ha'.`,
+    )
   }
   if (opts.casesPaths.length === 0) {
     if (opts.mode === "hub-ha") {
       opts.casesPaths = resolveDefaultHubHaCases()
     } else if (opts.mode === "hub") {
       opts.casesPaths = resolveDefaultHubCases()
+    } else if (opts.mode === "knowledge") {
+      opts.casesPaths = resolveDefaultKnowledgeCases()
     } else {
       opts.casesPaths = resolveDefaultSqliteCases()
     }
@@ -151,6 +178,7 @@ function resolveDaBinary() {
   const localAppData = process.env.LOCALAPPDATA || path.join(home, "AppData", "Local")
   const candidates = isWin
     ? [
+        path.join(home, ".local", "bin", "da.exe"),
         path.join(localAppData, "Programs", "da", "da.exe"),
         path.join(home, ".cargo", "bin", "da.exe"),
         "da.exe",
@@ -389,6 +417,90 @@ export async function startLocalCenterServer({
   }
 }
 
+export async function startLocalKnowledgeServer({
+  fixtureDir,
+  serverScript = KNOWLEDGE_SERVER_SCRIPT,
+  readyTimeoutMs = 15000,
+  readyPath = "/health",
+} = {}) {
+  console.log(`[da-e2e] Starting Knowledge Wave 1 E2E server via ${path.basename(process.execPath)}...`)
+  const child = spawn(process.execPath, [serverScript], {
+    cwd: REPO_ROOT,
+    env: {
+      ...process.env,
+      AI4J_DA_DIST_DIR: path.join(DESKTOP_DIR, "dist"),
+      AI4J_DA_HOST: "127.0.0.1",
+      AI4J_DA_PORT: "0",
+      ...(fixtureDir ? { AI4J_DA_FIXTURE_DIR: fixtureDir } : {}),
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  })
+
+  try {
+    const readyInfo = await new Promise((resolve, reject) => {
+      let settled = false
+      let stdoutBuf = ""
+      let stderrBuf = ""
+      const finishResolve = (value) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        resolve(value)
+      }
+      const finishReject = (err) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        reject(err)
+      }
+      const timer = setTimeout(() => {
+        finishReject(new Error(`Timed out waiting for knowledge-e2e-server ready line.\nstderr:\n${stderrBuf}`))
+      }, readyTimeoutMs)
+
+      child.on("error", (err) => {
+        finishReject(new Error(`Failed to spawn knowledge-e2e-server: ${err.message}`))
+      })
+
+      child.stdout.setEncoding("utf8")
+      child.stdout.on("data", (chunk) => {
+        stdoutBuf += chunk
+        const lines = stdoutBuf.split(/\r?\n/)
+        stdoutBuf = lines.pop() || ""
+        for (const line of lines) {
+          const trimmed = line.trim()
+          if (!trimmed.startsWith("{")) continue
+          try {
+            const parsed = JSON.parse(trimmed)
+            if (parsed.ready && parsed.url) {
+              finishResolve(parsed)
+              return
+            }
+          } catch {
+            // ignore non-JSON stdout
+          }
+        }
+      })
+
+      child.stderr.setEncoding("utf8")
+      child.stderr.on("data", (chunk) => {
+        stderrBuf += chunk
+      })
+
+      child.on("exit", (code, signal) => {
+        finishReject(
+          new Error(`knowledge-e2e-server exited prematurely (code=${code}, signal=${signal}).\nstderr:\n${stderrBuf}`),
+        )
+      })
+    })
+
+    await waitForHttpReady(`${readyInfo.url}${readyPath}`, readyTimeoutMs)
+    return { child, ...readyInfo }
+  } catch (err) {
+    await stopChildProcess(child)
+    throw err
+  }
+}
+
 export async function stopChildProcess(child) {
   if (!child || child.exitCode !== null || child.signalCode !== null) {
     return
@@ -480,8 +592,8 @@ async function runDaSuitePass({
   casesPaths,
   baseUrl,
   dbUrl = "",
-  tenantId,
-  extraVars = [],
+  tenantId = "",
+  extraVars = {},
   filterArgs = [],
   recordDir,
   bundleDir,
@@ -494,9 +606,17 @@ async function runDaSuitePass({
   const prefix = label ? `[da-e2e] [${label}]` : "[da-e2e]"
   const targetList = Array.isArray(casesPaths) ? casesPaths : [casesPaths]
   const displayTargets = targetList.map((p) => path.relative(REPO_ROOT, p)).join(", ")
-  const commonVars = ["--var", `base=${baseUrl}`, "--var", `tenant_id=${tenantId}`, ...extraVars]
+  const commonVars = ["--var", `base=${baseUrl}`]
+  if (tenantId) {
+    commonVars.push("--var", `tenant_id=${tenantId}`)
+  }
   if (dbUrl) {
     commonVars.push("--var", `db_url=${dbUrl}`)
+  }
+  for (const [k, v] of Object.entries(extraVars || {})) {
+    if (v !== undefined && v !== null) {
+      commonVars.push("--var", `${k}=${String(v)}`)
+    }
   }
 
   if (runLint) {
@@ -761,12 +881,22 @@ async function runRealHubHaMode({ opts, daBin, daVersion, tmpRoot }) {
     let redisHandle = null
     let hubA = null
     let hubB = null
+    const dumpReplicaLogs = () => {
+      if (!iterFailureDir || (!hubA && !hubB)) return
+      try {
+        fs.mkdirSync(iterFailureDir, { recursive: true })
+        if (hubA) fs.writeFileSync(path.join(iterFailureDir, "hub-a-tail.log"), hubA.getLogTail(), "utf8")
+        if (hubB) fs.writeFileSync(path.join(iterFailureDir, "hub-b-tail.log"), hubB.getLogTail(), "utf8")
+      } catch {
+        // best-effort diagnostics dump
+      }
+    }
+
     try {
       pgHandle = await provisionPostgres({ tmpRoot: iterRoot, tenantId })
       redisHandle = await provisionRedis({
         keyPrefix: `ai4j:harness:ha-e2e:${crypto.randomBytes(4).toString("hex")}:sse:`,
       })
-      const baselineNumpat = await redisHandle.getPatternSubscriberCount()
 
       hubA = await startRealHubProcess({
         replicaName: "hub-a",
@@ -798,9 +928,13 @@ async function runRealHubHaMode({ opts, daBin, daVersion, tmpRoot }) {
         stopChildProcess,
       })
 
-      const activeNumpat = await redisHandle.waitForPatternSubscribers(baselineNumpat + 2, 15000)
+      const activeReceivers = await redisHandle.waitForSseReceivers({
+        tenantId,
+        minReceivers: 2,
+        timeoutMs: 15000,
+      })
       console.log(
-        `[da-e2e] [${iterLabel}] Dual-replica Hub ready: hub-a=${hubA.url}, hub-b=${hubB.url} (pg=${pgHandle.mode}, schema=${pgHandle.schema}, redis=${redisHandle.mode}, numpat=${activeNumpat})`,
+        `[da-e2e] [${iterLabel}] Dual-replica Hub ready: hub-a=${hubA.url}, hub-b=${hubB.url} (pg=${pgHandle.mode}, schema=${pgHandle.schema}, redis=${redisHandle.mode}, receivers=${activeReceivers})`,
       )
 
       const daEnv = {
@@ -814,7 +948,7 @@ async function runRealHubHaMode({ opts, daBin, daVersion, tmpRoot }) {
         daBin,
         casesPaths: opts.casesPaths,
         baseUrl: hubA.url,
-        extraVars: ["--var", `replica_base=${hubB.url}`],
+        extraVars: { replica_base: hubB.url },
         tenantId,
         recordDir: iterRecordDir,
         bundleDir: iterBundleDir,
@@ -827,10 +961,8 @@ async function runRealHubHaMode({ opts, daBin, daVersion, tmpRoot }) {
 
       totalWallMs += pass.wallMs
       exitCode = pass.exitCode
-      if (exitCode !== 0 && iterFailureDir) {
-        fs.mkdirSync(iterFailureDir, { recursive: true })
-        if (hubA) fs.writeFileSync(path.join(iterFailureDir, "hub-a-tail.log"), hubA.getLogTail(), "utf8")
-        if (hubB) fs.writeFileSync(path.join(iterFailureDir, "hub-b-tail.log"), hubB.getLogTail(), "utf8")
+      if (exitCode !== 0) {
+        dumpReplicaLogs()
       }
 
       iterationSummaries.push({
@@ -847,6 +979,9 @@ async function runRealHubHaMode({ opts, daBin, daVersion, tmpRoot }) {
       if (exitCode !== 0) {
         break
       }
+    } catch (err) {
+      dumpReplicaLogs()
+      throw err
     } finally {
       if (hubB) {
         try { await hubB.stop() } catch { /* best-effort */ }
@@ -865,6 +1000,86 @@ async function runRealHubHaMode({ opts, daBin, daVersion, tmpRoot }) {
 
   printSummary({
     mode: "hub-ha",
+    daVersion,
+    repeat: opts.repeat,
+    exitCode,
+    totalWallMs,
+    iterationSummaries,
+  })
+  return exitCode
+}
+
+async function runKnowledgeMode({ opts, daBin, daVersion, tmpRoot }) {
+  ensureDesktopDist(opts.skipBuild)
+
+  const iterationSummaries = []
+  let totalWallMs = 0
+  let exitCode = 0
+
+  for (let iter = 1; iter <= opts.repeat; iter++) {
+    const iterLabel = opts.repeat > 1 ? `knowledge iter ${iter}/${opts.repeat}` : "knowledge"
+    const iterRoot = path.join(tmpRoot, `knowledge-iter-${iter}`)
+    const fixtureDir = path.join(iterRoot, "fixtures")
+    const iterRecordDir = path.join(iterRoot, "evidence")
+    const iterBundleDir = path.join(iterRoot, "bundles")
+    const iterFailureDir = opts.failureArtifactDir
+      ? opts.repeat > 1
+        ? path.join(opts.failureArtifactDir, `iter-${iter}`)
+        : opts.failureArtifactDir
+      : ""
+    fs.mkdirSync(iterRoot, { recursive: true })
+
+    let serverHandle = null
+    try {
+      serverHandle = await startLocalKnowledgeServer({ fixtureDir })
+      console.log(`[da-e2e] [${iterLabel}] Knowledge E2E server ready at ${serverHandle.url}`)
+
+      const fx = serverHandle.fixtures || {}
+      const pass = await runDaSuitePass({
+        daBin,
+        casesPaths: opts.casesPaths,
+        baseUrl: serverHandle.url,
+        extraVars: {
+          vault_path: fx.obsidianVault || "",
+          plain_dir_path: fx.plainDir || "",
+          valid_md_path: fx.validMd || "",
+          missing_path: fx.missingPath || "",
+          unsupported_path: fx.unsupportedBin || "",
+        },
+        recordDir: iterRecordDir,
+        bundleDir: iterBundleDir,
+        daEnv: { ...process.env },
+        runLint: iter === 1,
+        forwardRepeat: 1,
+        failureArtifactDir: iterFailureDir,
+        label: iterLabel,
+      })
+
+      totalWallMs += pass.wallMs
+      exitCode = pass.exitCode
+      iterationSummaries.push({
+        iteration: iter,
+        ...(pass.summary || {
+          exitCode: pass.exitCode,
+          wallMs: pass.wallMs,
+          casesTotal: 0,
+          casesPassed: 0,
+          totalSteps: 0,
+          cases: [],
+        }),
+      })
+      if (exitCode !== 0) {
+        break
+      }
+    } finally {
+      if (serverHandle?.child) {
+        await stopChildProcess(serverHandle.child)
+      }
+    }
+  }
+
+  printSummary({
+    mode: "knowledge",
     daVersion,
     repeat: opts.repeat,
     exitCode,
@@ -900,6 +1115,8 @@ async function main() {
       exitCode = await runRealHubHaMode({ opts, daBin, daVersion, tmpRoot })
     } else if (opts.mode === "hub") {
       exitCode = await runRealHubMode({ opts, daBin, daVersion, tmpRoot })
+    } else if (opts.mode === "knowledge") {
+      exitCode = await runKnowledgeMode({ opts, daBin, daVersion, tmpRoot })
     } else {
       // Ephemeral credentials injected ONLY through process env for `${env:...}` redaction
       const tenantId = process.env.AI4J_DA_TENANT_ID || "tenant-e2e"

@@ -476,18 +476,37 @@ export async function provisionRedis({ keyPrefix = "ai4j:harness:sse:" } = {}) {
   const externalHost = (process.env.AI4J_TEST_REDIS_HOST || "").trim()
   const externalPort = Number(process.env.AI4J_TEST_REDIS_PORT || 6379)
   const externalPassword = process.env.AI4J_TEST_REDIS_PASSWORD ?? ""
-  const effectivePrefix = (process.env.AI4J_HARNESS_REDIS_SSE_KEY_PREFIX || keyPrefix).trim() || "ai4j:harness:sse:"
+  const rawPrefix = (process.env.AI4J_HARNESS_REDIS_SSE_KEY_PREFIX || keyPrefix).trim() || "ai4j:harness:sse:"
+  const effectivePrefix = rawPrefix.endsWith(":") ? rawPrefix : `${rawPrefix}:`
 
-  const makeWaiter = (readCountFn) => async (minCount, timeoutMs = 15000) => {
+  const makeReceiverWaiter = ({ host, port, password }) => async ({
+    tenantId,
+    minReceivers = 2,
+    timeoutMs = 15000,
+  }) => {
+    const channel = `${effectivePrefix}tenant:${tenantId}:sse`
+    const probePayload = JSON.stringify({
+      replicaId: "e2e-readiness-probe",
+      tenantId,
+      publishedAtEpochMs: 0,
+      events: [],
+    })
     const deadline = Date.now() + timeoutMs
     let lastCount = 0
     while (Date.now() < deadline) {
-      lastCount = await readCountFn()
-      if (lastCount >= minCount) return lastCount
+      const [delivered] = await sendRespCommands({
+        host,
+        port,
+        password,
+        commands: [["PUBLISH", channel, probePayload]],
+        timeoutMs: 5000,
+      })
+      lastCount = Number(delivered) || 0
+      if (lastCount >= minReceivers) return lastCount
       await new Promise((resolve) => setTimeout(resolve, 100))
     }
     throw new Error(
-      `Timed out waiting for Redis pattern subscribers >= ${minCount} (observed ${lastCount})`,
+      `Timed out waiting for Redis SSE receivers >= ${minReceivers} on ${channel} (observed ${lastCount})`,
     )
   }
 
@@ -502,16 +521,6 @@ export async function provisionRedis({ keyPrefix = "ai4j:harness:sse:" } = {}) {
     if (String(pong || "").toUpperCase() !== "PONG") {
       throw new Error(`External Redis ${externalHost}:${externalPort} returned unexpected PING reply: ${pong}`)
     }
-    const getPatternSubscriberCount = async () => {
-      const [count] = await sendRespCommands({
-        host: externalHost,
-        port: externalPort,
-        password: externalPassword,
-        commands: [["PUBSUB", "NUMPAT"]],
-        timeoutMs: 5000,
-      })
-      return Number(count) || 0
-    }
     console.log(
       `[da-e2e] [hub-ha] Connected to external Redis ${externalHost}:${externalPort} (auth=${externalPassword ? "password" : "none"})`,
     )
@@ -521,15 +530,13 @@ export async function provisionRedis({ keyPrefix = "ai4j:harness:sse:" } = {}) {
       port: externalPort,
       password: externalPassword,
       keyPrefix: effectivePrefix,
-      getPatternSubscriberCount,
-      waitForPatternSubscribers: makeWaiter(getPatternSubscriberCount),
+      waitForSseReceivers: makeReceiverWaiter({ host: externalHost, port: externalPort, password: externalPassword }),
       cleanup: async () => {},
     }
   }
 
   const ephemeralPassword = `redis_${crypto.randomBytes(12).toString("hex")}`
   const broker = await startRespPubSubBroker({ host: "127.0.0.1", port: 0, password: ephemeralPassword })
-  const getPatternSubscriberCount = async () => broker.getPatternSubscriberCount()
   console.log(
     `[da-e2e] [hub-ha] Started ephemeral RESP2 Pub/Sub broker on ${broker.host}:${broker.port} (auth=password)`,
   )
@@ -539,8 +546,7 @@ export async function provisionRedis({ keyPrefix = "ai4j:harness:sse:" } = {}) {
     port: broker.port,
     password: broker.password,
     keyPrefix: effectivePrefix,
-    getPatternSubscriberCount,
-    waitForPatternSubscribers: makeWaiter(getPatternSubscriberCount),
+    waitForSseReceivers: makeReceiverWaiter({ host: broker.host, port: broker.port, password: broker.password }),
     cleanup: async () => broker.close(),
   }
 }

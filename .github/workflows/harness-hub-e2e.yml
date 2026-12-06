@@ -286,7 +286,7 @@ jobs:
             -DskipTests -Dspotbugs.skip=true -Djacoco.skip=true \
             package
 
-      - name: Run 4-layer dual-replica Hub + PG 17 FORCE RLS + Redis 7 cross-replica SSE da E2E (05 M3 HA)
+      - name: Run 4-layer dual-replica Hub + PG 17 FORCE RLS + Redis 7 cross-replica SSE da E2E (06 M3 HA)
         shell: bash
         env:
           AI4J_TEST_PG_URL: jdbc:postgresql://127.0.0.1:5432/ai4j_harness_e2e

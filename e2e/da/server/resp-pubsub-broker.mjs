@@ -1,9 +1,9 @@
 /**
- * Minimal, zero-dependency RESP2 TCP Pub/Sub broker compatible with Jedis 4.x
- * (`JedisPool`, `Jedis.publish`, `JedisPubSub.psubscribe`, `PUBSUB NUMPAT`,
+ * Minimal, zero-dependency RESP2 TCP Pub/Sub broker compatible with Jedis 4.x/5.x
+ * (`JedisPool`, `Jedis.publish`, `JedisPubSub.psubscribe`, Redis 7 `PUBSUB NUMPAT`,
  * optional `AUTH`, and basic wake-queue list commands).
  *
- * Also exports `sendRespCommands(...)` for lightweight Redis readiness & `PUBSUB NUMPAT` probing.
+ * Also exports `sendRespCommands(...)` for lightweight Redis readiness & `PUBLISH` probing.
  */
 
 import net from "node:net"
@@ -150,7 +150,11 @@ export async function startRespPubSubBroker({ host = "127.0.0.1", port = 0, pass
   const listStore = new Map()
   const send = (sock, buf) => { if (!sock.destroyed && sock.writable) sock.write(buf) }
   const totalSubs = (c) => c.channels.size + c.patterns.size
-  const countPatterns = () => { let n = 0; for (const p of clients) n += p.patterns.size; return n }
+  const countUniquePatterns = () => {
+    const unique = new Set()
+    for (const peer of clients) for (const pat of peer.patterns.keys()) unique.add(pat)
+    return unique.size
+  }
   const emitUnsub = (conn, kind, targets, removeFn) => {
     if (!targets.length) { send(conn.socket, encArray([encBulk(kind), encBulk(null), encInt(totalSubs(conn))])); return }
     for (const key of targets) { removeFn(key); send(conn.socket, encArray([encBulk(kind), encBulk(key), encInt(totalSubs(conn))])) }
@@ -212,7 +216,7 @@ export async function startRespPubSubBroker({ host = "127.0.0.1", port = 0, pass
       }
       case "PUBSUB": {
         const sub = (args[1] || "").toUpperCase()
-        if (sub === "NUMPAT") send(conn.socket, encInt(countPatterns()))
+        if (sub === "NUMPAT") send(conn.socket, encInt(countUniquePatterns()))
         else if (sub === "CHANNELS") {
           const re = args[2] ? redisGlobToRegExp(args[2]) : null
           const active = new Set()
@@ -275,7 +279,7 @@ export async function startRespPubSubBroker({ host = "127.0.0.1", port = 0, pass
     host,
     port: typeof addr === "object" && addr ? addr.port : port,
     password: requiredPassword,
-    getPatternSubscriberCount: countPatterns,
+    getUniquePatternCount: countUniquePatterns,
     close: async () => {
       for (const peer of Array.from(clients)) { try { peer.socket.destroy() } catch { /* ignore */ } }
       clients.clear()

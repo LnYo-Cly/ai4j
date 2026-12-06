@@ -11,6 +11,8 @@ import { ThoughtChainGroup } from "../src/components/ai/ThoughtChainGroup"
 import { MemoryView } from "../src/components/MemoryView"
 import { ModelsView } from "../src/components/ModelsView"
 import { PluginsView } from "../src/components/PluginsView"
+import { RightDockPanel } from "../src/components/RightDockPanel"
+import { RightDockAgentsTab } from "../src/components/dock/RightDockAgentsTab"
 import { TrajectoryInspectorPane } from "../src/components/trajectory/TrajectoryInspectorPane"
 import { trajectoryEntryToToolCall } from "../src/components/trajectory/trajectoryHelpers"
 import { TooltipProvider } from "../src/components/ui/tooltip"
@@ -19,6 +21,7 @@ import { EmptyLandingHero } from "../src/components/workbench/EmptyLandingHero"
 import { WorkbenchHeader } from "../src/components/workbench/WorkbenchHeader"
 import { modernUiEn, modernUiZh } from "../src/i18n/locales/viewsModernUi"
 import { wave2UiEn, wave2UiZh } from "../src/i18n/locales/viewsWave2Ui"
+import { wave3UiEn, wave3UiZh } from "../src/i18n/locales/viewsWave3Ui"
 import { UiSlotRegistry } from "../src/slots/UiSlotRegistry"
 import { zhCN } from "../src/i18n/locales/zh-CN"
 import { en } from "../src/i18n/locales/en"
@@ -526,6 +529,140 @@ describe("Desktop UI Modernization (Wave 2)", () => {
         expect(html.length, `${name} rendered`).toBeGreaterThan(50)
         expect(/[\u4e00-\u9fff]/.test(html), `${name} leaked CJK in English mode`).toBe(false)
       }
+    } finally {
+      await i18n.changeLanguage(prevLang || "zh-CN")
+    }
+  })
+})
+
+describe("Desktop UI Modernization (Wave 3A — RightDockPanel)", () => {
+  test("wave3UiZh and wave3UiEn have strict 1:1 key parity", () => {
+    const zhKeys = collectLeafKeys(wave3UiZh)
+    const enKeys = collectLeafKeys(wave3UiEn)
+    expect(zhKeys).toEqual(enKeys)
+    expect(zhKeys.length).toBeGreaterThan(5)
+  })
+
+  test("RightDockPanel and all extracted dock modules have zero raw zinc-*, zero #hex literals, and zero hardcoded Chinese", () => {
+    const root = resolve(import.meta.dir, "..")
+    const dockFiles = [
+      "src/components/RightDockPanel.tsx",
+      "src/components/dock/RightDockHeader.tsx",
+      "src/components/dock/RightDockChangesTab.tsx",
+      "src/components/dock/RightDockFilesTab.tsx",
+      "src/components/dock/RightDockDeliverablesTab.tsx",
+      "src/components/dock/RightDockJobsTab.tsx",
+      "src/components/dock/RightDockAgentsTab.tsx",
+      "src/components/dock/RightDockTeamBoardSection.tsx",
+      "src/components/dock/useRightDockState.ts",
+    ]
+    for (const rel of dockFiles) {
+      const src = readFileSync(resolve(root, rel), "utf8")
+      expect(/[\u4e00-\u9fff]/.test(src), `${rel} must not contain hardcoded Chinese`).toBe(false)
+      expect(/\b(bg|text|border)-zinc-\d{2,3}\b/.test(src), `${rel} must use --ai4j-* tokens instead of zinc-*`).toBe(false)
+      expect(/#[0-9a-fA-F]{6}\b/.test(src), `${rel} must not contain raw #hex colors`).toBe(false)
+    }
+  })
+
+  test("RightDockPanel Changes tab shows empty-state Browse Workspace Files CTA without duplicating file tree, and all dock tabs SSR cleanly in English", async () => {
+    const prevLang = i18n.language
+    await i18n.changeLanguage("en")
+    try {
+      const baseProps = {
+        open: true,
+        activeTab: "overview",
+        onSelectTab: () => {},
+        onClose: () => {},
+        width: 420,
+        onResizeWidth: () => {},
+        client: {
+          resolveRawFileUrl: (p) => p,
+          listFileTree: async () => ({ entries: [] }),
+          searchFiles: async () => [],
+          getJobOutput: async () => ({ output: "" }),
+          previewWorkspaceFile: async () => ({ kind: "text", content: "" }),
+        },
+        jobs: { runningCount: 0, totalCount: 0, jobs: [] },
+        agents: {
+          subagentTotal: 0,
+          subagentRunning: 0,
+          teamTotal: 0,
+          teamRunning: 0,
+          workerTotal: 0,
+          workerRunning: 0,
+          activities: [],
+        },
+        deliverables: [],
+        selectedDeliverable: null,
+        onSelectDeliverable: () => {},
+        previewFile: null,
+        modifiedFiles: [],
+        onOpenFile: () => {},
+        pluginTabs: [],
+        slotProps: {},
+        onKillJob: () => {},
+        onRefreshJobs: () => {},
+      }
+
+      const overviewHtml = renderToStaticMarkup(
+        <TooltipProvider>
+          <RightDockPanel {...baseProps} activeTab="overview" />
+        </TooltipProvider>,
+      )
+      expect(overviewHtml).toContain('data-testid="dock-empty-browse-files-btn"')
+      expect(overviewHtml).toContain("Browse workspace files")
+      expect(overviewHtml).not.toContain('data-testid="files-changed-only-toggle"')
+      expect(/[\u4e00-\u9fff]/.test(overviewHtml)).toBe(false)
+
+      for (const tab of ["files", "deliverables", "jobs"]) {
+        const html = renderToStaticMarkup(
+          <TooltipProvider>
+            <RightDockPanel {...baseProps} activeTab={tab} />
+          </TooltipProvider>,
+        )
+        expect(html.length, `RightDockPanel[${tab}] rendered`).toBeGreaterThan(100)
+        expect(/[\u4e00-\u9fff]/.test(html), `RightDockPanel[${tab}] leaked CJK in EN`).toBe(false)
+      }
+
+      // Default canvas mode delegates to legacy OrchestrationCanvas; verify container renders cleanly.
+      const agentsCanvasHtml = renderToStaticMarkup(
+        <TooltipProvider>
+          <RightDockPanel {...baseProps} activeTab="agents" />
+        </TooltipProvider>,
+      )
+      expect(agentsCanvasHtml.length, "RightDockPanel[agents] rendered").toBeGreaterThan(100)
+
+      // List mode + TeamBoard section are owned by Wave 3A and must have zero CJK in EN.
+      const agentsListHtml = renderToStaticMarkup(
+        <TooltipProvider>
+          <RightDockAgentsTab
+            client={baseProps.client}
+            agents={baseProps.agents}
+            teamBoard={{
+              enabled: true,
+              ledgerBackend: "local",
+              members: [],
+              counts: { completed: 0, inProgress: 1, pending: 0, blocked: 0, failed: 0, total: 1 },
+              tasks: [
+                {
+                  id: "t-1",
+                  title: "Verify Wave 3A",
+                  status: "in_progress",
+                  owner: "worker-1",
+                  ready: true,
+                },
+              ],
+            }}
+            agentsViewMode="list"
+            onChangeAgentsViewMode={() => {}}
+            harnessBlueprints={[]}
+            harnessSquadRuns={[]}
+            onOpenFile={() => {}}
+          />
+        </TooltipProvider>,
+      )
+      expect(agentsListHtml.length, "RightDockAgentsTab[list] rendered").toBeGreaterThan(100)
+      expect(/[\u4e00-\u9fff]/.test(agentsListHtml), "RightDockAgentsTab[list] leaked CJK in EN").toBe(false)
     } finally {
       await i18n.changeLanguage(prevLang || "zh-CN")
     }
