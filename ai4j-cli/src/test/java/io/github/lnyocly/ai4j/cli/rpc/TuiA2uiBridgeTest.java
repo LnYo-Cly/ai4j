@@ -320,6 +320,9 @@ public class TuiA2uiBridgeTest {
         Assert.assertTrue(prompt.contains("studio.validatePath"));
         Assert.assertTrue(prompt.contains("studio.validateForm"));
         Assert.assertTrue(prompt.contains("studio.searchFiles"));
+        Assert.assertTrue(prompt.contains("Chart(chartType, labels, series, title)"));
+        Assert.assertTrue(prompt.contains("DiffView(filePath, patch, before, after)"));
+        Assert.assertTrue(prompt.contains("visibleWhen"));
 
         A2uiDaemonHandler.Response promptOn = A2uiDaemonHandler.handle("GET", "/a2ui/prompt", null, bridge);
         Assert.assertEquals(200, promptOn.status);

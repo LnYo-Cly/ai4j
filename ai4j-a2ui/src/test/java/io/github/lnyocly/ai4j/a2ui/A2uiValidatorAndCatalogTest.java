@@ -40,6 +40,8 @@ public class A2uiValidatorAndCatalogTest {
         Assert.assertTrue(p1.contains("DataTable(columns, rows, caption)"));
         Assert.assertTrue(p1.contains("ProgressBar(label, value, max, tone, hint)"));
         Assert.assertTrue(p1.contains("StatusBadge(label, tone, detail)"));
+        Assert.assertTrue(p1.contains("Chart(chartType, labels, series, title)"));
+        Assert.assertTrue(p1.contains("DiffView(filePath, patch, before, after)"));
 
         // Verify the embedded <example> in the system prompt compiles cleanly with zero validation errors
         int exStart = p1.indexOf("<example>") + "<example>".length();
@@ -185,7 +187,7 @@ public class A2uiValidatorAndCatalogTest {
     @Test
     public void studioCatalogShouldValidateDataTableProgressBarAndStatusBadge() {
         A2uiCatalogRegistry registry = A2uiCatalogRegistry.withStudioDefaults();
-        Assert.assertEquals(7, io.github.lnyocly.ai4j.a2ui.catalog.A2uiStudioCatalog.instance().getComponents().size());
+        Assert.assertEquals(9, io.github.lnyocly.ai4j.a2ui.catalog.A2uiStudioCatalog.instance().getComponents().size());
         A2uiValidator validator = new A2uiValidator(registry);
 
         List<Object> cols = Arrays.<Object>asList("Env", "Docs", "Gate");
