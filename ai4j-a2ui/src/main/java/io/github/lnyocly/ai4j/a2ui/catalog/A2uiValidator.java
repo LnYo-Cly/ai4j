@@ -1,6 +1,7 @@
 package io.github.lnyocly.ai4j.a2ui.catalog;
 
 import io.github.lnyocly.ai4j.a2ui.protocol.A2uiComponent;
+import io.github.lnyocly.ai4j.a2ui.protocol.A2uiConditionEvaluator;
 import io.github.lnyocly.ai4j.a2ui.protocol.A2uiDynamicValue;
 import io.github.lnyocly.ai4j.a2ui.protocol.A2uiEnvelope;
 import io.github.lnyocly.ai4j.a2ui.protocol.A2uiOperations;
@@ -30,9 +31,12 @@ public class A2uiValidator {
 
     public static final int DEFAULT_MAX_COMPONENTS = 200;
     public static final int DEFAULT_MAX_DATA_DEPTH = 12;
+    public static final int MAX_CHART_POINTS = 500;
 
     private static final Set<String> URL_PROPERTY_NAMES = Collections.unmodifiableSet(
             new HashSet<String>(Arrays.asList("url", "src", "href", "poster", "sourceUrl", "sourceUri")));
+    private static final Set<String> ALLOWED_CHART_TYPES = Collections.unmodifiableSet(
+            new HashSet<String>(Arrays.asList("bar", "line", "area", "sparkline")));
 
     private final A2uiCatalogRegistry catalogRegistry;
     private final int maxComponents;
@@ -189,6 +193,12 @@ public class A2uiValidator {
             }
 
             validateUrls(surfaceId, comp, errors);
+            validateConditionsAndCalls(surfaceId, comp, errors);
+            if ("Chart".equals(comp.getComponent())) {
+                validateChartComponent(surfaceId, comp, errors);
+            } else if ("DiffView".equals(comp.getComponent())) {
+                validateDiffViewComponent(surfaceId, comp, errors);
+            }
         }
 
         // Reference integrity & cycle detection
@@ -243,6 +253,148 @@ public class A2uiValidator {
             }
         }
         colors.put(currentId, Integer.valueOf(2));
+    }
+
+    private void validateConditionsAndCalls(String surfaceId,
+                                            A2uiComponent comp,
+                                            List<A2uiOperations.A2uiErrorReport> errors) {
+        Object visibleWhen = comp.getProperty("visibleWhen");
+        if (visibleWhen != null && !A2uiConditionEvaluator.isValidPredicateShape(visibleWhen)) {
+            errors.add(new A2uiOperations.A2uiErrorReport(
+                    surfaceId, comp.getId(), "INVALID_CONDITION",
+                    "Component '" + comp.getId() + "' has malformed visibleWhen predicate"));
+        }
+        Object disabledWhen = comp.getProperty("disabledWhen");
+        if (disabledWhen != null && !A2uiConditionEvaluator.isValidPredicateShape(disabledWhen)) {
+            errors.add(new A2uiOperations.A2uiErrorReport(
+                    surfaceId, comp.getId(), "INVALID_CONDITION",
+                    "Component '" + comp.getId() + "' has malformed disabledWhen predicate"));
+        }
+        Object validateCall = comp.getProperty("validateCall");
+        if (validateCall != null && !hasValidCallName(validateCall)) {
+            errors.add(new A2uiOperations.A2uiErrorReport(
+                    surfaceId, comp.getId(), "INVALID_ACTION_CALL",
+                    "Component '" + comp.getId() + "' validateCall requires a non-blank @call name"));
+        }
+        validateActionList(surfaceId, comp, "rowActions", errors);
+        validateActionList(surfaceId, comp, "actions", errors);
+    }
+
+    private void validateActionList(String surfaceId,
+                                    A2uiComponent comp,
+                                    String propName,
+                                    List<A2uiOperations.A2uiErrorReport> errors) {
+        Object raw = comp.getProperty(propName);
+        if (raw == null || A2uiDynamicValue.isPathBinding(raw)) {
+            return;
+        }
+        if (!(raw instanceof List)) {
+            errors.add(new A2uiOperations.A2uiErrorReport(
+                    surfaceId, comp.getId(), "INVALID_ACTION_CALL",
+                    "Property '" + propName + "' must be a list of action descriptors"));
+            return;
+        }
+        for (Object item : (List<?>) raw) {
+            if (!(item instanceof Map)) {
+                errors.add(new A2uiOperations.A2uiErrorReport(
+                        surfaceId, comp.getId(), "INVALID_ACTION_CALL",
+                        "Each entry in '" + propName + "' must be an object"));
+                continue;
+            }
+            Map<?, ?> rec = (Map<?, ?>) item;
+            Object call = rec.containsKey("action") ? rec.get("action") : rec.get("onClick");
+            if (call == null && rec.containsKey("@call")) {
+                call = rec;
+            }
+            if (!hasValidCallName(call)) {
+                errors.add(new A2uiOperations.A2uiErrorReport(
+                        surfaceId, comp.getId(), "INVALID_ACTION_CALL",
+                        "Entry in '" + propName + "' requires a valid @call action descriptor"));
+            }
+        }
+    }
+
+    private boolean hasValidCallName(Object raw) {
+        if (!(raw instanceof Map)) {
+            return false;
+        }
+        Object callVal = ((Map<?, ?>) raw).get("@call");
+        if (callVal instanceof String) {
+            return !isBlank((String) callVal);
+        }
+        if (callVal instanceof Map) {
+            Object name = ((Map<?, ?>) callVal).get("name");
+            return name instanceof String && !isBlank((String) name);
+        }
+        return false;
+    }
+
+    private void validateChartComponent(String surfaceId,
+                                        A2uiComponent comp,
+                                        List<A2uiOperations.A2uiErrorReport> errors) {
+        Object rawType = comp.getProperty("chartType") != null
+                ? comp.getProperty("chartType")
+                : comp.getProperty("type");
+        if (rawType instanceof String && !A2uiDynamicValue.isPathBinding(rawType)) {
+            String normalized = ((String) rawType).trim().toLowerCase(Locale.ROOT);
+            if (!normalized.isEmpty() && !ALLOWED_CHART_TYPES.contains(normalized)) {
+                errors.add(new A2uiOperations.A2uiErrorReport(
+                        surfaceId, comp.getId(), "INVALID_CHART_TYPE",
+                        "Unsupported Chart type '" + rawType + "'; expected bar, line, area, or sparkline"));
+            }
+        }
+        Object series = comp.getProperty("series");
+        Object data = comp.getProperty("data");
+        boolean dynamicData = A2uiDynamicValue.isPathBinding(series) || A2uiDynamicValue.isPathBinding(data);
+        if (dynamicData) {
+            return;
+        }
+        int totalPoints = 0;
+        boolean hasData = false;
+        if (series instanceof List && !((List<?>) series).isEmpty()) {
+            hasData = true;
+            for (Object item : (List<?>) series) {
+                if (item instanceof Map) {
+                    Object pts = ((Map<?, ?>) item).get("data");
+                    if (pts == null) {
+                        pts = ((Map<?, ?>) item).get("values");
+                    }
+                    if (pts instanceof List) {
+                        totalPoints += ((List<?>) pts).size();
+                    }
+                } else if (item instanceof Number) {
+                    totalPoints += 1;
+                }
+            }
+        } else if (data instanceof List && !((List<?>) data).isEmpty()) {
+            hasData = true;
+            totalPoints = ((List<?>) data).size();
+        }
+        if (!hasData) {
+            errors.add(new A2uiOperations.A2uiErrorReport(
+                    surfaceId, comp.getId(), "MISSING_CHART_DATA",
+                    "Chart requires non-empty 'series' or 'data'"));
+        } else if (totalPoints > MAX_CHART_POINTS) {
+            errors.add(new A2uiOperations.A2uiErrorReport(
+                    surfaceId, comp.getId(), "CHART_DATA_TOO_LARGE",
+                    "Chart data points (" + totalPoints + ") exceed limit " + MAX_CHART_POINTS));
+        }
+    }
+
+    private void validateDiffViewComponent(String surfaceId,
+                                           A2uiComponent comp,
+                                           List<A2uiOperations.A2uiErrorReport> errors) {
+        Object patch = comp.getProperty("patch");
+        Object before = comp.getProperty("before");
+        Object after = comp.getProperty("after");
+        boolean hasPatch = (patch instanceof String && !isBlank((String) patch))
+                || A2uiDynamicValue.isPathBinding(patch);
+        boolean hasBeforeAfter = before != null || after != null;
+        if (!hasPatch && !hasBeforeAfter) {
+            errors.add(new A2uiOperations.A2uiErrorReport(
+                    surfaceId, comp.getId(), "MISSING_DIFF_CONTENT",
+                    "DiffView requires either 'patch' or 'before'/'after' content"));
+        }
     }
 
     private void validateUrls(String surfaceId,
