@@ -75,28 +75,32 @@ export function applyCenterM2SseEvent(
     let agentPackages = state.agentPackages
     let squadPackages = state.squadPackages
     if (name && pkgType.includes("SQUAD")) {
-      const rec: TuiSquadPackageRecord = {
-        squadPackageId: asNonEmptyStr(payload.squadPackageId) || frame.entityId || name,
-        name,
-        version: typeof payload.version === "number" ? payload.version : 1,
-        leaderAgentId: asNonEmptyStr(payload.leaderAgentId) ?? null,
-        memberAgentIds: asStrArray(payload.memberAgentIds),
-        requiredTags: asStrArray(payload.requiredTags),
-        active: true,
-      }
       const idx = squadPackages.findIndex((p) => p.name === name)
-      squadPackages = idx >= 0 ? squadPackages.map((p, i) => (i === idx ? { ...p, ...rec } : p)) : [rec, ...squadPackages]
-    } else if (name) {
-      const rec: TuiAgentBlueprintRecord = {
-        blueprintId: asNonEmptyStr(payload.blueprintId) || frame.entityId || name,
+      const existing = idx >= 0 ? squadPackages[idx] : undefined
+      const rec: TuiSquadPackageRecord = {
+        ...(existing || { squadPackageId: frame.entityId || name, name, version: 1, active: true }),
+        squadPackageId: asNonEmptyStr(payload.squadPackageId) || existing?.squadPackageId || frame.entityId || name,
         name,
-        version: typeof payload.version === "number" ? payload.version : 1,
-        model: asNonEmptyStr(payload.model) ?? null,
-        capabilities: asStrArray(payload.capabilities),
+        version: typeof payload.version === "number" ? payload.version : existing?.version ?? 1,
+        leaderAgentId: "leaderAgentId" in payload ? (asNonEmptyStr(payload.leaderAgentId) ?? null) : (existing?.leaderAgentId ?? null),
+        memberAgentIds: "memberAgentIds" in payload ? asStrArray(payload.memberAgentIds) : existing?.memberAgentIds,
+        requiredTags: "requiredTags" in payload ? asStrArray(payload.requiredTags) : existing?.requiredTags,
         active: true,
       }
+      squadPackages = idx >= 0 ? squadPackages.map((p, i) => (i === idx ? rec : p)) : [rec, ...squadPackages]
+    } else if (name) {
       const idx = agentPackages.findIndex((p) => p.name === name)
-      agentPackages = idx >= 0 ? agentPackages.map((p, i) => (i === idx ? { ...p, ...rec } : p)) : [rec, ...agentPackages]
+      const existing = idx >= 0 ? agentPackages[idx] : undefined
+      const rec: TuiAgentBlueprintRecord = {
+        ...(existing || { blueprintId: frame.entityId || name, name, version: 1, active: true }),
+        blueprintId: asNonEmptyStr(payload.blueprintId) || existing?.blueprintId || frame.entityId || name,
+        name,
+        version: typeof payload.version === "number" ? payload.version : existing?.version ?? 1,
+        model: "model" in payload ? (asNonEmptyStr(payload.model) ?? null) : (existing?.model ?? null),
+        capabilities: "capabilities" in payload ? asStrArray(payload.capabilities) : existing?.capabilities,
+        active: true,
+      }
+      agentPackages = idx >= 0 ? agentPackages.map((p, i) => (i === idx ? rec : p)) : [rec, ...agentPackages]
     }
     return {
       state: { ...state, agentPackages, squadPackages, lastEventType: frame.eventType, lastSeq: nextSeq },
@@ -207,7 +211,7 @@ export async function syncCenterM2SseIncrementally(opts: {
   patch: CenterM2SsePatchResult
   activeSection: string
   m2Client: TuiCenterM2Client | null
-  onPackagesRefreshed?: (agents: TuiAgentBlueprintRecord[], squads: TuiSquadPackageRecord[]) => void
+  onPackagesRefreshed?: (agents?: TuiAgentBlueprintRecord[], squads?: TuiSquadPackageRecord[]) => void
   onPeerInboxRefreshed?: (messages: TuiPeerMessageRecord[]) => void
 }): Promise<void> {
   if (!opts.m2Client || !opts.patch.handled) return
@@ -217,7 +221,10 @@ export async function syncCenterM2SseIncrementally(opts: {
       opts.m2Client.listSquadPackages().catch(() => null),
     ])
     if (agentsRes || squadsRes) {
-      opts.onPackagesRefreshed?.(agentsRes?.packages ?? [], squadsRes?.packages ?? [])
+      opts.onPackagesRefreshed?.(
+        agentsRes ? (agentsRes.packages ?? []) : undefined,
+        squadsRes ? (squadsRes.packages ?? []) : undefined,
+      )
     }
   }
   if (opts.patch.refreshPeerInbox && opts.activeSection === "peers") {

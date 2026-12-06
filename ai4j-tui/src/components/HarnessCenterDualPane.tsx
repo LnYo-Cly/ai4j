@@ -160,9 +160,14 @@ export function HarnessCenterDualPane(props: HarnessCenterDualPaneProps) {
     setAuthEpoch((n) => n + 1)
   }
 
+  let packagesLoaded = false
+  let peersLoaded = false
+  const activeSection = createMemo(() => pane().section)
+
   const fetchM2Packages = async () => {
     const m2 = resolvedM2Client()
     if (!m2) return
+    packagesLoaded = true
     try {
       const [agentsRes, squadsRes] = await Promise.all([
         m2.listAgentPackages().catch(() => null),
@@ -178,6 +183,7 @@ export function HarnessCenterDualPane(props: HarnessCenterDualPaneProps) {
   const fetchPeerInbox = async () => {
     const m2 = resolvedM2Client()
     if (!m2) return
+    peersLoaded = true
     try {
       const page = await m2.listPeerInbox({ limit: 50 })
       setPeerMessages(page.items ?? [])
@@ -212,8 +218,6 @@ export function HarnessCenterDualPane(props: HarnessCenterDualPaneProps) {
       setNodes(fleet)
       props.onSnapshotUpdated?.({ works: nextWorks, tasks: nextTasks, executions: nextExecs, agenda: ag })
       setPane((prev) => ({ ...prev, nextCursor: tasksPage.nextCursor ?? null, hasMore: Boolean(tasksPage.hasMore) }))
-      if (pane().section === "dispatch") void fetchM2Packages()
-      if (pane().section === "peers") void fetchPeerInbox()
       setConflictBanner(null)
     } catch (err) {
       recordError(err)
@@ -258,11 +262,11 @@ export function HarnessCenterDualPane(props: HarnessCenterDualPaneProps) {
       setPeerMessages(m2Patch.state.peerMessages)
       void syncCenterM2SseIncrementally({
         patch: m2Patch,
-        activeSection: pane().section,
-        m2Client: resolvedM2Client(),
+        activeSection: untrack(activeSection),
+        m2Client: untrack(resolvedM2Client),
         onPackagesRefreshed: (agents, squads) => {
-          setAgentPackages(agents)
-          setSquadPackages(squads)
+          if (agents !== undefined) setAgentPackages(agents)
+          if (squads !== undefined) setSquadPackages(squads)
         },
         onPeerInboxRefreshed: (msgs) => setPeerMessages(msgs),
       })
@@ -271,7 +275,14 @@ export function HarnessCenterDualPane(props: HarnessCenterDualPaneProps) {
 
   createEffect(() => {
     void authEpoch()
-    if (!props.open) return
+    const client = props.client
+    if (!props.open) {
+      packagesLoaded = false
+      peersLoaded = false
+      return
+    }
+    packagesLoaded = false
+    peersLoaded = false
     untrack(() => {
       if (props.initialTasks) setTasks(props.initialTasks)
       if (props.initialWorks) setWorks(props.initialWorks)
@@ -281,27 +292,35 @@ export function HarnessCenterDualPane(props: HarnessCenterDualPaneProps) {
       if (props.initialAgentPackages) setAgentPackages(props.initialAgentPackages)
       if (props.initialSquadPackages) setSquadPackages(props.initialSquadPackages)
       if (props.initialPeerMessages) setPeerMessages(props.initialPeerMessages)
-      if (props.client) void fetchCurrentPage(null)
+      if (client) void fetchCurrentPage(null)
     })
-    const client = props.client
     if (!client || !client.token) {
-      updateSseState("disconnected", lastSeq())
+      untrack(() => updateSseState("disconnected", lastSeq()))
       return
     }
-    const sub = client.subscribeEvents({
-      afterSeq: lastSeq(),
-      onStatus: (st) => updateSseState(st, lastSeq()),
-      onEvent: applySseFrame,
-      onError: recordError,
-    })
+    const sub = untrack(() =>
+      client.subscribeEvents({
+        afterSeq: lastSeq(),
+        onStatus: (st) => updateSseState(st, lastSeq()),
+        onEvent: applySseFrame,
+        onError: recordError,
+      }),
+    )
     onCleanup(() => sub.close())
   })
 
   createEffect(() => {
-    if (!props.open || (!props.client?.token && !props.m2Client)) return
-    const sec = pane().section
-    if (sec === "dispatch" && agentPackages().length === 0 && squadPackages().length === 0) void fetchM2Packages()
-    else if (sec === "peers" && peerMessages().length === 0) void fetchPeerInbox()
+    void authEpoch()
+    const sec = activeSection()
+    const hasAuth = Boolean(props.client?.token || props.m2Client)
+    if (!props.open || !hasAuth) return
+    untrack(() => {
+      if (sec === "dispatch" && !packagesLoaded && agentPackages().length === 0 && squadPackages().length === 0) {
+        void fetchM2Packages()
+      } else if (sec === "peers" && !peersLoaded && peerMessages().length === 0) {
+        void fetchPeerInbox()
+      }
+    })
   })
 
   const dispatchRows = createMemo(() => buildDispatchRowItems(agentPackages(), squadPackages(), tasks(), executions()))
