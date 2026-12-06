@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test"
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
+import React from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { I18nextProvider } from "react-i18next"
 import { HarnessCenterClient } from "../src/api/centerClient"
@@ -284,4 +287,450 @@ test("webHostedHub preserves /api/mesh/status detection unchanged", async () => 
   })
   expect(probedUrls.some((u) => u.endsWith("/api/mesh/status"))).toBe(true)
   expect(result.isHubHost).toBe(false)
+})
+
+function createReactHookHarness(Component) {
+  const internals = React.__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE
+  const states = []
+  const refs = []
+  const memos = []
+  const effects = []
+  let pendingEffects = []
+  let latestProps = null
+  let latestTree = null
+  let stateIdx = 0
+  let refIdx = 0
+  let memoIdx = 0
+  let effectIdx = 0
+
+  const depsChanged = (prev, next) => {
+    if (!prev || !next || prev.length !== next.length) return true
+    for (let i = 0; i < next.length; i++) {
+      if (!Object.is(prev[i], next[i])) return true
+    }
+    return false
+  }
+
+  const dispatcher = {
+    readContext: (ctx) => ctx._currentValue,
+    useContext: (ctx) => ctx._currentValue,
+    useState: (initial) => {
+      const idx = stateIdx++
+      if (!(idx in states)) {
+        states[idx] = typeof initial === "function" ? initial() : initial
+      }
+      const setState = (next) => {
+        const prev = states[idx]
+        const resolved = typeof next === "function" ? next(prev) : next
+        if (!Object.is(prev, resolved)) {
+          states[idx] = resolved
+          render(latestProps)
+        }
+      }
+      return [states[idx], setState]
+    },
+    useRef: (initial) => {
+      const idx = refIdx++
+      if (!(idx in refs)) refs[idx] = { current: initial }
+      return refs[idx]
+    },
+    useMemo: (factory, deps) => {
+      const idx = memoIdx++
+      const prev = memos[idx]
+      if (!prev || depsChanged(prev.deps, deps)) {
+        const value = factory()
+        memos[idx] = { value, deps }
+        return value
+      }
+      return prev.value
+    },
+    useCallback: (fn, deps) => dispatcher.useMemo(() => fn, deps),
+    useEffect: (create, deps) => {
+      const idx = effectIdx++
+      const prev = effects[idx]
+      if (!prev || depsChanged(prev.deps, deps)) {
+        pendingEffects.push({ idx, create, deps })
+      }
+    },
+    useLayoutEffect: (create, deps) => dispatcher.useEffect(create, deps),
+    useSyncExternalStore: (_subscribe, getSnapshot) => getSnapshot(),
+    useDebugValue: () => {},
+    useId: () => "test-id",
+  }
+
+  function render(props) {
+    latestProps = props
+    stateIdx = 0
+    refIdx = 0
+    memoIdx = 0
+    effectIdx = 0
+    pendingEffects = []
+    const prevDispatcher = internals.H
+    internals.H = dispatcher
+    try {
+      latestTree = Component(props)
+    } finally {
+      internals.H = prevDispatcher
+    }
+    const toRun = pendingEffects.slice()
+    pendingEffects = []
+    for (const eff of toRun) {
+      effects[eff.idx]?.cleanup?.()
+      effects[eff.idx] = { deps: eff.deps, cleanup: undefined }
+      const cleanup = eff.create()
+      if (typeof cleanup === "function") {
+        effects[eff.idx].cleanup = cleanup
+      }
+    }
+    return latestTree
+  }
+
+  function findByTestId(node, testId) {
+    if (!node || typeof node !== "object") return null
+    if (Array.isArray(node)) {
+      for (const child of node) {
+        const found = findByTestId(child, testId)
+        if (found) return found
+      }
+      return null
+    }
+    if (node.props?.["data-testid"] === testId) return node
+    return findByTestId(node.props?.children, testId)
+  }
+
+  return {
+    render,
+    getTree: () => latestTree,
+    findByTestId: (id) => findByTestId(latestTree, id),
+    unmount: () => {
+      for (const eff of effects) eff?.cleanup?.()
+    },
+  }
+}
+
+test("F-01: CenterDispatchTab API errors and parent re-renders with unstable callbacks do not loop fetches", async () => {
+  let agentCalls = 0
+  let squadCalls = 0
+  let errorCount = 0
+  const m2Client = new HarnessCenterM2Client({
+    baseUrl: "https://hub.example.internal",
+    accessToken: "tok-err",
+    tenantId: "tenant-a",
+    fetchImpl: async (input) => {
+      const url = String(input)
+      if (url.includes("/packages/agents")) {
+        agentCalls += 1
+        return makeJsonResponse({ errorCode: "AUTH_FORBIDDEN", message: "forbidden" }, 403)
+      }
+      if (url.includes("/packages/squads")) {
+        squadCalls += 1
+        return makeJsonResponse({ errorCode: "AUTH_FORBIDDEN", message: "forbidden" }, 403)
+      }
+      return makeJsonResponse({}, 404)
+    },
+  })
+
+  const harness = createReactHookHarness(CenterDispatchTab)
+  let renderSeq = 0
+  const renderWithFreshInlineCallbacks = (recentEvents = []) => {
+    renderSeq += 1
+    harness.render({
+      m2Client,
+      tasks: [],
+      executions: [],
+      recentEvents,
+      onRefreshCenter: () => {},
+      onError: () => {
+        errorCount += 1
+        // Simulate parent setState triggering a re-render with brand-new inline callbacks
+        if (renderSeq < 10) {
+          renderWithFreshInlineCallbacks(recentEvents)
+        }
+      },
+      onToast: () => {},
+    })
+  }
+
+  renderWithFreshInlineCallbacks([])
+  await new Promise((r) => setTimeout(r, 30))
+
+  // Must have fetched once on mount and NOT looped on error/re-render
+  expect(agentCalls).toBe(1)
+  expect(squadCalls).toBe(1)
+  expect(errorCount).toBe(1)
+
+  // Unrelated SSE events and parent re-renders must NOT re-trigger package fetches
+  renderWithFreshInlineCallbacks([
+    { tenantId: "tenant-a", seq: 10, eventId: "evt-10", eventType: "task.updated", payload: {} },
+  ])
+  renderWithFreshInlineCallbacks([
+    { tenantId: "tenant-a", seq: 11, eventId: "evt-11", eventType: "execution.updated", payload: {} },
+  ])
+  await new Promise((r) => setTimeout(r, 20))
+  expect(agentCalls).toBe(1)
+  expect(squadCalls).toBe(1)
+
+  // A new package.installed SSE event triggers exactly one refresh
+  renderWithFreshInlineCallbacks([
+    { tenantId: "tenant-a", seq: 12, eventId: "evt-12", eventType: "package.installed", payload: {} },
+  ])
+  await new Promise((r) => setTimeout(r, 20))
+  expect(agentCalls).toBe(2)
+  expect(squadCalls).toBe(2)
+  harness.unmount()
+
+  // Also verify CenterOpsPanel memoizes onError with useCallback rather than inline arrow props
+  const opsSource = readFileSync(
+    join(import.meta.dir, "../src/components/control-plane/CenterOpsPanel.tsx"),
+    "utf8",
+  )
+  expect(opsSource).toContain("const handleCenterError = useCallback(")
+  expect(opsSource).not.toContain("onError={(err, entityId) =>")
+})
+
+test("F-01: CenterPeerInboxTab API errors do not loop and parent re-renders preserve cursor pagination", async () => {
+  // Part A: API error + parent re-render with fresh inline onError does NOT loop
+  let errFetchCount = 0
+  let errorCallbacks = 0
+  const failingClient = new HarnessCenterM2Client({
+    baseUrl: "https://hub.example.internal",
+    accessToken: "tok-err",
+    tenantId: "tenant-a",
+    fetchImpl: async () => {
+      errFetchCount += 1
+      return makeJsonResponse({ errorCode: "AUTH_FORBIDDEN", message: "forbidden inbox" }, 403)
+    },
+  })
+
+  const errHarness = createReactHookHarness(CenterPeerInboxTab)
+  let errRenderSeq = 0
+  const renderErrTab = () => {
+    errRenderSeq += 1
+    errHarness.render({
+      m2Client: failingClient,
+      defaultActorId: "agent:other",
+      recentEvents: [],
+      onError: () => {
+        errorCallbacks += 1
+        if (errRenderSeq < 10) renderErrTab()
+      },
+      onToast: () => {},
+    })
+  }
+  renderErrTab()
+  await new Promise((r) => setTimeout(r, 30))
+  expect(errFetchCount).toBe(1)
+  expect(errorCallbacks).toBe(1)
+  errHarness.unmount()
+
+  // Part B: Paginated page 1 + page 2 survives unrelated parent re-renders with fresh callbacks
+  const inboxRequests = []
+  const pagedClient = new HarnessCenterM2Client({
+    baseUrl: "https://hub.example.internal",
+    accessToken: "tok-ok",
+    tenantId: "tenant-a",
+    fetchImpl: async (input) => {
+      const url = new URL(String(input))
+      const cursor = url.searchParams.get("cursor")
+      inboxRequests.push(cursor)
+      if (!cursor) {
+        return makeJsonResponse({
+          items: [{ messageId: "msg_p1", senderActorId: "agent:a", recipientActorId: "human:owner", status: "UNREAD", body: "Page 1" }],
+          nextCursor: "cur-2",
+          hasMore: true,
+        })
+      }
+      return makeJsonResponse({
+        items: [{ messageId: "msg_p2", senderActorId: "agent:b", recipientActorId: "human:owner", status: "UNREAD", body: "Page 2" }],
+        nextCursor: null,
+        hasMore: false,
+      })
+    },
+  })
+
+  const pageHarness = createReactHookHarness(CenterPeerInboxTab)
+  const renderPagedTab = (recentEvents = []) =>
+    pageHarness.render({
+      m2Client: pagedClient,
+      defaultActorId: "human:owner",
+      recentEvents,
+      onError: () => {},
+      onToast: () => {},
+    })
+
+  renderPagedTab([])
+  await new Promise((r) => setTimeout(r, 20))
+  expect(inboxRequests).toEqual([null])
+  expect(pageHarness.findByTestId("peers-message-msg_p1")).not.toBeNull()
+
+  const loadMoreBtn = pageHarness.findByTestId("peers-load-more-btn")
+  expect(loadMoreBtn).not.toBeNull()
+  loadMoreBtn.props.onClick()
+  await new Promise((r) => setTimeout(r, 20))
+  expect(inboxRequests).toEqual([null, "cur-2"])
+  expect(pageHarness.findByTestId("peers-message-msg_p1")).not.toBeNull()
+  expect(pageHarness.findByTestId("peers-message-msg_p2")).not.toBeNull()
+
+  // Trigger unrelated parent re-renders with new inline callbacks and non-peer SSE frames
+  renderPagedTab([{ tenantId: "tenant-a", seq: 20, eventId: "e20", eventType: "task.updated", payload: {} }])
+  renderPagedTab([{ tenantId: "tenant-a", seq: 21, eventId: "e21", eventType: "execution.dispatched", payload: {} }])
+  await new Promise((r) => setTimeout(r, 20))
+
+  expect(inboxRequests).toEqual([null, "cur-2"])
+  expect(pageHarness.findByTestId("peers-message-msg_p1")).not.toBeNull()
+  expect(pageHarness.findByTestId("peers-message-msg_p2")).not.toBeNull()
+  pageHarness.unmount()
+})
+
+test("F-02: applyCenterSseEvent matches Wave 1 HarnessDispatchService & HarnessRecoveryCoordinator payloads", () => {
+  let state = createInitialCenterState("tenant-a")
+
+  // 1. execution.dispatched (real Wave 1 payload omits status -> must default to READY, not RUNNING)
+  state = applyCenterSseEvent(state, {
+    tenantId: "tenant-a",
+    seq: 201,
+    eventId: "evt-disp-201",
+    entityType: "EXECUTION",
+    entityId: "exe_impl_201",
+    eventType: "execution.dispatched",
+    entityVersion: 1,
+    payload: {
+      executionId: "exe_impl_201",
+      taskId: "task_201",
+      executionKind: "IMPLEMENTATION",
+      agentId: "coder-java",
+      squadId: "core-squad",
+      targetNodeId: "edge-1",
+      requiredTags: ["java", "gpu"],
+      targetModel: "gpt-4.1",
+      eligibleNodeCount: 2,
+    },
+  })
+  const implExec = state.executions.items.find((e) => e.executionId === "exe_impl_201")
+  expect(implExec?.status).toBe("READY")
+  expect(implExec?.executionKind).toBe("IMPLEMENTATION")
+  expect(implExec?.agentId).toBe("coder-java")
+  expect(implExec?.squadId).toBe("core-squad")
+  expect(implExec?.targetNodeId).toBe("edge-1")
+  expect(implExec?.requiredTags).toEqual(["java", "gpu"])
+  expect(implExec?.targetModel).toBe("gpt-4.1")
+
+  // 2. review.dispatched (real Wave 1 payload omits status & executionKind -> READY + REVIEW)
+  state = applyCenterSseEvent(state, {
+    tenantId: "tenant-a",
+    seq: 202,
+    eventId: "evt-rev-202",
+    entityType: "EXECUTION",
+    entityId: "exe_rev_202",
+    eventType: "review.dispatched",
+    entityVersion: 1,
+    payload: {
+      executionId: "exe_rev_202",
+      taskId: "task_201",
+      submissionId: "sub_202",
+      submissionDigest: "sha256:digest202",
+      reviewerAgentId: "reviewer-pro",
+      excludedActors: ["agent:coder-java"],
+      excludedNodeIds: ["edge-1"],
+      targetNodeId: "edge-2",
+      requiredTags: ["review", "java"],
+    },
+  })
+  const revExec = state.executions.items.find((e) => e.executionId === "exe_rev_202")
+  expect(revExec?.status).toBe("READY")
+  expect(revExec?.executionKind).toBe("REVIEW")
+  expect(revExec?.agentId).toBe("reviewer-pro")
+  expect(revExec?.reviewSubmissionId).toBe("sub_202")
+  expect(revExec?.reviewSubmissionDigest).toBe("sha256:digest202")
+  expect(revExec?.targetNodeId).toBe("edge-2")
+  expect(revExec?.requiredTags).toEqual(["review", "java"])
+  expect(revExec?.excludedActors).toEqual(["agent:coder-java"])
+  expect(revExec?.excludedNodeIds).toEqual(["edge-1"])
+
+  // 3. Transition exe_impl_201 to RUNNING with worker/lease/node, then apply dispatch.recovered (REQUEUE)
+  state = applyCenterSseEvent(state, {
+    tenantId: "tenant-a",
+    seq: 203,
+    eventId: "evt-claim-203",
+    entityType: "EXECUTION",
+    entityId: "exe_impl_201",
+    eventType: "execution.claimed",
+    entityVersion: 2,
+    payload: {
+      executionId: "exe_impl_201",
+      status: "RUNNING",
+      workerId: "worker-edge-1",
+      leaseId: "lease_203",
+      nodeId: "edge-1",
+      fencingToken: 7,
+    },
+  })
+  expect(state.executions.items.find((e) => e.executionId === "exe_impl_201")?.status).toBe("RUNNING")
+
+  state = applyCenterSseEvent(state, {
+    tenantId: "tenant-a",
+    seq: 204,
+    eventId: "evt-rec-204",
+    entityType: "EXECUTION",
+    entityId: "exe_impl_201",
+    eventType: "dispatch.recovered",
+    entityVersion: 3,
+    payload: {
+      mode: "REQUEUE",
+      requeued: true,
+      markedUnknown: false,
+      previousLeaseId: "lease_203",
+      previousFencingToken: 7,
+      previousWorkerId: "worker-edge-1",
+      previousNodeId: "edge-1",
+      newStatus: "READY",
+      targetNodeId: null,
+      requiredTags: ["java"],
+      reason: "assigned fleet node heartbeat stale: edge-1",
+    },
+  })
+  const requeued = state.executions.items.find((e) => e.executionId === "exe_impl_201")
+  expect(requeued?.status).toBe("READY")
+  expect(requeued?.workerId).toBeNull()
+  expect(requeued?.leaseId).toBeNull()
+  expect(requeued?.assignedNodeId).toBeNull()
+  expect(requeued?.targetNodeId).toBeNull()
+  expect(requeued?.requiredTags).toEqual(["java"])
+  expect(requeued?.fencingToken).toBe(0)
+
+  // 4. dispatch.recovered (MARK_UNKNOWN via payload.newStatus="UNKNOWN") transitions out of RUNNING
+  state = applyCenterSseEvent(state, {
+    tenantId: "tenant-a",
+    seq: 205,
+    eventId: "evt-claim-205",
+    entityType: "EXECUTION",
+    entityId: "exe_rev_202",
+    eventType: "execution.claimed",
+    entityVersion: 2,
+    payload: { executionId: "exe_rev_202", status: "RUNNING", workerId: "worker-2", leaseId: "lease_205", nodeId: "edge-2" },
+  })
+  state = applyCenterSseEvent(state, {
+    tenantId: "tenant-a",
+    seq: 206,
+    eventId: "evt-rec-206",
+    entityType: "EXECUTION",
+    entityId: "exe_rev_202",
+    eventType: "dispatch.recovered",
+    entityVersion: 3,
+    payload: {
+      mode: "MARK_UNKNOWN",
+      requeued: false,
+      markedUnknown: true,
+      newStatus: "UNKNOWN",
+      targetNodeId: "edge-2",
+      requiredTags: ["review"],
+      reason: "assigned fleet node is REVOKED: edge-2",
+    },
+  })
+  const unknownExec = state.executions.items.find((e) => e.executionId === "exe_rev_202")
+  expect(unknownExec?.status).toBe("UNKNOWN")
+  expect(unknownExec?.workerId).toBeNull()
+  expect(unknownExec?.leaseId).toBeNull()
+  expect(unknownExec?.assignedNodeId).toBeNull()
+  expect(unknownExec?.error).toBe("assigned fleet node is REVOKED: edge-2")
 })

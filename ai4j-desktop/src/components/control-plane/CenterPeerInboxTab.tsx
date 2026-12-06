@@ -60,7 +60,13 @@ export function CenterPeerInboxTab({
   const [busyMessageId, setBusyMessageId] = useState<string | null>(null)
   const [replyTargetId, setReplyTargetId] = useState<string | null>(null)
   const [replyText, setReplyText] = useState("")
-  const lastSeenPeerEventRef = useRef<string>("")
+  const callbacksRef = useRef({ onError, onToast })
+  callbacksRef.current = { onError, onToast }
+  const latestPeerEventKey = useMemo(() => {
+    const ev = recentEvents.find((item) => item.eventType === "peer.message_received")
+    return ev ? `${ev.eventId}:${ev.seq}` : ""
+  }, [recentEvents])
+  const lastSeenPeerEventRef = useRef<string>(latestPeerEventKey)
 
   const loadInbox = useCallback(
     async (opts?: { append?: boolean; cursor?: string | null }) => {
@@ -83,22 +89,17 @@ export function CenterPeerInboxTab({
         setNextCursor(page.nextCursor ?? null)
         setHasMore(Boolean(page.hasMore))
       } catch (err) {
-        onError(err)
+        callbacksRef.current.onError(err)
       } finally {
         setLoading(false)
       }
     },
-    [correlationFilter, includeExpired, m2Client, onError, recipientFilter, statusFilter],
+    [correlationFilter, includeExpired, m2Client, recipientFilter, statusFilter],
   )
 
   useEffect(() => {
     void loadInbox({ append: false })
   }, [loadInbox])
-
-  const latestPeerEventKey = useMemo(() => {
-    const ev = recentEvents.find((item) => item.eventType === "peer.message_received")
-    return ev ? `${ev.eventId}:${ev.seq}` : ""
-  }, [recentEvents])
 
   useEffect(() => {
     if (latestPeerEventKey && latestPeerEventKey !== lastSeenPeerEventRef.current) {

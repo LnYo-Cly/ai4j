@@ -1,5 +1,5 @@
 import { Bot, CheckCircle2, Cpu, Package, RefreshCw, Send, Users } from "lucide-react"
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { HarnessCenterM2Client } from "@/api/centerM2Client"
 import type {
@@ -69,6 +69,9 @@ export function CenterDispatchTab({
   const [latestDispatch, setLatestDispatch] = useState<DispatchResult | null>(null)
   const [busyKey, setBusyKey] = useState<string | null>(null)
 
+  const callbacksRef = useRef({ onError, onToast, onRefreshCenter })
+  callbacksRef.current = { onError, onToast, onRefreshCenter }
+
   const loadPackages = useCallback(async () => {
     setLoadingPackages(true)
     try {
@@ -79,11 +82,11 @@ export function CenterDispatchTab({
       setAgentPackages(agentsRes.packages ?? [])
       setSquadPackages(squadsRes.packages ?? [])
     } catch (err) {
-      onError(err)
+      callbacksRef.current.onError(err)
     } finally {
       setLoadingPackages(false)
     }
-  }, [m2Client, onError])
+  }, [m2Client])
 
   useEffect(() => {
     void loadPackages()
@@ -93,9 +96,11 @@ export function CenterDispatchTab({
     const matched = recentEvents.find((ev) => ev.eventType === "package.installed")
     return matched ? `${matched.eventId}:${matched.seq}` : ""
   }, [recentEvents])
+  const lastSeenPackageEventRef = useRef<string>(latestPackageEventKey)
 
   useEffect(() => {
-    if (latestPackageEventKey) {
+    if (latestPackageEventKey && latestPackageEventKey !== lastSeenPackageEventRef.current) {
+      lastSeenPackageEventRef.current = latestPackageEventKey
       void loadPackages()
     }
   }, [latestPackageEventKey, loadPackages])

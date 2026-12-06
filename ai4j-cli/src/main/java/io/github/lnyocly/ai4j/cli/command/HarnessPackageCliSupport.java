@@ -2,6 +2,7 @@ package io.github.lnyocly.ai4j.cli.command;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import io.github.lnyocly.ai4j.cli.CliJson;
+import io.github.lnyocly.ai4j.harness.AgentBlueprintRecord;
 import io.github.lnyocly.ai4j.harness.HarnessCommandGateway;
 import io.github.lnyocly.ai4j.harness.HarnessControlPlaneProtocol;
 import io.github.lnyocly.ai4j.harness.HarnessJson;
@@ -27,11 +28,14 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
@@ -166,13 +170,9 @@ public final class HarnessPackageCliSupport {
         try {
             Map<String, Object> manifestMap = readManifestJson(source, defaultFileName);
             if (localOnly) {
-                IdentityPackageService localService = new IdentityPackageService(
-                        new HarnessCommandGateway(createReadOnlyValidationStore()));
                 PackageValidationResult result = "agent".equals(kind)
-                        ? localService.validateAgentPackage(
-                                HarnessJson.fromJson(CliJson.toJson(manifestMap), AgentPackageManifest.class))
-                        : localService.validateSquadPackage(
-                                HarnessJson.fromJson(CliJson.toJson(manifestMap), SquadPackageManifest.class));
+                        ? validateAgentManifestLocally(manifestMap)
+                        : validateSquadManifestLocally(manifestMap);
                 if (common.json) {
                     terminal.println(HarnessJson.toJson(result));
                 } else {
@@ -188,7 +188,7 @@ public final class HarnessPackageCliSupport {
             }
             return CliJson.getBooleanValue(resp, "valid") ? 0 : 1;
         } catch (Exception ex) {
-            return fail(terminal, kind + " validate", ex, common.token);
+            return fail(terminal, kind + " validate", ex, resolveToken(common.token));
         }
     }
 
@@ -252,7 +252,7 @@ public final class HarnessPackageCliSupport {
             }
             return 0;
         } catch (Exception ex) {
-            return fail(terminal, kind + " install", ex, common.token);
+            return fail(terminal, kind + " install", ex, resolveToken(common.token));
         }
     }
 
@@ -303,7 +303,7 @@ public final class HarnessPackageCliSupport {
             }
             return 0;
         } catch (Exception ex) {
-            return fail(terminal, kind + " list", ex, common.token);
+            return fail(terminal, kind + " list", ex, resolveToken(common.token));
         }
     }
 
@@ -362,7 +362,7 @@ public final class HarnessPackageCliSupport {
             }
             return 0;
         } catch (Exception ex) {
-            return fail(terminal, kind + " inspect", ex, common.token);
+            return fail(terminal, kind + " inspect", ex, resolveToken(common.token));
         }
     }
 
@@ -514,6 +514,12 @@ public final class HarnessPackageCliSupport {
                 terminal.errorln("  error:  " + err.asText());
             }
         }
+        JsonNode warnings = resp == null ? null : resp.get("warnings");
+        if (warnings != null && warnings.isArray()) {
+            for (JsonNode warn : warnings) {
+                terminal.println("  warning: " + warn.asText());
+            }
+        }
     }
 
     static int fail(TerminalIO terminal, String op, Exception ex, String secret) {
@@ -660,12 +666,106 @@ public final class HarnessPackageCliSupport {
         return t.isEmpty() ? null : t;
     }
 
-    private static HarnessStore createReadOnlyValidationStore() {
-        final HarnessState emptyState = HarnessState.builder().build();
+    private static PackageValidationResult validateAgentManifestLocally(Map<String, Object> manifestMap) {
+        IdentityPackageService svc = new IdentityPackageService(new HarnessCommandGateway(createReadOnlyValidationStore(null)));
+        PackageValidationResult result = svc.validateAgentPackage(
+                HarnessJson.fromJson(CliJson.toJson(unwrapManifestMap(manifestMap)), AgentPackageManifest.class));
+        enforceRawPayloadSecretHygiene(svc, manifestMap, result);
+        return result;
+    }
+
+    private static PackageValidationResult validateSquadManifestLocally(Map<String, Object> manifestMap) {
+        Map<String, Object> normalized = new LinkedHashMap<String, Object>(unwrapManifestMap(manifestMap));
+        Object rawReviewPolicy = normalized.get("reviewPolicy");
+        if (rawReviewPolicy instanceof Map) {
+            normalized.put("reviewPolicy", HarnessJson.toJson(rawReviewPolicy));
+        }
+        if (normalized.containsKey("defaultLeaderTurnBudget")) {
+            Object raw = normalized.get("defaultLeaderTurnBudget");
+            Integer parsed = raw instanceof Number ? Integer.valueOf(((Number) raw).intValue())
+                    : (raw == null ? null : parseInt(String.valueOf(raw)));
+            normalized.put("defaultLeaderTurnBudget", parsed == null ? Integer.valueOf(0) : parsed);
+        } else {
+            normalized.put("defaultLeaderTurnBudget", Integer.valueOf(4));
+        }
+        SquadPackageManifest manifest = HarnessJson.fromJson(CliJson.toJson(normalized), SquadPackageManifest.class);
+        List<String> referencedAgentIds = collectReferencedAgentIds(manifest);
+        HarnessState state = HarnessState.builder().build();
+        for (String agentId : referencedAgentIds) {
+            state.getAgentBlueprints().put(agentId + "@v1", AgentBlueprintRecord.builder()
+                    .blueprintId(agentId + "@v1").name(agentId).version(1L).active(true).build());
+        }
+        IdentityPackageService svc = new IdentityPackageService(new HarnessCommandGateway(createReadOnlyValidationStore(state)));
+        PackageValidationResult result = svc.validateSquadPackage(manifest);
+        enforceRawPayloadSecretHygiene(svc, manifestMap, result);
+        if (!referencedAgentIds.isEmpty()) {
+            List<String> warnings = result.getWarnings() == null
+                    ? new ArrayList<String>() : new ArrayList<String>(result.getWarnings());
+            warnings.add("offline --local validation skipped active Hub agent existence check for: "
+                    + joinCsv(referencedAgentIds));
+            result.setWarnings(warnings);
+        }
+        return result;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> unwrapManifestMap(Map<String, Object> body) {
+        if (body == null) {
+            return Collections.emptyMap();
+        }
+        Object nested = body.get("manifest");
+        return nested instanceof Map ? (Map<String, Object>) nested : body;
+    }
+
+    private static List<String> collectReferencedAgentIds(SquadPackageManifest manifest) {
+        Set<String> ids = new LinkedHashSet<String>();
+        if (manifest != null) {
+            String leaderId = trimToNull(manifest.getLeaderAgentId());
+            if (leaderId != null) {
+                ids.add(leaderId);
+            }
+            if (manifest.getMemberAgentIds() != null) {
+                for (String m : manifest.getMemberAgentIds()) {
+                    String trimmed = trimToNull(m);
+                    if (trimmed != null) {
+                        ids.add(trimmed);
+                    }
+                }
+            }
+        }
+        return new ArrayList<String>(ids);
+    }
+
+    private static void enforceRawPayloadSecretHygiene(IdentityPackageService svc,
+                                                       Map<String, Object> rawPayload,
+                                                       PackageValidationResult result) {
+        if (result == null || result.isZeroCredentialViolation() || rawPayload == null || rawPayload.isEmpty()) {
+            return;
+        }
+        PackageValidationResult probe = svc.validateAgentPackage(AgentPackageManifest.builder()
+                .schema(AgentPackageManifest.SCHEMA_V1).name("local-secret-probe").metadata(rawPayload).build());
+        if (probe.isZeroCredentialViolation()) {
+            result.setValid(false);
+            result.setZeroCredentialViolation(true);
+            List<String> errors = result.getErrors() == null
+                    ? new ArrayList<String>() : new ArrayList<String>(result.getErrors());
+            if (probe.getErrors() != null) {
+                for (String err : probe.getErrors()) {
+                    if (err != null && !errors.contains(err)) {
+                        errors.add(err);
+                    }
+                }
+            }
+            result.setErrors(errors);
+        }
+    }
+
+    private static HarnessStore createReadOnlyValidationStore(final HarnessState initialState) {
+        final HarnessState state = initialState == null ? HarnessState.builder().build() : initialState;
         return new HarnessStore() {
             @Override
             public HarnessState load() {
-                return emptyState;
+                return state;
             }
 
             @Override

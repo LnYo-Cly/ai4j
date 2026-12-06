@@ -215,6 +215,8 @@ export function applyCenterSseEvent(
     eventType.startsWith("steer.")
   ) {
     const isSteerEvent = eventType.startsWith("steer.")
+    const isDispatchedEvent = eventType === "execution.dispatched" || eventType === "review.dispatched"
+    const isRecoveredEvent = eventType === "dispatch.recovered"
     const targetId = isSteerEvent
       ? asString(payload.executionId) || frame.entityId
       : frame.entityId || asString(payload.executionId)
@@ -225,37 +227,75 @@ export function applyCenterSseEvent(
           : eventType === "steer.injected" && typeof payload.expectedVersion === "number"
             ? payload.expectedVersion + 1
             : undefined
-      executions = patchItemInSlice(executions, targetId, (e) => e.executionId, (existing) => ({
-        ...(existing || {
-          executionId: targetId,
-          taskId: asString(payload.taskId) || "",
-          status: eventType === "dispatch.recovered" ? "READY" : "PENDING",
-        }),
-        status: asString(payload.status) || existing?.status || "RUNNING",
-        workerId: asString(payload.workerId) ?? existing?.workerId,
-        assignedNodeId: asString(payload.nodeId) ?? existing?.assignedNodeId,
-        executionKind:
-          asString(payload.executionKind) ??
-          (eventType === "review.dispatched" ? "REVIEW" : existing?.executionKind),
-        agentId: asString(payload.agentId) ?? asString(payload.reviewerAgentId) ?? existing?.agentId,
-        squadId: asString(payload.squadId) ?? existing?.squadId,
-        reviewSubmissionId:
-          asString(payload.reviewSubmissionId) ??
-          asString(payload.submissionId) ??
-          existing?.reviewSubmissionId,
-        reviewSubmissionDigest:
-          asString(payload.reviewSubmissionDigest) ??
-          asString(payload.submissionDigest) ??
-          existing?.reviewSubmissionDigest,
-        fencingToken:
-          typeof payload.fencingToken === "number" ? payload.fencingToken : existing?.fencingToken,
-        version:
-          nextVersion ??
-          (eventType === "steer.injected" && typeof existing?.version === "number"
-            ? existing.version + 1
-            : existing?.version),
-        updatedAtEpochMs: frame.timestampEpochMs ?? Date.now(),
-      }))
+      executions = patchItemInSlice(executions, targetId, (e) => e.executionId, (existing) => {
+        const recoverFallback =
+          payload.markedUnknown === true ||
+          asString(payload.mode)?.toUpperCase() === "MARK_UNKNOWN"
+            ? "UNKNOWN"
+            : "READY"
+        const resolvedStatus = isRecoveredEvent
+          ? asString(payload.newStatus) || asString(payload.status) || recoverFallback
+          : isDispatchedEvent
+            ? asString(payload.status) || existing?.status || "READY"
+            : asString(payload.status) || existing?.status || "RUNNING"
+        return {
+          ...(existing || {
+            executionId: targetId,
+            taskId: asString(payload.taskId) || "",
+            status: resolvedStatus,
+          }),
+          taskId: asString(payload.taskId) || existing?.taskId || "",
+          status: resolvedStatus,
+          workerId: isRecoveredEvent
+            ? (asString(payload.workerId) ?? null)
+            : (asString(payload.workerId) ?? existing?.workerId),
+          leaseId: isRecoveredEvent
+            ? (asString(payload.leaseId) ?? null)
+            : (asString(payload.leaseId) ?? existing?.leaseId),
+          assignedNodeId: isRecoveredEvent
+            ? (asString(payload.assignedNodeId) ?? asString(payload.nodeId) ?? null)
+            : (asString(payload.assignedNodeId) ?? asString(payload.nodeId) ?? existing?.assignedNodeId),
+          targetNodeId:
+            "targetNodeId" in payload
+              ? (asString(payload.targetNodeId) ?? null)
+              : existing?.targetNodeId,
+          requiredTags: asStringList(payload.requiredTags) ?? existing?.requiredTags,
+          targetModel: asString(payload.targetModel) ?? existing?.targetModel,
+          executionKind:
+            asString(payload.executionKind) ??
+            (eventType === "review.dispatched" ? "REVIEW" : existing?.executionKind),
+          agentId: asString(payload.agentId) ?? asString(payload.reviewerAgentId) ?? existing?.agentId,
+          squadId: asString(payload.squadId) ?? existing?.squadId,
+          reviewSubmissionId:
+            asString(payload.reviewSubmissionId) ??
+            asString(payload.submissionId) ??
+            existing?.reviewSubmissionId,
+          reviewSubmissionDigest:
+            asString(payload.reviewSubmissionDigest) ??
+            asString(payload.submissionDigest) ??
+            existing?.reviewSubmissionDigest,
+          excludedActors: asStringList(payload.excludedActors) ?? existing?.excludedActors,
+          excludedNodeIds: asStringList(payload.excludedNodeIds) ?? existing?.excludedNodeIds,
+          error:
+            isRecoveredEvent && resolvedStatus === "UNKNOWN"
+              ? (asString(payload.reason) ?? existing?.error ?? null)
+              : isRecoveredEvent
+                ? null
+                : existing?.error,
+          fencingToken:
+            typeof payload.fencingToken === "number"
+              ? payload.fencingToken
+              : isRecoveredEvent
+                ? 0
+                : existing?.fencingToken,
+          version:
+            nextVersion ??
+            (eventType === "steer.injected" && typeof existing?.version === "number"
+              ? existing.version + 1
+              : existing?.version),
+          updatedAtEpochMs: frame.timestampEpochMs ?? Date.now(),
+        }
+      })
     }
   } else if (entityType === "FLEET_NODE" || eventType.startsWith("fleet.node_")) {
     const nodeId = frame.entityId || asString(payload.nodeId)
@@ -482,4 +522,9 @@ function appendConflictAlert(
 
 function asString(value: unknown): string | undefined {
   return typeof value === "string" && value.trim() ? value : undefined
+}
+
+function asStringList(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  return value.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
 }

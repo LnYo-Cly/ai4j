@@ -266,6 +266,115 @@ public class HarnessPackageCliSupportTest {
         Assert.assertEquals(25, CliJson.getIntValue(bulkRecoverJson, "limit"));
     }
 
+    @Test
+    public void testSquadLocalValidationSupportsStringAndObjectReviewPolicyAndRejectsInvalidManifests() throws Exception {
+        Map<String, String> env = new LinkedHashMap<String, String>();
+        env.put("AI4J_HARNESS_CENTER_URL", baseUrl);
+        env.put("AI4J_HARNESS_TENANT_ID", "tenant-a");
+        env.put("AI4J_HARNESS_TOKEN", "tok-test-123");
+        HarnessCommand cmd = new HarnessCommand(env, tempDir);
+
+        // 1. Valid squad.json with string reviewPolicy & omitted defaultLeaderTurnBudget passes offline
+        Path validStringPolicy = tempDir.resolve("squad-valid-str.json");
+        Files.write(validStringPolicy, ("{"
+                + "\"schema\":\"squad-package/v1\","
+                + "\"name\":\"core-squad\","
+                + "\"leaderAgentId\":\"lead-1\","
+                + "\"memberAgentIds\":[\"coder-1\",\"reviewer-1\"],"
+                + "\"requiredTags\":[\"java\",\"review\"],"
+                + "\"reviewPolicy\":\"independent-review\""
+                + "}").getBytes(StandardCharsets.UTF_8));
+        RecordingTerminal tValidStr = new RecordingTerminal();
+        Assert.assertEquals(0, cmd.run(Arrays.asList(
+                "squad", "validate", "--source", validStringPolicy.toString(), "--local", "--json"), tValidStr));
+        JsonNode validStrJson = CliJson.parseObject(tValidStr.stdout.toString());
+        Assert.assertTrue(CliJson.getBooleanValue(validStrJson, "valid"));
+        Assert.assertEquals("core-squad", CliJson.getString(validStrJson, "name"));
+        Assert.assertNotNull(CliJson.getString(validStrJson, "digest"));
+        Assert.assertTrue(validStrJson.get("warnings").toString().contains("offline --local"));
+        Assert.assertEquals(0, requests.size());
+
+        // 2. Valid squad.json with JSON-object reviewPolicy & id alias passes offline
+        Path validObjectPolicy = tempDir.resolve("squad-valid-obj.json");
+        Files.write(validObjectPolicy, ("{"
+                + "\"schema\":\"squad-package/v1\","
+                + "\"id\":\"obj-policy-squad\","
+                + "\"leaderAgentId\":\"lead-1\","
+                + "\"memberAgentIds\":[\"reviewer-1\"],"
+                + "\"defaultLeaderTurnBudget\":6,"
+                + "\"reviewPolicy\":{\"strictNodeIsolation\":true,\"minApprovals\":1}"
+                + "}").getBytes(StandardCharsets.UTF_8));
+        RecordingTerminal tValidObj = new RecordingTerminal();
+        Assert.assertEquals(0, cmd.run(Arrays.asList(
+                "squad", "validate", "--source", validObjectPolicy.toString(), "--local", "--json"), tValidObj));
+        JsonNode validObjJson = CliJson.parseObject(tValidObj.stdout.toString());
+        Assert.assertTrue(CliJson.getBooleanValue(validObjJson, "valid"));
+        Assert.assertEquals("obj-policy-squad", CliJson.getString(validObjJson, "name"));
+        Assert.assertEquals(0, requests.size());
+
+        // 3. Invalid schema rejected locally
+        Path badSchema = tempDir.resolve("squad-bad-schema.json");
+        Files.write(badSchema, ("{"
+                + "\"schema\":\"squad-package/v99\","
+                + "\"name\":\"bad-schema-squad\","
+                + "\"leaderAgentId\":\"lead-1\""
+                + "}").getBytes(StandardCharsets.UTF_8));
+        RecordingTerminal tBadSchema = new RecordingTerminal();
+        Assert.assertEquals(1, cmd.run(Arrays.asList(
+                "squad", "validate", "--source", badSchema.toString(), "--local", "--json"), tBadSchema));
+        Assert.assertFalse(CliJson.getBooleanValue(CliJson.parseObject(tBadSchema.stdout.toString()), "valid"));
+
+        // 4. Blank leaderAgentId rejected locally
+        Path blankLeader = tempDir.resolve("squad-blank-leader.json");
+        Files.write(blankLeader, ("{"
+                + "\"schema\":\"squad-package/v1\","
+                + "\"name\":\"blank-leader-squad\","
+                + "\"leaderAgentId\":\"   \""
+                + "}").getBytes(StandardCharsets.UTF_8));
+        RecordingTerminal tBlankLeader = new RecordingTerminal();
+        Assert.assertEquals(1, cmd.run(Arrays.asList(
+                "squad", "validate", "--source", blankLeader.toString(), "--local", "--json"), tBlankLeader));
+        JsonNode blankLeaderJson = CliJson.parseObject(tBlankLeader.stdout.toString());
+        Assert.assertFalse(CliJson.getBooleanValue(blankLeaderJson, "valid"));
+        Assert.assertTrue(blankLeaderJson.get("errors").toString().contains("leaderAgentId is required"));
+
+        // 5. Out-of-range defaultLeaderTurnBudget rejected locally
+        Path badBudget = tempDir.resolve("squad-bad-budget.json");
+        Files.write(badBudget, ("{"
+                + "\"schema\":\"squad-package/v1\","
+                + "\"name\":\"bad-budget-squad\","
+                + "\"leaderAgentId\":\"lead-1\","
+                + "\"defaultLeaderTurnBudget\":0"
+                + "}").getBytes(StandardCharsets.UTF_8));
+        RecordingTerminal tBadBudget = new RecordingTerminal();
+        Assert.assertEquals(1, cmd.run(Arrays.asList(
+                "squad", "validate", "--source", badBudget.toString(), "--local", "--json"), tBadBudget));
+        Assert.assertFalse(CliJson.getBooleanValue(CliJson.parseObject(tBadBudget.stdout.toString()), "valid"));
+
+        // 6. Embedded secret in object-form reviewPolicy rejected locally as Zero-Credential violation
+        Path secretPolicy = tempDir.resolve("squad-secret-policy.json");
+        Files.write(secretPolicy, ("{"
+                + "\"schema\":\"squad-package/v1\","
+                + "\"name\":\"secret-squad\","
+                + "\"leaderAgentId\":\"lead-1\","
+                + "\"reviewPolicy\":{\"apiKey\":\"plain-secret-value\"}"
+                + "}").getBytes(StandardCharsets.UTF_8));
+        RecordingTerminal tSecret = new RecordingTerminal();
+        Assert.assertEquals(1, cmd.run(Arrays.asList(
+                "squad", "validate", "--source", secretPolicy.toString(), "--local", "--json"), tSecret));
+        JsonNode secretJson = CliJson.parseObject(tSecret.stdout.toString());
+        Assert.assertFalse(CliJson.getBooleanValue(secretJson, "valid"));
+        Assert.assertTrue(CliJson.getBooleanValue(secretJson, "zeroCredentialViolation"));
+        Assert.assertEquals(0, requests.size());
+
+        // 7. Remote validation without --local still delegates to Hub POST /packages/squads/validate
+        RecordingTerminal tRemote = new RecordingTerminal();
+        Assert.assertEquals(0, cmd.run(Arrays.asList(
+                "squad", "validate", "--source", validObjectPolicy.toString()), tRemote));
+        Assert.assertEquals(1, requests.size());
+        Assert.assertEquals("/api/harness/packages/squads/validate", requests.get(0).path);
+    }
+
     private static String readStream(InputStream in) throws IOException {
         if (in == null) {
             return "";

@@ -111,6 +111,7 @@ export function CenterOpsPanel({
     setActiveProfileId(nextActiveId)
     saveCenterProfiles(nextProfiles, nextActiveId)
   }, [])
+  const handleCenterError = useCallback((err: unknown, entityId?: string | null) => setState((prev) => recordCenterConflict(prev, err, entityId)), [])
 
   const discoverAuth = useCallback(async () => {
     setDiscovering(true)
@@ -549,8 +550,8 @@ export function CenterOpsPanel({
           tasks={state.tasks.items}
           executions={state.executions.items}
           recentEvents={state.recentEvents}
-          onRefreshCenter={() => loadInitialPages()}
-          onError={(err, entityId) => setState((prev) => recordCenterConflict(prev, err, entityId))}
+          onRefreshCenter={loadInitialPages}
+          onError={handleCenterError}
           onToast={onToast}
         />
       ) : subTab === "peers" ? (
@@ -558,7 +559,7 @@ export function CenterOpsPanel({
           m2Client={m2Client}
           defaultActorId={state.principal.principalId}
           recentEvents={state.recentEvents}
-          onError={(err, entityId) => setState((prev) => recordCenterConflict(prev, err, entityId))}
+          onError={handleCenterError}
           onToast={onToast}
         />
       ) : (
