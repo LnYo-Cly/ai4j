@@ -1,5 +1,8 @@
 import React from "react"
 import { useTranslation } from "react-i18next"
+import type { A2uiSurfaceState } from "@/a2ui/types"
+import { A2uiSurfaceRenderer } from "@/components/a2ui/A2uiSurfaceRenderer"
+import type { A2uiTurnCallbacks } from "@/components/a2ui/A2uiTurnSurfaces"
 import {
   ContextInjectionBlock,
   ToolCallCard,
@@ -40,6 +43,8 @@ export const AssistantTimelineBlocks = React.memo(function AssistantTimelineBloc
   onOpenFile,
   resolveRawFileUrl,
   onZoomImage,
+  a2uiSurfacesById,
+  a2uiCallbacks,
 }: {
   orderedTimeline: ChatTimelineItem[]
   turnStreaming?: boolean
@@ -64,6 +69,8 @@ export const AssistantTimelineBlocks = React.memo(function AssistantTimelineBloc
   ) => void
   resolveRawFileUrl: (path: string, download?: boolean) => string
   onZoomImage: (img: LightboxImageInfo) => void
+  a2uiSurfacesById?: Record<string, A2uiSurfaceState>
+  a2uiCallbacks?: A2uiTurnCallbacks
 }) {
   const { t } = useTranslation()
   const timelineSegments = groupTimelineSegments(orderedTimeline)
@@ -105,14 +112,18 @@ export const AssistantTimelineBlocks = React.memo(function AssistantTimelineBloc
         const itemGap =
           segIdx === 0
             ? ""
-            : seg.kind === "single" && seg.item.kind === "media"
-              ? "mt-3.5"
+            : seg.kind === "single" && (seg.item.kind === "media" || seg.item.kind === "a2ui")
+              ? "mt-3"
               : "mt-2"
 
         if (seg.kind === "thought-chain") {
           const hasFollowingText = timelineSegments
             .slice(segIdx + 1)
-            .some((s) => s.kind === "single" && s.item.kind === "text" && s.item.text.trim().length > 0)
+            .some(
+              (s) =>
+                s.kind === "single" &&
+                ((s.item.kind === "text" && s.item.text.trim().length > 0) || s.item.kind === "a2ui"),
+            )
           return (
             <div key={seg.id} className={itemGap}>
               <ThoughtChainGroup
@@ -163,6 +174,20 @@ export const AssistantTimelineBlocks = React.memo(function AssistantTimelineBloc
                 items={[item.media]}
                 resolveRawFileUrl={resolveRawFileUrl}
                 onZoomImage={onZoomImage}
+              />
+            </div>
+          )
+        }
+
+        if (item.kind === "a2ui") {
+          const surface = a2uiSurfacesById?.[item.surfaceId]
+          if (!surface || !a2uiCallbacks) return null
+          return (
+            <div key={item.id} className={itemGap}>
+              <A2uiSurfaceRenderer
+                surface={surface}
+                {...a2uiCallbacks}
+                onOpenFile={(p) => onOpenFile(p)}
               />
             </div>
           )

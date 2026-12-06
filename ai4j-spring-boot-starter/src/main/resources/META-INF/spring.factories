@@ -7,4 +7,5 @@ io.github.lnyocly.ai4j.Ai4jActuatorAutoConfiguration,\
 io.github.lnyocly.ai4j.RagAutoConfiguration,\
 io.github.lnyocly.ai4j.RagWebAutoConfiguration,\
 io.github.lnyocly.ai4j.AiHarnessAutoConfiguration,\
-io.github.lnyocly.ai4j.AiHarnessWebAutoConfiguration
+io.github.lnyocly.ai4j.AiHarnessWebAutoConfiguration,\
+io.github.lnyocly.ai4j.AiHarnessDispatchWebAutoConfiguration

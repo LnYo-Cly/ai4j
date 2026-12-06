@@ -1,11 +1,13 @@
 import type { SyntaxStyle } from "@opentui/core"
 import { useTerminalDimensions } from "@opentui/solid"
 import { For, Show } from "solid-js"
+import type { A2uiSurfaceState } from "../client/a2uiTypes.js"
 import type { ChatTurn, ToolCallItem } from "../data/demoSession.js"
 import { clipTodoText, computeTodoSummary, isTodoToolVerb, parseTodoToolItems } from "../lib/todoHelpers.js"
 import type { ResolvedTheme } from "../theme/themes.js"
 import { BrandMark } from "./BrandMark.js"
 import { Spinner } from "./Spinner.js"
+import { TuiA2uiSurface } from "./TuiA2uiSurface.js"
 
 export interface RecentSessionSummary {
   id: string
@@ -23,6 +25,8 @@ export interface MessageStreamProps {
   configured: boolean
   recentSessions?: RecentSessionSummary[]
   sidebarOpen?: boolean
+  a2uiSurfacesById?: Record<string, A2uiSurfaceState>
+  a2uiUnplacedForTurn?: (turnId: string, placedIds: Set<string>) => A2uiSurfaceState[]
 }
 
 const WELCOME_QUICK_COMMANDS: Array<{ key: string; label: string }> = [
@@ -414,19 +418,69 @@ export function MessageStream(props: MessageStreamProps) {
                     </box>
                   </Show>
 
-                  {/* Native streaming Markdown answer */}
-                  <Show when={turn.text.length > 0}>
-                    <box flexDirection="column" width="100%" paddingLeft={1}>
-                      <markdown
-                        content={turn.text}
-                        syntaxStyle={props.syntaxStyle}
-                        conceal={true}
-                        streaming={Boolean(turn.streaming)}
-                        fg={props.theme.text}
-                        width="100%"
-                      />
-                    </box>
+                  {/* Native streaming Markdown answer + inline chronological A2UI surfaces */}
+                  <Show
+                    when={turn.segments && turn.segments.length > 0}
+                    fallback={
+                      <Show when={turn.text.length > 0}>
+                        <box flexDirection="column" width="100%" paddingLeft={1}>
+                          <markdown
+                            content={turn.text}
+                            syntaxStyle={props.syntaxStyle}
+                            conceal={true}
+                            streaming={Boolean(turn.streaming)}
+                            fg={props.theme.text}
+                            width="100%"
+                          />
+                        </box>
+                      </Show>
+                    }
+                  >
+                    <For each={turn.segments}>
+                      {(seg) => (
+                        <Show
+                          when={seg.kind === "a2ui"}
+                          fallback={
+                            <Show when={seg.kind === "text" && seg.text.length > 0}>
+                              <box flexDirection="column" width="100%" paddingLeft={1}>
+                                <markdown
+                                  content={seg.kind === "text" ? seg.text : ""}
+                                  syntaxStyle={props.syntaxStyle}
+                                  conceal={true}
+                                  streaming={Boolean(turn.streaming)}
+                                  fg={props.theme.text}
+                                  width="100%"
+                                />
+                              </box>
+                            </Show>
+                          }
+                        >
+                          <Show when={seg.kind === "a2ui" ? props.a2uiSurfacesById?.[seg.surfaceId] : undefined}>
+                            {(surf) => <TuiA2uiSurface theme={props.theme} surface={surf()} />}
+                          </Show>
+                        </Show>
+                      )}
+                    </For>
                   </Show>
+
+                  {/* Hydrated fallback A2UI surfaces not anchored in live segments */}
+                  {(() => {
+                    const unplaced = () => {
+                      if (!props.a2uiUnplacedForTurn) return []
+                      const placed = new Set<string>()
+                      for (const seg of turn.segments ?? []) {
+                        if (seg.kind === "a2ui") placed.add(seg.surfaceId)
+                      }
+                      return props.a2uiUnplacedForTurn(turn.id, placed)
+                    }
+                    return (
+                      <Show when={unplaced().length > 0}>
+                        <For each={unplaced()}>
+                          {(surf) => <TuiA2uiSurface theme={props.theme} surface={surf} />}
+                        </For>
+                      </Show>
+                    )
+                  })()}
 
                   {/* Concise [S1] knowledge citation sources */}
                   <Show when={turn.citations && turn.citations.length > 0}>

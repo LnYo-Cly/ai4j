@@ -616,25 +616,47 @@ public enum HarnessSqlDialect {
                     + "fencing_token, priority, required_tags_json, acquired_at, lease_expires_at, "
                     + "released_at, entity_version, updated_at, payload_json";
 
+    private static final String LEASE_SLOT_COLS_ALIASED =
+            "l.lease_id, l.execution_id, l.task_id, l.scope_key, l.worker_id, l.node_id, l.status, "
+                    + "l.fencing_token, l.priority, l.required_tags_json, l.acquired_at, l.lease_expires_at, "
+                    + "l.released_at, l.entity_version, l.updated_at, l.payload_json";
+
     private static final String PG_CLAIM_NEXT_LEASE_BASE =
-            "SELECT " + LEASE_SLOT_COLS + " FROM ai4j_harness_leases "
-                    + "WHERE tenant_id = ? AND harness_id = ? AND status = 'READY' AND released_at = 0 "
-                    + "AND (required_tags_json IS NULL OR CAST(? AS jsonb) @> required_tags_json)";
+            "SELECT " + LEASE_SLOT_COLS_ALIASED + " FROM ai4j_harness_leases l "
+                    + "LEFT JOIN ai4j_harness_entities e "
+                    + "ON e.tenant_id = l.tenant_id AND e.harness_id = l.harness_id "
+                    + "AND e.entity_type = 'EXECUTION' AND e.entity_id = l.execution_id "
+                    + "WHERE l.tenant_id = ? AND l.harness_id = ? AND l.status = 'READY' AND l.released_at = 0 "
+                    + "AND (l.required_tags_json IS NULL OR CAST(? AS jsonb) @> l.required_tags_json) "
+                    + "AND (e.payload_json IS NULL OR NOT EXISTS ("
+                    + "SELECT 1 FROM jsonb_array_elements_text("
+                    + "CASE WHEN jsonb_typeof(e.payload_json->'excludedNodeIds') = 'array' "
+                    + "THEN e.payload_json->'excludedNodeIds' ELSE '[]'::jsonb END"
+                    + ") AS ex_n(val) "
+                    + "WHERE CAST(? AS jsonb) @> to_jsonb(lower(btrim(ex_n.val))))) "
+                    + "AND (e.payload_json IS NULL OR NOT EXISTS ("
+                    + "SELECT 1 FROM jsonb_array_elements_text("
+                    + "CASE WHEN jsonb_typeof(e.payload_json->'excludedActors') = 'array' "
+                    + "THEN e.payload_json->'excludedActors' ELSE '[]'::jsonb END"
+                    + ") AS ex_a(val) "
+                    + "WHERE CAST(? AS jsonb) @> to_jsonb(lower(btrim(ex_a.val))) "
+                    + "OR CAST(? AS jsonb) @> to_jsonb(regexp_replace(lower(btrim(ex_a.val)), "
+                    + "'^(human|owner|agent|worker|user|fleet-node|fleet-worker|edge-worker):', ''))))";
 
     private static final String PG_CLAIM_NEXT_ORDER_LOCK =
-            " ORDER BY priority DESC, updated_at ASC, lease_id ASC LIMIT 1 FOR UPDATE SKIP LOCKED";
+            " ORDER BY l.priority DESC, l.updated_at ASC, l.lease_id ASC LIMIT 1 FOR UPDATE OF l SKIP LOCKED";
 
     private static final String PG_CLAIM_NEXT_LEASE =
-            PG_CLAIM_NEXT_LEASE_BASE + " AND node_id IS NULL" + PG_CLAIM_NEXT_ORDER_LOCK;
+            PG_CLAIM_NEXT_LEASE_BASE + " AND l.node_id IS NULL" + PG_CLAIM_NEXT_ORDER_LOCK;
 
     private static final String PG_CLAIM_NEXT_LEASE_NODE =
-            PG_CLAIM_NEXT_LEASE_BASE + " AND (node_id IS NULL OR node_id = ?)" + PG_CLAIM_NEXT_ORDER_LOCK;
+            PG_CLAIM_NEXT_LEASE_BASE + " AND (l.node_id IS NULL OR l.node_id = ?)" + PG_CLAIM_NEXT_ORDER_LOCK;
 
     private static final String PG_CLAIM_NEXT_LEASE_SCOPE =
-            PG_CLAIM_NEXT_LEASE_BASE + " AND scope_key = ? AND node_id IS NULL" + PG_CLAIM_NEXT_ORDER_LOCK;
+            PG_CLAIM_NEXT_LEASE_BASE + " AND l.scope_key = ? AND l.node_id IS NULL" + PG_CLAIM_NEXT_ORDER_LOCK;
 
     private static final String PG_CLAIM_NEXT_LEASE_SCOPE_NODE =
-            PG_CLAIM_NEXT_LEASE_BASE + " AND scope_key = ? AND (node_id IS NULL OR node_id = ?)"
+            PG_CLAIM_NEXT_LEASE_BASE + " AND l.scope_key = ? AND (l.node_id IS NULL OR l.node_id = ?)"
                     + PG_CLAIM_NEXT_ORDER_LOCK;
 
     private static final String H2_LIST_READY_LEASES =

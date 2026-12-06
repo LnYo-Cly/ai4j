@@ -2,6 +2,7 @@ package io.github.lnyocly.ai4j.harness.fleet;
 
 import io.github.lnyocly.ai4j.harness.ContentPinnedConsentRecord;
 import io.github.lnyocly.ai4j.harness.EscalationRecord;
+import io.github.lnyocly.ai4j.harness.ExecutionExclusionMatcher;
 import io.github.lnyocly.ai4j.harness.ExecutionRecord;
 import io.github.lnyocly.ai4j.harness.ExecutionStatus;
 import io.github.lnyocly.ai4j.harness.HandoffRecord;
@@ -12,6 +13,7 @@ import io.github.lnyocly.ai4j.harness.HarnessDigests;
 import io.github.lnyocly.ai4j.harness.HarnessEntityRecord;
 import io.github.lnyocly.ai4j.harness.HarnessEventRecord;
 import io.github.lnyocly.ai4j.harness.HarnessJson;
+import io.github.lnyocly.ai4j.harness.HarnessLeaseCoordinator;
 import io.github.lnyocly.ai4j.harness.HarnessState;
 import io.github.lnyocly.ai4j.harness.HarnessSupport;
 import io.github.lnyocly.ai4j.harness.HarnessValidationException;
@@ -280,10 +282,13 @@ public class FleetCenterService implements FleetTransport {
                     continue;
                 }
                 TaskRecord task = candidate.getTaskId() == null ? null : state.getTasks().get(candidate.getTaskId());
-                if (task != null && !isClaimableTaskStatus(task.getStatus())) {
+                if (task != null && !isClaimableTaskStatus(task.getStatus(), candidate.reviewExecution())) {
                     continue;
                 }
-                if (!matchesAgentFilter(task, request.getAgentId(), request.getAllowedAgents(), node)) {
+                if (ExecutionExclusionMatcher.isExcluded(candidate, node.getNodeId(), workerId, request.getAgentId())) {
+                    continue;
+                }
+                if (!matchesAgentFilter(candidate, task, request.getAgentId(), request.getAllowedAgents(), node)) {
                     continue;
                 }
                 NodeAffinity affinity = resolveAffinity(candidate, task);
@@ -732,6 +737,10 @@ public class FleetCenterService implements FleetTransport {
                                                   long leaseDurationMillis) {
         HarnessState state = gateway.getState();
         ExecutionRecord exec = HarnessSupport.requireExecution(state, executionId);
+        if (ExecutionExclusionMatcher.isExcluded(exec, node.getNodeId(), workerId, null)) {
+            throw new HarnessConflictException(HarnessLeaseCoordinator.ERROR_SELF_REVIEW_FORBIDDEN,
+                    "node " + node.getNodeId() + " or worker " + workerId + " is excluded from claiming " + executionId);
+        }
         if (!node.supportsScope(exec.getScopeKey())) {
             throw new HarnessValidationException(ERROR_SCOPE_DENIED,
                     "node " + node.getNodeId() + " cannot claim execution in scope: " + exec.getScopeKey());
@@ -905,16 +914,29 @@ public class FleetCenterService implements FleetTransport {
     }
 
     private static NodeAffinity resolveAffinity(ExecutionRecord exec, TaskRecord task) {
-        String targetNode = exec.getTargetNodeId();
-        if (targetNode == null && task != null) {
-            targetNode = task.getTargetNodeId();
+        String targetNode = HarnessSupport.trimToNull(exec.getTargetNodeId());
+        List<String> execTags = exec.getRequiredTags();
+        if (exec.reviewExecution()) {
+            return NodeAffinity.builder()
+                    .targetNodeId(targetNode)
+                    .requiredTags(execTags == null ? new ArrayList<String>() : new ArrayList<String>(execTags))
+                    .build();
         }
-        List<String> tags = exec.getRequiredTags() != null && !exec.getRequiredTags().isEmpty()
-                ? exec.getRequiredTags()
-                : (task != null ? task.getRequiredTags() : Collections.<String>emptyList());
+        boolean recoveredOrCleared = exec.getStartedAtEpochMs() > 0L || exec.getVersion() > 1L;
+        if (targetNode == null && !recoveredOrCleared && task != null) {
+            targetNode = HarnessSupport.trimToNull(task.getTargetNodeId());
+        }
+        List<String> tags;
+        if (execTags != null && !execTags.isEmpty()) {
+            tags = execTags;
+        } else if (!recoveredOrCleared && task != null && task.getRequiredTags() != null) {
+            tags = task.getRequiredTags();
+        } else {
+            tags = Collections.emptyList();
+        }
         return NodeAffinity.builder()
                 .targetNodeId(targetNode)
-                .requiredTags(tags == null ? new ArrayList<String>() : new ArrayList<String>(tags))
+                .requiredTags(new ArrayList<String>(tags))
                 .build();
     }
 
@@ -935,28 +957,35 @@ public class FleetCenterService implements FleetTransport {
         return false;
     }
 
-    private static boolean matchesAgentFilter(TaskRecord task,
+    private static boolean matchesAgentFilter(ExecutionRecord candidate,
+                                              TaskRecord task,
                                               String requestedAgentId,
                                               List<String> requestAllowedAgents,
                                               FleetNodeRecord node) {
-        String taskAgent = task == null ? null : HarnessSupport.trimToNull(task.getAssignedAgentId());
+        String effectiveAgent = candidate == null ? null : HarnessSupport.trimToNull(candidate.getAgentId());
+        if (effectiveAgent == null && (candidate == null || !candidate.reviewExecution()) && task != null) {
+            effectiveAgent = HarnessSupport.trimToNull(task.getAssignedAgentId());
+        }
         if (requestedAgentId != null && !requestedAgentId.trim().isEmpty()) {
-            if (taskAgent != null && !requestedAgentId.trim().equals(taskAgent)) {
+            if (effectiveAgent != null && !requestedAgentId.trim().equals(effectiveAgent)) {
                 return false;
             }
         }
-        if (requestAllowedAgents != null && !requestAllowedAgents.isEmpty() && taskAgent != null) {
-            if (!requestAllowedAgents.contains(taskAgent)) {
+        if (requestAllowedAgents != null && !requestAllowedAgents.isEmpty() && effectiveAgent != null) {
+            if (!requestAllowedAgents.contains(effectiveAgent)) {
                 return false;
             }
         }
-        if (node.getAllowedAgents() != null && !node.getAllowedAgents().isEmpty() && taskAgent != null) {
-            return node.getAllowedAgents().contains(taskAgent);
+        if (node.getAllowedAgents() != null && !node.getAllowedAgents().isEmpty() && effectiveAgent != null) {
+            return node.getAllowedAgents().contains(effectiveAgent);
         }
         return true;
     }
 
-    private static boolean isClaimableTaskStatus(TaskStatus status) {
+    private static boolean isClaimableTaskStatus(TaskStatus status, boolean reviewExecution) {
+        if (reviewExecution) {
+            return status == TaskStatus.IN_REVIEW;
+        }
         return status != TaskStatus.DONE
                 && status != TaskStatus.CANCELLED
                 && status != TaskStatus.BLOCKED

@@ -12,13 +12,7 @@ import {
   type SlashCommandDef,
 } from "../lib/slashCommands.js"
 import type { ResolvedTheme } from "../theme/themes.js"
-import {
-  KnowledgeMentionPopup,
-  KnowledgeProgressBar,
-  applyHashMentionSelection,
-  extractActiveHashMention,
-  filterDatasetsForHashMention,
-} from "./KnowledgeMentionPopup.js"
+import { KnowledgeMentionPopup, KnowledgeProgressBar, applyHashMentionSelection, extractActiveHashMention, filterDatasetsForHashMention } from "./KnowledgeMentionPopup.js"
 import { Spinner } from "./Spinner.js"
 
 export { SLASH_COMMANDS, type SlashCommandDef }

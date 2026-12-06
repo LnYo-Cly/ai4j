@@ -32,6 +32,9 @@ import io.github.lnyocly.ai4j.harness.auth.AuthContext;
 import io.github.lnyocly.ai4j.harness.auth.AuthPrincipal;
 import io.github.lnyocly.ai4j.harness.auth.AuthorizationRequest;
 import io.github.lnyocly.ai4j.harness.auth.HarnessAuthorizationException;
+import io.github.lnyocly.ai4j.harness.dispatch.HarnessDispatchService;
+import io.github.lnyocly.ai4j.harness.dispatch.ReviewDispatchRequest;
+import io.github.lnyocly.ai4j.harness.dispatch.ReviewDispatchResult;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
@@ -48,9 +51,11 @@ import java.util.Map;
 final class HarnessCenterGovernanceHandler {
 
     private final HarnessCenterSupport support;
+    private final HarnessDispatchService dispatchService;
 
     HarnessCenterGovernanceHandler(HarnessCenterSupport support) {
         this.support = support;
+        this.dispatchService = new HarnessDispatchService(support.gateway);
     }
 
     CursorPage<WorkRecord> listWorks(String authorization,
@@ -449,6 +454,29 @@ final class HarnessCenterGovernanceHandler {
                                 taskId, executionId, spec, principal.toHarnessActor());
                         Map<String, Object> out = new LinkedHashMap<String, Object>();
                         out.put("submission", submission);
+                        if (HarnessCenterSupport.asBoolean(body.get("autoDispatchReview"), false)) {
+                            ReviewDispatchRequest reviewReq = ReviewDispatchRequest.builder()
+                                    .taskId(taskId)
+                                    .submissionId(submission.getSubmissionId())
+                                    .reviewerAgentId(HarnessCenterSupport.trimToNull(
+                                            HarnessCenterSupport.asString(body.get("reviewerAgentId"))))
+                                    .targetNodeId(HarnessCenterSupport.trimToNull(
+                                            HarnessCenterSupport.asString(body.get("reviewTargetNodeId"))))
+                                    .requiredTags(HarnessCenterSupport.asStringList(body.get("reviewRequiredTags")))
+                                    .strictNodeIsolation(HarnessCenterSupport.asBoolean(
+                                            body.get("strictNodeIsolation"), false))
+                                    .requireEligibleNode(HarnessCenterSupport.asBoolean(
+                                            body.get("requireEligibleNode"), false))
+                                    .build();
+                            ReviewDispatchResult reviewDispatch = dispatchService.dispatchReview(
+                                    reviewReq, principal.toHarnessActor());
+                            out.put("reviewDispatch", reviewDispatch);
+                            if (!reviewDispatch.isAlreadyDispatched() && reviewDispatch.getExecution() != null) {
+                                ExecutionRecord reviewExec = reviewDispatch.getExecution();
+                                support.publishWakeSafely(principal.getTenantId(), reviewExec.getExecutionId(),
+                                        reviewExec.getScopeKey(), reviewExec.getTargetNodeId(), "review.dispatched");
+                            }
+                        }
                         return new HarnessCenterSupport.MutationResult(submission.getSubmissionId(), out);
                     }
                 });

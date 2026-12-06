@@ -5,6 +5,7 @@ import {
   parseJsonResponse,
 } from "./httpClientUtils.js"
 import { defaultDaemonInfoPath, findJavaExecutable, locateAi4jCliJar } from "./jarLocator.js"
+import { HttpA2uiClient, type A2uiApiClient } from "./a2uiClient.js"
 import { HttpKnowledgeClient, type KnowledgeApiClient } from "./knowledgeClient.js"
 import type {
   Ai4jBackendClient,
@@ -58,14 +59,13 @@ export class DaemonBackendClient implements Ai4jBackendClient {
   private disposed = false
 
   public transportLabel = "Daemon · shared JVM"
-  public readonly knowledgeClient: KnowledgeApiClient
+  public readonly knowledgeClient: KnowledgeApiClient; public readonly a2uiClient: A2uiApiClient
 
   constructor(options: DaemonClientOptions) {
     this.options = options
     if (options.attachUrl) this.transportLabel = "Attach · HTTP/SSE"
-    this.knowledgeClient = new HttpKnowledgeClient({
-      getConnection: () => (this.url ? { baseUrl: this.url, workspace: this.options.workspace, token: this.token } : null),
-    })
+    const getConnection = () => (this.url ? { baseUrl: this.url, workspace: this.options.workspace, token: this.token } : null)
+    this.knowledgeClient = new HttpKnowledgeClient({ getConnection }); this.a2uiClient = new HttpA2uiClient({ getConnection })
   }
 
   get daemonUrl(): string { return this.url } get daemonToken(): string | undefined { return this.token }
