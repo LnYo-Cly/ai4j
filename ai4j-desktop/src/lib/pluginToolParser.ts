@@ -71,6 +71,10 @@ function strVal(v: unknown): string {
   return String(v).trim()
 }
 
+function stringOnly(v: unknown): string {
+  return typeof v === "string" ? v.trim() : ""
+}
+
 function truncateText(text: string, maxLen: number): string {
   if (text.length <= maxLen) return text
   return `${text.slice(0, Math.max(0, maxLen - 1))}…`
@@ -165,11 +169,11 @@ export function splitPluginOutput(rawOutput?: string | null): ParsedPluginOutput
   const wholeJson = tryParseJsonObject(clean)
   if (wholeJson) {
     const readable =
-      strVal(wholeJson.markdown) ||
-      strVal(wholeJson.content) ||
-      strVal(wholeJson.answer) ||
-      strVal(wholeJson.summary) ||
-      strVal(wholeJson.message)
+      stringOnly(wholeJson.markdown) ||
+      stringOnly(wholeJson.content) ||
+      stringOnly(wholeJson.answer) ||
+      stringOnly(wholeJson.summary) ||
+      stringOnly(wholeJson.message)
     return {
       cleanText: readable,
       structuredJson: wholeJson,
@@ -262,7 +266,8 @@ export function extractPluginA2uiSurface(params: {
 
   if (json) {
     const explicitEnvelope =
-      toA2uiEnvelope(json.a2ui, surfaceId, true) || toA2uiEnvelope(json, surfaceId, false)
+      toA2uiEnvelope(json.a2ui ?? json.a2uiSurface, surfaceId, true) ||
+      toA2uiEnvelope(json, surfaceId, false)
     if (explicitEnvelope) {
       const store = applyA2uiEnvelope(createEmptyA2uiStore(), explicitEnvelope, { state: "active" })
       const sid = explicitEnvelope.createSurface?.surfaceId || surfaceId

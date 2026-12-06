@@ -110,30 +110,35 @@ describe("Plugin Tool Classification, Compact Card & A2UI Rendering", () => {
     expect(html).not.toContain("MCP ·")
     expect(html).not.toContain('data-plugin-raw-json-body="true"')
 
-    // Negative control: unrelated plugin JSON with arbitrary `components` array must NOT be hijacked as A2UI
-    const nonA2ui = extractPluginA2uiSurface({
-      toolId: "c2",
-      pluginId: "service-health",
-      pluginTool: "inspect",
-      rawOutput: JSON.stringify({
-        components: ["auth", "billing"],
-        summary: "2 components healthy",
-      }),
-    })
-    expect(nonA2ui.surface).toBeNull()
+    // Negative control (F-02): non-A2UI plugin JSON with arbitrary `components` arrays (strings or Jira-style `{id, name}` objects)
+    for (const payload of [
+      { components: ["auth", "billing"], summary: "2 components healthy" },
+      { components: [{ id: "1001", name: "auth" }], summary: "1 Jira component" },
+    ]) {
+      const nonA2ui = extractPluginA2uiSurface({
+        toolId: "c2",
+        pluginId: "service-health",
+        pluginTool: "inspect",
+        rawOutput: JSON.stringify(payload),
+      })
+      expect(nonA2ui.surface).toBeNull()
+    }
 
-    // Negative control: unrelated plugin with `action: "doctor"` or `mode: "run"` must NOT synthesize do-anything card
-    const unrelatedDoctor = extractPluginA2uiSurface({
-      toolId: "c3",
-      pluginId: "other-tool",
-      pluginTool: "check_env",
-      rawOutput: JSON.stringify({
-        ok: true,
-        action: "doctor",
-        summary: "Other plugin diagnostics passed",
-      }),
-    })
-    expect(unrelatedDoctor.surface).toBeNull()
+    // Negative control (F-01): unrelated plugins with common keys must NOT synthesize do-anything cards
+    for (const payload of [
+      { mode: "run", jobId: "123" },
+      { ok: true, action: "doctor", healthy: true },
+      { action: "export", file: "out.csv" },
+      { report: "All 5 checks passed." },
+    ]) {
+      const unrelated = extractPluginA2uiSurface({
+        toolId: "c3",
+        pluginId: "other-tool",
+        pluginTool: "check_env",
+        rawOutput: JSON.stringify(payload),
+      })
+      expect(unrelated.surface).toBeNull()
+    }
   })
 
   test("renders do-anything da_run, da_session, and da_report through real A2UI SurfaceRenderer without dropping diagnostics", () => {
@@ -319,7 +324,8 @@ describe("Plugin Tool Classification, Compact Card & A2UI Rendering", () => {
     expect(plainHtml).not.toContain('data-plugin-a2ui="true"')
     expect(plainHtml).not.toContain("MCP ·")
 
-    // Pure JSON with no summary/content/a2ui auto-expands raw JSON body so the card is never blank
+    // Pure JSON with no string summary/content/a2ui (including object/array values for `summary`/`content`)
+    // must never coerce to "[object Object]" and auto-expands raw JSON body so the card is never blank
     const bareJsonHtml = renderToStaticMarkup(
       <BuiltInToolDetailCard
         tool={{
@@ -328,7 +334,7 @@ describe("Plugin Tool Classification, Compact Card & A2UI Rendering", () => {
           rawName: "plugin__github-ops__github_repo_inspect",
           target: "LnYo-Cly/ai4j",
           arguments: '{"repo":"LnYo-Cly/ai4j"}',
-          rawOutput: '{"stars":128,"openIssues":4}',
+          rawOutput: '{"stars":128,"openIssues":4,"summary":{"total":3},"content":[{"type":"text","text":"ok"}]}',
           summary: "",
           status: "done",
           durationMs: 30,
@@ -337,6 +343,7 @@ describe("Plugin Tool Classification, Compact Card & A2UI Rendering", () => {
     )
     expect(bareJsonHtml).toContain('data-plugin-raw-json-body="true"')
     expect(bareJsonHtml).toContain("128")
+    expect(bareJsonHtml).not.toContain("[object Object]")
 
     // Negative control: mcp__* still renders as MCP card
     const mcpHtml = renderToStaticMarkup(
