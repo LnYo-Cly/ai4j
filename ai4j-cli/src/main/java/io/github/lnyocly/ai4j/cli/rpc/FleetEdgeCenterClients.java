@@ -67,6 +67,7 @@ final class FleetEdgeCenterClients {
                                                        FleetEdgeWorkerRunner.ExecutionOutput output) {
         Map<String, Object> stateMap = new LinkedHashMap<String, Object>();
         stateMap.put("executedOnNodeId", nodeId);
+        stateMap.putAll(EdgeReviewExecutionContext.from(exec).toCheckpointMetadata());
         if (output != null && output.metadata != null) {
             stateMap.putAll(output.metadata);
         }
@@ -84,6 +85,9 @@ final class FleetEdgeCenterClients {
 
     static HarnessExecutionOutcome buildFailureOutcome(String nodeId, ExecutionRecord exec, Exception ex) {
         String errMsg = ex.getMessage() == null ? ex.getClass().getSimpleName() : ex.getMessage();
+        Map<String, Object> stateMap = new LinkedHashMap<String, Object>();
+        stateMap.put("executedOnNodeId", nodeId);
+        stateMap.putAll(EdgeReviewExecutionContext.from(exec).toCheckpointMetadata());
         return HarnessExecutionOutcome.builder()
                 .executionId(exec.getExecutionId())
                 .leaseId(exec.getLeaseId())
@@ -91,7 +95,25 @@ final class FleetEdgeCenterClients {
                 .status(ExecutionStatus.FAILED)
                 .error(errMsg)
                 .checkpointSummary("Failed on edge " + nodeId + ": " + errMsg)
+                .checkpointState(stateMap)
                 .build();
+    }
+
+    static List<String> normalizeTags(List<String> tags) {
+        if (tags == null || tags.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<String> normalized = new ArrayList<String>(tags.size());
+        for (String tag : tags) {
+            if (tag == null) {
+                continue;
+            }
+            String trimmed = tag.trim();
+            if (!trimmed.isEmpty() && !normalized.contains(trimmed)) {
+                normalized.add(trimmed);
+            }
+        }
+        return normalized;
     }
 
     static OkHttpClient buildHttpClient(final String bearerToken, final int protocolVersion) {
@@ -329,6 +351,7 @@ final class FleetEdgeCenterClients {
         private final String tenantId;
         private final String nodeId;
         private final String credentialToken;
+        private final String identityId;
         private final OkHttpClient httpClient;
         private final boolean ownsClient;
 
@@ -338,7 +361,18 @@ final class FleetEdgeCenterClients {
                                    String nodeId,
                                    String credentialToken,
                                    int protocolVersion) {
-            this(centerUrl, basePath, tenantId, nodeId, credentialToken,
+            this(centerUrl, basePath, tenantId, nodeId, credentialToken, null,
+                    buildHttpClient(credentialToken, protocolVersion), true);
+        }
+
+        HttpControlPlaneEdgeClient(String centerUrl,
+                                   String basePath,
+                                   String tenantId,
+                                   String nodeId,
+                                   String credentialToken,
+                                   String identityId,
+                                   int protocolVersion) {
+            this(centerUrl, basePath, tenantId, nodeId, credentialToken, identityId,
                     buildHttpClient(credentialToken, protocolVersion), true);
         }
 
@@ -349,12 +383,24 @@ final class FleetEdgeCenterClients {
                                    String credentialToken,
                                    OkHttpClient httpClient,
                                    boolean ownsClient) {
+            this(centerUrl, basePath, tenantId, nodeId, credentialToken, null, httpClient, ownsClient);
+        }
+
+        HttpControlPlaneEdgeClient(String centerUrl,
+                                   String basePath,
+                                   String tenantId,
+                                   String nodeId,
+                                   String credentialToken,
+                                   String identityId,
+                                   OkHttpClient httpClient,
+                                   boolean ownsClient) {
             String trimmedUrl = trimTrailingSlash(centerUrl);
             String normBase = normalizeBasePath(basePath);
             this.apiBaseUrl = trimmedUrl.endsWith(normBase) ? trimmedUrl : trimmedUrl + normBase;
             this.tenantId = tenantId == null || tenantId.trim().isEmpty() ? null : tenantId.trim();
             this.nodeId = nodeId;
             this.credentialToken = credentialToken;
+            this.identityId = identityId == null || identityId.trim().isEmpty() ? null : identityId.trim();
             this.httpClient = httpClient;
             this.ownsClient = ownsClient;
         }
@@ -376,8 +422,14 @@ final class FleetEdgeCenterClients {
             body.put("workerId", workerId);
             body.put("leaseDurationMillis", Long.valueOf(leaseDurationMs));
             body.put("maxCount", Integer.valueOf(Math.max(1, maxCount)));
-            if (tags != null && !tags.isEmpty()) {
-                body.put("tags", tags);
+            List<String> normalizedTags = normalizeTags(tags);
+            if (!normalizedTags.isEmpty()) {
+                body.put("tags", normalizedTags);
+                body.put("workerTags", normalizedTags);
+            }
+            if (identityId != null) {
+                body.put("agentId", identityId);
+                body.put("identity", identityId);
             }
             JsonNode response = postJson("/edge/claim", body, null, protocolVersion);
             if (response == null) {

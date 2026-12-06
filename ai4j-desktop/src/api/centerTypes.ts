@@ -200,6 +200,13 @@ export interface CenterExecutionRecord {
   finishedAtEpochMs?: number
   updatedAtEpochMs?: number
   version?: number
+  executionKind?: "IMPLEMENTATION" | "REVIEW" | string | null
+  agentId?: string | null
+  squadId?: string | null
+  reviewSubmissionId?: string | null
+  reviewSubmissionDigest?: string | null
+  excludedActors?: string[]
+  excludedNodeIds?: string[]
 }
 
 export interface CenterAgendaItem {

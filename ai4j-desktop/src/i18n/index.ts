@@ -1,6 +1,7 @@
 import i18n from "i18next"
 import { initReactI18next } from "react-i18next"
 import { a2aEn, a2aZh } from "./a2aLocales"
+import { centerM2En, centerM2Zh } from "./centerM2Locales"
 import { en } from "./locales/en"
 import { appearanceEn, appearanceZh } from "./locales/viewsAppearance"
 import { chatAiEn, chatAiZh } from "./locales/viewsChatAi"
@@ -48,6 +49,7 @@ void i18n.use(initReactI18next).init({
         ...meshZh,
         ...localHubZh,
         ...a2aZh,
+        ...centerM2Zh,
       },
     },
     en: {
@@ -63,6 +65,7 @@ void i18n.use(initReactI18next).init({
         ...meshEn,
         ...localHubEn,
         ...a2aEn,
+        ...centerM2En,
       },
     },
   },

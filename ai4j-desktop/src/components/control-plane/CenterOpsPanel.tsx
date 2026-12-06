@@ -6,6 +6,7 @@ import {
   HarnessCenterClient,
   type CenterSseSubscriptionHandle,
 } from "@/api/centerClient"
+import { HarnessCenterM2Client } from "@/api/centerM2Client"
 import type {
   AuthMethodsDiscoveryResponse,
   CenterAgendaItem,
@@ -16,7 +17,9 @@ import type {
 } from "@/api/centerTypes"
 import { CenterAuthShell } from "@/components/control-plane/CenterAuthShell"
 import { CenterMeshCard } from "@/components/center/CenterMeshCard"
+import { CenterDispatchTab } from "@/components/control-plane/CenterDispatchTab"
 import { CenterFleetTab } from "@/components/control-plane/CenterFleetTab"
+import { CenterPeerInboxTab } from "@/components/control-plane/CenterPeerInboxTab"
 import { LocalHubCard } from "@/components/control-plane/LocalHubCard"
 import { PublicHarnessBoardView } from "@/components/control-plane/PublicHarnessBoardView"
 import type { MeshHttpTransport } from "@/services/meshClient"
@@ -77,7 +80,7 @@ export function CenterOpsPanel({
     ...createInitialCenterState(activeProfile?.tenantId),
     authDiscovery: initialAuthDiscovery,
   }))
-  const [subTab, setSubTab] = useState<"ledger" | "fleet">("ledger")
+  const [subTab, setSubTab] = useState<"ledger" | "fleet" | "dispatch" | "peers">("ledger")
   const [scopeFilter, setScopeFilter] = useState("")
   const [statusFilter, setStatusFilter] = useState("")
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null)
@@ -93,21 +96,22 @@ export function CenterOpsPanel({
   const sseHandleRef = useRef<CenterSseSubscriptionHandle | null>(null)
 
   const client = useMemo(
-    () =>
-      new HarnessCenterClient({
-        baseUrl: activeProfile.baseUrl,
-        basePath: activeProfile.basePath,
-        accessToken: activeProfile.accessToken,
-        tenantId: activeProfile.tenantId,
-      }),
+    () => new HarnessCenterClient({
+      baseUrl: activeProfile.baseUrl,
+      basePath: activeProfile.basePath,
+      accessToken: activeProfile.accessToken,
+      tenantId: activeProfile.tenantId,
+    }),
     [activeProfile.baseUrl, activeProfile.basePath, activeProfile.accessToken, activeProfile.tenantId],
   )
+  const m2Client = useMemo(() => HarnessCenterM2Client.fromCenterClient(client), [client])
 
   const persistProfiles = useCallback((nextProfiles: CenterProfile[], nextActiveId: string) => {
     setProfiles(nextProfiles)
     setActiveProfileId(nextActiveId)
     saveCenterProfiles(nextProfiles, nextActiveId)
   }, [])
+  const handleCenterError = useCallback((err: unknown, entityId?: string | null) => setState((prev) => recordCenterConflict(prev, err, entityId)), [])
 
   const discoverAuth = useCallback(async () => {
     setDiscovering(true)
@@ -450,13 +454,15 @@ export function CenterOpsPanel({
         {state.principal && (
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div data-testid="center-subtabs">
-              <SegmentedControl<"ledger" | "fleet">
+              <SegmentedControl<"ledger" | "fleet" | "dispatch" | "peers">
                 value={subTab}
                 onValueChange={setSubTab}
                 testIdPrefix="center-subtab"
                 options={[
                   { value: "ledger", label: t("center.tabs.ledger"), count: state.tasks.items.length },
                   { value: "fleet", label: t("center.tabs.fleet"), count: state.nodes.length },
+                  { value: "dispatch", label: t("centerDispatch.tabLabel") },
+                  { value: "peers", label: t("centerPeers.tabLabel") },
                 ]}
               />
             </div>
@@ -519,43 +525,41 @@ export function CenterOpsPanel({
             if (nodes) setState((prev) => ({ ...prev, nodes }))
           }}
           onIssueInvite={async (opts) => {
-            const res = await runMutatingAction("issue-invite", opts.preboundNodeId ?? null, () =>
-              client.issueNodeInvite(opts),
-            )
-            if (res) {
-              onToast(t("center.fleet.inviteIssuedToast", { nodeId: res.nodeId }))
-              await loadInitialPages()
-            }
+            const res = await runMutatingAction("issue-invite", opts.preboundNodeId ?? null, () => client.issueNodeInvite(opts))
+            if (res) { onToast(t("center.fleet.inviteIssuedToast", { nodeId: res.nodeId })); await loadInitialPages() }
             return res
           }}
           onApproveNode={async (nodeId) => {
-            const res = await runMutatingAction(`approve:${nodeId}`, nodeId, () =>
-              client.approveNode(nodeId),
-            )
-            if (res) {
-              onToast(t("center.fleet.approvedToast", { nodeId }))
-              await loadInitialPages()
-            }
+            const res = await runMutatingAction(`approve:${nodeId}`, nodeId, () => client.approveNode(nodeId))
+            if (res) { onToast(t("center.fleet.approvedToast", { nodeId })); await loadInitialPages() }
             return res
           }}
           onDrainNode={async (nodeId, reason) => {
-            const res = await runMutatingAction(`drain:${nodeId}`, nodeId, () =>
-              client.drainNode(nodeId, reason),
-            )
-            if (res) {
-              onToast(t("center.fleet.drainedToast", { nodeId }))
-              await loadInitialPages()
-            }
+            const res = await runMutatingAction(`drain:${nodeId}`, nodeId, () => client.drainNode(nodeId, reason))
+            if (res) { onToast(t("center.fleet.drainedToast", { nodeId })); await loadInitialPages() }
           }}
           onRevokeNode={async (nodeId, reason) => {
-            const res = await runMutatingAction(`revoke:${nodeId}`, nodeId, () =>
-              client.revokeNode(nodeId, reason),
-            )
-            if (res) {
-              onToast(t("center.fleet.revokedToast", { nodeId }))
-              await loadInitialPages()
-            }
+            const res = await runMutatingAction(`revoke:${nodeId}`, nodeId, () => client.revokeNode(nodeId, reason))
+            if (res) { onToast(t("center.fleet.revokedToast", { nodeId })); await loadInitialPages() }
           }}
+          onToast={onToast}
+        />
+      ) : subTab === "dispatch" ? (
+        <CenterDispatchTab
+          m2Client={m2Client}
+          tasks={state.tasks.items}
+          executions={state.executions.items}
+          recentEvents={state.recentEvents}
+          onRefreshCenter={loadInitialPages}
+          onError={handleCenterError}
+          onToast={onToast}
+        />
+      ) : subTab === "peers" ? (
+        <CenterPeerInboxTab
+          m2Client={m2Client}
+          defaultActorId={state.principal.principalId}
+          recentEvents={state.recentEvents}
+          onError={handleCenterError}
           onToast={onToast}
         />
       ) : (

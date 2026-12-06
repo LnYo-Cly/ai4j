@@ -11,6 +11,14 @@ import {
   parseCenterApiError,
 } from "./centerTypes"
 
+export const CENTER_M2_SSE_EVENTS = [
+  "execution.dispatched",
+  "review.dispatched",
+  "dispatch.recovered",
+  "peer.message_received",
+  "package.installed",
+] as const
+
 export interface EventSourceLike {
   addEventListener(
     type: string,
@@ -193,6 +201,7 @@ export function openCenterSseSubscription(
       "fleet.node_approved",
       "fleet.node_draining",
       "fleet.node_revoked",
+      ...CENTER_M2_SSE_EVENTS,
     ]) {
       es.addEventListener(namedType, (ev) => {
         if (ev.data) emitFrame(namedType, ev.data, ev.lastEventId)
