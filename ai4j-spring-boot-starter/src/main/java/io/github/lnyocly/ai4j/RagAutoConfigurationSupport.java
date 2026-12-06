@@ -100,9 +100,9 @@ final class RagAutoConfigurationSupport {
                     retriever, reranker, contextAssembler, queryPlanner, textRedactor, properties);
         }
 
-        ConfiguredRagService createWithoutReranker() {
-            return new ConfiguredRagService(
-                    retriever, new NoopReranker(), contextAssembler, queryPlanner, textRedactor, properties);
+        DefaultRagService createWithoutReranker() {
+            return new DefaultRagService(
+                    retriever, new NoopReranker(), contextAssembler, queryPlanner, textRedactor);
         }
     }
 

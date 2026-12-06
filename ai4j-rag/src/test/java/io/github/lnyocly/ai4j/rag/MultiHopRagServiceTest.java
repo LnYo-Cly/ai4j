@@ -400,6 +400,156 @@ public class MultiHopRagServiceTest {
     }
 
     @Test
+    public void testUnifiedRerankPreservesCandidatesBeyondFinalTopKAndDetectsAmbiguousEntities() throws Exception {
+        // Retriever returns 6 candidates (c-1..c-6) in descending retrieval order; c-4 will receive the highest rerankScore.
+        Retriever sixHitRetriever = new Retriever() {
+            @Override
+            public List<RagHit> retrieve(RagQuery query) {
+                int limit = query.getTopK() == null ? 6 : Math.min(6, query.getTopK().intValue());
+                List<RagHit> hits = new ArrayList<RagHit>(limit);
+                for (int i = 1; i <= limit; i++) {
+                    hits.add(RagHit.builder()
+                            .id("c-" + i)
+                            .documentId("doc-" + i)
+                            .content("Candidate content #" + i)
+                            .score(Float.valueOf(0.90f - i * 0.05f))
+                            .retrievalScore(Float.valueOf(0.90f - i * 0.05f))
+                            .retrieverSource("dense")
+                            .build());
+                }
+                return hits;
+            }
+        };
+        Reranker promoteCandidate4 = new Reranker() {
+            @Override
+            public List<RagHit> rerank(String query, List<RagHit> hits) {
+                List<RagHit> scored = new ArrayList<RagHit>(hits.size());
+                for (RagHit hit : hits) {
+                    RagHit copy = RagHitSupport.copy(hit);
+                    float rs = "c-4".equals(hit.getId()) ? 0.98f : ("c-5".equals(hit.getId()) ? 0.85f : 0.40f);
+                    copy.setScore(Float.valueOf(rs));
+                    copy.setRerankScore(Float.valueOf(rs));
+                    scored.add(copy);
+                }
+                Collections.sort(scored, new java.util.Comparator<RagHit>() {
+                    @Override
+                    public int compare(RagHit a, RagHit b) {
+                        return Float.compare(b.getRerankScore().floatValue(), a.getRerankScore().floatValue());
+                    }
+                });
+                return scored;
+            }
+        };
+        DefaultRagService noRerankDelegate = new DefaultRagService(
+                sixHitRetriever, new NoopReranker(), new DefaultRagContextAssembler());
+        MultiHopBridgePlanner earlyStopPlanner = new MultiHopBridgePlanner() {
+            @Override
+            public MultiHopDecision planNextHop(MultiHopPlanRequest request) {
+                return MultiHopDecision.sufficient("hop 1 sufficient");
+            }
+        };
+        MultiHopBridgePlanner twoHopPlanner = new MultiHopBridgePlanner() {
+            @Override
+            public MultiHopDecision planNextHop(MultiHopPlanRequest request) {
+                if (request.getCurrentHop() == 1) {
+                    return MultiHopDecision.continueWith(
+                            Collections.singletonList("follow up query"),
+                            Collections.<String>emptyList(),
+                            "expand");
+                }
+                return MultiHopDecision.sufficient("done");
+            }
+        };
+
+        // 1. Single-hop (maxHops=1) with includeTrace=false: topK=8, finalTopK=2 -> c-4 must survive and rank #1
+        MultiHopRagService earlyStopSvc = MultiHopRagService.builder()
+                .delegate(noRerankDelegate)
+                .bridgePlanner(earlyStopPlanner)
+                .reranker(promoteCandidate4)
+                .maxHops(3)
+                .build();
+        RagResult singleHopNoTrace = earlyStopSvc.search(RagQuery.builder()
+                .query("rank candidate four")
+                .topK(Integer.valueOf(8))
+                .finalTopK(Integer.valueOf(2))
+                .maxHops(Integer.valueOf(1))
+                .includeTrace(false)
+                .build());
+        Assert.assertEquals(2, singleHopNoTrace.getHits().size());
+        Assert.assertEquals("Single-hop must not truncate to finalTopK before reranking",
+                "c-4", singleHopNoTrace.getHits().get(0).getId());
+        Assert.assertEquals(0.98f, singleHopNoTrace.getHits().get(0).getRerankScore().floatValue(), 0.0001f);
+
+        // 2. CRAG early-stop with includeTrace=false: topK=8, finalTopK=2 -> c-4 must survive and rank #1
+        RagResult earlyStopNoTrace = earlyStopSvc.search(RagQuery.builder()
+                .query("rank candidate four")
+                .topK(Integer.valueOf(8))
+                .finalTopK(Integer.valueOf(2))
+                .includeTrace(false)
+                .build());
+        Assert.assertEquals(2, earlyStopNoTrace.getHits().size());
+        Assert.assertEquals("CRAG early-stop must not truncate to finalTopK before reranking",
+                "c-4", earlyStopNoTrace.getHits().get(0).getId());
+
+        // 3. Multi-hop (2 hops): topK=8, finalTopK=2 -> c-4 must survive hop merge and rank #1
+        MultiHopRagService multiHopSvc = MultiHopRagService.builder()
+                .delegate(noRerankDelegate)
+                .bridgePlanner(twoHopPlanner)
+                .reranker(promoteCandidate4)
+                .maxHops(2)
+                .stopWhenNoNewHits(false)
+                .build();
+        RagResult multiHopRes = multiHopSvc.search(RagQuery.builder()
+                .query("rank candidate four")
+                .topK(Integer.valueOf(8))
+                .finalTopK(Integer.valueOf(2))
+                .build());
+        Assert.assertEquals(2, multiHopRes.getHits().size());
+        Assert.assertEquals("Multi-hop must not truncate candidates to finalTopK before unified reranking",
+                "c-4", multiHopRes.getHits().get(0).getId());
+
+        // 4. N-01(1): Single-hop / early-stop with real reranker emits AMBIGUOUS_ENTITIES for competing entities
+        Retriever ambiguousEntityRetriever = new Retriever() {
+            @Override
+            public List<RagHit> retrieve(RagQuery query) {
+                return Arrays.asList(
+                        RagHit.builder().id("e-1").documentId("d1").entityLabel("XR-3000").content("XR-3000 80W")
+                                .score(0.85f).retrievalScore(0.85f).retrieverSource("dense").build(),
+                        RagHit.builder().id("e-2").documentId("d2").entityLabel("XR-3000 Pro").content("XR-3000 Pro 120W")
+                                .score(0.84f).retrievalScore(0.84f).retrieverSource("dense").build()
+                );
+            }
+        };
+        Reranker closeEntityReranker = new Reranker() {
+            @Override
+            public List<RagHit> rerank(String query, List<RagHit> hits) {
+                List<RagHit> out = new ArrayList<RagHit>(hits.size());
+                float score = 0.88f;
+                for (RagHit hit : hits) {
+                    RagHit copy = RagHitSupport.copy(hit);
+                    copy.setScore(Float.valueOf(score));
+                    copy.setRerankScore(Float.valueOf(score));
+                    out.add(copy);
+                    score -= 0.02f;
+                }
+                return out;
+            }
+        };
+        MultiHopRagService ambiguousMultiHop = MultiHopRagService.builder()
+                .delegate(new DefaultRagService(ambiguousEntityRetriever, new NoopReranker(), new DefaultRagContextAssembler()))
+                .bridgePlanner(earlyStopPlanner)
+                .reranker(closeEntityReranker)
+                .maxHops(3)
+                .build();
+        RagResult ambiguousRes = ambiguousMultiHop.search(RagQuery.builder()
+                .query("rated power")
+                .confidenceThreshold(Float.valueOf(0.50f))
+                .build());
+        Assert.assertEquals(RagConfidenceStatus.AMBIGUOUS_ENTITIES, ambiguousRes.getConfidenceStatus());
+        Assert.assertEquals(Arrays.asList("XR-3000", "XR-3000 Pro"), ambiguousRes.getCandidateEntities());
+    }
+
+    @Test
     public void testChatAndModelClientBridgePlannersParseJsonAndDeduplicateQueries() throws Exception {
         // 1. ChatMultiHopBridgePlanner with markdown-fenced JSON and duplicate query
         IChatService mockChat = new StubChatService(

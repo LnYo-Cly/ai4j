@@ -14,9 +14,6 @@ import java.util.function.Supplier;
 public class DefaultRagService implements RagService {
 
     private static final int DEFAULT_TOP_K = 5;
-    private static final float AMBIGUITY_SCORE_RATIO = 0.75f;
-    private static final float AMBIGUITY_ABS_TOLERANCE = 0.15f;
-    private static final int AMBIGUITY_TOP_WINDOW = 5;
 
     private final Retriever retriever;
     private final Reranker reranker;
@@ -212,113 +209,7 @@ public class DefaultRagService implements RagService {
     }
 
     private List<String> detectAmbiguousEntities(List<RagHit> finalHits) {
-        int window = Math.min(AMBIGUITY_TOP_WINDOW, finalHits.size());
-        boolean hasRerank = false;
-        boolean hasCalibratedNonLexical = false;
-        for (int i = 0; i < window; i++) {
-            RagHit hit = finalHits.get(i);
-            if (RagScoreSupport.hasRealRerankScore(hit)) {
-                hasRerank = true;
-            } else if (hit != null && !RagScoreSupport.isLexicalOnlyHit(hit)
-                    && RagScoreSupport.calibratedConfidenceScore(hit) != null) {
-                hasCalibratedNonLexical = true;
-            }
-        }
-        Map<String, EntityScore> entityBestScores = new LinkedHashMap<String, EntityScore>();
-        for (int i = 0; i < window; i++) {
-            RagHit hit = finalHits.get(i);
-            if (hit == null) {
-                continue;
-            }
-            String label = resolveHitEntityLabel(hit);
-            if (label == null) {
-                continue;
-            }
-            Float hitScore = ambiguityScoreOf(hit, hasRerank, hasCalibratedNonLexical);
-            if (hitScore == null) {
-                continue;
-            }
-            String normalized = EntityAliasRegistry.normalizeKey(label);
-            EntityScore existing = entityBestScores.get(normalized);
-            if (existing == null) {
-                entityBestScores.put(normalized, new EntityScore(label, hitScore));
-            } else if (existing.score == null || hitScore.floatValue() > existing.score.floatValue()) {
-                existing.score = hitScore;
-            }
-        }
-        if (entityBestScores.size() < 2) {
-            return Collections.emptyList();
-        }
-        List<EntityScore> ranked = new ArrayList<EntityScore>(entityBestScores.values());
-        Collections.sort(ranked, new Comparator<EntityScore>() {
-            @Override
-            public int compare(EntityScore left, EntityScore right) {
-                float l = left.score == null ? Float.NEGATIVE_INFINITY : left.score.floatValue();
-                float r = right.score == null ? Float.NEGATIVE_INFINITY : right.score.floatValue();
-                return Float.compare(r, l);
-            }
-        });
-
-        Float topScore = ranked.get(0).score;
-        Float secondScore = ranked.get(1).score;
-        if (!areScoresClose(topScore, secondScore)) {
-            return Collections.emptyList();
-        }
-        List<String> candidates = new ArrayList<String>(ranked.size());
-        candidates.add(ranked.get(0).label);
-        for (int i = 1; i < ranked.size(); i++) {
-            if (areScoresClose(topScore, ranked.get(i).score)) {
-                candidates.add(ranked.get(i).label);
-            }
-        }
-        return candidates;
-    }
-
-    private Float ambiguityScoreOf(RagHit hit, boolean hasRerank, boolean hasCalibratedNonLexical) {
-        if (hasRerank) {
-            return RagScoreSupport.hasRealRerankScore(hit) ? hit.getRerankScore() : null;
-        }
-        if (hasCalibratedNonLexical && RagScoreSupport.isLexicalOnlyHit(hit)) {
-            return null;
-        }
-        return RagScoreSupport.calibratedConfidenceScore(hit);
-    }
-
-    private boolean areScoresClose(Float topScore, Float candidateScore) {
-        if (topScore == null || candidateScore == null) {
-            return false;
-        }
-        float top = topScore.floatValue();
-        float cand = candidateScore.floatValue();
-        if (top > 0.0f) {
-            return cand >= top * AMBIGUITY_SCORE_RATIO;
-        }
-        return Math.abs(top - cand) <= AMBIGUITY_ABS_TOLERANCE;
-    }
-
-    private String resolveHitEntityLabel(RagHit hit) {
-        if (!isBlank(hit.getEntityLabel())) {
-            return hit.getEntityLabel().trim();
-        }
-        if (hit.getEntityKeys() != null) {
-            for (String key : hit.getEntityKeys()) {
-                if (!isBlank(key)) {
-                    return key.trim();
-                }
-            }
-        }
-        Map<String, Object> metadata = hit.getMetadata();
-        if (metadata != null && !metadata.isEmpty()) {
-            String metaLabel = RagHitSupport.metadataString(metadata, RagMetadataKeys.ENTITY_LABEL);
-            if (metaLabel != null) {
-                return metaLabel;
-            }
-            List<String> metaKeys = RagHitSupport.parseStringList(metadata.get(RagMetadataKeys.ENTITY_KEYS));
-            if (metaKeys != null && !metaKeys.isEmpty()) {
-                return metaKeys.get(0);
-            }
-        }
-        return null;
+        return RagScoreSupport.detectAmbiguousEntities(finalHits);
     }
 
     private Float topScoreOf(List<RagHit> hits) {
@@ -514,16 +405,6 @@ public class DefaultRagService implements RagService {
         private ConfidenceAssessment(RagConfidenceStatus status, List<String> candidateEntities) {
             this.status = status;
             this.candidateEntities = candidateEntities;
-        }
-    }
-
-    private static final class EntityScore {
-        private final String label;
-        private Float score;
-
-        private EntityScore(String label, Float score) {
-            this.label = label;
-            this.score = score;
         }
     }
 

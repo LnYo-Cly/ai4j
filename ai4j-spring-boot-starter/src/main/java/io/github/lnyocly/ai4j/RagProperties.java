@@ -157,7 +157,9 @@ public class RagProperties {
         /**
          * Optional whitelist of allowed hostnames (exact or {@code .suffix} match) for HTTP
          * {@code sourceUri} ingestion. When empty, only {@code http}/{@code https} URLs with a
-         * non-blank host (excluding embedded credentials and cloud metadata IP) are permitted.
+         * valid public host (excluding embedded credentials, {@code localhost}/{@code *.localhost},
+         * and literal loopback/private/link-local/unspecified/unique-local IPv4/IPv6 addresses)
+         * are permitted.
          */
         private List<String> allowedSourceUriHosts = new ArrayList<String>();
     }

@@ -189,10 +189,10 @@ final class RagHitSupport {
             effectiveScore = hit.getFusionScore();
         }
         if (effectiveScore == null) {
-            effectiveScore = hit.getRetrievalScore();
+            effectiveScore = hit.getScore();
         }
         if (effectiveScore == null) {
-            effectiveScore = hit.getScore();
+            effectiveScore = hit.getRetrievalScore();
         }
         hit.setScore(effectiveScore);
     }

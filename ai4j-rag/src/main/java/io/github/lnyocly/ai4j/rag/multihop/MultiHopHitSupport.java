@@ -2,16 +2,24 @@ package io.github.lnyocly.ai4j.rag.multihop;
 
 import io.github.lnyocly.ai4j.rag.RagBoundingBox;
 import io.github.lnyocly.ai4j.rag.RagCitation;
+import io.github.lnyocly.ai4j.rag.RagContext;
+import io.github.lnyocly.ai4j.rag.RagContextAssembler;
 import io.github.lnyocly.ai4j.rag.RagHit;
+import io.github.lnyocly.ai4j.rag.RagHopTrace;
 import io.github.lnyocly.ai4j.rag.RagMediaRef;
+import io.github.lnyocly.ai4j.rag.RagQuery;
+import io.github.lnyocly.ai4j.rag.RagResult;
 import io.github.lnyocly.ai4j.rag.RagScoreDetail;
+import io.github.lnyocly.ai4j.rag.RagTrace;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Package-private hit copying, media collection, and key/score helpers for {@link MultiHopRagService}.
@@ -107,6 +115,102 @@ final class MultiHopHitSupport {
                 .version(hit.getVersion())
                 .knowledgeLayer(hit.getKnowledgeLayer())
                 .scoreDetails(hit.getScoreDetails() == null ? null : new ArrayList<RagScoreDetail>(hit.getScoreDetails()))
+                .build();
+    }
+
+    static List<String> filterFreshQueries(List<String> candidates,
+                                           Set<String> executedKeys,
+                                           int maxCount) {
+        List<String> fresh = new ArrayList<String>();
+        Set<String> local = new LinkedHashSet<String>();
+        if (candidates == null) {
+            return fresh;
+        }
+        for (String q : candidates) {
+            String cleaned = MultiHopBridgePromptSupport.collapseWhitespace(q);
+            String key = MultiHopBridgePromptSupport.normalizeKey(cleaned);
+            if (cleaned == null || key == null) {
+                continue;
+            }
+            if (executedKeys.contains(key) || !local.add(key)) {
+                continue;
+            }
+            fresh.add(cleaned);
+            if (fresh.size() >= maxCount) {
+                break;
+            }
+        }
+        return fresh;
+    }
+
+    static List<String> mergeEntityHints(List<String> base, List<String> extra) {
+        Set<String> merged = new LinkedHashSet<String>();
+        if (base != null) {
+            for (String s : base) {
+                String c = MultiHopBridgePromptSupport.collapseWhitespace(s);
+                if (c != null) {
+                    merged.add(c);
+                }
+            }
+        }
+        if (extra != null) {
+            for (String s : extra) {
+                String c = MultiHopBridgePromptSupport.collapseWhitespace(s);
+                if (c != null) {
+                    merged.add(c);
+                }
+            }
+        }
+        return new ArrayList<String>(merged);
+    }
+
+    static void assignSequentialRanks(List<RagHit> hits) {
+        for (int i = 0; i < hits.size(); i++) {
+            RagHit hit = hits.get(i);
+            if (hit != null) {
+                hit.setRank(Integer.valueOf(i + 1));
+            }
+        }
+    }
+
+    static <T> List<T> trimList(List<T> list, int limit) {
+        if (list == null || list.isEmpty() || limit <= 0 || list.size() <= limit) {
+            return list == null ? Collections.<T>emptyList() : list;
+        }
+        return new ArrayList<T>(list.subList(0, limit));
+    }
+
+    static RagResult trimSingleHopResult(RagQuery query,
+                                         RagResult hopResult,
+                                         int finalLimit,
+                                         RagContextAssembler contextAssembler,
+                                         List<RagHopTrace> hopTraces,
+                                         long totalDurationMs) throws Exception {
+        List<RagHit> trimmed = trimList(hopResult.getHits(), finalLimit);
+        assignSequentialRanks(trimmed);
+        RagContext assembled = contextAssembler.assemble(query, trimmed);
+        List<RagCitation> citations = assembled == null || assembled.getCitations() == null
+                ? Collections.<RagCitation>emptyList()
+                : assembled.getCitations();
+        RagTrace trace = hopResult.getTrace();
+        if (trace != null) {
+            if (hopTraces != null) {
+                trace.setHops(hopTraces);
+            }
+            trace.setTotalDurationMs(Math.max(trace.getTotalDurationMs(), totalDurationMs));
+        }
+        return RagResult.builder()
+                .query(hopResult.getQuery() == null ? query.getQuery() : hopResult.getQuery())
+                .hits(trimmed)
+                .context(assembled == null ? "" : assembled.getText())
+                .citations(citations)
+                .sources(citations)
+                .mediaRefs(collectMediaRefs(citations))
+                .confidenceStatus(hopResult.getConfidenceStatus())
+                .candidateEntities(hopResult.getCandidateEntities() == null
+                        ? Collections.<String>emptyList()
+                        : hopResult.getCandidateEntities())
+                .trace(trace)
                 .build();
     }
 }

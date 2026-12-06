@@ -353,7 +353,7 @@ public class RagRestController {
     @PostMapping("/ingest")
     public IngestionResult ingest(@RequestBody IngestPayload payload) throws Exception {
         RagRestSecuritySupport.authorizeMutation(webRequestAuthorizer, "ingest",
-                payload == null ? null : payload.getDataset(),
+                resolveEffectiveDataset(payload == null ? null : payload.getDataset()),
                 payload == null ? null : payload.getDocumentId());
         return ragPipeline.ingest(toIngestionRequest(payload, null));
     }
@@ -361,7 +361,7 @@ public class RagRestController {
     @PostMapping("/ingest/preview")
     public List<RagChunk> previewIngest(@RequestBody IngestPayload payload) throws Exception {
         RagRestSecuritySupport.authorizeMutation(webRequestAuthorizer, "ingest",
-                payload == null ? null : payload.getDataset(),
+                resolveEffectiveDataset(payload == null ? null : payload.getDataset()),
                 payload == null ? null : payload.getDocumentId());
         return ragPipeline.previewChunks(toIngestionRequest(payload, null));
     }
@@ -376,7 +376,8 @@ public class RagRestController {
             @RequestParam(value = "biz", required = false) String biz,
             @RequestParam(value = "version", required = false) String version,
             @RequestParam(value = "knowledgeLayer", required = false) String knowledgeLayer) throws Exception {
-        RagRestSecuritySupport.authorizeMutation(webRequestAuthorizer, "ingest", dataset, documentId);
+        RagRestSecuritySupport.authorizeMutation(webRequestAuthorizer, "ingest",
+                resolveEffectiveDataset(dataset), documentId);
         if (file == null || file.isEmpty()) {
             throw new IllegalArgumentException("file must not be null or empty");
         }
@@ -434,7 +435,7 @@ public class RagRestController {
     @PostMapping(value = "/ingest/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter ingestStream(@RequestBody final IngestPayload payload) {
         RagRestSecuritySupport.authorizeMutation(webRequestAuthorizer, "ingest",
-                payload == null ? null : payload.getDataset(),
+                resolveEffectiveDataset(payload == null ? null : payload.getDataset()),
                 payload == null ? null : payload.getDocumentId());
         // Validate payload and sourcePath security synchronously before opening the SSE stream.
         final IngestionRequest validated = toIngestionRequest(payload, null);
@@ -485,7 +486,8 @@ public class RagRestController {
         if (trimToNull(documentId) == null) {
             throw new IllegalArgumentException("documentId must not be blank");
         }
-        RagRestSecuritySupport.authorizeMutation(webRequestAuthorizer, "delete_document", dataset, documentId);
+        RagRestSecuritySupport.authorizeMutation(webRequestAuthorizer, "delete_document",
+                resolveEffectiveDataset(dataset), documentId);
         boolean deleted = ragPipeline.deleteDocument(dataset, documentId);
         Map<String, Object> body = new LinkedHashMap<String, Object>();
         body.put("dataset", dataset);
@@ -529,12 +531,11 @@ public class RagRestController {
         if (record == null || trimToNull(record.getQuery()) == null) {
             throw new IllegalArgumentException("feedback record with non-blank query is required");
         }
-        RagRestSecuritySupport.authorizeMutation(webRequestAuthorizer, "feedback",
-                firstNonBlank(record.getDataset(), ragPipeline.getDefaultDataset()), record.getFeedbackId());
+        String dataset = resolveEffectiveDataset(record.getDataset());
+        RagRestSecuritySupport.authorizeMutation(webRequestAuthorizer, "feedback", dataset, record.getFeedbackId());
         String feedbackId = trimToNull(record.getFeedbackId()) != null
                 ? record.getFeedbackId().trim()
                 : "fb-" + shortUuid();
-        String dataset = firstNonBlank(record.getDataset(), ragPipeline.getDefaultDataset());
         long timestamp = record.getTimestampEpochMs() > 0L
                 ? record.getTimestampEpochMs()
                 : System.currentTimeMillis();
@@ -673,8 +674,8 @@ public class RagRestController {
     public ResponseEntity<Map<String, Object>> approveCandidate(
             @PathVariable("candidateId") String candidateId,
             @RequestBody(required = false) ApproveCandidateRequest request) throws Exception {
-        RagRestSecuritySupport.authorizeMutation(webRequestAuthorizer, "distill_approve",
-                request == null ? null : request.getDataset(), candidateId);
+        String dataset = resolveEffectiveDataset(request == null ? null : request.getDataset());
+        RagRestSecuritySupport.authorizeMutation(webRequestAuthorizer, "distill_approve", dataset, candidateId);
         KnowledgeCandidate candidate = knowledgeCandidateStore.findById(candidateId);
         if (candidate == null) {
             return ResponseEntity.notFound().build();
@@ -686,7 +687,6 @@ public class RagRestController {
         if (request.isForceApproveConflicts()) {
             knowledgeDistiller.approve(candidate, approvedBy);
         }
-        String dataset = firstNonBlank(request.getDataset(), ragPipeline.getDefaultDataset());
         String embeddingModel = firstNonBlank(request.getEmbeddingModel(), ragPipeline.getDefaultEmbeddingModel());
         IngestionResult ingestionResult = knowledgeDistiller.approveAndIngest(
                 candidate, approvedBy, ragPipeline, dataset, embeddingModel);
@@ -711,13 +711,13 @@ public class RagRestController {
     }
 
     private FilterExpression resolveServerAclFilter() {
-        if (webRequestAuthorizer != null) {
-            return webRequestAuthorizer.resolveFilter();
-        }
-        if (filterExpressionResolver != null) {
-            return filterExpressionResolver.resolve();
-        }
-        return null;
+        FilterExpression authFilter = webRequestAuthorizer == null ? null : webRequestAuthorizer.resolveFilter();
+        FilterExpression resolverFilter = filterExpressionResolver == null ? null : filterExpressionResolver.resolve();
+        return FilterExpression.and(authFilter, resolverFilter);
+    }
+
+    private String resolveEffectiveDataset(String dataset) {
+        return firstNonBlank(dataset, ragPipeline.getDefaultDataset());
     }
 
     private RagQuery applyServerAcl(RagQuery query) {

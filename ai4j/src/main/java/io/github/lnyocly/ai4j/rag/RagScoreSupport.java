@@ -2,8 +2,11 @@ package io.github.lnyocly.ai4j.rag;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * Shared score-scale calibration helpers separating real reranker scores, calibrated retrieval
@@ -11,6 +14,10 @@ import java.util.Locale;
  * rank-fusion scores (RRF/RSF/DBSF).
  */
 public final class RagScoreSupport {
+
+    private static final float AMBIGUITY_SCORE_RATIO = 0.75f;
+    private static final float AMBIGUITY_ABS_TOLERANCE = 0.15f;
+    private static final int AMBIGUITY_TOP_WINDOW = 5;
 
     private RagScoreSupport() {
     }
@@ -132,14 +139,30 @@ public final class RagScoreSupport {
 
     /**
      * Returns the maximum calibrated confidence score across {@code hits}, or {@code null} if none.
+     * Enforces 3-tier scale precedence so un-reranked tail hits never override real rerank scores
+     * and unbounded lexical BM25-only hits never override weak bounded Dense hits:
+     * <ol>
+     *     <li>If any hit carries a real {@code rerankScore}, consider strictly real rerank scores.</li>
+     *     <li>Otherwise, if any non-lexical hit carries a calibrated retrieval score, ignore lexical-only hits.</li>
+     *     <li>Otherwise (all hits lexical-only), fall back to lexical retrieval scores.</li>
+     * </ol>
      */
     public static Float topCalibratedConfidenceScore(List<RagHit> hits) {
         if (hits == null || hits.isEmpty()) {
             return null;
         }
+        boolean hasRerank = false;
+        boolean hasCalibratedNonLexical = false;
+        for (RagHit hit : hits) {
+            if (hasRealRerankScore(hit)) {
+                hasRerank = true;
+            } else if (hit != null && !isLexicalOnlyHit(hit) && calibratedConfidenceScore(hit) != null) {
+                hasCalibratedNonLexical = true;
+            }
+        }
         Float best = null;
         for (RagHit hit : hits) {
-            Float candidate = calibratedConfidenceScore(hit);
+            Float candidate = tieredConfidenceScore(hit, hasRerank, hasCalibratedNonLexical);
             if (candidate == null) {
                 continue;
             }
@@ -148,6 +171,134 @@ public final class RagScoreSupport {
             }
         }
         return best;
+    }
+
+    /**
+     * Detects ambiguous competing entities among the top window of {@code finalHits} using the
+     * same 3-tier calibrated score precedence as {@link #topCalibratedConfidenceScore(List)}.
+     */
+    public static List<String> detectAmbiguousEntities(List<RagHit> finalHits) {
+        if (finalHits == null || finalHits.size() < 2) {
+            return Collections.emptyList();
+        }
+        int window = Math.min(AMBIGUITY_TOP_WINDOW, finalHits.size());
+        boolean hasRerank = false;
+        boolean hasCalibratedNonLexical = false;
+        for (int i = 0; i < window; i++) {
+            RagHit hit = finalHits.get(i);
+            if (hasRealRerankScore(hit)) {
+                hasRerank = true;
+            } else if (hit != null && !isLexicalOnlyHit(hit) && calibratedConfidenceScore(hit) != null) {
+                hasCalibratedNonLexical = true;
+            }
+        }
+        Map<String, EntityScore> entityBestScores = new LinkedHashMap<String, EntityScore>();
+        for (int i = 0; i < window; i++) {
+            RagHit hit = finalHits.get(i);
+            if (hit == null) {
+                continue;
+            }
+            String label = resolveHitEntityLabel(hit);
+            if (label == null) {
+                continue;
+            }
+            Float hitScore = tieredConfidenceScore(hit, hasRerank, hasCalibratedNonLexical);
+            if (hitScore == null) {
+                continue;
+            }
+            String normalized = EntityAliasRegistry.normalizeKey(label);
+            EntityScore existing = entityBestScores.get(normalized);
+            if (existing == null) {
+                entityBestScores.put(normalized, new EntityScore(label, hitScore));
+            } else if (existing.score == null || hitScore.floatValue() > existing.score.floatValue()) {
+                existing.score = hitScore;
+            }
+        }
+        if (entityBestScores.size() < 2) {
+            return Collections.emptyList();
+        }
+        List<EntityScore> ranked = new ArrayList<EntityScore>(entityBestScores.values());
+        Collections.sort(ranked, new Comparator<EntityScore>() {
+            @Override
+            public int compare(EntityScore left, EntityScore right) {
+                float l = left.score == null ? Float.NEGATIVE_INFINITY : left.score.floatValue();
+                float r = right.score == null ? Float.NEGATIVE_INFINITY : right.score.floatValue();
+                return Float.compare(r, l);
+            }
+        });
+        Float topScore = ranked.get(0).score;
+        Float secondScore = ranked.get(1).score;
+        if (!areAmbiguityScoresClose(topScore, secondScore)) {
+            return Collections.emptyList();
+        }
+        List<String> candidates = new ArrayList<String>(ranked.size());
+        candidates.add(ranked.get(0).label);
+        for (int i = 1; i < ranked.size(); i++) {
+            if (areAmbiguityScoresClose(topScore, ranked.get(i).score)) {
+                candidates.add(ranked.get(i).label);
+            }
+        }
+        return candidates;
+    }
+
+    private static Float tieredConfidenceScore(RagHit hit, boolean hasRerank, boolean hasCalibratedNonLexical) {
+        if (hit == null) {
+            return null;
+        }
+        if (hasRerank) {
+            return hasRealRerankScore(hit) ? hit.getRerankScore() : null;
+        }
+        if (hasCalibratedNonLexical && isLexicalOnlyHit(hit)) {
+            return null;
+        }
+        return calibratedConfidenceScore(hit);
+    }
+
+    private static boolean areAmbiguityScoresClose(Float topScore, Float candidateScore) {
+        if (topScore == null || candidateScore == null) {
+            return false;
+        }
+        float top = topScore.floatValue();
+        float cand = candidateScore.floatValue();
+        if (top > 0.0f) {
+            return cand >= top * AMBIGUITY_SCORE_RATIO;
+        }
+        return Math.abs(top - cand) <= AMBIGUITY_ABS_TOLERANCE;
+    }
+
+    private static String resolveHitEntityLabel(RagHit hit) {
+        if (hit.getEntityLabel() != null && !hit.getEntityLabel().trim().isEmpty()) {
+            return hit.getEntityLabel().trim();
+        }
+        if (hit.getEntityKeys() != null) {
+            for (String key : hit.getEntityKeys()) {
+                if (key != null && !key.trim().isEmpty()) {
+                    return key.trim();
+                }
+            }
+        }
+        Map<String, Object> metadata = hit.getMetadata();
+        if (metadata != null && !metadata.isEmpty()) {
+            String metaLabel = RagHitSupport.metadataString(metadata, RagMetadataKeys.ENTITY_LABEL);
+            if (metaLabel != null) {
+                return metaLabel;
+            }
+            List<String> metaKeys = RagHitSupport.parseStringList(metadata.get(RagMetadataKeys.ENTITY_KEYS));
+            if (metaKeys != null && !metaKeys.isEmpty()) {
+                return metaKeys.get(0);
+            }
+        }
+        return null;
+    }
+
+    private static final class EntityScore {
+        private final String label;
+        private Float score;
+
+        private EntityScore(String label, Float score) {
+            this.label = label;
+            this.score = score;
+        }
     }
 
     /**

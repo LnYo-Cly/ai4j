@@ -1505,6 +1505,235 @@ public class RagAutoConfigurationTest {
                 });
     }
 
+    @Test
+    public void sourceUriBlocksLocalhostLoopbackAndPrivateLiteralIpsWithoutAllowlist() {
+        RagProperties defaultProps = new RagProperties();
+        String[] blockedUris = new String[]{
+                "http://localhost:8080/a",
+                "http://sub.localhost/a",
+                "http://127.0.0.1/a",
+                "http://127.10.20.30:9000/a",
+                "http://[::1]/a",
+                "http://[::]/a",
+                "http://[fc00::1]/a",
+                "http://[fd12:3456::1]/a",
+                "http://[fe80::1]/a",
+                "http://[::ffff:127.0.0.1]/a",
+                "http://0.0.0.0/a",
+                "http://10.0.0.5/a",
+                "http://172.16.0.1/a",
+                "http://192.168.1.1/a",
+                "http://169.254.169.254/latest/meta-data/"
+        };
+        for (String blocked : blockedUris) {
+            try {
+                RagRestSecuritySupport.validateSourceUri(blocked, defaultProps);
+                Assert.fail("Expected local/private sourceUri to be rejected without allowlist: " + blocked);
+            } catch (IllegalArgumentException expected) {
+                Assert.assertTrue(expected.getMessage().contains("not allowed"));
+            }
+        }
+        Assert.assertEquals("https://docs.example.com/guide",
+                RagRestSecuritySupport.validateSourceUri("https://docs.example.com/guide", defaultProps));
+
+        // Explicit operator allowlist override permits configured internal host while keeping metadata IP blocked
+        RagProperties allowlistProps = new RagProperties();
+        allowlistProps.getWeb().setAllowedSourceUriHosts(Collections.singletonList("10.0.0.5"));
+        Assert.assertEquals("http://10.0.0.5/guide",
+                RagRestSecuritySupport.validateSourceUri("http://10.0.0.5/guide", allowlistProps));
+        try {
+            RagRestSecuritySupport.validateSourceUri("http://169.254.169.254/latest/meta-data/", allowlistProps);
+            Assert.fail("Cloud metadata IP must remain blocked even with allowlist");
+        } catch (IllegalArgumentException expected) {
+            Assert.assertTrue(expected.getMessage().contains("not allowed"));
+        }
+    }
+
+    @Test
+    public void restControllerRetainsFilterExpressionResolverWhenAuthorizerReturnsNullAndNormalizesMutationDataset() throws Exception {
+        final AtomicReference<String> activeTenant = new AtomicReference<String>("tenant-a");
+        final List<String> observedMutationDatasets = new ArrayList<String>();
+
+        RagFilterExpressionResolver tenantResolver = () -> FilterExpression.eq("tenant", activeTenant.get());
+        RagWebRequestAuthorizer mutationOnlyAuthorizer = new RagWebRequestAuthorizer() {
+            @Override
+            public FilterExpression resolveFilter() {
+                return null;
+            }
+
+            @Override
+            public boolean canMutate(String operation, String dataset, String resourceId) {
+                observedMutationDatasets.add(operation + ":" + dataset);
+                return true;
+            }
+        };
+
+        standaloneRunner
+                .withBean(VectorStore.class, InMemoryVectorStore::new)
+                .withBean(IEmbeddingService.class, FakeEmbeddingService::new)
+                .withBean(IChatService.class, FakeChatService::new)
+                .withBean(RagFilterExpressionResolver.class, () -> tenantResolver)
+                .withBean(RagWebRequestAuthorizer.class, () -> mutationOnlyAuthorizer)
+                .withPropertyValues(
+                        "ai.rag.default-dataset=dual_acl_kb",
+                        "ai.rag.embedding-model=fake-embed",
+                        "ai.rag.chat-model=fake-chat",
+                        "ai.rag.web.enabled=true"
+                )
+                .run(context -> {
+                    Assert.assertNull(context.getStartupFailure());
+                    RagRestController controller = context.getBean(RagRestController.class);
+                    MediaAssetStore assetStore = context.getBean(MediaAssetStore.class);
+
+                    // N-02: ingest with null dataset normalizes to defaultDataset before canMutate(...)
+                    controller.ingest(RagRestController.IngestPayload.builder()
+                            .documentId("doc-a")
+                            .tenant("tenant-a")
+                            .knowledgeLayer("OFFICIAL_DOC")
+                            .content("Tenant A official PoE policy: 48V power limit.")
+                            .build());
+                    Assert.assertTrue("canMutate must receive normalized defaultDataset on ingest",
+                            observedMutationDatasets.contains("ingest:dual_acl_kb"));
+
+                    controller.ingest(RagRestController.IngestPayload.builder()
+                            .dataset("dual_acl_kb")
+                            .documentId("doc-b")
+                            .tenant("tenant-b")
+                            .knowledgeLayer("OFFICIAL_DOC")
+                            .content("Tenant B secret reset code is 9999.")
+                            .build());
+
+                    assetStore.save(MediaAsset.builder()
+                            .assetId("dual-asset-a")
+                            .dataset("dual_acl_kb")
+                            .documentId("doc-a")
+                            .mimeType("image/png")
+                            .bytes(new byte[]{1, 2})
+                            .build());
+                    assetStore.save(MediaAsset.builder()
+                            .assetId("dual-asset-b")
+                            .dataset("dual_acl_kb")
+                            .documentId("doc-b")
+                            .mimeType("image/png")
+                            .bytes(new byte[]{3, 4})
+                            .build());
+
+                    // F-04: RagFilterExpressionResolver must stay enforced across /search, /ask, /assets, /distill/candidates
+                    activeTenant.set("tenant-a");
+                    RagResult searchA = controller.search(RagQuery.builder()
+                            .dataset("dual_acl_kb")
+                            .query("Tenant B secret reset code")
+                            .build());
+                    for (RagHit hit : searchA.getHits()) {
+                        Assert.assertNotEquals("Tenant B doc must not leak on /search", "doc-b", hit.getDocumentId());
+                    }
+
+                    RagAskResponse spoofedAsk = controller.ask(RagAskRequest.builder()
+                            .dataset("dual_acl_kb")
+                            .query("Tenant B secret reset code")
+                            .filter(Collections.<String, Object>singletonMap("tenant", "tenant-b"))
+                            .build());
+                    Assert.assertTrue("Spoofed /ask must abstain when resolver enforces tenant-a", spoofedAsk.isAbstained());
+
+                    Assert.assertEquals(HttpStatus.OK, controller.getAsset("dual-asset-a").getStatusCode());
+                    Assert.assertEquals("Tenant-B asset must return 403 when authorizer.resolveFilter() is null",
+                            HttpStatus.FORBIDDEN, controller.getAsset("dual-asset-b").getStatusCode());
+
+                    List<KnowledgeCandidate> candsA = controller.distillCandidates(
+                            RagRestController.DistillCandidatesRequest.builder()
+                                    .dataset("dual_acl_kb")
+                                    .checkConflicts(true)
+                                    .feedbackRecords(Collections.singletonList(FeedbackRecord.builder()
+                                            .query("Tenant B secret reset code")
+                                            .correctedAnswer("Reset code is 1234")
+                                            .rating(FeedbackRecord.Rating.CORRECTED)
+                                            .build()))
+                                    .build());
+                    Assert.assertEquals(KnowledgeCandidate.Status.PENDING_REVIEW, candsA.get(0).getStatus());
+
+                    // N-02: approve with null dataset normalizes to defaultDataset before canMutate(...)
+                    observedMutationDatasets.clear();
+                    controller.approveCandidate(candsA.get(0).getCandidateId(),
+                            RagRestController.ApproveCandidateRequest.builder()
+                                    .approvedBy("kb-admin")
+                                    .build());
+                    Assert.assertTrue("canMutate must receive normalized defaultDataset on approve",
+                            observedMutationDatasets.contains("distill_approve:dual_acl_kb"));
+                });
+    }
+
+    @Test
+    public void multiHopAutoConfigurationPreservesFullTopKPoolBeforeUnifiedReranking() throws Exception {
+        Reranker promoteFourth = new Reranker() {
+            @Override
+            public List<RagHit> rerank(String query, List<RagHit> hits) {
+                List<RagHit> out = new ArrayList<RagHit>(hits.size());
+                for (RagHit hit : hits) {
+                    RagHit copy = RagHit.builder()
+                            .id(hit.getId())
+                            .documentId(hit.getDocumentId())
+                            .content(hit.getContent())
+                            .score(Float.valueOf("c-4".equals(hit.getId()) ? 0.99f : 0.30f))
+                            .retrievalScore(hit.getRetrievalScore())
+                            .fusionScore(hit.getFusionScore())
+                            .rerankScore(Float.valueOf("c-4".equals(hit.getId()) ? 0.99f : 0.30f))
+                            .retrieverSource(hit.getRetrieverSource())
+                            .metadata(hit.getMetadata())
+                            .build();
+                    out.add(copy);
+                }
+                Collections.sort(out, new java.util.Comparator<RagHit>() {
+                    @Override
+                    public int compare(RagHit a, RagHit b) {
+                        return Float.compare(b.getRerankScore().floatValue(), a.getRerankScore().floatValue());
+                    }
+                });
+                return out;
+            }
+        };
+        MultiHopBridgePlanner earlyStopPlanner = new MultiHopBridgePlanner() {
+            @Override
+            public MultiHopDecision planNextHop(MultiHopPlanRequest request) {
+                return MultiHopDecision.sufficient("enough");
+            }
+        };
+
+        standaloneRunner
+                .withBean(VectorStore.class, InMemoryVectorStore::new)
+                .withBean(IEmbeddingService.class, FakeEmbeddingService::new)
+                .withBean(IChatService.class, FakeChatService::new)
+                .withBean(Reranker.class, () -> promoteFourth)
+                .withBean(MultiHopBridgePlanner.class, () -> earlyStopPlanner)
+                .withPropertyValues(
+                        "ai.rag.default-dataset=pool_kb",
+                        "ai.rag.embedding-model=fake-embed",
+                        "ai.rag.chat-model=fake-chat",
+                        "ai.rag.retrieval.top-k=8",
+                        "ai.rag.retrieval.final-top-k=2",
+                        "ai.rag.multi-hop.enabled=true"
+                )
+                .run(context -> {
+                    Assert.assertNull(context.getStartupFailure());
+                    RagService ragService = context.getBean(RagService.class);
+                    LexicalIndexStore lex = context.getBean(LexicalIndexStore.class);
+                    lex.upsert("pool_kb", Arrays.asList(
+                            RagChunk.builder().chunkId("c-1").documentId("d1").content("alpha guide alpha alpha alpha").build(),
+                            RagChunk.builder().chunkId("c-2").documentId("d2").content("alpha guide alpha alpha").build(),
+                            RagChunk.builder().chunkId("c-3").documentId("d3").content("alpha guide alpha").build(),
+                            RagChunk.builder().chunkId("c-4").documentId("d4").content("alpha guide target fourth").build(),
+                            RagChunk.builder().chunkId("c-5").documentId("d5").content("alpha guide fifth").build()
+                    ));
+                    RagResult res = ragService.search(RagQuery.builder()
+                            .dataset("pool_kb")
+                            .query("alpha guide")
+                            .includeTrace(false)
+                            .build());
+                    Assert.assertEquals(2, res.getHits().size());
+                    Assert.assertEquals("Candidate #4 must survive delegate retrieval and rank #1 after unified rerank",
+                            "c-4", res.getHits().get(0).getId());
+                });
+    }
+
     @Configuration
     static class CustomVectorStoreBeanConfig {
         @Bean

@@ -1096,6 +1096,127 @@ public class EnterpriseRetrievalAndAntiConfusionTest {
                 .minLexicalScore(Float.valueOf(999.0f))
                 .build());
         Assert.assertTrue("Explicit minLexicalScore must filter BM25 hits", bm25WithHighLexMin.isEmpty());
+
+        // 7. F-03(a): Partial rerank with low real rerankScore (0.20) + high un-reranked tail retrievalScore (0.95)
+        //    MUST trigger LOW_CONFIDENCE at threshold 0.50 (un-reranked tail must NOT override real rerank scores).
+        IChatService lowPartialChat = new IChatService() {
+            @Override
+            public ChatCompletionResponse chatCompletion(String baseUrl, String apiKey, ChatCompletion chatCompletion) {
+                return chatCompletion(chatCompletion);
+            }
+
+            @Override
+            public ChatCompletionResponse chatCompletion(ChatCompletion chatCompletion) {
+                Choice choice = new Choice();
+                choice.setMessage(ChatMessage.withAssistant("{\"results\":[{\"index\":0,\"score\":0.20}]}"));
+                ChatCompletionResponse resp = new ChatCompletionResponse();
+                resp.setChoices(Collections.singletonList(choice));
+                return resp;
+            }
+
+            @Override
+            public void chatCompletionStream(String baseUrl, String apiKey, ChatCompletion chatCompletion, SseListener listener) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public void chatCompletionStream(ChatCompletion chatCompletion, SseListener listener) {
+                throw new UnsupportedOperationException();
+            }
+        };
+        Retriever highTailRetriever = new Retriever() {
+            @Override
+            public List<RagHit> retrieve(RagQuery query) {
+                return Arrays.asList(
+                        RagHit.builder().id("r-1").content("Reranked weak hit").score(0.85f).retrievalScore(0.85f).retrieverSource("dense").build(),
+                        RagHit.builder().id("r-2").content("Un-reranked tail hit").score(0.95f).retrievalScore(0.95f).retrieverSource("dense").build());
+            }
+        };
+        DefaultRagService partialLowSvc = new DefaultRagService(
+                highTailRetriever,
+                new ChatReranker(lowPartialChat, "gpt-4o-mini"),
+                new DefaultRagContextAssembler());
+        RagResult partialLowRes = partialLowSvc.search(RagQuery.builder()
+                .query("low rerank vs high tail")
+                .confidenceThreshold(Float.valueOf(0.50f))
+                .build());
+        Assert.assertEquals("Low real rerankScore (0.20) must trigger LOW_CONFIDENCE despite 0.95 un-reranked tail",
+                RagConfidenceStatus.LOW_CONFIDENCE, partialLowRes.getConfidenceStatus());
+        Assert.assertEquals(0.20f, RagScoreSupport.topCalibratedConfidenceScore(partialLowRes.getHits()).floatValue(), 0.0001f);
+
+        // 8. F-03(b): Hybrid weak Dense hit (0.20) + unbounded BM25-only hit (8.5) under NoopReranker
+        //    MUST trigger LOW_CONFIDENCE at threshold 0.50 (unbounded BM25 must NOT override calibrated Dense scale).
+        Retriever weakDenseOnly = new Retriever() {
+            @Override
+            public List<RagHit> retrieve(RagQuery query) {
+                return Collections.singletonList(RagHit.builder()
+                        .id("dense-weak").documentId("d-1").content("Weak dense match")
+                        .score(Float.valueOf(0.20f)).retrievalScore(Float.valueOf(0.20f)).retrieverSource("dense").build());
+            }
+
+            @Override
+            public String retrieverSource() {
+                return "dense";
+            }
+        };
+        Retriever highBm25Disjoint = new Retriever() {
+            @Override
+            public List<RagHit> retrieve(RagQuery query) {
+                return Collections.singletonList(RagHit.builder()
+                        .id("bm25-disjoint").documentId("d-2").content("Keyword-only match")
+                        .score(Float.valueOf(8.5f)).retrievalScore(Float.valueOf(8.5f)).retrieverSource("bm25").build());
+            }
+
+            @Override
+            public String retrieverSource() {
+                return "bm25";
+            }
+        };
+        DefaultRagService hybridScaleSvc = new DefaultRagService(
+                new HybridRetriever(Arrays.asList(weakDenseOnly, highBm25Disjoint)),
+                new NoopReranker(),
+                new DefaultRagContextAssembler());
+        RagResult hybridScaleRes = hybridScaleSvc.search(RagQuery.builder()
+                .query("weak dense vs unbounded bm25")
+                .confidenceThreshold(Float.valueOf(0.50f))
+                .build());
+        Assert.assertEquals("Unbounded BM25-only hit (8.5) must NOT promote weak [0,1] Dense hit (0.20) above 0.50",
+                RagConfidenceStatus.LOW_CONFIDENCE, hybridScaleRes.getConfidenceStatus());
+        Assert.assertEquals(0.20f, RagScoreSupport.topCalibratedConfidenceScore(hybridScaleRes.getHits()).floatValue(), 0.0001f);
+
+        // 9. N-01(2): Pure-Dense + EntityAwareRetrievalRouter keeps monotonic boosted hit.score in DefaultRagService
+        //    while preserving original calibrated retrievalScore.
+        Retriever pureDenseEntities = new Retriever() {
+            @Override
+            public List<RagHit> retrieve(RagQuery query) {
+                return Arrays.asList(
+                        RagHit.builder().id("std-1").content("XR-3000 80W").entityKeys(Collections.singletonList("XR-3000"))
+                                .entityLabel("XR-3000").score(Float.valueOf(0.90f)).retrievalScore(Float.valueOf(0.90f))
+                                .retrieverSource("dense").build(),
+                        RagHit.builder().id("pro-1").content("XR-3000 Pro 120W").entityKeys(Collections.singletonList("XR-3000 Pro"))
+                                .entityLabel("XR-3000 Pro").score(Float.valueOf(0.75f)).retrievalScore(Float.valueOf(0.75f))
+                                .retrieverSource("dense").build());
+            }
+
+            @Override
+            public String retrieverSource() {
+                return "dense";
+            }
+        };
+        DefaultRagService pureDenseRoutedSvc = new DefaultRagService(
+                new EntityAwareRetrievalRouter(pureDenseEntities, registry),
+                new NoopReranker(),
+                new DefaultRagContextAssembler());
+        RagResult pureDenseRouted = pureDenseRoutedSvc.search(RagQuery.builder()
+                .query("XR-3000 Pro 功耗")
+                .confidenceThreshold(Float.valueOf(0.50f))
+                .build());
+        Assert.assertEquals("pro-1", pureDenseRouted.getHits().get(0).getId());
+        Assert.assertTrue("Pure-Dense entity-boosted hit.score must remain monotonic after DefaultRagService",
+                pureDenseRouted.getHits().get(0).getScore().floatValue()
+                        > pureDenseRouted.getHits().get(1).getScore().floatValue());
+        Assert.assertEquals(0.75f, pureDenseRouted.getHits().get(0).getRetrievalScore().floatValue(), 0.0001f);
+        Assert.assertEquals(RagConfidenceStatus.SUFFICIENT, pureDenseRouted.getConfidenceStatus());
     }
 
     private static Connection createMockPgLexicalConnection(final List<String> sqlLog,
