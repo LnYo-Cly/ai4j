@@ -55,22 +55,33 @@ export function parseKnowledgeCitationsEvent(data: Record<string, unknown>): Kno
   return out
 }
 
+function citationContentKey(c: KnowledgeCitationItem): string {
+  const ds = c.datasetId ?? c.datasetName ?? ""
+  if (c.chunkId) return `${ds}|chunk:${c.chunkId}`
+  const doc = c.documentId ?? c.sourcePath ?? c.sourceName ?? ""
+  const sec = c.sectionTitle ?? ""
+  const page = c.pageNumber != null ? String(c.pageNumber) : ""
+  const snip = (c.snippet ?? "").replace(/\s+/g, " ").trim().slice(0, 80)
+  return `${ds}|${doc}|${sec}|${page}|${snip}`
+}
+
 export function mergeCitations(
   existing: KnowledgeCitationItem[] | undefined,
   incoming: KnowledgeCitationItem[],
 ): KnowledgeCitationItem[] {
   const result = [...(existing ?? [])]
-  const seen = new Set(
-    result.map((c) => `${c.citationId}|${c.sourceName ?? ""}|${c.sectionTitle ?? ""}`),
-  )
+  const seen = new Set(result.map(citationContentKey))
   for (const item of incoming) {
-    const key = `${item.citationId}|${item.sourceName ?? ""}|${item.sectionTitle ?? ""}`
+    const key = citationContentKey(item)
     if (!seen.has(key)) {
       seen.add(key)
       result.push(item)
     }
   }
-  return result
+  return result.map((item, idx) => ({
+    ...item,
+    citationId: `S${idx + 1}`,
+  }))
 }
 
 function attachCitationsToStreamingTurn(
@@ -121,6 +132,7 @@ export interface CreateKnowledgeControllerDeps {
   client?: Ai4jBackendClient
   v2Client?: KnowledgeV2ApiClient
   v3Client?: KnowledgeV3ApiClient
+  disableDemo?: boolean
   workspacePath: Accessor<string>
   sessionId: Accessor<string | null>
   turns?: Accessor<ChatTurn[]>
@@ -130,8 +142,11 @@ export interface CreateKnowledgeControllerDeps {
   setLastNotice: (notice: string) => void
 }
 
+const KB_HTTP_REQUIRED_MSG =
+  "Knowledge Base requires HTTP daemon connection (unavailable in --stdio or --center mode)"
+
 export function createTuiKnowledgeController(deps: CreateKnowledgeControllerDeps) {
-  const demoClient = !deps.client ? createDemoKnowledgeClient() : null
+  const demoClient = !deps.client && !deps.disableDemo ? createDemoKnowledgeClient() : null
   const getApi = (): KnowledgeApiClient | null => deps.client?.knowledgeClient ?? demoClient
   const activeSessionKey = () => normalizeSessionKey(deps.sessionId())
 
@@ -227,6 +242,12 @@ export function createTuiKnowledgeController(deps: CreateKnowledgeControllerDeps
   }
 
   const openModal = (initialSearch: KnowledgeModalInitialSearch | null = null) => {
+    const api = getApi()
+    if (!api) {
+      deps.setLastNotice(KB_HTTP_REQUIRED_MSG)
+      deps.showToast(KB_HTTP_REQUIRED_MSG, "warning", 4600)
+      return
+    }
     setModalInitialSearch(initialSearch)
     setModalOpen(true)
     void refresh()
@@ -329,14 +350,23 @@ export function createTuiKnowledgeController(deps: CreateKnowledgeControllerDeps
     return api.listDocuments(datasetId)
   }
 
-  const reindexDataset = async (datasetId: string): Promise<void> => {
+  const reindexDataset = async (datasetId: string): Promise<string> => {
     const api = getApi()
     if (!api) throw new Error("Knowledge service unavailable")
     const ds = datasets().find((d) => d.id === datasetId)
+    if (ds && isDatasetReadOnly(ds)) {
+      throw new Error(`Read-only remote dataset "${ds.name}" cannot be reindexed`)
+    }
     const label = ds?.name ?? datasetId
-    setProgress({ operation: "reindex", datasetLabel: label, stage: "reindexing", current: 0, total: 1 })
+    setProgress({
+      operation: "reindex",
+      datasetLabel: label,
+      stage: "reindexing",
+      current: 0,
+      total: Math.max(1, ds?.documentCount ?? 1),
+    })
     try {
-      await api.reindexDataset(datasetId, (ev: KnowledgeProgressEvent) => {
+      const res = await api.reindexDataset(datasetId, (ev: KnowledgeProgressEvent) => {
         setProgress({
           operation: ev.operation || "reindex",
           datasetLabel: label,
@@ -348,6 +378,9 @@ export function createTuiKnowledgeController(deps: CreateKnowledgeControllerDeps
         })
       })
       await refresh()
+      const summary = `Reindexed ${label}: ${res.documentCount ?? ds?.documentCount ?? 0} docs, ${res.chunkCount ?? ds?.chunkCount ?? 0} chunks`
+      deps.setLastNotice(summary)
+      return summary
     } finally {
       setProgress(null)
     }
@@ -360,7 +393,9 @@ export function createTuiKnowledgeController(deps: CreateKnowledgeControllerDeps
     workspacePath: deps.workspacePath,
     sessionId: deps.sessionId,
     refreshDatasets: refresh,
-    reindexDataset,
+    reindexDataset: async (id) => {
+      await reindexDataset(id)
+    },
     onCopyClipboard: deps.onCopyClipboard,
     showToast: deps.showToast,
     setLastNotice: deps.setLastNotice,
@@ -375,6 +410,7 @@ export function createTuiKnowledgeController(deps: CreateKnowledgeControllerDeps
     },
     workspacePath: deps.workspacePath,
     refreshDatasets: refresh,
+    reindexDataset,
     showToast: deps.showToast,
     setLastNotice: deps.setLastNotice,
   })
@@ -385,13 +421,14 @@ export function createTuiKnowledgeController(deps: CreateKnowledgeControllerDeps
     if (!isKbCommand(raw)) return false
     const parsed = parseKbCommand(raw)
     if (!parsed) return false
-    if (parsed.kind === "open") {
-      openModal(null)
-      return true
-    }
     const api = getApi()
     if (!api) {
-      deps.showToast("Knowledge Base requires HTTP daemon connection", "warning")
+      deps.setLastNotice(KB_HTTP_REQUIRED_MSG)
+      deps.showToast(KB_HTTP_REQUIRED_MSG, "warning", 4600)
+      return true
+    }
+    if (parsed.kind === "open") {
+      openModal(null)
       return true
     }
     const targetKey = activeSessionKey()
@@ -416,7 +453,20 @@ export function createTuiKnowledgeController(deps: CreateKnowledgeControllerDeps
         if (res.datasets) setDatasets(res.datasets)
         if (res.mount) applyWriteMount(targetKey, res.mount)
         deps.setLastNotice(res.message)
-        deps.showToast(res.message, res.ok ? "success" : "error", res.ok ? 3600 : 4800)
+        const opensAnyModal = Boolean(
+          res.openModal ||
+            res.v2?.openTune ||
+            res.v2?.openDistill ||
+            res.v2?.openMcp ||
+            res.v3?.openWiki ||
+            res.v3?.openModels,
+        )
+        const toastText =
+          !opensAnyModal && res.lines && res.lines.length > 0
+            ? [res.message, ...res.lines.slice(0, 4)].join("\n")
+            : res.message
+        const toastDuration = !opensAnyModal && res.lines && res.lines.length > 0 ? 5800 : res.ok ? 3600 : 4800
+        deps.showToast(toastText, res.ok ? "success" : "error", toastDuration)
         if (res.openModal) {
           openModal(
             res.searchQuery
@@ -429,6 +479,12 @@ export function createTuiKnowledgeController(deps: CreateKnowledgeControllerDeps
         }
         if (res.v3) {
           v3.handleV3CommandPayload(res.v3)
+          if (
+            !res.datasets &&
+            (res.v3.modelsApply || res.v3.wikiCompileResult || res.v3.wikiMirrorResult)
+          ) {
+            void refresh()
+          }
         }
       })
       .catch((err) => {
@@ -444,6 +500,11 @@ export function createTuiKnowledgeController(deps: CreateKnowledgeControllerDeps
   }
 
   const handleKnowledgeCitationsEvent = (data: Record<string, unknown>) => {
+    const rawEventSession =
+      typeof data.sessionId === "string" && data.sessionId.trim() ? data.sessionId.trim() : null
+    if (rawEventSession && normalizeSessionKey(rawEventSession) !== activeSessionKey()) {
+      return
+    }
     const items = parseKnowledgeCitationsEvent(data)
     if (items.length === 0) return
     const eventTurnId =
@@ -494,6 +555,7 @@ export function createTuiKnowledgeController(deps: CreateKnowledgeControllerDeps
     mountDataset,
     toggleRetrievalMode,
     syncDataset,
+    reindexDataset,
     searchKnowledge,
     loadDocuments,
     handleKbCommand,
