@@ -9,7 +9,8 @@ e2e/da/
   README.md                                 # This guide
   server/
     center-e2e-server.mjs                   # Lightweight SQLite-backed Harness Center + static dist host (fast PR gate)
-    hub-pg-harness.mjs                      # Real ai4j-harness-hub Fat JAR + real PostgreSQL 15/17 FORCE RLS orchestrator
+    hub-pg-harness.mjs                      # Real ai4j-harness-hub Fat JAR + real PostgreSQL 15/17 FORCE RLS + Redis orchestrator
+    resp-pubsub-broker.mjs                  # Zero-dependency RESP2 TCP Pub/Sub broker & probe client for local --mode hub-ha
     knowledge-e2e-server.mjs                # Stateful Knowledge V1/V2/V3 HTTP/SSE + real path-inspect + static dist host
   cases/
     01-center-auth-and-ledger.yaml          # Fast mode: Auth discovery, login, 2-page cursor pagination, Fleet, Mesh toggle, DB count
@@ -17,6 +18,7 @@ e2e/da/
     03-hub-real-pg-e2e.yaml                 # Hub mode (M1): Real Java ai4j-harness-hub + PG FORCE RLS + Actuator + Public Board + UI/SSE/DB
     04-hub-m2-dispatch-peer-e2e.yaml        # Hub mode (M2): Identity packages, capability dispatch, dispatch-review (409 guard), recover-dispatch (409 EPOCH_FENCED), PeerInbox UI + PG FORCE RLS
     05-knowledge-wave1-e2e.yaml             # Knowledge mode: KnowledgeMountPill, Wiki GFM/wikilinks/compile SSE, Pipeline preview, Auto-Tune read-only guard, one-shot citation, path inspect
+    06-hub-m3-ha-redis-sse-e2e.yaml         # Hub HA mode (M3): Dual-replica stateless Hub (hub-a + hub-b) + PG FORCE RLS + Redis cross-replica SSE fan-out
 scripts/run-da-e2e.mjs                      # Cross-platform Node 20+ orchestrator (Windows & Ubuntu Linux CI)
 ```
 
@@ -87,6 +89,32 @@ Runs `05-knowledge-wave1-e2e.yaml` against `e2e/da/server/knowledge-e2e-server.m
 5. Lifted Wiki compile SSE stream surviving `Wiki → Source → Slice X-Ray → Wiki` tab navigation with zero silent cancellation (`wikiRevision == 2`, `wikiCompileCancelCount == 0`, `wikiCompileAbortedCount == 0`).
 6. Pipeline drawer numeric input editing (`chunkSize = 120`) + debounced `/preview` live slice update.
 7. Read-only dataset Auto-Tune drawer displaying its `role="alert"` read-only guard without falling through to Pipeline drawer.
+
+## Mode 4: Dual-Replica Stateless Hub + PostgreSQL `FORCE RLS` + Redis Cross-Replica SSE (`--mode hub-ha`)
+
+```bash
+# Option A: Local ephemeral PostgreSQL 15+ cluster + zero-dependency ephemeral RESP2 Pub/Sub broker (with ephemeral AUTH password)
+AI4J_TEST_PG_BIN=/usr/lib/postgresql/15/bin \
+node scripts/run-da-e2e.mjs --mode hub-ha
+
+# Option B: External PostgreSQL 17 + external Redis 7 (CI service containers in harness-hub-e2e.yml)
+AI4J_TEST_PG_URL=jdbc:postgresql://127.0.0.1:5432/ai4j_harness_e2e \
+AI4J_TEST_PG_USER=postgres \
+AI4J_TEST_PG_PASSWORD='<from-secret-manager>' \
+AI4J_TEST_REDIS_HOST=127.0.0.1 \
+AI4J_TEST_REDIS_PORT=6379 \
+node scripts/run-da-e2e.mjs --mode hub-ha --skip-build --skip-hub-build
+```
+
+What `--mode hub-ha` verifies end-to-end (`06-hub-m3-ha-redis-sse-e2e.yaml`, wired into `.github/workflows/harness-hub-e2e.yml` `hub-ha-redis-sse-e2e`):
+1. Provisions one isolated PostgreSQL `FORCE RLS` schema + `NOSUPERUSER NOBYPASSRLS` roles and one shared Redis Pub/Sub backend (`external` Redis 7 or local `ephemeral-resp2` TCP broker with password auth).
+2. Boots TWO stateless `ai4j-harness-hub` JVMs (`hub-a` on `${base}`, `hub-b` on `${replica_base}`) wired to the same PG schema + Redis Pub/Sub, waits until both report `/actuator/health/readiness == UP`, `/actuator/prometheus` exposes `sse_fanout_mode="REDIS_PUBSUB"`, and a zero-side-effect empty-events `PUBLISH` probe to `<prefix>tenant:<tenantId>:sse` confirms `>= 2` active Pub/Sub receivers across both replicas.
+3. Connects headless Chromium **exclusively** to `hub-b` (`${replica_base}`), verifies `SSE Live Connected` and Prometheus replica isolation (`ai4j_harness_hub_sse_subscribers` == `0.0` on `hub-a`, `1.0` on `hub-b`).
+4. Sends ALL mutating writes **exclusively** to `hub-a` (`${base}`) and asserts zero-reload live cross-replica SSE DOM updates on `hub-b` Chromium across:
+   - Ledger (`POST /works`, `POST /tasks`, `POST /tasks/{id}/transition`, `POST /executions`, `POST /executions/{id}/steer`);
+   - Dispatch (`POST /packages/agents/install` -> live `ha-worker-agent` card on `hub-b` Dispatch tab);
+   - PeerInbox (`POST /peers/messages` -> live `peers-sse-sync-badge` and message row on `hub-b` PeerInbox tab).
+5. Confirms direct PostgreSQL `FORCE RLS` fail-closed isolation (`0` visible rows for unbound table owner across `entities`, `events`, and `peer_inbox`) plus committed rows in `ai4j_harness_entities`, `ai4j_harness_peer_inbox`, and `ai4j_harness_events`, then cleanly shuts down both Hub JVMs, Redis, and PG in `finally`.
 
 ## Running Against an Existing Live Harness Center
 

@@ -9,6 +9,9 @@ import org.junit.Test;
 import redis.clients.jedis.Jedis;
 import redis.clients.jedis.JedisPool;
 import redis.clients.jedis.JedisPoolConfig;
+import redis.clients.jedis.JedisPubSub;
+
+import java.lang.reflect.Method;
 
 import java.io.BufferedInputStream;
 import java.io.ByteArrayOutputStream;
@@ -396,6 +399,59 @@ public class RedisHarnessSseFanoutTest {
                         0, pool.getNumIdle());
             }
         }
+    }
+
+    @Test
+    public void jedisPatternPubSubSupportsBothJedis4StringAndJedis5ErasedObjectCallbacks() throws Exception {
+        AtomicBoolean closed = new AtomicBoolean(false);
+        AtomicReference<JedisClientAdapter.ActivePubSub> attemptRef =
+                new AtomicReference<JedisClientAdapter.ActivePubSub>();
+        long[] backoffMs = new long[]{4_000L};
+        final List<String> delivered = new CopyOnWriteArrayList<String>();
+
+        JedisPubSub pubSub = JedisClientAdapter.createPatternPubSub(
+                closed,
+                attemptRef,
+                backoffMs,
+                (channel, message) -> delivered.add(channel + "|" + message));
+        JedisClientAdapter.ActivePubSub attempt = new JedisClientAdapter.ActivePubSub(pubSub);
+        attemptRef.set(attempt);
+
+        // 1. Direct Jedis 4.x (String, ...) dispatch
+        pubSub.onPSubscribe("ai4j:harness:sse:tenant:*:sse", 1);
+        Assert.assertTrue("Direct String onPSubscribe must mark attempt subscribed", attempt.subscribed.get());
+        Assert.assertEquals(250L, backoffMs[0]);
+
+        pubSub.onPMessage(
+                "ai4j:harness:sse:tenant:*:sse",
+                "ai4j:harness:sse:tenant:tenant-a:sse",
+                "{\"mode\":\"jedis4\"}");
+        Assert.assertEquals(1, delivered.size());
+        Assert.assertEquals("ai4j:harness:sse:tenant:tenant-a:sse|{\"mode\":\"jedis4\"}", delivered.get(0));
+
+        pubSub.onPUnsubscribe("ai4j:harness:sse:tenant:*:sse", 0);
+        Assert.assertFalse("Direct String onPUnsubscribe(0) must clear subscribed flag", attempt.subscribed.get());
+
+        // 2. Reflective Jedis 5.x JedisPubSubBase<T> erased (Object, ...) dispatch
+        backoffMs[0] = 8_000L;
+        Method onPSubObj = pubSub.getClass().getMethod("onPSubscribe", Object.class, int.class);
+        Method onPMessageObj = pubSub.getClass().getMethod("onPMessage", Object.class, Object.class, Object.class);
+        Method onPUnsubObj = pubSub.getClass().getMethod("onPUnsubscribe", Object.class, int.class);
+
+        onPSubObj.invoke(pubSub, "ai4j:harness:sse:tenant:*:sse", Integer.valueOf(1));
+        Assert.assertTrue("Erased Object onPSubscribe must mark attempt subscribed", attempt.subscribed.get());
+        Assert.assertEquals(250L, backoffMs[0]);
+
+        onPMessageObj.invoke(
+                pubSub,
+                "ai4j:harness:sse:tenant:*:sse",
+                new StringBuilder("ai4j:harness:sse:tenant:tenant-b:sse"),
+                "{\"mode\":\"jedis5-erased\"}");
+        Assert.assertEquals(2, delivered.size());
+        Assert.assertEquals("ai4j:harness:sse:tenant:tenant-b:sse|{\"mode\":\"jedis5-erased\"}", delivered.get(1));
+
+        onPUnsubObj.invoke(pubSub, "ai4j:harness:sse:tenant:*:sse", Integer.valueOf(0));
+        Assert.assertFalse("Erased Object onPUnsubscribe(0) must clear subscribed flag", attempt.subscribed.get());
     }
 
     private static Set<Long> snapshotPsubWorkerThreadIds() {

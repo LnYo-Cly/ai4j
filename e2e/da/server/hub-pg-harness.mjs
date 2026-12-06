@@ -18,6 +18,7 @@ import crypto from "node:crypto"
 import fs from "node:fs"
 import net from "node:net"
 import path from "node:path"
+import { sendRespCommands, startRespPubSubBroker } from "./resp-pubsub-broker.mjs"
 
 const IS_WIN = process.platform === "win32"
 
@@ -471,6 +472,85 @@ export function ensureHubFatJar({ repoRoot, explicitJar = "", skipBuild = false 
   return built
 }
 
+export async function provisionRedis({ keyPrefix = "ai4j:harness:sse:" } = {}) {
+  const externalHost = (process.env.AI4J_TEST_REDIS_HOST || "").trim()
+  const externalPort = Number(process.env.AI4J_TEST_REDIS_PORT || 6379)
+  const externalPassword = process.env.AI4J_TEST_REDIS_PASSWORD ?? ""
+  const rawPrefix = (process.env.AI4J_HARNESS_REDIS_SSE_KEY_PREFIX || keyPrefix).trim() || "ai4j:harness:sse:"
+  const effectivePrefix = rawPrefix.endsWith(":") ? rawPrefix : `${rawPrefix}:`
+
+  const makeReceiverWaiter = ({ host, port, password }) => async ({
+    tenantId,
+    minReceivers = 2,
+    timeoutMs = 15000,
+  }) => {
+    const channel = `${effectivePrefix}tenant:${tenantId}:sse`
+    const probePayload = JSON.stringify({
+      replicaId: "e2e-readiness-probe",
+      tenantId,
+      publishedAtEpochMs: 0,
+      events: [],
+    })
+    const deadline = Date.now() + timeoutMs
+    let lastCount = 0
+    while (Date.now() < deadline) {
+      const [delivered] = await sendRespCommands({
+        host,
+        port,
+        password,
+        commands: [["PUBLISH", channel, probePayload]],
+        timeoutMs: 5000,
+      })
+      lastCount = Number(delivered) || 0
+      if (lastCount >= minReceivers) return lastCount
+      await new Promise((resolve) => setTimeout(resolve, 100))
+    }
+    throw new Error(
+      `Timed out waiting for Redis SSE receivers >= ${minReceivers} on ${channel} (observed ${lastCount})`,
+    )
+  }
+
+  if (externalHost) {
+    const [pong] = await sendRespCommands({
+      host: externalHost,
+      port: externalPort,
+      password: externalPassword,
+      commands: [["PING"]],
+      timeoutMs: 5000,
+    })
+    if (String(pong || "").toUpperCase() !== "PONG") {
+      throw new Error(`External Redis ${externalHost}:${externalPort} returned unexpected PING reply: ${pong}`)
+    }
+    console.log(
+      `[da-e2e] [hub-ha] Connected to external Redis ${externalHost}:${externalPort} (auth=${externalPassword ? "password" : "none"})`,
+    )
+    return {
+      mode: "external",
+      host: externalHost,
+      port: externalPort,
+      password: externalPassword,
+      keyPrefix: effectivePrefix,
+      waitForSseReceivers: makeReceiverWaiter({ host: externalHost, port: externalPort, password: externalPassword }),
+      cleanup: async () => {},
+    }
+  }
+
+  const ephemeralPassword = `redis_${crypto.randomBytes(12).toString("hex")}`
+  const broker = await startRespPubSubBroker({ host: "127.0.0.1", port: 0, password: ephemeralPassword })
+  console.log(
+    `[da-e2e] [hub-ha] Started ephemeral RESP2 Pub/Sub broker on ${broker.host}:${broker.port} (auth=password)`,
+  )
+  return {
+    mode: "ephemeral-resp2",
+    host: broker.host,
+    port: broker.port,
+    password: broker.password,
+    keyPrefix: effectivePrefix,
+    waitForSseReceivers: makeReceiverWaiter({ host: broker.host, port: broker.port, password: broker.password }),
+    cleanup: async () => broker.close(),
+  }
+}
+
 export async function startRealHubProcess({
   jarPath,
   dataDir,
@@ -480,6 +560,9 @@ export async function startRealHubProcess({
   dbUser,
   dbPassword,
   staticToken,
+  replicaName = "hub",
+  redis = null,
+  expectSseFanoutMode = "",
   ownerPrincipalId = "hub-e2e-owner",
   ownerDisplayName = "Hub E2E Owner",
   publicBoardTitle = "AI4J Real Hub PG Board",
@@ -511,17 +594,31 @@ export async function startRealHubProcess({
     `--ai4j.harness.hub.public-board.title=${publicBoardTitle}`,
   ]
 
-  console.log(`[da-e2e] [hub] Starting real ai4j-harness-hub on ${baseUrl} (java=${path.basename(javaBin)})...`)
+  const childEnv = {
+    ...process.env,
+    SPRING_THREADS_VIRTUAL_ENABLED: "true",
+    AI4J_HARNESS_DB_URL: jdbcUrl,
+    AI4J_HARNESS_DB_USERNAME: dbUser,
+    AI4J_HARNESS_DB_PASSWORD: dbPassword,
+    AI4J_HARNESS_HUB_LOCAL_TOKEN: staticToken,
+  }
+  if (redis) {
+    childEnv.AI4J_HARNESS_REDIS_ENABLED = "true"
+    childEnv.AI4J_HARNESS_REDIS_HOST = String(redis.host)
+    childEnv.AI4J_HARNESS_REDIS_PORT = String(redis.port)
+    childEnv.AI4J_HARNESS_REDIS_PASSWORD = redis.password ? String(redis.password) : ""
+    childEnv.AI4J_HARNESS_REDIS_SSE_FANOUT_ENABLED = "true"
+    if (redis.keyPrefix) {
+      childEnv.AI4J_HARNESS_REDIS_SSE_KEY_PREFIX = String(redis.keyPrefix)
+    }
+  }
+
+  console.log(
+    `[da-e2e] [${replicaName}] Starting real ai4j-harness-hub on ${baseUrl} (java=${path.basename(javaBin)}${redis ? `, redis=${redis.mode}` : ""})...`,
+  )
   const child = spawn(javaBin, args, {
     cwd: dataDir,
-    env: {
-      ...process.env,
-      SPRING_THREADS_VIRTUAL_ENABLED: "true",
-      AI4J_HARNESS_DB_URL: jdbcUrl,
-      AI4J_HARNESS_DB_USERNAME: dbUser,
-      AI4J_HARNESS_DB_PASSWORD: dbPassword,
-      AI4J_HARNESS_HUB_LOCAL_TOKEN: staticToken,
-    },
+    env: childEnv,
     stdio: ["ignore", "pipe", "pipe"],
   })
 
@@ -543,7 +640,7 @@ export async function startRealHubProcess({
     while (Date.now() < deadline) {
       if (child.exitCode !== null || child.signalCode !== null) {
         throw new Error(
-          `ai4j-harness-hub exited prematurely (code=${child.exitCode}, signal=${child.signalCode}).\nRecent output:\n${logTail}`,
+          `ai4j-harness-hub (${replicaName}) exited prematurely (code=${child.exitCode}, signal=${child.signalCode}).\nRecent output:\n${logTail}`,
         )
       }
       try {
@@ -551,7 +648,17 @@ export async function startRealHubProcess({
         if (res.ok) {
           const text = await res.text()
           if (text.includes('"UP"')) {
+            if (expectSseFanoutMode) {
+              const promRes = await fetch(`${baseUrl}/actuator/prometheus`)
+              const promText = promRes.ok ? await promRes.text() : ""
+              if (!promText.includes(`sse_fanout_mode="${expectSseFanoutMode}"`)) {
+                lastError = `prometheus sse_fanout_mode != ${expectSseFanoutMode}`
+                await new Promise((resolve) => setTimeout(resolve, 250))
+                continue
+              }
+            }
             return {
+              replicaName,
               child,
               url: baseUrl,
               port,
@@ -569,7 +676,7 @@ export async function startRealHubProcess({
       await new Promise((resolve) => setTimeout(resolve, 250))
     }
     throw new Error(
-      `Timed out waiting for ai4j-harness-hub readiness at ${baseUrl}/actuator/health/readiness (${lastError}).\nRecent output:\n${logTail}`,
+      `Timed out waiting for ai4j-harness-hub (${replicaName}) readiness at ${baseUrl}/actuator/health/readiness (${lastError}).\nRecent output:\n${logTail}`,
     )
   } catch (err) {
     await stopChildProcess(child)
