@@ -556,6 +556,7 @@ class ReleasePlannerTests(unittest.TestCase):
         expected = {
             "ai4j-extension-api",
             "ai4j-a2ui",
+            "ai4j-a2a",
             "ai4j",
             "ai4j-mcp",
             "ai4j-rag",
@@ -565,11 +566,12 @@ class ReleasePlannerTests(unittest.TestCase):
             "ai4j-harness",
             "ai4j-ambient",
             "ai4j-plugin-channel",
+            "ai4j-plugin-easytier",
             "ai4j-coding",
             "ai4j-cli",
         }
         self.assertEqual(closure, expected)
-        for excluded in ("ai4j-plugin-ask-user", "ai4j-a2a", "ai4j-spring-boot-starter", "ai4j-web"):
+        for excluded in ("ai4j-plugin-ask-user", "ai4j-spring-boot-starter", "ai4j-web"):
             self.assertNotIn(excluded, closure)
 
     def test_reusable_workflows_never_check_event_name_workflow_call(self) -> None:
@@ -736,6 +738,27 @@ class ReleasePlannerTests(unittest.TestCase):
         self.assertEqual(plan.bump, "patch")
         self.assertNotIn("private-relay.invalid", stderr_buf.getvalue())
         self.assertIn("URLError", stderr_buf.getvalue())
+
+    def test_github_releases_stay_focused_on_studio_and_sdk_never_claims_latest(self) -> None:
+        wf_dir = RELEASE_DIR.parent.parent / ".github" / "workflows"
+        sdk_wf = (wf_dir / "release-sdk.yml").read_text(encoding="utf-8")
+        auto_sdk_wf = (wf_dir / "auto-release-sdk.yml").read_text(encoding="utf-8")
+        studio_wf = (wf_dir / "release-studio.yml").read_text(encoding="utf-8")
+
+        # SDK milestones create GitHub Releases with --latest=false; routine patch versions skip GitHub Releases.
+        self.assertIn("--latest=false", sdk_wf)
+        self.assertNotIn('--latest="$IS_NEWEST"', sdk_wf)
+        self.assertNotIn("--latest=true", sdk_wf)
+        self.assertIn(r"^[0-9]+\.[0-9]+\.0$", sdk_wf)
+        self.assertIn("CREATE_GH_RELEASE: ${{ inputs.create_github_release }}", sdk_wf)
+        self.assertIn(
+            "create_github_release: ${{ github.event_name == 'workflow_dispatch' && inputs.create_github_release }}",
+            auto_sdk_wf,
+        )
+
+        # Studio Latest guard reads all studio-v* Git tags instead of gh release list -L 100.
+        self.assertIn("git tag --list 'studio-v*'", studio_wf)
+        self.assertNotIn("gh release list -R \"$GITHUB_REPOSITORY\" -L 100", studio_wf)
 
 
 if __name__ == "__main__":

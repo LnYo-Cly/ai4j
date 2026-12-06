@@ -30,6 +30,11 @@ on:
         required: false
         default: false
         type: boolean
+      create_github_release:
+        description: 'Force creating a GitHub Release even for routine SDK patch versions (always with --latest=false)'
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: write
@@ -146,5 +151,6 @@ jobs:
       version: ${{ needs.plan.outputs.version }}
       ref: ${{ needs.plan.outputs.head_sha }}
       dry_run: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+      create_github_release: ${{ github.event_name == 'workflow_dispatch' && inputs.create_github_release }}
       notes_artifact: sdk-release-notes
     secrets: inherit

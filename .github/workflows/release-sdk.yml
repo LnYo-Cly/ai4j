@@ -2,7 +2,13 @@ name: release-sdk
 
 # Publishes all publishable Java SDK modules in this monorepo to Maven Central
 # via Sonatype Central Portal (`central-publishing-maven-plugin`) and creates a
-# clean `vX.Y.Z` tag + GitHub Release.
+# clean `vX.Y.Z` Git tag.
+#
+# GitHub Releases stay focused on AI4J Studio installers: routine SDK patch
+# releases (e.g. v2.13.16) publish to Maven Central + Git tag without creating a
+# GitHub Release. SDK minor/major milestones (patch == 0, e.g. v2.14.0 / v3.0.0)
+# or explicit `create_github_release: true` dispatches publish a GitHub Release
+# with `--latest=false` so AI4J Studio always retains the repository `Latest` badge.
 #
 # Triggered automatically by auto-release-sdk.yml after green main CI, or manually
 # via workflow_dispatch (including dry_run), or by pushing a `v*` tag.
@@ -21,6 +27,11 @@ on:
         type: string
       dry_run:
         description: 'Run full release-profile verify + GPG sign without uploading to Maven Central'
+        required: false
+        default: false
+        type: boolean
+      create_github_release:
+        description: 'Force creating a GitHub Release even for routine SDK patch versions (always with --latest=false)'
         required: false
         default: false
         type: boolean
@@ -53,6 +64,11 @@ on:
         type: string
       dry_run:
         description: 'Run full release-profile verify + GPG sign without uploading to Maven Central'
+        required: false
+        default: false
+        type: boolean
+      create_github_release:
+        description: 'Force creating a GitHub Release even for routine SDK patch versions (always with --latest=false)'
         required: false
         default: false
         type: boolean
@@ -334,23 +350,33 @@ jobs:
           git tag -a "${TAG}" -m "AI4J Java SDK ${TAG}"
           git push origin "refs/tags/${TAG}"
 
-      - name: Publish race-safe GitHub Release for SDK
+      - name: Publish GitHub Release for SDK milestones (never Latest)
         if: steps.meta.outputs.dry_run != 'true'
         env:
           TAG: ${{ steps.meta.outputs.tag }}
           VERSION: ${{ steps.meta.outputs.version }}
+          CREATE_GH_RELEASE: ${{ inputs.create_github_release }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          EXISTING_TAGS="$(gh release list -R "$GITHUB_REPOSITORY" -L 100 --exclude-drafts --exclude-pre-releases --json tagName -q '.[].tagName' || true)"
-          IS_NEWEST="$(printf '%s\n' "$EXISTING_TAGS" | python3 scripts/release/detect-release.py is-newest --prefix v --tag "$TAG" --existing-tags -)"
+          SHOULD_CREATE_GH_RELEASE="false"
+          if [[ "${CREATE_GH_RELEASE:-false}" == "true" ]]; then
+            SHOULD_CREATE_GH_RELEASE="true"
+          elif [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.0$ ]]; then
+            SHOULD_CREATE_GH_RELEASE="true"
+          fi
+
+          if [[ "$SHOULD_CREATE_GH_RELEASE" != "true" ]]; then
+            echo "Skipping GitHub Release for routine SDK patch ${TAG} (published to Maven Central and tagged ${TAG}; GitHub Releases stay focused on AI4J Studio)."
+            exit 0
+          fi
 
           if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release edit "$TAG" -R "$GITHUB_REPOSITORY" \
               --title "$TAG" \
               --notes-file "${RUNNER_TEMP}/sdk-release-notes.md" \
               --draft=false \
-              --latest="$IS_NEWEST"
+              --latest=false
           else
             gh release create "$TAG" -R "$GITHUB_REPOSITORY" \
               --verify-tag \
@@ -359,9 +385,9 @@ jobs:
               --draft
             gh release edit "$TAG" -R "$GITHUB_REPOSITORY" \
               --draft=false \
-              --latest="$IS_NEWEST"
+              --latest=false
           fi
-          echo "Published GitHub Release ${TAG} (latest=${IS_NEWEST})"
+          echo "Published SDK milestone GitHub Release ${TAG} (latest=false)"
 
       - name: Clean up temporary GPG keyring and Maven settings
         if: always()
