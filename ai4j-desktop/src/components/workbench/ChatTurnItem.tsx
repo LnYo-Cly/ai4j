@@ -7,6 +7,7 @@ import {
   ThumbsUp,
 } from "lucide-react"
 import React, { useMemo } from "react"
+import { useTranslation } from "react-i18next"
 import type { A2uiSurfaceState } from "@/a2ui/types"
 import { A2uiTurnSurfaces, type A2uiTurnCallbacks } from "@/components/a2ui/A2uiTurnSurfaces"
 import type { ChatProcessMode } from "@/components/ai/AgentBlocks"
@@ -17,6 +18,7 @@ import {
 import { extractTurnSources, SourcesBlock } from "@/components/ai/CitationBlocks"
 import { ArtifactDeliverableCard } from "@/components/ai/DeliverableCard"
 import { extractTurnChangedFiles, TurnChangedFilesCard } from "@/components/ai/TurnChangedFilesCard"
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { CompactTurnRow, UserTurnRow } from "@/components/workbench/ChatTurnAuxiliary"
 import { useStreamingTurnOverlay } from "@/hooks/useStreamingTurnOverlay"
 import { partitionTurnA2uiSurfaces } from "@/lib/a2uiTimeline"
@@ -192,6 +194,7 @@ export const ChatTurnItem = React.memo(function ChatTurnItem({
   resolveKnowledgeMediaUrl,
   onOpenKnowledgeCitation,
 }: ChatTurnItemProps) {
+  const { t } = useTranslation()
   const liveOverlay = useStreamingTurnOverlay(
     streamingStore,
     turn.role === "assistant" && turn.streaming ? turn.id : null,
@@ -340,14 +343,14 @@ export const ChatTurnItem = React.memo(function ChatTurnItem({
       )}
 
       {effectiveTurn.error && !effectiveTurn.streaming && (
-        <div className="mt-1.5 flex items-center gap-2 text-xs text-rose-600 dark:text-rose-400">
+        <div className="mt-1.5 flex items-center gap-2 text-xs text-[var(--ai4j-danger)]">
           <span className="truncate">{effectiveTurn.error}</span>
           <button
             type="button"
             onClick={onContinueErrorTurn}
-            className="shrink-0 rounded-md border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-rose-700 hover:bg-rose-100 dark:border-rose-900 dark:bg-rose-500/16 dark:text-rose-300 cursor-pointer"
+            className="shrink-0 rounded-md border border-rose-500/30 bg-[var(--ai4j-danger-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--ai4j-danger)] hover:opacity-85 cursor-pointer"
           >
-            继续生成
+            {t("turnActions.continueGenerating")}
           </button>
         </div>
       )}
@@ -366,11 +369,11 @@ export const ChatTurnItem = React.memo(function ChatTurnItem({
           {effectiveTurn.text && (
             <button
               type="button"
-              onClick={() => onCopyTurnText(effectiveTurn.id, effectiveTurn.text, "已复制完整回答")}
-              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
+              onClick={() => onCopyTurnText(effectiveTurn.id, effectiveTurn.text, t("turnActions.copiedAnswer"))}
+              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-[var(--ai4j-text-dim)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
             >
               {copied ? <Check className="h-3.5 w-3.5 text-emerald-500" /> : <Copy className="h-3.5 w-3.5" />}
-              <span>{copied ? "已复制" : "复制全文"}</span>
+              <span>{copied ? t("turnActions.copied") : t("turnActions.copyFull")}</span>
             </button>
           )}
           {precedingUserPrompt && (
@@ -378,111 +381,128 @@ export const ChatTurnItem = React.memo(function ChatTurnItem({
               type="button"
               disabled={busy}
               onClick={() => onRegenerate(precedingUserPrompt)}
-              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-700 disabled:opacity-40 dark:hover:bg-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
+              className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] text-[var(--ai4j-text-dim)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] disabled:opacity-40 cursor-pointer"
             >
               <RotateCcw className="h-3.5 w-3.5" />
-              <span>重新生成</span>
+              <span>{t("turnActions.regenerate")}</span>
             </button>
           )}
           <button
             type="button"
-            title="有帮助"
-            aria-label="点赞"
+            title={t("turnActions.helpful")}
+            aria-label={t("turnActions.thumbsUp")}
             aria-pressed={feedback === "up"}
             onClick={() => onToggleFeedback(effectiveTurn.id, "up")}
             className={cn(
               "inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors cursor-pointer",
               feedback === "up"
-                ? "bg-emerald-50 text-emerald-600 dark:bg-emerald-500/16 dark:text-emerald-400"
-                : "text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200",
+                ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                : "text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]",
             )}
           >
             <ThumbsUp className="h-3.5 w-3.5" />
           </button>
           <button
             type="button"
-            title="待改进"
-            aria-label="点踩"
+            title={t("turnActions.needsWork")}
+            aria-label={t("turnActions.thumbsDown")}
             aria-pressed={feedback === "down"}
             onClick={() => onToggleFeedback(effectiveTurn.id, "down")}
             className={cn(
               "inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors cursor-pointer",
               feedback === "down"
-                ? "bg-rose-50 text-rose-600 dark:bg-rose-500/16 dark:text-rose-400"
-                : "text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200",
+                ? "bg-[var(--ai4j-danger-soft)] text-[var(--ai4j-danger)]"
+                : "text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]",
             )}
           >
             <ThumbsDown className="h-3.5 w-3.5" />
           </button>
 
           {tuTotal > 0 && (
-            <div className="relative" data-turn-usage-popover>
-              <button
-                type="button"
-                onClick={() => onToggleUsage(effectiveTurn.id)}
-                className={cn(
-                  "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] transition-colors cursor-pointer",
-                  usageOpen
-                    ? "bg-zinc-200/80 text-zinc-800 dark:bg-zinc-800 dark:text-zinc-100"
-                    : "text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200",
-                )}
+            <Popover
+              open={usageOpen}
+              onOpenChange={(next) => {
+                if (next !== usageOpen) onToggleUsage(effectiveTurn.id)
+              }}
+            >
+              <PopoverTrigger asChild>
+                <button
+                  type="button"
+                  data-turn-usage-popover
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] transition-colors cursor-pointer",
+                    usageOpen
+                      ? "bg-[var(--ai4j-alpha-soft)] text-[var(--ai4j-text-primary)]"
+                      : "text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]",
+                  )}
+                >
+                  <Database className="h-3.5 w-3.5" />
+                  <span className="font-mono">
+                    {t("turnActions.usagePill", { tokens: formatTokens(tuTotal) })}
+                  </span>
+                </button>
+              </PopoverTrigger>
+              <PopoverContent
+                data-turn-usage-popover
+                side="top"
+                align="start"
+                sideOffset={8}
+                className="w-[280px] rounded-2xl p-3.5 text-[12px]"
               >
-                <Database className="h-3.5 w-3.5" />
-                <span className="font-mono">用量 {formatTokens(tuTotal)} tok</span>
-              </button>
-              {usageOpen && (
-                <div className="absolute bottom-8 left-0 z-40 w-[280px] rounded-2xl border border-zinc-200/90 bg-white p-3.5 text-[12px] shadow-xl dark:border-zinc-800 dark:bg-[#161619]">
-                  <div className="flex items-center justify-between border-b border-zinc-100 pb-2 dark:border-zinc-800">
-                    <span className="font-medium text-zinc-900 dark:text-zinc-100">本轮用量</span>
-                    <span className="font-mono font-semibold text-zinc-900 dark:text-zinc-100">
-                      {Math.round(tuTotal).toLocaleString("en-US")} tok
+                <div className="flex items-center justify-between border-b border-[var(--ai4j-border-subtle)] pb-2">
+                  <span className="font-medium text-[var(--ai4j-text-primary)]">
+                    {t("turnActions.usageTitle")}
+                  </span>
+                  <span className="font-mono font-semibold text-[var(--ai4j-text-primary)]">
+                    {Math.round(tuTotal).toLocaleString("en-US")} tok
+                  </span>
+                </div>
+                <div className="mt-2 space-y-1.5 text-[11.5px]">
+                  {tuProviderModel && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="shrink-0 text-[var(--ai4j-text-muted)]">
+                        {t("turnActions.providerModel")}
+                      </span>
+                      <span className="min-w-0 truncate font-mono text-[var(--ai4j-text-primary)]">
+                        {tuProviderModel}
+                      </span>
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[var(--ai4j-text-muted)]">{t("turnActions.uncachedInput")}</span>
+                    <span className="font-mono text-[var(--ai4j-text-primary)]">
+                      {Math.round(
+                        tu?.uncachedInputTokens ??
+                          Math.max(0, (tu?.inputTokens ?? 0) - (tu?.cacheReadTokens ?? 0)),
+                      ).toLocaleString("en-US")}{" "}
+                      tok
                     </span>
                   </div>
-                  <div className="mt-2 space-y-1.5 text-[11.5px]">
-                    {tuProviderModel && (
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="shrink-0 text-zinc-500 dark:text-zinc-400">提供方 / 模型</span>
-                        <span className="min-w-0 truncate font-mono text-zinc-700 dark:text-zinc-200">
-                          {tuProviderModel}
-                        </span>
-                      </div>
-                    )}
+                  {(tu?.cacheReadTokens ?? 0) > 0 && (
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-zinc-500 dark:text-zinc-400">未缓存输入</span>
-                      <span className="font-mono text-zinc-700 dark:text-zinc-200">
-                        {Math.round(
-                          tu?.uncachedInputTokens ??
-                            Math.max(0, (tu?.inputTokens ?? 0) - (tu?.cacheReadTokens ?? 0)),
-                        ).toLocaleString("en-US")}{" "}
-                        tok
+                      <span className="text-[var(--ai4j-text-muted)]">{t("turnActions.cacheRead")}</span>
+                      <span className="font-mono text-emerald-600 dark:text-emerald-400">
+                        {Math.round(tu?.cacheReadTokens ?? 0).toLocaleString("en-US")} tok
                       </span>
                     </div>
-                    {(tu?.cacheReadTokens ?? 0) > 0 && (
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-zinc-500 dark:text-zinc-400">缓存读取</span>
-                        <span className="font-mono text-emerald-600 dark:text-emerald-400">
-                          {Math.round(tu?.cacheReadTokens ?? 0).toLocaleString("en-US")} tok
-                        </span>
-                      </div>
-                    )}
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-zinc-500 dark:text-zinc-400">输出</span>
-                      <span className="font-mono text-zinc-700 dark:text-zinc-200">
-                        {Math.round(tu?.outputTokens ?? 0).toLocaleString("en-US")} tok
-                      </span>
-                    </div>
-                    {(tu?.durationMs ?? 0) > 0 && (
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-zinc-500 dark:text-zinc-400">本轮耗时</span>
-                        <span className="font-mono text-zinc-700 dark:text-zinc-200">
-                          {formatDuration(tu?.durationMs)}
-                        </span>
-                      </div>
-                    )}
+                  )}
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[var(--ai4j-text-muted)]">{t("turnActions.output")}</span>
+                    <span className="font-mono text-[var(--ai4j-text-primary)]">
+                      {Math.round(tu?.outputTokens ?? 0).toLocaleString("en-US")} tok
+                    </span>
                   </div>
+                  {(tu?.durationMs ?? 0) > 0 && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[var(--ai4j-text-muted)]">{t("turnActions.duration")}</span>
+                      <span className="font-mono text-[var(--ai4j-text-primary)]">
+                        {formatDuration(tu?.durationMs)}
+                      </span>
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
+              </PopoverContent>
+            </Popover>
           )}
 
           <SlotListView
@@ -494,7 +514,9 @@ export const ChatTurnItem = React.memo(function ChatTurnItem({
           />
 
           {effectiveTurn.timestamp && (
-            <span className="ml-1 font-mono text-[11px] text-zinc-400">{effectiveTurn.timestamp}</span>
+            <span className="ml-1 font-mono text-[11px] text-[var(--ai4j-text-dim)]">
+              {effectiveTurn.timestamp}
+            </span>
           )}
         </div>
       )}

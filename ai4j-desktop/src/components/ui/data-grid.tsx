@@ -14,7 +14,7 @@ const TAG_TONE_CLASSES: Record<TagTone, string> = {
     "bg-violet-50 text-violet-700 border-violet-200/70 dark:bg-violet-500/16 dark:text-violet-300 dark:border-violet-900/60",
   rose: "bg-rose-50 text-rose-700 border-rose-200/70 dark:bg-rose-500/16 dark:text-rose-300 dark:border-rose-900/60",
   neutral:
-    "bg-zinc-100 text-zinc-600 border-zinc-200/70 dark:bg-zinc-800 dark:text-zinc-300 dark:border-zinc-700/70",
+    "bg-[var(--ai4j-surface-2)] text-[var(--ai4j-text-secondary)] border-[var(--ai4j-border-default)]",
 }
 
 export interface DataGridTagItem {
@@ -22,9 +22,6 @@ export interface DataGridTagItem {
   tone?: TagTone
 }
 
-/**
- * Compact multi-tag cell renderer with automatic `+N` overflow badge (Attio / CRM-table style).
- */
 export function DataGridTags({
   items,
   maxVisible = 2,
@@ -33,7 +30,7 @@ export function DataGridTags({
   maxVisible?: number
 }) {
   if (items.length === 0) {
-    return <span className="text-[11.5px] text-zinc-400">—</span>
+    return <span className="text-[11.5px] text-[var(--ai4j-text-dim)]">—</span>
   }
   const visible = items.slice(0, maxVisible)
   const overflow = items.length - visible.length
@@ -56,7 +53,7 @@ export function DataGridTags({
             .slice(maxVisible)
             .map((t) => t.label)
             .join(", ")}
-          className="inline-flex shrink-0 items-center rounded-full bg-zinc-100 px-1.5 py-0.5 font-mono text-[10px] font-medium text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400"
+          className="inline-flex shrink-0 items-center rounded-full bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[var(--ai4j-text-muted)]"
         >
           +{overflow}
         </span>
@@ -70,7 +67,6 @@ export interface DataGridColumn<T> {
   header: string
   headerIcon?: React.ReactNode
   align?: "left" | "right"
-  /** Pin the leftmost column with a subtle scroll shadow when horizontally scrolled */
   pinned?: boolean
   minWidth?: string
   width?: string
@@ -90,10 +86,6 @@ export interface DataGridProps<T> {
   className?: string
 }
 
-/**
- * Attio / Airtable-inspired multi-column Data Grid with pinned primary column,
- * dynamic horizontal scroll shadow, hairline gridlines, and sticky footer aggregations.
- */
 export function DataGrid<T>({
   rows,
   columns,
@@ -101,7 +93,7 @@ export function DataGrid<T>({
   isRowActive,
   onRowClick,
   toolbar,
-  emptyMessage = "暂无匹配数据",
+  emptyMessage = "No matching items",
   maxHeightClass,
   className,
 }: DataGridProps<T>) {
@@ -137,13 +129,12 @@ export function DataGrid<T>({
                   style={{ minWidth: col.minWidth, width: col.width }}
                   className={cn(
                     "whitespace-nowrap px-3.5 py-2.5 font-medium",
-                    idx < columns.length - 1 && "border-r border-zinc-200/60 dark:border-zinc-800/70",
+                    idx < columns.length - 1 && "border-r border-[var(--ai4j-border-subtle)]",
                     col.align === "right" && "text-right",
                     col.pinned &&
                       cn(
-                        "sticky left-0 z-20 bg-[#F7F8FA] dark:bg-[#18181C]",
-                        scrolledX &&
-                          "shadow-[6px_0_12px_-6px_rgba(15,23,42,0.16)] dark:shadow-[6px_0_14px_-6px_rgba(0,0,0,0.55)]",
+                        "sticky left-0 z-20 bg-[var(--ai4j-surface-1)]",
+                        scrolledX && "shadow-[6px_0_12px_-6px_rgba(15,23,42,0.16)]",
                       ),
                   )}
                 >
@@ -153,7 +144,7 @@ export function DataGrid<T>({
                       col.align === "right" && "justify-end",
                     )}
                   >
-                    {col.headerIcon && <span className="text-zinc-400 dark:text-zinc-500">{col.headerIcon}</span>}
+                    {col.headerIcon && <span className="text-[var(--ai4j-text-dim)]">{col.headerIcon}</span>}
                     <span>{col.header}</span>
                   </span>
                 </th>
@@ -161,12 +152,12 @@ export function DataGrid<T>({
             </tr>
           </thead>
 
-          <tbody className="divide-y divide-zinc-100/95 dark:divide-zinc-800/75">
+          <tbody className="divide-y divide-[var(--ai4j-border-subtle)]">
             {rows.length === 0 ? (
               <tr>
                 <td
                   colSpan={columns.length}
-                  className="px-4 py-10 text-center text-[12.5px] text-zinc-400"
+                  className="px-4 py-10 text-center text-[12.5px] text-[var(--ai4j-text-dim)]"
                 >
                   {emptyMessage}
                 </td>
@@ -176,11 +167,11 @@ export function DataGrid<T>({
                 const active = Boolean(isRowActive?.(row))
                 const clickable = Boolean(onRowClick)
                 const rowBg = active
-                  ? "bg-blue-50/45 dark:bg-blue-500/12"
-                  : "bg-white hover:bg-zinc-50/85 dark:bg-[#161619] dark:hover:bg-zinc-800/35"
+                  ? "bg-[var(--ai4j-accent-soft)]"
+                  : "bg-[var(--ai4j-surface-elevated)] hover:bg-[var(--ai4j-alpha-subtle)]"
                 const pinnedBg = active
-                  ? "bg-[#F4F8FF] dark:bg-[#1B1B1F]"
-                  : "bg-white group-hover:bg-[#FAFAFB] dark:bg-[#161619] dark:group-hover:bg-[#161C2A]"
+                  ? "bg-[var(--ai4j-surface-2)]"
+                  : "bg-[var(--ai4j-surface-elevated)] group-hover:bg-[var(--ai4j-surface-1)]"
 
                 return (
                   <tr
@@ -194,15 +185,13 @@ export function DataGrid<T>({
                         style={{ minWidth: col.minWidth, width: col.width }}
                         className={cn(
                           "px-3.5 py-2.5 align-middle",
-                          idx < columns.length - 1 &&
-                            "border-r border-zinc-100/90 dark:border-zinc-800/60",
+                          idx < columns.length - 1 && "border-r border-[var(--ai4j-border-subtle)]",
                           col.align === "right" && "text-right",
                           col.pinned &&
                             cn(
                               "sticky left-0 z-10 transition-colors",
                               pinnedBg,
-                              scrolledX &&
-                                "shadow-[6px_0_12px_-6px_rgba(15,23,42,0.14)] dark:shadow-[6px_0_14px_-6px_rgba(0,0,0,0.5)]",
+                              scrolledX && "shadow-[6px_0_12px_-6px_rgba(15,23,42,0.14)]",
                             ),
                         )}
                       >
@@ -217,20 +206,18 @@ export function DataGrid<T>({
 
           {hasFooter && rows.length > 0 && (
             <tfoot>
-              <tr className="border-t border-zinc-200/85 bg-[#FAFAFB] text-[11.5px] text-zinc-500 dark:border-zinc-800/85 dark:bg-[#111113] dark:text-zinc-400">
+              <tr className="border-t border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] text-[11.5px] text-[var(--ai4j-text-muted)]">
                 {columns.map((col, idx) => (
                   <td
                     key={col.id}
                     className={cn(
                       "whitespace-nowrap px-3.5 py-2 font-mono text-[11.5px]",
-                      idx < columns.length - 1 &&
-                        "border-r border-zinc-200/60 dark:border-zinc-800/60",
+                      idx < columns.length - 1 && "border-r border-[var(--ai4j-border-subtle)]",
                       col.align === "right" && "text-right",
                       col.pinned &&
                         cn(
-                          "sticky left-0 z-10 bg-[#FAFAFB] dark:bg-[#111113]",
-                          scrolledX &&
-                            "shadow-[6px_0_12px_-6px_rgba(15,23,42,0.14)] dark:shadow-[6px_0_14px_-6px_rgba(0,0,0,0.5)]",
+                          "sticky left-0 z-10 bg-[var(--ai4j-surface-1)]",
+                          scrolledX && "shadow-[6px_0_12px_-6px_rgba(15,23,42,0.14)]",
                         ),
                     )}
                   >
