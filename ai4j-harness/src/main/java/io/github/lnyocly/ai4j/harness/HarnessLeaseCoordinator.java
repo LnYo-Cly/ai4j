@@ -19,6 +19,7 @@ public final class HarnessLeaseCoordinator {
 
     public static final String ERROR_EPOCH_FENCED = "EPOCH_FENCED";
     public static final String ERROR_BUDGET_EXCEEDED = "BUDGET_EXCEEDED";
+    public static final String ERROR_SELF_REVIEW_FORBIDDEN = "SELF_REVIEW_FORBIDDEN";
 
     private static final long DEFAULT_LEASE_MILLIS = 60_000L;
     private static final int MAX_SKIP_INELIGIBLE_SLOTS = 64;
@@ -78,6 +79,7 @@ public final class HarnessLeaseCoordinator {
         }
         final String worker = HarnessSupport.requireText(request.getWorkerId(), "worker id");
         final String nodeId = HarnessSupport.trimToNull(request.getNodeId());
+        final String actorId = HarnessSupport.trimToNull(request.getActorId());
         final String scopeKey = HarnessSupport.normalizeScope(request.getScopeKey());
         final List<String> workerTags = HarnessSupport.copyList(request.getWorkerTags());
         final long duration = request.getLeaseDurationMillis() <= 0L
@@ -88,6 +90,7 @@ public final class HarnessLeaseCoordinator {
             final LeaseClaimRequest normalizedRequest = LeaseClaimRequest.builder()
                     .workerId(worker)
                     .nodeId(nodeId)
+                    .actorId(actorId)
                     .scopeKey(scopeKey)
                     .workerTags(workerTags)
                     .leaseDurationMillis(duration)
@@ -100,12 +103,16 @@ public final class HarnessLeaseCoordinator {
                 }
                 // Tx 2: activate execution + session lease under total lock order (heads -> entities -> events).
                 try {
-                    ExecutionRecord activated = activateClaimedSlotIncremental(inc, slot, worker);
+                    ExecutionRecord activated = activateClaimedSlotIncremental(inc, slot, worker, nodeId, actorId);
                     if (activated != null) {
                         return activated;
                     }
                     // Slot belonged to a task/execution that became ineligible before activation; release and continue.
                     inc.releaseLeaseRow(slot.getLeaseId(), HarnessSupport.now());
+                } catch (ExcludedClaimantSignal excluded) {
+                    // Claimant is excluded (e.g. self-review guard); preserve slot for an eligible independent reviewer.
+                    inc.requeueClaimedLease(slot, HarnessSupport.now());
+                    return null;
                 } catch (RuntimeException error) {
                     try {
                         inc.requeueClaimedLease(slot, HarnessSupport.now());
@@ -137,8 +144,11 @@ public final class HarnessLeaseCoordinator {
                     if (!tagsSatisfied(candidate.getRequiredTags(), workerTagSet)) {
                         continue;
                     }
+                    if (ExecutionExclusionMatcher.isExcluded(candidate, nodeId, worker, actorId)) {
+                        continue;
+                    }
                     TaskRecord task = candidate.getTaskId() == null ? null : state.getTasks().get(candidate.getTaskId());
-                    if (isTaskClaimBlocked(state, task)) {
+                    if (isTaskClaimBlocked(state, task, candidate)) {
                         continue;
                     }
                     candidates.add(candidate);
@@ -220,9 +230,13 @@ public final class HarnessLeaseCoordinator {
             @Override
             public ExecutionRecord apply(HarnessState state) {
                 ExecutionRecord execution = HarnessSupport.requireExecution(state, executionKey);
+                if (ExecutionExclusionMatcher.isExcluded(execution, null, worker, null)) {
+                    throw new HarnessConflictException(ERROR_SELF_REVIEW_FORBIDDEN,
+                            "claimant is excluded from claiming execution: " + executionKey);
+                }
                 TaskRecord task = execution.getTaskId() == null
                         ? null : state.getTasks().get(execution.getTaskId());
-                assertTaskClaimable(state, task, execution.getTaskId());
+                assertTaskClaimable(state, task, execution.getTaskId(), execution);
                 long currentTime = HarnessSupport.now();
                 LeaseRecord currentLease = execution.getLeaseId() == null
                         ? null : state.getLeases().get(execution.getLeaseId());
@@ -607,7 +621,7 @@ public final class HarnessLeaseCoordinator {
                         HarnessEntityRecord taskRow = execution.getTaskId() == null ? null
                                 : ctx.getEntity(HarnessEntityIndex.TYPE_TASK, execution.getTaskId());
                         TaskRecord task = taskRow == null ? null : taskRow.decode(TaskRecord.class);
-                        boolean canRequeue = requeueReady && !isTaskClaimBlockedIncremental(ctx, task);
+                        boolean canRequeue = requeueReady && !isTaskClaimBlockedIncremental(ctx, task, execution);
                         if (canRequeue) {
                             long expectedExecVer = execRow.getEntityVersion();
                             long nextExecVer = Math.max(Math.max(1L, execution.getVersion()) + 1L,
@@ -689,7 +703,7 @@ public final class HarnessLeaseCoordinator {
                     }
                     execIds.add(execution.getExecutionId());
                     TaskRecord task = execution.getTaskId() == null ? null : state.getTasks().get(execution.getTaskId());
-                    if (requeueReady && !isTaskClaimBlocked(state, task)) {
+                    if (requeueReady && !isTaskClaimBlocked(state, task, execution)) {
                         releaseSessionLease(state, execution, lease.getLeaseId(),
                                 lease.getFencingToken(), lease.getWorkerId(), effectiveNow);
                         cancelOpenWaitsForExecution(state, execution.getExecutionId(),
@@ -731,7 +745,9 @@ public final class HarnessLeaseCoordinator {
 
     private ExecutionRecord activateClaimedSlotIncremental(HarnessIncrementalStore inc,
                                                            final ClaimedLeaseSlot slot,
-                                                           final String worker) {
+                                                           final String worker,
+                                                           final String nodeId,
+                                                           final String explicitActorId) {
         return inc.inWriteTransaction(new HarnessIncrementalStore.WriteTransactionAction<ExecutionRecord>() {
             @Override
             public ExecutionRecord execute(HarnessIncrementalStore.WriteContext ctx) {
@@ -741,10 +757,14 @@ public final class HarnessLeaseCoordinator {
                 if (execution == null || !ExecutionStatus.READY.equals(execution.getStatus())) {
                     return null;
                 }
+                String effectiveNode = nodeId != null ? nodeId : slot.getNodeId();
+                if (ExecutionExclusionMatcher.isExcluded(execution, effectiveNode, worker, explicitActorId)) {
+                    throw new ExcludedClaimantSignal();
+                }
                 HarnessEntityRecord taskRow = execution.getTaskId() == null ? null
                         : ctx.getEntity(HarnessEntityIndex.TYPE_TASK, execution.getTaskId());
                 TaskRecord task = taskRow == null ? null : taskRow.decode(TaskRecord.class);
-                if (isTaskClaimBlockedIncremental(ctx, task)) {
+                if (isTaskClaimBlockedIncremental(ctx, task, execution)) {
                     return null;
                 }
                 long currentTime = slot.getAcquiredAtEpochMs() > 0L ? slot.getAcquiredAtEpochMs() : HarnessSupport.now();
@@ -822,10 +842,14 @@ public final class HarnessLeaseCoordinator {
                         if (execution == null) {
                             throw new HarnessValidationException("execution not found: " + executionKey);
                         }
+                        if (ExecutionExclusionMatcher.isExcluded(execution, null, worker, null)) {
+                            throw new HarnessConflictException(ERROR_SELF_REVIEW_FORBIDDEN,
+                                    "claimant is excluded from claiming execution: " + executionKey);
+                        }
                         HarnessEntityRecord taskRow = execution.getTaskId() == null ? null
                                 : ctx.getEntity(HarnessEntityIndex.TYPE_TASK, execution.getTaskId());
                         TaskRecord task = taskRow == null ? null : taskRow.decode(TaskRecord.class);
-                        assertTaskClaimableIncremental(ctx, task, execution.getTaskId());
+                        assertTaskClaimableIncremental(ctx, task, execution.getTaskId(), execution);
 
                         long currentTime = HarnessSupport.now();
                         LeaseRecord currentLease = execution.getLeaseId() == null
@@ -1037,7 +1061,7 @@ public final class HarnessLeaseCoordinator {
                 updatedExec.setEntityVersion(nextExecVer);
                 ctx.updateEntityOptimistic(updatedExec, expectedExecVer);
 
-                if (!cancelled && !isTaskClaimBlockedIncremental(ctx, task)) {
+                if (!cancelled && !isTaskClaimBlockedIncremental(ctx, task, execution)) {
                     ctx.enqueueReadyLease(executionKey, execution.getTaskId(), execution.getScopeKey(),
                             execution.getTargetNodeId(), execution.getPriority(), execution.getRequiredTags());
                 }
@@ -1121,7 +1145,7 @@ public final class HarnessLeaseCoordinator {
                     updatedTask.setEntityVersion(nextTaskVer);
                     ctx.updateEntityOptimistic(updatedTask, expectedTaskVer);
                 }
-                if (ExecutionStatus.READY.equals(resolution) && !isTaskClaimBlockedIncremental(ctx, task)) {
+                if (ExecutionStatus.READY.equals(resolution) && !isTaskClaimBlockedIncremental(ctx, task, execution)) {
                     ctx.enqueueReadyLease(executionKey, execution.getTaskId(), execution.getScopeKey(),
                             execution.getTargetNodeId(), execution.getPriority(), execution.getRequiredTags());
                 }
@@ -1277,14 +1301,19 @@ public final class HarnessLeaseCoordinator {
 
     private void assertTaskClaimableIncremental(HarnessIncrementalStore.ReadContext ctx,
                                                 TaskRecord task,
-                                                String taskId) {
+                                                String taskId,
+                                                ExecutionRecord execution) {
         if (task == null) {
             return;
         }
-        if (TaskStatus.CANCELLED.equals(task.getStatus())
+        boolean isReview = execution != null && execution.reviewExecution();
+        boolean statusBlocked = isReview
+                ? !TaskStatus.IN_REVIEW.equals(task.getStatus())
+                : (TaskStatus.CANCELLED.equals(task.getStatus())
                 || TaskStatus.DONE.equals(task.getStatus())
                 || TaskStatus.BLOCKED.equals(task.getStatus())
-                || TaskStatus.IN_REVIEW.equals(task.getStatus())) {
+                || TaskStatus.IN_REVIEW.equals(task.getStatus()));
+        if (statusBlocked) {
             String code = task.getBudgetUsage() != null && task.getBudgetUsage().isCircuitBroken()
                     ? ERROR_BUDGET_EXCEEDED : null;
             throw new HarnessConflictException(code, "cannot claim execution for task in status "
@@ -1300,14 +1329,21 @@ public final class HarnessLeaseCoordinator {
         }
     }
 
-    private void assertTaskClaimable(HarnessState state, TaskRecord task, String taskId) {
+    private void assertTaskClaimable(HarnessState state,
+                                     TaskRecord task,
+                                     String taskId,
+                                     ExecutionRecord execution) {
         if (task == null) {
             return;
         }
-        if (TaskStatus.CANCELLED.equals(task.getStatus())
+        boolean isReview = execution != null && execution.reviewExecution();
+        boolean statusBlocked = isReview
+                ? !TaskStatus.IN_REVIEW.equals(task.getStatus())
+                : (TaskStatus.CANCELLED.equals(task.getStatus())
                 || TaskStatus.DONE.equals(task.getStatus())
                 || TaskStatus.BLOCKED.equals(task.getStatus())
-                || TaskStatus.IN_REVIEW.equals(task.getStatus())) {
+                || TaskStatus.IN_REVIEW.equals(task.getStatus()));
+        if (statusBlocked) {
             String code = task.getBudgetUsage() != null && task.getBudgetUsage().isCircuitBroken()
                     ? ERROR_BUDGET_EXCEEDED : null;
             throw new HarnessConflictException(code, "cannot claim execution for task in status "
@@ -1323,11 +1359,18 @@ public final class HarnessLeaseCoordinator {
         }
     }
 
-    private boolean isTaskClaimBlockedIncremental(HarnessIncrementalStore.ReadContext ctx, TaskRecord task) {
+    private boolean isTaskClaimBlockedIncremental(HarnessIncrementalStore.ReadContext ctx,
+                                                  TaskRecord task,
+                                                  ExecutionRecord execution) {
         if (task == null) {
             return false;
         }
-        if (TaskStatus.CANCELLED.equals(task.getStatus())
+        boolean isReview = execution != null && execution.reviewExecution();
+        if (isReview) {
+            if (!TaskStatus.IN_REVIEW.equals(task.getStatus())) {
+                return true;
+            }
+        } else if (TaskStatus.CANCELLED.equals(task.getStatus())
                 || TaskStatus.DONE.equals(task.getStatus())
                 || TaskStatus.BLOCKED.equals(task.getStatus())
                 || TaskStatus.IN_REVIEW.equals(task.getStatus())) {
@@ -1345,11 +1388,18 @@ public final class HarnessLeaseCoordinator {
         return false;
     }
 
-    private boolean isTaskClaimBlocked(HarnessState state, TaskRecord task) {
+    private boolean isTaskClaimBlocked(HarnessState state,
+                                       TaskRecord task,
+                                       ExecutionRecord execution) {
         if (task == null) {
             return false;
         }
-        if (TaskStatus.CANCELLED.equals(task.getStatus())
+        boolean isReview = execution != null && execution.reviewExecution();
+        if (isReview) {
+            if (!TaskStatus.IN_REVIEW.equals(task.getStatus())) {
+                return true;
+            }
+        } else if (TaskStatus.CANCELLED.equals(task.getStatus())
                 || TaskStatus.DONE.equals(task.getStatus())
                 || TaskStatus.BLOCKED.equals(task.getStatus())
                 || TaskStatus.IN_REVIEW.equals(task.getStatus())) {
@@ -1365,6 +1415,10 @@ public final class HarnessLeaseCoordinator {
             }
         }
         return false;
+    }
+
+    private static final class ExcludedClaimantSignal extends RuntimeException {
+        private static final long serialVersionUID = 1L;
     }
 
     private void acquireSessionLeaseIncremental(HarnessIncrementalStore.WriteContext ctx,

@@ -28,6 +28,8 @@ import okhttp3.ResponseBody;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collection;
@@ -60,6 +62,9 @@ public class ElasticsearchVectorStore implements VectorStore {
     private static final MediaType JSON_MEDIA_TYPE = MediaType.get(Constants.APPLICATION_JSON);
     private static final MediaType NDJSON_MEDIA_TYPE = MediaType.get("application/x-ndjson");
     private static final int NUM_CANDIDATES = 100;
+    private static final int MAX_SCOPED_ID_BYTES = 400;
+    private static final String RECORD_ID_FIELD = "recordId";
+    private static final String ID_DELIMITER = "::";
     private static final TypeReference<LinkedHashMap<String, Object>> MAP_TYPE =
             new TypeReference<LinkedHashMap<String, Object>>() {
             };
@@ -102,19 +107,21 @@ public class ElasticsearchVectorStore implements VectorStore {
                 index++;
                 continue;
             }
+            String rawId = resolveId(record.getId(), index);
             ObjectNode action = JsonCodec.createObjectNode();
             ObjectNode meta = JsonCodec.createObjectNode();
-            meta.put("_id", resolveId(record.getId(), index));
+            meta.put("_id", scopedId(dataset, rawId));
             action.set("index", meta);
             ndjson.append(JsonCodec.toJson(action)).append('\n');
-            ndjson.append(JsonCodec.toJson(document(dataset, record))).append('\n');
+            ndjson.append(JsonCodec.toJson(document(dataset, rawId, record))).append('\n');
             count++;
             index++;
         }
         if (count == 0) {
             return 0;
         }
-        execute(url("/_bulk?refresh=true"), ndjson.toString(), NDJSON_MEDIA_TYPE);
+        String bulkResponse = execute(url("/_bulk?refresh=true"), ndjson.toString(), NDJSON_MEDIA_TYPE);
+        verifyBulkResponse(bulkResponse);
         return count;
     }
 
@@ -147,6 +154,7 @@ public class ElasticsearchVectorStore implements VectorStore {
         body.put("size", fetchTopK);
         body.set("knn", knn);
         ArrayNode source = JsonCodec.createArrayNode();
+        source.add(RECORD_ID_FIELD);
         source.add("content");
         source.add("metadata");
         if (Boolean.TRUE.equals(request.getIncludeVector())) {
@@ -176,10 +184,14 @@ public class ElasticsearchVectorStore implements VectorStore {
                 continue;
             }
             JsonNode idNode = hit.get("_id");
+            JsonNode recordIdNode = src == null ? null : src.get(RECORD_ID_FIELD);
             JsonNode scoreNode = hit.get("_score");
             JsonNode contentNode = src == null ? null : src.get("content");
+            String resolvedId = resolveReturnedId(dataset,
+                    recordIdNode == null || recordIdNode.isNull() ? null : recordIdNode.asText(),
+                    idNode == null || idNode.isNull() ? null : idNode.asText());
             results.add(VectorSearchResult.builder()
-                    .id(idNode == null || idNode.isNull() ? null : idNode.asText())
+                    .id(resolvedId)
                     .score(scoreNode == null || scoreNode.isNull() ? null : Float.valueOf(scoreNode.floatValue()))
                     .content(contentNode == null || contentNode.isNull() ? null : contentNode.asText())
                     .metadata(Boolean.FALSE.equals(request.getIncludeMetadata())
@@ -213,7 +225,7 @@ public class ElasticsearchVectorStore implements VectorStore {
         ArrayNode filter = filters(dataset, pushdownFilter);
         if (hasIds) {
             ObjectNode ids = JsonCodec.createObjectNode();
-            ids.set("_id", JsonCodec.valueToTree(request.getIds()));
+            ids.set("_id", JsonCodec.valueToTree(scopedIds(dataset, request.getIds())));
             ObjectNode terms = JsonCodec.createObjectNode();
             terms.set("terms", ids);
             filter.add(terms);
@@ -244,7 +256,7 @@ public class ElasticsearchVectorStore implements VectorStore {
         ArrayNode filter = filters(dataset, request.getFilter());
         if (hasIds) {
             ObjectNode ids = JsonCodec.createObjectNode();
-            ids.set("_id", JsonCodec.valueToTree(request.getIds()));
+            ids.set("_id", JsonCodec.valueToTree(scopedIds(dataset, request.getIds())));
             ObjectNode terms = JsonCodec.createObjectNode();
             terms.set("terms", ids);
             filter.add(terms);
@@ -278,6 +290,11 @@ public class ElasticsearchVectorStore implements VectorStore {
                 .build();
     }
 
+    @Override
+    public Integer vectorDimension(String dataset) {
+        return config.getVectorDim() > 0 ? Integer.valueOf(config.getVectorDim()) : null;
+    }
+
     private void ensureIndex() throws Exception {
         if (indexEnsured) {
             return;
@@ -307,6 +324,9 @@ public class ElasticsearchVectorStore implements VectorStore {
         ObjectNode dataset = JsonCodec.createObjectNode();
         dataset.put("type", "keyword");
 
+        ObjectNode recordId = JsonCodec.createObjectNode();
+        recordId.put("type", "keyword");
+
         ObjectNode metadata = JsonCodec.createObjectNode();
         metadata.put("type", "flattened");
 
@@ -314,6 +334,7 @@ public class ElasticsearchVectorStore implements VectorStore {
         properties.set("vector", vector);
         properties.set("content", content);
         properties.set("dataset", dataset);
+        properties.set(RECORD_ID_FIELD, recordId);
         properties.set("metadata", metadata);
 
         ObjectNode mappings = JsonCodec.createObjectNode();
@@ -333,8 +354,9 @@ public class ElasticsearchVectorStore implements VectorStore {
         indexEnsured = true;
     }
 
-    private ObjectNode document(String dataset, VectorRecord record) {
+    private ObjectNode document(String dataset, String rawId, VectorRecord record) {
         ObjectNode doc = JsonCodec.createObjectNode();
+        doc.put(RECORD_ID_FIELD, rawId);
         doc.set("vector", JsonCodec.valueToTree(record.getVector()));
         doc.put("dataset", dataset);
         doc.put("content", record.getContent());
@@ -342,6 +364,94 @@ public class ElasticsearchVectorStore implements VectorStore {
             doc.set("metadata", JsonCodec.valueToTree(record.getMetadata()));
         }
         return doc;
+    }
+
+    private void verifyBulkResponse(String responseText) throws IOException {
+        if (responseText == null || responseText.trim().isEmpty()) {
+            return;
+        }
+        JsonNode root;
+        try {
+            root = JsonCodec.readTree(responseText);
+        } catch (Exception ignored) {
+            return;
+        }
+        if (root == null || !root.path("errors").asBoolean(false)) {
+            return;
+        }
+        StringBuilder details = new StringBuilder();
+        JsonNode items = root.get("items");
+        int errorCount = 0;
+        if (items != null && items.isArray()) {
+            for (JsonNode item : items) {
+                if (item == null || !item.isObject()) {
+                    continue;
+                }
+                java.util.Iterator<Map.Entry<String, JsonNode>> fields = item.fields();
+                while (fields.hasNext()) {
+                    Map.Entry<String, JsonNode> entry = fields.next();
+                    JsonNode op = entry.getValue();
+                    if (op != null && op.has("error") && !op.get("error").isNull()) {
+                        errorCount++;
+                        if (details.length() == 0) {
+                            details.append("id=").append(op.path("_id").asText("?"))
+                                    .append(" status=").append(op.path("status").asText("?"))
+                                    .append(" error=").append(abbreviate(op.get("error").toString()));
+                        }
+                    }
+                }
+            }
+        }
+        throw new IOException("Elasticsearch bulk upsert failed (" + Math.max(1, errorCount) + " error(s)): "
+                + (details.length() > 0 ? details.toString() : abbreviate(responseText)));
+    }
+
+    static String scopedId(String dataset, String rawId) {
+        String candidate = dataset + ID_DELIMITER + rawId;
+        if (candidate.getBytes(StandardCharsets.UTF_8).length <= MAX_SCOPED_ID_BYTES) {
+            return candidate;
+        }
+        return "h_" + sha256Hex(dataset + "\0" + rawId);
+    }
+
+    private List<String> scopedIds(String dataset, List<String> ids) {
+        List<String> scoped = new ArrayList<String>(ids.size());
+        for (String id : ids) {
+            String trimmed = trimToNull(id);
+            if (trimmed != null) {
+                scoped.add(scopedId(dataset, trimmed));
+            }
+        }
+        return scoped;
+    }
+
+    private String resolveReturnedId(String dataset, String recordId, String esId) {
+        if (trimToNull(recordId) != null) {
+            return recordId.trim();
+        }
+        if (esId == null) {
+            return null;
+        }
+        String prefix = dataset + ID_DELIMITER;
+        return esId.startsWith(prefix) ? esId.substring(prefix.length()) : esId;
+    }
+
+    private static String sha256Hex(String value) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] hash = digest.digest(value.getBytes(StandardCharsets.UTF_8));
+            StringBuilder sb = new StringBuilder(hash.length * 2);
+            for (byte b : hash) {
+                String hex = Integer.toHexString(b & 0xff);
+                if (hex.length() == 1) {
+                    sb.append('0');
+                }
+                sb.append(hex);
+            }
+            return sb.toString();
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 algorithm not available", e);
+        }
     }
 
     private ArrayNode filters(String dataset, Map<String, Object> filter) {

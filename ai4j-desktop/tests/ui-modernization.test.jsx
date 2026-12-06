@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { renderToStaticMarkup } from "react-dom/server"
 import "../src/i18n"
+import { createGitWorktreeClient, normalizeWorkspaceGitState } from "../src/api/gitWorktreeClient"
 import { ConversationMinimap } from "../src/components/ai/ConversationMinimap"
 import { MarkdownRenderer } from "../src/components/ai/MarkdownRenderer"
 import { ThoughtChainGroup } from "../src/components/ai/ThoughtChainGroup"
@@ -268,5 +269,34 @@ describe("Desktop UI Modernization (Phases 1-4)", () => {
     )
     expect(landingHtml).toContain('data-testid="workspace-picker-trigger"')
     expect(landingHtml).toContain("不启用工作区")
+  })
+
+  test("gitWorktreeClient rejects HTML SPA fallback responses and normalizeWorkspaceGitState guarantees arrays", async () => {
+    expect(normalizeWorkspaceGitState({})).toEqual({
+      isGitRepo: false,
+      repoRoot: undefined,
+      mainRepoRoot: undefined,
+      currentBranch: undefined,
+      detached: undefined,
+      dirtyCount: undefined,
+      isSecondaryWorktree: undefined,
+      branches: [],
+      worktrees: [],
+    })
+    const prevFetch = globalThis.fetch
+    globalThis.fetch = async () =>
+      new Response("<!doctype html><html><body>SPA</body></html>", {
+        status: 200,
+        headers: { "content-type": "text/html; charset=utf-8" },
+      })
+    try {
+      const client = createGitWorktreeClient({
+        getTarget: () => ({ baseUrl: "http://127.0.0.1:9999", isLocal: true }),
+        getWorkspace: () => "/repo/demo",
+      })
+      await expect(client.getGitState()).rejects.toThrow(/non-JSON/i)
+    } finally {
+      globalThis.fetch = prevFetch
+    }
   })
 })

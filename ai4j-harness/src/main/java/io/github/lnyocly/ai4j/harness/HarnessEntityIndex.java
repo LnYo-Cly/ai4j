@@ -3,29 +3,30 @@ package io.github.lnyocly.ai4j.harness;
 import io.github.lnyocly.ai4j.agent.session.AgentSessionSnapshot;
 import io.github.lnyocly.ai4j.harness.decisions.DecisionsProviderRecord;
 import io.github.lnyocly.ai4j.harness.decisions.DecisionsSettingsRecord;
+import io.github.lnyocly.ai4j.harness.dispatch.SquadPackageRecord;
 import io.github.lnyocly.ai4j.harness.fleet.OrphanHandoffExport;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
 
 /**
- * Package-private mapping helpers between typed Harness domain records and
+ * Mapping helpers between typed Harness domain records and
  * indexed {@link HarnessEntityRecord} rows in {@code ai4j_harness_entities}.
  */
-final class HarnessEntityIndex {
+public final class HarnessEntityIndex {
 
-    static final String TYPE_TASK = "TASK";
-    static final String TYPE_EXECUTION = "EXECUTION";
+    public static final String TYPE_TASK = "TASK";
+    public static final String TYPE_EXECUTION = "EXECUTION";
     static final String TYPE_FACT = "FACT";
     static final String TYPE_DECISION = "DECISION";
     static final String TYPE_EVIDENCE = "EVIDENCE";
     static final String TYPE_CHECKPOINT = "CHECKPOINT";
-    static final String TYPE_WAIT = "WAIT";
+    public static final String TYPE_WAIT = "WAIT";
     static final String TYPE_WAKEUP = "WAKEUP";
-    static final String TYPE_SESSION_LEASE = "SESSION_LEASE";
+    public static final String TYPE_SESSION_LEASE = "SESSION_LEASE";
     static final String TYPE_GATE = "GATE";
     static final String TYPE_ACCEPTANCE = "ACCEPTANCE";
-    static final String TYPE_SUBMISSION = "SUBMISSION";
+    public static final String TYPE_SUBMISSION = "SUBMISSION";
     static final String TYPE_REVIEW = "REVIEW";
     static final String TYPE_EXECUTION_REVIEW = "EXECUTION_REVIEW";
     static final String TYPE_CONSENT = "CONSENT";
@@ -34,11 +35,12 @@ final class HarnessEntityIndex {
     static final String TYPE_GATE_RUN = "GATE_RUN";
     static final String TYPE_STEER = "STEER";
     static final String TYPE_HANDOFF = "HANDOFF";
-    static final String TYPE_AGENT_BLUEPRINT = "AGENT_BLUEPRINT";
+    public static final String TYPE_AGENT_BLUEPRINT = "AGENT_BLUEPRINT";
+    public static final String TYPE_SQUAD_PACKAGE = "SQUAD_PACKAGE";
     static final String TYPE_SQUAD_RUN = "SQUAD_RUN";
     static final String TYPE_TYPED_ARTIFACT = "TYPED_ARTIFACT";
     static final String TYPE_TODO = "TODO";
-    static final String TYPE_WORK = "WORK";
+    public static final String TYPE_WORK = "WORK";
     static final String TYPE_SCHEDULE = "SCHEDULE";
     static final String TYPE_SCHEDULE_RUN = "SCHEDULE_RUN";
     static final String TYPE_ORPHAN_EXPORT = "ORPHAN_EXPORT";
@@ -62,13 +64,13 @@ final class HarnessEntityIndex {
                 || TYPE_FLEET_NODE.equals(entityType);
     }
 
-    static HarnessEntityRecord fromTask(String tenantId, String harnessId, TaskRecord r) {
+    public static HarnessEntityRecord fromTask(String tenantId, String harnessId, TaskRecord r) {
         return record(tenantId, harnessId, TYPE_TASK, r.getTaskId(), Math.max(1L, r.getVersion()),
                 r.getScopeKey(), r.getTaskId(), r.getLastExecutionId(), r.getWorkId(),
                 enumName(r.getStatus()), r.getUpdatedAtEpochMs(), r);
     }
 
-    static HarnessEntityRecord fromExecution(String tenantId, String harnessId, ExecutionRecord r) {
+    public static HarnessEntityRecord fromExecution(String tenantId, String harnessId, ExecutionRecord r) {
         return record(tenantId, harnessId, TYPE_EXECUTION, r.getExecutionId(), Math.max(1L, r.getVersion()),
                 r.getScopeKey(), r.getTaskId(), r.getExecutionId(), r.getParentExecutionId(),
                 enumName(r.getStatus()), r.getUpdatedAtEpochMs(), r);
@@ -100,7 +102,7 @@ final class HarnessEntityIndex {
                 "RECORDED", r.getCreatedAtEpochMs(), r);
     }
 
-    static HarnessEntityRecord fromWait(String tenantId, String harnessId, WaitRecord r) {
+    public static HarnessEntityRecord fromWait(String tenantId, String harnessId, WaitRecord r) {
         return record(tenantId, harnessId, TYPE_WAIT, r.getWaitId(), 1L,
                 null, r.getTaskId(), r.getExecutionId(), r.getExternalKey(),
                 enumName(r.getStatus()), Math.max(r.getCreatedAtEpochMs(), r.getResolvedAtEpochMs()), r);
@@ -112,7 +114,7 @@ final class HarnessEntityIndex {
                 "DELIVERED", r.getDeliveredAtEpochMs(), r);
     }
 
-    static HarnessEntityRecord fromSessionLease(String tenantId, String harnessId, SessionLeaseRecord r) {
+    public static HarnessEntityRecord fromSessionLease(String tenantId, String harnessId, SessionLeaseRecord r) {
         return record(tenantId, harnessId, TYPE_SESSION_LEASE, r.getSessionId(), 1L,
                 null, null, r.getExecutionId(), r.getLeaseId(),
                 r.getReleasedAtEpochMs() > 0L ? "RELEASED" : "ACTIVE",
@@ -187,8 +189,14 @@ final class HarnessEntityIndex {
                 Math.max(r.getExportedAtEpochMs(), Math.max(r.getClaimedAtEpochMs(), r.getRevokedAtEpochMs())), r);
     }
 
-    static HarnessEntityRecord fromAgentBlueprint(String tenantId, String harnessId, AgentBlueprintRecord r) {
+    public static HarnessEntityRecord fromAgentBlueprint(String tenantId, String harnessId, AgentBlueprintRecord r) {
         return record(tenantId, harnessId, TYPE_AGENT_BLUEPRINT, r.getBlueprintId(), Math.max(1L, r.getVersion()),
+                r.getScopeKey(), null, null, r.getName(),
+                r.isActive() ? "ACTIVE" : "INACTIVE", r.getCreatedAtEpochMs(), r);
+    }
+
+    public static HarnessEntityRecord fromSquadPackage(String tenantId, String harnessId, SquadPackageRecord r) {
+        return record(tenantId, harnessId, TYPE_SQUAD_PACKAGE, r.getSquadPackageId(), Math.max(1L, r.getVersion()),
                 r.getScopeKey(), null, null, r.getName(),
                 r.isActive() ? "ACTIVE" : "INACTIVE", r.getCreatedAtEpochMs(), r);
     }
@@ -413,6 +421,9 @@ final class HarnessEntityIndex {
         for (AgentBlueprintRecord r : state.getAgentBlueprints().values()) {
             if (r != null && r.getBlueprintId() != null) put(result, fromAgentBlueprint(tenantId, harnessId, r));
         }
+        for (SquadPackageRecord r : state.getSquadPackages().values()) {
+            if (r != null && r.getSquadPackageId() != null) put(result, fromSquadPackage(tenantId, harnessId, r));
+        }
         for (SquadRunRecord r : state.getSquadRuns().values()) {
             if (r != null && r.getSquadRunId() != null) put(result, fromSquadRun(tenantId, harnessId, r));
         }
@@ -517,7 +528,8 @@ final class HarnessEntityIndex {
         if (TYPE_ESCALATION.equals(entityType)) return HarnessSupport.trimToNull(asString(map.get("waitId")));
         if (TYPE_READ_SET.equals(entityType)) return HarnessSupport.trimToNull(asString(map.get("entityId")));
         if (TYPE_HANDOFF.equals(entityType)) return HarnessSupport.trimToNull(asString(map.get("targetNodeId")));
-        if (TYPE_AGENT_BLUEPRINT.equals(entityType) || TYPE_SCHEDULE.equals(entityType)) {
+        if (TYPE_AGENT_BLUEPRINT.equals(entityType) || TYPE_SQUAD_PACKAGE.equals(entityType)
+                || TYPE_SCHEDULE.equals(entityType)) {
             return HarnessSupport.trimToNull(asString(map.get("name")));
         }
         if (TYPE_SQUAD_RUN.equals(entityType)) return HarnessSupport.trimToNull(asString(map.get("leaderId")));

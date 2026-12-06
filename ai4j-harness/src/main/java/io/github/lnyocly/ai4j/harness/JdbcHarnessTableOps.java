@@ -1509,6 +1509,21 @@ final class JdbcHarnessTableOps {
                                                 List<String> workerTags,
                                                 long leaseDurationMillis,
                                                 long nowEpochMs) throws SQLException {
+        return claimNextReadyLease(connection, dialect, tenantId, harnessId, workerId, nodeId, null,
+                scopeKey, workerTags, leaseDurationMillis, nowEpochMs);
+    }
+
+    static ClaimedLeaseSlot claimNextReadyLease(Connection connection,
+                                                HarnessSqlDialect dialect,
+                                                String tenantId,
+                                                String harnessId,
+                                                String workerId,
+                                                String nodeId,
+                                                String explicitActorId,
+                                                String scopeKey,
+                                                List<String> workerTags,
+                                                long leaseDurationMillis,
+                                                long nowEpochMs) throws SQLException {
         String normalizedScope = HarnessSupport.normalizeScope(scopeKey);
         String normalizedNode = HarnessSupport.trimToNull(nodeId);
         List<String> normalizedWorkerTags = normalizeTags(workerTags);
@@ -1516,12 +1531,19 @@ final class JdbcHarnessTableOps {
 
         if (dialect == HarnessSqlDialect.POSTGRESQL) {
             String workerTagsJson = HarnessJson.toJson(normalizedWorkerTags);
+            String excludedNodeTermsJson = HarnessJson.toJson(
+                    ExecutionExclusionMatcher.buildSqlExcludedNodeTerms(normalizedNode, workerId));
+            String excludedActorTermsJson = HarnessJson.toJson(
+                    ExecutionExclusionMatcher.buildSqlExcludedActorTerms(workerId, explicitActorId));
             try (PreparedStatement st = dialect.prepareClaimNextLeasePg(
                     connection, normalizedScope != null, normalizedNode != null)) {
                 int idx = 1;
                 st.setString(idx++, tenantId);
                 st.setString(idx++, harnessId);
                 st.setString(idx++, workerTagsJson);
+                st.setString(idx++, excludedNodeTermsJson);
+                st.setString(idx++, excludedActorTermsJson);
+                st.setString(idx++, excludedActorTermsJson);
                 if (normalizedScope != null) {
                     st.setString(idx++, normalizedScope);
                 }
@@ -1539,7 +1561,7 @@ final class JdbcHarnessTableOps {
             }
         }
 
-        // H2 fallback: read READY candidates in priority order, match node & tags in Java,
+        // H2 fallback: read READY candidates in priority order, match node, tags & review exclusions in Java,
         // and acquire an atomic row-level lock via conditional UPDATE ... WHERE status = 'READY'.
         List<ClaimedLeaseSlot> candidates = new ArrayList<ClaimedLeaseSlot>();
         try (PreparedStatement st = dialect.prepareListReadyLeasesH2(connection, normalizedScope != null)) {
@@ -1560,6 +1582,12 @@ final class JdbcHarnessTableOps {
                 continue;
             }
             if (!matchesRequiredTags(candidate.getRequiredTags(), workerTagSet)) {
+                continue;
+            }
+            HarnessEntityRecord execRow = getEntity(connection, tenantId, harnessId,
+                    HarnessEntityIndex.TYPE_EXECUTION, candidate.getExecutionId(), false);
+            ExecutionRecord execution = execRow == null ? null : execRow.decode(ExecutionRecord.class);
+            if (ExecutionExclusionMatcher.isExcluded(execution, normalizedNode, workerId, explicitActorId)) {
                 continue;
             }
             ClaimedLeaseSlot claimed = commitClaimedSlot(connection, dialect, tenantId, harnessId,

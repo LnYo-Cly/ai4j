@@ -142,6 +142,10 @@ public class DoubaoRerankService implements IRerankService {
                 return Float.compare(r, l);
             }
         });
+        if (request != null && request.getTopN() != null && request.getTopN().intValue() > 0
+                && results.size() > request.getTopN().intValue()) {
+            results = new ArrayList<RerankResult>(results.subList(0, request.getTopN().intValue()));
+        }
 
         return RerankResponse.builder()
                 .id(text(root, "request_id"))

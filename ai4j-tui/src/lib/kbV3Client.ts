@@ -1,3 +1,9 @@
+import {
+  buildWorkspaceHeaders,
+  extractHttpError,
+  loopbackFetch,
+  parseJsonResponse,
+} from "../client/httpClientUtils.js"
 import type {
   KnowledgeApiClient,
   KnowledgeDatasetView,
@@ -30,24 +36,6 @@ export interface HttpKnowledgeV3ClientOptions {
   fetchImpl?: typeof fetch
 }
 
-function loopbackFetch(
-  fetchImpl: typeof fetch,
-  url: string,
-  init: RequestInit = {},
-): Promise<Response> {
-  return fetchImpl(url, {
-    ...init,
-    proxy: undefined,
-  } as RequestInit)
-}
-
-function isIso88591(value: string): boolean {
-  for (let i = 0; i < value.length; i++) {
-    if (value.charCodeAt(i) > 0xff) return false
-  }
-  return true
-}
-
 export async function consumeWikiCompileSseStream(
   res: Response,
   onProgress?: (ev: WikiCompileProgressEvent) => void,
@@ -55,11 +43,7 @@ export async function consumeWikiCompileSseStream(
 ): Promise<WikiCompileResult> {
   const ct = (res.headers.get("content-type") ?? "").toLowerCase()
   if (!ct.includes("text/event-stream") || !res.body) {
-    const text = await res.text()
-    const parsed = text ? (JSON.parse(text) as Record<string, unknown>) : {}
-    if (!res.ok) {
-      throw new Error(typeof parsed.error === "string" ? parsed.error : `HTTP ${res.status}`)
-    }
+    const parsed = await parseJsonResponse<Record<string, unknown>>(res)
     const result = (parsed.result as WikiCompileResult | undefined) ?? (parsed as unknown as WikiCompileResult)
     if (result.cancelled) {
       throw new WikiCompileCancelledError("Wiki compile cancelled by user", result)
@@ -164,18 +148,7 @@ export class HttpKnowledgeV3Client implements KnowledgeV3ApiClient {
     conn: KnowledgeHttpConnection,
     extra: Record<string, string> = {},
   ): Record<string, string> {
-    const headers: Record<string, string> = {
-      "X-AI4J-Workspace-Utf8": encodeURIComponent(conn.workspace),
-      ...extra,
-    }
-    if (isIso88591(conn.workspace)) {
-      headers["X-AI4J-Workspace"] = conn.workspace
-    }
-    if (conn.token) {
-      headers["Authorization"] = `Bearer ${conn.token}`
-      headers["X-AI4J-Token"] = conn.token
-    }
-    return headers
+    return buildWorkspaceHeaders(conn.workspace, conn.token, extra)
   }
 
   private async requestJson<T>(
@@ -195,15 +168,7 @@ export class HttpKnowledgeV3Client implements KnowledgeV3ApiClient {
       headers: this.buildHeaders(conn, extra),
       body: bodyStr,
     })
-    const text = await res.text()
-    const parsed = text ? (JSON.parse(text) as Record<string, unknown>) : {}
-    if (!res.ok) {
-      const msg = typeof parsed.error === "string" ? parsed.error : `HTTP ${res.status}`
-      const err = new Error(msg) as Error & { status?: number }
-      err.status = res.status
-      throw err
-    }
-    return parsed as unknown as T
+    return parseJsonResponse<T>(res)
   }
 
   getWikiIndex(datasetId: string): Promise<WikiIndexResponse> {
@@ -261,15 +226,7 @@ export class HttpKnowledgeV3Client implements KnowledgeV3ApiClient {
       throw err
     }
     if (!res.ok) {
-      const text = await res.text()
-      let msg = `HTTP ${res.status}`
-      try {
-        const parsed = JSON.parse(text) as { error?: string }
-        if (parsed.error) msg = parsed.error
-      } catch {
-        // ignore parse failure
-      }
-      throw new Error(msg)
+      throw await extractHttpError(res)
     }
     return consumeWikiCompileSseStream(res, opts.onProgress, opts.signal)
   }

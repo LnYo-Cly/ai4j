@@ -519,6 +519,7 @@ public final class JdbcHarnessStore implements HarnessIncrementalStore {
         }
         final String worker = HarnessSupport.requireText(request.getWorkerId(), "worker id");
         final String nodeId = HarnessSupport.trimToNull(request.getNodeId());
+        final String actorId = HarnessSupport.trimToNull(request.getActorId());
         final String scopeKey = HarnessSupport.normalizeScope(request.getScopeKey());
         final List<String> workerTags = HarnessSupport.copyList(request.getWorkerTags());
         final long duration = request.getLeaseDurationMillis() <= 0L ? 60_000L : request.getLeaseDurationMillis();
@@ -533,7 +534,7 @@ public final class JdbcHarnessStore implements HarnessIncrementalStore {
                             public ClaimedLeaseSlot run(Connection connection, String effectiveTenantId) throws SQLException {
                                 return JdbcHarnessTableOps.claimNextReadyLease(
                                         connection, dialect, effectiveTenantId, harnessId,
-                                        worker, nodeId, scopeKey, workerTags, duration, HarnessSupport.now());
+                                        worker, nodeId, actorId, scopeKey, workerTags, duration, HarnessSupport.now());
                             }
                         });
             } catch (HarnessStoreException error) {

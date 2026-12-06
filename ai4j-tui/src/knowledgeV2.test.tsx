@@ -213,7 +213,7 @@ describe("V2 Slice 4: OpenTUI Knowledge V2 Commands (/kb tune|distill|mcp) & Key
       },
     }
     const datasets = await kbClient.listDatasets()
-    const baseV2 = createDemoKnowledgeV2Client({ getDatasets: () => datasets, stepDelayMs: 5 })
+    const baseV2 = createDemoKnowledgeV2Client({ getDatasets: () => datasets, stepDelayMs: 0 })
     const appliedVariants: string[] = []
     const cancelledRuns: string[] = []
     const v2Client: KnowledgeV2ApiClient = {
@@ -231,10 +231,14 @@ describe("V2 Slice 4: OpenTUI Knowledge V2 Commands (/kb tune|distill|mcp) & Key
     const setup = await testRender(() => <App client={client} knowledgeV2Client={v2Client} />, { width: 128, height: 36 })
     await Bun.sleep(60)
 
-    // 1. FAST_RETRIEVAL -> renders estimate + ranked variants + attribution -> `a` hot-applies with zero reindex
+    // 1. FAST_RETRIEVAL -> pauses in estimate confirmation (`ready`), then `y` runs -> `a` hot-applies with zero reindex
     setup.mockInput.typeText("/kb tune project-docs")
     await Bun.sleep(25)
     setup.mockInput.pressEnter()
+    await Bun.sleep(70)
+    await setup.renderOnce()
+    expect(setup.captureCharFrame()).toContain("Ready to Run FAST_RETRIEVAL Evaluation")
+    setup.mockInput.pressKey("y")
     await Bun.sleep(120)
     await setup.renderOnce()
     const fastFrame = setup.captureCharFrame()
@@ -258,8 +262,8 @@ describe("V2 Slice 4: OpenTUI Knowledge V2 Commands (/kb tune|distill|mcp) & Key
     // Confirm 'z' never leaked into Composer draft
     expect(setup.captureCharFrame()).not.toContain("z\n")
 
-    // 2. DEEP_PIPELINE -> `a` opens Shadow Reindex Confirmation -> `y` applies & runs shadow reindex
-    setup.mockInput.typeText("/kb tune project-docs --deep")
+    // 2. DEEP_PIPELINE (--yes skips ready confirmation) -> `a` opens Shadow Reindex Confirmation -> `y` applies & runs shadow reindex
+    setup.mockInput.typeText("/kb tune project-docs --deep --yes")
     await Bun.sleep(25)
     setup.mockInput.pressEnter()
     await Bun.sleep(120)
@@ -305,7 +309,7 @@ describe("V2 Slice 4: OpenTUI Knowledge V2 Commands (/kb tune|distill|mcp) & Key
     }
     const cancelSetup = await testRender(() => <App client={client} knowledgeV2Client={slowV2} />, { width: 118, height: 34 })
     await Bun.sleep(60)
-    cancelSetup.mockInput.typeText("/kb tune project-docs")
+    cancelSetup.mockInput.typeText("/kb tune project-docs --yes")
     await Bun.sleep(20)
     cancelSetup.mockInput.pressEnter()
     await Bun.sleep(80)
@@ -522,7 +526,7 @@ describe("V2 Slice 4: OpenTUI Knowledge V2 Commands (/kb tune|distill|mcp) & Key
     const { client } = makeFakeAppHarness(kbClient)
     const setup = await testRender(() => <App client={client} knowledgeV2Client={v2Client} />, { width: 128, height: 36 })
     await Bun.sleep(50)
-    setup.mockInput.typeText("/kb tune project-docs --deep")
+    setup.mockInput.typeText("/kb tune project-docs --deep --yes")
     await Bun.sleep(20)
     setup.mockInput.pressEnter()
     await Bun.sleep(90)

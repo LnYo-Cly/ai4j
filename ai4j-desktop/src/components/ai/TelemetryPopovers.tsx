@@ -3,6 +3,7 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { SelectMenu } from "@/components/ui/select-menu"
 import { Switch } from "@/components/ui/switch"
 import { Tip } from "@/components/ui/tooltip"
+import { computeContextBreakdown, computeLiveModelDurationMs } from "@/lib/contextBreakdown"
 import { cn, formatTokens } from "@/lib/utils"
 import type {
   McpGatewaySnapshot,
@@ -162,12 +163,15 @@ export function TelemetryPopovers({
     1024,
     activeModelMeta?.contextWindow || contextLimit || stats.contextLimit || 128000,
   )
-  const effectiveContextTokens = Math.max(0, contextTokens || stats.contextTokens || 0)
-  const contextPct = Math.min(100, Math.round((effectiveContextTokens / effectiveLimit) * 100))
-
-  const liveModelMs = Math.max(stats.modelDurationMs ?? 0, busy ? busyElapsedSec * 1000 : 0)
   const toolMs = stats.toolDurationMs ?? 0
   const approvalWaitMs = stats.approvalWaitMs ?? 0
+  const liveModelMs = computeLiveModelDurationMs({
+    modelDurationMs: stats.modelDurationMs,
+    toolDurationMs: toolMs,
+    approvalWaitMs,
+    busy,
+    busyElapsedSec,
+  })
   const prepMs = stats.lastPrepMs ?? stats.avgPrepMs ?? 0
   const ttftMs = stats.avgTtftMs ?? 0
   const tps = stats.tokensPerSec ?? 0
@@ -202,114 +206,29 @@ export function TelemetryPopovers({
     return [...AUTO_COMPACT_PRESETS, thresholdPercent].sort((a, b) => a - b)
   }, [thresholdPercent])
 
-  const breakdown = useMemo(() => {
-    const hasActivity = effectiveContextTokens > 0 || Boolean(bd)
-    const connectedServers = (mcpGateway?.servers ?? []).filter((s) => s.enabled || s.connected)
-    const isGatewayMode = (mcpGateway?.toolMode || "gateway") === "gateway"
-    const fallbackMcpServers = connectedServers.map((s) => {
-      const count = s.toolCount || 0
-      return {
-        name: s.name,
-        toolCount: count,
-        tokens: count * 360,
-        deferred: isGatewayMode,
-      }
-    })
-    const mcpServers = bd?.mcpServers ?? fallbackMcpServers
-    const mcpToolCount =
-      bd?.mcpToolCount ?? mcpServers.reduce((acc, item) => acc + (item.toolCount ?? 0), 0)
-
-    const estimatedActiveMcp = !hasActivity
-      ? 0
-      : isGatewayMode
-        ? mcpServers.length > 0
-          ? Math.min(effectiveContextTokens, 420)
-          : 0
-        : Math.min(
-            effectiveContextTokens,
-            mcpServers.reduce((acc, item) => acc + (item.tokens ?? (item.toolCount ?? 0) * 360), 0),
-          )
-    const estimatedDeferredMcp = isGatewayMode
-      ? mcpServers.reduce((acc, item) => acc + (item.tokens ?? (item.toolCount ?? 0) * 360), 0)
-      : 0
-
-    const systemPromptTokens =
-      bd?.systemPromptTokens ??
-      stats.systemPromptTokens ??
-      (hasActivity ? Math.min(effectiveContextTokens, 1800) : 0)
-
-    const mcpToolsTokens = bd?.mcpToolsTokens ?? estimatedActiveMcp
-    const mcpDeferredTokens = bd?.mcpDeferredTokens ?? estimatedDeferredMcp
-
-    const enabledSkillCount = (plugins ?? []).filter((p) => p.enabled).length
-    const skillsTokens =
-      bd?.skillsTokens ??
-      (hasActivity && enabledSkillCount > 0
-        ? Math.min(Math.max(0, effectiveContextTokens - systemPromptTokens), enabledSkillCount * 220)
-        : 0)
-
-    const fallbackMemoryFiles = hasActivity
-      ? [{ name: "AGENTS.md", tokens: Math.min(Math.max(0, effectiveContextTokens - systemPromptTokens), 950) }]
-      : []
-    const memoryFiles = bd?.memoryFiles ?? fallbackMemoryFiles
-    const memoryFilesTokens =
-      bd?.memoryFilesTokens ?? memoryFiles.reduce((acc, f) => acc + Math.max(0, f.tokens || 0), 0)
-
-    const rawToolDef =
-      stats.toolDefTokens ??
-      (hasActivity && effectiveContextTokens > systemPromptTokens
-        ? Math.min(effectiveContextTokens - systemPromptTokens, 4200)
-        : 0)
-    const systemToolsTokens =
-      bd?.systemToolsTokens ?? Math.max(0, rawToolDef - mcpToolsTokens)
-
-    const fixedSum =
-      systemPromptTokens + systemToolsTokens + mcpToolsTokens + skillsTokens + memoryFilesTokens
-    const messagesTokens =
-      bd?.messagesTokens ?? Math.max(0, effectiveContextTokens - fixedSum)
-
-    const usedTokens = Math.max(effectiveContextTokens, fixedSum + messagesTokens)
-    const autoCompactBufferTokens =
-      bd?.autoCompactBufferTokens ??
-      (compactEnabled ? Math.round(effectiveLimit * ((100 - thresholdPercent) / 100)) : 0)
-
-    const freeSpaceTokens =
-      bd?.freeSpaceTokens ?? Math.max(0, effectiveLimit - usedTokens - autoCompactBufferTokens)
-
-    const compactLimitTokens = Math.round(effectiveLimit * (thresholdPercent / 100))
-    const untilAutoCompactTokens =
-      bd?.untilAutoCompactTokens ??
-      (compactEnabled
-        ? Math.max(0, compactLimitTokens - usedTokens)
-        : Math.max(0, effectiveLimit - usedTokens))
-
-    return {
-      messagesTokens,
-      systemToolsTokens,
-      mcpToolsTokens,
-      mcpDeferredTokens,
-      mcpToolCount,
-      mcpServers,
-      skillsTokens,
-      systemPromptTokens,
-      memoryFilesTokens,
-      memoryFiles,
-      autoCompactBufferTokens,
-      freeSpaceTokens,
-      untilAutoCompactTokens,
-      usedTokens,
-    }
-  }, [
-    bd,
-    compactEnabled,
-    effectiveContextTokens,
-    effectiveLimit,
-    mcpGateway,
-    plugins,
-    stats.systemPromptTokens,
-    stats.toolDefTokens,
-    thresholdPercent,
-  ])
+  const breakdown = useMemo(
+    () =>
+      computeContextBreakdown({
+        stats,
+        rawContextTokens: contextTokens,
+        effectiveLimit,
+        compactEnabled,
+        thresholdPercent,
+        mcpGateway,
+        plugins,
+      }),
+    [
+      stats,
+      contextTokens,
+      effectiveLimit,
+      compactEnabled,
+      thresholdPercent,
+      mcpGateway,
+      plugins,
+    ],
+  )
+  const displayContextTokens = breakdown.usedTokens
+  const contextPct = Math.min(100, Math.round((displayContextTokens / effectiveLimit) * 100))
 
   const segments = useMemo(() => {
     const raw = [
@@ -536,7 +455,7 @@ export function TelemetryPopovers({
                   上下文窗口
                 </span>
                 <span className="font-mono text-[12px] font-medium text-zinc-700 dark:text-zinc-200">
-                  {formatKValue(effectiveContextTokens)} / {formatCompactLimitLower(effectiveLimit)} ({contextPct}%)
+                  {formatKValue(displayContextTokens)} / {formatCompactLimitLower(effectiveLimit)} ({contextPct}%)
                 </span>
               </div>
 

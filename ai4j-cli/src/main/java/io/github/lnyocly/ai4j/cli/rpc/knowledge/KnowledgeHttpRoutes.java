@@ -44,6 +44,18 @@ public final class KnowledgeHttpRoutes {
                                  KnowledgeBaseService knowledgeService,
                                  KnowledgeSessionBinder sessionBinder,
                                  HttpResponder responder) throws Exception {
+        return handle(method, path, query, headers, body, knowledgeService, sessionBinder, responder, true);
+    }
+
+    public static boolean handle(String method,
+                                 String path,
+                                 Map<String, String> query,
+                                 Map<String, String> headers,
+                                 ObjectNode body,
+                                 KnowledgeBaseService knowledgeService,
+                                 KnowledgeSessionBinder sessionBinder,
+                                 HttpResponder responder,
+                                 boolean loopbackClient) throws Exception {
         if (path == null || (!"/knowledge".equals(path) && !path.startsWith("/knowledge/"))) {
             return false;
         }
@@ -55,6 +67,26 @@ public final class KnowledgeHttpRoutes {
             Map<String, Object> out = new LinkedHashMap<String, Object>();
             out.put("presets", knowledgeService.listPresets());
             responder.writeJson(200, "OK", out);
+            return true;
+        }
+
+        if ("POST".equals(m) && "/knowledge/paths/inspect".equals(path)) {
+            if (!loopbackClient) {
+                responder.writeError(403, "Forbidden", "Path inspection is restricted to loopback requests");
+                return true;
+            }
+            JsonNode pathsNode = body == null ? null : body.get("paths");
+            if (pathsNode == null || !pathsNode.isArray()) {
+                responder.writeError(400, "Bad Request", "paths array is required");
+                return true;
+            }
+            List<String> rawPaths = new ArrayList<String>();
+            ArrayNode arr = (ArrayNode) pathsNode;
+            for (int i = 0; i < arr.size(); i++) {
+                JsonNode elem = arr.get(i);
+                rawPaths.add(elem == null || elem.isNull() ? "" : elem.asText(""));
+            }
+            responder.writeJson(200, "OK", KnowledgeLocalPathSupport.inspectPaths(rawPaths));
             return true;
         }
 
@@ -142,7 +174,8 @@ public final class KnowledgeHttpRoutes {
 
         // /knowledge/datasets/{id}...
         if (path.startsWith("/knowledge/datasets/")) {
-            return handleDatasetSubRoute(m, path.substring("/knowledge/datasets/".length()), q, h, body, knowledgeService, responder);
+            return handleDatasetSubRoute(m, path.substring("/knowledge/datasets/".length()),
+                    q, h, body, knowledgeService, responder, loopbackClient);
         }
 
         responder.writeError(404, "Not Found", "Unknown knowledge route: " + m + " " + path);
@@ -155,7 +188,8 @@ public final class KnowledgeHttpRoutes {
                                                  Map<String, String> headers,
                                                  ObjectNode body,
                                                  KnowledgeBaseService service,
-                                                 HttpResponder responder) throws Exception {
+                                                 HttpResponder responder,
+                                                 boolean loopbackClient) throws Exception {
         String[] parts = suffix.split("/");
         if (parts.length == 0 || isBlank(parts[0])) {
             responder.writeError(400, "Bad Request", "datasetId is required");
@@ -199,9 +233,29 @@ public final class KnowledgeHttpRoutes {
             String docId = body == null ? null : CliJson.getString(body, "documentId");
             String content = body == null ? null : CliJson.getString(body, "content");
             String contentBase64 = body == null ? null : CliJson.getString(body, "contentBase64");
+            String localFilePath = body == null ? null : CliJson.getString(body, "localFilePath");
             String mimeType = body == null ? null : CliJson.getString(body, "mimeType");
-            IngestionResult res = service.uploadDocument(datasetId, fileName, title, docId, content, contentBase64, mimeType);
-            responder.writeJson(200, "OK", res);
+            try {
+                if (!isBlank(localFilePath)) {
+                    if (!loopbackClient) {
+                        responder.writeError(403, "Forbidden", "localFilePath upload is restricted to loopback requests");
+                        return true;
+                    }
+                    if (content != null || !isBlank(contentBase64)) {
+                        responder.writeError(400, "Bad Request",
+                                "localFilePath is mutually exclusive with content and contentBase64");
+                        return true;
+                    }
+                    IngestionResult res = service.uploadLocalFileDocument(
+                            datasetId, localFilePath, fileName, title, docId, mimeType);
+                    responder.writeJson(200, "OK", res);
+                    return true;
+                }
+                IngestionResult res = service.uploadDocument(datasetId, fileName, title, docId, content, contentBase64, mimeType);
+                responder.writeJson(200, "OK", res);
+            } catch (KnowledgeLocalPathSupport.PayloadTooLargeException ex) {
+                responder.writeError(413, "Payload Too Large", ex.getMessage());
+            }
             return true;
         }
 

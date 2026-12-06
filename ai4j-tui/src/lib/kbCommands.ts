@@ -1,17 +1,17 @@
-import { existsSync, readFileSync, statSync } from "node:fs"
-import { basename, isAbsolute, resolve } from "node:path"
 import type {
   KnowledgeApiClient,
   KnowledgeDatasetView,
-  KnowledgeProgressEvent,
   KnowledgeSearchResponse,
   KnowledgeSessionMount,
 } from "../client/knowledgeClient.js"
 import {
-  KB_HELP_MESSAGE, formatInlineProgressBar, formatKbStatusDatasetEntry, formatPipelineChain,
+  KB_HELP_LINES, KB_HELP_MESSAGE, formatInlineProgressBar, formatKbStatusDatasetEntry, formatPipelineChain,
   formatRetrieverBadge, formatSearchHitHeader, formatTopBarKbBadge, isDatasetReadOnly,
   normalizeSessionKey, resolveDatasetByRef, type KbProgressState,
 } from "./kbFormat.js"
+import {
+  MAX_UPLOAD_FILE_BYTES, executeKbAdd, executeKbReindex, isBinaryDocument, progressFromEvent,
+} from "./kbIngestHelpers.js"
 import {
   executeKbV2Command, parseKbV2Subcommand,
   type KbV2CommandExtras, type KbV2CommandPayload, type ParsedKbV2Command,
@@ -22,8 +22,9 @@ import {
 } from "./kbV3Commands.js"
 
 export {
+  MAX_UPLOAD_FILE_BYTES,
   formatInlineProgressBar, formatPipelineChain, formatRetrieverBadge, formatSearchHitHeader,
-  formatTopBarKbBadge, isDatasetReadOnly, normalizeSessionKey, resolveDatasetByRef,
+  formatTopBarKbBadge, isBinaryDocument, isDatasetReadOnly, normalizeSessionKey, resolveDatasetByRef,
   type KbProgressState,
 }
 
@@ -33,6 +34,7 @@ export type ParsedKbCommand =
   | { kind: "off"; datasetRef?: string }
   | { kind: "add"; path: string; datasetRef?: string; preset?: string }
   | { kind: "sync"; datasetRef?: string }
+  | { kind: "reindex"; datasetRef?: string }
   | { kind: "search"; query: string; datasetRef?: string; topK?: number }
   | { kind: "status" }
   | { kind: "help" }
@@ -69,14 +71,26 @@ export function tokenizeCommandArgs(input: string): string[] {
   const tokens: string[] = []
   let current = ""
   let quote: '"' | "'" | null = null
+  let escapedQuotesInToken = 0
   for (let i = 0; i < input.length; i++) {
     const ch = input[i]
     if (quote) {
       if (ch === quote) {
         quote = null
+        escapedQuotesInToken = 0
       } else if (ch === "\\" && quote === '"' && i + 1 < input.length && input[i + 1] === '"') {
-        current += '"'
-        i++
+        const atTokenEnd = i + 2 >= input.length || /\s/.test(input[i + 2])
+        if (atTokenEnd && escapedQuotesInToken % 2 === 0) {
+          // Windows directory path with trailing backslash before closing quote (e.g. "C:\docs\")
+          current += "\\"
+          quote = null
+          escapedQuotesInToken = 0
+          i++
+        } else {
+          current += '"'
+          escapedQuotesInToken++
+          i++
+        }
       } else {
         current += ch
       }
@@ -84,6 +98,7 @@ export function tokenizeCommandArgs(input: string): string[] {
     }
     if (ch === '"' || ch === "'") {
       quote = ch
+      escapedQuotesInToken = 0
       continue
     }
     if (/\s/.test(ch)) {
@@ -132,6 +147,9 @@ export function parseKbCommand(raw: string): ParsedKbCommand | null {
   if (sub === "sync") {
     return { kind: "sync", datasetRef: args.length > 0 ? args.join(" ") : undefined }
   }
+  if (sub === "reindex") {
+    return { kind: "reindex", datasetRef: args.length > 0 ? args.join(" ") : undefined }
+  }
   if (sub === "add") {
     let targetPath: string | undefined
     let datasetRef: string | undefined
@@ -139,17 +157,21 @@ export function parseKbCommand(raw: string): ParsedKbCommand | null {
     for (let i = 0; i < args.length; i++) {
       const tok = args[i]
       if (tok === "--dataset" || tok === "-d") {
-        const val = args[++i]
+        const val = args[++i]?.trim()
         if (!val) return { kind: "error", message: "Missing value for --dataset" }
         datasetRef = val
       } else if (tok.startsWith("--dataset=")) {
-        datasetRef = tok.slice("--dataset=".length)
+        const val = tok.slice("--dataset=".length).trim()
+        if (!val) return { kind: "error", message: "Missing value for --dataset" }
+        datasetRef = val
       } else if (tok === "--preset" || tok === "-p") {
-        const val = args[++i]
+        const val = args[++i]?.trim()
         if (!val) return { kind: "error", message: "Missing value for --preset" }
         preset = val
       } else if (tok.startsWith("--preset=")) {
-        preset = tok.slice("--preset=".length)
+        const val = tok.slice("--preset=".length).trim()
+        if (!val) return { kind: "error", message: "Missing value for --preset" }
+        preset = val
       } else if (tok.startsWith("-")) {
         return { kind: "error", message: `Unknown option for /kb add: ${tok}` }
       } else if (!targetPath) {
@@ -183,14 +205,24 @@ export function parseKbCommand(raw: string): ParsedKbCommand | null {
     for (let i = 0; i < args.length; i++) {
       const tok = args[i]
       if (tok === "--dataset" || tok === "-d") {
-        const val = args[++i]
+        const val = args[++i]?.trim()
         if (!val) return { kind: "error", message: "Missing value for --dataset" }
         datasetRef = val
       } else if (tok.startsWith("--dataset=")) {
-        datasetRef = tok.slice("--dataset=".length)
+        const val = tok.slice("--dataset=".length).trim()
+        if (!val) return { kind: "error", message: "Missing value for --dataset" }
+        datasetRef = val
       } else if (tok === "--top-k" || tok === "-k") {
-        const val = Number(args[++i])
-        if (!Number.isFinite(val) || val <= 0) {
+        const rawVal = args[++i]
+        const val = Number(rawVal)
+        if (!rawVal || !Number.isFinite(val) || val <= 0) {
+          return { kind: "error", message: "Invalid --top-k value (must be positive integer)" }
+        }
+        topK = Math.floor(val)
+      } else if (tok.startsWith("--top-k=")) {
+        const rawVal = tok.slice("--top-k=".length).trim()
+        const val = Number(rawVal)
+        if (!rawVal || !Number.isFinite(val) || val <= 0) {
           return { kind: "error", message: "Invalid --top-k value (must be positive integer)" }
         }
         topK = Math.floor(val)
@@ -213,40 +245,8 @@ export function parseKbCommand(raw: string): ParsedKbCommand | null {
 
   return {
     kind: "error",
-    message: `Unknown /kb subcommand "${sub}". Supported: /kb [use|off|add|sync|search|wiki|models|automount|tune|distill|mcp|status]`,
+    message: `Unknown /kb subcommand "${sub}". Supported: /kb [use|off|add|sync|reindex|search|wiki|models|automount|tune|distill|mcp|status]`,
   }
-}
-
-function isBinaryDocument(filePath: string): boolean {
-  const lower = filePath.toLowerCase()
-  return (
-    lower.endsWith(".pdf") ||
-    lower.endsWith(".docx") ||
-    lower.endsWith(".pptx") ||
-    lower.endsWith(".xlsx") ||
-    lower.endsWith(".png") ||
-    lower.endsWith(".jpg") ||
-    lower.endsWith(".jpeg") ||
-    lower.endsWith(".webp")
-  )
-}
-
-function progressFromEvent(datasetLabel: string, ev: KnowledgeProgressEvent): KbProgressState {
-  return {
-    operation: ev.operation || "sync",
-    datasetLabel,
-    stage: ev.stage || "indexing",
-    current: ev.current ?? 0,
-    total: ev.total ?? 0,
-    item: ev.currentItem ?? undefined,
-    message: ev.message ?? undefined,
-  }
-}
-
-function normalizeComparablePath(rawPath: string, workspacePath: string): string {
-  const resolved = isAbsolute(rawPath) ? resolve(rawPath) : resolve(workspacePath, rawPath)
-  const stripped = resolved.replace(/[\\/]+$/, "") || resolved
-  return process.platform === "win32" ? stripped.toLowerCase() : stripped
 }
 
 async function resolveActiveSessionMount(ctx: KbCommandContext): Promise<KnowledgeSessionMount> {
@@ -277,7 +277,7 @@ export async function executeKbCommand(
     return { ok: false, message: parsed.message }
   }
   if (parsed.kind === "help") {
-    return { ok: true, message: KB_HELP_MESSAGE }
+    return { ok: true, message: KB_HELP_MESSAGE, lines: KB_HELP_LINES }
   }
 
   const datasets = await ctx.client.listDatasets().catch(() => ctx.datasets)
@@ -289,7 +289,15 @@ export async function executeKbCommand(
   }
   if (parsed.kind === "wiki" || parsed.kind === "models" || parsed.kind === "automount") {
     if (!ctx.v3?.v3Client) return { ok: false, message: "Knowledge V3 service is unavailable in current context." }
-    return executeKbV3Command(parsed, { ...ctx.v3, workspacePath: ctx.workspacePath, sessionId: ctx.sessionId, datasets, mount: activeMount, onProgress: ctx.v3.onProgress ?? ctx.onProgress })
+    return executeKbV3Command(parsed, {
+      ...ctx.v3,
+      workspacePath: ctx.workspacePath,
+      sessionId: ctx.sessionId,
+      datasets,
+      mount: activeMount,
+      onProgress: ctx.v3.onProgress ?? ctx.onProgress,
+      listDatasets: () => ctx.client.listDatasets(),
+    })
   }
 
   if (parsed.kind === "use") {
@@ -446,148 +454,22 @@ export async function executeKbCommand(
     }
   }
 
+  if (parsed.kind === "reindex") {
+    return executeKbReindex(parsed.datasetRef, {
+      client: ctx.client,
+      workspacePath: ctx.workspacePath,
+      datasets,
+      mount: activeMount,
+      onProgress: ctx.onProgress,
+    })
+  }
+
   // /kb add <path> [--dataset <id>] [--preset <name>]
-  const absPath = isAbsolute(parsed.path) ? resolve(parsed.path) : resolve(ctx.workspacePath, parsed.path)
-  if (!existsSync(absPath)) {
-    return { ok: false, message: `Path not found: ${parsed.path}` }
-  }
-  const st = statSync(absPath)
-  const existingTarget = parsed.datasetRef ? resolveDatasetByRef(datasets, parsed.datasetRef) : null
-  if (existingTarget && isDatasetReadOnly(existingTarget)) {
-    return {
-      ok: false,
-      message: `Dataset "${existingTarget.name}" is read-only (remote shared knowledge base); write blocked.`,
-    }
-  }
-
-  if (st.isDirectory()) {
-    if (existingTarget) {
-      const existingLinked = existingTarget.linkedFolderPath?.trim()
-      if (existingTarget.sourceType !== "LINKED_FOLDER" || !existingLinked) {
-        return {
-          ok: false,
-          message: `Cannot link directory "${parsed.path}" into existing ${existingTarget.sourceType} dataset "${existingTarget.name}" (${existingTarget.id}); omit --dataset or specify a new dataset name.`,
-        }
-      }
-      const existingNorm = normalizeComparablePath(existingLinked, ctx.workspacePath)
-      const targetNorm = normalizeComparablePath(absPath, ctx.workspacePath)
-      if (existingNorm !== targetNorm) {
-        return {
-          ok: false,
-          message: `Dataset "${existingTarget.name}" (${existingTarget.id}) is already linked to "${existingLinked}", not "${parsed.path}"; omit --dataset or specify a new dataset name.`,
-        }
-      }
-      const existingPreset = (existingTarget.profile?.preset ?? existingTarget.indexedProfile?.preset ?? "")
-        .trim()
-        .toUpperCase()
-      if (parsed.preset && existingPreset !== parsed.preset) {
-        return {
-          ok: false,
-          message: `Dataset "${existingTarget.name}" (${existingTarget.id}) already uses preset ${existingPreset || "custom"} (requested ${parsed.preset}); omit --preset to sync it or specify a new dataset name.`,
-        }
-      }
-    }
-    const dsName = existingTarget?.name ?? parsed.datasetRef ?? (basename(absPath) || "linked-docs")
-    ctx.onProgress?.({
-      operation: "add",
-      datasetLabel: dsName,
-      stage: "preparing",
-      current: 0,
-      total: 1,
-      item: absPath,
-    })
-    try {
-      const targetDs =
-        existingTarget ??
-        (await ctx.client.createDataset({
-          name: dsName,
-          scope: "WORKSPACE",
-          sourceType: "LINKED_FOLDER",
-          linkedFolderPath: absPath,
-          preset: parsed.preset,
-        }))
-      const syncRes = await ctx.client.syncDataset(targetDs.id, (ev) => {
-        ctx.onProgress?.(progressFromEvent(targetDs.name, ev))
-      })
-      const refreshed = await ctx.client.listDatasets().catch(() => datasets)
-      return {
-        ok: true,
-        message: existingTarget
-          ? `Synced linked folder "${targetDs.name}" (${syncRes.indexedCount ?? 0} docs indexed)`
-          : `Linked & indexed "${targetDs.name}" (${syncRes.indexedCount ?? 0} docs indexed)`,
-        datasets: refreshed,
-      }
-    } finally {
-      ctx.onProgress?.(null)
-    }
-  }
-
-  // Single file ingestion
-  let targetDs = existingTarget
-  if (!targetDs && parsed.datasetRef) {
-    targetDs = await ctx.client.createDataset({
-      name: parsed.datasetRef,
-      scope: "PERSONAL",
-      sourceType: "UPLOAD",
-      preset: parsed.preset,
-    })
-  } else if (!targetDs) {
-    const mountedTargets = activeMount.mountedDatasetIds
-      .map((id) => datasets.find((d) => d.id === id))
-      .filter((d): d is KnowledgeDatasetView => Boolean(d))
-    if (mountedTargets.length > 0) {
-      const writableMounted = mountedTargets.find((d) => !isDatasetReadOnly(d))
-      if (!writableMounted) {
-        return {
-          ok: false,
-          message: `Mounted dataset "${mountedTargets[0].name}" is read-only (remote shared); specify --dataset <local-id> to ingest.`,
-        }
-      }
-      targetDs = writableMounted
-    } else {
-      targetDs =
-        datasets.find((d) => !isDatasetReadOnly(d) && d.sourceType === "UPLOAD") ??
-        (await ctx.client.createDataset({
-          name: "Local Notes",
-          scope: "PERSONAL",
-          sourceType: "UPLOAD",
-          preset: parsed.preset,
-        }))
-    }
-  }
-
-  const fileName = basename(absPath)
-  ctx.onProgress?.({
-    operation: "add",
-    datasetLabel: targetDs.name,
-    stage: "indexing",
-    current: 1,
-    total: 2,
-    item: fileName,
+  return executeKbAdd(parsed, {
+    client: ctx.client,
+    workspacePath: ctx.workspacePath,
+    datasets,
+    mount: activeMount,
+    onProgress: ctx.onProgress,
   })
-  try {
-    const buf = readFileSync(absPath)
-    const binary = isBinaryDocument(absPath)
-    await ctx.client.uploadDocument(targetDs.id, {
-      fileName,
-      title: fileName,
-      ...(binary ? { contentBase64: buf.toString("base64") } : { content: buf.toString("utf8") }),
-    })
-    ctx.onProgress?.({
-      operation: "add",
-      datasetLabel: targetDs.name,
-      stage: "completed",
-      current: 2,
-      total: 2,
-      item: fileName,
-    })
-    const refreshed = await ctx.client.listDatasets().catch(() => datasets)
-    return {
-      ok: true,
-      message: `Ingested "${fileName}" into "${targetDs.name}"`,
-      datasets: refreshed,
-    }
-  } finally {
-    ctx.onProgress?.(null)
-  }
 }

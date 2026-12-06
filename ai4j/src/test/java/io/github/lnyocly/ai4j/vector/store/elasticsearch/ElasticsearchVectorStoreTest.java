@@ -122,6 +122,7 @@ public class ElasticsearchVectorStoreTest {
             Assert.assertTrue(mappingBody.get().contains("dense_vector"));
             Assert.assertTrue(mappingBody.get().contains("flattened"));
             Assert.assertTrue(bulkBody.get().contains("\"index\""));
+            Assert.assertTrue(bulkBody.get().contains("\"_id\":\"demo::doc-1\""));
             Assert.assertTrue(bulkBody.get().contains("\"dataset\":\"demo\""));
             Assert.assertTrue(bulkBody.get().contains("\"sourceName\":\"manual.pdf\""));
             Assert.assertEquals(2, searchBodies.size());
@@ -133,10 +134,94 @@ public class ElasticsearchVectorStoreTest {
             Assert.assertTrue(deleted);
             Assert.assertTrue(deleteBody.get().contains("\"terms\""));
             Assert.assertTrue(deleteBody.get().contains("\"_id\""));
+            Assert.assertTrue(deleteBody.get().contains("\"demo::doc-1\""));
             Assert.assertEquals(1, results.size());
             Assert.assertEquals("doc-1", results.get(0).getId());
             Assert.assertEquals("hello", results.get(0).getContent());
             Assert.assertEquals("manual.pdf", results.get(0).getMetadata().get("sourceName"));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    public void shouldIsolateChunkIdsAcrossDatasetsAndThrowOnBulkErrors() throws Exception {
+        final List<String> bulkBodies = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        final AtomicInteger bulkCalls = new AtomicInteger(0);
+        HttpServer server = HttpServer.create(new InetSocketAddress(0), 0);
+        server.createContext("/ai4j_vectors", new HttpHandler() {
+            @Override
+            public void handle(HttpExchange exchange) throws java.io.IOException {
+                if ("HEAD".equals(exchange.getRequestMethod())) {
+                    exchange.sendResponseHeaders(200, -1);
+                    exchange.close();
+                    return;
+                }
+                respond(exchange, "{}");
+            }
+        });
+        server.createContext("/ai4j_vectors/_bulk", new HttpHandler() {
+            @Override
+            public void handle(HttpExchange exchange) throws java.io.IOException {
+                try {
+                    bulkBodies.add(read(exchange.getRequestBody()));
+                } catch (Exception ex) {
+                    throw new java.io.IOException(ex);
+                }
+                int call = bulkCalls.incrementAndGet();
+                if (call == 3) {
+                    respond(exchange, "{\"errors\":true,\"items\":[{\"index\":{\"_id\":\"ds-err::chunk-0\",\"status\":400,"
+                            + "\"error\":{\"type\":\"mapper_parsing_exception\",\"reason\":\"dims mismatch\"}}}]}");
+                } else {
+                    respond(exchange, "{\"errors\":false,\"items\":[]}");
+                }
+            }
+        });
+        server.createContext("/ai4j_vectors/_search", new HttpHandler() {
+            @Override
+            public void handle(HttpExchange exchange) throws java.io.IOException {
+                respond(exchange, "{\"hits\":{\"total\":{\"value\":1,\"relation\":\"eq\"},\"hits\":["
+                        + "{\"_id\":\"ds-a::chunk-0\",\"_score\":0.91,\"_source\":{\"recordId\":\"chunk-0\",\"content\":\"A\"}}]}}");
+            }
+        });
+        server.start();
+        try {
+            Configuration configuration = new Configuration();
+            configuration.setOkHttpClient(new OkHttpClient());
+            ElasticsearchConfig config = new ElasticsearchConfig();
+            config.setHost("http://127.0.0.1:" + server.getAddress().getPort());
+            config.setVectorDim(2);
+            configuration.setElasticsearchConfig(config);
+
+            ElasticsearchVectorStore store = new ElasticsearchVectorStore(configuration);
+            store.upsert(VectorUpsertRequest.builder()
+                    .dataset("ds-a")
+                    .records(Collections.singletonList(VectorRecord.builder()
+                            .id("chunk-0").vector(Arrays.asList(1f, 0f)).content("A").build()))
+                    .build());
+            store.upsert(VectorUpsertRequest.builder()
+                    .dataset("ds-b")
+                    .records(Collections.singletonList(VectorRecord.builder()
+                            .id("chunk-0").vector(Arrays.asList(0f, 1f)).content("B").build()))
+                    .build());
+
+            Assert.assertTrue(bulkBodies.get(0).contains("\"_id\":\"ds-a::chunk-0\""));
+            Assert.assertTrue(bulkBodies.get(1).contains("\"_id\":\"ds-b::chunk-0\""));
+
+            List<VectorSearchResult> hits = store.search(VectorSearchRequest.builder()
+                    .dataset("ds-a").vector(Arrays.asList(1f, 0f)).topK(1).build());
+            Assert.assertEquals("chunk-0", hits.get(0).getId());
+
+            try {
+                store.upsert(VectorUpsertRequest.builder()
+                        .dataset("ds-err")
+                        .records(Collections.singletonList(VectorRecord.builder()
+                                .id("chunk-0").vector(Arrays.asList(1f, 0f)).content("bad").build()))
+                        .build());
+                Assert.fail("Expected IOException when ES _bulk returns errors=true");
+            } catch (java.io.IOException expected) {
+                Assert.assertTrue(expected.getMessage().contains("dims mismatch"));
+            }
         } finally {
             server.stop(0);
         }

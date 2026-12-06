@@ -42,25 +42,38 @@ public class VectorStoreDocumentChunkStore implements DocumentChunkStore {
 
     private final VectorStore vectorStore;
     private final String datasetSuffix;
-    private final List<Float> sentinelVector;
+    private final Integer explicitSentinelDimension;
     private final int maxScanTopK;
+    private volatile int observedDimension;
+    private volatile List<Float> cachedSentinelVector;
 
     public VectorStoreDocumentChunkStore(VectorStore vectorStore) {
-        this(vectorStore, DEFAULT_DATASET_SUFFIX, DEFAULT_SENTINEL_DIMENSION, DEFAULT_MAX_SCAN_TOP_K);
+        this(vectorStore, DEFAULT_DATASET_SUFFIX, null, DEFAULT_MAX_SCAN_TOP_K);
     }
 
     public VectorStoreDocumentChunkStore(VectorStore vectorStore, String datasetSuffix) {
-        this(vectorStore, datasetSuffix, DEFAULT_SENTINEL_DIMENSION, DEFAULT_MAX_SCAN_TOP_K);
+        this(vectorStore, datasetSuffix, null, DEFAULT_MAX_SCAN_TOP_K);
+    }
+
+    public VectorStoreDocumentChunkStore(VectorStore vectorStore, int sentinelDimension) {
+        this(vectorStore, DEFAULT_DATASET_SUFFIX, sentinelDimension, DEFAULT_MAX_SCAN_TOP_K);
     }
 
     public VectorStoreDocumentChunkStore(VectorStore vectorStore,
                                          String datasetSuffix,
                                          int sentinelDimension,
                                          int maxScanTopK) {
+        this(vectorStore, datasetSuffix, Integer.valueOf(sentinelDimension), maxScanTopK);
+    }
+
+    private VectorStoreDocumentChunkStore(VectorStore vectorStore,
+                                          String datasetSuffix,
+                                          Integer explicitSentinelDimension,
+                                          int maxScanTopK) {
         if (vectorStore == null) {
             throw new IllegalArgumentException("vectorStore is required");
         }
-        if (sentinelDimension <= 0) {
+        if (explicitSentinelDimension != null && explicitSentinelDimension.intValue() <= 0) {
             throw new IllegalArgumentException("sentinelDimension must be positive");
         }
         if (maxScanTopK <= 0) {
@@ -68,8 +81,41 @@ public class VectorStoreDocumentChunkStore implements DocumentChunkStore {
         }
         this.vectorStore = vectorStore;
         this.datasetSuffix = datasetSuffix == null ? "" : datasetSuffix;
-        this.sentinelVector = buildSentinelVector(sentinelDimension);
+        this.explicitSentinelDimension = explicitSentinelDimension;
         this.maxScanTopK = maxScanTopK;
+        if (explicitSentinelDimension != null) {
+            this.cachedSentinelVector = buildSentinelVector(explicitSentinelDimension.intValue());
+        } else {
+            Integer detected = probeStoreDimension(null);
+            if (detected != null && detected.intValue() > 0) {
+                this.observedDimension = detected.intValue();
+                this.cachedSentinelVector = buildSentinelVector(detected.intValue());
+            }
+        }
+    }
+
+    /**
+     * Records a vector dimension observed during ingestion so auto-dimension mode matches
+     * fixed-dimension vector stores (e.g. Elasticsearch/Redis/PgVector/Milvus/Qdrant) without
+     * falling back to a 1-dimensional sentinel vector. Ignored when an explicit sentinel
+     * dimension was configured in the constructor.
+     */
+    public void observeVectorDimension(int dimension) {
+        if (explicitSentinelDimension != null || dimension <= 0) {
+            return;
+        }
+        if (this.observedDimension != dimension || this.cachedSentinelVector == null
+                || this.cachedSentinelVector.size() != dimension) {
+            this.observedDimension = dimension;
+            this.cachedSentinelVector = buildSentinelVector(dimension);
+        }
+    }
+
+    /**
+     * Resolves the effective sentinel vector dimension for {@code dataset}.
+     */
+    public int resolveSentinelDimension(String dataset) {
+        return resolveSentinelVector(dataset).size();
     }
 
     @Override
@@ -77,12 +123,13 @@ public class VectorStoreDocumentChunkStore implements DocumentChunkStore {
         if (chunks == null || chunks.isEmpty()) {
             return;
         }
+        List<Float> sentinel = resolveSentinelVector(dataset);
         List<VectorRecord> records = new ArrayList<VectorRecord>(chunks.size());
         for (RagChunk chunk : chunks) {
             if (chunk == null || isBlank(chunk.getChunkId())) {
                 continue;
             }
-            records.add(toRecord(chunk));
+            records.add(toRecord(chunk, sentinel));
         }
         if (records.isEmpty()) {
             return;
@@ -250,7 +297,7 @@ public class VectorStoreDocumentChunkStore implements DocumentChunkStore {
         try {
             List<VectorSearchResult> results = vectorStore.search(VectorSearchRequest.builder()
                     .dataset(resolveDataset(dataset))
-                    .vector(sentinelVector)
+                    .vector(resolveSentinelVector(dataset))
                     .topK(Integer.valueOf(topK))
                     .filter(filter)
                     .includeMetadata(Boolean.TRUE)
@@ -263,7 +310,49 @@ public class VectorStoreDocumentChunkStore implements DocumentChunkStore {
         }
     }
 
-    private VectorRecord toRecord(RagChunk chunk) {
+    private List<Float> resolveSentinelVector(String dataset) {
+        if (explicitSentinelDimension != null) {
+            return cachedSentinelVector;
+        }
+        Integer detected = probeStoreDimension(dataset);
+        int targetDim = detected != null && detected.intValue() > 0
+                ? detected.intValue()
+                : (observedDimension > 0 ? observedDimension : DEFAULT_SENTINEL_DIMENSION);
+        List<Float> cached = cachedSentinelVector;
+        if (cached != null && cached.size() == targetDim) {
+            return cached;
+        }
+        List<Float> built = buildSentinelVector(targetDim);
+        if (detected != null && detected.intValue() > 0) {
+            observedDimension = targetDim;
+        }
+        cachedSentinelVector = built;
+        return built;
+    }
+
+    private Integer probeStoreDimension(String dataset) {
+        try {
+            if (!isBlank(dataset)) {
+                Integer chunkDatasetDim = vectorStore.vectorDimension(resolveDataset(dataset));
+                if (chunkDatasetDim != null && chunkDatasetDim.intValue() > 0) {
+                    return chunkDatasetDim;
+                }
+                Integer baseDatasetDim = vectorStore.vectorDimension(dataset.trim());
+                if (baseDatasetDim != null && baseDatasetDim.intValue() > 0) {
+                    return baseDatasetDim;
+                }
+            }
+            Integer defaultDim = vectorStore.vectorDimension(null);
+            if (defaultDim != null && defaultDim.intValue() > 0) {
+                return defaultDim;
+            }
+        } catch (RuntimeException ignored) {
+            // Fall back to observed or default dimension if probe is unsupported.
+        }
+        return null;
+    }
+
+    private VectorRecord toRecord(RagChunk chunk, List<Float> sentinelVector) {
         Map<String, Object> metadata = new LinkedHashMap<String, Object>();
         if (chunk.getMetadata() != null) {
             metadata.putAll(chunk.getMetadata());
@@ -271,8 +360,11 @@ public class VectorStoreDocumentChunkStore implements DocumentChunkStore {
         putIfNotBlank(metadata, RagMetadataKeys.CHUNK_ID, chunk.getChunkId());
         putIfNotBlank(metadata, RagMetadataKeys.DOCUMENT_ID, chunk.getDocumentId());
         putIfNotBlank(metadata, RagMetadataKeys.PARENT_CHUNK_ID, chunk.getParentChunkId());
-        ChunkRole role = chunk.getChunkRole() == null ? ChunkRole.PARENT : chunk.getChunkRole();
-        metadata.put(RagMetadataKeys.CHUNK_ROLE, role.name());
+        if (chunk.getChunkRole() != null) {
+            metadata.put(RagMetadataKeys.CHUNK_ROLE, chunk.getChunkRole().name());
+        } else {
+            metadata.remove(RagMetadataKeys.CHUNK_ROLE);
+        }
         putIfNotBlank(metadata, RagMetadataKeys.CHUNK_STRATEGY, chunk.getChunkStrategy());
         putIfNotBlank(metadata, RagMetadataKeys.CONTENT, chunk.getContent());
         putIfNotBlank(metadata, RagMetadataKeys.DISPLAY_CONTENT, chunk.getDisplayContent());

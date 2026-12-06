@@ -1,0 +1,356 @@
+import { createMemo, createSignal, type Accessor, type Setter } from "solid-js"
+import type { A2uiApiClient } from "../client/a2uiClient.js"
+import type {
+  A2uiCallDescriptor,
+  A2uiEnvelope,
+  A2uiLifecycleState,
+  A2uiStoreState,
+  A2uiSurfaceState,
+} from "../client/a2uiTypes.js"
+import type { Ai4jBackendClient } from "../client/types.js"
+import type { ChatTurn } from "../data/demoSession.js"
+import type { ToastLevel } from "../components/ToastOverlay.js"
+import {
+  applyA2uiEnvelope,
+  buildOutboundActionEnvelope,
+  buildOutboundRpcEnvelope,
+  collectActiveActionButtons,
+  createEmptyA2uiStore,
+  insertInlineA2uiSegment,
+  isRpcCallDescriptor,
+  setSurfaceLifecycleState,
+  setSurfaceValidationErrors,
+  updateSurfaceDataPath,
+  validateSurfaceChecks,
+} from "./a2uiStore.js"
+
+export interface CreateTuiA2uiControllerOptions {
+  client?: Ai4jBackendClient
+  a2uiClient?: A2uiApiClient
+  setTurns: Setter<ChatTurn[]>
+  flushPendingDeltas: () => void
+  ensureAssistantTurn: (turnId: string) => void
+  onFollowupMessage: (message: string) => void
+  showToast: (message: string, level?: ToastLevel) => void
+  setLastNotice: (notice: string) => void
+}
+
+export function createTuiA2uiController(opts: CreateTuiA2uiControllerOptions) {
+  const [store, setStore] = createSignal<A2uiStoreState>(createEmptyA2uiStore())
+  const [busyAction, setBusyAction] = createSignal<string | null>(null)
+  let hydrationEpoch = 0
+
+  const resolveApiClient = (): A2uiApiClient | undefined =>
+    opts.a2uiClient ?? opts.client?.a2uiClient
+
+  const attachInlineSurfaceToTurn = (surfaceId: string, rawTurnId?: string) => {
+    opts.flushPendingDeltas()
+    if (rawTurnId) {
+      opts.ensureAssistantTurn(rawTurnId)
+    }
+    const targetId = rawTurnId ? `a-${rawTurnId}` : null
+    opts.setTurns((prev) => {
+      if (targetId && prev.some((t) => t.id === targetId)) {
+        return prev.map((t) => (t.id === targetId ? insertInlineA2uiSegment(t, surfaceId) : t))
+      }
+      for (let i = prev.length - 1; i >= 0; i--) {
+        if (prev[i].role === "assistant") {
+          const copy = [...prev]
+          copy[i] = insertInlineA2uiSegment(copy[i], surfaceId)
+          return copy
+        }
+      }
+      return prev
+    })
+  }
+
+  const handleBackendEvent = (eventName: string, data: Record<string, unknown>): boolean => {
+    if (eventName === "a2ui.surface") {
+      const envelope = data.envelope as A2uiEnvelope | undefined
+      if (!envelope) return true
+      const turnId = typeof data.turnId === "string" ? data.turnId : undefined
+      const callId = typeof data.callId === "string" ? data.callId : undefined
+      const state = typeof data.state === "string" ? (data.state as A2uiLifecycleState) : undefined
+      const blocking = typeof data.blocking === "boolean" ? data.blocking : undefined
+
+      let createdSurface: A2uiSurfaceState | null = null
+      setStore((prev) => {
+        const next = applyA2uiEnvelope(prev, envelope, { turnId, callId, state, blocking })
+        const sid =
+          envelope.createSurface?.surfaceId ??
+          envelope.updateComponents?.surfaceId ??
+          envelope.updateDataModel?.surfaceId ??
+          (typeof data.surfaceId === "string" ? data.surfaceId : undefined)
+        if (sid && next.surfaces[sid]) {
+          createdSurface = next.surfaces[sid]
+        }
+        return next
+      })
+
+      const surface = createdSurface as A2uiSurfaceState | null
+      if (surface && !surface.blocking && envelope.createSurface?.surfaceId) {
+        attachInlineSurfaceToTurn(surface.surfaceId, surface.turnId)
+      } else if (surface && surface.blocking && surface.state === "active") {
+        opts.setLastNotice("A2UI form awaiting input")
+      }
+      return true
+    }
+
+    if (eventName === "a2ui.state") {
+      const sid = typeof data.surfaceId === "string" ? data.surfaceId : ""
+      const nextState =
+        typeof data.state === "string" ? (data.state as A2uiLifecycleState) : null
+      if (sid && nextState) {
+        setStore((prev) => setSurfaceLifecycleState(prev, sid, nextState))
+      }
+      return true
+    }
+
+    if (eventName === "a2ui.dataModel") {
+      const envelope = data.envelope as A2uiEnvelope | undefined
+      if (envelope) {
+        setStore((prev) => applyA2uiEnvelope(prev, envelope))
+      }
+      return true
+    }
+
+    return false
+  }
+
+  const hydrate = async () => {
+    const api = resolveApiClient()
+    if (!api) return
+    const epoch = ++hydrationEpoch
+    try {
+      const res = await api.listSurfaces()
+      if (hydrationEpoch !== epoch) return
+      let next = createEmptyA2uiStore()
+      for (const rec of res.surfaces || []) {
+        if (rec?.envelope) {
+          next = applyA2uiEnvelope(next, rec.envelope, {
+            turnId: rec.turnId,
+            callId: rec.callId,
+            state: rec.state,
+            blocking: rec.blocking,
+          })
+        }
+      }
+      setStore(next)
+    } catch {
+      // Older daemons without /a2ui/surfaces degrade silently
+    }
+  }
+
+  const reset = () => {
+    hydrationEpoch += 1
+    setStore(createEmptyA2uiStore())
+    setBusyAction(null)
+  }
+
+  const updatePath = (surfaceId: string, pointer: string, value: unknown) => {
+    setStore((prev) => updateSurfaceDataPath(prev, surfaceId, pointer, value))
+  }
+
+  const triggerAction = async (
+    surfaceId: string,
+    name: string,
+    sourceComponentId?: string,
+    context?: Record<string, unknown>,
+  ) => {
+    const surface = store().surfaces[surfaceId]
+    if (!surface || surface.state !== "active") return
+    const errors = validateSurfaceChecks(surface)
+    if (Object.keys(errors).length > 0) {
+      setStore((prev) => setSurfaceValidationErrors(prev, surfaceId, errors))
+      const firstErr = Object.values(errors)[0]
+      opts.showToast(firstErr || "Please check required form fields", "warning")
+      return
+    }
+    const api = resolveApiClient()
+    if (!api) {
+      opts.showToast("A2UI client is not connected", "warning")
+      return
+    }
+    const key = `${sourceComponentId || surfaceId}:${name}`
+    setBusyAction(key)
+    try {
+      const envelope = buildOutboundActionEnvelope(surface, name, sourceComponentId, context)
+      const resp = await api.postAction(envelope)
+      if (resp.state) {
+        setStore((prev) => setSurfaceLifecycleState(prev, surfaceId, resp.state!))
+      }
+      if (!resp.ok && resp.errorMessage) {
+        opts.showToast(resp.errorMessage, "error")
+      } else if (resp.followupMessage && !surface.blocking) {
+        opts.onFollowupMessage(resp.followupMessage)
+      } else if (surface.blocking && resp.ok) {
+        opts.setLastNotice(`Submitted ${surface.title || surfaceId}`)
+      }
+    } catch (err) {
+      opts.showToast(err instanceof Error ? err.message : "Failed to submit A2UI action", "error")
+      void hydrate()
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  const triggerRpc = async (
+    surfaceId: string,
+    name: string,
+    args?: Record<string, unknown>,
+    sourceComponentId?: string,
+    catalogId?: string,
+  ) => {
+    const surface = store().surfaces[surfaceId]
+    if (!surface || surface.state !== "active") return
+    const api = resolveApiClient()
+    if (!api) {
+      opts.showToast("A2UI client is not connected", "warning")
+      return
+    }
+    const callId = `rpc_${Date.now().toString(36)}`
+    const key = `${sourceComponentId || surfaceId}:${name}`
+    setBusyAction(key)
+    try {
+      const envelope = buildOutboundRpcEnvelope(
+        callId,
+        surface,
+        name,
+        args,
+        sourceComponentId,
+        catalogId,
+      )
+      const resp = await api.callRpc(envelope)
+      if (resp.dataModelUpdates) {
+        setStore((prev) => {
+          let next = prev
+          if (Array.isArray(resp.dataModelUpdates)) {
+            for (const op of resp.dataModelUpdates) {
+              if (op && op.path !== undefined) {
+                const targetSid = op.surfaceId || surfaceId
+                const payload = op.value !== undefined ? op.value : op.contents
+                next = updateSurfaceDataPath(next, targetSid, op.path, payload)
+              }
+            }
+          } else {
+            for (const [ptr, val] of Object.entries(resp.dataModelUpdates || {})) {
+              next = updateSurfaceDataPath(next, surfaceId, ptr, val)
+            }
+          }
+          return next
+        })
+      }
+      if (!resp.ok && resp.errorMessage) {
+        opts.showToast(resp.errorMessage, "error")
+      }
+    } catch (err) {
+      opts.showToast(err instanceof Error ? err.message : "A2UI function call failed", "error")
+    } finally {
+      setBusyAction(null)
+    }
+  }
+
+  const dispatchCall = (
+    surfaceId: string,
+    componentId: string,
+    call: A2uiCallDescriptor,
+  ) => {
+    if (isRpcCallDescriptor(call)) {
+      void triggerRpc(surfaceId, call.name, call.args, componentId, call.catalogId)
+    } else {
+      void triggerAction(surfaceId, call.name, componentId, call.args)
+    }
+  }
+
+  const activeBlockingSurface: Accessor<A2uiSurfaceState | null> = createMemo(() => {
+    const s = store()
+    for (let i = s.order.length - 1; i >= 0; i--) {
+      const surf = s.surfaces[s.order[i]]
+      if (surf && surf.blocking && surf.state === "active") return surf
+    }
+    return null
+  })
+
+  const surfacesById: Accessor<Record<string, A2uiSurfaceState>> = createMemo(
+    () => store().surfaces,
+  )
+
+  const latestActiveInlineSurface = (): A2uiSurfaceState | null => {
+    const s = store()
+    for (let i = s.order.length - 1; i >= 0; i--) {
+      const surf = s.surfaces[s.order[i]]
+      if (!surf || surf.blocking || surf.state !== "active") continue
+      if (collectActiveActionButtons(surf).length > 0) return surf
+    }
+    return null
+  }
+
+  const unplacedSurfacesForTurn = (
+    rawTurnId: string,
+    placedIds: Set<string>,
+  ): A2uiSurfaceState[] => {
+    const s = store()
+    const cleanId = rawTurnId.startsWith("a-") ? rawTurnId.slice(2) : rawTurnId
+    const out: A2uiSurfaceState[] = []
+    for (const sid of s.order) {
+      if (placedIds.has(sid)) continue
+      const surf = s.surfaces[sid]
+      if (!surf || surf.blocking) continue
+      if (surf.turnId === cleanId || surf.turnId === rawTurnId) {
+        out.push(surf)
+      }
+    }
+    return out
+  }
+
+  const tryDispatchSlashCommand = (rawInput: string): boolean => {
+    const trimmed = rawInput.trim()
+    if (!/^\/a2ui(?:\s|$)/i.test(trimmed)) return false
+    const arg = trimmed.replace(/^\/a2ui\s*/i, "").trim()
+    const target = latestActiveInlineSurface()
+    if (!target) {
+      opts.showToast("No active inline A2UI actions available", "info")
+      return true
+    }
+    const buttons = collectActiveActionButtons(target)
+    if (!arg) {
+      const summary = buttons.map((b) => `/a2ui ${b.index} (${b.label})`).join(" · ")
+      opts.showToast(`A2UI: ${summary}`, "info")
+      opts.setLastNotice(`A2UI actions: ${summary}`)
+      return true
+    }
+    const idx = Number.parseInt(arg, 10)
+    const matched =
+      !Number.isNaN(idx) && idx >= 1 && idx <= buttons.length
+        ? buttons[idx - 1]
+        : buttons.find(
+            (b) =>
+              b.call.name.toLowerCase() === arg.toLowerCase() ||
+              b.label.toLowerCase().includes(arg.toLowerCase()),
+          )
+    if (!matched) {
+      opts.showToast(`Unknown A2UI action "${arg}" (1..${buttons.length})`, "warning")
+      return true
+    }
+    dispatchCall(target.surfaceId, matched.componentId, matched.call)
+    return true
+  }
+
+  return {
+    store,
+    busyAction,
+    activeBlockingSurface,
+    surfacesById,
+    unplacedSurfacesForTurn,
+    handleBackendEvent,
+    hydrate,
+    reset,
+    updatePath,
+    triggerAction,
+    triggerRpc,
+    dispatchCall,
+    tryDispatchSlashCommand,
+  }
+}
+
+export type TuiA2uiController = ReturnType<typeof createTuiA2uiController>

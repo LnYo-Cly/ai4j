@@ -1,5 +1,11 @@
 import { existsSync, readFileSync } from "node:fs"
+import {
+  buildWorkspaceHeaders,
+  loopbackFetch as sharedLoopbackFetch,
+  parseJsonResponse,
+} from "./httpClientUtils.js"
 import { defaultDaemonInfoPath, findJavaExecutable, locateAi4jCliJar } from "./jarLocator.js"
+import { HttpA2uiClient, type A2uiApiClient } from "./a2uiClient.js"
 import { HttpKnowledgeClient, type KnowledgeApiClient } from "./knowledgeClient.js"
 import type {
   Ai4jBackendClient,
@@ -41,11 +47,7 @@ export interface DaemonClientOptions {
 }
 
 function loopbackFetch(url: string, init: RequestInit = {}): Promise<Response> {
-  // Explicitly disable HTTP proxy on loopback so system proxies (e.g. 127.0.0.1:10809) never intercept local daemon calls.
-  return fetch(url, {
-    ...init,
-    proxy: undefined,
-  } as RequestInit)
+  return sharedLoopbackFetch(fetch, url, init)
 }
 
 export class DaemonBackendClient implements Ai4jBackendClient {
@@ -57,14 +59,13 @@ export class DaemonBackendClient implements Ai4jBackendClient {
   private disposed = false
 
   public transportLabel = "Daemon · shared JVM"
-  public readonly knowledgeClient: KnowledgeApiClient
+  public readonly knowledgeClient: KnowledgeApiClient; public readonly a2uiClient: A2uiApiClient
 
   constructor(options: DaemonClientOptions) {
     this.options = options
     if (options.attachUrl) this.transportLabel = "Attach · HTTP/SSE"
-    this.knowledgeClient = new HttpKnowledgeClient({
-      getConnection: () => (this.url ? { baseUrl: this.url, workspace: this.options.workspace, token: this.token } : null),
-    })
+    const getConnection = () => (this.url ? { baseUrl: this.url, workspace: this.options.workspace, token: this.token } : null)
+    this.knowledgeClient = new HttpKnowledgeClient({ getConnection }); this.a2uiClient = new HttpA2uiClient({ getConnection })
   }
 
   get daemonUrl(): string { return this.url } get daemonToken(): string | undefined { return this.token }
@@ -356,14 +357,7 @@ export class DaemonBackendClient implements Ai4jBackendClient {
   }
 
   private buildHeaders(tok?: string): Record<string, string> {
-    const headers: Record<string, string> = {
-      "X-AI4J-Workspace": this.options.workspace,
-    }
-    if (tok) {
-      headers["Authorization"] = `Bearer ${tok}`
-      headers["X-AI4J-Token"] = tok
-    }
-    return headers
+    return buildWorkspaceHeaders(this.options.workspace, tok)
   }
 
   private async requestJson<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
@@ -380,15 +374,7 @@ export class DaemonBackendClient implements Ai4jBackendClient {
       headers,
       body: bodyStr,
     })
-    const text = await res.text()
-    const parsed = text ? (JSON.parse(text) as Record<string, unknown>) : {}
-    if (!res.ok) {
-      const msg = typeof parsed.error === "string" ? parsed.error : `HTTP ${res.status}`
-      const err = new Error(msg) as Error & { status?: number }
-      err.status = res.status
-      throw err
-    }
-    return parsed as unknown as T
+    return parseJsonResponse<T>(res)
   }
 
   saveProvider(input: SaveProviderInput): Promise<{

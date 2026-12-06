@@ -14,6 +14,7 @@ import {
   EMPTY_GIT_STATE,
   type GitWorktreeClient,
   type GitWorktreeItem,
+  normalizeWorkspaceGitState,
   type WorkspaceGitState,
 } from "@/api/gitWorktreeClient"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -65,7 +66,7 @@ export function GitWorktreePopover({
     setLoading(true)
     try {
       const next = await gitClient.getGitState()
-      setState(next)
+      setState(normalizeWorkspaceGitState(next))
     } catch {
       // Keep fallback branch display when daemon is offline or older
     } finally {
@@ -92,17 +93,18 @@ export function GitWorktreePopover({
 
   const displayBranch = state.currentBranch || fallbackBranch || ""
   const dirtyCount = state.isGitRepo ? (state.dirtyCount ?? 0) : fallbackDirtyCount
+  const worktrees = Array.isArray(state.worktrees) ? state.worktrees : []
+  const branches = Array.isArray(state.branches) ? state.branches : []
   const secondaryCount = useMemo(
-    () => state.worktrees.filter((w) => !w.isMain).length,
-    [state.worktrees],
+    () => worktrees.filter((w) => !w.isMain).length,
+    [worktrees],
   )
 
   const filteredBranches = useMemo(() => {
     const q = branchQuery.trim().toLowerCase()
-    const list = state.branches ?? []
-    if (!q) return list
-    return list.filter((b) => b.toLowerCase().includes(q))
-  }, [state.branches, branchQuery])
+    if (!q) return branches
+    return branches.filter((b) => b.toLowerCase().includes(q))
+  }, [branches, branchQuery])
 
   if (!displayBranch && !state.isGitRepo) {
     return null
@@ -279,7 +281,7 @@ export function GitWorktreePopover({
             )}
 
             <div className="space-y-0.5">
-              {state.worktrees.map((wt) => {
+              {worktrees.map((wt) => {
                 const isConfirming = confirmRemovePath === wt.path
                 const isBusy =
                   busyAction === `merge:${wt.path}` || busyAction === `remove:${wt.path}`
@@ -422,7 +424,7 @@ export function GitWorktreePopover({
           )}
 
           {/* Quick-create worktree directly from typed search query */}
-          {branchQuery.trim() && !state.branches.includes(branchQuery.trim()) && (
+          {branchQuery.trim() && !branches.includes(branchQuery.trim()) && (
             <div className="border-t border-[var(--ai4j-border-subtle)] pt-1.5">
               <button
                 type="button"
