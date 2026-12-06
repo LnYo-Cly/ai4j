@@ -5,10 +5,12 @@ import React from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { I18nextProvider } from "react-i18next"
 import i18n from "../src/i18n"
-import { normalizeNetworkProxyConfig } from "../src/api/networkProxyApi"
+import { fetchNetworkProxyStatus, normalizeNetworkProxyConfig } from "../src/api/networkProxyApi"
 import { ToolCallCard } from "../src/components/ai/AgentBlocks"
 import { ThoughtChainGroup } from "../src/components/ai/ThoughtChainGroup"
-import { NetworkProxySettingsPanel } from "../src/components/settings/NetworkProxySettingsPanel"
+import { formatSystemProxyLabel, NetworkProxySettingsPanel } from "../src/components/settings/NetworkProxySettingsPanel"
+import { computeContextBreakdown, computeLiveModelDurationMs } from "../src/lib/contextBreakdown"
+import { mergeHydratedAndLiveTurns, shouldIgnoreSessionScopedSseEvent } from "../src/lib/sessionEventGuard"
 import { UserTurnRow } from "../src/components/workbench/ChatTurnAuxiliary"
 import { viewsKnowledgeEn } from "../src/i18n/locales/viewsKnowledgeEn"
 import { viewsKnowledgeZh } from "../src/i18n/locales/viewsKnowledgeZh"
@@ -238,5 +240,129 @@ describe("10+1 User Feedback Regressions", () => {
     expect(viewsKnowledgeZh.knowledge.xray.title).not.toContain("X 光")
     expect(viewsKnowledgeEn.knowledge.actions.xrayPlayground).toBe("Search Test")
     expect(viewsKnowledgeEn.knowledge.xray.title).toBe("Knowledge Search Test")
+  })
+
+  test("#12: system proxy label distinguishes detected, direct, failed probe, and rejects HTML fallback", async () => {
+    expect(
+      formatSystemProxyLabel({
+        connected: true,
+        status: { systemProxyActive: true, detectedSystemProxy: "http://127.0.0.1:10809", detectedSource: "windows-registry" },
+        statusError: null,
+        refreshing: false,
+        isEn: false,
+      }),
+    ).toContain("http://127.0.0.1:10809")
+
+    expect(
+      formatSystemProxyLabel({
+        connected: true,
+        status: { systemProxyActive: false, detectedSystemProxy: null, detectedSource: "direct" },
+        statusError: null,
+        refreshing: false,
+        isEn: false,
+      }),
+    ).toContain("当前未检测到系统代理")
+
+    expect(
+      formatSystemProxyLabel({
+        connected: true,
+        status: null,
+        statusError: "Non-JSON response",
+        refreshing: false,
+        isEn: false,
+      }),
+    ).toContain("探测失败")
+
+    const origFetch = globalThis.fetch
+    globalThis.fetch = async () =>
+      new Response("<!doctype html><html><body>SPA</body></html>", {
+        status: 200,
+        headers: { "Content-Type": "text/html" },
+      })
+    try {
+      let threw = false
+      try {
+        await fetchNetworkProxyStatus("http://127.0.0.1:9999/", "tok")
+      } catch {
+        threw = true
+      }
+      expect(threw).toBe(true)
+    } finally {
+      globalThis.fetch = origFetch
+    }
+  })
+
+  test("#13: context breakdown header matches sum of buckets and model time excludes tool execution", () => {
+    const bd = computeContextBreakdown({
+      stats: {
+        contextTokens: 7600,
+        contextBreakdown: {
+          messagesTokens: 7600,
+          systemToolsTokens: 6300,
+          mcpToolsTokens: 0,
+          skillsTokens: 9100,
+          systemPromptTokens: 3400,
+          memoryFilesTokens: 5500,
+        },
+      },
+      rawContextTokens: 7600,
+      effectiveLimit: 1_000_000,
+      compactEnabled: true,
+      thresholdPercent: 85,
+    })
+    expect(bd.usedTokens).toBe(7600 + 6300 + 9100 + 3400 + 5500)
+    expect(bd.autoCompactBufferTokens).toBe(150_000)
+    expect(bd.usedTokens + bd.autoCompactBufferTokens + bd.freeSpaceTokens).toBe(1_000_000)
+
+    const bdOff = computeContextBreakdown({
+      stats: { contextTokens: bd.usedTokens, contextBreakdown: bd },
+      rawContextTokens: bd.usedTokens,
+      effectiveLimit: 1_000_000,
+      compactEnabled: false,
+      thresholdPercent: 85,
+    })
+    expect(bdOff.autoCompactBufferTokens).toBe(0)
+    expect(bdOff.usedTokens + bdOff.freeSpaceTokens).toBe(1_000_000)
+
+    // Fallback live model time while busy must subtract toolDurationMs and approvalWaitMs
+    expect(
+      computeLiveModelDurationMs({
+        modelDurationMs: 0,
+        toolDurationMs: 136_000,
+        approvalWaitMs: 10_000,
+        busy: true,
+        busyElapsedSec: 396,
+      }),
+    ).toBe(250_000)
+    expect(
+      computeLiveModelDurationMs({
+        modelDurationMs: 18_500,
+        toolDurationMs: 136_000,
+        busy: true,
+        busyElapsedSec: 396,
+      }),
+    ).toBe(18_500)
+  })
+
+  test("#14: concurrent session SSE guard drops cross-session events and preserves live streaming turns", () => {
+    expect(shouldIgnoreSessionScopedSseEvent("assistant.delta", { sessionId: "sid-bg" }, "sid-active")).toBe(true)
+    expect(shouldIgnoreSessionScopedSseEvent("assistant.delta", { sessionId: "sid-active" }, "sid-active")).toBe(false)
+    expect(shouldIgnoreSessionScopedSseEvent("sessions.updated", { sessionId: "sid-bg" }, "sid-active")).toBe(false)
+    expect(shouldIgnoreSessionScopedSseEvent("turn.started", { sessionId: "sid-new" }, null)).toBe(false)
+    expect(shouldIgnoreSessionScopedSseEvent("assistant.delta", { sessionId: "sid-bg" }, null)).toBe(true)
+
+    const hydrated = [
+      { id: "u-1", role: "user", text: "Run build", timestamp: "10:00" },
+      { id: "t1-a", role: "assistant", text: "", timestamp: "10:00", streaming: false },
+    ]
+    const mapped = [
+      { id: "u-1", role: "user", text: "Run build", timestamp: "10:00" },
+      { id: "t1-a", role: "assistant", text: "Streaming live output...", thinking: "Analyzing", timestamp: "10:00", streaming: true },
+    ]
+    const merged = mergeHydratedAndLiveTurns(hydrated, mapped, (s) => s)
+    expect(merged).toHaveLength(2)
+    expect(merged[1].streaming).toBe(true)
+    expect(merged[1].text).toBe("Streaming live output...")
+    expect(merged[1].thinking).toBe("Analyzing")
   })
 })

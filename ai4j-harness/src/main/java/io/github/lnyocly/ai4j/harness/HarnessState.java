@@ -3,6 +3,7 @@ package io.github.lnyocly.ai4j.harness;
 import io.github.lnyocly.ai4j.agent.session.AgentSessionSnapshot;
 import io.github.lnyocly.ai4j.harness.decisions.DecisionsProviderRecord;
 import io.github.lnyocly.ai4j.harness.decisions.DecisionsSettingsRecord;
+import io.github.lnyocly.ai4j.harness.dispatch.SquadPackageRecord;
 import io.github.lnyocly.ai4j.harness.fleet.FleetNodeRecord;
 import io.github.lnyocly.ai4j.harness.fleet.OrphanHandoffExport;
 import lombok.AllArgsConstructor;
@@ -78,6 +79,8 @@ public class HarnessState {
     @Builder.Default
     private Map<String, AgentBlueprintRecord> agentBlueprints = new LinkedHashMap<String, AgentBlueprintRecord>();
     @Builder.Default
+    private Map<String, SquadPackageRecord> squadPackages = new LinkedHashMap<String, SquadPackageRecord>();
+    @Builder.Default
     private Map<String, SquadRunRecord> squadRuns = new LinkedHashMap<String, SquadRunRecord>();
     @Builder.Default
     private Map<String, TypedArtifactRecord> typedArtifacts = new LinkedHashMap<String, TypedArtifactRecord>();
@@ -149,6 +152,7 @@ public class HarnessState {
         if (steers == null) steers = new LinkedHashMap<String, SteerRecord>();
         if (handoffs == null) handoffs = new LinkedHashMap<String, HandoffRecord>();
         if (agentBlueprints == null) agentBlueprints = new LinkedHashMap<String, AgentBlueprintRecord>();
+        if (squadPackages == null) squadPackages = new LinkedHashMap<String, SquadPackageRecord>();
         if (squadRuns == null) squadRuns = new LinkedHashMap<String, SquadRunRecord>();
         if (typedArtifacts == null) typedArtifacts = new LinkedHashMap<String, TypedArtifactRecord>();
         if (todos == null) todos = new LinkedHashMap<String, TodoRecord>();

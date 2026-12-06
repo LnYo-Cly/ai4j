@@ -28,4 +28,18 @@ public class LeaseClaimRequest {
 
     @Builder.Default
     private long leaseDurationMillis = 60_000L;
+
+    /** Optional actor identifier (e.g. human/agent principal) used for self-review exclusion enforcement. */
+    private String actorId;
+
+    /** Preserves the 5-arg constructor signature from before actorId was added. */
+    public LeaseClaimRequest(String workerId,
+                             String nodeId,
+                             String scopeKey,
+                             List<String> workerTags,
+                             long leaseDurationMillis) {
+        this(workerId, nodeId, scopeKey,
+                workerTags == null ? new ArrayList<String>() : workerTags,
+                leaseDurationMillis, null);
+    }
 }

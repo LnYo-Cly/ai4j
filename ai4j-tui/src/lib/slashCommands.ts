@@ -26,6 +26,7 @@ export const SLASH_COMMANDS: SlashCommandDef[] = [
   { command: "/kb distill", description: "Distill session Q&A cards with conflict review (/kb distill [--last N] [--dataset <id>])", badge: "[kb]" },
   { command: "/kb mcp", description: "Show local read-only Knowledge MCP & copy config (/kb mcp [--copy claude|codex|cursor|http|stdio])", badge: "[kb]" },
   { command: "/skills", description: "Browse discovered skills and insert /<skill> verbatim" },
+  { command: "/a2ui", description: "Trigger numbered action on the latest inline A2UI surface (/a2ui [1..N|name])" },
   { command: "/mcp", description: "Inspect and toggle MCP Gateway servers" },
   { command: "/plan", description: "Toggle KV-cache-stable Plan overlay (/plan | /plan off)" },
   { command: "/harness", description: "Switch to HARNESS preset (STANDARD + HA governance)" },

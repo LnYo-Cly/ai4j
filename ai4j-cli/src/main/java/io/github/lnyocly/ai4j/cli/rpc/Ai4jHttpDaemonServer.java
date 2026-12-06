@@ -374,7 +374,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
     }
 
     private void handleClientSocket(Socket socket) {
-        boolean keepOpenForSse = false;
+        boolean keepOpenForSse = false; String requestOrigin = null;
         try {
             socket.setTcpNoDelay(true);
             socket.setSoTimeout(30000);
@@ -385,11 +385,11 @@ public class Ai4jHttpDaemonServer implements Closeable {
             if (req == null) {
                 return;
             }
+            requestOrigin = req.headers.get("origin");
             if (!isAllowedHostHeader(req)) {
                 writeJsonError(rawOut, 403, "Forbidden", "Disallowed Host header");
                 return;
             }
-            String requestOrigin = req.headers.get("origin");
             if ("OPTIONS".equalsIgnoreCase(req.method)) {
                 writeEmptyResponse(rawOut, 204, "No Content", requestOrigin);
                 return;
@@ -714,27 +714,27 @@ public class Ai4jHttpDaemonServer implements Closeable {
             int code = FleetCenterService.ERROR_UNAUTHORIZED.equals(ex.getErrorCode()) ? 401 : 400;
             String reason = code == 401 ? "Unauthorized" : "Bad Request";
             try {
-                writeJsonError(socket.getOutputStream(), code, reason, safeMessage(ex));
+                writeJsonError(socket.getOutputStream(), code, reason, safeMessage(ex), requestOrigin);
             } catch (IOException ignored) {
             }
         } catch (HarnessConflictException ex) {
             try {
-                writeJsonError(socket.getOutputStream(), 409, "Conflict", safeMessage(ex));
+                writeJsonError(socket.getOutputStream(), 409, "Conflict", safeMessage(ex), requestOrigin);
             } catch (IOException ignored) {
             }
         } catch (IllegalArgumentException ex) {
             try {
-                writeJsonError(socket.getOutputStream(), 400, "Bad Request", safeMessage(ex));
+                writeJsonError(socket.getOutputStream(), 400, "Bad Request", safeMessage(ex), requestOrigin);
             } catch (IOException ignored) {
             }
         } catch (IllegalStateException ex) {
             try {
-                writeJsonError(socket.getOutputStream(), 409, "Conflict", safeMessage(ex));
+                writeJsonError(socket.getOutputStream(), 409, "Conflict", safeMessage(ex), requestOrigin);
             } catch (IOException ignored) {
             }
         } catch (Exception ex) {
             try {
-                writeJsonError(socket.getOutputStream(), 500, "Internal Server Error", safeMessage(ex));
+                writeJsonError(socket.getOutputStream(), 500, "Internal Server Error", safeMessage(ex), requestOrigin);
             } catch (IOException ignored) {
             }
         } finally {
@@ -1853,7 +1853,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
                 || "/harness".equals(path) || path.startsWith("/harness/")
                 || "/fleet".equals(path) || path.startsWith("/fleet/") || "/mesh".equals(path) || path.startsWith("/mesh/") || "/hub".equals(path) || path.startsWith("/hub/")
                 || "/remote".equals(path) || path.startsWith("/remote/") || "/doctor".equals(path) || path.startsWith("/doctor/")
-                || path.startsWith("/github/") || path.startsWith("/channels/");
+                || path.startsWith("/github/") || path.startsWith("/channels/") || "/network".equals(path) || path.startsWith("/network/");
     }
 
     private void servePluginStaticAsset(OutputStream out, String path, String origin) throws IOException {

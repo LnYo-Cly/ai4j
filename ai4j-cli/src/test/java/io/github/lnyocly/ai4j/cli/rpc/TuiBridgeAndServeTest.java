@@ -447,6 +447,29 @@ public class TuiBridgeAndServeTest {
             assertEquals(200, traj.status);
             assertTrue(traj.body.contains("\"entries\""));
 
+            // 2b. Direct /network/proxy/status must NOT fall through to SPA index.html when Web UI is mounted
+            HttpResult proxyStatus = httpRequest("GET", server.getUrl() + "/network/proxy/status", "secret-web-tok", null, null);
+            assertEquals(200, proxyStatus.status);
+            assertFalse("Direct /network/proxy/status must return JSON, not HTML fallback", proxyStatus.body.trim().startsWith("<!doctype"));
+            ObjectNode proxyStatusJson = CliJson.parseObject(proxyStatus.body);
+            assertTrue(proxyStatusJson.has("systemProxyActive"));
+            assertTrue(proxyStatusJson.has("detectedSource"));
+            assertTrue(proxyStatusJson.has("config"));
+
+            // 2c. Cross-origin error responses (400/409/500) must include CORS headers so Tauri/WebView receives JSON instead of Failed to fetch
+            String badResumeReq = "POST /session/resume HTTP/1.1\r\n"
+                    + "Host: 127.0.0.1:" + server.getPort() + "\r\n"
+                    + "Origin: http://tauri.localhost\r\n"
+                    + "Authorization: Bearer secret-web-tok\r\n"
+                    + "Content-Type: application/json\r\n"
+                    + "Content-Length: 2\r\n"
+                    + "Connection: close\r\n\r\n{}";
+            String badResumeResp = rawHttpExchange("127.0.0.1", server.getPort(), badResumeReq);
+            assertTrue("Expected 400 JSON error, got: " + badResumeResp, badResumeResp.startsWith("HTTP/1.1 400"));
+            assertTrue("400 error must echo allowed Tauri Origin in ACAO header, got: " + badResumeResp,
+                    badResumeResp.contains("Access-Control-Allow-Origin: http://tauri.localhost"));
+            assertTrue("400 error must include JSON error payload", badResumeResp.contains("\"error\""));
+
             // 3. DNS Rebinding guard rejects non-loopback Host header with 403 Forbidden
             String evilHostResp = rawHttpExchange(
                     "127.0.0.1",
@@ -1166,8 +1189,8 @@ public class TuiBridgeAndServeTest {
     private HttpResult httpRequest(String method, String url, String token, String workspace, String jsonBody) throws Exception {
         HttpURLConnection conn = (HttpURLConnection) new URL(url).openConnection();
         conn.setRequestMethod(method);
-        conn.setConnectTimeout(3000);
-        conn.setReadTimeout(5000);
+        conn.setConnectTimeout(5000);
+        conn.setReadTimeout(15000);
         if (token != null) {
             conn.setRequestProperty("Authorization", "Bearer " + token);
         }

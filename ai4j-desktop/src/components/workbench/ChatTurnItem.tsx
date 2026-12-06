@@ -19,6 +19,7 @@ import { ArtifactDeliverableCard } from "@/components/ai/DeliverableCard"
 import { extractTurnChangedFiles, TurnChangedFilesCard } from "@/components/ai/TurnChangedFilesCard"
 import { CompactTurnRow, UserTurnRow } from "@/components/workbench/ChatTurnAuxiliary"
 import { useStreamingTurnOverlay } from "@/hooks/useStreamingTurnOverlay"
+import { partitionTurnA2uiSurfaces } from "@/lib/a2uiTimeline"
 import {
   mergeTurnWithStreamingOverlay,
   type StreamingDeltaStore,
@@ -206,6 +207,10 @@ export const ChatTurnItem = React.memo(function ChatTurnItem({
         : [],
     [effectiveTurn, inheritedContexts],
   )
+  const a2uiPartition = useMemo(
+    () => partitionTurnA2uiSurfaces(orderedTimeline, a2uiSurfaces),
+    [orderedTimeline, a2uiSurfaces],
+  )
   const turnSources = useMemo(
     () => (effectiveTurn.role === "assistant" ? extractTurnSources(effectiveTurn) : []),
     [effectiveTurn],
@@ -273,11 +278,13 @@ export const ChatTurnItem = React.memo(function ChatTurnItem({
         onOpenFile={onOpenWorkspaceFile}
         resolveRawFileUrl={resolveRawFileUrl}
         onZoomImage={onZoomImage}
+        a2uiSurfacesById={a2uiPartition.byId}
+        a2uiCallbacks={a2uiCallbacks}
       />
 
-      {a2uiCallbacks && (
+      {a2uiCallbacks && a2uiPartition.unplaced.length > 0 && (
         <A2uiTurnSurfaces
-          surfaces={a2uiSurfaces}
+          surfaces={a2uiPartition.unplaced}
           {...a2uiCallbacks}
           onOpenFile={(p) => onOpenWorkspaceFile(p)}
         />

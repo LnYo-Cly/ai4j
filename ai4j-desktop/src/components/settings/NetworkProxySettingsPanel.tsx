@@ -26,6 +26,39 @@ interface NetworkProxySettingsPanelProps {
   onToast?: (message: string) => void
 }
 
+export function formatSystemProxyLabel(args: {
+  status: NetworkProxyStatusSnapshot | null
+  statusError: string | null
+  refreshing: boolean
+  connected: boolean
+  isEn: boolean
+}): string {
+  const { status, statusError, refreshing, connected, isEn } = args
+  if (status?.detectedSystemProxy) {
+    return isEn
+      ? `Following system proxy: ${status.detectedSystemProxy}`
+      : `跟随系统代理: ${status.detectedSystemProxy}`
+  }
+  if (status) {
+    return isEn
+      ? "Following system proxy: none detected (direct)"
+      : "跟随系统代理: 当前未检测到系统代理（直连）"
+  }
+  if (statusError) {
+    return isEn
+      ? "Following system proxy: detection failed (click refresh to retry)"
+      : "跟随系统代理: 系统代理探测失败（点击刷新重试）"
+  }
+  if (connected && refreshing) {
+    return isEn
+      ? "Following system proxy: detecting..."
+      : "跟随系统代理: 正在检测系统代理…"
+  }
+  return isEn
+    ? "Following system proxy: waiting for daemon..."
+    : "跟随系统代理: 等待检测系统代理…"
+}
+
 export function NetworkProxySettingsPanel({
   client,
   connected,
@@ -40,6 +73,7 @@ export function NetworkProxySettingsPanel({
     [settings?.values?.network],
   )
   const [status, setStatus] = useState<NetworkProxyStatusSnapshot | null>(null)
+  const [statusError, setStatusError] = useState<string | null>(null)
   const [refreshing, setRefreshing] = useState(false)
   const [saving, setSaving] = useState(false)
   const [testingKey, setTestingKey] = useState<string | null>(null)
@@ -60,8 +94,9 @@ export function NetworkProxySettingsPanel({
     try {
       const snap = await fetchNetworkProxyStatus(client.getTarget().baseUrl, client.getAuthToken())
       setStatus(snap)
-    } catch {
-      // ignore offline probe error
+      setStatusError(null)
+    } catch (err) {
+      setStatusError(err instanceof Error ? err.message : String(err))
     } finally {
       setRefreshing(false)
     }
@@ -70,6 +105,15 @@ export function NetworkProxySettingsPanel({
   useEffect(() => {
     void loadStatus()
   }, [loadStatus, settings?.revision])
+
+  useEffect(() => {
+    if (!connected || typeof window === "undefined") return
+    const handleFocus = () => {
+      void loadStatus()
+    }
+    window.addEventListener("focus", handleFocus)
+    return () => window.removeEventListener("focus", handleFocus)
+  }, [connected, loadStatus])
 
   const patchNetwork = async (patch: Partial<NetworkProxyConfig>) => {
     setSaving(true)
@@ -97,6 +141,9 @@ export function NetworkProxySettingsPanel({
       })
     } finally {
       setTestingKey(null)
+      if (key === "global" || config.mode === "auto") {
+        void loadStatus()
+      }
     }
   }
 
@@ -133,13 +180,13 @@ export function NetworkProxySettingsPanel({
     })
   }
 
-  const systemProxyLabel = status?.detectedSystemProxy
-    ? isEn
-      ? `Following system proxy: ${status.detectedSystemProxy}`
-      : `跟随系统代理: ${status.detectedSystemProxy}`
-    : isEn
-      ? "Following system proxy: none detected (direct)"
-      : "跟随系统代理: 当前未检测到系统代理（直连）"
+  const systemProxyLabel = formatSystemProxyLabel({
+    status,
+    statusError,
+    refreshing,
+    connected,
+    isEn,
+  })
 
   const activeCustomProxyUrl =
     config.savedProxies.find((p) => p.id === config.customProxyId)?.url ||
@@ -206,7 +253,7 @@ export function NetworkProxySettingsPanel({
                 {isEn ? "Proxy" : "代理"}
               </div>
               <div className="mt-0.5 flex items-center gap-1.5 text-[12px] text-zinc-500 dark:text-zinc-400">
-                <span className="font-mono text-[11.5px]">
+                <span data-testid="network-proxy-system-status" className="font-mono text-[11.5px]">
                   {config.mode === "auto"
                     ? systemProxyLabel
                     : config.mode === "off"
@@ -224,6 +271,7 @@ export function NetworkProxySettingsPanel({
                 {config.mode === "auto" && (
                   <button
                     type="button"
+                    data-testid="network-proxy-refresh-btn"
                     disabled={refreshing || !connected}
                     onClick={() => void loadStatus()}
                     title={isEn ? "Re-detect system proxy" : "重新探测系统代理"}
@@ -238,6 +286,7 @@ export function NetworkProxySettingsPanel({
             <div className="flex shrink-0 items-center gap-2.5">
               <button
                 type="button"
+                data-testid="network-proxy-test-btn"
                 disabled={!connected || testingKey !== null}
                 onClick={() =>
                   void runProxyTest("global", {
@@ -268,6 +317,7 @@ export function NetworkProxySettingsPanel({
 
           {testResult && (
             <div
+              data-testid="network-proxy-test-result"
               className={cn(
                 "mt-2.5 flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11.5px]",
                 testResult.ok

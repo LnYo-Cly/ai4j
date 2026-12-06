@@ -13,14 +13,11 @@ import type {
 } from "./client/types.js"
 import { Composer, SLASH_COMMANDS, type SlashCommandDef } from "./components/Composer.js"
 import { DynamicExtensionSlot } from "./components/DynamicExtensionSlot.js"
+import { InlineA2uiDock } from "./components/InlineA2uiDock.js"
 import { InlineApprovalDock } from "./components/InlineApprovalDock.js"
 import { InlineQuestionDock } from "./components/InlineQuestionDock.js"
 import { MessageStream, type RecentSessionSummary } from "./components/MessageStream.js"
-import {
-  ModelPickerModal,
-  normalizeReasoningLevel,
-  resolveReasoningOptions,
-} from "./components/ModelPickerModal.js"
+import { ModelPickerModal, normalizeReasoningLevel, resolveReasoningOptions } from "./components/ModelPickerModal.js"
 import { CommandPaletteModal, ShortcutsModal } from "./components/Overlays.js"
 import { PluginHubModal } from "./components/PluginHubModal.js"
 import { FALLBACK_PRESETS, ProviderSetupModal } from "./components/ProviderSetupModal.js"
@@ -32,6 +29,7 @@ import { ToastOverlay, type ToastLevel, type ToastMessage } from "./components/T
 import { TopBar } from "./components/TopBar.js"
 import { HarnessModal } from "./components/HarnessModal.js"
 import { HarnessCenterDualPane } from "./components/HarnessCenterDualPane.js"
+import type { A2uiApiClient } from "./client/a2uiClient.js"
 import {
   type DeviceCodeStartResult, TuiCenterClient, type TuiCenterExecution, type TuiCenterTask,
   type TuiCenterWork, type TuiSseStatus, type TuiSupervisoryAgenda,
@@ -41,29 +39,15 @@ import { parseCenterSlashCommand } from "./client/centerCommands.js"
 import { executeCenterSlashCommand } from "./client/centerRuntimeController.js"
 import { resolveDecisionsClient, tryDispatchDecisionsSlashCommand, type DecisionsApiClient } from "./client/decisionsCommands.js"
 import type { TuiCenterProfile } from "./client/centerProfileStore.js"
-import {
-  DEMO_MEMORIES_PAYLOAD,
-  buildDemoTurnPair,
-  completeDemoAssistantTurn,
-  formatTurnsAsMarkdown,
-  isNotFoundError,
-  summarizeMemoryPayload,
-  truncateTurnsAtCheckpoint,
-} from "./utils/sessionHelpers.js"
+import { DEMO_MEMORIES_PAYLOAD, buildDemoTurnPair, completeDemoAssistantTurn, formatTurnsAsMarkdown, isNotFoundError, summarizeMemoryPayload, truncateTurnsAtCheckpoint } from "./utils/sessionHelpers.js"
 import { JobsAndSettingsModal, type BackgroundJobRow } from "./components/JobsAndSettingsModal.js"
 import { KnowledgeModal } from "./components/KnowledgeModal.js"
 import { KnowledgeV2Modals } from "./components/KnowledgeMcpModal.js"
 import { KnowledgeV3Modals } from "./components/KnowledgeModelsModal.js"
 import { TrajectoryModal } from "./components/TrajectoryModal.js"
-import {
-  INITIAL_FILES,
-  INITIAL_TODOS,
-  INITIAL_TURNS,
-  type ChatTurn,
-  type ModifiedFile,
-  type TodoItem,
-  type ToolCallItem,
-} from "./data/demoSession.js"
+import { INITIAL_FILES, INITIAL_TODOS, INITIAL_TURNS, type ChatTurn, type ModifiedFile, type TodoItem, type ToolCallItem } from "./data/demoSession.js"
+import { createTuiA2uiController } from "./lib/a2uiState.js"
+import { appendTurnTextDelta } from "./lib/a2uiStore.js"
 import { createTuiKnowledgeController } from "./lib/kbState.js"
 import type { KnowledgeV2ApiClient } from "./lib/kbV2Client.js"
 import type { KnowledgeV3ApiClient } from "./lib/kbV3Client.js"
@@ -83,7 +67,7 @@ export interface AppProps {
   client?: Ai4jBackendClient
   knowledgeV2Client?: KnowledgeV2ApiClient
   knowledgeV3Client?: KnowledgeV3ApiClient
-  decisionsClient?: DecisionsApiClient
+  decisionsClient?: DecisionsApiClient; a2uiClient?: A2uiApiClient
   demoMode?: boolean
   initialWorkspaceName?: string
   initialCenterProfile?: TuiCenterProfile
@@ -244,6 +228,10 @@ export function App(props: AppProps = {}) {
     workspacePath, sessionId: currentSessionId, turns, onCopyClipboard: props.onCopyClipboard,
     setTurns, showToast, setLastNotice,
   })
+  const a2uiCtrl = createTuiA2uiController({
+    client: props.client, a2uiClient: props.a2uiClient, setTurns, showToast, setLastNotice,
+    flushPendingDeltas: () => flushPendingDeltas(), ensureAssistantTurn: (tid) => ensureAssistantTurn(tid), onFollowupMessage: (msg) => handleSubmit(msg),
+  })
   const theme = appearanceCtrl.theme
   const syntaxStyle = createMemo(() => buildSyntaxStyle(theme(), renderer))
   const showSidebar = createMemo(() => sidebarPref() && dims().width >= 106)
@@ -251,20 +239,10 @@ export function App(props: AppProps = {}) {
     Math.round((contextTokens() / Math.max(1, contextLimit())) * 100),
   )
   const anyModalOpen = () =>
-    paletteOpen() ||
-    shortcutsModalOpen() ||
-    modelModalOpen() ||
-    sessionModalOpen() ||
-    pluginModalOpen() ||
-    trajectoryModalOpen() ||
-    harnessModalOpen() ||
-    kbCtrl.anyModalOpen() ||
-    centerDualPaneOpen() ||
-    jobsSettingsModalOpen() ||
-    providerModalOpen() ||
-    rewindModalOpen() ||
-    activeApproval() !== null ||
-    activeQuestion() !== null
+    paletteOpen() || shortcutsModalOpen() || modelModalOpen() || sessionModalOpen() || pluginModalOpen() ||
+    trajectoryModalOpen() || harnessModalOpen() || kbCtrl.anyModalOpen() || centerDualPaneOpen() ||
+    jobsSettingsModalOpen() || providerModalOpen() || rewindModalOpen() ||
+    activeApproval() !== null || activeQuestion() !== null || a2uiCtrl.activeBlockingSurface() !== null
 
   const openRewindModal = (intent: RewindForkIntent = "rewind") => {
     setRewindModalIntent(intent)
@@ -342,15 +320,11 @@ export function App(props: AppProps = {}) {
             },
           ]
         } else {
-          next = next.map((t) =>
-            t.id === assistantId
-              ? {
-                  ...t,
-                  text: addText ? t.text + addText : t.text,
-                  thinking: addThink ? (t.thinking ?? "") + addThink : t.thinking,
-                }
-              : t,
-          )
+          next = next.map((t) => {
+            if (t.id !== assistantId) return t
+            const withText = addText ? appendTurnTextDelta(t, addText) : t
+            return addThink ? { ...withText, thinking: (withText.thinking ?? "") + addThink } : withText
+          })
         }
       }
       return next
@@ -545,7 +519,7 @@ export function App(props: AppProps = {}) {
     if (Array.isArray(init.presets) && init.presets.length > 0) setPresets(init.presets)
     if (init.session) applySessionSnapshot(init.session)
     appearanceCtrl.hydrateFromSettings()
-    void kbCtrl.refresh()
+    void kbCtrl.refresh(); void a2uiCtrl.hydrate()
     refreshSkills()
     refreshRecentSessions()
 
@@ -679,7 +653,7 @@ export function App(props: AppProps = {}) {
       }
       case "daemon.reconnected": {
         setReconnectingLabel(null)
-        void kbCtrl.refresh()
+        void kbCtrl.refresh(); void a2uiCtrl.hydrate()
         showToast("Reconnected to AI4J daemon")
         setLastNotice("Daemon reconnected & state synced")
         break
@@ -889,6 +863,7 @@ export function App(props: AppProps = {}) {
       case "team.board.updated": { setTeamBoard(d as unknown as TeamBoardSnapshot); break }
       case "agents.updated": { const ag = d as unknown as HarnessOverviewPayload["agents"]; setLiveAgents(ag); setHarnessOverview((prev) => prev ? { ...prev, agents: ag } : prev); break }
       case "knowledge.citations": { kbCtrl.handleKnowledgeCitationsEvent(d); break }
+      case "a2ui.surface": case "a2ui.state": case "a2ui.dataModel": { a2uiCtrl.handleBackendEvent(ev.event, d); break }
       case "error": {
         flushPendingDeltas()
         pendingOptimisticTurn = null
@@ -1293,11 +1268,12 @@ export function App(props: AppProps = {}) {
     }
     const res = await props.client.resumeSession(sessionId)
     pendingOptimisticTurn = null
-    kbCtrl.clearPendingCitations()
+    kbCtrl.clearPendingCitations(); a2uiCtrl.reset()
     if (res.session) applySessionSnapshot(res.session)
     if (Array.isArray(res.turns)) {
       setTurns(res.turns as ChatTurn[])
     }
+    void a2uiCtrl.hydrate()
     showToast(`Resumed session ${sessionId.slice(0, 12)}`, "success")
   }
 
@@ -1411,6 +1387,7 @@ export function App(props: AppProps = {}) {
       setHarnessModalOpen(true)
       return
     }
+    if (a2uiCtrl.tryDispatchSlashCommand(raw)) return
     if (tryDispatchDecisionsSlashCommand(raw, { client: activeDecisionsClient(), setLastNotice, showToast, onMutated: () => { void props.client?.getHarnessOverview?.().then(setHarnessOverview).catch(() => {}) } })) return
     if (tryDispatchMultiAgentSlashCommand(raw, { transport: createDaemonMultiAgentTransport(() => ({ baseUrl: props.client?.daemonUrl, token: props.client?.daemonToken })), overview: harnessOverview(), liveAgents: liveAgents(), onAgentsUpdated: setLiveAgents, onTeamBoardUpdated: setTeamBoard, onHarnessMutated: () => { void props.client?.getHarnessOverview?.().then(setHarnessOverview).catch(() => {}) }, showToast, setLastNotice })) return
     const centerCmd = parseCenterSlashCommand(raw)
@@ -1501,7 +1478,7 @@ export function App(props: AppProps = {}) {
     }
     if (cmd === "/clear") {
       pendingOptimisticTurn = null
-      kbCtrl.clearPendingCitations()
+      kbCtrl.clearPendingCitations(); a2uiCtrl.reset()
       setPendingApprovals([])
       setTurns([])
       setFiles([])
@@ -1811,7 +1788,7 @@ export function App(props: AppProps = {}) {
       ])
     } else if (action === "clear") {
       pendingOptimisticTurn = null
-      kbCtrl.clearPendingCitations()
+      kbCtrl.clearPendingCitations(); a2uiCtrl.reset()
       setPendingApprovals([])
       setTurns([])
       setFiles([])
@@ -1845,7 +1822,8 @@ export function App(props: AppProps = {}) {
       jobsSettingsModalOpen() ||
       rewindModalOpen() ||
       activeApproval() !== null ||
-      activeQuestion() !== null
+      activeQuestion() !== null ||
+      a2uiCtrl.activeBlockingSurface() !== null
     ) {
       lastEmptyEscAt = 0
       return
@@ -1978,47 +1956,62 @@ export function App(props: AppProps = {}) {
           configured={configured()}
           recentSessions={recentSessions()}
           sidebarOpen={showSidebar()}
+          a2uiSurfacesById={a2uiCtrl.surfacesById()}
+          a2uiUnplacedForTurn={a2uiCtrl.unplacedSurfacesForTurn}
         />
 
         <TodoDockBar theme={theme()} todos={todos()} teamBoard={teamBoard()} sidebarOpen={showSidebar()} expanded={todoDockOpen()} />
 
-        {/* Inline bottom-docked permission prompt, agent question dock, or Composer */}
+        {/* Inline bottom-docked permission prompt, agent question dock, blocking A2UI form, or Composer */}
         <Show
           when={activeApproval()}
           fallback={
             <Show
               when={activeQuestion()}
               fallback={
-                <Composer
-                  theme={theme()}
-                  mode={mode()}
-                  planMode={planMode()}
-                  model={modelName()}
-                  provider={providerName()}
-                  reasoningEffort={reasoningEffort()}
-                  focused={!anyModalOpen()}
-                  busy={busy()}
-                  commands={mergedSlashCommands()}
-                  knowledgeDatasets={kbCtrl.datasets()}
-                  mountedKnowledgeIds={kbCtrl.mount().mountedDatasetIds}
-                  knowledgeProgress={kbCtrl.progress()}
-                  onSelectKnowledgeDataset={(ds) => {
-                    void kbCtrl.mountDataset(ds).catch((err) => {
-                      showToast(`Failed to mount KB "${ds.name}": ${err instanceof Error ? err.message : String(err)}`, "error", 4200)
-                    })
-                  }}
-                  onSearchFiles={props.client ? (q) => props.client!.searchFiles(q, 16) : undefined}
-                  onPopupOpenChange={setComposerPopupOpen}
-                  onDraftChange={setComposerDraft}
-                  onPasteFolded={(label) => showToast(label, "info")}
-                  onRegisterInsert={(fn) => {
-                    insertIntoComposer = fn
-                  }}
-                  onRegisterSetText={(fn) => {
-                    setComposerText = fn
-                  }}
-                  onSubmit={handleSubmit}
-                />
+                <Show
+                  when={Boolean(a2uiCtrl.activeBlockingSurface())}
+                  fallback={
+                    <Composer
+                      theme={theme()}
+                      mode={mode()}
+                      planMode={planMode()}
+                      model={modelName()}
+                      provider={providerName()}
+                      reasoningEffort={reasoningEffort()}
+                      focused={!anyModalOpen()}
+                      busy={busy()}
+                      commands={mergedSlashCommands()}
+                      knowledgeDatasets={kbCtrl.datasets()}
+                      mountedKnowledgeIds={kbCtrl.mount().mountedDatasetIds}
+                      knowledgeProgress={kbCtrl.progress()}
+                      onSelectKnowledgeDataset={(ds) => {
+                        void kbCtrl.mountDataset(ds).catch((err) => {
+                          showToast(`Failed to mount KB "${ds.name}": ${err instanceof Error ? err.message : String(err)}`, "error", 4200)
+                        })
+                      }}
+                      onSearchFiles={props.client ? (q) => props.client!.searchFiles(q, 16) : undefined}
+                      onPopupOpenChange={setComposerPopupOpen}
+                      onDraftChange={setComposerDraft}
+                      onPasteFolded={(label) => showToast(label, "info")}
+                      onRegisterInsert={(fn) => {
+                        insertIntoComposer = fn
+                      }}
+                      onRegisterSetText={(fn) => {
+                        setComposerText = fn
+                      }}
+                      onSubmit={handleSubmit}
+                    />
+                  }
+                >
+                  <InlineA2uiDock
+                    theme={theme()}
+                    surface={a2uiCtrl.activeBlockingSurface()!}
+                    busyAction={a2uiCtrl.busyAction()}
+                    onUpdatePath={a2uiCtrl.updatePath}
+                    onDispatchCall={a2uiCtrl.dispatchCall}
+                  />
+                </Show>
               }
             >
               {(q) => (
