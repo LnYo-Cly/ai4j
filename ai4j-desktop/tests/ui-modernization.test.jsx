@@ -1,14 +1,25 @@
 import { describe, expect, test } from "bun:test"
+import { readFileSync } from "node:fs"
+import { resolve } from "node:path"
 import { renderToStaticMarkup } from "react-dom/server"
-import "../src/i18n"
+import i18n from "../src/i18n"
 import { createGitWorktreeClient, normalizeWorkspaceGitState } from "../src/api/gitWorktreeClient"
 import { ConversationMinimap } from "../src/components/ai/ConversationMinimap"
 import { MarkdownRenderer } from "../src/components/ai/MarkdownRenderer"
+import { SideQuestionPanel } from "../src/components/ai/SideQuestionPanel"
 import { ThoughtChainGroup } from "../src/components/ai/ThoughtChainGroup"
+import { MemoryView } from "../src/components/MemoryView"
+import { ModelsView } from "../src/components/ModelsView"
+import { PluginsView } from "../src/components/PluginsView"
+import { TrajectoryInspectorPane } from "../src/components/trajectory/TrajectoryInspectorPane"
+import { trajectoryEntryToToolCall } from "../src/components/trajectory/trajectoryHelpers"
 import { TooltipProvider } from "../src/components/ui/tooltip"
+import { UserTurnRow } from "../src/components/workbench/ChatTurnAuxiliary"
 import { EmptyLandingHero } from "../src/components/workbench/EmptyLandingHero"
 import { WorkbenchHeader } from "../src/components/workbench/WorkbenchHeader"
 import { modernUiEn, modernUiZh } from "../src/i18n/locales/viewsModernUi"
+import { wave2UiEn, wave2UiZh } from "../src/i18n/locales/viewsWave2Ui"
+import { UiSlotRegistry } from "../src/slots/UiSlotRegistry"
 import { zhCN } from "../src/i18n/locales/zh-CN"
 import { en } from "../src/i18n/locales/en"
 import { splitMarkdownBlocks, stabilizeStreamingMarkdownTail } from "../src/lib/markdownBlocks"
@@ -297,6 +308,226 @@ describe("Desktop UI Modernization (Phases 1-4)", () => {
       await expect(client.getGitState()).rejects.toThrow(/non-JSON/i)
     } finally {
       globalThis.fetch = prevFetch
+    }
+  })
+})
+
+describe("Desktop UI Modernization (Wave 2)", () => {
+  test("wave2UiZh and wave2UiEn have strict 1:1 key parity with non-empty values", () => {
+    const zhKeys = collectLeafKeys(wave2UiZh)
+    const enKeys = collectLeafKeys(wave2UiEn)
+    expect(zhKeys).toEqual(enKeys)
+    expect(zhKeys.length).toBeGreaterThan(120)
+  })
+
+  test("Wave 2 modernized sources have zero hardcoded Chinese characters and zero legacy raw zinc surfaces", () => {
+    const root = resolve(import.meta.dir, "..")
+    const noChineseFiles = [
+      "src/components/CreateWorkspaceModal.tsx",
+      "src/components/modals/useCreateWorkspaceForm.ts",
+      "src/components/modals/WorkspaceGitSourceForm.tsx",
+      "src/components/modals/WorkspaceCloudUploadForm.tsx",
+      "src/components/modals/WorkspaceSshForm.tsx",
+      "src/components/ai/SideQuestionPanel.tsx",
+      "src/components/workbench/ChatTurnAuxiliary.tsx",
+      "src/components/workbench/ChatTurnItem.tsx",
+      "src/components/workbench/LivePreviewPane.tsx",
+      "src/components/trajectory/TrajectoryInspectorPane.tsx",
+    ]
+    for (const rel of noChineseFiles) {
+      const src = readFileSync(resolve(root, rel), "utf8")
+      expect(/[\u4e00-\u9fff]/.test(src), `${rel} must not contain hardcoded Chinese characters`).toBe(false)
+    }
+
+    const tokenizedFiles = [
+      ...noChineseFiles,
+      "src/components/PluginsView.tsx",
+      "src/components/TrajectoryView.tsx",
+      "src/components/ModelsView.tsx",
+      "src/components/MemoryView.tsx",
+      "src/components/LeftSidebar.tsx",
+      "src/components/HarnessView.tsx",
+      "src/components/ui/data-grid.tsx",
+      "src/components/modals/LocalFolderWorkspaceSection.tsx",
+      "src/components/modals/WorkspaceFolderListEditor.tsx",
+    ]
+    for (const rel of tokenizedFiles) {
+      const src = readFileSync(resolve(root, rel), "utf8")
+      expect(/\b(bg|text|border)-zinc-\d{2,3}\b/.test(src), `${rel} must use --ai4j-* tokens instead of raw zinc-*`).toBe(
+        false,
+      )
+    }
+  })
+
+  test("UserTurnRow folds long prompts (> 8 lines) and renders fenced code blocks cleanly", () => {
+    const slotRegistry = new UiSlotRegistry()
+    const baseUserProps = {
+      turnSpacingClass: "mb-4",
+      hasFollowingAssistant: true,
+      copied: false,
+      busy: false,
+      skillsByName: new Map(),
+      slotRegistry,
+      sharedSlotProps: {},
+      onCopyTurnText: () => {},
+      onRequestRewind: () => {},
+      onRequestFork: () => {},
+      onEditResend: () => {},
+      onDisablePlugin: () => {},
+      onOpenWorkspaceFile: () => {},
+      resolveRawFileUrl: (p) => p,
+      onZoomImage: () => {},
+    }
+    const longPrompt = Array.from({ length: 12 }, (_, idx) => `Line ${idx + 1} content`).join("\n")
+    const longHtml = renderToStaticMarkup(
+      <UserTurnRow
+        {...baseUserProps}
+        turn={{ id: "u1", role: "user", text: longPrompt, timestamp: "12:00" }}
+      />,
+    )
+    expect(longHtml).toContain('data-testid="user-turn-expand-btn"')
+    expect(longHtml).toContain("max-h-[11.5rem]")
+    expect(longHtml).toContain("overflow-hidden")
+
+    const codePrompt = "Check this snippet:\n```ts\nconst answer = 42\n```\nDone."
+    const codeHtml = renderToStaticMarkup(
+      <UserTurnRow
+        {...baseUserProps}
+        turn={{ id: "u2", role: "user", text: codePrompt, timestamp: "12:01" }}
+      />,
+    )
+    expect(codeHtml).toContain("<pre")
+    expect(codeHtml).toContain("<code")
+    expect(codeHtml).toContain("const answer = 42")
+    expect(codeHtml).not.toContain('data-testid="user-turn-expand-btn"')
+  })
+
+  test("trajectoryEntryToToolCall and TrajectoryInspectorPane render structured TerminalToolCard and BuiltInToolDetailCard", () => {
+    const bashEntry = {
+      id: "e-bash",
+      seq: 1,
+      turnIndex: 0,
+      stepIndex: 0,
+      kind: "tool",
+      source: "bash",
+      toolName: "bash",
+      summary: "bash mvn test",
+      status: "completed",
+      durationMs: 420,
+      blocks: [
+        { type: "TOOL_CALL", name: "bash", arguments: '{"command":"mvn test","cwd":"/repo"}' },
+        { type: "TOOL_RESULT", name: "bash", text: "BUILD SUCCESS\nExit code: 0" },
+      ],
+    }
+    const converted = trajectoryEntryToToolCall(bashEntry)
+    expect(converted).not.toBeNull()
+    expect(converted?.status).toBe("success")
+    expect(converted?.rawName).toBe("bash")
+
+    const bashHtml = renderToStaticMarkup(
+      <TrajectoryInspectorPane
+        width={420}
+        selectedEntry={bashEntry}
+        inspectorTab="overview"
+        onSelectTab={() => {}}
+        onClose={() => {}}
+      />,
+    )
+    expect(bashHtml).toContain('data-testid="trajectory-structured-tool"')
+    expect(bashHtml).toContain("mvn test")
+    expect(bashHtml).toContain("BUILD SUCCESS")
+
+    const malformedEntry = {
+      id: "e-grep",
+      seq: 2,
+      turnIndex: 0,
+      stepIndex: 1,
+      kind: "tool",
+      source: "grep",
+      toolName: "grep",
+      summary: "grep broken",
+      status: "failed",
+      blocks: [{ type: "TOOL_CALL", name: "grep", arguments: "{not-valid-json" }],
+      preview: "src/a.ts:10:hit",
+    }
+    const grepHtml = renderToStaticMarkup(
+      <TrajectoryInspectorPane
+        width={420}
+        selectedEntry={malformedEntry}
+        inspectorTab="preview"
+        onSelectTab={() => {}}
+        onClose={() => {}}
+      />,
+    )
+    expect(grepHtml).toContain('data-testid="trajectory-structured-tool"')
+  })
+
+  test("Wave 2 secondary views SSR cleanly in English without leaking Chinese text", async () => {
+    const prevLang = i18n.language
+    await i18n.changeLanguage("en")
+    try {
+      const dummyClient = {
+        listMemories: async () => ({ memories: [], indexLines: 0, globalDir: "", projectDir: "" }),
+        getTarget: () => ({ baseUrl: "http://127.0.0.1:9999", isLocal: true }),
+      }
+
+      const pluginsHtml = renderToStaticMarkup(
+        <PluginsView
+          plugins={[]}
+          marketplace={[]}
+          pluginsDir="/plugins"
+          onToggle={async () => {}}
+          onInstall={async () => {}}
+          onUpdate={async () => {}}
+          onRemove={async () => {}}
+          onReload={async () => {}}
+          onEnterCreatorMode={() => {}}
+        />,
+      )
+      const modelsHtml = renderToStaticMarkup(
+        <ModelsView
+          config={{ provider: "openai", protocol: "chat", baseUrl: "https://api.openai.com", configured: true, profiles: [] }}
+          activeModel="gpt-5"
+          activeProtocol="chat"
+          activeEffort="high"
+          onSelectModel={async () => {}}
+          onFetchModels={async () => ({ models: [] })}
+        />,
+      )
+      const memoryHtml = renderToStaticMarkup(
+        <MemoryView
+          client={dummyClient}
+          connected
+          workspaceName="ai4j-sdk"
+          activeSessionId={null}
+          onToast={() => {}}
+        />,
+      )
+      const sideHtml = renderToStaticMarkup(
+        <SideQuestionPanel
+          client={dummyClient}
+          connected
+          activeModel="gpt-5"
+          turns={[]}
+          onChangeTurns={() => {}}
+          pendingQuote={null}
+          onClearPendingQuote={() => {}}
+          mainContextExcerpt=""
+          onPromoteToMainChat={() => {}}
+        />,
+      )
+
+      for (const [name, html] of [
+        ["PluginsView", pluginsHtml],
+        ["ModelsView", modelsHtml],
+        ["MemoryView", memoryHtml],
+        ["SideQuestionPanel", sideHtml],
+      ]) {
+        expect(html.length, `${name} rendered`).toBeGreaterThan(50)
+        expect(/[\u4e00-\u9fff]/.test(html), `${name} leaked CJK in English mode`).toBe(false)
+      }
+    } finally {
+      await i18n.changeLanguage(prevLang || "zh-CN")
     }
   })
 })

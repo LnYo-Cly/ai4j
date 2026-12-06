@@ -156,5 +156,97 @@
     "deleteSurface": {
       "surfaceId": "deploy_form_1"
     }
+  },
+  "wave2RichSurface": {
+    "version": "1.0",
+    "createSurface": {
+      "surfaceId": "wave2_ops_1",
+      "catalogId": "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json",
+      "rootId": "root",
+      "title": "Release Telemetry & Patch Review",
+      "blocking": false,
+      "components": [
+        {
+          "id": "root",
+          "component": "Column",
+          "children": ["lat_chart", "gate_tbl", "patch_diff", "env_picker", "prod_reason"]
+        },
+        {
+          "id": "lat_chart",
+          "component": "Chart",
+          "@catalogId": "https://ai4j.dev/a2ui/catalogs/studio/v1.0",
+          "chartType": "line",
+          "title": "P95 Latency (ms)",
+          "labels": ["v1.0", "v1.1", "v1.2"],
+          "series": [
+            { "name": "Gateway", "data": [180, 142, 118], "tone": "accent" },
+            { "name": "Worker", "data": [240, 210, 165], "tone": "success" }
+          ],
+          "referenceLine": { "value": 150, "label": "SLA 150ms" }
+        },
+        {
+          "id": "gate_tbl",
+          "component": "DataTable",
+          "@catalogId": "https://ai4j.dev/a2ui/catalogs/studio/v1.0",
+          "caption": "Environment Gate Matrix",
+          "sortable": true,
+          "searchable": true,
+          "selectable": { "@path": "/selectedEnvs" },
+          "columns": [
+            { "key": "env", "label": "Env" },
+            { "key": "p95", "label": "P95", "align": "right" },
+            { "key": "status", "label": "Status" }
+          ],
+          "rows": [
+            { "env": "dev", "p95": 95, "status": "PASS" },
+            { "env": "staging", "p95": 118, "status": "PASS" },
+            { "env": "prod", "p95": 165, "status": "WARN" }
+          ],
+          "rowActions": [
+            {
+              "label": "Rerun",
+              "action": { "@call": { "name": "rerunGate" } }
+            }
+          ]
+        },
+        {
+          "id": "patch_diff",
+          "component": "DiffView",
+          "@catalogId": "https://ai4j.dev/a2ui/catalogs/studio/v1.0",
+          "filePath": "deploy/gateway.yaml",
+          "before": "replicas: 2\ntimeoutMs: 5000",
+          "after": "replicas: 4\ntimeoutMs: 3000",
+          "actions": [
+            { "label": "Apply Patch", "variant": "primary", "action": { "@call": { "name": "applyPatch", "args": { "filePath": "deploy/gateway.yaml" } } } }
+          ]
+        },
+        {
+          "id": "env_picker",
+          "component": "ChoicePicker",
+          "label": "Target Env",
+          "options": ["staging", "prod"],
+          "value": { "@path": "/targetEnv" }
+        },
+        {
+          "id": "prod_reason",
+          "component": "TextField",
+          "label": "Change Ticket",
+          "value": { "@path": "/ticketId" },
+          "visibleWhen": { "path": "/targetEnv", "eq": "prod" },
+          "validateCall": {
+            "@call": {
+              "name": "studio.validateForm",
+              "catalogId": "https://ai4j.dev/a2ui/catalogs/studio/v1.0",
+              "args": { "field": "ticketId", "regex": "^CHG-[0-9]+$" }
+            }
+          }
+        }
+      ],
+      "dataModel": {
+        "targetEnv": "staging",
+        "ticketId": "",
+        "selectedEnvs": []
+      }
+    }
   }
 }

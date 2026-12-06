@@ -28,6 +28,7 @@ export function CitationPeekPopover({
   const [open, setOpen] = useState(false)
   const [activeIdx, setActiveIdx] = useState(0)
   const closeTimerRef = useRef<number | null>(null)
+  const pointerDownRef = useRef(false)
 
   useEffect(() => {
     return () => {
@@ -74,6 +75,24 @@ export function CitationPeekPopover({
     setOpen(false)
   }
 
+  const handleKeyNavigation = (e: React.KeyboardEvent) => {
+    if (e.key === "Escape") {
+      setOpen(false)
+      return
+    }
+    if (citations.length > 1 && e.key === "ArrowLeft") {
+      e.preventDefault()
+      setOpen(true)
+      setActiveIdx((i) => (i - 1 + citations.length) % citations.length)
+      return
+    }
+    if (citations.length > 1 && e.key === "ArrowRight") {
+      e.preventDefault()
+      setOpen(true)
+      setActiveIdx((i) => (i + 1) % citations.length)
+    }
+  }
+
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <span
@@ -88,9 +107,30 @@ export function CitationPeekPopover({
           <button
             type="button"
             data-testid={`kb-citation-pill-${active.citationId}`}
+            onPointerDown={() => {
+              pointerDownRef.current = true
+            }}
+            onPointerCancel={() => {
+              pointerDownRef.current = false
+            }}
+            onFocus={() => {
+              if (pointerDownRef.current) {
+                pointerDownRef.current = false
+                return
+              }
+              cancelClose()
+              setOpen(true)
+            }}
+            onKeyDown={handleKeyNavigation}
             onClick={(e) => {
+              pointerDownRef.current = false
               e.preventDefault()
               e.stopPropagation()
+              if (!open && citations.length > 1) {
+                cancelClose()
+                setOpen(true)
+                return
+              }
               handleOpen()
             }}
             title={active.sourceName || active.documentId}
@@ -108,6 +148,7 @@ export function CitationPeekPopover({
         sideOffset={6}
         collisionPadding={12}
         onOpenAutoFocus={(e) => e.preventDefault()}
+        onKeyDown={handleKeyNavigation}
         onMouseEnter={cancelClose}
         onMouseLeave={scheduleClose}
         className="w-[320px] max-w-[calc(100vw-32px)] rounded-xl border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-overlay)] p-3 text-left shadow-[var(--ai4j-shadow-md)] backdrop-blur-md"
@@ -134,6 +175,7 @@ export function CitationPeekPopover({
               <>
                 <button
                   type="button"
+                  aria-label={t("knowledge.chat.prevCitation")}
                   onClick={(e) => {
                     e.stopPropagation()
                     setActiveIdx((i) => (i - 1 + citations.length) % citations.length)
@@ -147,6 +189,7 @@ export function CitationPeekPopover({
                 </span>
                 <button
                   type="button"
+                  aria-label={t("knowledge.chat.nextCitation")}
                   onClick={(e) => {
                     e.stopPropagation()
                     setActiveIdx((i) => (i + 1) % citations.length)

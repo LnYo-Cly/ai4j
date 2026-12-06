@@ -8,10 +8,20 @@ import {
   applyTurnFinished,
   applyTurnStarted,
   createCitationState,
+  extractCitationsFromTrajectory,
+  hydrateCitationState,
+  loadPersistedTurnCitations,
   normalizeCitationSessionKey,
+  savePersistedTurnCitations,
   syncCitationContext,
   type KnowledgeCitationState,
 } from "@/lib/knowledgeCitations"
+import {
+  createKnowledgeStateController,
+  normalizeSessionMount,
+  type KnowledgeStateController,
+} from "@/lib/knowledgeStateGuard"
+import type { TrajectoryEntry } from "@/types"
 import type {
   DatasetView,
   KnowledgeCitationFocusTarget,
@@ -19,12 +29,6 @@ import type {
   SessionMountConfig,
   SessionRetrievalMode,
 } from "@/types/knowledge"
-
-const EMPTY_MOUNT: SessionMountConfig = {
-  sessionId: "_default",
-  mountedDatasetIds: [],
-  retrievalMode: "TOOL_AUTO",
-}
 
 export function useKnowledgeState({
   client,
@@ -42,113 +46,108 @@ export function useKnowledgeState({
   const kbClient = useMemo(() => createKnowledgeClient(client), [client])
   const kbV2Client = useMemo(() => createKnowledgeV2Client(client), [client])
   const kbV3Client = useMemo(() => createKnowledgeV3Client(client), [client])
-  const [datasets, setDatasets] = useState<DatasetView[]>([])
-  const [loading, setLoading] = useState(false)
-  const [sessionMount, setSessionMount] = useState<SessionMountConfig>(EMPTY_MOUNT)
-  const [mountSaving, setMountSaving] = useState(false)
   const sessionKey = normalizeCitationSessionKey(activeSessionId)
   const workspaceKey = workspacePath?.trim() || ""
-  const [citationState, setCitationState] = useState<KnowledgeCitationState>(() =>
-    createCitationState(sessionKey, workspaceKey),
+
+  const [datasets, setDatasets] = useState<DatasetView[]>([])
+  const [loading, setLoading] = useState(false)
+  const [sessionMount, setSessionMount] = useState<SessionMountConfig>(() =>
+    normalizeSessionMount(null, sessionKey),
   )
+  const [mountSaving, setMountSaving] = useState(false)
+  const [citationState, setCitationState] = useState<KnowledgeCitationState>(() => {
+    const initial = createCitationState(sessionKey, workspaceKey)
+    const persisted = loadPersistedTurnCitations(workspaceKey, sessionKey)
+    return hydrateCitationState(initial, persisted)
+  })
   const [activeCitationTarget, setActiveCitationTarget] =
     useState<KnowledgeCitationFocusTarget | null>(null)
 
+  const onToastRef = useRef(onToast)
+  onToastRef.current = onToast
+
+  const controllerRef = useRef<KnowledgeStateController | null>(null)
+  const controllerClientRef = useRef(kbClient)
+  if (!controllerRef.current || controllerClientRef.current !== kbClient) {
+    controllerClientRef.current = kbClient
+    controllerRef.current = createKnowledgeStateController(
+      kbClient,
+      {
+        onDatasetsChange: setDatasets,
+        onLoadingChange: setLoading,
+        onSessionMountChange: setSessionMount,
+        onMountSavingChange: setMountSaving,
+        onError: (msg) => onToastRef.current(msg),
+      },
+      { workspaceKey, sessionKey },
+      connected,
+    )
+  }
+
   const refreshDatasets = useCallback(async () => {
-    if (!connected) return
-    setLoading(true)
-    try {
-      const list = await kbClient.listDatasets()
-      setDatasets(list)
-    } catch {
-      // Keep previous state on transient network error
-    } finally {
-      setLoading(false)
-    }
-  }, [connected, kbClient])
+    await controllerRef.current?.refreshDatasets()
+  }, [])
 
   const refreshSessionMount = useCallback(async () => {
-    if (!connected) return
-    try {
-      const mount = await kbClient.getSessionMount(sessionKey)
-      setSessionMount({
-        sessionId: mount.sessionId || sessionKey,
-        mountedDatasetIds: Array.isArray(mount.mountedDatasetIds) ? mount.mountedDatasetIds : [],
-        retrievalMode: mount.retrievalMode === "PRE_RETRIEVE" ? "PRE_RETRIEVE" : "TOOL_AUTO",
-        updatedAt: mount.updatedAt,
-      })
-    } catch {
-      // ignore if daemon older or restarting
-    }
-  }, [connected, kbClient, sessionKey])
+    await controllerRef.current?.refreshSessionMount()
+  }, [])
+
+  useEffect(() => {
+    controllerRef.current?.setConnected(connected)
+    controllerRef.current?.setContext({ workspaceKey, sessionKey })
+  }, [connected, workspaceKey, sessionKey, kbClient])
 
   const prevCitationCtxRef = useRef({ sessionKey, workspaceKey })
   useEffect(() => {
-    setCitationState((prev) => syncCitationContext(prev, sessionKey, workspaceKey))
-    if (
+    const changed =
       prevCitationCtxRef.current.sessionKey !== sessionKey ||
       prevCitationCtxRef.current.workspaceKey !== workspaceKey
-    ) {
+    if (changed) {
       prevCitationCtxRef.current = { sessionKey, workspaceKey }
       setActiveCitationTarget(null)
     }
+    const persisted = loadPersistedTurnCitations(workspaceKey, sessionKey)
+    setCitationState((prev) =>
+      hydrateCitationState(syncCitationContext(prev, sessionKey, workspaceKey), persisted),
+    )
   }, [sessionKey, workspaceKey])
+
+  useEffect(() => {
+    savePersistedTurnCitations(
+      citationState.workspaceKey,
+      citationState.sessionKey,
+      citationState.byTurn,
+    )
+  }, [citationState.workspaceKey, citationState.sessionKey, citationState.byTurn])
 
   useEffect(() => {
     if (!connected) return
     void refreshDatasets()
-  }, [connected, workspacePath, refreshDatasets])
+  }, [connected, workspaceKey, kbClient, refreshDatasets])
 
   useEffect(() => {
     if (!connected) return
     void refreshSessionMount()
-  }, [connected, sessionKey, refreshSessionMount])
+  }, [connected, workspaceKey, sessionKey, kbClient, refreshSessionMount])
 
   const updateSessionMount = useCallback(
     async (mountedDatasetIds: string[], retrievalMode: SessionRetrievalMode) => {
-      if (!connected) return
-      setMountSaving(true)
-      try {
-        const saved = await kbClient.setSessionMount(sessionKey, mountedDatasetIds, retrievalMode)
-        setSessionMount(saved)
-      } catch (err) {
-        onToast(err instanceof Error ? err.message : String(err))
-      } finally {
-        setMountSaving(false)
-      }
+      await controllerRef.current?.updateSessionMount(mountedDatasetIds, retrievalMode)
     },
-    [connected, kbClient, onToast, sessionKey],
+    [],
   )
 
-  const toggleDatasetMount = useCallback(
-    async (datasetId: string) => {
-      const exists = sessionMount.mountedDatasetIds.includes(datasetId)
-      const nextIds = exists
-        ? sessionMount.mountedDatasetIds.filter((id) => id !== datasetId)
-        : [...sessionMount.mountedDatasetIds, datasetId]
-      await updateSessionMount(nextIds, sessionMount.retrievalMode)
-    },
-    [sessionMount, updateSessionMount],
-  )
+  const toggleDatasetMount = useCallback(async (datasetId: string) => {
+    await controllerRef.current?.toggleDatasetMount(datasetId)
+  }, [])
 
-  const ensureDatasetMounted = useCallback(
-    async (datasetId: string) => {
-      if (sessionMount.mountedDatasetIds.includes(datasetId)) return
-      await updateSessionMount(
-        [...sessionMount.mountedDatasetIds, datasetId],
-        sessionMount.retrievalMode,
-      )
-    },
-    [sessionMount, updateSessionMount],
-  )
+  const ensureDatasetMounted = useCallback(async (datasetId: string) => {
+    await controllerRef.current?.ensureDatasetMounted(datasetId)
+  }, [])
 
-  const setRetrievalMode = useCallback(
-    async (mode: SessionRetrievalMode) => {
-      if (sessionMount.retrievalMode === mode) return
-      await updateSessionMount(sessionMount.mountedDatasetIds, mode)
-    },
-    [sessionMount, updateSessionMount],
-  )
+  const setRetrievalMode = useCallback(async (mode: SessionRetrievalMode) => {
+    await controllerRef.current?.setRetrievalMode(mode)
+  }, [])
 
   const recordTurnCitations = useCallback(
     (payload: KnowledgeCitationsEventPayload, explicitTurnId?: string | null) => {
@@ -156,6 +155,12 @@ export function useKnowledgeState({
     },
     [],
   )
+
+  const rehydrateFromTrajectory = useCallback((entries: TrajectoryEntry[]) => {
+    const extracted = extractCitationsFromTrajectory(entries)
+    if (Object.keys(extracted).length === 0) return
+    setCitationState((prev) => hydrateCitationState(prev, extracted))
+  }, [])
 
   const handleTurnStarted = useCallback(
     (assistantTurnId: string, startedSessionId?: string | null) => {
@@ -192,6 +197,7 @@ export function useKnowledgeState({
     ensureDatasetMounted,
     setRetrievalMode,
     recordTurnCitations,
+    rehydrateFromTrajectory,
     handleTurnStarted,
     handleTurnFinished,
   }

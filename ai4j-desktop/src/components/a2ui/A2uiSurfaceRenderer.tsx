@@ -1,9 +1,11 @@
-import { AlertTriangle, Archive, CheckCircle2, ChevronDown, ChevronRight, Clock } from "lucide-react"
+import { AlertTriangle, Archive, Check, CheckCircle2, ChevronDown, ChevronRight, Clock, Copy } from "lucide-react"
 import { Component, type ErrorInfo, type ReactNode, useEffect, useState } from "react"
 import type { A2uiComponent, A2uiLifecycleState, A2uiSurfaceState } from "@/a2ui/types"
 import { type A2uiRenderContext, renderBasicComponent } from "@/components/a2ui/basicCatalog"
 import { renderStudioComponent } from "@/components/a2ui/studioCatalog"
+import { serializeA2uiSurfaceToMarkdown } from "@/lib/a2uiMarkdown"
 import { resolveDynamicValue } from "@/lib/a2uiStore"
+import { isComponentDisabled, isComponentVisible } from "@/lib/a2uiWave2"
 import { cn } from "@/lib/utils"
 
 const MAX_RENDER_DEPTH = 24
@@ -86,18 +88,24 @@ function StatePill({ state, blocking }: { state: A2uiLifecycleState; blocking: b
 
 function buildCollapsedHint(surface: A2uiSurfaceState): string {
   const comps = Object.values(surface.components)
+  let charts = 0
   let tables = 0
+  let diffs = 0
   let metrics = 0
   let progress = 0
   let citations = 0
   for (const c of comps) {
-    if (c.component === "DataTable") tables += 1
+    if (c.component === "Chart") charts += 1
+    else if (c.component === "DataTable") tables += 1
+    else if (c.component === "DiffView") diffs += 1
     else if (c.component === "KeyValueMetric") metrics += 1
     else if (c.component === "ProgressBar") progress += 1
     else if (c.component === "RagCitationCard") citations += 1
   }
   const parts: string[] = []
+  if (charts > 0) parts.push(`${charts} chart${charts > 1 ? "s" : ""}`)
   if (tables > 0) parts.push(`${tables} table${tables > 1 ? "s" : ""}`)
+  if (diffs > 0) parts.push(`${diffs} diff${diffs > 1 ? "s" : ""}`)
   if (metrics > 0) parts.push(`${metrics} metric${metrics > 1 ? "s" : ""}`)
   if (progress > 0) parts.push(`${progress} progress`)
   if (citations > 0) parts.push(`${citations} citation${citations > 1 ? "s" : ""}`)
@@ -182,6 +190,7 @@ export function A2uiSurfaceRenderer({
 }: A2uiSurfaceRendererProps) {
   const isHistorical = surface.state !== "active" && surface.state !== "streaming"
   const [collapsed, setCollapsed] = useState<boolean>(Boolean(defaultCollapsed && isHistorical))
+  const [copiedMd, setCopiedMd] = useState(false)
 
   useEffect(() => {
     if (!isHistorical) {
@@ -190,6 +199,14 @@ export function A2uiSurfaceRenderer({
       setCollapsed(true)
     }
   }, [defaultCollapsed, isHistorical, surface.surfaceId])
+
+  const handleCopyMarkdown = () => {
+    const md = serializeA2uiSurfaceToMarkdown(surface)
+    if (!md) return
+    void navigator.clipboard?.writeText(md).catch(() => {})
+    setCopiedMd(true)
+    window.setTimeout(() => setCopiedMd(false), 1500)
+  }
 
   if (surface.state === "streaming") {
     const streamTitle = (surface.title || "").trim()
@@ -244,25 +261,29 @@ export function A2uiSurfaceRenderer({
       return null
     }
     const comp = surface.components[id]
-    if (!comp) return null
+    if (!comp || !isComponentVisible(comp, surface.dataModel)) return null
 
     const nextVisited = new Set(visited)
     nextVisited.add(id)
 
+    const compDisabled = readOnly || isComponentDisabled(comp, surface.dataModel)
+
     const ctx: A2uiRenderContext = {
       surface,
       readOnly,
+      disabled: compDisabled,
       busyAction,
       renderChild: (childId, nextDepth) => renderNode(childId, nextDepth, nextVisited),
       onUpdatePath: (pointer, value) => onUpdatePath(surface.surfaceId, pointer, value),
-      onTriggerCall: (componentId, call) => {
+      onTriggerCall: (componentId, call, options) => {
         if (readOnly) return
         const resolvedArgs = call.args
           ? (resolveDynamicValue(call.args, surface.dataModel) as Record<string, unknown>)
           : undefined
         const isStudioRpc =
           Boolean(onRpc) &&
-          (call.name.startsWith("studio.") ||
+          (options?.forceRpc === true ||
+            call.name.startsWith("studio.") ||
             resolvedArgs?.mode === "rpc" ||
             resolvedArgs?.rpc === true)
         if (isStudioRpc && onRpc) {
@@ -362,6 +383,26 @@ export function A2uiSurfaceRenderer({
     return renderNode(surface.rootId, 0, new Set())
   }
 
+  const copyMarkdownButton = (
+    <button
+      type="button"
+      data-a2ui-copy-md="true"
+      data-copied={copiedMd ? "true" : "false"}
+      aria-label={copiedMd ? "Copied Markdown" : "Copy Markdown"}
+      title="Copy surface as Markdown"
+      onClick={handleCopyMarkdown}
+      className={cn(
+        "inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium transition-opacity duration-150 cursor-pointer",
+        copiedMd
+          ? "text-[var(--ai4j-success)] opacity-100"
+          : "text-[var(--ai4j-text-muted)] opacity-0 hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] group-hover/a2ui:opacity-100 focus:opacity-100",
+      )}
+    >
+      {copiedMd ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+      <span>{copiedMd ? "Copied" : "Markdown"}</span>
+    </button>
+  )
+
   return (
     <A2uiErrorBoundary surfaceId={surface.surfaceId}>
       <section
@@ -369,7 +410,7 @@ export function A2uiSurfaceRenderer({
         data-a2ui-state={surface.state}
         data-a2ui-collapsed="false"
         className={cn(
-          "rounded-lg border transition-colors",
+          "group/a2ui relative rounded-lg border transition-colors",
           surface.state !== "active"
             ? "border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)]/30"
             : surface.blocking
@@ -379,8 +420,8 @@ export function A2uiSurfaceRenderer({
           compact ? "px-3.5 py-3" : "px-4 py-3.5",
         )}
       >
-        {showHeader && (
-          <div className="mb-3 flex flex-wrap items-baseline justify-between gap-3 border-b border-[var(--ai4j-border-subtle)] pb-2">
+        {showHeader ? (
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-3 border-b border-[var(--ai4j-border-subtle)] pb-2">
             <div className="flex min-w-0 flex-1 items-center gap-1.5">
               {isHistorical && (
                 <button
@@ -406,8 +447,13 @@ export function A2uiSurfaceRenderer({
                 )}
               </div>
             </div>
-            <StatePill state={surface.state} blocking={surface.blocking} />
+            <div className="flex shrink-0 items-center gap-2">
+              {copyMarkdownButton}
+              <StatePill state={surface.state} blocking={surface.blocking} />
+            </div>
           </div>
+        ) : (
+          <div className="absolute top-2 right-2 z-10">{copyMarkdownButton}</div>
         )}
         {renderBodyContent()}
       </section>

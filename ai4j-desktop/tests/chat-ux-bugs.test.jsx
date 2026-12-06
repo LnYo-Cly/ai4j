@@ -473,7 +473,8 @@ test("Bug 5: LeftSidebar removes active highlight and blue dot when activeSessio
     </TooltipProvider>,
   )
   expect(selectedHtml).toContain("请求介绍项目")
-  expect(selectedHtml).toContain("bg-zinc-200/75 font-medium text-zinc-900")
+  expect(selectedHtml).toContain('data-active="true"')
+  expect(selectedHtml).toContain("bg-[var(--ai4j-alpha-soft)] font-medium text-[var(--ai4j-text-primary)]")
   expect(selectedHtml).toContain("bg-blue-500")
 
   // After clicking new conversation (activeSessionId === null), no session row stays selected
@@ -483,6 +484,7 @@ test("Bug 5: LeftSidebar removes active highlight and blue dot when activeSessio
     </TooltipProvider>,
   )
   expect(clearedHtml).toContain("请求介绍项目")
-  expect(clearedHtml).not.toContain("bg-zinc-200/75 font-medium text-zinc-900")
+  expect(clearedHtml).not.toContain('data-active="true"')
+  expect(clearedHtml).not.toContain("bg-[var(--ai4j-alpha-soft)] font-medium text-[var(--ai4j-text-primary)]")
   expect(clearedHtml).not.toContain("bg-blue-500")
 })

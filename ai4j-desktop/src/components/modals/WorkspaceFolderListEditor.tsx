@@ -1,5 +1,5 @@
-import React, { useState } from "react"
 import { Folder, FolderPlus, Loader2, Lock, Pencil, X } from "lucide-react"
+import React, { useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Tip } from "@/components/ui/tooltip"
 import { folderBasename } from "@/lib/workspaceFolders"
@@ -53,20 +53,20 @@ export const WorkspaceFolderListEditor: React.FC<WorkspaceFolderListEditorProps>
   }
 
   return (
-    <div className="overflow-hidden rounded-xl border border-zinc-200/90 bg-white dark:border-zinc-800 dark:bg-[#141418]">
-      <div className="divide-y divide-zinc-100 dark:divide-zinc-800/80">
+    <div className="overflow-hidden rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)]">
+      <div className="divide-y divide-[var(--ai4j-border-subtle)]">
         {trimmedPrimary && (
           <div className="group flex items-center gap-2.5 px-3.5 py-2.5">
-            <Folder className="h-4 w-4 shrink-0 text-zinc-400 dark:text-zinc-500" />
+            <Folder className="h-4 w-4 shrink-0 text-[var(--ai4j-text-dim)]" />
             <div className="min-w-0 flex-1" title={trimmedPrimary}>
-              <div className="truncate text-[13px] font-medium text-zinc-900 dark:text-zinc-100">
+              <div className="truncate text-[13px] font-medium text-[var(--ai4j-text-primary)]">
                 {primaryLabel}
               </div>
-              <div className="truncate font-mono text-[10.5px] text-zinc-400 dark:text-zinc-500">
+              <div className="truncate font-mono text-[10.5px] text-[var(--ai4j-text-dim)]">
                 {trimmedPrimary}
               </div>
             </div>
-            <span className="shrink-0 rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-0.5 text-[11px] font-medium text-zinc-600 dark:border-zinc-700 dark:bg-zinc-800/90 dark:text-zinc-300">
+            <span className="shrink-0 rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--ai4j-text-secondary)]">
               {t("workspaceFolders.primaryBadge")}
             </span>
             {canRemovePrimary ? (
@@ -76,7 +76,7 @@ export const WorkspaceFolderListEditor: React.FC<WorkspaceFolderListEditorProps>
                   disabled={disabled}
                   onClick={onRemovePrimary}
                   aria-label={t("workspaceFolders.removeFolder")}
-                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-zinc-400 transition hover:bg-zinc-100 hover:text-zinc-700 disabled:opacity-40 dark:hover:bg-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
+                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--ai4j-text-dim)] transition hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] disabled:opacity-40 cursor-pointer"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -92,10 +92,10 @@ export const WorkspaceFolderListEditor: React.FC<WorkspaceFolderListEditorProps>
           const writable = Boolean(folder.writable)
           return (
             <div key={folder.path} className="group flex items-center gap-2.5 px-3.5 py-2.5">
-              <Folder className="h-4 w-4 shrink-0 text-zinc-400 dark:text-zinc-500" />
+              <Folder className="h-4 w-4 shrink-0 text-[var(--ai4j-text-dim)]" />
               <div className="min-w-0 flex-1" title={folder.path}>
-                <div className="truncate text-[13px] text-zinc-800 dark:text-zinc-200">{label}</div>
-                <div className="truncate font-mono text-[10.5px] text-zinc-400 dark:text-zinc-500">
+                <div className="truncate text-[13px] text-[var(--ai4j-text-primary)]">{label}</div>
+                <div className="truncate font-mono text-[10.5px] text-[var(--ai4j-text-dim)]">
                   {folder.path}
                 </div>
               </div>
@@ -108,7 +108,7 @@ export const WorkspaceFolderListEditor: React.FC<WorkspaceFolderListEditorProps>
                   className={
                     writable
                       ? "inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-700 transition hover:bg-emerald-500/18 disabled:opacity-50 dark:border-emerald-500/30 dark:text-emerald-300 cursor-pointer"
-                      : "inline-flex shrink-0 items-center gap-1 rounded-full border border-zinc-200 bg-zinc-50 px-2 py-0.5 text-[11px] font-medium text-zinc-500 transition hover:border-blue-400/50 hover:text-blue-600 disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-800/70 dark:text-zinc-400 dark:hover:text-blue-300 cursor-pointer"
+                      : "inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2 py-0.5 text-[11px] font-medium text-[var(--ai4j-text-muted)] transition hover:border-[var(--ai4j-accent)]/50 hover:text-[var(--ai4j-accent)] disabled:opacity-50 cursor-pointer"
                   }
                 >
                   {writable ? <Pencil className="h-2.5 w-2.5" /> : <Lock className="h-2.5 w-2.5" />}
@@ -122,7 +122,7 @@ export const WorkspaceFolderListEditor: React.FC<WorkspaceFolderListEditorProps>
                     type="button"
                     disabled={disabled}
                     onClick={() => onPromotePrimary(folder.path)}
-                    className="hidden shrink-0 rounded-full border border-zinc-200 bg-white px-2 py-0.5 text-[11px] text-zinc-500 transition hover:border-zinc-300 hover:bg-zinc-50 hover:text-zinc-800 group-hover:inline-flex disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100 cursor-pointer"
+                    className="hidden shrink-0 rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2 py-0.5 text-[11px] text-[var(--ai4j-text-muted)] transition hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] group-hover:inline-flex disabled:opacity-50 cursor-pointer"
                   >
                     {t("workspaceFolders.setPrimary")}
                   </button>
@@ -135,7 +135,7 @@ export const WorkspaceFolderListEditor: React.FC<WorkspaceFolderListEditorProps>
                   disabled={disabled}
                   onClick={() => onRemoveAdditional(folder.path)}
                   aria-label={t("workspaceFolders.removeFolder")}
-                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-zinc-400 transition hover:bg-zinc-100 hover:text-rose-600 disabled:opacity-40 dark:hover:bg-zinc-800 dark:hover:text-rose-400 cursor-pointer"
+                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[var(--ai4j-text-dim)] transition hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-danger)] disabled:opacity-40 cursor-pointer"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -145,7 +145,7 @@ export const WorkspaceFolderListEditor: React.FC<WorkspaceFolderListEditorProps>
         })}
 
         {manualInputOpen ? (
-          <div className="flex items-center gap-2 bg-zinc-50/70 px-3 py-2 dark:bg-zinc-900/50">
+          <div className="flex items-center gap-2 bg-[var(--ai4j-surface-1)] px-3 py-2">
             <input
               autoFocus
               value={manualPath}
@@ -163,13 +163,13 @@ export const WorkspaceFolderListEditor: React.FC<WorkspaceFolderListEditorProps>
                 }
               }}
               placeholder={t("workspaceFolders.addFolderInputPlaceholder")}
-              className="h-7 flex-1 rounded-md border border-zinc-200 bg-white px-2 font-mono text-[11.5px] text-zinc-900 outline-none focus:border-blue-500 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100"
+              className="h-7 flex-1 rounded-md border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2 font-mono text-[11.5px] text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] outline-none focus:border-[var(--ai4j-accent)]"
             />
             <button
               type="button"
               disabled={disabled || !manualPath.trim()}
               onClick={commitManualPath}
-              className="h-7 rounded-md bg-zinc-900 px-2.5 text-[11.5px] font-medium text-white transition hover:bg-zinc-700 disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-white cursor-pointer"
+              className="h-7 rounded-md bg-[var(--ai4j-accent)] px-2.5 text-[11.5px] font-medium text-[var(--ai4j-accent-fg)] transition hover:bg-[var(--ai4j-accent-hover)] disabled:opacity-40 cursor-pointer"
             >
               {t("workspaceFolders.addFolderAction")}
             </button>
@@ -179,13 +179,13 @@ export const WorkspaceFolderListEditor: React.FC<WorkspaceFolderListEditorProps>
                 setManualInputOpen(false)
                 setManualPath("")
               }}
-              className="h-7 rounded-md px-2 text-[11.5px] text-zinc-500 hover:bg-zinc-200/70 dark:text-zinc-400 dark:hover:bg-zinc-800 cursor-pointer"
+              className="h-7 rounded-md px-2 text-[11.5px] text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] cursor-pointer"
             >
               {t("workspaceFolders.cancelAdd")}
             </button>
           </div>
         ) : (
-          <div className="flex items-center justify-between bg-zinc-50/40 px-3.5 py-2 dark:bg-zinc-900/35">
+          <div className="flex items-center justify-between bg-[var(--ai4j-surface-1)]/60 px-3.5 py-2">
             <button
               type="button"
               disabled={disabled || pickingFolder}
@@ -196,12 +196,12 @@ export const WorkspaceFolderListEditor: React.FC<WorkspaceFolderListEditorProps>
                   setManualInputOpen(true)
                 }
               }}
-              className="flex flex-1 items-center gap-2 py-0.5 text-left text-[12.5px] font-medium text-zinc-600 transition hover:text-zinc-900 disabled:opacity-50 dark:text-zinc-300 dark:hover:text-zinc-100 cursor-pointer"
+              className="flex flex-1 items-center gap-2 py-0.5 text-left text-[12.5px] font-medium text-[var(--ai4j-text-secondary)] transition hover:text-[var(--ai4j-text-primary)] disabled:opacity-50 cursor-pointer"
             >
               {pickingFolder ? (
-                <Loader2 className="h-4 w-4 shrink-0 animate-spin text-blue-500" />
+                <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[var(--ai4j-accent)]" />
               ) : (
-                <FolderPlus className="h-4 w-4 shrink-0 text-zinc-400" />
+                <FolderPlus className="h-4 w-4 shrink-0 text-[var(--ai4j-text-dim)]" />
               )}
               <span>{t("workspaceFolders.addFolder")}</span>
             </button>
@@ -210,7 +210,7 @@ export const WorkspaceFolderListEditor: React.FC<WorkspaceFolderListEditorProps>
                 type="button"
                 disabled={disabled || pickingFolder}
                 onClick={() => setManualInputOpen(true)}
-                className="shrink-0 text-[11px] text-zinc-400 transition hover:text-blue-600 dark:hover:text-blue-400 cursor-pointer"
+                className="shrink-0 text-[11px] text-[var(--ai4j-text-dim)] transition hover:text-[var(--ai4j-accent)] cursor-pointer"
               >
                 {t("workspaceFolders.addPathManual")}
               </button>

@@ -1,7 +1,8 @@
-import React from "react"
 import { Pencil, Plus, X } from "lucide-react"
+import React from "react"
 import { useTranslation } from "react-i18next"
 import { Tip } from "@/components/ui/tooltip"
+import { isNoProjectWorkspace } from "@/lib/sessionTitle"
 import { folderBasename } from "@/lib/workspaceFolders"
 import type { SessionSnapshot } from "@/types"
 
@@ -25,8 +26,11 @@ export const WorkspaceRowActions: React.FC<WorkspaceRowActionsProps> = ({
   const { t } = useTranslation()
   const extraFolders = workspace.additionalFolders ?? []
   const isSsh = workspace.sourceType === "ssh"
-  const isDefault = workspace.sourceType === "default" || displayName === "默认工作区"
-  const canEdit = Boolean(onEditWorkspace && workspace.workspace && !isSsh)
+  const isDefault =
+    workspace.sourceType === "default" ||
+    isNoProjectWorkspace(workspace.workspace) ||
+    displayName === t("workspacePicker.noProject")
+  const canEdit = Boolean(onEditWorkspace && workspace.workspace && !isSsh && !isNoProjectWorkspace(workspace.workspace))
 
   return (
     <div className="flex shrink-0 items-center gap-0.5">
@@ -37,7 +41,7 @@ export const WorkspaceRowActions: React.FC<WorkspaceRowActionsProps> = ({
             names: extraFolders.map((f) => f.alias || folderBasename(f.path)).join(", "),
           })}
         >
-          <span className="shrink-0 rounded bg-zinc-200/80 px-1 py-0.5 font-mono text-[9.5px] font-medium text-zinc-600 dark:bg-zinc-700/80 dark:text-zinc-300">
+          <span className="shrink-0 rounded bg-[var(--ai4j-surface-2)] px-1 py-0.5 font-mono text-[9.5px] font-medium text-[var(--ai4j-text-muted)]">
             {t("workspaceFolders.extraFoldersCount", { count: extraFolders.length })}
           </span>
         </Tip>
@@ -50,7 +54,7 @@ export const WorkspaceRowActions: React.FC<WorkspaceRowActionsProps> = ({
               e.stopPropagation()
               onEditWorkspace?.(workspace)
             }}
-            className="hidden shrink-0 rounded p-0.5 text-zinc-400 hover:bg-zinc-300/60 hover:text-zinc-800 group-hover:inline-flex dark:hover:bg-zinc-700 dark:hover:text-zinc-100 cursor-pointer"
+            className="hidden shrink-0 rounded p-0.5 text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] group-hover:inline-flex cursor-pointer"
           >
             <Pencil className="h-3 w-3" />
           </button>
@@ -61,7 +65,7 @@ export const WorkspaceRowActions: React.FC<WorkspaceRowActionsProps> = ({
           <button
             type="button"
             onClick={onNewSession}
-            className="hidden shrink-0 rounded p-0.5 text-zinc-400 hover:bg-zinc-300/60 hover:text-zinc-800 group-hover:inline-flex dark:hover:bg-zinc-700 dark:hover:text-zinc-100 cursor-pointer"
+            className="hidden shrink-0 rounded p-0.5 text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] group-hover:inline-flex cursor-pointer"
           >
             <Plus className="h-3.5 w-3.5" />
           </button>
@@ -78,7 +82,7 @@ export const WorkspaceRowActions: React.FC<WorkspaceRowActionsProps> = ({
                   name: displayName,
                 })
               }
-              className="hidden shrink-0 rounded p-0.5 text-zinc-400 hover:bg-zinc-300/60 hover:text-rose-600 dark:hover:text-rose-300 group-hover:inline-flex dark:hover:bg-zinc-700 cursor-pointer"
+              className="hidden shrink-0 rounded p-0.5 text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-danger)] group-hover:inline-flex cursor-pointer"
             >
               <X className="h-3 w-3" />
             </button>

@@ -115,6 +115,8 @@ export const viewsKnowledgeEn = {
       autoAbstainLabel: "Auto Abstain on Low Confidence",
       hotAppliedToast: "Retrieval settings hot-applied immediately with zero reindex",
       previewing: "Updating live slice preview…",
+      invalidOverlapError: "Chunk overlap must be strictly smaller than chunk size ({{max}} max).",
+      invalidNumberError: "Enter a valid integer between {{min}} and {{max}}.",
       presets: {
         AUTO_ROUTING: {
           name: "Smart Routing (Default)",
@@ -199,6 +201,8 @@ export const viewsKnowledgeEn = {
       citationDockEmpty: "Click any [S1] citation pill in chat to inspect the highlighted source passage or image.",
       citationHighlightBadge: "Matched Slice",
       citationPage: "p.{{page}}",
+      prevCitation: "Previous citation",
+      nextCitation: "Next citation",
     },
   },
   ragModels: {

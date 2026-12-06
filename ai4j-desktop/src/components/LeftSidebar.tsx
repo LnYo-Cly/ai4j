@@ -1,14 +1,12 @@
 import {
   Archive,
   ArchiveRestore,
-  BarChart3,
   Brain,
   Check,
   ChevronDown,
   ChevronRight,
   Cloud,
   Copy,
-  Cpu,
   Edit3,
   Folder,
   FolderOpen,
@@ -351,9 +349,9 @@ export function LeftSidebar({
       return <Upload className="h-3.5 w-3.5 shrink-0 text-amber-500" />
     }
     return expanded ? (
-      <FolderOpen className="h-3.5 w-3.5 shrink-0 text-blue-500/85" />
+      <FolderOpen className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" />
     ) : (
-      <Folder className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+      <Folder className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />
     )
   }
 
@@ -388,15 +386,16 @@ export function LeftSidebar({
     return (
       <div
         key={s.sessionId}
+        data-active={isActiveNav ? "true" : undefined}
         className={cn(
           "group relative flex items-center gap-1.5 rounded-lg px-2 py-[6px] text-[12.5px] transition-colors",
-          depth === 1 && "ml-3.5 border-l border-zinc-200/85 pl-2 dark:border-zinc-800",
-          depth >= 2 && "ml-6 border-l border-zinc-200/85 pl-2 dark:border-zinc-800",
+          depth === 1 && "ml-3.5 border-l border-[var(--ai4j-border-default)] pl-2",
+          depth >= 2 && "ml-6 border-l border-[var(--ai4j-border-default)] pl-2",
           isActiveNav
-            ? "bg-zinc-200/75 font-medium text-zinc-900 dark:bg-zinc-800/90 dark:text-zinc-100"
+            ? "bg-[var(--ai4j-alpha-soft)] font-medium text-[var(--ai4j-text-primary)]"
             : s.archived
-              ? "text-zinc-400 hover:bg-zinc-200/40 dark:text-zinc-500 dark:hover:bg-zinc-800/40"
-              : "text-zinc-600 hover:bg-zinc-200/50 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800/55 dark:hover:text-zinc-100",
+              ? "text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-subtle)]"
+              : "text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]",
         )}
       >
         {/* Leading Attention / Fork / Pin Indicator */}
@@ -423,7 +422,7 @@ export function LeftSidebar({
               if (e.key === "Escape") setRenamingSessionId(null)
             }}
             onBlur={() => void handleSubmitRename(s.sessionId)}
-            className="min-w-0 flex-1 rounded bg-white px-1.5 py-0.5 text-[12px] text-zinc-900 ring-1 ring-blue-500 focus:outline-none dark:bg-zinc-900 dark:text-zinc-100"
+            className="min-w-0 flex-1 rounded bg-[var(--ai4j-surface-0)] px-1.5 py-0.5 text-[12px] text-[var(--ai4j-text-primary)] ring-1 ring-[var(--ai4j-accent)] focus:outline-none"
           />
         ) : (
           <button
@@ -455,7 +454,7 @@ export function LeftSidebar({
                 type="button"
                 aria-label={t("sidebar.sessionActions")}
                 onClick={(e) => e.stopPropagation()}
-                className="hidden shrink-0 rounded-md p-0.5 text-zinc-400 transition-colors hover:bg-zinc-300/60 hover:text-zinc-800 group-hover:inline-flex data-[state=open]:inline-flex data-[state=open]:bg-zinc-300/60 dark:hover:bg-zinc-700 dark:hover:text-zinc-100 cursor-pointer"
+                className="hidden shrink-0 rounded-md p-0.5 text-[var(--ai4j-text-dim)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] group-hover:inline-flex data-[state=open]:inline-flex data-[state=open]:bg-[var(--ai4j-alpha-soft)] cursor-pointer"
               >
                 <MoreHorizontal className="h-3.5 w-3.5" />
               </button>
@@ -464,9 +463,9 @@ export function LeftSidebar({
               {!s.archived && (
                 <DropdownMenuItem onSelect={() => void onPinSession(s.sessionId, !s.pinned)}>
                   {s.pinned ? (
-                    <PinOff className="h-3.5 w-3.5 text-zinc-400" />
+                    <PinOff className="h-3.5 w-3.5 text-[var(--ai4j-text-dim)]" />
                   ) : (
-                    <Pin className="h-3.5 w-3.5 text-zinc-400" />
+                    <Pin className="h-3.5 w-3.5 text-[var(--ai4j-text-dim)]" />
                   )}
                   <span>{s.pinned ? t("sidebar.unpinSession") : t("sidebar.pinSession")}</span>
                 </DropdownMenuItem>
@@ -477,25 +476,25 @@ export function LeftSidebar({
                   setRenameDraft(displayTitle === unnamedTitle ? "" : displayTitle)
                 }}
               >
-                <Edit3 className="h-3.5 w-3.5 text-zinc-400" />
+                <Edit3 className="h-3.5 w-3.5 text-[var(--ai4j-text-dim)]" />
                 <span>{t("sidebar.rename")}</span>
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => void onAutoTitleSession(s.sessionId)}>
-                <Sparkles className="h-3.5 w-3.5 text-blue-500" />
+                <Sparkles className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />
                 <span>{t("sidebar.aiTitle")}</span>
               </DropdownMenuItem>
 
               <DropdownMenuSeparator />
 
               <DropdownMenuItem onSelect={() => onCopySessionId(s.sessionId)}>
-                <Copy className="h-3.5 w-3.5 text-zinc-400" />
+                <Copy className="h-3.5 w-3.5 text-[var(--ai4j-text-dim)]" />
                 <span>{t("sidebar.copySessionId")}</span>
               </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => void onArchiveSession(s.sessionId, !s.archived)}>
                 {s.archived ? (
-                  <ArchiveRestore className="h-3.5 w-3.5 text-zinc-400" />
+                  <ArchiveRestore className="h-3.5 w-3.5 text-[var(--ai4j-text-dim)]" />
                 ) : (
-                  <Archive className="h-3.5 w-3.5 text-zinc-400" />
+                  <Archive className="h-3.5 w-3.5 text-[var(--ai4j-text-dim)]" />
                 )}
                 <span>{s.archived ? t("sidebar.unarchiveSession") : t("sidebar.archiveSession")}</span>
               </DropdownMenuItem>
@@ -566,7 +565,7 @@ export function LeftSidebar({
                 type="button"
                 onClick={onToggleOpen}
                 aria-label={t("sidebar.collapseSidebar")}
-                className="shrink-0 rounded-lg p-1.5 text-zinc-400 transition-colors hover:bg-zinc-200/65 hover:text-zinc-700 active:scale-95 dark:hover:bg-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
+                className="shrink-0 rounded-lg p-1.5 text-[var(--ai4j-text-dim)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] active:scale-95 cursor-pointer"
               >
                 <PanelLeftClose className="h-4 w-4" />
               </button>
@@ -578,12 +577,12 @@ export function LeftSidebar({
               type="button"
               onClick={onToggleOpen}
               aria-label={t("sidebar.expandSidebar")}
-              className="group relative flex h-9 w-9 items-center justify-center rounded-xl transition-colors hover:bg-zinc-200/70 active:scale-95 dark:hover:bg-zinc-800 cursor-pointer"
+              className="group relative flex h-9 w-9 items-center justify-center rounded-xl transition-colors hover:bg-[var(--ai4j-alpha-soft)] active:scale-95 cursor-pointer"
             >
               <span className="transition-opacity duration-150 group-hover:opacity-0">
                 {brandMarkOnly}
               </span>
-              <PanelLeftOpen className="absolute h-4 w-4 text-zinc-700 opacity-0 transition-opacity duration-150 group-hover:opacity-100 dark:text-zinc-200" />
+              <PanelLeftOpen className="absolute h-4 w-4 text-[var(--ai4j-text-primary)] opacity-0 transition-opacity duration-150 group-hover:opacity-100" />
             </button>
           </Tip>
         )}
@@ -596,16 +595,16 @@ export function LeftSidebar({
             type="button"
             onClick={onNewSession}
             className={cn(
-              "group flex h-9 items-center overflow-hidden rounded-xl border border-zinc-200/90 bg-white text-[13px] font-medium text-zinc-700 shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition-all hover:border-zinc-300 hover:bg-white hover:text-zinc-950 dark:hover:text-zinc-100 active:scale-[0.98] dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:border-zinc-700 dark:hover:bg-zinc-800/90 cursor-pointer",
+              "group flex h-9 items-center overflow-hidden rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] text-[13px] font-medium text-[var(--ai4j-text-primary)] shadow-[var(--ai4j-shadow-sm)] transition-all hover:border-[var(--ai4j-border-strong)] hover:bg-[var(--ai4j-surface-0)] active:scale-[0.98] cursor-pointer",
               open ? "w-full justify-between px-3" : "w-9 justify-center px-0",
             )}
           >
             <span className="flex items-center gap-2 whitespace-nowrap">
-              <Plus className="h-4 w-4 shrink-0 text-zinc-500 transition-transform group-hover:scale-105" />
+              <Plus className="h-4 w-4 shrink-0 text-[var(--ai4j-text-muted)] transition-transform group-hover:scale-105" />
               {open && <span>{t("sidebar.newSession")}</span>}
             </span>
             {open && (
-              <span className="font-mono text-[10.5px] text-zinc-400 opacity-0 transition-opacity group-hover:opacity-100">
+              <span className="font-mono text-[10.5px] text-[var(--ai4j-text-dim)] opacity-0 transition-opacity group-hover:opacity-100">
                 {newSessionShortcut}
               </span>
             )}
@@ -618,7 +617,7 @@ export function LeftSidebar({
               type="button"
               onClick={handleCollapsedSearchClick}
               aria-label={t("sidebar.searchSessions")}
-              className="flex h-9 w-9 items-center justify-center rounded-xl text-zinc-500 transition-colors hover:bg-zinc-200/65 hover:text-zinc-900 active:scale-95 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100 cursor-pointer"
+              className="flex h-9 w-9 items-center justify-center rounded-xl text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] active:scale-95 cursor-pointer"
             >
               <Search className="h-4 w-4" />
             </button>
@@ -626,7 +625,7 @@ export function LeftSidebar({
         )}
       </div>
 
-      {!open && <div className="mx-auto my-1 h-px w-6 bg-zinc-200/80 dark:bg-zinc-800" />}
+      {!open && <div className="mx-auto my-1 h-px w-6 bg-[var(--ai4j-border-subtle)]" />}
 
       {/* Global Navigation */}
       <nav
@@ -643,11 +642,11 @@ export function LeftSidebar({
               "relative flex items-center overflow-hidden rounded-xl text-[length:var(--ai4j-font-size-body)] transition-colors active:scale-[0.98] cursor-pointer",
               open ? "h-[var(--ai4j-control-h)] w-full gap-2.5 px-2.5" : "h-9 w-9 justify-center",
               navPage === "harness"
-                ? "bg-zinc-200/80 font-medium text-zinc-900 dark:bg-zinc-800/90 dark:text-zinc-100"
-                : "text-zinc-600 hover:bg-zinc-200/50 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800/55 dark:hover:text-zinc-100",
+                ? "bg-[var(--ai4j-alpha-soft)] font-medium text-[var(--ai4j-text-primary)]"
+                : "text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]",
             )}
           >
-            <ShieldCheck className="h-4 w-4 shrink-0 text-zinc-500 dark:text-zinc-400" />
+            <ShieldCheck className="h-4 w-4 shrink-0 text-[var(--ai4j-text-muted)]" />
             {open && (
               <>
                 <span className="min-w-0 flex-1 truncate whitespace-nowrap text-left">
@@ -656,7 +655,7 @@ export function LeftSidebar({
                 {harnessAlertCount > 0 && (
                   <Badge
                     variant="default"
-                    className="bg-amber-100 px-1.5 py-0 font-mono text-[10px] text-amber-800 dark:bg-amber-900/60 dark:text-amber-300"
+                    className="bg-amber-500/15 px-1.5 py-0 font-mono text-[10px] text-amber-700 dark:text-amber-300"
                   >
                     {harnessAlertCount}
                   </Badge>
@@ -677,11 +676,11 @@ export function LeftSidebar({
               "relative flex items-center overflow-hidden rounded-xl text-[length:var(--ai4j-font-size-body)] transition-colors active:scale-[0.98] cursor-pointer",
               open ? "h-[var(--ai4j-control-h)] w-full gap-2.5 px-2.5" : "h-9 w-9 justify-center",
               navPage === "memory"
-                ? "bg-zinc-200/80 font-medium text-zinc-900 dark:bg-zinc-800/90 dark:text-zinc-100"
-                : "text-zinc-600 hover:bg-zinc-200/50 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800/55 dark:hover:text-zinc-100",
+                ? "bg-[var(--ai4j-alpha-soft)] font-medium text-[var(--ai4j-text-primary)]"
+                : "text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]",
             )}
           >
-            <Brain className="h-4 w-4 shrink-0 text-zinc-500 dark:text-zinc-400" />
+            <Brain className="h-4 w-4 shrink-0 text-[var(--ai4j-text-muted)]" />
             {open && (
               <span className="min-w-0 flex-1 truncate whitespace-nowrap text-left">
                 {t("sidebar.memoryExplorer")}
@@ -704,18 +703,18 @@ export function LeftSidebar({
               "relative flex items-center overflow-hidden rounded-xl text-[length:var(--ai4j-font-size-body)] transition-colors active:scale-[0.98] cursor-pointer",
               open ? "h-[var(--ai4j-control-h)] w-full gap-2.5 px-2.5" : "h-9 w-9 justify-center",
               navPage === "plugins"
-                ? "bg-zinc-200/80 font-medium text-zinc-900 dark:bg-zinc-800/90 dark:text-zinc-100"
-                : "text-zinc-600 hover:bg-zinc-200/50 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800/55 dark:hover:text-zinc-100",
+                ? "bg-[var(--ai4j-alpha-soft)] font-medium text-[var(--ai4j-text-primary)]"
+                : "text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]",
             )}
           >
-            <Puzzle className="h-4 w-4 shrink-0 text-zinc-500 dark:text-zinc-400" />
+            <Puzzle className="h-4 w-4 shrink-0 text-[var(--ai4j-text-muted)]" />
             {open && (
               <>
                 <span className="min-w-0 flex-1 truncate whitespace-nowrap text-left">
                   {t("sidebar.pluginsAndSkills")}
                 </span>
                 {enabledPluginCount > 0 && (
-                  <span className="rounded-full bg-zinc-200/75 px-1.5 py-0 font-mono text-[10.5px] text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">
+                  <span className="rounded-full bg-[var(--ai4j-surface-2)] px-1.5 py-0 font-mono text-[10.5px] text-[var(--ai4j-text-muted)]">
                     {enabledPluginCount}
                   </span>
                 )}
@@ -746,12 +745,12 @@ export function LeftSidebar({
 
       {/* Workspaces & Sessions Tree (visible smoothly when expanded) */}
       {open && (
-        <div className="flex min-h-0 flex-1 flex-col border-t border-zinc-200/70 pt-2.5 dark:border-zinc-800/80">
+        <div className="flex min-h-0 flex-1 flex-col border-t border-[var(--ai4j-border-subtle)] pt-2.5">
           {/* Section Header */}
           <div className="flex items-center justify-between gap-1 px-[var(--ai4j-space-md)] pb-1.5">
             {searchOpen ? (
-              <div className="flex h-[var(--ai4j-control-h-sm)] min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-zinc-300/90 bg-white px-2 dark:border-zinc-700 dark:bg-zinc-900">
-                <Search className="h-3 w-3 shrink-0 text-zinc-400" />
+              <div className="flex h-[var(--ai4j-control-h-sm)] min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-[var(--ai4j-border-strong)] bg-[var(--ai4j-surface-0)] px-2">
+                <Search className="h-3 w-3 shrink-0 text-[var(--ai4j-text-dim)]" />
                 <input
                   ref={searchInputRef}
                   type="text"
@@ -764,7 +763,7 @@ export function LeftSidebar({
                     }
                   }}
                   placeholder={t("sidebar.searchPlaceholder")}
-                  className="min-w-0 flex-1 bg-transparent text-[12px] text-zinc-800 placeholder:text-zinc-400 focus:outline-none dark:text-zinc-100"
+                  className="min-w-0 flex-1 bg-transparent text-[12px] text-[var(--ai4j-text-primary)] placeholder:text-[var(--ai4j-text-dim)] focus:outline-none"
                 />
                 <button
                   type="button"
@@ -773,14 +772,14 @@ export function LeftSidebar({
                     setSearchOpen(false)
                   }}
                   aria-label={t("common.clearSearch")}
-                  className="text-zinc-400 hover:text-zinc-700 dark:hover:text-zinc-200 cursor-pointer"
+                  className="text-[var(--ai4j-text-dim)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
                 >
                   <X className="h-3 w-3" />
                 </button>
               </div>
             ) : (
               <>
-                <span className="px-1 text-[11px] font-medium tracking-wide whitespace-nowrap text-zinc-400">
+                <span className="px-1 text-[11px] font-medium tracking-wide whitespace-nowrap text-[var(--ai4j-text-dim)]">
                   {t("sidebar.workspaces")}
                 </span>
                 <div className="flex items-center gap-0.5">
@@ -791,7 +790,7 @@ export function LeftSidebar({
                         pendingSearchFocusRef.current = true
                         setSearchOpen(true)
                       }}
-                      className="rounded-md p-1 text-zinc-400 transition-colors hover:bg-zinc-200/60 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
+                      className="rounded-md p-1 text-[var(--ai4j-text-dim)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
                     >
                       <Search className="h-3.5 w-3.5" />
                     </button>
@@ -805,8 +804,8 @@ export function LeftSidebar({
                           className={cn(
                             "rounded-md p-1 transition-colors cursor-pointer",
                             archiveFilter !== "active"
-                              ? "bg-blue-50 text-blue-600 dark:bg-blue-500/16 dark:text-blue-400"
-                              : "text-zinc-400 hover:bg-zinc-200/60 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200",
+                              ? "bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent)]"
+                              : "text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]",
                           )}
                         >
                           <SlidersHorizontal className="h-3.5 w-3.5" />
@@ -823,7 +822,7 @@ export function LeftSidebar({
                       ).map(([val, label]) => (
                         <DropdownMenuItem key={val} onSelect={() => setArchiveFilter(val)}>
                           <span className="flex-1">{label}</span>
-                          {archiveFilter === val && <Check className="h-3.5 w-3.5 text-blue-500" />}
+                          {archiveFilter === val && <Check className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />}
                         </DropdownMenuItem>
                       ))}
                     </DropdownMenuContent>
@@ -833,7 +832,7 @@ export function LeftSidebar({
                     <button
                       type="button"
                       onClick={onOpenCreateWorkspace}
-                      className="rounded-md p-1 text-zinc-400 transition-colors hover:bg-zinc-200/60 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
+                      className="rounded-md p-1 text-[var(--ai4j-text-dim)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
                     >
                       <FolderPlus className="h-3.5 w-3.5" />
                     </button>
@@ -843,9 +842,9 @@ export function LeftSidebar({
                     <button
                       type="button"
                       onClick={handleRefreshClick}
-                      className="rounded-md p-1 text-zinc-400 transition-colors hover:bg-zinc-200/60 hover:text-zinc-700 dark:hover:bg-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
+                      className="rounded-md p-1 text-[var(--ai4j-text-dim)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
                     >
-                      <RefreshCw className={cn("h-3 w-3", refreshSpinning && "animate-spin text-blue-500")} />
+                      <RefreshCw className={cn("h-3 w-3", refreshSpinning && "animate-spin text-[var(--ai4j-accent)]")} />
                     </button>
                   </Tip>
                 </div>
@@ -876,8 +875,8 @@ export function LeftSidebar({
                     className={cn(
                       "group flex items-center gap-1 rounded-lg px-1.5 py-1 text-[12.5px] transition-colors",
                       active
-                        ? "font-medium text-zinc-800 hover:bg-zinc-200/50 dark:text-zinc-100 dark:hover:bg-zinc-800/60"
-                        : "text-zinc-500 hover:bg-zinc-200/45 hover:text-zinc-800 dark:text-zinc-400 dark:hover:bg-zinc-800/55 dark:hover:text-zinc-100",
+                        ? "font-medium text-[var(--ai4j-text-primary)] hover:bg-[var(--ai4j-alpha-subtle)]"
+                        : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]",
                     )}
                   >
                     <button
@@ -895,11 +894,11 @@ export function LeftSidebar({
                       className="flex min-w-0 flex-1 items-center gap-1.5 text-left disabled:opacity-65 cursor-pointer"
                     >
                       {isSwitchingThis ? (
-                        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-blue-500" />
+                        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--ai4j-accent)]" />
                       ) : expanded ? (
-                        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                        <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />
                       ) : (
-                        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                        <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />
                       )}
                       {renderWorkspaceIcon(w.sourceType, expanded)}
                       <span className="truncate">{displayName}</span>
@@ -942,7 +941,7 @@ export function LeftSidebar({
                   {expanded && (
                     <div className="mt-0.5 mb-1 space-y-0.5 pl-2.5">
                       {filteredSessions.length === 0 ? (
-                        <div className="px-2.5 py-3 text-center text-[11.5px] text-zinc-400">
+                        <div className="px-2.5 py-3 text-center text-[11.5px] text-[var(--ai4j-text-dim)]">
                           {sessionsLoading
                             ? t("sidebar.loadingSessions")
                             : searchQuery.trim()
@@ -955,7 +954,7 @@ export function LeftSidebar({
                         <>
                           {pinnedSessions.map((row) => renderSessionRow(row.session, row.depth))}
                           {pinnedSessions.length > 0 && effectiveRegularVisible.length > 0 && (
-                            <div className="mx-2 my-1 h-px bg-zinc-200/70 dark:bg-zinc-800/80" />
+                            <div className="mx-2 my-1 h-px bg-[var(--ai4j-border-subtle)]" />
                           )}
                           {effectiveRegularVisible.map((row) => renderSessionRow(row.session, row.depth))}
 
@@ -963,7 +962,7 @@ export function LeftSidebar({
                             <button
                               type="button"
                               onClick={() => setVisibleLimit((v) => v + 10)}
-                              className="w-full rounded-lg px-2.5 py-1 text-left text-[11.5px] text-zinc-400 transition-colors hover:bg-zinc-200/40 hover:text-zinc-700 dark:hover:bg-zinc-800/50 dark:hover:text-zinc-200 cursor-pointer"
+                              className="w-full rounded-lg px-2.5 py-1 text-left text-[11.5px] text-[var(--ai4j-text-dim)] transition-colors hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
                             >
                               {t("sidebar.showMoreSessions", { count: hiddenRegularCount })}
                             </button>
@@ -975,7 +974,7 @@ export function LeftSidebar({
                               <button
                                 type="button"
                                 onClick={() => setVisibleLimit(6)}
-                                className="w-full rounded-lg px-2.5 py-1 text-left text-[11.5px] text-zinc-400 transition-colors hover:bg-zinc-200/40 hover:text-zinc-700 dark:hover:bg-zinc-800/50 dark:hover:text-zinc-200 cursor-pointer"
+                                className="w-full rounded-lg px-2.5 py-1 text-left text-[11.5px] text-[var(--ai4j-text-dim)] transition-colors hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
                               >
                                 {t("sidebar.collapseHistory")}
                               </button>
@@ -994,7 +993,7 @@ export function LeftSidebar({
       {/* Pinned Footer — Settings + Language Toggle + Theme Toggle */}
       <div
         className={cn(
-          "flex shrink-0 items-center border-t border-zinc-200/70 dark:border-zinc-800/80",
+          "flex shrink-0 items-center border-t border-[var(--ai4j-border-subtle)]",
           open ? "justify-between px-2.5 py-2" : "flex-col gap-1.5 px-2 py-2.5",
         )}
       >
@@ -1007,8 +1006,8 @@ export function LeftSidebar({
               className={cn(
                 "flex h-8 min-w-0 flex-1 items-center gap-2 overflow-hidden rounded-lg px-2 text-[12.5px] transition-colors cursor-pointer",
                 navPage === "settings"
-                  ? "bg-zinc-200/80 font-medium text-zinc-900 dark:bg-zinc-800 dark:text-zinc-100"
-                  : "text-zinc-600 hover:bg-zinc-200/55 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800/60 dark:hover:text-zinc-100",
+                  ? "bg-[var(--ai4j-alpha-soft)] font-medium text-[var(--ai4j-text-primary)]"
+                  : "text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]",
               )}
             >
               <Settings className="h-3.5 w-3.5 shrink-0" />
@@ -1027,7 +1026,7 @@ export function LeftSidebar({
                   type="button"
                   onClick={() => toggleAppLanguage()}
                   aria-label={t("common.switchLanguage")}
-                  className="inline-flex h-8 items-center gap-1 rounded-lg px-1.5 font-mono text-[11px] font-medium text-zinc-500 transition-colors hover:bg-zinc-200/60 hover:text-zinc-900 active:scale-95 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100 cursor-pointer"
+                  className="inline-flex h-8 items-center gap-1 rounded-lg px-1.5 font-mono text-[11px] font-medium text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] active:scale-95 cursor-pointer"
                 >
                   <Languages className="h-3.5 w-3.5" />
                   <span>{isEn ? "EN" : "中"}</span>
@@ -1039,7 +1038,7 @@ export function LeftSidebar({
                   type="button"
                   onClick={onToggleTheme}
                   aria-label={t("common.toggleTheme")}
-                  className="flex h-8 w-8 items-center justify-center rounded-lg text-zinc-500 transition-colors hover:bg-zinc-200/60 hover:text-zinc-900 active:scale-95 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100 cursor-pointer"
+                  className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] active:scale-95 cursor-pointer"
                 >
                   {theme === "light" ? <Moon className="h-3.5 w-3.5" /> : <Sun className="h-3.5 w-3.5" />}
                 </button>
@@ -1053,7 +1052,7 @@ export function LeftSidebar({
                 type="button"
                 onClick={() => toggleAppLanguage()}
                 aria-label={t("common.switchLanguage")}
-                className="flex h-9 w-9 items-center justify-center rounded-xl font-mono text-[11px] font-semibold text-zinc-500 transition-colors hover:bg-zinc-200/60 hover:text-zinc-900 active:scale-95 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100 cursor-pointer"
+                className="flex h-9 w-9 items-center justify-center rounded-xl font-mono text-[11px] font-semibold text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] active:scale-95 cursor-pointer"
               >
                 {isEn ? "EN" : "中"}
               </button>
@@ -1063,7 +1062,7 @@ export function LeftSidebar({
                 type="button"
                 onClick={onToggleTheme}
                 aria-label={t("common.toggleTheme")}
-                className="flex h-9 w-9 items-center justify-center rounded-xl text-zinc-500 transition-colors hover:bg-zinc-200/60 hover:text-zinc-900 active:scale-95 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100 cursor-pointer"
+                className="flex h-9 w-9 items-center justify-center rounded-xl text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] active:scale-95 cursor-pointer"
               >
                 {theme === "light" ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
               </button>
@@ -1076,14 +1075,14 @@ export function LeftSidebar({
                 className={cn(
                   "relative flex h-9 w-9 items-center justify-center rounded-xl transition-colors active:scale-95 cursor-pointer",
                   navPage === "settings"
-                    ? "bg-zinc-200/85 text-zinc-900 dark:bg-zinc-800 dark:text-zinc-100"
-                    : "text-zinc-500 hover:bg-zinc-200/60 hover:text-zinc-900 dark:hover:text-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800",
+                    ? "bg-[var(--ai4j-alpha-soft)] text-[var(--ai4j-text-primary)]"
+                    : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]",
                 )}
               >
                 <Settings className="h-4 w-4" />
                 <span
                   className={cn(
-                    "absolute right-1.5 bottom-1.5 h-2 w-2 rounded-full ring-2 ring-[#F7F8FA] dark:ring-[#111113]",
+                    "absolute right-1.5 bottom-1.5 h-2 w-2 rounded-full ring-2 ring-[var(--ai4j-surface-1)]",
                     connected ? "bg-emerald-500" : "bg-amber-400",
                   )}
                 />
@@ -1103,7 +1102,7 @@ export function LeftSidebar({
         <DialogContent className="max-w-[400px]">
           <DialogHeader>
             <div className="mb-1.5 flex items-center gap-2.5">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-rose-50 text-rose-600 dark:bg-rose-500/14 dark:text-rose-400">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--ai4j-danger-soft)] text-[var(--ai4j-danger)]">
                 <Trash2 className="h-4.5 w-4.5" />
               </div>
               <DialogTitle>{t("sidebar.confirmDeleteSession")}</DialogTitle>
@@ -1111,7 +1110,7 @@ export function LeftSidebar({
             <DialogDescription>{t("sidebar.deleteSessionDesc")}</DialogDescription>
           </DialogHeader>
           {deleteModalSession && (
-            <div className="mt-3 rounded-xl border border-zinc-200/80 bg-zinc-50/80 px-3 py-2 text-[12.5px] font-medium text-zinc-800 dark:border-zinc-800 dark:bg-zinc-900/70 dark:text-zinc-200">
+            <div className="mt-3 rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-3 py-2 text-[12.5px] font-medium text-[var(--ai4j-text-primary)]">
               <div className="truncate">{deleteModalSession.title}</div>
             </div>
           )}
@@ -1158,7 +1157,7 @@ export function LeftSidebar({
         <DialogContent className="max-w-[420px]">
           <DialogHeader>
             <div className="mb-1.5 flex items-center gap-2.5">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-rose-50 text-rose-600 dark:bg-rose-500/14 dark:text-rose-400">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--ai4j-danger-soft)] text-[var(--ai4j-danger)]">
                 <Folder className="h-4.5 w-4.5" />
               </div>
               <DialogTitle>{t("sidebar.confirmRemoveWorkspace")}</DialogTitle>
@@ -1166,11 +1165,11 @@ export function LeftSidebar({
             <DialogDescription>{t("sidebar.removeWorkspaceDesc")}</DialogDescription>
           </DialogHeader>
           {removeModalWorkspace && (
-            <div className="mt-3 space-y-0.5 rounded-xl border border-zinc-200/80 bg-zinc-50/80 px-3 py-2 dark:border-zinc-800 dark:bg-zinc-900/70">
-              <div className="truncate text-[12.5px] font-medium text-zinc-800 dark:text-zinc-200">
+            <div className="mt-3 space-y-0.5 rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-3 py-2">
+              <div className="truncate text-[12.5px] font-medium text-[var(--ai4j-text-primary)]">
                 {removeModalWorkspace.name}
               </div>
-              <div className="truncate font-mono text-[11px] text-zinc-500 dark:text-zinc-400">
+              <div className="truncate font-mono text-[11px] text-[var(--ai4j-text-muted)]">
                 {removeModalWorkspace.path}
               </div>
             </div>

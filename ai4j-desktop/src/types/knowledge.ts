@@ -388,3 +388,26 @@ export interface KnowledgeCitationFocusTarget {
   citation: KnowledgeCitationItem
   allCitations?: KnowledgeCitationItem[]
 }
+
+export interface KnowledgeFocusTarget {
+  datasetId: string
+  documentId: string
+  chunkId?: string | null
+  startOffset?: number | null
+  endOffset?: number | null
+}
+
+export interface InspectedLocalPathItem {
+  path: string
+  name: string
+  exists: boolean
+  isDir: boolean
+  isObsidianVault: boolean
+  sizeBytes: number
+  supported: boolean
+  reason?: string
+}
+
+export interface InspectLocalPathsResponse {
+  items: InspectedLocalPathItem[]
+}
