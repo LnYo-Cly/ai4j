@@ -47,7 +47,6 @@ final class TuiSessionSlot {
 
     volatile String activeTurnId;
     volatile UndoTurnSnapshot currentTurnUndo;
-    volatile Map<String, Object> interruptedTurnSnapshot;
     volatile List<Map<String, Object>> activeTurnImageParts = Collections.emptyList();
 
     private final Object liveLock = new Object();
@@ -102,7 +101,6 @@ final class TuiSessionSlot {
         queuedPrompts.clear();
         pendingSteerNotes.clear();
         trajectoryLedger.reset();
-        interruptedTurnSnapshot = null;
         lastContextTokens = 0;
         clearLiveTurn();
     }

@@ -462,7 +462,6 @@ public class TuiBridgeService implements Closeable {
         this.dualScopeMemoryService = new DualScopeMemoryService(this.workspacePath);
         this.harnessAmbientDaemon.getDreamEngine().setDualScopeMemoryService(this.dualScopeMemoryService);
         this.turnCheckpointService = new TurnCheckpointService(this.workspacePath);
-        this.activeSlot.interruptedTurnSnapshot = scanInterruptedTurnMarker(null);
         this.mcpConfigManager = new CliMcpConfigManager(this.workspacePath);
         this.a2uiBridge = new TuiA2uiBridge(this.workspacePath, new TuiA2uiBridge.HostHooks() {
             @Override public void emitEvent(String type, Map<String, Object> data) { TuiBridgeService.this.emitEvent(type, data); }
@@ -2942,7 +2941,6 @@ public class TuiBridgeService implements Closeable {
                 nextSlot.trajectoryLedger.replaySessionEvents(events);
                 SessionDeliverableSupport.restoreFromSessionEvents(nextSlot.deliverables, events, sessionId);
                 SessionTodoSupport.restoreAndTrackOnResume(nextSlot.activeTodos, nextSlot.todoTracker, sessionManager, sessionId);
-                nextSlot.interruptedTurnSnapshot = scanInterruptedTurnMarker(sessionId);
                 computeContextTokensLocked(nextSlot);
             }
         }
@@ -3962,7 +3960,6 @@ public class TuiBridgeService implements Closeable {
                     } catch (RuntimeException ignored) {
                     }
                     writeActiveTurnMarker(sid, turnId, displayInput, 0, now);
-                    slot.interruptedTurnSnapshot = null;
                 }
                 long prepMs = promptSubmittedAtMs > 0L ? Math.max(0L, now - promptSubmittedAtMs) : 0L;
                 slot.trajectoryLedger.recordPrepDuration(prepMs);
@@ -4954,7 +4951,6 @@ public class TuiBridgeService implements Closeable {
     private Map<String, Object> resolveInterruptedTurnLocked(TuiSessionSlot slot) {
         String sid = slot == null ? null : slot.sessionId();
         Map<String, Object> live = scanInterruptedTurnMarker(sid);
-        if (slot != null) { slot.interruptedTurnSnapshot = live; }
         return live == null ? null : new LinkedHashMap<String, Object>(live);
     }
 
@@ -5021,9 +5017,6 @@ public class TuiBridgeService implements Closeable {
                     }
                 } catch (IOException ignored) { }
             }
-        }
-        synchronized (stateLock) {
-            activeSlot.interruptedTurnSnapshot = scanInterruptedTurnMarker(activeSlot.sessionId());
         }
         Map<String, Object> snapshot = buildSessionSnapshot();
         emitEvent("session.status", snapshot);
