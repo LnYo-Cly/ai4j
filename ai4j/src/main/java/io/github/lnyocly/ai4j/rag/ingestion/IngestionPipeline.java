@@ -131,12 +131,8 @@ public class IngestionPipeline {
         this.embeddingInputAdapter = builder.embeddingInputAdapter == null
                 ? EmbeddingInputAdapter.textOnly()
                 : builder.embeddingInputAdapter;
-        this.documentLoaders = builder.documentLoaders == null
-                ? Arrays.<DocumentLoader>asList(new TextDocumentLoader(), new TikaDocumentLoader())
-                : new ArrayList<DocumentLoader>(builder.documentLoaders);
-        this.defaultChunker = builder.defaultChunker == null
-                ? new RecursiveTextChunker(1000, 200)
-                : builder.defaultChunker;
+        this.documentLoaders = builder.resolveDocumentLoaders();
+        this.defaultChunker = builder.defaultChunker == null ? new RecursiveTextChunker(1000, 200) : builder.defaultChunker;
         this.defaultDocumentProcessors = builder.defaultDocumentProcessors == null
                 ? Collections.<LoadedDocumentProcessor>singletonList(new WhitespaceNormalizingDocumentProcessor())
                 : new ArrayList<LoadedDocumentProcessor>(builder.defaultDocumentProcessors);
@@ -253,33 +249,25 @@ public class IngestionPipeline {
             List<RagChunk> chunks = prepared.chunks;
 
             if (chunks.isEmpty()) {
+                int deletedOnEmpty = 0;
+                if (Boolean.TRUE.equals(request.getReplaceExisting()) && !Boolean.FALSE.equals(request.getUpsert())) {
+                    deletedOnEmpty = IngestionIndexCoordinator.cleanupEmptyReplace(
+                            vectorStore, lexicalIndexStore, documentChunkStore, mediaAssetStore,
+                            request.getDataset(), currentDocId, prepared.priorAssetIds);
+                }
+                IngestionIndexCoordinator.cleanupMediaAssetsQuietly(mediaAssetStore, newlyPersistedAssetIds);
+                newlyPersistedAssetIds.clear();
                 long tEnd = System.nanoTime();
-                emitProgress(listener, IngestionProgressEvent.Stage.COMPLETED, currentDocId, 1, 1,
-                        "Ingestion completed with 0 chunks");
+                emitProgress(listener, IngestionProgressEvent.Stage.COMPLETED, currentDocId, 1, 1, "Ingestion completed with 0 chunks");
                 return IngestionResult.builder()
-                        .dataset(request.getDataset())
-                        .embeddingModel(embeddingModel)
-                        .source(request.getSource())
-                        .document(document)
-                        .chunks(Collections.<RagChunk>emptyList())
-                        .records(Collections.<VectorRecord>emptyList())
-                        .upsertedCount(0)
-                        .skippedCount(0)
-                        .deletedCount(0)
-                        .parentChunkCount(0)
-                        .warnings(prepared.warnings)
+                        .dataset(request.getDataset()).embeddingModel(embeddingModel).source(request.getSource()).document(document)
+                        .chunks(Collections.<RagChunk>emptyList()).records(Collections.<VectorRecord>emptyList())
+                        .upsertedCount(0).skippedCount(0).deletedCount(deletedOnEmpty).parentChunkCount(0).warnings(prepared.warnings)
                         .trace(IngestionTrace.builder()
-                                .loadDurationMs(ms(prepared.t1 - prepared.t0))
-                                .chunkDurationMs(ms(prepared.t2 - prepared.t1))
-                                .embedDurationMs(0L)
-                                .upsertDurationMs(0L)
-                                .totalDurationMs(ms(tEnd - prepared.t0))
-                                .chunkCount(0)
-                                .parentChunkCount(0)
-                                .mediaAssetCount(prepared.mediaAssetCount)
-                                .visionDurationMs(prepared.visionDurationMs)
-                                .warnings(prepared.warnings)
-                                .build())
+                                .loadDurationMs(ms(prepared.t1 - prepared.t0)).chunkDurationMs(ms(prepared.t2 - prepared.t1))
+                                .embedDurationMs(0L).upsertDurationMs(0L).totalDurationMs(ms(tEnd - prepared.t0))
+                                .chunkCount(0).parentChunkCount(0).mediaAssetCount(prepared.mediaAssetCount)
+                                .visionDurationMs(prepared.visionDurationMs).warnings(prepared.warnings).build())
                         .build();
             }
 
@@ -313,58 +301,35 @@ public class IngestionPipeline {
                     0, 1, "Indexing chunks into configured stores");
             int deletedCount = 0;
             int upsertedCount = 0;
+            List<String> allWarnings = new ArrayList<String>(prepared.warnings);
             if (!Boolean.FALSE.equals(request.getUpsert())) {
-                IngestionIndexCoordinator.IndexOutcome outcome =
-                        IngestionIndexCoordinator.indexWithSafeReplaceAndRollback(
-                                vectorStore,
-                                lexicalIndexStore,
-                                documentChunkStore,
-                                mediaAssetStore,
-                                request.getDataset(),
-                                currentDocId,
-                                document,
-                                prepared.normalizedContent,
-                                replaceExisting,
-                                records,
-                                ingestableChunks,
-                                parentChunks,
-                                prepared.priorAssetIds,
-                                prepared.currentAssetIds
-                        );
+                IngestionIndexCoordinator.IndexOutcome outcome = IngestionIndexCoordinator.indexWithSafeReplaceAndRollback(
+                        vectorStore, lexicalIndexStore, documentChunkStore, mediaAssetStore,
+                        request.getDataset(), currentDocId, document, prepared.normalizedContent,
+                        replaceExisting, records, ingestableChunks, parentChunks,
+                        prepared.priorAssetIds, prepared.currentAssetIds);
                 upsertedCount = outcome.upsertedCount;
                 deletedCount = outcome.deletedCount;
+                if (!outcome.warnings.isEmpty()) {
+                    allWarnings.addAll(outcome.warnings);
+                }
             }
-            emitProgress(listener, IngestionProgressEvent.Stage.INDEXING, currentDocId,
-                    1, 1, "Indexed " + upsertedCount + " vector records");
+            newlyPersistedAssetIds.clear();
+            emitProgress(listener, IngestionProgressEvent.Stage.INDEXING, currentDocId, 1, 1, "Indexed " + upsertedCount + " vector records");
             long t4 = System.nanoTime();
 
-            emitProgress(listener, IngestionProgressEvent.Stage.COMPLETED, currentDocId,
-                    1, 1, "Ingestion completed");
+            emitProgress(listener, IngestionProgressEvent.Stage.COMPLETED, currentDocId, 1, 1, "Ingestion completed");
 
             return IngestionResult.builder()
-                    .dataset(request.getDataset())
-                    .embeddingModel(embeddingModel)
-                    .source(request.getSource())
-                    .document(document)
-                    .chunks(chunks)
-                    .records(records)
-                    .upsertedCount(upsertedCount)
-                    .skippedCount(skippedCount)
-                    .deletedCount(deletedCount)
-                    .parentChunkCount(parentChunks.size())
-                    .warnings(prepared.warnings)
+                    .dataset(request.getDataset()).embeddingModel(embeddingModel).source(request.getSource()).document(document)
+                    .chunks(chunks).records(records).upsertedCount(upsertedCount).skippedCount(skippedCount)
+                    .deletedCount(deletedCount).parentChunkCount(parentChunks.size()).warnings(allWarnings)
                     .trace(IngestionTrace.builder()
-                            .loadDurationMs(ms(prepared.t1 - prepared.t0))
-                            .chunkDurationMs(ms(prepared.t2 - prepared.t1))
-                            .embedDurationMs(ms(t3 - prepared.t2))
-                            .upsertDurationMs(ms(t4 - t3))
-                            .totalDurationMs(ms(t4 - prepared.t0))
-                            .chunkCount(chunks.size())
-                            .parentChunkCount(parentChunks.size())
-                            .mediaAssetCount(prepared.mediaAssetCount)
-                            .visionDurationMs(prepared.visionDurationMs)
-                            .warnings(prepared.warnings)
-                            .build())
+                            .loadDurationMs(ms(prepared.t1 - prepared.t0)).chunkDurationMs(ms(prepared.t2 - prepared.t1))
+                            .embedDurationMs(ms(t3 - prepared.t2)).upsertDurationMs(ms(t4 - t3))
+                            .totalDurationMs(ms(t4 - prepared.t0)).chunkCount(chunks.size())
+                            .parentChunkCount(parentChunks.size()).mediaAssetCount(prepared.mediaAssetCount)
+                            .visionDurationMs(prepared.visionDurationMs).warnings(allWarnings).build())
                     .build();
         } catch (Exception failure) {
             IngestionIndexCoordinator.cleanupMediaAssetsQuietly(mediaAssetStore, newlyPersistedAssetIds);
@@ -403,7 +368,8 @@ public class IngestionPipeline {
                 loadedDocument,
                 mergeDocumentProcessors(request.getDocumentProcessors()),
                 resolvedDocId,
-                listener
+                listener,
+                persistMedia
         );
         if (loadedDocument == null || isBlank(loadedDocument.getContent())) {
             throw new IllegalStateException("Loaded document content is empty");
@@ -1048,13 +1014,17 @@ public class IngestionPipeline {
                                                  LoadedDocument loadedDocument,
                                                  List<LoadedDocumentProcessor> processors,
                                                  String documentId,
-                                                 IngestionProgressListener listener) throws Exception {
+                                                 IngestionProgressListener listener,
+                                                 boolean persistMedia) throws Exception {
         LoadedDocument current = loadedDocument;
         if (processors == null || processors.isEmpty()) {
             return current;
         }
         for (LoadedDocumentProcessor processor : processors) {
             if (processor == null || current == null) {
+                continue;
+            }
+            if (!persistMedia && processor instanceof VisionDescriptionDocumentProcessor) {
                 continue;
             }
             boolean isVision = processor instanceof VisionDescriptionDocumentProcessor
@@ -1306,6 +1276,7 @@ public class IngestionPipeline {
         private EmbeddingInputAdapter embeddingInputAdapter;
         private String defaultEmbeddingModel;
         private List<DocumentLoader> documentLoaders;
+        private List<DocumentLoader> extraDocumentLoaders;
         private Chunker defaultChunker;
         private List<LoadedDocumentProcessor> defaultDocumentProcessors;
         private List<MetadataEnricher> defaultMetadataEnrichers;
@@ -1359,10 +1330,14 @@ public class IngestionPipeline {
 
         public Builder addDocumentLoader(DocumentLoader loader) {
             if (loader != null) {
-                if (this.documentLoaders == null) {
-                    this.documentLoaders = new ArrayList<DocumentLoader>();
+                if (this.documentLoaders != null) {
+                    this.documentLoaders.add(loader);
+                } else {
+                    if (this.extraDocumentLoaders == null) {
+                        this.extraDocumentLoaders = new ArrayList<DocumentLoader>();
+                    }
+                    this.extraDocumentLoaders.add(loader);
                 }
-                this.documentLoaders.add(loader);
             }
             return this;
         }
@@ -1382,7 +1357,8 @@ public class IngestionPipeline {
         public Builder addDocumentProcessor(LoadedDocumentProcessor processor) {
             if (processor != null) {
                 if (this.defaultDocumentProcessors == null) {
-                    this.defaultDocumentProcessors = new ArrayList<LoadedDocumentProcessor>();
+                    this.defaultDocumentProcessors = new ArrayList<LoadedDocumentProcessor>(
+                            Collections.<LoadedDocumentProcessor>singletonList(new WhitespaceNormalizingDocumentProcessor()));
                 }
                 this.defaultDocumentProcessors.add(processor);
             }
@@ -1399,11 +1375,25 @@ public class IngestionPipeline {
         public Builder addMetadataEnricher(MetadataEnricher enricher) {
             if (enricher != null) {
                 if (this.defaultMetadataEnrichers == null) {
-                    this.defaultMetadataEnrichers = new ArrayList<MetadataEnricher>();
+                    this.defaultMetadataEnrichers = new ArrayList<MetadataEnricher>(
+                            Collections.<MetadataEnricher>singletonList(new DefaultMetadataEnricher()));
                 }
                 this.defaultMetadataEnrichers.add(enricher);
             }
             return this;
+        }
+
+        private List<DocumentLoader> resolveDocumentLoaders() {
+            if (this.documentLoaders != null) {
+                return new ArrayList<DocumentLoader>(this.documentLoaders);
+            }
+            List<DocumentLoader> resolved = new ArrayList<DocumentLoader>();
+            if (this.extraDocumentLoaders != null) {
+                resolved.addAll(this.extraDocumentLoaders);
+            }
+            resolved.add(new TextDocumentLoader());
+            resolved.add(new TikaDocumentLoader());
+            return resolved;
         }
 
         public IngestionPipeline build() {

@@ -1,5 +1,7 @@
 package io.github.lnyocly.ai4j.vector.store.redis;
 
+import com.fasterxml.jackson.core.type.TypeReference;
+import io.github.lnyocly.ai4j.codec.JsonCodec;
 import io.github.lnyocly.ai4j.config.RedisVectorConfig;
 import io.github.lnyocly.ai4j.constant.Constants;
 import io.github.lnyocly.ai4j.service.Configuration;
@@ -48,7 +50,11 @@ import java.util.Map;
 public class RedisVectorStore implements VectorStore {
 
     private static final String SCORE_ALIAS = "__vector_score";
+    static final String METADATA_JSON_FIELD = "_ai4j_metadata_json";
     private static final int DELETE_BATCH_LIMIT = 1000;
+    private static final TypeReference<LinkedHashMap<String, Object>> MAP_TYPE =
+            new TypeReference<LinkedHashMap<String, Object>>() {
+            };
 
     private final RedisVectorConfig config;
     private volatile boolean indexReady = false;
@@ -89,27 +95,7 @@ public class RedisVectorStore implements VectorStore {
                         config.getVectorField().getBytes(StandardCharsets.UTF_8),
                         encodeVector(record.getVector()));
 
-                Map<String, String> fields = new LinkedHashMap<String, String>();
-                fields.put("dataset", dataset);
-                if (trimToNull(record.getContent()) != null) {
-                    fields.put(config.getContentField(), record.getContent());
-                    fields.put(Constants.METADATA_KEY, record.getContent().trim());
-                }
-                if (record.getMetadata() != null) {
-                    for (Map.Entry<String, Object> entry : record.getMetadata().entrySet()) {
-                        if (entry == null || entry.getKey() == null || entry.getValue() == null) {
-                            continue;
-                        }
-                        String name = entry.getKey().trim();
-                        if (name.isEmpty()
-                                || name.equals(config.getVectorField())
-                                || name.equals(config.getContentField())
-                                || name.equals("dataset")) {
-                            continue;
-                        }
-                        fields.put(name, String.valueOf(entry.getValue()));
-                    }
-                }
+                Map<String, String> fields = buildHashFields(dataset, record);
                 jedis.hset(key, fields);
                 count++;
             }
@@ -135,9 +121,13 @@ public class RedisVectorStore implements VectorStore {
         String query = "(" + filter + ")=>[KNN " + fetchTopK + " @" + config.getVectorField()
                 + " $vec AS " + SCORE_ALIAS + "]";
 
+        boolean includeMetadata = !Boolean.FALSE.equals(request.getIncludeMetadata());
         List<String> returnFields = new ArrayList<String>();
         returnFields.add(config.getContentField());
         returnFields.add(SCORE_ALIAS);
+        if (includeMetadata || needPostFilter) {
+            returnFields.add(METADATA_JSON_FIELD);
+        }
         appendUnique(returnFields, config.getTagFields());
         appendUnique(returnFields, config.getNumericFields());
 
@@ -153,21 +143,8 @@ public class RedisVectorStore implements VectorStore {
             for (Document doc : result.getDocuments()) {
                 String content = doc.getString(config.getContentField());
                 float rawScore = parseFloatSafe(doc.getString(SCORE_ALIAS));
-                float score = "COSINE".equalsIgnoreCase(config.getDistanceMetric())
-                        ? 1.0f - rawScore : rawScore;
-                Map<String, Object> metadata = new LinkedHashMap<String, Object>();
-                for (Map.Entry<String, Object> entry : doc.getProperties()) {
-                    String name = entry.getKey();
-                    if (name == null || entry.getValue() == null) {
-                        continue;
-                    }
-                    if (name.equals(config.getContentField())
-                            || name.equals(SCORE_ALIAS)
-                            || name.equals("dataset")) {
-                        continue;
-                    }
-                    metadata.put(name, entry.getValue());
-                }
+                float score = toSimilarityScore(config.getDistanceMetric(), rawScore);
+                Map<String, Object> metadata = extractMetadata(doc);
                 if (needPostFilter && !FilterEvaluator.matches(metadata, combinedFilter)) {
                     continue;
                 }
@@ -175,7 +152,7 @@ public class RedisVectorStore implements VectorStore {
                         .id(stripKey(doc.getId(), dataset))
                         .score(score)
                         .content(content)
-                        .metadata(metadata)
+                        .metadata(includeMetadata ? metadata : Collections.<String, Object>emptyMap())
                         .build());
                 if (needPostFilter && results.size() >= topK) {
                     break;
@@ -239,6 +216,123 @@ public class RedisVectorStore implements VectorStore {
                 .build();
     }
 
+    @Override
+    public Integer vectorDimension(String dataset) {
+        return config.getVectorDim() > 0 ? Integer.valueOf(config.getVectorDim()) : null;
+    }
+
+    Map<String, String> buildHashFields(String dataset, VectorRecord record) {
+        Map<String, String> fields = new LinkedHashMap<String, String>();
+        fields.put("dataset", dataset);
+        if (trimToNull(record.getContent()) != null) {
+            fields.put(config.getContentField(), record.getContent());
+            fields.put(Constants.METADATA_KEY, record.getContent().trim());
+        }
+        Map<String, Object> fullMetadata = new LinkedHashMap<String, Object>();
+        if (record.getMetadata() != null) {
+            for (Map.Entry<String, Object> entry : record.getMetadata().entrySet()) {
+                if (entry == null || entry.getKey() == null || entry.getValue() == null) {
+                    continue;
+                }
+                String name = entry.getKey().trim();
+                if (name.isEmpty()
+                        || name.equals(config.getVectorField())
+                        || name.equals(config.getContentField())
+                        || name.equals("dataset")
+                        || name.equals(METADATA_JSON_FIELD)) {
+                    continue;
+                }
+                fullMetadata.put(name, entry.getValue());
+                fields.put(name, encodeHashFieldValue(entry.getValue()));
+            }
+        }
+        if (trimToNull(record.getContent()) != null && !fullMetadata.containsKey(Constants.METADATA_KEY)) {
+            fullMetadata.put(Constants.METADATA_KEY, record.getContent().trim());
+        }
+        if (!fullMetadata.isEmpty()) {
+            fields.put(METADATA_JSON_FIELD, JsonCodec.toJson(fullMetadata));
+        }
+        return fields;
+    }
+
+    private String encodeHashFieldValue(Object value) {
+        if (value instanceof Collection) {
+            Collection<?> collection = (Collection<?>) value;
+            boolean allScalar = true;
+            for (Object item : collection) {
+                if (item != null && !(item instanceof String || item instanceof Number || item instanceof Boolean)) {
+                    allScalar = false;
+                    break;
+                }
+            }
+            if (allScalar) {
+                StringBuilder sb = new StringBuilder();
+                boolean first = true;
+                for (Object item : collection) {
+                    if (item == null) {
+                        continue;
+                    }
+                    if (!first) {
+                        sb.append(',');
+                    }
+                    sb.append(String.valueOf(item));
+                    first = false;
+                }
+                return sb.toString();
+            }
+            return JsonCodec.toJson(value);
+        }
+        if (value instanceof Object[] || value instanceof Map) {
+            return JsonCodec.toJson(value);
+        }
+        if (value instanceof String || value instanceof Number || value instanceof Boolean) {
+            return String.valueOf(value);
+        }
+        return JsonCodec.toJson(value);
+    }
+
+    Map<String, Object> extractMetadata(Document doc) {
+        Map<String, Object> metadata = new LinkedHashMap<String, Object>();
+        String metadataJson = doc.getString(METADATA_JSON_FIELD);
+        if (metadataJson != null && !metadataJson.trim().isEmpty()) {
+            try {
+                Map<String, Object> parsed = JsonCodec.fromJson(metadataJson, MAP_TYPE);
+                if (parsed != null) {
+                    metadata.putAll(parsed);
+                }
+            } catch (Exception ignored) {
+                // Fall back to individual returned properties if JSON is malformed.
+            }
+        }
+        for (Map.Entry<String, Object> entry : doc.getProperties()) {
+            String name = entry.getKey();
+            if (name == null || entry.getValue() == null) {
+                continue;
+            }
+            if (name.equals(config.getContentField())
+                    || name.equals(SCORE_ALIAS)
+                    || name.equals("dataset")
+                    || name.equals(METADATA_JSON_FIELD)
+                    || name.equals(config.getVectorField())) {
+                continue;
+            }
+            if (!metadata.containsKey(name)) {
+                metadata.put(name, entry.getValue());
+            }
+        }
+        return metadata;
+    }
+
+    static float toSimilarityScore(String distanceMetric, float rawScore) {
+        if ("L2".equalsIgnoreCase(distanceMetric)) {
+            return 1.0f / (1.0f + Math.max(0.0f, rawScore));
+        }
+        if ("COSINE".equalsIgnoreCase(distanceMetric) || "IP".equalsIgnoreCase(distanceMetric)) {
+            return 1.0f - rawScore;
+        }
+        return rawScore;
+    }
+
     // ---- index management ----
 
     private void ensureIndex(UnifiedJedis jedis) {
@@ -293,7 +387,7 @@ public class RedisVectorStore implements VectorStore {
 
     // ---- query helpers ----
 
-    private String buildFilter(String dataset, Map<String, Object> filter) {
+    String buildFilter(String dataset, Map<String, Object> filter) {
         StringBuilder builder = new StringBuilder();
         builder.append("@dataset:{").append(escapeTag(dataset)).append("}");
         if (filter == null || filter.isEmpty()) {
@@ -309,19 +403,21 @@ public class RedisVectorStore implements VectorStore {
             }
             Object value = entry.getValue();
             if (value instanceof Collection) {
-                builder.append(" @").append(key).append(":{");
+                StringBuilder items = new StringBuilder();
                 boolean first = true;
                 for (Object item : (Collection<?>) value) {
                     if (item == null) {
                         continue;
                     }
                     if (!first) {
-                        builder.append("|");
+                        items.append("|");
                     }
-                    builder.append(escapeTag(String.valueOf(item)));
+                    items.append(escapeTag(String.valueOf(item)));
                     first = false;
                 }
-                builder.append("}");
+                if (items.length() > 0) {
+                    builder.append(" @").append(key).append(":{").append(items).append("}");
+                }
             } else if (isNumericField(key) && value instanceof Number) {
                 double n = ((Number) value).doubleValue();
                 builder.append(" @").append(key).append(":[").append(n).append(" ").append(n).append("]");
@@ -344,15 +440,64 @@ public class RedisVectorStore implements VectorStore {
         return false;
     }
 
-    // ponytail: minimal TAG escaping — sufficient for typical tenant/version identifiers;
-    // exotic values containing {@code |} or braces would need richer handling.
-    private String escapeTag(String value) {
-        return value == null ? "" : value;
+    static String escapeTag(String value) {
+        if (value == null || value.isEmpty()) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder(value.length() + 8);
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (isRediSearchTagSpecialChar(c)) {
+                sb.append('\\');
+            }
+            sb.append(c);
+        }
+        return sb.toString();
+    }
+
+    private static boolean isRediSearchTagSpecialChar(char c) {
+        if (Character.isWhitespace(c)) {
+            return true;
+        }
+        switch (c) {
+            case ',':
+            case '.':
+            case '<':
+            case '>':
+            case '{':
+            case '}':
+            case '[':
+            case ']':
+            case '"':
+            case '\'':
+            case ':':
+            case ';':
+            case '!':
+            case '@':
+            case '#':
+            case '$':
+            case '%':
+            case '^':
+            case '&':
+            case '*':
+            case '(':
+            case ')':
+            case '-':
+            case '+':
+            case '=':
+            case '~':
+            case '/':
+            case '\\':
+            case '|':
+                return true;
+            default:
+                return false;
+        }
     }
 
     // ---- connection ----
 
-    private UnifiedJedis connect() {
+    protected UnifiedJedis connect() {
         DefaultJedisClientConfig.Builder builder = DefaultJedisClientConfig.builder()
                 .connectionTimeoutMillis(config.getConnectTimeoutMillis())
                 .socketTimeoutMillis(config.getReadTimeoutMillis())

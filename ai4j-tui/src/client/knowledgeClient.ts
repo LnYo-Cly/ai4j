@@ -1,3 +1,10 @@
+import {
+  buildWorkspaceHeaders,
+  extractHttpError,
+  loopbackFetch,
+  parseJsonResponse,
+} from "./httpClientUtils.js"
+
 export type DatasetScope = "PERSONAL" | "WORKSPACE" | "REMOTE"
 export type DatasetSourceType = "UPLOAD" | "LINKED_FOLDER" | "INLINE_NOTE" | "REMOTE"
 export type SessionRetrievalMode = "TOOL_AUTO" | "PRE_RETRIEVE"
@@ -241,10 +248,12 @@ export interface KnowledgeApiClient {
   syncDataset(
     datasetId: string,
     onProgress?: (ev: KnowledgeProgressEvent) => void,
+    signal?: AbortSignal,
   ): Promise<SyncKnowledgeResult>
   reindexDataset(
     datasetId: string,
     onProgress?: (ev: KnowledgeProgressEvent) => void,
+    signal?: AbortSignal,
   ): Promise<ReindexKnowledgeResult>
   search(req: KnowledgeSearchRequest): Promise<KnowledgeSearchResponse>
   getSessionMount(sessionId?: string | null): Promise<KnowledgeSessionMount>
@@ -268,29 +277,14 @@ export interface HttpKnowledgeClientOptions {
   fetchImpl?: typeof fetch
 }
 
-function loopbackFetch(
-  fetchImpl: typeof fetch,
-  url: string,
-  init: RequestInit = {},
-): Promise<Response> {
-  return fetchImpl(url, {
-    ...init,
-    proxy: undefined,
-  } as RequestInit)
-}
-
 export async function consumeKnowledgeSseStream<T>(
   res: Response,
   onProgress?: (ev: KnowledgeProgressEvent) => void,
+  signal?: AbortSignal,
 ): Promise<T> {
   const ct = (res.headers.get("content-type") ?? "").toLowerCase()
   if (!ct.includes("text/event-stream") || !res.body) {
-    const text = await res.text()
-    const parsed = text ? (JSON.parse(text) as Record<string, unknown>) : {}
-    if (!res.ok) {
-      throw new Error(typeof parsed.error === "string" ? parsed.error : `HTTP ${res.status}`)
-    }
-    return parsed as unknown as T
+    return parseJsonResponse<T>(res)
   }
 
   const reader = res.body.getReader()
@@ -298,7 +292,19 @@ export async function consumeKnowledgeSseStream<T>(
   let buf = ""
   let eventName = "message"
   let dataLines: string[] = []
+  let receivedDone = false
   let finalResult: T | undefined
+
+  const makeAbortError = () => {
+    const err = new Error("Knowledge operation aborted")
+    err.name = "AbortError"
+    return err
+  }
+
+  const onAbort = () => {
+    void reader.cancel().catch(() => {})
+  }
+  signal?.addEventListener("abort", onAbort, { once: true })
 
   const flushFrame = () => {
     if (dataLines.length === 0) return
@@ -315,6 +321,7 @@ export async function consumeKnowledgeSseStream<T>(
     if (currentEvent === "progress") {
       onProgress?.(parsed as unknown as KnowledgeProgressEvent)
     } else if (currentEvent === "done") {
+      receivedDone = true
       finalResult = parsed as unknown as T
     } else if (currentEvent === "error") {
       const msg = typeof parsed.error === "string" ? parsed.error : "Knowledge operation failed"
@@ -324,6 +331,7 @@ export async function consumeKnowledgeSseStream<T>(
 
   try {
     while (true) {
+      if (signal?.aborted) throw makeAbortError()
       const { done, value } = await reader.read()
       if (done) break
       buf += decoder.decode(value, { stream: true })
@@ -341,11 +349,25 @@ export async function consumeKnowledgeSseStream<T>(
       }
     }
     if (dataLines.length > 0) flushFrame()
+    if (signal?.aborted) throw makeAbortError()
+  } catch (err) {
+    if (signal?.aborted || (err instanceof Error && err.name === "AbortError")) {
+      throw makeAbortError()
+    }
+    throw err
   } finally {
-    reader.releaseLock()
+    signal?.removeEventListener("abort", onAbort)
+    try {
+      reader.releaseLock()
+    } catch {
+      // ignore if already released
+    }
   }
 
-  return (finalResult ?? ({} as T))
+  if (!receivedDone) {
+    throw new Error("Knowledge stream closed unexpectedly before completion (missing done event)")
+  }
+  return finalResult as T
 }
 
 export class HttpKnowledgeClient implements KnowledgeApiClient {
@@ -377,15 +399,7 @@ export class HttpKnowledgeClient implements KnowledgeApiClient {
   }
 
   private buildHeaders(conn: KnowledgeHttpConnection, extra: Record<string, string> = {}): Record<string, string> {
-    const headers: Record<string, string> = {
-      "X-AI4J-Workspace": conn.workspace,
-      ...extra,
-    }
-    if (conn.token) {
-      headers["Authorization"] = `Bearer ${conn.token}`
-      headers["X-AI4J-Token"] = conn.token
-    }
-    return headers
+    return buildWorkspaceHeaders(conn.workspace, conn.token, extra)
   }
 
   private async requestJson<T>(
@@ -405,20 +419,13 @@ export class HttpKnowledgeClient implements KnowledgeApiClient {
       headers: this.buildHeaders(conn, extra),
       body: bodyStr,
     })
-    const text = await res.text()
-    const parsed = text ? (JSON.parse(text) as Record<string, unknown>) : {}
-    if (!res.ok) {
-      const msg = typeof parsed.error === "string" ? parsed.error : `HTTP ${res.status}`
-      const err = new Error(msg) as Error & { status?: number }
-      err.status = res.status
-      throw err
-    }
-    return parsed as unknown as T
+    return parseJsonResponse<T>(res)
   }
 
   private async requestSse<T>(
     path: string,
     onProgress?: (ev: KnowledgeProgressEvent) => void,
+    signal?: AbortSignal,
   ): Promise<T> {
     const conn = this.requireConnection()
     const sep = path.includes("?") ? "&" : "?"
@@ -429,19 +436,12 @@ export class HttpKnowledgeClient implements KnowledgeApiClient {
         "Content-Type": "application/json; charset=UTF-8",
       }),
       body: "{}",
+      signal,
     })
     if (!res.ok) {
-      const text = await res.text()
-      let msg = `HTTP ${res.status}`
-      try {
-        const parsed = JSON.parse(text) as { error?: string }
-        if (parsed.error) msg = parsed.error
-      } catch {
-        // ignore
-      }
-      throw new Error(msg)
+      throw await extractHttpError(res)
     }
-    return consumeKnowledgeSseStream<T>(res, onProgress)
+    return consumeKnowledgeSseStream<T>(res, onProgress, signal)
   }
 
   async listPresets(): Promise<KnowledgePresetItem[]> {
@@ -495,20 +495,24 @@ export class HttpKnowledgeClient implements KnowledgeApiClient {
   syncDataset(
     datasetId: string,
     onProgress?: (ev: KnowledgeProgressEvent) => void,
+    signal?: AbortSignal,
   ): Promise<SyncKnowledgeResult> {
     return this.requestSse<SyncKnowledgeResult>(
       `/api/knowledge/datasets/${encodeURIComponent(datasetId)}/sync`,
       onProgress,
+      signal,
     )
   }
 
   reindexDataset(
     datasetId: string,
     onProgress?: (ev: KnowledgeProgressEvent) => void,
+    signal?: AbortSignal,
   ): Promise<ReindexKnowledgeResult> {
     return this.requestSse<ReindexKnowledgeResult>(
       `/api/knowledge/datasets/${encodeURIComponent(datasetId)}/reindex`,
       onProgress,
+      signal,
     )
   }
 

@@ -130,10 +130,20 @@ final class IngestionIndexCoordinator {
                                                         Set<String> priorAssetIds,
                                                         Set<String> currentAssetIds) throws Exception {
         String trimmedDataset = dataset.trim();
+        List<VectorRecord> safeRecords = records == null ? Collections.<VectorRecord>emptyList() : records;
         List<RagChunk> priorChunks = Collections.emptyList();
         LocalFileDocumentChunkStore.StoredDocument priorStoredDoc = null;
         Set<String> priorChunkIds = new LinkedHashSet<String>();
         List<RagChunk> priorSearchableChunks = new ArrayList<RagChunk>();
+        Map<String, VectorRecord> priorVectorRecords = new LinkedHashMap<String, VectorRecord>();
+
+        if (documentChunkStore instanceof VectorStoreDocumentChunkStore
+                && !safeRecords.isEmpty()
+                && safeRecords.get(0) != null && safeRecords.get(0).getVector() != null
+                && !safeRecords.get(0).getVector().isEmpty()) {
+            ((VectorStoreDocumentChunkStore) documentChunkStore)
+                    .observeVectorDimension(safeRecords.get(0).getVector().size());
+        }
 
         if (replaceExisting && !isBlank(documentId)) {
             if (documentChunkStore instanceof LocalFileDocumentChunkStore) {
@@ -164,17 +174,18 @@ final class IngestionIndexCoordinator {
                     // Best-effort snapshot before replacement.
                 }
             }
-            if (priorChunkIds.isEmpty() && !records.isEmpty() && records.get(0).getVector() != null) {
-                probePriorVectorIds(vectorStore, trimmedDataset, documentId, records.get(0).getVector(), priorChunkIds);
+            if (!safeRecords.isEmpty() && safeRecords.get(0) != null && safeRecords.get(0).getVector() != null) {
+                probePriorVectorRecords(vectorStore, trimmedDataset, documentId,
+                        safeRecords.get(0).getVector(), priorChunkIds, priorVectorRecords);
             }
         }
 
         // Write new records FIRST so an upsert failure never destroys existing indexed data.
         int upsertedCount = 0;
-        if (!records.isEmpty()) {
+        if (!safeRecords.isEmpty()) {
             upsertedCount = vectorStore.upsert(VectorUpsertRequest.builder()
                     .dataset(trimmedDataset)
-                    .records(records)
+                    .records(safeRecords)
                     .build());
         }
 
@@ -232,35 +243,13 @@ final class IngestionIndexCoordinator {
                     // Preserve original writeFailure.
                 }
             }
-            List<String> rollbackIds = computeRollbackIds(records, replaceExisting, priorChunkIds);
-            if (!rollbackIds.isEmpty()) {
-                try {
-                    vectorStore.delete(VectorDeleteRequest.builder()
-                            .dataset(trimmedDataset)
-                            .ids(rollbackIds)
-                            .build());
-                } catch (Exception ignored) {
-                    // Preserve original writeFailure.
-                }
-                if (lexicalWritten && lexicalIndexStore != null) {
-                    try {
-                        lexicalIndexStore.deleteByIds(trimmedDataset, rollbackIds);
-                    } catch (Exception ignored) {
-                        // Preserve original writeFailure.
-                    }
-                }
-            }
-            if (replaceExisting && lexicalWritten && lexicalIndexStore != null && !priorSearchableChunks.isEmpty()) {
-                try {
-                    lexicalIndexStore.upsert(trimmedDataset, priorSearchableChunks);
-                } catch (Exception ignored) {
-                    // Preserve original writeFailure.
-                }
-            }
+            rollbackVectorsAndLexical(vectorStore, lexicalIndexStore, trimmedDataset,
+                    records, replaceExisting, lexicalWritten, priorChunkIds, priorVectorRecords, priorSearchableChunks);
             throw writeFailure;
         }
 
         int deletedCount = 0;
+        List<String> postCommitWarnings = new ArrayList<String>();
         if (replaceExisting) {
             Set<String> newIds = new LinkedHashSet<String>();
             for (VectorRecord record : records) {
@@ -280,12 +269,20 @@ final class IngestionIndexCoordinator {
                 }
             }
             if (!staleIds.isEmpty()) {
-                vectorStore.delete(VectorDeleteRequest.builder()
-                        .dataset(trimmedDataset)
-                        .ids(staleIds)
-                        .build());
+                try {
+                    vectorStore.delete(VectorDeleteRequest.builder()
+                            .dataset(trimmedDataset)
+                            .ids(staleIds)
+                            .build());
+                } catch (Exception cleanupEx) {
+                    postCommitWarnings.add("Post-commit stale vector cleanup failed: " + errorText(cleanupEx));
+                }
                 if (lexicalIndexStore != null) {
-                    lexicalIndexStore.deleteByIds(trimmedDataset, staleIds);
+                    try {
+                        lexicalIndexStore.deleteByIds(trimmedDataset, staleIds);
+                    } catch (Exception cleanupEx) {
+                        postCommitWarnings.add("Post-commit stale lexical cleanup failed: " + errorText(cleanupEx));
+                    }
                 }
             }
             if (mediaAssetStore != null && priorAssetIds != null && !priorAssetIds.isEmpty()) {
@@ -296,13 +293,68 @@ final class IngestionIndexCoordinator {
                     }
                 }
                 if (!staleAssets.isEmpty()) {
-                    mediaAssetStore.deleteByIds(staleAssets);
+                    try {
+                        mediaAssetStore.deleteByIds(staleAssets);
+                    } catch (Exception cleanupEx) {
+                        postCommitWarnings.add("Post-commit stale media cleanup failed: " + errorText(cleanupEx));
+                    }
                 }
             }
             deletedCount = priorChunkIds.size();
         }
 
-        return new IndexOutcome(upsertedCount, deletedCount);
+        return new IndexOutcome(upsertedCount, deletedCount, postCommitWarnings);
+    }
+
+    static int cleanupEmptyReplace(VectorStore vectorStore,
+                                   LexicalIndexStore lexicalIndexStore,
+                                   DocumentChunkStore documentChunkStore,
+                                   MediaAssetStore mediaAssetStore,
+                                   String dataset,
+                                   String documentId,
+                                   Set<String> priorAssetIds) throws Exception {
+        if (isBlank(dataset) || isBlank(documentId)) {
+            return 0;
+        }
+        String trimmedDataset = dataset.trim();
+        String trimmedDocId = documentId.trim();
+        int deletedCount = 0;
+        if (documentChunkStore != null) {
+            try {
+                List<RagChunk> existing = documentChunkStore.listByDocument(trimmedDataset, trimmedDocId);
+                if (existing != null) {
+                    deletedCount = existing.size();
+                }
+            } catch (Exception ignored) {
+                // Best-effort count.
+            }
+        }
+        boolean vectorRemoved = false;
+        if (vectorStore != null) {
+            vectorRemoved = vectorStore.delete(VectorDeleteRequest.builder()
+                    .dataset(trimmedDataset)
+                    .filter(Collections.<String, Object>singletonMap(RagMetadataKeys.DOCUMENT_ID, trimmedDocId))
+                    .build());
+        }
+        boolean lexicalRemoved = false;
+        if (lexicalIndexStore != null) {
+            lexicalRemoved = lexicalIndexStore.deleteByDocument(trimmedDataset, trimmedDocId);
+        }
+        boolean chunkRemoved = false;
+        if (documentChunkStore != null) {
+            chunkRemoved = documentChunkStore.deleteByDocument(trimmedDataset, trimmedDocId);
+        }
+        if (mediaAssetStore != null) {
+            if (priorAssetIds != null && !priorAssetIds.isEmpty()) {
+                mediaAssetStore.deleteByIds(new ArrayList<String>(priorAssetIds));
+            } else {
+                mediaAssetStore.deleteByDocument(trimmedDataset, trimmedDocId);
+            }
+        }
+        if (deletedCount == 0 && (vectorRemoved || lexicalRemoved || chunkRemoved)) {
+            return 1;
+        }
+        return deletedCount;
     }
 
     static void cleanupMediaAssetsQuietly(MediaAssetStore mediaAssetStore, List<String> newlyPersistedAssetIds) {
@@ -316,35 +368,130 @@ final class IngestionIndexCoordinator {
         }
     }
 
-    private static void probePriorVectorIds(VectorStore vectorStore,
-                                            String dataset,
-                                            String documentId,
-                                            List<Float> probeVector,
-                                            Set<String> target) {
+    private static void rollbackVectorsAndLexical(VectorStore vectorStore,
+                                                  LexicalIndexStore lexicalIndexStore,
+                                                  String trimmedDataset,
+                                                  List<VectorRecord> records,
+                                                  boolean replaceExisting,
+                                                  boolean lexicalWritten,
+                                                  Set<String> priorChunkIds,
+                                                  Map<String, VectorRecord> priorVectorRecords,
+                                                  List<RagChunk> priorSearchableChunks) {
+        List<String> idsToDelete = new ArrayList<String>();
+        List<VectorRecord> recordsToRestore = new ArrayList<VectorRecord>();
+        Set<String> seenRestoreIds = new LinkedHashSet<String>();
+        if (records != null) {
+            for (VectorRecord record : records) {
+                if (record == null || isBlank(record.getId())) {
+                    continue;
+                }
+                String id = record.getId().trim();
+                if (!replaceExisting || !priorChunkIds.contains(id)) {
+                    idsToDelete.add(id);
+                } else {
+                    VectorRecord prior = priorVectorRecords.get(id);
+                    if (prior != null && seenRestoreIds.add(id)) {
+                        recordsToRestore.add(prior);
+                    } else if (prior == null) {
+                        // Store did not return prior vectors; remove overwritten v2 record to avoid dirty v2 state.
+                        idsToDelete.add(id);
+                    }
+                }
+            }
+        }
+        if (!idsToDelete.isEmpty()) {
+            try {
+                vectorStore.delete(VectorDeleteRequest.builder()
+                        .dataset(trimmedDataset)
+                        .ids(idsToDelete)
+                        .build());
+            } catch (Exception ignored) {
+                // Preserve original writeFailure.
+            }
+        }
+        if (!recordsToRestore.isEmpty()) {
+            try {
+                vectorStore.upsert(VectorUpsertRequest.builder()
+                        .dataset(trimmedDataset)
+                        .records(recordsToRestore)
+                        .build());
+            } catch (Exception ignored) {
+                // Preserve original writeFailure.
+            }
+        }
+        if (lexicalWritten && lexicalIndexStore != null) {
+            List<String> lexicalDeleteIds = computeNewIds(records, replaceExisting, priorChunkIds);
+            if (!lexicalDeleteIds.isEmpty()) {
+                try {
+                    lexicalIndexStore.deleteByIds(trimmedDataset, lexicalDeleteIds);
+                } catch (Exception ignored) {
+                    // Preserve original writeFailure.
+                }
+            }
+            if (replaceExisting && !priorSearchableChunks.isEmpty()) {
+                try {
+                    lexicalIndexStore.upsert(trimmedDataset, priorSearchableChunks);
+                } catch (Exception ignored) {
+                    // Preserve original writeFailure.
+                }
+            }
+        }
+    }
+
+    private static void probePriorVectorRecords(VectorStore vectorStore,
+                                                String dataset,
+                                                String documentId,
+                                                List<Float> probeVector,
+                                                Set<String> targetIds,
+                                                Map<String, VectorRecord> targetRecords) {
         try {
+            boolean supportsFilter = vectorStore.capabilities() != null
+                    && vectorStore.capabilities().isMetadataFilter();
+            Map<String, Object> filter = supportsFilter
+                    ? Collections.<String, Object>singletonMap(RagMetadataKeys.DOCUMENT_ID, documentId)
+                    : null;
             List<VectorSearchResult> existing = vectorStore.search(VectorSearchRequest.builder()
                     .dataset(dataset)
                     .vector(probeVector)
-                    .filter(Collections.<String, Object>singletonMap(RagMetadataKeys.DOCUMENT_ID, documentId))
+                    .filter(filter)
                     .topK(Integer.valueOf(PRIOR_VECTOR_PROBE_LIMIT))
-                    .includeMetadata(Boolean.FALSE)
-                    .includeVector(Boolean.FALSE)
+                    .includeMetadata(Boolean.TRUE)
+                    .includeVector(Boolean.TRUE)
                     .build());
             if (existing != null) {
                 for (VectorSearchResult item : existing) {
-                    if (item != null && !isBlank(item.getId())) {
-                        target.add(item.getId().trim());
+                    if (item == null || isBlank(item.getId())) {
+                        continue;
+                    }
+                    if (!supportsFilter) {
+                        Object itemDocId = item.getMetadata() == null ? null : item.getMetadata().get(RagMetadataKeys.DOCUMENT_ID);
+                        if (itemDocId == null || !documentId.equals(String.valueOf(itemDocId).trim())) {
+                            continue;
+                        }
+                    }
+                    String id = item.getId().trim();
+                    targetIds.add(id);
+                    if (item.getVector() != null && !item.getVector().isEmpty()) {
+                        Map<String, Object> metaCopy = item.getMetadata() == null
+                                ? null
+                                : new LinkedHashMap<String, Object>(item.getMetadata());
+                        targetRecords.put(id, VectorRecord.builder()
+                                .id(id)
+                                .vector(new ArrayList<Float>(item.getVector()))
+                                .content(item.getContent())
+                                .metadata(metaCopy)
+                                .build());
                     }
                 }
             }
         } catch (Exception ignored) {
-            // Best-effort probe when documentChunkStore is not configured.
+            // Best-effort probe before replacement.
         }
     }
 
-    private static List<String> computeRollbackIds(List<VectorRecord> records,
-                                                   boolean replaceExisting,
-                                                   Set<String> priorChunkIds) {
+    private static List<String> computeNewIds(List<VectorRecord> records,
+                                              boolean replaceExisting,
+                                              Set<String> priorChunkIds) {
         if (records == null || records.isEmpty()) {
             return Collections.emptyList();
         }
@@ -361,6 +508,15 @@ final class IngestionIndexCoordinator {
         return ids;
     }
 
+    private static String errorText(Exception ex) {
+        if (ex == null) {
+            return "unknown error";
+        }
+        return ex.getMessage() == null || ex.getMessage().trim().isEmpty()
+                ? ex.getClass().getSimpleName()
+                : ex.getMessage().trim();
+    }
+
     private static boolean isBlank(String value) {
         return value == null || value.trim().isEmpty();
     }
@@ -368,10 +524,12 @@ final class IngestionIndexCoordinator {
     static final class IndexOutcome {
         final int upsertedCount;
         final int deletedCount;
+        final List<String> warnings;
 
-        IndexOutcome(int upsertedCount, int deletedCount) {
+        IndexOutcome(int upsertedCount, int deletedCount, List<String> warnings) {
             this.upsertedCount = upsertedCount;
             this.deletedCount = deletedCount;
+            this.warnings = warnings == null ? Collections.<String>emptyList() : warnings;
         }
     }
 }

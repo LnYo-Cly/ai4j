@@ -97,6 +97,18 @@ public class StandardRerankService implements IRerankService {
                         .build());
             }
         }
+        if (request != null && request.getTopN() != null && request.getTopN().intValue() > 0
+                && results.size() > request.getTopN().intValue()) {
+            Collections.sort(results, new java.util.Comparator<RerankResult>() {
+                @Override
+                public int compare(RerankResult left, RerankResult right) {
+                    float l = left == null || left.getRelevanceScore() == null ? Float.NEGATIVE_INFINITY : left.getRelevanceScore().floatValue();
+                    float r = right == null || right.getRelevanceScore() == null ? Float.NEGATIVE_INFINITY : right.getRelevanceScore().floatValue();
+                    return Float.compare(r, l);
+                }
+            });
+            results = new ArrayList<RerankResult>(results.subList(0, request.getTopN().intValue()));
+        }
         return RerankResponse.builder()
                 .id(text(root, "id"))
                 .model(firstNonBlank(text(root, "model"), request == null ? null : request.getModel()))
@@ -175,12 +187,11 @@ public class StandardRerankService implements IRerankService {
                 continue;
             }
             String text = firstNonBlank(document.getText(), document.getContent());
-            if (StringUtils.isNotBlank(text)
-                    && StringUtils.isBlank(document.getId())
+            if (StringUtils.isBlank(document.getId())
                     && StringUtils.isBlank(document.getTitle())
                     && (document.getMetadata() == null || document.getMetadata().isEmpty())
                     && document.getImage() == null) {
-                payload.add(text);
+                payload.add(text == null ? "" : text);
                 continue;
             }
             Map<String, Object> item = new LinkedHashMap<String, Object>();

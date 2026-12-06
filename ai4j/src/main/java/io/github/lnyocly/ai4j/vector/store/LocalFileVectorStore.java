@@ -330,6 +330,15 @@ public class LocalFileVectorStore implements VectorStore {
         return state.records.isEmpty() || state.dimension <= 0 ? null : Integer.valueOf(state.dimension);
     }
 
+    @Override
+    public Integer vectorDimension(String dataset) {
+        try {
+            return getDimension(dataset);
+        } catch (IOException ignored) {
+            return null;
+        }
+    }
+
     /**
      * Lists persisted dataset names stored under {@link #rootDir}.
      */

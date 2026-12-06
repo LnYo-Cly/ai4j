@@ -906,6 +906,61 @@ public class LocalFileRagStoresTest {
                 .dataset("kb-n02").ids(Collections.singletonList("v1")).build()));
     }
 
+    @Test
+    public void localFileMediaAssetStoreShouldPersistAtomicallyAndReplaceDatasetFromShadow() throws Exception {
+        Path liveRoot = temporaryFolder.newFolder("media-live").toPath();
+        Path shadowRoot = temporaryFolder.newFolder("media-shadow").toPath();
+        io.github.lnyocly.ai4j.rag.ingestion.LocalFileMediaAssetStore liveStore =
+                new io.github.lnyocly.ai4j.rag.ingestion.LocalFileMediaAssetStore(liveRoot);
+        io.github.lnyocly.ai4j.rag.ingestion.LocalFileMediaAssetStore shadowStore =
+                new io.github.lnyocly.ai4j.rag.ingestion.LocalFileMediaAssetStore(shadowRoot);
+
+        // Seed live store with ds-a (old + shared id) and ds-other (must stay untouched)
+        liveStore.save(io.github.lnyocly.ai4j.rag.ingestion.MediaAsset.builder()
+                .assetId("a-stale").dataset("ds-a").documentId("doc-1").mimeType("image/png")
+                .bytes("stale-bytes".getBytes(StandardCharsets.UTF_8)).build());
+        liveStore.save(io.github.lnyocly.ai4j.rag.ingestion.MediaAsset.builder()
+                .assetId("a-kept").dataset("ds-a").documentId("doc-1").mimeType("image/png")
+                .bytes("v1-bytes".getBytes(StandardCharsets.UTF_8)).build());
+        liveStore.save(io.github.lnyocly.ai4j.rag.ingestion.MediaAsset.builder()
+                .assetId("other-1").dataset("ds-other").documentId("doc-1").mimeType("image/png")
+                .bytes("other-bytes".getBytes(StandardCharsets.UTF_8)).build());
+
+        // Populate shadow store under source dataset name "shadow-ds"
+        shadowStore.save(io.github.lnyocly.ai4j.rag.ingestion.MediaAsset.builder()
+                .assetId("a-kept").dataset("shadow-ds").documentId("doc-1").mimeType("image/png")
+                .bytes("v2-bytes".getBytes(StandardCharsets.UTF_8)).build());
+        shadowStore.save(io.github.lnyocly.ai4j.rag.ingestion.MediaAsset.builder()
+                .assetId("a-new").dataset("shadow-ds").documentId("doc-2").mimeType("image/jpeg")
+                .bytes("new-bytes".getBytes(StandardCharsets.UTF_8)).build());
+        shadowStore.save(io.github.lnyocly.ai4j.rag.ingestion.MediaAsset.builder()
+                .assetId("shadow-unrelated").dataset("ds-ignored").documentId("doc-9").mimeType("image/png")
+                .bytes("ignored".getBytes(StandardCharsets.UTF_8)).build());
+
+        liveStore.replaceDatasetFrom("ds-a", shadowStore, "shadow-ds");
+
+        Assert.assertNull("Stale asset from ds-a must be removed", liveStore.load("a-stale"));
+        Assert.assertNull("Unrelated dataset asset from shadow must not be copied", liveStore.load("shadow-unrelated"));
+        io.github.lnyocly.ai4j.rag.ingestion.MediaAsset kept = liveStore.load("a-kept");
+        Assert.assertNotNull(kept);
+        Assert.assertEquals("ds-a", kept.getDataset());
+        Assert.assertEquals("v2-bytes", new String(kept.getBytes(), StandardCharsets.UTF_8));
+        io.github.lnyocly.ai4j.rag.ingestion.MediaAsset added = liveStore.load("a-new");
+        Assert.assertNotNull(added);
+        Assert.assertEquals("ds-a", added.getDataset());
+        Assert.assertEquals("new-bytes", new String(added.getBytes(), StandardCharsets.UTF_8));
+        Assert.assertNotNull("Other dataset asset must remain untouched", liveStore.load("other-1"));
+
+        // Replacing from a non-existent shadow dir (e.g. text-only shadow rebuild with 0 images) must prune ds-a cleanly
+        Path emptyShadowRoot = temporaryFolder.getRoot().toPath().resolve("non-existent-media-shadow");
+        io.github.lnyocly.ai4j.rag.ingestion.LocalFileMediaAssetStore emptyShadow =
+                new io.github.lnyocly.ai4j.rag.ingestion.LocalFileMediaAssetStore(emptyShadowRoot);
+        liveStore.replaceDatasetFrom("ds-a", emptyShadow, "ds-a");
+        Assert.assertNull(liveStore.load("a-kept"));
+        Assert.assertNull(liveStore.load("a-new"));
+        Assert.assertNotNull("Other dataset must still remain untouched", liveStore.load("other-1"));
+    }
+
     private static void assertThrowsIllegalArg(String label, ThrowingRunnable action) throws Exception {
         try {
             action.run();

@@ -5,6 +5,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import io.github.lnyocly.ai4j.codec.JsonCodec;
 import io.github.lnyocly.ai4j.rag.RagBoundingBox;
 import io.github.lnyocly.ai4j.rag.RagMediaRef;
+import io.github.lnyocly.ai4j.vector.store.LocalFileStoreSupport;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -21,8 +22,11 @@ import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 /**
  * File-system backed {@link MediaAssetStore} that persists raw asset bytes alongside a JSON sidecar
@@ -36,6 +40,7 @@ public class LocalFileMediaAssetStore implements MediaAssetStore {
 
     private final Path rootDir;
     private final String urlPrefix;
+    private final ReentrantReadWriteLock lock = new ReentrantReadWriteLock();
 
     public LocalFileMediaAssetStore(Path rootDir) {
         this(rootDir, InMemoryMediaAssetStore.DEFAULT_URL_PREFIX);
@@ -62,7 +67,6 @@ public class LocalFileMediaAssetStore implements MediaAssetStore {
         if (asset == null) {
             throw new IllegalArgumentException("asset is required");
         }
-        Files.createDirectories(rootDir);
         String assetId = isBlank(asset.getAssetId())
                 ? UUID.randomUUID().toString()
                 : asset.getAssetId().trim();
@@ -71,8 +75,6 @@ public class LocalFileMediaAssetStore implements MediaAssetStore {
         Path metaPath = safeResolve(storageKey + META_SUFFIX);
 
         byte[] bytes = asset.getBytes();
-        Files.write(dataPath, bytes == null ? new byte[0] : bytes);
-
         AssetSidecar sidecar = AssetSidecar.builder()
                 .assetId(assetId)
                 .dataset(isBlank(asset.getDataset()) ? null : asset.getDataset().trim())
@@ -86,40 +88,57 @@ public class LocalFileMediaAssetStore implements MediaAssetStore {
                 .pageNumber(asset.getPageNumber())
                 .bbox(asset.getBbox())
                 .build();
-        Files.write(metaPath, JsonCodec.toJson(sidecar).getBytes(StandardCharsets.UTF_8));
+        String sidecarJson = JsonCodec.toJson(sidecar);
+
+        lock.writeLock().lock();
+        try {
+            Files.createDirectories(rootDir);
+            LocalFileStoreSupport.atomicWriteBytes(dataPath, bytes == null ? new byte[0] : bytes);
+            LocalFileStoreSupport.atomicWriteUtf8(metaPath, sidecarJson);
+        } finally {
+            lock.writeLock().unlock();
+        }
         return toMediaRef(sidecar);
     }
 
     @Override
     public MediaAsset load(String assetId) throws IOException {
-        if (isBlank(assetId) || !Files.isDirectory(rootDir)) {
+        if (isBlank(assetId)) {
             return null;
         }
         String storageKey = toStorageKey(assetId.trim());
-        Path metaPath = safeResolve(storageKey + META_SUFFIX);
-        if (!Files.isRegularFile(metaPath)) {
-            return null;
+        lock.readLock().lock();
+        try {
+            if (!Files.isDirectory(rootDir)) {
+                return null;
+            }
+            Path metaPath = safeResolve(storageKey + META_SUFFIX);
+            if (!Files.isRegularFile(metaPath)) {
+                return null;
+            }
+            AssetSidecar sidecar = readSidecar(metaPath);
+            if (sidecar == null) {
+                return null;
+            }
+            Path dataPath = safeResolve(storageKey + DATA_SUFFIX);
+            byte[] bytes = Files.isRegularFile(dataPath) ? Files.readAllBytes(dataPath) : new byte[0];
+            return MediaAsset.builder()
+                    .assetId(sidecar.getAssetId())
+                    .dataset(sidecar.getDataset())
+                    .documentId(sidecar.getDocumentId())
+                    .fileName(sidecar.getFileName())
+                    .kind(isBlank(sidecar.getKind()) ? "image" : sidecar.getKind())
+                    .mimeType(sidecar.getMimeType())
+                    .bytes(bytes)
+                    .originalRef(sidecar.getOriginalRef())
+                    .caption(sidecar.getCaption())
+                    .visualDescription(sidecar.getVisualDescription())
+                    .pageNumber(sidecar.getPageNumber())
+                    .bbox(sidecar.getBbox())
+                    .build();
+        } finally {
+            lock.readLock().unlock();
         }
-        AssetSidecar sidecar = readSidecar(metaPath);
-        if (sidecar == null) {
-            return null;
-        }
-        Path dataPath = safeResolve(storageKey + DATA_SUFFIX);
-        byte[] bytes = Files.isRegularFile(dataPath) ? Files.readAllBytes(dataPath) : new byte[0];
-        return MediaAsset.builder()
-                .assetId(sidecar.getAssetId())
-                .dataset(sidecar.getDataset())
-                .documentId(sidecar.getDocumentId())
-                .fileName(sidecar.getFileName())
-                .kind(isBlank(sidecar.getKind()) ? "image" : sidecar.getKind())
-                .mimeType(sidecar.getMimeType())
-                .bytes(bytes)
-                .originalRef(sidecar.getOriginalRef())
-                .caption(sidecar.getCaption())
-                .visualDescription(sidecar.getVisualDescription())
-                .pageNumber(sidecar.getPageNumber())
-                .bbox(sidecar.getBbox())
-                .build();
     }
 
     @Override
@@ -129,20 +148,28 @@ public class LocalFileMediaAssetStore implements MediaAssetStore {
 
     @Override
     public List<RagMediaRef> listByDocument(String dataset, String documentId) throws IOException {
-        if (isBlank(documentId) || !Files.isDirectory(rootDir)) {
+        if (isBlank(documentId)) {
             return Collections.emptyList();
         }
         String targetDocId = documentId.trim();
         String targetDataset = isBlank(dataset) ? null : dataset.trim();
         List<RagMediaRef> refs = new ArrayList<RagMediaRef>();
-        try (DirectoryStream<Path> stream = Files.newDirectoryStream(rootDir, "*" + META_SUFFIX)) {
-            for (Path metaPath : stream) {
-                AssetSidecar sidecar = readSidecar(metaPath);
-                if (sidecar != null && targetDocId.equals(sidecar.getDocumentId())
-                        && matchesDataset(sidecar, targetDataset)) {
-                    refs.add(toMediaRef(sidecar));
+        lock.readLock().lock();
+        try {
+            if (!Files.isDirectory(rootDir)) {
+                return Collections.emptyList();
+            }
+            try (DirectoryStream<Path> stream = Files.newDirectoryStream(rootDir, "*" + META_SUFFIX)) {
+                for (Path metaPath : stream) {
+                    AssetSidecar sidecar = readSidecar(metaPath);
+                    if (sidecar != null && targetDocId.equals(sidecar.getDocumentId())
+                            && matchesDataset(sidecar, targetDataset)) {
+                        refs.add(toMediaRef(sidecar));
+                    }
                 }
             }
+        } finally {
+            lock.readLock().unlock();
         }
         Collections.sort(refs, new Comparator<RagMediaRef>() {
             @Override
@@ -174,62 +201,215 @@ public class LocalFileMediaAssetStore implements MediaAssetStore {
 
     @Override
     public boolean deleteByDocument(String dataset, String documentId) throws IOException {
-        if (isBlank(documentId) || !Files.isDirectory(rootDir)) {
+        if (isBlank(documentId)) {
             return false;
         }
         String targetDocId = documentId.trim();
         String targetDataset = isBlank(dataset) ? null : dataset.trim();
-        List<Path> metasToDelete = new ArrayList<Path>();
-        try (DirectoryStream<Path> stream = Files.newDirectoryStream(rootDir, "*" + META_SUFFIX)) {
-            for (Path metaPath : stream) {
-                AssetSidecar sidecar = readSidecar(metaPath);
-                if (sidecar != null && targetDocId.equals(sidecar.getDocumentId())
-                        && matchesDataset(sidecar, targetDataset)) {
-                    metasToDelete.add(metaPath);
-                }
+        lock.writeLock().lock();
+        try {
+            if (!Files.isDirectory(rootDir)) {
+                return false;
             }
-        }
-        boolean deletedAny = false;
-        for (Path metaPath : metasToDelete) {
-            Path fileNamePath = metaPath.getFileName();
-            if (fileNamePath != null) {
-                String metaName = fileNamePath.toString();
-                if (metaName.endsWith(META_SUFFIX)) {
-                    String prefix = metaName.substring(0, metaName.length() - META_SUFFIX.length());
-                    Path dataPath = safeResolve(prefix + DATA_SUFFIX);
-                    if (Files.deleteIfExists(dataPath)) {
-                        deletedAny = true;
+            List<Path> metasToDelete = new ArrayList<Path>();
+            try (DirectoryStream<Path> stream = Files.newDirectoryStream(rootDir, "*" + META_SUFFIX)) {
+                for (Path metaPath : stream) {
+                    AssetSidecar sidecar = readSidecar(metaPath);
+                    if (sidecar != null && targetDocId.equals(sidecar.getDocumentId())
+                            && matchesDataset(sidecar, targetDataset)) {
+                        metasToDelete.add(metaPath);
                     }
                 }
             }
-            if (Files.deleteIfExists(metaPath)) {
-                deletedAny = true;
+            boolean deletedAny = false;
+            for (Path metaPath : metasToDelete) {
+                Path fileNamePath = metaPath.getFileName();
+                if (fileNamePath != null) {
+                    String metaName = fileNamePath.toString();
+                    if (metaName.endsWith(META_SUFFIX)) {
+                        String prefix = metaName.substring(0, metaName.length() - META_SUFFIX.length());
+                        Path dataPath = safeResolve(prefix + DATA_SUFFIX);
+                        if (Files.deleteIfExists(dataPath)) {
+                            deletedAny = true;
+                        }
+                    }
+                }
+                if (Files.deleteIfExists(metaPath)) {
+                    deletedAny = true;
+                }
             }
+            return deletedAny;
+        } finally {
+            lock.writeLock().unlock();
         }
-        return deletedAny;
     }
 
     @Override
     public boolean deleteByIds(List<String> assetIds) throws IOException {
-        if (assetIds == null || assetIds.isEmpty() || !Files.isDirectory(rootDir)) {
+        if (assetIds == null || assetIds.isEmpty()) {
             return false;
         }
-        boolean deletedAny = false;
-        for (String rawId : assetIds) {
-            if (isBlank(rawId)) {
-                continue;
+        lock.writeLock().lock();
+        try {
+            if (!Files.isDirectory(rootDir)) {
+                return false;
             }
-            String storageKey = toStorageKey(rawId.trim());
-            Path dataPath = safeResolve(storageKey + DATA_SUFFIX);
-            Path metaPath = safeResolve(storageKey + META_SUFFIX);
-            if (Files.deleteIfExists(dataPath)) {
-                deletedAny = true;
+            boolean deletedAny = false;
+            for (String rawId : assetIds) {
+                if (isBlank(rawId)) {
+                    continue;
+                }
+                String storageKey = toStorageKey(rawId.trim());
+                Path dataPath = safeResolve(storageKey + DATA_SUFFIX);
+                Path metaPath = safeResolve(storageKey + META_SUFFIX);
+                if (Files.deleteIfExists(dataPath)) {
+                    deletedAny = true;
+                }
+                if (Files.deleteIfExists(metaPath)) {
+                    deletedAny = true;
+                }
             }
-            if (Files.deleteIfExists(metaPath)) {
-                deletedAny = true;
-            }
+            return deletedAny;
+        } finally {
+            lock.writeLock().unlock();
         }
-        return deletedAny;
+    }
+
+    /**
+     * Atomically replaces all media assets belonging to {@code datasetId} with those built
+     * in {@code sourceStore} for the same dataset.
+     */
+    public void replaceDatasetFrom(String datasetId, LocalFileMediaAssetStore sourceStore) throws IOException {
+        replaceDatasetFrom(datasetId, sourceStore, datasetId);
+    }
+
+    /**
+     * Atomically replaces all media assets belonging to {@code targetDatasetId} with those built
+     * in {@code sourceStore} under {@code sourceDatasetId}. Assets belonging to other datasets
+     * in this store remain completely untouched. If {@code sourceStore} has no directory or 0
+     * assets for {@code sourceDatasetId}, stale assets for {@code targetDatasetId} are removed.
+     */
+    public void replaceDatasetFrom(String targetDatasetId,
+                                   LocalFileMediaAssetStore sourceStore,
+                                   String sourceDatasetId) throws IOException {
+        if (sourceStore == null) {
+            throw new IllegalArgumentException("sourceStore is required");
+        }
+        String normalizedTarget = LocalFileStoreSupport.validateSafeIdentifier("targetDatasetId", targetDatasetId);
+        String normalizedSource = LocalFileStoreSupport.validateSafeIdentifier("sourceDatasetId", sourceDatasetId);
+        if (sourceStore == this && normalizedTarget.equals(normalizedSource)) {
+            return;
+        }
+
+        // Phase 1: read & validate all source assets before acquiring live write lock.
+        List<StagedAsset> staged = new ArrayList<StagedAsset>();
+        sourceStore.lock.readLock().lock();
+        try {
+            if (Files.isDirectory(sourceStore.rootDir)) {
+                try (DirectoryStream<Path> stream = Files.newDirectoryStream(sourceStore.rootDir, "*" + META_SUFFIX)) {
+                    for (Path metaPath : stream) {
+                        AssetSidecar sidecar = sourceStore.readSidecar(metaPath);
+                        if (sidecar == null || isBlank(sidecar.getAssetId())) {
+                            continue;
+                        }
+                        String actualDataset = isBlank(sidecar.getDataset()) ? null : sidecar.getDataset().trim();
+                        if (!normalizedSource.equals(actualDataset)) {
+                            continue;
+                        }
+                        String storageKey = toStorageKey(sidecar.getAssetId().trim());
+                        Path dataPath = sourceStore.safeResolve(storageKey + DATA_SUFFIX);
+                        byte[] bytes = Files.isRegularFile(dataPath) ? Files.readAllBytes(dataPath) : new byte[0];
+                        AssetSidecar rebound = AssetSidecar.builder()
+                                .assetId(sidecar.getAssetId().trim())
+                                .dataset(normalizedTarget)
+                                .documentId(sidecar.getDocumentId())
+                                .fileName(sidecar.getFileName())
+                                .kind(isBlank(sidecar.getKind()) ? "image" : sidecar.getKind())
+                                .mimeType(sidecar.getMimeType())
+                                .originalRef(sidecar.getOriginalRef())
+                                .caption(sidecar.getCaption())
+                                .visualDescription(sidecar.getVisualDescription())
+                                .pageNumber(sidecar.getPageNumber())
+                                .bbox(sidecar.getBbox())
+                                .build();
+                        staged.add(new StagedAsset(storageKey, rebound, bytes));
+                    }
+                }
+            }
+        } finally {
+            sourceStore.lock.readLock().unlock();
+        }
+
+        // Phase 2: atomically stage/replace live files, then prune stale keys for targetDatasetId only.
+        lock.writeLock().lock();
+        try {
+            Set<String> oldTargetKeys = new LinkedHashSet<String>();
+            if (Files.isDirectory(rootDir)) {
+                try (DirectoryStream<Path> stream = Files.newDirectoryStream(rootDir, "*" + META_SUFFIX)) {
+                    for (Path metaPath : stream) {
+                        AssetSidecar existing = readSidecar(metaPath);
+                        if (existing == null) {
+                            continue;
+                        }
+                        String existingDs = isBlank(existing.getDataset()) ? null : existing.getDataset().trim();
+                        if (normalizedTarget.equals(existingDs)) {
+                            Path fileNamePath = metaPath.getFileName();
+                            if (fileNamePath != null) {
+                                String metaName = fileNamePath.toString();
+                                if (metaName.endsWith(META_SUFFIX)) {
+                                    oldTargetKeys.add(metaName.substring(0, metaName.length() - META_SUFFIX.length()));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (!staged.isEmpty()) {
+                Files.createDirectories(rootDir);
+            }
+            Set<String> newKeys = new LinkedHashSet<String>();
+            List<String> addedNewKeys = new ArrayList<String>();
+            try {
+                for (StagedAsset item : staged) {
+                    Path dataPath = safeResolve(item.storageKey + DATA_SUFFIX);
+                    Path metaPath = safeResolve(item.storageKey + META_SUFFIX);
+                    if (!oldTargetKeys.contains(item.storageKey)) {
+                        addedNewKeys.add(item.storageKey);
+                    }
+                    LocalFileStoreSupport.atomicWriteBytes(dataPath, item.bytes);
+                    LocalFileStoreSupport.atomicWriteUtf8(metaPath, JsonCodec.toJson(item.sidecar));
+                    newKeys.add(item.storageKey);
+                }
+            } catch (IOException writeFailure) {
+                for (String key : addedNewKeys) {
+                    LocalFileStoreSupport.deleteQuietly(safeResolve(key + META_SUFFIX));
+                    LocalFileStoreSupport.deleteQuietly(safeResolve(key + DATA_SUFFIX));
+                }
+                throw writeFailure;
+            }
+
+            for (String staleKey : oldTargetKeys) {
+                if (!newKeys.contains(staleKey)) {
+                    Files.deleteIfExists(safeResolve(staleKey + META_SUFFIX));
+                    Files.deleteIfExists(safeResolve(staleKey + DATA_SUFFIX));
+                }
+            }
+        } finally {
+            lock.writeLock().unlock();
+        }
+    }
+
+    private static final class StagedAsset {
+        final String storageKey;
+        final AssetSidecar sidecar;
+        final byte[] bytes;
+
+        StagedAsset(String storageKey, AssetSidecar sidecar, byte[] bytes) {
+            this.storageKey = storageKey;
+            this.sidecar = sidecar;
+            this.bytes = bytes;
+        }
     }
 
     private static boolean matchesDataset(AssetSidecar sidecar, String targetDataset) {
