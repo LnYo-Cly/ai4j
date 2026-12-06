@@ -8,52 +8,20 @@ import {
   type KnowledgeModelsApplyRequest,
   type KnowledgeModelsDiscoverResponse,
   type KnowledgeV3ApiClient,
+  type ModelsModalOption,
+  type ModelsModalState,
   type WikiCompileEstimate,
   type WikiCompileProgressEvent,
   type WikiCompileResult,
   type WikiIndexResponse,
   type WikiMirrorSyncResult,
+  type WikiModalPhase,
+  type WikiModalState,
   type WikiPageDetail,
 } from "./kbV3Client.js"
 import type { KbV3CommandPayload } from "./kbV3Commands.js"
 
-export type WikiModalPhase = "loading" | "browse" | "confirm_compile" | "compiling" | "mirroring" | "error"
-
-export interface WikiModalState {
-  dataset: KnowledgeDatasetView
-  phase: WikiModalPhase
-  index: WikiIndexResponse | null
-  selectedIdx: number // 0 = INDEX.md, 1..N = pages[selectedIdx - 1]
-  selectedPage: WikiPageDetail | null
-  pageLoading: boolean
-  estimate: WikiCompileEstimate | null
-  incremental: boolean
-  progress: WikiCompileProgressEvent | null
-  compileResult: WikiCompileResult | null
-  mirrorResult: WikiMirrorSyncResult | null
-  statusMsg: string | null
-  statusError: boolean
-}
-
-export interface ModelsModalOption {
-  id: string
-  kind: "provider" | "ollama" | "clear"
-  label: string
-  detail: string
-  badge: string
-  active: boolean
-  request: KnowledgeModelsApplyRequest
-}
-
-export interface ModelsModalState {
-  loading: boolean
-  applying: boolean
-  discovered: KnowledgeModelsDiscoverResponse | null
-  options: ModelsModalOption[]
-  selectedIdx: number
-  statusMsg: string | null
-  statusError: boolean
-}
+export type { ModelsModalOption, ModelsModalState, WikiModalPhase, WikiModalState }
 
 export interface CreateKnowledgeV3ControllerDeps {
   getKbApi: () => KnowledgeApiClient | null
@@ -62,6 +30,7 @@ export interface CreateKnowledgeV3ControllerDeps {
   onDatasetUpdated?: (updated: KnowledgeDatasetView) => void
   workspacePath: Accessor<string>
   refreshDatasets: () => Promise<void>
+  reindexDataset?: (datasetId: string) => Promise<string | void>
   showToast: (text: string, level?: ToastLevel, durationMs?: number) => void
   setLastNotice: (notice: string) => void
 }
@@ -499,7 +468,7 @@ export function createTuiKnowledgeV3Controller(deps: CreateKnowledgeV3Controller
 
   const applySelectedModel = async (explicitOption?: ModelsModalOption) => {
     const st = modelsState()
-    if (!st || st.applying || st.loading) return
+    if (!st || st.applying || st.loading || st.reindexing) return
     const opt = explicitOption ?? st.options[st.selectedIdx]
     if (!opt) return
     setModelsState((prev) => (prev ? { ...prev, applying: true, statusMsg: `Applying ${opt.label}...`, statusError: false } : prev))
@@ -508,13 +477,17 @@ export function createTuiKnowledgeV3Controller(deps: CreateKnowledgeV3Controller
       const refreshed = await getV3Client().discoverModels()
       const nextOptions = buildModelsModalOptions(refreshed)
       await deps.refreshDatasets()
-      const reindexNote = res.reindexRequired
-        ? ` · ${res.datasetsRequiringReindex.length} dataset(s) need reindex`
-        : ""
+      const pendingIds = res.reindexRequired ? res.datasetsRequiringReindex : []
+      const reindexNote =
+        pendingIds.length > 0
+          ? ` · ${pendingIds.length} dataset(s) need reindex (press R/y or run /kb reindex)`
+          : ""
       const msg = `Applied: ${opt.label}${reindexNote}`
       setModelsState({
         loading: false,
         applying: false,
+        reindexing: false,
+        pendingReindexDatasetIds: pendingIds,
         discovered: refreshed,
         options: nextOptions,
         selectedIdx: Math.min(st.selectedIdx, Math.max(0, nextOptions.length - 1)),
@@ -527,6 +500,36 @@ export function createTuiKnowledgeV3Controller(deps: CreateKnowledgeV3Controller
       const msg = err instanceof Error ? err.message : String(err)
       setModelsState((prev) => (prev ? { ...prev, applying: false, statusMsg: msg, statusError: true } : prev))
       deps.showToast(`Apply model failed: ${msg}`, "error", 4800)
+    }
+  }
+
+  const reindexPendingDatasets = async () => {
+    const st = modelsState()
+    const targetIds = st?.pendingReindexDatasetIds ?? []
+    if (!st || st.applying || st.reindexing || targetIds.length === 0) return
+    if (!deps.reindexDataset) {
+      const msg = "Run `/kb reindex` to rebuild affected datasets."
+      setModelsState((prev) => (prev ? { ...prev, statusMsg: msg, statusError: false } : prev))
+      return
+    }
+    setModelsState((prev) =>
+      prev ? { ...prev, reindexing: true, statusMsg: `Reindexing ${targetIds.length} dataset(s)...`, statusError: false } : prev,
+    )
+    try {
+      for (const id of targetIds) {
+        await deps.reindexDataset(id)
+      }
+      await deps.refreshDatasets()
+      const msg = `Reindexed ${targetIds.length} dataset(s) with updated embedding model`
+      setModelsState((prev) =>
+        prev ? { ...prev, reindexing: false, pendingReindexDatasetIds: [], statusMsg: msg, statusError: false } : prev,
+      )
+      deps.setLastNotice(msg)
+      deps.showToast(msg, "success", 4200)
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      setModelsState((prev) => (prev ? { ...prev, reindexing: false, statusMsg: msg, statusError: true } : prev))
+      deps.showToast(`Reindex failed: ${msg}`, "error", 4800)
     }
   }
 
@@ -558,6 +561,7 @@ export function createTuiKnowledgeV3Controller(deps: CreateKnowledgeV3Controller
     refreshModels,
     selectModelOption,
     applySelectedModel,
+    reindexPendingDatasets,
     handleV3CommandPayload,
   }
 }

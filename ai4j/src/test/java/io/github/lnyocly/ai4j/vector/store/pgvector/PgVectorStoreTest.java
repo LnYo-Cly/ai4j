@@ -42,7 +42,7 @@ public class PgVectorStoreTest {
         try (Connection c = DriverManager.getConnection(jdbc, user, pass);
              Statement s = c.createStatement()) {
             s.execute("CREATE TABLE " + table
-                    + " (id text PRIMARY KEY, dataset text, content text, metadata jsonb, embedding vector(3))");
+                    + " (id text NOT NULL, dataset text NOT NULL, content text, metadata jsonb, embedding vector(3), PRIMARY KEY (dataset, id))");
         }
 
         try {

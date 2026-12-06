@@ -1,6 +1,8 @@
 import type { KeyEvent } from "@opentui/core"
 import { useKeyboard, useTerminalDimensions } from "@opentui/solid"
 import { For, Show, createMemo } from "solid-js"
+import { clipDisplayWidth } from "../lib/displayWidth.js"
+import { sliceSlidingWindow } from "../lib/kbFormat.js"
 import type { AutoTuneProgressEvent, VariantOutcome } from "../lib/kbV2Client.js"
 import type { TuneModalState } from "../lib/kbV2State.js"
 import type { ResolvedTheme } from "../theme/themes.js"
@@ -10,6 +12,7 @@ export interface KnowledgeTuneModalProps {
   theme: ResolvedTheme
   state: TuneModalState | null
   onSelectVariant: (idx: number) => void
+  onStartRun?: () => void | Promise<void>
   onCancelRun: () => void
   onApply: () => void | Promise<void>
   onConfirmReindex: () => void | Promise<void>
@@ -18,12 +21,6 @@ export interface KnowledgeTuneModalProps {
   onRerun: () => void
   onGenerateQa: () => void
   onClose: () => void
-}
-
-function clip(text: string, maxLen: number): string {
-  const clean = text.replace(/\s+/g, " ").trim()
-  if (clean.length <= maxLen) return clean
-  return `${clean.slice(0, Math.max(1, maxLen - 1))}…`
 }
 
 function pct(value: number | undefined): string {
@@ -59,12 +56,20 @@ function formatProfileLine(v: VariantOutcome): string {
 export function KnowledgeTuneModal(props: KnowledgeTuneModalProps) {
   const dims = useTerminalDimensions()
   const isNarrow = () => dims().width < 98
-  const innerWidth = () => Math.max(56, dims().width - 14)
+  const isShort = () => dims().height <= 26
+  const isCompact = () => isNarrow() || isShort()
+  const innerWidth = () => Math.max(40, dims().width - (isCompact() ? 6 : 12))
 
   const selectedVariant = createMemo<VariantOutcome | null>(() => {
     const rep = props.state?.report
     if (!rep || rep.variants.length === 0) return null
     return rep.variants[props.state?.selectedVariantIdx ?? 0] ?? rep.variants[0] ?? null
+  })
+
+  const visibleVariants = createMemo(() => {
+    const variants = props.state?.report?.variants ?? []
+    const maxRows = isShort() ? (props.state?.phase === "ready" ? 3 : 4) : 7
+    return sliceSlidingWindow(variants, props.state?.selectedVariantIdx ?? 0, maxRows)
   })
 
   useKeyboard((key: KeyEvent) => {
@@ -99,6 +104,16 @@ export function KnowledgeTuneModal(props: KnowledgeTuneModalProps) {
     if (key.name === "escape" || key.name === "q") {
       key.preventDefault()
       props.onClose()
+      return
+    }
+
+    if (
+      (phase === "ready" || phase === "error") &&
+      (key.name === "y" || key.name === "return" || key.name === "enter")
+    ) {
+      key.preventDefault()
+      if (props.onStartRun) void props.onStartRun()
+      else props.onRerun()
       return
     }
 
@@ -139,35 +154,38 @@ export function KnowledgeTuneModal(props: KnowledgeTuneModalProps) {
       {(st) => (
         <box
           position="absolute"
-          top={2}
-          left={isNarrow() ? 1 : 3}
-          right={isNarrow() ? 1 : 3}
-          bottom={2}
+          top={isCompact() ? 1 : 2}
+          left={isCompact() ? 1 : 3}
+          right={isCompact() ? 1 : 3}
+          bottom={isCompact() ? 1 : 2}
           border={true}
           borderStyle="rounded"
           borderColor={st().mode === "DEEP_PIPELINE" ? props.theme.accent : props.theme.primary}
           backgroundColor={props.theme.backgroundOverlay}
           flexDirection="column"
-          padding={1}
-          gap={1}
+          paddingLeft={1}
+          paddingRight={1}
+          paddingTop={isShort() ? 0 : 1}
+          paddingBottom={isShort() ? 0 : 1}
+          gap={isShort() ? 0 : 1}
           zIndex={62}
         >
           {/* Header */}
           <box flexDirection="row" justifyContent="space-between" width="100%" flexShrink={0}>
             <box flexDirection="row" gap={1} flexShrink={1}>
-              <text fg={props.theme.primary}>
+              <text fg={props.theme.primary} flexShrink={0}>
                 <b>AI Auto-Tune</b>
               </text>
-              <text fg={props.theme.text}>{clip(st().dataset.name, 26)}</text>
-              <text fg={st().mode === "DEEP_PIPELINE" ? props.theme.accent : props.theme.info}>
+              <text fg={props.theme.text}>{clipDisplayWidth(st().dataset.name, isNarrow() ? 18 : 26)}</text>
+              <text fg={st().mode === "DEEP_PIPELINE" ? props.theme.accent : props.theme.info} flexShrink={0}>
                 [{st().mode === "DEEP_PIPELINE" ? "DEEP" : "FAST"}]
               </text>
               <Show when={st().useLlmJudge}>
-                <text fg={props.theme.warning}>[Judge]</text>
+                <text fg={props.theme.warning} flexShrink={0}>[Judge]</text>
               </Show>
             </box>
-            <text fg={props.theme.textDim}>
-              {st().phase === "running" ? "Esc cancel run" : "Esc close"}
+            <text fg={props.theme.textDim} flexShrink={0}>
+              {st().phase === "running" ? "Esc cancel" : "Esc close"}
             </text>
           </box>
 
@@ -185,20 +203,56 @@ export function KnowledgeTuneModal(props: KnowledgeTuneModalProps) {
                 flexShrink={0}
               >
                 <text fg={props.theme.info}>
-                  <b>Estimate:</b> {est().caseCount} eval cases · {est().documentCount} docs ·{" "}
-                  {est().variantCount} variants ({est().reindexedVariantCount} shadow) · est emb=
-                  {est().estimatedEmbeddingCalls} llm={est().estimatedLlmCalls}
+                  <b>Estimate:</b>{" "}
+                  {clipDisplayWidth(
+                    `${est().caseCount} cases · ${est().documentCount} docs · ${est().variantCount} variants (${est().reindexedVariantCount} shadow) · emb=${est().estimatedEmbeddingCalls} llm=${est().estimatedLlmCalls}`,
+                    Math.max(20, innerWidth() - 12),
+                  )}
                 </text>
                 <Show when={est().restrictedToLexicalOnly}>
                   <text fg={props.theme.warning}>
-                    Lexical-only mode (BM25): embedding index not configured for this dataset.
+                    {clipDisplayWidth(
+                      "Lexical-only mode (BM25): embedding index not configured for this dataset.",
+                      Math.max(20, innerWidth() - 3),
+                    )}
                   </text>
                 </Show>
-                <Show when={est().warnings.length > 0 && !est().restrictedToLexicalOnly}>
-                  <text fg={props.theme.textDim}>{clip(est().warnings[0], innerWidth())}</text>
+                <Show when={!isShort() && est().warnings.length > 0 && !est().restrictedToLexicalOnly}>
+                  <text fg={props.theme.textDim}>
+                    {clipDisplayWidth(est().warnings[0], Math.max(20, innerWidth() - 3))}
+                  </text>
                 </Show>
               </box>
             )}
+          </Show>
+
+          {/* Ready Estimate Confirmation Banner */}
+          <Show when={st().phase === "ready"}>
+            <box
+              flexDirection="column"
+              width="100%"
+              backgroundColor={props.theme.backgroundPanel}
+              border={["left"]}
+              borderColor={props.theme.primary}
+              paddingLeft={1}
+              paddingRight={1}
+              flexShrink={0}
+            >
+              <text fg={props.theme.primary}>
+                <b>
+                  {clipDisplayWidth(
+                    `Ready to Run ${st().mode === "DEEP_PIPELINE" ? "DEEP_PIPELINE" : "FAST_RETRIEVAL"} Evaluation`,
+                    Math.max(24, innerWidth() - 3),
+                  )}
+                </b>
+              </text>
+              <text fg={props.theme.textMuted}>
+                {clipDisplayWidth(
+                  "Press y / Enter to start benchmark · d switch FAST/DEEP · g regen QA · Esc close",
+                  Math.max(24, innerWidth() - 3),
+                )}
+              </text>
+            </box>
           </Show>
 
           {/* Progress View */}
@@ -210,32 +264,50 @@ export function KnowledgeTuneModal(props: KnowledgeTuneModalProps) {
               border={true}
               borderStyle="single"
               borderColor={props.theme.primary}
-              padding={1}
+              paddingLeft={1}
+              paddingRight={1}
+              paddingTop={isShort() ? 0 : 1}
+              paddingBottom={isShort() ? 0 : 1}
               gap={0}
               flexShrink={0}
             >
               <Show
                 when={st().progress}
-                fallback={<text fg={props.theme.info}>{st().statusMsg || "Preparing auto-tune..."}</text>}
+                fallback={
+                  <text fg={props.theme.info}>
+                    {clipDisplayWidth(st().statusMsg || "Preparing auto-tune...", Math.max(24, innerWidth() - 4))}
+                  </text>
+                }
               >
                 {(prog) => (
                   <>
                     <text fg={props.theme.primary}>
                       <b>
-                        {buildProgressBar(prog(), isNarrow() ? 18 : 28)} {prog().percent}% · {prog().stage}
+                        {clipDisplayWidth(
+                          `${buildProgressBar(prog(), isNarrow() ? 16 : 28)} ${prog().percent}% · ${prog().stage}`,
+                          Math.max(24, innerWidth() - 4),
+                        )}
                       </b>
                     </text>
                     <text fg={props.theme.text}>
-                      Variant {prog().variantIndex}/{Math.max(1, prog().totalVariants)}
-                      {prog().variantName ? ` (${prog().variantName})` : ""} · Cases{" "}
-                      {prog().completedCases}/{prog().totalCases}
+                      {clipDisplayWidth(
+                        `Variant ${prog().variantIndex}/${Math.max(1, prog().totalVariants)}${prog().variantName ? ` (${prog().variantName})` : ""} · Cases ${prog().completedCases}/${prog().totalCases}`,
+                        Math.max(24, innerWidth() - 4),
+                      )}
                     </text>
-                    <text fg={props.theme.textMuted}>{clip(prog().message || "", innerWidth())}</text>
+                    <text fg={props.theme.textMuted}>
+                      {clipDisplayWidth(prog().message || "", Math.max(24, innerWidth() - 4))}
+                    </text>
                   </>
                 )}
               </Show>
               <Show when={st().phase === "running"}>
-                <text fg={props.theme.warning}>Press Esc to cancel active run cleanly (zero live index mutation).</text>
+                <text fg={props.theme.warning}>
+                  {clipDisplayWidth(
+                    "Press Esc to cancel active run cleanly (zero live index mutation).",
+                    Math.max(24, innerWidth() - 4),
+                  )}
+                </text>
               </Show>
             </box>
           </Show>
@@ -256,10 +328,16 @@ export function KnowledgeTuneModal(props: KnowledgeTuneModalProps) {
                 <b>⚠ Shadow Reindex Confirmation Required</b>
               </text>
               <text fg={props.theme.text}>
-                Variant "{st().pendingApplyVariant?.label ?? st().report?.recommendedVariantName}" updates chunking/ingestion parameters.
+                {clipDisplayWidth(
+                  `Variant "${st().pendingApplyVariant?.label ?? st().report?.recommendedVariantName}" updates chunking/ingestion parameters.`,
+                  Math.max(24, innerWidth() - 3),
+                )}
               </text>
               <text fg={props.theme.textMuted}>
-                Live queries remain unaffected during isolated shadow rebuild + atomic swap. Press y / Enter to confirm, or n / Esc to cancel.
+                {clipDisplayWidth(
+                  "Press y / Enter to confirm isolated shadow rebuild, or n / Esc to cancel.",
+                  Math.max(24, innerWidth() - 3),
+                )}
               </text>
             </box>
           </Show>
@@ -267,19 +345,24 @@ export function KnowledgeTuneModal(props: KnowledgeTuneModalProps) {
           {/* Ranked Variants Comparison Table */}
           <Show when={st().report}>
             {(rep) => (
-              <box flexDirection="column" flexGrow={1} flexShrink={1} width="100%" gap={1}>
+              <box flexDirection="column" flexGrow={1} flexShrink={1} width="100%" gap={isShort() ? 0 : 1}>
                 <box flexDirection="column" width="100%" gap={0}>
                   <box flexDirection="row" justifyContent="space-between" width="100%" paddingLeft={1} paddingRight={1}>
                     <text fg={props.theme.accent}>
-                      <b>Ranked Variants vs Baseline ({rep().caseCount} cases · {rep().elapsedMs}ms)</b>
+                      <b>
+                        {clipDisplayWidth(
+                          `${st().phase === "ready" ? "[Last] " : ""}Ranked Variants vs Baseline (${rep().caseCount} cases · ${rep().elapsedMs}ms)`,
+                          Math.max(20, innerWidth() - (isNarrow() ? 22 : 42)),
+                        )}
+                      </b>
                     </text>
-                    <text fg={props.theme.textDim}>
-                      {isNarrow() ? "Recall / MRR / P95" : "Recall@K  MRR    nDCG   P95    ΔRecall"}
+                    <text fg={props.theme.textDim} flexShrink={0}>
+                      {isNarrow() ? "Recall/MRR/P95" : "Recall@K  MRR    nDCG   P95    ΔRecall"}
                     </text>
                   </box>
-                  <For each={rep().variants.slice(0, 7)}>
-                    {(variant, idx) => {
-                      const active = () => idx() === st().selectedVariantIdx
+                  <For each={visibleVariants().items}>
+                    {(variant, localIdx) => {
+                      const active = () => visibleVariants().start + localIdx() === st().selectedVariantIdx
                       const delta = variant.diffVsBaseline?.recallAtKDelta ?? 0
                       const deltaColor = () =>
                         delta > 0.001
@@ -287,13 +370,9 @@ export function KnowledgeTuneModal(props: KnowledgeTuneModalProps) {
                           : delta < -0.001
                             ? props.theme.error
                             : props.theme.textDim
-                      const tag = variant.recommended
-                        ? "★ "
-                        : variant.baseline
-                          ? "• "
-                          : "  "
-                      const reindexBadge = variant.requiresReindex ? " [reindex]" : ""
-                      const nameMax = isNarrow() ? 22 : Math.max(24, innerWidth() - 52)
+                      const tag = variant.recommended ? "★ " : variant.baseline ? "• " : "  "
+                      const reindexBadge = variant.requiresReindex ? "[reindex]" : ""
+                      const nameMax = isNarrow() ? Math.max(14, innerWidth() - 40) : Math.max(22, innerWidth() - 56)
                       return (
                         <box
                           flexDirection="row"
@@ -304,20 +383,20 @@ export function KnowledgeTuneModal(props: KnowledgeTuneModalProps) {
                           paddingRight={1}
                         >
                           <box flexDirection="row" gap={1} flexShrink={1}>
-                            <text fg={active() ? props.theme.primary : props.theme.textDim}>
+                            <text fg={active() ? props.theme.primary : props.theme.textDim} flexShrink={0}>
                               {active() ? "▶" : " "}#{variant.rank}
                             </text>
                             <text fg={variant.recommended ? props.theme.success : active() ? props.theme.text : props.theme.textMuted}>
                               <b>
                                 {tag}
-                                {clip(variant.label || variant.variantName, nameMax)}
+                                {clipDisplayWidth(variant.label || variant.variantName, nameMax)}
                               </b>
                             </text>
-                            <Show when={variant.baseline}>
-                              <text fg={props.theme.textDim}>[base]</text>
+                            <Show when={variant.baseline && !isNarrow()}>
+                              <text fg={props.theme.textDim} flexShrink={0}>[base]</text>
                             </Show>
                             <Show when={reindexBadge.length > 0}>
-                              <text fg={props.theme.warning}>[reindex]</text>
+                              <text fg={props.theme.warning} flexShrink={0}>{reindexBadge}</text>
                             </Show>
                           </box>
                           <box flexDirection="row" gap={1} flexShrink={0}>
@@ -358,16 +437,16 @@ export function KnowledgeTuneModal(props: KnowledgeTuneModalProps) {
                       gap={0}
                     >
                       <text fg={props.theme.primary}>
-                        <b>Profile:</b> {clip(formatProfileLine(sv()), innerWidth() - 10)}
+                        <b>Profile:</b> {clipDisplayWidth(formatProfileLine(sv()), Math.max(20, innerWidth() - 12))}
                       </text>
-                      <Show when={sv().attributionExplanation}>
+                      <Show when={!isShort() && sv().attributionExplanation}>
                         <text fg={props.theme.textMuted}>
-                          <b>Why:</b> {clip(sv().attributionExplanation!, innerWidth() - 6)}
+                          <b>Why:</b> {clipDisplayWidth(sv().attributionExplanation!, Math.max(20, innerWidth() - 8))}
                         </text>
                       </Show>
                       <Show when={rep().attributionInsights.length > 0}>
                         <text fg={props.theme.info}>
-                          <b>Attribution:</b> {clip(rep().attributionInsights[0], innerWidth() - 14)}
+                          <b>Attribution:</b> {clipDisplayWidth(rep().attributionInsights[0], Math.max(20, innerWidth() - 16))}
                         </text>
                       </Show>
                     </box>
@@ -380,20 +459,25 @@ export function KnowledgeTuneModal(props: KnowledgeTuneModalProps) {
           {/* Status line */}
           <Show when={st().statusMsg && st().phase !== "running"}>
             <text fg={st().statusError ? props.theme.error : props.theme.success} flexShrink={0}>
-              {clip(st().statusMsg!, innerWidth())}
+              {clipDisplayWidth(st().statusMsg!, innerWidth())}
             </text>
           </Show>
 
           {/* Footer keybindings */}
           <box flexDirection="row" justifyContent="space-between" width="100%" flexShrink={0}>
             <text fg={props.theme.textDim}>
-              {st().phase === "running"
-                ? "Esc cancel active run"
-                : st().phase === "confirm_reindex"
-                  ? "y/Enter confirm shadow reindex · n/Esc back"
-                  : "j/k variant · a apply · d fast/deep · g gen-qa · r rerun · Esc close"}
+              {clipDisplayWidth(
+                st().phase === "running"
+                  ? "Esc cancel active run"
+                  : st().phase === "confirm_reindex"
+                    ? "y/Enter confirm shadow reindex · n/Esc back"
+                    : st().phase === "ready"
+                      ? "y/Enter start run · d fast/deep · g gen-qa · Esc close"
+                      : "j/k variant · a apply · d fast/deep · g gen-qa · r rerun · Esc",
+                Math.max(24, innerWidth() - 10),
+              )}
             </text>
-            <text fg={props.theme.textDim}>/kb tune</text>
+            <text fg={props.theme.textDim} flexShrink={0}>/kb tune</text>
           </box>
         </box>
       )}

@@ -98,12 +98,89 @@ public class ChromaVectorStoreTest {
             Assert.assertTrue(exists);
             Assert.assertTrue(getBody.get().contains("\"contentHash\""));
             Assert.assertTrue(deleted);
-            Assert.assertTrue(deleteBody.get().contains("\"doc-1\""));
+            Assert.assertTrue(deleteBody.get().contains("\"demo::doc-1\""));
             Assert.assertEquals(1, results.size());
             Assert.assertEquals("doc-1", results.get(0).getId());
             Assert.assertEquals("hello", results.get(0).getContent());
             Assert.assertEquals("manual.pdf", results.get(0).getMetadata().get("sourceName"));
             Assert.assertEquals(0.93f, results.get(0).getScore(), 0.001f);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    public void shouldIsolateDatasetIdsAndSerializeComplexMetadataToScalars() throws Exception {
+        final List<String> upsertBodies = new java.util.concurrent.CopyOnWriteArrayList<String>();
+        final AtomicReference<String> queryBody = new AtomicReference<String>();
+        String base = "/api/v2/tenants/default_tenant/databases/default_database";
+        HttpServer server = HttpServer.create(new InetSocketAddress(0), 0);
+        server.createContext(base + "/collections", jsonHandler(
+                "{\"id\":\"col-uuid-2\",\"name\":\"ai4j_vectors\"}", new AtomicReference<String>()));
+        server.createContext(base + "/collections/col-uuid-2/upsert", new HttpHandler() {
+            @Override
+            public void handle(HttpExchange exchange) throws java.io.IOException {
+                try {
+                    upsertBodies.add(read(exchange.getRequestBody()));
+                } catch (Exception ex) {
+                    throw new java.io.IOException(ex);
+                }
+                respond(exchange, "{}");
+            }
+        });
+        server.createContext(base + "/collections/col-uuid-2/query", jsonHandler(
+                "{\"ids\":[[\"ds-a::chunk-0\"]],\"documents\":[[\"policy\"]],"
+                        + "\"metadatas\":[[{\"dataset\":\"ds-a\",\"_ai4j_original_id\":\"chunk-0\","
+                        + "\"allowedRoles\":\"__ai4j_json__:[\\\"admin\\\",\\\"hr\\\"]\","
+                        + "\"bboxes\":\"__ai4j_json__:[{\\\"page\\\":1,\\\"x1\\\":10}]\"}]],"
+                        + "\"distances\":[[0.1]]}",
+                queryBody));
+        server.start();
+        try {
+            Configuration configuration = new Configuration();
+            configuration.setOkHttpClient(new OkHttpClient());
+            ChromaConfig config = new ChromaConfig();
+            config.setHost("http://127.0.0.1:" + server.getAddress().getPort());
+            configuration.setChromaConfig(config);
+
+            ChromaVectorStore store = new ChromaVectorStore(configuration);
+            Map<String, Object> richMeta = mapOf(
+                    "allowedRoles", Arrays.asList("admin", "hr"),
+                    "bboxes", Collections.singletonList(mapOf("page", 1, "x1", 10))
+            );
+            store.upsert(VectorUpsertRequest.builder()
+                    .dataset("ds-a")
+                    .records(Collections.singletonList(VectorRecord.builder()
+                            .id("chunk-0").vector(Arrays.asList(1f, 0f)).content("policy").metadata(richMeta).build()))
+                    .build());
+            store.upsert(VectorUpsertRequest.builder()
+                    .dataset("ds-b")
+                    .records(Collections.singletonList(VectorRecord.builder()
+                            .id("chunk-0").vector(Arrays.asList(0f, 1f)).content("other").build()))
+                    .build());
+
+            Assert.assertTrue(upsertBodies.get(0).contains("\"ds-a::chunk-0\""));
+            Assert.assertTrue(upsertBodies.get(1).contains("\"ds-b::chunk-0\""));
+            // Verify all metadata values in Chroma payload are flat scalars (no raw JSON array/object)
+            com.fasterxml.jackson.databind.JsonNode root = io.github.lnyocly.ai4j.codec.JsonCodec.readTree(upsertBodies.get(0));
+            com.fasterxml.jackson.databind.JsonNode metaNode = root.get("metadatas").get(0);
+            java.util.Iterator<Map.Entry<String, com.fasterxml.jackson.databind.JsonNode>> it = metaNode.fields();
+            while (it.hasNext()) {
+                Map.Entry<String, com.fasterxml.jackson.databind.JsonNode> entry = it.next();
+                Assert.assertTrue("Chroma metadata field must be scalar: " + entry.getKey(), entry.getValue().isValueNode());
+            }
+
+            List<VectorSearchResult> hits = store.search(VectorSearchRequest.builder()
+                    .dataset("ds-a")
+                    .vector(Arrays.asList(1f, 0f))
+                    .topK(2)
+                    .filter(mapOf("allowedRoles", "admin"))
+                    .build());
+            Assert.assertEquals(1, hits.size());
+            Assert.assertEquals("chunk-0", hits.get(0).getId());
+            Assert.assertFalse(hits.get(0).getMetadata().containsKey(ChromaVectorStore.ORIGINAL_ID_KEY));
+            Assert.assertEquals(Arrays.asList("admin", "hr"), hits.get(0).getMetadata().get("allowedRoles"));
+            Assert.assertTrue(hits.get(0).getMetadata().get("bboxes") instanceof List);
         } finally {
             server.stop(0);
         }

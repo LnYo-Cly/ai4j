@@ -3,6 +3,7 @@ import type {
   KnowledgeDatasetView,
   KnowledgeSearchHitView,
 } from "../client/knowledgeClient.js"
+import { clipDisplayWidth } from "./displayWidth.js"
 
 export interface KbProgressState {
   operation: string
@@ -148,12 +149,19 @@ export function formatTopBarKbBadge(
   const firstId = mountedIds[0]
   const first = datasets.find((d) => d.id === firstId)
   const rawName = first?.name ?? firstId
-  const clipped = rawName.length > maxNameLen ? `${rawName.slice(0, Math.max(1, maxNameLen - 1))}…` : rawName
+  const clipped = clipDisplayWidth(rawName, maxNameLen)
   return `[KB: ${clipped} (${mountedIds.length})]`
 }
 
 export const KB_HELP_MESSAGE =
-  "KB commands: /kb · /kb use <ds> · /kb off [ds] · /kb add <path> · /kb sync [ds] · /kb search <q> · /kb wiki [index|page|compile|mirror] · /kb models [apply <preset>] · /kb automount <ds> on|off · /kb tune · /kb distill · /kb mcp · /kb status"
+  "KB commands: /kb · /kb use <ds> · /kb off [ds] · /kb add <path> · /kb sync [ds] · /kb reindex [ds] · /kb search <q> · /kb wiki [index|page|compile|mirror] · /kb models [apply <preset>] · /kb automount <ds> on|off · /kb tune · /kb distill · /kb mcp · /kb status"
+
+export const KB_HELP_LINES: string[] = [
+  "Mount & Inspect: /kb · /kb use <ds> · /kb off [ds] · /kb status · /kb automount <ds> on|off",
+  "Ingest & Index:  /kb add <path> [--dataset <id>] [--preset <name>] · /kb sync [ds] · /kb reindex [ds]",
+  "Search & Wiki:   /kb search <query> [--top-k=N] · /kb wiki [index|page <slug>|compile|mirror]",
+  "Optimize & MCP:  /kb models [apply <preset>] · /kb tune [ds] [--deep] [--yes] · /kb distill · /kb mcp [--copy <target>]",
+]
 
 export function formatPlainRetrievalBadge(ds: KnowledgeDatasetView): string {
   if (ds.scope === "REMOTE") return "Remote Shared"

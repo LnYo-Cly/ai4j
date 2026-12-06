@@ -10,10 +10,13 @@ import {
   type AutoTuneProgressEvent,
   type AutoTuneReport,
   type DistillCandidateView,
+  type DistillModalState,
   type DistillPreviewResponse,
   type EvalDatasetRecord,
   type KnowledgeV2ApiClient,
   type McpConfigPayload,
+  type TuneModalPhase,
+  type TuneModalState,
   type TuneMode,
   type VariantOutcome,
 } from "./kbV2Client.js"
@@ -23,43 +26,7 @@ import {
   type McpCopyTarget,
 } from "./kbV2Commands.js"
 
-export type TuneModalPhase =
-  | "loading"
-  | "ready"
-  | "running"
-  | "report"
-  | "confirm_reindex"
-  | "applying"
-  | "error"
-
-export interface TuneModalState {
-  dataset: KnowledgeDatasetView
-  mode: TuneMode
-  useLlmJudge: boolean
-  generateQa: boolean
-  phase: TuneModalPhase
-  evalDataset: EvalDatasetRecord | null
-  estimate: AutoTuneEstimate | null
-  progress: AutoTuneProgressEvent | null
-  report: AutoTuneReport | null
-  selectedVariantIdx: number
-  pendingApplyVariant: VariantOutcome | null
-  pendingApplySaved: boolean
-  applyResult: ApplyTuneResponse | null
-  statusMsg: string | null
-  statusError: boolean
-}
-
-export interface DistillModalState {
-  dataset: KnowledgeDatasetView
-  preview: DistillPreviewResponse
-  candidates: DistillCandidateView[]
-  selectedIdx: number
-  mergeToWiki: boolean
-  committing: boolean
-  statusMsg: string | null
-  statusError: boolean
-}
+export type { DistillModalState, TuneModalPhase, TuneModalState }
 
 export interface CreateKnowledgeV2ControllerDeps {
   getKbApi: () => KnowledgeApiClient | null
@@ -121,40 +88,24 @@ export function createTuiKnowledgeV2Controller(deps: CreateKnowledgeV2Controller
     }
   }
 
-  const runTuneSession = async (
+  const executeTuneRun = async (
     dataset: KnowledgeDatasetView,
     mode: TuneMode,
     useLlmJudge: boolean,
     generateQa: boolean,
+    preloadedEval?: EvalDatasetRecord | null,
+    preloadedEstimate?: AutoTuneEstimate | null,
   ): Promise<void> => {
     cancelActiveTuneRun()
     const seq = ++tuneSeq
     const v2 = getV2Client()
 
-    setTuneState({
-      dataset,
-      mode,
-      useLlmJudge,
-      generateQa,
-      phase: "loading",
-      evalDataset: null,
-      estimate: null,
-      progress: null,
-      report: null,
-      selectedVariantIdx: 0,
-      pendingApplyVariant: null,
-      pendingApplySaved: false,
-      applyResult: null,
-      statusMsg: `Loading eval dataset & cost estimate (${mode})...`,
-      statusError: false,
-    })
-
     try {
-      let evalDs = await v2.getEvalDataset(dataset.id).catch(() => null)
+      let evalDs = preloadedEval ?? (await v2.getEvalDataset(dataset.id).catch(() => null))
       if (seq !== tuneSeq || !tuneOpen()) return
 
       if (generateQa || !evalDs || evalDs.cases.length === 0) {
-        setTuneState((prev) => (prev ? { ...prev, statusMsg: "Generating golden QA evaluation dataset..." } : prev))
+        patchTune({ phase: "loading", statusMsg: "Generating golden QA evaluation dataset...", statusError: false })
         const gen = await v2.generateEvalDataset(dataset.id, { overwrite: false }).catch((err) => {
           if (evalDs && evalDs.cases.length > 0) return null
           throw err
@@ -164,31 +115,28 @@ export function createTuiKnowledgeV2Controller(deps: CreateKnowledgeV2Controller
       if (seq !== tuneSeq || !tuneOpen()) return
 
       const autoGen = generateQa || !evalDs || evalDs.cases.length === 0
-      const estimate = await v2.estimateAutoTune(dataset.id, { mode, useLlmJudge, autoGenerateEvalIfEmpty: autoGen }).catch(() => null)
+      const estimate =
+        preloadedEstimate ??
+        (await v2.estimateAutoTune(dataset.id, { mode, useLlmJudge, autoGenerateEvalIfEmpty: autoGen }).catch(() => null))
       if (seq !== tuneSeq || !tuneOpen()) return
 
       const abortCtrl = new AbortController()
       activeTuneAbort = abortCtrl
       activeTuneRunId = null
 
-      setTuneState((prev) =>
-        prev
-          ? {
-              ...prev,
-              evalDataset: evalDs,
-              estimate,
-              phase: "running",
-              progress: {
-                runId: "", datasetId: dataset.id, mode, stage: "preparing", variantName: null,
-                variantIndex: 0, totalVariants: estimate?.variantCount ?? 1,
-                completedCases: 0, totalCases: evalDs?.cases.length ?? estimate?.caseCount ?? 0,
-                percent: 2, message: `Starting ${mode} auto-tune...`,
-              },
-              statusMsg: `Running ${mode}... press Esc to cancel`,
-              statusError: false,
-            }
-          : prev,
-      )
+      patchTune({
+        evalDataset: evalDs,
+        estimate,
+        phase: "running",
+        progress: {
+          runId: "", datasetId: dataset.id, mode, stage: "preparing", variantName: null,
+          variantIndex: 0, totalVariants: estimate?.variantCount ?? 1,
+          completedCases: 0, totalCases: evalDs?.cases.length ?? estimate?.caseCount ?? 0,
+          percent: 2, message: `Starting ${mode} auto-tune...`,
+        },
+        statusMsg: `Running ${mode}... press Esc to cancel`,
+        statusError: false,
+      })
 
       const report = await v2.runAutoTune(
         dataset.id,
@@ -198,7 +146,7 @@ export function createTuiKnowledgeV2Controller(deps: CreateKnowledgeV2Controller
           onProgress: (ev) => {
             if (seq !== tuneSeq) return
             if (ev.runId) activeTuneRunId = ev.runId
-            setTuneState((prev) => (prev ? { ...prev, progress: ev } : prev))
+            patchTune({ progress: ev })
           },
         },
       )
@@ -207,11 +155,10 @@ export function createTuiKnowledgeV2Controller(deps: CreateKnowledgeV2Controller
       activeTuneAbort = null
       activeTuneRunId = null
       const recIdx = Math.max(0, report.variants.findIndex((v) => v.recommended || v.variantName === report.recommendedVariantName))
-      setTuneState((prev) =>
-        prev
-          ? { ...prev, phase: "report", report, selectedVariantIdx: recIdx, statusMsg: report.summaryEn || `Recommended: ${report.recommendedVariantName}`, statusError: false }
-          : prev,
-      )
+      patchTune({
+        phase: "report", report, selectedVariantIdx: recIdx,
+        statusMsg: report.summaryEn || `Recommended: ${report.recommendedVariantName}`, statusError: false,
+      })
       deps.setLastNotice(`Auto-Tune done: ${report.recommendedVariantName}`)
     } catch (err) {
       if (seq !== tuneSeq) return
@@ -219,16 +166,64 @@ export function createTuiKnowledgeV2Controller(deps: CreateKnowledgeV2Controller
       activeTuneRunId = null
       if (err instanceof AutoTuneCancelledError) {
         setTuneState((prev) =>
-          prev ? { ...prev, phase: prev.report ? "report" : "ready", statusMsg: "Auto-tune cancelled by user (press r to re-run, Esc to close)", statusError: false } : prev,
+          prev ? { ...prev, phase: prev.report ? "report" : "ready", statusMsg: "Auto-tune cancelled by user (press y/r to re-run, Esc to close)", statusError: false } : prev,
         )
         deps.setLastNotice("Auto-tune cancelled")
         deps.showToast("Auto-tune cancelled", "warning")
         return
       }
       const msg = err instanceof Error ? err.message : String(err)
-      setTuneState((prev) => (prev ? { ...prev, phase: "error", statusMsg: msg, statusError: true } : prev))
+      patchTune({ phase: "error", statusMsg: msg, statusError: true })
       deps.showToast(`Auto-tune error: ${msg}`, "error", 4800)
     }
+  }
+
+  const prepareTuneSession = async (
+    dataset: KnowledgeDatasetView,
+    mode: TuneMode,
+    useLlmJudge: boolean,
+    generateQa: boolean,
+    autoRun: boolean,
+  ): Promise<void> => {
+    cancelActiveTuneRun()
+    const seq = ++tuneSeq
+    const v2 = getV2Client()
+
+    setTuneState({
+      dataset, mode, useLlmJudge, generateQa, phase: "loading",
+      evalDataset: null, estimate: null, progress: null, report: null,
+      selectedVariantIdx: 0, pendingApplyVariant: null, pendingApplySaved: false, applyResult: null,
+      statusMsg: `Loading last report & cost estimate (${mode})...`, statusError: false,
+    })
+
+    const [evalDs, lastRes] = await Promise.all([
+      v2.getEvalDataset(dataset.id).catch(() => null),
+      v2.getLastAutoTune(dataset.id).catch(() => null),
+    ])
+    if (seq !== tuneSeq || !tuneOpen()) return
+
+    const autoGen = generateQa || !evalDs || evalDs.cases.length === 0
+    const estimate = await v2
+      .estimateAutoTune(dataset.id, { mode, useLlmJudge, autoGenerateEvalIfEmpty: autoGen })
+      .catch(() => null)
+    if (seq !== tuneSeq || !tuneOpen()) return
+
+    const lastReport = lastRes?.hasReport && lastRes.report ? lastRes.report : null
+    const recIdx = lastReport
+      ? Math.max(0, lastReport.variants.findIndex((v) => v.recommended || v.variantName === lastReport.recommendedVariantName))
+      : 0
+
+    if (autoRun) {
+      patchTune({ evalDataset: evalDs, estimate, report: lastReport, selectedVariantIdx: recIdx })
+      await executeTuneRun(dataset, mode, useLlmJudge, generateQa, evalDs, estimate)
+      return
+    }
+
+    patchTune({
+      phase: "ready", evalDataset: evalDs, estimate, report: lastReport, selectedVariantIdx: recIdx,
+      statusMsg: `Estimate ready (${mode}): press y/Enter to run · d switch mode · Esc close`,
+      statusError: false,
+    })
   }
 
   const openTuneModal = (opts: {
@@ -236,9 +231,16 @@ export function createTuiKnowledgeV2Controller(deps: CreateKnowledgeV2Controller
     mode: TuneMode
     useLlmJudge: boolean
     generateQa: boolean
+    yes?: boolean
   }) => {
     setTuneOpen(true)
-    void runTuneSession(opts.dataset, opts.mode, opts.useLlmJudge, opts.generateQa)
+    void prepareTuneSession(opts.dataset, opts.mode, opts.useLlmJudge, opts.generateQa, Boolean(opts.yes))
+  }
+
+  const startTuneRun = () => {
+    const st = tuneState()
+    if (!st || st.phase === "running" || st.phase === "applying" || st.phase === "loading") return
+    void executeTuneRun(st.dataset, st.mode, st.useLlmJudge, st.generateQa, st.evalDataset, st.estimate)
   }
 
   const closeTuneModal = () => {
@@ -269,19 +271,19 @@ export function createTuiKnowledgeV2Controller(deps: CreateKnowledgeV2Controller
     const st = tuneState()
     if (!st || st.phase === "running" || st.phase === "applying") return
     const nextMode: TuneMode = st.mode === "FAST_RETRIEVAL" ? "DEEP_PIPELINE" : "FAST_RETRIEVAL"
-    void runTuneSession(st.dataset, nextMode, st.useLlmJudge, false)
+    void prepareTuneSession(st.dataset, nextMode, st.useLlmJudge, false, false)
   }
 
   const rerunTune = () => {
     const st = tuneState()
     if (!st || st.phase === "running" || st.phase === "applying") return
-    void runTuneSession(st.dataset, st.mode, st.useLlmJudge, false)
+    void executeTuneRun(st.dataset, st.mode, st.useLlmJudge, false, st.evalDataset, st.estimate)
   }
 
   const generateEvalQaAndRerun = () => {
     const st = tuneState()
     if (!st || st.phase === "running" || st.phase === "applying") return
-    void runTuneSession(st.dataset, st.mode, st.useLlmJudge, true)
+    void executeTuneRun(st.dataset, st.mode, st.useLlmJudge, true)
   }
 
   const applySelectedOrRecommended = async (explicitVariant?: VariantOutcome) => {
@@ -539,6 +541,7 @@ export function createTuiKnowledgeV2Controller(deps: CreateKnowledgeV2Controller
     tuneOpen,
     tuneState,
     openTuneModal,
+    startTuneRun,
     closeTuneModal,
     cancelTune,
     selectTuneVariant,
