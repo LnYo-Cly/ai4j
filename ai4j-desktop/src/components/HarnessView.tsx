@@ -113,15 +113,15 @@ function HarnessLoadingSkeleton({ label }: { label: string }) {
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-7 py-6">
       <div className="mx-auto max-w-6xl space-y-5">
-        <div className="flex items-center gap-2 text-[12px] text-zinc-400">
-          <Loader2 className="h-3.5 w-3.5 animate-spin text-blue-500" />
+        <div className="flex items-center gap-2 text-[12px] text-[var(--ai4j-text-dim)]">
+          <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--ai4j-accent)]" />
           <span>{label}</span>
         </div>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           {[0, 1, 2, 3].map((i) => (
             <div
               key={i}
-              className="h-[88px] animate-pulse rounded-2xl border border-zinc-200/70 bg-zinc-100/70 dark:border-zinc-800/70 dark:bg-zinc-900/50"
+              className="h-[88px] animate-pulse rounded-2xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)]"
             />
           ))}
         </div>
@@ -129,7 +129,7 @@ function HarnessLoadingSkeleton({ label }: { label: string }) {
           {[0, 1, 2, 3].map((i) => (
             <div
               key={i}
-              className="h-[220px] animate-pulse rounded-2xl border border-zinc-200/70 bg-zinc-100/60 dark:border-zinc-800/70 dark:bg-zinc-900/45"
+              className="h-[220px] animate-pulse rounded-2xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)]"
             />
           ))}
         </div>
@@ -365,25 +365,25 @@ export function HarnessView({
   const showSkeleton = loading && !overview && nav !== "center"
 
   return (
-    <div className="flex h-full min-h-0 w-full overflow-hidden bg-[#FAFAFB] dark:bg-[#0B0B0D]">
+    <div className="flex h-full min-h-0 w-full overflow-hidden bg-[var(--ai4j-surface-0)]">
       {/* Dedicated Single Left Sidebar */}
       <aside
         style={{ width: sidebarPane.size }}
-        className="flex shrink-0 flex-col border-r border-zinc-200/85 bg-[#F7F8FA] dark:border-zinc-800/85 dark:bg-[#111113]"
+        className="flex shrink-0 flex-col border-r border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)]"
       >
         {/* Top Back to Chat + Workspace Dropdown */}
         <div
           data-tauri-drag-region
           onMouseDown={handleTitlebarMouseDown}
           className={cn(
-            "space-y-2 border-b border-zinc-200/80 p-3 select-none dark:border-zinc-800/80",
+            "space-y-2 border-b border-[var(--ai4j-border-subtle)] p-3 select-none",
             isMacTauriDesktop() && "pt-9",
           )}
         >
           <button
             type="button"
             onClick={() => (onBackToChat ? onBackToChat() : onSwitchToHarnessChat())}
-            className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-[12.5px] font-medium text-zinc-600 transition-colors hover:bg-white hover:text-zinc-900 active:scale-[0.98] dark:text-zinc-300 dark:hover:bg-zinc-800/80 dark:hover:text-zinc-100 cursor-pointer"
+            className="flex w-full items-center gap-2 rounded-xl px-2.5 py-1.5 text-[12.5px] font-medium text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] active:scale-[0.98] cursor-pointer"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             <span>{t("harness.backToChat")}</span>
@@ -394,19 +394,19 @@ export function HarnessView({
             <DropdownMenuTrigger asChild>
               <button
                 type="button"
-                className="flex w-full items-center justify-between gap-2 rounded-xl border border-zinc-200/90 bg-white px-2.5 py-2 text-left text-[12px] shadow-2xs transition-colors hover:border-zinc-300 dark:hover:border-white/[0.16] dark:border-zinc-800 dark:bg-zinc-900/90 cursor-pointer"
+                className="flex w-full items-center justify-between gap-2 rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] px-2.5 py-2 text-left text-[12px] shadow-2xs transition-colors hover:border-[var(--ai4j-border-strong)] cursor-pointer"
               >
                 <div className="flex min-w-0 items-center gap-1.5">
                   {loading ? (
-                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-blue-500" />
+                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-[var(--ai4j-accent)]" />
                   ) : (
-                    <Folder className="h-3.5 w-3.5 shrink-0 text-blue-500" />
+                    <Folder className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" />
                   )}
-                  <span className="truncate font-semibold text-zinc-900 dark:text-zinc-100">
+                  <span className="truncate font-semibold text-[var(--ai4j-text-primary)]">
                     {workspaceName || t("sidebar.workspaces")}
                   </span>
                 </div>
-                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-400" />
+                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)]" />
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start" className="w-[192px]">
@@ -420,10 +420,10 @@ export function HarnessView({
                     onSelect={() => {
                       if (!isActive && ws.workspace) void onSwitchWorkspace?.(ws.workspace)
                     }}
-                    className={cn(isActive && "bg-blue-50/70 font-medium text-blue-700 dark:bg-blue-500/16 dark:text-blue-300")}
+                    className={cn(isActive && "bg-[var(--ai4j-accent-soft)] font-medium text-[var(--ai4j-accent)]")}
                   >
                     <span className="flex-1 truncate">{ws.workspaceName || ws.workspace}</span>
-                    {isActive && <Check className="h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-blue-400" />}
+                    {isActive && <Check className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" />}
                   </DropdownMenuItem>
                 )
               })}
@@ -449,13 +449,13 @@ export function HarnessView({
                     t("harness.switchedBuiltin"),
                   )
                 }
-                className="rounded px-1.5 py-0.5 text-[10.5px] font-medium text-blue-600 hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-500/15 cursor-pointer"
+                className="rounded px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--ai4j-accent)] hover:bg-[var(--ai4j-accent-soft)] cursor-pointer"
               >
                 {t("harness.runtime.builtinBadge")}
               </button>
             </div>
           ) : (
-            <div className="px-1 font-mono text-[10.5px] text-zinc-400">{t("harness.builtinLedger")}</div>
+            <div className="px-1 font-mono text-[10.5px] text-[var(--ai4j-text-dim)]">{t("harness.builtinLedger")}</div>
           )}
         </div>
 
@@ -470,13 +470,13 @@ export function HarnessView({
                   <button
                     type="button"
                     onClick={() => setSystemNavExpanded((v) => !v)}
-                    className="flex w-full items-center justify-between px-2.5 pb-1 text-[10.5px] font-semibold tracking-wider text-zinc-400 uppercase hover:text-zinc-600 dark:hover:text-zinc-300 cursor-pointer"
+                    className="flex w-full items-center justify-between px-2.5 pb-1 text-[10.5px] font-semibold tracking-wider text-[var(--ai4j-text-dim)] uppercase hover:text-[var(--ai4j-text-primary)] cursor-pointer"
                   >
                     <span>{grp.label}</span>
                     <ChevronDown className={cn("h-3 w-3 transition-transform", !groupOpen && "-rotate-90")} />
                   </button>
                 ) : (
-                  <div className="px-2.5 pb-1 text-[10.5px] font-semibold tracking-wider text-zinc-400 uppercase">
+                  <div className="px-2.5 pb-1 text-[10.5px] font-semibold tracking-wider text-[var(--ai4j-text-dim)] uppercase">
                     {grp.label}
                   </div>
                 )}
@@ -497,15 +497,15 @@ export function HarnessView({
                           className={cn(
                             "flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-[12.5px] transition-colors active:scale-[0.99] cursor-pointer",
                             active
-                              ? "bg-white font-semibold text-zinc-900 shadow-2xs ring-1 ring-zinc-200/80 dark:bg-zinc-800/90 dark:text-zinc-100 dark:ring-zinc-700"
-                              : "text-zinc-600 hover:bg-white/75 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-900/60 dark:hover:text-zinc-100",
+                              ? "bg-[var(--ai4j-surface-elevated)] font-semibold text-[var(--ai4j-text-primary)] shadow-2xs ring-1 ring-[var(--ai4j-border-default)]"
+                              : "text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]",
                           )}
                         >
                           <span className="flex min-w-0 items-center gap-2">
                             <Icon
                               className={cn(
                                 "h-3.5 w-3.5 shrink-0",
-                                active ? "text-blue-600 dark:text-blue-400" : "text-zinc-400",
+                                active ? "text-[var(--ai4j-accent)]" : "text-[var(--ai4j-text-dim)]",
                               )}
                             />
                             <span className="truncate">{item.label}</span>
@@ -516,7 +516,7 @@ export function HarnessView({
                                 "shrink-0 font-mono text-[10.5px]",
                                 item.alert
                                   ? "rounded-full bg-amber-500/15 px-1.5 py-0.5 font-semibold text-amber-700 dark:text-amber-300"
-                                  : "text-zinc-400",
+                                  : "text-[var(--ai4j-text-dim)]",
                               )}
                             >
                               {item.count}
@@ -533,12 +533,12 @@ export function HarnessView({
         </nav>
 
         {/* Bottom Utility Footer: Closeout Policy + Language Switcher + Theme */}
-        <div className="flex items-center justify-between border-t border-zinc-200/80 px-2.5 py-2 text-[11px] text-zinc-500 dark:border-zinc-800/80 dark:text-zinc-400">
+        <div className="flex items-center justify-between border-t border-[var(--ai4j-border-subtle)] px-2.5 py-2 text-[11px] text-[var(--ai4j-text-muted)]">
           <Tip content={t("harness.policyTip")}>
             <button
               type="button"
               onClick={() => setNav("system")}
-              className="inline-flex min-w-0 items-center gap-1.5 rounded-lg px-1.5 py-1 font-mono text-[10.5px] transition-colors hover:bg-white hover:text-zinc-900 dark:hover:bg-zinc-800 dark:hover:text-zinc-100 cursor-pointer"
+              className="inline-flex min-w-0 items-center gap-1.5 rounded-lg px-1.5 py-1 font-mono text-[10.5px] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
             >
               <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", isStrict ? "bg-amber-500" : "bg-emerald-500")} />
               <span className="truncate">{isStrict ? t("harness.policyStrict") : t("harness.policyStandard")}</span>
@@ -551,7 +551,7 @@ export function HarnessView({
                   type="button"
                   onClick={onOpenSettings}
                   aria-label={t("sidebar.settings")}
-                  className="rounded-lg p-1.5 text-zinc-400 hover:bg-white hover:text-zinc-800 dark:hover:bg-zinc-800 dark:hover:text-zinc-100 cursor-pointer"
+                  className="rounded-lg p-1.5 text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
                 >
                   <Settings className="h-3.5 w-3.5" />
                 </button>
@@ -562,7 +562,7 @@ export function HarnessView({
                 type="button"
                 onClick={() => toggleAppLanguage()}
                 aria-label={t("common.switchLanguage")}
-                className="inline-flex items-center gap-0.5 rounded-lg px-1.5 py-1 font-mono text-[10.5px] text-zinc-400 hover:bg-white hover:text-zinc-800 dark:hover:bg-zinc-800 dark:hover:text-zinc-100 cursor-pointer"
+                className="inline-flex items-center gap-0.5 rounded-lg px-1.5 py-1 font-mono text-[10.5px] text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
               >
                 <Languages className="h-3 w-3" />
                 <span>{isEn ? "EN" : "中"}</span>
@@ -574,7 +574,7 @@ export function HarnessView({
                   type="button"
                   onClick={onToggleTheme}
                   aria-label={t("common.toggleTheme")}
-                  className="rounded-lg p-1.5 text-zinc-400 hover:bg-white hover:text-zinc-800 dark:hover:bg-zinc-800 dark:hover:text-zinc-100 cursor-pointer"
+                  className="rounded-lg p-1.5 text-[var(--ai4j-text-dim)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
                 >
                   {theme === "dark" ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
                 </button>
@@ -593,21 +593,21 @@ export function HarnessView({
       />
 
       {/* Right Full-Width Harness Page Viewport */}
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-white dark:bg-[#0C0C0E]">
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--ai4j-surface-0)]">
         {/* Slim Contextual Page Header */}
         <header
           data-tauri-drag-region
           onMouseDown={handleTitlebarMouseDown}
           className={cn(
-            "flex h-12 shrink-0 select-none items-center justify-between gap-3 border-b border-zinc-200/80 bg-white px-6 dark:border-zinc-800/80 dark:bg-[#0C0C0E]",
+            "flex h-12 shrink-0 select-none items-center justify-between gap-3 border-b border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-6",
             hasOverlayWindowControls() && "pr-[148px]",
           )}
         >
           <div className="flex min-w-0 items-baseline gap-2.5">
-            <h1 className="truncate text-[14.5px] font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+            <h1 className="truncate text-[14.5px] font-semibold tracking-tight text-[var(--ai4j-text-primary)]">
               {pageTitle}
             </h1>
-            <span className="hidden truncate text-[12px] text-zinc-400 md:inline">
+            <span className="hidden truncate text-[12px] text-[var(--ai4j-text-dim)] md:inline">
               {pageSubtitle}
             </span>
           </div>
@@ -618,7 +618,7 @@ export function HarnessView({
                 <button
                   type="button"
                   onClick={onOpenCommandPalette}
-                  className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-zinc-200/85 bg-[#FAFAFB] px-2 text-[11px] text-zinc-500 hover:border-zinc-300 dark:hover:border-white/[0.16] hover:text-zinc-800 dark:hover:text-zinc-100 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-400 cursor-pointer"
+                  className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2 text-[11px] text-[var(--ai4j-text-muted)] hover:border-[var(--ai4j-border-strong)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
                 >
                   <Search className="h-3 w-3" />
                   <span className="font-mono">Ctrl K</span>
@@ -631,14 +631,14 @@ export function HarnessView({
                 disabled={isRefreshing || loading}
                 onClick={() => void triggerRefresh(false)}
                 aria-label={t("common.refresh")}
-                className="rounded-lg p-1.5 text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-700 dark:hover:text-zinc-100 disabled:opacity-50 dark:hover:bg-zinc-800 cursor-pointer"
+                className="rounded-lg p-1.5 text-[var(--ai4j-text-dim)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] disabled:opacity-50 cursor-pointer"
               >
-                <RefreshCw className={cn("h-3.5 w-3.5", (isRefreshing || loading) && "animate-spin text-blue-500")} />
+                <RefreshCw className={cn("h-3.5 w-3.5", (isRefreshing || loading) && "animate-spin text-[var(--ai4j-accent)]")} />
               </button>
             </Tip>
             {nav === "overview" && (
               <Button size="sm" variant="outline" onClick={() => onSwitchToHarnessChat(t("harness.generateBriefPrompt"))}>
-                <Sparkles className="h-3.5 w-3.5 text-blue-500" />
+                <Sparkles className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />
                 <span>{t("harness.generateBrief")}</span>
               </Button>
             )}

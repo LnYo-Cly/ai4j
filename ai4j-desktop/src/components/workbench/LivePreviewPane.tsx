@@ -166,7 +166,7 @@ export function LivePreviewPane({
             }}
             title={t("rightDock.preview.refreshPreview")}
             aria-label={t("rightDock.preview.refreshPreview")}
-            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-zinc-200/90 bg-white text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-800 disabled:opacity-40 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100 cursor-pointer"
+            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] disabled:opacity-40 cursor-pointer"
           >
             <RefreshCw className="h-3.5 w-3.5" />
           </button>
@@ -181,14 +181,14 @@ export function LivePreviewPane({
               }}
               title={t("rightDock.preview.openInNewWindow")}
               aria-label={t("rightDock.preview.openInNewWindow")}
-              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-zinc-200/90 bg-white text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-800 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"
+              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]"
             >
               <ExternalLink className="h-3.5 w-3.5" />
             </a>
           ) : (
             <span
               title={t("rightDock.preview.openInNewWindow")}
-              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-zinc-200/60 bg-zinc-50 text-zinc-300 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-700"
+              className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] text-[var(--ai4j-text-dim)] opacity-50"
             >
               <ExternalLink className="h-3.5 w-3.5" />
             </span>
@@ -197,7 +197,7 @@ export function LivePreviewPane({
 
         {/* Viewport Width Switcher + Element Inspector Toggle */}
         <div className="flex items-center justify-between gap-2">
-          <div className="inline-flex items-center gap-0.5 rounded-lg bg-zinc-200/60 p-0.5 dark:bg-zinc-800/80">
+          <div className="inline-flex items-center gap-0.5 rounded-lg bg-[var(--ai4j-surface-2)] p-0.5">
             {(
               [
                 {
@@ -236,8 +236,8 @@ export function LivePreviewPane({
                   className={cn(
                     "inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] transition-colors cursor-pointer",
                     active
-                      ? "bg-white font-medium text-zinc-900 shadow-2xs dark:bg-zinc-900 dark:text-zinc-100"
-                      : "text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200",
+                      ? "bg-[var(--ai4j-surface-elevated)] font-medium text-[var(--ai4j-text-primary)] shadow-2xs"
+                      : "text-[var(--ai4j-text-muted)] hover:text-[var(--ai4j-text-primary)]",
                   )}
                 >
                   {vp.icon}
@@ -258,8 +258,8 @@ export function LivePreviewPane({
                 className={cn(
                   "inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] font-medium transition-colors cursor-pointer",
                   inspectActive
-                    ? "border-blue-300 bg-blue-50 text-blue-700 dark:border-blue-700 dark:bg-blue-500/18 dark:text-blue-300"
-                    : "border-zinc-200/90 bg-white text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-300 dark:hover:bg-zinc-800",
+                    ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent)]"
+                    : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]",
                 )}
               >
                 <Crosshair className="h-3 w-3" />
@@ -271,7 +271,7 @@ export function LivePreviewPane({
               </button>
             )}
             {livePreviewResolved && (
-              <span className="hidden truncate font-mono text-[10px] text-zinc-400 xl:inline">
+              <span className="hidden truncate font-mono text-[10px] text-[var(--ai4j-text-dim)] xl:inline">
                 {livePreviewResolved.isWorkspaceFile
                   ? t("rightDock.preview.sourceWorkspaceHtml")
                   : t("rightDock.preview.sourceLiveServer")}
@@ -282,12 +282,12 @@ export function LivePreviewPane({
 
         {/* Active Inspector Hint */}
         {inspectActive && (
-          <div className="flex items-center justify-between gap-2 rounded-lg border border-blue-200/80 bg-blue-50/75 px-2.5 py-1 text-[11px] text-blue-700 dark:border-blue-800/70 dark:bg-blue-500/14 dark:text-blue-300">
+          <div className="flex items-center justify-between gap-2 rounded-lg border border-[var(--ai4j-accent)]/35 bg-[var(--ai4j-accent-soft)] px-2.5 py-1 text-[11px] text-[var(--ai4j-accent)]">
             <span className="truncate">{t("previewInspector.activeHint")}</span>
             <button
               type="button"
               onClick={stopInspector}
-              className="shrink-0 rounded px-1 text-[10.5px] font-medium hover:bg-blue-100 dark:hover:bg-blue-500/20 cursor-pointer"
+              className="shrink-0 rounded px-1 text-[10.5px] font-medium hover:bg-[var(--ai4j-alpha-soft)] cursor-pointer"
             >
               Esc
             </button>
@@ -298,7 +298,7 @@ export function LivePreviewPane({
         {inspectNotice && (
           <div
             data-preview-inspect-notice={inspectNotice}
-            className="flex items-start gap-2 rounded-lg border border-amber-200/85 bg-amber-50/85 px-2.5 py-1.5 text-[11px] text-amber-800 dark:border-amber-900/70 dark:bg-amber-500/14 dark:text-amber-200"
+            className="flex items-start gap-2 rounded-lg border border-amber-500/35 bg-amber-500/12 px-2.5 py-1.5 text-[11px] text-amber-800 dark:text-amber-200"
           >
             <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
             <div className="min-w-0 flex-1 leading-relaxed">
@@ -315,7 +315,7 @@ export function LivePreviewPane({
               type="button"
               onClick={() => setInspectNotice(null)}
               aria-label={t("rightDock.preview.clearUrl")}
-              className="shrink-0 rounded p-0.5 text-amber-600/80 hover:bg-amber-200/60 dark:text-amber-300 dark:hover:bg-amber-900/50 cursor-pointer"
+              className="shrink-0 rounded p-0.5 text-amber-600/80 hover:bg-amber-500/20 dark:text-amber-300 cursor-pointer"
             >
               <X className="h-3 w-3" />
             </button>
@@ -325,10 +325,10 @@ export function LivePreviewPane({
 
       {/* Frame Viewport Body or Quick-Fill Empty State */}
       {livePreviewResolved ? (
-        <div className="flex min-h-0 flex-1 flex-col overflow-auto bg-zinc-100/70 dark:bg-[#0B0B0D]">
+        <div className="flex min-h-0 flex-1 flex-col overflow-auto bg-[var(--ai4j-surface-2)]">
           {previewViewport !== "auto" && (
-            <div className="flex shrink-0 items-center justify-center border-b border-zinc-200/70 bg-zinc-100/90 py-1 text-[10.5px] text-zinc-500 dark:border-zinc-800/80 dark:bg-zinc-900/70 dark:text-zinc-400">
-              <span className="rounded-full border border-zinc-200/90 bg-white px-2 py-0.5 font-mono text-[10px] dark:border-zinc-700 dark:bg-zinc-950">
+            <div className="flex shrink-0 items-center justify-center border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] py-1 text-[10.5px] text-[var(--ai4j-text-muted)]">
+              <span className="rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2 py-0.5 font-mono text-[10px]">
                 {previewViewport}px ·{" "}
                 {previewViewport === 1280
                   ? t("rightDock.preview.viewportDesktop")
@@ -353,9 +353,9 @@ export function LivePreviewPane({
                   : { width: `${previewViewport}px`, minWidth: `${previewViewport}px` }
               }
               className={cn(
-                "flex h-full flex-col bg-white dark:bg-zinc-950",
+                "flex h-full flex-col bg-[var(--ai4j-surface-0)]",
                 previewViewport !== "auto" &&
-                  "mx-auto overflow-hidden rounded-xl border border-zinc-200/90 shadow-md dark:border-zinc-700/80",
+                  "mx-auto overflow-hidden rounded-xl border border-[var(--ai4j-border-default)] shadow-md",
               )}
             >
               <iframe
@@ -370,15 +370,15 @@ export function LivePreviewPane({
           </div>
         </div>
       ) : (
-        <div className="flex flex-1 flex-col items-center justify-center gap-4 overflow-y-auto p-5 text-center">
-          <div className="flex h-10 w-10 items-center justify-center rounded-2xl border border-zinc-200/80 bg-zinc-50 text-blue-500 dark:border-zinc-800 dark:bg-zinc-900">
+        <div className="flex flex-1 flex-col items-center justify-center gap-4 overflow-y-auto bg-[var(--ai4j-surface-0)] p-5 text-center">
+          <div className="flex h-10 w-10 items-center justify-center rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] text-[var(--ai4j-accent)]">
             <Globe className="h-5 w-5" />
           </div>
           <div className="space-y-1">
-            <div className="text-[13px] font-medium text-zinc-800 dark:text-zinc-100">
+            <div className="text-[13px] font-medium text-[var(--ai4j-text-primary)]">
               {t("rightDock.preview.emptyTitle")}
             </div>
-            <p className="max-w-[280px] text-[11.5px] leading-relaxed text-zinc-400">
+            <p className="max-w-[280px] text-[11.5px] leading-relaxed text-[var(--ai4j-text-dim)]">
               {t("rightDock.preview.emptyDescPrefix")}
               <code className="font-mono">.html</code>
               {t("rightDock.preview.emptyDescSuffix")}
@@ -387,7 +387,7 @@ export function LivePreviewPane({
 
           {/* Common Local Dev Server Pills */}
           <div className="w-full max-w-[320px] space-y-2 text-left">
-            <div className="text-[10.5px] font-medium text-zinc-400">
+            <div className="text-[10.5px] font-medium text-[var(--ai4j-text-dim)]">
               {t("rightDock.preview.commonPorts")}
             </div>
             <div className="flex flex-wrap gap-1.5">
@@ -396,9 +396,9 @@ export function LivePreviewPane({
                   key={url}
                   type="button"
                   onClick={() => onOpenInLivePreview(url)}
-                  className="inline-flex items-center gap-1 rounded-full border border-zinc-200/90 bg-white px-2.5 py-1 font-mono text-[11px] text-zinc-600 transition-colors hover:border-blue-300 hover:bg-blue-50/70 hover:text-blue-700 dark:border-zinc-800 dark:bg-zinc-900 dark:text-zinc-300 dark:hover:border-blue-800 dark:hover:bg-blue-500/16 dark:hover:text-blue-300 cursor-pointer"
+                  className="inline-flex items-center gap-1 rounded-full border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] px-2.5 py-1 font-mono text-[11px] text-[var(--ai4j-text-secondary)] transition-colors hover:border-[var(--ai4j-accent)] hover:bg-[var(--ai4j-accent-soft)] hover:text-[var(--ai4j-accent)] cursor-pointer"
                 >
-                  <Globe className="h-3 w-3 text-zinc-400" />
+                  <Globe className="h-3 w-3 text-[var(--ai4j-text-dim)]" />
                   <span>{url}</span>
                 </button>
               ))}
@@ -408,7 +408,7 @@ export function LivePreviewPane({
           {/* 1-Click HTML Deliverables */}
           {htmlDeliverables.length > 0 && (
             <div className="w-full max-w-[320px] space-y-2 text-left">
-              <div className="text-[10.5px] font-medium text-zinc-400">
+              <div className="text-[10.5px] font-medium text-[var(--ai4j-text-dim)]">
                 {t("rightDock.preview.sessionHtmlDeliverables")}
               </div>
               <div className="flex flex-wrap gap-1.5">
@@ -418,7 +418,7 @@ export function LivePreviewPane({
                     type="button"
                     onClick={() => d.path && onOpenInLivePreview(d.path)}
                     title={d.path}
-                    className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-blue-200/80 bg-blue-50/70 px-2.5 py-1 text-[11px] font-medium text-blue-700 transition-colors hover:bg-blue-100 dark:border-blue-900/70 dark:bg-blue-500/16 dark:text-blue-300 dark:hover:bg-blue-500/16 cursor-pointer"
+                    className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-[var(--ai4j-accent)]/35 bg-[var(--ai4j-accent-soft)] px-2.5 py-1 text-[11px] font-medium text-[var(--ai4j-accent)] transition-colors hover:opacity-85 cursor-pointer"
                   >
                     <FileCode2 className="h-3 w-3 shrink-0" />
                     <span className="truncate">{d.title}</span>
