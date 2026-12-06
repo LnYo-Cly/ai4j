@@ -27,6 +27,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -197,7 +198,7 @@ public final class KnowledgeBaseService implements Closeable {
                 : KnowledgeDatasetModels.DatasetSourceType.UPLOAD));
 
         String id = !isBlank(req.id)
-                ? KnowledgeDatasetRegistry.sanitizeId(req.id)
+                ? KnowledgeDatasetRegistry.sanitizeAndValidateDatasetId(req.id)
                 : ("kb-" + UUID.randomUUID().toString().substring(0, 8));
         RagPipelineProfile profile = KnowledgeDatasetRegistry.resolveProfileForCreate(
                 req.preset, req.profile, getRagModelsConfig());
@@ -231,7 +232,7 @@ public final class KnowledgeBaseService implements Closeable {
             rec.remote = req.remote.copy();
             rec.readOnly = rec.remote.readOnly;
             if (!isBlank(req.remoteBearerToken)) {
-                storage.getCredentialsStore().saveToken(id, req.remoteBearerToken);
+                storage.getCredentialsStore().saveToken(scope, storage.getRepoHash(), id, req.remoteBearerToken);
             }
         } else {
             registry.resolveAndAssignLinkedFolder(rec, req.linkedFolderPath, req.manifestRelativePath);
@@ -252,54 +253,54 @@ public final class KnowledgeBaseService implements Closeable {
         if (req == null) {
             return getDataset(datasetId);
         }
+        KnowledgeDatasetModels.DatasetRecord existing = registry.require(datasetId);
+        ReentrantLock dsLock = storage.datasetLock(existing.scope, existing.id);
+        dsLock.lock();
         KnowledgeDatasetModels.DatasetRecord rec;
-        synchronized (registry.lock()) {
-            rec = registry.requireLocked(datasetId);
-            if (!isBlank(req.name)) rec.name = req.name.trim();
-            if (req.description != null) rec.description = trimToNull(req.description);
-            if (req.autoSync != null) rec.autoSync = req.autoSync.booleanValue();
-            if (req.autoCompileWikiOnSync != null) rec.autoCompileWikiOnSync = req.autoCompileWikiOnSync.booleanValue();
-            if (req.autoMountWorkspace != null) rec.autoMountWorkspace = req.autoMountWorkspace.booleanValue();
-            if (req.wikiMirrorDir != null) {
-                rec.wikiMirrorDir = isBlank(req.wikiMirrorDir)
-                        ? null : wikiService.getMirrorService().validateMirrorDirectory(req.wikiMirrorDir, false).toString();
-            }
-            if (req.readOnly != null) {
-                rec.readOnly = req.readOnly.booleanValue();
-                if (rec.remote != null) rec.remote.readOnly = rec.readOnly;
-            }
-            if (req.linkedFolderPath != null || req.manifestRelativePath != null) {
-                registry.resolveAndAssignLinkedFolder(rec, req.linkedFolderPath, req.manifestRelativePath);
-            }
-            if (req.remote != null && rec.scope == KnowledgeDatasetModels.DatasetScope.REMOTE) {
-                rec.remote = req.remote.copy();
-                rec.readOnly = rec.remote.readOnly;
-            }
-            if (req.remoteBearerToken != null && rec.scope == KnowledgeDatasetModels.DatasetScope.REMOTE) {
-                storage.getCredentialsStore().saveToken(rec.id, req.remoteBearerToken);
-            }
-            if (req.persistToManifest != null) {
-                rec.persistToManifest = req.persistToManifest.booleanValue();
-            }
-            if (req.preset != null || req.profile != null) {
-                RagPipelineProfile nextProfile = KnowledgeDatasetRegistry.mergeProfileUpdate(
-                        rec.profile, req.preset, req.profile);
-                rec.profile = nextProfile;
-                if (rec.scope != KnowledgeDatasetModels.DatasetScope.REMOTE) {
-                    RagPipelineProfile baseline = rec.indexedProfile != null ? rec.indexedProfile : nextProfile;
-                    if (baseline.requiresReindex(nextProfile)) {
-                        rec.reindexRequired = true;
+        try {
+            synchronized (registry.lock()) {
+                rec = registry.requireLocked(datasetId);
+                if (!isBlank(req.name)) rec.name = req.name.trim();
+                if (req.description != null) rec.description = trimToNull(req.description);
+                if (req.autoSync != null) rec.autoSync = req.autoSync.booleanValue();
+                if (req.autoCompileWikiOnSync != null) rec.autoCompileWikiOnSync = req.autoCompileWikiOnSync.booleanValue();
+                if (req.autoMountWorkspace != null) rec.autoMountWorkspace = req.autoMountWorkspace.booleanValue();
+                if (req.wikiMirrorDir != null) {
+                    rec.wikiMirrorDir = isBlank(req.wikiMirrorDir)
+                            ? null : wikiService.getMirrorService().validateMirrorDirectory(req.wikiMirrorDir, false).toString();
+                }
+                if (req.readOnly != null) {
+                    rec.readOnly = req.readOnly.booleanValue();
+                    if (rec.remote != null) rec.remote.readOnly = rec.readOnly;
+                }
+                if (req.linkedFolderPath != null || req.manifestRelativePath != null) {
+                    registry.resolveAndAssignLinkedFolder(rec, req.linkedFolderPath, req.manifestRelativePath);
+                }
+                if (req.remote != null && rec.scope == KnowledgeDatasetModels.DatasetScope.REMOTE) {
+                    rec.remote = req.remote.copy();
+                    rec.readOnly = rec.remote.readOnly;
+                }
+                if (req.remoteBearerToken != null && rec.scope == KnowledgeDatasetModels.DatasetScope.REMOTE) {
+                    storage.getCredentialsStore().saveToken(rec.scope, storage.getRepoHash(), rec.id, req.remoteBearerToken);
+                }
+                if (req.persistToManifest != null) rec.persistToManifest = req.persistToManifest.booleanValue();
+                if (req.preset != null || req.profile != null) {
+                    RagPipelineProfile nextProfile = KnowledgeDatasetRegistry.mergeProfileUpdate(rec.profile, req.preset, req.profile);
+                    rec.profile = nextProfile;
+                    if (rec.scope != KnowledgeDatasetModels.DatasetScope.REMOTE) {
+                        RagPipelineProfile baseline = rec.indexedProfile != null ? rec.indexedProfile : nextProfile;
+                        if (baseline.requiresReindex(nextProfile)) rec.reindexRequired = true;
                     }
                 }
+                rec.updatedAt = System.currentTimeMillis();
+                if (rec.persistToManifest) WorkspaceKnowledgeManifest.fromDatasetRecord(rec, storage.getWorkspacePath());
+                registry.saveLocked(rec.scope);
+                if (rec.persistToManifest || Boolean.FALSE.equals(req.persistToManifest)) {
+                    registry.syncWorkspaceManifestLocked();
+                }
             }
-            rec.updatedAt = System.currentTimeMillis();
-            if (rec.persistToManifest) {
-                WorkspaceKnowledgeManifest.fromDatasetRecord(rec, storage.getWorkspacePath());
-            }
-            registry.saveLocked();
-            if (rec.persistToManifest || Boolean.FALSE.equals(req.persistToManifest)) {
-                registry.syncWorkspaceManifestLocked();
-            }
+        } finally {
+            dsLock.unlock();
         }
         if (rec.autoSync && !isBlank(rec.linkedFolderPath) && rec.scope != KnowledgeDatasetModels.DatasetScope.REMOTE) {
             syncCoordinator.ensureAutoSyncScheduler(this, closed);
@@ -308,35 +309,52 @@ public final class KnowledgeBaseService implements Closeable {
     }
 
     public boolean deleteDataset(String datasetId) throws IOException {
-        KnowledgeDatasetModels.DatasetRecord removed = registry.removeAndPersist(datasetId);
-        if (removed == null) {
+        KnowledgeDatasetModels.DatasetRecord existing = registry.find(datasetId);
+        if (existing == null) {
             return false;
         }
-        storage.getCredentialsStore().removeToken(removed.id);
-        evalDatasetStore.deleteDatasetArtifacts(removed.id);
-        wikiService.getStore().deleteDatasetArtifacts(removed.id);
-        if (removed.scope != KnowledgeDatasetModels.DatasetScope.REMOTE) {
-            KnowledgeStorageContext.ScopeStores stores = storage.storesFor(removed.scope);
-            for (LocalFileDocumentChunkStore.DocumentSummary docSummary : stores.chunkStore.listDocuments(removed.id)) {
-                stores.mediaStore.deleteByDocument(removed.id, docSummary.getDocumentId());
+        ReentrantLock dsLock = storage.datasetLock(existing.scope, existing.id);
+        dsLock.lock();
+        try {
+            KnowledgeDatasetModels.DatasetRecord removed = registry.removeAndPersist(datasetId);
+            if (removed == null) {
+                return false;
             }
-            stores.vectorStore.delete(VectorDeleteRequest.builder().dataset(removed.id).deleteAll(true).build());
-            stores.lexicalStore.deleteDataset(removed.id);
-            stores.chunkStore.deleteDataset(removed.id);
-            if (removed.sources != null) {
-                for (KnowledgeDatasetModels.SourceRecord sr : removed.sources.values()) {
-                    if (sr != null) {
-                        if (!isBlank(sr.documentId)) {
-                            stores.mediaStore.deleteByDocument(removed.id, sr.documentId);
-                        }
-                        if (!isBlank(sr.storedSourceFile)) {
-                            KnowledgeStorageContext.deleteSourceCopyQuietly(Paths.get(sr.storedSourceFile));
+            storage.getCredentialsStore().removeToken(removed.scope, storage.getRepoHash(), removed.id);
+            evalDatasetStore.deleteDatasetArtifacts(removed.scope, removed.id);
+            wikiService.getStore().deleteDatasetArtifacts(removed.scope, removed.id);
+            if (removed.scope != KnowledgeDatasetModels.DatasetScope.REMOTE) {
+                KnowledgeStorageContext.ScopeStores stores = storage.storesFor(removed.scope);
+                for (LocalFileDocumentChunkStore.DocumentSummary docSummary : stores.chunkStore.listDocuments(removed.id)) {
+                    stores.mediaStore.deleteByDocument(removed.id, docSummary.getDocumentId());
+                }
+                stores.vectorStore.delete(VectorDeleteRequest.builder().dataset(removed.id).deleteAll(true).build());
+                stores.lexicalStore.deleteDataset(removed.id);
+                stores.chunkStore.deleteDataset(removed.id);
+                if (removed.sources != null) {
+                    for (KnowledgeDatasetModels.SourceRecord sr : new ArrayList<KnowledgeDatasetModels.SourceRecord>(removed.sources.values())) {
+                        if (sr != null) {
+                            if (!isBlank(sr.documentId)) stores.mediaStore.deleteByDocument(removed.id, sr.documentId);
+                            if (!isBlank(sr.storedSourceFile)) KnowledgeStorageContext.deleteSourceCopyQuietly(Paths.get(sr.storedSourceFile));
                         }
                     }
                 }
             }
+            return true;
+        } finally {
+            dsLock.unlock();
         }
-        return true;
+    }
+
+    public IngestionResult uploadLocalFileDocument(String datasetId,
+                                                   String localFilePath,
+                                                   String fileName,
+                                                   String title,
+                                                   String documentId,
+                                                   String mimeType) throws Exception {
+        KnowledgeLocalPathSupport.ValidatedLocalFile local =
+                KnowledgeLocalPathSupport.readValidatedLocalFile(localFilePath, fileName);
+        return uploadBytesInternal(datasetId, local.fileName, title, documentId, null, local.bytes, mimeType);
     }
 
     public IngestionResult uploadDocument(String datasetId,
@@ -346,82 +364,76 @@ public final class KnowledgeBaseService implements Closeable {
                                           String rawContent,
                                           String contentBase64,
                                           String mimeType) throws Exception {
-        KnowledgeDatasetModels.DatasetRecord rec = registry.require(datasetId);
-        if (rec.scope == KnowledgeDatasetModels.DatasetScope.REMOTE) {
-            String token = remoteConnector.resolveToken(rec.id, rec.remote, storage.getCredentialsStore(), env);
-            Map<String, Object> payload = new LinkedHashMap<String, Object>();
-            payload.put("dataset", rec.remote.remoteDataset);
-            payload.put("documentId", trimToNull(documentId));
-            payload.put("title", firstNonBlank(title, fileName));
-            payload.put("sourceName", fileName);
-            payload.put("content", rawContent != null ? rawContent : decodeBase64Utf8(contentBase64));
-            payload.put("replaceExisting", Boolean.TRUE);
-            return remoteConnector.ingest(rec.remote, token, payload);
-        }
-        if (rec.readOnly) {
-            throw new IllegalStateException("Dataset is read-only: " + rec.id);
-        }
-
-        String safeFile = firstNonBlank(fileName, "document.md");
-        String docId = !isBlank(documentId)
-                ? KnowledgeDatasetRegistry.sanitizeId(documentId)
-                : ("doc-" + UUID.randomUUID().toString().substring(0, 8));
         byte[] bytes = !isBlank(contentBase64)
                 ? decodeBase64Bytes(contentBase64)
                 : (rawContent != null ? rawContent.getBytes(StandardCharsets.UTF_8) : null);
-        if (bytes == null) {
-            throw new IllegalArgumentException("Either content or contentBase64 is required");
-        }
-        if (bytes.length > DocumentParserService.MAX_UPLOAD_BYTES) {
-            throw new IllegalArgumentException("Uploaded document exceeds 20 MiB limit");
-        }
+        return uploadBytesInternal(datasetId, fileName, title, documentId, rawContent, bytes, mimeType);
+    }
 
-        KnowledgeStorageContext.ScopeStores stores = storage.storesFor(rec.scope);
-        Path storedCopy = KnowledgeStorageContext.saveSourceCopy(stores, rec.id, docId, safeFile, bytes);
-
-        IngestionSource.IngestionSourceBuilder sb = IngestionSource.builder()
-                .name(safeFile)
-                .path(storedCopy.toString())
-                .file(storedCopy.toFile());
-        if (rawContent != null && !DocumentParserService.isDocumentExtension(DocumentParserLoaderAdapter.extractExtension(safeFile))) {
-            sb.content(rawContent);
-        }
-
-        RagDocument ragDoc = RagDocument.builder()
-                .documentId(docId)
-                .title(firstNonBlank(title, safeFile))
-                .sourceName(safeFile)
-                .sourcePath(safeFile)
-                .metadata(Collections.<String, Object>singletonMap("sourceKind", "upload"))
-                .build();
-
-        IEmbeddingService emb = resolveEmbeddingService();
-        String embModel = resolveEmbeddingModel(rec.profile);
-        KnowledgeSyncCoordinator.IncrementalIngestPlan ingestPlan =
-                KnowledgeSyncCoordinator.resolveIncrementalIngestPlan(stores, rec, emb, embModel);
-        IngestionResult result = engine.ingestDocument(stores, rec.id, ragDoc, sb.build(),
-                ingestPlan.profile, ingestPlan.embeddingService, ingestPlan.embeddingModel, true);
-
-        synchronized (registry.lock()) {
-            KnowledgeDatasetModels.SourceRecord sr = new KnowledgeDatasetModels.SourceRecord();
-            sr.documentId = docId;
-            sr.title = ragDoc.getTitle();
-            sr.sourceName = safeFile;
-            sr.sourceKind = "upload";
-            sr.storedSourceFile = storedCopy.toString();
-            sr.mimeType = firstNonBlank(mimeType, DocumentParserService.detectMimeType(safeFile));
-            sr.updatedAt = System.currentTimeMillis();
-            rec.sources.put(docId, sr);
-            if (!ingestPlan.preserveIndexedBaseline) {
-                rec.indexedProfile = KnowledgeSyncCoordinator.effectiveIndexedProfile(
-                        ingestPlan.profile, ingestPlan.embeddingService, ingestPlan.embeddingModel);
-                rec.reindexRequired = false;
+    private IngestionResult uploadBytesInternal(String datasetId,
+                                                String fileName,
+                                                String title,
+                                                String documentId,
+                                                String rawContent,
+                                                byte[] bytes,
+                                                String mimeType) throws Exception {
+        KnowledgeDatasetModels.DatasetRecord existing = registry.require(datasetId);
+        ReentrantLock dsLock = storage.datasetLock(existing.scope, existing.id);
+        dsLock.lock();
+        try {
+            KnowledgeDatasetModels.DatasetRecord rec = registry.require(datasetId);
+            if (rec.scope == KnowledgeDatasetModels.DatasetScope.REMOTE) {
+                return ingestRemote(rec, documentId, firstNonBlank(title, fileName), fileName,
+                        rawContent != null ? rawContent : (bytes == null ? null : new String(bytes, StandardCharsets.UTF_8)));
             }
-            rec.updatedAt = sr.updatedAt;
-            registry.saveLocked();
+            if (rec.readOnly) throw new IllegalStateException("Dataset is read-only: " + rec.id);
+            if (bytes == null) throw new IllegalArgumentException("Either content, contentBase64, or localFilePath is required");
+            if (bytes.length > DocumentParserService.MAX_UPLOAD_BYTES) {
+                throw new KnowledgeLocalPathSupport.PayloadTooLargeException("Uploaded document exceeds 20 MiB limit");
+            }
+            String safeFile = firstNonBlank(fileName, "document.md");
+            String docId = !isBlank(documentId)
+                    ? KnowledgeDatasetRegistry.sanitizeId(documentId)
+                    : ("doc-" + UUID.randomUUID().toString().substring(0, 8));
+            KnowledgeStorageContext.ScopeStores stores = storage.storesFor(rec.scope);
+            Path storedCopy = KnowledgeStorageContext.saveSourceCopy(stores, rec.id, docId, safeFile, bytes);
+
+            IngestionSource.IngestionSourceBuilder sb = IngestionSource.builder()
+                    .name(safeFile).path(storedCopy.toString()).file(storedCopy.toFile());
+            if (rawContent != null && !DocumentParserService.isDocumentExtension(DocumentParserLoaderAdapter.extractExtension(safeFile))) {
+                sb.content(rawContent);
+            }
+            RagDocument ragDoc = RagDocument.builder().documentId(docId).title(firstNonBlank(title, safeFile))
+                    .sourceName(safeFile).sourcePath(safeFile)
+                    .metadata(Collections.<String, Object>singletonMap("sourceKind", "upload")).build();
+
+            IEmbeddingService emb = resolveEmbeddingService();
+            String embModel = resolveEmbeddingModel(rec.profile);
+            KnowledgeSyncCoordinator.IncrementalIngestPlan ingestPlan =
+                    KnowledgeSyncCoordinator.resolveIncrementalIngestPlan(stores, rec, emb, embModel);
+            IngestionResult result = engine.ingestDocument(stores, rec.id, ragDoc, sb.build(),
+                    ingestPlan.profile, ingestPlan.embeddingService, ingestPlan.embeddingModel, true);
+
+            synchronized (registry.lock()) {
+                KnowledgeDatasetModels.SourceRecord sr = new KnowledgeDatasetModels.SourceRecord();
+                sr.documentId = docId; sr.title = ragDoc.getTitle(); sr.sourceName = safeFile; sr.sourceKind = "upload";
+                sr.storedSourceFile = storedCopy.toString();
+                sr.mimeType = firstNonBlank(mimeType, DocumentParserService.detectMimeType(safeFile));
+                sr.updatedAt = System.currentTimeMillis();
+                rec.sources.put(docId, sr);
+                if (!ingestPlan.preserveIndexedBaseline) {
+                    rec.indexedProfile = KnowledgeSyncCoordinator.effectiveIndexedProfile(
+                            ingestPlan.profile, ingestPlan.embeddingService, ingestPlan.embeddingModel);
+                    rec.reindexRequired = false;
+                }
+                rec.updatedAt = sr.updatedAt;
+                registry.saveLocked(rec.scope);
+            }
+            wikiService.onDatasetDocumentsChanged(rec.id, false);
+            return result;
+        } finally {
+            dsLock.unlock();
         }
-        wikiService.onDatasetDocumentsChanged(rec.id, false);
-        return result;
     }
 
     public IngestionResult upsertInlineNote(String datasetId,
@@ -444,124 +456,123 @@ public final class KnowledgeBaseService implements Closeable {
         if (markdownContent == null || markdownContent.trim().isEmpty()) {
             throw new IllegalArgumentException("Note content is required");
         }
-        KnowledgeDatasetModels.DatasetRecord rec = registry.require(datasetId);
-        if (rec.scope == KnowledgeDatasetModels.DatasetScope.REMOTE) {
-            String token = remoteConnector.resolveToken(rec.id, rec.remote, storage.getCredentialsStore(), env);
-            Map<String, Object> payload = new LinkedHashMap<String, Object>();
-            payload.put("dataset", rec.remote.remoteDataset);
-            payload.put("documentId", trimToNull(documentId));
-            payload.put("title", firstNonBlank(title, "Note"));
-            payload.put("sourceName", firstNonBlank(title, "note") + ".md");
-            payload.put("content", markdownContent);
-            payload.put("replaceExisting", Boolean.TRUE);
-            return remoteConnector.ingest(rec.remote, token, payload);
-        }
-        if (rec.readOnly) {
-            throw new IllegalStateException("Dataset is read-only: " + rec.id);
-        }
-
-        String docId = !isBlank(documentId)
-                ? KnowledgeDatasetRegistry.sanitizeId(documentId)
-                : ("note-" + UUID.randomUUID().toString().substring(0, 8));
-        String resolvedTitle = firstNonBlank(title, docId);
-        String fileName = KnowledgeDatasetRegistry.sanitizeId(resolvedTitle) + ".md";
-
-        KnowledgeStorageContext.ScopeStores stores = storage.storesFor(rec.scope);
-        Path storedCopy = KnowledgeStorageContext.saveSourceCopy(
-                stores, rec.id, docId, fileName, markdownContent.getBytes(StandardCharsets.UTF_8));
-
-        Map<String, Object> meta = new LinkedHashMap<String, Object>();
-        meta.put("sourceKind", "note");
-        if (tags != null && !tags.isEmpty()) {
-            meta.put("tags", new ArrayList<String>(tags));
-        }
-        if (extraMeta != null && !extraMeta.isEmpty()) {
-            meta.putAll(extraMeta);
-        }
-
-        IngestionSource source = IngestionSource.builder().name(fileName).content(markdownContent).metadata(meta).build();
-        RagDocument ragDoc = RagDocument.builder().documentId(docId).title(resolvedTitle).sourceName(fileName)
-                .knowledgeLayer(trimToNull(knowledgeLayer)).version(trimToNull(version))
-                .entityKeys(entityKeys == null || entityKeys.isEmpty() ? null : new ArrayList<String>(entityKeys))
-                .entityLabel(entityKeys == null || entityKeys.isEmpty() ? null : entityKeys.get(0))
-                .metadata(meta).build();
-
-        IEmbeddingService emb = resolveEmbeddingService();
-        String embModel = resolveEmbeddingModel(rec.profile);
-        KnowledgeSyncCoordinator.IncrementalIngestPlan ingestPlan =
-                KnowledgeSyncCoordinator.resolveIncrementalIngestPlan(stores, rec, emb, embModel);
-        IngestionResult result = engine.ingestDocument(stores, rec.id, ragDoc, source,
-                ingestPlan.profile, ingestPlan.embeddingService, ingestPlan.embeddingModel, true);
-
-        synchronized (registry.lock()) {
-            KnowledgeDatasetModels.SourceRecord sr = new KnowledgeDatasetModels.SourceRecord();
-            sr.documentId = docId;
-            sr.title = resolvedTitle;
-            sr.sourceName = fileName;
-            sr.sourceKind = "note";
-            sr.storedSourceFile = storedCopy.toString();
-            sr.mimeType = "text/markdown";
-            sr.tags = tags == null ? null : new ArrayList<String>(tags);
-            sr.updatedAt = System.currentTimeMillis();
-            rec.sources.put(docId, sr);
-            if (!ingestPlan.preserveIndexedBaseline) {
-                rec.indexedProfile = KnowledgeSyncCoordinator.effectiveIndexedProfile(
-                        ingestPlan.profile, ingestPlan.embeddingService, ingestPlan.embeddingModel);
-                rec.reindexRequired = false;
+        KnowledgeDatasetModels.DatasetRecord existing = registry.require(datasetId);
+        ReentrantLock dsLock = storage.datasetLock(existing.scope, existing.id);
+        dsLock.lock();
+        try {
+            KnowledgeDatasetModels.DatasetRecord rec = registry.require(datasetId);
+            if (rec.scope == KnowledgeDatasetModels.DatasetScope.REMOTE) {
+                return ingestRemote(rec, documentId, firstNonBlank(title, "Note"),
+                        firstNonBlank(title, "note") + ".md", markdownContent);
             }
-            rec.updatedAt = sr.updatedAt;
-            registry.saveLocked();
+            if (rec.readOnly) throw new IllegalStateException("Dataset is read-only: " + rec.id);
+
+            String docId = !isBlank(documentId)
+                    ? KnowledgeDatasetRegistry.sanitizeId(documentId)
+                    : ("note-" + UUID.randomUUID().toString().substring(0, 8));
+            String resolvedTitle = firstNonBlank(title, docId);
+            String fileName = KnowledgeDatasetRegistry.sanitizeId(resolvedTitle) + ".md";
+            KnowledgeStorageContext.ScopeStores stores = storage.storesFor(rec.scope);
+            Path storedCopy = KnowledgeStorageContext.saveSourceCopy(
+                    stores, rec.id, docId, fileName, markdownContent.getBytes(StandardCharsets.UTF_8));
+
+            Map<String, Object> meta = new LinkedHashMap<String, Object>();
+            meta.put("sourceKind", "note");
+            if (tags != null && !tags.isEmpty()) meta.put("tags", new ArrayList<String>(tags));
+            if (extraMeta != null && !extraMeta.isEmpty()) meta.putAll(extraMeta);
+
+            IngestionSource source = IngestionSource.builder().name(fileName).content(markdownContent).metadata(meta).build();
+            RagDocument ragDoc = RagDocument.builder().documentId(docId).title(resolvedTitle).sourceName(fileName)
+                    .knowledgeLayer(trimToNull(knowledgeLayer)).version(trimToNull(version))
+                    .entityKeys(entityKeys == null || entityKeys.isEmpty() ? null : new ArrayList<String>(entityKeys))
+                    .entityLabel(entityKeys == null || entityKeys.isEmpty() ? null : entityKeys.get(0))
+                    .metadata(meta).build();
+
+            IEmbeddingService emb = resolveEmbeddingService();
+            String embModel = resolveEmbeddingModel(rec.profile);
+            KnowledgeSyncCoordinator.IncrementalIngestPlan ingestPlan =
+                    KnowledgeSyncCoordinator.resolveIncrementalIngestPlan(stores, rec, emb, embModel);
+            IngestionResult result = engine.ingestDocument(stores, rec.id, ragDoc, source,
+                    ingestPlan.profile, ingestPlan.embeddingService, ingestPlan.embeddingModel, true);
+
+            synchronized (registry.lock()) {
+                KnowledgeDatasetModels.SourceRecord sr = new KnowledgeDatasetModels.SourceRecord();
+                sr.documentId = docId; sr.title = resolvedTitle; sr.sourceName = fileName; sr.sourceKind = "note";
+                sr.storedSourceFile = storedCopy.toString(); sr.mimeType = "text/markdown";
+                sr.tags = tags == null ? null : new ArrayList<String>(tags);
+                sr.updatedAt = System.currentTimeMillis();
+                rec.sources.put(docId, sr);
+                if (!ingestPlan.preserveIndexedBaseline) {
+                    rec.indexedProfile = KnowledgeSyncCoordinator.effectiveIndexedProfile(
+                            ingestPlan.profile, ingestPlan.embeddingService, ingestPlan.embeddingModel);
+                    rec.reindexRequired = false;
+                }
+                rec.updatedAt = sr.updatedAt;
+                registry.saveLocked(rec.scope);
+            }
+            wikiService.onDatasetDocumentsChanged(rec.id, false);
+            return result;
+        } finally {
+            dsLock.unlock();
         }
-        wikiService.onDatasetDocumentsChanged(rec.id, false);
-        return result;
     }
 
     public boolean deleteDocument(String datasetId, String documentId) throws Exception {
-        KnowledgeDatasetModels.DatasetRecord rec = registry.require(datasetId);
+        return deleteDocumentInternal(datasetId, documentId, false);
+    }
+
+    boolean deleteDocumentInternal(String datasetId, String documentId, boolean bypassReadOnly) throws Exception {
         if (isBlank(documentId)) {
             return false;
         }
-        String docId = documentId.trim();
-        if (rec.scope == KnowledgeDatasetModels.DatasetScope.REMOTE) {
-            String token = remoteConnector.resolveToken(rec.id, rec.remote, storage.getCredentialsStore(), env);
-            return remoteConnector.deleteDocument(rec.remote, token, docId);
-        }
-        if (rec.readOnly) {
-            throw new IllegalStateException("Dataset is read-only: " + rec.id);
-        }
-        KnowledgeStorageContext.ScopeStores stores = storage.storesFor(rec.scope);
-        boolean vDel = stores.vectorStore.delete(VectorDeleteRequest.builder()
-                .dataset(rec.id)
-                .filter(Collections.<String, Object>singletonMap(RagMetadataKeys.DOCUMENT_ID, docId))
-                .build());
-        boolean lDel = stores.lexicalStore.deleteByDocument(rec.id, docId);
-        boolean cDel = stores.chunkStore.deleteByDocument(rec.id, docId);
-        boolean mDel = stores.mediaStore.deleteByDocument(rec.id, docId);
-        synchronized (registry.lock()) {
-            KnowledgeDatasetModels.SourceRecord sr = rec.sources.remove(docId);
-            if (sr != null && !isBlank(sr.storedSourceFile)) {
-                KnowledgeStorageContext.deleteSourceCopyQuietly(Paths.get(sr.storedSourceFile));
+        KnowledgeDatasetModels.DatasetRecord existing = registry.require(datasetId);
+        ReentrantLock dsLock = storage.datasetLock(existing.scope, existing.id);
+        dsLock.lock();
+        try {
+            KnowledgeDatasetModels.DatasetRecord rec = registry.require(datasetId);
+            String docId = documentId.trim();
+            if (rec.scope == KnowledgeDatasetModels.DatasetScope.REMOTE) {
+                String token = remoteConnector.resolveToken(
+                        rec.scope, storage.getRepoHash(), rec.id, rec.remote, storage.getCredentialsStore(), env);
+                return remoteConnector.deleteDocument(rec.remote, token, docId);
             }
-            if (rec.fileManifest != null) {
-                String matchedRel = null;
-                for (Map.Entry<String, KnowledgeDatasetModels.FileFingerprint> e : rec.fileManifest.entrySet()) {
-                    if (e.getValue() != null && docId.equals(e.getValue().documentId)) {
-                        matchedRel = e.getKey();
-                        break;
+            if (!bypassReadOnly && rec.readOnly) {
+                throw new IllegalStateException("Dataset is read-only: " + rec.id);
+            }
+            KnowledgeStorageContext.ScopeStores stores = storage.storesFor(rec.scope);
+            boolean vDel = stores.vectorStore.delete(VectorDeleteRequest.builder()
+                    .dataset(rec.id)
+                    .filter(Collections.<String, Object>singletonMap(RagMetadataKeys.DOCUMENT_ID, docId))
+                    .build());
+            boolean lDel = stores.lexicalStore.deleteByDocument(rec.id, docId);
+            boolean cDel = stores.chunkStore.deleteByDocument(rec.id, docId);
+            boolean mDel = stores.mediaStore.deleteByDocument(rec.id, docId);
+            synchronized (registry.lock()) {
+                KnowledgeDatasetModels.SourceRecord sr = rec.sources.remove(docId);
+                if (sr != null && !isBlank(sr.storedSourceFile)) {
+                    KnowledgeStorageContext.deleteSourceCopyQuietly(Paths.get(sr.storedSourceFile));
+                }
+                if (rec.fileManifest != null) {
+                    String matchedRel = null;
+                    for (Map.Entry<String, KnowledgeDatasetModels.FileFingerprint> e : rec.fileManifest.entrySet()) {
+                        if (e.getValue() != null && docId.equals(e.getValue().documentId)) {
+                            matchedRel = e.getKey();
+                            break;
+                        }
                     }
+                    if (matchedRel != null) rec.fileManifest.remove(matchedRel);
                 }
-                if (matchedRel != null) {
-                    rec.fileManifest.remove(matchedRel);
-                }
+                rec.updatedAt = System.currentTimeMillis();
+                registry.saveLocked(rec.scope);
             }
-            rec.updatedAt = System.currentTimeMillis();
-            registry.saveLocked();
+            boolean deletedAny = vDel || lDel || cDel || mDel;
+            if (deletedAny) {
+                wikiService.onDatasetDocumentsChanged(rec.id, false);
+            }
+            return deletedAny;
+        } finally {
+            dsLock.unlock();
         }
-        boolean deletedAny = vDel || lDel || cDel || mDel;
-        if (deletedAny) {
-            wikiService.onDatasetDocumentsChanged(rec.id, false);
-        }
-        return deletedAny;
     }
 
     public List<LocalFileDocumentChunkStore.DocumentSummary> listDocuments(String datasetId) throws IOException {
@@ -593,34 +604,40 @@ public final class KnowledgeBaseService implements Closeable {
 
     public Map<String, Object> syncLinkedFolder(String datasetId,
                                                 Consumer<KnowledgeDatasetModels.ProgressEvent> progressSink) throws Exception {
-        KnowledgeDatasetModels.DatasetRecord rec = registry.require(datasetId);
-        Map<String, Object> out = syncCoordinator.syncLinkedFolder(
-                rec,
-                folderScanner,
-                resolveEmbeddingService(),
-                resolveEmbeddingModel(rec.profile),
-                new KnowledgeSyncCoordinator.DocumentDeleter() {
-                    @Override
-                    public boolean delete(String dsId, String docId) throws Exception {
-                        return deleteDocument(dsId, docId);
-                    }
-                },
-                progressSink);
-        wikiService.onDatasetDocumentsChanged(rec.id, true);
-        return out;
+        KnowledgeDatasetModels.DatasetRecord existing = registry.require(datasetId);
+        ReentrantLock dsLock = storage.datasetLock(existing.scope, existing.id);
+        dsLock.lock();
+        try {
+            KnowledgeDatasetModels.DatasetRecord rec = registry.require(datasetId);
+            Map<String, Object> out = syncCoordinator.syncLinkedFolder(
+                    rec, folderScanner, resolveEmbeddingService(), resolveEmbeddingModel(rec.profile),
+                    new KnowledgeSyncCoordinator.DocumentDeleter() {
+                        @Override
+                        public boolean delete(String dsId, String docId) throws Exception {
+                            return deleteDocumentInternal(dsId, docId, true);
+                        }
+                    }, progressSink);
+            wikiService.onDatasetDocumentsChanged(rec.id, true);
+            return out;
+        } finally {
+            dsLock.unlock();
+        }
     }
 
     public Map<String, Object> reindexDatasetShadow(String datasetId,
                                                     Consumer<KnowledgeDatasetModels.ProgressEvent> progressSink,
                                                     AtomicBoolean cancelled) throws Exception {
-        KnowledgeDatasetModels.DatasetRecord rec = registry.require(datasetId);
-        return syncCoordinator.reindexDatasetShadow(
-                rec,
-                resolveEmbeddingService(),
-                resolveEmbeddingModel(rec.profile),
-                progressSink,
-                cancelled,
-                shadowFaultInjector);
+        KnowledgeDatasetModels.DatasetRecord existing = registry.require(datasetId);
+        ReentrantLock dsLock = storage.datasetLock(existing.scope, existing.id);
+        dsLock.lock();
+        try {
+            KnowledgeDatasetModels.DatasetRecord rec = registry.require(datasetId);
+            return syncCoordinator.reindexDatasetShadow(
+                    rec, resolveEmbeddingService(), resolveEmbeddingModel(rec.profile),
+                    progressSink, cancelled, shadowFaultInjector);
+        } finally {
+            dsLock.unlock();
+        }
     }
 
     public KnowledgeDatasetModels.SearchResponse search(KnowledgeDatasetModels.SearchRequest req) {
@@ -710,34 +727,35 @@ public final class KnowledgeBaseService implements Closeable {
         return cfg != null && cfg.isEmbeddingConfigured() ? cfg.getEmbedding().getModel() : null;
     }
 
+    private IngestionResult ingestRemote(KnowledgeDatasetModels.DatasetRecord rec, String docId,
+                                         String title, String sourceName, String content) throws IOException {
+        String token = remoteConnector.resolveToken(
+                rec.scope, storage.getRepoHash(), rec.id, rec.remote, storage.getCredentialsStore(), env);
+        Map<String, Object> payload = new LinkedHashMap<String, Object>();
+        payload.put("dataset", rec.remote.remoteDataset);
+        payload.put("documentId", trimToNull(docId));
+        payload.put("title", title);
+        payload.put("sourceName", sourceName);
+        payload.put("content", content);
+        payload.put("replaceExisting", Boolean.TRUE);
+        return remoteConnector.ingest(rec.remote, token, payload);
+    }
+
     private static byte[] decodeBase64Bytes(String raw) {
         String clean = raw.trim();
         int idx = clean.indexOf(";base64,");
-        if (clean.startsWith("data:") && idx > 0) {
-            clean = clean.substring(idx + ";base64,".length());
-        }
+        if (clean.startsWith("data:") && idx > 0) clean = clean.substring(idx + ";base64,".length());
         return Base64.getMimeDecoder().decode(clean);
-    }
-
-    private static String decodeBase64Utf8(String raw) {
-        return isBlank(raw) ? null : new String(decodeBase64Bytes(raw), StandardCharsets.UTF_8);
     }
 
     private static String firstNonBlank(String... vals) {
         if (vals == null) return null;
-        for (String v : vals) {
-            if (!isBlank(v)) return v.trim();
-        }
+        for (String v : vals) if (!isBlank(v)) return v.trim();
         return null;
     }
 
-    private static String trimToNull(String v) {
-        return isBlank(v) ? null : v.trim();
-    }
-
-    private static boolean isBlank(String v) {
-        return v == null || v.trim().isEmpty();
-    }
+    private static String trimToNull(String v) { return isBlank(v) ? null : v.trim(); }
+    private static boolean isBlank(String v) { return v == null || v.trim().isEmpty(); }
 
     public static final class CreateDatasetRequest {
         public String id;

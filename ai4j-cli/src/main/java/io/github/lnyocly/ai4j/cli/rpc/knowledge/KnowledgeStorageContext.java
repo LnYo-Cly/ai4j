@@ -12,6 +12,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Locale;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * Manages the isolated local disk storage layout under {@code ~/.ai4j/knowledge/}:
@@ -27,17 +29,30 @@ public final class KnowledgeStorageContext {
     private final Path knowledgeRoot;
     private final Path workspacePath;
     private final String repoHash;
+    private final SharedPersonalKnowledgeContext sharedPersonal;
     private final ScopeStores personalStores;
     private final ScopeStores workspaceStores;
     private final WorkspaceKnowledgeManifest workspaceManifest;
     private final WorkspaceKnowledgeManifest.LocalCredentialsStore credentialsStore;
     private final Path sessionMountsFile;
+    private final ConcurrentHashMap<String, ReentrantLock> workspaceDatasetLocks =
+            new ConcurrentHashMap<String, ReentrantLock>();
+    private final ConcurrentHashMap<String, ReentrantLock> workspaceWikiLocks =
+            new ConcurrentHashMap<String, ReentrantLock>();
+    private final ConcurrentHashMap<String, ReentrantLock> workspaceWikiCompileLocks =
+            new ConcurrentHashMap<String, ReentrantLock>();
 
     public KnowledgeStorageContext(Path workspacePath) {
-        this(resolveDefaultKnowledgeRoot(), workspacePath);
+        this(resolveDefaultKnowledgeRoot(), workspacePath, null);
     }
 
     public KnowledgeStorageContext(Path knowledgeRoot, Path workspacePath) {
+        this(knowledgeRoot, workspacePath, null);
+    }
+
+    public KnowledgeStorageContext(Path knowledgeRoot,
+                                   Path workspacePath,
+                                   SharedPersonalKnowledgeContext sharedPersonal) {
         if (knowledgeRoot == null) {
             throw new IllegalArgumentException("knowledgeRoot is required");
         }
@@ -47,12 +62,39 @@ public final class KnowledgeStorageContext {
         this.knowledgeRoot = knowledgeRoot.toAbsolutePath().normalize();
         this.workspacePath = workspacePath.toAbsolutePath().normalize();
         this.repoHash = computeWorkspaceHash(this.workspacePath);
-        this.personalStores = new ScopeStores(this.knowledgeRoot.resolve("personal"));
+        this.sharedPersonal = sharedPersonal != null
+                ? sharedPersonal
+                : new SharedPersonalKnowledgeContext(this.knowledgeRoot);
+        this.personalStores = this.sharedPersonal.getPersonalStores();
         this.workspaceStores = new ScopeStores(this.knowledgeRoot.resolve("workspaces").resolve(this.repoHash));
         this.workspaceManifest = new WorkspaceKnowledgeManifest(this.workspacePath);
-        this.credentialsStore = new WorkspaceKnowledgeManifest.LocalCredentialsStore(
-                this.knowledgeRoot.resolve("credentials.json"));
+        this.credentialsStore = this.sharedPersonal.getCredentialsStore();
         this.sessionMountsFile = this.workspaceStores.scopeDir.resolve("session-mounts.json");
+    }
+
+    public SharedPersonalKnowledgeContext getSharedPersonal() {
+        return sharedPersonal;
+    }
+
+    ReentrantLock datasetLock(KnowledgeDatasetModels.DatasetScope scope, String datasetId) {
+        if (scope == KnowledgeDatasetModels.DatasetScope.PERSONAL) {
+            return sharedPersonal.personalDatasetLock(datasetId);
+        }
+        return SharedPersonalKnowledgeContext.lockForKey(workspaceDatasetLocks, datasetId);
+    }
+
+    ReentrantLock wikiLock(KnowledgeDatasetModels.DatasetScope scope, String datasetId) {
+        if (scope == KnowledgeDatasetModels.DatasetScope.PERSONAL) {
+            return sharedPersonal.personalWikiLock(datasetId);
+        }
+        return SharedPersonalKnowledgeContext.lockForKey(workspaceWikiLocks, datasetId);
+    }
+
+    ReentrantLock wikiCompileLock(KnowledgeDatasetModels.DatasetScope scope, String datasetId) {
+        if (scope == KnowledgeDatasetModels.DatasetScope.PERSONAL) {
+            return sharedPersonal.personalWikiCompileLock(datasetId);
+        }
+        return SharedPersonalKnowledgeContext.lockForKey(workspaceWikiCompileLocks, datasetId);
     }
 
     public static Path resolveDefaultKnowledgeRoot() {

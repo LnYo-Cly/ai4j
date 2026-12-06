@@ -181,6 +181,7 @@ public class TuiBridgeService implements Closeable {
     private final TuiA2uiBridge a2uiBridge;
     private final io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeBaseService knowledgeBaseService;
     private final io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeSessionBinder knowledgeSessionBinder;
+    private volatile Consumer<Map<String, Object>> ragModelsBroadcastListener;
     private volatile String activeMcpToolMode = "gateway";
     private volatile CliMcpRuntimeManager liveMcpRuntimeManager;
     private final CliUiEventBus uiEventBus = new CliUiEventBus();
@@ -271,17 +272,8 @@ public class TuiBridgeService implements Closeable {
                             ApprovalMode approvalMode,
                             boolean noSession,
                             boolean verbose) {
-        this(workspacePath,
-                env,
-                properties,
-                providerOverride,
-                protocolOverride,
-                modelOverride,
-                apiKeyOverride,
-                baseUrlOverride,
-                approvalMode,
-                noSession,
-                verbose,
+        this(workspacePath, env, properties, providerOverride, protocolOverride, modelOverride,
+                apiKeyOverride, baseUrlOverride, approvalMode, noSession, verbose,
                 new AgentFactorySupplier() {
                     @Override
                     public CodingCliAgentFactory create(AcpToolApprovalDecorator.PermissionGateway gateway,
@@ -289,31 +281,28 @@ public class TuiBridgeService implements Closeable {
                                                         RpcAgentFactory.ToolLifecycleListener lifecycleListener,
                                                         AgentToolRegistry additionalToolRegistry,
                                                         ToolExecutor additionalToolExecutor) {
-                        return new RpcAgentFactory(
-                                gateway,
-                                reasoningEffortSupplier,
-                                lifecycleListener,
-                                additionalToolRegistry,
-                                additionalToolExecutor
-                        );
+                        return new RpcAgentFactory(gateway, reasoningEffortSupplier, lifecycleListener,
+                                additionalToolRegistry, additionalToolExecutor);
                     }
-                },
-                null);
+                }, null, null);
     }
 
-    TuiBridgeService(Path workspacePath,
-                     Map<String, String> env,
-                     Properties properties,
-                     String providerOverride,
-                     String protocolOverride,
-                     String modelOverride,
-                     String apiKeyOverride,
-                     String baseUrlOverride,
-                     ApprovalMode approvalMode,
-                     boolean noSession,
-                     boolean verbose,
-                     AgentFactorySupplier agentFactorySupplier,
+    TuiBridgeService(Path workspacePath, Map<String, String> env, Properties properties,
+                     String providerOverride, String protocolOverride, String modelOverride,
+                     String apiKeyOverride, String baseUrlOverride, ApprovalMode approvalMode,
+                     boolean noSession, boolean verbose, AgentFactorySupplier agentFactorySupplier,
                      PluginManagerService sharedPluginManager) {
+        this(workspacePath, env, properties, providerOverride, protocolOverride, modelOverride,
+                apiKeyOverride, baseUrlOverride, approvalMode, noSession, verbose,
+                agentFactorySupplier, sharedPluginManager, null);
+    }
+
+    TuiBridgeService(Path workspacePath, Map<String, String> env, Properties properties,
+                     String providerOverride, String protocolOverride, String modelOverride,
+                     String apiKeyOverride, String baseUrlOverride, ApprovalMode approvalMode,
+                     boolean noSession, boolean verbose, AgentFactorySupplier agentFactorySupplier,
+                     PluginManagerService sharedPluginManager,
+                     io.github.lnyocly.ai4j.cli.rpc.knowledge.SharedPersonalKnowledgeContext sharedPersonalKnowledge) {
         this.workspacePath = workspacePath == null
                 ? Paths.get(".").toAbsolutePath().normalize()
                 : workspacePath.toAbsolutePath().normalize();
@@ -445,8 +434,11 @@ public class TuiBridgeService implements Closeable {
         this.modelsDevRegistry = ModelsDevRegistry.sharedDefault();
         this.skillSlashInjector = new SkillSlashInjector(this.workspacePath);
         this.documentParserService = new DocumentParserService(this.workspacePath);
-        this.knowledgeBaseService = new io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeBaseService(this.workspacePath, this.documentParserService, this.env);
-        this.knowledgeBaseService.setProviderConfigManager(this.providerConfigManager); this.knowledgeBaseService.setRagModelsSettingsPersister(patch -> settingsStore.updateSection("ragModels", patch)); this.knowledgeBaseService.setLiveModelSupplier(this::resolveLiveModelClient, () -> { synchronized (stateLock) { return currentOptions == null ? null : trimToNull(currentOptions.getModel()); } });
+        io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeStorageContext kbStorage = sharedPersonalKnowledge != null
+                ? new io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeStorageContext(sharedPersonalKnowledge.getKnowledgeRoot(), this.workspacePath, sharedPersonalKnowledge)
+                : new io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeStorageContext(this.workspacePath);
+        this.knowledgeBaseService = new io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeBaseService(kbStorage, this.documentParserService, this.env);
+        this.knowledgeBaseService.setProviderConfigManager(this.providerConfigManager); this.knowledgeBaseService.setRagModelsSettingsPersister(patch -> { settingsStore.updateSection("ragModels", patch); Consumer<Map<String, Object>> cb = this.ragModelsBroadcastListener; if (cb != null) cb.accept(patch); }); this.knowledgeBaseService.setLiveModelSupplier(this::resolveLiveModelClient, () -> { synchronized (stateLock) { return currentOptions == null ? null : trimToNull(currentOptions.getModel()); } });
         this.knowledgeSessionBinder = new io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeSessionBinder(this.knowledgeBaseService);
         this.knowledgeSessionBinder.setEventEmitter(this::emitEvent);
         this.knowledgeSessionBinder.setDefaultKnowledgePolicySuppliers(
@@ -634,6 +626,8 @@ public class TuiBridgeService implements Closeable {
     }
 
     io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeBaseService getKnowledgeBaseService() { return knowledgeBaseService; }
+    void setRagModelsBroadcastListener(Consumer<Map<String, Object>> listener) { this.ragModelsBroadcastListener = listener; }
+    void reloadRagModelsConfig(Map<String, Object> section) { settingsStore.reloadFromDisk(); knowledgeBaseService.updateRagModelsConfig(section != null ? section : settingsStore.getRagModelsSection()); }
     io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeSessionBinder getKnowledgeSessionBinder() { return knowledgeSessionBinder; }
     void bindLocalDaemonEndpoint(java.util.function.Supplier<String> urlSupplier, String token) { this.knowledgeSessionBinder.bindLocalDaemonEndpoint(urlSupplier, token); }
 
@@ -2402,6 +2396,7 @@ public class TuiBridgeService implements Closeable {
             patch.remove("namespace");
             settingsStore.updateSection(targetNs, patch);
             applyRuntimeSettings();
+            if ("ragModels".equals(targetNs)) { Consumer<Map<String, Object>> cb = this.ragModelsBroadcastListener; if (cb != null) cb.accept(settingsStore.getRagModelsSection()); }
             if ("agent".equals(targetNs) || "shell".equals(targetNs)) {
                 synchronized (stateLock) {
                     if (!anySessionBusyLocked()) {
@@ -3841,10 +3836,6 @@ public class TuiBridgeService implements Closeable {
         if (skillInjection.hasInjections() && !isBlank(skillInjection.injectedXml)) {
             promptBuilder.append(skillInjection.injectedXml).append("\n\n");
         }
-        knowledgeSessionBinder.appendPreRetrievalContext(currentSessionIdForKnowledge(), expandedInput, promptBuilder,
-                (evName, payload) -> emitSlotEvent(slot, evName, payload));
-        promptBuilder.append(expandedInput);
-        final String effectivePrompt = promptBuilder.toString();
 
         ManagedCodingSession sessionForTurn;
         CodingSessionManager managerForTurn;
@@ -3903,6 +3894,10 @@ public class TuiBridgeService implements Closeable {
             emitSessionsUpdated();
             return;
         }
+        knowledgeSessionBinder.appendPreRetrievalContext(currentSessionIdForKnowledge(), expandedInput, promptBuilder,
+                (evName, payload) -> emitSlotEvent(slot, evName, payload));
+        promptBuilder.append(expandedInput);
+        final String effectivePrompt = promptBuilder.toString();
         executeTurn(slot, sessionForTurn, managerForTurn, optsForTurn, rawInput, effectivePrompt, attachments, preTurnTrajectorySeq, control, promptSubmittedAtMs);
     }
 

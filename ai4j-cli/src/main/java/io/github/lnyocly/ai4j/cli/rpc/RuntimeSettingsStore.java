@@ -133,6 +133,10 @@ final class RuntimeSettingsStore {
         values.put("plugins", plugins);
     }
 
+    void reloadFromDisk() {
+        loadFromDisk();
+    }
+
     private void loadFromDisk() {
         synchronized (lock) {
             if (!Files.isRegularFile(settingsFile)) {

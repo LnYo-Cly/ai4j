@@ -61,7 +61,8 @@ final class KnowledgeSyncCoordinator {
         if (!Files.isDirectory(root)) {
             return status;
         }
-        LinkedFolderScanner.ScanDiff diff = folderScanner.scanDiff(root, storage.getWorkspacePath(), rec.fileManifest);
+        Map<String, KnowledgeDatasetModels.FileFingerprint> manifestSnapshot = snapshotFileManifest(rec);
+        LinkedFolderScanner.ScanDiff diff = folderScanner.scanDiff(root, storage.getWorkspacePath(), manifestSnapshot);
         for (LinkedFolderScanner.ScannedFile f : diff.added) status.added.add(f.relativePath);
         for (LinkedFolderScanner.ScannedFile f : diff.modified) status.modified.add(f.relativePath);
         status.deleted.addAll(diff.deleted);
@@ -86,7 +87,8 @@ final class KnowledgeSyncCoordinator {
         Path root = Paths.get(rec.linkedFolderPath);
         emit(progressSink, KnowledgeDatasetModels.ProgressEvent.of(
                 rec.id, "sync", "scanning", 0, 1, rec.linkedFolderPath, "Scanning linked folder for changes"));
-        LinkedFolderScanner.ScanDiff diff = folderScanner.scanDiff(root, storage.getWorkspacePath(), rec.fileManifest);
+        Map<String, KnowledgeDatasetModels.FileFingerprint> manifestSnapshot = snapshotFileManifest(rec);
+        LinkedFolderScanner.ScanDiff diff = folderScanner.scanDiff(root, storage.getWorkspacePath(), manifestSnapshot);
 
         int totalWork = diff.added.size() + diff.modified.size() + diff.deleted.size();
         int done = 0;
@@ -97,7 +99,7 @@ final class KnowledgeSyncCoordinator {
         IncrementalIngestPlan ingestPlan = resolveIncrementalIngestPlan(stores, rec, emb, embModel);
 
         for (String delRel : diff.deleted) {
-            KnowledgeDatasetModels.FileFingerprint old = rec.fileManifest.get(delRel);
+            KnowledgeDatasetModels.FileFingerprint old = manifestSnapshot.get(delRel);
             if (old != null && !isBlank(old.documentId)) {
                 deleter.delete(rec.id, old.documentId);
                 deletedCount++;
@@ -164,7 +166,7 @@ final class KnowledgeSyncCoordinator {
                         ingestPlan.profile, ingestPlan.embeddingService, ingestPlan.embeddingModel);
                 rec.reindexRequired = false;
             }
-            registry.saveLocked();
+            registry.saveLocked(rec.scope);
         }
         emit(progressSink, KnowledgeDatasetModels.ProgressEvent.of(
                 rec.id, "sync", "completed", Math.max(1, totalWork), Math.max(1, totalWork), null,
@@ -200,7 +202,7 @@ final class KnowledgeSyncCoordinator {
             rec.indexedProfile = effectiveIndexedProfile(rec.profile, emb, embModel);
             rec.reindexRequired = false;
             rec.updatedAt = System.currentTimeMillis();
-            registry.saveLocked();
+            registry.saveLocked(rec.scope);
         }
         Map<String, Object> out = new LinkedHashMap<String, Object>();
         out.put("datasetId", rec.id);
@@ -214,10 +216,11 @@ final class KnowledgeSyncCoordinator {
     List<KnowledgeExecutionEngine.ReindexInput> collectReindexInputs(KnowledgeDatasetModels.DatasetRecord rec,
                                                                      KnowledgeStorageContext.ScopeStores stores)
             throws IOException {
+        Map<String, KnowledgeDatasetModels.SourceRecord> sourcesSnapshot = snapshotSources(rec);
         List<KnowledgeExecutionEngine.ReindexInput> inputs = new ArrayList<KnowledgeExecutionEngine.ReindexInput>();
         for (LocalFileDocumentChunkStore.DocumentSummary summary : stores.chunkStore.listDocuments(rec.id)) {
             String docId = summary.getDocumentId();
-            KnowledgeDatasetModels.SourceRecord sr = rec.sources.get(docId);
+            KnowledgeDatasetModels.SourceRecord sr = sourcesSnapshot.get(docId);
             if (sr != null && "linked_file".equals(sr.sourceKind)
                     && !isBlank(rec.linkedFolderPath) && !isBlank(sr.relativePath)) {
                 Path file = Paths.get(rec.linkedFolderPath).resolve(sr.relativePath).normalize();
@@ -378,6 +381,24 @@ final class KnowledgeSyncCoordinator {
         ScheduledExecutorService sched = this.autoSyncScheduler;
         if (sched != null) {
             sched.shutdownNow();
+        }
+    }
+
+    private Map<String, KnowledgeDatasetModels.FileFingerprint> snapshotFileManifest(
+            KnowledgeDatasetModels.DatasetRecord rec) {
+        synchronized (registry.lock()) {
+            return rec == null || rec.fileManifest == null
+                    ? new LinkedHashMap<String, KnowledgeDatasetModels.FileFingerprint>()
+                    : new LinkedHashMap<String, KnowledgeDatasetModels.FileFingerprint>(rec.fileManifest);
+        }
+    }
+
+    private Map<String, KnowledgeDatasetModels.SourceRecord> snapshotSources(
+            KnowledgeDatasetModels.DatasetRecord rec) {
+        synchronized (registry.lock()) {
+            return rec == null || rec.sources == null
+                    ? new LinkedHashMap<String, KnowledgeDatasetModels.SourceRecord>()
+                    : new LinkedHashMap<String, KnowledgeDatasetModels.SourceRecord>(rec.sources);
         }
     }
 

@@ -116,7 +116,7 @@ public final class KnowledgeExecutionEngine {
             return pipeline.ingest(request);
         }
 
-        return ingestLexicalOnly(stores.lexicalStore, stores.chunkStore, datasetId, document, source,
+        return ingestLexicalOnly(stores, datasetId, document, source,
                 effectiveProfile, chunker, replaceExisting);
     }
 
@@ -349,6 +349,7 @@ public final class KnowledgeExecutionEngine {
                 faultInjector.beforeSwap(datasetId);
             }
 
+            liveStores.mediaStore.replaceDatasetFrom(datasetId, shadowStores.mediaStore, datasetId);
             liveStores.chunkStore.replaceDatasetFrom(datasetId, shadowStores.chunkStore, datasetId);
             liveStores.lexicalStore.replaceDatasetFrom(datasetId, shadowStores.lexicalStore, datasetId);
             liveStores.vectorStore.replaceDatasetFrom(datasetId, shadowStores.vectorStore, datasetId);
@@ -367,8 +368,7 @@ public final class KnowledgeExecutionEngine {
         }
     }
 
-    private IngestionResult ingestLexicalOnly(LocalFileLexicalIndexStore lexicalStore,
-                                              LocalFileDocumentChunkStore chunkStore,
+    private IngestionResult ingestLexicalOnly(KnowledgeStorageContext.ScopeStores stores,
                                               String datasetId,
                                               RagDocument document,
                                               IngestionSource source,
@@ -401,10 +401,27 @@ public final class KnowledgeExecutionEngine {
         long t2 = System.nanoTime();
 
         if (replaceExisting) {
-            lexicalStore.deleteByDocument(datasetId, resolvedDoc.getDocumentId());
+            stores.vectorStore.delete(VectorDeleteRequest.builder()
+                    .dataset(datasetId)
+                    .filter(Collections.<String, Object>singletonMap(RagMetadataKeys.DOCUMENT_ID, resolvedDoc.getDocumentId()))
+                    .build());
+            stores.lexicalStore.deleteByDocument(datasetId, resolvedDoc.getDocumentId());
+            if (loaded != null && loaded.getAssets() != null && !loaded.getAssets().isEmpty()) {
+                stores.mediaStore.deleteByDocument(datasetId, resolvedDoc.getDocumentId());
+            }
         }
-        int upserted = lexicalStore.upsert(datasetId, searchableChunks);
-        chunkStore.saveDocument(datasetId, resolvedDoc, content, allChunks);
+        if (loaded != null && loaded.getAssets() != null && !loaded.getAssets().isEmpty()) {
+            for (io.github.lnyocly.ai4j.rag.ingestion.MediaAsset asset : loaded.getAssets()) {
+                if (asset != null) {
+                    stores.mediaStore.save(asset.toBuilder()
+                            .dataset(datasetId)
+                            .documentId(resolvedDoc.getDocumentId())
+                            .build());
+                }
+            }
+        }
+        int upserted = stores.lexicalStore.upsert(datasetId, searchableChunks);
+        stores.chunkStore.saveDocument(datasetId, resolvedDoc, content, allChunks);
         long t3 = System.nanoTime();
 
         return IngestionResult.builder()

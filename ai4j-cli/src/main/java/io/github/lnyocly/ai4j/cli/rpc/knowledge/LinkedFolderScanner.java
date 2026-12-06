@@ -70,12 +70,14 @@ public final class LinkedFolderScanner {
             throw new IllegalArgumentException("Linked folder does not exist: " + rootDir);
         }
         final Path normalizedRoot = rootDir.toAbsolutePath().normalize();
-        final List<IgnoreRule> rules = loadGitIgnoreRules(normalizedRoot, workspaceRoot);
+        final String wsRelPrefix = resolveWorkspaceRelativePrefix(normalizedRoot, workspaceRoot);
+        final List<IgnoreRule> rules = loadGitIgnoreRules(normalizedRoot, workspaceRoot, wsRelPrefix);
         final Map<String, KnowledgeDatasetModels.FileFingerprint> prev = previousManifest == null
                 ? Collections.<String, KnowledgeDatasetModels.FileFingerprint>emptyMap()
                 : previousManifest;
 
         final Map<String, ScannedFile> currentFiles = new LinkedHashMap<String, ScannedFile>();
+        final Map<Path, Integer> nestedRuleRestoreSizes = new LinkedHashMap<Path, Integer>();
         final int[] skipped = new int[]{0};
 
         Files.walkFileTree(normalizedRoot, new SimpleFileVisitor<Path>() {
@@ -95,14 +97,27 @@ public final class LinkedFolderScanner {
                     return FileVisitResult.SKIP_SUBTREE;
                 }
                 String relDir = normalizedRoot.relativize(dir).toString().replace('\\', '/');
-                if (isIgnoredByGitIgnore(relDir, true, rules)) {
+                if (isIgnoredByGitIgnore(relDir, true, rules, wsRelPrefix)) {
                     skipped[0]++;
                     return FileVisitResult.SKIP_SUBTREE;
                 }
-                // Load nested .gitignore if present
+                // Load nested .gitignore if present and restore rule stack when leaving dir
                 Path nestedIgnore = dir.resolve(".gitignore");
                 if (Files.isRegularFile(nestedIgnore)) {
-                    rules.addAll(parseGitIgnoreFile(nestedIgnore, relDir + "/"));
+                    nestedRuleRestoreSizes.put(dir, Integer.valueOf(rules.size()));
+                    rules.addAll(parseGitIgnoreFile(nestedIgnore, relDir + "/", false));
+                }
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public FileVisitResult postVisitDirectory(Path dir, IOException exc) {
+                Integer restoreSize = nestedRuleRestoreSizes.remove(dir);
+                if (restoreSize != null) {
+                    int target = restoreSize.intValue();
+                    while (rules.size() > target) {
+                        rules.remove(rules.size() - 1);
+                    }
                 }
                 return FileVisitResult.CONTINUE;
             }
@@ -118,7 +133,7 @@ public final class LinkedFolderScanner {
                     return FileVisitResult.CONTINUE;
                 }
                 String relPath = normalizedRoot.relativize(file).toString().replace('\\', '/');
-                if (isIgnoredByGitIgnore(relPath, false, rules)) {
+                if (isIgnoredByGitIgnore(relPath, false, rules, wsRelPrefix)) {
                     skipped[0]++;
                     return FileVisitResult.CONTINUE;
                 }
@@ -184,23 +199,35 @@ public final class LinkedFolderScanner {
         return new ScanDiff(added, modified, deleted, unchanged, skipped[0]);
     }
 
-    private static List<IgnoreRule> loadGitIgnoreRules(Path linkedRoot, Path workspaceRoot) {
+    private static String resolveWorkspaceRelativePrefix(Path linkedRoot, Path workspaceRoot) {
+        if (workspaceRoot == null || linkedRoot == null) {
+            return null;
+        }
+        Path absWs = workspaceRoot.toAbsolutePath().normalize();
+        if (!linkedRoot.startsWith(absWs) || absWs.equals(linkedRoot)) {
+            return null;
+        }
+        String rel = absWs.relativize(linkedRoot).toString().replace('\\', '/');
+        return rel.isEmpty() ? null : rel;
+    }
+
+    private static List<IgnoreRule> loadGitIgnoreRules(Path linkedRoot, Path workspaceRoot, String wsRelPrefix) {
         List<IgnoreRule> rules = new ArrayList<IgnoreRule>();
-        if (workspaceRoot != null) {
+        if (workspaceRoot != null && wsRelPrefix != null) {
             Path absWs = workspaceRoot.toAbsolutePath().normalize();
             Path wsIgnore = absWs.resolve(".gitignore");
-            if (Files.isRegularFile(wsIgnore) && !absWs.equals(linkedRoot)) {
-                rules.addAll(parseGitIgnoreFile(wsIgnore, ""));
+            if (Files.isRegularFile(wsIgnore)) {
+                rules.addAll(parseGitIgnoreFile(wsIgnore, "", true));
             }
         }
         Path rootIgnore = linkedRoot.resolve(".gitignore");
         if (Files.isRegularFile(rootIgnore)) {
-            rules.addAll(parseGitIgnoreFile(rootIgnore, ""));
+            rules.addAll(parseGitIgnoreFile(rootIgnore, "", false));
         }
         return rules;
     }
 
-    private static List<IgnoreRule> parseGitIgnoreFile(Path ignoreFile, String prefixDir) {
+    private static List<IgnoreRule> parseGitIgnoreFile(Path ignoreFile, String prefixDir, boolean matchWorkspaceRel) {
         List<IgnoreRule> rules = new ArrayList<IgnoreRule>();
         try {
             List<String> lines = Files.readAllLines(ignoreFile, StandardCharsets.UTF_8);
@@ -231,20 +258,28 @@ public final class LinkedFolderScanner {
                 if (line.isEmpty()) {
                     continue;
                 }
-                String effective = prefixDir + line;
-                boolean matchFullPath = anchored || line.contains("/") || !prefixDir.isEmpty();
-                Pattern regex = compileGlobPattern(effective, matchFullPath);
-                rules.add(new IgnoreRule(regex, negated, dirOnly, matchFullPath));
+                boolean anchoredToPrefix = anchored || line.contains("/");
+                Pattern regex = compileGlobPattern(prefixDir, line, anchoredToPrefix, false);
+                Pattern dirChildrenRegex = dirOnly
+                        ? compileGlobPattern(prefixDir, line, anchoredToPrefix, true)
+                        : null;
+                rules.add(new IgnoreRule(regex, dirChildrenRegex, negated, dirOnly, matchWorkspaceRel));
             }
         } catch (IOException ignored) {
         }
         return rules;
     }
 
-    private static Pattern compileGlobPattern(String glob, boolean fullPath) {
+    private static Pattern compileGlobPattern(String prefixDir,
+                                              String glob,
+                                              boolean anchoredToPrefix,
+                                              boolean childrenOnly) {
         StringBuilder sb = new StringBuilder();
         sb.append('^');
-        if (!fullPath) {
+        if (prefixDir != null && !prefixDir.isEmpty()) {
+            sb.append(Pattern.quote(prefixDir));
+        }
+        if (!anchoredToPrefix) {
             sb.append("(?:.*/)?");
         }
         int i = 0;
@@ -273,25 +308,29 @@ public final class LinkedFolderScanner {
                 i++;
             }
         }
-        sb.append("(?:$|/.*)");
+        sb.append(childrenOnly ? "/.*" : "(?:$|/.*)");
         return Pattern.compile(sb.toString());
     }
 
-    private static boolean isIgnoredByGitIgnore(String relativePath, boolean isDir, List<IgnoreRule> rules) {
+    private static boolean isIgnoredByGitIgnore(String relativePath,
+                                                boolean isDir,
+                                                List<IgnoreRule> rules,
+                                                String wsRelPrefix) {
         if (rules == null || rules.isEmpty()) {
             return false;
         }
         String normalized = relativePath.replace('\\', '/');
+        String wsNormalized = wsRelPrefix == null ? normalized : (wsRelPrefix + "/" + normalized);
         boolean ignored = false;
         for (IgnoreRule rule : rules) {
+            String candidate = rule.matchWorkspaceRel ? wsNormalized : normalized;
             if (rule.dirOnly && !isDir) {
-                // Still match files under an ignored directory
-                if (rule.pattern.matcher(normalized).matches()) {
+                if (rule.dirChildrenPattern != null && rule.dirChildrenPattern.matcher(candidate).matches()) {
                     ignored = !rule.negated;
                 }
                 continue;
             }
-            if (rule.pattern.matcher(normalized).matches()) {
+            if (rule.pattern.matcher(candidate).matches()) {
                 ignored = !rule.negated;
             }
         }
@@ -322,15 +361,21 @@ public final class LinkedFolderScanner {
 
     private static final class IgnoreRule {
         final Pattern pattern;
+        final Pattern dirChildrenPattern;
         final boolean negated;
         final boolean dirOnly;
-        final boolean fullPath;
+        final boolean matchWorkspaceRel;
 
-        IgnoreRule(Pattern pattern, boolean negated, boolean dirOnly, boolean fullPath) {
+        IgnoreRule(Pattern pattern,
+                   Pattern dirChildrenPattern,
+                   boolean negated,
+                   boolean dirOnly,
+                   boolean matchWorkspaceRel) {
             this.pattern = pattern;
+            this.dirChildrenPattern = dirChildrenPattern;
             this.negated = negated;
             this.dirOnly = dirOnly;
-            this.fullPath = fullPath;
+            this.matchWorkspaceRel = matchWorkspaceRel;
         }
     }
 
