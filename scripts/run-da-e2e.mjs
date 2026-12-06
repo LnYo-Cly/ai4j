@@ -10,15 +10,20 @@
  *      Starts the real executable `ai4j-harness-hub` Fat JAR (hosting real `ai4j-desktop/dist`)
  *      connected to a real PostgreSQL 15/17 database with non-superuser `NOBYPASSRLS` role
  *      enforcing `FORCE ROW LEVEL SECURITY` (via local `AI4J_TEST_PG_BIN` ephemeral cluster
- *      or external `AI4J_TEST_PG_URL` service container) and runs all Hub cases
+ *      or external `AI4J_TEST_PG_URL` service container) and runs all non-HA Hub cases
  *      (`03-hub-real-pg-e2e.yaml` & `04-hub-m2-dispatch-peer-e2e.yaml`).
- *   3. External Center override (`AI4J_DA_CENTER_URL` + `AI4J_DA_DB_URL`):
+ *   3. Dual-Replica Stateless Hub + PostgreSQL + Redis SSE (`--mode hub-ha`):
+ *      Starts TWO real `ai4j-harness-hub` Fat JAR replicas (`hub-a` + `hub-b`) sharing the same
+ *      real PostgreSQL `FORCE RLS` schema and Redis Pub/Sub (`AI4J_TEST_REDIS_HOST` or local
+ *      ephemeral RESP2 Pub/Sub broker), running `05-hub-m3-ha-redis-sse-e2e.yaml`.
+ *   4. External Center override (`AI4J_DA_CENTER_URL` + `AI4J_DA_DB_URL`):
  *      Targets an already-running Harness Center + SQLite/PostgreSQL database directly.
  *
  * Usage:
  *   node scripts/run-da-e2e.mjs
  *   node scripts/run-da-e2e.mjs --skip-build
  *   node scripts/run-da-e2e.mjs --mode hub
+ *   node scripts/run-da-e2e.mjs --mode hub-ha
  *   node scripts/run-da-e2e.mjs --mode hub --skip-build --hub-jar ai4j-harness-hub/target/ai4j-harness-hub-2.8.2-SNAPSHOT-exec.jar
  *   node scripts/run-da-e2e.mjs --failure-artifact-dir /tmp/da-failure-artifacts
  */
@@ -32,6 +37,7 @@ import { fileURLToPath } from "node:url"
 import {
   ensureHubFatJar,
   provisionPostgres,
+  provisionRedis,
   startRealHubProcess,
 } from "../e2e/da/server/hub-pg-harness.mjs"
 
@@ -41,6 +47,7 @@ const DESKTOP_DIR = path.join(REPO_ROOT, "ai4j-desktop")
 const DIST_INDEX = path.join(DESKTOP_DIR, "dist", "index.html")
 const CASES_DIR = path.join(REPO_ROOT, "e2e", "da", "cases")
 const HUB_CASE_PATTERN = /^\d+-hub-.*\.ya?ml$/i
+const HUB_HA_CASE_PATTERN = /^\d+-hub-.*-ha-.*\.ya?ml$/i
 const SERVER_SCRIPT = path.join(REPO_ROOT, "e2e", "da", "server", "center-e2e-server.mjs")
 
 function resolveDefaultSqliteCases() {
@@ -57,7 +64,17 @@ function resolveDefaultHubCases() {
   if (!fs.existsSync(CASES_DIR)) return [CASES_DIR]
   const files = fs
     .readdirSync(CASES_DIR)
-    .filter((name) => HUB_CASE_PATTERN.test(name))
+    .filter((name) => HUB_CASE_PATTERN.test(name) && !HUB_HA_CASE_PATTERN.test(name))
+    .sort()
+    .map((name) => path.join(CASES_DIR, name))
+  return files.length > 0 ? files : [CASES_DIR]
+}
+
+function resolveDefaultHubHaCases() {
+  if (!fs.existsSync(CASES_DIR)) return [CASES_DIR]
+  const files = fs
+    .readdirSync(CASES_DIR)
+    .filter((name) => HUB_HA_CASE_PATTERN.test(name))
     .sort()
     .map((name) => path.join(CASES_DIR, name))
   return files.length > 0 ? files : [CASES_DIR]
@@ -97,11 +114,17 @@ export function parseArgs(argv) {
       opts.repeat = Math.max(1, Number(argv[++i]) || 1)
     }
   }
-  if (opts.mode !== "sqlite" && opts.mode !== "hub") {
-    throw new Error(`Unsupported --mode '${opts.mode}'. Expected 'sqlite' or 'hub'.`)
+  if (opts.mode !== "sqlite" && opts.mode !== "hub" && opts.mode !== "hub-ha") {
+    throw new Error(`Unsupported --mode '${opts.mode}'. Expected 'sqlite', 'hub', or 'hub-ha'.`)
   }
   if (opts.casesPaths.length === 0) {
-    opts.casesPaths = opts.mode === "hub" ? resolveDefaultHubCases() : resolveDefaultSqliteCases()
+    if (opts.mode === "hub-ha") {
+      opts.casesPaths = resolveDefaultHubHaCases()
+    } else if (opts.mode === "hub") {
+      opts.casesPaths = resolveDefaultHubCases()
+    } else {
+      opts.casesPaths = resolveDefaultSqliteCases()
+    }
   }
   return opts
 }
@@ -173,6 +196,48 @@ function runSyncChecked(bin, args, options = {}) {
     encoding: "utf8",
     maxBuffer: 32 * 1024 * 1024,
     timeout: options.timeoutMs || undefined,
+  })
+}
+
+function runAsyncChecked(bin, args, options = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(bin, args, {
+      cwd: options.cwd || REPO_ROOT,
+      env: options.env || process.env,
+      stdio: ["ignore", "pipe", "pipe"],
+    })
+    let stdout = ""
+    let stderr = ""
+    let settled = false
+    let timer = null
+    if (options.timeoutMs) {
+      timer = setTimeout(() => {
+        if (!settled) {
+          stopChildProcess(child).catch(() => {})
+        }
+      }, options.timeoutMs)
+      timer.unref()
+    }
+    child.stdout.setEncoding("utf8")
+    child.stdout.on("data", (chunk) => {
+      stdout += chunk
+    })
+    child.stderr.setEncoding("utf8")
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk
+    })
+    child.on("error", (err) => {
+      if (settled) return
+      settled = true
+      if (timer) clearTimeout(timer)
+      reject(err)
+    })
+    child.on("close", (code) => {
+      if (settled) return
+      settled = true
+      if (timer) clearTimeout(timer)
+      resolve({ status: code, stdout, stderr })
+    })
   })
 }
 
@@ -410,12 +475,13 @@ function summarizeParsedReport(parsedReport, exitCode, wallMs) {
   }
 }
 
-function runDaSuitePass({
+async function runDaSuitePass({
   daBin,
   casesPaths,
   baseUrl,
   dbUrl = "",
   tenantId,
+  extraVars = [],
   filterArgs = [],
   recordDir,
   bundleDir,
@@ -428,14 +494,14 @@ function runDaSuitePass({
   const prefix = label ? `[da-e2e] [${label}]` : "[da-e2e]"
   const targetList = Array.isArray(casesPaths) ? casesPaths : [casesPaths]
   const displayTargets = targetList.map((p) => path.relative(REPO_ROOT, p)).join(", ")
-  const commonVars = ["--var", `base=${baseUrl}`, "--var", `tenant_id=${tenantId}`]
+  const commonVars = ["--var", `base=${baseUrl}`, "--var", `tenant_id=${tenantId}`, ...extraVars]
   if (dbUrl) {
     commonVars.push("--var", `db_url=${dbUrl}`)
   }
 
   if (runLint) {
     console.log(`${prefix} Running da lint on ${displayTargets}...`)
-    const lintRes = runSyncChecked(daBin, ["lint", ...targetList, ...filterArgs, ...commonVars], { env: daEnv })
+    const lintRes = await runAsyncChecked(daBin, ["lint", ...targetList, ...filterArgs, ...commonVars], { env: daEnv })
     if (lintRes.stdout) process.stdout.write(lintRes.stdout)
     if (lintRes.stderr) process.stderr.write(lintRes.stderr)
     if (lintRes.status !== 0) {
@@ -465,7 +531,7 @@ function runDaSuitePass({
 
   console.log(`${prefix} Running da cross-layer suite...`)
   const startedAt = Date.now()
-  const runRes = runSyncChecked(daBin, runArgs, { env: daEnv })
+  const runRes = await runAsyncChecked(daBin, runArgs, { env: daEnv })
   const wallMs = Date.now() - startedAt
   const exitCode = runRes.status ?? 1
 
@@ -485,7 +551,7 @@ function runDaSuitePass({
     fs.mkdirSync(failureArtifactDir, { recursive: true })
     const htmlPath = path.join(failureArtifactDir, "report.html")
     if (fs.existsSync(recordDir)) {
-      runSyncChecked(daBin, ["report", recordDir, "-o", htmlPath], { env: daEnv })
+      await runAsyncChecked(daBin, ["report", recordDir, "-o", htmlPath], { env: daEnv })
       copyDirRecursive(recordDir, path.join(failureArtifactDir, "evidence"))
     }
     if (fs.existsSync(bundleDir)) {
@@ -606,7 +672,7 @@ async function runRealHubMode({ opts, daBin, daVersion, tmpRoot }) {
         AI4J_DA_PG_UNBOUND_URL: pgHandle.unboundAppPgUrl,
       }
 
-      const pass = runDaSuitePass({
+      const pass = await runDaSuitePass({
         daBin,
         casesPaths: opts.casesPaths,
         baseUrl: hubHandle.url,
@@ -662,6 +728,152 @@ async function runRealHubMode({ opts, daBin, daVersion, tmpRoot }) {
   return exitCode
 }
 
+async function runRealHubHaMode({ opts, daBin, daVersion, tmpRoot }) {
+  ensureDesktopDist(opts.skipBuild)
+  const hubJar = ensureHubFatJar({
+    repoRoot: REPO_ROOT,
+    explicitJar: opts.hubJar,
+    skipBuild: opts.skipHubBuild,
+  })
+
+  const tenantId = process.env.AI4J_DA_TENANT_ID || "tenant-hub-ha-e2e"
+  const staticToken =
+    process.env.AI4J_HUB_LOCAL_TOKEN || `hub-ha-tok-${crypto.randomBytes(12).toString("hex")}`
+  const distDir = path.join(DESKTOP_DIR, "dist")
+
+  const iterationSummaries = []
+  let totalWallMs = 0
+  let exitCode = 0
+
+  for (let iter = 1; iter <= opts.repeat; iter++) {
+    const iterLabel = opts.repeat > 1 ? `hub-ha iter ${iter}/${opts.repeat}` : "hub-ha"
+    const iterRoot = path.join(tmpRoot, `hub-ha-iter-${iter}`)
+    const iterRecordDir = path.join(iterRoot, "evidence")
+    const iterBundleDir = path.join(iterRoot, "bundles")
+    const iterFailureDir = opts.failureArtifactDir
+      ? opts.repeat > 1
+        ? path.join(opts.failureArtifactDir, `iter-${iter}`)
+        : opts.failureArtifactDir
+      : ""
+    fs.mkdirSync(iterRoot, { recursive: true })
+
+    let pgHandle = null
+    let redisHandle = null
+    let hubA = null
+    let hubB = null
+    try {
+      pgHandle = await provisionPostgres({ tmpRoot: iterRoot, tenantId })
+      redisHandle = await provisionRedis({
+        keyPrefix: `ai4j:harness:ha-e2e:${crypto.randomBytes(4).toString("hex")}:sse:`,
+      })
+      const baselineNumpat = await redisHandle.getPatternSubscriberCount()
+
+      hubA = await startRealHubProcess({
+        replicaName: "hub-a",
+        jarPath: hubJar,
+        dataDir: path.join(iterRoot, "hub-a-data"),
+        distDir,
+        tenantId,
+        jdbcUrl: pgHandle.jdbcUrl,
+        dbUser: pgHandle.appRole,
+        dbPassword: pgHandle.appPassword,
+        staticToken,
+        redis: redisHandle,
+        expectSseFanoutMode: "REDIS_PUBSUB",
+        stopChildProcess,
+      })
+
+      hubB = await startRealHubProcess({
+        replicaName: "hub-b",
+        jarPath: hubJar,
+        dataDir: path.join(iterRoot, "hub-b-data"),
+        distDir,
+        tenantId,
+        jdbcUrl: pgHandle.jdbcUrl,
+        dbUser: pgHandle.appRole,
+        dbPassword: pgHandle.appPassword,
+        staticToken,
+        redis: redisHandle,
+        expectSseFanoutMode: "REDIS_PUBSUB",
+        stopChildProcess,
+      })
+
+      const activeNumpat = await redisHandle.waitForPatternSubscribers(baselineNumpat + 2, 15000)
+      console.log(
+        `[da-e2e] [${iterLabel}] Dual-replica Hub ready: hub-a=${hubA.url}, hub-b=${hubB.url} (pg=${pgHandle.mode}, schema=${pgHandle.schema}, redis=${redisHandle.mode}, numpat=${activeNumpat})`,
+      )
+
+      const daEnv = {
+        ...process.env,
+        AI4J_HUB_LOCAL_TOKEN: staticToken,
+        AI4J_DA_PG_DB_URL: pgHandle.roPgUrl,
+        AI4J_DA_PG_UNBOUND_URL: pgHandle.unboundAppPgUrl,
+      }
+
+      const pass = await runDaSuitePass({
+        daBin,
+        casesPaths: opts.casesPaths,
+        baseUrl: hubA.url,
+        extraVars: ["--var", `replica_base=${hubB.url}`],
+        tenantId,
+        recordDir: iterRecordDir,
+        bundleDir: iterBundleDir,
+        daEnv,
+        runLint: iter === 1,
+        forwardRepeat: 1,
+        failureArtifactDir: iterFailureDir,
+        label: iterLabel,
+      })
+
+      totalWallMs += pass.wallMs
+      exitCode = pass.exitCode
+      if (exitCode !== 0 && iterFailureDir) {
+        fs.mkdirSync(iterFailureDir, { recursive: true })
+        if (hubA) fs.writeFileSync(path.join(iterFailureDir, "hub-a-tail.log"), hubA.getLogTail(), "utf8")
+        if (hubB) fs.writeFileSync(path.join(iterFailureDir, "hub-b-tail.log"), hubB.getLogTail(), "utf8")
+      }
+
+      iterationSummaries.push({
+        iteration: iter,
+        ...(pass.summary || {
+          exitCode: pass.exitCode,
+          wallMs: pass.wallMs,
+          casesTotal: 0,
+          casesPassed: 0,
+          totalSteps: 0,
+          cases: [],
+        }),
+      })
+      if (exitCode !== 0) {
+        break
+      }
+    } finally {
+      if (hubB) {
+        try { await hubB.stop() } catch { /* best-effort */ }
+      }
+      if (hubA) {
+        try { await hubA.stop() } catch { /* best-effort */ }
+      }
+      if (redisHandle) {
+        try { await redisHandle.cleanup() } catch { /* best-effort */ }
+      }
+      if (pgHandle) {
+        try { await pgHandle.cleanup() } catch { /* best-effort */ }
+      }
+    }
+  }
+
+  printSummary({
+    mode: "hub-ha",
+    daVersion,
+    repeat: opts.repeat,
+    exitCode,
+    totalWallMs,
+    iterationSummaries,
+  })
+  return exitCode
+}
+
 async function main() {
   const opts = parseArgs(process.argv.slice(2))
   const daBin = resolveDaBinary()
@@ -684,7 +896,9 @@ async function main() {
   let exitCode = 1
 
   try {
-    if (opts.mode === "hub") {
+    if (opts.mode === "hub-ha") {
+      exitCode = await runRealHubHaMode({ opts, daBin, daVersion, tmpRoot })
+    } else if (opts.mode === "hub") {
       exitCode = await runRealHubMode({ opts, daBin, daVersion, tmpRoot })
     } else {
       // Ephemeral credentials injected ONLY through process env for `${env:...}` redaction
@@ -714,7 +928,7 @@ async function main() {
         }
         await waitForHttpReady(`${externalBaseUrl}/api/auth/methods`, 15000)
 
-        const pass = runDaSuitePass({
+        const pass = await runDaSuitePass({
           daBin,
           casesPaths: opts.casesPaths,
           baseUrl: externalBaseUrl,
@@ -764,7 +978,7 @@ async function main() {
             const prefix = iterLabel ? `[da-e2e] [${iterLabel}]` : "[da-e2e]"
             console.log(`${prefix} Local Center E2E server ready at ${serverHandle.url} (db=${serverHandle.dbUrl})`)
 
-            const pass = runDaSuitePass({
+            const pass = await runDaSuitePass({
               daBin,
               casesPaths: opts.casesPaths,
               baseUrl: serverHandle.url,

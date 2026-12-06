@@ -9,6 +9,7 @@ on:
     branches: [dev, main]
     paths:
       - 'ai4j-harness-hub/**'
+      - 'ai4j-plugin-redis/**'
       - 'deploy/harness-hub/**'
       - 'e2e/da/**'
       - 'scripts/run-da-e2e.mjs'
@@ -17,6 +18,7 @@ on:
     branches: [dev, main]
     paths:
       - 'ai4j-harness-hub/**'
+      - 'ai4j-plugin-redis/**'
       - 'deploy/harness-hub/**'
       - 'e2e/da/**'
       - 'scripts/run-da-e2e.mjs'
@@ -160,5 +162,151 @@ jobs:
         with:
           name: harness-hub-pg-da-e2e-failures
           path: ${{ runner.temp }}/hub-pg-da-e2e-failures
+          retention-days: 7
+          if-no-files-found: ignore
+
+  hub-ha-redis-sse-e2e:
+    name: hub-ha-redis-sse-e2e (JDK 21 -Psb3 + PG 17 + Redis 7 + da HA)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      DA_VERSION: v0.2.8
+      AI4J_TEST_PG_PASSWORD: ai4j_ci_pg_ephemeral_pass
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: ai4j_harness_e2e
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ai4j_ci_pg_ephemeral_pass
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres -d ai4j_harness_e2e"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+
+      - name: Cache Bun dependencies
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-desktop-${{ runner.os }}-${{ hashFiles('ai4j-desktop/package.json', 'ai4j-desktop/bun.lock*') }}
+          restore-keys: |
+            bun-desktop-${{ runner.os }}-
+
+      - name: Ensure psql client and headless Chrome/Chromium are available
+        shell: bash
+        run: |
+          if ! command -v psql >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y postgresql-client
+          fi
+          CHROME_BIN="$(command -v google-chrome || command -v google-chrome-stable || command -v chromium || command -v chromium-browser || true)"
+          if [[ -z "$CHROME_BIN" ]]; then
+            sudo apt-get update
+            sudo apt-get install -y chromium-browser || sudo apt-get install -y chromium
+            CHROME_BIN="$(command -v chromium-browser || command -v chromium)"
+          fi
+          echo "Using psql: $(psql --version)"
+          echo "Using headless browser: $CHROME_BIN"
+          echo "DA_CHROME=$CHROME_BIN" >> "$GITHUB_ENV"
+
+      - name: Cache verified da CLI binary
+        uses: actions/cache@v4
+        with:
+          path: ~/.local/bin/da
+          key: da-cli-${{ runner.os }}-${{ env.DA_VERSION }}-x86_64-unknown-linux-musl
+
+      - name: Install & verify da CLI binary
+        shell: bash
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          if [[ ! -x "$HOME/.local/bin/da" ]]; then
+            ASSET="da-${DA_VERSION}-x86_64-unknown-linux-musl.tar.gz"
+            BASE_URL="https://github.com/LnYo-Cly/do-anything/releases/download/${DA_VERSION}"
+            TMP_DL="$(mktemp -d)"
+            trap 'rm -rf "$TMP_DL"' EXIT
+            curl -fsSL "${BASE_URL}/${ASSET}" -o "${TMP_DL}/${ASSET}"
+            curl -fsSL "${BASE_URL}/SHA256SUMS" -o "${TMP_DL}/SHA256SUMS"
+            (cd "$TMP_DL" && sha256sum -c --ignore-missing SHA256SUMS)
+            tar -xzf "${TMP_DL}/${ASSET}" -C "$TMP_DL"
+            DA_FOUND="$(find "$TMP_DL" -type f -name da | head -n 1)"
+            if [[ -z "$DA_FOUND" ]]; then
+              echo "Failed to locate da binary in ${ASSET}" >&2
+              exit 1
+            fi
+            install -m 0755 "$DA_FOUND" "$HOME/.local/bin/da"
+          fi
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/da" --version
+          "$HOME/.local/bin/da" update --check || true
+
+      - name: Build ai4j-desktop production bundle
+        working-directory: ai4j-desktop
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+
+      - name: Package ai4j-harness-hub executable Fat JAR (-Psb3 / JDK 21)
+        run: |
+          mvn -B -ntp -T 1C -pl ai4j-harness-hub -am \
+            -DskipTests -Droot.publish.skip=false \
+            -Dspotbugs.skip=true -Danimal.sniffer.skip=true -Djacoco.skip=true -Djapicmp.skip=true \
+            install
+          mvn -B -ntp -pl ai4j-harness-hub -Psb3 \
+            -DskipTests -Dspotbugs.skip=true -Djacoco.skip=true \
+            package
+
+      - name: Run 4-layer dual-replica Hub + PG 17 FORCE RLS + Redis 7 cross-replica SSE da E2E (05 M3 HA)
+        shell: bash
+        env:
+          AI4J_TEST_PG_URL: jdbc:postgresql://127.0.0.1:5432/ai4j_harness_e2e
+          AI4J_TEST_PG_USER: postgres
+          AI4J_TEST_REDIS_HOST: 127.0.0.1
+          AI4J_TEST_REDIS_PORT: 6379
+        run: |
+          HUB_JAR="$(ls -1 ai4j-harness-hub/target/ai4j-harness-hub-*-exec.jar | head -n 1)"
+          node scripts/run-da-e2e.mjs \
+            --mode hub-ha \
+            --skip-build \
+            --skip-hub-build \
+            --hub-jar "$HUB_JAR" \
+            --failure-artifact-dir "${{ runner.temp }}/hub-ha-redis-sse-e2e-failures"
+
+      - name: Upload da failure bundles, Hub replica logs & HTML report on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: harness-hub-ha-redis-sse-e2e-failures
+          path: ${{ runner.temp }}/hub-ha-redis-sse-e2e-failures
           retention-days: 7
           if-no-files-found: ignore

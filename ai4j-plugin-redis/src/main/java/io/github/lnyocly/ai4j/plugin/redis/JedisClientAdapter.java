@@ -256,13 +256,111 @@ public class JedisClientAdapter implements RedisClientAdapter {
         }
     }
 
-    private static final class ActivePubSub {
+    static final class ActivePubSub {
         final JedisPubSub pubSub;
         final AtomicBoolean subscribed = new AtomicBoolean(false);
         final AtomicBoolean punsubscribeSent = new AtomicBoolean(false);
 
         ActivePubSub(JedisPubSub pubSub) {
             this.pubSub = pubSub;
+        }
+    }
+
+    static String toPubSubString(Object value) {
+        if (value == null) {
+            return null;
+        }
+        return value instanceof String ? (String) value : String.valueOf(value);
+    }
+
+    static JedisPubSub createPatternPubSub(final AtomicBoolean closed,
+                                           final AtomicReference<ActivePubSub> attemptRef,
+                                           final long[] backoffMs,
+                                           final BiConsumer<String, String> handler) {
+        return new PatternPubSub(closed, attemptRef, backoffMs, handler);
+    }
+
+    /**
+     * Named {@link JedisPubSub} subclass carrying both Jedis 4.x {@code (String, ...)} overrides
+     * and Jedis 5.x+ {@code JedisPubSubBase<T>} erased {@code (Object, ...)} binary-compat bridges.
+     */
+    static final class PatternPubSub extends JedisPubSub {
+
+        private final AtomicBoolean closed;
+        private final AtomicReference<ActivePubSub> attemptRef;
+        private final long[] backoffMs;
+        private final BiConsumer<String, String> handler;
+
+        PatternPubSub(AtomicBoolean closed,
+                      AtomicReference<ActivePubSub> attemptRef,
+                      long[] backoffMs,
+                      BiConsumer<String, String> handler) {
+            this.closed = closed;
+            this.attemptRef = attemptRef;
+            this.backoffMs = backoffMs;
+            this.handler = handler;
+        }
+
+        @Override
+        public void onPSubscribe(String subscribedPattern, int subscribedChannels) {
+            backoffMs[0] = INITIAL_RECONNECT_BACKOFF_MS;
+            ActivePubSub current = attemptRef.get();
+            if (current != null) {
+                current.subscribed.set(true);
+            }
+            if (closed.get()) {
+                if (current == null || current.punsubscribeSent.compareAndSet(false, true)) {
+                    try {
+                        punsubscribe();
+                    } catch (RuntimeException ignored) {
+                        // Best-effort graceful punsubscribe if close() raced before PSUBSCRIBE ack.
+                    }
+                }
+                return;
+            }
+            log.debug("Redis psubscribe active on pattern '{}'", subscribedPattern);
+        }
+
+        @Override
+        public void onPUnsubscribe(String unsubscribedPattern, int subscribedChannels) {
+            ActivePubSub current = attemptRef.get();
+            if (current != null && subscribedChannels <= 0) {
+                current.subscribed.set(false);
+            }
+        }
+
+        @Override
+        public void onPMessage(String matchedPattern, String channel, String message) {
+            if (closed.get()) {
+                return;
+            }
+            try {
+                handler.accept(channel, message);
+            } catch (RuntimeException ex) {
+                log.warn("Redis Pub/Sub handler error on channel '{}': {}", channel, ex.getMessage());
+            }
+        }
+
+        // Jedis 5.x refactored JedisPubSub to extend generic JedisPubSubBase<String>,
+        // dispatching erased (Object, ...) callbacks at runtime. Because ai4j-plugin-redis
+        // compiles on Java 8 against Jedis 4.4.8 (non-generic JedisPubSub), explicit
+        // Object-erased bridge overloads preserve binary compatibility on Boot 3/4 (Jedis 5+).
+        @SuppressWarnings("unused")
+        public void onPSubscribe(Object subscribedPattern, int subscribedChannels) {
+            onPSubscribe(toPubSubString(subscribedPattern), subscribedChannels);
+        }
+
+        @SuppressWarnings("unused")
+        public void onPUnsubscribe(Object unsubscribedPattern, int subscribedChannels) {
+            onPUnsubscribe(toPubSubString(unsubscribedPattern), subscribedChannels);
+        }
+
+        @SuppressWarnings("unused")
+        public void onPMessage(Object matchedPattern, Object channel, Object message) {
+            onPMessage(
+                    toPubSubString(matchedPattern),
+                    toPubSubString(channel),
+                    toPubSubString(message));
         }
     }
 
@@ -304,47 +402,7 @@ public class JedisClientAdapter implements RedisClientAdapter {
                         break;
                     }
                     final AtomicReference<ActivePubSub> attemptRef = new AtomicReference<ActivePubSub>();
-                    JedisPubSub pubSub = new JedisPubSub() {
-                        @Override
-                        public void onPSubscribe(String subscribedPattern, int subscribedChannels) {
-                            backoffMs[0] = INITIAL_RECONNECT_BACKOFF_MS;
-                            ActivePubSub current = attemptRef.get();
-                            if (current != null) {
-                                current.subscribed.set(true);
-                            }
-                            if (closed.get()) {
-                                if (current == null || current.punsubscribeSent.compareAndSet(false, true)) {
-                                    try {
-                                        punsubscribe();
-                                    } catch (RuntimeException ignored) {
-                                        // Best-effort graceful punsubscribe if close() raced before PSUBSCRIBE ack.
-                                    }
-                                }
-                                return;
-                            }
-                            log.debug("Redis psubscribe active on pattern '{}'", subscribedPattern);
-                        }
-
-                        @Override
-                        public void onPUnsubscribe(String unsubscribedPattern, int subscribedChannels) {
-                            ActivePubSub current = attemptRef.get();
-                            if (current != null && subscribedChannels <= 0) {
-                                current.subscribed.set(false);
-                            }
-                        }
-
-                        @Override
-                        public void onPMessage(String matchedPattern, String channel, String message) {
-                            if (closed.get()) {
-                                return;
-                            }
-                            try {
-                                handler.accept(channel, message);
-                            } catch (RuntimeException ex) {
-                                log.warn("Redis Pub/Sub handler error on channel '{}': {}", channel, ex.getMessage());
-                            }
-                        }
-                    };
+                    JedisPubSub pubSub = createPatternPubSub(closed, attemptRef, backoffMs, handler);
                     ActivePubSub attempt = new ActivePubSub(pubSub);
                     attemptRef.set(attempt);
                     synchronized (jedisLifecycleLock) {
