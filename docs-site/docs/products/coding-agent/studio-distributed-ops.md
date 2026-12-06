@@ -9,7 +9,7 @@ tags: [concept, desktop, tui, harness, fleet, distributed]
 在接入中心化 PostgreSQL Harness Center 后，运维人员与人类 Owner 可以通过 **AI4J Studio Desktop GUI**（原生 Tauri 应用或 Web-hosted 静态托管）或 **OpenTUI（`ai4j-tui`）** 直接连接远端中心，完成统一登录、游标分页浏览账本、实时 SSE 观测、治理审批、执行纠偏（Steer）、边缘节点管理与 EasyTier 组网控制。
 
 :::note 当前 UI 覆盖范围说明
-同中心 `PeerInbox` 与跨租户 A2A 桥接目前由后端 REST / SSE / SDK 提供，AI4J Studio Desktop 与 OpenTUI 尚未提供独立的 PeerInbox 图形面板；相关接口请参考 [同中心 PeerInbox 与跨租户 A2A 安全桥接指南](/docs/agent/harness-peer-inbox-and-a2a-bridge)。
+AI4J Studio Desktop 已内置 **`Dispatch`（身份包、能力标签派发、独立审阅与断线恢复）** 与 **`PeerInbox`（同中心协同收件箱）** 图形面板；跨租户 A2A 桥接与 OpenTUI 端 PeerInbox 仍以 REST / SSE / SDK 接口为主，详见 [`ai4j-harness-hub` 独立控制面部署、M2 调度协同与四场景演进指南](/docs/agent/harness-hub-deployment) 与 [同中心 PeerInbox 与跨租户 A2A 安全桥接指南](/docs/agent/harness-peer-inbox-and-a2a-bridge)。
 :::
 
 ---

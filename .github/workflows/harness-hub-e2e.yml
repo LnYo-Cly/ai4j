@@ -31,11 +31,11 @@ concurrency:
 
 jobs:
   hub-pg-da-e2e:
-    name: hub-pg-da-e2e (JDK 21 -Psb3 + PG 17 FORCE RLS + da)
+    name: hub-pg-da-e2e (JDK 21 -Psb3 + PG 17 FORCE RLS + da M1/M2)
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
-      DA_VERSION: v0.2.5
+      DA_VERSION: v0.2.8
       AI4J_TEST_PG_PASSWORD: ai4j_ci_pg_ephemeral_pass
     services:
       postgres:
@@ -142,7 +142,7 @@ jobs:
             -DskipTests -Dspotbugs.skip=true -Djacoco.skip=true \
             package
 
-      - name: Run 4-layer real ai4j-harness-hub + PostgreSQL 17 FORCE RLS da E2E
+      - name: Run 4-layer real ai4j-harness-hub + PostgreSQL 17 FORCE RLS da E2E (03 M1 + 04 M2)
         shell: bash
         env:
           AI4J_TEST_PG_URL: jdbc:postgresql://127.0.0.1:5432/ai4j_harness_e2e

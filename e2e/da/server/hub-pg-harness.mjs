@@ -282,8 +282,8 @@ export async function provisionPostgres({ tmpRoot, tenantId }) {
   console.log(`[da-e2e] [hub] Initializing ephemeral PostgreSQL cluster on 127.0.0.1:${pgPort}...`)
   runChecked(
     initdbBin,
-    ["-D", pgDataDir, "-U", "postgres", "-A", "trust", "--encoding=UTF8", "--no-locale"],
-    { label: "initdb", timeoutMs: 45000 },
+    ["-D", pgDataDir, "-U", "postgres", "-A", "trust", "--encoding=UTF8", "--no-locale", "--no-sync"],
+    { label: "initdb", timeoutMs: 90000 },
   )
 
   const confAppend = [
