@@ -93,27 +93,27 @@ export function NextGenInboxStage({
           </label>
         </div>
 
-        {/* Partial-Source Offline / Auth-Expired Banner (anti-fake Inbox Zero) */}
+        {/* Partial-Source Offline / Auth-Expired Banner (slim non-card strip) */}
         {healthAlerts.map((alert) => (
           <div
             key={alert.sourceId}
             data-testid="nextgen-source-health-banner"
-            className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-[12.5px]"
+            className="flex flex-wrap items-center justify-between gap-3 border-l-2 border-amber-500 bg-amber-500/8 px-3.5 py-2.5 text-[12.5px]"
           >
-            <div className="flex min-w-0 items-start gap-2.5">
+            <div className="flex min-w-0 items-start gap-2">
               <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-500" />
               <div className="min-w-0">
-                <div className="font-medium text-[var(--ai4j-text-primary)]">
+                <span className="font-medium text-[var(--ai4j-text-primary)]">
                   {t("nextGenPreview.inbox.partialWarningTitle")}（{alert.hubLabel}）
-                </div>
-                <div className="mt-0.5 text-[12px] text-[var(--ai4j-text-muted)]">
+                </span>
+                <span className="ml-2 text-[12px] text-[var(--ai4j-text-muted)]">
                   {alert.affectedProjects.join("、")} · {alert.message}
-                </div>
+                </span>
               </div>
             </div>
             <Button
               size="sm"
-              variant="outline"
+              variant="ghost"
               data-testid="nextgen-reconnect-source-btn"
               onClick={() => onReconnectSource(alert.sourceId)}
             >
@@ -159,9 +159,9 @@ export function NextGenInboxStage({
           </div>
         </div>
 
-        {/* Decision Stream */}
+        {/* De-cardified Flat Hairline-Divided Decision Stream */}
         {filtered.length === 0 ? (
-          <div className="rounded-2xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-8 py-10 text-center">
+          <div className="py-12 text-center">
             <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-500">
               <CheckCircle2 className="h-5 w-5" />
             </div>
@@ -173,10 +173,11 @@ export function NextGenInboxStage({
             </p>
           </div>
         ) : (
-          <div className="space-y-3">
+          <div className="divide-y divide-[var(--ai4j-border-subtle)] border-t border-[var(--ai4j-border-subtle)]">
             {filtered.map((dec) => (
               <NextGenDecisionCard
                 key={dec.id}
+                surface="feed"
                 decision={dec}
                 onOpenEvidence={onOpenEvidence}
                 onOpenCodeDiff={onOpenCodeDiff}
@@ -252,14 +253,14 @@ export function NextGenBotStage({
                   setPrompt(tpl)
                   setPreviewReady(true)
                 }}
-                className="rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] px-3 py-1.5 text-[12px] text-[var(--ai4j-text-primary)] transition-colors hover:border-[var(--ai4j-accent)] cursor-pointer"
+                className="rounded-lg bg-[var(--ai4j-surface-1)] px-3 py-1.5 text-[12px] text-[var(--ai4j-text-primary)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] cursor-pointer"
               >
                 {tpl}
               </button>
             ))}
           </div>
 
-          <div className="rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] p-4 space-y-3">
+          <div className="space-y-3 border-t border-[var(--ai4j-border-subtle)] pt-4">
             <textarea
               rows={3}
               value={prompt}
@@ -302,7 +303,7 @@ export function NextGenBotStage({
           </div>
 
           {previewReady && (
-            <div className="rounded-2xl border border-[var(--ai4j-accent)]/40 bg-[var(--ai4j-surface-elevated)] p-4 space-y-3">
+            <div className="space-y-2.5 border-l-2 border-[var(--ai4j-accent)] pl-4 py-1">
               <div className="flex items-center justify-between">
                 <span className="text-[13.5px] font-semibold text-[var(--ai4j-text-primary)]">
                   {inferredName}
@@ -346,8 +347,8 @@ export function NextGenBotStage({
 
   return (
     <div data-testid="nextgen-bot-stage" className="min-h-0 flex-1 overflow-y-auto px-6 py-6">
-      <div className="mx-auto max-w-3xl space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-3 rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] p-5">
+      <div className="mx-auto max-w-3xl space-y-6">
+        <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--ai4j-border-subtle)] pb-5">
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
               <Bot className="h-4 w-4 text-[var(--ai4j-accent)]" />
@@ -374,15 +375,15 @@ export function NextGenBotStage({
           </Button>
         </div>
 
-        <div className="rounded-2xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-4">
+        <div>
           <h3 className="text-[12.5px] font-semibold text-[var(--ai4j-text-primary)]">
             {t("nextGenPreview.bots.activityTitle")}
           </h3>
-          <div className="mt-2.5 space-y-2">
+          <div className="mt-2 divide-y divide-[var(--ai4j-border-subtle)] border-t border-[var(--ai4j-border-subtle)]">
             {bot.recentActivity.map((item) => (
               <div
                 key={item.id}
-                className="flex items-start justify-between gap-3 rounded-xl bg-[var(--ai4j-surface-elevated)] px-3 py-2 text-[12.5px]"
+                className="flex items-start justify-between gap-3 py-2.5 text-[12.5px]"
               >
                 <span className="text-[var(--ai4j-text-primary)]">{item.summary}</span>
                 <span className="shrink-0 font-mono text-[11px] text-[var(--ai4j-text-dim)]">
@@ -437,31 +438,33 @@ export function NextGenGroupStage({
   if (groupTab === "tasks") {
     return (
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
-        <div className="mx-auto max-w-3xl space-y-3">
+        <div className="mx-auto max-w-3xl space-y-2">
           <div className="text-[13px] font-semibold text-[var(--ai4j-text-primary)]">
             {t("nextGenPreview.groups.linkedTasksTitle")} ({linkedTasks.length})
           </div>
-          {linkedTasks.map((task) => (
-            <button
-              key={task.id}
-              type="button"
-              onClick={() => onSelectTask(task)}
-              className="flex w-full items-center justify-between gap-3 rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] p-4 text-left hover:border-[var(--ai4j-border-strong)] cursor-pointer"
-            >
-              <div>
-                <div className="font-mono text-[11px] text-[var(--ai4j-text-dim)]">{task.id}</div>
-                <div className="mt-0.5 text-[13px] font-medium text-[var(--ai4j-text-primary)]">
-                  {task.title}
+          <div className="divide-y divide-[var(--ai4j-border-subtle)] border-t border-[var(--ai4j-border-subtle)]">
+            {linkedTasks.map((task) => (
+              <button
+                key={task.id}
+                type="button"
+                onClick={() => onSelectTask(task)}
+                className="flex w-full items-center justify-between gap-3 px-2 py-3.5 text-left transition-colors hover:bg-[var(--ai4j-surface-1)] cursor-pointer"
+              >
+                <div>
+                  <div className="font-mono text-[11px] text-[var(--ai4j-text-dim)]">{task.id}</div>
+                  <div className="mt-0.5 text-[13px] font-medium text-[var(--ai4j-text-primary)]">
+                    {task.title}
+                  </div>
+                  <div className="mt-1 text-[11.5px] text-[var(--ai4j-text-muted)]">
+                    {task.accountableCeo} · {task.executorIdentity}
+                  </div>
                 </div>
-                <div className="mt-1 text-[11.5px] text-[var(--ai4j-text-muted)]">
-                  {task.accountableCeo} · {task.executorIdentity}
-                </div>
-              </div>
-              <Badge variant={task.status === "in_review" ? "violet" : "blue"}>
-                {task.status}
-              </Badge>
-            </button>
-          ))}
+                <Badge variant={task.status === "in_review" ? "violet" : "blue"}>
+                  {task.status}
+                </Badge>
+              </button>
+            ))}
+          </div>
         </div>
       </div>
     )
@@ -483,13 +486,13 @@ export function NextGenGroupStage({
         </button>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
-        <div className="mx-auto max-w-3xl space-y-4">
+      <div className="min-h-0 flex-1 overflow-y-auto px-6 py-4">
+        <div className="mx-auto max-w-3xl divide-y divide-[var(--ai4j-border-subtle)]">
           {group.messages.map((msg) => {
             const linkedDecision = msg.decisionId ? decisionsById[msg.decisionId] : undefined
             return (
-              <div key={msg.id} className="space-y-2">
-                <div className="rounded-2xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-elevated)] p-3.5">
+              <div key={msg.id} className="space-y-3 py-4 first:pt-1">
+                <div>
                   <div className="flex items-center justify-between gap-2 text-[12px]">
                     <div className="flex items-center gap-2">
                       <Badge variant={msg.senderKind === "bot" ? "blue" : "default"}>
@@ -501,7 +504,7 @@ export function NextGenGroupStage({
                     </div>
                     <span className="text-[11px] text-[var(--ai4j-text-dim)]">{msg.timestamp}</span>
                   </div>
-                  <p className="mt-2 text-[13px] leading-relaxed text-[var(--ai4j-text-primary)]">
+                  <p className="mt-2 text-[13.5px] leading-relaxed text-[var(--ai4j-text-primary)]">
                     {msg.content}
                   </p>
                 </div>
@@ -522,8 +525,8 @@ export function NextGenGroupStage({
         </div>
       </div>
 
-      <div className="shrink-0 border-t border-[var(--ai4j-border-subtle)] px-6 py-3">
-        <div className="mx-auto flex max-w-3xl items-center gap-2 rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] px-3 py-2">
+      <div className="shrink-0 px-4 pt-1 pb-4 sm:px-6">
+        <div className="mx-auto flex max-w-3xl items-center gap-2 rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] px-3.5 py-2 shadow-[0_2px_12px_rgba(15,23,42,0.04)]">
           <input
             type="text"
             value={draft}

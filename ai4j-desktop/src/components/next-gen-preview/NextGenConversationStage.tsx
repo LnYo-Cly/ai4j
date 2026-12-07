@@ -90,7 +90,7 @@ export function NextGenConversationStage({
     return (
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         {pendingProjectDecisions.length > 0 && (
-          <div className="shrink-0 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)]/70 px-6 py-2">
+          <div className="shrink-0 border-b border-[var(--ai4j-border-subtle)] px-6 py-2">
             <div className="mx-auto max-w-3xl">
               <button
                 type="button"
@@ -113,11 +113,12 @@ export function NextGenConversationStage({
                 </span>
               </button>
               {liveDecisionsExpanded && (
-                <div className="mt-2.5 space-y-2.5 pb-1">
+                <div className="mt-2 divide-y divide-[var(--ai4j-border-subtle)] border-t border-[var(--ai4j-border-subtle)]">
                   {pendingProjectDecisions.map((dec) => (
                     <NextGenDecisionCard
                       key={dec.id}
                       compact
+                      surface="feed"
                       decision={dec}
                       onOpenEvidence={onOpenEvidence}
                       onOpenCodeDiff={onOpenCodeDiff}
@@ -287,9 +288,9 @@ export function NextGenConversationStage({
                         </div>
                       )}
 
-                      {/* L0 Quick Edit inline controls */}
+                      {/* L0 Quick Edit inline controls (slim hairline strip, no box) */}
                       {turn.l0QuickEdit && (
-                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3 py-2 text-[12px]">
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-l-2 border-[var(--ai4j-border-strong)] py-0.5 pl-3 text-[12px]">
                           <div className="flex items-center gap-2">
                             <Badge variant="default">{t("nextGenPreview.chat.l0Badge")}</Badge>
                             <span className="font-mono text-[11.5px] text-[var(--ai4j-text-muted)]">

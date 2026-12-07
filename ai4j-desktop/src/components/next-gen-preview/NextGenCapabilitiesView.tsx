@@ -72,32 +72,30 @@ export function NextGenCapabilitiesView({
 
         {subTab === "mcp_da" && (
           <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
-            <div className="mx-auto max-w-4xl space-y-4">
-              <div className="rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] p-5">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-[14px] font-semibold text-[var(--ai4j-text-primary)]">
-                    <TestTube2 className="h-4 w-4 text-[var(--ai4j-accent)]" />
-                    <span>{t("nextGenPreview.capabilities.daStatusTitle")}</span>
-                  </div>
-                  <Badge variant="emerald">Ready · E2E</Badge>
+            <div className="mx-auto max-w-4xl space-y-3 border-b border-[var(--ai4j-border-subtle)] pb-5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-[14px] font-semibold text-[var(--ai4j-text-primary)]">
+                  <TestTube2 className="h-4 w-4 text-[var(--ai4j-accent)]" />
+                  <span>{t("nextGenPreview.capabilities.daStatusTitle")}</span>
                 </div>
-                <p className="mt-1.5 text-[12.5px] leading-relaxed text-[var(--ai4j-text-muted)]">
-                  {t("nextGenPreview.capabilities.daStatusDesc")}
-                </p>
-                <div className="mt-3 flex flex-wrap gap-2 font-mono text-[11.5px]">
-                  <span className="rounded-lg bg-[var(--ai4j-surface-1)] px-2.5 py-1 text-[var(--ai4j-text-primary)]">
-                    browser.* (UI + console)
-                  </span>
-                  <span className="rounded-lg bg-[var(--ai4j-surface-1)] px-2.5 py-1 text-[var(--ai4j-text-primary)]">
-                    http.request (REST/SSE)
-                  </span>
-                  <span className="rounded-lg bg-[var(--ai4j-surface-1)] px-2.5 py-1 text-[var(--ai4j-text-primary)]">
-                    db.query (Read-only SQL)
-                  </span>
-                  <span className="rounded-lg bg-[var(--ai4j-surface-1)] px-2.5 py-1 text-[var(--ai4j-text-muted)]">
-                    MCP Gateway: {mcpServerCount} servers
-                  </span>
-                </div>
+                <Badge variant="emerald">Ready · E2E</Badge>
+              </div>
+              <p className="text-[12.5px] leading-relaxed text-[var(--ai4j-text-muted)]">
+                {t("nextGenPreview.capabilities.daStatusDesc")}
+              </p>
+              <div className="flex flex-wrap gap-2 font-mono text-[11.5px]">
+                <span className="rounded-md bg-[var(--ai4j-surface-1)] px-2.5 py-1 text-[var(--ai4j-text-primary)]">
+                  browser.* (UI + console)
+                </span>
+                <span className="rounded-md bg-[var(--ai4j-surface-1)] px-2.5 py-1 text-[var(--ai4j-text-primary)]">
+                  http.request (REST/SSE)
+                </span>
+                <span className="rounded-md bg-[var(--ai4j-surface-1)] px-2.5 py-1 text-[var(--ai4j-text-primary)]">
+                  db.query (Read-only SQL)
+                </span>
+                <span className="rounded-md bg-[var(--ai4j-surface-1)] px-2.5 py-1 text-[var(--ai4j-text-muted)]">
+                  MCP Gateway: {mcpServerCount} servers
+                </span>
               </div>
             </div>
           </div>
@@ -117,9 +115,9 @@ export function NextGenCapabilitiesView({
 
         {subTab === "compute_trust" && (
           <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
-            <div className="mx-auto max-w-5xl space-y-5">
+            <div className="mx-auto max-w-5xl divide-y divide-[var(--ai4j-border-subtle)]">
               {/* Single Canonical Host Collaboration Switch */}
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] p-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 pb-5">
                 <div className="min-w-[220px] flex-1">
                   <div className="flex items-center gap-2 text-[13.5px] font-semibold text-[var(--ai4j-text-primary)]">
                     <Server className="h-4 w-4 text-[var(--ai4j-accent)]" />
@@ -136,8 +134,8 @@ export function NextGenCapabilitiesView({
                 />
               </div>
 
-              {/* Peer Trust Grants Table */}
-              <div className="rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] p-4 space-y-3">
+              {/* Flat Peer Trust Grants Table */}
+              <div className="space-y-3 py-5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-[13.5px] font-semibold text-[var(--ai4j-text-primary)]">
                     <ShieldCheck className="h-4 w-4 text-emerald-500" />
@@ -178,7 +176,7 @@ export function NextGenCapabilitiesView({
 
               {/* Live Harness Compute Providers */}
               {harnessCtx && (
-                <div className="overflow-hidden rounded-2xl border border-[var(--ai4j-border-default)]">
+                <div className="pt-5">
                   <HarnessProvidersTab ctx={harnessCtx} />
                 </div>
               )}

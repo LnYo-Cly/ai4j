@@ -79,7 +79,6 @@ export function NextGenTasksStage({
       data-testid="nextgen-tasks-stage"
       className="flex min-h-0 flex-1 flex-col overflow-hidden"
     >
-      {/* Calm Single-Row Toolbar: Ownership Filter (when tasks) + [List | Board | Ledger] + Primary CTA */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2.5 border-b border-[var(--ai4j-border-subtle)] px-6 py-2.5">
         <div className="flex flex-wrap items-center gap-2">
           <SegmentedControl<"list" | "board" | "ledger">
@@ -131,11 +130,13 @@ export function NextGenTasksStage({
       {viewMode === "ledger" ? (
         <NextGenLedgerStage projectId={projectId} entries={ledgerEntries} />
       ) : (
-        <div className="min-h-0 flex-1 overflow-auto px-6 py-5">
+        <div className="min-h-0 flex-1 overflow-auto px-6 py-3">
           {viewMode === "list" ? (
-            <div className="mx-auto max-w-4xl space-y-2.5">
+            /* De-cardified Linear-style flat hairline-divided task rows */
+            <div className="mx-auto max-w-4xl divide-y divide-[var(--ai4j-border-subtle)]">
               {filtered.map((task) => {
                 const meta = statusMeta(task.status)
+                const selected = selectedTaskId === task.id
                 return (
                   <button
                     key={task.id}
@@ -143,10 +144,10 @@ export function NextGenTasksStage({
                     data-testid={`task-card-${task.id}`}
                     onClick={() => onSelectTask(task)}
                     className={cn(
-                      "flex w-full flex-col gap-2 rounded-2xl border bg-[var(--ai4j-surface-elevated)] px-4 py-3.5 text-left transition-colors cursor-pointer",
-                      selectedTaskId === task.id
-                        ? "border-[var(--ai4j-accent)]"
-                        : "border-[var(--ai4j-border-default)] hover:border-[var(--ai4j-border-strong)]",
+                      "flex w-full flex-col gap-1.5 px-3 py-3.5 text-left transition-colors cursor-pointer",
+                      selected
+                        ? "bg-[var(--ai4j-accent-soft)]/50"
+                        : "hover:bg-[var(--ai4j-surface-1)]",
                     )}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -161,7 +162,7 @@ export function NextGenTasksStage({
                       </div>
                       <div className="flex shrink-0 items-center gap-2">
                         {ownershipBadge(task.ownership)}
-                        <span className="text-[11.5px] font-medium text-[var(--ai4j-text-muted)]">
+                        <span className="text-[11.5px] text-[var(--ai4j-text-muted)]">
                           {meta.label}
                         </span>
                       </div>
@@ -204,7 +205,7 @@ export function NextGenTasksStage({
                     </div>
 
                     {task.premiseChallenge && (
-                      <div className="ml-4.5 flex items-start gap-1.5 rounded-xl bg-amber-500/10 px-2.5 py-1.5 text-[11.5px] text-amber-600 dark:text-amber-300">
+                      <div className="ml-4.5 flex items-start gap-1.5 text-[11.5px] text-amber-600 dark:text-amber-300">
                         <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                         <span>{task.premiseChallenge}</span>
                       </div>
@@ -214,16 +215,17 @@ export function NextGenTasksStage({
               })}
             </div>
           ) : (
-            <div className="grid min-w-[920px] grid-cols-5 gap-3">
+            /* Flat De-cardified Kanban Columns */
+            <div className="grid min-w-[920px] grid-cols-5 divide-x divide-[var(--ai4j-border-subtle)]">
               {columns.map((col) => {
                 const items = filtered.filter((d) => d.status === col.status)
                 return (
                   <section
                     key={col.status}
                     data-testid={`task-col-${col.status}`}
-                    className="flex flex-col rounded-2xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-2.5"
+                    className="flex flex-col px-3 py-2"
                   >
-                    <div className="mb-2.5 flex items-center justify-between px-1">
+                    <div className="mb-3 flex items-center justify-between">
                       <div className="flex items-center gap-2 text-[12px] font-semibold text-[var(--ai4j-text-primary)]">
                         <span className={cn("h-2 w-2 rounded-full", col.dot)} />
                         <span>{col.label}</span>
@@ -232,9 +234,9 @@ export function NextGenTasksStage({
                         {items.length}
                       </span>
                     </div>
-                    <div className="space-y-2">
+                    <div className="divide-y divide-[var(--ai4j-border-subtle)]">
                       {items.length === 0 ? (
-                        <div className="rounded-xl border border-dashed border-[var(--ai4j-border-subtle)] py-6 text-center text-[11.5px] text-[var(--ai4j-text-dim)]">
+                        <div className="py-6 text-center text-[11.5px] text-[var(--ai4j-text-dim)]">
                           {t("nextGenPreview.tasks.emptyCol")}
                         </div>
                       ) : (
@@ -245,22 +247,22 @@ export function NextGenTasksStage({
                             data-testid={`task-board-card-${task.id}`}
                             onClick={() => onSelectTask(task)}
                             className={cn(
-                              "w-full rounded-xl border bg-[var(--ai4j-surface-elevated)] p-3 text-left transition-colors cursor-pointer",
+                              "w-full px-1.5 py-3 text-left transition-colors cursor-pointer",
                               selectedTaskId === task.id
-                                ? "border-[var(--ai4j-accent)]"
-                                : "border-[var(--ai4j-border-default)] hover:border-[var(--ai4j-border-strong)]",
+                                ? "bg-[var(--ai4j-accent-soft)]/50"
+                                : "hover:bg-[var(--ai4j-surface-1)]",
                             )}
                           >
                             <div className="flex items-center justify-between gap-1.5">
-                              <span className="font-mono text-[11px] font-medium text-[var(--ai4j-text-dim)]">
+                              <span className="font-mono text-[11px] text-[var(--ai4j-text-dim)]">
                                 {task.id}
                               </span>
                               {ownershipBadge(task.ownership)}
                             </div>
-                            <div className="mt-1.5 text-[12.5px] font-medium leading-snug text-[var(--ai4j-text-primary)]">
+                            <div className="mt-1 text-[12.5px] font-medium leading-snug text-[var(--ai4j-text-primary)]">
                               {task.title}
                             </div>
-                            <div className="mt-2 space-y-0.5 text-[11px] text-[var(--ai4j-text-muted)]">
+                            <div className="mt-1.5 space-y-0.5 text-[11px] text-[var(--ai4j-text-muted)]">
                               <div className="truncate">
                                 {t("nextGenPreview.tasks.accountableLabel")}: {task.accountableCeo}
                               </div>
@@ -268,7 +270,7 @@ export function NextGenTasksStage({
                                 {t("nextGenPreview.tasks.executorLabel")}: {task.executorIdentity}
                               </div>
                             </div>
-                            <div className="mt-2.5 flex flex-wrap items-center gap-2 border-t border-[var(--ai4j-border-subtle)] pt-2 font-mono text-[10.5px] text-[var(--ai4j-text-dim)]">
+                            <div className="mt-2 flex flex-wrap items-center gap-2 font-mono text-[10.5px] text-[var(--ai4j-text-dim)]">
                               <span>{t("nextGenPreview.tasks.commitsUnit", { count: task.commitsCount })}</span>
                               {task.testsTotal > 0 && (
                                 <span className="text-emerald-500">
@@ -315,12 +317,12 @@ export function NextGenLedgerStage({
   return (
     <div
       data-testid="nextgen-ledger-stage"
-      className="min-h-0 flex-1 overflow-y-auto px-6 py-5"
+      className="min-h-0 flex-1 overflow-y-auto px-6 py-4"
     >
       <div className="mx-auto max-w-4xl space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="flex items-center gap-2 text-[15px] font-semibold text-[var(--ai4j-text-primary)]">
+            <h2 className="flex items-center gap-2 text-[14.5px] font-semibold text-[var(--ai4j-text-primary)]">
               <Scale className="h-4 w-4 text-[var(--ai4j-accent)]" />
               <span>{t("nextGenPreview.ledger.title")}</span>
             </h2>
@@ -343,16 +345,13 @@ export function NextGenLedgerStage({
         </div>
 
         {filtered.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-[var(--ai4j-border-default)] py-10 text-center text-[12.5px] text-[var(--ai4j-text-muted)]">
+          <div className="py-10 text-center text-[12.5px] text-[var(--ai4j-text-muted)]">
             {t("nextGenPreview.ledger.empty")}
           </div>
         ) : (
-          <div className="space-y-2.5">
+          <div className="divide-y divide-[var(--ai4j-border-subtle)] border-t border-[var(--ai4j-border-subtle)]">
             {filtered.map((entry) => (
-              <div
-                key={entry.id}
-                className="rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] p-4"
-              >
+              <div key={entry.id} className="py-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <Badge
@@ -374,7 +373,7 @@ export function NextGenLedgerStage({
                   </div>
                   <span className="text-[11px] text-[var(--ai4j-text-dim)]">{entry.timestamp}</span>
                 </div>
-                <div className="mt-2 flex items-start gap-2">
+                <div className="mt-1.5 flex items-start gap-2">
                   {entry.kind === "rule" ? (
                     <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" />
                   ) : (
@@ -384,7 +383,7 @@ export function NextGenLedgerStage({
                     <div className="text-[13px] font-medium text-[var(--ai4j-text-primary)]">
                       {entry.title}
                     </div>
-                    <p className="mt-1 text-[12px] leading-relaxed text-[var(--ai4j-text-muted)]">
+                    <p className="mt-0.5 text-[12px] leading-relaxed text-[var(--ai4j-text-muted)]">
                       {entry.detail}
                     </p>
                   </div>
