@@ -20,8 +20,11 @@ export type NextGenRightTab =
   | "task"
   | "bot"
   | "group"
+  | "local_hub"
   | "citations"
   | "side_question"
+
+export type ProjectLedgerMode = "none" | "local" | "remote"
 
 export type DelegationStatus = "planned" | "active" | "blocked" | "in_review" | "done"
 
@@ -31,6 +34,8 @@ export type SourceHealthState = "online" | "offline" | "auth_expired" | "degrade
 
 export interface ProjectSyncBinding {
   mode: "local_only" | "company_hub"
+  ledgerMode?: ProjectLedgerMode
+  boundCenterId?: string | null
   hubUrl: string
   hubLabel: string
   projectKey: string

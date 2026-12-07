@@ -11,9 +11,11 @@ import { ResizeHandle, useResizablePane } from "@/components/ui/resize-handle"
 import { SegmentedControl } from "@/components/ui/segmented-control"
 import { handleTitlebarMouseDown, hasOverlayWindowControls } from "@/components/WindowControls"
 import { cn } from "@/lib/utils"
+import type { MeshHttpTransport } from "@/services/meshClient"
 import type { ChatTurn, HarnessOverview, SessionListItem, SessionSnapshot } from "@/types"
 import type { NextGenGroupTab } from "@/types/nextGenPreview"
 import { NextGenCapabilitiesView } from "./NextGenCapabilitiesView"
+import { AddRemoteCenterWizard, BindProjectLedgerWizard } from "./NextGenCenterWizards"
 import { NextGenConversationStage } from "./NextGenConversationStage"
 import {
   NextGenBotStage,
@@ -25,7 +27,6 @@ import {
   CreateGroupModal,
   CreateTaskModal,
   EvidenceFullscreenModal,
-  ProjectSyncSettingsModal,
 } from "./NextGenModals"
 import { NextGenRightDrawer } from "./NextGenRightDrawer"
 import { NextGenTasksStage } from "./NextGenTasksAndLedgerStage"
@@ -41,6 +42,7 @@ export interface NextGenPreviewShellProps {
   liveTurns: ChatTurn[]
   harnessOverview: HarnessOverview | null
   harnessCtx: HarnessSubViewContext | null
+  daemonClient?: MeshHttpTransport
   mcpServerCount: number
   knowledgeElement: React.ReactNode
   memoryElement: React.ReactNode
@@ -165,6 +167,12 @@ export function NextGenPreviewShell(props: NextGenPreviewShellProps) {
             <span className="truncate text-[13.5px] font-semibold tracking-tight text-[var(--ai4j-text-primary)]">
               {headerTitle}
             </span>
+            {state.primaryNav === "project" &&
+              state.centers.getProjectBoundCenter(state.activeProject) && (
+                <span className="hidden truncate text-[12px] text-[var(--ai4j-text-muted)] sm:inline">
+                  · {state.centers.getProjectBoundCenter(state.activeProject)?.name}
+                </span>
+              )}
 
             {state.primaryNav === "project" && (
               <div
@@ -262,6 +270,11 @@ export function NextGenPreviewShell(props: NextGenPreviewShellProps) {
             <NextGenCapabilitiesView
               pluginsElement={props.pluginsElement}
               harnessCtx={props.harnessCtx}
+              daemonClient={props.daemonClient}
+              remoteCenters={state.centers.remoteCenters}
+              onOpenAddCenter={() => state.centers.openAddCenterWizard()}
+              onRemoveCenter={state.centers.handleRemoveRemoteCenter}
+              onOpenLocalHubDrawer={state.openLocalHubInDrawer}
               hostAcceptEnabled={state.hostAcceptEnabled}
               onToggleHostAccept={(next) => {
                 state.setHostAcceptEnabled(next)
@@ -274,6 +287,7 @@ export function NextGenPreviewShell(props: NextGenPreviewShellProps) {
                 )
               }
               mcpServerCount={props.mcpServerCount}
+              onToast={props.onToast}
             />
           )}
 
@@ -304,11 +318,25 @@ export function NextGenPreviewShell(props: NextGenPreviewShellProps) {
             state.activeProject && (
               <NextGenTasksStage
                 projectId={state.activeProject.id}
+                projectName={state.activeProject.name}
+                isLiveProject={Boolean(state.activeProject.live)}
+                ledgerMode={state.centers.getProjectLedgerMode(state.activeProject)}
+                boundCenter={state.centers.getProjectBoundCenter(state.activeProject)}
+                harnessCtx={props.harnessCtx}
+                daemonClient={props.daemonClient}
                 delegations={state.delegations}
                 ledgerEntries={state.baseData.ledgerEntries}
                 selectedTaskId={state.selectedTaskId}
                 onSelectTask={state.openTaskInDrawer}
                 onOpenCreateTask={() => state.setCreateTaskOpen(true)}
+                onEnableLocalLedger={() =>
+                  state.activeProject && state.centers.handleEnableLocalLedger(state.activeProject)
+                }
+                onConnectRemoteLedger={() =>
+                  state.activeProject &&
+                  state.centers.handleConnectRemoteFromOptIn(state.activeProject.id)
+                }
+                onToast={props.onToast}
               />
             )}
 
@@ -365,6 +393,7 @@ export function NextGenPreviewShell(props: NextGenPreviewShellProps) {
         width={rightPane.size}
         dragging={rightPane.dragging}
         activeTab={state.drawerTab}
+        daemonClient={props.daemonClient}
         evidenceArtifacts={state.drawerArtifacts}
         activeEvidenceId={state.activeEvidenceId}
         diffFiles={state.drawerDiffFiles}
@@ -381,13 +410,45 @@ export function NextGenPreviewShell(props: NextGenPreviewShellProps) {
         onToggleBotField={(botId, field, next) =>
           state.setBots((prev) => prev.map((b) => (b.id === botId ? { ...b, [field]: next } : b)))
         }
+        onConnectLocalHub={(hubUrl) => state.centers.openAddCenterWizard({ initialUrl: hubUrl })}
+        onToast={props.onToast}
         onClose={() => state.setDrawerOpen(false)}
       />
 
-      <ProjectSyncSettingsModal
+      <BindProjectLedgerWizard
         project={state.editingSyncProject}
+        currentMode={state.centers.getProjectLedgerMode(state.editingSyncProject)}
+        currentCenterId={
+          state.editingSyncProject
+            ? (state.centers.projectBindings[state.editingSyncProject.id]?.centerId ??
+              state.editingSyncProject.sync.boundCenterId ??
+              null)
+            : null
+        }
+        currentProjectKey={
+          state.editingSyncProject
+            ? (state.centers.projectBindings[state.editingSyncProject.id]?.projectKey ??
+              state.editingSyncProject.sync.projectKey ??
+              state.editingSyncProject.name)
+            : ""
+        }
+        remoteCenters={state.centers.remoteCenters}
         onClose={() => state.setEditingSyncProjectId(null)}
-        onSave={state.handleSaveProjectSync}
+        onSaveBinding={(projectId, binding) => {
+          const target = state.projectsWithUnread.find((p) => p.id === projectId)
+          if (target) state.centers.handleSaveProjectBinding(target, binding)
+        }}
+        onRequestAddCenter={(resumeProjectId) => {
+          state.setEditingSyncProjectId(null)
+          state.centers.openAddCenterWizard({ resumeProjectId })
+        }}
+      />
+      <AddRemoteCenterWizard
+        open={state.centers.addCenterOpen}
+        initialUrl={state.centers.addCenterInitialUrl}
+        onClose={state.centers.closeAddCenterWizard}
+        onConnected={state.centers.handleCenterConnected}
+        onToast={props.onToast}
       />
       <CreateGroupModal
         open={state.createGroupOpen}

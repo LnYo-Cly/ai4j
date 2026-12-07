@@ -10,11 +10,14 @@ import {
 } from "lucide-react"
 import { useState } from "react"
 import { useTranslation } from "react-i18next"
+import { CenterMeshCard } from "@/components/center/CenterMeshCard"
+import { LocalHubCard } from "@/components/control-plane/LocalHubCard"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { SegmentedControl } from "@/components/ui/segmented-control"
 import { Switch } from "@/components/ui/switch"
 import { cn } from "@/lib/utils"
+import type { MeshHttpTransport } from "@/services/meshClient"
 import type {
   DelegationView,
   NextGenRightTab,
@@ -29,6 +32,7 @@ interface NextGenRightDrawerProps {
   width: number
   dragging: boolean
   activeTab: NextGenRightTab
+  daemonClient?: MeshHttpTransport
   evidenceArtifacts: PreviewEvidenceArtifact[]
   activeEvidenceId: string | null
   diffFiles: PreviewDiffFile[]
@@ -39,6 +43,8 @@ interface NextGenRightDrawerProps {
   onSelectEvidence: (artifactId: string) => void
   onOpenFullscreenEvidence: (artifact: PreviewEvidenceArtifact) => void
   onToggleBotField: (botId: string, field: "dreamEnabled" | "feishuBound", next: boolean) => void
+  onConnectLocalHub?: (hubUrl: string) => void
+  onToast?: (message: string) => void
   onClose: () => void
 }
 
@@ -47,6 +53,7 @@ export function NextGenRightDrawer({
   width,
   dragging,
   activeTab,
+  daemonClient,
   evidenceArtifacts,
   activeEvidenceId,
   diffFiles,
@@ -57,6 +64,8 @@ export function NextGenRightDrawer({
   onSelectEvidence,
   onOpenFullscreenEvidence,
   onToggleBotField,
+  onConnectLocalHub,
+  onToast,
   onClose,
 }: NextGenRightDrawerProps) {
   const { t } = useTranslation()
@@ -70,18 +79,23 @@ export function NextGenRightDrawer({
   const activeDiff =
     diffFiles.find((f) => f.path === selectedDiffPath) ?? diffFiles[0] ?? null
 
-  const tabs: Array<{ id: NextGenRightTab; label: string }> = [
-    { id: "evidence", label: t("nextGenPreview.drawer.evidence") },
-    { id: "code", label: t("nextGenPreview.drawer.code") },
-  ]
-  if (selectedTask) {
-    tabs.push({ id: "task", label: t("nextGenPreview.drawer.task") })
-  }
-  if (activeBot) {
-    tabs.push({ id: "bot", label: t("nextGenPreview.drawer.bot") })
-  }
-  if (activeGroup) {
-    tabs.push({ id: "group", label: t("nextGenPreview.drawer.group") })
+  const tabs: Array<{ id: NextGenRightTab; label: string }> =
+    activeTab === "local_hub"
+      ? [{ id: "local_hub", label: t("nextGenPreview.capabilitiesV2.drawerLocalHub") }]
+      : [
+          { id: "evidence", label: t("nextGenPreview.drawer.evidence") },
+          { id: "code", label: t("nextGenPreview.drawer.code") },
+        ]
+  if (activeTab !== "local_hub") {
+    if (selectedTask) {
+      tabs.push({ id: "task", label: t("nextGenPreview.drawer.task") })
+    }
+    if (activeBot) {
+      tabs.push({ id: "bot", label: t("nextGenPreview.drawer.bot") })
+    }
+    if (activeGroup) {
+      tabs.push({ id: "group", label: t("nextGenPreview.drawer.group") })
+    }
   }
 
   return (
@@ -447,6 +461,19 @@ export function NextGenRightDrawer({
                 <CheckCircle2 className="h-3.5 w-3.5 text-emerald-500" />
               </div>
             ))}
+          </div>
+        )}
+        {activeTab === "local_hub" && (
+          <div
+            data-testid="nextgen-local-hub-drawer"
+            className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3.5"
+          >
+            <LocalHubCard
+              transport={daemonClient}
+              onConnectLocalHub={onConnectLocalHub}
+              onToast={onToast}
+            />
+            <CenterMeshCard transport={daemonClient} onToast={onToast} />
           </div>
         )}
       </div>

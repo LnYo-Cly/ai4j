@@ -1,4 +1,5 @@
 import {
+  Activity,
   AlertTriangle,
   CheckCircle2,
   FileCode2,
@@ -13,47 +14,177 @@ import {
 } from "lucide-react"
 import { useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
+import type { CenterProfile } from "@/api/centerTypes"
+import { CenterOpsPanel } from "@/components/control-plane/CenterOpsPanel"
+import { HarnessLedgerTab } from "@/components/control-plane/HarnessGovernanceTabs"
+import { HarnessLiveFloorTab } from "@/components/control-plane/HarnessRuntimeTabs"
+import { HarnessWorkBoardTab } from "@/components/control-plane/HarnessWorkBoardTab"
+import type { HarnessSubViewContext } from "@/components/control-plane/harnessShared"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { SegmentedControl } from "@/components/ui/segmented-control"
 import { filterDelegations } from "@/lib/projectLedgerSource"
 import { cn } from "@/lib/utils"
+import type { MeshHttpTransport } from "@/services/meshClient"
 import type {
   DelegationOwnership,
   DelegationStatus,
   DelegationView,
   LedgerEntryRecord,
+  ProjectLedgerMode,
 } from "@/types/nextGenPreview"
 
 interface NextGenTasksStageProps {
   projectId: string
+  projectName?: string
+  isLiveProject?: boolean
+  ledgerMode?: ProjectLedgerMode
+  boundCenter?: CenterProfile | null
+  harnessCtx?: HarnessSubViewContext | null
+  daemonClient?: MeshHttpTransport
   delegations: DelegationView[]
   ledgerEntries: LedgerEntryRecord[]
   selectedTaskId: string | null
   onSelectTask: (task: DelegationView) => void
   onOpenCreateTask: () => void
+  onEnableLocalLedger?: () => void
+  onConnectRemoteLedger?: () => void
+  onToast?: (message: string) => void
 }
 
 const STATUS_ORDER: DelegationStatus[] = ["in_review", "blocked", "active", "planned", "done"]
 
 export function NextGenTasksStage({
   projectId,
+  projectName = "",
+  isLiveProject = false,
+  ledgerMode = "local",
+  boundCenter = null,
+  harnessCtx = null,
+  daemonClient,
   delegations,
   ledgerEntries,
   selectedTaskId,
   onSelectTask,
   onOpenCreateTask,
+  onEnableLocalLedger,
+  onConnectRemoteLedger,
+  onToast,
 }: NextGenTasksStageProps) {
   const { t } = useTranslation()
   const [ownership, setOwnership] = useState<DelegationOwnership | "all">("all")
   const [viewMode, setViewMode] = useState<"list" | "board" | "ledger">("list")
+  const [liveSubTab, setLiveSubTab] = useState<"work" | "live" | "ledger">("work")
   const [query, setQuery] = useState("")
 
   const filtered = useMemo(() => {
     const list = filterDelegations(delegations, { projectId, ownership, query })
     return [...list].sort((a, b) => STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status))
   }, [delegations, projectId, ownership, query])
+
+  // Zero-intrusion opt-in screen for projects without a Harness ledger yet
+  if (ledgerMode === "none") {
+    return (
+      <div
+        data-testid="nextgen-ledger-optin"
+        className="flex min-h-0 flex-1 flex-col items-center justify-center px-6 py-10"
+      >
+        <div className="w-full max-w-md space-y-4">
+          <div className="space-y-1.5">
+            <h2 className="text-[15px] font-semibold text-[var(--ai4j-text-primary)]">
+              {t("nextGenPreview.optIn.title", { name: projectName || projectId })}
+            </h2>
+            <p className="text-[12.5px] leading-relaxed text-[var(--ai4j-text-muted)]">
+              {t("nextGenPreview.optIn.desc")}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2.5 pt-1">
+            <Button
+              size="sm"
+              variant="primary"
+              data-testid="nextgen-enable-local-ledger-btn"
+              onClick={onEnableLocalLedger}
+            >
+              {t("nextGenPreview.optIn.enableLocal")}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              data-testid="nextgen-connect-remote-ledger-btn"
+              onClick={onConnectRemoteLedger}
+            >
+              {t("nextGenPreview.optIn.connectRemote")}
+            </Button>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  // Real bound remote CenterProfile -> mount live CenterOpsPanel scoped cleanly to that center
+  if (ledgerMode === "remote" && boundCenter) {
+    return (
+      <div
+        data-testid="nextgen-remote-center-tasks"
+        className="flex min-h-0 flex-1 flex-col overflow-hidden"
+      >
+        <CenterOpsPanel
+          key={boundCenter.id}
+          daemonClient={daemonClient}
+          initialProfiles={[boundCenter]}
+          onToast={(msg) => onToast?.(msg)}
+        />
+      </div>
+    )
+  }
+
+  // Live workspace project with connected local Harness daemon -> mount full real Harness WorkBoard / LiveFloor / Ledger
+  if (isLiveProject && harnessCtx?.overview) {
+    const runningCount =
+      (harnessCtx.overview.agents?.workerRunning ?? 0) +
+      (harnessCtx.overview.agents?.subagentRunning ?? 0) +
+      (harnessCtx.overview.agents?.teamRunning ?? 0)
+    return (
+      <div
+        data-testid="nextgen-live-harness-tasks"
+        className="flex min-h-0 flex-1 flex-col overflow-hidden"
+      >
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] px-6 py-2">
+          <SegmentedControl<"work" | "live" | "ledger">
+            size="sm"
+            value={liveSubTab}
+            onValueChange={setLiveSubTab}
+            options={[
+              {
+                value: "work",
+                label: t("nextGenPreview.capabilitiesV2.tabWorkBoard"),
+                icon: List,
+              },
+              {
+                value: "live",
+                label: t("nextGenPreview.capabilitiesV2.tabLiveFloor"),
+                icon: Activity,
+                count: runningCount > 0 ? runningCount : undefined,
+              },
+              {
+                value: "ledger",
+                label: t("nextGenPreview.projectTabs.ledger"),
+                icon: Scale,
+              },
+            ]}
+          />
+        </div>
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+          {liveSubTab === "work" && (
+            <HarnessWorkBoardTab ctx={harnessCtx} initialSubMode="list" />
+          )}
+          {liveSubTab === "live" && <HarnessLiveFloorTab ctx={harnessCtx} />}
+          {liveSubTab === "ledger" && <HarnessLedgerTab ctx={harnessCtx} />}
+        </div>
+      </div>
+    )
+  }
 
   const columns: Array<{ status: DelegationStatus; label: string; dot: string }> = [
     { status: "planned", label: t("nextGenPreview.tasks.colPlanned"), dot: "bg-zinc-400" },

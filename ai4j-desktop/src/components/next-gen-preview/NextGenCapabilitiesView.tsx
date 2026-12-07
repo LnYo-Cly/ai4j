@@ -1,40 +1,58 @@
-import { Cpu, Puzzle, Server, ShieldCheck, TestTube2, Users } from "lucide-react"
+import { Cpu, Globe, Puzzle, Server, ShieldCheck, SlidersHorizontal, TestTube2, Users } from "lucide-react"
 import type React from "react"
 import { useState } from "react"
 import { useTranslation } from "react-i18next"
+import type { CenterProfile } from "@/api/centerTypes"
 import {
   HarnessAgentSquadTab,
   HarnessProvidersTab,
 } from "@/components/control-plane/HarnessRuntimeTabs"
+import { HarnessPresetsTab } from "@/components/control-plane/HarnessSystemTabs"
 import type { HarnessSubViewContext } from "@/components/control-plane/harnessShared"
 import { Badge } from "@/components/ui/badge"
 import { SegmentedControl } from "@/components/ui/segmented-control"
 import { Switch } from "@/components/ui/switch"
+import type { MeshHttpTransport } from "@/services/meshClient"
 import type { TrustGrantRecord } from "@/types/nextGenPreview"
+import { NextGenAutomationView } from "./NextGenAutomationView"
+import { NextGenCentersView } from "./NextGenCentersView"
 
-type CapabilitiesSubTab = "plugins" | "mcp_da" | "identity" | "compute_trust"
+export type CapabilitiesSubTab = "plugins" | "centers" | "identity" | "compute" | "automation"
 
 interface NextGenCapabilitiesViewProps {
   pluginsElement: React.ReactNode
   harnessCtx: HarnessSubViewContext | null
+  daemonClient?: MeshHttpTransport
+  remoteCenters: CenterProfile[]
+  onOpenAddCenter: () => void
+  onRemoveCenter: (centerId: string) => void
+  onOpenLocalHubDrawer: () => void
   hostAcceptEnabled: boolean
   onToggleHostAccept: (next: boolean) => void
   trustGrants: TrustGrantRecord[]
   onTogglePeerReadAuto: (grantId: string, next: boolean) => void
   mcpServerCount: number
+  onToast: (message: string) => void
 }
 
 export function NextGenCapabilitiesView({
   pluginsElement,
   harnessCtx,
+  daemonClient,
+  remoteCenters,
+  onOpenAddCenter,
+  onRemoveCenter,
+  onOpenLocalHubDrawer,
   hostAcceptEnabled,
   onToggleHostAccept,
   trustGrants,
   onTogglePeerReadAuto,
   mcpServerCount,
+  onToast,
 }: NextGenCapabilitiesViewProps) {
   const { t } = useTranslation()
   const [subTab, setSubTab] = useState<CapabilitiesSubTab>("plugins")
+  const [identitySub, setIdentitySub] = useState<"agents" | "presets">("agents")
 
   return (
     <div
@@ -54,69 +72,97 @@ export function NextGenCapabilitiesView({
           size="sm"
           value={subTab}
           onValueChange={setSubTab}
+          testIdPrefix="nextgen-cap-tab"
           options={[
             { value: "plugins", label: t("nextGenPreview.capabilities.tabPlugins"), icon: Puzzle },
-            { value: "mcp_da", label: t("nextGenPreview.capabilities.tabMcpDa"), icon: TestTube2 },
-            { value: "identity", label: t("nextGenPreview.capabilities.tabIdentity"), icon: Users },
             {
-              value: "compute_trust",
-              label: t("nextGenPreview.capabilities.tabComputeTrust"),
+              value: "centers",
+              label: t("nextGenPreview.capabilitiesV2.tabCenters"),
+              icon: Globe,
+            },
+            {
+              value: "identity",
+              label: t("nextGenPreview.capabilitiesV2.tabIdentityPresets"),
+              icon: Users,
+            },
+            {
+              value: "compute",
+              label: t("nextGenPreview.capabilitiesV2.tabCompute"),
               icon: Cpu,
+            },
+            {
+              value: "automation",
+              label: t("nextGenPreview.capabilitiesV2.tabAutomation"),
+              icon: SlidersHorizontal,
             },
           ]}
         />
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        {subTab === "plugins" && pluginsElement}
-
-        {subTab === "mcp_da" && (
-          <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
-            <div className="mx-auto max-w-4xl space-y-3 border-b border-[var(--ai4j-border-subtle)] pb-5">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-[14px] font-semibold text-[var(--ai4j-text-primary)]">
-                  <TestTube2 className="h-4 w-4 text-[var(--ai4j-accent)]" />
-                  <span>{t("nextGenPreview.capabilities.daStatusTitle")}</span>
-                </div>
-                <Badge variant="emerald">Ready · E2E</Badge>
-              </div>
-              <p className="text-[12.5px] leading-relaxed text-[var(--ai4j-text-muted)]">
-                {t("nextGenPreview.capabilities.daStatusDesc")}
-              </p>
-              <div className="flex flex-wrap gap-2 font-mono text-[11.5px]">
-                <span className="rounded-md bg-[var(--ai4j-surface-1)] px-2.5 py-1 text-[var(--ai4j-text-primary)]">
-                  browser.* (UI + console)
+        {subTab === "plugins" && (
+          <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            {/* Compact 1-line MCP & /da ready strip merged cleanly into Plugins */}
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] px-6 py-2 text-[12px] text-[var(--ai4j-text-muted)]">
+              <div className="flex flex-wrap items-center gap-2">
+                <TestTube2 className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />
+                <span className="font-medium text-[var(--ai4j-text-primary)]">
+                  {t("nextGenPreview.capabilities.daStatusTitle")}
                 </span>
-                <span className="rounded-md bg-[var(--ai4j-surface-1)] px-2.5 py-1 text-[var(--ai4j-text-primary)]">
-                  http.request (REST/SSE)
-                </span>
-                <span className="rounded-md bg-[var(--ai4j-surface-1)] px-2.5 py-1 text-[var(--ai4j-text-primary)]">
-                  db.query (Read-only SQL)
-                </span>
-                <span className="rounded-md bg-[var(--ai4j-surface-1)] px-2.5 py-1 text-[var(--ai4j-text-muted)]">
+                <Badge variant="emerald">Ready</Badge>
+                <span className="font-mono text-[11px] text-[var(--ai4j-text-dim)]">
                   MCP Gateway: {mcpServerCount} servers
                 </span>
               </div>
+              <span className="hidden font-mono text-[11px] text-[var(--ai4j-text-dim)] md:inline">
+                browser.* · http.request · db.query
+              </span>
             </div>
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden">{pluginsElement}</div>
           </div>
+        )}
+
+        {subTab === "centers" && (
+          <NextGenCentersView
+            remoteCenters={remoteCenters}
+            daemonClient={daemonClient}
+            onOpenAddCenter={onOpenAddCenter}
+            onRemoveCenter={onRemoveCenter}
+            onOpenLocalHubDrawer={onOpenLocalHubDrawer}
+            onToast={onToast}
+          />
         )}
 
         {subTab === "identity" && (
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <div className="flex shrink-0 items-center justify-between border-b border-[var(--ai4j-border-subtle)] px-6 py-2">
+              <SegmentedControl<"agents" | "presets">
+                size="sm"
+                value={identitySub}
+                onValueChange={setIdentitySub}
+                options={[
+                  { value: "agents", label: t("nextGenPreview.capabilitiesV2.subAgents") },
+                  { value: "presets", label: t("nextGenPreview.capabilitiesV2.subPresets") },
+                ]}
+              />
+            </div>
             {harnessCtx ? (
-              <HarnessAgentSquadTab ctx={harnessCtx} />
+              identitySub === "agents" ? (
+                <HarnessAgentSquadTab ctx={harnessCtx} />
+              ) : (
+                <HarnessPresetsTab ctx={harnessCtx} />
+              )
             ) : (
               <div className="p-6 text-[12.5px] text-[var(--ai4j-text-muted)]">
-                Harness runtime not connected.
+                {t("nextGenPreview.automation.daemonDisconnected")}
               </div>
             )}
           </div>
         )}
 
-        {subTab === "compute_trust" && (
+        {subTab === "compute" && (
           <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
             <div className="mx-auto max-w-5xl divide-y divide-[var(--ai4j-border-subtle)]">
-              {/* Single Canonical Host Collaboration Switch */}
               <div className="flex flex-wrap items-center justify-between gap-3 pb-5">
                 <div className="min-w-[220px] flex-1">
                   <div className="flex items-center gap-2 text-[13.5px] font-semibold text-[var(--ai4j-text-primary)]">
@@ -134,7 +180,6 @@ export function NextGenCapabilitiesView({
                 />
               </div>
 
-              {/* Flat Peer Trust Grants Table */}
               <div className="space-y-3 py-5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-[13.5px] font-semibold text-[var(--ai4j-text-primary)]">
@@ -174,7 +219,6 @@ export function NextGenCapabilitiesView({
                 </div>
               </div>
 
-              {/* Live Harness Compute Providers */}
               {harnessCtx && (
                 <div className="pt-5">
                   <HarnessProvidersTab ctx={harnessCtx} />
@@ -183,6 +227,8 @@ export function NextGenCapabilitiesView({
             </div>
           </div>
         )}
+
+        {subTab === "automation" && <NextGenAutomationView ctx={harnessCtx} />}
       </div>
     </div>
   )

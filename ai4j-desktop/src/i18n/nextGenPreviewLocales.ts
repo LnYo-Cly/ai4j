@@ -1,5 +1,8 @@
+import { nextGenPreviewV2En, nextGenPreviewV2Zh } from "./nextGenPreviewV2Locales"
+
 export const nextGenPreviewZh = {
   nextGenPreview: {
+    ...nextGenPreviewV2Zh,
     settingsCard: {
       title: "Next-Gen 工作台预览",
       badge: "Preview",
@@ -223,6 +226,7 @@ export const nextGenPreviewZh = {
 
 export const nextGenPreviewEn = {
   nextGenPreview: {
+    ...nextGenPreviewV2En,
     settingsCard: {
       title: "Next-Gen Workbench Preview",
       badge: "Preview",

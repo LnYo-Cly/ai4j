@@ -1,10 +1,24 @@
 import { describe, expect, test } from "bun:test"
 import { renderToStaticMarkup } from "react-dom/server"
 import "../src/i18n"
+import { NextGenAutomationView } from "../src/components/next-gen-preview/NextGenAutomationView"
+import { NextGenCentersView } from "../src/components/next-gen-preview/NextGenCentersView"
 import { NextGenPreviewShell } from "../src/components/next-gen-preview/NextGenPreviewShell"
+import { NextGenTasksStage } from "../src/components/next-gen-preview/NextGenTasksAndLedgerStage"
 import { AppearanceSettingsPanel } from "../src/components/settings/AppearanceSettingsPanel"
 import { NextGenPreviewToggleCard } from "../src/components/settings/NextGenPreviewToggleCard"
 import { nextGenPreviewEn, nextGenPreviewZh } from "../src/i18n/nextGenPreviewLocales"
+import {
+  buildWizardLoginPayload,
+  loadProjectLedgerBindings,
+  loadRemoteCenters,
+  removeRemoteCenter,
+  resolveProjectLedgerMode,
+  resolveWizardAuthFields,
+  saveProjectLedgerBindings,
+  saveRemoteCenters,
+  upsertRemoteCenter,
+} from "../src/lib/nextGenCenterStore"
 import {
   readNextGenPreviewEnabled,
   setNextGenPreviewEnabled,
@@ -409,5 +423,176 @@ describe("Next-Gen Workbench Preview", () => {
         mockClient,
       ),
     ).toBe(false)
+  })
+
+  test("v2 multi-center store defaults to 0 remote centers, supports multiple centers, and strips forbidden credentials", () => {
+    const bag = new Map()
+    const memStore = {
+      getItem: (k) => bag.get(k) ?? null,
+      setItem: (k, v) => bag.set(k, v),
+    }
+
+    // Always starts empty because Local Ledger is built-in and independent
+    expect(loadRemoteCenters(memStore)).toEqual([])
+
+    let centers = upsertRemoteCenter([], {
+      id: "c-acme",
+      name: "Acme Center",
+      baseUrl: "https://hub.acme.internal",
+      basePath: "/api/harness",
+      isSameOrigin: false,
+      password: "must-be-stripped",
+      openaiApiKey: "sk-must-not-persist",
+    })
+    centers = upsertRemoteCenter(centers, {
+      id: "c-home",
+      name: "Home GPU Hub",
+      baseUrl: "http://10.144.0.2:8080",
+      basePath: "/api/harness",
+      isSameOrigin: false,
+    })
+    saveRemoteCenters(centers, memStore)
+
+    const reloaded = loadRemoteCenters(memStore)
+    expect(reloaded.map((c) => c.id)).toEqual(["c-acme", "c-home"])
+    expect("password" in reloaded[0]).toBe(false)
+    expect("openaiApiKey" in reloaded[0]).toBe(false)
+
+    const afterRemove = removeRemoteCenter(reloaded, "c-acme")
+    expect(afterRemove.map((c) => c.id)).toEqual(["c-home"])
+
+    saveProjectLedgerBindings(
+      { "proj-notes-cli": { mode: "remote", centerId: "c-home", projectKey: "personal/notes" } },
+      memStore,
+    )
+    expect(loadProjectLedgerBindings(memStore)["proj-notes-cli"]).toEqual({
+      mode: "remote",
+      centerId: "c-home",
+      projectKey: "personal/notes",
+    })
+  })
+
+  test("v2 2-step wizard resolves ONLY auth fields required by detected server method", () => {
+    expect(
+      resolveWizardAuthFields({
+        providerId: "local",
+        displayName: "Local",
+        authMode: "LOCAL_SINGLE_OWNER",
+        loginSupported: true,
+        logoutSupported: true,
+        tokenRevocationSupported: false,
+        directorySupported: false,
+        multiTenantSupported: false,
+        loginFields: [],
+        metadata: {},
+      }),
+    ).toEqual([])
+
+    const oidcManifest = {
+      providerId: "oidc",
+      displayName: "Company SSO",
+      authMode: "OIDC_SSO",
+      loginSupported: true,
+      logoutSupported: true,
+      tokenRevocationSupported: false,
+      directorySupported: false,
+      multiTenantSupported: false,
+      loginFields: ["token"],
+      metadata: {},
+    }
+    expect(resolveWizardAuthFields(oidcManifest, { manualToken: false })).toEqual([])
+    expect(resolveWizardAuthFields(oidcManifest, { manualToken: true })).toEqual(["token"])
+
+    const singleTenantPwd = {
+      providerId: "pwd",
+      displayName: "Password",
+      authMode: "PASSWORD_TOKEN",
+      loginSupported: true,
+      logoutSupported: true,
+      tokenRevocationSupported: false,
+      directorySupported: false,
+      multiTenantSupported: false,
+      loginFields: [],
+      metadata: {},
+    }
+    expect(resolveWizardAuthFields(singleTenantPwd)).toEqual(["username", "password"])
+
+    const multiTenantPwd = { ...singleTenantPwd, multiTenantSupported: true }
+    expect(resolveWizardAuthFields(multiTenantPwd)).toEqual(["tenantId", "username", "password"])
+    expect(
+      buildWizardLoginPayload(multiTenantPwd, {
+        tenantId: "acme",
+        username: "alice",
+        password: "secret",
+      }),
+    ).toEqual({
+      providerId: "pwd",
+      type: "PASSWORD",
+      tenantId: "acme",
+      username: "alice",
+      password: "secret",
+    })
+  })
+
+  test("v2 renders quiet default Centers list, collapsed Automation rows, and zero-intrusion opt-in Tasks", () => {
+    const uninitLive = {
+      id: "/repo/scratch",
+      name: "scratch",
+      live: true,
+      unreadDecisions: 0,
+      sync: {
+        mode: "local_only",
+        hubUrl: "",
+        hubLabel: "",
+        projectKey: "scratch",
+        governanceMode: "lightweight",
+        isolatePersonalMemory: true,
+        health: "online",
+      },
+      sessions: [],
+    }
+    expect(resolveProjectLedgerMode(uninitLive, null, null)).toBe("none")
+    expect(
+      resolveProjectLedgerMode(uninitLive, null, {
+        tasks: [{ taskId: "t1" }],
+      }),
+    ).toBe("local")
+
+    const centersHtml = renderToStaticMarkup(
+      <NextGenCentersView
+        remoteCenters={[]}
+        onOpenAddCenter={() => {}}
+        onRemoveCenter={() => {}}
+        onOpenLocalHubDrawer={() => {}}
+        onToast={() => {}}
+      />,
+    )
+    expect(centersHtml).toContain("nextgen-local-ledger-row")
+    expect(centersHtml).toContain("nextgen-add-center-btn")
+    expect(centersHtml).toContain("nextgen-open-local-hub-btn")
+    // Auth forms and LocalHub/Mesh cards must NOT render in the quiet default list
+    expect(centersHtml).not.toContain("center-auth-shell")
+    expect(centersHtml).not.toContain("local-hub-card")
+
+    const autoHtml = renderToStaticMarkup(<NextGenAutomationView ctx={null} />)
+    expect(autoHtml).toContain("nextgen-auto-row-ambient")
+    expect(autoHtml).toContain("nextgen-auto-row-schedules")
+    expect(autoHtml).toContain("nextgen-auto-row-channels")
+
+    const optInHtml = renderToStaticMarkup(
+      <NextGenTasksStage
+        projectId="proj-notes-cli"
+        projectName="notes-cli"
+        ledgerMode="none"
+        delegations={[]}
+        ledgerEntries={[]}
+        selectedTaskId={null}
+        onSelectTask={() => {}}
+        onOpenCreateTask={() => {}}
+      />,
+    )
+    expect(optInHtml).toContain("nextgen-ledger-optin")
+    expect(optInHtml).toContain("nextgen-enable-local-ledger-btn")
+    expect(optInHtml).toContain("nextgen-connect-remote-ledger-btn")
   })
 })

@@ -33,6 +33,7 @@ import type {
   ProjectSyncBinding,
   TrustGrantRecord,
 } from "@/types/nextGenPreview"
+import { useNextGenCentersState } from "./useNextGenCentersState"
 
 export interface UseNextGenPreviewStateInput {
   workspaceName: string
@@ -379,7 +380,20 @@ export function useNextGenPreviewState(input: UseNextGenPreviewStateInput) {
 
   const handleSaveProjectSync = (projId: string, nextSync: ProjectSyncBinding) => {
     setProjectSyncOverrides((prev) => ({ ...prev, [projId]: nextSync }))
-    input.onToast(t("nextGenPreview.modals.save"))
+  }
+
+  const centers = useNextGenCentersState({
+    harnessCtx: input.harnessCtx,
+    harnessOverview: input.harnessOverview,
+    onRefreshHarness: input.onRefreshHarness,
+    onSyncOverride: handleSaveProjectSync,
+    onOpenBindModal: (pid) => setEditingSyncProjectId(pid),
+    onToast: input.onToast,
+  })
+
+  const openLocalHubInDrawer = () => {
+    setDrawerTab("local_hub")
+    setDrawerOpen(true)
   }
 
   const handleReconnectSource = (sourceId: string) => {
@@ -529,6 +543,8 @@ export function useNextGenPreviewState(input: UseNextGenPreviewStateInput) {
     openEvidenceInDrawer,
     openCodeDiffInDrawer,
     openTaskInDrawer,
+    openLocalHubInDrawer,
+    centers,
     handleApproveDecision,
     handleRejectDecision,
     handleFlywheelRework,

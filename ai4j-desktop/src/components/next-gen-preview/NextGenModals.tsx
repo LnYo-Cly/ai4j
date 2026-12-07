@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Button } from "@/components/ui/button"
 import {
@@ -10,145 +10,11 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
-import { SegmentedControl } from "@/components/ui/segmented-control"
 import { SelectMenu } from "@/components/ui/select-menu"
-import { Switch } from "@/components/ui/switch"
 import type {
   PreviewEvidenceArtifact,
   PreviewProjectRecord,
-  ProjectSyncBinding,
 } from "@/types/nextGenPreview"
-
-export function ProjectSyncSettingsModal({
-  project,
-  onClose,
-  onSave,
-}: {
-  project: PreviewProjectRecord | null
-  onClose: () => void
-  onSave: (projectId: string, nextSync: ProjectSyncBinding) => void
-}) {
-  const { t } = useTranslation()
-  const [mode, setMode] = useState<ProjectSyncBinding["mode"]>("local_only")
-  const [hubUrl, setHubUrl] = useState("")
-  const [projectKey, setProjectKey] = useState("")
-  const [governanceMode, setGovernanceMode] =
-    useState<ProjectSyncBinding["governanceMode"]>("strict_ha")
-  const [isolatePersonalMemory, setIsolatePersonalMemory] = useState(true)
-
-  useEffect(() => {
-    if (!project) return
-    setMode(project.sync.mode)
-    setHubUrl(project.sync.hubUrl || "https://hub.company.internal")
-    setProjectKey(project.sync.projectKey || project.name)
-    setGovernanceMode(project.sync.governanceMode)
-    setIsolatePersonalMemory(project.sync.isolatePersonalMemory)
-  }, [project])
-
-  return (
-    <Dialog open={Boolean(project)} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent data-testid="nextgen-project-sync-modal">
-        <DialogHeader>
-          <DialogTitle>
-            {t("nextGenPreview.modals.projectSyncTitle")} · {project?.name}
-          </DialogTitle>
-          <DialogDescription>{t("nextGenPreview.modals.projectSyncDesc")}</DialogDescription>
-        </DialogHeader>
-
-        <div className="mt-4 space-y-4 text-[12.5px]">
-          <SegmentedControl<ProjectSyncBinding["mode"]>
-            size="sm"
-            value={mode}
-            onValueChange={setMode}
-            options={[
-              { value: "local_only", label: t("nextGenPreview.modals.syncModeLocal") },
-              { value: "company_hub", label: t("nextGenPreview.modals.syncModeHub") },
-            ]}
-          />
-
-          {mode === "company_hub" && (
-            <div className="space-y-3 rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-3">
-              <div>
-                <label className="mb-1 block text-[11.5px] font-medium text-[var(--ai4j-text-muted)]">
-                  {t("nextGenPreview.modals.hubUrlLabel")}
-                </label>
-                <Input
-                  value={hubUrl}
-                  onChange={(e) => setHubUrl(e.target.value)}
-                  placeholder="https://hub.company.internal"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-[11.5px] font-medium text-[var(--ai4j-text-muted)]">
-                  {t("nextGenPreview.modals.projectKeyLabel")}
-                </label>
-                <Input
-                  value={projectKey}
-                  onChange={(e) => setProjectKey(e.target.value)}
-                  placeholder={project?.name}
-                />
-              </div>
-            </div>
-          )}
-
-          <div className="flex items-center justify-between gap-3">
-            <span className="font-medium text-[var(--ai4j-text-primary)]">
-              {t("nextGenPreview.modals.governanceLabel")}
-            </span>
-            <SegmentedControl<ProjectSyncBinding["governanceMode"]>
-              size="sm"
-              value={governanceMode}
-              onValueChange={setGovernanceMode}
-              options={[
-                { value: "lightweight", label: t("nextGenPreview.modals.govLight") },
-                { value: "strict_ha", label: t("nextGenPreview.modals.govStrict") },
-              ]}
-            />
-          </div>
-
-          <div className="flex items-center justify-between gap-3 rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-3">
-            <div>
-              <div className="font-medium text-[var(--ai4j-text-primary)]">
-                {t("nextGenPreview.modals.memoryIsolationLabel")}
-              </div>
-              <div className="mt-0.5 text-[11.5px] text-[var(--ai4j-text-muted)]">
-                {t("nextGenPreview.modals.memoryIsolationDesc")}
-              </div>
-            </div>
-            <Switch
-              checked={isolatePersonalMemory}
-              onCheckedChange={setIsolatePersonalMemory}
-            />
-          </div>
-        </div>
-
-        <DialogFooter>
-          <Button variant="ghost" size="sm" onClick={onClose}>
-            {t("nextGenPreview.modals.cancel")}
-          </Button>
-          <Button
-            size="sm"
-            onClick={() => {
-              if (!project) return
-              onSave(project.id, {
-                mode,
-                hubUrl: mode === "company_hub" ? hubUrl.trim() : "",
-                hubLabel: mode === "company_hub" ? hubUrl.trim() || "公司中心" : "仅本地台账",
-                projectKey: projectKey.trim() || project.name,
-                governanceMode,
-                isolatePersonalMemory,
-                health: "online",
-              })
-              onClose()
-            }}
-          >
-            {t("nextGenPreview.modals.save")}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
-  )
-}
 
 export function CreateGroupModal({
   open,

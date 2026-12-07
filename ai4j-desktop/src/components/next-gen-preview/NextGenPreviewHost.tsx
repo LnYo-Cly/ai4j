@@ -30,6 +30,7 @@ import type {
   SettingsSnapshot,
   WebConfigSnapshot,
 } from "@/types"
+import { NextGenInfraModals, type RuntimePrefill } from "./NextGenInfraModals"
 import { NextGenPreviewShell } from "./NextGenPreviewShell"
 
 export interface NextGenPreviewHostBridge {
@@ -100,10 +101,25 @@ export interface NextGenPreviewHostBridge {
 
 export function NextGenPreviewHost({ bridge }: { bridge: NextGenPreviewHostBridge }) {
   const [busyAction, setBusyAction] = useState<string | null>(null)
+  const [infraModal, setInfraModal] = useState<"runtime" | "node" | null>(null)
+  const [runtimePrefill, setRuntimePrefill] = useState<RuntimePrefill | null>(null)
   const ragModelsSettings = useMemo(
     () => extractRagModelsSettings(bridge.settings?.values),
     [bridge.settings?.values],
   )
+
+  const runAction = async (key: string, fn: () => Promise<void>, successMsg?: string) => {
+    setBusyAction(key)
+    try {
+      await fn()
+      await bridge.onRefreshHarness()
+      if (successMsg) bridge.onToast(successMsg)
+    } catch (err) {
+      bridge.onToast(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusyAction(null)
+    }
+  }
 
   const harnessCtx = useMemo<HarnessSubViewContext>(
     () => ({
@@ -114,27 +130,20 @@ export function NextGenPreviewHost({ bridge }: { bridge: NextGenPreviewHostBridg
       providerConfig: bridge.config,
       activeModel: bridge.model,
       busyAction,
-      runAction: async (key, fn, successMsg) => {
-        setBusyAction(key)
-        try {
-          await fn()
-          await bridge.onRefreshHarness()
-          if (successMsg) bridge.onToast(successMsg)
-        } catch (err) {
-          bridge.onToast(err instanceof Error ? err.message : String(err))
-        } finally {
-          setBusyAction(null)
-        }
-      },
+      runAction,
       onNavigate: () => {},
       onSwitchToHarnessChat: (prompt) => {
         if (prompt) void bridge.onSend(prompt)
       },
       onSwitchNode: bridge.onSwitchNode,
-      onOpenRuntimeModal: () => bridge.onToast("可在命令行或经典控制面添加自定义运行时"),
-      onOpenNodeModal: () => bridge.onToast("可在设置或项目同步中绑定远端节点"),
+      onOpenRuntimeModal: (prefill) => {
+        setRuntimePrefill(prefill ?? null)
+        setInfraModal("runtime")
+      },
+      onOpenNodeModal: () => setInfraModal("node"),
       onToast: bridge.onToast,
     }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [bridge, busyAction],
   )
 
@@ -266,30 +275,42 @@ export function NextGenPreviewHost({ bridge }: { bridge: NextGenPreviewHostBridg
   )
 
   return (
-    <NextGenPreviewShell
-      isMac={bridge.isMac}
-      workspaceName={bridge.workspaceName}
-      activeWorkspacePath={bridge.activeWorkspacePath}
-      workspaces={bridge.workspaces}
-      sessions={bridge.sessions}
-      activeSessionId={bridge.activeSessionId}
-      liveTurns={bridge.turns}
-      harnessOverview={bridge.harnessOverview}
-      harnessCtx={harnessCtx}
-      mcpServerCount={bridge.mcpGateway?.servers?.length ?? 0}
-      knowledgeElement={knowledgeElement}
-      memoryElement={memoryElement}
-      pluginsElement={pluginsElement}
-      settingsElement={settingsElement}
-      liveChatCanvas={bridge.chatCanvasElement}
-      onOpenCommandPalette={bridge.onOpenCommandPalette}
-      onRefreshHarness={bridge.onRefreshHarness}
-      onSwitchWorkspace={bridge.onSwitchWorkspace}
-      onResumeSession={bridge.onResumeSession}
-      onNewSession={bridge.onNewSession}
-      onSendLiveMessage={bridge.onSend}
-      onOpenCreateWorkspace={bridge.onOpenCreateWorkspace}
-      onToast={bridge.onToast}
-    />
+    <>
+      <NextGenPreviewShell
+        isMac={bridge.isMac}
+        workspaceName={bridge.workspaceName}
+        activeWorkspacePath={bridge.activeWorkspacePath}
+        workspaces={bridge.workspaces}
+        sessions={bridge.sessions}
+        activeSessionId={bridge.activeSessionId}
+        liveTurns={bridge.turns}
+        harnessOverview={bridge.harnessOverview}
+        harnessCtx={harnessCtx}
+        daemonClient={bridge.client}
+        mcpServerCount={bridge.mcpGateway?.servers?.length ?? 0}
+        knowledgeElement={knowledgeElement}
+        memoryElement={memoryElement}
+        pluginsElement={pluginsElement}
+        settingsElement={settingsElement}
+        liveChatCanvas={bridge.chatCanvasElement}
+        onOpenCommandPalette={bridge.onOpenCommandPalette}
+        onRefreshHarness={bridge.onRefreshHarness}
+        onSwitchWorkspace={bridge.onSwitchWorkspace}
+        onResumeSession={bridge.onResumeSession}
+        onNewSession={bridge.onNewSession}
+        onSendLiveMessage={bridge.onSend}
+        onOpenCreateWorkspace={bridge.onOpenCreateWorkspace}
+        onToast={bridge.onToast}
+      />
+      <NextGenInfraModals
+        modal={infraModal}
+        prefill={runtimePrefill}
+        client={bridge.client}
+        overview={bridge.harnessOverview}
+        busyAction={busyAction}
+        runAction={runAction}
+        onClose={() => setInfraModal(null)}
+      />
+    </>
   )
 }

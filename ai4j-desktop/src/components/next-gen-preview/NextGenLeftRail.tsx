@@ -7,11 +7,11 @@ import {
   FolderGit2,
   Inbox,
   MessageSquare,
+  MoreHorizontal,
   PanelLeftClose,
   Plus,
   Puzzle,
   Settings,
-  SlidersHorizontal,
   Users,
 } from "lucide-react"
 import { useState } from "react"
@@ -274,7 +274,7 @@ export function NextGenLeftRail({
                       }}
                       className="rounded p-1 text-[var(--ai4j-text-dim)] opacity-0 transition-opacity hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] group-hover:opacity-100 cursor-pointer"
                     >
-                      <SlidersHorizontal className="h-3 w-3" />
+                      <MoreHorizontal className="h-3.5 w-3.5" />
                     </button>
                   </div>
 
