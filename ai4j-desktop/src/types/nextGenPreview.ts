@@ -120,6 +120,7 @@ export interface DecisionEnvelope {
   liveRef?: {
     kind: "task" | "decision" | "escalation"
     id: string
+    submissionId?: string | null
   }
   trustChain?: ProcessTrustSignal[]
   evidenceArtifacts?: PreviewEvidenceArtifact[]

@@ -16,6 +16,7 @@ import type {
   PreviewGroupChat,
   PreviewProjectRecord,
   PreviewSessionItem,
+  ProjectSyncBinding,
   SourceHealthAlert,
   TrustGrantRecord,
 } from "@/types/nextGenPreview"
@@ -37,6 +38,126 @@ export interface AggregatedPreviewWorkspace {
   ledgerEntries: LedgerEntryRecord[]
   trustGrants: TrustGrantRecord[]
   healthAlerts: SourceHealthAlert[]
+}
+
+export interface LiveGovernanceClient {
+  answerEscalation: (payload: { escalationId: string; answer: string }) => Promise<unknown>
+  resolveHarnessDecision: (decisionId: string, status: "ACCEPTED" | "REJECTED") => Promise<unknown>
+  completeHarnessTask: (taskId: string, submissionId: string, actor?: string) => Promise<unknown>
+}
+
+export interface PreviewOverlayState {
+  projectSyncOverrides: Record<string, ProjectSyncBinding>
+  localSessionsByProject: Record<string, PreviewSessionItem[]>
+  localDelegations: DelegationView[]
+  delegationOverrides: Record<string, Partial<DelegationView>>
+  decisionStatusOverrides: Record<string, DecisionEnvelope["status"]>
+  localTurns: PreviewConversationTurn[]
+  l0TurnOverrides: Record<string, { undone?: boolean; promotedTaskId?: string }>
+}
+
+export async function dispatchLiveDecisionAction(
+  decision: DecisionEnvelope,
+  action: "approve" | "reject",
+  client: LiveGovernanceClient | null | undefined,
+): Promise<boolean> {
+  if (!decision.liveRef) return false
+  if (!client) {
+    throw new Error("Harness daemon client is not connected")
+  }
+  const ref = decision.liveRef
+  if (ref.kind === "escalation") {
+    await client.answerEscalation({
+      escalationId: ref.id,
+      answer: action === "approve" ? "Approved" : "Rejected",
+    })
+    return true
+  }
+  if (ref.kind === "decision") {
+    await client.resolveHarnessDecision(ref.id, action === "approve" ? "ACCEPTED" : "REJECTED")
+    return true
+  }
+  if (ref.kind === "task") {
+    if (action !== "approve") {
+      throw new Error("Live in-review tasks must use rework instead of direct rejection")
+    }
+    if (!ref.submissionId) {
+      throw new Error(`Missing submissionId for live task ${ref.id}`)
+    }
+    await client.completeHarnessTask(ref.id, ref.submissionId, "agent:ceo")
+    return true
+  }
+  return false
+}
+
+export function mergeLiveWithOverlays(
+  base: AggregatedPreviewWorkspace,
+  overlays: PreviewOverlayState,
+): {
+  projects: PreviewProjectRecord[]
+  delegations: DelegationView[]
+  decisions: DecisionEnvelope[]
+  turns: PreviewConversationTurn[]
+} {
+  const decisions = base.decisions.map((item) => {
+    const override = overlays.decisionStatusOverrides[item.id]
+    return override ? { ...item, status: override } : item
+  })
+
+  const projects = base.projects.map((project) => {
+    const extraLocalSessions = project.live
+      ? []
+      : (overlays.localSessionsByProject[project.id] ?? [])
+    const existingIds = new Set(extraLocalSessions.map((s) => s.sessionId))
+    const mergedSessions = [
+      ...extraLocalSessions,
+      ...project.sessions.filter((s) => !existingIds.has(s.sessionId)),
+    ]
+    return {
+      ...project,
+      sync: overlays.projectSyncOverrides[project.id] ?? project.sync,
+      sessions: mergedSessions,
+      unreadDecisions: decisions.filter(
+        (d) => d.projectId === project.id && d.status === "pending",
+      ).length,
+    }
+  })
+
+  const localIds = new Set(overlays.localDelegations.map((d) => d.id))
+  const delegations = [
+    ...overlays.localDelegations,
+    ...base.delegations.filter((d) => !localIds.has(d.id)),
+  ].map((task) => {
+    const patch = overlays.delegationOverrides[task.id]
+    return patch ? { ...task, ...patch } : task
+  })
+
+  const baseTurnIds = new Set(base.turns.map((t) => t.id))
+  const combinedTurns = [
+    ...base.turns,
+    ...overlays.localTurns.filter((t) => !baseTurnIds.has(t.id)),
+  ]
+  const latestLocalBySession = new Map<string, string>()
+  for (const turn of overlays.localTurns) {
+    latestLocalBySession.set(`${turn.projectId}::${turn.sessionId}`, turn.id)
+  }
+
+  const turns = combinedTurns.map((turn) => {
+    const key = `${turn.projectId}::${turn.sessionId}`
+    const latestLocalId = latestLocalBySession.get(key)
+    const completed = latestLocalId ? turn.id !== latestLocalId : turn.completed
+    const l0Patch = overlays.l0TurnOverrides[turn.id]
+    if (!l0Patch && completed === turn.completed) return turn
+    return {
+      ...turn,
+      completed,
+      ...(turn.l0QuickEdit && l0Patch
+        ? { l0QuickEdit: { ...turn.l0QuickEdit, ...l0Patch } }
+        : {}),
+    }
+  })
+
+  return { projects, delegations, decisions, turns }
 }
 
 export function isValidBotProjectBinding(
@@ -181,7 +302,7 @@ export function mapLiveTurnsToPreviewTurns(
       durationSec: Math.max(1, Math.round((assistant?.turnUsage?.durationMs ?? 1200) / 1000)),
       thinkingSummary: assistant?.thinking || "",
       actionRail,
-      conclusion: assistant?.text || "",
+      conclusion: assistant?.text || (assistant?.streaming ? "正在生成回复…" : ""),
     })
   }
 
@@ -231,11 +352,11 @@ export function aggregateProjectWorkspace(opts: {
         : []
     if (projectSessions.length === 0) {
       projectSessions.push({
-        sessionId: `sess-default-${id}`,
+        sessionId: opts.activeSessionId && id === primaryId ? opts.activeSessionId : `sess-default-${id}`,
         projectId: id,
         title: "主对话会话",
         updatedAt: "刚刚",
-        active: id === primaryId && !opts.activeSessionId,
+        active: id === primaryId,
         live: id === primaryId,
       })
     }
@@ -292,6 +413,10 @@ export function aggregateProjectWorkspace(opts: {
     liveTaskId: task.taskId,
   }))
 
+  const submissionsById = new Map(
+    (opts.harnessOverview?.submissions ?? []).map((s) => [s.submissionId, s]),
+  )
+
   const liveDecisions: DecisionEnvelope[] = [
     ...(opts.harnessOverview?.escalations ?? [])
       .filter((e) => e.status === "OPEN")
@@ -320,6 +445,28 @@ export function aggregateProjectWorkspace(opts: {
         status: "pending" as const,
         liveRef: { kind: "decision" as const, id: d.decisionId },
       })),
+    ...(opts.harnessOverview?.tasks ?? [])
+      .filter((task) => task.status === "IN_REVIEW" && Boolean(task.submissionId))
+      .map((task) => {
+        const sub = task.submissionId ? submissionsById.get(task.submissionId) : undefined
+        return {
+          id: `live-task-${task.taskId}`,
+          kind: "acceptance" as const,
+          projectId: primaryId,
+          projectName: primaryName,
+          taskId: task.taskId,
+          title: `${task.taskId} · ${task.title}`,
+          summary: sub?.completionClaim || task.goal || "任务已提交等待 CEO 验收",
+          createdAt: formatEpochShort(task.updatedAtEpochMs),
+          submissionDigest: sub?.submissionDigest,
+          status: "pending" as const,
+          liveRef: {
+            kind: "task" as const,
+            id: task.taskId,
+            submissionId: task.submissionId ?? null,
+          },
+        }
+      }),
   ]
 
   const liveLedgerEntries: LedgerEntryRecord[] = (opts.harnessOverview?.decisions ?? []).map((d) => ({
@@ -333,11 +480,9 @@ export function aggregateProjectWorkspace(opts: {
     timestamp: formatEpochShort(d.createdAtEpochMs),
   }))
 
-  const livePreviewTurns = mapLiveTurnsToPreviewTurns(
-    opts.liveTurns,
-    primaryId,
-    opts.activeSessionId || liveProjects[0]?.sessions[0]?.sessionId || "sess-live",
-  )
+  const liveSessionKey =
+    opts.activeSessionId || liveProjects[0]?.sessions[0]?.sessionId || "sess-live"
+  const livePreviewTurns = mapLiveTurnsToPreviewTurns(opts.liveTurns, primaryId, liveSessionKey)
 
   const scenario =
     opts.includePreviewScenarios !== false ? buildScenarioPack(primaryId, primaryName) : null

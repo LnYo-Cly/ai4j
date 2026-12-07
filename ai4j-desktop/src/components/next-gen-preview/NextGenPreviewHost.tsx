@@ -280,6 +280,7 @@ export function NextGenPreviewHost({ bridge }: { bridge: NextGenPreviewHostBridg
       pluginsElement={pluginsElement}
       settingsElement={settingsElement}
       onOpenCommandPalette={bridge.onOpenCommandPalette}
+      onRefreshHarness={bridge.onRefreshHarness}
       onSwitchWorkspace={bridge.onSwitchWorkspace}
       onResumeSession={bridge.onResumeSession}
       onNewSession={bridge.onNewSession}

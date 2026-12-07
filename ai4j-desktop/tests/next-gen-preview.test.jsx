@@ -15,9 +15,11 @@ import {
   buildPreviewDaReportHtml,
   buildPreviewExplainerHtml,
   computeSourceHealthAlerts,
+  dispatchLiveDecisionAction,
   filterDecisions,
   filterDelegations,
   isValidBotProjectBinding,
+  mergeLiveWithOverlays,
 } from "../src/lib/projectLedgerSource"
 
 function collectLeafKeys(obj, prefix = "") {
@@ -182,5 +184,199 @@ describe("Next-Gen Workbench Preview", () => {
     expect(html).not.toContain("nextgen-right-drawer")
     // Header must NOT contain a Classic/Preview switch pill
     expect(html).not.toContain("切回经典")
+  })
+
+  test("B-01: reactively merges late-arriving live turns, sessions, tasks, and decisions while preserving scenario overlays", () => {
+    const emptyOverlays = {
+      projectSyncOverrides: {},
+      localSessionsByProject: {
+        "proj-payment-core": [
+          {
+            sessionId: "sess-user-local-1",
+            projectId: "proj-payment-core",
+            title: "用户新建场景会话",
+            updatedAt: "刚刚",
+            active: true,
+          },
+        ],
+      },
+      localDelegations: [],
+      delegationOverrides: {},
+      decisionStatusOverrides: {},
+      localTurns: [],
+      l0TurnOverrides: {},
+    }
+
+    const hydrated = aggregateProjectWorkspace({
+      workspaceName: "ai4j-sdk",
+      activeWorkspacePath: "/repo/ai4j-sdk",
+      workspaces: [],
+      sessions: [{ sessionId: "live-sess-42", summary: "真实守护会话", updatedAt: Date.now() }],
+      activeSessionId: "live-sess-42",
+      liveTurns: [
+        { id: "u1", role: "user", timestamp: "16:00", text: "检查支付幂等" },
+        { id: "a1", role: "assistant", timestamp: "16:00", text: "已完成真实推理回复" },
+      ],
+      harnessOverview: {
+        tasks: [
+          {
+            taskId: "task_live_99",
+            title: "真实待验收任务",
+            status: "IN_REVIEW",
+            submissionId: "sub_99",
+          },
+        ],
+        submissions: [
+          {
+            submissionId: "sub_99",
+            taskId: "task_live_99",
+            completionClaim: "All tests green",
+            submissionDigest: "sha256:live99",
+          },
+        ],
+        escalations: [
+          {
+            escalationId: "esc_1",
+            question: "是否升级协议版本？",
+            status: "OPEN",
+          },
+        ],
+        decisions: [
+          {
+            decisionId: "dec_1",
+            question: "选择存储引擎",
+            status: "PROPOSED",
+          },
+        ],
+      },
+      includePreviewScenarios: true,
+    })
+
+    const merged = mergeLiveWithOverlays(hydrated, emptyOverlays)
+    expect(merged.turns.some((t) => t.conclusion === "已完成真实推理回复" && t.sessionId === "live-sess-42")).toBe(true)
+    expect(merged.delegations.some((d) => d.id === "task_live_99" && d.status === "in_review")).toBe(true)
+    expect(merged.decisions.some((d) => d.liveRef?.kind === "escalation" && d.liveRef.id === "esc_1")).toBe(true)
+    expect(merged.decisions.some((d) => d.liveRef?.kind === "decision" && d.liveRef.id === "dec_1")).toBe(true)
+    expect(
+      merged.decisions.some(
+        (d) => d.liveRef?.kind === "task" && d.liveRef.id === "task_live_99" && d.liveRef.submissionId === "sub_99",
+      ),
+    ).toBe(true)
+    // Non-live scenario session survives baseData refreshes
+    const payProj = merged.projects.find((p) => p.id === "proj-payment-core")
+    expect(payProj?.sessions.some((s) => s.sessionId === "sess-user-local-1")).toBe(true)
+  })
+
+  test("B-02: dispatches live Harness governance mutations to daemon client and fails closed on error", async () => {
+    const calls = []
+    const mockClient = {
+      answerEscalation: async (payload) => {
+        calls.push(["answerEscalation", payload])
+      },
+      resolveHarnessDecision: async (id, status) => {
+        calls.push(["resolveHarnessDecision", id, status])
+      },
+      completeHarnessTask: async (taskId, submissionId, actor) => {
+        calls.push(["completeHarnessTask", taskId, submissionId, actor])
+      },
+    }
+
+    expect(
+      await dispatchLiveDecisionAction(
+        {
+          id: "live-esc-1",
+          kind: "escalation",
+          projectId: "/repo",
+          projectName: "ai4j-sdk",
+          title: "Q",
+          summary: "S",
+          createdAt: "now",
+          status: "pending",
+          liveRef: { kind: "escalation", id: "esc_1" },
+        },
+        "approve",
+        mockClient,
+      ),
+    ).toBe(true)
+
+    expect(
+      await dispatchLiveDecisionAction(
+        {
+          id: "live-dec-1",
+          kind: "decision_proposal",
+          projectId: "/repo",
+          projectName: "ai4j-sdk",
+          title: "D",
+          summary: "S",
+          createdAt: "now",
+          status: "pending",
+          liveRef: { kind: "decision", id: "dec_1" },
+        },
+        "reject",
+        mockClient,
+      ),
+    ).toBe(true)
+
+    expect(
+      await dispatchLiveDecisionAction(
+        {
+          id: "live-task-1",
+          kind: "acceptance",
+          projectId: "/repo",
+          projectName: "ai4j-sdk",
+          taskId: "task_99",
+          title: "T",
+          summary: "S",
+          createdAt: "now",
+          status: "pending",
+          liveRef: { kind: "task", id: "task_99", submissionId: "sub_99" },
+        },
+        "approve",
+        mockClient,
+      ),
+    ).toBe(true)
+
+    expect(calls).toEqual([
+      ["answerEscalation", { escalationId: "esc_1", answer: "Approved" }],
+      ["resolveHarnessDecision", "dec_1", "REJECTED"],
+      ["completeHarnessTask", "task_99", "sub_99", "agent:ceo"],
+    ])
+
+    // Fail closed when daemon client is missing or rejects
+    await expect(
+      dispatchLiveDecisionAction(
+        {
+          id: "live-esc-fail",
+          kind: "escalation",
+          projectId: "/repo",
+          projectName: "ai4j-sdk",
+          title: "Q",
+          summary: "S",
+          createdAt: "now",
+          status: "pending",
+          liveRef: { kind: "escalation", id: "esc_2" },
+        },
+        "approve",
+        null,
+      ),
+    ).rejects.toThrow("not connected")
+
+    // Non-live scenario item returns false without touching daemon client
+    expect(
+      await dispatchLiveDecisionAction(
+        {
+          id: "dec-local",
+          kind: "acceptance",
+          projectId: "proj-payment-core",
+          projectName: "payment-core",
+          title: "Local",
+          summary: "S",
+          createdAt: "now",
+          status: "pending",
+        },
+        "approve",
+        mockClient,
+      ),
+    ).toBe(false)
   })
 })

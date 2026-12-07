@@ -47,6 +47,7 @@ export interface NextGenPreviewShellProps {
   pluginsElement: React.ReactNode
   settingsElement: React.ReactNode
   onOpenCommandPalette: () => void
+  onRefreshHarness?: () => Promise<void> | void
   onSwitchWorkspace: (workspacePath: string) => Promise<void> | void
   onResumeSession: (sessionId: string) => Promise<void> | void
   onNewSession: () => Promise<void> | void
