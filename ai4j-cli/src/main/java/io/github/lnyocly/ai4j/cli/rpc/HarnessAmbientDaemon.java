@@ -96,6 +96,7 @@ final class HarnessAmbientDaemon implements Closeable {
     private final Runnable onStateChanged;
     private final ProactiveSentinelBridge proactiveSentinel;
     private final HarnessDreamEngine dreamEngine;
+    private volatile DoAnythingScheduleRunner doAnythingRunner;
 
     private final Object lock = new Object();
     private final List<Map<String, Object>> channelConfigs = new CopyOnWriteArrayList<Map<String, Object>>();
@@ -180,6 +181,12 @@ final class HarnessAmbientDaemon implements Closeable {
         this.onStateChanged = onStateChanged;
         this.proactiveSentinel = new ProactiveSentinelBridge(this.workspacePath, this.controlPlane, modelClientSupplier);
         this.dreamEngine = new HarnessDreamEngine(this.workspacePath, this.controlPlane, modelClientSupplier);
+        this.doAnythingRunner = new DoAnythingScheduleRunner(
+                this.workspacePath,
+                this.controlPlane == null || this.controlPlane.getDecisionsRuntime() == null
+                        ? null
+                        : this.controlPlane.getDecisionsRuntime().getCredentialStore()
+        );
         this.scheduler = Executors.newSingleThreadScheduledExecutor(new ThreadFactory() {
             @Override
             public Thread newThread(Runnable r) {
@@ -199,6 +206,12 @@ final class HarnessAmbientDaemon implements Closeable {
 
     HarnessDreamEngine getDreamEngine() {
         return dreamEngine;
+    }
+
+    void setDoAnythingScheduleRunner(DoAnythingScheduleRunner runner) {
+        if (runner != null) {
+            this.doAnythingRunner = runner;
+        }
     }
 
     QuietHoursPolicy currentQuietHoursPolicy() {
@@ -678,6 +691,12 @@ final class HarnessAmbientDaemon implements Closeable {
                                 : sched.getMetadata();
                         String checkCommand = stringVal(meta.get("checkCommand"));
                         String prompt = stringVal(meta.get("prompt"));
+
+                        if (DoAnythingScheduleRunner.isDoAnythingSchedule(meta)) {
+                            return doAnythingRunner.runForSchedule(
+                                    context, sched, meta, scheduleId, controlPlane.getScopeKey(),
+                                    HarnessAmbientDaemon.this::sendAlertToChannels);
+                        }
 
                         if (sched != null && sched.getMode() == ScheduleMode.DETECT) {
                             if (checkCommand != null) {
@@ -1315,33 +1334,9 @@ final class HarnessAmbientDaemon implements Closeable {
     }
 
     private ShellOutcome runShellCheck(String command) {
-        boolean isWindows = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
-        List<String> cmd = isWindows
-                ? Arrays.asList("cmd.exe", "/c", command)
-                : Arrays.asList("sh", "-c", command);
-        try {
-            ProcessBuilder pb = new ProcessBuilder(cmd);
-            pb.directory(workspacePath.toFile());
-            pb.redirectErrorStream(true);
-            Process p = pb.start();
-            ByteArrayOutputStream baos = new ByteArrayOutputStream();
-            InputStream in = p.getInputStream();
-            byte[] buf = new byte[4096];
-            int n;
-            while ((n = in.read(buf)) >= 0) {
-                if (baos.size() < 16384) {
-                    baos.write(buf, 0, n);
-                }
-            }
-            boolean finished = p.waitFor(60L, TimeUnit.SECONDS);
-            if (!finished) {
-                p.destroyForcibly();
-                return new ShellOutcome(-1, "Command timed out after 60s");
-            }
-            return new ShellOutcome(p.exitValue(), new String(baos.toByteArray(), StandardCharsets.UTF_8).trim());
-        } catch (Exception ex) {
-            return new ShellOutcome(-1, ex.getMessage() == null ? ex.toString() : ex.getMessage());
-        }
+        DoAnythingScheduleRunner.CommandOutcome out =
+                DoAnythingScheduleRunner.runWorkspaceShellCommand(workspacePath, command, 60);
+        return new ShellOutcome(out.exitCode, out.output);
     }
 
     private static void postJson(String urlStr, String jsonBody) {

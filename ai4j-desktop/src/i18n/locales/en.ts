@@ -2,6 +2,7 @@ import { centerEn } from "./viewsCenter"
 import { decisionsEn } from "./viewsDecisions"
 import { dockTrajectoryEn } from "./viewsDockTrajectory"
 import { pluginsStatsEn } from "./viewsPluginsStats"
+import { scheduleSystemEn } from "./viewsSchedules"
 import { settingsModelsEn } from "./viewsSettingsModels"
 import { workspaceFoldersEn } from "./viewsWorkspace"
 
@@ -671,21 +672,7 @@ export const en = {
       dreamToggleDesc: "Prunes chatter, invalidates superseded facts with DERIVED_FROM lineage, runs path reality check, and projects .ai4j/memory/MEMORY.md.",
       dreamRunNow: "Run Dream Now",
       dreamSendBrief: "Send Morning Brief",
-      schedulesTitle: "Scheduled Jobs (DETECT / REMEDIATE)",
-      newSchedule: "New Schedule",
-      noSchedules: "No schedules configured yet. Add read-only DETECT checks or automated REMEDIATE jobs.",
-      scheduleRunNow: "Run Now",
-      scheduleRunToast: "Triggered schedule execution",
-      scheduleCreatedToast: "Created scheduled job",
-      scheduleToggledToast: "Updated schedule state",
-      scheduleModalTitle: "Create Scheduled Job",
-      scheduleModalDesc: "DETECT is strictly read-only (facts & alerts only); REMEDIATE can create tasks and dispatch workers.",
-      scheduleNameLabel: "Schedule Name",
-      scheduleNamePlaceholder: "e.g. Nightly Maven regression check",
-      scheduleModeLabel: "Mode",
-      scheduleCronLabel: "Cadence (interval:<sec> or 5-field cron)",
-      scheduleCheckCmdLabel: "Check Command (optional, for DETECT)",
-      schedulePromptLabel: "Remediation Prompt (optional, for REMEDIATE)",
+      ...scheduleSystemEn,
       channelsTitle: "IM Channels & Interactive Approvals",
       addChannel: "Add Channel",
       noChannels: "No IM channels connected yet. Connect Feishu, DingTalk, Telegram, or Webhook to receive mobile alerts and approve remotely.",

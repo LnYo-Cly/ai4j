@@ -1541,18 +1541,7 @@ final class HarnessControlPlaneService implements Closeable {
         String description = optionalString(params, "description");
         boolean enabled = params == null || !params.has("enabled") || params.get("enabled").asBoolean(true);
         Map<String, Object> metadata = new LinkedHashMap<String, Object>();
-        String checkCommand = optionalString(params, "checkCommand");
-        if (checkCommand != null) {
-            metadata.put("checkCommand", checkCommand);
-        }
-        String prompt = optionalString(params, "prompt");
-        if (prompt != null) {
-            metadata.put("prompt", prompt);
-        }
-        String actionType = optionalString(params, "actionType");
-        if (actionType != null) {
-            metadata.put("actionType", actionType);
-        }
+        DoAnythingScheduleRunner.populateScheduleMetadata(params, metadata);
         ScheduleRecord rec = gateway.createSchedule(ScheduleSpec.builder()
                 .scheduleId(optionalString(params, "scheduleId"))
                 .scopeKey(scopeKey)
