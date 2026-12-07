@@ -101,7 +101,7 @@ export const viewsKnowledgeV2Zh = {
       title: "会话级知识沉淀审批",
       subtitle: "从当前对话提炼 1~5 条结构化知识卡片，并自动对照目标知识库检测重复与权威文档冲突。绝不静默自动入库。",
       targetDatasetLabel: "目标知识集（仅支持本地 / 工作区可写库）",
-      noWritableDataset: "当前没有可写的本地或工作区知识集（远程只读库不支持沉淀）。请先在知识库工作台新建本地知识集。",
+      noWritableDataset: "当前没有可写的本地或工作区知识集（远程只读库不支持沉淀）。请先在知识库新建本地知识集。",
       scopeLabel: "提炼范围",
       scopeFull: "整个会话",
       scopeLastN: "最近 {{count}} 轮",

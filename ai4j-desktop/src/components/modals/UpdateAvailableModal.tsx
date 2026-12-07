@@ -134,6 +134,7 @@ export function UpdateAvailableModal() {
     installOutcome,
     setModalOpen,
     installAndRestart,
+    cancelInstall,
     openReleasePage,
   } = useAppUpdate()
 
@@ -169,6 +170,14 @@ export function UpdateAvailableModal() {
     return t("updateModalWave3.singleSummary", { version: update.latestVersion })
   })()
 
+  const isInstallingHandoff = installing && progress?.stage === "installing"
+  const canCancelDownload = installing && !isInstallingHandoff
+  const isConnecting =
+    installing &&
+    progress?.stage !== "verifying" &&
+    progress?.stage !== "installing" &&
+    (!progress || progress.downloadedBytes <= 0)
+
   const primaryButtonLabel = (() => {
     if (installing) {
       if (progress?.stage === "verifying") return t("updateModalWave3.verifyingBtn")
@@ -177,6 +186,9 @@ export function UpdateAvailableModal() {
         return t("updateModalWave3.downloadingPctBtn", { pct: progress.percent })
       }
       return t("updateModalWave3.downloadingBtn")
+    }
+    if (installError && (update.seamlessUpdaterReady || update.canAutoInstall)) {
+      return t("updateModalWave3.retryUpdateBtn")
     }
     if (update.seamlessUpdaterReady || update.canAutoInstall) {
       if (update.seamlessUpdaterReady || isWindows) {
@@ -230,21 +242,37 @@ export function UpdateAvailableModal() {
                         ? t("updateModalWave3.verifyingStatus")
                         : progress?.stage === "installing"
                           ? t("updateModalWave3.installingStatus")
-                          : t("updateModalWave3.downloadingStatus")}
+                          : isConnecting
+                            ? t("updateModalWave3.connectingStatus")
+                            : t("updateModalWave3.downloadingStatus")}
                     </span>
                   </span>
-                  {progress && progress.downloadedBytes > 0 && (
+                  {progress && progress.downloadedBytes > 0 ? (
                     <span className="font-mono text-[11px] text-[var(--ai4j-text-muted)]">
                       {progress.totalBytes
                         ? `${formatBytes(progress.downloadedBytes)} / ${formatBytes(progress.totalBytes)}`
                         : formatBytes(progress.downloadedBytes)}
                     </span>
+                  ) : (
+                    isConnecting && (
+                      <button
+                        type="button"
+                        onClick={() => void openReleasePage()}
+                        className="shrink-0 text-[11px] font-medium text-[var(--ai4j-text-muted)] underline underline-offset-2 transition-colors hover:text-[var(--ai4j-text-primary)] cursor-pointer"
+                      >
+                        {t("updateModalWave3.openReleaseFallback")}
+                      </button>
+                    )
                   )}
                 </div>
                 <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--ai4j-surface-2)]">
                   <div
-                    className="h-full rounded-full bg-[var(--ai4j-accent)] transition-all duration-150"
-                    style={{ width: `${progress?.percent ?? 12}%` }}
+                    className={
+                      isConnecting
+                        ? "h-full w-1/3 animate-pulse rounded-full bg-[var(--ai4j-accent)]/75"
+                        : "h-full rounded-full bg-[var(--ai4j-accent)] transition-all duration-150"
+                    }
+                    style={isConnecting ? undefined : { width: `${progress?.percent ?? 12}%` }}
                   />
                 </div>
               </div>
@@ -290,16 +318,29 @@ export function UpdateAvailableModal() {
           </button>
 
           <div className="flex items-center gap-2">
+            {canCancelDownload ? (
+              <button
+                type="button"
+                data-testid="update-cancel-download-btn"
+                onClick={() => void cancelInstall()}
+                className="inline-flex h-8 items-center rounded-lg border border-[var(--ai4j-border-default)] px-3.5 text-[12.5px] font-medium text-[var(--ai4j-text-secondary)] transition-colors hover:border-rose-400/50 hover:bg-rose-500/10 hover:text-rose-600 dark:hover:text-rose-300 cursor-pointer"
+              >
+                {t("updateModalWave3.cancelDownloadBtn")}
+              </button>
+            ) : (
+              <button
+                type="button"
+                data-testid="update-later-btn"
+                disabled={isInstallingHandoff}
+                onClick={() => setModalOpen(false)}
+                className="inline-flex h-8 items-center rounded-lg px-3.5 text-[12.5px] font-medium text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] disabled:opacity-50 cursor-pointer"
+              >
+                {t("updateModalWave3.laterBtn")}
+              </button>
+            )}
             <button
               type="button"
-              disabled={installing && progress?.stage === "installing"}
-              onClick={() => setModalOpen(false)}
-              className="inline-flex h-8 items-center rounded-lg px-3.5 text-[12.5px] font-medium text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] disabled:opacity-50 cursor-pointer"
-            >
-              {t("updateModalWave3.laterBtn")}
-            </button>
-            <button
-              type="button"
+              data-testid="update-primary-btn"
               disabled={installing}
               onClick={() => void installAndRestart()}
               className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--ai4j-accent)] px-3.5 text-[12.5px] font-medium text-[var(--ai4j-accent-fg)] shadow-xs transition-opacity hover:opacity-90 disabled:opacity-60 cursor-pointer"

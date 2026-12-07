@@ -29,6 +29,8 @@ import { KnowledgeXRayDrawer } from "../src/components/knowledge/KnowledgeXRayDr
 import { RagModelsSection } from "../src/components/settings/RagModelsSection"
 import { KnowledgeMentionPopup } from "../src/components/workbench/KnowledgeMentionPopup"
 import { RightDockHeader } from "../src/components/dock/RightDockHeader"
+import { KnowledgeHeaderBar } from "../src/components/knowledge/KnowledgeHeaderBar"
+import { KnowledgeTreeSidebar } from "../src/components/knowledge/KnowledgeTreeSidebar"
 import { WorkbenchHeader } from "../src/components/workbench/WorkbenchHeader"
 import { TooltipProvider } from "../src/components/ui/tooltip"
 import {
@@ -1234,8 +1236,10 @@ test("PC-3 (GUI-P2-2): Dirty Wiki page & Eval dataset edits trigger confirmation
 // ============================================================================
 // Group 1 (GUI-P2-1): WorkbenchHeader, CommandPalette, RightDock & Citation Batch
 // ============================================================================
-test("GUI-P2-1: WorkbenchHeader knowledge title, CommandPalette knowledge entry, RightDock switch-back, and multi-citation batch stepping", async () => {
-  // 1) WorkbenchHeader localized knowledge title (even when isEmptyLanding=true)
+test("GUI-P2-1: Single-track Knowledge header/naming, CommandPalette knowledge entry, RightDock switch-back, and multi-citation batch stepping", async () => {
+  // 1) Knowledge is a single-track view: WorkbenchHeader hides cleanly (no double top bar),
+  //    KnowledgeHeaderBar owns the single localized title ("知识库" / "Knowledge"), and
+  //    KnowledgeTreeSidebar owns the aligned top-left Back button.
   const baseHeaderProps = {
     navPage: "knowledge" as const,
     workbenchTab: "chat" as const,
@@ -1270,25 +1274,78 @@ test("GUI-P2-1: WorkbenchHeader knowledge title, CommandPalette knowledge entry,
     onOpenCommandPalette: () => {},
     onUndo: () => {},
   }
+  const kbHeaderProps = {
+    activeDataset: null,
+    isMounted: false,
+    rightDrawer: "none" as const,
+    syncingDatasetId: null,
+    syncProgress: null,
+    onToggleMount: () => {},
+    onRequestReindex: () => {},
+    onToggleDrawer: () => {},
+    onOpenCommandPalette: () => {},
+  }
   const prevLang = i18n.language
   try {
+    // Unified naming: navTitle === pageTitle with zero "知识库工作台" / "Knowledge Workspace" drift
+    expect(viewsKnowledgeZh.knowledge.navTitle).toBe("知识库")
+    expect(viewsKnowledgeZh.knowledge.pageTitle).toBe("知识库")
+    expect(viewsKnowledgeEn.knowledge.navTitle).toBe("Knowledge")
+    expect(viewsKnowledgeEn.knowledge.pageTitle).toBe("Knowledge")
+    expect(JSON.stringify(viewsKnowledgeZh)).not.toContain("知识库工作台")
+    expect(JSON.stringify(viewsKnowledgeEn)).not.toContain("Knowledge Workspace")
+
     await i18n.changeLanguage("en")
-    const headerEn = renderToStaticMarkup(
+    const workbenchHeaderEn = renderToStaticMarkup(
       <TooltipProvider>
         <WorkbenchHeader {...baseHeaderProps} />
       </TooltipProvider>,
     )
-    expect(headerEn).toContain("<h1")
-    expect(headerEn).toContain(viewsKnowledgeEn.knowledge.pageTitle)
-    expect(headerEn).not.toContain("sidebar.knowledgeBase")
+    expect(workbenchHeaderEn).toBe("")
+
+    const kbHeaderEn = renderToStaticMarkup(
+      <TooltipProvider>
+        <KnowledgeHeaderBar {...kbHeaderProps} />
+      </TooltipProvider>,
+    )
+    expect(kbHeaderEn).toContain("<h1")
+    expect(kbHeaderEn).toContain(viewsKnowledgeEn.knowledge.pageTitle)
+    expect(kbHeaderEn).not.toContain("Knowledge Workspace")
 
     await i18n.changeLanguage("zh-CN")
-    const headerZh = renderToStaticMarkup(
+    const kbHeaderZh = renderToStaticMarkup(
       <TooltipProvider>
-        <WorkbenchHeader {...baseHeaderProps} />
+        <KnowledgeHeaderBar {...kbHeaderProps} />
       </TooltipProvider>,
     )
-    expect(headerZh).toContain(viewsKnowledgeZh.knowledge.pageTitle)
+    expect(kbHeaderZh).toContain(viewsKnowledgeZh.knowledge.pageTitle)
+    expect(kbHeaderZh).not.toContain("知识库工作台")
+
+    const kbSidebarZh = renderToStaticMarkup(
+      <TooltipProvider>
+        <KnowledgeTreeSidebar
+          width={268}
+          datasets={[]}
+          activeDatasetId={null}
+          activeDocumentId={null}
+          documentsByDataset={{}}
+          syncingDatasetId={null}
+          uploadingDatasetId={null}
+          onSelectDataset={() => {}}
+          onSelectDocument={() => {}}
+          onOpenCreateDataset={() => {}}
+          onOpenLinkFolder={() => {}}
+          onOpenCreateNote={() => {}}
+          onOpenConnectRemote={() => {}}
+          onUploadFiles={() => {}}
+          onSyncDataset={() => {}}
+          onRequestDeleteDataset={() => {}}
+          onRequestDeleteDocument={() => {}}
+          onBackToWorkbench={() => {}}
+        />
+      </TooltipProvider>,
+    )
+    expect(kbSidebarZh).toContain('data-testid="knowledge-back-to-workbench"')
   } finally {
     await i18n.changeLanguage(prevLang)
   }

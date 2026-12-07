@@ -3,6 +3,8 @@ use std::fs::{self, File};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering as AtomicOrdering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -22,6 +24,138 @@ const GITHUB_RELEASES_API: &str = "https://api.github.com/repos/LnYo-Cly/ai4j/re
 const GITHUB_RELEASES_WEB: &str = "https://github.com/LnYo-Cly/ai4j/releases";
 const ALLOWED_DOWNLOAD_PREFIX: &str = "https://github.com/LnYo-Cly/ai4j/releases/download/";
 const UPDATE_PROGRESS_EVENT: &str = "studio://update-progress";
+const UPDATE_CONNECT_TIMEOUT_SECS: u64 = 15;
+const UPDATE_READ_TIMEOUT_SECS: u64 = 30;
+const UPDATE_TOTAL_TIMEOUT_SECS: u64 = 600;
+
+struct ActiveUpdateDownload {
+    id: u64,
+    cancel_flag: Arc<AtomicBool>,
+    in_installing_stage: Arc<AtomicBool>,
+    abort_fn: Arc<dyn Fn() + Send + Sync>,
+}
+
+struct UpdateDownloadCoordinator {
+    next_id: AtomicU64,
+    active: Mutex<Option<ActiveUpdateDownload>>,
+}
+
+impl UpdateDownloadCoordinator {
+    fn new() -> Self {
+        Self {
+            next_id: AtomicU64::new(1),
+            active: Mutex::new(None),
+        }
+    }
+
+    fn is_installing(&self) -> bool {
+        self.active
+            .lock()
+            .ok()
+            .and_then(|guard| {
+                guard
+                    .as_ref()
+                    .map(|active| active.in_installing_stage.load(AtomicOrdering::SeqCst))
+            })
+            .unwrap_or(false)
+    }
+
+    fn register(
+        &self,
+        cancel_flag: Arc<AtomicBool>,
+        in_installing_stage: Arc<AtomicBool>,
+        abort_fn: Arc<dyn Fn() + Send + Sync>,
+    ) -> Result<u64, String> {
+        let mut guard = self
+            .active
+            .lock()
+            .map_err(|_| "Update download coordinator lock poisoned".to_string())?;
+        if let Some(existing) = guard.as_ref() {
+            if existing.in_installing_stage.load(AtomicOrdering::SeqCst) {
+                return Err("Update installation is already in progress".to_string());
+            }
+            existing.cancel_flag.store(true, AtomicOrdering::SeqCst);
+            (existing.abort_fn)();
+        }
+        let id = self.next_id.fetch_add(1, AtomicOrdering::SeqCst);
+        *guard = Some(ActiveUpdateDownload {
+            id,
+            cancel_flag,
+            in_installing_stage,
+            abort_fn,
+        });
+        Ok(id)
+    }
+
+    fn cancel_active(&self) -> bool {
+        let Ok(mut guard) = self.active.lock() else {
+            return false;
+        };
+        if let Some(existing) = guard.as_ref() {
+            if existing.in_installing_stage.load(AtomicOrdering::SeqCst) {
+                return false;
+            }
+        } else {
+            return false;
+        }
+        if let Some(active) = guard.take() {
+            active.cancel_flag.store(true, AtomicOrdering::SeqCst);
+            (active.abort_fn)();
+            return true;
+        }
+        false
+    }
+
+    fn finish(&self, id: u64) {
+        if let Ok(mut guard) = self.active.lock() {
+            if guard.as_ref().is_some_and(|active| active.id == id) {
+                *guard = None;
+            }
+        }
+    }
+}
+
+fn update_coordinator() -> &'static UpdateDownloadCoordinator {
+    static COORDINATOR: OnceLock<UpdateDownloadCoordinator> = OnceLock::new();
+    COORDINATOR.get_or_init(UpdateDownloadCoordinator::new)
+}
+
+fn cancelled_outcome() -> InstallUpdateOutcome {
+    InstallUpdateOutcome {
+        action: "cancelled".to_string(),
+        file_path: String::new(),
+        sha256: String::new(),
+        verified: false,
+    }
+}
+
+fn enter_installing_stage(
+    cancel_flag: &AtomicBool,
+    in_installing_stage: &AtomicBool,
+) -> bool {
+    if cancel_flag.load(AtomicOrdering::SeqCst) {
+        return false;
+    }
+    in_installing_stage.store(true, AtomicOrdering::SeqCst);
+    if cancel_flag.load(AtomicOrdering::SeqCst) {
+        in_installing_stage.store(false, AtomicOrdering::SeqCst);
+        return false;
+    }
+    true
+}
+
+fn cleanup_temp_file(slot: &Mutex<Option<PathBuf>>) {
+    if let Ok(mut guard) = slot.lock() {
+        if let Some(path) = guard.take() {
+            let _ = fs::remove_file(path);
+        }
+    }
+}
+
+#[tauri::command]
+pub fn cancel_update_download() -> Result<bool, String> {
+    Ok(update_coordinator().cancel_active())
+}
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -225,12 +359,18 @@ fn build_update_check_result(
 async fn try_native_tauri_updater(
     app: &AppHandle,
     proxy_policy: &UpdateProxyPolicy,
+    cancel_flag: &Arc<AtomicBool>,
+    in_installing_stage: &Arc<AtomicBool>,
 ) -> Option<Result<InstallUpdateOutcome, String>> {
-    if !is_native_updater_configured(app) {
+    if !is_native_updater_configured(app) || cancel_flag.load(AtomicOrdering::SeqCst) {
         return None;
     }
 
-    let mut builder = app.updater_builder();
+    let mut builder = app.updater_builder().configure_client(|client| {
+        client
+            .connect_timeout(Duration::from_secs(UPDATE_CONNECT_TIMEOUT_SECS))
+            .read_timeout(Duration::from_secs(UPDATE_READ_TIMEOUT_SECS))
+    });
     match proxy_policy {
         UpdateProxyPolicy::Direct => {
             builder = builder.no_proxy();
@@ -254,11 +394,18 @@ async fn try_native_tauri_updater(
         Err(_) => return None,
     };
 
+    if cancel_flag.load(AtomicOrdering::SeqCst) {
+        return Some(Ok(cancelled_outcome()));
+    }
+
     emit_progress(app, "downloading", 0, None, Some(0), None);
     let app_chunk = app.clone();
     let app_finish = app.clone();
-    let daemon_stopped = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let daemon_stopped_finish = std::sync::Arc::clone(&daemon_stopped);
+    let cancel_chunk = Arc::clone(cancel_flag);
+    let cancel_finish = Arc::clone(cancel_flag);
+    let installing_finish = Arc::clone(in_installing_stage);
+    let daemon_stopped = Arc::new(AtomicBool::new(false));
+    let daemon_stopped_finish = Arc::clone(&daemon_stopped);
     let mut downloaded: u64 = 0;
     let mut last_emit = Instant::now();
     let mut last_percent: Option<u8> = Some(0);
@@ -266,6 +413,9 @@ async fn try_native_tauri_updater(
     let install_res = update
         .download_and_install(
             move |chunk_len, content_len| {
+                if cancel_chunk.load(AtomicOrdering::SeqCst) {
+                    return;
+                }
                 downloaded = downloaded.saturating_add(chunk_len as u64);
                 let percent = content_len.and_then(|total| {
                     downloaded
@@ -280,22 +430,32 @@ async fn try_native_tauri_updater(
                 }
             },
             move || {
+                if !enter_installing_stage(&cancel_finish, &installing_finish) {
+                    return;
+                }
                 emit_progress(&app_finish, "installing", 0, None, Some(100), None);
                 crate::mark_quitting();
                 if let Some(state) = app_finish.try_state::<crate::DaemonProcessState>() {
                     state.stop();
-                    daemon_stopped_finish.store(true, std::sync::atomic::Ordering::SeqCst);
+                    daemon_stopped_finish.store(true, AtomicOrdering::SeqCst);
                 }
             },
         )
         .await;
 
+    if cancel_flag.load(AtomicOrdering::SeqCst) {
+        return Some(Ok(cancelled_outcome()));
+    }
+
     match install_res {
         Ok(()) => {
             let app_restart = app.clone();
+            let cancel_restart = Arc::clone(cancel_flag);
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_millis(350));
-                app_restart.restart();
+                if !cancel_restart.load(AtomicOrdering::SeqCst) {
+                    app_restart.restart();
+                }
             });
             Some(Ok(InstallUpdateOutcome {
                 action: "restarting".to_string(),
@@ -305,8 +465,9 @@ async fn try_native_tauri_updater(
             }))
         }
         Err(err) => {
+            in_installing_stage.store(false, AtomicOrdering::SeqCst);
             crate::clear_quitting();
-            if daemon_stopped.load(std::sync::atomic::Ordering::SeqCst) {
+            if daemon_stopped.load(AtomicOrdering::SeqCst) {
                 let app_recover = app.clone();
                 let _ = tauri::async_runtime::spawn_blocking(move || {
                     if !crate::is_quitting() {
@@ -329,12 +490,87 @@ pub async fn download_and_install_update(
     version: String,
     sha256_sums_url: Option<String>,
 ) -> Result<InstallUpdateOutcome, String> {
+    let coordinator = update_coordinator();
+    if coordinator.is_installing() {
+        return Err("Update installation is already in progress".to_string());
+    }
+
+    let cancel_flag = Arc::new(AtomicBool::new(false));
+    let in_installing_stage = Arc::new(AtomicBool::new(false));
+    let part_path_slot: Arc<Mutex<Option<PathBuf>>> = Arc::new(Mutex::new(None));
+
+    let task_cancel = Arc::clone(&cancel_flag);
+    let task_installing = Arc::clone(&in_installing_stage);
+    let task_part_slot = Arc::clone(&part_path_slot);
+
+    let join_handle = tauri::async_runtime::spawn(async move {
+        run_download_and_install_update(
+            app,
+            download_url,
+            version,
+            sha256_sums_url,
+            task_cancel,
+            task_installing,
+            task_part_slot,
+        )
+        .await
+    });
+
+    let abort_handle = join_handle.inner().abort_handle();
+    let download_id = match coordinator.register(
+        Arc::clone(&cancel_flag),
+        Arc::clone(&in_installing_stage),
+        Arc::new(move || abort_handle.abort()),
+    ) {
+        Ok(id) => id,
+        Err(err) => {
+            cancel_flag.store(true, AtomicOrdering::SeqCst);
+            join_handle.abort();
+            return Err(err);
+        }
+    };
+
+    let join_result = join_handle.await;
+    coordinator.finish(download_id);
+
+    if cancel_flag.load(AtomicOrdering::SeqCst) {
+        cleanup_temp_file(&part_path_slot);
+        return Ok(cancelled_outcome());
+    }
+
+    match join_result {
+        Ok(outcome) => outcome,
+        Err(err) => {
+            cleanup_temp_file(&part_path_slot);
+            Err(format!("Update download interrupted: {}", err))
+        }
+    }
+}
+
+async fn run_download_and_install_update(
+    app: AppHandle,
+    download_url: String,
+    version: String,
+    sha256_sums_url: Option<String>,
+    cancel_flag: Arc<AtomicBool>,
+    in_installing_stage: Arc<AtomicBool>,
+    part_path_slot: Arc<Mutex<Option<PathBuf>>>,
+) -> Result<InstallUpdateOutcome, String> {
     let proxy_policy = proxy_config::resolve_update_proxy_policy();
-    if let Some(native_outcome) = try_native_tauri_updater(&app, &proxy_policy).await {
+    if let Some(native_outcome) =
+        try_native_tauri_updater(&app, &proxy_policy, &cancel_flag, &in_installing_stage).await
+    {
+        if cancel_flag.load(AtomicOrdering::SeqCst) {
+            return Ok(cancelled_outcome());
+        }
         if native_outcome.is_ok() {
             return native_outcome;
         }
         // If signed native updater fails (e.g. latest.json not yet propagated), fall through to SHA-256 installer fallback
+    }
+
+    if cancel_flag.load(AtomicOrdering::SeqCst) {
+        return Ok(cancelled_outcome());
     }
 
     let trimmed_url = download_url.trim();
@@ -368,13 +604,17 @@ pub async fn download_and_install_update(
 
     let target_path = update_dir.join(&safe_filename);
     let part_path = update_dir.join(format!("{}.part", safe_filename));
+    if let Ok(mut guard) = part_path_slot.lock() {
+        *guard = Some(part_path.clone());
+    }
 
     let current_version = app.package_info().version.to_string();
     let user_agent = format!("AI4J-Studio/{}", current_version);
 
     let client_builder = reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(15))
-        .timeout(Duration::from_secs(600))
+        .connect_timeout(Duration::from_secs(UPDATE_CONNECT_TIMEOUT_SECS))
+        .read_timeout(Duration::from_secs(UPDATE_READ_TIMEOUT_SECS))
+        .timeout(Duration::from_secs(UPDATE_TOTAL_TIMEOUT_SECS))
         .user_agent(&user_agent);
     let client = proxy_config::apply_to_reqwest_builder(client_builder, &proxy_policy)?
         .build()
@@ -387,6 +627,11 @@ pub async fn download_and_install_update(
         .send()
         .await
         .map_err(|err| format!("Failed to download update package: {}", err))?;
+
+    if cancel_flag.load(AtomicOrdering::SeqCst) {
+        cleanup_temp_file(&part_path_slot);
+        return Ok(cancelled_outcome());
+    }
 
     if !response.status().is_success() {
         return Err(format!(
@@ -405,12 +650,22 @@ pub async fn download_and_install_update(
     let mut last_percent: Option<u8> = Some(0);
 
     loop {
+        if cancel_flag.load(AtomicOrdering::SeqCst) {
+            drop(file);
+            cleanup_temp_file(&part_path_slot);
+            return Ok(cancelled_outcome());
+        }
         let next_chunk = response.chunk().await;
         match next_chunk {
             Ok(Some(chunk)) => {
+                if cancel_flag.load(AtomicOrdering::SeqCst) {
+                    drop(file);
+                    cleanup_temp_file(&part_path_slot);
+                    return Ok(cancelled_outcome());
+                }
                 if let Err(err) = file.write_all(&chunk) {
                     drop(file);
-                    let _ = fs::remove_file(&part_path);
+                    cleanup_temp_file(&part_path_slot);
                     return Err(format!("Failed to write update installer to disk: {}", err));
                 }
                 hasher.update(&chunk);
@@ -432,7 +687,7 @@ pub async fn download_and_install_update(
             Ok(None) => break,
             Err(err) => {
                 drop(file);
-                let _ = fs::remove_file(&part_path);
+                cleanup_temp_file(&part_path_slot);
                 return Err(format!("Download interrupted: {}", err));
             }
         }
@@ -440,10 +695,15 @@ pub async fn download_and_install_update(
 
     if let Err(err) = file.flush() {
         drop(file);
-        let _ = fs::remove_file(&part_path);
+        cleanup_temp_file(&part_path_slot);
         return Err(format!("Failed to flush update installer: {}", err));
     }
     drop(file);
+
+    if cancel_flag.load(AtomicOrdering::SeqCst) {
+        cleanup_temp_file(&part_path_slot);
+        return Ok(cancelled_outcome());
+    }
 
     emit_progress(
         &app,
@@ -459,19 +719,26 @@ pub async fn download_and_install_update(
 
     if let Some(sums_url) = trimmed_sums_url {
         let sums_builder = reqwest::Client::builder()
-            .timeout(Duration::from_secs(15))
+            .connect_timeout(Duration::from_secs(UPDATE_CONNECT_TIMEOUT_SECS))
+            .read_timeout(Duration::from_secs(UPDATE_READ_TIMEOUT_SECS))
+            .timeout(Duration::from_secs(30))
             .user_agent(&user_agent);
         let sums_client = proxy_config::apply_to_reqwest_builder(sums_builder, &proxy_policy)?
             .build()
             .map_err(|err| format!("Failed to initialize checksum HTTP client: {}", err))?;
 
         let sums_resp = sums_client.get(&sums_url).send().await.map_err(|err| {
-            let _ = fs::remove_file(&part_path);
+            cleanup_temp_file(&part_path_slot);
             format!("Failed to download SHA256SUMS.txt for verification: {}", err)
         })?;
 
+        if cancel_flag.load(AtomicOrdering::SeqCst) {
+            cleanup_temp_file(&part_path_slot);
+            return Ok(cancelled_outcome());
+        }
+
         if !sums_resp.status().is_success() {
-            let _ = fs::remove_file(&part_path);
+            cleanup_temp_file(&part_path_slot);
             return Err(format!(
                 "SHA256SUMS.txt request returned HTTP {}",
                 sums_resp.status().as_u16()
@@ -479,13 +746,13 @@ pub async fn download_and_install_update(
         }
 
         let sums_text = sums_resp.text().await.map_err(|err| {
-            let _ = fs::remove_file(&part_path);
+            cleanup_temp_file(&part_path_slot);
             format!("Failed to read SHA256SUMS.txt: {}", err)
         })?;
 
         let expected_sha256 =
             find_expected_sha256(&sums_text, &asset_filename).ok_or_else(|| {
-                let _ = fs::remove_file(&part_path);
+                cleanup_temp_file(&part_path_slot);
                 format!(
                     "SHA256SUMS.txt did not contain a checksum entry for '{}'",
                     asset_filename
@@ -493,7 +760,7 @@ pub async fn download_and_install_update(
             })?;
 
         if !actual_sha256.eq_ignore_ascii_case(&expected_sha256) {
-            let _ = fs::remove_file(&part_path);
+            cleanup_temp_file(&part_path_slot);
             return Err(format!(
                 "Installer SHA-256 checksum mismatch (expected {}, got {})",
                 expected_sha256, actual_sha256
@@ -502,13 +769,22 @@ pub async fn download_and_install_update(
         verified = true;
     }
 
+    if !enter_installing_stage(&cancel_flag, &in_installing_stage) {
+        cleanup_temp_file(&part_path_slot);
+        return Ok(cancelled_outcome());
+    }
+
     if target_path.exists() {
         let _ = fs::remove_file(&target_path);
     }
     fs::rename(&part_path, &target_path).map_err(|err| {
-        let _ = fs::remove_file(&part_path);
+        in_installing_stage.store(false, AtomicOrdering::SeqCst);
+        cleanup_temp_file(&part_path_slot);
         format!("Failed to finalize downloaded installer: {}", err)
     })?;
+    if let Ok(mut guard) = part_path_slot.lock() {
+        *guard = None;
+    }
 
     emit_progress(
         &app,
@@ -519,7 +795,13 @@ pub async fn download_and_install_update(
         None,
     );
 
-    let action = launch_downloaded_installer(&app, &target_path)?;
+    let action = match launch_downloaded_installer(&app, &target_path) {
+        Ok(act) => act,
+        Err(err) => {
+            in_installing_stage.store(false, AtomicOrdering::SeqCst);
+            return Err(err);
+        }
+    };
 
     Ok(InstallUpdateOutcome {
         action,
@@ -1024,5 +1306,84 @@ mod tests {
         assert!(crate::is_quitting());
         crate::clear_quitting();
         assert!(!crate::is_quitting());
+    }
+
+    #[test]
+    fn download_coordinator_cancels_active_download_and_invokes_abort() {
+        let coordinator = UpdateDownloadCoordinator::new();
+        let cancel_flag = Arc::new(AtomicBool::new(false));
+        let in_installing = Arc::new(AtomicBool::new(false));
+        let aborted = Arc::new(AtomicBool::new(false));
+        let aborted_cb = Arc::clone(&aborted);
+
+        let id = coordinator
+            .register(
+                Arc::clone(&cancel_flag),
+                Arc::clone(&in_installing),
+                Arc::new(move || aborted_cb.store(true, AtomicOrdering::SeqCst)),
+            )
+            .expect("register should succeed");
+
+        assert!(coordinator.cancel_active());
+        assert!(cancel_flag.load(AtomicOrdering::SeqCst));
+        assert!(aborted.load(AtomicOrdering::SeqCst));
+        // Second cancel is an idempotent no-op
+        assert!(!coordinator.cancel_active());
+
+        coordinator.finish(id);
+    }
+
+    #[test]
+    fn download_coordinator_refuses_cancel_and_reentry_during_installing_handoff() {
+        let coordinator = UpdateDownloadCoordinator::new();
+        let cancel_flag = Arc::new(AtomicBool::new(false));
+        let in_installing = Arc::new(AtomicBool::new(false));
+        let aborted = Arc::new(AtomicBool::new(false));
+        let aborted_cb = Arc::clone(&aborted);
+
+        let id = coordinator
+            .register(
+                Arc::clone(&cancel_flag),
+                Arc::clone(&in_installing),
+                Arc::new(move || aborted_cb.store(true, AtomicOrdering::SeqCst)),
+            )
+            .expect("register should succeed");
+
+        assert!(enter_installing_stage(&cancel_flag, &in_installing));
+        assert!(coordinator.is_installing());
+        assert!(!coordinator.cancel_active());
+        assert!(!cancel_flag.load(AtomicOrdering::SeqCst));
+        assert!(!aborted.load(AtomicOrdering::SeqCst));
+
+        // Cannot start another download while OS installer handoff is active
+        let second = coordinator.register(
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(|| {}),
+        );
+        assert!(second.is_err());
+
+        coordinator.finish(id);
+        assert!(!coordinator.is_installing());
+    }
+
+    #[test]
+    fn enter_installing_stage_rejects_already_cancelled_download_and_cleanup_deletes_part() {
+        let cancel_flag = AtomicBool::new(true);
+        let in_installing = AtomicBool::new(false);
+        assert!(!enter_installing_stage(&cancel_flag, &in_installing));
+        assert!(!in_installing.load(AtomicOrdering::SeqCst));
+
+        let temp_part = std::env::temp_dir().join(format!(
+            "ai4j-updater-cancel-test-{}.part",
+            std::process::id()
+        ));
+        fs::write(&temp_part, b"partial-installer").expect("write temp part file");
+        assert!(temp_part.exists());
+
+        let slot = Mutex::new(Some(temp_part.clone()));
+        cleanup_temp_file(&slot);
+        assert!(!temp_part.exists());
+        assert!(slot.lock().unwrap().is_none());
     }
 }

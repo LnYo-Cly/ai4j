@@ -1,11 +1,15 @@
-import { Activity, BookOpen, Check, Database, Lock, Pin, Plug, RefreshCw, Sliders, Sparkles, Square } from "lucide-react"
+import { Activity, BookOpen, Check, Database, Lock, Pin, Plug, RefreshCw, Search, Sliders, Sparkles, Square } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import type { KnowledgeV3ApiClient } from "@/api/knowledgeV3Client"
+import { handleTitlebarMouseDown, hasOverlayWindowControls } from "@/components/WindowControls"
 import { KnowledgeSemanticUpgradePopover } from "@/components/knowledge/KnowledgeSemanticUpgradePopover"
 import { Button } from "@/components/ui/button"
+import { Kbd } from "@/components/ui/kbd"
 import { Switch } from "@/components/ui/switch"
+import { UpdateCapsule } from "@/components/workbench/UpdateCapsule"
 import { canMutateDataset } from "@/lib/knowledgeUtils"
 import { canAutoTuneDataset } from "@/lib/knowledgeV2Utils"
+import { cn } from "@/lib/utils"
 import type { DatasetView, KnowledgeProgressEvent } from "@/types/knowledge"
 
 export type RightDrawerMode = "none" | "xray" | "pipeline" | "autotune"
@@ -18,6 +22,7 @@ export function KnowledgeHeaderBar({
   syncProgress,
   syncingByDataset,
   kbV3Client,
+  isMac = false,
   onToggleMount,
   onToggleAutoMountWorkspace,
   onRequestReindex,
@@ -27,6 +32,7 @@ export function KnowledgeHeaderBar({
   onOpenRagModelsSettings,
   onToggleDrawer,
   onOpenMcpModal,
+  onOpenCommandPalette,
   onToast,
 }: {
   activeDataset: DatasetView | null
@@ -36,6 +42,7 @@ export function KnowledgeHeaderBar({
   syncProgress: KnowledgeProgressEvent | null
   syncingByDataset?: Record<string, KnowledgeProgressEvent | null>
   kbV3Client?: KnowledgeV3ApiClient
+  isMac?: boolean
   onToggleMount: (datasetId: string) => void
   onToggleAutoMountWorkspace?: (dataset: DatasetView) => void
   onRequestReindex: (dataset: DatasetView) => void
@@ -45,9 +52,11 @@ export function KnowledgeHeaderBar({
   onOpenRagModelsSettings?: () => void
   onToggleDrawer: (target: "xray" | "pipeline" | "autotune") => void
   onOpenMcpModal?: () => void
+  onOpenCommandPalette?: () => void
   onToast?: (msg: string) => void
 }) {
   const { t } = useTranslation()
+  const needsWindowControlsInset = hasOverlayWindowControls()
   const canAutoTune = canAutoTuneDataset(activeDataset)
   const activeSyncId =
     activeDataset && syncingByDataset && activeDataset.id in syncingByDataset
@@ -61,12 +70,21 @@ export function KnowledgeHeaderBar({
       : syncProgress
 
   return (
-    <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-4 py-2">
+    <header
+      data-window-chrome="true"
+      data-window-controls-inset={needsWindowControlsInset ? "true" : undefined}
+      data-tauri-drag-region
+      onMouseDown={handleTitlebarMouseDown}
+      className={cn(
+        "flex min-h-12 shrink-0 select-none flex-wrap items-center justify-between gap-2 border-b border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-0)] px-4 py-1.5",
+        needsWindowControlsInset && "pr-[148px]",
+      )}
+    >
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <Database className="h-4 w-4 shrink-0 text-[var(--ai4j-accent)]" />
-        <span className="truncate text-[13.5px] font-semibold text-[var(--ai4j-text-primary)]">
+        <h1 className="truncate text-[14px] font-semibold tracking-tight text-[var(--ai4j-text-primary)]">
           {activeDataset ? activeDataset.name : t("knowledge.pageTitle")}
-        </span>
+        </h1>
         {activeDataset && (
           <>
             <KnowledgeSemanticUpgradePopover
@@ -211,6 +229,19 @@ export function KnowledgeHeaderBar({
             <span>{t("knowledgeV2.actions.mcpConnect")}</span>
           </Button>
         )}
+        {onOpenCommandPalette && (
+          <button
+            type="button"
+            onClick={onOpenCommandPalette}
+            title={t("header.commandPaletteTip", { shortcut: isMac ? "⌘K" : "Ctrl+K" })}
+            aria-label={t("header.commandPaletteTip", { shortcut: isMac ? "⌘K" : "Ctrl+K" })}
+            className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] px-2 text-[11.5px] text-[var(--ai4j-text-muted)] transition-colors hover:border-[var(--ai4j-border-strong)] hover:bg-[var(--ai4j-surface-2)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
+          >
+            <Search className="h-3 w-3" />
+            <Kbd size="xs">{isMac ? "⌘K" : "Ctrl K"}</Kbd>
+          </button>
+        )}
+        <UpdateCapsule />
       </div>
     </header>
   )
