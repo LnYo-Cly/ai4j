@@ -153,6 +153,8 @@ const RightDockPanel = lazy(() => import("@/components/RightDockPanel").then((m)
 const SettingsView = lazy(() => import("@/components/SettingsView").then((m) => ({ default: m.SettingsView })))
 const StatsView = lazy(() => import("@/components/StatsView").then((m) => ({ default: m.StatsView })))
 const TrajectoryView = lazy(() => import("@/components/TrajectoryView").then((m) => ({ default: m.TrajectoryView })))
+const NextGenPreviewHost = lazy(() => import("@/components/next-gen-preview/NextGenPreviewHost").then((m) => ({ default: m.NextGenPreviewHost })))
+import { useNextGenPreviewEnabled } from "@/lib/nextGenPreviewFlag"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -546,6 +548,7 @@ export default function App() {
   const [skills, setSkills] = useState<SkillItem[]>([])
   const [pluginsDir, setPluginsDir] = useState("")
   const [mcpGateway, setMcpGateway] = useState<McpGatewaySnapshot | null>(null)
+  const nextGenPreview = useNextGenPreviewEnabled()
   const [harnessOverview, setHarnessOverview] = useState<HarnessOverview | null>(null)
   const [activeNodeId, setActiveNodeId] = useState<string>("local")
   const [activeGoal, setActiveGoal] = useState<ActiveGoal | null>(null)
@@ -4641,6 +4644,7 @@ export default function App() {
           </div>
         </div>
       )}
+      {nextGenPreview ? (<Suspense fallback={null}><NextGenPreviewHost bridge={{ client, connected, isMac, settings, webConfig, config, model, protocol, reasoningEffort, modelCatalog, stats, effectiveContextLimit, compacting, sessions, activeSessionId, turns, workspaceName, activeWorkspacePath, workspaces, harnessOverview, activeNodeId, knowledge, plugins, marketplace, pluginsDir, mcpGateway, registrySources, registryCatalog, desktopNotificationsEnabled, teamCollaborationEnabled, onToggleDesktopNotifications: handleToggleDesktopNotifications, onToggleTeamCollaboration: (next) => void handleToggleTeamCollaboration(next), onUpdateSettingsSection: handleUpdateSettingsSection, onToast: showToast, onOpenCommandPalette: () => setCommandPaletteOpen(true), onRefreshHarness: refreshHarnessOverview, onSwitchWorkspace: handleSwitchWorkspace, onResumeSession: handleResumeSession, onNewSession: handleNewSession, onSend: (text) => handleSend(text), onSwitchNode: handleSwitchNode, onRefreshSettings: handleRefreshSettings, onFetchModels: async (inp) => { const res = await client.fetchModels(inp); if (Array.isArray(res.items) && res.items.length > 0) setModelCatalog(res.items); return res }, onSelectModel: async (inp) => { const res = await client.saveProvider(inp); setConfig(res.config); applySnapshot(res.session, { syncBusy: false }); const matched = findModelDescriptor(modelCatalog, inp.model); if (matched) setActiveModelMeta(matched); showToast(t("appWave3.modelSwitched", { model: inp.model })) }, onApplyPlugins: applyPlugins, onSetRegistryState: (sources, catalog) => { setRegistrySources(sources); setRegistryCatalog(catalog) }, onRefreshMcpGateway: async () => { const snap = await client.getMcpGateway().catch(() => null); if (snap) setMcpGateway(snap) }, onCompact: handleCompact, onRefreshModelMeta: handleRefreshModelMeta, onZoomImage: (img) => setLightboxImage(img), onOpenCreateWorkspace: () => setCreateWorkspaceOpen(true) }} /></Suspense>) : (<>
       {/* LEFT SIDEBAR — Single-track shell: hidden on Harness / Settings / Models / Knowledge */}
       {navPage !== "harness" &&
         navPage !== "settings" &&
@@ -5417,6 +5421,7 @@ export default function App() {
           />
         </Suspense>
       )}
+      </>)}
 
       <CommandPaletteModal
         open={commandPaletteOpen}

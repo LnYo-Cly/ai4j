@@ -2,6 +2,7 @@ import { Check, Minus, Monitor, Moon, Palette, Plus, RotateCcw, Sun, Terminal, T
 import { useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { AppearanceSkinBuilder } from "@/components/settings/AppearanceSkinBuilder"
+import { NextGenPreviewToggleCard } from "@/components/settings/NextGenPreviewToggleCard"
 import { Button } from "@/components/ui/button"
 import { SegmentedControl } from "@/components/ui/segmented-control"
 import { Switch } from "@/components/ui/switch"
@@ -133,6 +134,8 @@ export function AppearanceSettingsPanel({
 
       {target === "gui" ? (
         <>
+          <NextGenPreviewToggleCard onToast={onToast} />
+
           <div className={cn(cardClass, "divide-y divide-[var(--ai4j-border-subtle)]")}>
             <div className="flex flex-wrap items-center justify-between gap-3 px-[var(--ai4j-panel-px)] py-[var(--ai4j-row-py)]">
               <div className="min-w-[180px] flex-1">

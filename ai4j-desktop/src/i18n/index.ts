@@ -17,6 +17,7 @@ import { viewsKnowledgeZh } from "./locales/viewsKnowledgeZh"
 import { zhCN } from "./locales/zh-CN"
 import { localHubEn, localHubZh } from "./localHubLocales"
 import { meshEn, meshZh } from "./meshLocales"
+import { nextGenPreviewEn, nextGenPreviewZh } from "./nextGenPreviewLocales"
 
 export type AppLocale = "zh-CN" | "en"
 
@@ -54,6 +55,7 @@ void i18n.use(initReactI18next).init({
         ...localHubZh,
         ...a2aZh,
         ...centerM2Zh,
+        ...nextGenPreviewZh,
       },
     },
     en: {
@@ -72,6 +74,7 @@ void i18n.use(initReactI18next).init({
         ...localHubEn,
         ...a2aEn,
         ...centerM2En,
+        ...nextGenPreviewEn,
       },
     },
   },
