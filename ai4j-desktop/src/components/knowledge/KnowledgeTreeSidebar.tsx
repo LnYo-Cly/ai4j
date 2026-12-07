@@ -1,4 +1,5 @@
 import {
+  ArrowLeft,
   ChevronDown,
   ChevronRight,
   Database,
@@ -18,6 +19,7 @@ import {
 } from "lucide-react"
 import { useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
+import { handleTitlebarMouseDown, isMacTauriDesktop } from "@/components/WindowControls"
 import { Tip } from "@/components/ui/tooltip"
 import {
   buildDocumentFolderTree,
@@ -48,6 +50,7 @@ export interface KnowledgeTreeSidebarProps {
   onCancelSyncDataset?: (datasetId: string) => void
   onRequestDeleteDataset: (dataset: DatasetView) => void
   onRequestDeleteDocument: (dataset: DatasetView, doc: KnowledgeDocumentSummary) => void
+  onBackToWorkbench?: () => void
 }
 
 const SCOPE_ORDER: DatasetScope[] = ["PERSONAL", "WORKSPACE", "REMOTE"]
@@ -72,8 +75,10 @@ export function KnowledgeTreeSidebar({
   onCancelSyncDataset,
   onRequestDeleteDataset,
   onRequestDeleteDocument,
+  onBackToWorkbench,
 }: KnowledgeTreeSidebarProps) {
   const { t } = useTranslation()
+  const isMacTauri = isMacTauriDesktop()
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
   const [expandedDatasets, setExpandedDatasets] = useState<Record<string, boolean>>({})
   const [collapsedDirs, setCollapsedDirs] = useState<Record<string, boolean>>({})
@@ -194,8 +199,40 @@ export function KnowledgeTreeSidebar({
         }}
       />
 
+      {isMacTauri && (
+        <div
+          data-macos-titlebar-inset="true"
+          data-tauri-drag-region
+          onMouseDown={handleTitlebarMouseDown}
+          className="h-9 w-full shrink-0 select-none"
+        />
+      )}
+
+      {/* Single-track top bar with Back-to-App + Tauri Drag Region */}
+      {onBackToWorkbench && (
+        <div
+          data-window-chrome="true"
+          data-tauri-drag-region
+          onMouseDown={handleTitlebarMouseDown}
+          className={cn(
+            "flex shrink-0 select-none items-center gap-2 px-3",
+            isMacTauri ? "h-10" : "h-12 border-b border-[var(--ai4j-border-subtle)]",
+          )}
+        >
+          <button
+            type="button"
+            data-testid="knowledge-back-to-workbench"
+            onClick={onBackToWorkbench}
+            className="inline-flex min-w-0 items-center gap-1.5 rounded-lg px-2 py-1.5 text-[12.5px] font-medium text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)] active:scale-[0.98] cursor-pointer"
+          >
+            <ArrowLeft className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">{t("chat.backToWorkbench")}</span>
+          </button>
+        </div>
+      )}
+
       {/* Action Strip */}
-      <div className="flex items-center justify-between gap-1 border-b border-[var(--ai4j-border-subtle)] px-3 py-2.5">
+      <div className="flex items-center justify-between gap-1 border-b border-[var(--ai4j-border-subtle)] px-3 py-2">
         <span className="text-[12px] font-semibold text-[var(--ai4j-text-primary)]">
           {t("knowledge.navTitle")}
         </span>

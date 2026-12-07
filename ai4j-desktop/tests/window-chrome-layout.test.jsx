@@ -10,6 +10,8 @@ import {
   WINDOW_CONTROLS_WIDTH,
   WindowControls,
 } from "../src/components/WindowControls"
+import { KnowledgeHeaderBar } from "../src/components/knowledge/KnowledgeHeaderBar"
+import { KnowledgeTreeSidebar } from "../src/components/knowledge/KnowledgeTreeSidebar"
 import { WorkbenchHeader } from "../src/components/workbench/WorkbenchHeader"
 
 const noop = () => {}
@@ -189,6 +191,98 @@ describe("Desktop Native Window Chrome Alignment & Guardrails", () => {
     )
     expect(macHiddenSidebarHtml).toContain('data-macos-header-inset="true"')
     expect(macHiddenSidebarHtml).toContain("pl-[80px]")
+
+    // Single-track Knowledge view hides WorkbenchHeader and owns its own aligned chrome insets
+    const knowledgeWorkbenchHeader = renderWorkbenchHeader({ navPage: "knowledge" })
+    expect(knowledgeWorkbenchHeader).toBe("")
+
+    const winKbHeaderHtml = withRuntimeEnv({ tauri: true, platform: "Win32" }, () =>
+      renderToStaticMarkup(
+        <TooltipProvider>
+          <KnowledgeHeaderBar
+            activeDataset={null}
+            isMounted={false}
+            rightDrawer="none"
+            syncingDatasetId={null}
+            syncProgress={null}
+            onToggleMount={noop}
+            onRequestReindex={noop}
+            onToggleDrawer={noop}
+          />
+        </TooltipProvider>,
+      ),
+    )
+    expect(winKbHeaderHtml).toContain('data-window-controls-inset="true"')
+    expect(winKbHeaderHtml).toContain("pr-[148px]")
+
+    const macKbSidebarHtml = withRuntimeEnv({ tauri: true, platform: "MacIntel" }, () =>
+      renderToStaticMarkup(
+        <TooltipProvider>
+          <KnowledgeTreeSidebar
+            width={268}
+            datasets={[]}
+            activeDatasetId={null}
+            activeDocumentId={null}
+            documentsByDataset={{}}
+            syncingDatasetId={null}
+            uploadingDatasetId={null}
+            onSelectDataset={noop}
+            onSelectDocument={noop}
+            onOpenCreateDataset={noop}
+            onOpenLinkFolder={noop}
+            onOpenCreateNote={noop}
+            onOpenConnectRemote={noop}
+            onUploadFiles={noop}
+            onSyncDataset={noop}
+            onRequestDeleteDataset={noop}
+            onRequestDeleteDocument={noop}
+            onBackToWorkbench={noop}
+          />
+        </TooltipProvider>,
+      ),
+    )
+    const macKbInsetMatch = macKbSidebarHtml.match(/<div[^>]*data-macos-titlebar-inset="true"[^>]*>/)
+    expect(macKbInsetMatch).not.toBeNull()
+    expect(macKbInsetMatch[0]).toContain("data-tauri-drag-region")
+    expect(macKbInsetMatch[0]).toContain("h-9")
+    expect(macKbSidebarHtml).not.toContain("pl-[78px]")
+    expect(macKbSidebarHtml).toContain('data-testid="knowledge-back-to-workbench"')
+    const macKbInsetIdx = macKbSidebarHtml.indexOf('data-macos-titlebar-inset="true"')
+    const macKbBackIdx = macKbSidebarHtml.indexOf('data-testid="knowledge-back-to-workbench"')
+    expect(macKbBackIdx).toBeGreaterThan(macKbInsetIdx)
+    expect(macKbSidebarHtml.slice(macKbInsetIdx, macKbBackIdx)).toContain("h-10")
+    expect(macKbSidebarHtml.slice(macKbInsetIdx, macKbBackIdx)).not.toContain("h-12")
+
+    const winKbSidebarHtml = withRuntimeEnv({ tauri: true, platform: "Win32" }, () =>
+      renderToStaticMarkup(
+        <TooltipProvider>
+          <KnowledgeTreeSidebar
+            width={268}
+            datasets={[]}
+            activeDatasetId={null}
+            activeDocumentId={null}
+            documentsByDataset={{}}
+            syncingDatasetId={null}
+            uploadingDatasetId={null}
+            onSelectDataset={noop}
+            onSelectDocument={noop}
+            onOpenCreateDataset={noop}
+            onOpenLinkFolder={noop}
+            onOpenCreateNote={noop}
+            onOpenConnectRemote={noop}
+            onUploadFiles={noop}
+            onSyncDataset={noop}
+            onRequestDeleteDataset={noop}
+            onRequestDeleteDocument={noop}
+            onBackToWorkbench={noop}
+          />
+        </TooltipProvider>,
+      ),
+    )
+    expect(winKbSidebarHtml).not.toContain('data-macos-titlebar-inset="true"')
+    expect(winKbSidebarHtml).not.toContain("pl-[78px]")
+    expect(winKbSidebarHtml).toContain("h-12")
+    expect(winKbSidebarHtml).toContain('data-testid="knowledge-back-to-workbench"')
 
     const headerSrc = readFileSync(
       join(import.meta.dir, "../src/components/workbench/WorkbenchHeader.tsx"),

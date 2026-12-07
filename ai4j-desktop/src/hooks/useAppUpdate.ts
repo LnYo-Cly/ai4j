@@ -71,6 +71,7 @@ function createInitialState(): AppUpdateStoreState {
 let state: AppUpdateStoreState = createInitialState()
 const listeners = new Set<() => void>()
 let activeCheckPromise: Promise<UpdateCheckResult | null> | null = null
+let activeInstallAttemptId = 0
 let backgroundStarted = false
 
 function emitChange() {
@@ -115,7 +116,7 @@ function ensureBackgroundUpdaterStarted() {
   if (typeof listen === "function") {
     void listen<UpdateProgressEvent>("studio://update-progress", (evt) => {
       const payload = evt?.payload
-      if (payload && typeof payload === "object") {
+      if (state.installing && payload && typeof payload === "object") {
         setState({ progress: payload })
       }
     }).catch(() => {})
@@ -204,6 +205,7 @@ export async function checkAppUpdateNow(options?: {
 }
 
 export async function installAvailableUpdate(): Promise<InstallUpdateOutcome | null> {
+  if (state.installing) return null
   const currentUpdate = state.update
   if (!currentUpdate?.hasUpdate) return null
 
@@ -213,6 +215,7 @@ export async function installAvailableUpdate(): Promise<InstallUpdateOutcome | n
     return null
   }
 
+  const attemptId = ++activeInstallAttemptId
   setState({
     installing: true,
     installError: null,
@@ -231,18 +234,59 @@ export async function installAvailableUpdate(): Promise<InstallUpdateOutcome | n
       version: currentUpdate.latestVersion,
       sha256SumsUrl: currentUpdate.sha256SumsUrl ?? null,
     })
+    if (attemptId !== activeInstallAttemptId) {
+      return null
+    }
+    if (outcome.action === "cancelled") {
+      setState({
+        installing: false,
+        progress: null,
+        installError: null,
+        installOutcome: null,
+      })
+      return null
+    }
     setState({
       installing: outcome.action === "restarting",
       installOutcome: outcome,
     })
     return outcome
   } catch (err) {
+    if (attemptId !== activeInstallAttemptId) {
+      return null
+    }
     setState({
       installing: false,
+      progress: null,
       installError: err instanceof Error ? err.message : String(err),
     })
     return null
   }
+}
+
+export async function cancelAvailableUpdate(): Promise<boolean> {
+  if (!state.installing || state.progress?.stage === "installing") {
+    return false
+  }
+  const invoke = getTauriInvoke()
+  if (typeof invoke === "function") {
+    try {
+      const cancelled = await invoke<boolean>("cancel_update_download")
+      if (cancelled === false && state.progress?.stage === "installing") {
+        return false
+      }
+    } catch {
+      // Best-effort backend abort; still reset UI state so the user is never trapped in downloading
+    }
+  }
+  activeInstallAttemptId += 1
+  setState({
+    installing: false,
+    progress: null,
+    installError: null,
+    installOutcome: null,
+  })
+  return true
 }
 
 export function setUpdateModalOpen(open: boolean) {
@@ -278,6 +322,7 @@ export function setAppUpdateStateForTests(patch: Partial<AppUpdateStoreState>) {
 
 export function resetAppUpdateStoreForTests() {
   activeCheckPromise = null
+  activeInstallAttemptId = 0
   backgroundStarted = false
   state = createInitialState()
   emitChange()
@@ -294,6 +339,7 @@ export function useAppUpdate() {
     ...snapshot,
     checkNow: checkAppUpdateNow,
     installAndRestart: installAvailableUpdate,
+    cancelInstall: cancelAvailableUpdate,
     openModal: openUpdateModal,
     closeModal: closeUpdateModal,
     setModalOpen: setUpdateModalOpen,

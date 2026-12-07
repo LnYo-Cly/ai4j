@@ -9,30 +9,11 @@ import { KnowledgeModalsHost } from "@/components/knowledge/KnowledgeModalsHost"
 import { KnowledgeRightDrawerHost } from "@/components/knowledge/KnowledgeRightDrawerHost"
 import { KnowledgeTreeSidebar } from "@/components/knowledge/KnowledgeTreeSidebar"
 import { ResizeHandle, useResizablePane } from "@/components/ui/resize-handle"
-import {
-  uploadKnowledgeFilesBatch,
-  useKnowledgeDelete,
-  useKnowledgeReindex,
-  useKnowledgeSyncManager,
-} from "@/hooks/useKnowledgeSyncManager"
+import { uploadKnowledgeFilesBatch, useKnowledgeDelete, useKnowledgeReindex, useKnowledgeSyncManager } from "@/hooks/useKnowledgeSyncManager"
 import { useKnowledgeV3Actions } from "@/hooks/useKnowledgeV3Actions"
 import { useWikiCompileManager } from "@/hooks/useWikiCompileManager"
-import {
-  canMutateDataset,
-  resolveDocumentIdForDatasetSwitch,
-  resolveDrawerModeForDataset,
-  shouldFetchDocumentDetail,
-} from "@/lib/knowledgeUtils"
-import type {
-  ChunkPreviewResponse,
-  CreateDatasetInput,
-  DatasetView,
-  KnowledgeDocumentDetail,
-  KnowledgeDocumentSummary,
-  KnowledgeSearchHit,
-  KnowledgeSearchResponse,
-  RagPipelineProfile,
-} from "@/types/knowledge"
+import { canMutateDataset, resolveDocumentIdForDatasetSwitch, resolveDrawerModeForDataset, shouldFetchDocumentDetail } from "@/lib/knowledgeUtils"
+import type { ChunkPreviewResponse, CreateDatasetInput, DatasetView, KnowledgeDocumentDetail, KnowledgeDocumentSummary, KnowledgeSearchHit, KnowledgeSearchResponse, RagPipelineProfile } from "@/types/knowledge"
 
 export interface KnowledgeViewProps {
   kbClient: KnowledgeApiClient
@@ -52,6 +33,9 @@ export interface KnowledgeViewProps {
   onToggleMountDataset: (datasetId: string) => Promise<void>
   onOpenRagModelsSettings?: () => void
   onAskInChat?: (datasetId: string | null, question: string) => void
+  onBackToWorkbench?: () => void
+  onOpenCommandPalette?: () => void
+  isMac?: boolean
   onToast: (msg: string) => void
   onZoomImage?: (img: { src: string; name: string }) => void
 }
@@ -59,7 +43,8 @@ export interface KnowledgeViewProps {
 export function KnowledgeView({
   kbClient, kbV2Client, kbV3Client, activeSessionId, datasets, mountedDatasetIds,
   isLocalTarget, initialDatasetId, initialDocumentId, initialChunkId, initialRange, onConsumeInitialFocus,
-  onRefreshDatasets, onRefreshSettings, onToggleMountDataset, onOpenRagModelsSettings, onAskInChat, onToast, onZoomImage,
+  onRefreshDatasets, onRefreshSettings, onToggleMountDataset, onOpenRagModelsSettings, onAskInChat,
+  onBackToWorkbench, onOpenCommandPalette, isMac = false, onToast, onZoomImage,
 }: KnowledgeViewProps) {
   const { t } = useTranslation()
   const treePane = useResizablePane("ai4j-kb-tree-width", 268, 210, 400)
@@ -71,7 +56,7 @@ export function KnowledgeView({
   const [activeDocDetail, setActiveDocDetail] = useState<KnowledgeDocumentDetail | null>(null)
   const [docLoading, setDocLoading] = useState(false)
   const [canvasTab, setCanvasTab] = useState<DocCanvasTab>("source")
-  const [rightDrawer, setRightDrawer] = useState<RightDrawerMode>("xray")
+  const [rightDrawer, setRightDrawer] = useState<RightDrawerMode>(() => (datasets.length > 0 ? "xray" : "none"))
 
   // Live preview & X-Ray highlight state
   const [livePreview, setLivePreview] = useState<ChunkPreviewResponse | null>(null)
@@ -425,7 +410,7 @@ export function KnowledgeView({
   const activeSyncProgress = syncManager.getProgress(activeSyncId)
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-[var(--ai4j-surface-0)]">
+    <div className="flex h-full min-h-0 w-full overflow-hidden bg-[var(--ai4j-surface-0)]">
       <input
         ref={hiddenUploadRef}
         type="file"
@@ -439,119 +424,125 @@ export function KnowledgeView({
         }}
       />
 
-      <KnowledgeHeaderBar
-        activeDataset={activeDataset}
-        isMounted={isMounted}
-        rightDrawer={rightDrawer}
+      {/* Dedicated Single-Track Left Sidebar */}
+      <KnowledgeTreeSidebar
+        width={treePane.size}
+        datasets={datasets}
+        activeDatasetId={activeDatasetId}
+        activeDocumentId={activeDocumentId}
+        documentsByDataset={documentsByDataset}
         syncingDatasetId={activeSyncId}
-        syncProgress={activeSyncProgress}
         syncingByDataset={syncManager.syncingByDataset}
-        kbV3Client={kbV3Client}
-        onToggleMount={(id) => void onToggleMountDataset(id)}
-        onToggleAutoMountWorkspace={(ds) => void v3Actions.handleToggleAutoMountWorkspace(ds)}
-        onRequestReindex={(ds) => reindexManager.requestReindex(ds.profile)}
-        onCancelSync={syncManager.cancelSync}
-        onRefreshDatasets={onRefreshDatasets}
-        onRefreshSettings={onRefreshSettings}
-        onOpenRagModelsSettings={onOpenRagModelsSettings}
-        onToggleDrawer={(target) => {
-          const next = rightDrawer === target ? "none" : target
-          guardUnsaved(rightDrawer === "autotune" && next !== "autotune" && evalDirty, () =>
-            setRightDrawer(next),
-          )
+        uploadingDatasetId={uploadingDatasetId}
+        onSelectDataset={handleSelectDataset}
+        onSelectDocument={(dsId, docId) => {
+          if (dsId === activeDatasetId && docId === activeDocumentId) return
+          guardUnsaved(canvasDirty || (dsId !== activeDatasetId && evalDirty), () => {
+            setActiveDatasetId(dsId); setActiveDocumentId(docId); setHighlightedChunkId(null); setHighlightedRange(null)
+          })
         }}
-        onOpenMcpModal={kbV2Client ? () => setMcpModalOpen(true) : undefined}
-        onToast={onToast}
+        onOpenCreateDataset={() => setCreateOpen(true)}
+        onOpenLinkFolder={() => setLinkFolderOpen(true)}
+        onOpenCreateNote={(dsId) => setNoteDatasetId(dsId)}
+        onOpenConnectRemote={() => setConnectRemoteOpen(true)}
+        onUploadFiles={(dsId, files) => void handleUploadFiles(dsId, files)}
+        onSyncDataset={(dsId) => void syncManager.startSync(dsId)}
+        onCancelSyncDataset={syncManager.cancelSync}
+        onRequestDeleteDataset={(ds) => deleteManager.requestDelete({ kind: "dataset", dataset: ds })}
+        onRequestDeleteDocument={(ds, doc) => deleteManager.requestDelete({ kind: "document", dataset: ds, doc })}
+        onBackToWorkbench={onBackToWorkbench}
       />
 
-      {/* 3-Pane Resizable Workspace */}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-        <KnowledgeTreeSidebar
-          width={treePane.size}
-          datasets={datasets}
-          activeDatasetId={activeDatasetId}
-          activeDocumentId={activeDocumentId}
-          documentsByDataset={documentsByDataset}
-          syncingDatasetId={activeSyncId}
-          syncingByDataset={syncManager.syncingByDataset}
-          uploadingDatasetId={uploadingDatasetId}
-          onSelectDataset={handleSelectDataset}
-          onSelectDocument={(dsId, docId) => {
-            if (dsId === activeDatasetId && docId === activeDocumentId) return
-            guardUnsaved(canvasDirty || (dsId !== activeDatasetId && evalDirty), () => {
-              setActiveDatasetId(dsId); setActiveDocumentId(docId); setHighlightedChunkId(null); setHighlightedRange(null)
-            })
-          }}
-          onOpenCreateDataset={() => setCreateOpen(true)}
-          onOpenLinkFolder={() => setLinkFolderOpen(true)}
-          onOpenCreateNote={(dsId) => setNoteDatasetId(dsId)}
-          onOpenConnectRemote={() => setConnectRemoteOpen(true)}
-          onUploadFiles={(dsId, files) => void handleUploadFiles(dsId, files)}
-          onSyncDataset={(dsId) => void syncManager.startSync(dsId)}
-          onCancelSyncDataset={syncManager.cancelSync}
-          onRequestDeleteDataset={(ds) => deleteManager.requestDelete({ kind: "dataset", dataset: ds })}
-          onRequestDeleteDocument={(ds, doc) => deleteManager.requestDelete({ kind: "document", dataset: ds, doc })}
-        />
+      <ResizeHandle direction="horizontal" edge="grow-right" currentSize={treePane.size} minSize={210} maxSize={400} onResize={treePane.setSize} onReset={treePane.resetSize} />
 
-        <ResizeHandle direction="horizontal" edge="grow-right" currentSize={treePane.size} minSize={210} maxSize={400} onResize={treePane.setSize} onReset={treePane.resetSize} />
-
-        <KnowledgeDocCanvas
-          dataset={activeDataset}
-          document={activeDocDetail}
-          loading={docLoading}
-          activeTab={canvasTab}
-          onTabChange={setCanvasTab}
-          livePreview={livePreview}
-          previewLoading={previewLoading}
-          highlightedChunkId={highlightedChunkId}
-          highlightedRange={highlightedRange}
-          kbClient={kbClient}
-          kbV3Client={kbV3Client}
-          wikiCompileManager={wikiCompileManager}
-          isLocalTarget={isLocalTarget}
-          resolveMediaUrl={(url) => kbClient.resolveMediaUrl(url)}
-          onSaveInlineNote={handleSaveInlineNote}
-          onOpenCreateNote={() => activeDatasetId && setNoteDatasetId(activeDatasetId)}
-          onTriggerUpload={() => hiddenUploadRef.current?.click()}
-          onOpenCreateDataset={() => setCreateOpen(true)}
-          onOpenLinkFolder={() => setLinkFolderOpen(true)}
-          onDropAutoCreate={v3Actions.handleDropAutoCreate}
-          onNativeLocalDrop={v3Actions.handleNativeLocalPathsDrop}
-          onJumpToWikiSource={v3Actions.handleJumpToWikiSource}
-          onTestStarterQuestion={v3Actions.handleTestStarterQuestion}
-          onAskStarterInChat={onAskInChat ? (q) => onAskInChat(activeDatasetId, q) : undefined}
-          onRefreshDatasets={onRefreshDatasets}
-          onDirtyChange={setCanvasDirty}
-          onToast={onToast}
-          onZoomImage={onZoomImage}
-        />
-
-        <KnowledgeRightDrawerHost
-          rightDrawer={rightDrawer}
-          width={drawerPane.size}
-          onResize={drawerPane.setSize}
-          onResetSize={drawerPane.resetSize}
+      {/* Right Contextual Header + Canvas + Right Drawer */}
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--ai4j-surface-0)]">
+        <KnowledgeHeaderBar
           activeDataset={activeDataset}
-          allDatasetIds={datasets.map((d) => d.id)}
-          selectedHitChunkId={highlightedChunkId}
-          searching={searching}
-          searchResult={searchResult}
-          externalXrayQuery={xrayQuery}
-          previewLoading={previewLoading}
-          savingPipeline={savingPipeline}
-          kbV2Client={kbV2Client}
-          resolveMediaUrl={(url) => kbClient.resolveMediaUrl(url)}
-          onRunSearch={handleRunSearch}
-          onSelectHit={handleSelectHit}
-          onPreviewPipeline={(draft) => void handlePreviewPipeline(draft)}
-          onApplyHotProfile={handleApplyHotProfile}
-          onRequestShadowReindex={(draft) => reindexManager.requestReindex(draft)}
+          isMounted={isMounted}
+          rightDrawer={rightDrawer}
+          syncingDatasetId={activeSyncId}
+          syncProgress={activeSyncProgress}
+          syncingByDataset={syncManager.syncingByDataset}
+          kbV3Client={kbV3Client}
+          isMac={isMac}
+          onToggleMount={(id) => void onToggleMountDataset(id)}
+          onToggleAutoMountWorkspace={(ds) => void v3Actions.handleToggleAutoMountWorkspace(ds)}
+          onRequestReindex={(ds) => reindexManager.requestReindex(ds.profile)}
+          onCancelSync={syncManager.cancelSync}
           onRefreshDatasets={onRefreshDatasets}
-          onOpenAutoTune={() => setRightDrawer("autotune")}
-          onEvalDirtyChange={setEvalDirty}
+          onRefreshSettings={onRefreshSettings}
+          onOpenRagModelsSettings={onOpenRagModelsSettings}
+          onToggleDrawer={(target) => {
+            const next = rightDrawer === target ? "none" : target
+            guardUnsaved(rightDrawer === "autotune" && next !== "autotune" && evalDirty, () =>
+              setRightDrawer(next),
+            )
+          }}
+          onOpenMcpModal={kbV2Client ? () => setMcpModalOpen(true) : undefined}
+          onOpenCommandPalette={onOpenCommandPalette}
           onToast={onToast}
-          onClose={() => setRightDrawer("none")}
         />
+
+        <div className="flex min-h-0 flex-1 overflow-hidden">
+          <KnowledgeDocCanvas
+            dataset={activeDataset}
+            document={activeDocDetail}
+            loading={docLoading}
+            activeTab={canvasTab}
+            onTabChange={setCanvasTab}
+            livePreview={livePreview}
+            previewLoading={previewLoading}
+            highlightedChunkId={highlightedChunkId}
+            highlightedRange={highlightedRange}
+            kbClient={kbClient}
+            kbV3Client={kbV3Client}
+            wikiCompileManager={wikiCompileManager}
+            isLocalTarget={isLocalTarget}
+            resolveMediaUrl={(url) => kbClient.resolveMediaUrl(url)}
+            onSaveInlineNote={handleSaveInlineNote}
+            onOpenCreateNote={() => activeDatasetId && setNoteDatasetId(activeDatasetId)}
+            onTriggerUpload={() => hiddenUploadRef.current?.click()}
+            onOpenCreateDataset={() => setCreateOpen(true)}
+            onOpenLinkFolder={() => setLinkFolderOpen(true)}
+            onDropAutoCreate={v3Actions.handleDropAutoCreate}
+            onNativeLocalDrop={v3Actions.handleNativeLocalPathsDrop}
+            onJumpToWikiSource={v3Actions.handleJumpToWikiSource}
+            onTestStarterQuestion={v3Actions.handleTestStarterQuestion}
+            onAskStarterInChat={onAskInChat ? (q) => onAskInChat(activeDatasetId, q) : undefined}
+            onRefreshDatasets={onRefreshDatasets}
+            onDirtyChange={setCanvasDirty}
+            onToast={onToast}
+            onZoomImage={onZoomImage}
+          />
+
+          <KnowledgeRightDrawerHost
+            rightDrawer={rightDrawer}
+            width={drawerPane.size}
+            onResize={drawerPane.setSize}
+            onResetSize={drawerPane.resetSize}
+            activeDataset={activeDataset}
+            allDatasetIds={datasets.map((d) => d.id)}
+            selectedHitChunkId={highlightedChunkId}
+            searching={searching}
+            searchResult={searchResult}
+            externalXrayQuery={xrayQuery}
+            previewLoading={previewLoading}
+            savingPipeline={savingPipeline}
+            kbV2Client={kbV2Client}
+            resolveMediaUrl={(url) => kbClient.resolveMediaUrl(url)}
+            onRunSearch={handleRunSearch}
+            onSelectHit={handleSelectHit}
+            onPreviewPipeline={(draft) => void handlePreviewPipeline(draft)}
+            onApplyHotProfile={handleApplyHotProfile}
+            onRequestShadowReindex={(draft) => reindexManager.requestReindex(draft)}
+            onRefreshDatasets={onRefreshDatasets}
+            onOpenAutoTune={() => setRightDrawer("autotune")}
+            onEvalDirtyChange={setEvalDirty}
+            onToast={onToast}
+            onClose={() => setRightDrawer("none")}
+          />
+        </div>
       </div>
 
       {/* Radix Dialog Modals */}

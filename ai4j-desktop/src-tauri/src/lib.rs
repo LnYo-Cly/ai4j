@@ -1025,6 +1025,7 @@ pub fn run() {
             updater::get_app_version,
             updater::check_app_update,
             updater::download_and_install_update,
+            updater::cancel_update_download,
             updater::open_external_url,
             updater::open_logs_dir
         ])

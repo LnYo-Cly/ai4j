@@ -1,8 +1,8 @@
 export const viewsKnowledgeEn = {
   knowledge: {
     navTitle: "Knowledge",
-    navTooltip: "Knowledge Workspace",
-    pageTitle: "Knowledge Workspace",
+    navTooltip: "Knowledge",
+    pageTitle: "Knowledge",
     groups: {
       personal: "Personal Local",
       workspace: "Current Project",
@@ -204,7 +204,7 @@ export const viewsKnowledgeEn = {
       mountButtonLabel: "Knowledge",
       mountButtonCount: "KB · {{count}}",
       mountPopoverTitle: "Mounted Knowledge Bases",
-      mountPopoverEmpty: "No datasets yet. Create one in the Knowledge workspace first.",
+      mountPopoverEmpty: "No datasets yet. Create one in Knowledge first.",
       retrievalModeLabel: "Retrieval Strategy",
       modeToolAuto: "Agent Tool Auto",
       modeToolAutoDesc: "Agent calls knowledge, table, and image tools on demand",

@@ -5,6 +5,7 @@ import {
   ExternalLink,
   FolderOpen,
   Info,
+  Loader2,
   RefreshCw,
   RotateCcw,
 } from "lucide-react"
@@ -80,6 +81,8 @@ export function AboutUpdatesPanel({
   const {
     currentVersion,
     checking,
+    installing,
+    progress,
     update: updateResult,
     error: updateError,
     isDesktopApp,
@@ -251,8 +254,24 @@ export function AboutUpdatesPanel({
                   onClick={openModal}
                   className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-indigo-600 px-3 text-[12px] font-medium text-white shadow-xs transition-colors hover:bg-indigo-500 cursor-pointer"
                 >
-                  <ArrowUp className="h-3.5 w-3.5" />
-                  <span>{isEn ? "View & Update" : "查看更新并升级"}</span>
+                  {installing ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <ArrowUp className="h-3.5 w-3.5" />
+                  )}
+                  <span>
+                    {installing
+                      ? typeof progress?.percent === "number"
+                        ? isEn
+                          ? `Downloading ${progress.percent}%`
+                          : `下载中 ${progress.percent}%`
+                        : isEn
+                          ? "Updating..."
+                          : "更新中..."
+                      : isEn
+                        ? "View & Update"
+                        : "查看更新并升级"}
+                  </span>
                 </button>
               )}
             </div>

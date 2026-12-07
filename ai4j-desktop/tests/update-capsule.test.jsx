@@ -1,10 +1,14 @@
 import { afterEach, describe, expect, test } from "bun:test"
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
 import { renderToStaticMarkup } from "react-dom/server"
 import { UpdateChangelogBody } from "../src/components/modals/UpdateAvailableModal"
 import { UpdateCapsule } from "../src/components/workbench/UpdateCapsule"
 import {
+  cancelAvailableUpdate,
   checkAppUpdateNow,
   consumeTrayUpdateCheck,
+  installAvailableUpdate,
   requestTrayUpdateCheck,
   resetAppUpdateStoreForTests,
   setAppUpdateStateForTests,
@@ -234,5 +238,118 @@ describe("UpdateCapsule and UpdateChangelogBody SSR rendering", () => {
       if (prevWindow) Object.defineProperty(globalThis, "window", prevWindow)
       else delete globalThis.window
     }
+  })
+
+  test("cancelAvailableUpdate aborts stuck download, ignores stale settlement, allows retry, and protects installing stage", async () => {
+    const prevWindow = Object.getOwnPropertyDescriptor(globalThis, "window")
+    const invoked = []
+    let resolveFirstDownload = null
+    let downloadCallCount = 0
+
+    Object.defineProperty(globalThis, "window", {
+      value: {
+        __TAURI__: {
+          core: {
+            invoke: async (cmd, args) => {
+              invoked.push({ cmd, args })
+              if (cmd === "download_and_install_update") {
+                downloadCallCount += 1
+                if (downloadCallCount === 1) {
+                  return new Promise((resolve) => {
+                    resolveFirstDownload = resolve
+                  })
+                }
+                return {
+                  action: "opened_package",
+                  filePath: "/tmp/AI4J.Studio_0.8.45.dmg",
+                  sha256: "abc",
+                  verified: true,
+                }
+              }
+              if (cmd === "cancel_update_download") {
+                return true
+              }
+              return undefined
+            },
+          },
+        },
+      },
+      configurable: true,
+      writable: true,
+    })
+
+    try {
+      setAppUpdateStateForTests({
+        currentVersion: "0.8.0",
+        update: {
+          currentVersion: "0.8.0",
+          latestVersion: "0.8.45",
+          hasUpdate: true,
+          releaseName: "AI4J Studio studio-v0.8.45",
+          releaseNotes: "",
+          releaseUrl: "https://github.com/LnYo-Cly/ai4j/releases/tag/studio-v0.8.45",
+          downloadUrl: "https://github.com/LnYo-Cly/ai4j/releases/download/studio-v0.8.45/AI4J.Studio_0.8.45_aarch64.dmg",
+          source: "github-releases",
+          canAutoInstall: true,
+          releases: [],
+        },
+      })
+
+      // 1. Start first download (simulates stalling at 0%)
+      const firstPromise = installAvailableUpdate()
+      expect(downloadCallCount).toBe(1)
+
+      // Duplicate call while downloading is ignored
+      const dupResult = await installAvailableUpdate()
+      expect(dupResult).toBeNull()
+      expect(downloadCallCount).toBe(1)
+
+      // Capsule displays 0% while downloading
+      expect(renderToStaticMarkup(<UpdateCapsule />)).toContain("0%")
+
+      // 2. Cancel stuck download -> invokes backend cancel & immediately resets UI state
+      const cancelled = await cancelAvailableUpdate()
+      expect(cancelled).toBe(true)
+      expect(invoked.some((entry) => entry.cmd === "cancel_update_download")).toBe(true)
+      expect(renderToStaticMarkup(<UpdateCapsule />)).not.toContain("0%")
+
+      // 3. Stale settlement from the cancelled first attempt must not resurrect installing/outcome
+      resolveFirstDownload?.({
+        action: "restarting",
+        filePath: "tauri-updater",
+        sha256: "",
+        verified: true,
+      })
+      await firstPromise
+      expect(renderToStaticMarkup(<UpdateCapsule />)).not.toContain("0%")
+
+      // 4. Retrying update immediately works cleanly
+      const retryOutcome = await installAvailableUpdate()
+      expect(downloadCallCount).toBe(2)
+      expect(retryOutcome?.action).toBe("opened_package")
+
+      // 5. Negative control: cannot cancel once atomic installing handoff starts
+      setAppUpdateStateForTests({
+        installing: true,
+        progress: { stage: "installing", downloadedBytes: 100, totalBytes: 100, percent: 100 },
+      })
+      const cancelDuringInstall = await cancelAvailableUpdate()
+      expect(cancelDuringInstall).toBe(false)
+    } finally {
+      if (prevWindow) Object.defineProperty(globalThis, "window", prevWindow)
+      else delete globalThis.window
+    }
+  })
+
+  test("UpdateAvailableModal mounts once at App shell root and exposes Cancel Download while downloading", () => {
+    const appSrc = readFileSync(join(import.meta.dir, "../src/App.tsx"), "utf8")
+    const capsuleSrc = readFileSync(join(import.meta.dir, "../src/components/workbench/UpdateCapsule.tsx"), "utf8")
+    const modalSrc = readFileSync(join(import.meta.dir, "../src/components/modals/UpdateAvailableModal.tsx"), "utf8")
+
+    expect(appSrc).toContain("<UpdateAvailableModal />")
+    expect(capsuleSrc).not.toContain("<UpdateAvailableModal")
+    expect(modalSrc).toContain('data-testid="update-cancel-download-btn"')
+    expect(modalSrc).toContain("cancelInstall")
+    expect(modalSrc).toContain("updateModalWave3.connectingStatus")
   })
 })

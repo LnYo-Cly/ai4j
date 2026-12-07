@@ -1,8 +1,8 @@
 export const viewsKnowledgeZh = {
   knowledge: {
     navTitle: "知识库",
-    navTooltip: "Knowledge 知识库工作台",
-    pageTitle: "知识库工作台",
+    navTooltip: "知识库",
+    pageTitle: "知识库",
     groups: {
       personal: "个人本地",
       workspace: "当前项目",
@@ -36,7 +36,7 @@ export const viewsKnowledgeZh = {
       editNote: "编辑卡片",
       saveNote: "保存卡片",
       cancelEdit: "取消",
-      openInWorkbench: "在知识库工作台打开",
+      openInWorkbench: "在知识库中打开",
       chooseFolder: "选择本地目录",
       applyChanges: "应用配置",
       confirmReindex: "确认影子重建",
@@ -204,7 +204,7 @@ export const viewsKnowledgeZh = {
       mountButtonLabel: "知识库",
       mountButtonCount: "知识库 · {{count}}",
       mountPopoverTitle: "当前会话挂载的知识库",
-      mountPopoverEmpty: "暂无可用知识集，请先前往知识库工作台创建。",
+      mountPopoverEmpty: "暂无可用知识集，请先前往知识库创建。",
       retrievalModeLabel: "检索触发方式",
       modeToolAuto: "工具自主检索",
       modeToolAutoDesc: "由 Agent 按需调用知识库与查表看图工具",

@@ -123,14 +123,14 @@ export function WorkbenchHeader({
   const [actionsMenuOpen, setActionsMenuOpen] = useState(false)
 
   // Single-track views own their own left rail + top drag region
-  if (navPage === "harness" || navPage === "settings" || navPage === "models") {
+  if (navPage === "harness" || navPage === "settings" || navPage === "models" || navPage === "knowledge") {
     return null
   }
 
   const isNoProject = isNoProjectWorkspace(activeWorkspacePath)
   const needsWindowControlsInset =
     hasOverlayWindowControls() && (!rightDockOpen || navPage !== "workbench" || rightDockOverlay)
-  const needsMacHeaderInset = isMacTauriDesktop() && (isMobileViewport || navPage === "knowledge")
+  const needsMacHeaderInset = isMacTauriDesktop() && isMobileViewport
 
   const activeAgentsCount =
     (agentsSnapshot?.subagentRunning ?? 0) +

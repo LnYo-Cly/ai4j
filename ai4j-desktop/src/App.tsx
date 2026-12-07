@@ -142,6 +142,7 @@ import { resolveActiveMinimapTurnId } from "@/lib/minimapNav"
 import type { DatasetView, KnowledgeCitationsEventPayload, KnowledgeFocusTarget } from "@/types/knowledge"
 import { buildGuiModeChangePatch } from "@/lib/themeEngine"
 import { useTrayCheckUpdateListener } from "@/components/settings/AboutUpdatesPanel"
+import { UpdateAvailableModal } from "@/components/modals/UpdateAvailableModal"
 const HarnessView = lazy(() => import("@/components/HarnessView").then((m) => ({ default: m.HarnessView })))
 const KnowledgeView = lazy(() => import("@/components/knowledge/KnowledgeView").then((m) => ({ default: m.KnowledgeView })))
 const KnowledgeDistillModal = lazy(() => import("@/components/knowledge/KnowledgeDistillModal").then((m) => ({ default: m.KnowledgeDistillModal })))
@@ -4900,6 +4901,9 @@ export default function App() {
               setWorkbenchTab("chat")
               setComposerText(question, "end")
             }}
+            onBackToWorkbench={() => setNavPage("workbench")}
+            onOpenCommandPalette={() => setCommandPaletteOpen(true)}
+            isMac={isMac}
             onToast={showToast}
             onZoomImage={(img) => setLightboxImage(img)}
           />
@@ -5476,6 +5480,7 @@ export default function App() {
       />
 
       <ImageLightboxModal image={lightboxImage} onClose={() => setLightboxImage(null)} />
+      <UpdateAvailableModal />
 
       <SessionActionModals
         rewindDialogTarget={rewindDialogTarget}
