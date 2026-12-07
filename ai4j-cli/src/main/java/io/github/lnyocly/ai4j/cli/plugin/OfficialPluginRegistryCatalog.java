@@ -38,6 +38,9 @@ public final class OfficialPluginRegistryCatalog {
         if ("github-ops".equals(key)) {
             return "https://github.com/LnYo-Cly/ai4j-plugins/tree/main/plugins/github-ops";
         }
+        if ("do-anything".equals(key)) {
+            return "https://github.com/LnYo-Cly/ai4j-plugins/tree/main/plugins/do-anything";
+        }
         if ("dynamic-workflow".equals(key)) {
             return "https://repo1.maven.org/maven2/io/github/lnyo-cly/community/ai4j-plugin-dynamic-workflow/1.0.0/ai4j-plugin-dynamic-workflow-1.0.0.jar";
         }
@@ -86,6 +89,16 @@ public final class OfficialPluginRegistryCatalog {
                 "Inspect GitHub repository metadata, open issues, pull requests, and releases (works keyless on public repos).",
                 Arrays.asList("TOOL", "COMMAND", "SKILL", "PROMPT"),
                 "https://github.com/LnYo-Cly/ai4j-plugins/tree/main/plugins/github-ops",
+                installedIds
+        ));
+        catalog.add(entry(
+                "do-anything",
+                "do-anything (跨端测试与 RPA)",
+                "1.0.0",
+                "official",
+                "Cross-layer E2E verification, hybrid 0-token/AI-heal RPA sessions (Web, Desktop, Android, HTTP, CLI, SQL, Redis), and offline HTML evidence reports powered by do-anything (da).",
+                Arrays.asList("TOOL", "COMMAND", "SKILL", "PROMPT"),
+                "https://github.com/LnYo-Cly/ai4j-plugins/tree/main/plugins/do-anything",
                 installedIds
         ));
         catalog.add(entry(

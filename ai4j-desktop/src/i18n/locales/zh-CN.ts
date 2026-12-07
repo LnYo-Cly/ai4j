@@ -2,6 +2,7 @@ import { centerZh } from "./viewsCenter"
 import { decisionsZh } from "./viewsDecisions"
 import { dockTrajectoryZh } from "./viewsDockTrajectory"
 import { pluginsStatsZh } from "./viewsPluginsStats"
+import { scheduleSystemZh } from "./viewsSchedules"
 import { settingsModelsZh } from "./viewsSettingsModels"
 import { workspaceFoldersZh } from "./viewsWorkspace"
 
@@ -671,21 +672,7 @@ export const zhCN = {
       dreamToggleDesc: "自动去噪合并、冲突作废（保留 DERIVED_FROM 血缘）、文件现实核验，并投影精简版 .ai4j/memory/MEMORY.md。",
       dreamRunNow: "立即执行 Dream",
       dreamSendBrief: "生成并推送晨报",
-      schedulesTitle: "定时调度任务（DETECT / REMEDIATE）",
-      newSchedule: "新建调度",
-      noSchedules: "暂未配置定时调度任务，可创建只读巡检（DETECT）或自动修复（REMEDIATE）任务。",
-      scheduleRunNow: "立即执行",
-      scheduleRunToast: "已触发一次调度执行",
-      scheduleCreatedToast: "已创建定时调度任务",
-      scheduleToggledToast: "已更新调度启停状态",
-      scheduleModalTitle: "新建定时调度任务",
-      scheduleModalDesc: "DETECT 模式严格只读，仅记录事实与发出告警；REMEDIATE 模式可自动创建修复任务并派发 Worker。",
-      scheduleNameLabel: "调度名称",
-      scheduleNamePlaceholder: "例如：夜间编译回归巡检",
-      scheduleModeLabel: "执行模式",
-      scheduleCronLabel: "周期（interval:秒 或 5段 Cron）",
-      scheduleCheckCmdLabel: "只读检测命令（可选，DETECT 适用）",
-      schedulePromptLabel: "修复指令（可选，REMEDIATE 适用）",
+      ...scheduleSystemZh,
       channelsTitle: "IM 消息与审批通道",
       addChannel: "添加通道",
       noChannels: "暂未接入 IM 通道。接入飞书、钉钉、Telegram 或自定义 Webhook 后，可在手机上接收阻塞告警与远程回复审批。",
