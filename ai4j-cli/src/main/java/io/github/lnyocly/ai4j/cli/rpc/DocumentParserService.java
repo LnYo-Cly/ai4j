@@ -225,25 +225,32 @@ public final class DocumentParserService {
         }
         Path normalized = file.toAbsolutePath().normalize();
         Path nameObj = normalized.getFileName();
+        String diskFileName = nameObj == null ? "document" : nameObj.toString();
         String fileName = (source != null && trimToNull(source.getName()) != null)
                 ? source.getName().trim()
-                : (nameObj == null ? "document" : nameObj.toString());
+                : diskFileName;
         String ext = TuiHostTools.extractFileExtension(fileName);
-        String mimeType = detectMimeType(fileName);
+        String parseFileName = fileName;
+        if (ext.isEmpty()) {
+            ext = TuiHostTools.extractFileExtension(diskFileName);
+            parseFileName = diskFileName;
+        }
+        String mimeType = detectMimeType(parseFileName);
         byte[] bytes = Files.readAllBytes(normalized);
         String sha256 = sha256Hex(bytes);
+        Path cacheDir = workspacePath.resolve(".ai4j").resolve("cache").resolve("parsed");
 
         DocumentParserMinerUClient.Config activeConfig = this.mineruConfig;
         DocumentParserMinerUClient.EffectiveStatus status = DocumentParserMinerUClient.resolveEffectiveStatus(activeConfig);
         if (status.isEnabled() && status.isValid() && status.supportsStructuredLayout()) {
             DocumentParserMinerUClient.ParseOutcome outcome = mineruClient.parse(
-                    activeConfig, normalized, fileName, mimeType, bytes, source);
+                    activeConfig, normalized, parseFileName, mimeType, bytes, source);
             if (outcome != null && outcome.getLoadedDocument() != null
                     && trimToNull(outcome.getLoadedDocument().getContent()) != null) {
                 LoadedDocument loaded = outcome.getLoadedDocument();
-                String clipped = clipMarkdown(loaded.getContent());
-                Path cacheDir = workspacePath.resolve(".ai4j").resolve("cache").resolve("parsed");
-                writeCacheQuietly(cacheDir, cacheDir.resolve(sha256 + "-" + status.getCacheKey() + ".md"), clipped);
+                String fullContent = loaded.getContent();
+                writeCacheQuietly(cacheDir, cacheDir.resolve(sha256 + "-" + status.getCacheKey() + ".md"),
+                        clipMarkdown(fullContent));
                 Map<String, Object> meta = new LinkedHashMap<String, Object>();
                 if (source != null && source.getMetadata() != null) {
                     meta.putAll(source.getMetadata());
@@ -255,11 +262,11 @@ public final class DocumentParserService {
                 meta.put("parserEngine", outcome.getEngineMode());
                 meta.put("sha256", sha256);
                 meta.put("sizeBytes", Long.valueOf(bytes.length));
-                meta.put("charLength", Integer.valueOf(clipped.length()));
+                meta.put("charLength", Integer.valueOf(fullContent.length()));
                 meta.put("extension", ext);
                 meta.put("mimeType", mimeType);
                 return loaded.toBuilder()
-                        .content(clipped)
+                        .content(fullContent)
                         .sourceName(fileName)
                         .sourcePath(source != null && trimToNull(source.getPath()) != null
                                 ? source.getPath().trim() : normalized.toString())
@@ -268,24 +275,46 @@ public final class DocumentParserService {
                         .metadata(meta)
                         .build();
             }
+            // Structured MinerU was already attempted and failed: fall back directly to builtin
+            // without re-entering parseDocument() (avoids duplicate remote upload/poll attempt).
+            String fallbackMd = clipMarkdown(parseWithBuiltinFallback(normalized, parseFileName, ext, bytes));
+            writeCacheQuietly(cacheDir, cacheDir.resolve(sha256 + "-builtin.md"), fallbackMd);
+            return buildPlainLoadedDocument(source, normalized, fileName, ext, mimeType, bytes.length,
+                    sha256, "builtin", "builtin", fallbackMd);
         }
 
         Map<String, Object> parsed = parseDocument(normalized);
         String markdown = parsed.get("markdown") instanceof String
                 ? (String) parsed.get("markdown")
                 : (parsed.get("content") instanceof String ? (String) parsed.get("content") : "");
+        String parser = parsed.get("parser") == null ? null : String.valueOf(parsed.get("parser"));
+        String parserEngine = parsed.get("parserEngine") == null ? null : String.valueOf(parsed.get("parserEngine"));
+        return buildPlainLoadedDocument(source, normalized, fileName, ext, mimeType, bytes.length,
+                sha256, parser, parserEngine, markdown);
+    }
+
+    private static LoadedDocument buildPlainLoadedDocument(IngestionSource source,
+                                                           Path normalized,
+                                                           String fileName,
+                                                           String ext,
+                                                           String mimeType,
+                                                           long sizeBytes,
+                                                           String sha256,
+                                                           String parser,
+                                                           String parserEngine,
+                                                           String markdown) {
         Map<String, Object> meta = new LinkedHashMap<String, Object>();
         if (source != null && source.getMetadata() != null) {
             meta.putAll(source.getMetadata());
         }
-        if (parsed.get("parser") != null) {
-            meta.put("parser", String.valueOf(parsed.get("parser")));
+        if (parser != null) {
+            meta.put("parser", parser);
         }
-        if (parsed.get("parserEngine") != null) {
-            meta.put("parserEngine", String.valueOf(parsed.get("parserEngine")));
+        if (parserEngine != null) {
+            meta.put("parserEngine", parserEngine);
         }
         meta.put("sha256", sha256);
-        meta.put("sizeBytes", Long.valueOf(bytes.length));
+        meta.put("sizeBytes", Long.valueOf(sizeBytes));
         meta.put("charLength", Integer.valueOf(markdown.length()));
         meta.put("extension", ext);
         meta.put("mimeType", mimeType);

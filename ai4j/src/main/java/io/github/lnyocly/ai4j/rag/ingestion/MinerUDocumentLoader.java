@@ -73,8 +73,11 @@ public class MinerUDocumentLoader implements DocumentLoader {
             return false;
         }
         if (source.getFile() != null) {
-            String name = firstNonBlank(source.getName(), source.getFile().getName());
-            return isSupportedFileName(name);
+            String ext = extractExtension(source.getName());
+            if (StringUtils.isBlank(ext)) {
+                ext = extractExtension(source.getFile().getName());
+            }
+            return isSupportedExtension(ext);
         }
         if (isHttpUri(source.getUri())) {
             String ext = extractUriExtension(source.getUri());

@@ -131,6 +131,10 @@ public class MinerUDocumentParserTest {
     public void loaderSupportsRestrictsToMinerUSupportedFormatsOnly() {
         MinerUDocumentLoader loader = new MinerUDocumentLoader(new MinerUService(new MinerUConfig(), new OkHttpClient()));
         Assert.assertTrue(loader.supports(IngestionSource.file(new File("spec.pdf"))));
+        Assert.assertTrue(loader.supports(IngestionSource.builder()
+                .file(new File("report.pdf"))
+                .name("Q3 Financial Report")
+                .build()));
         Assert.assertTrue(loader.supports(IngestionSource.file(new File("report.docx"))));
         Assert.assertTrue(loader.supports(IngestionSource.file(new File("slides.pptx"))));
         Assert.assertTrue(loader.supports(IngestionSource.file(new File("scan.png"))));
@@ -139,6 +143,10 @@ public class MinerUDocumentParserTest {
 
         // Positive control (PC-2): non-MinerU text/code/archive/media formats must NOT match
         Assert.assertFalse(loader.supports(IngestionSource.file(new File("README.md"))));
+        Assert.assertFalse(loader.supports(IngestionSource.builder()
+                .file(new File("notes.txt"))
+                .name("Meeting Notes")
+                .build()));
         Assert.assertFalse(loader.supports(IngestionSource.file(new File("notes.txt"))));
         Assert.assertFalse(loader.supports(IngestionSource.file(new File("App.java"))));
         Assert.assertFalse(loader.supports(IngestionSource.file(new File("bundle.zip"))));

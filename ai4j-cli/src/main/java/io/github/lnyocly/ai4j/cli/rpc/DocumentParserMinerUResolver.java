@@ -182,10 +182,16 @@ final class DocumentParserMinerUResolver {
 
         if (looksLikeMinerUCloudHost(ep)) {
             if (key.present()) {
+                if (!isValidHttpUrl(v4Base)) {
+                    return invalidStatus(configuredMode, v4Base, v4Base, liteBase, key, "Invalid MinerU v4 base URL");
+                }
                 return new DocumentParserMinerUClient.EffectiveStatus(
                         true, configuredMode, DocumentParserMinerUClient.EFFECTIVE_CLOUD_V4,
                         MinerUService.normalizeBaseUrl(v4Base, false),
                         v4Base, liteBase, true, key.source, true, "OK", "mineru-v4");
+            }
+            if (!isValidHttpUrl(liteBase)) {
+                return invalidStatus(configuredMode, liteBase, v4Base, liteBase, key, "Invalid MinerU lite base URL");
             }
             return new DocumentParserMinerUClient.EffectiveStatus(
                     true, configuredMode, DocumentParserMinerUClient.EFFECTIVE_CLOUD_LITE, liteBase,

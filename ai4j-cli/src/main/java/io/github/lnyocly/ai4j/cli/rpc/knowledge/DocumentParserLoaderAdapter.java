@@ -86,8 +86,11 @@ public class DocumentParserLoaderAdapter implements DocumentLoader {
             return false;
         }
         Path fileNamePath = path.getFileName();
-        String name = firstNonBlank(source.getName(), fileNamePath == null ? null : fileNamePath.toString());
-        String ext = extractExtension(name);
+        String diskName = fileNamePath == null ? null : fileNamePath.toString();
+        String ext = extractExtension(source.getName());
+        if (ext.isEmpty()) {
+            ext = extractExtension(diskName);
+        }
         return ext.isEmpty() || isSupportedExtension(ext);
     }
 
@@ -133,9 +136,15 @@ public class DocumentParserLoaderAdapter implements DocumentLoader {
         }
         Path normalized = file.toAbsolutePath().normalize();
         Path fileNamePath = normalized.getFileName();
-        String fileName = firstNonBlank(source.getName(), fileNamePath == null ? "document" : fileNamePath.toString());
+        String diskFileName = fileNamePath == null ? "document" : fileNamePath.toString();
+        String fileName = firstNonBlank(source.getName(), diskFileName);
         String ext = extractExtension(fileName);
-        String mimeType = DocumentParserService.detectMimeType(fileName);
+        String mimeSourceName = fileName;
+        if (ext.isEmpty()) {
+            ext = extractExtension(diskFileName);
+            mimeSourceName = diskFileName;
+        }
+        String mimeType = DocumentParserService.detectMimeType(mimeSourceName);
 
         if (PARSED_DOCUMENT_EXTENSIONS.contains(ext)) {
             LoadedDocument parsedDoc = parserService.parseDocumentAsLoaded(normalized, source);

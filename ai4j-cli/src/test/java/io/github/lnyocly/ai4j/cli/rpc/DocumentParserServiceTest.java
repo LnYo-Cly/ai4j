@@ -438,6 +438,68 @@ public class DocumentParserServiceTest {
         }
     }
 
+    @Test
+    public void testStructuredMinerUFailureViaLoaderAdapterDoesNotRetryTwice() throws Exception {
+        final AtomicInteger failingSelfHostedHits = new AtomicInteger(0);
+        final AtomicInteger failingV4Hits = new AtomicInteger(0);
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        final String base = "http://127.0.0.1:" + server.getAddress().getPort();
+        server.createContext("/file_parse", new HttpHandler() {
+            @Override
+            public void handle(HttpExchange exchange) throws IOException {
+                failingSelfHostedHits.incrementAndGet();
+                writeResponse(exchange, 500, "application/json", "{\"error\":\"down\"}".getBytes(StandardCharsets.UTF_8));
+            }
+        });
+        server.createContext("/api/v4/file-urls/batch", new HttpHandler() {
+            @Override
+            public void handle(HttpExchange exchange) throws IOException {
+                failingV4Hits.incrementAndGet();
+                writeResponse(exchange, 500, "application/json", "{\"code\":-1}".getBytes(StandardCharsets.UTF_8));
+            }
+        });
+        server.start();
+
+        Path ws = tempFolder.newFolder("ws-mineru-single-attempt").toPath();
+        try {
+            Path pdf = ws.resolve("broken.pdf");
+            Files.write(pdf, "%PDF-1.4\n%%EOF\n".getBytes(StandardCharsets.ISO_8859_1));
+
+            DocumentParserService service = new DocumentParserService(ws);
+            DocumentParserLoaderAdapter adapter = new DocumentParserLoaderAdapter(service);
+
+            // 1. Failing self-hosted endpoint hits server EXACTLY once then falls back to builtin
+            service.configure(true, base + "/file_parse", null);
+            LoadedDocument selfFallback = adapter.load(IngestionSource.builder()
+                    .file(pdf.toFile())
+                    .name("Display Title Without Extension")
+                    .build());
+            assertEquals("Failing self-hosted load must hit MinerU exactly once", 1, failingSelfHostedHits.get());
+            assertEquals("builtin", selfFallback.getMetadata().get("parser"));
+            assertEquals("builtin", selfFallback.getMetadata().get("parserEngine"));
+            assertEquals("pdf", selfFallback.getMetadata().get("extension"));
+
+            // 2. Failing cloud-v4 endpoint hits server EXACTLY once then falls back to builtin
+            service.configure(new DocumentParserMinerUClient.Config(
+                    true,
+                    DocumentParserMinerUClient.MODE_CLOUD,
+                    base + "/api/v4",
+                    base + "/api/v1/agent",
+                    null,
+                    "v4-key",
+                    Collections.<String, String>emptyMap(),
+                    10L,
+                    5000L
+            ));
+            LoadedDocument v4Fallback = adapter.load(IngestionSource.file(pdf.toFile()));
+            assertEquals("Failing cloud-v4 load must hit MinerU exactly once", 1, failingV4Hits.get());
+            assertEquals("builtin", v4Fallback.getMetadata().get("parser"));
+            assertEquals("builtin", v4Fallback.getMetadata().get("parserEngine"));
+        } finally {
+            server.stop(0);
+        }
+    }
+
     private static void writeResponse(HttpExchange exchange, int status, String contentType, byte[] body) throws IOException {
         try (InputStream is = exchange.getRequestBody()) {
             byte[] buf = new byte[1024];
