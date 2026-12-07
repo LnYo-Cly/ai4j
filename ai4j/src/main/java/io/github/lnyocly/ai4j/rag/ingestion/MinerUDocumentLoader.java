@@ -16,14 +16,17 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.URI;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Loader that parses files or remote URLs through the MinerU cloud
@@ -36,6 +39,11 @@ import java.util.Map;
  */
 public class MinerUDocumentLoader implements DocumentLoader {
 
+    private static final Set<String> SUPPORTED_EXTENSIONS = Collections.unmodifiableSet(new HashSet<String>(Arrays.asList(
+            "pdf", "doc", "docx", "ppt", "pptx", "xls", "xlsx", "html", "htm",
+            "png", "jpg", "jpeg", "jp2", "webp", "gif", "bmp"
+    )));
+
     private final MinerUService service;
     private final MinerUDocumentParser parser;
 
@@ -44,9 +52,38 @@ public class MinerUDocumentLoader implements DocumentLoader {
         this.parser = new MinerUDocumentParser(service);
     }
 
+    public static boolean isSupportedExtension(String extension) {
+        if (StringUtils.isBlank(extension)) {
+            return false;
+        }
+        String normalized = extension.trim().toLowerCase(Locale.ROOT);
+        if (normalized.startsWith(".")) {
+            normalized = normalized.substring(1);
+        }
+        return SUPPORTED_EXTENSIONS.contains(normalized);
+    }
+
+    public static boolean isSupportedFileName(String fileName) {
+        return isSupportedExtension(extractExtension(fileName));
+    }
+
     @Override
     public boolean supports(IngestionSource source) {
-        return source != null && (source.getFile() != null || isHttpUri(source.getUri()));
+        if (source == null) {
+            return false;
+        }
+        if (source.getFile() != null) {
+            String name = firstNonBlank(source.getName(), source.getFile().getName());
+            return isSupportedFileName(name);
+        }
+        if (isHttpUri(source.getUri())) {
+            String ext = extractUriExtension(source.getUri());
+            if (StringUtils.isBlank(ext)) {
+                ext = extractExtension(source.getName());
+            }
+            return StringUtils.isBlank(ext) || isSupportedExtension(ext);
+        }
+        return false;
     }
 
     @Override
@@ -484,5 +521,31 @@ public class MinerUDocumentLoader implements DocumentLoader {
     private boolean isHttpUri(String uri) {
         return StringUtils.isNotBlank(uri)
                 && (uri.startsWith("http://") || uri.startsWith("https://"));
+    }
+
+    private static String extractUriExtension(String rawUri) {
+        if (StringUtils.isBlank(rawUri)) {
+            return null;
+        }
+        try {
+            String path = URI.create(rawUri.trim()).getPath();
+            return extractExtension(path);
+        } catch (IllegalArgumentException ignored) {
+            return extractExtension(rawUri);
+        }
+    }
+
+    private static String extractExtension(String pathOrName) {
+        if (StringUtils.isBlank(pathOrName)) {
+            return null;
+        }
+        String trimmed = pathOrName.trim();
+        int slash = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'));
+        String base = slash >= 0 ? trimmed.substring(slash + 1) : trimmed;
+        int dot = base.lastIndexOf('.');
+        if (dot <= 0 || dot + 1 >= base.length()) {
+            return null;
+        }
+        return base.substring(dot + 1).toLowerCase(Locale.ROOT);
     }
 }

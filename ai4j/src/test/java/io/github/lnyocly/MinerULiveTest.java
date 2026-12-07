@@ -24,7 +24,12 @@ import java.nio.charset.StandardCharsets;
 @Category(LiveProviderTest.class)
 public class MinerULiveTest {
 
-    private static final String DEMO_PDF_URL = "https://cdn-mineru.openxlab.org.cn/demo/example.pdf";
+    private static final String DEFAULT_DEMO_PDF_URL = "https://cdn-mineru.openxlab.org.cn/demo/example.pdf";
+
+    private static String resolveDemoPdfUrl() {
+        String custom = System.getenv("MINERU_LIVE_PDF_URL");
+        return custom == null || custom.trim().isEmpty() ? DEFAULT_DEMO_PDF_URL : custom.trim();
+    }
 
     /** 一页最小 PDF，足以触发解析链路。 */
     private static final byte[] TINY_PDF = (
@@ -44,7 +49,7 @@ public class MinerULiveTest {
         LiveProviderTestSupport.requireEnv(
                 "Skip MinerU lite live test", "MINERU_LIVE_TEST");
         MinerUService service = new MinerUService(new MinerUConfig(), new OkHttpClient());
-        String markdown = service.liteParseByUrl(DEMO_PDF_URL);
+        String markdown = service.liteParseByUrl(resolveDemoPdfUrl());
         Assert.assertNotNull(markdown);
         Assert.assertFalse(markdown.trim().isEmpty());
     }
@@ -55,7 +60,7 @@ public class MinerULiveTest {
                 "Skip MinerU v4 live test", "MINERU_API_KEY", "MINERU_TOKEN");
         MinerUService service = service(apiKey);
         MinerUTaskStatus status = service.submitTaskAndWait(
-                MinerUTaskRequest.builder().url(DEMO_PDF_URL).build());
+                MinerUTaskRequest.builder().url(resolveDemoPdfUrl()).build());
         Assert.assertTrue(status.isDone());
         Assert.assertNotNull(status.getFullZipUrl());
         MinerUExtractResult result = service.downloadAndExtract(status.getFullZipUrl());

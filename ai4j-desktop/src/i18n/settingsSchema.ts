@@ -165,17 +165,32 @@ const EN_SETTINGS_SCHEMA: Record<string, SectionI18n> = {
   },
   docParser: {
     title: "Document Parser & MinerU",
-    description: "Parse PDF/Office files with MinerU OCR and automatic fallback to built-in parser",
+    description: "Parse PDF/Office files with MinerU OCR (cloud v4 with API key, token-free cloud v1 lite, or self-hosted /file_parse), engine-isolated cache, and built-in fallback",
     fields: {
       mineruEnabled: {
         label: "Enable MinerU Parser",
-        description: "Prefer MinerU HTTP API for structured PDF/document Markdown extraction",
+        description: "Prefer MinerU for structured PDF/Office Markdown extraction (with page/bbox layout anchors and images)",
+      },
+      mineruMode: {
+        label: "MinerU Mode",
+        description: "auto (blank endpoint -> cloud v4 with key or v1 lite without key; /file_parse -> self-hosted) / cloud / self-hosted / custom",
+      },
+      mineruBaseUrl: {
+        label: "Cloud v4 Base URL (with API Key)",
+        description: "Defaults to https://mineru.net/api/v4 (<= 200 MiB / 200 pages, full Markdown + layout coords + images)",
+      },
+      mineruLiteBaseUrl: {
+        label: "Cloud v1 Lite Base URL (Token-Free)",
+        description: "Defaults to https://mineru.net/api/v1/agent (token-free, IP rate-limited, <= 10 MiB / 20 pages, Markdown)",
       },
       mineruEndpoint: {
-        label: "MinerU Endpoint",
-        description: "e.g. http://127.0.0.1:8000/parse or cloud MinerU API URL",
+        label: "Self-Hosted / Custom Endpoint (Optional)",
+        description: "Leave blank for cloud MinerU; enter http://127.0.0.1:8000/file_parse for self-hosted or a custom JSON endpoint",
       },
-      mineruApiKey: { label: "MinerU API Key", description: "Optional Bearer token for MinerU authentication" },
+      mineruApiKey: {
+        label: "MinerU API Key (Optional)",
+        description: "Falls back to MINERU_API_KEY / MINERU_TOKEN; when omitted in cloud mode, automatically uses the token-free v1 lite path",
+      },
     },
   },
   security: {

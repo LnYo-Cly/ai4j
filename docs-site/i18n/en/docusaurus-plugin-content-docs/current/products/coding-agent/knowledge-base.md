@@ -174,7 +174,20 @@ Knowledge Base entry points stay consolidated around `ai4j-cli serve`, Desktop G
 
 - **Local storage & writeability check**: verifies `~/.ai4j/knowledge/` (or `-Dai4j.knowledge.home` override) and `personal/` + `workspaces/<repoHash>/` directory health and write access;
 - **Workspace manifest gate check**: validates `<workspace>/.ai4j/knowledge.json` JSON syntax, workspace-relative path constraints, and zero-plaintext-secret rules, flagging invalid or unsafe manifests as explicit warning/error diagnostics;
-- **Model config & URL hygiene check**: inspects `ragModels` Embedding / Reranker / `wikiCompilerModel` settings and normalized endpoint URLs (preventing `/v1/v1` duplication bugs), silently probes local Ollama availability, and checks optional MinerU parser configuration.
+- **Model config & URL hygiene check**: inspects `ragModels` Embedding / Reranker / `wikiCompilerModel` settings and normalized endpoint URLs (preventing `/v1/v1` duplication bugs), silently probes local Ollama availability, and validates MinerU document parser routing (`kb_mineru`: reports `effectiveMode` (`cloud-v4` / `cloud-lite` / `self-hosted` / `custom`), sanitized endpoint, and `apiKeySource`).
+
+### 3.7 MinerU Dual-Path Cloud & Self-Hosted Document Parsing (`docParser`)
+
+Both Studio Knowledge Base ingestion and file reading share `DocumentParserService` / `DocumentParserMinerUClient` for PDF and Office documents (`pdf`, `doc`, `docx`, `ppt`, `pptx`, `xls`, `xlsx`), configurable under Settings → **Document Parser & MinerU (`docParser`)** with engine-isolated SHA-256 disk caching (so prior `builtin` fallback outputs never mask newly enabled MinerU parsing):
+
+| Effective Mode | Configuration | Protocol & Capabilities |
+| :--- | :--- | :--- |
+| **`cloud-v4` (Cloud with API Key)** | `mineruEnabled = true`, `mineruMode = auto\|cloud`, blank `mineruEndpoint`, and `mineruApiKey` or `MINERU_API_KEY` / `MINERU_TOKEN` env var | Calls `mineruBaseUrl` (default `https://mineru.net/api/v4`) presigned upload + ZIP extraction, preserving full Markdown, page/bbox `LoadedLayoutBlock` anchors, and extracted `MediaAsset` images |
+| **`cloud-lite` (Cloud Token-Free)** | `mineruEnabled = true`, `mineruMode = auto\|cloud`, blank `mineruEndpoint`, and no API key | Calls `mineruLiteBaseUrl` (default `https://mineru.net/api/v1/agent`) without an `Authorization` header (IP rate-limited, ≤10 MiB / ≤20 pages, Markdown) |
+| **`self-hosted` (Self-Hosted MinerU)** | `mineruMode = self-hosted` (or `mineruEndpoint` ending with `/file_parse` under `auto`) | Uploads via `SelfHostedMinerUDocumentLoader` multipart `POST /file_parse`, preserving `LoadedLayoutBlock` anchors and `MediaAsset` images |
+| **`custom` (Custom JSON Endpoint)** | `mineruMode = custom` (or custom non-`/file_parse` HTTP endpoint under `auto`) | Legacy JSON `{file_name, mime_type, content_base64}` endpoint compatibility |
+
+If MinerU fails transiently, parsing falls back to the built-in extractor and writes only to the `builtin` cache key so subsequent calls cleanly retry MinerU.
 
 ---
 

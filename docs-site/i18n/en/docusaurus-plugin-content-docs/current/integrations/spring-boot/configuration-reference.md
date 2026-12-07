@@ -178,6 +178,8 @@ ai:
 
 Limits: v4 local documents ≤200MB; lite ≤10MB / ~20 pages and rate-limited per IP — when the free queue is busy polling may time out with `AiTimeoutException` (carrying the taskId for a later manual lookup).
 
+When paired with `RagAutoConfiguration`, `ai.rag.mineru.mode` controls automatic `MinerUDocumentLoader` wiring inside `IngestionPipeline`: defaults to `auto` (registers v4 precise parsing automatically only when `ai.mineru.api-key` is configured, staying local on Tika otherwise), `lite` explicitly enables the token-free v1 path, `cloud` routes dynamically by key presence, and `disabled` turns cloud ingestion off.
+
 ## 6. `ai4j.flowgram.*`: FlowGram backend configuration
 
 The FlowGram backend is bound to the class `FlowGramProperties` (prefix `ai4j.flowgram`), and is only assembled by `FlowGramAutoConfiguration` when `ai4j.flowgram.enabled=true` and a web environment is present. Only the common items related to CORS and HTTP node security are listed here.

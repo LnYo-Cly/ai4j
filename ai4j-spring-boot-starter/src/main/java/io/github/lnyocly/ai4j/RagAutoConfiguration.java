@@ -7,6 +7,7 @@ import io.github.lnyocly.ai4j.codec.JsonCodec;
 import io.github.lnyocly.ai4j.config.ElasticsearchConfig;
 import io.github.lnyocly.ai4j.config.PgVectorConfig;
 import io.github.lnyocly.ai4j.document.docling.DoclingConfig;
+import io.github.lnyocly.ai4j.document.mineru.MinerUService;
 import io.github.lnyocly.ai4j.mcp.rag.RagMcpServer;
 import io.github.lnyocly.ai4j.mcp.rag.RagMcpServerAdapter;
 import io.github.lnyocly.ai4j.mcp.server.McpAuthProvider;
@@ -373,6 +374,7 @@ public class RagAutoConfiguration {
                                                    ObjectProvider<DocumentChunkStore> documentChunkStoreProvider,
                                                    ObjectProvider<MediaAssetStore> mediaAssetStoreProvider,
                                                    ObjectProvider<TextRedactor> textRedactorProvider,
+                                                   ObjectProvider<MinerUService> minerUServiceProvider,
                                                    ObjectProvider<DocumentLoader> customDocumentLoaders,
                                                    ObjectProvider<LoadedDocumentProcessor> customProcessors,
                                                    ObjectProvider<MetadataEnricher> customEnrichers) {
@@ -409,6 +411,11 @@ public class RagAutoConfiguration {
                     mineruBuilder.readTimeoutSeconds(mineru.getReadTimeoutSeconds());
                 }
                 loaders.add(mineruBuilder.build());
+            }
+            DocumentLoader cloudMinerULoader = RagAutoConfigurationSupport.resolveCloudMinerULoader(
+                    properties, minerUServiceProvider, okHttpClient);
+            if (cloudMinerULoader != null) {
+                loaders.add(cloudMinerULoader);
             }
             loaders.add(new TikaDocumentLoader());
 

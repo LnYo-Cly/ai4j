@@ -1,5 +1,7 @@
 package io.github.lnyocly.ai4j;
 
+import io.github.lnyocly.ai4j.document.mineru.MinerUConfig;
+import io.github.lnyocly.ai4j.document.mineru.MinerUService;
 import io.github.lnyocly.ai4j.rag.DbsfFusionStrategy;
 import io.github.lnyocly.ai4j.rag.DefaultRagService;
 import io.github.lnyocly.ai4j.rag.DocumentChunkStore;
@@ -18,14 +20,17 @@ import io.github.lnyocly.ai4j.rag.Retriever;
 import io.github.lnyocly.ai4j.rag.RrfFusionStrategy;
 import io.github.lnyocly.ai4j.rag.RsfFusionStrategy;
 import io.github.lnyocly.ai4j.rag.TextRedactor;
+import io.github.lnyocly.ai4j.rag.ingestion.DocumentLoader;
 import io.github.lnyocly.ai4j.rag.ingestion.InMemoryDocumentChunkStore;
 import io.github.lnyocly.ai4j.rag.ingestion.InMemoryMediaAssetStore;
 import io.github.lnyocly.ai4j.rag.ingestion.LocalFileDocumentChunkStore;
 import io.github.lnyocly.ai4j.rag.ingestion.LocalFileMediaAssetStore;
 import io.github.lnyocly.ai4j.rag.ingestion.MediaAssetStore;
+import io.github.lnyocly.ai4j.rag.ingestion.MinerUDocumentLoader;
 import io.github.lnyocly.ai4j.rag.ingestion.VectorStoreDocumentChunkStore;
 import io.github.lnyocly.ai4j.vector.store.LocalFileVectorStore;
 import io.github.lnyocly.ai4j.vector.store.VectorStore;
+import okhttp3.OkHttpClient;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionOutcome;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -227,6 +232,65 @@ final class RagAutoConfigurationSupport {
             return new LocalFileLexicalIndexStore(resolveLocalSubdir(properties, "lexical"));
         }
         return new InMemoryLexicalIndexStore();
+    }
+
+    static DocumentLoader resolveCloudMinerULoader(RagProperties properties,
+                                                   ObjectProvider<MinerUService> minerUServiceProvider,
+                                                   OkHttpClient okHttpClient) {
+        RagProperties.Mineru mineru = properties == null ? null : properties.getMineru();
+        String rawMode = mineru == null ? null : trimToNull(mineru.getMode());
+        String mode = rawMode == null ? "auto" : rawMode.toLowerCase(Locale.ROOT);
+        if ("disabled".equals(mode) || "off".equals(mode) || "false".equals(mode) || "none".equals(mode)) {
+            return null;
+        }
+        MinerUService existing = minerUServiceProvider == null ? null : minerUServiceProvider.getIfAvailable();
+        if ("lite".equals(mode)) {
+            if (existing != null && !existing.hasApiKey()) {
+                return new MinerUDocumentLoader(existing);
+            }
+            MinerUConfig liteConfig = copyMinerUConfigWithoutApiKey(existing == null ? null : existing.getConfig());
+            io.github.lnyocly.ai4j.service.Configuration cfg = new io.github.lnyocly.ai4j.service.Configuration();
+            cfg.setMineruConfig(liteConfig);
+            cfg.setOkHttpClient(okHttpClient);
+            return new MinerUDocumentLoader(new MinerUService(cfg));
+        }
+        if ("cloud".equals(mode) || "enabled".equals(mode) || "true".equals(mode)) {
+            if (existing != null) {
+                return new MinerUDocumentLoader(existing);
+            }
+            io.github.lnyocly.ai4j.service.Configuration cfg = new io.github.lnyocly.ai4j.service.Configuration();
+            cfg.setMineruConfig(new MinerUConfig());
+            cfg.setOkHttpClient(okHttpClient);
+            return new MinerUDocumentLoader(new MinerUService(cfg));
+        }
+        if ("auto".equals(mode) || "precise".equals(mode) || "v4".equals(mode)) {
+            if (existing != null && existing.hasApiKey()) {
+                return new MinerUDocumentLoader(existing);
+            }
+            return null;
+        }
+        return null;
+    }
+
+    private static MinerUConfig copyMinerUConfigWithoutApiKey(MinerUConfig source) {
+        MinerUConfig copy = new MinerUConfig();
+        if (source == null) {
+            return copy;
+        }
+        copy.setApiKey(null);
+        copy.setBaseUrl(source.getBaseUrl());
+        copy.setLiteBaseUrl(source.getLiteBaseUrl());
+        copy.setModelVersion(source.getModelVersion());
+        copy.setIsOcr(source.getIsOcr());
+        copy.setEnableFormula(source.getEnableFormula());
+        copy.setEnableTable(source.getEnableTable());
+        copy.setLanguage(source.getLanguage());
+        copy.setPageRanges(source.getPageRanges());
+        copy.setExtraFormats(source.getExtraFormats());
+        copy.setDataId(source.getDataId());
+        copy.setPollIntervalMs(source.getPollIntervalMs());
+        copy.setPollTimeoutMs(source.getPollTimeoutMs());
+        return copy;
     }
 
     @Configuration(proxyBeanMethods = false)

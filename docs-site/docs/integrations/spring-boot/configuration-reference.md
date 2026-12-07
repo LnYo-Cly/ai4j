@@ -178,6 +178,8 @@ ai:
 
 限制：v4 本地文档 ≤200MB；lite ≤10MB/约 20 页且按 IP 限频，免费队列繁忙时轮询可能超时——超时抛 `AiTimeoutException`（带 taskId，可稍后手动查）。
 
+配合 `RagAutoConfiguration` 自动接入 `IngestionPipeline` 时，可通过 `ai.rag.mineru.mode` 控制云端 `MinerUDocumentLoader` 的启用策略：默认 `auto`（仅当 `ai.mineru.api-key` 已配置时自动注册 v4 精准解析，未配置 Key 时留在本地 Tika），设为 `lite` 可显式启用免 Key 的 v1 轻量路径，设为 `cloud` 自动按有无 Key 路由，设为 `disabled` 关闭云端入库。
+
 ## 6. `ai4j.flowgram.*`：FlowGram 后端配置
 
 FlowGram 后端绑定类是 `FlowGramProperties`（前缀 `ai4j.flowgram`），只在 `ai4j.flowgram.enabled=true` 且 Web 环境下由 `FlowGramAutoConfiguration` 装配。这里只列与跨域、HTTP 节点安全相关的常用项。

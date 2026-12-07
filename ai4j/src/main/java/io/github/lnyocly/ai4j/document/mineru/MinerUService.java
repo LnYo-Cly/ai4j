@@ -114,7 +114,7 @@ public class MinerUService {
     public String createExtractTask(MinerUTaskRequest request) throws IOException {
         requireApiKey();
         applyTaskDefaults(request);
-        JsonNode data = executeData(authedPost(endpoint(config.getBaseUrl(), "/extract/task"), request));
+        JsonNode data = executeData(authedPost(v4Endpoint("/extract/task"), request));
         return requireText(data, "task_id");
     }
 
@@ -123,7 +123,7 @@ public class MinerUService {
      */
     public MinerUTaskStatus getExtractTask(String taskId) throws IOException {
         requireApiKey();
-        JsonNode data = executeData(authedGet(endpoint(config.getBaseUrl(), "/extract/task/" + encode(taskId))));
+        JsonNode data = executeData(authedGet(v4Endpoint("/extract/task/" + encode(taskId))));
         return dataAs(data, MinerUTaskStatus.class);
     }
 
@@ -136,7 +136,7 @@ public class MinerUService {
         requireApiKey();
         applyBatchDefaults(request);
         checkBatchSize(request);
-        JsonNode data = executeData(authedPost(endpoint(config.getBaseUrl(), "/extract/task/batch"), request));
+        JsonNode data = executeData(authedPost(v4Endpoint("/extract/task/batch"), request));
         return requireText(data, "batch_id");
     }
 
@@ -149,7 +149,7 @@ public class MinerUService {
         requireApiKey();
         applyBatchDefaults(request);
         checkBatchSize(request);
-        JsonNode data = executeData(authedPost(endpoint(config.getBaseUrl(), "/file-urls/batch"), request));
+        JsonNode data = executeData(authedPost(v4Endpoint("/file-urls/batch"), request));
         return dataAs(data, MinerUUploadBatch.class);
     }
 
@@ -171,7 +171,7 @@ public class MinerUService {
      */
     public MinerUBatchStatus getBatchResult(String batchId) throws IOException {
         requireApiKey();
-        JsonNode data = executeData(authedGet(endpoint(config.getBaseUrl(), "/extract-results/batch/" + encode(batchId))));
+        JsonNode data = executeData(authedGet(v4Endpoint("/extract-results/batch/" + encode(batchId))));
         return dataAs(data, MinerUBatchStatus.class);
     }
 
@@ -271,7 +271,7 @@ public class MinerUService {
      */
     public String liteSubmitUrl(MinerULiteRequest request) throws IOException {
         applyLiteDefaults(request);
-        JsonNode data = executeData(jsonPost(endpoint(config.getLiteBaseUrl(), "/parse/url"), request));
+        JsonNode data = executeData(jsonPost(liteEndpoint("/parse/url"), request));
         return requireText(data, "task_id");
     }
 
@@ -284,7 +284,7 @@ public class MinerUService {
             throw new CommonException("MinerU liteSubmitFile requires fileName");
         }
         applyLiteDefaults(request);
-        JsonNode data = executeData(jsonPost(endpoint(config.getLiteBaseUrl(), "/parse/file"), request));
+        JsonNode data = executeData(jsonPost(liteEndpoint("/parse/file"), request));
         return dataAs(data, MinerULiteStatus.class);
     }
 
@@ -293,7 +293,7 @@ public class MinerUService {
      */
     public MinerULiteStatus liteGetTask(String taskId) throws IOException {
         Request request = new Request.Builder()
-                .url(endpoint(config.getLiteBaseUrl(), "/parse/" + encode(taskId)))
+                .url(liteEndpoint("/parse/" + encode(taskId)))
                 .get()
                 .build();
         JsonNode data = executeData(request);
@@ -557,14 +557,48 @@ public class MinerUService {
         }
     }
 
-    private String endpoint(String base, String path) {
-        if (StringUtils.isBlank(base)) {
+    /**
+     * 规范化 MinerU 云端 API 根地址：去除尾斜杠及误填的子接口路径后缀。
+     *
+     * @param raw  原始 URL（为空时返回对应默认根地址）
+     * @param lite {@code true} 表示 v1 Agent 免 Key 轻量接口；{@code false} 表示 v4 精准解析接口
+     * @return 规范化后的根地址（不带尾斜杠）
+     */
+    public static String normalizeBaseUrl(String raw, boolean lite) {
+        if (StringUtils.isBlank(raw)) {
+            return lite ? MinerUConfig.DEFAULT_LITE_BASE_URL : MinerUConfig.DEFAULT_BASE_URL;
+        }
+        String normalized = raw.trim();
+        while (normalized.endsWith("/")) {
+            normalized = normalized.substring(0, normalized.length() - 1);
+        }
+        String[] suffixes = lite
+                ? new String[]{"/parse/url", "/parse/file", "/parse"}
+                : new String[]{"/extract/task/batch", "/extract/task", "/file-urls/batch", "/extract-results/batch"};
+        for (String suffix : suffixes) {
+            if (normalized.endsWith(suffix)) {
+                normalized = normalized.substring(0, normalized.length() - suffix.length());
+                break;
+            }
+        }
+        while (normalized.endsWith("/")) {
+            normalized = normalized.substring(0, normalized.length() - 1);
+        }
+        return normalized;
+    }
+
+    private String v4Endpoint(String path) {
+        if (StringUtils.isBlank(config.getBaseUrl())) {
             throw new CommonException("MinerU base url is not configured");
         }
-        if (base.endsWith("/")) {
-            base = base.substring(0, base.length() - 1);
+        return normalizeBaseUrl(config.getBaseUrl(), false) + path;
+    }
+
+    private String liteEndpoint(String path) {
+        if (StringUtils.isBlank(config.getLiteBaseUrl())) {
+            throw new CommonException("MinerU lite base url is not configured");
         }
-        return base + path;
+        return normalizeBaseUrl(config.getLiteBaseUrl(), true) + path;
     }
 
     private String encode(String value) throws IOException {
