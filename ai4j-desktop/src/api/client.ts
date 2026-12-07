@@ -1,3 +1,4 @@
+import type { CreateHarnessScheduleInput } from "./scheduleTypes"
 import type {
   AcpPresetItem,
   ActiveGoal,
@@ -1273,15 +1274,7 @@ export class DesktopDaemonClient {
     return this.request("POST", "/harness/blueprint/rollback", input)
   }
 
-  createHarnessSchedule(input: {
-    name: string
-    mode: "DETECT" | "REMEDIATE"
-    cronExpression: string
-    description?: string
-    checkCommand?: string
-    prompt?: string
-    enabled?: boolean
-  }): Promise<{ schedule: unknown }> {
+  createHarnessSchedule(input: CreateHarnessScheduleInput): Promise<{ schedule: unknown }> {
     return this.request("POST", "/harness/schedule/create", input)
   }
 

@@ -551,50 +551,42 @@ public final class PluginManagerService implements AutoCloseable {
 
     public List<Map<String, Object>> listActiveSlashCommands() {
         synchronized (lock) {
-            List<Map<String, Object>> result = new ArrayList<Map<String, Object>>();
-            for (PluginPackageSpec spec : installedSpecs.values()) {
-                if (!spec.isEnabled()) {
-                    continue;
-                }
-                Path dir = pluginsDir.resolve(spec.getId());
-                for (String cmdRel : spec.getCommands()) {
-                    Path cmdFile = dir.resolve(cmdRel).normalize();
-                    if (cmdFile.startsWith(dir) && Files.isRegularFile(cmdFile)) {
-                        String fileName = pathBaseName(cmdFile);
-                        String cmdName = fileName.endsWith(".md") ? fileName.substring(0, fileName.length() - 3) : fileName;
-                        try {
-                            String promptText = new String(Files.readAllBytes(cmdFile), StandardCharsets.UTF_8).trim();
-                            Map<String, Object> item = new LinkedHashMap<String, Object>();
-                            item.put("command", "/" + cmdName);
-                            item.put("pluginId", spec.getId());
-                            item.put("description", firstLineSummary(promptText, spec.getDescription()));
-                            item.put("prompt", promptText);
-                            result.add(item);
-                        } catch (IOException ignored) {
-                        }
-                    }
-                }
-            }
-            return result;
+            return PluginSlashCommandBridge.listActiveSlashCommands(
+                    pluginsDir, installedSpecs, activePluginCommandsLocked(), runtimeState);
         }
     }
 
+    public boolean hasActiveExtensionSlashCommand(String slashCommand) {
+        synchronized (lock) {
+            return PluginSlashCommandBridge.resolveHandler(
+                    slashCommand, activePluginCommandsLocked(), runtimeState.snapshot(collectActiveToolNamesLocked())) != null;
+        }
+    }
+
+    public String executeExtensionSlashCommand(String slashCommand, String rawArguments, Path workspacePath) throws Exception {
+        PluginSlashCommandBridge.ResolvedExtensionCommand resolved;
+        synchronized (lock) {
+            resolved = PluginSlashCommandBridge.resolveHandler(
+                    slashCommand, activePluginCommandsLocked(), runtimeState.snapshot(collectActiveToolNamesLocked()));
+        }
+        if (resolved == null) {
+            throw new IllegalArgumentException("Unknown extension slash command: " + slashCommand);
+        }
+        return PluginSlashCommandBridge.executeResolved(resolved, rawArguments, workspacePath);
+    }
+
     public String resolvePluginSlashCommandPrompt(String slashCommand) {
-        if (isBlank(slashCommand)) {
-            return null;
-        }
-        String normalized = slashCommand.trim().toLowerCase(Locale.ROOT);
-        if (!normalized.startsWith("/")) {
-            normalized = "/" + normalized;
-        }
-        for (Map<String, Object> item : listActiveSlashCommands()) {
-            String cmd = String.valueOf(item.get("command")).toLowerCase(Locale.ROOT);
-            if (cmd.equals(normalized)) {
-                Object prompt = item.get("prompt");
-                return prompt == null ? null : String.valueOf(prompt);
+        return PluginSlashCommandBridge.resolvePromptTemplate(listActiveSlashCommands(), slashCommand);
+    }
+
+    private Map<String, List<String>> activePluginCommandsLocked() {
+        Map<String, List<String>> map = new LinkedHashMap<String, List<String>>();
+        for (Map.Entry<String, LivePluginHandle> e : liveHandles.entrySet()) {
+            if (e.getValue() != null && "active".equals(e.getValue().status) && !e.getValue().registeredCommandNames.isEmpty()) {
+                map.put(e.getKey(), new ArrayList<String>(e.getValue().registeredCommandNames));
             }
         }
-        return null;
+        return map;
     }
 
     public Map<String, Object> listPluginsPayload() {
@@ -874,12 +866,18 @@ public final class PluginManagerService implements AutoCloseable {
                     }
                     DefaultExtensionContext ctx = new DefaultExtensionContext(manifest, runtimeState);
                     Set<String> beforeNames = inspectAllRegisteredToolNamesLocked();
+                    Set<String> beforeCommands = PluginSlashCommandBridge.inspectAllRegisteredCommandNames(runtimeState);
                     ext.apply(ctx);
                     handle.cordisExtensionIds.add(manifest.getId());
                     handle.extensions.add(ext);
                     for (String name : inspectAllRegisteredToolNamesLocked()) {
                         if (!beforeNames.contains(name)) {
                             handle.registeredToolNames.add(name);
+                        }
+                    }
+                    for (String cmdName : PluginSlashCommandBridge.inspectAllRegisteredCommandNames(runtimeState)) {
+                        if (!beforeCommands.contains(cmdName)) {
+                            handle.registeredCommandNames.add(cmdName);
                         }
                     }
                 }
@@ -932,6 +930,8 @@ public final class PluginManagerService implements AutoCloseable {
             }
             handle.cordisExtensionIds.clear();
             handle.extensions.clear();
+            handle.registeredToolNames.clear();
+            handle.registeredCommandNames.clear();
             handle.status = "error";
             handle.error = safeMessage(ex);
             liveHandles.put(spec.getId(), handle);
@@ -1735,13 +1735,7 @@ public final class PluginManagerService implements AutoCloseable {
     }
 
     private static String firstLineSummary(String text, String fallback) {
-        if (!isBlank(text)) {
-            String first = text.replace("\r", "").split("\n")[0].replaceFirst("^#+\\s*", "").trim();
-            if (!first.isEmpty()) {
-                return first.length() > 72 ? first.substring(0, 69) + "..." : first;
-            }
-        }
-        return firstNonBlank(fallback, "Plugin slash command");
+        return PluginSlashCommandBridge.firstLineSummary(text, fallback);
     }
 
     public static String sanitizePluginId(String raw) {
@@ -2377,5 +2371,6 @@ public final class PluginManagerService implements AutoCloseable {
         final List<String> cordisExtensionIds = new ArrayList<String>();
         final List<Ai4jExtension> extensions = new ArrayList<Ai4jExtension>();
         final List<String> registeredToolNames = new ArrayList<String>();
+        final List<String> registeredCommandNames = new ArrayList<String>();
     }
 }
