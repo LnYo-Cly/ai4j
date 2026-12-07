@@ -199,16 +199,24 @@ export function KnowledgeTreeSidebar({
         }}
       />
 
-      {/* Single-track top bar with Back-to-App + Tauri Drag Region (aligned 1:1 with KnowledgeHeaderBar) */}
+      {isMacTauri && (
+        <div
+          data-macos-titlebar-inset="true"
+          data-tauri-drag-region
+          onMouseDown={handleTitlebarMouseDown}
+          className="h-9 w-full shrink-0 select-none"
+        />
+      )}
+
+      {/* Single-track top bar with Back-to-App + Tauri Drag Region */}
       {onBackToWorkbench && (
         <div
           data-window-chrome="true"
-          data-macos-header-inset={isMacTauri ? "true" : undefined}
           data-tauri-drag-region
           onMouseDown={handleTitlebarMouseDown}
           className={cn(
-            "flex h-12 shrink-0 select-none items-center gap-2 border-b border-[var(--ai4j-border-subtle)] px-3",
-            isMacTauri && "pl-[78px]",
+            "flex shrink-0 select-none items-center gap-2 px-3",
+            isMacTauri ? "h-10" : "h-12 border-b border-[var(--ai4j-border-subtle)]",
           )}
         >
           <button
