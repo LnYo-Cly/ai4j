@@ -137,7 +137,10 @@ public final class KnowledgeAutoTuneService {
                     && (spec.requiresShadowIndex ? embeddingConfigured : embeddingReady)) {
                 denseEvalVariants++;
             }
-            if (Boolean.TRUE.equals(spec.profile.getEnableQueryPlanner()) && llmReady) plannerVariants++;
+            boolean variantHasVectors = spec.requiresShadowIndex ? embeddingConfigured : embeddingReady;
+            if (Boolean.TRUE.equals(spec.profile.getEnableQueryPlanner()) && llmReady && variantHasVectors) {
+                plannerVariants++;
+            }
         }
 
         int estChunksPerDoc = Math.max(1, docCount == 0 ? 0 : Math.max(2, countTotalChunks(docs) / Math.max(1, docCount)));
@@ -401,8 +404,11 @@ public final class KnowledgeAutoTuneService {
                                                final AtomicBoolean runCancelled,
                                                final AtomicBoolean externalCancelled,
                                                final Consumer<KnowledgeAutoTuneModels.AutoTuneProgressEvent> progressSink) throws Exception {
+        boolean hasVectors = stores.vectorStore.size(datasetId) > 0;
+        RagQueryPlanner effectivePlanner = (hasVectors && Boolean.TRUE.equals(spec.profile.getEnableQueryPlanner()))
+                ? queryPlanner : null;
         final KnowledgeExecutionEngine.LocalRagRuntime runtime = knowledgeService.getEngine().buildLocalRagRuntime(
-                stores, datasetId, spec.profile, embService, embModel, rerankService, rerankModel, queryPlanner);
+                stores, datasetId, spec.profile, embService, embModel, rerankService, rerankModel, effectivePlanner);
         final int topK = spec.profile.getTopK() != null && spec.profile.getTopK().intValue() > 0
                 ? spec.profile.getTopK().intValue() : 5;
         final int searchTopK = spec.profile.getSearchTopK() != null && spec.profile.getSearchTopK().intValue() > topK

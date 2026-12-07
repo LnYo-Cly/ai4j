@@ -1,0 +1,110 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: ai4j-harness-hub-alerts
+  labels:
+    app.kubernetes.io/name: ai4j-harness-hub
+    app.kubernetes.io/component: control-plane
+    role: alert-rules
+spec:
+  groups:
+    - name: ai4j-harness-hub.availability
+      interval: 30s
+      rules:
+        - alert: Ai4jHarnessHubDown
+          expr: up{job=~".*ai4j-harness-hub.*"} == 0
+          for: 1m
+          labels:
+            severity: critical
+            service: ai4j-harness-hub
+          annotations:
+            summary: "ai4j-harness-hub scrape target {{ $labels.instance }} is down"
+            description: "Prometheus failed to scrape /actuator/prometheus on ai4j-harness-hub target {{ $labels.instance }} (job={{ $labels.job }}) for more than 1 minute."
+
+        - alert: Ai4jHarnessHubNoReadyReplicas
+          expr: absent(ai4j_harness_hub_status == 1) or sum(ai4j_harness_hub_status) == 0
+          for: 2m
+          labels:
+            severity: critical
+            service: ai4j-harness-hub
+          annotations:
+            summary: "No ready ai4j-harness-hub replicas reporting status"
+            description: "Zero ai4j-harness-hub instances are exposing ai4j_harness_hub_status == 1 for over 2 minutes. Control plane REST, Edge leasing, and SSE fan-out are unavailable."
+
+        - alert: Ai4jHarnessHubRedisSseDegraded
+          expr: ai4j_harness_hub_sse_fanout_degraded == 1
+          for: 2m
+          labels:
+            severity: warning
+            service: ai4j-harness-hub
+          annotations:
+            summary: "ai4j-harness-hub replica {{ $labels.instance }} SSE fan-out degraded (REDIS_DEGRADED)"
+            description: "Replica {{ $labels.instance }} reported ai4j_harness_hub_sse_fanout_degraded == 1 (REDIS_DEGRADED) for over 2 minutes. Local SSE delivery continues, but cross-replica SSE fan-out is paused until Redis connectivity recovers."
+
+    - name: ai4j-harness-hub.http-and-runtime
+      interval: 30s
+      rules:
+        - alert: Ai4jHarnessHubHighHttp5xxRate
+          expr: |
+            (
+              sum by (instance) (rate(http_server_requests_seconds_count{job=~".*ai4j-harness-hub.*",status=~"5.."}[5m]))
+              /
+              clamp_min(sum by (instance) (rate(http_server_requests_seconds_count{job=~".*ai4j-harness-hub.*"}[5m])), 1e-6)
+            ) > 0.05
+            and
+            sum by (instance) (rate(http_server_requests_seconds_count{job=~".*ai4j-harness-hub.*"}[5m])) > 0.1
+          for: 5m
+          labels:
+            severity: warning
+            service: ai4j-harness-hub
+          annotations:
+            summary: "High HTTP 5xx error ratio on ai4j-harness-hub {{ $labels.instance }}"
+            description: "More than 5% of HTTP requests on {{ $labels.instance }} returned 5xx responses over the last 5 minutes (current ratio: {{ $value | humanizePercentage }})."
+
+        - alert: Ai4jHarnessHubHighP95Latency
+          expr: |
+            histogram_quantile(
+              0.95,
+              sum by (le, instance) (
+                rate(http_server_requests_seconds_bucket{job=~".*ai4j-harness-hub.*",uri!~"/actuator.*|/api/harness/events/stream"}[5m])
+              )
+            ) > 1.0
+          for: 5m
+          labels:
+            severity: warning
+            service: ai4j-harness-hub
+          annotations:
+            summary: "High P95 API latency on ai4j-harness-hub {{ $labels.instance }}"
+            description: "Non-SSE HTTP API P95 latency on {{ $labels.instance }} exceeded 1.0s for 5 minutes (current value: {{ $value | humanizeDuration }})."
+
+        - alert: Ai4jHarnessHubHikariPoolSaturation
+          expr: |
+            (
+              hikaricp_connections_active{job=~".*ai4j-harness-hub.*"}
+              /
+              clamp_min(hikaricp_connections_max{job=~".*ai4j-harness-hub.*"}, 1)
+            ) > 0.85
+            or
+            hikaricp_connections_pending{job=~".*ai4j-harness-hub.*"} > 0
+          for: 3m
+          labels:
+            severity: warning
+            service: ai4j-harness-hub
+          annotations:
+            summary: "HikariCP connection pool saturated on ai4j-harness-hub {{ $labels.instance }}"
+            description: "Database pool {{ $labels.pool }} on {{ $labels.instance }} exceeded 85% active utilization or has pending callers for over 3 minutes."
+
+        - alert: Ai4jHarnessHubHighHeapUsage
+          expr: |
+            (
+              sum by (instance) (jvm_memory_used_bytes{job=~".*ai4j-harness-hub.*",area="heap"})
+              /
+              clamp_min(sum by (instance) (jvm_memory_max_bytes{job=~".*ai4j-harness-hub.*",area="heap"}), 1)
+            ) > 0.85
+          for: 5m
+          labels:
+            severity: warning
+            service: ai4j-harness-hub
+          annotations:
+            summary: "High JVM heap usage on ai4j-harness-hub {{ $labels.instance }}"
+            description: "JVM heap memory utilization on {{ $labels.instance }} exceeded 85% for 5 minutes (current ratio: {{ $value | humanizePercentage }})."

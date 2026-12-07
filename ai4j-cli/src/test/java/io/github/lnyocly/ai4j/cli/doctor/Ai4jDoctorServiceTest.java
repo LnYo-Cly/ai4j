@@ -82,7 +82,7 @@ public class Ai4jDoctorServiceTest {
         assertNotNull(report.get("overallStatus"));
         List<Map<String, Object>> checks = (List<Map<String, Object>>) report.get("checks");
         assertNotNull(checks);
-        assertEquals(9, checks.size());
+        assertEquals(14, checks.size());
 
         Set<String> ids = new HashSet<String>();
         for (Map<String, Object> c : checks) {
@@ -99,6 +99,11 @@ public class Ai4jDoctorServiceTest {
         assertTrue(ids.contains("mcp"));
         assertTrue(ids.contains("remote"));
         assertTrue(ids.contains("models_registry"));
+        assertTrue(ids.contains("kb_storage"));
+        assertTrue(ids.contains("kb_manifest"));
+        assertTrue(ids.contains("kb_rag_models"));
+        assertTrue(ids.contains("kb_ollama"));
+        assertTrue(ids.contains("kb_mineru"));
 
         // Raw secret must NEVER appear anywhere in the check report JSON
         String reportJson = CliJson.toPrettyJson(report);
@@ -223,7 +228,7 @@ public class Ai4jDoctorServiceTest {
         assertEquals(0, codeJson);
         ObjectNode jsonReport = CliJson.parseObject(new String(jsonOut.toByteArray(), StandardCharsets.UTF_8));
         assertNotNull(jsonReport);
-        assertEquals(9, CliJson.getArray(jsonReport, "checks").size());
+        assertEquals(14, CliJson.getArray(jsonReport, "checks").size());
 
         // 2. CLI: ai4j doctor --export <path>
         ByteArrayOutputStream expOut = new ByteArrayOutputStream();
@@ -264,7 +269,12 @@ public class Ai4jDoctorServiceTest {
             HttpRes getDoc = http("GET", daemon.getUrl() + "/doctor", token, null);
             assertEquals(200, getDoc.status);
             ObjectNode docObj = CliJson.parseObject(getDoc.body);
-            assertEquals(9, CliJson.getArray(docObj, "checks").size());
+            assertEquals(14, CliJson.getArray(docObj, "checks").size());
+            assertTrue("GET /doctor must include Knowledge Base checks", getDoc.body.contains("\"kb_manifest\""));
+            assertTrue("GET /doctor must include kb_storage", getDoc.body.contains("\"kb_storage\""));
+            assertTrue("GET /doctor must include kb_rag_models", getDoc.body.contains("\"kb_rag_models\""));
+            assertTrue("GET /doctor must include kb_ollama", getDoc.body.contains("\"kb_ollama\""));
+            assertTrue("GET /doctor must include kb_mineru", getDoc.body.contains("\"kb_mineru\""));
 
             HttpRes postExport = http("POST", daemon.getUrl() + "/doctor/export", token, "{}");
             assertEquals(200, postExport.status);
@@ -276,6 +286,223 @@ public class Ai4jDoctorServiceTest {
         } finally {
             daemon.close();
         }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testDoctorKnowledgeChecksPositiveControlsForMalformedManifestUnwritableStorageRagModelsOllamaAndMinerU() throws Exception {
+        Path ai4jHome = isolatedHome.resolve(".ai4j");
+        Files.createDirectories(ai4jHome);
+        Path workspace = tempFolder.newFolder("ws-kb-doctor-bad").toPath();
+        Files.createDirectories(workspace.resolve(".ai4j"));
+
+        // 1. Positive control: malformed .ai4j/knowledge.json MUST trigger non-OK kb_manifest check
+        Files.write(workspace.resolve(".ai4j").resolve("knowledge.json"),
+                "{ broken-json !!!".getBytes(StandardCharsets.UTF_8));
+        // 2. Positive control: unwritable workspace .ai4j/knowledge (regular file blocks dir) MUST trigger non-OK kb_storage
+        Files.write(workspace.resolve(".ai4j").resolve("knowledge"),
+                "blocking file".getBytes(StandardCharsets.UTF_8));
+        // 3. Positive control: malformed ragModels URL & invalid MinerU endpoint MUST trigger WARN
+        String badSettings = "{\n"
+                + "  \"values\": {\n"
+                + "    \"ragModels\": {\n"
+                + "      \"embedding\": { \"provider\": \"openai\", \"model\": \"text-embedding-3-small\", \"baseUrl\": \"not-a-valid-url\" },\n"
+                + "      \"reranker\": { \"enabled\": true, \"provider\": \"jina\", \"model\": \"jina-reranker-v2\", \"baseUrl\": \"https://api.jina.ai/\" }\n"
+                + "    },\n"
+                + "    \"docParser\": {\n"
+                + "      \"mineruEnabled\": true,\n"
+                + "      \"mineruEndpoint\": \"ftp://invalid-endpoint\",\n"
+                + "      \"mineruApiKey\": \"sk-mineru-secret-must-not-leak-999\"\n"
+                + "    }\n"
+                + "  }\n"
+                + "}";
+        Files.write(ai4jHome.resolve("settings.json"), badSettings.getBytes(StandardCharsets.UTF_8));
+
+        // 4. Local mock Ollama server to verify loopback probe parses embedding models cleanly
+        try (java.net.ServerSocket mockOllama = new java.net.ServerSocket(0, 5, java.net.InetAddress.getByName("127.0.0.1"))) {
+            final int ollamaPort = mockOllama.getLocalPort();
+            Thread t = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try (java.net.Socket s = mockOllama.accept()) {
+                        java.io.BufferedReader r = new java.io.BufferedReader(
+                                new java.io.InputStreamReader(s.getInputStream(), StandardCharsets.UTF_8));
+                        while (true) {
+                            String line = r.readLine();
+                            if (line == null || line.isEmpty()) break;
+                        }
+                        byte[] body = "{\"models\":[{\"name\":\"nomic-embed-text:latest\"},{\"name\":\"llama3:8b\"}]}"
+                                .getBytes(StandardCharsets.UTF_8);
+                        OutputStream out = s.getOutputStream();
+                        out.write(("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
+                                + body.length + "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+                        out.write(body);
+                        out.flush();
+                    } catch (Exception ignored) {
+                    }
+                }
+            }, "mock-doctor-ollama");
+            t.setDaemon(true);
+            t.start();
+
+            Properties props = new Properties();
+            props.setProperty("ai4j.doctor.ollama.url", "http://127.0.0.1:" + ollamaPort);
+            props.setProperty("ai4j.doctor.ollama.timeoutMs", "400");
+
+            Ai4jDoctorService doctor = new Ai4jDoctorService(ai4jHome);
+            Map<String, Object> report = doctor.runChecks(workspace, Collections.<String, String>emptyMap(), props);
+            Map<String, Map<String, Object>> byId = indexChecksById((List<Map<String, Object>>) report.get("checks"));
+
+            assertNotNull("kb_storage check missing", byId.get("kb_storage"));
+            assertFalse("Unwritable storage must NOT be OK",
+                    Ai4jDoctorService.STATUS_OK.equals(byId.get("kb_storage").get("status")));
+            assertEquals(Ai4jDoctorService.STATUS_FAIL, byId.get("kb_storage").get("status"));
+
+            assertNotNull("kb_manifest check missing", byId.get("kb_manifest"));
+            assertFalse("Malformed .ai4j/knowledge.json must NOT be OK",
+                    Ai4jDoctorService.STATUS_OK.equals(byId.get("kb_manifest").get("status")));
+
+            assertNotNull("kb_rag_models check missing", byId.get("kb_rag_models"));
+            assertEquals(Ai4jDoctorService.STATUS_WARN, byId.get("kb_rag_models").get("status"));
+
+            assertNotNull("kb_mineru check missing", byId.get("kb_mineru"));
+            assertEquals(Ai4jDoctorService.STATUS_WARN, byId.get("kb_mineru").get("status"));
+
+            assertNotNull("kb_ollama check missing", byId.get("kb_ollama"));
+            assertEquals(Ai4jDoctorService.STATUS_OK, byId.get("kb_ollama").get("status"));
+            Map<String, Object> ollamaDetails = (Map<String, Object>) byId.get("kb_ollama").get("details");
+            assertEquals(Boolean.TRUE, ollamaDetails.get("reachable"));
+            assertTrue(((List<?>) ollamaDetails.get("installedEmbeddingModels")).contains("nomic-embed-text:latest"));
+
+            // Ensure raw MinerU secret never leaks into doctor report
+            String reportJson = CliJson.toPrettyJson(report);
+            assertFalse("MinerU secret leaked into doctor report", reportJson.contains("sk-mineru-secret-must-not-leak-999"));
+        }
+
+        // 5. Positive control: valid manifest + valid ragModels (OpenRouter URL normalization) + valid MinerU -> OK
+        Files.deleteIfExists(workspace.resolve(".ai4j").resolve("knowledge"));
+        Files.write(workspace.resolve(".ai4j").resolve("knowledge.json"),
+                "{\"schemaVersion\":1,\"datasets\":[{\"id\":\"docs\",\"name\":\"Q: FAQ\",\"relativePath\":\"docs\"}]}"
+                        .getBytes(StandardCharsets.UTF_8));
+        String goodSettings = "{\n"
+                + "  \"values\": {\n"
+                + "    \"ragModels\": {\n"
+                + "      \"embedding\": { \"provider\": \"openrouter\", \"model\": \"openai/text-embedding-3-small\", \"baseUrl\": \"https://openrouter.ai/api/v1/\", \"apiKeyRef\": \"${OPENROUTER_API_KEY}\" }\n"
+                + "    },\n"
+                + "    \"docParser\": {\n"
+                + "      \"mineruEnabled\": true,\n"
+                + "      \"mineruEndpoint\": \"http://127.0.0.1:8000/parse\",\n"
+                + "      \"mineruApiKey\": \"sk-mineru-valid-secret-123\"\n"
+                + "    }\n"
+                + "  }\n"
+                + "}";
+        Files.write(ai4jHome.resolve("settings.json"), goodSettings.getBytes(StandardCharsets.UTF_8));
+        Map<String, String> env = Collections.singletonMap("OPENROUTER_API_KEY", "sk-or-test-key-secret-value-777");
+        Map<String, Object> okReport = new Ai4jDoctorService(ai4jHome).runChecks(workspace, env, new Properties());
+        Map<String, Map<String, Object>> okById = indexChecksById((List<Map<String, Object>>) okReport.get("checks"));
+        assertEquals(Ai4jDoctorService.STATUS_OK, okById.get("kb_storage").get("status"));
+        assertEquals(Ai4jDoctorService.STATUS_OK, okById.get("kb_manifest").get("status"));
+        assertEquals(Ai4jDoctorService.STATUS_OK, okById.get("kb_rag_models").get("status"));
+        assertEquals(Ai4jDoctorService.STATUS_OK, okById.get("kb_mineru").get("status"));
+        Map<String, Object> ragDetails = (Map<String, Object>) okById.get("kb_rag_models").get("details");
+        Map<String, Object> embDetails = (Map<String, Object>) ragDetails.get("embedding");
+        assertEquals("https://openrouter.ai/api/v1/embeddings", embDetails.get("normalizedUrl"));
+        String okJson = CliJson.toPrettyJson(okReport);
+        assertFalse(okJson.contains("sk-or-test-key-secret-value-777"));
+        assertFalse(okJson.contains("sk-mineru-valid-secret-123"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testOllamaDoctorNormalizesV1AndApiSuffixes() throws Exception {
+        assertEquals("http://127.0.0.1:11434", Ai4jDoctorKnowledgeChecks.normalizeOllamaRootUrl("http://127.0.0.1:11434/v1"));
+        assertEquals("http://127.0.0.1:11434", Ai4jDoctorKnowledgeChecks.normalizeOllamaRootUrl("http://127.0.0.1:11434/v1/"));
+        assertEquals("http://127.0.0.1:11434", Ai4jDoctorKnowledgeChecks.normalizeOllamaRootUrl("http://127.0.0.1:11434/v1/embeddings"));
+        assertEquals("http://127.0.0.1:11434", Ai4jDoctorKnowledgeChecks.normalizeOllamaRootUrl("http://127.0.0.1:11434/api"));
+        assertEquals("http://127.0.0.1:11434", Ai4jDoctorKnowledgeChecks.normalizeOllamaRootUrl("http://127.0.0.1:11434/api/embed"));
+        assertEquals("http://127.0.0.1:11434", Ai4jDoctorKnowledgeChecks.normalizeOllamaRootUrl("http://127.0.0.1:11434/api/embeddings"));
+        assertEquals("http://127.0.0.1:11434", Ai4jDoctorKnowledgeChecks.normalizeOllamaRootUrl("http://127.0.0.1:11434/api/tags"));
+
+        Path workspace = tempFolder.newFolder("ws-doctor-ollama-v1").toPath();
+        Path ai4jHome = tempFolder.newFolder("ai4j-home-ollama-v1").toPath();
+        final java.util.concurrent.CopyOnWriteArrayList<String> observedPaths = new java.util.concurrent.CopyOnWriteArrayList<String>();
+
+        try (java.net.ServerSocket mockOllama = new java.net.ServerSocket(0, 5, java.net.InetAddress.getByName("127.0.0.1"))) {
+            final int ollamaPort = mockOllama.getLocalPort();
+            Thread serverThread = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try (java.net.Socket s = mockOllama.accept()) {
+                        java.io.BufferedReader r = new java.io.BufferedReader(
+                                new java.io.InputStreamReader(s.getInputStream(), StandardCharsets.UTF_8));
+                        String requestLine = r.readLine();
+                        String path = "";
+                        if (requestLine != null) {
+                            String[] parts = requestLine.split(" ");
+                            if (parts.length >= 2) {
+                                path = parts[1];
+                            }
+                        }
+                        observedPaths.add(path);
+                        while (true) {
+                            String line = r.readLine();
+                            if (line == null || line.isEmpty()) break;
+                        }
+                        OutputStream out = s.getOutputStream();
+                        if ("/api/tags".equals(path)) {
+                            byte[] body = "{\"models\":[{\"name\":\"nomic-embed-text:latest\"}]}"
+                                    .getBytes(StandardCharsets.UTF_8);
+                            out.write(("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
+                                    + body.length + "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+                            out.write(body);
+                        } else {
+                            byte[] body = "{\"error\":\"not found\"}".getBytes(StandardCharsets.UTF_8);
+                            out.write(("HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: "
+                                    + body.length + "\r\nConnection: close\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+                            out.write(body);
+                        }
+                        out.flush();
+                    } catch (Exception ignored) {
+                    }
+                }
+            }, "mock-doctor-ollama-v1");
+            serverThread.setDaemon(true);
+            serverThread.start();
+
+            String settings = "{\n"
+                    + "  \"values\": {\n"
+                    + "    \"ragModels\": {\n"
+                    + "      \"embedding\": { \"provider\": \"ollama\", \"model\": \"nomic-embed-text\", \"baseUrl\": \"http://127.0.0.1:" + ollamaPort + "/v1\" }\n"
+                    + "    }\n"
+                    + "  }\n"
+                    + "}";
+            Files.write(ai4jHome.resolve("settings.json"), settings.getBytes(StandardCharsets.UTF_8));
+
+            Properties props = new Properties();
+            props.setProperty("ai4j.doctor.ollama.timeoutMs", "1000");
+
+            Map<String, Object> report = new Ai4jDoctorService(ai4jHome)
+                    .runChecks(workspace, Collections.<String, String>emptyMap(), props);
+            Map<String, Map<String, Object>> byId = indexChecksById((List<Map<String, Object>>) report.get("checks"));
+            Map<String, Object> ollamaCheck = byId.get("kb_ollama");
+            assertNotNull("kb_ollama check missing", ollamaCheck);
+            assertEquals("kb_ollama must return OK when baseUrl has /v1 suffix",
+                    Ai4jDoctorService.STATUS_OK, ollamaCheck.get("status"));
+            Map<String, Object> details = (Map<String, Object>) ollamaCheck.get("details");
+            assertEquals(Boolean.TRUE, details.get("reachable"));
+            assertEquals("http://127.0.0.1:" + ollamaPort, details.get("baseUrl"));
+            assertEquals(Collections.singletonList("/api/tags"), observedPaths);
+        }
+    }
+
+    private static Map<String, Map<String, Object>> indexChecksById(List<Map<String, Object>> checks) {
+        Map<String, Map<String, Object>> map = new LinkedHashMap<String, Map<String, Object>>();
+        if (checks != null) {
+            for (Map<String, Object> c : checks) {
+                map.put(String.valueOf(c.get("id")), c);
+            }
+        }
+        return map;
     }
 
     private static HttpRes http(String method, String urlStr, String token, String jsonBody) throws Exception {

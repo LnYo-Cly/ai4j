@@ -29,7 +29,7 @@ import java.util.regex.Pattern;
  * exceeding 20 MiB) in addition to {@code .gitignore} rules, and detects added/modified/deleted
  * files via fast {@code mtime}/{@code size} + {@code sha256} verification.</p>
  */
-public final class LinkedFolderScanner {
+public class LinkedFolderScanner {
 
     public static final long DEFAULT_MAX_FILE_BYTES = 20L * 1024L * 1024L;
 

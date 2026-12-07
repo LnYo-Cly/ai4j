@@ -438,7 +438,7 @@ public class TuiBridgeService implements Closeable {
                 ? new io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeStorageContext(sharedPersonalKnowledge.getKnowledgeRoot(), this.workspacePath, sharedPersonalKnowledge)
                 : new io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeStorageContext(this.workspacePath);
         this.knowledgeBaseService = new io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeBaseService(kbStorage, this.documentParserService, this.env);
-        this.knowledgeBaseService.setProviderConfigManager(this.providerConfigManager); this.knowledgeBaseService.setRagModelsSettingsPersister(patch -> { settingsStore.updateSection("ragModels", patch); Consumer<Map<String, Object>> cb = this.ragModelsBroadcastListener; if (cb != null) cb.accept(patch); }); this.knowledgeBaseService.setLiveModelSupplier(this::resolveLiveModelClient, () -> { synchronized (stateLock) { return currentOptions == null ? null : trimToNull(currentOptions.getModel()); } });
+        this.knowledgeBaseService.setProviderConfigManager(this.providerConfigManager); this.knowledgeBaseService.setRagModelsSettingsPersister(patch -> { settingsStore.updateSection("ragModels", patch); Consumer<Map<String, Object>> cb = this.ragModelsBroadcastListener; if (cb != null) cb.accept(patch); }); this.knowledgeBaseService.setLiveModelSupplier(this::resolveLiveModelClient, () -> { synchronized (stateLock) { return currentOptions == null ? null : trimToNull(currentOptions.getModel()); } }); this.knowledgeBaseService.setSessionTurnLoader(this::loadLiveSessionTurns);
         this.knowledgeSessionBinder = new io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeSessionBinder(this.knowledgeBaseService);
         this.knowledgeSessionBinder.setEventEmitter(this::emitEvent);
         this.knowledgeSessionBinder.setDefaultKnowledgePolicySuppliers(
@@ -2968,6 +2968,8 @@ public class TuiBridgeService implements Closeable {
         }
         manager.delete(sessionId);
         sessionMetadataStore.remove(sessionId);
+        knowledgeBaseService.resetSessionObservations(sessionId);
+        knowledgeSessionBinder.removeSessionMount(sessionId);
         emitEvent("session.status", buildSessionSnapshot());
         emitSessionsUpdated();
         Map<String, Object> result = new LinkedHashMap<String, Object>();
@@ -3108,6 +3110,7 @@ public class TuiBridgeService implements Closeable {
             emitSlotEvent(slot, "trajectory.entry", cpEntry);
         }
         synchronized (stateLock) { slot.todoTracker.markCarryoverIfNonEmpty(slot.activeTodos); }
+        knowledgeBaseService.resetSessionObservations(sessionToCompact.getSessionId()); knowledgeSessionBinder.pruneStaleDatasetMounts();
         Map<String, Object> snapshot = buildSessionSnapshotForSlot(slot);
 
         Map<String, Object> result = new LinkedHashMap<String, Object>();
@@ -3194,6 +3197,7 @@ public class TuiBridgeService implements Closeable {
             computeContextTokensLocked(slot);
             slot.todoTracker.markCarryoverIfNonEmpty(slot.activeTodos);
         }
+        knowledgeBaseService.resetSessionObservations(slot.sessionId()); knowledgeSessionBinder.pruneStaleDatasetMounts();
         List<Map<String, Object>> checkpointEntries = slot.trajectoryLedger.recordCompactCheckpoint(
                 compactionId,
                 beforeTokens,
@@ -3366,11 +3370,14 @@ public class TuiBridgeService implements Closeable {
     }
 
     private Map<String, Object> handleClearSession() {
+        String prevSessionId;
         synchronized (stateLock) {
+            prevSessionId = activeSlot.sessionId();
             parkOrCloseActiveSlotLocked();
             activeSlot = new TuiSessionSlot();
             alwaysAllowedTools.clear();
         }
+        knowledgeBaseService.resetSessionObservations(prevSessionId); knowledgeSessionBinder.clearSessionState(prevSessionId);
         a2uiBridge.clearPersistedSurfaces();
         Map<String, Object> snapshot = buildSessionSnapshot();
         emitEvent("session.status", snapshot);
@@ -7512,6 +7519,15 @@ public class TuiBridgeService implements Closeable {
     }
 
     private String currentSessionIdForKnowledge() { synchronized (stateLock) { String sid = currentSlot().sessionId(); return isBlank(sid) ? io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeSessionBinder.DEFAULT_SESSION_KEY : sid; } }
+    private List<io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeDistillModels.ConversationTurn> loadLiveSessionTurns(String sessionId) {
+        String effSid = trimToNull(sessionId); TuiSessionSlot slot; CodingSessionManager mgr;
+        synchronized (stateLock) { slot = effSid != null ? findLiveSlotLocked(effSid) : activeSlot; if (slot == null && (effSid == null || io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeSessionBinder.DEFAULT_SESSION_KEY.equals(effSid))) slot = activeSlot; mgr = sessionManager; }
+        List<SessionEvent> events = Collections.emptyList();
+        if (mgr != null && !isBlank(effSid)) { try { List<SessionEvent> loaded = mgr.listEvents(effSid, Integer.valueOf(500), null); if (loaded != null) events = loaded; } catch (Exception ex) { events = Collections.emptyList(); } }
+        List<Map<String, Object>> liveTurns = slot == null ? Collections.<Map<String, Object>>emptyList() : slot.mergeLiveTurnInto(replayEventsToTurns(events));
+        Object memSnap = null; if (slot != null && slot.activeSession != null && slot.activeSession.getSession() != null) { try { CodingSessionState st = slot.activeSession.getSession().exportState(); if (st != null) memSnap = st.getMemorySnapshot(); } catch (RuntimeException ignored) {} }
+        return io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeDistillConflictAnalyzer.extractTurnsFromLiveSession(events, liveTurns, memSnap);
+    }
     private static ToolExecutor composeToolExecutors(final ToolExecutor hostExecutor, final ToolExecutor harnessExecutor, final ToolExecutor orchestratorExecutor, final ToolExecutor knowledgeExecutor) {
         return new ToolExecutor() {
             @Override
