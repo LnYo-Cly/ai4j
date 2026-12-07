@@ -16,16 +16,26 @@ import type { HarnessSubViewContext } from "./harnessShared"
 
 type ScheduleFormMode = "DETECT" | "REMEDIATE" | "RPA_DA"
 
+const ENV_VAR_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
+
 export function parseCredentialBindings(raw: string): Record<string, string> | undefined {
   const out: Record<string, string> = {}
   for (const line of raw.split(/[\r\n,]+/)) {
     const trimmed = line.trim()
     if (!trimmed || trimmed.startsWith("#")) continue
     const eq = trimmed.indexOf("=")
-    if (eq <= 0 || eq >= trimmed.length - 1) continue
+    if (eq <= 0 || eq >= trimmed.length - 1) {
+      throw new Error(`Invalid credential binding "${trimmed}"; expected ENV_NAME=credential:v1:<id> or env:<VAR>`)
+    }
     const key = trimmed.slice(0, eq).trim()
     const val = trimmed.slice(eq + 1).trim()
-    if (key && val) out[key] = val
+    if (!key || !ENV_VAR_NAME_RE.test(key)) {
+      throw new Error(`Invalid env var name "${key}" in credential bindings`)
+    }
+    if (!val || (!val.startsWith("credential:v1:") && !val.startsWith("env:"))) {
+      throw new Error(`Invalid credential ref "${val}" for ${key}; expected credential:v1:<id> or env:<VAR>`)
+    }
+    out[key] = val
   }
   return Object.keys(out).length > 0 ? out : undefined
 }

@@ -61,7 +61,7 @@ public class DoAnythingScheduleRunnerTest {
                             if (command.contains("run")) {
                                 return new DoAnythingScheduleRunner.CommandOutcome(
                                         0,
-                                        "{\"ok\":true,\"cases\":2,\"passed\":2,\"failed\":0,\"errored\":0,\"steps\":8,\"durationMs\":412,\"debug\":\"SuperSecretPwd!99\"}",
+                                        "{\"ok\":true,\"summary\":{\"cases\":2,\"filtered\":0,\"cases_passed\":2,\"cases_failed\":0,\"cases_errored\":0,\"steps\":8,\"duration_ms\":412},\"debug\":\"SuperSecretPwd!99\"}",
                                         false
                                 );
                             }

@@ -13,7 +13,7 @@ test("scheduleSystemEn and scheduleSystemZh maintain strict 1:1 key parity", () 
   }
 })
 
-test("parseCredentialBindings parses lines and comma pairs while ignoring comments", () => {
+test("parseCredentialBindings parses lines and comma pairs while rejecting malformed lines", () => {
   expect(parseCredentialBindings("")).toBeUndefined()
   expect(
     parseCredentialBindings("# comment\nERP_PASS=credential:v1:erp-1\nAPI_KEY = env:PROD_KEY, EXTRA=credential:v1:e2"),
@@ -22,6 +22,11 @@ test("parseCredentialBindings parses lines and comma pairs while ignoring commen
     API_KEY: "env:PROD_KEY",
     EXTRA: "credential:v1:e2",
   })
+  expect(() => parseCredentialBindings("ERP_PASS: credential:v1:erp-1")).toThrow(/Invalid credential binding/)
+  expect(() => parseCredentialBindings("ERP_PASS=")).toThrow(/Invalid credential binding/)
+  expect(() => parseCredentialBindings("=credential:v1:erp-1")).toThrow(/Invalid credential binding/)
+  expect(() => parseCredentialBindings("123-BAD=credential:v1:erp-1")).toThrow(/Invalid env var name/)
+  expect(() => parseCredentialBindings("ERP_PASS=raw-plaintext")).toThrow(/Invalid credential ref/)
 })
 
 test("HarnessSystemTab renders RPA · da badge and daTarget for do-anything schedules", () => {

@@ -543,14 +543,16 @@ final class DoAnythingScheduleRunner {
                 return null;
             }
             JsonNode summary = root.has("summary") && root.get("summary").isObject() ? root.get("summary") : root;
-            int passed = intField(summary, "passed", 0);
-            int failed = intField(summary, "failed", 0);
-            int errored = intField(summary, "errored", 0);
-            int totalCases = intField(summary, "total_cases",
-                    intField(summary, "cases", passed + failed + errored));
+            int passed = intField(summary, "cases_passed", intField(summary, "passed", 0));
+            int failed = intField(summary, "cases_failed", intField(summary, "failed", 0));
+            int errored = intField(summary, "cases_errored", intField(summary, "errored", 0));
+            int totalCases = intField(summary, "cases",
+                    intField(summary, "total_cases", passed + failed + errored));
             int steps = intField(summary, "steps", intField(summary, "total_steps", 0));
             long durationMs = longField(summary, "duration_ms", longField(summary, "durationMs", 0L));
-            boolean hasCounts = summary.has("passed") || summary.has("failed") || summary.has("cases") || summary.has("total_cases");
+            boolean hasCounts = summary.has("cases_passed") || summary.has("cases_failed")
+                    || summary.has("cases_errored") || summary.has("passed")
+                    || summary.has("failed") || summary.has("cases") || summary.has("total_cases");
             boolean ok = root.has("ok")
                     ? root.get("ok").asBoolean(failed == 0 && errored == 0)
                     : (failed == 0 && errored == 0);

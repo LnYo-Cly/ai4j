@@ -54,7 +54,8 @@ final class PluginSlashCommandBridge {
             for (String cmdRel : spec.getCommands()) {
                 Path cmdFile = dir.resolve(cmdRel).normalize();
                 if (cmdFile.startsWith(dir) && Files.isRegularFile(cmdFile)) {
-                    String fileName = cmdFile.getFileName() == null ? "" : cmdFile.getFileName().toString();
+                    Path fileNamePath = cmdFile.getFileName();
+                    String fileName = fileNamePath == null ? "" : fileNamePath.toString();
                     String cmdName = fileName.endsWith(".md") ? fileName.substring(0, fileName.length() - 3) : fileName;
                     try {
                         String promptText = new String(Files.readAllBytes(cmdFile), StandardCharsets.UTF_8).trim();
