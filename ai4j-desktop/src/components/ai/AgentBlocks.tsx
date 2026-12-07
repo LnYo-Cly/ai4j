@@ -8,6 +8,7 @@ import {
   FileText,
   Layers,
   Loader2,
+  Puzzle,
   ShieldCheck,
   Sparkles,
   Terminal,
@@ -33,6 +34,7 @@ import {
 import { WebSearchToolCard } from "@/components/ai/WebSearchToolCard"
 import { parseFileRef, WorkspaceFileIcon } from "@/components/ui/file-icon"
 import { isTodoToolVerb } from "@/lib/todoHelpers"
+import { formatPluginCollapsedSubtitle } from "@/lib/pluginToolParser"
 import { classifyToolArchetype } from "@/lib/toolParsers"
 import { cn, formatDuration } from "@/lib/utils"
 import { isWebToolVerb } from "@/lib/webSearchParser"
@@ -206,7 +208,10 @@ function localizedVerb(verb: string, rawName: string | undefined, t: (k: string)
   return verb
 }
 
-function ToolIcon({ verb, target }: { verb: string; target?: string }) {
+function ToolIcon({ verb, rawName, target }: { verb: string; rawName?: string; target?: string }) {
+  if (classifyToolArchetype(verb, rawName).archetype === "plugin") {
+    return <Puzzle className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" />
+  }
   const lower = (verb || "").toLowerCase()
   if (lower === "subagent" || lower === "agent_list") {
     return <Bot className="h-3.5 w-3.5 shrink-0 text-violet-500 dark:text-violet-400" />
@@ -307,6 +312,9 @@ export function ToolCallCard({
   const label = localizedVerb(tool.verb, tool.rawName, t)
 
   const headerSubtitle = (() => {
+    if (classifyToolArchetype(tool.verb, tool.rawName).archetype === "plugin") {
+      return formatPluginCollapsedSubtitle(tool) || tool.target || tool.summary || ""
+    }
     if (isTerminalTool) {
       return commandDesc || firstLine(commandText || tool.target || tool.summary || "", 120)
     }
@@ -404,7 +412,7 @@ export function ToolCallCard({
           </>
         ) : (
           <>
-            {!isTerminalTool && <ToolIcon verb={tool.verb} target={filePath} />}
+            {!isTerminalTool && <ToolIcon verb={tool.verb} rawName={tool.rawName} target={filePath} />}
             {tool.status === "running" ? (
               <Shimmer className="shrink-0 font-medium">{label}</Shimmer>
             ) : (

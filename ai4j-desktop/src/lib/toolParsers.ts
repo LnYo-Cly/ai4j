@@ -18,6 +18,7 @@ export type ToolArchetype =
   | "todo"
   | "workflow"
   | "orchestration"
+  | "plugin"
   | "mcp"
   | "structured"
 
@@ -25,6 +26,8 @@ export interface ToolClassification {
   archetype: ToolArchetype
   verbKey: string
   readOnlyExploration: boolean
+  pluginId?: string
+  pluginTool?: string
   mcpServer?: string
   mcpTool?: string
 }
@@ -76,7 +79,17 @@ export function classifyToolArchetype(verb?: string | null, rawName?: string | n
   const n = (rawName || verb || "").trim().toLowerCase()
   const key = n || v
 
-  if (key.startsWith("mcp__") || key.startsWith("plugin__")) {
+  if (key.startsWith("plugin__")) {
+    const parts = key.split("__").filter(Boolean)
+    return {
+      archetype: "plugin",
+      verbKey: "tools.verbs.plugin_call",
+      readOnlyExploration: false,
+      pluginId: parts[1] || parts[0],
+      pluginTool: parts.slice(2).join("__") || parts[1] || key,
+    }
+  }
+  if (key.startsWith("mcp__")) {
     const parts = key.split("__").filter(Boolean)
     return {
       archetype: "mcp",
