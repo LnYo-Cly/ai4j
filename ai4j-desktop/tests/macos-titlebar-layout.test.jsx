@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { renderToStaticMarkup } from "react-dom/server"
 import { LeftSidebar } from "../src/components/LeftSidebar"
+import { SettingsSidebar } from "../src/components/settings/SettingsSidebar"
 import { TooltipProvider } from "../src/components/ui/tooltip"
 import {
   COLLAPSED_SIDEBAR_WIDTH,
@@ -209,4 +210,49 @@ test("App.tsx and HarnessView.tsx share the WindowControls macOS titlebar and co
   const harnessSource = readFileSync(join(import.meta.dir, "../src/components/HarnessView.tsx"), "utf8")
   expect(harnessSource).toContain('isMacTauriDesktop() && "pt-9"')
   expect(harnessSource).not.toContain('isTauriDesktop() && isMacPlatform() && "pt-8"')
+})
+
+test("macOS Tauri SettingsSidebar places Back button flush-left below dedicated 36px traffic-light inset (never pl-[78px])", () => {
+  const renderSettingsSidebar = () =>
+    renderToStaticMarkup(
+      <SettingsSidebar
+        width={220}
+        sections={[]}
+        activeId="general"
+        searchQuery=""
+        activeLocale="zh-CN"
+        remoteStatus={null}
+        hasAppearanceInSections={false}
+        onSelectSection={noop}
+        onSearchChange={noop}
+        onBackToWorkbench={noop}
+      />,
+    )
+
+  const macHtml = withRuntimeEnv({ tauri: true, platform: "MacIntel" }, renderSettingsSidebar)
+  const insetMatch = macHtml.match(/<div[^>]*data-macos-titlebar-inset="true"[^>]*>/)
+  expect(insetMatch).not.toBeNull()
+  expect(insetMatch[0]).toContain("data-tauri-drag-region")
+  expect(insetMatch[0]).toContain("h-9")
+
+  const insetIdx = macHtml.indexOf('data-macos-titlebar-inset="true"')
+  const backIdx = macHtml.indexOf('data-testid="settings-back-to-workbench"')
+  expect(insetIdx).toBeGreaterThan(-1)
+  expect(backIdx).toBeGreaterThan(insetIdx)
+
+  const backBarSlice = macHtml.slice(insetIdx, backIdx)
+  expect(backBarSlice).toContain("h-10")
+  expect(backBarSlice).not.toContain("h-12")
+  expect(macHtml).not.toContain("pl-[78px]")
+
+  // Negative controls: Windows Tauri and macOS Web use h-12 top row with no macOS inset or pl-[78px]
+  for (const env of [
+    { tauri: true, platform: "Win32" },
+    { tauri: false, platform: "MacIntel" },
+  ]) {
+    const html = withRuntimeEnv(env, renderSettingsSidebar)
+    expect(html).not.toContain('data-macos-titlebar-inset="true"')
+    expect(html).not.toContain("pl-[78px]")
+    expect(html).toContain("h-12")
+  }
 })

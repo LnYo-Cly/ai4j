@@ -221,6 +221,100 @@ const EN_SETTINGS_SCHEMA: Record<string, SectionI18n> = {
       },
     },
   },
+  ragModels: {
+    title: "Knowledge Embedding & Reranker",
+    description: "Optional Embedding and Reranker configuration; local knowledge bases automatically run in zero-config BM25 lexical mode when Embedding is unconfigured",
+    fields: {},
+  },
+}
+
+interface OptionLabel {
+  zh: string
+  en: string
+}
+
+const SETTINGS_OPTION_LABELS: Record<string, Record<string, Record<string, OptionLabel>>> = {
+  general: {
+    theme: {
+      light: { zh: "浅色", en: "Light" },
+      dark: { zh: "深色", en: "Dark" },
+      system: { zh: "跟随系统", en: "System" },
+    },
+    chatProcessMode: {
+      concise: { zh: "精简", en: "Concise" },
+      standard: { zh: "标准", en: "Standard" },
+      detailed: { zh: "详细", en: "Detailed" },
+      expanded: { zh: "展开", en: "Expanded" },
+    },
+  },
+  agent: {
+    defaultPreset: {
+      standard: { zh: "日常开发", en: "Daily Dev" },
+      harness: { zh: "项目治理", en: "Project Governance" },
+      ptc: { zh: "脚本批处理", en: "Scripted Batch" },
+      minimal: { zh: "轻量极简", en: "Lightweight" },
+      creator: { zh: "插件扩展", en: "Plugin Builder" },
+    },
+    outputStyle: {
+      auto: { zh: "自动均衡", en: "Auto" },
+      concise: { zh: "极致精简", en: "Concise" },
+      explanatory: { zh: "原理解释", en: "Explanatory" },
+    },
+  },
+  harness: {
+    profile: {
+      standard: { zh: "标准模式", en: "Standard" },
+      strict: { zh: "严格模式", en: "Strict" },
+    },
+  },
+  shell: {
+    profile: {
+      auto: { zh: "自动选择", en: "Auto" },
+      "git-bash": { zh: "Git Bash", en: "Git Bash" },
+      pwsh: { zh: "PowerShell 7 (pwsh)", en: "PowerShell 7 (pwsh)" },
+      powershell: { zh: "Windows PowerShell", en: "Windows PowerShell" },
+      cmd: { zh: "命令提示符 (CMD)", en: "Command Prompt (CMD)" },
+      wsl: { zh: "WSL", en: "WSL" },
+      zsh: { zh: "zsh", en: "zsh" },
+      bash: { zh: "bash", en: "bash" },
+      sh: { zh: "sh", en: "sh" },
+    },
+  },
+  webSearch: {
+    searchMode: {
+      auto: { zh: "自动优先", en: "Auto" },
+      native: { zh: "仅模型原生", en: "Native" },
+      client: { zh: "仅客户端", en: "Client" },
+      off: { zh: "关闭", en: "Off" },
+    },
+    searchProvider: {
+      auto: { zh: "自动选择", en: "Auto" },
+      tavily: { zh: "Tavily", en: "Tavily" },
+      searxng: { zh: "SearXNG", en: "SearXNG" },
+      brave: { zh: "Brave", en: "Brave" },
+      duckduckgo: { zh: "DuckDuckGo", en: "DuckDuckGo" },
+      custom: { zh: "自定义", en: "Custom" },
+    },
+    fetchProvider: {
+      builtin: { zh: "内置抓取", en: "Built-in" },
+      jina: { zh: "Jina Reader", en: "Jina Reader" },
+      tavily: { zh: "Tavily Extract", en: "Tavily Extract" },
+    },
+  },
+  knowledge: {
+    retrievalMode: {
+      TOOL_AUTO: { zh: "工具自主检索", en: "Agent Tool Auto" },
+      PRE_RETRIEVE: { zh: "每轮预检索", en: "Pre-Retrieve Every Turn" },
+    },
+  },
+  docParser: {
+    mineruMode: {
+      auto: { zh: "自动识别", en: "Auto" },
+      cloud: { zh: "云端服务", en: "Cloud" },
+      "self-hosted": { zh: "自托管", en: "Self-Hosted" },
+      custom: { zh: "自定义", en: "Custom" },
+    },
+  },
 }
 
 export function localizeSettingsSection(
@@ -248,4 +342,15 @@ export function localizeSettingsField(
   return hit
     ? { label: hit.label, description: hit.description ?? fallbackDescription }
     : { label: fallbackLabel, description: fallbackDescription }
+}
+
+export function localizeSettingsOption(
+  locale: AppLocale,
+  sectionId: string,
+  fieldKey: string,
+  optionValue: string,
+): string {
+  const hit = SETTINGS_OPTION_LABELS[sectionId]?.[fieldKey]?.[optionValue]
+  if (!hit) return optionValue
+  return locale === "en" ? hit.en : hit.zh
 }

@@ -195,13 +195,23 @@ export function SettingsSidebar({
       style={{ ["--settings-rail-w" as string]: `${width}px` }}
       className="flex shrink-0 flex-col border-b border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] select-none sm:h-full sm:w-[var(--settings-rail-w)] sm:border-r sm:border-b-0"
     >
+      {/* Dedicated macOS traffic-light safe inset (36px) so Back button aligns flush-left below traffic lights */}
+      {isMacTauri && (
+        <div
+          data-macos-titlebar-inset="true"
+          data-tauri-drag-region
+          onMouseDown={handleTitlebarMouseDown}
+          className="h-9 w-full shrink-0 select-none"
+        />
+      )}
+
       {/* Top Bar with Back-to-App + Tauri Drag Region */}
       <div
         data-tauri-drag-region
         onMouseDown={handleTitlebarMouseDown}
         className={cn(
-          "flex h-12 shrink-0 items-center gap-2 px-3",
-          isMacTauri && "pl-[78px]",
+          "flex shrink-0 items-center gap-2 px-3",
+          isMacTauri ? "h-10" : "h-12",
         )}
       >
         {onBackToWorkbench ? (
