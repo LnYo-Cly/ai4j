@@ -6,6 +6,7 @@ import io.github.lnyocly.ai4j.cli.CliJson;
 import io.github.lnyocly.ai4j.cli.rpc.knowledge.RagModelsConfig;
 import io.github.lnyocly.ai4j.coding.shell.DefaultShellProfileProvider;
 import io.github.lnyocly.ai4j.coding.shell.ShellProfile;
+import io.github.lnyocly.ai4j.document.mineru.MinerUConfig;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -109,6 +110,9 @@ final class RuntimeSettingsStore {
 
         Map<String, Object> docParser = new LinkedHashMap<String, Object>();
         docParser.put("mineruEnabled", Boolean.FALSE);
+        docParser.put("mineruMode", DocumentParserMinerUClient.MODE_AUTO);
+        docParser.put("mineruBaseUrl", MinerUConfig.DEFAULT_BASE_URL);
+        docParser.put("mineruLiteBaseUrl", MinerUConfig.DEFAULT_LITE_BASE_URL);
         docParser.put("mineruEndpoint", "");
         docParser.put("mineruApiKey", "");
         values.put("docParser", docParser);

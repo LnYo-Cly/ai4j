@@ -465,6 +465,20 @@ public class MinerUServiceTest {
         }
     }
 
+    @Test
+    public void normalizeBaseUrlStripsAccidentalEndpointSuffixesForBothPaths() {
+        Assert.assertEquals(MinerUConfig.DEFAULT_BASE_URL, MinerUService.normalizeBaseUrl(null, false));
+        Assert.assertEquals(MinerUConfig.DEFAULT_LITE_BASE_URL, MinerUService.normalizeBaseUrl("", true));
+        Assert.assertEquals("https://mineru.net/api/v4",
+                MinerUService.normalizeBaseUrl("https://mineru.net/api/v4/extract/task/", false));
+        Assert.assertEquals("https://mineru.net/api/v4",
+                MinerUService.normalizeBaseUrl("https://mineru.net/api/v4/file-urls/batch", false));
+        Assert.assertEquals("https://mineru.net/api/v1/agent",
+                MinerUService.normalizeBaseUrl("https://mineru.net/api/v1/agent/parse/file/", true));
+        Assert.assertEquals("https://mineru.net/api/v1/agent",
+                MinerUService.normalizeBaseUrl("https://mineru.net/api/v1/agent/parse/url", true));
+    }
+
     // ---------------------------------------------------------------
     // helpers
     // ---------------------------------------------------------------

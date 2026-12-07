@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.github.lnyocly.ai4j.cli.CliJson;
 import io.github.lnyocly.ai4j.cli.provider.CliProviderProfile;
 import io.github.lnyocly.ai4j.cli.provider.CliProvidersConfig;
+import io.github.lnyocly.ai4j.cli.rpc.DocumentParserMinerUClient;
 import io.github.lnyocly.ai4j.cli.rpc.SecretMaskingService;
 import io.github.lnyocly.ai4j.cli.rpc.knowledge.KnowledgeModelDiscoveryService;
 import io.github.lnyocly.ai4j.cli.rpc.knowledge.RagModelEndpointResolver;
@@ -68,7 +69,7 @@ final class Ai4jDoctorKnowledgeChecks {
         checks.add(checkManifest(workspace));
         checks.add(checkRagModels(ai4jHome, ragModels, env));
         checks.add(checkOllama(ragModels, properties));
-        checks.add(checkMinerU(settingsRoot));
+        checks.add(checkMinerU(settingsRoot, env));
         return checks;
     }
 
@@ -341,29 +342,46 @@ final class Ai4jDoctorKnowledgeChecks {
     }
 
     static Map<String, Object> checkMinerU(ObjectNode settingsRoot) {
+        return checkMinerU(settingsRoot, Collections.<String, String>emptyMap());
+    }
+
+    static Map<String, Object> checkMinerU(ObjectNode settingsRoot, Map<String, String> env) {
         ObjectNode section = extractSection(settingsRoot, "docParser");
         boolean enabled = section != null && section.has("mineruEnabled") && section.get("mineruEnabled").asBoolean(false);
-        String endpoint = section == null ? "" : trimOrEmpty(CliJson.getString(section, "mineruEndpoint"));
-        boolean apiKeyPresent = section != null && !isBlank(CliJson.getString(section, "mineruApiKey"));
+        String mode = section == null ? null : CliJson.getString(section, "mineruMode");
+        String baseUrl = section == null ? null : CliJson.getString(section, "mineruBaseUrl");
+        String liteBaseUrl = section == null ? null : CliJson.getString(section, "mineruLiteBaseUrl");
+        String endpoint = section == null ? null : CliJson.getString(section, "mineruEndpoint");
+        String apiKey = section == null ? null : CliJson.getString(section, "mineruApiKey");
+
+        DocumentParserMinerUClient.Config config = new DocumentParserMinerUClient.Config(
+                enabled, mode, baseUrl, liteBaseUrl, endpoint, apiKey, env);
+        DocumentParserMinerUClient.EffectiveStatus status = DocumentParserMinerUClient.resolveEffectiveStatus(config);
 
         Map<String, Object> details = new LinkedHashMap<String, Object>();
-        details.put("enabled", Boolean.valueOf(enabled));
-        details.put("endpoint", sanitizeUrlForDisplay(endpoint));
-        details.put("apiKeyConfigured", Boolean.valueOf(apiKeyPresent));
+        details.put("enabled", Boolean.valueOf(status.isEnabled()));
+        details.put("configuredMode", status.getConfiguredMode());
+        details.put("effectiveMode", status.getEffectiveMode());
+        details.put("endpoint", sanitizeUrlForDisplay(status.getEffectiveUrl()));
+        details.put("v4BaseUrl", sanitizeUrlForDisplay(status.getV4BaseUrl()));
+        details.put("liteBaseUrl", sanitizeUrlForDisplay(status.getLiteBaseUrl()));
+        details.put("apiKeyConfigured", Boolean.valueOf(status.isApiKeyConfigured()));
+        details.put("apiKeySource", status.getApiKeySource());
 
-        if (!enabled) {
+        if (!status.isEnabled()) {
             details.put("level", "info");
             return buildCheck("kb_mineru", "MinerU Document Parser", Ai4jDoctorService.STATUS_OK,
                     "Disabled (using built-in document parser fallback)", details);
         }
-        if (isBlank(endpoint) || !isValidHttpUrl(endpoint)) {
-            details.put("endpointValid", Boolean.FALSE);
+        details.put("endpointValid", Boolean.valueOf(status.isValid()));
+        if (!status.isValid()) {
             return buildCheck("kb_mineru", "MinerU Document Parser", Ai4jDoctorService.STATUS_WARN,
-                    "Enabled but mineruEndpoint is missing or invalid", details);
+                    status.getReason(), details);
         }
-        details.put("endpointValid", Boolean.TRUE);
         return buildCheck("kb_mineru", "MinerU Document Parser", Ai4jDoctorService.STATUS_OK,
-                "Enabled (" + sanitizeUrlForDisplay(endpoint) + ", apiKeyConfigured=" + apiKeyPresent + ")", details);
+                "Enabled [" + status.getEffectiveMode() + "] (" + sanitizeUrlForDisplay(status.getEffectiveUrl())
+                        + ", apiKeyConfigured=" + status.isApiKeyConfigured()
+                        + ", apiKeySource=" + status.getApiKeySource() + ")", details);
     }
 
     private static Path resolvePersonalKnowledgeDir(Path ai4jHome, Properties properties) {

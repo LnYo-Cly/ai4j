@@ -495,6 +495,84 @@ public class Ai4jDoctorServiceTest {
         }
     }
 
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testDoctorMinerUDualCloudPathsAndSelfHostedModes() throws Exception {
+        Path workspace = tempFolder.newFolder("ws-doctor-mineru-dual").toPath();
+        Path ai4jHome = tempFolder.newFolder("ai4j-home-mineru-dual").toPath();
+
+        // 1. Enabled + blank endpoint + no key -> cloud-lite OK
+        String cloudDefaultSettings = "{\n"
+                + "  \"values\": {\n"
+                + "    \"docParser\": {\n"
+                + "      \"mineruEnabled\": true,\n"
+                + "      \"mineruMode\": \"auto\",\n"
+                + "      \"mineruEndpoint\": \"\",\n"
+                + "      \"mineruApiKey\": \"\"\n"
+                + "    }\n"
+                + "  }\n"
+                + "}";
+        Files.write(ai4jHome.resolve("settings.json"), cloudDefaultSettings.getBytes(StandardCharsets.UTF_8));
+
+        Map<String, Object> liteReport = new Ai4jDoctorService(ai4jHome)
+                .runChecks(workspace, Collections.<String, String>emptyMap(), new Properties());
+        Map<String, Object> liteCheck = indexChecksById((List<Map<String, Object>>) liteReport.get("checks")).get("kb_mineru");
+        assertEquals(Ai4jDoctorService.STATUS_OK, liteCheck.get("status"));
+        Map<String, Object> liteDetails = (Map<String, Object>) liteCheck.get("details");
+        assertEquals("cloud-lite", liteDetails.get("effectiveMode"));
+        assertEquals("https://mineru.net/api/v1/agent", liteDetails.get("endpoint"));
+        assertEquals(Boolean.FALSE, liteDetails.get("apiKeyConfigured"));
+        assertEquals("none", liteDetails.get("apiKeySource"));
+
+        // 2. Same settings + MINERU_API_KEY env var -> cloud-v4 OK without leaking secret
+        String envSecret = "sk-mineru-env-secret-must-never-leak-888";
+        Map<String, Object> v4Report = new Ai4jDoctorService(ai4jHome)
+                .runChecks(workspace, Collections.singletonMap("MINERU_API_KEY", envSecret), new Properties());
+        Map<String, Object> v4Check = indexChecksById((List<Map<String, Object>>) v4Report.get("checks")).get("kb_mineru");
+        assertEquals(Ai4jDoctorService.STATUS_OK, v4Check.get("status"));
+        Map<String, Object> v4Details = (Map<String, Object>) v4Check.get("details");
+        assertEquals("cloud-v4", v4Details.get("effectiveMode"));
+        assertEquals("https://mineru.net/api/v4", v4Details.get("endpoint"));
+        assertEquals(Boolean.TRUE, v4Details.get("apiKeyConfigured"));
+        assertEquals("env:MINERU_API_KEY", v4Details.get("apiKeySource"));
+        assertFalse("Raw MINERU_API_KEY leaked into doctor report!", CliJson.toPrettyJson(v4Report).contains(envSecret));
+
+        // 3. Explicit self-hosted mode with blank endpoint -> WARN
+        String selfHostedMissing = "{\n"
+                + "  \"values\": {\n"
+                + "    \"docParser\": {\n"
+                + "      \"mineruEnabled\": true,\n"
+                + "      \"mineruMode\": \"self-hosted\",\n"
+                + "      \"mineruEndpoint\": \"\"\n"
+                + "    }\n"
+                + "  }\n"
+                + "}";
+        Files.write(ai4jHome.resolve("settings.json"), selfHostedMissing.getBytes(StandardCharsets.UTF_8));
+        Map<String, Object> warnReport = new Ai4jDoctorService(ai4jHome)
+                .runChecks(workspace, Collections.<String, String>emptyMap(), new Properties());
+        Map<String, Object> warnCheck = indexChecksById((List<Map<String, Object>>) warnReport.get("checks")).get("kb_mineru");
+        assertEquals(Ai4jDoctorService.STATUS_WARN, warnCheck.get("status"));
+
+        // 4. Explicit self-hosted mode with base URL -> normalized /file_parse OK
+        String selfHostedValid = "{\n"
+                + "  \"values\": {\n"
+                + "    \"docParser\": {\n"
+                + "      \"mineruEnabled\": true,\n"
+                + "      \"mineruMode\": \"self-hosted\",\n"
+                + "      \"mineruEndpoint\": \"http://127.0.0.1:8000\"\n"
+                + "    }\n"
+                + "  }\n"
+                + "}";
+        Files.write(ai4jHome.resolve("settings.json"), selfHostedValid.getBytes(StandardCharsets.UTF_8));
+        Map<String, Object> selfOkReport = new Ai4jDoctorService(ai4jHome)
+                .runChecks(workspace, Collections.<String, String>emptyMap(), new Properties());
+        Map<String, Object> selfOkCheck = indexChecksById((List<Map<String, Object>>) selfOkReport.get("checks")).get("kb_mineru");
+        assertEquals(Ai4jDoctorService.STATUS_OK, selfOkCheck.get("status"));
+        Map<String, Object> selfDetails = (Map<String, Object>) selfOkCheck.get("details");
+        assertEquals("self-hosted", selfDetails.get("effectiveMode"));
+        assertEquals("http://127.0.0.1:8000/file_parse", selfDetails.get("endpoint"));
+    }
+
     private static Map<String, Map<String, Object>> indexChecksById(List<Map<String, Object>> checks) {
         Map<String, Map<String, Object>> map = new LinkedHashMap<String, Map<String, Object>>();
         if (checks != null) {

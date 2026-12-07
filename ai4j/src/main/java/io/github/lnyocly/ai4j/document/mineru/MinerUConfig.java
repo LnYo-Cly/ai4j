@@ -18,14 +18,20 @@ import java.util.List;
 @NoArgsConstructor
 public class MinerUConfig {
 
+    /** 默认 v4 精准解析 API 根地址（携带 API Key）。 */
+    public static final String DEFAULT_BASE_URL = "https://mineru.net/api/v4";
+
+    /** 默认 v1 Agent 轻量解析 API 根地址（免 API Key）。 */
+    public static final String DEFAULT_LITE_BASE_URL = "https://mineru.net/api/v1/agent";
+
     /** MinerU API token（API 管理页面创建）；为空则只可用 lite 接口。 */
     private String apiKey;
 
     /** v4 精准解析 API 根地址。 */
-    private String baseUrl = "https://mineru.net/api/v4";
+    private String baseUrl = DEFAULT_BASE_URL;
 
     /** v1 Agent 轻量解析 API 根地址（免 token，IP 限频）。 */
-    private String liteBaseUrl = "https://mineru.net/api/v1/agent";
+    private String liteBaseUrl = DEFAULT_LITE_BASE_URL;
 
     /** 模型版本：pipeline（默认）/ vlm（推荐）/ MinerU-HTML（仅 html 文件）。 */
     private String modelVersion = "vlm";

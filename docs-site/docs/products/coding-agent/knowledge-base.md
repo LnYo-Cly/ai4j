@@ -174,7 +174,20 @@ AI4J Studio 不再要求用户一开始就配置 Embedding API Key，而是根�
 
 - **存储拓扑与写权限校验**：检查 `~/.ai4j/knowledge/`（及 `-Dai4j.knowledge.home` 覆写路径）下 `personal/` 与 `workspaces/<repoHash>/` 目录存在性与可写性；
 - **工作区共享清单安全门禁**：校验 `<workspace>/.ai4j/knowledge.json` 的 JSON 结构、相对路径约束与零明文密钥规则，发现非法配置时明确返回告警/错误诊断项；
-- **模型配置与 URL 规范体检**：核查 `ragModels` 的 Embedding / Reranker / `wikiCompilerModel` 配置与规范化 Endpoint URL（避免 `/v1/v1` 等拼接异常）、静默探测本机 Ollama 向量模型可用性，并校验可选 MinerU 解析器配置。
+- **模型配置与 URL 规范体检**：核查 `ragModels` 的 Embedding / Reranker / `wikiCompilerModel` 配置与规范化 Endpoint URL（避免 `/v1/v1` 等拼接异常）、静默探测本机 Ollama 向量模型可用性，并校验 MinerU 文档解析器（`kb_mineru`：明确展示生效模式 `cloud-v4` / `cloud-lite` / `self-hosted` / `custom`、脱敏后的目标地址与 `apiKeySource`）。
+
+### 3.7 MinerU 双路径文档解析与自托管接入（`docParser`）
+
+AI4J Studio 知识库与文件读取管线统一通过 `DocumentParserService` / `DocumentParserMinerUClient` 解析 PDF 与 Office（`pdf`、`doc`、`docx`、`ppt`、`pptx`、`xls`、`xlsx`），在设置中心 **「文档解析与 MinerU（`docParser`）」** 中支持四条路径并按解析引擎隔离 SHA-256 磁盘缓存（开启 MinerU 后不会被旧的 `builtin` 降级缓存遮蔽）：
+
+| 生效模式 | 配置方式 | 协议与能力 |
+| :--- | :--- | :--- |
+| **`cloud-v4`（云端带 API Key）** | `mineruEnabled = true`，`mineruMode = auto\|cloud`，留空 `mineruEndpoint`，填写 `mineruApiKey` 或导出环境变量 `MINERU_API_KEY` / `MINERU_TOKEN` | 调用 `mineruBaseUrl`（默认 `https://mineru.net/api/v4`）签名上传并解包 ZIP，保留完整 Markdown、页码/坐标 `LoadedLayoutBlock` 与 `MediaAsset` 图片 |
+| **`cloud-lite`（云端免 API Key）** | `mineruEnabled = true`，`mineruMode = auto\|cloud`，留空 `mineruEndpoint` 且未配置 API Key | 调用 `mineruLiteBaseUrl`（默认 `https://mineru.net/api/v1/agent`）免 token 解析（不携带 `Authorization` 头，IP 限频，≤10MB/≤20 页） |
+| **`self-hosted`（自托管 MinerU）** | `mineruMode = self-hosted`（或 `auto` 下 `mineruEndpoint` 指向 `.../file_parse`） | 通过 `SelfHostedMinerUDocumentLoader` multipart `POST /file_parse` 解析，同样保留 `LoadedLayoutBlock` 与 `MediaAsset` |
+| **`custom`（自定义 JSON 接口）** | `mineruMode = custom`（或 `auto` 下填写非 `/file_parse` 的自定义 HTTP 地址） | 兼容 `{file_name, mime_type, content_base64}` JSON 接口 |
+
+若 MinerU 请求失败，会自动回落至内置解析器并仅写入 `builtin` 缓存键，不会污染 MinerU 缓存。
 
 ---
 

@@ -556,11 +556,7 @@ public class TuiBridgeService implements Closeable {
                 settingsStore.getString("models", "modelsDevMirrorUrl", ModelsDevRegistry.DEFAULT_MIRROR_URL)
         );
         modelsDevRegistry.triggerBackgroundSyncIfStale();
-        documentParserService.configure(
-                settingsStore.getBoolean("docParser", "mineruEnabled", false),
-                settingsStore.getString("docParser", "mineruEndpoint", null),
-                settingsStore.getString("docParser", "mineruApiKey", null)
-        );
+        documentParserService.configureFromSettings(settingsStore, this.env);
         knowledgeBaseService.updateRagModelsConfig(settingsStore.getRagModelsSection());
         secretMaskingService.configure(
                 settingsStore.getBoolean("security", "secretMaskEnabled", true),

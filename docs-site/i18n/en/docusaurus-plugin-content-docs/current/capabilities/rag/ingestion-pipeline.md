@@ -240,16 +240,36 @@ IngestionResult result = ingestionPipeline.ingest(IngestionRequest.builder()
 
 Order matters: **extract first, clean second**. Cleaning only takes effect on documents that already have text, and the scanned document's text is supplied by the extraction step.
 
-### 7.5 Cloud parsing: `MinerUDocumentLoader`
+### 7.5 Cloud parsing: `MinerUDocumentLoader` (Dual Paths: v4 with API Key / Token-Free v1 Lite)
 
-The OCR processors are the "fill in text locally" route; the other route is handing the whole document to a cloud parsing service. `rag/ingestion/MinerUDocumentLoader.java` implements `DocumentLoader` and feeds MinerU's cloud parsing output — Markdown with LaTeX formulas, structured tables, and counted images — straight into the chunker as `content`. For scanned files, text-layer-less PDFs, and complex layouts it usually beats "OCR backfilled plain text".
+The OCR processors are the "fill in text locally" route; the other route is handing the whole document to a cloud parsing service. `rag/ingestion/MinerUDocumentLoader.java` implements `DocumentLoader` and feeds MinerU's cloud parsing output — Markdown with LaTeX formulas, structured tables, v4 layout blocks (`LoadedLayoutBlock` page/bbox anchors), and extracted binary `MediaAsset`s — straight into the ingestion pipeline. For scanned files, text-layer-less PDFs, and complex layouts it usually beats "OCR backfilled plain text".
 
 Behavior notes:
 
-- `supports(...)` accepts local `File` sources and `http(s)` URL sources
-- With an `apiKey` configured it uses the v4 precise pipeline (≤200MB; local files go through presigned upload, URLs through task polling, and the result zip is unpacked to `full.md`); without a key it falls back to the token-free v1 lite API (IP rate-limited, ≤10MB / ~20 pages, Markdown only)
-- Output metadata carries `parser=mineru`, `mode=precise|lite`, `taskId`, `imageCount` (v4), and `mimeType` (local files)
-- **Explicit wiring**: it is not in the default loader list and is not ServiceLoader-registered — add it to the `IngestionPipeline` loader chain yourself
+- **Two cloud URL paths**:
+  - **With API key (v4 precise)**: default root `https://mineru.net/api/v4` (`MinerUConfig.DEFAULT_BASE_URL`), supporting ≤200 MiB / ≤200 pages; local files use presigned upload (`POST /file-urls/batch`), URLs use `POST /extract/task`, and the result ZIP is unpacked into `full.md`, `content_list.json` (page/bbox anchors), and `images/`.
+  - **Without API key (v1 Agent lite)**: default root `https://mineru.net/api/v1/agent` (`MinerUConfig.DEFAULT_LITE_BASE_URL`), token-free (sends no `Authorization` header, IP rate-limited, ≤10 MiB / ≤20 pages), returning Markdown via `POST /parse/file` or `POST /parse/url`.
+  - `MinerUService.normalizeBaseUrl(...)` automatically strips trailing slashes and accidental endpoint suffixes (such as `/extract/task`, `/file-urls/batch`, `/parse/url`, `/parse/file`).
+- **Format allowlist**: `supports(...)` matches only MinerU-supported extensions (`pdf / doc / docx / ppt / pptx / xls / xlsx / html / htm / png / jpg / jpeg / jp2 / webp / gif / bmp`) and matching `http(s)` URLs so local `.txt`, `.md`, or `.zip` files are never uploaded unnecessarily.
+- Output metadata carries `parser=mineru`, `mode=precise|lite`, `taskId`, `imageCount` (v4), and `mimeType` (local files).
+- **Core SDK & Spring Boot wiring**:
+  - **Core SDK**: add `MinerUDocumentLoader` explicitly to `IngestionPipeline`'s `documentLoaders` chain (after `TextDocumentLoader` and before `TikaDocumentLoader`).
+  - **Spring Boot Starter (`ai4j-spring-boot-starter`)**: alongside the injectable `MinerUService` bean, `RagAutoConfiguration` wires `MinerUDocumentLoader` automatically (after `SelfHostedMinerUDocumentLoader` and before `TikaDocumentLoader`) controlled by `ai.rag.mineru.mode`:
+    - `auto` (default): enables cloud v4 precise parsing automatically whenever `ai.mineru.api-key` is configured; stays local on Tika when no API key is set so documents are never silently uploaded to the cloud.
+    - `lite`: explicitly enables the token-free v1 Agent path (`ai.mineru.lite-base-url`).
+    - `cloud` / `precise` / `disabled`: explicitly choose dual-path cloud routing, v4-only, or disable cloud MinerU altogether.
+
+```yaml
+# Spring Boot example: dual-path cloud MinerU
+ai:
+  mineru:
+    api-key: ${MINERU_API_KEY:}                     # enables v4 precise automatically in mode=auto
+    base-url: https://mineru.net/api/v4             # v4 root (with API key)
+    lite-base-url: https://mineru.net/api/v1/agent  # v1 root (token-free)
+  rag:
+    mineru:
+      mode: auto # auto | lite | cloud | precise | disabled
+```
 
 ```java
 MinerUService minerUService = new MinerUService(configuration.getMineruConfig());
@@ -257,7 +277,7 @@ MinerUService minerUService = new MinerUService(configuration.getMineruConfig())
 IngestionPipeline pipeline = new IngestionPipeline(
         embeddingService,
         vectorStore,
-        Arrays.<DocumentLoader>asList(new MinerUDocumentLoader(minerUService)),
+        Arrays.<DocumentLoader>asList(new TextDocumentLoader(), new MinerUDocumentLoader(minerUService), new TikaDocumentLoader()),
         new RecursiveTextChunker(1000, 200),
         null);   // processors / enrichers stay on defaults
 
@@ -268,7 +288,7 @@ pipeline.ingest(IngestionRequest.builder()
         .build());
 ```
 
-Under Spring Boot, configuration goes through `ai.mineru.*` (see [Spring Boot configuration reference](/docs/integrations/spring-boot/configuration-reference)) and the `minerUService` bean is injectable. The `document.mineru` package also exposes `MinerUService` (task submit, presigned upload, polling, zip unpacking) and `MinerUDocumentParser` (a `DocumentParser` SPI adapter) for direct use outside ingestion.
+See the [Spring Boot configuration reference](/docs/integrations/spring-boot/configuration-reference) for the full `ai.mineru.*` property list. The `document.mineru` package also exposes `MinerUService` (task submit, presigned upload, polling, zip unpacking) and `MinerUDocumentParser` (a `DocumentParser` SPI adapter) for direct use outside ingestion.
 
 ### 7.6 Self-Hosted Layout Parsing: `SelfHostedMinerUDocumentLoader` and `DoclingDocumentLoader`
 

@@ -1,15 +1,11 @@
 package io.github.lnyocly.ai4j.cli.rpc;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.node.ObjectNode;
-import io.github.lnyocly.ai4j.cli.CliJson;
+import io.github.lnyocly.ai4j.document.mineru.MinerUConfig;
+import io.github.lnyocly.ai4j.rag.ingestion.IngestionSource;
+import io.github.lnyocly.ai4j.rag.ingestion.LoadedDocument;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -30,8 +26,9 @@ import java.util.regex.Pattern;
 import java.util.zip.Inflater;
 
 /**
- * Unified attachment upload, two-tier document parsing (Tier-1 MinerU HTTP + SHA-256 disk cache,
- * Tier-2 built-in Office/PDF fallback), and media-type classification for {@code read} bridging.
+ * Unified attachment upload, two-tier document parsing (Tier-1 MinerU cloud v4 / cloud v1 lite /
+ * self-hosted / custom HTTP + engine-isolated SHA-256 disk cache, Tier-2 built-in Office/PDF
+ * fallback), and media-type classification for {@code read} bridging.
  */
 public final class DocumentParserService {
 
@@ -41,7 +38,7 @@ public final class DocumentParserService {
     private static final Set<String> IMAGE_EXTS = Collections.unmodifiableSet(new HashSet<String>(
             Arrays.asList("png", "jpg", "jpeg", "webp", "gif", "bmp")));
     private static final Set<String> DOCUMENT_EXTS = Collections.unmodifiableSet(new HashSet<String>(
-            Arrays.asList("pdf", "docx", "pptx", "xlsx")));
+            Arrays.asList("pdf", "doc", "docx", "ppt", "pptx", "xls", "xlsx")));
     private static final Set<String> AUDIO_EXTS = Collections.unmodifiableSet(new HashSet<String>(
             Arrays.asList("mp3", "wav", "ogg", "m4a", "flac", "aac", "opus")));
     private static final Set<String> VIDEO_EXTS = Collections.unmodifiableSet(new HashSet<String>(
@@ -52,18 +49,39 @@ public final class DocumentParserService {
     private static final Pattern PDF_LITERAL_STRING_PATTERN = Pattern.compile("\\((?:\\\\.|[^\\\\()])*\\)");
 
     private final Path workspacePath;
-    private volatile boolean mineruEnabled = false;
-    private volatile String mineruEndpoint;
-    private volatile String mineruApiKey;
+    private final DocumentParserMinerUClient mineruClient = new DocumentParserMinerUClient();
+    private volatile DocumentParserMinerUClient.Config mineruConfig = DocumentParserMinerUClient.Config.disabled();
 
     public DocumentParserService(Path workspacePath) {
         this.workspacePath = workspacePath.toAbsolutePath().normalize();
     }
 
     public void configure(boolean mineruEnabled, String mineruEndpoint, String mineruApiKey) {
-        this.mineruEnabled = mineruEnabled;
-        this.mineruEndpoint = trimToNull(mineruEndpoint);
-        this.mineruApiKey = trimToNull(mineruApiKey);
+        this.mineruConfig = DocumentParserMinerUClient.Config.legacy(mineruEnabled, mineruEndpoint, mineruApiKey);
+    }
+
+    public void configure(DocumentParserMinerUClient.Config config) {
+        this.mineruConfig = config == null ? DocumentParserMinerUClient.Config.disabled() : config;
+    }
+
+    void configureFromSettings(RuntimeSettingsStore settingsStore, Map<String, String> env) {
+        if (settingsStore == null) {
+            this.mineruConfig = DocumentParserMinerUClient.Config.disabled();
+            return;
+        }
+        this.mineruConfig = new DocumentParserMinerUClient.Config(
+                settingsStore.getBoolean("docParser", "mineruEnabled", false),
+                settingsStore.getString("docParser", "mineruMode", DocumentParserMinerUClient.MODE_AUTO),
+                settingsStore.getString("docParser", "mineruBaseUrl", MinerUConfig.DEFAULT_BASE_URL),
+                settingsStore.getString("docParser", "mineruLiteBaseUrl", MinerUConfig.DEFAULT_LITE_BASE_URL),
+                settingsStore.getString("docParser", "mineruEndpoint", null),
+                settingsStore.getString("docParser", "mineruApiKey", null),
+                env
+        );
+    }
+
+    public DocumentParserMinerUClient.EffectiveStatus getEffectiveMinerUStatus() {
+        return DocumentParserMinerUClient.resolveEffectiveStatus(this.mineruConfig);
     }
 
     public static boolean isImageExtension(String ext) {
@@ -154,29 +172,161 @@ public final class DocumentParserService {
                 : normalized.toString();
 
         Path cacheDir = workspacePath.resolve(".ai4j").resolve("cache").resolve("parsed");
-        Path cacheFile = cacheDir.resolve(sha256 + ".md");
-        if (Files.isRegularFile(cacheFile)) {
-            String cachedMd = new String(Files.readAllBytes(cacheFile), StandardCharsets.UTF_8);
-            if (!cachedMd.trim().isEmpty()) {
-                return buildParseResult(displayPath, fileName, ext, bytes.length, sha256, "cache", true, cachedMd);
+        DocumentParserMinerUClient.Config activeConfig = this.mineruConfig;
+        DocumentParserMinerUClient.EffectiveStatus status = DocumentParserMinerUClient.resolveEffectiveStatus(activeConfig);
+
+        // Tier-1: MinerU (engine-isolated cache prevents builtin fallback from masking MinerU)
+        if (status.isEnabled() && status.isValid()) {
+            Path mineruCache = cacheDir.resolve(sha256 + "-" + status.getCacheKey() + ".md");
+            String cachedMinerU = readCacheQuietly(mineruCache);
+            if (cachedMinerU != null) {
+                return buildParseResult(displayPath, fileName, ext, bytes.length, sha256,
+                        "cache", status.getEffectiveMode(), true, cachedMinerU);
             }
+            DocumentParserMinerUClient.ParseOutcome outcome = mineruClient.parse(
+                    activeConfig, normalized, fileName, detectMimeType(fileName), bytes, null);
+            if (outcome != null && trimToNull(outcome.getMarkdown()) != null) {
+                String clipped = clipMarkdown(outcome.getMarkdown());
+                writeCacheQuietly(cacheDir, mineruCache, clipped);
+                return buildParseResult(displayPath, fileName, ext, bytes.length, sha256,
+                        "mineru", outcome.getEngineMode(), false, clipped);
+            }
+            // MinerU failed: fall back to builtin and cache ONLY under builtin so next call retries MinerU
+            Path builtinCache = cacheDir.resolve(sha256 + "-builtin.md");
+            String fallbackMd = parseWithBuiltinFallback(normalized, fileName, ext, bytes);
+            String clipped = clipMarkdown(fallbackMd);
+            writeCacheQuietly(cacheDir, builtinCache, clipped);
+            return buildParseResult(displayPath, fileName, ext, bytes.length, sha256,
+                    "builtin", "builtin", false, clipped);
         }
 
-        // Tier-1: MinerU HTTP endpoint
-        if (mineruEnabled && mineruEndpoint != null) {
-            String mineruMd = tryParseWithMinerU(fileName, detectMimeType(fileName), bytes);
-            if (mineruMd != null && !mineruMd.trim().isEmpty()) {
-                String clipped = clipMarkdown(mineruMd);
-                writeCacheQuietly(cacheDir, cacheFile, clipped);
-                return buildParseResult(displayPath, fileName, ext, bytes.length, sha256, "mineru", false, clipped);
-            }
+        // Tier-2: Built-in fallback with its own isolated cache key
+        Path builtinCache = cacheDir.resolve(sha256 + "-builtin.md");
+        String cachedBuiltin = readCacheQuietly(builtinCache);
+        if (cachedBuiltin != null) {
+            return buildParseResult(displayPath, fileName, ext, bytes.length, sha256,
+                    "cache", "builtin", true, cachedBuiltin);
         }
-
-        // Tier-2: Built-in fallback
         String fallbackMd = parseWithBuiltinFallback(normalized, fileName, ext, bytes);
         String clipped = clipMarkdown(fallbackMd);
-        writeCacheQuietly(cacheDir, cacheFile, clipped);
-        return buildParseResult(displayPath, fileName, ext, bytes.length, sha256, "builtin", false, clipped);
+        writeCacheQuietly(cacheDir, builtinCache, clipped);
+        return buildParseResult(displayPath, fileName, ext, bytes.length, sha256,
+                "builtin", "builtin", false, clipped);
+    }
+
+    /**
+     * Parses a document into a {@link LoadedDocument}, preserving MinerU structured
+     * {@code layoutBlocks} (page + bbox) and extracted {@code assets} when running in
+     * {@code cloud-v4} or {@code self-hosted} mode.
+     */
+    public LoadedDocument parseDocumentAsLoaded(Path file, IngestionSource source) throws IOException {
+        if (file == null || !Files.isRegularFile(file)) {
+            throw new IllegalArgumentException("Document file not found: " + file);
+        }
+        Path normalized = file.toAbsolutePath().normalize();
+        Path nameObj = normalized.getFileName();
+        String diskFileName = nameObj == null ? "document" : nameObj.toString();
+        String fileName = (source != null && trimToNull(source.getName()) != null)
+                ? source.getName().trim()
+                : diskFileName;
+        String ext = TuiHostTools.extractFileExtension(fileName);
+        String parseFileName = fileName;
+        if (ext.isEmpty()) {
+            ext = TuiHostTools.extractFileExtension(diskFileName);
+            parseFileName = diskFileName;
+        }
+        String mimeType = detectMimeType(parseFileName);
+        byte[] bytes = Files.readAllBytes(normalized);
+        String sha256 = sha256Hex(bytes);
+        Path cacheDir = workspacePath.resolve(".ai4j").resolve("cache").resolve("parsed");
+
+        DocumentParserMinerUClient.Config activeConfig = this.mineruConfig;
+        DocumentParserMinerUClient.EffectiveStatus status = DocumentParserMinerUClient.resolveEffectiveStatus(activeConfig);
+        if (status.isEnabled() && status.isValid() && status.supportsStructuredLayout()) {
+            DocumentParserMinerUClient.ParseOutcome outcome = mineruClient.parse(
+                    activeConfig, normalized, parseFileName, mimeType, bytes, source);
+            if (outcome != null && outcome.getLoadedDocument() != null
+                    && trimToNull(outcome.getLoadedDocument().getContent()) != null) {
+                LoadedDocument loaded = outcome.getLoadedDocument();
+                String fullContent = loaded.getContent();
+                writeCacheQuietly(cacheDir, cacheDir.resolve(sha256 + "-" + status.getCacheKey() + ".md"),
+                        clipMarkdown(fullContent));
+                Map<String, Object> meta = new LinkedHashMap<String, Object>();
+                if (source != null && source.getMetadata() != null) {
+                    meta.putAll(source.getMetadata());
+                }
+                if (loaded.getMetadata() != null) {
+                    meta.putAll(loaded.getMetadata());
+                }
+                meta.put("parser", "mineru");
+                meta.put("parserEngine", outcome.getEngineMode());
+                meta.put("sha256", sha256);
+                meta.put("sizeBytes", Long.valueOf(bytes.length));
+                meta.put("charLength", Integer.valueOf(fullContent.length()));
+                meta.put("extension", ext);
+                meta.put("mimeType", mimeType);
+                return loaded.toBuilder()
+                        .content(fullContent)
+                        .sourceName(fileName)
+                        .sourcePath(source != null && trimToNull(source.getPath()) != null
+                                ? source.getPath().trim() : normalized.toString())
+                        .sourceUri(source == null ? null : source.getUri())
+                        .mimeType(mimeType)
+                        .metadata(meta)
+                        .build();
+            }
+            // Structured MinerU was already attempted and failed: fall back directly to builtin
+            // without re-entering parseDocument() (avoids duplicate remote upload/poll attempt).
+            String fallbackMd = clipMarkdown(parseWithBuiltinFallback(normalized, parseFileName, ext, bytes));
+            writeCacheQuietly(cacheDir, cacheDir.resolve(sha256 + "-builtin.md"), fallbackMd);
+            return buildPlainLoadedDocument(source, normalized, fileName, ext, mimeType, bytes.length,
+                    sha256, "builtin", "builtin", fallbackMd);
+        }
+
+        Map<String, Object> parsed = parseDocument(normalized);
+        String markdown = parsed.get("markdown") instanceof String
+                ? (String) parsed.get("markdown")
+                : (parsed.get("content") instanceof String ? (String) parsed.get("content") : "");
+        String parser = parsed.get("parser") == null ? null : String.valueOf(parsed.get("parser"));
+        String parserEngine = parsed.get("parserEngine") == null ? null : String.valueOf(parsed.get("parserEngine"));
+        return buildPlainLoadedDocument(source, normalized, fileName, ext, mimeType, bytes.length,
+                sha256, parser, parserEngine, markdown);
+    }
+
+    private static LoadedDocument buildPlainLoadedDocument(IngestionSource source,
+                                                           Path normalized,
+                                                           String fileName,
+                                                           String ext,
+                                                           String mimeType,
+                                                           long sizeBytes,
+                                                           String sha256,
+                                                           String parser,
+                                                           String parserEngine,
+                                                           String markdown) {
+        Map<String, Object> meta = new LinkedHashMap<String, Object>();
+        if (source != null && source.getMetadata() != null) {
+            meta.putAll(source.getMetadata());
+        }
+        if (parser != null) {
+            meta.put("parser", parser);
+        }
+        if (parserEngine != null) {
+            meta.put("parserEngine", parserEngine);
+        }
+        meta.put("sha256", sha256);
+        meta.put("sizeBytes", Long.valueOf(sizeBytes));
+        meta.put("charLength", Integer.valueOf(markdown.length()));
+        meta.put("extension", ext);
+        meta.put("mimeType", mimeType);
+        return LoadedDocument.builder()
+                .content(markdown)
+                .sourceName(fileName)
+                .sourcePath(source != null && trimToNull(source.getPath()) != null
+                        ? source.getPath().trim() : normalized.toString())
+                .sourceUri(source == null ? null : source.getUri())
+                .mimeType(mimeType)
+                .metadata(meta)
+                .build();
     }
 
     Map<String, Object> buildMediaMetadataResponse(Path file,
@@ -219,67 +369,6 @@ public final class DocumentParserService {
                 : activeModelInputModalities);
         out.put("hint", hint);
         return out;
-    }
-
-    private String tryParseWithMinerU(String fileName, String mimeType, byte[] bytes) {
-        HttpURLConnection conn = null;
-        try {
-            URL url = new URL(mineruEndpoint);
-            conn = (HttpURLConnection) url.openConnection();
-            conn.setRequestMethod("POST");
-            conn.setDoOutput(true);
-            conn.setConnectTimeout(5000);
-            conn.setReadTimeout(30000);
-            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
-            conn.setRequestProperty("Accept", "application/json, text/markdown, text/plain");
-            if (mineruApiKey != null) {
-                conn.setRequestProperty("Authorization", "Bearer " + mineruApiKey);
-            }
-            Map<String, Object> reqBody = new LinkedHashMap<String, Object>();
-            reqBody.put("file_name", fileName);
-            reqBody.put("mime_type", mimeType);
-            reqBody.put("content_base64", Base64.getEncoder().encodeToString(bytes));
-            byte[] payload = CliJson.toJson(reqBody).getBytes(StandardCharsets.UTF_8);
-            try (OutputStream os = conn.getOutputStream()) {
-                os.write(payload);
-            }
-            int status = conn.getResponseCode();
-            if (status < 200 || status >= 300) {
-                return null;
-            }
-            String respText = new String(readAllBytes(conn.getInputStream()), StandardCharsets.UTF_8);
-            String ct = conn.getContentType();
-            if (ct != null && (ct.contains("text/markdown") || ct.contains("text/plain"))) {
-                return respText;
-            }
-            ObjectNode obj = CliJson.parseObjectOrNull(respText);
-            if (obj == null) {
-                return respText;
-            }
-            String direct = firstNonBlank(
-                    CliJson.getString(obj, "markdown"),
-                    CliJson.getString(obj, "md_content"),
-                    CliJson.getString(obj, "content"),
-                    CliJson.getString(obj, "text"));
-            if (direct != null) {
-                return direct;
-            }
-            JsonNode dataNode = obj.has("data") ? obj.get("data") : obj.get("result");
-            if (dataNode != null && dataNode.isObject()) {
-                return firstNonBlank(
-                        CliJson.getString(dataNode, "markdown"),
-                        CliJson.getString(dataNode, "md_content"),
-                        CliJson.getString(dataNode, "content"),
-                        CliJson.getString(dataNode, "text"));
-            }
-            return null;
-        } catch (IOException | RuntimeException ignored) {
-            return null;
-        } finally {
-            if (conn != null) {
-                conn.disconnect();
-            }
-        }
     }
 
     private String parseWithBuiltinFallback(Path file, String fileName, String ext, byte[] bytes) throws IOException {
@@ -570,6 +659,7 @@ public final class DocumentParserService {
                                                         long sizeBytes,
                                                         String sha256,
                                                         String parser,
+                                                        String parserEngine,
                                                         boolean cached,
                                                         String markdown) {
         Map<String, Object> out = new LinkedHashMap<String, Object>();
@@ -581,10 +671,23 @@ public final class DocumentParserService {
         out.put("sizeBytes", Long.valueOf(sizeBytes));
         out.put("sha256", sha256);
         out.put("parser", parser);
+        out.put("parserEngine", parserEngine);
         out.put("cached", Boolean.valueOf(cached));
         out.put("content", markdown);
         out.put("markdown", markdown);
         return out;
+    }
+
+    private static String readCacheQuietly(Path cacheFile) {
+        if (cacheFile == null || !Files.isRegularFile(cacheFile)) {
+            return null;
+        }
+        try {
+            String cachedMd = new String(Files.readAllBytes(cacheFile), StandardCharsets.UTF_8);
+            return cachedMd.trim().isEmpty() ? null : cachedMd;
+        } catch (IOException ignored) {
+            return null;
+        }
     }
 
     private static void writeCacheQuietly(Path cacheDir, Path cacheFile, String markdown) {
@@ -642,8 +745,11 @@ public final class DocumentParserService {
     public static String detectMimeType(String fileName) {
         String ext = TuiHostTools.extractFileExtension(fileName);
         if ("pdf".equals(ext)) return "application/pdf";
+        if ("doc".equals(ext)) return "application/msword";
         if ("docx".equals(ext)) return "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+        if ("ppt".equals(ext)) return "application/vnd.ms-powerpoint";
         if ("pptx".equals(ext)) return "application/vnd.openxmlformats-officedocument.presentationml.presentation";
+        if ("xls".equals(ext)) return "application/vnd.ms-excel";
         if ("xlsx".equals(ext)) return "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
         if ("png".equals(ext)) return "image/png";
         if ("jpg".equals(ext) || "jpeg".equals(ext)) return "image/jpeg";
@@ -674,32 +780,5 @@ public final class DocumentParserService {
         }
         String t = s.trim();
         return t.isEmpty() ? null : t;
-    }
-
-    private static String firstNonBlank(String... values) {
-        if (values == null) {
-            return null;
-        }
-        for (String v : values) {
-            if (v != null && !v.trim().isEmpty()) {
-                return v.trim();
-            }
-        }
-        return null;
-    }
-
-    private static byte[] readAllBytes(InputStream in) throws IOException {
-        if (in == null) {
-            return new byte[0];
-        }
-        ByteArrayOutputStream baos = new ByteArrayOutputStream();
-        byte[] buf = new byte[8192];
-        int n;
-        while ((n = in.read(buf)) >= 0) {
-            if (n > 0) {
-                baos.write(buf, 0, n);
-            }
-        }
-        return baos.toByteArray();
     }
 }
