@@ -60,6 +60,7 @@ export async function dispatchLiveDecisionAction(
   decision: DecisionEnvelope,
   action: "approve" | "reject",
   client: LiveGovernanceClient | null | undefined,
+  opts?: { replyText?: string },
 ): Promise<boolean> {
   if (!decision.liveRef) return false
   if (!client) {
@@ -67,9 +68,10 @@ export async function dispatchLiveDecisionAction(
   }
   const ref = decision.liveRef
   if (ref.kind === "escalation") {
+    const customAnswer = opts?.replyText?.trim()
     await client.answerEscalation({
       escalationId: ref.id,
-      answer: action === "approve" ? "Approved" : "Rejected",
+      answer: customAnswer || (action === "approve" ? "Approved" : "Rejected"),
     })
     return true
   }

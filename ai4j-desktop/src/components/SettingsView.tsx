@@ -23,8 +23,7 @@ import {
   SETTINGS_DOCTOR_ID,
   SETTINGS_MODELS_ID,
   SETTINGS_REMOTE_ID,
-  SETTINGS_USAGE_ID,
-  SettingsSidebar,
+  SETTINGS_USAGE_ID, SettingsSidebar, type SettingsExtraNavGroup,
 } from "@/components/settings/SettingsSidebar"
 import {
   handleTitlebarMouseDown,
@@ -65,6 +64,7 @@ interface SettingsViewProps {
   onToast?: (message: string) => void
   autoCheckUpdateToken?: number
   onConsumeUpdateCheckToken?: () => void
+  extraNavGroups?: SettingsExtraNavGroup[]; renderExtraSection?: (activeId: string) => React.ReactNode; sectionRequestToken?: number
 }
 
 export function SettingsView({
@@ -84,6 +84,7 @@ export function SettingsView({
   onToast,
   autoCheckUpdateToken = 0,
   onConsumeUpdateCheckToken,
+  extraNavGroups, renderExtraSection, sectionRequestToken = 0,
 }: SettingsViewProps) {
   const { t, i18n } = useTranslation()
   const activeLocale: AppLocale = i18n.language?.startsWith("en") ? "en" : "zh-CN"
@@ -107,7 +108,7 @@ export function SettingsView({
       setActiveId(initialSection)
       setSearchQuery("")
     }
-  }, [initialSection])
+  }, [initialSection, sectionRequestToken])
 
   useEffect(() => {
     let active = true
@@ -359,6 +360,7 @@ export function SettingsView({
         activeLocale={activeLocale}
         remoteStatus={remoteStatus}
         hasAppearanceInSections={hasAppearanceInSections}
+        extraGroups={extraNavGroups}
         onSelectSection={(id) => {
           setActiveId(id)
           setSearchQuery("")
@@ -496,7 +498,7 @@ export function SettingsView({
               onRunChecks={() => void runDoctorChecks()}
               onExportDoctor={() => void handleExportDoctor()}
             />
-          ) : activeSection ? (
+          ) : renderExtraSection?.(activeId) ?? (activeSection ? (
             <div className="mx-auto max-w-2xl space-y-5">
               <div className="px-1">
                 <h2 className="text-[16px] font-semibold tracking-tight text-[var(--ai4j-text-primary)]">
@@ -661,7 +663,7 @@ export function SettingsView({
             </div>
           ) : (
             <div className="text-[12px] text-[var(--ai4j-text-dim)]">{t("common.loading")}</div>
-          )}
+          ))}
         </div>
       </div>
     </div>

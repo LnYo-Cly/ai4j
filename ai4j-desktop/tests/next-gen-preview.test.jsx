@@ -3,7 +3,18 @@ import { renderToStaticMarkup } from "react-dom/server"
 import "../src/i18n"
 import { NextGenAutomationView } from "../src/components/next-gen-preview/NextGenAutomationView"
 import { NextGenCentersView } from "../src/components/next-gen-preview/NextGenCentersView"
+import { NextGenDecisionCard } from "../src/components/next-gen-preview/NextGenDecisionCard"
+import { NextGenExtensionsView } from "../src/components/next-gen-preview/NextGenExtensionsView"
 import { NextGenPreviewShell } from "../src/components/next-gen-preview/NextGenPreviewShell"
+import { NextGenRightDrawer } from "../src/components/next-gen-preview/NextGenRightDrawer"
+import {
+  buildNextGenSettingsExtraGroups,
+  renderNextGenSettingsInfraSection,
+  SETTINGS_NG_CENTERS_ID,
+  SETTINGS_NG_LOCAL_HUB_ID,
+  SETTINGS_NG_RUNTIMES_ID,
+  SETTINGS_NG_TRUST_ID,
+} from "../src/components/next-gen-preview/NextGenSettingsInfraPanels"
 import { NextGenTasksStage } from "../src/components/next-gen-preview/NextGenTasksAndLedgerStage"
 import { AppearanceSettingsPanel } from "../src/components/settings/AppearanceSettingsPanel"
 import { NextGenPreviewToggleCard } from "../src/components/settings/NextGenPreviewToggleCard"
@@ -188,7 +199,12 @@ describe("Next-Gen Workbench Preview", () => {
 
     expect(html).toContain("nextgen-preview-shell")
     expect(html).toContain("nextgen-left-rail")
-    expect(html).toContain("信箱")
+    expect(html).toContain("nextgen-nav-inbox")
+    expect(html).toContain("nextgen-nav-automation")
+    expect(html).toContain("nextgen-nav-knowledge")
+    expect(html).toContain("nextgen-nav-memory")
+    expect(html).toContain("nextgen-nav-extensions")
+    expect(html).not.toContain("nextgen-nav-capabilities")
     expect(html).toContain("nextgen-top-header")
     expect(html).toContain("nextgen-nav-settings")
     expect(html).toContain("collapsed-turn-turn-pay-1")
@@ -575,9 +591,10 @@ describe("Next-Gen Workbench Preview", () => {
     expect(centersHtml).not.toContain("local-hub-card")
 
     const autoHtml = renderToStaticMarkup(<NextGenAutomationView ctx={null} />)
+    expect(autoHtml).toContain("nextgen-automation-pulse")
     expect(autoHtml).toContain("nextgen-auto-row-ambient")
-    expect(autoHtml).toContain("nextgen-auto-row-schedules")
-    expect(autoHtml).toContain("nextgen-auto-row-channels")
+    expect(autoHtml).toContain("nextgen-auto-row-sentinel")
+    expect(autoHtml).toContain("nextgen-auto-row-dream")
 
     const optInHtml = renderToStaticMarkup(
       <NextGenTasksStage
@@ -594,5 +611,120 @@ describe("Next-Gen Workbench Preview", () => {
     expect(optInHtml).toContain("nextgen-ledger-optin")
     expect(optInHtml).toContain("nextgen-enable-local-ledger-btn")
     expect(optInHtml).toContain("nextgen-connect-remote-ledger-btn")
+  })
+
+  test("v3 separates Extensions, Settings infra panels, Escalation custom reply, and Dual-Layer Right Workspace", async () => {
+    // Pure Extensions view (3 tabs only)
+    const extHtml = renderToStaticMarkup(
+      <NextGenExtensionsView
+        activeSubTab="plugins"
+        onChangeSubTab={() => {}}
+        pluginsElement={<div>PLUGINS_LIST</div>}
+        harnessCtx={null}
+        mcpServerCount={3}
+      />,
+    )
+    expect(extHtml).toContain("nextgen-extensions-stage")
+    expect(extHtml).toContain("nextgen-ext-tab-plugins")
+    expect(extHtml).toContain("nextgen-ext-tab-agents")
+    expect(extHtml).toContain("nextgen-ext-tab-presets")
+    expect(extHtml).toContain("PLUGINS_LIST")
+
+    // Settings infrastructure groups & panels
+    const groups = buildNextGenSettingsExtraGroups((k) => k)
+    const allIds = groups.flatMap((g) => g.items.map((i) => i.id))
+    expect(allIds).toEqual([
+      SETTINGS_NG_RUNTIMES_ID,
+      SETTINGS_NG_CENTERS_ID,
+      SETTINGS_NG_LOCAL_HUB_ID,
+      SETTINGS_NG_TRUST_ID,
+    ])
+    const localHubSettingsHtml = renderToStaticMarkup(
+      renderNextGenSettingsInfraSection({
+        activeId: SETTINGS_NG_LOCAL_HUB_ID,
+        harnessCtx: null,
+        remoteCenters: [],
+        onOpenAddCenter: () => {},
+        onRemoveCenter: () => {},
+        onSelectSettingsSection: () => {},
+        hostAcceptEnabled: true,
+        onToggleHostAccept: () => {},
+        trustGrants: [],
+        onTogglePeerReadAuto: () => {},
+        onToast: () => {},
+        t: (k) => k,
+      }),
+    )
+    expect(localHubSettingsHtml).toContain("nextgen-settings-local-hub")
+
+    // Escalation free-text reply UI & live RPC payload
+    const escalationDecision = {
+      id: "live-esc-v3",
+      kind: "escalation",
+      projectId: "/repo",
+      projectName: "ai4j-sdk",
+      title: "是否切到 v2 接口？",
+      summary: "等待 CEO 回复",
+      createdAt: "now",
+      status: "pending",
+      liveRef: { kind: "escalation", id: "esc_v3" },
+    }
+    const cardHtml = renderToStaticMarkup(
+      <NextGenDecisionCard
+        decision={escalationDecision}
+        onOpenEvidence={() => {}}
+        onOpenCodeDiff={() => {}}
+        onApprove={() => {}}
+        onReject={() => {}}
+        onFlywheelRework={() => {}}
+      />,
+    )
+    expect(cardHtml).toContain("escalation-reply-input-live-esc-v3")
+    expect(cardHtml).toContain("escalation-reply-send-live-esc-v3")
+
+    const sent = []
+    await dispatchLiveDecisionAction(
+      escalationDecision,
+      "approve",
+      {
+        answerEscalation: async (payload) => sent.push(payload),
+        resolveHarnessDecision: async () => {},
+        completeHarnessTask: async () => {},
+      },
+      { replyText: "同意切换到 v2，同时保留 14 天灰度" },
+    )
+    expect(sent).toEqual([
+      { escalationId: "esc_v3", answer: "同意切换到 v2，同时保留 14 天灰度" },
+    ])
+
+    // Dual-Layer Right Workspace header (Changes / Files / Preview + Evidence, NO local_hub)
+    const drawerHtml = renderToStaticMarkup(
+      <NextGenRightDrawer
+        open
+        width={460}
+        dragging={false}
+        activeTab="evidence"
+        activePluginKey={null}
+        isLiveProject={false}
+        evidenceArtifacts={[]}
+        activeEvidenceId={null}
+        diffFiles={[]}
+        selectedTask={null}
+        activeBot={null}
+        activeGroup={null}
+        onSelectTab={() => {}}
+        onSelectFileTab={() => {}}
+        onSelectPluginTab={() => {}}
+        onSelectEvidence={() => {}}
+        onOpenFullscreenEvidence={() => {}}
+        onToggleBotField={() => {}}
+        onClose={() => {}}
+      />,
+    )
+    expect(drawerHtml).toContain("drawer-tab-evidence")
+    expect(drawerHtml).toContain("drawer-tab-changes")
+    expect(drawerHtml).toContain("drawer-tab-files")
+    expect(drawerHtml).toContain("drawer-tab-preview")
+    expect(drawerHtml).not.toContain("nextgen-local-hub-drawer")
   })
 })

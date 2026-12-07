@@ -40,7 +40,10 @@ interface NextGenConversationStageProps {
   onSendMessage: (text: string) => void
   onOpenEvidence: (artifact: PreviewEvidenceArtifact, all: PreviewEvidenceArtifact[]) => void
   onOpenCodeDiff: (files: PreviewDiffFile[]) => void
-  onApproveDecision: (decision: DecisionEnvelope, opts?: { autoAllowPeerReadOnly?: boolean }) => void
+  onApproveDecision: (
+    decision: DecisionEnvelope,
+    opts?: { autoAllowPeerReadOnly?: boolean; replyText?: string },
+  ) => void
   onRejectDecision: (decision: DecisionEnvelope) => void
   onFlywheelRework: (decision: DecisionEnvelope) => void
   onUndoL0Edit: (turnId: string) => void

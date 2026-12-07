@@ -7,6 +7,7 @@ import {
   FileCheck2,
   FolderLock,
   RotateCcw,
+  Send,
   ShieldCheck,
   TestTube2,
   XCircle,
@@ -15,6 +16,7 @@ import { useState } from "react"
 import { useTranslation } from "react-i18next"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
 import { cn } from "@/lib/utils"
 import type {
   DecisionEnvelope,
@@ -28,7 +30,10 @@ interface NextGenDecisionCardProps {
   surface?: "inline" | "feed"
   onOpenEvidence: (artifact: PreviewEvidenceArtifact, allArtifacts: PreviewEvidenceArtifact[]) => void
   onOpenCodeDiff: (files: PreviewDiffFile[]) => void
-  onApprove: (decision: DecisionEnvelope, opts?: { autoAllowPeerReadOnly?: boolean }) => void
+  onApprove: (
+    decision: DecisionEnvelope,
+    opts?: { autoAllowPeerReadOnly?: boolean; replyText?: string },
+  ) => void
   onReject: (decision: DecisionEnvelope) => void
   onFlywheelRework: (decision: DecisionEnvelope) => void
 }
@@ -46,6 +51,7 @@ export function NextGenDecisionCard({
   const { t } = useTranslation()
   const [diffExpanded, setDiffExpanded] = useState(false)
   const [trustExpanded, setTrustExpanded] = useState(false)
+  const [replyDraft, setReplyDraft] = useState("")
 
   const artifacts = decision.evidenceArtifacts ?? []
   const explainerArtifact = artifacts.find((a) => a.kind === "explainer_html")
@@ -77,6 +83,9 @@ export function NextGenDecisionCard({
     }
     if (decision.kind === "premise_challenge") {
       return <Badge variant="amber">{t("nextGenPreview.evidenceCard.challengeBadge")}</Badge>
+    }
+    if (decision.kind === "escalation") {
+      return <Badge variant="amber">{t("nextGenPreview.inboxV3.escalationBadge")}</Badge>
     }
     return <Badge variant="blue">{t("nextGenPreview.evidenceCard.acceptanceBadge")}</Badge>
   }
@@ -276,6 +285,42 @@ export function NextGenDecisionCard({
                   <span>{t("nextGenPreview.evidenceCard.challengeContinue")}</span>
                 </Button>
               </>
+            ) : decision.kind === "escalation" ? (
+              <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+                <Input
+                  data-testid={`escalation-reply-input-${decision.id}`}
+                  value={replyDraft}
+                  onChange={(e) => setReplyDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && replyDraft.trim()) {
+                      onApprove(decision, { replyText: replyDraft.trim() })
+                      setReplyDraft("")
+                    }
+                  }}
+                  placeholder={t("nextGenPreview.inboxV3.escalationPlaceholder")}
+                  className="h-8 min-w-[220px] flex-1 text-[12px]"
+                />
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => onReject(decision)}
+                >
+                  <XCircle className="h-3.5 w-3.5" />
+                  <span>{t("nextGenPreview.evidenceCard.peerDeny")}</span>
+                </Button>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  data-testid={`escalation-reply-send-${decision.id}`}
+                  onClick={() => {
+                    onApprove(decision, { replyText: replyDraft.trim() || undefined })
+                    setReplyDraft("")
+                  }}
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  <span>{t("nextGenPreview.inboxV3.escalationSend")}</span>
+                </Button>
+              </div>
             ) : (
               <>
                 <Button

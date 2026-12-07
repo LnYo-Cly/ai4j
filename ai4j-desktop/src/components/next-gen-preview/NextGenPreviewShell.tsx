@@ -1,36 +1,48 @@
-import {
-  Command,
-  PanelLeftOpen,
-  PanelRightClose,
-  PanelRightOpen,
-} from "lucide-react"
+import { Command, PanelLeftOpen, PanelRightClose, PanelRightOpen } from "lucide-react"
 import type React from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
-import type { HarnessSubViewContext } from "@/components/control-plane/harnessShared"
+import type { HarnessNavId, HarnessSubViewContext } from "@/components/control-plane/harnessShared"
+import { SETTINGS_MODELS_ID, type SettingsExtraNavGroup } from "@/components/settings/SettingsSidebar"
 import { ResizeHandle, useResizablePane } from "@/components/ui/resize-handle"
 import { SegmentedControl } from "@/components/ui/segmented-control"
 import { handleTitlebarMouseDown, hasOverlayWindowControls } from "@/components/WindowControls"
 import { cn } from "@/lib/utils"
 import type { MeshHttpTransport } from "@/services/meshClient"
 import type { ChatTurn, HarnessOverview, SessionListItem, SessionSnapshot } from "@/types"
-import type { NextGenGroupTab } from "@/types/nextGenPreview"
-import { NextGenCapabilitiesView } from "./NextGenCapabilitiesView"
+import type { NextGenExtensionsSubTab, NextGenGroupTab, NextGenRightDockBridge } from "@/types/nextGenPreview"
+import { NextGenAutomationView } from "./NextGenAutomationView"
 import { AddRemoteCenterWizard, BindProjectLedgerWizard } from "./NextGenCenterWizards"
 import { NextGenConversationStage } from "./NextGenConversationStage"
-import {
-  NextGenBotStage,
-  NextGenGroupStage,
-  NextGenInboxStage,
-} from "./NextGenInboxAndCollabStage"
+import { NextGenExtensionsView } from "./NextGenExtensionsView"
+import { NextGenBotStage, NextGenGroupStage, NextGenInboxStage } from "./NextGenInboxAndCollabStage"
 import { NextGenLeftRail } from "./NextGenLeftRail"
-import {
-  CreateGroupModal,
-  CreateTaskModal,
-  EvidenceFullscreenModal,
-} from "./NextGenModals"
+import { CreateGroupModal, CreateTaskModal, EvidenceFullscreenModal } from "./NextGenModals"
 import { NextGenRightDrawer } from "./NextGenRightDrawer"
+import {
+  buildNextGenSettingsExtraGroups,
+  renderNextGenSettingsInfraSection,
+  SETTINGS_NG_CENTERS_ID,
+  SETTINGS_NG_RUNTIMES_ID,
+} from "./NextGenSettingsInfraPanels"
 import { NextGenTasksStage } from "./NextGenTasksAndLedgerStage"
 import { useNextGenPreviewState } from "./useNextGenPreviewState"
+
+export interface NextGenShellNavActions {
+  onNavigateHarness: (nav: HarnessNavId) => void
+  onOpenModels: () => void
+  onOpenFileInDrawer: (
+    path: string,
+    opts?: { startLine?: number; endLine?: number; preferDiff?: boolean },
+  ) => void
+}
+
+export interface NextGenSettingsRenderArgs {
+  extraNavGroups: SettingsExtraNavGroup[]
+  renderExtraSection: (activeId: string) => React.ReactNode
+  requestedSection: string | null
+  requestToken: number
+}
 
 export interface NextGenPreviewShellProps {
   isMac: boolean
@@ -43,12 +55,15 @@ export interface NextGenPreviewShellProps {
   harnessOverview: HarnessOverview | null
   harnessCtx: HarnessSubViewContext | null
   daemonClient?: MeshHttpTransport
+  rightDock?: NextGenRightDockBridge | null
   mcpServerCount: number
   knowledgeElement: React.ReactNode
   memoryElement: React.ReactNode
   pluginsElement: React.ReactNode
-  settingsElement: React.ReactNode
+  settingsElement?: React.ReactNode
+  renderSettingsElement?: (args: NextGenSettingsRenderArgs) => React.ReactNode
   liveChatCanvas?: React.ReactNode
+  onRegisterNavActions?: (actions: NextGenShellNavActions | null) => void
   onOpenCommandPalette: () => void
   onRefreshHarness?: () => Promise<void> | void
   onSwitchWorkspace: (workspacePath: string) => Promise<void> | void
@@ -63,14 +78,112 @@ export function NextGenPreviewShell(props: NextGenPreviewShellProps) {
   const { t } = useTranslation()
   const state = useNextGenPreviewState(props)
   const leftPane = useResizablePane("ai4j:nextgen:left-rail", 252, 210, 340)
-  const rightPane = useResizablePane("ai4j:nextgen:right-drawer", 440, 320, 680)
+  const rightPane = useResizablePane("ai4j:nextgen:right-drawer", 460, 340, 720)
   const needsWindowControlsInset = hasOverlayWindowControls()
+
+  const [extensionsTab, setExtensionsTab] = useState<NextGenExtensionsSubTab>("plugins")
+  const [requestedSettingsSection, setRequestedSettingsSection] = useState<string | null>(null)
+  const [settingsRequestToken, setSettingsRequestToken] = useState(0)
+  const [requestedLiveTasksTab, setRequestedLiveTasksTab] = useState<
+    "work" | "live" | "ledger" | null
+  >(null)
+  const [requestedTasksTabToken, setRequestedTasksTabToken] = useState(0)
+  const [activePluginTabKey, setActivePluginTabKey] = useState<string | null>(null)
+
+  const openSettingsSection = useCallback(
+    (sectionId: string) => {
+      setRequestedSettingsSection(sectionId)
+      setSettingsRequestToken((n) => n + 1)
+      state.setPrimaryNav("settings")
+    },
+    [state.setPrimaryNav],
+  )
+
+  // Auto-sync live App.tsx rightDock actions (clicking file links, [1] citations, Side Q&A, deliverables in chat)
+  const liveDockOpen = props.rightDock?.open ?? false
+  const liveDockTab = props.rightDock?.tab
+  useEffect(() => {
+    if (!liveDockOpen || !liveDockTab) return
+    if (liveDockTab.startsWith("file:")) state.setDrawerTab("file_tab")
+    else if (liveDockTab === "knowledge") state.setDrawerTab("citations")
+    else if (liveDockTab === "side-question") state.setDrawerTab("side_question")
+    else if (liveDockTab === "files") state.setDrawerTab("files")
+    else if (liveDockTab === "preview") state.setDrawerTab("preview")
+    else if (liveDockTab === "deliverables") state.setDrawerTab("deliverables")
+    else if (liveDockTab === "jobs") state.setDrawerTab("jobs")
+    else if (liveDockTab === "overview") state.setDrawerTab("changes")
+    else if (props.rightDock?.pluginTabs.some((pt) => pt.key === liveDockTab)) {
+      setActivePluginTabKey(liveDockTab)
+      state.setDrawerTab("plugin")
+    }
+    state.setDrawerOpen(true)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [liveDockOpen, liveDockTab])
+
+  // Register live Harness navigation callbacks for NextGenPreviewHost's harnessCtx
+  useEffect(() => {
+    if (!props.onRegisterNavActions) return
+    props.onRegisterNavActions({
+      onNavigateHarness: (nav) => {
+        if (nav === "approvals") state.setPrimaryNav("inbox")
+        else if (nav === "system") state.setPrimaryNav("automation")
+        else if (nav === "agentSquad") {
+          setExtensionsTab("agents")
+          state.setPrimaryNav("extensions")
+        } else if (nav === "presets") {
+          setExtensionsTab("presets")
+          state.setPrimaryNav("extensions")
+        } else if (nav === "providers") openSettingsSection(SETTINGS_NG_RUNTIMES_ID)
+        else if (nav === "center") openSettingsSection(SETTINGS_NG_CENTERS_ID)
+        else {
+          state.setPrimaryNav("project")
+          state.setProjectTab("tasks")
+          setRequestedLiveTasksTab(nav === "live" || nav === "ledger" ? nav : "work")
+          setRequestedTasksTabToken((n) => n + 1)
+        }
+      },
+      onOpenModels: () => openSettingsSection(SETTINGS_MODELS_ID),
+      onOpenFileInDrawer: (path, opts) => {
+        props.rightDock?.onOpenFile(path, opts)
+        state.setDrawerTab("file_tab")
+        state.setDrawerOpen(true)
+      },
+    })
+    return () => props.onRegisterNavActions?.(null)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.onRegisterNavActions, props.rightDock, openSettingsSection])
+
+  const settingsExtraNavGroups = useMemo(() => buildNextGenSettingsExtraGroups(t), [t])
+
+  const renderSettingsInfra = (activeId: string) =>
+    renderNextGenSettingsInfraSection({
+      activeId,
+      harnessCtx: props.harnessCtx,
+      daemonClient: props.daemonClient,
+      remoteCenters: state.centers.remoteCenters,
+      onOpenAddCenter: (opts) => state.centers.openAddCenterWizard(opts),
+      onRemoveCenter: state.centers.handleRemoveRemoteCenter,
+      onSelectSettingsSection: openSettingsSection,
+      hostAcceptEnabled: state.hostAcceptEnabled,
+      onToggleHostAccept: (next) => {
+        state.setHostAcceptEnabled(next)
+        props.onToast(next ? "本机协作接单已开启" : "本机协作接单已暂停")
+      },
+      trustGrants: state.trustGrants,
+      onTogglePeerReadAuto: (grantId, next) =>
+        state.setTrustGrants((prev) =>
+          prev.map((g) => (g.id === grantId ? { ...g, readOnlyAutoAllow: next } : g)),
+        ),
+      onToast: props.onToast,
+      t,
+    })
 
   const headerTitle = (() => {
     if (state.primaryNav === "inbox") return t("nextGenPreview.nav.inbox")
+    if (state.primaryNav === "automation") return t("nextGenPreview.nav.automation")
     if (state.primaryNav === "knowledge") return t("nextGenPreview.nav.knowledge")
     if (state.primaryNav === "memory") return t("nextGenPreview.nav.memory")
-    if (state.primaryNav === "capabilities") return t("nextGenPreview.nav.capabilities")
+    if (state.primaryNav === "extensions") return t("nextGenPreview.nav.extensions")
     if (state.primaryNav === "settings") return t("nextGenPreview.nav.settings")
     if (state.primaryNav === "bot") {
       return state.creatingBot
@@ -234,7 +347,10 @@ export function NextGenPreviewShell(props: NextGenPreviewShellProps) {
             <button
               type="button"
               data-testid="nextgen-drawer-toggle"
-              onClick={() => state.setDrawerOpen((v) => !v)}
+              onClick={() => {
+                if (state.drawerOpen) state.handleCloseDrawer()
+                else state.setDrawerOpen(true)
+              }}
               title={t("nextGenPreview.header.toggleDrawer")}
               className="rounded-lg p-1.5 text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
             >
@@ -262,34 +378,27 @@ export function NextGenPreviewShell(props: NextGenPreviewShellProps) {
             />
           )}
 
+          {state.primaryNav === "automation" && <NextGenAutomationView ctx={props.harnessCtx} />}
           {state.primaryNav === "knowledge" && props.knowledgeElement}
           {state.primaryNav === "memory" && props.memoryElement}
-          {state.primaryNav === "settings" && props.settingsElement}
-
-          {state.primaryNav === "capabilities" && (
-            <NextGenCapabilitiesView
+          {state.primaryNav === "extensions" && (
+            <NextGenExtensionsView
+              activeSubTab={extensionsTab}
+              onChangeSubTab={setExtensionsTab}
               pluginsElement={props.pluginsElement}
               harnessCtx={props.harnessCtx}
-              daemonClient={props.daemonClient}
-              remoteCenters={state.centers.remoteCenters}
-              onOpenAddCenter={() => state.centers.openAddCenterWizard()}
-              onRemoveCenter={state.centers.handleRemoveRemoteCenter}
-              onOpenLocalHubDrawer={state.openLocalHubInDrawer}
-              hostAcceptEnabled={state.hostAcceptEnabled}
-              onToggleHostAccept={(next) => {
-                state.setHostAcceptEnabled(next)
-                props.onToast(next ? "本机协作接单已开启" : "本机协作接单已暂停")
-              }}
-              trustGrants={state.trustGrants}
-              onTogglePeerReadAuto={(grantId, next) =>
-                state.setTrustGrants((prev) =>
-                  prev.map((g) => (g.id === grantId ? { ...g, readOnlyAutoAllow: next } : g)),
-                )
-              }
               mcpServerCount={props.mcpServerCount}
-              onToast={props.onToast}
             />
           )}
+          {state.primaryNav === "settings" &&
+            (props.renderSettingsElement
+              ? props.renderSettingsElement({
+                  extraNavGroups: settingsExtraNavGroups,
+                  renderExtraSection: renderSettingsInfra,
+                  requestedSection: requestedSettingsSection,
+                  requestToken: settingsRequestToken,
+                })
+              : props.settingsElement)}
 
           {state.primaryNav === "project" && state.projectTab === "chat" && (
             <NextGenConversationStage
@@ -336,6 +445,8 @@ export function NextGenPreviewShell(props: NextGenPreviewShellProps) {
                   state.activeProject &&
                   state.centers.handleConnectRemoteFromOptIn(state.activeProject.id)
                 }
+                requestedLiveSubTab={requestedLiveTasksTab}
+                requestedSubTabToken={requestedTasksTabToken}
                 onToast={props.onToast}
               />
             )}
@@ -381,8 +492,8 @@ export function NextGenPreviewShell(props: NextGenPreviewShellProps) {
         <ResizeHandle
           edge="grow-left"
           currentSize={rightPane.size}
-          minSize={320}
-          maxSize={680}
+          minSize={340}
+          maxSize={720}
           onResize={rightPane.setSize}
           onReset={rightPane.resetSize}
           onDraggingChange={rightPane.setDragging}
@@ -393,7 +504,9 @@ export function NextGenPreviewShell(props: NextGenPreviewShellProps) {
         width={rightPane.size}
         dragging={rightPane.dragging}
         activeTab={state.drawerTab}
-        daemonClient={props.daemonClient}
+        activePluginKey={activePluginTabKey}
+        isLiveProject={Boolean(state.activeProject?.live)}
+        rightDock={props.rightDock}
         evidenceArtifacts={state.drawerArtifacts}
         activeEvidenceId={state.activeEvidenceId}
         diffFiles={state.drawerDiffFiles}
@@ -405,14 +518,24 @@ export function NextGenPreviewShell(props: NextGenPreviewShellProps) {
           state.primaryNav === "group" || state.drawerTab === "group" ? state.activeGroup : null
         }
         onSelectTab={state.setDrawerTab}
+        onSelectFileTab={(filePath) => {
+          props.rightDock?.setTab(`file:${filePath.replace(/\\/g, "/")}`)
+          state.setDrawerTab("file_tab")
+        }}
+        onSelectPluginTab={(pluginKey) => {
+          setActivePluginTabKey(pluginKey)
+          state.setDrawerTab("plugin")
+        }}
         onSelectEvidence={state.setActiveEvidenceId}
         onOpenFullscreenEvidence={state.setFullscreenArtifact}
         onToggleBotField={(botId, field, next) =>
           state.setBots((prev) => prev.map((b) => (b.id === botId ? { ...b, [field]: next } : b)))
         }
-        onConnectLocalHub={(hubUrl) => state.centers.openAddCenterWizard({ initialUrl: hubUrl })}
-        onToast={props.onToast}
-        onClose={() => state.setDrawerOpen(false)}
+        onOpenKnowledgeInNextGen={(dsId, docId, focus) => {
+          props.rightDock?.onOpenInKnowledge(dsId, docId, focus)
+          state.setPrimaryNav("knowledge")
+        }}
+        onClose={state.handleCloseDrawer}
       />
 
       <BindProjectLedgerWizard
@@ -421,15 +544,13 @@ export function NextGenPreviewShell(props: NextGenPreviewShellProps) {
         currentCenterId={
           state.editingSyncProject
             ? (state.centers.projectBindings[state.editingSyncProject.id]?.centerId ??
-              state.editingSyncProject.sync.boundCenterId ??
-              null)
+              state.editingSyncProject.sync.boundCenterId ?? null)
             : null
         }
         currentProjectKey={
           state.editingSyncProject
             ? (state.centers.projectBindings[state.editingSyncProject.id]?.projectKey ??
-              state.editingSyncProject.sync.projectKey ??
-              state.editingSyncProject.name)
+              state.editingSyncProject.sync.projectKey ?? state.editingSyncProject.name)
             : ""
         }
         remoteCenters={state.centers.remoteCenters}
@@ -443,28 +564,10 @@ export function NextGenPreviewShell(props: NextGenPreviewShellProps) {
           state.centers.openAddCenterWizard({ resumeProjectId })
         }}
       />
-      <AddRemoteCenterWizard
-        open={state.centers.addCenterOpen}
-        initialUrl={state.centers.addCenterInitialUrl}
-        onClose={state.centers.closeAddCenterWizard}
-        onConnected={state.centers.handleCenterConnected}
-        onToast={props.onToast}
-      />
-      <CreateGroupModal
-        open={state.createGroupOpen}
-        projects={state.projectsWithUnread}
-        onClose={() => state.setCreateGroupOpen(false)}
-        onCreate={state.handleCreateGroup}
-      />
-      <CreateTaskModal
-        open={state.createTaskOpen}
-        onClose={() => state.setCreateTaskOpen(false)}
-        onCreate={state.handleCreateTask}
-      />
-      <EvidenceFullscreenModal
-        artifact={state.fullscreenArtifact}
-        onClose={() => state.setFullscreenArtifact(null)}
-      />
+      <AddRemoteCenterWizard open={state.centers.addCenterOpen} initialUrl={state.centers.addCenterInitialUrl} onClose={state.centers.closeAddCenterWizard} onConnected={state.centers.handleCenterConnected} onToast={props.onToast} />
+      <CreateGroupModal open={state.createGroupOpen} projects={state.projectsWithUnread} onClose={() => state.setCreateGroupOpen(false)} onCreate={state.handleCreateGroup} />
+      <CreateTaskModal open={state.createTaskOpen} onClose={() => state.setCreateTaskOpen(false)} onCreate={state.handleCreateTask} />
+      <EvidenceFullscreenModal artifact={state.fullscreenArtifact} onClose={() => state.setFullscreenArtifact(null)} />
     </div>
   )
 }

@@ -12,7 +12,7 @@ import {
   Sparkles,
   TestTube2,
 } from "lucide-react"
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { CenterProfile } from "@/api/centerTypes"
 import { CenterOpsPanel } from "@/components/control-plane/CenterOpsPanel"
@@ -50,6 +50,8 @@ interface NextGenTasksStageProps {
   onOpenCreateTask: () => void
   onEnableLocalLedger?: () => void
   onConnectRemoteLedger?: () => void
+  requestedLiveSubTab?: "work" | "live" | "ledger" | null
+  requestedSubTabToken?: number
   onToast?: (message: string) => void
 }
 
@@ -70,6 +72,8 @@ export function NextGenTasksStage({
   onOpenCreateTask,
   onEnableLocalLedger,
   onConnectRemoteLedger,
+  requestedLiveSubTab = null,
+  requestedSubTabToken = 0,
   onToast,
 }: NextGenTasksStageProps) {
   const { t } = useTranslation()
@@ -77,6 +81,13 @@ export function NextGenTasksStage({
   const [viewMode, setViewMode] = useState<"list" | "board" | "ledger">("list")
   const [liveSubTab, setLiveSubTab] = useState<"work" | "live" | "ledger">("work")
   const [query, setQuery] = useState("")
+
+  useEffect(() => {
+    if (!requestedLiveSubTab) return
+    setLiveSubTab(requestedLiveSubTab)
+    if (requestedLiveSubTab === "ledger") setViewMode("ledger")
+    else setViewMode("list")
+  }, [requestedLiveSubTab, requestedSubTabToken])
 
   const filtered = useMemo(() => {
     const list = filterDelegations(delegations, { projectId, ownership, query })

@@ -32,6 +32,20 @@ export const SETTINGS_REMOTE_ID = "__remote_access__"
 export const SETTINGS_DOCTOR_ID = "__doctor__"
 export const SETTINGS_ABOUT_ID = "__about__"
 
+export interface SettingsNavItem {
+  id: string
+  label: string
+  icon: React.ReactNode
+  dotColor?: string
+}
+
+export interface SettingsExtraNavGroup {
+  key: string
+  title: string
+  appendTo?: "general" | "modelsAi" | "dataSystem"
+  items: SettingsNavItem[]
+}
+
 interface SettingsSidebarProps {
   width: number
   sections: SettingsSectionDescriptor[]
@@ -40,6 +54,7 @@ interface SettingsSidebarProps {
   activeLocale: AppLocale
   remoteStatus: RemoteAccessStatus | null
   hasAppearanceInSections: boolean
+  extraGroups?: SettingsExtraNavGroup[]
   onSelectSection: (id: string) => void
   onSearchChange: (q: string) => void
   onBackToWorkbench?: () => void
@@ -84,6 +99,7 @@ export function SettingsSidebar({
   activeLocale,
   remoteStatus,
   hasAppearanceInSections,
+  extraGroups,
   onSelectSection,
   onSearchChange,
   onBackToWorkbench,
@@ -152,9 +168,18 @@ export function SettingsSidebar({
     },
   )
 
+  const standaloneExtraGroups: Array<{ key: string; title: string; items: NavRowItem[] }> = []
+  for (const eg of extraGroups ?? []) {
+    if (eg.appendTo === "general") generalItems.push(...eg.items)
+    else if (eg.appendTo === "modelsAi") modelsAiItems.push(...eg.items)
+    else if (eg.appendTo === "dataSystem") dataSystemItems.push(...eg.items)
+    else standaloneExtraGroups.push({ key: eg.key, title: eg.title, items: eg.items })
+  }
+
   const groups = [
     { key: "general", title: t("settingsNav.groupGeneral"), items: generalItems },
     { key: "modelsAi", title: t("settingsNav.groupModelsAi"), items: modelsAiItems },
+    ...standaloneExtraGroups,
     { key: "dataSystem", title: t("settingsNav.groupDataSystem"), items: dataSystemItems },
   ].filter((g) => g.items.length > 0)
 

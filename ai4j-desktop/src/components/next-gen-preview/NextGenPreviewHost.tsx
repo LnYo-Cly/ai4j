@@ -1,5 +1,5 @@
 import type React from "react"
-import { useMemo, useState } from "react"
+import { useCallback, useMemo, useRef, useState } from "react"
 import type { DesktopDaemonClient } from "@/api/client"
 import type { HarnessSubViewContext } from "@/components/control-plane/harnessShared"
 import { KnowledgeView } from "@/components/knowledge/KnowledgeView"
@@ -30,8 +30,13 @@ import type {
   SettingsSnapshot,
   WebConfigSnapshot,
 } from "@/types"
+import type { NextGenRightDockBridge } from "@/types/nextGenPreview"
 import { NextGenInfraModals, type RuntimePrefill } from "./NextGenInfraModals"
-import { NextGenPreviewShell } from "./NextGenPreviewShell"
+import {
+  NextGenPreviewShell,
+  type NextGenSettingsRenderArgs,
+  type NextGenShellNavActions,
+} from "./NextGenPreviewShell"
 
 export interface NextGenPreviewHostBridge {
   client: DesktopDaemonClient
@@ -97,16 +102,22 @@ export interface NextGenPreviewHostBridge {
   onZoomImage: (img: { src: string; name: string; path?: string; downloadUrl?: string }) => void
   onOpenCreateWorkspace: () => void
   chatCanvasElement?: React.ReactNode
+  rightDock?: NextGenRightDockBridge
 }
 
 export function NextGenPreviewHost({ bridge }: { bridge: NextGenPreviewHostBridge }) {
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const [infraModal, setInfraModal] = useState<"runtime" | "node" | null>(null)
   const [runtimePrefill, setRuntimePrefill] = useState<RuntimePrefill | null>(null)
+  const navActionsRef = useRef<NextGenShellNavActions | null>(null)
   const ragModelsSettings = useMemo(
     () => extractRagModelsSettings(bridge.settings?.values),
     [bridge.settings?.values],
   )
+
+  const handleRegisterNavActions = useCallback((actions: NextGenShellNavActions | null) => {
+    navActionsRef.current = actions
+  }, [])
 
   const runAction = async (key: string, fn: () => Promise<void>, successMsg?: string) => {
     setBusyAction(key)
@@ -131,10 +142,12 @@ export function NextGenPreviewHost({ bridge }: { bridge: NextGenPreviewHostBridg
       activeModel: bridge.model,
       busyAction,
       runAction,
-      onNavigate: () => {},
+      onNavigate: (nav) => navActionsRef.current?.onNavigateHarness(nav),
       onSwitchToHarnessChat: (prompt) => {
         if (prompt) void bridge.onSend(prompt)
       },
+      onOpenModels: () => navActionsRef.current?.onOpenModels(),
+      onOpenFile: (path, opts) => navActionsRef.current?.onOpenFileInDrawer(path, opts),
       onSwitchNode: bridge.onSwitchNode,
       onOpenRuntimeModal: (prefill) => {
         setRuntimePrefill(prefill ?? null)
@@ -217,7 +230,7 @@ export function NextGenPreviewHost({ bridge }: { bridge: NextGenPreviewHostBridg
     />
   )
 
-  const settingsElement = (
+  const renderSettingsElement = (args: NextGenSettingsRenderArgs) => (
     <SettingsView
       client={bridge.client}
       connected={bridge.connected}
@@ -228,7 +241,10 @@ export function NextGenPreviewHost({ bridge }: { bridge: NextGenPreviewHostBridg
       teamCollaborationEnabled={bridge.teamCollaborationEnabled}
       onToggleTeamCollaboration={bridge.onToggleTeamCollaboration}
       onUpdateSection={bridge.onUpdateSettingsSection}
-      initialSection={SETTINGS_APPEARANCE_ID}
+      initialSection={args.requestedSection ?? SETTINGS_APPEARANCE_ID}
+      sectionRequestToken={args.requestToken}
+      extraNavGroups={args.extraNavGroups}
+      renderExtraSection={args.renderExtraSection}
       modelsPanel={
         <ModelsView
           config={bridge.config}
@@ -287,12 +303,14 @@ export function NextGenPreviewHost({ bridge }: { bridge: NextGenPreviewHostBridg
         harnessOverview={bridge.harnessOverview}
         harnessCtx={harnessCtx}
         daemonClient={bridge.client}
+        rightDock={bridge.rightDock}
         mcpServerCount={bridge.mcpGateway?.servers?.length ?? 0}
         knowledgeElement={knowledgeElement}
         memoryElement={memoryElement}
         pluginsElement={pluginsElement}
-        settingsElement={settingsElement}
+        renderSettingsElement={renderSettingsElement}
         liveChatCanvas={bridge.chatCanvasElement}
+        onRegisterNavActions={handleRegisterNavActions}
         onOpenCommandPalette={bridge.onOpenCommandPalette}
         onRefreshHarness={bridge.onRefreshHarness}
         onSwitchWorkspace={bridge.onSwitchWorkspace}

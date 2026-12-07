@@ -13,6 +13,7 @@ import {
   Puzzle,
   Settings,
   Users,
+  Zap,
 } from "lucide-react"
 import { useState } from "react"
 import { useTranslation } from "react-i18next"
@@ -104,9 +105,10 @@ export function NextGenLeftRail({
     badge?: number
   }> = [
     { id: "inbox", label: t("nextGenPreview.nav.inbox"), icon: Inbox, badge: pendingDecisionCount },
+    { id: "automation", label: t("nextGenPreview.nav.automation"), icon: Zap },
     { id: "knowledge", label: t("nextGenPreview.nav.knowledge"), icon: BookOpen },
     { id: "memory", label: t("nextGenPreview.nav.memory"), icon: Brain },
-    { id: "capabilities", label: t("nextGenPreview.nav.capabilities"), icon: Puzzle },
+    { id: "extensions", label: t("nextGenPreview.nav.extensions"), icon: Puzzle },
   ]
 
   const handleCreateAction = () => {

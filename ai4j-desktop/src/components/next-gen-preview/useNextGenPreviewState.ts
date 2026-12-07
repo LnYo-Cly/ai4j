@@ -23,6 +23,7 @@ import type {
   NextGenPrimaryNav,
   NextGenProjectTab,
   NextGenRailTab,
+  NextGenRightDockBridge,
   NextGenRightTab,
   PreviewBotRecord,
   PreviewConversationTurn,
@@ -44,6 +45,7 @@ export interface UseNextGenPreviewStateInput {
   liveTurns: ChatTurn[]
   harnessOverview: HarnessOverview | null
   harnessCtx: HarnessSubViewContext | null
+  rightDock?: NextGenRightDockBridge | null
   onRefreshHarness?: () => Promise<void> | void
   onSwitchWorkspace: (workspacePath: string) => Promise<void> | void
   onResumeSession: (sessionId: string) => Promise<void> | void
@@ -147,7 +149,7 @@ export function useNextGenPreviewState(input: UseNextGenPreviewStateInput) {
   const [composerDraft, setComposerDraft] = useState("")
 
   const [drawerOpen, setDrawerOpen] = useState(false)
-  const [drawerTab, setDrawerTab] = useState<NextGenRightTab>("evidence")
+  const [drawerTab, setDrawerTab] = useState<NextGenRightTab>("changes")
   const [drawerArtifacts, setDrawerArtifacts] = useState<PreviewEvidenceArtifact[]>([])
   const [activeEvidenceId, setActiveEvidenceId] = useState<string | null>(null)
   const [drawerDiffFiles, setDrawerDiffFiles] = useState<PreviewDiffFile[]>([])
@@ -221,7 +223,7 @@ export function useNextGenPreviewState(input: UseNextGenPreviewStateInput) {
 
   const openCodeDiffInDrawer = (files: PreviewDiffFile[]) => {
     setDrawerDiffFiles(files)
-    setDrawerTab("code")
+    setDrawerTab("changes")
     setDrawerOpen(true)
   }
 
@@ -236,10 +238,14 @@ export function useNextGenPreviewState(input: UseNextGenPreviewStateInput) {
     setDrawerOpen(true)
   }
 
-  const runLiveDecision = (decision: DecisionEnvelope, action: "approve" | "reject") => {
+  const runLiveDecision = (
+    decision: DecisionEnvelope,
+    action: "approve" | "reject",
+    replyText?: string,
+  ) => {
     if (busyDecisionRef.current.has(decision.id)) return
     busyDecisionRef.current.add(decision.id)
-    void dispatchLiveDecisionAction(decision, action, input.harnessCtx?.client)
+    void dispatchLiveDecisionAction(decision, action, input.harnessCtx?.client, { replyText })
       .then(async () => {
         const nextStatus = action === "approve" ? "approved" : "rejected"
         setDecisionStatusOverrides((prev) => ({ ...prev, [decision.id]: nextStatus }))
@@ -269,10 +275,10 @@ export function useNextGenPreviewState(input: UseNextGenPreviewStateInput) {
 
   const handleApproveDecision = (
     decision: DecisionEnvelope,
-    opts?: { autoAllowPeerReadOnly?: boolean },
+    opts?: { autoAllowPeerReadOnly?: boolean; replyText?: string },
   ) => {
     if (decision.liveRef) {
-      runLiveDecision(decision, "approve")
+      runLiveDecision(decision, "approve", opts?.replyText)
       return
     }
     setDecisionStatusOverrides((prev) => ({ ...prev, [decision.id]: "approved" }))
@@ -391,9 +397,9 @@ export function useNextGenPreviewState(input: UseNextGenPreviewStateInput) {
     onToast: input.onToast,
   })
 
-  const openLocalHubInDrawer = () => {
-    setDrawerTab("local_hub")
-    setDrawerOpen(true)
+  const handleCloseDrawer = () => {
+    setDrawerOpen(false)
+    input.rightDock?.setOpen(false)
   }
 
   const handleReconnectSource = (sourceId: string) => {
@@ -518,6 +524,7 @@ export function useNextGenPreviewState(input: UseNextGenPreviewStateInput) {
     setComposerDraft,
     drawerOpen,
     setDrawerOpen,
+    handleCloseDrawer,
     drawerTab,
     setDrawerTab,
     drawerArtifacts,
@@ -543,7 +550,6 @@ export function useNextGenPreviewState(input: UseNextGenPreviewStateInput) {
     openEvidenceInDrawer,
     openCodeDiffInDrawer,
     openTaskInDrawer,
-    openLocalHubInDrawer,
     centers,
     handleApproveDecision,
     handleRejectDecision,

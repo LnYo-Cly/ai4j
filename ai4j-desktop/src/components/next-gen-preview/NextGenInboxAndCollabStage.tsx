@@ -50,7 +50,10 @@ export function NextGenInboxStage({
   onReconnectSource: (sourceId: string) => void
   onOpenEvidence: (artifact: PreviewEvidenceArtifact, all: PreviewEvidenceArtifact[]) => void
   onOpenCodeDiff: (files: PreviewDiffFile[]) => void
-  onApprove: (decision: DecisionEnvelope, opts?: { autoAllowPeerReadOnly?: boolean }) => void
+  onApprove: (
+    decision: DecisionEnvelope,
+    opts?: { autoAllowPeerReadOnly?: boolean; replyText?: string },
+  ) => void
   onReject: (decision: DecisionEnvelope) => void
   onFlywheelRework: (decision: DecisionEnvelope) => void
 }) {
@@ -123,39 +126,58 @@ export function NextGenInboxStage({
           </div>
         ))}
 
-        {/* Single-line Flat Filter Bar: [Project v] + [Type v] + Search (NEVER Hub-grouped tabs) */}
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="w-44">
-            <SelectMenu
-              value={projectFilter}
-              onValueChange={setProjectFilter}
-              options={[
-                { value: "all", label: t("nextGenPreview.inbox.allProjects") },
-                ...projects.map((p) => ({ value: p.id, label: p.name })),
-              ]}
-            />
-          </div>
-          <div className="w-40">
-            <SelectMenu
-              value={kindFilter}
-              onValueChange={(v) => setKindFilter(v as DecisionEnvelope["kind"] | "all")}
-              options={[
+        {/* Lightweight Type Filter Pills + Project Selector + Search (Linear-style Triage Bar) */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-1" role="tablist" aria-label="Decision types">
+            {(
+              [
                 { value: "all", label: t("nextGenPreview.inbox.allTypes") },
                 { value: "acceptance", label: t("nextGenPreview.inbox.typeAcceptance") },
                 { value: "peer_trust", label: t("nextGenPreview.inbox.typePeer") },
                 { value: "premise_challenge", label: t("nextGenPreview.inbox.typeChallenge") },
+                { value: "escalation", label: t("nextGenPreview.inboxV3.typeEscalation") },
                 { value: "decision_proposal", label: t("nextGenPreview.inbox.typeProposal") },
-              ]}
-            />
+              ] as Array<{ value: DecisionEnvelope["kind"] | "all"; label: string }>
+            ).map((pill) => {
+              const active = kindFilter === pill.value
+              return (
+                <button
+                  key={pill.value}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => setKindFilter(pill.value)}
+                  className={`rounded-lg px-2.5 py-1 text-[12px] transition-colors cursor-pointer ${
+                    active
+                      ? "bg-[var(--ai4j-alpha-soft)] font-medium text-[var(--ai4j-text-primary)]"
+                      : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]"
+                  }`}
+                >
+                  {pill.label}
+                </button>
+              )
+            })}
           </div>
-          <div className="relative min-w-[200px] flex-1">
-            <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ai4j-text-dim)]" />
-            <Input
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder={t("nextGenPreview.inbox.searchPlaceholder")}
-              className="h-8 pl-8 text-[12px]"
-            />
+          <div className="flex flex-1 flex-wrap items-center justify-end gap-2">
+            <div className="w-40">
+              <SelectMenu
+                value={projectFilter}
+                onValueChange={setProjectFilter}
+                options={[
+                  { value: "all", label: t("nextGenPreview.inbox.allProjects") },
+                  ...projects.map((p) => ({ value: p.id, label: p.name })),
+                ]}
+              />
+            </div>
+            <div className="relative min-w-[180px] max-w-[260px] flex-1">
+              <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ai4j-text-dim)]" />
+              <Input
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder={t("nextGenPreview.inbox.searchPlaceholder")}
+                className="h-8 pl-8 text-[12px]"
+              />
+            </div>
           </div>
         </div>
 
@@ -421,7 +443,10 @@ export function NextGenGroupStage({
   onSelectTask: (task: DelegationView) => void
   onOpenEvidence: (artifact: PreviewEvidenceArtifact, all: PreviewEvidenceArtifact[]) => void
   onOpenCodeDiff: (files: PreviewDiffFile[]) => void
-  onApproveDecision: (decision: DecisionEnvelope, opts?: { autoAllowPeerReadOnly?: boolean }) => void
+  onApproveDecision: (
+    decision: DecisionEnvelope,
+    opts?: { autoAllowPeerReadOnly?: boolean; replyText?: string },
+  ) => void
   onRejectDecision: (decision: DecisionEnvelope) => void
   onFlywheelRework: (decision: DecisionEnvelope) => void
 }) {
