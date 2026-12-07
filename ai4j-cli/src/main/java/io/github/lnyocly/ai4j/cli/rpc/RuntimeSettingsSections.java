@@ -91,10 +91,14 @@ final class RuntimeSettingsSections {
         sections.add(section("network", "网络与代理", "跟随系统代理并支持关代理自动切换重试，可按场景分别配置模型、插件下载与应用更新代理", "network", 48,
                 Collections.<Map<String, Object>>emptyList()));
 
-        sections.add(section("docParser", "文档解析与 MinerU", "解析 PDF / Office 文档时优先使用 MinerU 高精度排版与 OCR，自动缓存并回落内置解析器", "file-text", 50, Arrays.asList(
-                boolField("mineruEnabled", "启用 MinerU 解析引擎", "优先调用 MinerU HTTP 接口将 PDF/文档转为结构化 Markdown"),
-                textField("mineruEndpoint", "MinerU 接口地址", "例如 http://127.0.0.1:8000/parse 或云端 MinerU API URL", false),
-                textField("mineruApiKey", "MinerU API Key", "可选，传入 Authorization Bearer 鉴权", true)
+        sections.add(section("docParser", "文档解析与 MinerU", "解析 PDF / Office 文档时优先使用 MinerU 高精度排版与 OCR（支持云端 v4 精准解析、免 Key v1 轻量解析与自托管 /file_parse），按引擎隔离缓存并自动回落内置解析器", "file-text", 50, Arrays.asList(
+                boolField("mineruEnabled", "启用 MinerU 解析引擎", "优先调用 MinerU 将 PDF / Office 文档转为结构化 Markdown（含页码锚点与图片提取）"),
+                selectField("mineruMode", "MinerU 接入模式", "auto（自动识别：留空自定义地址走云端，填 /file_parse 走自托管）/ cloud（云端：有 Key 走 v4、无 Key 走 v1 免 Key）/ self-hosted（自托管 multipart）/ custom（自定义 JSON）",
+                        Arrays.asList("auto", "cloud", "self-hosted", "custom")),
+                textField("mineruBaseUrl", "云端 v4 精准解析地址（带 API Key）", "默认 https://mineru.net/api/v4（最大 200MB/200页，输出完整 Markdown + 坐标 + 图片）", false),
+                textField("mineruLiteBaseUrl", "云端 v1 轻量解析地址（免 API Key）", "默认 https://mineru.net/api/v1/agent（免 Key、IP 限频，≤10MB/≤20页，输出 Markdown）", false),
+                textField("mineruEndpoint", "自托管 / 自定义接口地址（可选）", "云端模式留空即可；自托管填 http://127.0.0.1:8000/file_parse，或填写自定义 JSON 接口", false),
+                textField("mineruApiKey", "MinerU API Key（可选）", "留空时自动读取环境变量 MINERU_API_KEY / MINERU_TOKEN；均未配置时云端自动走免 Key v1 轻量路径", true)
         )));
 
         sections.add(section("security", "安全与隐私脱敏", "自动对工具输出与轨迹中的 API Key、Token 及可选个人隐私信息脱敏", "lock", 60, Arrays.asList(

@@ -8,13 +8,14 @@ import i18n from "../src/i18n"
 import { fetchNetworkProxyStatus, normalizeNetworkProxyConfig } from "../src/api/networkProxyApi"
 import { ToolCallCard } from "../src/components/ai/AgentBlocks"
 import { ThoughtChainGroup } from "../src/components/ai/ThoughtChainGroup"
+import { SettingsView } from "../src/components/SettingsView"
 import { formatSystemProxyLabel, NetworkProxySettingsPanel } from "../src/components/settings/NetworkProxySettingsPanel"
 import { computeContextBreakdown, computeLiveModelDurationMs } from "../src/lib/contextBreakdown"
 import { mergeHydratedAndLiveTurns, shouldIgnoreSessionScopedSseEvent } from "../src/lib/sessionEventGuard"
 import { UserTurnRow } from "../src/components/workbench/ChatTurnAuxiliary"
 import { viewsKnowledgeEn } from "../src/i18n/locales/viewsKnowledgeEn"
 import { viewsKnowledgeZh } from "../src/i18n/locales/viewsKnowledgeZh"
-import { localizeSettingsSection } from "../src/i18n/settingsSchema"
+import { localizeSettingsOption, localizeSettingsSection } from "../src/i18n/settingsSchema"
 import {
   isRenderableAttachmentUrl,
   parseAttachmentMarkup,
@@ -364,5 +365,134 @@ describe("10+1 User Feedback Regressions", () => {
     expect(merged[1].streaming).toBe(true)
     expect(merged[1].text).toBe("Streaming live output...")
     expect(merged[1].thinking).toBe("Analyzing")
+  })
+
+  test("#15: Settings schema select options localize cleanly in zh-CN and en (SegmentedControl & SelectMenu) with raw fallback", async () => {
+    // 1. Dictionary coverage across all built-in select fields + ragModels EN section
+    expect(localizeSettingsSection("en", "ragModels", "知识库向量与重排模型").title).toBe(
+      "Knowledge Embedding & Reranker",
+    )
+    expect(localizeSettingsOption("zh-CN", "general", "theme", "light")).toBe("浅色")
+    expect(localizeSettingsOption("zh-CN", "general", "theme", "dark")).toBe("深色")
+    expect(localizeSettingsOption("zh-CN", "general", "theme", "system")).toBe("跟随系统")
+    expect(localizeSettingsOption("en", "general", "theme", "system")).toBe("System")
+
+    expect(localizeSettingsOption("zh-CN", "general", "chatProcessMode", "concise")).toBe("精简")
+    expect(localizeSettingsOption("zh-CN", "general", "chatProcessMode", "standard")).toBe("标准")
+    expect(localizeSettingsOption("zh-CN", "general", "chatProcessMode", "detailed")).toBe("详细")
+    expect(localizeSettingsOption("zh-CN", "general", "chatProcessMode", "expanded")).toBe("展开")
+    expect(localizeSettingsOption("en", "general", "chatProcessMode", "concise")).toBe("Concise")
+
+    expect(localizeSettingsOption("zh-CN", "agent", "defaultPreset", "standard")).toBe("日常开发")
+    expect(localizeSettingsOption("en", "agent", "defaultPreset", "creator")).toBe("Plugin Builder")
+    expect(localizeSettingsOption("zh-CN", "agent", "outputStyle", "explanatory")).toBe("原理解释")
+    expect(localizeSettingsOption("zh-CN", "harness", "profile", "strict")).toBe("严格模式")
+    expect(localizeSettingsOption("zh-CN", "shell", "profile", "auto")).toBe("自动选择")
+    expect(localizeSettingsOption("zh-CN", "webSearch", "searchMode", "native")).toBe("仅模型原生")
+    expect(localizeSettingsOption("zh-CN", "webSearch", "searchProvider", "custom")).toBe("自定义")
+    expect(localizeSettingsOption("zh-CN", "webSearch", "fetchProvider", "builtin")).toBe("内置抓取")
+    expect(localizeSettingsOption("zh-CN", "knowledge", "retrievalMode", "TOOL_AUTO")).toBe("工具自主检索")
+    expect(localizeSettingsOption("zh-CN", "knowledge", "retrievalMode", "PRE_RETRIEVE")).toBe("每轮预检索")
+    expect(localizeSettingsOption("zh-CN", "docParser", "mineruMode", "self-hosted")).toBe("自托管")
+
+    // Negative control: unknown/plugin options fall back cleanly to raw value
+    expect(localizeSettingsOption("zh-CN", "plugin.custom", "mode", "custom_enum")).toBe("custom_enum")
+
+    // 2. SettingsView SSR renders localized Chinese/English option labels (never raw light/concise in zh-CN)
+    const mockClient = { getRemoteStatus: async () => null }
+    const sampleSettings = {
+      revision: 1,
+      sections: [
+        {
+          id: "general",
+          namespace: "general",
+          title: "通用与界面",
+          description: "外观、过程折叠密度与工作区布局",
+          icon: "sliders",
+          order: 10,
+          source: "builtin",
+          fields: [
+            { key: "theme", label: "主题", description: "选择界面风格", type: "select", options: ["light", "dark", "system"] },
+            { key: "chatProcessMode", label: "过程折叠模式", description: "展示密度", type: "select", options: ["concise", "standard", "detailed", "expanded"] },
+          ],
+        },
+        {
+          id: "agent",
+          namespace: "agent",
+          title: "Agent 与上下文",
+          description: "默认预设",
+          icon: "bot",
+          order: 20,
+          source: "builtin",
+          fields: [
+            { key: "defaultPreset", label: "默认预设", description: "默认预设", type: "select", options: ["standard", "harness", "ptc", "minimal", "creator"] },
+          ],
+        },
+      ],
+      values: {
+        general: { theme: "light", chatProcessMode: "concise" },
+        agent: { defaultPreset: "standard" },
+      },
+    }
+
+    const prevLang = i18n.language
+    try {
+      await i18n.changeLanguage("zh-CN")
+      const zhHtml = renderToStaticMarkup(
+        <I18nextProvider i18n={i18n}>
+          <SettingsView
+            client={mockClient}
+            settings={sampleSettings}
+            onUpdateSection={async () => {}}
+            initialSection="general"
+          />
+        </I18nextProvider>,
+      )
+      expect(zhHtml).toContain("浅色")
+      expect(zhHtml).toContain("深色")
+      expect(zhHtml).toContain("跟随系统")
+      expect(zhHtml).toContain("精简")
+      expect(zhHtml).toContain("标准")
+      expect(zhHtml).toContain("详细")
+      expect(zhHtml).toContain("展开")
+      expect(zhHtml).not.toContain(">light<")
+      expect(zhHtml).not.toContain(">dark<")
+      expect(zhHtml).not.toContain(">system<")
+      expect(zhHtml).not.toContain(">concise<")
+      expect(zhHtml).not.toContain(">expanded<")
+
+      // SelectMenu (>4 options) also displays localized label in zh-CN
+      const zhAgentHtml = renderToStaticMarkup(
+        <I18nextProvider i18n={i18n}>
+          <SettingsView
+            client={mockClient}
+            settings={sampleSettings}
+            onUpdateSection={async () => {}}
+            initialSection="agent"
+          />
+        </I18nextProvider>,
+      )
+      expect(zhAgentHtml).toContain("日常开发")
+      expect(zhAgentHtml).not.toContain(">standard<")
+
+      await i18n.changeLanguage("en")
+      const enHtml = renderToStaticMarkup(
+        <I18nextProvider i18n={i18n}>
+          <SettingsView
+            client={mockClient}
+            settings={sampleSettings}
+            onUpdateSection={async () => {}}
+            initialSection="general"
+          />
+        </I18nextProvider>,
+      )
+      expect(enHtml).toContain(">Light<")
+      expect(enHtml).toContain(">Dark<")
+      expect(enHtml).toContain(">System<")
+      expect(enHtml).toContain(">Concise<")
+      expect(enHtml).toContain(">Expanded<")
+    } finally {
+      await i18n.changeLanguage(prevLang)
+    }
   })
 })

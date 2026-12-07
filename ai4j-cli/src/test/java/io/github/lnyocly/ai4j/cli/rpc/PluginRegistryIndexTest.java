@@ -220,6 +220,107 @@ public class PluginRegistryIndexTest {
         }
     }
 
+    @Test
+    public void testHttpPromptExecutesExtensionSlashCommandWithoutLlmProvider() throws Exception {
+        Path ws = tempFolder.newFolder("ws-ext-cmd").toPath();
+        String token = "ext-cmd-token";
+
+        // Install a Java extension plugin registering /da-ping into isolatedHome/.ai4j
+        String javaSrc = ""
+                + "import io.github.lnyocly.ai4j.extension.Ai4jExtension;\n"
+                + "import io.github.lnyocly.ai4j.extension.ExtensionCapability;\n"
+                + "import io.github.lnyocly.ai4j.extension.ExtensionContext;\n"
+                + "import io.github.lnyocly.ai4j.extension.ExtensionManifest;\n"
+                + "import io.github.lnyocly.ai4j.extension.command.ExtensionCommandHandler;\n"
+                + "import io.github.lnyocly.ai4j.extension.command.ExtensionCommandRequest;\n"
+                + "import io.github.lnyocly.ai4j.extension.command.ExtensionCommandSpec;\n"
+                + "import java.util.EnumSet;\n"
+                + "public final class PingSlashExtension implements Ai4jExtension {\n"
+                + "    @Override public ExtensionManifest manifest() {\n"
+                + "        return ExtensionManifest.builder()\n"
+                + "            .id(\"test.ping-slash\")\n"
+                + "            .name(\"Ping Slash\")\n"
+                + "            .version(\"1.0.0\")\n"
+                + "            .capabilities(EnumSet.of(ExtensionCapability.COMMAND))\n"
+                + "            .build();\n"
+                + "    }\n"
+                + "    @Override public void apply(ExtensionContext ctx) {\n"
+                + "        ctx.commands().register(\n"
+                + "            ExtensionCommandSpec.builder().name(\"da-ping\").description(\"Ping check\").usage(\"/da-ping <arg>\").build(),\n"
+                + "            new ExtensionCommandHandler() {\n"
+                + "                @Override public String handle(ExtensionCommandRequest req) {\n"
+                + "                    return \"PING_OK:\" + req.getArguments();\n"
+                + "                }\n"
+                + "            }\n"
+                + "        );\n"
+                + "    }\n"
+                + "}\n";
+        try (PluginManagerService setup = new PluginManagerService(isolatedHome.resolve(".ai4j"))) {
+            setup.initializeAndLoadEnabled();
+            setup.createAndLoadPlugin(
+                    "ping-slash", "Ping Slash", "Ping slash test", "test",
+                    "creator:ping-slash", "creator",
+                    javaSrc, "PingSlashExtension", null, null, null, null
+            );
+        }
+
+        // Start daemon with NO provider / model configured (0-token direct execution)
+        Ai4jHttpDaemonServer daemon = new Ai4jHttpDaemonServer(
+                "127.0.0.1",
+                0,
+                token,
+                ws,
+                Collections.<String, String>emptyMap(),
+                new Properties(),
+                null,
+                null,
+                null,
+                null,
+                null,
+                ApprovalMode.SAFE,
+                true,
+                false,
+                true,
+                null
+        );
+
+        try {
+            daemon.start();
+
+            // 1. /plugins lists /da-ping in active slash commands and do-anything in marketplace
+            HttpRes pluginsRes = http("GET", daemon.getUrl() + "/plugins", token, null);
+            assertEquals(200, pluginsRes.status);
+            assertTrue("Expected /da-ping in /plugins commands: " + pluginsRes.body,
+                    pluginsRes.body.contains("\"/da-ping\""));
+            assertTrue("Expected do-anything in /plugins marketplace: " + pluginsRes.body,
+                    pluginsRes.body.contains("\"do-anything\""));
+
+            // 2. POST /session/prompt executes /da-ping directly with 0 LLM tokens
+            ObjectNode promptBody = CliJson.newObject();
+            promptBody.put("input", "/da-ping doctor");
+            HttpRes promptRes = http("POST", daemon.getUrl() + "/session/prompt", token, CliJson.toJson(promptBody));
+            assertEquals("Unexpected /session/prompt response: " + promptRes.body, 202, promptRes.status);
+            ObjectNode promptObj = CliJson.parseObject(promptRes.body);
+            assertEquals(Boolean.TRUE, Boolean.valueOf(promptObj.get("accepted").asBoolean(false)));
+            assertEquals(Boolean.TRUE, Boolean.valueOf(promptObj.get("extensionCommand").asBoolean(false)));
+
+            // 3. Wait briefly for async promptExecutor to finish and verify trajectory recorded PING_OK:doctor
+            String trajBody = "";
+            long deadline = System.currentTimeMillis() + 5000L;
+            while (System.currentTimeMillis() < deadline) {
+                HttpRes trajRes = http("GET", daemon.getUrl() + "/session/trajectory", token, null);
+                trajBody = trajRes.body;
+                if (trajBody.contains("PING_OK:doctor")) {
+                    break;
+                }
+                Thread.sleep(50L);
+            }
+            assertTrue("Expected PING_OK:doctor in trajectory: " + trajBody, trajBody.contains("PING_OK:doctor"));
+        } finally {
+            daemon.close();
+        }
+    }
+
     private static HttpRes http(String method, String urlStr, String token, String jsonBody) throws Exception {
         HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
         conn.setRequestMethod(method);

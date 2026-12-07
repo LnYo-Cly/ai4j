@@ -556,11 +556,7 @@ public class TuiBridgeService implements Closeable {
                 settingsStore.getString("models", "modelsDevMirrorUrl", ModelsDevRegistry.DEFAULT_MIRROR_URL)
         );
         modelsDevRegistry.triggerBackgroundSyncIfStale();
-        documentParserService.configure(
-                settingsStore.getBoolean("docParser", "mineruEnabled", false),
-                settingsStore.getString("docParser", "mineruEndpoint", null),
-                settingsStore.getString("docParser", "mineruApiKey", null)
-        );
+        documentParserService.configureFromSettings(settingsStore, this.env);
         knowledgeBaseService.updateRagModelsConfig(settingsStore.getRagModelsSection());
         secretMaskingService.configure(
                 settingsStore.getBoolean("security", "secretMaskEnabled", true),
@@ -3485,70 +3481,36 @@ public class TuiBridgeService implements Closeable {
         }
         String behavior = params == null ? "queue" : firstNonBlank(trimToNull(CliJson.getString(params, "behavior")), "queue").toLowerCase(Locale.ROOT);
 
-        // Handle built-in /plan and /plan off commands cleanly without polluting history
-        if ("/plan".equalsIgnoreCase(rawInput) || "/plan on".equalsIgnoreCase(rawInput)) {
-            synchronized (stateLock) {
-                this.activePlanMode = true;
-            }
-            emitEvent("session.status", buildSessionSnapshot());
-            Map<String, Object> out = new LinkedHashMap<String, Object>();
-            out.put("accepted", Boolean.TRUE);
-            out.put("planMode", Boolean.TRUE);
-            out.put("commandHandled", Boolean.TRUE);
-            return out;
+        ExtensionSlashCommandRunner.SlashPreprocessResult pre =
+                ExtensionSlashCommandRunner.preprocessBuiltins(rawInput, extensionSlashHost(activeSlot));
+        if (pre.immediateResponse != null) {
+            return pre.immediateResponse;
         }
-        if ("/plan off".equalsIgnoreCase(rawInput)) {
+        String effectiveUserInput = pre.effectiveUserInput;
+
+        final List<Map<String, Object>> attachments = parsePromptAttachments(params);
+        final String extCmdToken = ExtensionSlashCommandRunner.extractActiveExtensionCommandToken(effectiveUserInput, pluginManager);
+        if (extCmdToken != null) {
+            final TuiSessionSlot cmdSlot;
             synchronized (stateLock) {
-                this.activePlanMode = false;
-            }
-            emitEvent("session.status", buildSessionSnapshot());
-            Map<String, Object> out = new LinkedHashMap<String, Object>();
-            out.put("accepted", Boolean.TRUE);
-            out.put("planMode", Boolean.FALSE);
-            out.put("commandHandled", Boolean.TRUE);
-            return out;
-        }
-        String effectiveUserInput = rawInput;
-        if (rawInput.toLowerCase(Locale.ROOT).startsWith("/plan ")) {
-            synchronized (stateLock) {
-                this.activePlanMode = true;
-            }
-            effectiveUserInput = rawInput.substring(6).trim();
-        } else if (rawInput.toLowerCase(Locale.ROOT).startsWith("/goal ")) {
-            String goalArg = rawInput.substring(6).trim();
-            if ("pause".equalsIgnoreCase(goalArg) || "resume".equalsIgnoreCase(goalArg) || "clear".equalsIgnoreCase(goalArg)) {
-                ObjectNode gParams = CliJson.newObject();
-                gParams.put("operation", goalArg.toLowerCase(Locale.ROOT));
-                if ("resume".equalsIgnoreCase(goalArg)) {
-                    gParams.put("autoContinue", true);
+                cmdSlot = this.activeSlot;
+                if (cmdSlot.busy) {
+                    Map<String, Object> queued = enqueuePromptItem(cmdSlot, effectiveUserInput, attachments);
+                    emitSlotEvent(cmdSlot, "session.status", buildSessionSnapshotForSlot(cmdSlot));
+                    return ExtensionSlashCommandRunner.buildQueuedResponse(queued, cmdSlot.queuedPrompts.size());
                 }
-                Map<String, Object> gRes = harnessControlPlane.handleGoalTool(gParams);
-                emitEvent("session.status", buildSessionSnapshot());
-                Map<String, Object> out = new LinkedHashMap<String, Object>();
-                out.put("accepted", Boolean.TRUE);
-                out.put("commandHandled", Boolean.TRUE);
-                out.put("goal", gRes.get("goal"));
-                return out;
+                cmdSlot.busy = true;
+                cmdSlot.activePromptControl = new HeadlessCodingSessionRuntime.PromptControl();
             }
-            if (!goalArg.isEmpty()) {
-                ObjectNode gParams = CliJson.newObject();
-                gParams.put("operation", "set");
-                gParams.put("title", goalArg);
-                gParams.put("autoContinue", true);
-                gParams.put("maxGoalRounds", 5);
-                harnessControlPlane.handleGoalTool(gParams);
-                effectiveUserInput = "<goal_activated>\nActive Goal set (autoContinue=true, maxGoalRounds=5): "
-                        + goalArg
-                        + "\nBegin advancing this goal. Call `goal_manage(operation=\"complete\")` once all acceptance criteria are verified, or `goal_manage(operation=\"block\", reason=...)` if blocked.\n</goal_activated>\n"
-                        + goalArg;
-            }
+            launchExtensionCommandTurn(cmdSlot, effectiveUserInput, extCmdToken,
+                    ExtensionSlashCommandRunner.extractArguments(effectiveUserInput, extCmdToken));
+            return ExtensionSlashCommandRunner.buildAcceptedCommandResponse();
         }
 
         final TuiSessionSlot slot;
         final String modeForTurn;
         final HeadlessCodingSessionRuntime.PromptControl control;
         final CodeCommandOptions optsForTurn;
-        final List<Map<String, Object>> attachments = parsePromptAttachments(params);
         synchronized (stateLock) {
             if (!isOptionsConfigured(currentOptions)) {
                 throw new IllegalStateException("Model provider is not configured yet. Please configure a provider first.");
@@ -3574,12 +3536,7 @@ public class TuiBridgeService implements Closeable {
                 }
                 Map<String, Object> queued = enqueuePromptItem(slot, effectiveUserInput, attachments);
                 emitSlotEvent(slot, "session.status", buildSessionSnapshotForSlot(slot));
-                Map<String, Object> resp = new LinkedHashMap<String, Object>();
-                resp.put("accepted", Boolean.TRUE);
-                resp.put("queued", Boolean.TRUE);
-                resp.put("item", queued);
-                resp.put("queueSize", Integer.valueOf(slot.queuedPrompts.size()));
-                return resp;
+                return ExtensionSlashCommandRunner.buildQueuedResponse(queued, slot.queuedPrompts.size());
             }
             slot.busy = true;
             slot.activePromptControl = new HeadlessCodingSessionRuntime.PromptControl();
@@ -3704,17 +3661,68 @@ public class TuiBridgeService implements Closeable {
         emitSlotEvent(slot, "session.status", buildSessionSnapshotForSlot(slot));
         emitSessionsUpdated();
 
-        promptExecutor.submit(new Runnable() {
-            @Override
-            public void run() {
-                turnSlotContext.set(slot);
-                try {
+        promptExecutor.submit(() -> {
+            turnSlotContext.set(slot);
+            try {
+                String extTok = ExtensionSlashCommandRunner.extractActiveExtensionCommandToken(rawInput, pluginManager);
+                if (extTok != null) {
+                    ExtensionSlashCommandRunner.runExtensionCommandTurn(rawInput, extTok, ExtensionSlashCommandRunner.extractArguments(rawInput, extTok), promptSubmittedAtMs, extensionSlashHost(slot));
+                } else {
                     runPromptTurnOnSlot(slot, rawInput, attachments, modeForTurn, planModeForTurn, control, optsForTurn, promptSubmittedAtMs);
-                } finally {
-                    turnSlotContext.remove();
                 }
-            }
+            } finally { turnSlotContext.remove(); }
         });
+    }
+
+    private void launchExtensionCommandTurn(final TuiSessionSlot slot, final String rawInput, final String slashCommand, final String rawArguments) {
+        final long submittedAtMs = System.currentTimeMillis();
+        emitSlotEvent(slot, "session.status", buildSessionSnapshotForSlot(slot));
+        emitSessionsUpdated();
+        promptExecutor.submit(() -> {
+            turnSlotContext.set(slot);
+            try { ExtensionSlashCommandRunner.runExtensionCommandTurn(rawInput, slashCommand, rawArguments, submittedAtMs, extensionSlashHost(slot)); }
+            finally { turnSlotContext.remove(); }
+        });
+    }
+
+    private ExtensionSlashCommandRunner.Host extensionSlashHost(final TuiSessionSlot slot) {
+        return new ExtensionSlashCommandRunner.Host() {
+            @Override public void setActivePlanMode(boolean enabled) { synchronized (stateLock) { activePlanMode = enabled; } }
+            @Override public void emitSessionStatus() { emitEvent("session.status", buildSessionSnapshot()); }
+            @Override public void emitSlotEvent(String t, Map<String, Object> d) { TuiBridgeService.this.emitSlotEvent(slot, t, d); }
+            @Override public void setActiveTurnId(String tid) { synchronized (stateLock) { slot.activeTurnId = tid; } }
+            @Override public String slotSessionId() { return slot.sessionId(); }
+            @Override public TrajectoryLedger trajectoryLedger() { return slot.trajectoryLedger; }
+            @Override public HarnessControlPlaneService harnessControlPlane() { return harnessControlPlane; }
+            @Override public PluginManagerService pluginManager() { return pluginManager; }
+            @Override public Path workspacePath() { return workspacePath; }
+            @Override public void finishExtensionTurn(boolean drainQueue) {
+                synchronized (stateLock) { slot.busy = false; slot.activePromptControl = null; slot.activeTurnId = null; }
+                TuiBridgeService.this.emitSlotEvent(slot, "session.status", buildSessionSnapshotForSlot(slot));
+                if (drainQueue && !closed.get() && !slot.queuedPrompts.isEmpty()) { drainNextQueuedOnSlot(slot); }
+                emitSessionsUpdated();
+            }
+        };
+    }
+
+    private boolean drainNextQueuedOnSlot(final TuiSessionSlot slot) {
+        Map<String, Object> nextQueued = slot.queuedPrompts.remove(0);
+        if (nextQueued == null) { return false; }
+        String nextInput = String.valueOf(nextQueued.get("input"));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> nextAtts = nextQueued.get("attachments") instanceof List
+                ? (List<Map<String, Object>>) nextQueued.get("attachments") : Collections.<Map<String, Object>>emptyList();
+        String nextTok = ExtensionSlashCommandRunner.extractActiveExtensionCommandToken(nextInput, pluginManager);
+        if (nextTok != null) {
+            boolean ok = false;
+            synchronized (stateLock) { if (!slot.busy) { slot.busy = true; slot.activePromptControl = new HeadlessCodingSessionRuntime.PromptControl(); ok = true; } }
+            if (ok) { launchExtensionCommandTurn(slot, nextInput, nextTok, ExtensionSlashCommandRunner.extractArguments(nextInput, nextTok)); }
+            return ok;
+        }
+        String nm = null; HeadlessCodingSessionRuntime.PromptControl nc = null; CodeCommandOptions no = null;
+        synchronized (stateLock) { if (!slot.busy && isOptionsConfigured(currentOptions)) { slot.busy = true; slot.activePromptControl = new HeadlessCodingSessionRuntime.PromptControl(); nc = slot.activePromptControl; nm = activeMode; no = currentOptions; } }
+        if (nc != null) { launchPromptTurn(slot, nextInput, nextAtts, nm, nc, no); return true; }
+        return false;
     }
 
     private void runPromptTurnOnSlot(final TuiSessionSlot slot,
@@ -4306,30 +4314,7 @@ public class TuiBridgeService implements Closeable {
                 }
             } else if (!closed.get() && !slot.queuedPrompts.isEmpty()) {
                 // Human queued prompt always takes precedence over autonomous Goal Rounds
-                Map<String, Object> nextQueued = slot.queuedPrompts.remove(0);
-                if (nextQueued != null) {
-                    final String nextInput = String.valueOf(nextQueued.get("input"));
-                    @SuppressWarnings("unchecked")
-                    final List<Map<String, Object>> nextAtts = nextQueued.get("attachments") instanceof List
-                            ? (List<Map<String, Object>>) nextQueued.get("attachments")
-                            : Collections.<Map<String, Object>>emptyList();
-                    String nextMode = null;
-                    HeadlessCodingSessionRuntime.PromptControl nextCtrl = null;
-                    CodeCommandOptions nextOpts = null;
-                    synchronized (stateLock) {
-                        if (!slot.busy && isOptionsConfigured(currentOptions)) {
-                            slot.busy = true;
-                            slot.activePromptControl = new HeadlessCodingSessionRuntime.PromptControl();
-                            nextCtrl = slot.activePromptControl;
-                            nextMode = activeMode;
-                            nextOpts = currentOptions;
-                        }
-                    }
-                    if (nextCtrl != null) {
-                        followUpStarted = true;
-                        launchPromptTurn(slot, nextInput, nextAtts, nextMode, nextCtrl, nextOpts);
-                    }
-                }
+                followUpStarted = drainNextQueuedOnSlot(slot);
             } else if (!closed.get() && slot == activeSlot) {
                 // Goal Round Driver (dsh-goal-round-driver parity): advance active autoContinue goal when idle
                 Map<String, Object> goalRound = harnessControlPlane.tryReserveNextGoalRound();

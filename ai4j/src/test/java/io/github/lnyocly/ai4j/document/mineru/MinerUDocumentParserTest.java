@@ -1,5 +1,7 @@
 package io.github.lnyocly.ai4j.document.mineru;
 
+import io.github.lnyocly.ai4j.rag.ingestion.IngestionSource;
+import io.github.lnyocly.ai4j.rag.ingestion.MinerUDocumentLoader;
 import okhttp3.OkHttpClient;
 import okhttp3.mockwebserver.MockResponse;
 import okhttp3.mockwebserver.MockWebServer;
@@ -8,6 +10,7 @@ import org.junit.Assert;
 import org.junit.Test;
 
 import java.io.ByteArrayInputStream;
+import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.TimeUnit;
@@ -122,6 +125,34 @@ public class MinerUDocumentParserTest {
         } finally {
             server.shutdown();
         }
+    }
+
+    @Test
+    public void loaderSupportsRestrictsToMinerUSupportedFormatsOnly() {
+        MinerUDocumentLoader loader = new MinerUDocumentLoader(new MinerUService(new MinerUConfig(), new OkHttpClient()));
+        Assert.assertTrue(loader.supports(IngestionSource.file(new File("spec.pdf"))));
+        Assert.assertTrue(loader.supports(IngestionSource.builder()
+                .file(new File("report.pdf"))
+                .name("Q3 Financial Report")
+                .build()));
+        Assert.assertTrue(loader.supports(IngestionSource.file(new File("report.docx"))));
+        Assert.assertTrue(loader.supports(IngestionSource.file(new File("slides.pptx"))));
+        Assert.assertTrue(loader.supports(IngestionSource.file(new File("scan.png"))));
+        Assert.assertTrue(loader.supports(IngestionSource.builder().uri("https://example.com/papers/a.pdf").build()));
+        Assert.assertTrue(loader.supports(IngestionSource.builder().uri("https://example.com/download?id=42").build()));
+
+        // Positive control (PC-2): non-MinerU text/code/archive/media formats must NOT match
+        Assert.assertFalse(loader.supports(IngestionSource.file(new File("README.md"))));
+        Assert.assertFalse(loader.supports(IngestionSource.builder()
+                .file(new File("notes.txt"))
+                .name("Meeting Notes")
+                .build()));
+        Assert.assertFalse(loader.supports(IngestionSource.file(new File("notes.txt"))));
+        Assert.assertFalse(loader.supports(IngestionSource.file(new File("App.java"))));
+        Assert.assertFalse(loader.supports(IngestionSource.file(new File("bundle.zip"))));
+        Assert.assertFalse(loader.supports(IngestionSource.file(new File("audio.mp3"))));
+        Assert.assertFalse(loader.supports(IngestionSource.builder().uri("https://example.com/archive.zip").build()));
+        Assert.assertFalse(loader.supports(IngestionSource.text("inline text")));
     }
 
     private static MinerUService service(MockWebServer server, boolean withKey) {

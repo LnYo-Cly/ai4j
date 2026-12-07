@@ -42,6 +42,8 @@ public class RagProperties {
 
     private Docling docling = new Docling();
 
+    private Mineru mineru = new Mineru();
+
     private SelfHostedMineru selfHostedMineru = new SelfHostedMineru();
 
     private Web web = new Web();
@@ -145,6 +147,19 @@ public class RagProperties {
         private boolean enabled = false;
         private String baseUrl;
         private String apiKey;
+    }
+
+    @Data
+    public static class Mineru {
+        /**
+         * Cloud MinerU ingestion loader mode:
+         * {@code auto} (default: enables v4 precise path when {@code ai.mineru.api-key} is configured),
+         * {@code precise} (v4 with API key),
+         * {@code lite} (explicit token-free v1 agent path via {@code ai.mineru.lite-base-url}),
+         * {@code cloud} / {@code enabled} (v4 when API key is configured, otherwise v1 lite),
+         * or {@code disabled} / {@code off}.
+         */
+        private String mode = "auto";
     }
 
     @Data

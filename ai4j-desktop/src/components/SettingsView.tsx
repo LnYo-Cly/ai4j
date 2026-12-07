@@ -35,7 +35,7 @@ import { SegmentedControl } from "@/components/ui/segmented-control"
 import { SelectMenu } from "@/components/ui/select-menu"
 import { Switch } from "@/components/ui/switch"
 import { setAppLanguage, type AppLocale } from "@/i18n"
-import { localizeSettingsField, localizeSettingsSection } from "@/i18n/settingsSchema"
+import { localizeSettingsField, localizeSettingsOption, localizeSettingsSection } from "@/i18n/settingsSchema"
 import { cn } from "@/lib/utils"
 import type {
   DoctorExportResponse,
@@ -218,15 +218,15 @@ export function SettingsView({
     if (!normalizedQuery) return []
     const matches: Array<{ section: SettingsSectionDescriptor; field: SettingsFieldDescriptor }> = []
     for (const section of sections) {
+      const locSec = localizeSettingsSection(activeLocale, section.id, section.title, section.description)
       for (const field of section.fields) {
-        const hay = `${section.title} ${section.namespace} ${field.label} ${field.key} ${field.description || ""}`.toLowerCase()
-        if (hay.includes(normalizedQuery)) {
-          matches.push({ section, field })
-        }
+        const locField = localizeSettingsField(activeLocale, section.id, field.key, field.label, field.description)
+        const hay = `${section.title} ${locSec.title} ${section.namespace} ${field.label} ${locField.label} ${field.key} ${field.description || ""} ${locField.description || ""}`.toLowerCase()
+        if (hay.includes(normalizedQuery)) matches.push({ section, field })
       }
     }
     return matches
-  }, [normalizedQuery, sections])
+  }, [activeLocale, normalizedQuery, sections])
 
   const commitField = async (namespace: string, key: string, value: unknown) => {
     setSavingKey(`${namespace}.${key}`)
@@ -265,13 +265,17 @@ export function SettingsView({
 
     if (field.type === "select" && field.options) {
       const selected = String(val ?? field.options[0] ?? "")
-      if (field.options.length <= 4) {
+      const localizedOptions = field.options.map((opt) => ({
+        value: opt,
+        label: localizeSettingsOption(activeLocale, section.id, field.key, opt),
+      }))
+      if (localizedOptions.length <= 4) {
         return (
           <SegmentedControl
             size="sm"
             disabled={busy}
             value={selected}
-            options={field.options.map((opt) => ({ value: opt, label: opt }))}
+            options={localizedOptions}
             onValueChange={(next) => void commitField(section.namespace, field.key, next)}
           />
         )
@@ -280,7 +284,7 @@ export function SettingsView({
         <SelectMenu
           disabled={busy}
           value={selected}
-          options={field.options}
+          options={localizedOptions}
           onValueChange={(next) => void commitField(section.namespace, field.key, next)}
           className="min-w-[140px]"
         />
@@ -431,29 +435,22 @@ export function SettingsView({
                 </div>
               ) : (
                 <div className="divide-y divide-[var(--ai4j-border-subtle)] rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)]">
-                  {searchResults.map(({ section, field }) => (
-                    <div
-                      key={`${section.namespace}.${field.key}`}
-                      className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 px-[var(--ai4j-panel-px)] py-[var(--ai4j-row-py)]"
-                    >
-                      <div className="min-w-[180px] flex-1">
-                        <div className="flex items-center gap-2">
-                          <span className="text-[length:var(--ai4j-font-size-body)] font-medium text-[var(--ai4j-text-primary)]">
-                            {field.label}
-                          </span>
-                          <span className="rounded-md bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 text-[10.5px] text-[var(--ai4j-text-muted)]">
-                            {section.title}
-                          </span>
-                        </div>
-                        {field.description && (
-                          <div className="mt-0.5 text-[length:var(--ai4j-font-size-meta)] leading-relaxed text-[var(--ai4j-text-muted)]">
-                            {field.description}
+                  {searchResults.map(({ section, field }) => {
+                    const locSec = localizeSettingsSection(activeLocale, section.id, section.title, section.description)
+                    const locField = localizeSettingsField(activeLocale, section.id, field.key, field.label, field.description)
+                    return (
+                      <div key={`${section.namespace}.${field.key}`} className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2.5 px-[var(--ai4j-panel-px)] py-[var(--ai4j-row-py)]">
+                        <div className="min-w-[180px] flex-1">
+                          <div className="flex items-center gap-2">
+                            <span className="text-[length:var(--ai4j-font-size-body)] font-medium text-[var(--ai4j-text-primary)]">{locField.label}</span>
+                            <span className="rounded-md bg-[var(--ai4j-surface-2)] px-1.5 py-0.5 text-[10.5px] text-[var(--ai4j-text-muted)]">{locSec.title}</span>
                           </div>
-                        )}
+                          {locField.description && <div className="mt-0.5 text-[length:var(--ai4j-font-size-meta)] leading-relaxed text-[var(--ai4j-text-muted)]">{locField.description}</div>}
+                        </div>
+                        <div className="shrink-0">{renderField(section, field)}</div>
                       </div>
-                      <div className="shrink-0">{renderField(section, field)}</div>
-                    </div>
-                  ))}
+                    )
+                  })}
                 </div>
               )}
             </div>

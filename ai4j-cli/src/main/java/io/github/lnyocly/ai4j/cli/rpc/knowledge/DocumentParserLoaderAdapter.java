@@ -39,7 +39,7 @@ public class DocumentParserLoaderAdapter implements DocumentLoader {
     );
 
     private static final Set<String> PARSED_DOCUMENT_EXTENSIONS = Collections.unmodifiableSet(
-            new HashSet<String>(Arrays.asList("pdf", "docx", "pptx", "xlsx"))
+            new HashSet<String>(Arrays.asList("pdf", "doc", "docx", "ppt", "pptx", "xls", "xlsx"))
     );
 
     private final DocumentParserService parserService;
@@ -86,8 +86,11 @@ public class DocumentParserLoaderAdapter implements DocumentLoader {
             return false;
         }
         Path fileNamePath = path.getFileName();
-        String name = firstNonBlank(source.getName(), fileNamePath == null ? null : fileNamePath.toString());
-        String ext = extractExtension(name);
+        String diskName = fileNamePath == null ? null : fileNamePath.toString();
+        String ext = extractExtension(source.getName());
+        if (ext.isEmpty()) {
+            ext = extractExtension(diskName);
+        }
         return ext.isEmpty() || isSupportedExtension(ext);
     }
 
@@ -133,27 +136,25 @@ public class DocumentParserLoaderAdapter implements DocumentLoader {
         }
         Path normalized = file.toAbsolutePath().normalize();
         Path fileNamePath = normalized.getFileName();
-        String fileName = firstNonBlank(source.getName(), fileNamePath == null ? "document" : fileNamePath.toString());
+        String diskFileName = fileNamePath == null ? "document" : fileNamePath.toString();
+        String fileName = firstNonBlank(source.getName(), diskFileName);
         String ext = extractExtension(fileName);
-        String mimeType = DocumentParserService.detectMimeType(fileName);
+        String mimeSourceName = fileName;
+        if (ext.isEmpty()) {
+            ext = extractExtension(diskFileName);
+            mimeSourceName = diskFileName;
+        }
+        String mimeType = DocumentParserService.detectMimeType(mimeSourceName);
 
         if (PARSED_DOCUMENT_EXTENSIONS.contains(ext)) {
-            Map<String, Object> parsed = parserService.parseDocument(normalized);
-            String markdown = parsed.get("markdown") instanceof String
-                    ? (String) parsed.get("markdown")
-                    : (parsed.get("content") instanceof String ? (String) parsed.get("content") : "");
-            if (parsed.get("parser") != null) {
-                baseMeta.put("parser", String.valueOf(parsed.get("parser")));
-            }
-            if (parsed.get("sha256") != null) {
-                baseMeta.put("sha256", String.valueOf(parsed.get("sha256")));
-            }
-            if (parsed.get("sizeBytes") != null) {
-                baseMeta.put("sizeBytes", parsed.get("sizeBytes"));
+            LoadedDocument parsedDoc = parserService.parseDocumentAsLoaded(normalized, source);
+            String markdown = parsedDoc.getContent() == null ? "" : parsedDoc.getContent();
+            if (parsedDoc.getMetadata() != null) {
+                baseMeta.putAll(parsedDoc.getMetadata());
             }
             baseMeta.put("charLength", Integer.valueOf(markdown.length()));
             baseMeta.put("extension", ext);
-            return LoadedDocument.builder()
+            return parsedDoc.toBuilder()
                     .content(markdown)
                     .sourceName(fileName)
                     .sourcePath(firstNonBlank(source.getPath(), normalized.toString()))

@@ -45,7 +45,12 @@ import org.springframework.boot.autoconfigure.AutoConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
+import com.sun.net.httpserver.HttpServer;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
@@ -56,6 +61,9 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 public class RagWave2AutoConfigurationTest {
 
@@ -217,6 +225,262 @@ public class RagWave2AutoConfigurationTest {
         Assert.assertEquals("ingestStream must emit only ONE RUN_ERROR when FAILED progress already fired",
                 1, emittedRunErrors.size());
         Assert.assertTrue(emittedRunErrors.get(0).contains("Corrupted document"));
+    }
+
+    @Test
+    public void cloudMinerUAutoModeUsesV4WhenApiKeyConfiguredAndSkipsPlainText() throws Exception {
+        final AtomicInteger v4BatchHits = new AtomicInteger(0);
+        final AtomicReference<String> authHeader = new AtomicReference<String>();
+        final byte[] zipPayload = buildMinerUZip(
+                "# V4 Parsed PDF\n\nMinerU v4 parsed table content.",
+                "[{\"type\":\"text\",\"text\":\"MinerU v4 parsed table content.\",\"page_idx\":0,\"bbox\":[100,200,900,400]}]");
+
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        final int port = server.getAddress().getPort();
+        final String base = "http://127.0.0.1:" + port;
+        server.createContext("/api/v4/file-urls/batch", exchange -> {
+            v4BatchHits.incrementAndGet();
+            authHeader.set(exchange.getRequestHeaders().getFirst("Authorization"));
+            writeHttpResponse(exchange, 200, "application/json",
+                    ("{\"code\":0,\"data\":{\"batch_id\":\"b-v4\",\"file_urls\":[\""
+                            + base + "/oss/sample.pdf\"]},\"msg\":\"ok\"}").getBytes(StandardCharsets.UTF_8));
+        });
+        server.createContext("/oss/sample.pdf", exchange -> {
+            writeHttpResponse(exchange, 200, "application/octet-stream", new byte[0]);
+        });
+        server.createContext("/api/v4/extract-results/batch/b-v4", exchange -> {
+            writeHttpResponse(exchange, 200, "application/json",
+                    ("{\"code\":0,\"data\":{\"batch_id\":\"b-v4\",\"extract_result\":["
+                            + "{\"file_name\":\"sample.pdf\",\"state\":\"done\",\"full_zip_url\":\""
+                            + base + "/result.zip\"}]},\"msg\":\"ok\"}").getBytes(StandardCharsets.UTF_8));
+        });
+        server.createContext("/result.zip", exchange -> {
+            writeHttpResponse(exchange, 200, "application/zip", zipPayload);
+        });
+        server.start();
+        try {
+            final Path pdfFile = temporaryFolder.newFile("sample.pdf").toPath();
+            Files.write(pdfFile, "%PDF-1.4\nplaceholder\n".getBytes(StandardCharsets.UTF_8));
+            final Path txtFile = temporaryFolder.newFile("notes.txt").toPath();
+            Files.write(txtFile, "Plain local text stays on TextDocumentLoader.".getBytes(StandardCharsets.UTF_8));
+
+            contextRunner
+                    .withBean(IEmbeddingService.class, FakeEmbeddingService::new)
+                    .withBean(IChatService.class, FakeChatService::new)
+                    .withBean(VectorStore.class, InMemoryVectorStore::new)
+                    .withPropertyValues(
+                            "ai.rag.default-dataset=mineru_kb",
+                            "ai.rag.embedding-model=fake-embed",
+                            "ai.rag.chat-model=fake-chat",
+                            "ai.mineru.api-key=test-v4-key",
+                            "ai.mineru.base-url=" + base + "/api/v4",
+                            "ai.mineru.poll-interval-ms=10"
+                    )
+                    .run(context -> {
+                        Assert.assertNull(context.getStartupFailure());
+                        IngestionPipeline pipeline = context.getBean(IngestionPipeline.class);
+
+                        IngestionResult pdfResult = pipeline.ingest(IngestionRequest.builder()
+                                .dataset("mineru_kb")
+                                .embeddingModel("fake-embed")
+                                .document(RagDocument.builder().documentId("sample.pdf").sourceName("sample.pdf").build())
+                                .source(IngestionSource.file(pdfFile.toFile()))
+                                .build());
+                        Assert.assertEquals(1, v4BatchHits.get());
+                        Assert.assertEquals("Bearer test-v4-key", authHeader.get());
+                        Assert.assertFalse(pdfResult.getChunks().isEmpty());
+                        Assert.assertTrue(pdfResult.getChunks().get(0).getContent().contains("MinerU v4 parsed table content."));
+
+                        IngestionResult txtResult = pipeline.ingest(IngestionRequest.builder()
+                                .dataset("mineru_kb")
+                                .embeddingModel("fake-embed")
+                                .document(RagDocument.builder().documentId("notes.txt").sourceName("notes.txt").build())
+                                .source(IngestionSource.file(txtFile.toFile()))
+                                .build());
+                        Assert.assertEquals("Plain .txt must NOT be routed through MinerU", 1, v4BatchHits.get());
+                        Assert.assertTrue(txtResult.getChunks().get(0).getContent().contains("Plain local text"));
+                    });
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    public void cloudMinerULiteModeUsesTokenFreePathWithoutAuthorizationHeader() throws Exception {
+        final AtomicInteger liteHits = new AtomicInteger(0);
+        final AtomicInteger v4Hits = new AtomicInteger(0);
+        final AtomicReference<String> liteAuthHeader = new AtomicReference<String>("unset");
+
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        final int port = server.getAddress().getPort();
+        final String base = "http://127.0.0.1:" + port;
+        server.createContext("/api/v4/", exchange -> {
+            v4Hits.incrementAndGet();
+            writeHttpResponse(exchange, 500, "application/json", "{\"code\":-1}".getBytes(StandardCharsets.UTF_8));
+        });
+        server.createContext("/api/v1/agent/parse/file", exchange -> {
+            liteHits.incrementAndGet();
+            liteAuthHeader.set(exchange.getRequestHeaders().getFirst("Authorization"));
+            writeHttpResponse(exchange, 200, "application/json",
+                    ("{\"code\":0,\"data\":{\"task_id\":\"lt-1\",\"file_url\":\""
+                            + base + "/oss/lite.pdf\"},\"msg\":\"ok\"}").getBytes(StandardCharsets.UTF_8));
+        });
+        server.createContext("/oss/lite.pdf", exchange -> {
+            writeHttpResponse(exchange, 200, "application/octet-stream", new byte[0]);
+        });
+        server.createContext("/api/v1/agent/parse/lt-1", exchange -> {
+            writeHttpResponse(exchange, 200, "application/json",
+                    ("{\"code\":0,\"data\":{\"task_id\":\"lt-1\",\"state\":\"done\",\"markdown_url\":\""
+                            + base + "/md/lite.md\"},\"msg\":\"ok\"}").getBytes(StandardCharsets.UTF_8));
+        });
+        server.createContext("/md/lite.md", exchange -> {
+            writeHttpResponse(exchange, 200, "text/markdown",
+                    "# Lite Parsed PDF\n\nToken-free lite markdown.".getBytes(StandardCharsets.UTF_8));
+        });
+        server.start();
+        try {
+            final Path pdfFile = temporaryFolder.newFile("lite.pdf").toPath();
+            Files.write(pdfFile, "%PDF-1.4\nlite-placeholder\n".getBytes(StandardCharsets.UTF_8));
+
+            contextRunner
+                    .withBean(IEmbeddingService.class, FakeEmbeddingService::new)
+                    .withBean(IChatService.class, FakeChatService::new)
+                    .withBean(VectorStore.class, InMemoryVectorStore::new)
+                    .withPropertyValues(
+                            "ai.rag.default-dataset=mineru_lite_kb",
+                            "ai.rag.embedding-model=fake-embed",
+                            "ai.rag.chat-model=fake-chat",
+                            "ai.rag.mineru.mode=lite",
+                            "ai.mineru.api-key=ignored-in-lite-mode",
+                            "ai.mineru.base-url=" + base + "/api/v4",
+                            "ai.mineru.lite-base-url=" + base + "/api/v1/agent",
+                            "ai.mineru.poll-interval-ms=10"
+                    )
+                    .run(context -> {
+                        Assert.assertNull(context.getStartupFailure());
+                        IngestionPipeline pipeline = context.getBean(IngestionPipeline.class);
+
+                        IngestionResult result = pipeline.ingest(IngestionRequest.builder()
+                                .dataset("mineru_lite_kb")
+                                .embeddingModel("fake-embed")
+                                .document(RagDocument.builder().documentId("lite.pdf").sourceName("lite.pdf").build())
+                                .source(IngestionSource.file(pdfFile.toFile()))
+                                .build());
+                        Assert.assertEquals(1, liteHits.get());
+                        Assert.assertEquals(0, v4Hits.get());
+                        Assert.assertNull("Lite mode must NOT send Authorization header", liteAuthHeader.get());
+                        Assert.assertTrue(result.getChunks().get(0).getContent().contains("Token-free lite markdown."));
+                    });
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    public void cloudMinerUAutoWithoutApiKeyAndDisabledModeStayLocal() throws Exception {
+        final AtomicInteger cloudHits = new AtomicInteger(0);
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        final int port = server.getAddress().getPort();
+        final String base = "http://127.0.0.1:" + port;
+        server.createContext("/", exchange -> {
+            cloudHits.incrementAndGet();
+            writeHttpResponse(exchange, 500, "application/json", "{\"code\":-1}".getBytes(StandardCharsets.UTF_8));
+        });
+        server.start();
+        try {
+            final Path htmlFile = temporaryFolder.newFile("local.html").toPath();
+            Files.write(htmlFile, "<html><body><h1>Local Tika HTML</h1></body></html>".getBytes(StandardCharsets.UTF_8));
+
+            contextRunner
+                    .withBean(IEmbeddingService.class, FakeEmbeddingService::new)
+                    .withBean(IChatService.class, FakeChatService::new)
+                    .withBean(VectorStore.class, InMemoryVectorStore::new)
+                    .withPropertyValues(
+                            "ai.rag.default-dataset=local_only_kb",
+                            "ai.rag.embedding-model=fake-embed",
+                            "ai.rag.chat-model=fake-chat",
+                            "ai.mineru.base-url=" + base + "/api/v4",
+                            "ai.mineru.lite-base-url=" + base + "/api/v1/agent"
+                    )
+                    .run(context -> {
+                        Assert.assertNull(context.getStartupFailure());
+                        IngestionPipeline pipeline = context.getBean(IngestionPipeline.class);
+                        try {
+                            pipeline.ingest(IngestionRequest.builder()
+                                    .dataset("local_only_kb")
+                                    .embeddingModel("fake-embed")
+                                    .document(RagDocument.builder().documentId("local.html").sourceName("local.html").build())
+                                    .source(IngestionSource.file(htmlFile.toFile()))
+                                    .build());
+                        } catch (IllegalStateException expectedWhenTikaAbsent) {
+                            Assert.assertTrue(expectedWhenTikaAbsent.getMessage().contains("DocumentParser"));
+                        }
+                        Assert.assertEquals("auto mode without apiKey must stay local", 0, cloudHits.get());
+                    });
+
+            contextRunner
+                    .withBean(IEmbeddingService.class, FakeEmbeddingService::new)
+                    .withBean(IChatService.class, FakeChatService::new)
+                    .withBean(VectorStore.class, InMemoryVectorStore::new)
+                    .withPropertyValues(
+                            "ai.rag.default-dataset=disabled_kb",
+                            "ai.rag.embedding-model=fake-embed",
+                            "ai.rag.chat-model=fake-chat",
+                            "ai.rag.mineru.mode=disabled",
+                            "ai.mineru.api-key=configured-but-disabled",
+                            "ai.mineru.base-url=" + base + "/api/v4",
+                            "ai.mineru.lite-base-url=" + base + "/api/v1/agent"
+                    )
+                    .run(context -> {
+                        Assert.assertNull(context.getStartupFailure());
+                        IngestionPipeline pipeline = context.getBean(IngestionPipeline.class);
+                        try {
+                            pipeline.ingest(IngestionRequest.builder()
+                                    .dataset("disabled_kb")
+                                    .embeddingModel("fake-embed")
+                                    .document(RagDocument.builder().documentId("local.html").sourceName("local.html").build())
+                                    .source(IngestionSource.file(htmlFile.toFile()))
+                                    .build());
+                        } catch (IllegalStateException expectedWhenTikaAbsent) {
+                            Assert.assertTrue(expectedWhenTikaAbsent.getMessage().contains("DocumentParser"));
+                        }
+                        Assert.assertEquals("disabled mode must NOT call cloud MinerU", 0, cloudHits.get());
+                    });
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    private static void writeHttpResponse(com.sun.net.httpserver.HttpExchange exchange,
+                                          int status,
+                                          String contentType,
+                                          byte[] body) throws IOException {
+        try (java.io.InputStream in = exchange.getRequestBody()) {
+            byte[] buf = new byte[1024];
+            while (in.read(buf) != -1) {
+                // drain request body before replying
+            }
+        }
+        exchange.getResponseHeaders().set("Content-Type", contentType);
+        exchange.sendResponseHeaders(status, body.length);
+        try (OutputStream out = exchange.getResponseBody()) {
+            out.write(body);
+        }
+    }
+
+    private static byte[] buildMinerUZip(String markdown, String contentListJson) throws IOException {
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        try (ZipOutputStream zos = new ZipOutputStream(baos)) {
+            zos.putNextEntry(new ZipEntry("full.md"));
+            zos.write(markdown.getBytes(StandardCharsets.UTF_8));
+            zos.closeEntry();
+            if (contentListJson != null) {
+                zos.putNextEntry(new ZipEntry("content_list.json"));
+                zos.write(contentListJson.getBytes(StandardCharsets.UTF_8));
+                zos.closeEntry();
+            }
+        }
+        return baos.toByteArray();
     }
 
     private static final class FakeEmbeddingService implements IEmbeddingService {

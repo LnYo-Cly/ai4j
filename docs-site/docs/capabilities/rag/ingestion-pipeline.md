@@ -240,16 +240,36 @@ IngestionResult result = ingestionPipeline.ingest(IngestionRequest.builder()
 
 顺序很重要：**先抽取，后清洗**。因为清洗只对已经有文本的文档生效，而扫描件的文本要靠抽取这一步补上。
 
-### 7.5 云端解析：`MinerUDocumentLoader`
+### 7.5 云端解析：`MinerUDocumentLoader`（双路径：带 API Key v4 / 免 Key v1 Lite）
 
-OCR processor 是"本地补文本"的路线；另一条路线是把整篇文档交给云端解析服务。`rag/ingestion/MinerUDocumentLoader.java` 实现了 `DocumentLoader`，把 MinerU 云端解析结果（Markdown，公式为 LaTeX、表格结构化、插图单独计数）直接作为 `content` 进 chunker——对扫描件、无文本层 PDF、复杂版面通常比"OCR 补纯文本"质量更高。
+OCR processor 是"本地补文本"的路线；另一条路线是把整篇文档交给云端解析服务。`rag/ingestion/MinerUDocumentLoader.java` 实现了 `DocumentLoader`，把 MinerU 云端解析结果（Markdown，公式为 LaTeX、表格结构化、v4 版面坐标 `LoadedLayoutBlock` 与二进制插图 `MediaAsset`）直接送入流水线——对扫描件、无文本层 PDF、复杂版面通常比"OCR 补纯文本"质量更高。
 
 行为要点：
 
-- `supports(...)` 接受本地 `File` 和 `http(s)` URL 两类 `IngestionSource`
-- 配置了 `apiKey` 走 v4 精准解析（≤200MB，本地文件走签名上传、URL 走任务轮询，结果 zip 解包取 `full.md`）；未配置时自动降级到免 token 的 v1 lite 接口（IP 限频，≤10MB/约 20 页，仅 Markdown）
-- 产出 metadata 带 `parser=mineru`、`mode=precise|lite`、taskId、`imageCount`（v4）、`mimeType`（本地文件）
-- **显式装配**：它不在默认 loader 列表里，也没有注册 ServiceLoader——需要时把它并进 `IngestionPipeline` 的 loader 链
+- **两条云端 URL 路径**：
+  - **携带 API Key（v4 精准解析）**：默认根地址 `https://mineru.net/api/v4`（`MinerUConfig.DEFAULT_BASE_URL`），支持 ≤200MB/≤200 页，本地文件走 `POST /file-urls/batch` 签名上传、URL 走 `POST /extract/task` 轮询，结果 ZIP 自动解包为 `full.md`、`content_list.json`（页码/坐标锚点）与 `images/`；
+  - **不带 API Key（v1 Agent 轻量解析）**：默认根地址 `https://mineru.net/api/v1/agent`（`MinerUConfig.DEFAULT_LITE_BASE_URL`），免 token（不发送 `Authorization` 头，按 IP 限频，单文件 ≤10MB/≤20 页），通过 `POST /parse/file` 或 `POST /parse/url` 返回 Markdown；
+  - `MinerUService.normalizeBaseUrl(...)` 会自动剔除末尾斜杠及误填的子路径后缀（如 `/extract/task`、`/file-urls/batch`、`/parse/url`、`/parse/file`）。
+- **受控格式白名单**：`supports(...)` 仅匹配 MinerU 官方支持扩展名（`pdf / doc / docx / ppt / pptx / xls / xlsx / html / htm / png / jpg / jpeg / jp2 / webp / gif / bmp`）及对应的 `http(s)` URL，避免把 `.txt` / `.md` / `.zip` 等本地文件误送云端。
+- 产出 metadata 带 `parser=mineru`、`mode=precise|lite`、`taskId`、`imageCount`（v4）、`mimeType`（本地文件）。
+- **Core SDK 与 Spring Boot 装配**：
+  - **Core SDK**：需显式加入 `IngestionPipeline` 的 `documentLoaders` 链（位于 `TextDocumentLoader` 之后、`TikaDocumentLoader` 之前）；
+  - **Spring Boot Starter（`ai4j-spring-boot-starter`）**：除直接注入 `MinerUService` 外，`RagAutoConfiguration` 已通过 `ai.rag.mineru.mode` 自动装配 `MinerUDocumentLoader`（位于 `SelfHostedMinerUDocumentLoader` 之后、`TikaDocumentLoader` 之前）：
+    - `auto`（默认）：当配置了 `ai.mineru.api-key` 时自动启用云端 v4 精准解析；未配置 Key 时保持本地 Tika 解析，不会在用户不知情的情况下外传文件；
+    - `lite`：显式启用免 API Key 的 v1 Agent 轻量路径（`ai.mineru.lite-base-url`）；
+    - `cloud` / `precise` / `disabled`：按需强制云端自动路由、仅 v4 或彻底关闭云端 MinerU。
+
+```yaml
+# Spring Boot 示例：双路径云端 MinerU
+ai:
+  mineru:
+    api-key: ${MINERU_API_KEY:}                     # 有 Key 自动走 v4 精准解析
+    base-url: https://mineru.net/api/v4             # v4 根地址（带 Key）
+    lite-base-url: https://mineru.net/api/v1/agent  # v1 根地址（免 Key）
+  rag:
+    mineru:
+      mode: auto # auto（有 Key 走 v4）| lite（显式免 Key）| cloud | precise | disabled
+```
 
 ```java
 MinerUService minerUService = new MinerUService(configuration.getMineruConfig());
@@ -257,7 +277,7 @@ MinerUService minerUService = new MinerUService(configuration.getMineruConfig())
 IngestionPipeline pipeline = new IngestionPipeline(
         embeddingService,
         vectorStore,
-        Arrays.<DocumentLoader>asList(new MinerUDocumentLoader(minerUService)),
+        Arrays.<DocumentLoader>asList(new TextDocumentLoader(), new MinerUDocumentLoader(minerUService), new TikaDocumentLoader()),
         new RecursiveTextChunker(1000, 200),
         null);   // processors / enrichers 走默认
 
@@ -268,7 +288,7 @@ pipeline.ingest(IngestionRequest.builder()
         .build());
 ```
 
-Spring Boot 下配置走 `ai.mineru.*`（见 [Spring Boot 配置参考](/docs/integrations/spring-boot/configuration-reference)），`minerUService` bean 可直接注入。`document.mineru` 包还单独暴露 `MinerUService`（任务提交、签名上传、轮询、zip 解包）和 `MinerUDocumentParser`（`DocumentParser` SPI 适配层），不经 ingestion 也能单独调用。
+完整属性清单见 [Spring Boot 配置参考](/docs/integrations/spring-boot/configuration-reference)。`document.mineru` 包还单独暴露 `MinerUService`（任务提交、签名上传、轮询、zip 解包）和 `MinerUDocumentParser`（`DocumentParser` SPI 适配层），不经 ingestion 也能单独调用。
 
 ### 7.6 私有化版面解析：`SelfHostedMinerUDocumentLoader` 与 `DoclingDocumentLoader`
 

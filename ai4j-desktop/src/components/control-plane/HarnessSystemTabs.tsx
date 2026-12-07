@@ -39,6 +39,7 @@ import { Switch } from "@/components/ui/switch"
 import { Tip } from "@/components/ui/tooltip"
 import { cn, formatRelativeTime } from "@/lib/utils"
 import type { HarnessInspectResponse } from "@/types"
+import { CreateScheduleModal } from "./CreateScheduleModal"
 import { DecisionsProvidersPanel, formatSentinelBackendBadge } from "./DecisionsProvidersPanel"
 import {
   formatProfileChip,
@@ -377,11 +378,6 @@ export function HarnessSystemTab({ ctx }: { ctx: HarnessSubViewContext }) {
 
   // Schedule creation modal state
   const [schedModalOpen, setSchedModalOpen] = useState(false)
-  const [schedName, setSchedName] = useState("")
-  const [schedMode, setSchedMode] = useState<"DETECT" | "REMEDIATE">("DETECT")
-  const [schedCron, setSchedCron] = useState("interval:1800")
-  const [schedCheckCmd, setSchedCheckCmd] = useState("")
-  const [schedPrompt, setSchedPrompt] = useState("")
 
   // IM Channel creation modal state
   const [chanModalOpen, setChanModalOpen] = useState(false)
@@ -795,16 +791,29 @@ export function HarnessSystemTab({ ctx }: { ctx: HarnessSubViewContext }) {
                 {t("harness.system.noSchedules")}
               </div>
             ) : (
-              schedules.map((s) => (
+              schedules.map((s) => {
+                const isRpaDa =
+                  s.metadata?.actionType === "do-anything" || typeof s.metadata?.daTarget === "string"
+                const daTarget = typeof s.metadata?.daTarget === "string" ? s.metadata.daTarget : null
+                return (
                 <div key={s.scheduleId} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 text-[12.5px]">
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="font-medium text-zinc-900 dark:text-zinc-100">{s.name}</span>
-                      <Badge variant={s.mode === "REMEDIATE" ? "amber" : "blue"}>{s.mode}</Badge>
+                      {isRpaDa ? (
+                        <Badge variant="emerald">RPA · da</Badge>
+                      ) : (
+                        <Badge variant={s.mode === "REMEDIATE" ? "amber" : "blue"}>{s.mode}</Badge>
+                      )}
                       <span className="rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[10.5px] text-zinc-500 dark:bg-white/[0.06] dark:text-zinc-400">
                         {s.cronExpression || "interval:1800"}
                       </span>
                     </div>
+                    {daTarget && (
+                      <div className="mt-0.5 truncate font-mono text-[11px] text-emerald-600/80 dark:text-emerald-400/80">
+                        {daTarget}
+                      </div>
+                    )}
                     {s.lastRunSummary && (
                       <div className="mt-0.5 truncate font-mono text-[11px] text-zinc-400">
                         {s.lastRunSummary}
@@ -848,7 +857,8 @@ export function HarnessSystemTab({ ctx }: { ctx: HarnessSubViewContext }) {
                     />
                   </div>
                 </div>
-              ))
+                )
+              })
             )}
           </div>
         </section>
@@ -1005,108 +1015,7 @@ export function HarnessSystemTab({ ctx }: { ctx: HarnessSubViewContext }) {
       </div>
 
       {/* Create Schedule Modal */}
-      <Dialog open={schedModalOpen} onOpenChange={setSchedModalOpen}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle>{t("harness.system.scheduleModalTitle")}</DialogTitle>
-            <DialogDescription>{t("harness.system.scheduleModalDesc")}</DialogDescription>
-          </DialogHeader>
-          <div className="space-y-3 py-2">
-            <div className="space-y-1">
-              <label className="text-[11.5px] font-medium text-zinc-600 dark:text-zinc-300">
-                {t("harness.system.scheduleNameLabel")}
-              </label>
-              <Input
-                value={schedName}
-                onChange={(e) => setSchedName(e.target.value)}
-                placeholder={t("harness.system.scheduleNamePlaceholder")}
-              />
-            </div>
-            <div className="grid grid-cols-2 gap-3">
-              <div className="space-y-1">
-                <label className="text-[11.5px] font-medium text-zinc-600 dark:text-zinc-300">
-                  {t("harness.system.scheduleModeLabel")}
-                </label>
-                <SelectMenu
-                  value={schedMode}
-                  onValueChange={(v) => setSchedMode(v as "DETECT" | "REMEDIATE")}
-                  options={[
-                    { value: "DETECT", label: "DETECT (Read-only)" },
-                    { value: "REMEDIATE", label: "REMEDIATE (Auto-fix)" },
-                  ]}
-                />
-              </div>
-              <div className="space-y-1">
-                <label className="text-[11.5px] font-medium text-zinc-600 dark:text-zinc-300">
-                  {t("harness.system.scheduleCronLabel")}
-                </label>
-                <Input
-                  value={schedCron}
-                  onChange={(e) => setSchedCron(e.target.value)}
-                  placeholder="interval:1800"
-                  className="font-mono text-[12px]"
-                />
-              </div>
-            </div>
-            {schedMode === "DETECT" ? (
-              <div className="space-y-1">
-                <label className="text-[11.5px] font-medium text-zinc-600 dark:text-zinc-300">
-                  {t("harness.system.scheduleCheckCmdLabel")}
-                </label>
-                <Input
-                  value={schedCheckCmd}
-                  onChange={(e) => setSchedCheckCmd(e.target.value)}
-                  placeholder="git status --short"
-                  className="font-mono text-[12px]"
-                />
-              </div>
-            ) : (
-              <div className="space-y-1">
-                <label className="text-[11.5px] font-medium text-zinc-600 dark:text-zinc-300">
-                  {t("harness.system.schedulePromptLabel")}
-                </label>
-                <Input
-                  value={schedPrompt}
-                  onChange={(e) => setSchedPrompt(e.target.value)}
-                  placeholder="Run regression tests and open a fix task if failing"
-                />
-              </div>
-            )}
-          </div>
-          <DialogFooter>
-            <Button variant="ghost" size="sm" onClick={() => setSchedModalOpen(false)}>
-              {t("common.cancel")}
-            </Button>
-            <Button
-              variant="primary"
-              size="sm"
-              disabled={!schedName.trim() || busyAction === "sched-create"}
-              onClick={() =>
-                void runAction(
-                  "sched-create",
-                  async () => {
-                    await client.createHarnessSchedule({
-                      name: schedName.trim(),
-                      mode: schedMode,
-                      cronExpression: schedCron.trim() || "interval:1800",
-                      checkCommand: schedCheckCmd.trim() || undefined,
-                      prompt: schedPrompt.trim() || undefined,
-                      enabled: true,
-                    })
-                    setSchedName("")
-                    setSchedCheckCmd("")
-                    setSchedPrompt("")
-                    setSchedModalOpen(false)
-                  },
-                  t("harness.system.scheduleCreatedToast"),
-                )
-              }
-            >
-              {t("harness.system.newSchedule")}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <CreateScheduleModal open={schedModalOpen} onOpenChange={setSchedModalOpen} ctx={ctx} />
 
       {/* Connect IM Channel Modal */}
       <Dialog open={chanModalOpen} onOpenChange={setChanModalOpen}>

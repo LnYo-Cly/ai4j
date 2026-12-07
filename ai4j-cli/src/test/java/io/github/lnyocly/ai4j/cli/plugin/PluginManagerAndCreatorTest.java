@@ -158,6 +158,100 @@ public class PluginManagerAndCreatorTest {
         }
     }
 
+    @Test
+    public void testExtensionCommandBridgedToSlashCommandsAndOfficialCatalogHasDoAnything() throws Exception {
+        Path isolatedHome = tempFolder.newFolder("cmd-bridge-home").toPath();
+        Path workspace = tempFolder.newFolder("cmd-bridge-ws").toPath();
+        String javaSrc = ""
+                + "import io.github.lnyocly.ai4j.extension.Ai4jExtension;\n"
+                + "import io.github.lnyocly.ai4j.extension.ExtensionCapability;\n"
+                + "import io.github.lnyocly.ai4j.extension.ExtensionContext;\n"
+                + "import io.github.lnyocly.ai4j.extension.ExtensionManifest;\n"
+                + "import io.github.lnyocly.ai4j.extension.command.ExtensionCommandHandler;\n"
+                + "import io.github.lnyocly.ai4j.extension.command.ExtensionCommandRequest;\n"
+                + "import io.github.lnyocly.ai4j.extension.command.ExtensionCommandSpec;\n"
+                + "import java.util.EnumSet;\n"
+                + "public final class DaBridgeTestExtension implements Ai4jExtension {\n"
+                + "    @Override public ExtensionManifest manifest() {\n"
+                + "        return ExtensionManifest.builder()\n"
+                + "            .id(\"test.da-bridge\")\n"
+                + "            .name(\"DA Bridge Test\")\n"
+                + "            .version(\"1.0.0\")\n"
+                + "            .capabilities(EnumSet.of(ExtensionCapability.COMMAND))\n"
+                + "            .build();\n"
+                + "    }\n"
+                + "    @Override public void apply(ExtensionContext ctx) {\n"
+                + "        ctx.commands().register(\n"
+                + "            ExtensionCommandSpec.builder()\n"
+                + "                .name(\"da-test\")\n"
+                + "                .description(\"Run deterministic test slash command\")\n"
+                + "                .usage(\"/da-test <args>\")\n"
+                + "                .build(),\n"
+                + "            new ExtensionCommandHandler() {\n"
+                + "                @Override public String handle(ExtensionCommandRequest req) {\n"
+                + "                    return \"EXT_CMD_OK:\" + req.getArguments() + \"@\" + req.getAttributes().get(\"workspacePath\");\n"
+                + "                }\n"
+                + "            }\n"
+                + "        );\n"
+                + "    }\n"
+                + "}\n";
+
+        try (PluginManagerService manager = new PluginManagerService(isolatedHome)) {
+            manager.initializeAndLoadEnabled();
+
+            // Official offline catalog includes do-anything
+            boolean foundDoAnything = false;
+            for (Map<String, Object> entry : manager.listMarketplaceCatalog()) {
+                if ("do-anything".equals(entry.get("id"))) {
+                    foundDoAnything = true;
+                    assertEquals(
+                            "https://github.com/LnYo-Cly/ai4j-plugins/tree/main/plugins/do-anything",
+                            entry.get("installSource")
+                    );
+                }
+            }
+            assertTrue("Expected do-anything in offline OfficialPluginRegistryCatalog", foundDoAnything);
+
+            Map<String, Object> created = manager.createAndLoadPlugin(
+                    "da-bridge-test",
+                    "DA Bridge Test",
+                    "Extension command bridge test",
+                    "test",
+                    "creator:da-bridge-test",
+                    "creator",
+                    javaSrc,
+                    "DaBridgeTestExtension",
+                    null,
+                    null,
+                    null,
+                    null
+            );
+            assertEquals("active", created.get("status"));
+
+            // Java ExtensionCommand is exposed in listActiveSlashCommands and directly executable
+            boolean foundCmd = false;
+            for (Map<String, Object> cmdItem : manager.listActiveSlashCommands()) {
+                if ("/da-test".equals(cmdItem.get("command"))) {
+                    foundCmd = true;
+                    assertEquals("da-bridge-test", cmdItem.get("pluginId"));
+                    assertEquals("extension", cmdItem.get("kind"));
+                    assertEquals("/da-test <args>", cmdItem.get("usage"));
+                }
+            }
+            assertTrue("Expected /da-test in listActiveSlashCommands", foundCmd);
+            assertEquals(null, manager.resolvePluginSlashCommandPrompt("/da-test"));
+            assertTrue(manager.hasActiveExtensionSlashCommand("/da-test"));
+
+            String out = manager.executeExtensionSlashCommand("/da-test", "doctor", workspace);
+            assertEquals("EXT_CMD_OK:doctor@" + workspace.toAbsolutePath().normalize().toString(), out);
+
+            // Disabling plugin removes slash command cleanly
+            manager.setEnabled("da-bridge-test", false);
+            assertFalse(manager.hasActiveExtensionSlashCommand("/da-test"));
+            assertTrue(manager.listActiveSlashCommands().isEmpty());
+        }
+    }
+
     private int runCmd(CliPluginCommand cmd, List<String> args) {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         ByteArrayOutputStream err = new ByteArrayOutputStream();
