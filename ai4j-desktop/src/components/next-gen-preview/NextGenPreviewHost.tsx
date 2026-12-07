@@ -1,3 +1,4 @@
+import type React from "react"
 import { useMemo, useState } from "react"
 import type { DesktopDaemonClient } from "@/api/client"
 import type { HarnessSubViewContext } from "@/components/control-plane/harnessShared"
@@ -94,6 +95,7 @@ export interface NextGenPreviewHostBridge {
   onRefreshModelMeta: () => Promise<void> | void
   onZoomImage: (img: { src: string; name: string; path?: string; downloadUrl?: string }) => void
   onOpenCreateWorkspace: () => void
+  chatCanvasElement?: React.ReactNode
 }
 
 export function NextGenPreviewHost({ bridge }: { bridge: NextGenPreviewHostBridge }) {
@@ -279,6 +281,7 @@ export function NextGenPreviewHost({ bridge }: { bridge: NextGenPreviewHostBridg
       memoryElement={memoryElement}
       pluginsElement={pluginsElement}
       settingsElement={settingsElement}
+      liveChatCanvas={bridge.chatCanvasElement}
       onOpenCommandPalette={bridge.onOpenCommandPalette}
       onRefreshHarness={bridge.onRefreshHarness}
       onSwitchWorkspace={bridge.onSwitchWorkspace}

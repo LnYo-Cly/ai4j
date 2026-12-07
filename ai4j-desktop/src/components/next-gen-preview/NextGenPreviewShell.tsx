@@ -46,6 +46,7 @@ export interface NextGenPreviewShellProps {
   memoryElement: React.ReactNode
   pluginsElement: React.ReactNode
   settingsElement: React.ReactNode
+  liveChatCanvas?: React.ReactNode
   onOpenCommandPalette: () => void
   onRefreshHarness?: () => Promise<void> | void
   onSwitchWorkspace: (workspacePath: string) => Promise<void> | void
@@ -278,6 +279,11 @@ export function NextGenPreviewShell(props: NextGenPreviewShellProps) {
 
           {state.primaryNav === "project" && state.projectTab === "chat" && (
             <NextGenConversationStage
+              isLiveProject={Boolean(state.activeProject?.live)}
+              liveChatCanvas={props.liveChatCanvas}
+              pendingProjectDecisions={state.decisions.filter(
+                (d) => d.projectId === state.activeProject?.id && d.status === "pending",
+              )}
               turns={state.activeSessionTurns}
               decisionsById={state.decisionsById}
               composerDraft={state.composerDraft}

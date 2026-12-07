@@ -4603,6 +4603,273 @@ export default function App() {
     />
   )
 
+  const chatCanvasElement = (
+          <div className="flex min-h-0 flex-1 overflow-hidden">
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+            {((harnessOverview?.stats.awaitingRuling ?? 0) > 0 && closeoutSettings?.profile === "strict") && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200/70 bg-amber-50/55 px-6 py-1.5 text-[12px] dark:border-amber-900/50 dark:bg-amber-500/12">
+                <div className="flex flex-wrap items-center gap-2 text-amber-900 dark:text-amber-200">
+                  <ShieldCheck className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+                  <span className="font-medium">
+                    {t("chat.strictPendingBanner", { count: harnessOverview?.stats.awaitingRuling ?? 0 })}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNavPage("harness")
+                    void refreshHarnessOverview()
+                  }}
+                  className="rounded-md bg-amber-600 px-2.5 py-0.5 text-[11px] font-medium text-white hover:bg-amber-700 cursor-pointer"
+                >
+                  {t("chat.goSignOff")}
+                </button>
+              </div>
+            )}
+            {interruptedTurn && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200/80 bg-amber-50/75 px-6 py-2 text-[12px] dark:border-amber-900/50 dark:bg-amber-500/12">
+                <div className="flex min-w-0 flex-1 items-center gap-2 text-amber-900 dark:text-amber-200">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                  <span className="truncate font-medium">
+                    {t("chat.interruptedBanner", {
+                      stepCount: interruptedTurn.stepCount,
+                      snippet: interruptedTurn.userText.slice(0, 48),
+                    })}
+                  </span>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void handleContinueInterruptedTurn()}
+                    className="rounded-md bg-amber-600 px-2.5 py-1 text-[11.5px] font-medium text-white transition-colors hover:bg-amber-700 disabled:opacity-50 cursor-pointer"
+                  >
+                    {t("chat.interruptedContinue")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleDismissInterruptedTurn()}
+                    className="rounded-md border border-amber-300/80 bg-white/80 px-2.5 py-1 text-[11.5px] font-medium text-amber-800 transition-colors hover:bg-amber-100/70 dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-amber-200 dark:hover:bg-amber-900/50 cursor-pointer"
+                  >
+                    {t("chat.interruptedDismiss")}
+                  </button>
+                </div>
+              </div>
+            )}
+            {isEmptyLanding ? (
+              <EmptyLandingHero
+                harnessOverview={harnessOverview}
+                workspaceName={workspaceName}
+                activeWorkspacePath={activeWorkspacePath}
+                activeWorkspaceBranch={activeWorkspaceBranch}
+                workspaces={workspaces}
+                switchingWorkspacePath={switchingWorkspacePath}
+                gitChangedFilesCount={gitChangedFilesCount}
+                mode={mode}
+                modeSwitching={modeSwitching}
+                canRedo={canRedo}
+                redoing={redoing}
+                busy={busy}
+                isMac={isMac}
+                composerCard={composerCardElement}
+                branchSlot={
+                  <GitWorktreePopover gitClient={gitWorktreeClient} workspacePath={activeWorkspacePath} fallbackBranch={activeWorkspaceBranch} fallbackDirtyCount={gitChangedFilesCount} bordered side="bottom" align="start" onSwitchWorkspace={(wsPath) => void handleSwitchWorkspace(wsPath)} onBranchChanged={() => void connectDaemon()} onToast={showToast} />
+                }
+                onOpenHarnessBrief={() => {
+                  setNavPage("harness")
+                  void refreshHarnessOverview()
+                }}
+                onSelectMode={(m) => void handleModeChange(m)}
+                onSwitchWorkspace={(wsPath) => void handleSwitchWorkspace(wsPath)}
+                onSelectNoProject={() => void handleSwitchWorkspace(NO_PROJECT_WORKSPACE_ID)}
+                onOpenCreateWorkspace={() => setCreateWorkspaceOpen(true)}
+                onOpenRightWorkspaceFiles={() => {
+                  setRightDockTab("files")
+                  setRightDockOpen(true)
+                }}
+                onRedo={() => void handleRedo()}
+                onSelectStarterPrompt={(prompt) => void handleSend(prompt)}
+              />
+            ) : (
+            <>
+            <ChatMessageStream collapsibleHistory={nextGenPreview}
+              turns={turns}
+              visibleTurnsWindow={visibleTurnsWindow}
+              loadingOlderHistory={loadingOlderHistory}
+              activeSessionId={activeSessionId}
+              readingMaxWidthPx={readingMaxWidthPx}
+              streamingStore={streamingStore}
+              deliverables={deliverables}
+              minimapTurnPairs={minimapTurnPairs}
+              activeMinimapTurnId={activeMinimapTurnId}
+              minimapCompactBoundaries={minimapCompactBoundaries}
+              expandedCompactIds={expandedCompactIds}
+              copiedTurnId={copiedTurnId}
+              openTurnUsageId={openTurnUsageId}
+              turnFeedback={turnFeedback}
+              busy={busy}
+              busyElapsedSec={busyElapsedSec}
+              compacting={compacting}
+              compactElapsedSec={compactElapsedSec}
+              turnRetry={turnRetry}
+              chatProcessMode={chatProcessMode}
+              skillsByName={skillsByName}
+              slotRegistry={slotRegistry}
+              sharedSlotProps={sharedSlotProps}
+              chatScrollRef={chatScrollRef}
+              chatBottomRef={chatBottomRef}
+              isNearBottomRef={isNearBottomRef}
+              showScrollDown={showScrollDown}
+              onShowScrollDownChange={setShowScrollDown}
+              onLoadOlderHistory={handleLoadOlderHistory}
+              onScheduleMinimapSync={scheduleMinimapSync}
+              onJumpToTurn={handleJumpToTurn}
+              onQuoteSelection={handleQuoteSelection}
+              onOpenSideQuestion={handleOpenSideQuestion}
+              onToggleCompact={handleToggleCompactTurn}
+              onCopyTurnText={handleCopyTurnText}
+              onRequestRewind={handleRequestRewind}
+              onRequestFork={handleRequestFork}
+              onEditResend={handleEditResend}
+              onRegenerate={handleRegenerateTurn}
+              onContinueErrorTurn={handleContinueErrorTurn}
+              onToggleFeedback={handleToggleTurnFeedback}
+              onToggleUsage={handleToggleTurnUsage}
+              onDisablePlugin={handleDisablePlugin}
+              onOpenWorkspaceFile={handleOpenWorkspaceFileCb}
+              onReviewChanges={() => {
+                setRightDockTab("overview")
+                setRightDockOpen(true)
+              }}
+              onOpenInApp={handleOpenInAppCb}
+              resolveRawFileUrl={resolveRawFileUrl}
+              onZoomImage={setLightboxImage}
+              onPreviewDeliverable={handlePreviewDeliverable}
+              a2uiInlineSurfacesByTurn={a2ui.inlineSurfacesByTurn}
+              a2uiCallbacks={a2uiTurnCallbacks}
+              knowledgeCitationsByTurn={knowledge.citationsByTurn}
+              resolveKnowledgeMediaUrl={(url) => knowledge.kbClient.resolveMediaUrl(url)}
+              onOpenKnowledgeCitation={(citation, all) => {
+                knowledge.setActiveCitationTarget({ citation, allCitations: all })
+                setRightDockTab("knowledge")
+                setRightDockOpen(true)
+              }}
+            />
+
+            {/* INLINE APPROVAL / QUESTION DOCK + COLLAPSIBLE TASK TRAY + ACTIVE GOAL BAR + FLOATING COMPOSER CARD */}
+            <div className="shrink-0 px-3 pt-1 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:px-6">
+              <div style={{ maxWidth: `${readingMaxWidthPx + 32}px` }} className="mx-auto space-y-2">
+                <FloatingTaskGoalTray
+                  todos={todos}
+                  taskTrayOpen={taskTrayOpen}
+                  onToggleTaskTray={() => {
+                    todoTrayUserToggledRef.current = true
+                    setTaskTrayOpen((v) => !v)
+                  }}
+                  mode={mode}
+                  activeGoal={activeGoal}
+                  goalEditing={goalEditing}
+                  goalDraft={goalDraft}
+                  onChangeGoalDraft={setGoalDraft}
+                  onStartEditGoal={(initial) => {
+                    setGoalDraft(initial)
+                    setGoalEditing(true)
+                  }}
+                  onCancelEditGoal={() => setGoalEditing(false)}
+                  onSaveGoal={() => void handleSaveGoal()}
+                  onDeleteGoal={() => void handleDeleteGoal()}
+                  onToggleGoalPause={() => void handleToggleGoalPause()}
+                  onToggleGoalAutoContinue={() => {
+                    if (!activeGoal) return
+                    void client
+                      .manageActiveGoal({
+                        operation: "configure",
+                        autoContinue: !activeGoal.autoContinue,
+                      })
+                      .then((res) => {
+                        setActiveGoal(res.goal)
+                        showToast(
+                          res.goal?.autoContinue
+                            ? "已开启 Goal 自动续跑（idle 时自动推进下一轮）"
+                            : "已关闭 Goal 自动续跑",
+                        )
+                      })
+                  }}
+                />
+
+                <ComposerInteractionCards
+                  queuedPrompts={queuedPrompts}
+                  queuedTrayExpanded={queuedTrayExpanded}
+                  onToggleQueuedTray={() => setQueuedTrayExpanded((v) => !v)}
+                  onSteerQueued={(item) => void handleSteerQueuedPrompt(item)}
+                  onEditQueued={(item) => void handleEditQueuedPrompt(item)}
+                  onRemoveQueued={(item) => void handleRemoveQueuedPrompt(item)}
+                  activeApproval={activeApproval}
+                  approvalsCount={approvals.length}
+                  isMobileViewport={isMobileViewport}
+                  hasPairedDeviceToken={hasPairedDeviceToken}
+                  pendingHighRiskApproval={pendingHighRiskApproval}
+                  onSetPendingHighRisk={setPendingHighRiskApproval}
+                  onApprove={(id, decision) => void client.approve(id, decision)}
+                  activeQuestion={activeQuestion}
+                  questionDraft={questionDraft}
+                  onChangeQuestionDraft={setQuestionDraft}
+                  onAnswerQuestion={(qId, ans) => void client.answerQuestion(qId, ans)}
+                  activeA2uiSurface={a2ui.activeBlockingSurface} a2uiBusyAction={a2ui.busyAction} onA2uiUpdatePath={a2ui.handleUpdatePath} onA2uiAction={a2ui.handleAction} onA2uiRpc={a2ui.handleRpc} onOpenFile={(p) => void handleOpenWorkspaceFile(p)}
+                  canRedo={canRedo}
+                  redoing={redoing}
+                  busy={busy}
+                  onRedo={() => void handleRedo()}
+                />
+
+                {/* Shared Floating Rounded-2xl Composer Card */}
+                {composerCardElement}
+
+                {/* Clean Two-Sided Composer Metadata Bar */}
+                <ComposerMetadataBar
+                  workspaceName={workspaceName}
+                  activeWorkspacePath={activeWorkspacePath}
+                  workspaces={workspaces}
+                  switchingWorkspacePath={switchingWorkspacePath}
+                  branchSlot={
+                    <GitWorktreePopover gitClient={gitWorktreeClient} workspacePath={activeWorkspacePath} fallbackBranch={activeWorkspaceBranch} fallbackDirtyCount={gitChangedFilesCount} compact side="top" align="start" onSwitchWorkspace={(wsPath) => void handleSwitchWorkspace(wsPath)} onBranchChanged={() => void connectDaemon()} onToast={showToast} />
+                  }
+                  approvalMode={approvalMode}
+                  mode={mode}
+                  modeSwitching={modeSwitching}
+                  showTelemetryFooter={showTelemetryFooter}
+                  stats={stats}
+                  contextLimit={effectiveContextLimit}
+                  busy={busy}
+                  busyElapsedSec={busyElapsedSec}
+                  activeModelMeta={activeModelMeta}
+                  mcpGateway={mcpGateway}
+                  plugins={plugins}
+                  settings={settings}
+                  autoCompactEnabled={autoCompactEnabled}
+                  autoCompactThresholdPercent={autoCompactThresholdPercent}
+                  refreshingModelMeta={refreshingModelMeta}
+                  compacting={compacting}
+                  slotRevision={slotRevision}
+                  slotRegistry={slotRegistry}
+                  sharedSlotProps={sharedSlotProps}
+                  onSwitchWorkspace={(wsPath) => void handleSwitchWorkspace(wsPath)}
+                  onSelectNoProject={() => void handleSwitchWorkspace(NO_PROJECT_WORKSPACE_ID)}
+                  onOpenCreateWorkspace={() => setCreateWorkspaceOpen(true)}
+                  onSelectApprovalMode={(next) => void handleApprovalModeChange(next)}
+                  onSelectMode={(m) => void handleModeChange(m)}
+                  onRefreshModelMeta={() => void handleRefreshModelMeta()}
+                  onUpdateAutoCompact={(enabled, pct) => void handleUpdateAutoCompact(enabled, pct)}
+                  onCompact={(focus) => void handleCompact(focus)}
+                  onDisablePlugin={handleDisablePlugin}
+                />
+              </div>
+            </div>
+            </>
+            )}
+          </div>
+          </div>
+  )
   return (
     <GitHubPreviewProvider client={client} workspace={activeWorkspacePath}>
     <SlotHocView
@@ -4644,7 +4911,7 @@ export default function App() {
           </div>
         </div>
       )}
-      {nextGenPreview ? (<Suspense fallback={null}><NextGenPreviewHost bridge={{ client, connected, isMac, settings, webConfig, config, model, protocol, reasoningEffort, modelCatalog, stats, effectiveContextLimit, compacting, sessions, activeSessionId, turns, workspaceName, activeWorkspacePath, workspaces, harnessOverview, activeNodeId, knowledge, plugins, marketplace, pluginsDir, mcpGateway, registrySources, registryCatalog, desktopNotificationsEnabled, teamCollaborationEnabled, onToggleDesktopNotifications: handleToggleDesktopNotifications, onToggleTeamCollaboration: (next) => void handleToggleTeamCollaboration(next), onUpdateSettingsSection: handleUpdateSettingsSection, onToast: showToast, onOpenCommandPalette: () => setCommandPaletteOpen(true), onRefreshHarness: refreshHarnessOverview, onSwitchWorkspace: handleSwitchWorkspace, onResumeSession: handleResumeSession, onNewSession: handleNewSession, onSend: (text) => handleSend(text), onSwitchNode: handleSwitchNode, onRefreshSettings: handleRefreshSettings, onFetchModels: async (inp) => { const res = await client.fetchModels(inp); if (Array.isArray(res.items) && res.items.length > 0) setModelCatalog(res.items); return res }, onSelectModel: async (inp) => { const res = await client.saveProvider(inp); setConfig(res.config); applySnapshot(res.session, { syncBusy: false }); const matched = findModelDescriptor(modelCatalog, inp.model); if (matched) setActiveModelMeta(matched); showToast(t("appWave3.modelSwitched", { model: inp.model })) }, onApplyPlugins: applyPlugins, onSetRegistryState: (sources, catalog) => { setRegistrySources(sources); setRegistryCatalog(catalog) }, onRefreshMcpGateway: async () => { const snap = await client.getMcpGateway().catch(() => null); if (snap) setMcpGateway(snap) }, onCompact: handleCompact, onRefreshModelMeta: handleRefreshModelMeta, onZoomImage: (img) => setLightboxImage(img), onOpenCreateWorkspace: () => setCreateWorkspaceOpen(true) }} /></Suspense>) : (<>
+      {nextGenPreview ? (<Suspense fallback={null}><NextGenPreviewHost bridge={{ client, connected, isMac, settings, webConfig, config, model, protocol, reasoningEffort, modelCatalog, stats, effectiveContextLimit, compacting, sessions, activeSessionId, turns, workspaceName, activeWorkspacePath, workspaces, harnessOverview, activeNodeId, knowledge, plugins, marketplace, pluginsDir, mcpGateway, registrySources, registryCatalog, desktopNotificationsEnabled, teamCollaborationEnabled, onToggleDesktopNotifications: handleToggleDesktopNotifications, onToggleTeamCollaboration: (next) => void handleToggleTeamCollaboration(next), onUpdateSettingsSection: handleUpdateSettingsSection, onToast: showToast, onOpenCommandPalette: () => setCommandPaletteOpen(true), onRefreshHarness: refreshHarnessOverview, onSwitchWorkspace: handleSwitchWorkspace, onResumeSession: handleResumeSession, onNewSession: handleNewSession, onSend: (text) => handleSend(text), onSwitchNode: handleSwitchNode, onRefreshSettings: handleRefreshSettings, onFetchModels: async (inp) => { const res = await client.fetchModels(inp); if (Array.isArray(res.items) && res.items.length > 0) setModelCatalog(res.items); return res }, onSelectModel: async (inp) => { const res = await client.saveProvider(inp); setConfig(res.config); applySnapshot(res.session, { syncBusy: false }); const matched = findModelDescriptor(modelCatalog, inp.model); if (matched) setActiveModelMeta(matched); showToast(t("appWave3.modelSwitched", { model: inp.model })) }, onApplyPlugins: applyPlugins, onSetRegistryState: (sources, catalog) => { setRegistrySources(sources); setRegistryCatalog(catalog) }, onRefreshMcpGateway: async () => { const snap = await client.getMcpGateway().catch(() => null); if (snap) setMcpGateway(snap) }, onCompact: handleCompact, onRefreshModelMeta: handleRefreshModelMeta, onZoomImage: (img) => setLightboxImage(img), onOpenCreateWorkspace: () => setCreateWorkspaceOpen(true), chatCanvasElement }} /></Suspense>) : (<>
       {/* LEFT SIDEBAR — Single-track shell: hidden on Harness / Settings / Models / Knowledge */}
       {navPage !== "harness" &&
         navPage !== "settings" &&
@@ -5062,274 +5329,7 @@ export default function App() {
               onDisablePlugin={handleDisablePlugin}
             />
           </div>
-        ) : (
-          /* CHAT CANVAS + FLOATING COMPOSER + OPTIONAL RIGHT MULTI-AGENT DRAWER */
-          <div className="flex min-h-0 flex-1 overflow-hidden">
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-            {((harnessOverview?.stats.awaitingRuling ?? 0) > 0 && closeoutSettings?.profile === "strict") && (
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200/70 bg-amber-50/55 px-6 py-1.5 text-[12px] dark:border-amber-900/50 dark:bg-amber-500/12">
-                <div className="flex flex-wrap items-center gap-2 text-amber-900 dark:text-amber-200">
-                  <ShieldCheck className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
-                  <span className="font-medium">
-                    {t("chat.strictPendingBanner", { count: harnessOverview?.stats.awaitingRuling ?? 0 })}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setNavPage("harness")
-                    void refreshHarnessOverview()
-                  }}
-                  className="rounded-md bg-amber-600 px-2.5 py-0.5 text-[11px] font-medium text-white hover:bg-amber-700 cursor-pointer"
-                >
-                  {t("chat.goSignOff")}
-                </button>
-              </div>
-            )}
-            {interruptedTurn && (
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200/80 bg-amber-50/75 px-6 py-2 text-[12px] dark:border-amber-900/50 dark:bg-amber-500/12">
-                <div className="flex min-w-0 flex-1 items-center gap-2 text-amber-900 dark:text-amber-200">
-                  <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
-                  <span className="truncate font-medium">
-                    {t("chat.interruptedBanner", {
-                      stepCount: interruptedTurn.stepCount,
-                      snippet: interruptedTurn.userText.slice(0, 48),
-                    })}
-                  </span>
-                </div>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void handleContinueInterruptedTurn()}
-                    className="rounded-md bg-amber-600 px-2.5 py-1 text-[11.5px] font-medium text-white transition-colors hover:bg-amber-700 disabled:opacity-50 cursor-pointer"
-                  >
-                    {t("chat.interruptedContinue")}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleDismissInterruptedTurn()}
-                    className="rounded-md border border-amber-300/80 bg-white/80 px-2.5 py-1 text-[11.5px] font-medium text-amber-800 transition-colors hover:bg-amber-100/70 dark:border-amber-700/60 dark:bg-amber-950/40 dark:text-amber-200 dark:hover:bg-amber-900/50 cursor-pointer"
-                  >
-                    {t("chat.interruptedDismiss")}
-                  </button>
-                </div>
-              </div>
-            )}
-            {isEmptyLanding ? (
-              <EmptyLandingHero
-                harnessOverview={harnessOverview}
-                workspaceName={workspaceName}
-                activeWorkspacePath={activeWorkspacePath}
-                activeWorkspaceBranch={activeWorkspaceBranch}
-                workspaces={workspaces}
-                switchingWorkspacePath={switchingWorkspacePath}
-                gitChangedFilesCount={gitChangedFilesCount}
-                mode={mode}
-                modeSwitching={modeSwitching}
-                canRedo={canRedo}
-                redoing={redoing}
-                busy={busy}
-                isMac={isMac}
-                composerCard={composerCardElement}
-                branchSlot={
-                  <GitWorktreePopover gitClient={gitWorktreeClient} workspacePath={activeWorkspacePath} fallbackBranch={activeWorkspaceBranch} fallbackDirtyCount={gitChangedFilesCount} bordered side="bottom" align="start" onSwitchWorkspace={(wsPath) => void handleSwitchWorkspace(wsPath)} onBranchChanged={() => void connectDaemon()} onToast={showToast} />
-                }
-                onOpenHarnessBrief={() => {
-                  setNavPage("harness")
-                  void refreshHarnessOverview()
-                }}
-                onSelectMode={(m) => void handleModeChange(m)}
-                onSwitchWorkspace={(wsPath) => void handleSwitchWorkspace(wsPath)}
-                onSelectNoProject={() => void handleSwitchWorkspace(NO_PROJECT_WORKSPACE_ID)}
-                onOpenCreateWorkspace={() => setCreateWorkspaceOpen(true)}
-                onOpenRightWorkspaceFiles={() => {
-                  setRightDockTab("files")
-                  setRightDockOpen(true)
-                }}
-                onRedo={() => void handleRedo()}
-                onSelectStarterPrompt={(prompt) => void handleSend(prompt)}
-              />
-            ) : (
-            <>
-            <ChatMessageStream
-              turns={turns}
-              visibleTurnsWindow={visibleTurnsWindow}
-              loadingOlderHistory={loadingOlderHistory}
-              activeSessionId={activeSessionId}
-              readingMaxWidthPx={readingMaxWidthPx}
-              streamingStore={streamingStore}
-              deliverables={deliverables}
-              minimapTurnPairs={minimapTurnPairs}
-              activeMinimapTurnId={activeMinimapTurnId}
-              minimapCompactBoundaries={minimapCompactBoundaries}
-              expandedCompactIds={expandedCompactIds}
-              copiedTurnId={copiedTurnId}
-              openTurnUsageId={openTurnUsageId}
-              turnFeedback={turnFeedback}
-              busy={busy}
-              busyElapsedSec={busyElapsedSec}
-              compacting={compacting}
-              compactElapsedSec={compactElapsedSec}
-              turnRetry={turnRetry}
-              chatProcessMode={chatProcessMode}
-              skillsByName={skillsByName}
-              slotRegistry={slotRegistry}
-              sharedSlotProps={sharedSlotProps}
-              chatScrollRef={chatScrollRef}
-              chatBottomRef={chatBottomRef}
-              isNearBottomRef={isNearBottomRef}
-              showScrollDown={showScrollDown}
-              onShowScrollDownChange={setShowScrollDown}
-              onLoadOlderHistory={handleLoadOlderHistory}
-              onScheduleMinimapSync={scheduleMinimapSync}
-              onJumpToTurn={handleJumpToTurn}
-              onQuoteSelection={handleQuoteSelection}
-              onOpenSideQuestion={handleOpenSideQuestion}
-              onToggleCompact={handleToggleCompactTurn}
-              onCopyTurnText={handleCopyTurnText}
-              onRequestRewind={handleRequestRewind}
-              onRequestFork={handleRequestFork}
-              onEditResend={handleEditResend}
-              onRegenerate={handleRegenerateTurn}
-              onContinueErrorTurn={handleContinueErrorTurn}
-              onToggleFeedback={handleToggleTurnFeedback}
-              onToggleUsage={handleToggleTurnUsage}
-              onDisablePlugin={handleDisablePlugin}
-              onOpenWorkspaceFile={handleOpenWorkspaceFileCb}
-              onReviewChanges={() => {
-                setRightDockTab("overview")
-                setRightDockOpen(true)
-              }}
-              onOpenInApp={handleOpenInAppCb}
-              resolveRawFileUrl={resolveRawFileUrl}
-              onZoomImage={setLightboxImage}
-              onPreviewDeliverable={handlePreviewDeliverable}
-              a2uiInlineSurfacesByTurn={a2ui.inlineSurfacesByTurn}
-              a2uiCallbacks={a2uiTurnCallbacks}
-              knowledgeCitationsByTurn={knowledge.citationsByTurn}
-              resolveKnowledgeMediaUrl={(url) => knowledge.kbClient.resolveMediaUrl(url)}
-              onOpenKnowledgeCitation={(citation, all) => {
-                knowledge.setActiveCitationTarget({ citation, allCitations: all })
-                setRightDockTab("knowledge")
-                setRightDockOpen(true)
-              }}
-            />
-
-            {/* INLINE APPROVAL / QUESTION DOCK + COLLAPSIBLE TASK TRAY + ACTIVE GOAL BAR + FLOATING COMPOSER CARD */}
-            <div className="shrink-0 px-3 pt-1 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:px-6">
-              <div style={{ maxWidth: `${readingMaxWidthPx + 32}px` }} className="mx-auto space-y-2">
-                <FloatingTaskGoalTray
-                  todos={todos}
-                  taskTrayOpen={taskTrayOpen}
-                  onToggleTaskTray={() => {
-                    todoTrayUserToggledRef.current = true
-                    setTaskTrayOpen((v) => !v)
-                  }}
-                  mode={mode}
-                  activeGoal={activeGoal}
-                  goalEditing={goalEditing}
-                  goalDraft={goalDraft}
-                  onChangeGoalDraft={setGoalDraft}
-                  onStartEditGoal={(initial) => {
-                    setGoalDraft(initial)
-                    setGoalEditing(true)
-                  }}
-                  onCancelEditGoal={() => setGoalEditing(false)}
-                  onSaveGoal={() => void handleSaveGoal()}
-                  onDeleteGoal={() => void handleDeleteGoal()}
-                  onToggleGoalPause={() => void handleToggleGoalPause()}
-                  onToggleGoalAutoContinue={() => {
-                    if (!activeGoal) return
-                    void client
-                      .manageActiveGoal({
-                        operation: "configure",
-                        autoContinue: !activeGoal.autoContinue,
-                      })
-                      .then((res) => {
-                        setActiveGoal(res.goal)
-                        showToast(
-                          res.goal?.autoContinue
-                            ? "已开启 Goal 自动续跑（idle 时自动推进下一轮）"
-                            : "已关闭 Goal 自动续跑",
-                        )
-                      })
-                  }}
-                />
-
-                <ComposerInteractionCards
-                  queuedPrompts={queuedPrompts}
-                  queuedTrayExpanded={queuedTrayExpanded}
-                  onToggleQueuedTray={() => setQueuedTrayExpanded((v) => !v)}
-                  onSteerQueued={(item) => void handleSteerQueuedPrompt(item)}
-                  onEditQueued={(item) => void handleEditQueuedPrompt(item)}
-                  onRemoveQueued={(item) => void handleRemoveQueuedPrompt(item)}
-                  activeApproval={activeApproval}
-                  approvalsCount={approvals.length}
-                  isMobileViewport={isMobileViewport}
-                  hasPairedDeviceToken={hasPairedDeviceToken}
-                  pendingHighRiskApproval={pendingHighRiskApproval}
-                  onSetPendingHighRisk={setPendingHighRiskApproval}
-                  onApprove={(id, decision) => void client.approve(id, decision)}
-                  activeQuestion={activeQuestion}
-                  questionDraft={questionDraft}
-                  onChangeQuestionDraft={setQuestionDraft}
-                  onAnswerQuestion={(qId, ans) => void client.answerQuestion(qId, ans)}
-                  activeA2uiSurface={a2ui.activeBlockingSurface} a2uiBusyAction={a2ui.busyAction} onA2uiUpdatePath={a2ui.handleUpdatePath} onA2uiAction={a2ui.handleAction} onA2uiRpc={a2ui.handleRpc} onOpenFile={(p) => void handleOpenWorkspaceFile(p)}
-                  canRedo={canRedo}
-                  redoing={redoing}
-                  busy={busy}
-                  onRedo={() => void handleRedo()}
-                />
-
-                {/* Shared Floating Rounded-2xl Composer Card */}
-                {composerCardElement}
-
-                {/* Clean Two-Sided Composer Metadata Bar */}
-                <ComposerMetadataBar
-                  workspaceName={workspaceName}
-                  activeWorkspacePath={activeWorkspacePath}
-                  workspaces={workspaces}
-                  switchingWorkspacePath={switchingWorkspacePath}
-                  branchSlot={
-                    <GitWorktreePopover gitClient={gitWorktreeClient} workspacePath={activeWorkspacePath} fallbackBranch={activeWorkspaceBranch} fallbackDirtyCount={gitChangedFilesCount} compact side="top" align="start" onSwitchWorkspace={(wsPath) => void handleSwitchWorkspace(wsPath)} onBranchChanged={() => void connectDaemon()} onToast={showToast} />
-                  }
-                  approvalMode={approvalMode}
-                  mode={mode}
-                  modeSwitching={modeSwitching}
-                  showTelemetryFooter={showTelemetryFooter}
-                  stats={stats}
-                  contextLimit={effectiveContextLimit}
-                  busy={busy}
-                  busyElapsedSec={busyElapsedSec}
-                  activeModelMeta={activeModelMeta}
-                  mcpGateway={mcpGateway}
-                  plugins={plugins}
-                  settings={settings}
-                  autoCompactEnabled={autoCompactEnabled}
-                  autoCompactThresholdPercent={autoCompactThresholdPercent}
-                  refreshingModelMeta={refreshingModelMeta}
-                  compacting={compacting}
-                  slotRevision={slotRevision}
-                  slotRegistry={slotRegistry}
-                  sharedSlotProps={sharedSlotProps}
-                  onSwitchWorkspace={(wsPath) => void handleSwitchWorkspace(wsPath)}
-                  onSelectNoProject={() => void handleSwitchWorkspace(NO_PROJECT_WORKSPACE_ID)}
-                  onOpenCreateWorkspace={() => setCreateWorkspaceOpen(true)}
-                  onSelectApprovalMode={(next) => void handleApprovalModeChange(next)}
-                  onSelectMode={(m) => void handleModeChange(m)}
-                  onRefreshModelMeta={() => void handleRefreshModelMeta()}
-                  onUpdateAutoCompact={(enabled, pct) => void handleUpdateAutoCompact(enabled, pct)}
-                  onCompact={(focus) => void handleCompact(focus)}
-                  onDisablePlugin={handleDisablePlugin}
-                />
-              </div>
-            </div>
-            </>
-            )}
-          </div>
-          </div>
-        )}
+        ) : chatCanvasElement}
         </Suspense>
       </main>
 

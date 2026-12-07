@@ -124,7 +124,7 @@ export function useNextGenPreviewState(input: UseNextGenPreviewStateInput) {
 
   const { projects: projectsWithUnread, delegations, decisions, turns } = merged
   const defaultProject =
-    input.liveTurns.length > 0
+    input.activeWorkspacePath || input.liveTurns.length > 0
       ? projectsWithUnread[0]
       : (projectsWithUnread.find((p) => p.id === "proj-payment-core") ?? projectsWithUnread[0])
 

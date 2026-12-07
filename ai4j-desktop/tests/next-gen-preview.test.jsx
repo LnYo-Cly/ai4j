@@ -149,7 +149,7 @@ describe("Next-Gen Workbench Preview", () => {
       <NextGenPreviewShell
         isMac={false}
         workspaceName="ai4j-sdk"
-        activeWorkspacePath="/repo/ai4j-sdk"
+        activeWorkspacePath={null}
         workspaces={[]}
         sessions={[]}
         activeSessionId={null}
@@ -161,6 +161,7 @@ describe("Next-Gen Workbench Preview", () => {
         memoryElement={<div>MEM</div>}
         pluginsElement={<div>PLUGINS</div>}
         settingsElement={<div>SETTINGS</div>}
+        liveChatCanvas={<div data-testid="classic-chat-canvas">CLASSIC_STREAM</div>}
         onOpenCommandPalette={() => {}}
         onSwitchWorkspace={() => {}}
         onResumeSession={() => {}}
@@ -184,6 +185,36 @@ describe("Next-Gen Workbench Preview", () => {
     expect(html).not.toContain("nextgen-right-drawer")
     // Header must NOT contain a Classic/Preview switch pill
     expect(html).not.toContain("切回经典")
+
+    // When connected to a real workspace, Next-Gen Preview mounts Classic's native chat canvas directly
+    const liveHtml = renderToStaticMarkup(
+      <NextGenPreviewShell
+        isMac={false}
+        workspaceName="ai4j-sdk"
+        activeWorkspacePath="/repo/ai4j-sdk"
+        workspaces={[]}
+        sessions={[]}
+        activeSessionId={null}
+        liveTurns={[]}
+        harnessOverview={null}
+        harnessCtx={null}
+        mcpServerCount={2}
+        knowledgeElement={<div>KB</div>}
+        memoryElement={<div>MEM</div>}
+        pluginsElement={<div>PLUGINS</div>}
+        settingsElement={<div>SETTINGS</div>}
+        liveChatCanvas={<div data-testid="classic-chat-canvas">CLASSIC_STREAM</div>}
+        onOpenCommandPalette={() => {}}
+        onSwitchWorkspace={() => {}}
+        onResumeSession={() => {}}
+        onNewSession={() => {}}
+        onSendLiveMessage={() => {}}
+        onOpenCreateWorkspace={() => {}}
+        onToast={() => {}}
+      />,
+    )
+    expect(liveHtml).toContain("classic-chat-canvas")
+    expect(liveHtml).toContain("CLASSIC_STREAM")
   })
 
   test("B-01: reactively merges late-arriving live turns, sessions, tasks, and decisions while preserving scenario overlays", () => {

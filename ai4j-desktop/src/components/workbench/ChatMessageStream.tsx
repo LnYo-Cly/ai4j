@@ -1,4 +1,4 @@
-import { ArrowDown, RefreshCw, Terminal } from "lucide-react"
+import { ArrowDown, ChevronRight, RefreshCw, Terminal } from "lucide-react"
 import React, { useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { A2uiSurfaceState } from "@/a2ui/types"
@@ -106,6 +106,8 @@ export interface ChatMessageStreamProps {
   knowledgeCitationsByTurn?: Record<string, KnowledgeCitationItem[]>
   resolveKnowledgeMediaUrl?: (url: string) => string
   onOpenKnowledgeCitation?: (citation: KnowledgeCitationItem, all: KnowledgeCitationItem[]) => void
+  /** When enabled (Next-Gen Preview), folds older completed assistant turns into 1-line expandable summaries while preserving native ChatTurnItem styling. */
+  collapsibleHistory?: boolean
 }
 
 const REATTACH_BOTTOM_PX = 24
@@ -174,12 +176,25 @@ export const ChatMessageStream = React.memo(function ChatMessageStream({
   knowledgeCitationsByTurn,
   resolveKnowledgeMediaUrl,
   onOpenKnowledgeCitation,
+  collapsibleHistory = false,
 }: ChatMessageStreamProps) {
   const { t } = useTranslation()
+  const [expandedHistoryIds, setExpandedHistoryIds] = useState<Record<string, boolean>>({})
   const [chatScrollEdge, setChatScrollEdge] = useState<{ top: boolean; bottom: boolean }>({
     top: false,
     bottom: false,
   })
+
+  useEffect(() => {
+    setExpandedHistoryIds({})
+  }, [activeSessionId])
+
+  const latestExchangeStartIdx = useMemo(() => {
+    for (let i = turns.length - 1; i >= 0; i--) {
+      if (turns[i].role === "user") return i
+    }
+    return 0
+  }, [turns])
   const { contentRef, snapToBottomIfPinned, pinToBottom, scrollHandlers } = useSmartScrollPinning({
     scrollRef: chatScrollRef,
     isPinnedRef: isNearBottomRef,
@@ -375,12 +390,60 @@ export const ChatMessageStream = React.memo(function ChatMessageStream({
                 const inheritedContexts = assistantMeta?.inheritedContexts ?? EMPTY_CONTEXTS
 
                 const fbKey = `${activeSessionId || "local"}:${turn.id}`
+                const isOlderCompletedAssistant =
+                  collapsibleHistory &&
+                  turn.role === "assistant" &&
+                  !turn.streaming &&
+                  fullIdx < latestExchangeStartIdx
+
+                if (isOlderCompletedAssistant && !expandedHistoryIds[turn.id]) {
+                  const previewLine =
+                    (turn.text || "")
+                      .replace(/[#*`>\n]+/g, " ")
+                      .trim()
+                      .slice(0, 92) || t("common.completed")
+                  const toolCount = turn.tools?.length ?? 0
+                  return (
+                    <div key={turn.id} className={cn(turnSpacingClass)}>
+                      <button
+                        type="button"
+                        data-testid={`folded-history-turn-${turn.id}`}
+                        onClick={() =>
+                          setExpandedHistoryIds((prev) => ({ ...prev, [turn.id]: true }))
+                        }
+                        className="group flex w-full items-center justify-between gap-3 rounded-xl px-2.5 py-1.5 text-left text-[12.5px] text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-surface-1)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
+                      >
+                        <span className="flex min-w-0 items-center gap-2">
+                          <ChevronRight className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-text-dim)] transition-transform group-hover:translate-x-0.5" />
+                          <span className="truncate">{previewLine}</span>
+                        </span>
+                        <span className="shrink-0 font-mono text-[11px] text-[var(--ai4j-text-dim)]">
+                          {toolCount > 0 ? `${toolCount} 步 · ` : ""}
+                          {t("nextGenPreview.chat.expandTurn")}
+                        </span>
+                      </button>
+                    </div>
+                  )
+                }
 
                 return (
+                  <React.Fragment key={turn.id}>
+                  {isOlderCompletedAssistant && (
+                    <div className={cn(turnSpacingClass, "mb-1 flex justify-end")}>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setExpandedHistoryIds((prev) => ({ ...prev, [turn.id]: false }))
+                        }
+                        className="text-[11px] text-[var(--ai4j-text-dim)] hover:text-[var(--ai4j-text-primary)] cursor-pointer"
+                      >
+                        {t("nextGenPreview.chat.collapseTurn")}
+                      </button>
+                    </div>
+                  )}
                   <ChatTurnItem
-                    key={turn.id}
                     turn={turn}
-                    turnSpacingClass={turnSpacingClass}
+                    turnSpacingClass={isOlderCompletedAssistant ? "" : turnSpacingClass}
                     streamingStore={streamingStore}
                     hasFollowingAssistant={hasFollowingAssistant}
                     precedingUserPrompt={precedingUserPrompt}
@@ -427,6 +490,7 @@ export const ChatMessageStream = React.memo(function ChatMessageStream({
                     resolveKnowledgeMediaUrl={resolveKnowledgeMediaUrl}
                     onOpenKnowledgeCitation={onOpenKnowledgeCitation}
                   />
+                  </React.Fragment>
                 )
               })}
             </>
