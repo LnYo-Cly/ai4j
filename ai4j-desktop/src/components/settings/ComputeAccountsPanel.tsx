@@ -431,7 +431,7 @@ export function ComputeAccountsPanel({
                           </Button>
                         )}
                         <Button
-                          variant="ghost" size="icon-sm" title={t("computePool.editAccount")} aria-label={t("computePool.editAccount")} disabled={rowBusy}
+                          variant="ghost" size="icon-sm" data-testid={`compute-edit-${item.id}`} title={t("computePool.editAccount")} aria-label={t("computePool.editAccount")} disabled={rowBusy || Boolean(item.builtin)}
                           onClick={() => { setEditingItem(item); setDialogOpen(true) }}
                         >
                           <Pencil className="h-3.5 w-3.5" />

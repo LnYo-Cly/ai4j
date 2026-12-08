@@ -402,6 +402,7 @@ public final class LocalAutoClaimScheduler {
         if (state != null && state.getExecutions() != null) {
             for (ExecutionRecord exec : state.getExecutions().values()) {
                 if (exec != null && task.getTaskId().equals(exec.getTaskId())
+                        && !exec.reviewExecution()
                         && exec.getStatus() == ExecutionStatus.READY) {
                     return exec;
                 }
@@ -443,11 +444,24 @@ public final class LocalAutoClaimScheduler {
         List<ExecutionRecord> pulled = worker.pullAndClaimOnce();
         if (pulled != null && !pulled.isEmpty()) {
             ExecutionRecord first = pulled.get(0);
-            if (targetTask.getTaskId().equals(first.getTaskId())) {
+            if (!first.reviewExecution() && targetTask.getTaskId().equals(first.getTaskId())) {
                 return first;
             }
             TaskRecord pulledTask = gateway.getTask(first.getTaskId());
-            if (pulledTask != null && !WriteSurfaceConflictDetector.hasWriteSurfaceConflict(pulledTask, inFlightTasks)) {
+            boolean alreadyInFlight = false;
+            for (TaskRecord active : inFlightTasks) {
+                if (active != null && first.getTaskId().equals(active.getTaskId())) {
+                    alreadyInFlight = true;
+                    break;
+                }
+            }
+            boolean pulledEligible = !first.reviewExecution()
+                    && !alreadyInFlight
+                    && pulledTask != null
+                    && (pulledTask.getStatus() == TaskStatus.PLANNED || pulledTask.getStatus() == TaskStatus.ACTIVE)
+                    && (pulledTask.getBudgetUsage() == null || !pulledTask.getBudgetUsage().isCircuitBroken())
+                    && !WriteSurfaceConflictDetector.hasWriteSurfaceConflict(pulledTask, inFlightTasks);
+            if (pulledEligible) {
                 return first;
             }
             if (first.getLeaseId() != null) {

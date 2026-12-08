@@ -229,13 +229,17 @@ public final class RuntimeSdkClientFactory {
         }
     }
 
-    private static CliProtocol resolveProtocol(String protocolStr, PlatformType provider, String baseUrl) {
+    static CliProtocol resolveProtocol(String protocolStr, PlatformType provider, String baseUrl) {
         CliProtocol fallback = CliProtocol.defaultProtocol(provider, baseUrl);
         if (protocolStr == null) {
             return fallback;
         }
+        String normalized = protocolStr.trim().toLowerCase(Locale.ROOT);
+        if ("chat_completions".equals(normalized) || "chat-completions".equals(normalized) || "openai_chat".equals(normalized)) {
+            normalized = "chat";
+        }
         try {
-            CliProtocol configured = CliProtocol.resolveConfigured(protocolStr, provider, baseUrl);
+            CliProtocol configured = CliProtocol.resolveConfigured(normalized, provider, baseUrl);
             return configured != null && configured.isSupportedBy(provider) ? configured : fallback;
         } catch (IllegalArgumentException ignored) {
             return fallback;

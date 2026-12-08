@@ -13,6 +13,7 @@ import {
   triggerAutoClaim,
   updatePoolRuntime,
 } from "../src/api/computePoolClient"
+import { ComputeAccountDialog, normalizeSdkProtocol } from "../src/components/settings/ComputeAccountDialog"
 import { ComputeAccountsPanel } from "../src/components/settings/ComputeAccountsPanel"
 import {
   SETTINGS_COMPUTE_POOL_ID,
@@ -395,6 +396,78 @@ describe("P2-A Compute Pool & Multi-Account UI (CH5)", () => {
       expect(alertHeader).toContain('data-testid="workbench-pool-alert"')
       expect(alertHeader).toContain("Pool coding exhausted")
       expect(alertHeader).toContain("bg-rose-500")
+    } finally {
+      await i18n.changeLanguage(prevLang)
+    }
+  })
+
+  test("normalizeSdkProtocol maps legacy aliases to canonical CliProtocol values (F-01)", () => {
+    expect(normalizeSdkProtocol(undefined)).toBe("chat")
+    expect(normalizeSdkProtocol("")).toBe("chat")
+    expect(normalizeSdkProtocol("chat_completions")).toBe("chat")
+    expect(normalizeSdkProtocol("chat-completions")).toBe("chat")
+    expect(normalizeSdkProtocol("openai_chat")).toBe("chat")
+    expect(normalizeSdkProtocol("chat")).toBe("chat")
+    expect(normalizeSdkProtocol("responses")).toBe("responses")
+    expect(normalizeSdkProtocol("messages")).toBe("messages")
+    expect(normalizeSdkProtocol("anthropic")).toBe("messages")
+    expect(normalizeSdkProtocol("gemini")).toBe("gemini")
+    expect(normalizeSdkProtocol("unknown-proto")).toBe("chat")
+    expect(typeof ComputeAccountDialog).toBe("function")
+  })
+
+  test("ComputeAccountsPanel disables Edit button for built-in sdk-default but keeps custom accounts editable (F-04)", async () => {
+    const prevLang = i18n.language
+    await i18n.changeLanguage("en")
+    try {
+      const runtimes: RuntimeInstanceItem[] = [
+        {
+          id: "sdk-default",
+          name: "Built-in ai4j-sdk",
+          runtimeType: "ai4j-sdk",
+          builtin: true,
+          providerId: "openai",
+          protocol: "chat",
+          poolGroup: "default",
+          maxConcurrent: 4,
+          weight: 100,
+          tier: 5,
+          enabled: true,
+          health: "ready",
+          healthState: "HEALTHY",
+        },
+        {
+          id: "rt-custom-1",
+          name: "Custom SDK",
+          runtimeType: "ai4j-sdk",
+          builtin: false,
+          providerId: "openai",
+          protocol: "chat",
+          poolGroup: "default",
+          maxConcurrent: 2,
+          weight: 100,
+          tier: 5,
+          enabled: true,
+          health: "ready",
+          healthState: "HEALTHY",
+        },
+      ]
+      const html = renderToStaticMarkup(
+        <I18nextProvider i18n={i18n}>
+          <ComputeAccountsPanel
+            client={{ request: async () => ({}) } as never}
+            connected
+            initialRuntimes={runtimes}
+            initialPool={{ activeAlerts: [], autoClaim: { enabled: false } }}
+          />
+        </I18nextProvider>,
+      )
+      const builtinEditBtn = html.match(/<button[^>]*data-testid="compute-edit-sdk-default"[^>]*>/)?.[0] ?? ""
+      const customEditBtn = html.match(/<button[^>]*data-testid="compute-edit-rt-custom-1"[^>]*>/)?.[0] ?? ""
+      expect(builtinEditBtn).toContain('data-testid="compute-edit-sdk-default"')
+      expect(builtinEditBtn).toMatch(/\sdisabled(?:=""|(?=\s|>))/)
+      expect(customEditBtn).toContain('data-testid="compute-edit-rt-custom-1"')
+      expect(customEditBtn).not.toMatch(/\sdisabled(?:=""|(?=\s|>))/)
     } finally {
       await i18n.changeLanguage(prevLang)
     }

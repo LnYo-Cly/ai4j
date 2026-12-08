@@ -18,7 +18,21 @@ import { Switch } from "@/components/ui/switch"
 import type { RuntimeInstanceItem } from "@/runtimeTypes"
 
 const KNOWN_PROVIDERS = ["openai", "anthropic", "deepseek", "zhipu", "gemini", "ollama"] as const
-const SDK_PROTOCOLS = ["chat_completions", "responses", "messages", "gemini"] as const
+const SDK_PROTOCOL_OPTIONS = [
+  { value: "chat", label: "chat (Chat Completions)" },
+  { value: "responses", label: "responses (Responses API)" },
+  { value: "messages", label: "messages (Anthropic)" },
+  { value: "gemini", label: "gemini (Gemini Native)" },
+] as const
+
+export function normalizeSdkProtocol(raw?: string | null): string {
+  const norm = (raw || "").trim().toLowerCase()
+  if (!norm || norm === "chat_completions" || norm === "chat-completions" || norm === "openai_chat") {
+    return "chat"
+  }
+  if (norm === "anthropic") return "messages"
+  return SDK_PROTOCOL_OPTIONS.some((o) => o.value === norm) ? norm : "chat"
+}
 
 export interface ComputeAccountDialogProps {
   open: boolean
@@ -48,7 +62,7 @@ export function ComputeAccountDialog({
 
   const [providerSelect, setProviderSelect] = useState<string>("openai")
   const [customProvider, setCustomProvider] = useState("")
-  const [protocol, setProtocol] = useState<string>("chat_completions")
+  const [protocol, setProtocol] = useState<string>("chat")
   const [baseUrl, setBaseUrl] = useState("")
   const [model, setModel] = useState("")
 
@@ -86,7 +100,7 @@ export function ComputeAccountDialog({
     const isKnown = (KNOWN_PROVIDERS as readonly string[]).includes(rawProvider)
     setProviderSelect(isKnown ? rawProvider : "custom")
     setCustomProvider(isKnown ? "" : rawProvider)
-    setProtocol(initialItem?.protocol?.trim() || "chat_completions")
+    setProtocol(normalizeSdkProtocol(initialItem?.protocol))
     setBaseUrl(initialItem?.baseUrl ?? "")
     setModel(initialItem?.model ?? "")
 
@@ -275,7 +289,7 @@ export function ComputeAccountDialog({
                     className="w-full"
                     value={protocol}
                     onValueChange={setProtocol}
-                    options={SDK_PROTOCOLS.map((p) => ({ value: p, label: p }))}
+                    options={SDK_PROTOCOL_OPTIONS.map((p) => ({ value: p.value, label: p.label }))}
                   />
                 </div>
               </div>

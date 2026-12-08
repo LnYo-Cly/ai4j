@@ -11,12 +11,22 @@ import io.github.lnyocly.ai4j.agent.model.AgentModelStreamListener;
 import io.github.lnyocly.ai4j.agent.model.AgentPrompt;
 import io.github.lnyocly.ai4j.cli.ApprovalMode;
 import io.github.lnyocly.ai4j.cli.CliJson;
+import io.github.lnyocly.ai4j.cli.CliProtocol;
+import io.github.lnyocly.ai4j.harness.EvidenceRecord;
 import io.github.lnyocly.ai4j.harness.ExecutionRecord;
 import io.github.lnyocly.ai4j.harness.ExecutionStatus;
+import io.github.lnyocly.ai4j.harness.HarnessActor;
+import io.github.lnyocly.ai4j.harness.HarnessBudgetPolicy;
 import io.github.lnyocly.ai4j.harness.HarnessCommandGateway;
+import io.github.lnyocly.ai4j.harness.HarnessExecutionSpec;
+import io.github.lnyocly.ai4j.harness.HarnessSliceUsage;
+import io.github.lnyocly.ai4j.harness.HarnessSubmissionSpec;
 import io.github.lnyocly.ai4j.harness.HarnessTaskSpec;
+import io.github.lnyocly.ai4j.harness.SubmissionRecord;
 import io.github.lnyocly.ai4j.harness.TaskRecord;
+import io.github.lnyocly.ai4j.harness.TaskStatus;
 import io.github.lnyocly.ai4j.harness.fleet.RuntimeAccountHealthState;
+import io.github.lnyocly.ai4j.service.PlatformType;
 import org.junit.Assert;
 import org.junit.Rule;
 import org.junit.Test;
@@ -62,6 +72,7 @@ public class MultiAccountRuntimePoolTest {
         final HttpServer server;
         final String baseUrl;
         final List<String> seenAuthHeaders = new CopyOnWriteArrayList<String>();
+        final List<String> seenPaths = new CopyOnWriteArrayList<String>();
         final AtomicInteger requestCount = new AtomicInteger(0);
         volatile String expectedToken;
         volatile int statusCode;
@@ -78,6 +89,7 @@ public class MultiAccountRuntimePoolTest {
                 @Override
                 public void handle(HttpExchange exchange) throws IOException {
                     requestCount.incrementAndGet();
+                    seenPaths.add(exchange.getRequestURI() == null ? "" : exchange.getRequestURI().getPath());
                     String auth = exchange.getRequestHeaders().getFirst("Authorization");
                     seenAuthHeaders.add(auth == null ? "" : auth);
                     String reqBody = readAll(exchange.getRequestBody());
@@ -472,6 +484,25 @@ public class MultiAccountRuntimePoolTest {
                 Assert.assertEquals(1, taskExecs.size());
                 Assert.assertEquals(result.get("executionId"), taskExecs.get(0).getExecutionId());
 
+                // N-02: Worker delivery evidence and submission verificationNotes reflect post-failover backup runtime
+                boolean foundBackupSubmissionNote = false;
+                for (SubmissionRecord sub : cp.getGateway().getState().getSubmissions().values()) {
+                    if (task.getTaskId().equals(sub.getTaskId()) && sub.getVerificationNotes() != null
+                            && sub.getVerificationNotes().contains("runtime `rt-backup`")) {
+                        foundBackupSubmissionNote = true;
+                        break;
+                    }
+                }
+                Assert.assertTrue("Submission verificationNotes must record post-failover rt-backup", foundBackupSubmissionNote);
+                boolean foundBackupEvidence = false;
+                for (EvidenceRecord ev : cp.getGateway().getState().getEvidence().values()) {
+                    if (task.getTaskId().equals(ev.getTaskId()) && "worker-delivery:ai4j-sdk".equals(ev.getKind())) {
+                        foundBackupEvidence = true;
+                        break;
+                    }
+                }
+                Assert.assertTrue("Worker delivery evidence must record post-failover runtime type", foundBackupEvidence);
+
                 // Primary transitioned to COOLDOWN_429 with future cooldownUntilEpochMs
                 Assert.assertEquals(RuntimeAccountHealthState.COOLDOWN_429, orch.getPoolRouter().getHealthState("rt-primary"));
                 Assert.assertTrue(orch.getPoolRouter().getCooldownUntilEpochMs("rt-primary") > beforeDispatch);
@@ -838,6 +869,358 @@ public class MultiAccountRuntimePoolTest {
 
             Map<String, Object> trig = HarnessRuntimePoolRoutes.handleRpc("harness.autoclaim.trigger", null, orch);
             Assert.assertEquals(Integer.valueOf(0), trig.get("claimedCount"));
+        } finally {
+            orch.shutdown();
+            cp.close();
+        }
+    }
+
+    /** (6) F-01 Regression: Desktop/config 'chat_completions' alias resolves to CliProtocol.CHAT and hits /chat/completions. */
+    @Test
+    public void testSdkProtocolAliasChatCompletionsResolvesToChatAndHitsChatEndpoint() throws Exception {
+        Assert.assertEquals(CliProtocol.CHAT,
+                RuntimeSdkClientFactory.resolveProtocol("chat_completions", PlatformType.OPENAI, null));
+        Assert.assertEquals(CliProtocol.CHAT,
+                RuntimeSdkClientFactory.resolveProtocol("chat-completions", PlatformType.OPENAI, "https://api.openai.com/v1"));
+        Assert.assertEquals(CliProtocol.CHAT,
+                RuntimeSdkClientFactory.resolveProtocol("openai_chat", PlatformType.OPENAI, null));
+        Assert.assertEquals(CliProtocol.CHAT,
+                RuntimeSdkClientFactory.resolveProtocol("chat_completions", PlatformType.DOUBAO, null));
+        Assert.assertEquals(CliProtocol.RESPONSES,
+                RuntimeSdkClientFactory.resolveProtocol("responses", PlatformType.OPENAI, null));
+
+        Path ws = tempFolder.newFolder("ws-proto-alias").toPath();
+        Path cfgDir = tempFolder.newFolder("cfg-proto-alias").toPath();
+        try (MockOpenAiServer chatServer = new MockOpenAiServer("sk-proto-chat", 200, "chat-completions-ok")) {
+            HarnessControlPlaneService cp = new HarnessControlPlaneService(ws, () -> "s-proto", () -> "agent", null);
+            HarnessRuntimeOrchestrator orch = new HarnessRuntimeOrchestrator(
+                    ws, cp, () -> null, () -> "global-model", null, null, cfgDir);
+            try {
+                ObjectNode rt = CliJson.newObject();
+                rt.put("id", "rt-proto-alias");
+                rt.put("name", "OpenAI Chat Alias");
+                rt.put("runtimeType", "ai4j-sdk");
+                rt.put("providerId", "openai");
+                rt.put("protocol", "chat_completions");
+                rt.put("model", "gpt-4o");
+                rt.put("baseUrl", chatServer.baseUrl);
+                rt.put("apiKey", "sk-proto-chat");
+                Map<String, Object> created = orch.createRuntimeInstance(rt);
+                @SuppressWarnings("unchecked")
+                Map<String, Object> view = (Map<String, Object>) created.get("runtime");
+
+                String out = orch.invokeSdkRuntime(view, "sys", "hello alias");
+                Assert.assertEquals("chat-completions-ok", out);
+                Assert.assertFalse("Server must receive request", chatServer.seenPaths.isEmpty());
+                Assert.assertTrue("Expected /chat/completions path, got: " + chatServer.seenPaths.get(0),
+                        chatServer.seenPaths.get(0).endsWith("/chat/completions"));
+            } finally {
+                orch.shutdown();
+                cp.close();
+            }
+        }
+    }
+
+    /** (7) F-02 Regression: auto/omitted runtimeInstanceId targeting an exhausted custom poolGroup fails closed without falling back to sdk-default. */
+    @Test
+    public void testExhaustedCustomPoolGroupAutoDispatchFailsClosedWithoutSdkDefaultFallback() throws Exception {
+        Path ws = tempFolder.newFolder("ws-auto-exhaust").toPath().toAbsolutePath().normalize();
+        Path cfgDir = tempFolder.newFolder("cfg-auto-exhaust").toPath();
+        final AtomicInteger globalSupplierCalls = new AtomicInteger(0);
+        Supplier<AgentModelClient> forbiddenGlobalSupplier = new Supplier<AgentModelClient>() {
+            @Override
+            public AgentModelClient get() {
+                globalSupplierCalls.incrementAndGet();
+                throw new AssertionError("Global sdk-default MUST NOT be invoked when custom poolGroup is exhausted");
+            }
+        };
+
+        try (MockOpenAiServer failing401 = new MockOpenAiServer("sk-bad", 401, null)) {
+            failing401.errorMessage = "Invalid API key provided (invalid_api_key)";
+            HarnessControlPlaneService cp = new HarnessControlPlaneService(ws, () -> "s-exhaust", () -> "agent", null);
+            HarnessRuntimeOrchestrator orch = new HarnessRuntimeOrchestrator(
+                    ws, cp, forbiddenGlobalSupplier, () -> "global-model", null, null, cfgDir);
+            final List<Map<String, Object>> exhaustedAlerts = new CopyOnWriteArrayList<Map<String, Object>>();
+            orch.setRuntimePoolEventSink(new RuntimePoolRouter.RuntimeEventSink() {
+                @Override
+                public void onFailover(Map<String, Object> event) {
+                }
+
+                @Override
+                public void onPoolExhausted(Map<String, Object> alert) {
+                    exhaustedAlerts.add(alert);
+                }
+            });
+            try {
+                ObjectNode disabledRt = CliJson.newObject();
+                disabledRt.put("id", "rt-iso-disabled");
+                disabledRt.put("name", "Isolated Disabled");
+                disabledRt.put("runtimeType", "ai4j-sdk");
+                disabledRt.put("providerId", "openai");
+                disabledRt.put("protocol", "chat");
+                disabledRt.put("baseUrl", failing401.baseUrl);
+                disabledRt.put("apiKey", "sk-disabled");
+                disabledRt.put("poolGroup", "isolated-pool");
+                disabledRt.put("enabled", false);
+                orch.createRuntimeInstance(disabledRt);
+
+                ObjectNode activeRt = CliJson.newObject();
+                activeRt.put("id", "rt-iso-401");
+                activeRt.put("name", "Isolated 401");
+                activeRt.put("runtimeType", "ai4j-sdk");
+                activeRt.put("providerId", "openai");
+                activeRt.put("protocol", "chat");
+                activeRt.put("baseUrl", failing401.baseUrl);
+                activeRt.put("apiKey", "sk-bad");
+                activeRt.put("poolGroup", "isolated-pool");
+                activeRt.put("enabled", true);
+                orch.createRuntimeInstance(activeRt);
+
+                // First call trips rt-iso-401 -> AUTH_EXPIRED and exhausts isolated-pool
+                ObjectNode d1 = CliJson.newObject();
+                d1.put("title", "Exhaust isolated pool step 1");
+                d1.put("instructions", "Run on isolated-pool");
+                d1.put("runtimeInstanceId", "auto");
+                d1.put("poolGroup", "isolated-pool");
+                d1.put("autoSubmit", false);
+                try {
+                    orch.dispatchWorker(d1);
+                    Assert.fail("Expected pool exhaustion on first auto dispatch");
+                } catch (IllegalStateException expected) {
+                    Assert.assertTrue(expected.getMessage().contains("exhausted"));
+                }
+                Assert.assertEquals(0, globalSupplierCalls.get());
+                Assert.assertEquals(RuntimeAccountHealthState.AUTH_EXPIRED, orch.getPoolRouter().getHealthState("rt-iso-401"));
+                Assert.assertEquals(1, exhaustedAlerts.size());
+                Assert.assertEquals("isolated-pool", exhaustedAlerts.get(0).get("poolGroup"));
+
+                // Second call: isolated-pool is ALREADY exhausted BEFORE resolveRuntimeForDispatch -> MUST NOT fall back to sdk-default
+                ObjectNode d2 = CliJson.newObject();
+                d2.put("title", "Exhaust isolated pool step 2");
+                d2.put("instructions", "Must fail closed on already-exhausted pool");
+                d2.put("runtimeInstanceId", "auto");
+                d2.put("poolGroup", "isolated-pool");
+                d2.put("autoSubmit", false);
+                try {
+                    orch.dispatchWorker(d2);
+                    Assert.fail("Expected fail-closed exhaustion without falling back to sdk-default");
+                } catch (IllegalStateException expected) {
+                    Assert.assertTrue(expected.getMessage().contains("exhausted"));
+                }
+                Assert.assertEquals(0, globalSupplierCalls.get());
+                Assert.assertTrue("Second exhausted alert must be emitted", exhaustedAlerts.size() >= 2);
+                Assert.assertEquals(1, orch.getActivePoolAlerts().size());
+
+                // Third call: omitted runtimeInstanceId with explicit poolGroup defaults to 'auto' and fails closed
+                ObjectNode d3 = CliJson.newObject();
+                d3.put("title", "Exhaust isolated pool omitted runtimeInstanceId");
+                d3.put("instructions", "Omitted runtimeInstanceId must honor poolGroup");
+                d3.put("poolGroup", "isolated-pool");
+                d3.put("autoSubmit", false);
+                try {
+                    orch.dispatchWorker(d3);
+                    Assert.fail("Expected fail-closed exhaustion when runtimeInstanceId is omitted with poolGroup");
+                } catch (IllegalStateException expected) {
+                    Assert.assertTrue(expected.getMessage().contains("exhausted"));
+                }
+                Assert.assertEquals(0, globalSupplierCalls.get());
+            } finally {
+                orch.shutdown();
+                cp.close();
+            }
+
+            // Global Inbox integration for auto + exhausted custom poolGroup
+            Path inboxWs = tempFolder.newFolder("ws-auto-inbox").toPath().toAbsolutePath().normalize();
+            try (TuiBridgeService bridge = new TuiBridgeService(
+                    inboxWs, Collections.<String, String>emptyMap(), new Properties(),
+                    null, null, null, null, null, ApprovalMode.SAFE, true, false)) {
+                String disId = "rt-auto-dis-" + System.nanoTime();
+                try {
+                    ObjectNode c = CliJson.newObject();
+                    c.put("id", disId);
+                    c.put("name", "Disabled Custom Pool Account");
+                    c.put("runtimeType", "ai4j-sdk");
+                    c.put("providerId", "openai");
+                    c.put("protocol", "chat");
+                    c.put("baseUrl", failing401.baseUrl);
+                    c.put("apiKey", "sk-disabled");
+                    c.put("poolGroup", "inbox-auto-pool");
+                    c.put("enabled", false);
+                    bridge.handleRequest("harness.runtime.create", c);
+
+                    ObjectNode dispatch = CliJson.newObject();
+                    dispatch.put("title", "Auto pool inbox trigger");
+                    dispatch.put("instructions", "Should surface POOL_EXHAUSTED");
+                    dispatch.put("runtimeInstanceId", "auto");
+                    dispatch.put("poolGroup", "inbox-auto-pool");
+                    dispatch.put("autoSubmit", false);
+                    try {
+                        bridge.handleRequest("harness.worker.dispatch", dispatch);
+                        Assert.fail("Expected exhausted custom pool exception");
+                    } catch (RuntimeException expected) {
+                    }
+
+                    ConcurrentHashMap<String, TuiBridgeService> activeMap = new ConcurrentHashMap<String, TuiBridgeService>();
+                    activeMap.put(inboxWs.toString(), bridge);
+                    Map<String, Object> inbox = MultiWorkspaceInboxAggregator.buildGlobalInbox(activeMap, null);
+                    @SuppressWarnings("unchecked")
+                    List<Map<String, Object>> items = (List<Map<String, Object>>) inbox.get("items");
+                    String expectedId = "local::" + DaemonWorkspaceSupport.resolveCanonicalWorkspacePath(inboxWs).toString()
+                            + "::exception::pool:inbox-auto-pool";
+                    boolean found = false;
+                    for (Map<String, Object> item : items) {
+                        if (expectedId.equals(item.get("id")) && "POOL_EXHAUSTED".equals(item.get("status"))) {
+                            found = true;
+                            break;
+                        }
+                    }
+                    Assert.assertTrue("Global inbox must surface POOL_EXHAUSTED for auto + custom poolGroup", found);
+                } finally {
+                    ObjectNode rm = CliJson.newObject();
+                    rm.put("id", disId);
+                    bridge.handleRequest("harness.runtime.remove", rm);
+                }
+            }
+        }
+    }
+
+    /** (8) F-03 Regression: LocalAutoClaimScheduler never claims/dispatches READY review executions or budget-circuit-broken tasks as workers. */
+    @Test
+    public void testAutoClaimSchedulerRejectsReviewAndBudgetCircuitBrokenExecutions() throws Exception {
+        Path ws = tempFolder.newFolder("ws-autoclaim-guard").toPath();
+        Path cfgDir = tempFolder.newFolder("cfg-autoclaim-guard").toPath();
+
+        final CountDownLatch healthyDone = new CountDownLatch(1);
+        final List<String> executedPrompts = new CopyOnWriteArrayList<String>();
+        final AtomicReference<String> healthyIdRef = new AtomicReference<String>();
+
+        AgentModelClient trackingClient = new AgentModelClient() {
+            private AgentModelResult handle(AgentPrompt prompt) {
+                String combined = (prompt.getInstructions() == null ? "" : prompt.getInstructions())
+                        + " " + String.valueOf(prompt.getItems());
+                executedPrompts.add(combined);
+                if (healthyIdRef.get() != null && combined.contains(healthyIdRef.get())) {
+                    healthyDone.countDown();
+                }
+                return AgentModelResult.builder().outputText("Worker completed").build();
+            }
+
+            @Override
+            public AgentModelResult create(AgentPrompt prompt) {
+                return handle(prompt);
+            }
+
+            @Override
+            public AgentModelResult createStream(AgentPrompt prompt, AgentModelStreamListener listener) {
+                AgentModelResult res = handle(prompt);
+                if (listener != null && res.getOutputText() != null) {
+                    listener.onDeltaText(res.getOutputText());
+                    listener.onComplete(res);
+                }
+                return res;
+            }
+        };
+
+        HarnessControlPlaneService cp = new HarnessControlPlaneService(ws, () -> "s-guard", () -> "agent", null);
+        HarnessRuntimeOrchestrator orch = new HarnessRuntimeOrchestrator(
+                ws, cp, () -> trackingClient, () -> "mock-model", null, null, cfgDir);
+        try {
+            HarnessCommandGateway gw = cp.getGateway();
+
+            // 1. Highest-priority IN_REVIEW task with a READY REVIEW execution
+            TaskRecord reviewTask = gw.createTask(HarnessTaskSpec.builder()
+                    .scopeKey(cp.getScopeKey())
+                    .title("High Priority Review Task")
+                    .goal("Already implemented and waiting for review")
+                    .priority(100)
+                    .build());
+            ExecutionRecord implExec = gw.createExecution(HarnessExecutionSpec.builder()
+                    .scopeKey(cp.getScopeKey())
+                    .taskId(reviewTask.getTaskId())
+                    .agentId("worker-prev")
+                    .inputSummary("Initial impl")
+                    .priority(100)
+                    .build());
+            ExecutionRecord claimedImpl = gw.claimExecution(implExec.getExecutionId(), "worker-prev", 60_000L);
+            gw.submitTask(reviewTask.getTaskId(), claimedImpl.getExecutionId(),
+                    HarnessSubmissionSpec.builder()
+                            .completionClaim("Submitted impl")
+                            .leaseId(claimedImpl.getLeaseId())
+                            .fencingToken(claimedImpl.getFencingToken())
+                            .build(),
+                    HarnessActor.agent("worker-prev"));
+            Assert.assertEquals(TaskStatus.IN_REVIEW, gw.getTask(reviewTask.getTaskId()).getStatus());
+            ExecutionRecord readyReviewExec = gw.createExecution(HarnessExecutionSpec.builder()
+                    .scopeKey(cp.getScopeKey())
+                    .taskId(reviewTask.getTaskId())
+                    .executionKind(ExecutionRecord.KIND_REVIEW)
+                    .agentId("closeout-reviewer")
+                    .inputSummary("Independent review")
+                    .priority(100)
+                    .build());
+            Assert.assertTrue(readyReviewExec.reviewExecution());
+            Assert.assertEquals(ExecutionStatus.READY, readyReviewExec.getStatus());
+
+            // 2. Second-highest-priority ACTIVE task whose budget circuit breaker is tripped, with a READY execution
+            TaskRecord brokenTask = gw.createTask(HarnessTaskSpec.builder()
+                    .scopeKey(cp.getScopeKey())
+                    .title("High Priority Budget Broken Task")
+                    .goal("Exceeded token budget")
+                    .priority(90)
+                    .build());
+            gw.setTaskBudgetPolicy(brokenTask.getTaskId(), HarnessBudgetPolicy.builder().maxTokens(10L).build());
+            ExecutionRecord brokenExec = gw.createExecution(HarnessExecutionSpec.builder()
+                    .scopeKey(cp.getScopeKey())
+                    .taskId(brokenTask.getTaskId())
+                    .agentId("worker-broken")
+                    .inputSummary("Over budget slice")
+                    .priority(90)
+                    .build());
+            gw.reportSliceUsage(brokenTask.getTaskId(), brokenExec.getExecutionId(),
+                    HarnessSliceUsage.builder().tokens(50L).build());
+            Assert.assertTrue("Budget task must be circuit-broken",
+                    gw.getTask(brokenTask.getTaskId()).getBudgetUsage().isCircuitBroken());
+
+            // 3. Lower-priority healthy PLANNED task — the ONLY valid implementation candidate
+            TaskRecord healthyTask = gw.createTask(HarnessTaskSpec.builder()
+                    .scopeKey(cp.getScopeKey())
+                    .title("Healthy Implementation Task")
+                    .goal("Should be claimed cleanly")
+                    .priority(10)
+                    .build());
+            healthyIdRef.set(healthyTask.getTaskId());
+
+            ObjectNode cfg = CliJson.newObject();
+            cfg.put("enabled", false);
+            cfg.put("maxConcurrent", 3);
+            cfg.put("defaultPoolGroup", "default");
+            cfg.put("useWorktree", false);
+            orch.configureAutoClaim(cfg);
+
+            Map<String, Object> tick = orch.getAutoClaimScheduler().tickOnce();
+            @SuppressWarnings("unchecked")
+            List<String> claimed = (List<String>) tick.get("claimedTaskIds");
+            Assert.assertEquals(Collections.singletonList(healthyTask.getTaskId()), claimed);
+            Assert.assertTrue("Healthy task must execute", healthyDone.await(10, TimeUnit.SECONDS));
+
+            // Wait for healthy worker to settle
+            long deadline = System.currentTimeMillis() + 10_000L;
+            while (System.currentTimeMillis() < deadline
+                    && orch.getWorkerRuntimeSupport().hasActiveWorkerForTask(healthyTask.getTaskId())) {
+                Thread.sleep(50L);
+            }
+
+            // Verify review execution was NOT claimed/dispatched as an implementation worker and remains READY
+            Assert.assertEquals(TaskStatus.IN_REVIEW, gw.getTask(reviewTask.getTaskId()).getStatus());
+            Assert.assertEquals(ExecutionStatus.READY, gw.getExecution(readyReviewExec.getExecutionId()).getStatus());
+            // Verify budget-broken execution was NOT claimed/dispatched and remains READY
+            Assert.assertEquals(ExecutionStatus.READY, gw.getExecution(brokenExec.getExecutionId()).getStatus());
+            for (String p : executedPrompts) {
+                Assert.assertFalse("Review task must never be dispatched as implementation worker",
+                        p.contains(reviewTask.getTaskId()));
+                Assert.assertFalse("Budget-broken task must never be dispatched as implementation worker",
+                        p.contains(brokenTask.getTaskId()));
+            }
         } finally {
             orch.shutdown();
             cp.close();

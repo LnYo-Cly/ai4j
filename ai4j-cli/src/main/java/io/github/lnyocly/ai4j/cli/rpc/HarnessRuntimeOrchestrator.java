@@ -176,7 +176,7 @@ final class HarnessRuntimeOrchestrator {
         this.onAgentsUpdated = onAgentsUpdated;
         this.subcallListener = subcallListener;
 
-        this.workerPool = DaemonRuntimeExecutors.newBoundedFallbackIoExecutor(4, "ai4j-harness-worker");
+        this.workerPool = DaemonRuntimeExecutors.newIoExecutor("ai4j-harness-worker");
         this.acpClientDetector = new AcpClientDetector(new Runnable() {
             @Override
             public void run() {
@@ -697,8 +697,8 @@ final class HarnessRuntimeOrchestrator {
         String taskId = optStr(params, "taskId");
         final String workerName = firstNonBlank(optStr(params, "agentId"), optStr(params, "workerId"), "general-governed-agent");
         final String instructions = requiredStr(params, "instructions");
-        final String runtimeId = firstNonBlank(optStr(params, "runtimeInstanceId"), "sdk-default");
         final String poolGroup = optStr(params, "poolGroup");
+        final String runtimeId = firstNonBlank(optStr(params, "runtimeInstanceId"), poolGroup != null ? "auto" : "sdk-default");
         final boolean autoSubmit = !params.has("autoSubmit") || params.get("autoSubmit").asBoolean(true);
         final boolean autoReview = params.has("autoReview")
                 ? params.get("autoReview").asBoolean(false)
@@ -806,7 +806,7 @@ final class HarnessRuntimeOrchestrator {
             accepted.put("category", CATEGORY_WORKER);
             accepted.put("taskId", resolvedTaskId);
             accepted.put("executionId", executionId);
-            accepted.put("runtimeInstanceId", runtimeId);
+            accepted.put("runtimeInstanceId", String.valueOf(runtime.get("id")));
             accepted.put("runtimeType", runtimeType);
             accepted.put("status", "running");
             accepted.put("async", Boolean.TRUE);
@@ -872,11 +872,12 @@ final class HarnessRuntimeOrchestrator {
 
             // 1. Record durable worker delivery evidence
             String finalRtId = activity.get("runtimeInstanceId") == null ? runtimeId : String.valueOf(activity.get("runtimeInstanceId"));
+            String finalRtType = activity.get("runtimeType") == null ? runtimeType : String.valueOf(activity.get("runtimeType"));
             io.github.lnyocly.ai4j.harness.EvidenceRecord evid = gateway.recordEvidence(HarnessEvidenceSpec.builder()
                     .scopeKey(controlPlane.getScopeKey())
                     .taskId(taskId)
                     .executionId(executionId)
-                    .kind("worker-delivery:" + runtimeType)
+                    .kind("worker-delivery:" + finalRtType)
                     .location(worktreePath != null ? ("worktree://" + worktreeBranch + "@" + worktreePath) : ("runtime://" + finalRtId + "/" + executionId))
                     .summary(clip(output, 400))
                     .build(), workerActor);
@@ -967,7 +968,7 @@ final class HarnessRuntimeOrchestrator {
             if (shouldSubmit) {
                 StringBuilder notes = new StringBuilder();
                 notes.append("Executed by Dispatched Worker `").append(workerName)
-                        .append("` via `").append(runtimeType).append("` runtime `").append(runtimeId)
+                        .append("` via `").append(finalRtType).append("` runtime `").append(finalRtId)
                         .append("` in ").append(elapsed).append("ms.");
                 if (worktreeBranch != null) {
                     notes.append(" Worktree branch: `").append(worktreeBranch).append("` (`").append(worktreePath).append("`).");
@@ -2371,6 +2372,11 @@ final class HarnessRuntimeOrchestrator {
         if ("auto".equalsIgnoreCase(runtimeId)) {
             List<Map<String, Object>> cands = poolRouter.selectCandidates("auto", poolGroup, null, 0, null, null, listRuntimeInstances(), true);
             if (!cands.isEmpty()) return cands.get(0);
+            Map<String, Object> sentinel = new LinkedHashMap<String, Object>();
+            sentinel.put("id", "auto");
+            sentinel.put("runtimeType", RUNTIME_SDK);
+            if (poolGroup != null) sentinel.put("poolGroup", poolGroup);
+            return sentinel;
         }
         return resolveRuntime(runtimeId);
     }
