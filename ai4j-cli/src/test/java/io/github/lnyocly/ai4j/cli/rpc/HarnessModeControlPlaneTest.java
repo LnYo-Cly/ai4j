@@ -74,10 +74,21 @@ public class HarnessModeControlPlaneTest {
         assertFalse(containsTool(harnessTools, TuiHostTools.TOOL_PLUGIN_CREATE));
 
         List<Object> buildTools = RpcAgentFactory.ResilientReasoningModelClient.filterToolsForMode(allTools, "build");
-        assertFalse(containsTool(buildTools, HarnessToolNames.TASK_MANAGE));
+        // DEF-RT-08: Default chat progressively exposes lightweight bootstrap tools, keeping heavy orchestrator tools hidden until expanded
+        assertTrue(containsTool(buildTools, HarnessToolNames.CONTEXT_GET));
+        assertTrue(containsTool(buildTools, HarnessToolNames.TASK_MANAGE));
+        assertTrue(containsTool(buildTools, HarnessToolNames.FACT_RECORD));
+        assertTrue(containsTool(buildTools, HarnessToolNames.DECISION_PROPOSE));
         assertFalse(containsTool(buildTools, HarnessRuntimeOrchestrator.TOOL_DISPATCH_WORKER));
+        assertFalse(containsTool(buildTools, HarnessToolNames.SUBMISSION_REQUEST));
         assertFalse(containsTool(buildTools, TuiHostTools.TOOL_RUN_CODE));
         assertTrue(containsTool(buildTools, "bash"));
+
+        List<Object> expandedStandardTools = RpcAgentFactory.ResilientReasoningModelClient.filterToolsForMode(
+                allTools, "standard", io.github.lnyocly.ai4j.cli.CliProtocol.CHAT, "client", true);
+        assertTrue(containsTool(expandedStandardTools, HarnessRuntimeOrchestrator.TOOL_DISPATCH_WORKER));
+        assertTrue(containsTool(expandedStandardTools, HarnessToolNames.SUBMISSION_REQUEST));
+        assertFalse(containsTool(expandedStandardTools, TuiHostTools.TOOL_RUN_CODE));
 
         String prompt = RpcAgentFactory.ResilientReasoningModelClient.buildModeSystemPromptAddon("harness");
         assertNotNull(prompt);
@@ -364,7 +375,7 @@ public class HarnessModeControlPlaneTest {
         assertTrue(containsTool(stdChat, TuiHostTools.TOOL_JOB_START));
         assertTrue(containsTool(stdChat, TuiHostTools.TOOL_WEB_SEARCH));
         assertTrue(containsTool(stdChat, TuiHostTools.TOOL_SUBAGENT));
-        assertFalse(containsTool(stdChat, HarnessToolNames.TASK_MANAGE));
+        assertTrue(containsTool(stdChat, HarnessToolNames.TASK_MANAGE));
 
         List<Object> harnessChat = RpcAgentFactory.ResilientReasoningModelClient.filterToolsForMode(
                 catalog, "harness", io.github.lnyocly.ai4j.cli.CliProtocol.CHAT, "auto");

@@ -122,9 +122,28 @@ public class HarnessFullCapabilityTest {
             @SuppressWarnings("unchecked")
             List<Map<String, Object>> completed = (List<Map<String, Object>>) waited.get("completed");
             Assert.assertEquals(1, completed.size());
+            // DEF-RT-06: non-zero verifyCommand MUST block autoSubmit and request rework
+            Assert.assertEquals(Boolean.TRUE, completed.get(0).get("verifyFailed"));
+            Assert.assertEquals(Boolean.FALSE, completed.get(0).get("submitted"));
+            Assert.assertEquals(Boolean.TRUE, completed.get(0).get("needsRework"));
+            Assert.assertEquals("ACTIVE", String.valueOf(controlPlane.getGateway().getTask(taskId).getStatus()));
 
-            // Now dispatch independent reviewer: even though fakeModel returns VERDICT: APPROVED,
-            // the failed verifyCommand (exit 3) MUST enforce CHANGES_REQUESTED!
+            // Even if submitted manually carrying the failed verifyCommand evidence, independent reviewer
+            // MUST still deterministically enforce hardGateFailed=true and CHANGES_REQUESTED!
+            ObjectNode manualSubmit = CliJson.newObject();
+            manualSubmit.put("taskId", taskId);
+            manualSubmit.put("completionClaim", "manual submit with failing verify evidence");
+            com.fasterxml.jackson.databind.node.ArrayNode evIds = CliJson.newArray();
+            @SuppressWarnings("unchecked")
+            List<String> recordedEv = (List<String>) completed.get(0).get("evidenceIds");
+            if (recordedEv != null) {
+                for (String eid : recordedEv) {
+                    evIds.add(eid);
+                }
+            }
+            manualSubmit.set("evidenceIds", evIds);
+            controlPlane.submitTask(manualSubmit);
+
             ObjectNode revArgs = CliJson.newObject();
             revArgs.put("taskId", taskId);
             Map<String, Object> reviewed = orchestrator.dispatchReviewer(revArgs);

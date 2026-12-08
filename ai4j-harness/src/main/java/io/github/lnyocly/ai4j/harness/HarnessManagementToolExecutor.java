@@ -320,13 +320,46 @@ public final class HarnessManagementToolExecutor implements AsyncToolExecutor {
         result.put("runnableTasks", gateway.listRunnableTasks(context.getScopeKey()));
         result.put("openWaits", gateway.listOpenWaitsInScope(context.getScopeKey()));
         result.put("escalations", gateway.listEscalations(context.getScopeKey()));
-        result.put("facts", gateway.listFactsInScope(context.getScopeKey()));
-        result.put("decisions", gateway.listDecisionsInScope(context.getScopeKey()));
+        List<FactRecord> facts = gateway.listFactsInScope(context.getScopeKey());
+        List<DecisionRecord> decisions = gateway.listDecisionsInScope(context.getScopeKey());
+        recordContextReadSet(gateway, facts, decisions);
+        result.put("facts", facts);
+        result.put("decisions", decisions);
         result.put("evidence", gateway.listEvidenceInScope(context.getScopeKey()));
         result.put("relations", gateway.listRelationsInScope(context.getScopeKey()));
         result.put("toolInvocations", gateway.listToolInvocationsInScope(context.getScopeKey()));
         result.put("learnedRules", gateway.listLearnedRulesInScope(context.getScopeKey()));
         return result;
+    }
+
+    private void recordContextReadSet(HarnessCommandGateway gateway,
+                                      List<FactRecord> facts,
+                                      List<DecisionRecord> decisions) {
+        String executionId = context.getExecutionId();
+        if (executionId == null || executionId.trim().isEmpty()) {
+            return;
+        }
+        ExecutionRecord exec = gateway.getExecution(executionId);
+        if (exec == null || (exec.getStatus() != ExecutionStatus.READY
+                && exec.getStatus() != ExecutionStatus.RUNNING
+                && exec.getStatus() != ExecutionStatus.WAITING)) {
+            return;
+        }
+        HarnessActor currentActor = actor();
+        if (facts != null) {
+            for (FactRecord fact : facts) {
+                if (fact != null && fact.getFactId() != null) {
+                    gateway.recordFactRead(executionId, fact.getFactId(), currentActor);
+                }
+            }
+        }
+        if (decisions != null) {
+            for (DecisionRecord decision : decisions) {
+                if (decision != null && decision.getDecisionId() != null) {
+                    gateway.recordDecisionRead(executionId, decision.getDecisionId(), currentActor);
+                }
+            }
+        }
     }
 
     private AgentToolExecution relationManage(AgentToolCall call, Map<String, Object> arguments) {

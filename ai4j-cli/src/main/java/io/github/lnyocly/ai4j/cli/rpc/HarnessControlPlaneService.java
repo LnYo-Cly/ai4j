@@ -150,6 +150,9 @@ final class HarnessControlPlaneService implements Closeable {
     private volatile Boolean consentOverride;
     private volatile boolean autoReviewer = true;
     private volatile Map<String, Object> activeGoal;
+    private volatile boolean progressiveHarnessEngaged;
+    private volatile java.util.function.Function<EscalationRecord, Map<String, Object>> onEscalationAnswered;
+    private volatile java.util.function.Consumer<String> onTaskCompleted;
 
     HarnessControlPlaneService(Path workspacePath,
                                Supplier<String> sessionIdSupplier,
@@ -653,6 +656,34 @@ final class HarnessControlPlaneService implements Closeable {
         return clean.length() <= max ? clean : clean.substring(0, max) + "...";
     }
 
+    void setOnEscalationAnswered(java.util.function.Function<EscalationRecord, Map<String, Object>> callback) {
+        this.onEscalationAnswered = callback;
+    }
+
+    void setOnTaskCompleted(java.util.function.Consumer<String> callback) {
+        this.onTaskCompleted = callback;
+    }
+
+    void markProgressiveHarnessEngaged() {
+        this.progressiveHarnessEngaged = true;
+    }
+
+    boolean isProgressiveHarnessExpanded() {
+        if (progressiveHarnessEngaged || activeGoal != null || activeExecutionId != null) {
+            return true;
+        }
+        try {
+            List<TaskRecord> tasks = gateway.listTasks(scopeKey);
+            for (TaskRecord t : tasks) {
+                if (t != null && t.getStatus() != TaskStatus.DONE && t.getStatus() != TaskStatus.CANCELLED) {
+                    return true;
+                }
+            }
+        } catch (RuntimeException ignored) {
+        }
+        return false;
+    }
+
     AgentToolRegistry getToolRegistry() {
         return toolRegistry;
     }
@@ -664,6 +695,7 @@ final class HarnessControlPlaneService implements Closeable {
                 if (call == null || !HarnessToolNames.isManagementTool(call.getName())) {
                     return null;
                 }
+                progressiveHarnessEngaged = true;
                 HarnessExecutionContext ctx = ensureActiveExecutionContext();
                 HarnessManagementToolExecutor delegate = new HarnessManagementToolExecutor(ctx);
                 String output = delegate.execute(call);
@@ -1238,6 +1270,10 @@ final class HarnessControlPlaneService implements Closeable {
         }
         TaskRecord completed = gateway.completeTask(taskId, submissionId, actor);
         materializeTaskPackage(taskId, "Task completed and closed out.");
+        java.util.function.Consumer<String> cleanupHook = this.onTaskCompleted;
+        if (cleanupHook != null) {
+            cleanupHook.accept(taskId);
+        }
         notifyChanged();
         decisionsRuntime.triggerPostCompletionAsync(completed, submissionId, actor);
         Map<String, Object> res = new LinkedHashMap<String, Object>();
@@ -1298,7 +1334,16 @@ final class HarnessControlPlaneService implements Closeable {
         HarnessActor actor = resolveActor(params, HarnessActor.human("owner"));
         EscalationRecord rec = gateway.answerEscalation(escalationId, answer, selectedOption, rationale, actor);
         notifyChanged();
-        return Collections.<String, Object>singletonMap("escalation", toPlainObject(rec));
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("escalation", toPlainObject(rec));
+        java.util.function.Function<EscalationRecord, Map<String, Object>> wakeHook = this.onEscalationAnswered;
+        if (wakeHook != null && rec != null) {
+            Map<String, Object> resumed = wakeHook.apply(rec);
+            if (resumed != null && !resumed.isEmpty()) {
+                out.put("resumedWorker", resumed);
+            }
+        }
+        return out;
     }
 
     Map<String, Object> steerExecution(ObjectNode params) {
@@ -2140,8 +2185,6 @@ final class HarnessControlPlaneService implements Closeable {
         return trimmed.isEmpty() ? null : trimmed;
     }
 
-    private static final DateTimeFormatter PROGRESS_TS = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
-
     private Path resolveBuiltinTaskDir(String taskId) {
         String safeId = taskId.replaceAll("[^a-zA-Z0-9._-]", "_");
         return storeDir.resolve("tasks").resolve(safeId).normalize();
@@ -2151,135 +2194,8 @@ final class HarnessControlPlaneService implements Closeable {
         if (safeTrim(taskId) == null) {
             return;
         }
-        TaskRecord task = gateway.getTaskInScope(taskId, scopeKey);
-        if (task == null) {
-            return;
-        }
-        try {
-            Path taskDir = resolveBuiltinTaskDir(task.getTaskId());
-            if (!taskDir.startsWith(storeDir)) {
-                return;
-            }
-            Files.createDirectories(taskDir);
-            Files.createDirectories(taskDir.resolve("artifacts"));
-
-            // 1. task_plan.md
-            StringBuilder planMd = new StringBuilder();
-            planMd.append("# ").append(task.getTitle() == null ? task.getTaskId() : task.getTitle()).append("\n\n");
-            planMd.append("- **Task ID**: `").append(task.getTaskId()).append("`\n");
-            planMd.append("- **Status**: `").append(task.getStatus() == null ? "PLANNED" : task.getStatus().name()).append("`\n");
-            if (task.getVerticalKind() != null) {
-                planMd.append("- **Domain**: `").append(task.getVerticalKind()).append("`\n");
-            }
-            if (task.getWorkId() != null) {
-                planMd.append("- **Workstream**: `").append(task.getWorkId()).append("`\n");
-            }
-            planMd.append("\n");
-            if (task.getGoal() != null && !task.getGoal().trim().isEmpty()) {
-                planMd.append("## Goal\n\n").append(task.getGoal().trim()).append("\n\n");
-            }
-            if (task.getPlan() != null && !task.getPlan().trim().isEmpty()) {
-                planMd.append("## Plan\n\n").append(task.getPlan().trim()).append("\n");
-            }
-            Files.write(taskDir.resolve("task_plan.md"), planMd.toString().getBytes(StandardCharsets.UTF_8));
-
-            // 2. progress.md (append-only log)
-            Path progressFile = taskDir.resolve("progress.md");
-            if (progressEntry != null && !progressEntry.trim().isEmpty()) {
-                String ts = Instant.now().atZone(ZoneId.systemDefault()).format(PROGRESS_TS);
-                String header = Files.isRegularFile(progressFile) ? "" : ("# Progress Log\n\n");
-                String line = header + "- **" + ts + "** — " + progressEntry.trim() + "\n";
-                Files.write(progressFile, line.getBytes(StandardCharsets.UTF_8),
-                        StandardOpenOption.CREATE, StandardOpenOption.APPEND);
-            } else if (!Files.isRegularFile(progressFile)) {
-                String ts = Instant.ofEpochMilli(Math.max(1L, task.getCreatedAtEpochMs()))
-                        .atZone(ZoneId.systemDefault()).format(PROGRESS_TS);
-                String initial = "# Progress Log\n\n- **" + ts + "** — Task initialized (`"
-                        + (task.getStatus() == null ? "PLANNED" : task.getStatus().name()) + "`).\n";
-                Files.write(progressFile, initial.getBytes(StandardCharsets.UTF_8));
-            }
-
-            // 3. facts.md
-            List<FactRecord> facts = gateway.listFactsInScope(scopeKey);
-            StringBuilder factsMd = new StringBuilder();
-            for (FactRecord f : facts) {
-                if (task.getTaskId().equals(f.getTaskId())) {
-                    factsMd.append("- ").append(f.getStatement());
-                    if (f.getSource() != null && !f.getSource().trim().isEmpty()) {
-                        factsMd.append(" *(source: `").append(f.getSource().trim()).append("`)*");
-                    }
-                    factsMd.append("\n");
-                }
-            }
-            if (factsMd.length() > 0) {
-                Files.write(taskDir.resolve("facts.md"),
-                        ("# Verified Facts\n\n" + factsMd.toString()).getBytes(StandardCharsets.UTF_8));
-            }
-
-            // 4. review.md & closeout.md when submission exists
-            HarnessState state = gateway.getState();
-            String subId = task.getSubmissionId();
-            SubmissionRecord sub = subId == null ? null : state.getSubmissions().get(subId);
-            if (sub != null) {
-                List<ExecutionReviewRecord> reviews = gateway.listExecutionReviews(subId);
-                List<ContentPinnedConsentRecord> consents = gateway.listConsents(subId);
-                if (!reviews.isEmpty() || !consents.isEmpty()) {
-                    StringBuilder revMd = new StringBuilder("# Review & Sign-off\n\n");
-                    for (ExecutionReviewRecord r : reviews) {
-                        revMd.append("## Verdict: `").append(r.getVerdict()).append("`\n\n");
-                        if (r.getFindingsSummary() != null) {
-                            revMd.append(r.getFindingsSummary()).append("\n\n");
-                        }
-                        if (r.getRationale() != null && !r.getRationale().equals(r.getFindingsSummary())) {
-                            revMd.append("- Rationale: ").append(r.getRationale()).append("\n");
-                        }
-                        if (r.getFindings() != null && !r.getFindings().isEmpty()) {
-                            for (ReviewFinding f : r.getFindings()) {
-                                revMd.append("- [").append(f.getSeverity()).append("] ").append(f.getSummary()).append("\n");
-                            }
-                        }
-                        revMd.append("\n");
-                    }
-                    for (ContentPinnedConsentRecord c : consents) {
-                        revMd.append("## Owner Consent: `").append(c.isApproved() ? "APPROVED" : "REJECTED").append("`\n\n");
-                        if (c.getRationale() != null) {
-                            revMd.append(c.getRationale()).append("\n\n");
-                        }
-                        if (c.getSubmissionDigest() != null) {
-                            revMd.append("- Pinned Digest: `").append(c.getSubmissionDigest()).append("`\n");
-                        }
-                    }
-                    Files.write(taskDir.resolve("review.md"), revMd.toString().getBytes(StandardCharsets.UTF_8));
-                }
-
-                StringBuilder closeoutMd = new StringBuilder("# Closeout Summary\n\n");
-                closeoutMd.append("- **Status**: `").append(task.getStatus()).append("`\n");
-                closeoutMd.append("- **Submission**: `").append(sub.getSubmissionId()).append("`\n");
-                if (sub.getSubmissionDigest() != null) {
-                    closeoutMd.append("- **Digest**: `").append(sub.getSubmissionDigest()).append("`\n");
-                }
-                closeoutMd.append("\n## Completion Claim\n\n").append(sub.getCompletionClaim() == null ? "-" : sub.getCompletionClaim()).append("\n\n");
-                if (sub.getVerificationNotes() != null && !sub.getVerificationNotes().trim().isEmpty()) {
-                    closeoutMd.append("## Verification Notes\n\n").append(sub.getVerificationNotes().trim()).append("\n\n");
-                }
-                if (sub.getDeliverables() != null && !sub.getDeliverables().isEmpty()) {
-                    closeoutMd.append("## Deliverables\n\n");
-                    for (String d : sub.getDeliverables()) {
-                        closeoutMd.append("- `").append(d).append("`\n");
-                    }
-                    closeoutMd.append("\n");
-                }
-                if (sub.getKnownGaps() != null && !sub.getKnownGaps().isEmpty()) {
-                    closeoutMd.append("## Known Gaps\n\n");
-                    for (String g : sub.getKnownGaps()) {
-                        closeoutMd.append("- ").append(g).append("\n");
-                    }
-                    closeoutMd.append("\n");
-                }
-                Files.write(taskDir.resolve("closeout.md"), closeoutMd.toString().getBytes(StandardCharsets.UTF_8));
-            }
-        } catch (IOException | RuntimeException ignored) {
-        }
+        TaskPackageDocManager.materializeTaskPackage(
+                storeDir, gateway, scopeKey, resolveBuiltinTaskDir(taskId), taskId, progressEntry);
     }
 
     @SuppressWarnings("unchecked")
@@ -2455,98 +2371,8 @@ final class HarnessControlPlaneService implements Closeable {
     }
 
     Map<String, Object> readTaskDocs(String taskId) {
-        Map<String, Object> out = new LinkedHashMap<String, Object>();
-        out.put("taskId", taskId);
-        List<Map<String, Object>> docs = new ArrayList<Map<String, Object>>();
-        out.put("docs", docs);
-        if (safeTrim(taskId) == null) {
-            return out;
-        }
-        TaskRecord task = gateway.getTaskInScope(taskId, scopeKey);
-        if (task == null) {
-            return out;
-        }
-        materializeTaskPackage(task.getTaskId(), null);
-        final Path taskDir = resolveBuiltinTaskDir(task.getTaskId());
-        if (!Files.isDirectory(taskDir)) {
-            return out;
-        }
-        out.put("packageDir", workspacePath.relativize(taskDir).toString().replace('\\', '/'));
-
-        final List<Path> discovered = new ArrayList<Path>();
-        try {
-            Files.walkFileTree(taskDir, EnumSet.noneOf(FileVisitOption.class), 6, new SimpleFileVisitor<Path>() {
-                @Override
-                public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
-                    if (!dir.equals(taskDir)) {
-                        Path dn = dir.getFileName();
-                        if (dn != null && dn.toString().startsWith(".")) {
-                            return FileVisitResult.SKIP_SUBTREE;
-                        }
-                    }
-                    return FileVisitResult.CONTINUE;
-                }
-
-                @Override
-                public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
-                    if (discovered.size() >= 100) {
-                        return FileVisitResult.TERMINATE;
-                    }
-                    Path fn = file.getFileName();
-                    if (fn == null || fn.toString().startsWith(".")) {
-                        return FileVisitResult.CONTINUE;
-                    }
-                    if (HarnessControlPlaneStoreSupport.isSupportedDocFile(fn.toString())) {
-                        discovered.add(file.toAbsolutePath().normalize());
-                    }
-                    return FileVisitResult.CONTINUE;
-                }
-            });
-        } catch (IOException ignored) {
-        }
-
-        Collections.sort(discovered, new Comparator<Path>() {
-            @Override
-            public int compare(Path a, Path b) {
-                String relA = taskDir.relativize(a).toString().replace('\\', '/');
-                String relB = taskDir.relativize(b).toString().replace('\\', '/');
-                int rankA = HarnessControlPlaneStoreSupport.docSortRank(relA);
-                int rankB = HarnessControlPlaneStoreSupport.docSortRank(relB);
-                if (rankA != rankB) {
-                    return Integer.compare(rankA, rankB);
-                }
-                return relA.compareToIgnoreCase(relB);
-            }
-        });
-
-        int maxBytesPerFile = 262144;
-        for (Path docFile : discovered) {
-            if (!docFile.startsWith(taskDir) || !Files.isRegularFile(docFile)) {
-                continue;
-            }
-            try {
-                long totalSize = Files.size(docFile);
-                byte[] bytes = HarnessControlPlaneStoreSupport.readPrefixBytes(docFile, maxBytesPerFile);
-                boolean truncated = totalSize > maxBytesPerFile || bytes.length > maxBytesPerFile;
-                String content = new String(bytes, 0, Math.min(bytes.length, maxBytesPerFile), StandardCharsets.UTF_8);
-                String relInPkg = taskDir.relativize(docFile).toString().replace('\\', '/');
-                int slashIdx = relInPkg.lastIndexOf('/');
-                String dirPart = slashIdx >= 0 ? relInPkg.substring(0, slashIdx) : "";
-                String baseName = slashIdx >= 0 ? relInPkg.substring(slashIdx + 1) : relInPkg;
-                Map<String, Object> d = new LinkedHashMap<String, Object>();
-                d.put("name", baseName);
-                d.put("relativePath", relInPkg);
-                d.put("dir", dirPart);
-                d.put("kind", HarnessControlPlaneStoreSupport.detectDocKind(baseName));
-                d.put("path", workspacePath.relativize(docFile).toString().replace('\\', '/'));
-                d.put("content", content);
-                d.put("truncated", Boolean.valueOf(truncated));
-                d.put("sizeBytes", Long.valueOf(totalSize));
-                docs.add(d);
-            } catch (IOException ignored) {
-            }
-        }
-        return out;
+        Path taskDir = safeTrim(taskId) == null ? null : resolveBuiltinTaskDir(taskId);
+        return TaskPackageDocManager.readTaskDocs(storeDir, workspacePath, gateway, scopeKey, taskDir, taskId);
     }
 
     Map<String, Object> inspectEntity(String kind, String id) {

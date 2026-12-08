@@ -5,7 +5,9 @@ import io.github.lnyocly.ai4j.agent.AgentContext;
 import io.github.lnyocly.ai4j.agent.AgentExecutionStatus;
 import io.github.lnyocly.ai4j.agent.AgentOptions;
 import io.github.lnyocly.ai4j.agent.AgentRequest;
+import io.github.lnyocly.ai4j.agent.interceptor.ModelRequestHook;
 import io.github.lnyocly.ai4j.agent.memory.MemorySnapshot;
+import io.github.lnyocly.ai4j.agent.model.AgentPrompt;
 import io.github.lnyocly.ai4j.agent.tool.AgentToolCall;
 import io.github.lnyocly.ai4j.agent.tool.AgentToolVisibility;
 import io.github.lnyocly.ai4j.agent.tool.ToolExecutor;
@@ -20,6 +22,7 @@ import io.github.lnyocly.ai4j.harness.HarnessRunBudget;
 import io.github.lnyocly.ai4j.harness.HarnessToolExecutor;
 import io.github.lnyocly.ai4j.harness.HarnessToolInterceptor;
 import io.github.lnyocly.ai4j.harness.HarnessToolRegistry;
+import io.github.lnyocly.ai4j.harness.SteerRecord;
 import io.github.lnyocly.ai4j.harness.WaitRecord;
 import io.github.lnyocly.ai4j.harness.WaitType;
 
@@ -28,6 +31,7 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Runs the existing {@link CodingAgent} through the generic Harness protocol.
@@ -167,6 +171,40 @@ public final class CodingAgentHarnessExecutionAdapter implements HarnessExecutio
                 ? context.getToolVisibility() : toolVisibility);
         context.setToolExecutor(new HarnessToolExecutor(executionContext, businessExecutor));
         context.setToolInterceptor(new HarnessToolInterceptor(context.getToolInterceptor()));
+        final ModelRequestHook baseModelHook = context.getModelRequestHook();
+        final AtomicInteger stepCounter = new AtomicInteger(0);
+        context.setModelRequestHook(new ModelRequestHook() {
+            @Override
+            public AgentPrompt beforeModelRequest(AgentPrompt prompt, AgentContext agentContext) {
+                AgentPrompt current = baseModelHook == null
+                        ? prompt : baseModelHook.beforeModelRequest(prompt, agentContext);
+                if (current == null) {
+                    current = prompt;
+                }
+                if (executionContext.getExecutionId() != null) {
+                    List<SteerRecord> steers = executionContext.getGateway().consumePendingSteers(
+                            executionContext.getExecutionId(), stepCounter.getAndIncrement());
+                    if (steers != null && !steers.isEmpty()) {
+                        StringBuilder steerText = new StringBuilder();
+                        for (SteerRecord steer : steers) {
+                            if (steer != null && steer.getInstructions() != null
+                                    && !steer.getInstructions().trim().isEmpty()) {
+                                if (steerText.length() > 0) {
+                                    steerText.append("\n");
+                                }
+                                steerText.append("[HARNESS_STEER]: ").append(steer.getInstructions().trim());
+                            }
+                        }
+                        if (steerText.length() > 0) {
+                            current = current.toBuilder()
+                                    .instructions(appendPrompt(current.getInstructions(), steerText.toString()))
+                                    .build();
+                        }
+                    }
+                }
+                return current;
+            }
+        });
         context.setOptions(optionsBuilder.build());
         context.setSessionId(session.getSessionId());
         String harnessPrompt = HarnessPrompts.instructions();
