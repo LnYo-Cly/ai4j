@@ -625,7 +625,7 @@ export function HarnessView({
         ) : (
           <>
             {nav === "overview" && <HarnessOverviewTab ctx={subCtx} />}
-            {nav === "center" && <CenterOpsPanel daemonClient={client} projectKey={overview?.scopeKey} onToast={onToast} />}
+            {nav === "center" && <CenterOpsPanel daemonClient={client} projectKey={overview?.scopeKey && !overview.scopeKey.startsWith("/") && !/^[a-zA-Z]:[\\/]/.test(overview.scopeKey) && overview.scopeKey !== "default" ? overview.scopeKey : undefined} onToast={onToast} />}
             {nav === "work" && (
               <HarnessWorkBoardTab
                 ctx={subCtx}

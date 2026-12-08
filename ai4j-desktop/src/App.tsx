@@ -4916,7 +4916,7 @@ export default function App() {
             onZoomImage={(img) => setLightboxImage(img)}
           />
         ) : navPage === "inbox" ? (
-          <GlobalInboxView inbox={iceberg.globalInbox} loading={iceberg.globalInboxLoading} activeWorkspacePath={activeWorkspacePath} onRefresh={iceberg.refreshGlobalInbox} onSelectWorkspace={async (p) => { await handleSwitchWorkspace(p); setNavPage("workbench"); setWorkbenchTab("chat") }} onInspectTask={iceberg.handleInspectTask} onApproveItem={iceberg.handleApproveItem} onRejectItem={iceberg.handleRejectItem} onAnswerEscalation={iceberg.handleAnswerEscalation} onResolveDecision={iceberg.handleResolveDecision} onSteerItem={iceberg.handleSteerItem} onCancelItem={iceberg.handleCancelItem} />
+          <GlobalInboxView inbox={iceberg.globalInbox} loading={iceberg.globalInboxLoading} activeWorkspacePath={activeWorkspacePath} onRefresh={iceberg.refreshGlobalInbox} onSelectWorkspace={async (p) => { await handleSwitchWorkspace(p); setNavPage("workbench"); setWorkbenchTab("chat") }} onInspectTask={iceberg.handleInspectTask} onApproveItem={iceberg.handleApproveItem} onRejectItem={iceberg.handleRejectItem} onAnswerEscalation={iceberg.handleAnswerEscalation} onResolveDecision={iceberg.handleResolveDecision} onSteerItem={iceberg.handleSteerItem} onCancelItem={iceberg.handleCancelItem} onOpenControlPlane={() => { setNavPage("harness"); void refreshHarnessOverview() }} />
         ) : navPage === "harness" ? (
           <HarnessView
             client={client}

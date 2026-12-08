@@ -27,6 +27,7 @@ export interface GlobalInboxViewProps {
   onResolveDecision: (item: IcebergInboxItem, status: "ACCEPTED" | "REJECTED", rationale?: string) => Promise<void>
   onSteerItem?: (item: IcebergInboxItem, instructions: string) => Promise<void>
   onCancelItem?: (item: IcebergInboxItem) => Promise<void>
+  onOpenControlPlane?: () => void
 }
 
 type InboxFilter = "all" | IcebergInboxCategory
@@ -48,7 +49,7 @@ function verdictVariant(verdict?: string | null): "emerald" | "rose" | "amber" {
 export function GlobalInboxView(props: GlobalInboxViewProps) {
   const {
     inbox, loading = false, activeWorkspacePath, onRefresh, onSelectWorkspace, onInspectTask,
-    onApproveItem, onRejectItem, onAnswerEscalation, onResolveDecision, onSteerItem, onCancelItem,
+    onApproveItem, onRejectItem, onAnswerEscalation, onResolveDecision, onSteerItem, onCancelItem, onOpenControlPlane,
   } = props
   const { t } = useTranslation()
   const [filter, setFilter] = useState<InboxFilter>("all")
@@ -113,10 +114,18 @@ export function GlobalInboxView(props: GlobalInboxViewProps) {
             </div>
             <p className="mt-0.5 text-[12px] text-[var(--ai4j-text-muted)]">{t("iceberg.inboxSubtitle")}</p>
           </div>
-          <Button size="sm" variant="outline" disabled={loading || refreshing} onClick={() => void handleRefresh()}>
-            <RefreshCw className={cn("h-3.5 w-3.5", (loading || refreshing) && "animate-spin")} />
-            {t("common.refresh")}
-          </Button>
+          <div className="flex items-center gap-2">
+            {onOpenControlPlane && (
+              <Button size="sm" variant="ghost" data-testid="inbox-open-control-plane" onClick={onOpenControlPlane}>
+                <Globe className="h-3.5 w-3.5" />
+                {t("iceberg.openControlPlane")}
+              </Button>
+            )}
+            <Button size="sm" variant="outline" disabled={loading || refreshing} onClick={() => void handleRefresh()}>
+              <RefreshCw className={cn("h-3.5 w-3.5", (loading || refreshing) && "animate-spin")} />
+              {t("common.refresh")}
+            </Button>
+          </div>
         </div>
 
         <div className="mx-auto mt-3 flex max-w-4xl flex-wrap items-center gap-1.5">

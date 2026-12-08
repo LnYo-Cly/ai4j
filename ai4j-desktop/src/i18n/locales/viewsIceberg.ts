@@ -71,6 +71,7 @@ export const icebergZh = {
     secretSavedNotice: "已加密存入本地保险库（未写入对话历史）",
     ownerBadge: "human:owner 签核",
     actionSucceeded: "操作已完成",
+    openControlPlane: "高级控制台",
   },
 } as const
 
@@ -147,5 +148,6 @@ export const icebergEn = {
     secretSavedNotice: "Saved to local encrypted vault (excluded from chat history)",
     ownerBadge: "human:owner sign-off",
     actionSucceeded: "Action completed",
+    openControlPlane: "Control Plane",
   },
 } as const
