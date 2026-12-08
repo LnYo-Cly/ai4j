@@ -7,6 +7,7 @@ import io.github.lnyocly.ai4j.agent.interceptor.ToolCallDecision;
 import io.github.lnyocly.ai4j.agent.interceptor.ToolInterceptor;
 import io.github.lnyocly.ai4j.agent.model.AgentPrompt;
 import io.github.lnyocly.ai4j.agent.tool.AgentToolCall;
+import io.github.lnyocly.ai4j.cli.CliJson;
 import io.github.lnyocly.ai4j.coding.CodingAgentResult;
 import io.github.lnyocly.ai4j.harness.ExecutionRecord;
 import io.github.lnyocly.ai4j.harness.ExecutionStatus;
@@ -77,29 +78,13 @@ final class LocalWorkerRuntimeSupport {
     }
 
     static final class WorkerDispatchSpec {
-        final String taskId;
-        final String workerName;
-        final String instructions;
-        final String runtimeId;
-        final boolean autoSubmit;
-        final boolean autoReview;
-        final boolean useWorktree;
-        final String customBranch;
-        final int maxSteps;
-        final String verifyCommand;
-        final int verifyTimeoutSec;
+        final String taskId, workerName, instructions, runtimeId, customBranch, verifyCommand;
+        final boolean autoSubmit, autoReview, useWorktree;
+        final int maxSteps, verifyTimeoutSec;
 
-        WorkerDispatchSpec(String taskId,
-                           String workerName,
-                           String instructions,
-                           String runtimeId,
-                           boolean autoSubmit,
-                           boolean autoReview,
-                           boolean useWorktree,
-                           String customBranch,
-                           int maxSteps,
-                           String verifyCommand,
-                           int verifyTimeoutSec) {
+        WorkerDispatchSpec(String taskId, String workerName, String instructions, String runtimeId,
+                           boolean autoSubmit, boolean autoReview, boolean useWorktree,
+                           String customBranch, int maxSteps, String verifyCommand, int verifyTimeoutSec) {
             this.taskId = taskId;
             this.workerName = workerName;
             this.instructions = instructions;
@@ -115,15 +100,8 @@ final class LocalWorkerRuntimeSupport {
     }
 
     static final class ActiveWorkerHandle {
-        final String activityId;
-        final String taskId;
-        final String executionId;
-        final String leaseId;
+        final String activityId, taskId, executionId, leaseId, workerId, runtimeId, worktreePath, worktreeBranch;
         final long fencingToken;
-        final String workerId;
-        final String runtimeId;
-        final String worktreePath;
-        final String worktreeBranch;
         final AtomicBoolean cancelled = new AtomicBoolean(false);
         final AtomicInteger steersConsumed = new AtomicInteger(0);
         final AtomicInteger observedToolCalls = new AtomicInteger(0);
@@ -133,15 +111,9 @@ final class LocalWorkerRuntimeSupport {
         final AtomicReference<ScheduledFuture<?>> heartbeatRef = new AtomicReference<ScheduledFuture<?>>();
         final AtomicReference<CodingAgentResult> lastResultRef = new AtomicReference<CodingAgentResult>();
 
-        ActiveWorkerHandle(String activityId,
-                           String taskId,
-                           String executionId,
-                           String leaseId,
-                           long fencingToken,
-                           String workerId,
-                           String runtimeId,
-                           String worktreePath,
-                           String worktreeBranch) {
+        ActiveWorkerHandle(String activityId, String taskId, String executionId, String leaseId,
+                           long fencingToken, String workerId, String runtimeId,
+                           String worktreePath, String worktreeBranch) {
             this.activityId = activityId;
             this.taskId = taskId;
             this.executionId = executionId;
@@ -450,43 +422,118 @@ final class LocalWorkerRuntimeSupport {
                             + "` is not RUNNING (status=" + (exec == null ? "missing" : exec.getStatus())
                             + "); mutating tool `" + toolName + "` denied.");
                 }
-                if (handle.leaseId != null && !handle.leaseId.equals(exec.getLeaseId())) {
-                    return ToolCallDecision.block("HARNESS_LEASE_FENCED: lease mismatch for execution `"
+                if (handle.leaseId == null || exec.getLeaseId() == null || !handle.leaseId.equals(exec.getLeaseId())) {
+                    return ToolCallDecision.block("HARNESS_LEASE_FENCED: missing or mismatched lease for execution `"
                             + handle.executionId + "` before mutating tool `" + toolName + "`.");
                 }
-                if (handle.fencingToken > 0L && exec.getFencingToken() != handle.fencingToken) {
-                    return ToolCallDecision.block("HARNESS_LEASE_FENCED: stale fencingToken ("
+                if (handle.fencingToken <= 0L || exec.getFencingToken() != handle.fencingToken) {
+                    return ToolCallDecision.block("HARNESS_LEASE_FENCED: missing or stale fencingToken ("
                             + handle.fencingToken + " != " + exec.getFencingToken() + ") before mutating tool `"
                             + toolName + "`.");
                 }
                 HarnessState state = gateway.getState();
-                LeaseRecord lease = (state == null || state.getLeases() == null || exec.getLeaseId() == null)
+                LeaseRecord lease = (state == null || state.getLeases() == null)
                         ? null : state.getLeases().get(exec.getLeaseId());
-                if (lease != null && lease.isExpired(System.currentTimeMillis())) {
+                if (lease == null || lease.isExpired(System.currentTimeMillis())) {
                     return ToolCallDecision.block("HARNESS_LEASE_FENCED: lease `" + exec.getLeaseId()
-                            + "` has expired or been released before mutating tool `" + toolName + "`.");
+                            + "` is missing, expired, or released before mutating tool `" + toolName + "`.");
                 }
                 return ToolCallDecision.allow();
             }
         };
     }
 
-    /**
-     * Reports bounded slice resource usage to {@link HarnessCommandGateway#reportSliceUsage}
-     * so Task + Work budgets and circuit breakers are live on local workers (DEF-RT-02).
-     */
-    HarnessBudgetReportResult reportWorkerSliceUsage(HarnessCommandGateway gateway,
-                                                     String taskId,
-                                                     String executionId,
-                                                     CodingAgentResult result,
-                                                     int observedToolCalls,
-                                                     long elapsedMs,
-                                                     boolean failed,
-                                                     String errorSummary,
-                                                     HarnessActor workerActor) {
-        if (gateway == null || taskId == null || taskId.trim().isEmpty()) {
-            return null;
+    /** Acquires or re-claims an active execution lease, reclaiming expired RUNNING leases first (F2). */
+    ExecutionRecord acquireClaimedExecution(HarnessCommandGateway gateway,
+                                            HarnessControlPlaneService controlPlane,
+                                            String taskId,
+                                            TaskRecord task,
+                                            String workerId) {
+        String execId = task.getLastExecutionId();
+        ExecutionRecord exec = execId == null ? null : gateway.getExecution(execId);
+        if (exec != null && ExecutionStatus.RUNNING.equals(exec.getStatus())) {
+            HarnessState state = gateway.getState();
+            LeaseRecord lease = (state == null || state.getLeases() == null || exec.getLeaseId() == null)
+                    ? null : state.getLeases().get(exec.getLeaseId());
+            if (lease == null || lease.isExpired(System.currentTimeMillis())) {
+                gateway.reclaimExpiredLeases(true, 100);
+                exec = gateway.getExecution(exec.getExecutionId());
+                if (exec != null && ExecutionStatus.RUNNING.equals(exec.getStatus())) {
+                    try { gateway.claimExecution(exec.getExecutionId(), workerId, leaseRenewalDurationMs); } catch (RuntimeException ignored) { }
+                    exec = gateway.getExecution(exec.getExecutionId());
+                }
+                if (exec != null && ExecutionStatus.UNKNOWN.equals(exec.getStatus())) {
+                    exec = gateway.reconcileExecution(exec.getExecutionId(), ExecutionStatus.READY,
+                            "Re-queued expired or abandoned local worker execution for rework", HarnessActor.human("owner"));
+                }
+            }
         }
+        if (exec != null && ExecutionStatus.READY.equals(exec.getStatus())) {
+            return gateway.claimExecution(exec.getExecutionId(), workerId, leaseRenewalDurationMs);
+        }
+        if (exec == null || !ExecutionStatus.RUNNING.equals(exec.getStatus())
+                || !"ACTIVE".equals(String.valueOf(task.getStatus()))) {
+            ObjectNode startP = CliJson.newObject();
+            startP.put("taskId", taskId);
+            startP.put("workerId", workerId);
+            Map<String, Object> startedRes = controlPlane.startTask(startP);
+            @SuppressWarnings("unchecked")
+            Map<String, Object> execMap = (Map<String, Object>) startedRes.get("execution");
+            String startedId = execMap == null ? task.getLastExecutionId() : String.valueOf(execMap.get("executionId"));
+            exec = startedId == null ? null : gateway.getExecution(startedId);
+        }
+        return exec;
+    }
+
+    /** Releases the execution lease back to READY on non-submitting worker exits (F2). */
+    void releaseLeaseOnNonSubmitExit(HarnessCommandGateway gateway, ActiveWorkerHandle handle) {
+        if (gateway == null || handle == null || handle.isCancelled() || handle.executionId == null || handle.leaseId == null) {
+            return;
+        }
+        try {
+            ExecutionRecord exec = gateway.getExecution(handle.executionId);
+            if (exec != null && ExecutionStatus.RUNNING.equals(exec.getStatus())
+                    && handle.leaseId.equals(exec.getLeaseId())
+                    && handle.fencingToken == exec.getFencingToken()) {
+                gateway.releaseExecution(handle.executionId, handle.leaseId, handle.fencingToken, handle.workerId);
+            }
+        } catch (RuntimeException ex) {
+            LOG.log(Level.WARNING, "Failed to release lease on non-submit exit for " + handle.executionId + ": " + ex.getMessage(), ex);
+        }
+    }
+
+    /** Persists FAILED + slice usage when an owned worker crashes without clobbering fenced/superseded leases (F2). */
+    void failExecutionOnCrash(HarnessCommandGateway gateway, String taskId, ActiveWorkerHandle handle,
+                              long elapsedMs, String errorSummary, HarnessActor workerActor) {
+        HarnessSliceUsage usage = buildSliceUsage(handle == null ? null : handle.lastResultRef.get(),
+                handle == null ? 0 : handle.observedToolCalls.get(), elapsedMs, true, errorSummary);
+        if (gateway != null && handle != null && !handle.isCancelled() && handle.executionId != null && handle.leaseId != null) {
+            try {
+                ExecutionRecord exec = gateway.getExecution(handle.executionId);
+                if (exec != null && ExecutionStatus.RUNNING.equals(exec.getStatus())
+                        && handle.leaseId.equals(exec.getLeaseId())
+                        && handle.fencingToken == exec.getFencingToken()) {
+                    gateway.persistExecutionOutcome(HarnessExecutionOutcome.builder()
+                            .executionId(handle.executionId)
+                            .leaseId(handle.leaseId)
+                            .fencingToken(handle.fencingToken)
+                            .status(ExecutionStatus.FAILED)
+                            .error(errorSummary)
+                            .sliceUsage(usage)
+                            .build());
+                    return;
+                }
+            } catch (RuntimeException ex) {
+                LOG.log(Level.WARNING, "Failed to persist FAILED outcome for " + handle.executionId + ": " + ex.getMessage(), ex);
+            }
+        }
+        reportWorkerSliceUsage(gateway, taskId, handle == null ? null : handle.executionId,
+                handle == null ? null : handle.lastResultRef.get(),
+                handle == null ? 0 : handle.observedToolCalls.get(), elapsedMs, true, errorSummary, workerActor);
+    }
+
+    private static HarnessSliceUsage buildSliceUsage(CodingAgentResult result, int observedToolCalls,
+                                                     long elapsedMs, boolean failed, String errorSummary) {
         long tokens = 0L;
         double costUsd = 0.0d;
         int resultToolCalls = 0;
@@ -505,15 +552,18 @@ final class LocalWorkerRuntimeSupport {
                 resultToolCalls = result.getToolCalls().size();
             }
         }
-        int toolCalls = Math.max(observedToolCalls, resultToolCalls);
-        HarnessSliceUsage usage = HarnessSliceUsage.builder()
-                .tokens(tokens)
-                .costUsd(costUsd)
-                .toolCalls(toolCalls)
-                .wallTimeMs(Math.max(1L, elapsedMs))
-                .failed(failed)
-                .errorSummary(errorSummary)
-                .build();
+        return HarnessSliceUsage.builder()
+                .tokens(tokens).costUsd(costUsd).toolCalls(Math.max(observedToolCalls, resultToolCalls))
+                .wallTimeMs(Math.max(1L, elapsedMs)).failed(failed).errorSummary(errorSummary).build();
+    }
+
+    HarnessBudgetReportResult reportWorkerSliceUsage(HarnessCommandGateway gateway, String taskId, String executionId,
+                                                     CodingAgentResult result, int observedToolCalls, long elapsedMs,
+                                                     boolean failed, String errorSummary, HarnessActor workerActor) {
+        if (gateway == null || taskId == null || taskId.trim().isEmpty()) {
+            return null;
+        }
+        HarnessSliceUsage usage = buildSliceUsage(result, observedToolCalls, elapsedMs, failed, errorSummary);
         try {
             return gateway.reportSliceUsage(taskId, executionId, usage, workerActor);
         } catch (RuntimeException ex) {

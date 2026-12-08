@@ -281,16 +281,24 @@ final class HarnessRuntimeOrchestrator {
         resumeParams.put("async", true);
         resumeParams.put("autoSubmit", spec == null || spec.autoSubmit);
         resumeParams.put("autoReview", spec != null ? spec.autoReview : controlPlane.isAutoReviewerEnabled());
-        resumeParams.put("worktree", spec != null && spec.useWorktree);
-        if (spec != null && spec.customBranch != null) {
-            resumeParams.put("branch", spec.customBranch);
-        }
         if (spec != null) {
+            resumeParams.put("worktree", spec.useWorktree);
+            if (spec.customBranch != null) {
+                resumeParams.put("branch", spec.customBranch);
+            }
             resumeParams.put("maxSteps", spec.maxSteps);
-        }
-        if (spec != null && spec.verifyCommand != null) {
-            resumeParams.put("verifyCommand", spec.verifyCommand);
-            resumeParams.put("verifyTimeoutSeconds", spec.verifyTimeoutSec);
+            if (spec.verifyCommand != null) {
+                resumeParams.put("verifyCommand", spec.verifyCommand);
+                resumeParams.put("verifyTimeoutSeconds", spec.verifyTimeoutSec);
+            }
+        } else {
+            Map<String, String> persistedBinding = worktreeBindingStore.getBinding(taskId);
+            if (persistedBinding != null && persistedBinding.get("path") != null) {
+                resumeParams.put("worktree", true);
+                if (persistedBinding.get("branch") != null) {
+                    resumeParams.put("branch", persistedBinding.get("branch"));
+                }
+            }
         }
         StringBuilder resumeInstructions = new StringBuilder();
         if (spec != null && spec.instructions != null && !spec.instructions.trim().isEmpty()) {
@@ -677,9 +685,7 @@ final class HarnessRuntimeOrchestrator {
     // ---- 3. Dispatched Worker (Task-Bound Independent Execution on SDK / ACP / A2A) ----
 
     Map<String, Object> dispatchWorker(ObjectNode params) {
-        if (controlPlane != null) {
-            controlPlane.markProgressiveHarnessEngaged();
-        }
+        controlPlane.markProgressiveHarnessEngaged();
         String taskId = optStr(params, "taskId");
         final String workerName = firstNonBlank(optStr(params, "agentId"), optStr(params, "workerId"), "general-governed-agent");
         final String instructions = requiredStr(params, "instructions");
@@ -718,23 +724,9 @@ final class HarnessRuntimeOrchestrator {
         if (task == null) {
             throw new IllegalArgumentException("Task not found: " + resolvedTaskId);
         }
-        String execIdTmp = task.getLastExecutionId();
-        ExecutionRecord activeExec = execIdTmp == null ? null : gateway.getExecution(execIdTmp);
-        if (activeExec != null && ExecutionStatus.READY.equals(activeExec.getStatus())) {
-            activeExec = gateway.claimExecution(activeExec.getExecutionId(), workerName + "@" + runtimeId, 30L * 60L * 1000L);
-            execIdTmp = activeExec.getExecutionId();
-        } else if (activeExec == null || !ExecutionStatus.RUNNING.equals(activeExec.getStatus())
-                || !"ACTIVE".equals(String.valueOf(task.getStatus()))) {
-            ObjectNode startP = CliJson.newObject();
-            startP.put("taskId", resolvedTaskId);
-            startP.put("workerId", workerName + "@" + runtimeId);
-            Map<String, Object> startedRes = controlPlane.startTask(startP);
-            @SuppressWarnings("unchecked")
-            Map<String, Object> execMap = (Map<String, Object>) startedRes.get("execution");
-            execIdTmp = execMap == null ? task.getLastExecutionId() : String.valueOf(execMap.get("executionId"));
-            activeExec = execIdTmp == null ? null : gateway.getExecution(execIdTmp);
-        }
-        final String executionId = execIdTmp;
+        ExecutionRecord activeExec = workerRuntimeSupport.acquireClaimedExecution(
+                gateway, controlPlane, resolvedTaskId, task, workerName + "@" + runtimeId);
+        final String executionId = activeExec == null ? task.getLastExecutionId() : activeExec.getExecutionId();
 
         if (verifyCommand != null) {
             taskVerifyCommands.put(resolvedTaskId, verifyCommand);
@@ -979,6 +971,22 @@ final class HarnessRuntimeOrchestrator {
                 subP.put("taskId", taskId);
                 subP.put("executionId", executionId);
                 subP.put("actor", "agent:worker:" + workerName);
+                if (handle != null && handle.leaseId != null) {
+                    subP.put("leaseId", handle.leaseId);
+                }
+                if (handle != null && handle.fencingToken > 0L) {
+                    subP.put("fencingToken", handle.fencingToken);
+                }
+                if (worktreePath != null && workDir != null) {
+                    String wtCommit = WorkspaceGitRefHelper.captureGitRef(workDir, "HEAD");
+                    if (wtCommit != null) {
+                        subP.put("commitSha", wtCommit);
+                        String wtTree = WorkspaceGitRefHelper.captureGitRef(workDir, "HEAD^{tree}");
+                        if (wtTree != null) {
+                            subP.put("treeHash", wtTree);
+                        }
+                    }
+                }
                 subP.put("completionClaim", clip(output, 260));
                 subP.put("verificationNotes", notes.toString());
                 ArrayNode evArr = CliJson.newArray();
@@ -990,6 +998,8 @@ final class HarnessRuntimeOrchestrator {
                 @SuppressWarnings("unchecked")
                 Map<String, Object> sm = (Map<String, Object>) subRes.get("submission");
                 submissionMap = sm;
+            } else {
+                workerRuntimeSupport.releaseLeaseOnNonSubmitExit(gateway, handle);
             }
 
             finishActivity(activity, (!verifyPassed || budgetBroken) ? "rework_required" : "completed",
@@ -1055,9 +1065,7 @@ final class HarnessRuntimeOrchestrator {
                 return buildCancelledWorkerResult(activityId, taskId, executionId, System.currentTimeMillis() - started, activity);
             }
             long elapsed = System.currentTimeMillis() - started;
-            workerRuntimeSupport.reportWorkerSliceUsage(
-                    gateway, taskId, executionId, handle == null ? null : handle.lastResultRef.get(),
-                    handle == null ? 0 : handle.observedToolCalls.get(), elapsed, true, safeErr(ex), workerActor);
+            workerRuntimeSupport.failExecutionOnCrash(gateway, taskId, handle, elapsed, safeErr(ex), workerActor);
             finishActivity(activity, "failed", elapsed, null, safeErr(ex));
             Map<String, Object> errRes = new LinkedHashMap<String, Object>();
             errRes.put("activityId", activityId);

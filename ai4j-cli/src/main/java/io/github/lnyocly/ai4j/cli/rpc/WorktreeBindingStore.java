@@ -403,6 +403,13 @@ final class WorktreeBindingStore {
             if (!HarnessRuntimeOrchestrator.isGitRepository(workspacePath)) {
                 return null;
             }
+            if (taskId != null) {
+                Map<String, String> persisted = taskWorktreeBindings.get(taskId);
+                if (persisted != null && persisted.get("path") != null
+                        && Files.isDirectory(Paths.get(persisted.get("path")))) {
+                    return new LinkedHashMap<String, String>(persisted);
+                }
+            }
             String shortId = taskId == null ? ("wt-" + System.currentTimeMillis())
                     : taskId.replaceAll("[^a-zA-Z0-9._-]+", "-");
             if (shortId.length() > 36) {
@@ -552,6 +559,15 @@ final class WorktreeBindingStore {
             out.put("exitCode", Integer.valueOf(code));
             out.put("output", buf.toString());
             return out;
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            if (proc != null && proc.isAlive()) {
+                proc.destroyForcibly();
+            }
+            Map<String, Object> err = new LinkedHashMap<String, Object>();
+            err.put("exitCode", Integer.valueOf(-1));
+            err.put("output", "Interrupted");
+            return err;
         } catch (Exception ex) {
             Map<String, Object> err = new LinkedHashMap<String, Object>();
             err.put("exitCode", Integer.valueOf(-1));

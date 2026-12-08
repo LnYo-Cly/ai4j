@@ -790,6 +790,12 @@ final class HarnessControlPlaneService implements Closeable {
         ExecutionRecord rec = gateway.getExecution(executionId);
         if (rec != null && (rec.getStatus() == ExecutionStatus.RUNNING || rec.getStatus() == ExecutionStatus.READY)) {
             if (rec.getStatus() == ExecutionStatus.READY) {
+                TaskRecord task = rec.getTaskId() == null ? null : gateway.getTask(rec.getTaskId());
+                if (task != null && (TaskStatus.IN_REVIEW.equals(task.getStatus())
+                        || TaskStatus.DONE.equals(task.getStatus())
+                        || TaskStatus.CANCELLED.equals(task.getStatus()))) {
+                    return;
+                }
                 rec = gateway.claimExecution(executionId, "local-daemon", DEFAULT_LEASE_MS);
             }
             gateway.persistExecutionOutcome(HarnessExecutionOutcome.builder()
@@ -1081,6 +1087,12 @@ final class HarnessControlPlaneService implements Closeable {
         TaskStatus target = TaskStatus.valueOf(statusRaw.trim().toUpperCase(Locale.ROOT));
         TaskRecord updated = gateway.transitionTask(taskId, target, reason, resolveActor(params, HarnessActor.human("owner")));
         materializeTaskPackage(taskId, "Transitioned to " + target.name() + (reason != null ? ": " + reason : "."));
+        if (TaskStatus.CANCELLED.equals(target)) {
+            java.util.function.Consumer<String> cleanupHook = this.onTaskCompleted;
+            if (cleanupHook != null) {
+                cleanupHook.accept(taskId);
+            }
+        }
         notifyChanged();
         return Collections.<String, Object>singletonMap("task", toPlainObject(updated));
     }
@@ -1120,6 +1132,15 @@ final class HarnessControlPlaneService implements Closeable {
         String leaseId = optionalString(params, "leaseId");
         long fencingToken = (params != null && params.has("fencingToken") && params.get("fencingToken").isNumber())
                 ? params.get("fencingToken").asLong(0L) : 0L;
+        if (leaseId == null && fencingToken <= 0L) {
+            ExecutionRecord preExec = gateway.getExecution(executionId);
+            if (preExec != null && preExec.getStatus() == ExecutionStatus.READY
+                    && !TaskStatus.IN_REVIEW.equals(task.getStatus())
+                    && !TaskStatus.DONE.equals(task.getStatus())
+                    && !TaskStatus.CANCELLED.equals(task.getStatus())) {
+                gateway.claimExecution(executionId, "local-daemon", DEFAULT_LEASE_MS);
+            }
+        }
         SubmissionRecord sub = gateway.submitTask(taskId, executionId, HarnessSubmissionSpec.builder()
                 .completionClaim(claim)
                 .verificationNotes(optionalString(params, "verificationNotes"))
