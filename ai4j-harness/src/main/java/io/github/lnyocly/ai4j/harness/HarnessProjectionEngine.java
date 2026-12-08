@@ -1881,6 +1881,7 @@ public final class HarnessProjectionEngine {
         if (lower.startsWith("decisions.point.") || "decision_point_evaluated".equals(lower)) return "DECISION_POINT";
         if (lower.startsWith("decisions.gate.")) return "PROPOSAL_GATE";
         if (lower.startsWith("session.lease")) return "SESSION_LEASE";
+        if (lower.startsWith("session.")) return "SESSION";
         return "HARNESS";
     }
 

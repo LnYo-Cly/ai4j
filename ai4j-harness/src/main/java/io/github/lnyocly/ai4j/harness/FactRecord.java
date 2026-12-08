@@ -33,6 +33,7 @@ public class FactRecord {
     private String factTypeId;
     private int factTypeVersion;
     private String typedPayloadJson;
+    private String observedCommit;
     private HarnessProvenance provenance;
 
     @Builder.Default

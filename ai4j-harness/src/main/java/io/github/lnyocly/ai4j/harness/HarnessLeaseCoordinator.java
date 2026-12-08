@@ -801,6 +801,7 @@ public final class HarnessLeaseCoordinator {
                 updatedExec.setEntityVersion(nextExecVer);
                 ctx.updateEntityOptimistic(updatedExec, expectedExecVer);
 
+                HarnessEntityRecord updatedTask = null;
                 if (task != null && (TaskStatus.PLANNED.equals(task.getStatus())
                         || TaskStatus.WAITING.equals(task.getStatus()))) {
                     long expectedTaskVer = taskRow.getEntityVersion();
@@ -809,19 +810,26 @@ public final class HarnessLeaseCoordinator {
                     task.setBlockedReason(null);
                     task.setUpdatedAtEpochMs(currentTime);
                     task.setVersion(nextTaskVer);
-                    HarnessEntityRecord updatedTask = HarnessEntityIndex.fromTask(
+                    updatedTask = HarnessEntityIndex.fromTask(
                             ctx.getTenantId(), ctx.getHarnessId(), task);
                     updatedTask.setEntityVersion(nextTaskVer);
                     ctx.updateEntityOptimistic(updatedTask, expectedTaskVer);
                 }
 
+                String actorKey = HarnessSupport.actorKey(HarnessActor.worker(worker), defaultActor);
                 ctx.appendEvent("execution.claimed", HarnessEntityIndex.TYPE_EXECUTION,
                         execution.getExecutionId(), nextExecVer,
-                        HarnessSupport.actorKey(HarnessActor.worker(worker), defaultActor),
+                        actorKey,
                         HarnessSupport.mapOf("workerId", worker,
                                 "leaseId", slot.getLeaseId(),
                                 "fencingToken", slot.getFencingToken()),
                         updatedExec.getPayloadJson(), null);
+                if (updatedTask != null) {
+                    ctx.appendEvent("task.activated", HarnessEntityIndex.TYPE_TASK,
+                            task.getTaskId(), updatedTask.getEntityVersion(), actorKey,
+                            HarnessSupport.mapOf("executionId", execution.getExecutionId(), "workerId", worker),
+                            updatedTask.getPayloadJson(), null);
+                }
                 return execution.copy();
             }
         });
@@ -933,6 +941,7 @@ public final class HarnessLeaseCoordinator {
                         updatedExec.setEntityVersion(nextExecVer);
                         ctx.updateEntityOptimistic(updatedExec, expectedExecVer);
 
+                        HarnessEntityRecord updatedTask = null;
                         if (task != null && (TaskStatus.PLANNED.equals(task.getStatus())
                                 || TaskStatus.WAITING.equals(task.getStatus()))) {
                             long expectedTaskVer = taskRow.getEntityVersion();
@@ -941,16 +950,23 @@ public final class HarnessLeaseCoordinator {
                             task.setBlockedReason(null);
                             task.setUpdatedAtEpochMs(currentTime);
                             task.setVersion(nextTaskVer);
-                            HarnessEntityRecord updatedTask = HarnessEntityIndex.fromTask(
+                            updatedTask = HarnessEntityIndex.fromTask(
                                     ctx.getTenantId(), ctx.getHarnessId(), task);
                             updatedTask.setEntityVersion(nextTaskVer);
                             ctx.updateEntityOptimistic(updatedTask, expectedTaskVer);
                         }
+                        String actorKey = HarnessSupport.actorKey(HarnessActor.worker(worker), defaultActor);
                         ctx.appendEvent("execution.claimed", HarnessEntityIndex.TYPE_EXECUTION,
                                 executionKey, nextExecVer,
-                                HarnessSupport.actorKey(HarnessActor.worker(worker), defaultActor),
+                                actorKey,
                                 HarnessSupport.mapOf("workerId", worker, "fencingToken", token),
                                 updatedExec.getPayloadJson(), null);
+                        if (updatedTask != null) {
+                            ctx.appendEvent("task.activated", HarnessEntityIndex.TYPE_TASK,
+                                    task.getTaskId(), updatedTask.getEntityVersion(), actorKey,
+                                    HarnessSupport.mapOf("executionId", executionKey, "workerId", worker),
+                                    updatedTask.getPayloadJson(), null);
+                        }
                         return execution.copy();
                     }
                 });

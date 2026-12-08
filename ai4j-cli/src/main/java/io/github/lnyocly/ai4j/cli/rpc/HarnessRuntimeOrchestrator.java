@@ -116,6 +116,7 @@ final class HarnessRuntimeOrchestrator {
 
     private final Path workspacePath;
     private final Path runtimeInstancesFile;
+    private final RuntimeSecretVault secretVault;
     private final HarnessControlPlaneService controlPlane;
     private final Supplier<AgentModelClient> modelClientSupplier;
     private final Supplier<String> activeModelSupplier;
@@ -148,6 +149,17 @@ final class HarnessRuntimeOrchestrator {
                                Supplier<String> activeModelSupplier,
                                Runnable onAgentsUpdated,
                                SubcallListener subcallListener) {
+        this(workspacePath, controlPlane, modelClientSupplier, activeModelSupplier, onAgentsUpdated, subcallListener,
+                Paths.get(System.getProperty("user.home", "."), ".ai4j").toAbsolutePath().normalize());
+    }
+
+    HarnessRuntimeOrchestrator(Path workspacePath,
+                               HarnessControlPlaneService controlPlane,
+                               Supplier<AgentModelClient> modelClientSupplier,
+                               Supplier<String> activeModelSupplier,
+                               Runnable onAgentsUpdated,
+                               SubcallListener subcallListener,
+                               Path configDir) {
         this.workspacePath = workspacePath.toAbsolutePath().normalize();
         this.controlPlane = controlPlane;
         this.modelClientSupplier = modelClientSupplier;
@@ -185,8 +197,11 @@ final class HarnessRuntimeOrchestrator {
                 }
         );
 
-        String userHome = System.getProperty("user.home", ".");
-        this.runtimeInstancesFile = Paths.get(userHome, ".ai4j", "runtime-instances.json").toAbsolutePath().normalize();
+        Path effectiveConfigDir = configDir == null
+                ? Paths.get(System.getProperty("user.home", "."), ".ai4j").toAbsolutePath().normalize()
+                : configDir.toAbsolutePath().normalize();
+        this.runtimeInstancesFile = effectiveConfigDir.resolve("runtime-instances.json").toAbsolutePath().normalize();
+        this.secretVault = new RuntimeSecretVault(effectiveConfigDir);
         loadRuntimeInstances();
         this.ceoTools = Collections.unmodifiableList(Arrays.<Object>asList(
                 buildTeamRunTool(),
@@ -1948,7 +1963,7 @@ final class HarnessRuntimeOrchestrator {
                 notifyUpdated();
             }
         };
-        return A2aRuntimeBridge.invoke(runtime, promptText, stream, recorder);
+        return A2aRuntimeBridge.invoke(secretVault.hydrateSecretsForInternalUse(runtime, runtimeInstances), promptText, stream, recorder);
     }
 
     // ---- Runtime Instance Registry Management (SDK / ACP / A2A) ----
@@ -1971,20 +1986,17 @@ final class HarnessRuntimeOrchestrator {
         out.add(sdkDefault);
 
         for (Map<String, Object> r : runtimeInstances) {
-            Map<String, Object> copy = new LinkedHashMap<String, Object>(r);
-            Object rawTok = copy.remove("token");
-            Object rawKey = copy.remove("apiKey");
-            boolean hasSecret = (rawTok != null && !String.valueOf(rawTok).trim().isEmpty())
-                    || (rawKey != null && !String.valueOf(rawKey).trim().isEmpty());
-            if (hasSecret) {
-                copy.put("apiKeyConfigured", Boolean.TRUE);
-            }
-            copy.put("source", "local");
-            copy.put("liveSessions", countLiveForRuntime(String.valueOf(r.get("id"))));
-            acpClientDetector.enrichRuntimeEntry(copy);
-            out.add(copy);
+            out.add(sanitizeRuntimeEntryForClient(r));
         }
         return out;
+    }
+
+    private Map<String, Object> sanitizeRuntimeEntryForClient(Map<String, Object> raw) {
+        Map<String, Object> copy = RuntimeSecretVault.sanitizeForClient(raw);
+        copy.put("source", "local");
+        copy.put("liveSessions", countLiveForRuntime(String.valueOf(raw.get("id"))));
+        acpClientDetector.enrichRuntimeEntry(copy);
+        return copy;
     }
 
     List<Map<String, Object>> listAcpPresets() {
@@ -2023,8 +2035,7 @@ final class HarnessRuntimeOrchestrator {
         entry.put("command", optStr(params, "command"));
         entry.put("args", stringList(params, "args"));
         entry.put("baseUrl", optStr(params, "baseUrl"));
-        entry.put("token", optStr(params, "token"));
-        entry.put("apiKey", optStr(params, "apiKey"));
+        secretVault.storeRuntimeEntrySecrets(id, entry, optStr(params, "token"), optStr(params, "apiKey"));
         entry.put("description", firstNonBlank(optStr(params, "description"), runtimeType.toUpperCase(Locale.ROOT) + " runtime instance"));
         entry.put("health", "partial");
         entry.put("lastProbeAt", 0L);
@@ -2034,19 +2045,13 @@ final class HarnessRuntimeOrchestrator {
         probeRuntimeEntry(entry);
         saveRuntimeInstances();
         notifyUpdated();
-        Map<String, Object> safeCopy = new LinkedHashMap<String, Object>(entry);
-        Object rawTok = safeCopy.remove("token");
-        Object rawKey = safeCopy.remove("apiKey");
-        if ((rawTok != null && !String.valueOf(rawTok).trim().isEmpty())
-                || (rawKey != null && !String.valueOf(rawKey).trim().isEmpty())) {
-            safeCopy.put("apiKeyConfigured", Boolean.TRUE);
-        }
-        return Collections.<String, Object>singletonMap("runtime", safeCopy);
+        return Collections.<String, Object>singletonMap("runtime", sanitizeRuntimeEntryForClient(entry));
     }
 
     Map<String, Object> removeRuntimeInstance(ObjectNode params) {
         String id = requiredStr(params, "id");
         boolean removed = removeRuntimeById(id);
+        secretVault.removeRuntimeSecrets(id);
         saveRuntimeInstances();
         notifyUpdated();
         Map<String, Object> res = new LinkedHashMap<String, Object>();
@@ -2065,7 +2070,7 @@ final class HarnessRuntimeOrchestrator {
                 probeRuntimeEntry(r);
                 saveRuntimeInstances();
                 notifyUpdated();
-                return Collections.<String, Object>singletonMap("runtime", new LinkedHashMap<String, Object>(r));
+                return Collections.<String, Object>singletonMap("runtime", sanitizeRuntimeEntryForClient(r));
             }
         }
         throw new IllegalArgumentException("Runtime instance not found: " + id);
@@ -2119,7 +2124,11 @@ final class HarnessRuntimeOrchestrator {
             return;
         }
         if (RUNTIME_A2A.equals(type)) {
-            A2aRuntimeBridge.probe(entry);
+            Map<String, Object> hydrated = secretVault.hydrateSecretsForInternalUse(entry, runtimeInstances);
+            A2aRuntimeBridge.probe(hydrated);
+            hydrated.remove("token");
+            hydrated.remove("apiKey");
+            entry.putAll(hydrated);
         }
     }
 
@@ -2311,37 +2320,11 @@ final class HarnessRuntimeOrchestrator {
     }
 
     private void loadRuntimeInstances() {
-        runtimeInstances.clear();
-        if (!Files.exists(runtimeInstancesFile)) {
-            return;
-        }
-        try {
-            String json = new String(Files.readAllBytes(runtimeInstancesFile), StandardCharsets.UTF_8);
-            List<Object> parsed = HarnessJson.parseList(json);
-            if (parsed != null) {
-                for (Object item : parsed) {
-                    if (item instanceof Map) {
-                        @SuppressWarnings("unchecked")
-                        Map<String, Object> m = new LinkedHashMap<String, Object>((Map<String, Object>) item);
-                        if (m.get("id") != null && !"sdk-default".equals(m.get("id"))) {
-                            runtimeInstances.add(m);
-                        }
-                    }
-                }
-            }
-        } catch (IOException | RuntimeException ignored) {
-        }
+        secretVault.loadRuntimeInstancesFile(runtimeInstancesFile, runtimeInstances);
     }
 
     private void saveRuntimeInstances() {
-        try {
-            Path parent = runtimeInstancesFile.getParent();
-            if (parent != null) {
-                Files.createDirectories(parent);
-            }
-            Files.write(runtimeInstancesFile, HarnessJson.toJson(runtimeInstances).getBytes(StandardCharsets.UTF_8));
-        } catch (IOException ignored) {
-        }
+        secretVault.saveRuntimeInstancesFile(runtimeInstancesFile, runtimeInstances);
     }
 
     private void notifyUpdated() {

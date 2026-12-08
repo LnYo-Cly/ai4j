@@ -790,9 +790,8 @@ final class HarnessControlPlaneService implements Closeable {
         if (hasAnyDomainRecord) {
             return false;
         }
-        String wsLabel = workspacePath.getFileName() != null
-                ? workspacePath.getFileName().toString()
-                : workspacePath.toString();
+        Path wsName = workspacePath.getFileName();
+        String wsLabel = wsName != null ? wsName.toString() : workspacePath.toString();
         String statement = "Harness 治理基线已启用：项目工作区「" + wsLabel
                 + "」，签核策略 " + closeoutProfile
                 + "，账本持久化于 .ai4j/harness/";
@@ -1074,9 +1073,33 @@ final class HarnessControlPlaneService implements Closeable {
         if (claim == null) {
             claim = "Work completed and ready for independent human review";
         }
+        String commitSha = optionalString(params, "commitSha");
+        String treeHash = optionalString(params, "treeHash");
+        String diffDigest = optionalString(params, "diffDigest");
+        if (commitSha == null) {
+            commitSha = WorkspaceGitRefHelper.captureGitRef(workspacePath, "HEAD");
+        }
+        if (treeHash == null && commitSha != null) {
+            treeHash = WorkspaceGitRefHelper.captureGitRef(workspacePath, "HEAD^{tree}");
+        }
+        String leaseId = optionalString(params, "leaseId");
+        long fencingToken = (params != null && params.has("fencingToken") && params.get("fencingToken").isNumber())
+                ? params.get("fencingToken").asLong(0L) : 0L;
+        if (leaseId == null && fencingToken <= 0L && executionId != null) {
+            ExecutionRecord execRec = gateway.getState().getExecutions().get(executionId);
+            if (execRec != null && ExecutionStatus.RUNNING.equals(execRec.getStatus())) {
+                leaseId = execRec.getLeaseId();
+                fencingToken = execRec.getFencingToken();
+            }
+        }
         SubmissionRecord sub = gateway.submitTask(taskId, executionId, HarnessSubmissionSpec.builder()
                 .completionClaim(claim)
                 .verificationNotes(optionalString(params, "verificationNotes"))
+                .commitSha(commitSha)
+                .treeHash(treeHash)
+                .diffDigest(diffDigest)
+                .leaseId(leaseId)
+                .fencingToken(fencingToken)
                 .deliverables(stringList(params, "deliverables"))
                 .evidenceIds(stringList(params, "evidenceIds"))
                 .knownGaps(stringList(params, "knownGaps"))
@@ -1172,32 +1195,13 @@ final class HarnessControlPlaneService implements Closeable {
                     }
                     FindingDisposition.Status st = FindingDisposition.Status.RESOLVED;
                     if (stRaw != null) {
-                        try {
-                            st = FindingDisposition.Status.valueOf(stRaw.toUpperCase(Locale.ROOT));
-                        } catch (IllegalArgumentException ignored) {
-                        }
+                        st = FindingDisposition.Status.valueOf(stRaw.toUpperCase(Locale.ROOT));
                     }
                     dispositions.add(FindingDisposition.builder()
                             .findingId(CliJson.getString(n, "findingId"))
                             .status(st)
                             .rationale(CliJson.getString(n, "rationale"))
                             .build());
-                }
-            }
-        } else if (approved) {
-            // Auto-cover acknowledged findings if caller explicitly requested approval without explicit disposition list
-            List<ExecutionReviewRecord> reviews = gateway.listExecutionReviews(submissionId);
-            for (ExecutionReviewRecord r : reviews) {
-                if (r.getFindings() != null) {
-                    for (ReviewFinding f : r.getFindings()) {
-                        if (f != null && f.getFindingId() != null) {
-                            dispositions.add(FindingDisposition.builder()
-                                    .findingId(f.getFindingId())
-                                    .status(FindingDisposition.Status.ACCEPTED_RISK)
-                                    .rationale(rationale == null ? "Reviewed and accepted by owner" : rationale)
-                                    .build());
-                        }
-                    }
                 }
             }
         }
@@ -1388,12 +1392,17 @@ final class HarnessControlPlaneService implements Closeable {
 
     Map<String, Object> recordFact(ObjectNode params) {
         String statement = requiredString(params, "statement");
+        String observedCommit = optionalString(params, "observedCommit");
+        if (observedCommit == null) {
+            observedCommit = WorkspaceGitRefHelper.captureGitRef(workspacePath, "HEAD");
+        }
         FactRecord fact = gateway.recordFact(HarnessFactSpec.builder()
                 .scopeKey(scopeKey)
                 .taskId(optionalString(params, "taskId"))
                 .statement(statement)
                 .source(optionalString(params, "source") == null ? "control-plane" : optionalString(params, "source"))
                 .confidence(optionalString(params, "confidence") == null ? "high" : optionalString(params, "confidence"))
+                .observedCommit(observedCommit)
                 .evidenceIds(stringList(params, "evidenceIds"))
                 .build(), resolveActor(params, HarnessActor.human("owner")));
         if (fact.getTaskId() != null) {

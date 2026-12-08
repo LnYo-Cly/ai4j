@@ -16,6 +16,11 @@ public class HarnessSubmissionSpec {
 
     private String completionClaim;
     private String verificationNotes;
+    private String commitSha;
+    private String treeHash;
+    private String diffDigest;
+    private String leaseId;
+    private long fencingToken;
 
     @Builder.Default
     private List<String> deliverables = new ArrayList<String>();

@@ -55,4 +55,8 @@ public class HarnessActor {
     public boolean isSystem() {
         return "system".equalsIgnoreCase(kind);
     }
+
+    public boolean isWorker() {
+        return "worker".equalsIgnoreCase(kind);
+    }
 }

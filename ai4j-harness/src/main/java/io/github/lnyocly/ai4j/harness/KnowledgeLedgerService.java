@@ -629,6 +629,7 @@ public final class KnowledgeLedgerService {
                                     .factTypeId(newSpec.getFactTypeId())
                                     .factTypeVersion(newSpec.getFactTypeVersion())
                                     .typedPayloadJson(newSpec.getTypedPayloadJson())
+                                    .observedCommit(HarnessSupport.trimToNull(newSpec.getObservedCommit()))
                                     .createdAtEpochMs(now)
                                     .provenance(HarnessSupport.provenance(effectiveActor, defaultActor, null, null, "fact", newId))
                                     .evidenceIds(HarnessSupport.copyList(newSpec.getEvidenceIds()))
@@ -660,6 +661,9 @@ public final class KnowledgeLedgerService {
                             ctx.appendEvent("fact.recorded", HarnessEntityIndex.TYPE_FACT, newId, 1L, actorKey,
                                     HarnessSupport.mapOf("supersedesFactId", oldId, "statement", replacement.getStatement()),
                                     newRow.getPayloadJson(), null);
+                            ctx.appendEvent("relation.created", HarnessEntityIndex.TYPE_RELATION, relId, 1L, actorKey,
+                                    HarnessSupport.mapOf("type", rel.getType(), "from", newId, "to", oldId),
+                                    HarnessJson.toJson(rel), null);
                             return replacement.copy();
                         }
                     });
@@ -705,6 +709,7 @@ public final class KnowledgeLedgerService {
                         .factTypeId(newSpec.getFactTypeId())
                         .factTypeVersion(newSpec.getFactTypeVersion())
                         .typedPayloadJson(newSpec.getTypedPayloadJson())
+                        .observedCommit(HarnessSupport.trimToNull(newSpec.getObservedCommit()))
                         .createdAtEpochMs(now)
                         .provenance(HarnessSupport.provenance(effectiveActor, defaultActor, null, null, "fact", newId))
                         .evidenceIds(HarnessSupport.copyList(newSpec.getEvidenceIds()))

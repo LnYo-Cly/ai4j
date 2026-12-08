@@ -3,11 +3,15 @@ package io.github.lnyocly.ai4j.harness.fleet;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
+import com.sun.net.httpserver.HttpsConfigurator;
+import com.sun.net.httpserver.HttpsParameters;
+import com.sun.net.httpserver.HttpsServer;
 import io.github.lnyocly.ai4j.harness.HarnessConflictException;
 import io.github.lnyocly.ai4j.harness.HarnessJson;
 import io.github.lnyocly.ai4j.harness.HarnessStoreException;
 import io.github.lnyocly.ai4j.harness.HarnessValidationException;
 
+import javax.net.ssl.SSLParameters;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -23,8 +27,8 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
 
 /**
- * Embedded HTTP/JSON Fleet center server over JDK {@link HttpServer} exposing
- * {@link FleetCenterService} endpoints for {@link HttpFleetTransport} clients.
+ * Embedded HTTP/HTTPS JSON Fleet center server over JDK {@link HttpServer} / {@link HttpsServer}
+ * exposing {@link FleetCenterService} endpoints for {@link HttpFleetTransport} clients.
  */
 public class HttpFleetServer implements AutoCloseable {
 
@@ -34,26 +38,54 @@ public class HttpFleetServer implements AutoCloseable {
     private final FleetCenterService centerService;
     private final HttpServer server;
     private final ExecutorService executor;
+    private final boolean tlsEnabled;
 
     public HttpFleetServer(FleetCenterService centerService) throws IOException {
-        this(centerService, "127.0.0.1", 0);
+        this(centerService, "127.0.0.1", 0, null);
     }
 
     public HttpFleetServer(FleetCenterService centerService, int port) throws IOException {
-        this(centerService, "127.0.0.1", port);
+        this(centerService, "127.0.0.1", port, null);
     }
 
     public HttpFleetServer(FleetCenterService centerService, String host, int port) throws IOException {
+        this(centerService, host, port, null);
+    }
+
+    public HttpFleetServer(FleetCenterService centerService, int port, FleetTlsConfig tlsConfig) throws IOException {
+        this(centerService, "127.0.0.1", port, tlsConfig);
+    }
+
+    public HttpFleetServer(FleetCenterService centerService,
+                           String host,
+                           int port,
+                           final FleetTlsConfig tlsConfig) throws IOException {
         if (centerService == null) {
             throw new IllegalArgumentException("FleetCenterService is required");
         }
         this.centerService = centerService;
         String bindHost = (host == null || host.trim().isEmpty()) ? "127.0.0.1" : host.trim();
-        this.server = HttpServer.create(new InetSocketAddress(bindHost, port), 64);
+        this.tlsEnabled = tlsConfig != null;
+        if (tlsConfig != null) {
+            HttpsServer httpsServer = HttpsServer.create(new InetSocketAddress(bindHost, port), 64);
+            httpsServer.setHttpsConfigurator(new HttpsConfigurator(tlsConfig.getSslContext()) {
+                @Override
+                public void configure(HttpsParameters params) {
+                    SSLParameters sslParams = getSSLContext().getDefaultSSLParameters();
+                    if (tlsConfig.isNeedClientAuth()) {
+                        sslParams.setNeedClientAuth(true);
+                    }
+                    params.setSSLParameters(sslParams);
+                }
+            });
+            this.server = httpsServer;
+        } else {
+            this.server = HttpServer.create(new InetSocketAddress(bindHost, port), 64);
+        }
         this.executor = Executors.newCachedThreadPool(new ThreadFactory() {
             @Override
             public Thread newThread(Runnable r) {
-                Thread thread = new Thread(r, "ai4j-fleet-http");
+                Thread thread = new Thread(r, tlsEnabled ? "ai4j-fleet-https" : "ai4j-fleet-http");
                 thread.setDaemon(true);
                 return thread;
             }
@@ -149,9 +181,13 @@ public class HttpFleetServer implements AutoCloseable {
         return server.getAddress().getPort();
     }
 
+    public boolean isTlsEnabled() {
+        return tlsEnabled;
+    }
+
     public String getBaseUrl() {
         InetSocketAddress addr = server.getAddress();
-        return "http://" + addr.getHostString() + ":" + addr.getPort();
+        return (tlsEnabled ? "https://" : "http://") + addr.getHostString() + ":" + addr.getPort();
     }
 
     @Override

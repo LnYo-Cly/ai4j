@@ -60,6 +60,7 @@ final class HarnessCenterSupport {
     final ExtensionRegistry extensionRegistry;
     final HarnessTenantWakePublisher wakePublisher;
     final HarnessCenterIdempotencyStore idempotencyStore;
+    final HarnessSseTicketStore sseTicketStore;
 
     HarnessCenterSupport(HarnessCommandGateway gateway,
                          FleetCenterService fleetCenter,
@@ -92,6 +93,7 @@ final class HarnessCenterSupport {
         this.extensionRegistry = extensionRegistry;
         this.wakePublisher = wakePublisher;
         this.idempotencyStore = new HarnessCenterIdempotencyStore(gateway.getStore());
+        this.sseTicketStore = new HarnessSseTicketStore();
     }
 
     <T> T executeAsUser(String authorization,

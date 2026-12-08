@@ -25,6 +25,7 @@ public class HarnessFactSpec {
     private String factTypeId;
     private int factTypeVersion;
     private String typedPayloadJson;
+    private String observedCommit;
 
     @Builder.Default
     private List<String> evidenceIds = new ArrayList<String>();
