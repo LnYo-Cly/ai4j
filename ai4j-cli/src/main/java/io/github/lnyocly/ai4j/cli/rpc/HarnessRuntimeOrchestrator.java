@@ -119,8 +119,12 @@ final class HarnessRuntimeOrchestrator {
     }
 
     private final Path workspacePath;
+    private final Path configDir;
     private final Path runtimeInstancesFile;
     private final RuntimeSecretVault secretVault;
+    private final RuntimeSdkClientFactory sdkClientFactory = new RuntimeSdkClientFactory();
+    private final RuntimePoolRouter poolRouter = new RuntimePoolRouter();
+    private final LocalAutoClaimScheduler autoClaimScheduler;
     private final HarnessControlPlaneService controlPlane;
     private final Supplier<AgentModelClient> modelClientSupplier;
     private final Supplier<String> activeModelSupplier;
@@ -172,7 +176,7 @@ final class HarnessRuntimeOrchestrator {
         this.onAgentsUpdated = onAgentsUpdated;
         this.subcallListener = subcallListener;
 
-        this.workerPool = DaemonRuntimeExecutors.newBoundedFallbackIoExecutor(4, "ai4j-harness-worker");
+        this.workerPool = DaemonRuntimeExecutors.newIoExecutor("ai4j-harness-worker");
         this.acpClientDetector = new AcpClientDetector(new Runnable() {
             @Override
             public void run() {
@@ -205,21 +209,25 @@ final class HarnessRuntimeOrchestrator {
         Path effectiveConfigDir = configDir == null
                 ? Paths.get(System.getProperty("user.home", "."), ".ai4j").toAbsolutePath().normalize()
                 : configDir.toAbsolutePath().normalize();
+        this.configDir = effectiveConfigDir;
         this.runtimeInstancesFile = effectiveConfigDir.resolve("runtime-instances.json").toAbsolutePath().normalize();
         this.secretVault = new RuntimeSecretVault(effectiveConfigDir);
         loadRuntimeInstances();
         this.worktreeBindingStore = new WorktreeBindingStore(this.workspacePath);
         this.workerRuntimeSupport = new LocalWorkerRuntimeSupport();
+        this.autoClaimScheduler = new LocalAutoClaimScheduler(this.controlPlane, this, this.poolRouter);
         this.startupRecoveryReport = this.worktreeBindingStore.recoverOrphansOnStartup(
                 this.controlPlane == null ? null : this.controlPlane.getGateway());
         if (this.controlPlane != null) {
             this.controlPlane.setOnEscalationAnswered(this::onEscalationAnswered);
-            this.controlPlane.setOnTaskCompleted(this.worktreeBindingStore::cleanupTaskWorktree);
+            this.controlPlane.setOnTaskCompleted(tid -> { this.worktreeBindingStore.cleanupTaskWorktree(tid); this.autoClaimScheduler.triggerNow(); });
         }
         this.ceoTools = WorkerPromptContextBuilder.buildCeoTools();
     }
 
     void shutdown() {
+        autoClaimScheduler.close();
+        sdkClientFactory.clear();
         workerRuntimeSupport.shutdown();
         inboundA2aServer.close();
         workerPool.shutdownNow();
@@ -499,8 +507,8 @@ final class HarnessRuntimeOrchestrator {
             res.put("category", CATEGORY_SUBAGENT);
             res.put("forked", Boolean.valueOf(parentContextSummary != null));
             res.put("name", name);
-            res.put("runtimeInstanceId", runtimeId);
-            res.put("runtimeType", runtimeType);
+            res.put("runtimeInstanceId", activity.get("runtimeInstanceId") == null ? runtimeId : activity.get("runtimeInstanceId"));
+            res.put("runtimeType", activity.get("runtimeType") == null ? runtimeType : activity.get("runtimeType"));
             res.put("durationMs", Long.valueOf(elapsed));
             res.put("output", output);
             return res;
@@ -689,7 +697,8 @@ final class HarnessRuntimeOrchestrator {
         String taskId = optStr(params, "taskId");
         final String workerName = firstNonBlank(optStr(params, "agentId"), optStr(params, "workerId"), "general-governed-agent");
         final String instructions = requiredStr(params, "instructions");
-        final String runtimeId = firstNonBlank(optStr(params, "runtimeInstanceId"), "sdk-default");
+        final String poolGroup = optStr(params, "poolGroup");
+        final String runtimeId = firstNonBlank(optStr(params, "runtimeInstanceId"), poolGroup != null ? "auto" : "sdk-default");
         final boolean autoSubmit = !params.has("autoSubmit") || params.get("autoSubmit").asBoolean(true);
         final boolean autoReview = params.has("autoReview")
                 ? params.get("autoReview").asBoolean(false)
@@ -753,13 +762,16 @@ final class HarnessRuntimeOrchestrator {
                 resolvedTaskId, workerName, instructions, runtimeId, autoSubmit, autoReview,
                 useWorktree, customBranch, maxSteps, verifyCommand, verifyTimeoutSec));
 
-        final Map<String, Object> runtime = resolveRuntime(runtimeId);
+        final Map<String, Object> runtime = resolveRuntimeForDispatch(runtimeId, poolGroup);
         final String runtimeType = String.valueOf(runtime.get("runtimeType"));
 
         final Map<String, Object> activity = beginActivity(
                 CATEGORY_WORKER, workerName + " [" + runtimeType + (finalWorktreeBranch != null ? " · wt" : "") + "]",
-                runtimeId, runtimeType, resolvedTaskId, executionId,
+                String.valueOf(runtime.get("id")), runtimeType, resolvedTaskId, executionId,
                 "Worker on " + task.getTitle() + ": " + clip(instructions, 76));
+        if (poolGroup != null) {
+            activity.put("poolGroup", poolGroup);
+        }
         if (finalWorktreePath != null) {
             activity.put("worktreePath", finalWorktreePath);
             activity.put("worktreeBranch", finalWorktreeBranch);
@@ -794,7 +806,7 @@ final class HarnessRuntimeOrchestrator {
             accepted.put("category", CATEGORY_WORKER);
             accepted.put("taskId", resolvedTaskId);
             accepted.put("executionId", executionId);
-            accepted.put("runtimeInstanceId", runtimeId);
+            accepted.put("runtimeInstanceId", String.valueOf(runtime.get("id")));
             accepted.put("runtimeType", runtimeType);
             accepted.put("status", "running");
             accepted.put("async", Boolean.TRUE);
@@ -859,12 +871,14 @@ final class HarnessRuntimeOrchestrator {
             List<String> recordedEvidenceIds = new ArrayList<String>();
 
             // 1. Record durable worker delivery evidence
+            String finalRtId = activity.get("runtimeInstanceId") == null ? runtimeId : String.valueOf(activity.get("runtimeInstanceId"));
+            String finalRtType = activity.get("runtimeType") == null ? runtimeType : String.valueOf(activity.get("runtimeType"));
             io.github.lnyocly.ai4j.harness.EvidenceRecord evid = gateway.recordEvidence(HarnessEvidenceSpec.builder()
                     .scopeKey(controlPlane.getScopeKey())
                     .taskId(taskId)
                     .executionId(executionId)
-                    .kind("worker-delivery:" + runtimeType)
-                    .location(worktreePath != null ? ("worktree://" + worktreeBranch + "@" + worktreePath) : ("runtime://" + runtimeId + "/" + executionId))
+                    .kind("worker-delivery:" + finalRtType)
+                    .location(worktreePath != null ? ("worktree://" + worktreeBranch + "@" + worktreePath) : ("runtime://" + finalRtId + "/" + executionId))
                     .summary(clip(output, 400))
                     .build(), workerActor);
             recordedEvidenceIds.add(evid.getEvidenceId());
@@ -954,7 +968,7 @@ final class HarnessRuntimeOrchestrator {
             if (shouldSubmit) {
                 StringBuilder notes = new StringBuilder();
                 notes.append("Executed by Dispatched Worker `").append(workerName)
-                        .append("` via `").append(runtimeType).append("` runtime `").append(runtimeId)
+                        .append("` via `").append(finalRtType).append("` runtime `").append(finalRtId)
                         .append("` in ").append(elapsed).append("ms.");
                 if (worktreeBranch != null) {
                     notes.append(" Worktree branch: `").append(worktreeBranch).append("` (`").append(worktreePath).append("`).");
@@ -1018,8 +1032,8 @@ final class HarnessRuntimeOrchestrator {
             res.put("category", CATEGORY_WORKER);
             res.put("taskId", taskId);
             res.put("executionId", executionId);
-            res.put("runtimeInstanceId", runtimeId);
-            res.put("runtimeType", runtimeType);
+            res.put("runtimeInstanceId", finalRtId);
+            res.put("runtimeType", activity.get("runtimeType") == null ? runtimeType : activity.get("runtimeType"));
             res.put("status", (!verifyPassed || budgetBroken) ? "rework_required" : "completed");
             res.put("submitted", Boolean.valueOf(submissionMap != null));
             res.put("verifyFailed", Boolean.valueOf(!verifyPassed));
@@ -1645,27 +1659,27 @@ final class HarnessRuntimeOrchestrator {
         return invokeRuntime(runtime, systemPrompt, userPrompt, activity, enableTools, readOnly, workingDir, maxSteps, null);
     }
 
-    private String invokeRuntime(Map<String, Object> runtime,
-                                 String systemPrompt,
-                                 String userPrompt,
-                                 Map<String, Object> activity,
-                                 boolean enableTools,
-                                 boolean readOnly,
-                                 Path workingDir,
-                                 int maxSteps,
-                                 LocalWorkerRuntimeSupport.ActiveWorkerHandle handle) throws Exception {
-        Path effectiveDir = workingDir == null ? workspacePath : workingDir.toAbsolutePath().normalize();
-        String type = String.valueOf(runtime.get("runtimeType"));
-        if (RUNTIME_ACP.equalsIgnoreCase(type)) {
-            return invokeAcpRuntime(runtime, systemPrompt + "\n\n" + userPrompt, activity, effectiveDir, handle);
-        }
-        if (RUNTIME_A2A.equalsIgnoreCase(type)) {
-            return invokeA2aRuntime(runtime, systemPrompt + "\n\n" + userPrompt, activity);
-        }
-        if (enableTools) {
-            return invokeSdkCodingAgentRuntime(runtime, systemPrompt, userPrompt, activity, readOnly, effectiveDir, maxSteps, handle);
-        }
-        return invokeSdkRuntime(runtime, systemPrompt, userPrompt);
+    private String invokeRuntime(final Map<String, Object> runtime, final String systemPrompt, final String userPrompt,
+                                 final Map<String, Object> activity, final boolean enableTools, final boolean readOnly,
+                                 Path workingDir, final int maxSteps, final LocalWorkerRuntimeSupport.ActiveWorkerHandle handle) throws Exception {
+        final Path effectiveDir = workingDir == null ? workspacePath : workingDir.toAbsolutePath().normalize();
+        final String reqId = runtime == null || runtime.get("id") == null ? "sdk-default" : String.valueOf(runtime.get("id"));
+        final String poolGroup = activity != null && activity.get("poolGroup") != null ? String.valueOf(activity.get("poolGroup")) : null;
+        final String taskId = activity != null && activity.get("taskId") != null ? String.valueOf(activity.get("taskId")) : null;
+        return poolRouter.executeWithFailover(reqId, poolGroup, null, 0, taskId, true, listRuntimeInstances(),
+                entry -> { Map<String, Object> h = secretVault.hydrateSecretsForInternalUse(entry, runtimeInstances); if (runtime != null && reqId.equals(entry.get("id")) && runtime.get("model") != null) { h.put("model", runtime.get("model")); } return h; },
+                hydrated -> invokeSingleRuntimeAttempt(hydrated, systemPrompt, userPrompt, activity, enableTools, readOnly, effectiveDir, maxSteps, handle),
+                selected -> { if (activity != null && selected.get("id") != null) { activity.put("runtimeInstanceId", selected.get("id")); activity.put("runtimeType", selected.get("runtimeType")); notifyUpdated(); } });
+    }
+
+    private String invokeSingleRuntimeAttempt(Map<String, Object> hydrated, String systemPrompt, String userPrompt,
+                                              Map<String, Object> activity, boolean enableTools, boolean readOnly,
+                                              Path effectiveDir, int maxSteps, LocalWorkerRuntimeSupport.ActiveWorkerHandle handle) throws Exception {
+        String type = String.valueOf(hydrated.get("runtimeType"));
+        if (RUNTIME_ACP.equalsIgnoreCase(type)) return invokeAcpRuntime(hydrated, systemPrompt + "\n\n" + userPrompt, activity, effectiveDir, handle);
+        if (RUNTIME_A2A.equalsIgnoreCase(type)) return invokeA2aRuntime(hydrated, systemPrompt + "\n\n" + userPrompt, activity);
+        return enableTools ? invokeSdkCodingAgentRuntime(hydrated, systemPrompt, userPrompt, activity, readOnly, effectiveDir, maxSteps, handle)
+                : invokeSdkRuntime(hydrated, systemPrompt, userPrompt);
     }
 
     /**
@@ -1683,7 +1697,8 @@ final class HarnessRuntimeOrchestrator {
                                                Path effectiveDir,
                                                int maxSteps,
                                                LocalWorkerRuntimeSupport.ActiveWorkerHandle handle) throws Exception {
-        AgentModelClient client = modelClientSupplier == null ? null : modelClientSupplier.get();
+        AgentModelClient client = sdkClientFactory.resolveModelClient(
+                secretVault.hydrateSecretsForInternalUse(runtime, runtimeInstances), modelClientSupplier);
         if (client == null) {
             throw new IllegalStateException("Active ai4j-sdk model client is not configured yet");
         }
@@ -1855,8 +1870,9 @@ final class HarnessRuntimeOrchestrator {
         }
     }
 
-    private String invokeSdkRuntime(Map<String, Object> runtime, String systemPrompt, String userPrompt) throws Exception {
-        AgentModelClient client = modelClientSupplier == null ? null : modelClientSupplier.get();
+    String invokeSdkRuntime(Map<String, Object> runtime, String systemPrompt, String userPrompt) throws Exception {
+        AgentModelClient client = sdkClientFactory.resolveModelClient(
+                secretVault.hydrateSecretsForInternalUse(runtime, runtimeInstances), modelClientSupplier);
         if (client == null) {
             throw new IllegalStateException("Active ai4j-sdk model client is not configured yet");
         }
@@ -1919,6 +1935,8 @@ final class HarnessRuntimeOrchestrator {
         ProcessBuilder pb = new ProcessBuilder(cmdLine);
         pb.directory(effectiveDir.toFile());
         pb.redirectErrorStream(false);
+        AcpProcessIsolationSupport.AcpIsolationPlan isolationPlan = AcpProcessIsolationSupport.applyToProcessBuilder(
+                pb, secretVault.hydrateSecretsForInternalUse(runtime, runtimeInstances), configDir);
         Process proc = pb.start();
         if (handle != null) {
             handle.registerProcess(proc);
@@ -1933,7 +1951,8 @@ final class HarnessRuntimeOrchestrator {
             readJsonRpcResponse(stdout, 1, null);
 
             // 2. ACP session/new (prefer local read-only knowledge MCP in TOOL_AUTO; fallback on RPC rejection)
-            List<Map<String, Object>> mcpServers = buildExternalAcpKnowledgeMcpServers();
+            List<Map<String, Object>> mcpServers = isolationPlan.isInjectMcpServers()
+                    ? buildExternalAcpKnowledgeMcpServers() : Collections.<Map<String, Object>>emptyList();
             boolean knowledgeMcpAttached = !mcpServers.isEmpty();
             int nextRpcId = 3;
             ObjectNode sessResp;
@@ -2067,19 +2086,9 @@ final class HarnessRuntimeOrchestrator {
 
     List<Map<String, Object>> listRuntimeInstances() {
         List<Map<String, Object>> out = new ArrayList<Map<String, Object>>();
-        Map<String, Object> sdkDefault = new LinkedHashMap<String, Object>();
-        sdkDefault.put("id", "sdk-default");
-        sdkDefault.put("name", "AI4J SDK Built-in Runtime");
-        sdkDefault.put("runtimeType", RUNTIME_SDK);
-        sdkDefault.put("builtin", Boolean.TRUE);
-        sdkDefault.put("source", "local");
-        sdkDefault.put("model", activeModelSupplier == null ? "active" : activeModelSupplier.get());
-        sdkDefault.put("health", "ready");
-        sdkDefault.put("clientKind", "ai4j");
-        sdkDefault.put("icon", "ai4j");
-        sdkDefault.put("version", AcpClientCatalog.resolveAi4jVersion());
-        sdkDefault.put("liveSessions", countLiveForRuntime("sdk-default"));
-        sdkDefault.put("description", "Default in-process ai4j-sdk CodingAgent runtime (zero setup, full TTFT/Trajectory telemetry)");
+        Map<String, Object> sdkDefault = HarnessRuntimePoolRoutes.buildSdkDefaultEntry(
+                activeModelSupplier == null ? "active" : activeModelSupplier.get(), countLiveForRuntime("sdk-default"));
+        poolRouter.enrichRuntimeEntry(sdkDefault);
         out.add(sdkDefault);
 
         for (Map<String, Object> r : runtimeInstances) {
@@ -2093,6 +2102,7 @@ final class HarnessRuntimeOrchestrator {
         copy.put("source", "local");
         copy.put("liveSessions", countLiveForRuntime(String.valueOf(raw.get("id"))));
         acpClientDetector.enrichRuntimeEntry(copy);
+        poolRouter.enrichRuntimeEntry(copy);
         return copy;
     }
 
@@ -2109,27 +2119,9 @@ final class HarnessRuntimeOrchestrator {
     }
 
     Map<String, Object> createRuntimeInstance(ObjectNode params) {
-        String name = requiredStr(params, "name");
-        String runtimeType = firstNonBlank(optStr(params, "runtimeType"), optStr(params, "type"), RUNTIME_SDK).toLowerCase(Locale.ROOT);
-        if (!RUNTIME_SDK.equals(runtimeType) && !RUNTIME_ACP.equals(runtimeType) && !RUNTIME_A2A.equals(runtimeType)) {
-            throw new IllegalArgumentException("Unsupported runtimeType: " + runtimeType + " (expected ai4j-sdk, acp, or a2a)");
-        }
-        String id = firstNonBlank(optStr(params, "id"), "rt-" + UUID.randomUUID().toString().substring(0, 8));
-        Map<String, Object> entry = new LinkedHashMap<String, Object>();
-        entry.put("id", id);
-        entry.put("name", name);
-        entry.put("runtimeType", runtimeType);
-        entry.put("builtin", Boolean.FALSE);
-        entry.put("providerId", optStr(params, "providerId"));
-        entry.put("model", optStr(params, "model"));
-        entry.put("command", optStr(params, "command"));
-        entry.put("args", stringList(params, "args"));
-        entry.put("baseUrl", optStr(params, "baseUrl"));
-        secretVault.storeRuntimeEntrySecrets(id, entry, optStr(params, "token"), optStr(params, "apiKey"));
-        entry.put("description", firstNonBlank(optStr(params, "description"), runtimeType.toUpperCase(Locale.ROOT) + " runtime instance"));
-        entry.put("health", "partial");
-        entry.put("lastProbeAt", 0L);
-
+        Map<String, Object> entry = HarnessRuntimePoolRoutes.buildCreatedRuntimeEntry(params, secretVault);
+        String id = String.valueOf(entry.get("id"));
+        sdkClientFactory.invalidate(id);
         removeRuntimeById(id);
         runtimeInstances.add(entry);
         probeRuntimeEntry(entry);
@@ -2138,9 +2130,27 @@ final class HarnessRuntimeOrchestrator {
         return Collections.<String, Object>singletonMap("runtime", sanitizeRuntimeEntryForClient(entry));
     }
 
+    Map<String, Object> updateRuntimeInstance(ObjectNode params) {
+        String id = requiredStr(params, "id");
+        for (Map<String, Object> r : runtimeInstances) {
+            if (id.equals(r.get("id"))) {
+                boolean credsChanged = HarnessRuntimePoolRoutes.applyRuntimeUpdate(r, params, secretVault);
+                sdkClientFactory.invalidate(id);
+                if (credsChanged) { poolRouter.resetCircuit(id); }
+                probeRuntimeEntry(r);
+                saveRuntimeInstances();
+                notifyUpdated();
+                return Collections.<String, Object>singletonMap("runtime", sanitizeRuntimeEntryForClient(r));
+            }
+        }
+        throw new IllegalArgumentException("Runtime instance not found: " + id);
+    }
+
     Map<String, Object> removeRuntimeInstance(ObjectNode params) {
         String id = requiredStr(params, "id");
         boolean removed = removeRuntimeById(id);
+        sdkClientFactory.invalidate(id);
+        poolRouter.removeRuntime(id);
         secretVault.removeRuntimeSecrets(id);
         saveRuntimeInstances();
         notifyUpdated();
@@ -2148,6 +2158,25 @@ final class HarnessRuntimeOrchestrator {
         res.put("id", id);
         res.put("removed", removed);
         return res;
+    }
+
+    Map<String, Object> resetRuntimeCircuit(ObjectNode params) {
+        String id = requiredStr(params, "id");
+        poolRouter.resetCircuit(id);
+        notifyUpdated();
+        return Collections.<String, Object>singletonMap("runtime", resolveRuntime(id));
+    }
+
+    Map<String, Object> getRuntimePoolStatus() { return poolRouter.poolSummarySnapshot(listRuntimeInstances(), autoClaimScheduler.statusSnapshot()); }
+    Map<String, Object> configureAutoClaim(ObjectNode params) { Map<String, Object> s = autoClaimScheduler.configure(params); notifyUpdated(); return s; }
+    Map<String, Object> triggerAutoClaim() { Map<String, Object> s = autoClaimScheduler.tickOnce(); notifyUpdated(); return s; }
+    List<Map<String, Object>> getActivePoolAlerts() { return poolRouter.activePoolAlertsSnapshot(); }
+    void setRuntimePoolEventSink(RuntimePoolRouter.RuntimeEventSink sink) { poolRouter.setEventSink(sink); }
+    RuntimePoolRouter getPoolRouter() { return poolRouter; }
+    LocalAutoClaimScheduler getAutoClaimScheduler() { return autoClaimScheduler; }
+    RuntimeSdkClientFactory getSdkClientFactory() { return sdkClientFactory; }
+    Map<String, Object> dispatchAutoClaimedTask(TaskRecord task, ExecutionRecord claimedExec, String poolGroup, boolean useWorktree) {
+        return dispatchWorker(HarnessRuntimePoolRoutes.buildAutoClaimDispatchParams(task, poolGroup, useWorktree && isGitRepository(workspacePath)));
     }
 
     Map<String, Object> probeRuntimeInstance(ObjectNode params) {
@@ -2167,59 +2196,7 @@ final class HarnessRuntimeOrchestrator {
     }
 
     private void probeRuntimeEntry(Map<String, Object> entry) {
-        String type = String.valueOf(entry.get("runtimeType"));
-        long now = System.currentTimeMillis();
-        entry.put("lastProbeAt", now);
-        if (RUNTIME_SDK.equals(type)) {
-            entry.put("health", "ready");
-            entry.put("probeMessage", "Built-in ai4j-sdk runtime ready");
-            return;
-        }
-        if (RUNTIME_ACP.equals(type)) {
-            String cmd = safeTrim(entry.get("command") == null ? null : String.valueOf(entry.get("command")));
-            String nameHint = safeTrim(entry.get("name") == null ? null : String.valueOf(entry.get("name")));
-            if (cmd == null) {
-                entry.put("health", "blocked");
-                entry.put("probeMessage", "Missing ACP executable command");
-                return;
-            }
-            AcpClientDetector.CommandProbeResult probe = acpClientDetector.probeCommand(cmd, nameHint);
-            if (probe.clientKind != null) {
-                entry.put("clientKind", probe.clientKind);
-            }
-            if (probe.icon != null) {
-                entry.put("icon", probe.icon);
-            }
-            if (!probe.exists) {
-                entry.remove("version");
-                entry.remove("rawVersion");
-                entry.remove("executablePath");
-                entry.put("health", "blocked");
-                entry.put("probeMessage", "Executable not found in PATH: " + cmd);
-                return;
-            }
-            entry.put("executablePath", probe.executablePath);
-            if (probe.version != null) {
-                entry.put("version", probe.version);
-            } else {
-                entry.remove("version");
-            }
-            if (probe.rawVersion != null) {
-                entry.put("rawVersion", probe.rawVersion);
-            }
-            entry.put("health", "ready");
-            entry.put("probeMessage", probe.version != null
-                    ? ("Executable found: " + cmd + " v" + probe.version + " (" + probe.executablePath + ")")
-                    : ("Executable found: " + cmd + " (" + probe.executablePath + ")"));
-            return;
-        }
-        if (RUNTIME_A2A.equals(type)) {
-            Map<String, Object> hydrated = secretVault.hydrateSecretsForInternalUse(entry, runtimeInstances);
-            A2aRuntimeBridge.probe(hydrated);
-            hydrated.remove("token");
-            hydrated.remove("apiKey");
-            entry.putAll(hydrated);
-        }
+        HarnessRuntimePoolRoutes.probeRuntimeEntry(entry, sdkClientFactory, acpClientDetector, secretVault, runtimeInstances, poolRouter);
     }
 
     // ---- Activity Tracking (Strictly Separated: subagent / team / worker) ----
@@ -2265,6 +2242,7 @@ final class HarnessRuntimeOrchestrator {
         out.put("counts", counts);
         out.put("activities", reversed);
         out.put("runtimes", listRuntimeInstances());
+        out.put("runtimePool", getRuntimePoolStatus());
         out.put("acpPresets", listAcpPresets());
         out.put("a2aServer", inboundA2aServer.status());
         return out;
@@ -2388,6 +2366,19 @@ final class HarnessRuntimeOrchestrator {
             }
         }
         return count;
+    }
+
+    private Map<String, Object> resolveRuntimeForDispatch(String runtimeId, String poolGroup) {
+        if ("auto".equalsIgnoreCase(runtimeId)) {
+            List<Map<String, Object>> cands = poolRouter.selectCandidates("auto", poolGroup, null, 0, null, null, listRuntimeInstances(), true);
+            if (!cands.isEmpty()) return cands.get(0);
+            Map<String, Object> sentinel = new LinkedHashMap<String, Object>();
+            sentinel.put("id", "auto");
+            sentinel.put("runtimeType", RUNTIME_SDK);
+            if (poolGroup != null) sentinel.put("poolGroup", poolGroup);
+            return sentinel;
+        }
+        return resolveRuntime(runtimeId);
     }
 
     private Map<String, Object> resolveRuntime(String runtimeId) {

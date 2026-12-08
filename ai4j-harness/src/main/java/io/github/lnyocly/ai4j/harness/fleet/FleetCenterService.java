@@ -24,6 +24,7 @@ import io.github.lnyocly.ai4j.harness.SupervisoryAgenda;
 import io.github.lnyocly.ai4j.harness.TaskRecord;
 import io.github.lnyocly.ai4j.harness.TaskStatus;
 import io.github.lnyocly.ai4j.harness.WriterEpochFence;
+import io.github.lnyocly.ai4j.harness.dispatch.WriteSurfaceConflictDetector;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -252,6 +253,13 @@ public class FleetCenterService implements FleetTransport {
             throw new HarnessValidationException("claim pull request is required");
         }
         FleetNodeRecord node = authenticateActiveNode(request.getNodeId(), request.getCredentialToken(), null);
+        long now = HarnessSupport.now();
+        if (!node.isHealthRoutable(now)) {
+            RuntimeAccountHealthState healthState = node.getHealthState() == null
+                    ? RuntimeAccountHealthState.HEALTHY : node.getHealthState();
+            throw new HarnessConflictException("NODE_" + healthState.name(),
+                    "fleet node is not health-routable (" + healthState.name() + "): " + node.getNodeId());
+        }
         int requestedMax = request.getMaxCount() > 0 ? request.getMaxCount() : 1;
         int remainingCapacity = Math.max(0, node.getMaxConcurrentExecutions() - node.getActiveExecutions());
         int limit = request.isClaimImmediately() ? Math.min(requestedMax, remainingCapacity) : requestedMax;
@@ -263,10 +271,30 @@ public class FleetCenterService implements FleetTransport {
             Collections.sort(candidates, new Comparator<ExecutionRecord>() {
                 @Override
                 public int compare(ExecutionRecord left, ExecutionRecord right) {
-                    return Long.compare(left.getCreatedAtEpochMs(), right.getCreatedAtEpochMs());
+                    if (left == null && right == null) {
+                        return 0;
+                    }
+                    if (left == null) {
+                        return 1;
+                    }
+                    if (right == null) {
+                        return -1;
+                    }
+                    int prioCmp = Integer.compare(right.getPriority(), left.getPriority());
+                    if (prioCmp != 0) {
+                        return prioCmp;
+                    }
+                    int createdCmp = Long.compare(left.getCreatedAtEpochMs(), right.getCreatedAtEpochMs());
+                    if (createdCmp != 0) {
+                        return createdCmp;
+                    }
+                    String leftId = left.getExecutionId() == null ? "" : left.getExecutionId();
+                    String rightId = right.getExecutionId() == null ? "" : right.getExecutionId();
+                    return leftId.compareTo(rightId);
                 }
             });
 
+            List<TaskRecord> inFlightTasks = collectRunningImplementationTasks(state);
             String workerId = HarnessSupport.trimToNull(request.getWorkerId()) != null
                     ? request.getWorkerId().trim()
                     : "fleet-worker:" + node.getNodeId();
@@ -295,16 +323,26 @@ public class FleetCenterService implements FleetTransport {
                 if (!affinity.matches(node)) {
                     continue;
                 }
+                if (!candidate.reviewExecution() && task != null
+                        && WriteSurfaceConflictDetector.hasWriteSurfaceConflict(task, inFlightTasks)) {
+                    continue;
+                }
                 if (request.isClaimImmediately()) {
                     try {
                         ExecutionRecord claimed = claimExecutionForNode(
                                 node, candidate.getExecutionId(), workerId, request.getLeaseDurationMillis());
                         result.add(claimed);
+                        if (!candidate.reviewExecution() && task != null) {
+                            inFlightTasks.add(task);
+                        }
                     } catch (HarnessConflictException ignored) {
                         // Concurrent claimant or task status changed; continue to next candidate
                     }
                 } else {
                     result.add(candidate.copy());
+                    if (!candidate.reviewExecution() && task != null) {
+                        inFlightTasks.add(task);
+                    }
                 }
             }
         }
@@ -314,6 +352,26 @@ public class FleetCenterService implements FleetTransport {
                 .writerEpoch(fence == null ? 0L : fence.getEpoch())
                 .executions(result)
                 .build();
+    }
+
+    private static List<TaskRecord> collectRunningImplementationTasks(HarnessState state) {
+        List<TaskRecord> inFlight = new ArrayList<TaskRecord>();
+        if (state == null || state.getExecutions() == null || state.getTasks() == null) {
+            return inFlight;
+        }
+        for (ExecutionRecord exec : state.getExecutions().values()) {
+            if (exec == null || exec.getStatus() != ExecutionStatus.RUNNING || exec.reviewExecution()) {
+                continue;
+            }
+            String taskId = exec.getTaskId();
+            if (taskId != null) {
+                TaskRecord runningTask = state.getTasks().get(taskId);
+                if (runningTask != null) {
+                    inFlight.add(runningTask);
+                }
+            }
+        }
+        return inFlight;
     }
 
     @Override

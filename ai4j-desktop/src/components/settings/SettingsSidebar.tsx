@@ -7,6 +7,7 @@ import {
   Cpu,
   Globe,
   Info,
+  Layers,
   Network,
   Palette,
   Puzzle,
@@ -27,6 +28,7 @@ import type { RemoteAccessStatus, SettingsSectionDescriptor } from "@/types"
 
 export const SETTINGS_APPEARANCE_ID = "appearance"
 export const SETTINGS_MODELS_ID = "__models__"
+export const SETTINGS_COMPUTE_POOL_ID = "__compute_pool__"
 export const SETTINGS_USAGE_ID = "__usage__"
 export const SETTINGS_REMOTE_ID = "__remote_access__"
 export const SETTINGS_DOCTOR_ID = "__doctor__"
@@ -39,6 +41,7 @@ interface SettingsSidebarProps {
   searchQuery: string
   activeLocale: AppLocale
   remoteStatus: RemoteAccessStatus | null
+  poolAlertCount?: number
   hasAppearanceInSections: boolean
   onSelectSection: (id: string) => void
   onSearchChange: (q: string) => void
@@ -83,6 +86,7 @@ export function SettingsSidebar({
   searchQuery,
   activeLocale,
   remoteStatus,
+  poolAlertCount = 0,
   hasAppearanceInSections,
   onSelectSection,
   onSearchChange,
@@ -121,12 +125,20 @@ export function SettingsSidebar({
     })
   }
 
-  // Models & Gateway leads the Models & AI group
-  modelsAiItems.unshift({
-    id: SETTINGS_MODELS_ID,
-    label: t("sidebar.modelsAndGateway"),
-    icon: <Cpu className="h-4 w-4 shrink-0" />,
-  })
+  // Models & Gateway + Compute & Accounts lead the Models & AI group
+  modelsAiItems.unshift(
+    {
+      id: SETTINGS_MODELS_ID,
+      label: t("sidebar.modelsAndGateway"),
+      icon: <Cpu className="h-4 w-4 shrink-0" />,
+    },
+    {
+      id: SETTINGS_COMPUTE_POOL_ID,
+      label: t("computePool.navTitle"),
+      icon: <Layers className="h-4 w-4 shrink-0" />,
+      dotColor: poolAlertCount > 0 ? "bg-rose-500" : undefined,
+    },
+  )
 
   dataSystemItems.push(
     {

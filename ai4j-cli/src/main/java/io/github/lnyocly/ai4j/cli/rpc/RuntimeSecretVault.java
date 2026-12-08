@@ -20,11 +20,15 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.nio.file.attribute.UserPrincipal;
 import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 
 /**
  * Local encrypted secret vault for runtime credentials ({@code apiKey}, {@code token}).
@@ -125,6 +129,38 @@ final class RuntimeSecretVault {
         }
     }
 
+    void storeRuntimeSecretEnv(String runtimeId, Map<String, Object> entry, Map<String, String> secretEnvPlain) {
+        if (runtimeId == null || runtimeId.trim().isEmpty() || entry == null || secretEnvPlain == null) {
+            return;
+        }
+        Map<String, String> refs = new LinkedHashMap<String, String>();
+        Object existing = entry.get("secretEnvRefs");
+        if (existing instanceof Map) {
+            for (Map.Entry<?, ?> e : ((Map<?, ?>) existing).entrySet()) {
+                if (e.getKey() != null && hasNonBlank(e.getValue())) {
+                    String k = String.valueOf(e.getKey()).trim();
+                    if (!k.isEmpty()) {
+                        refs.put(k, String.valueOf(e.getValue()).trim());
+                    }
+                }
+            }
+        }
+        for (Map.Entry<String, String> e : secretEnvPlain.entrySet()) {
+            String key = e.getKey() == null ? null : e.getKey().trim();
+            String val = e.getValue();
+            if (key == null || key.isEmpty() || val == null || val.trim().isEmpty()) {
+                continue;
+            }
+            String ref = putSecret(runtimeId, "env:" + key, val);
+            if (ref != null) {
+                refs.put(key, ref);
+            }
+        }
+        if (!refs.isEmpty()) {
+            entry.put("secretEnvRefs", refs);
+        }
+    }
+
     boolean migrateLegacyPlaintextSecrets(String id, Map<String, Object> entry) {
         boolean migrated = false;
         Object legacyTok = entry.get("token");
@@ -145,36 +181,105 @@ final class RuntimeSecretVault {
                 migrated = true;
             }
         }
+        Object legacySecretEnv = entry.get("secretEnv");
+        if (legacySecretEnv instanceof Map && !((Map<?, ?>) legacySecretEnv).isEmpty()) {
+            Map<String, String> plain = new LinkedHashMap<String, String>();
+            for (Map.Entry<?, ?> e : ((Map<?, ?>) legacySecretEnv).entrySet()) {
+                if (e.getKey() != null && hasNonBlank(e.getValue())) {
+                    String k = String.valueOf(e.getKey()).trim();
+                    if (!k.isEmpty()) {
+                        plain.put(k, String.valueOf(e.getValue()));
+                    }
+                }
+            }
+            if (!plain.isEmpty()) {
+                storeRuntimeSecretEnv(id, entry, plain);
+                entry.remove("secretEnv");
+                migrated = true;
+            }
+        }
         return migrated;
     }
 
     Map<String, Object> hydrateSecretsForInternalUse(Map<String, Object> entry,
-                                                     java.util.List<Map<String, Object>> storedInstances) {
+                                                     List<Map<String, Object>> storedInstances) {
         if (entry == null) {
             return Collections.emptyMap();
         }
         Map<String, Object> hydrated = new LinkedHashMap<String, Object>(entry);
         String id = entry.get("id") == null ? null : String.valueOf(entry.get("id")).trim();
+        Map<String, Object> matchedStored = null;
         if (id != null && !id.isEmpty() && !"sdk-default".equals(id) && storedInstances != null) {
             for (Map<String, Object> stored : storedInstances) {
                 if (id.equals(stored.get("id"))) {
-                    if (!hasNonBlank(hydrated.get("token")) && hasNonBlank(stored.get("tokenRef"))) {
-                        String tok = getSecret(String.valueOf(stored.get("tokenRef")));
-                        if (tok != null) {
-                            hydrated.put("token", tok);
-                        }
-                    }
-                    if (!hasNonBlank(hydrated.get("apiKey")) && hasNonBlank(stored.get("apiKeyRef"))) {
-                        String key = getSecret(String.valueOf(stored.get("apiKeyRef")));
-                        if (key != null) {
-                            hydrated.put("apiKey", key);
-                        }
-                    }
+                    matchedStored = stored;
                     break;
                 }
             }
         }
+        if (matchedStored != null) {
+            if (!hasNonBlank(hydrated.get("token")) && hasNonBlank(matchedStored.get("tokenRef"))) {
+                String tok = getSecret(String.valueOf(matchedStored.get("tokenRef")));
+                if (tok != null) {
+                    hydrated.put("token", tok);
+                }
+            }
+            if (!hasNonBlank(hydrated.get("apiKey")) && hasNonBlank(matchedStored.get("apiKeyRef"))) {
+                String key = getSecret(String.valueOf(matchedStored.get("apiKeyRef")));
+                if (key != null) {
+                    hydrated.put("apiKey", key);
+                }
+            }
+        }
+        if (!hasNonBlank(hydrated.get("token")) && hasNonBlank(hydrated.get("tokenRef"))) {
+            String tok = getSecret(String.valueOf(hydrated.get("tokenRef")));
+            if (tok != null) {
+                hydrated.put("token", tok);
+            }
+        }
+        if (!hasNonBlank(hydrated.get("apiKey")) && hasNonBlank(hydrated.get("apiKeyRef"))) {
+            String key = getSecret(String.valueOf(hydrated.get("apiKeyRef")));
+            if (key != null) {
+                hydrated.put("apiKey", key);
+            }
+        }
+        Map<String, String> resolvedEnv = new LinkedHashMap<String, String>();
+        resolveSecretEnvRefsInto(matchedStored == null ? null : matchedStored.get("secretEnvRefs"), resolvedEnv);
+        resolveSecretEnvRefsInto(hydrated.get("secretEnvRefs"), resolvedEnv);
+        Object existingPlainEnv = hydrated.get("secretEnv");
+        if (existingPlainEnv instanceof Map) {
+            for (Map.Entry<?, ?> e : ((Map<?, ?>) existingPlainEnv).entrySet()) {
+                if (e.getKey() != null && e.getValue() != null) {
+                    String k = String.valueOf(e.getKey()).trim();
+                    if (!k.isEmpty()) {
+                        resolvedEnv.put(k, String.valueOf(e.getValue()));
+                    }
+                }
+            }
+        }
+        if (!resolvedEnv.isEmpty()) {
+            hydrated.put("secretEnv", resolvedEnv);
+        }
         return hydrated;
+    }
+
+    private void resolveSecretEnvRefsInto(Object rawRefs, Map<String, String> target) {
+        if (!(rawRefs instanceof Map)) {
+            return;
+        }
+        for (Map.Entry<?, ?> e : ((Map<?, ?>) rawRefs).entrySet()) {
+            if (e.getKey() == null || !hasNonBlank(e.getValue())) {
+                continue;
+            }
+            String key = String.valueOf(e.getKey()).trim();
+            String ref = String.valueOf(e.getValue()).trim();
+            if (!key.isEmpty()) {
+                String secretVal = getSecret(ref);
+                if (secretVal != null) {
+                    target.put(key, secretVal);
+                }
+            }
+        }
     }
 
     static Map<String, Object> sanitizeForClient(Map<String, Object> raw) {
@@ -183,20 +288,44 @@ final class RuntimeSecretVault {
         Object rawKey = copy.remove("apiKey");
         Object rawTokRef = copy.remove("tokenRef");
         Object rawKeyRef = copy.remove("apiKeyRef");
+        Object rawSecretEnv = copy.remove("secretEnv");
+        Object rawSecretEnvRefs = copy.remove("secretEnvRefs");
         copy.remove("secret");
         copy.remove("password");
-        if (hasNonBlank(rawTok) || hasNonBlank(rawKey) || hasNonBlank(rawTokRef) || hasNonBlank(rawKeyRef)) {
+        Set<String> secretEnvKeys = new TreeSet<String>();
+        collectMapKeys(rawSecretEnv, secretEnvKeys);
+        collectMapKeys(rawSecretEnvRefs, secretEnvKeys);
+        if (!secretEnvKeys.isEmpty()) {
+            copy.put("secretEnvKeys", new ArrayList<String>(secretEnvKeys));
+        }
+        if (hasNonBlank(rawTok) || hasNonBlank(rawKey) || hasNonBlank(rawTokRef)
+                || hasNonBlank(rawKeyRef) || !secretEnvKeys.isEmpty()) {
             copy.put("apiKeyConfigured", Boolean.TRUE);
         }
         return copy;
     }
 
-    static java.util.List<Map<String, Object>> stripSecretsForDisk(java.util.List<Map<String, Object>> instances) {
-        java.util.List<Map<String, Object>> persisted = new java.util.ArrayList<Map<String, Object>>();
+    private static void collectMapKeys(Object rawMap, Set<String> out) {
+        if (!(rawMap instanceof Map)) {
+            return;
+        }
+        for (Map.Entry<?, ?> e : ((Map<?, ?>) rawMap).entrySet()) {
+            if (e.getKey() != null && hasNonBlank(e.getValue())) {
+                String k = String.valueOf(e.getKey()).trim();
+                if (!k.isEmpty()) {
+                    out.add(k);
+                }
+            }
+        }
+    }
+
+    static List<Map<String, Object>> stripSecretsForDisk(List<Map<String, Object>> instances) {
+        List<Map<String, Object>> persisted = new ArrayList<Map<String, Object>>();
         for (Map<String, Object> r : instances) {
             Map<String, Object> copy = new LinkedHashMap<String, Object>(r);
             copy.remove("token");
             copy.remove("apiKey");
+            copy.remove("secretEnv");
             copy.remove("secret");
             copy.remove("password");
             persisted.add(copy);

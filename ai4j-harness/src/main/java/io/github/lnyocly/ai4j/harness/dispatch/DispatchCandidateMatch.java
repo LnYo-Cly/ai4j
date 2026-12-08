@@ -29,6 +29,9 @@ public class DispatchCandidateMatch {
     private long lastHeartbeatEpochMs;
 
     @Builder.Default
+    private double score = 0.0;
+
+    @Builder.Default
     private List<String> tags = new ArrayList<String>();
 
     @Builder.Default

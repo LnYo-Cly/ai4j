@@ -389,6 +389,7 @@ public class TuiBridgeService implements Closeable {
                 }
         );
         this.harnessOrchestrator.setOnAcpDetectionUpdated(this::emitHarnessUpdated);
+        this.harnessOrchestrator.setRuntimePoolEventSink(HarnessRuntimePoolRoutes.createEventSink(this::emitEvent, this::emitHarnessUpdated));
         this.harnessAmbientDaemon = new HarnessAmbientDaemon(
                 this.workspacePath,
                 this.harnessControlPlane,
@@ -640,6 +641,7 @@ public class TuiBridgeService implements Closeable {
         ov.put("detectedInstallations", localInstalls);
         ov.put("ambient", harnessAmbientDaemon.statusSnapshot());
         ov.put("a2aServer", harnessOrchestrator.getInboundA2aStatus());
+        ov.put("runtimePool", harnessOrchestrator.getRuntimePoolStatus());
         ov.put("ledgerBackend", "builtin");
         return ov;
     }
@@ -7261,6 +7263,7 @@ public class TuiBridgeService implements Closeable {
     private Map<String, Object> handleHarnessRequest(String method, ObjectNode params) {
         if (method.startsWith("harness.decisions.")) return HarnessDecisionsRoutes.handleRpc(method, params, harnessControlPlane.getDecisionsRuntime());
         if (method.startsWith("harness.a2a.")) return harnessOrchestrator.handleA2aRpc(method, params);
+        if (HarnessRuntimePoolRoutes.isPoolRpcMethod(method)) return HarnessRuntimePoolRoutes.handleRpc(method, params, harnessOrchestrator);
         if ("harness.overview".equals(method)) {
             String actorId = params == null ? null : trimToNull(CliJson.getString(params, "actorId"));
             return buildEnrichedHarnessOverview(actorId);
@@ -7290,6 +7293,7 @@ public class TuiBridgeService implements Closeable {
             out.put("acpPresets", harnessOrchestrator.listAcpPresets(forceRefresh));
             out.put("detectedInstallations", harnessOrchestrator.listDetectedInstallations(forceRefresh));
             out.put("runtimes", harnessOrchestrator.listRuntimeInstances());
+            out.put("runtimePool", harnessOrchestrator.getRuntimePoolStatus());
             out.put("a2aServer", harnessOrchestrator.getInboundA2aStatus());
             if ("harness.runtime.detect".equals(method)) {
                 emitHarnessUpdated();
@@ -7327,7 +7331,9 @@ public class TuiBridgeService implements Closeable {
             return harnessOrchestrator.dispatchReviewer(params);
         }
         if ("harness.task.create".equals(method)) {
-            return harnessControlPlane.createTask(params);
+            Map<String, Object> created = harnessControlPlane.createTask(params);
+            harnessOrchestrator.getAutoClaimScheduler().triggerNow();
+            return created;
         }
         if ("harness.task.start".equals(method)) {
             return harnessControlPlane.startTask(params);
@@ -7351,7 +7357,9 @@ public class TuiBridgeService implements Closeable {
             return harnessControlPlane.signConsent(params);
         }
         if ("harness.escalation.answer".equals(method)) {
-            return harnessControlPlane.answerEscalation(params);
+            Map<String, Object> answered = harnessControlPlane.answerEscalation(params);
+            harnessOrchestrator.getAutoClaimScheduler().triggerNow();
+            return answered;
         }
         if ("harness.steer".equals(method)) {
             return harnessControlPlane.steerExecution(params);

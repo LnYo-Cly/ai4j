@@ -39,6 +39,9 @@ final class MultiWorkspaceInboxAggregator {
                     ? entry.service.getHarnessControlPlane().getGateway().getState()
                     : loadStateReadOnly(entry.workspacePath.resolve(".ai4j").resolve("harness"));
             if (state != null) collectWorkspaceItems(entry, state, active, items, categoryCounts);
+            if (entry.service != null && entry.service.getHarnessOrchestrator() != null) {
+                collectRuntimePoolAlerts(entry, items, categoryCounts);
+            }
         }
         Collections.sort(items, new Comparator<Map<String, Object>>() {
             @Override public int compare(Map<String, Object> a, Map<String, Object> b) {
@@ -262,6 +265,40 @@ final class MultiWorkspaceInboxAggregator {
                 item.put("error", latestExec == null ? null : latestExec.getError());
                 items.add(item); counts[3]++;
             }
+        }
+    }
+
+    private static void collectRuntimePoolAlerts(WorkspaceEntry entry, List<Map<String, Object>> items, int[] counts) {
+        List<Map<String, Object>> alerts = entry.service.getHarnessOrchestrator().getActivePoolAlerts();
+        if (alerts == null || alerts.isEmpty()) {
+            return;
+        }
+        String wsPathStr = entry.workspacePath.toString();
+        for (Map<String, Object> alert : alerts) {
+            if (alert == null) {
+                continue;
+            }
+            String poolGroup = firstNonBlank(alert.get("poolGroup") == null ? null : String.valueOf(alert.get("poolGroup")), "default");
+            String reason = firstNonBlank(alert.get("reason") == null ? null : String.valueOf(alert.get("reason")),
+                    "All runtime accounts in pool '" + poolGroup + "' are unavailable");
+            long detectedAt = longField(alert, "detectedAtEpochMs");
+            String id = "local::" + wsPathStr + "::exception::pool:" + poolGroup;
+            Map<String, Object> item = baseInboxItem(id, "exception", entry, entry.scopeKey,
+                    "Runtime pool exhausted: " + poolGroup,
+                    reason,
+                    "POOL_EXHAUSTED",
+                    detectedAt,
+                    detectedAt);
+            item.put("blockedReason", reason);
+            item.put("poolGroup", poolGroup);
+            if (alert.get("affectedRuntimeIds") != null) {
+                item.put("affectedRuntimeIds", alert.get("affectedRuntimeIds"));
+            }
+            if (alert.get("taskId") != null) {
+                item.put("taskId", alert.get("taskId"));
+            }
+            items.add(item);
+            counts[3]++;
         }
     }
 

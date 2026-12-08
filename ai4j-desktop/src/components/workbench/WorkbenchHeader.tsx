@@ -1,4 +1,5 @@
 import {
+  AlertTriangle,
   ArrowLeft,
   BookOpen,
   Download,
@@ -71,12 +72,15 @@ interface WorkbenchHeaderProps {
   connectError: string | null
   ambientRunningCount?: number
   ambientPendingCount?: number
+  poolAlertCount?: number
+  poolAlertLabel?: string
 
   onOpenMobileDrawer: () => void
   onSelectNavPage: (page: NavPage) => void
   onSelectWorkbenchTab: (tab: WorkbenchTab) => void
   onOpenRightDockTab: (tab: RightDockTab) => void
   onOpenAmbientDrawer?: () => void
+  onOpenComputePool?: () => void
   onToggleRightDock: () => void
   onToggleFilesDrawer?: () => void
   onCloseFilesDrawer?: () => void
@@ -113,11 +117,14 @@ export function WorkbenchHeader({
   connectError,
   ambientRunningCount,
   ambientPendingCount = 0,
+  poolAlertCount = 0,
+  poolAlertLabel,
   onOpenMobileDrawer,
   onSelectNavPage,
   onSelectWorkbenchTab,
   onOpenRightDockTab,
   onOpenAmbientDrawer,
+  onOpenComputePool,
   onToggleRightDock,
   onReconnectDaemon,
   onExportMarkdown,
@@ -294,6 +301,23 @@ export function WorkbenchHeader({
             {ambientPendingCount > 0 && (
               <span className="tabular-nums">{t("iceberg.ambientPending", { count: ambientPendingCount })}</span>
             )}
+          </button>
+        )}
+
+        {/* High-signal rose pulse ONLY when an entire compute pool is exhausted (zero chrome when healthy) */}
+        {navPage === "workbench" && poolAlertCount > 0 && !isMobileViewport && (
+          <button
+            type="button"
+            data-testid="workbench-pool-alert"
+            onClick={onOpenComputePool}
+            title={poolAlertLabel || t("computePool.headerPoolExhaustedTooltip")}
+            className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border border-rose-500/40 bg-rose-500/12 px-2.5 text-[11.5px] font-medium text-rose-600 transition-colors hover:bg-rose-500/20 dark:text-rose-300 cursor-pointer"
+          >
+            <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-rose-500" />
+            <AlertTriangle className="h-3 w-3 shrink-0" />
+            <span className="tabular-nums">
+              {poolAlertLabel || t("computePool.headerPoolExhausted", { count: poolAlertCount })}
+            </span>
           </button>
         )}
 
