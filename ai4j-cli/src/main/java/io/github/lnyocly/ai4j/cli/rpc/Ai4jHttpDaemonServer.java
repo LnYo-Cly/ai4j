@@ -1232,7 +1232,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
         writeJsonError(out, 404, "Not Found", "Unknown route: " + method + " " + path, origin);
     }
 
-    private static String mapHarnessPostPathToRpc(String path) {
+    static String mapHarnessPostPathToRpc(String path) {
         if ("/harness/settings".equals(path)) return "harness.settings.update";
         if ("/harness/backend".equals(path)) return "harness.backend.set";
         if ("/harness/goal".equals(path)) return "harness.goal.manage";
@@ -1240,10 +1240,12 @@ public class Ai4jHttpDaemonServer implements Closeable {
         if ("/harness/runtime/remove".equals(path)) return "harness.runtime.remove";
         if ("/harness/runtime/probe".equals(path)) return "harness.runtime.probe";
         if ("/harness/runtime/detect".equals(path)) return "harness.runtime.detect";
+        if ("/harness/runtime/cancel".equals(path)) return "harness.runtime.cancel";
         if ("/harness/subagent/run".equals(path)) return "harness.subagent.run";
         if ("/harness/team/run".equals(path)) return "harness.team.run";
         if ("/harness/worker/dispatch".equals(path)) return "harness.worker.dispatch";
         if ("/harness/worker/wait".equals(path)) return "harness.worker.wait";
+        if ("/harness/worker/cancel".equals(path)) return "harness.worker.cancel";
         if ("/harness/worktree/merge".equals(path)) return "harness.worktree.merge";
         if ("/harness/reviewer/dispatch".equals(path)) return "harness.reviewer.dispatch";
         if ("/harness/task/create".equals(path)) return "harness.task.create";

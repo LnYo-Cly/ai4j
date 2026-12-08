@@ -366,4 +366,62 @@ public class CodingAgentHarnessTest {
             harness.close();
         }
     }
+
+    @Test
+    public void codingAgentAdapterConsumesPendingSteersOnNextModelStep() throws Exception {
+        Path harnessDirectory = temporaryFolder.newFolder("coding-steer-harness").toPath();
+        Path workspace = temporaryFolder.newFolder("coding-steer-workspace").toPath();
+        final io.github.lnyocly.ai4j.harness.HarnessCommandGateway[] gatewayRef =
+                new io.github.lnyocly.ai4j.harness.HarnessCommandGateway[1];
+        final String[] execIdRef = new String[1];
+
+        QueueModelClient model = new QueueModelClient(
+                toolCallResult("step-1-echo", "echo"),
+                textResult("applied live steer"));
+        CodingAgent agent = codingAgent(model, new ToolExecutor() {
+            @Override
+            public String execute(AgentToolCall call) {
+                io.github.lnyocly.ai4j.harness.HarnessCommandGateway gw = gatewayRef[0];
+                if (gw != null && execIdRef[0] != null) {
+                    io.github.lnyocly.ai4j.harness.ExecutionRecord exec = gw.getExecution(execIdRef[0]);
+                    gw.steer(exec.getExecutionId(), exec.getTaskId(), exec.getVersion(),
+                            "Switch to Java 8 streams avoidance",
+                            io.github.lnyocly.ai4j.harness.HarnessActor.human("owner"));
+                }
+                return "echo-step-1-ok";
+            }
+        }, workspace);
+
+        CodingAgentHarness harness = CodingAgentHarness.builder()
+                .codingAgent(agent)
+                .persistence(HarnessPersistence.file(harnessDirectory))
+                .autoResume(false)
+                .build();
+        try {
+            gatewayRef[0] = harness.getGateway();
+            io.github.lnyocly.ai4j.harness.TaskRecord task = harness.getGateway().createTask(
+                    io.github.lnyocly.ai4j.harness.HarnessTaskSpec.builder()
+                            .title("Coding Steer Task")
+                            .goal("Verify live steer consumption")
+                            .build());
+            io.github.lnyocly.ai4j.harness.ExecutionRecord created = harness.getGateway().createExecution(
+                    io.github.lnyocly.ai4j.harness.HarnessExecutionSpec.builder()
+                            .taskId(task.getTaskId())
+                            .sessionId("coding-steer-session")
+                            .inputSummary("initial step")
+                            .build());
+            execIdRef[0] = created.getExecutionId();
+
+            HarnessRunResult result = harness.resume(created.getExecutionId());
+            assertEquals(HarnessRunStatus.COMPLETED, result.getStatus());
+            assertEquals("applied live steer", result.getOutputText());
+            assertNotNull(model.getLastPrompt());
+            assertNotNull(model.getLastPrompt().getInstructions());
+            assertTrue("Expected live [HARNESS_STEER] injected into step 2 prompt, got: "
+                            + model.getLastPrompt().getInstructions(),
+                    model.getLastPrompt().getInstructions().contains("[HARNESS_STEER]: Switch to Java 8 streams avoidance"));
+        } finally {
+            harness.close();
+        }
+    }
 }

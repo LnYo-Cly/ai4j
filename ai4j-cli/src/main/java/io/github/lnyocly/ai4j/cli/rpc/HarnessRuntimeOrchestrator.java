@@ -21,9 +21,13 @@ import io.github.lnyocly.ai4j.coding.CodingAgentRequest;
 import io.github.lnyocly.ai4j.coding.CodingAgentResult;
 import io.github.lnyocly.ai4j.coding.CodingAgents;
 import io.github.lnyocly.ai4j.coding.workspace.WorkspaceContext;
+import io.github.lnyocly.ai4j.harness.EscalationRecord;
+import io.github.lnyocly.ai4j.harness.ExecutionRecord;
 import io.github.lnyocly.ai4j.harness.ExecutionReviewRecord;
 import io.github.lnyocly.ai4j.harness.ExecutionReviewSpec;
+import io.github.lnyocly.ai4j.harness.ExecutionStatus;
 import io.github.lnyocly.ai4j.harness.HarnessActor;
+import io.github.lnyocly.ai4j.harness.HarnessBudgetReportResult;
 import io.github.lnyocly.ai4j.harness.HarnessCommandGateway;
 import io.github.lnyocly.ai4j.harness.HarnessEvidenceSpec;
 import io.github.lnyocly.ai4j.harness.HarnessJson;
@@ -138,8 +142,9 @@ final class HarnessRuntimeOrchestrator {
             new ConcurrentHashMap<String, Future<Map<String, Object>>>();
     private final ConcurrentHashMap<String, Map<String, Object>> asyncWorkerResults =
             new ConcurrentHashMap<String, Map<String, Object>>();
-    private final ConcurrentHashMap<String, Map<String, String>> taskWorktreeBindings =
-            new ConcurrentHashMap<String, Map<String, String>>();
+    private final WorktreeBindingStore worktreeBindingStore;
+    private final LocalWorkerRuntimeSupport workerRuntimeSupport;
+    private final Map<String, Object> startupRecoveryReport;
     private final ConcurrentHashMap<String, String> taskVerifyCommands =
             new ConcurrentHashMap<String, String>();
 
@@ -203,19 +208,107 @@ final class HarnessRuntimeOrchestrator {
         this.runtimeInstancesFile = effectiveConfigDir.resolve("runtime-instances.json").toAbsolutePath().normalize();
         this.secretVault = new RuntimeSecretVault(effectiveConfigDir);
         loadRuntimeInstances();
-        this.ceoTools = Collections.unmodifiableList(Arrays.<Object>asList(
-                buildTeamRunTool(),
-                buildDispatchWorkerTool(),
-                buildWorkerWaitTool(),
-                buildWorktreeMergeTool(),
-                buildDispatchReviewerTool()
-        ));
+        this.worktreeBindingStore = new WorktreeBindingStore(this.workspacePath);
+        this.workerRuntimeSupport = new LocalWorkerRuntimeSupport();
+        this.startupRecoveryReport = this.worktreeBindingStore.recoverOrphansOnStartup(
+                this.controlPlane == null ? null : this.controlPlane.getGateway());
+        if (this.controlPlane != null) {
+            this.controlPlane.setOnEscalationAnswered(this::onEscalationAnswered);
+            this.controlPlane.setOnTaskCompleted(this.worktreeBindingStore::cleanupTaskWorktree);
+        }
+        this.ceoTools = WorkerPromptContextBuilder.buildCeoTools();
     }
 
     void shutdown() {
+        workerRuntimeSupport.shutdown();
         inboundA2aServer.close();
         workerPool.shutdownNow();
         acpClientDetector.shutdown();
+    }
+
+    Map<String, Object> getStartupRecoveryReport() {
+        return new LinkedHashMap<String, Object>(startupRecoveryReport);
+    }
+
+    WorktreeBindingStore getWorktreeBindingStore() {
+        return worktreeBindingStore;
+    }
+
+    LocalWorkerRuntimeSupport getWorkerRuntimeSupport() {
+        return workerRuntimeSupport;
+    }
+
+    Map<String, Object> cancelWorker(ObjectNode params) {
+        return workerRuntimeSupport.cancelWorker(
+                controlPlane == null ? null : controlPlane.getGateway(),
+                worktreeBindingStore,
+                asyncWorkerFutures,
+                asyncWorkerResults,
+                activities,
+                params,
+                this::notifyUpdated
+        );
+    }
+
+    Map<String, Object> onEscalationAnswered(EscalationRecord esc) {
+        if (esc == null || esc.getTaskId() == null || controlPlane == null) {
+            return Collections.emptyMap();
+        }
+        String taskId = esc.getTaskId();
+        if (workerRuntimeSupport.hasActiveWorkerForTask(taskId)) {
+            return Collections.emptyMap();
+        }
+        HarnessCommandGateway gateway = controlPlane.getGateway();
+        TaskRecord task = gateway.getTask(taskId);
+        if (task == null || io.github.lnyocly.ai4j.harness.TaskStatus.DONE.equals(task.getStatus())
+                || io.github.lnyocly.ai4j.harness.TaskStatus.CANCELLED.equals(task.getStatus())) {
+            return Collections.emptyMap();
+        }
+        ExecutionRecord exec = esc.getExecutionId() == null ? null : gateway.getExecution(esc.getExecutionId());
+        if (exec != null && (ExecutionStatus.SUCCEEDED.equals(exec.getStatus())
+                || ExecutionStatus.FAILED.equals(exec.getStatus())
+                || ExecutionStatus.CANCELLED.equals(exec.getStatus()))) {
+            return Collections.emptyMap();
+        }
+        if (modelClientSupplier == null || modelClientSupplier.get() == null) {
+            return Collections.emptyMap();
+        }
+        LocalWorkerRuntimeSupport.WorkerDispatchSpec spec = workerRuntimeSupport.getDispatchSpec(taskId);
+        ObjectNode resumeParams = CliJson.newObject();
+        resumeParams.put("taskId", taskId);
+        resumeParams.put("agentId", spec != null ? spec.workerName : "general-governed-agent");
+        resumeParams.put("runtimeInstanceId", spec != null ? spec.runtimeId : "sdk-default");
+        resumeParams.put("async", true);
+        resumeParams.put("autoSubmit", spec == null || spec.autoSubmit);
+        resumeParams.put("autoReview", spec != null ? spec.autoReview : controlPlane.isAutoReviewerEnabled());
+        if (spec != null) {
+            resumeParams.put("worktree", spec.useWorktree);
+            if (spec.customBranch != null) {
+                resumeParams.put("branch", spec.customBranch);
+            }
+            resumeParams.put("maxSteps", spec.maxSteps);
+            if (spec.verifyCommand != null) {
+                resumeParams.put("verifyCommand", spec.verifyCommand);
+                resumeParams.put("verifyTimeoutSeconds", spec.verifyTimeoutSec);
+            }
+        } else {
+            Map<String, String> persistedBinding = worktreeBindingStore.getBinding(taskId);
+            if (persistedBinding != null && persistedBinding.get("path") != null) {
+                resumeParams.put("worktree", true);
+                if (persistedBinding.get("branch") != null) {
+                    resumeParams.put("branch", persistedBinding.get("branch"));
+                }
+            }
+        }
+        StringBuilder resumeInstructions = new StringBuilder();
+        if (spec != null && spec.instructions != null && !spec.instructions.trim().isEmpty()) {
+            resumeInstructions.append(spec.instructions.trim()).append("\n\n");
+        }
+        resumeInstructions.append("Human escalation `").append(esc.getEscalationId())
+                .append("` was answered. Continue execution honoring the resolved ruling: ")
+                .append(firstNonBlank(esc.getAnswer(), firstNonBlank(esc.getSelectedOption(), "(approved)")));
+        resumeParams.put("instructions", resumeInstructions.toString());
+        return dispatchWorker(resumeParams);
     }
 
     Map<String, Object> getInboundA2aStatus() {
@@ -592,6 +685,7 @@ final class HarnessRuntimeOrchestrator {
     // ---- 3. Dispatched Worker (Task-Bound Independent Execution on SDK / ACP / A2A) ----
 
     Map<String, Object> dispatchWorker(ObjectNode params) {
+        controlPlane.markProgressiveHarnessEngaged();
         String taskId = optStr(params, "taskId");
         final String workerName = firstNonBlank(optStr(params, "agentId"), optStr(params, "workerId"), "general-governed-agent");
         final String instructions = requiredStr(params, "instructions");
@@ -600,9 +694,11 @@ final class HarnessRuntimeOrchestrator {
         final boolean autoReview = params.has("autoReview")
                 ? params.get("autoReview").asBoolean(false)
                 : controlPlane.isAutoReviewerEnabled();
-        final boolean useWorktree = params.has("worktree") && params.get("worktree").asBoolean(false);
         final String customBranch = optStr(params, "branch");
         final boolean asyncMode = params.has("async") && params.get("async").asBoolean(false);
+        final boolean useWorktree = params.has("worktree")
+                ? params.get("worktree").asBoolean(false)
+                : (asyncMode && isGitRepository(workspacePath));
         final int maxSteps = clampInt(params.has("maxSteps") ? params.get("maxSteps").asInt(DEFAULT_CODING_MAX_STEPS) : DEFAULT_CODING_MAX_STEPS, 4, 120);
         final String verifyCommand = optStr(params, "verifyCommand");
         final int verifyTimeoutSec = clampInt(params.has("verifyTimeoutSeconds") ? params.get("verifyTimeoutSeconds").asInt(120) : 120, 5, 600);
@@ -628,23 +724,15 @@ final class HarnessRuntimeOrchestrator {
         if (task == null) {
             throw new IllegalArgumentException("Task not found: " + resolvedTaskId);
         }
-        String execIdTmp = task.getLastExecutionId();
-        if (execIdTmp == null || !"ACTIVE".equals(String.valueOf(task.getStatus()))) {
-            ObjectNode startP = CliJson.newObject();
-            startP.put("taskId", resolvedTaskId);
-            startP.put("workerId", workerName + "@" + runtimeId);
-            Map<String, Object> startedRes = controlPlane.startTask(startP);
-            @SuppressWarnings("unchecked")
-            Map<String, Object> execMap = (Map<String, Object>) startedRes.get("execution");
-            execIdTmp = execMap == null ? task.getLastExecutionId() : String.valueOf(execMap.get("executionId"));
-        }
-        final String executionId = execIdTmp;
+        ExecutionRecord activeExec = workerRuntimeSupport.acquireClaimedExecution(
+                gateway, controlPlane, resolvedTaskId, task, workerName + "@" + runtimeId);
+        final String executionId = activeExec == null ? task.getLastExecutionId() : activeExec.getExecutionId();
 
         if (verifyCommand != null) {
             taskVerifyCommands.put(resolvedTaskId, verifyCommand);
         }
 
-        // Provision isolated Git worktree if requested and workspace is a git repo
+        // Provision isolated Git worktree if requested (or defaulted for async Git workers)
         Path effectiveWorkDir = workspacePath;
         String worktreePath = null;
         String worktreeBranch = null;
@@ -654,12 +742,16 @@ final class HarnessRuntimeOrchestrator {
                 effectiveWorkDir = Paths.get(wt.get("path")).toAbsolutePath().normalize();
                 worktreePath = effectiveWorkDir.toString();
                 worktreeBranch = wt.get("branch");
-                taskWorktreeBindings.put(resolvedTaskId, wt);
+                worktreeBindingStore.putBinding(resolvedTaskId, wt);
             }
         }
         final Path finalWorkDir = effectiveWorkDir;
         final String finalWorktreePath = worktreePath;
         final String finalWorktreeBranch = worktreeBranch;
+
+        workerRuntimeSupport.rememberDispatchSpec(new LocalWorkerRuntimeSupport.WorkerDispatchSpec(
+                resolvedTaskId, workerName, instructions, runtimeId, autoSubmit, autoReview,
+                useWorktree, customBranch, maxSteps, verifyCommand, verifyTimeoutSec));
 
         final Map<String, Object> runtime = resolveRuntime(runtimeId);
         final String runtimeType = String.valueOf(runtime.get("runtimeType"));
@@ -677,6 +769,9 @@ final class HarnessRuntimeOrchestrator {
         }
         activity.put("maxSteps", maxSteps);
         final String activityId = String.valueOf(activity.get("id"));
+        final LocalWorkerRuntimeSupport.ActiveWorkerHandle handle = workerRuntimeSupport.registerActiveWorker(
+                activityId, resolvedTaskId, activeExec, runtimeId, finalWorktreePath, finalWorktreeBranch,
+                worktreeBindingStore, gateway);
 
         Callable<Map<String, Object>> runner = new Callable<Map<String, Object>>() {
             @Override
@@ -684,7 +779,7 @@ final class HarnessRuntimeOrchestrator {
                 return executeDispatchedWorkerBody(
                         resolvedTaskId, task, executionId, workerName, instructions,
                         runtimeId, runtime, runtimeType, finalWorkDir, finalWorktreePath, finalWorktreeBranch,
-                        maxSteps, verifyCommand, verifyTimeoutSec, autoSubmit, autoReview, activity);
+                        maxSteps, verifyCommand, verifyTimeoutSec, autoSubmit, autoReview, activity, handle);
             }
         };
 
@@ -692,6 +787,7 @@ final class HarnessRuntimeOrchestrator {
             activity.put("async", Boolean.TRUE);
             notifyUpdated();
             Future<Map<String, Object>> future = workerPool.submit(runner);
+            handle.futureRef.set(future);
             asyncWorkerFutures.put(activityId, future);
             Map<String, Object> accepted = new LinkedHashMap<String, Object>();
             accepted.put("activityId", activityId);
@@ -737,26 +833,29 @@ final class HarnessRuntimeOrchestrator {
                                                             int verifyTimeoutSec,
                                                             boolean autoSubmit,
                                                             boolean autoReview,
-                                                            Map<String, Object> activity) {
+                                                            Map<String, Object> activity,
+                                                            LocalWorkerRuntimeSupport.ActiveWorkerHandle handle) {
         final HarnessCommandGateway gateway = controlPlane.getGateway();
         long started = System.currentTimeMillis();
         String activityId = String.valueOf(activity.get("id"));
+        HarnessActor workerActor = HarnessActor.agent("worker:" + workerName);
         try {
             String workerSys = "You are an independent Dispatched Worker (`" + workerName + "`) executing Harness Task `"
                     + taskId + "` (" + task.getTitle() + ", vertical=" + task.getVerticalKind() + "). "
                     + (worktreePath != null
                     ? "You are operating inside an isolated Git worktree (`" + worktreePath + "`, branch `" + worktreeBranch + "`). "
                     : "")
-                    + "Deliver concrete, verifiable results, run targeted checks when applicable, list what you verified, and state any remaining gaps honestly.";
-            String workerPrompt = "Task Title: " + task.getTitle()
-                    + "\nTask Goal: " + (task.getGoal() == null ? "" : task.getGoal())
-                    + (worktreePath != null ? "\nIsolated Worktree: " + worktreePath + " (branch: " + worktreeBranch + ")" : "")
-                    + (verifyCommand != null ? "\nPost-Delivery Verification Command: " + verifyCommand : "")
-                    + "\nDelegation Packet:\n" + instructions;
-            String output = invokeRuntime(runtime, workerSys, workerPrompt, activity, true, false, workDir, maxSteps);
+                    + "Deliver concrete, verifiable results, honor active Decisions & red lines, address any prior review findings or verification failures, and state remaining gaps honestly.";
+            String workerPrompt = workerRuntimeSupport.buildWorkerPrompt(
+                    gateway, controlPlane.getScopeKey(), task, executionId, instructions,
+                    worktreePath, worktreeBranch, verifyCommand, workerActor);
+            String output = invokeRuntime(runtime, workerSys, workerPrompt, activity, true, false, workDir, maxSteps, handle);
             long elapsed = System.currentTimeMillis() - started;
 
-            HarnessActor workerActor = HarnessActor.agent("worker:" + workerName);
+            if (handle != null && handle.isCancelled()) {
+                return buildCancelledWorkerResult(activityId, taskId, executionId, elapsed, activity);
+            }
+
             List<String> recordedEvidenceIds = new ArrayList<String>();
 
             // 1. Record durable worker delivery evidence
@@ -794,32 +893,65 @@ final class HarnessRuntimeOrchestrator {
 
             // 3. Execute real verification command gate if configured
             Map<String, Object> verifyResult = null;
+            boolean verifyPassed = true;
+            String verifyFailureSummary = null;
             if (verifyCommand != null) {
                 appendActivityStep(activity, "verify", verifyCommand, "running", "Running verification gate...");
                 notifyUpdated();
-                verifyResult = runVerifyCommand(workDir, verifyCommand, verifyTimeoutSec);
+                verifyResult = WorktreeBindingStore.runVerifyCommand(workDir, verifyCommand, verifyTimeoutSec, handle);
+                if (handle != null && handle.isCancelled()) {
+                    return buildCancelledWorkerResult(activityId, taskId, executionId, System.currentTimeMillis() - started, activity);
+                }
                 int exitCode = ((Number) verifyResult.get("exitCode")).intValue();
-                boolean passed = exitCode == 0;
+                verifyPassed = exitCode == 0;
                 completeLastToolStep(activity, verifyCommand);
                 activity.put("verifyResult", verifyResult);
+                String verifyEvSummary = "[EXIT " + exitCode + "] " + verifyCommand + " (" + verifyResult.get("durationMs") + "ms) "
+                        + clip(String.valueOf(verifyResult.get("outputTail")), 280);
                 io.github.lnyocly.ai4j.harness.EvidenceRecord verifyEvid = gateway.recordEvidence(HarnessEvidenceSpec.builder()
                         .scopeKey(controlPlane.getScopeKey())
                         .taskId(taskId)
                         .executionId(executionId)
                         .kind("verify-command")
                         .location("cmd://" + verifyCommand)
-                        .summary("[EXIT " + exitCode + "] " + verifyCommand + " (" + verifyResult.get("durationMs") + "ms) "
-                                + clip(String.valueOf(verifyResult.get("outputTail")), 280))
+                        .summary(verifyEvSummary)
                         .build(), HarnessActor.system("verification-gate"));
                 recordedEvidenceIds.add(verifyEvid.getEvidenceId());
-                if (!passed) {
+                if (!verifyPassed) {
+                    verifyFailureSummary = verifyEvSummary;
                     activity.put("verifyFailed", Boolean.TRUE);
+                    activity.put("needsRework", Boolean.TRUE);
+                    workerRuntimeSupport.recordVerifyFailure(taskId, verifyEvSummary);
+                } else {
+                    workerRuntimeSupport.clearVerifyFailure(taskId);
                 }
             }
 
+            // 4. Report slice usage to HarnessBudgetCoordinator (DEF-RT-02)
+            CodingAgentResult codingResult = handle == null ? null : handle.lastResultRef.get();
+            int observedTools = handle == null ? 0 : handle.observedToolCalls.get();
+            HarnessBudgetReportResult budgetReport = workerRuntimeSupport.reportWorkerSliceUsage(
+                    gateway, taskId, executionId, codingResult, observedTools,
+                    System.currentTimeMillis() - started, !verifyPassed, verifyFailureSummary, workerActor);
+            boolean budgetBroken = budgetReport != null && budgetReport.isCircuitBroken();
+            if (budgetReport != null) {
+                Map<String, Object> budgetSummary = new LinkedHashMap<String, Object>();
+                budgetSummary.put("circuitBroken", Boolean.valueOf(budgetBroken));
+                if (budgetReport.getReason() != null) {
+                    budgetSummary.put("reason", budgetReport.getReason());
+                }
+                if (budgetReport.getTaskUsage() != null) {
+                    budgetSummary.put("taskUsage", HarnessJson.convert(budgetReport.getTaskUsage(), Object.class));
+                }
+                activity.put("budgetReport", budgetSummary);
+            }
+
+            // 5. Block auto-submit when verifyCommand failed or budget circuit tripped (DEF-RT-06, DEF-RT-02)
             Map<String, Object> submissionMap = null;
             Map<String, Object> reviewMap = null;
-            if (autoSubmit) {
+            boolean shouldSubmit = autoSubmit && verifyPassed && !budgetBroken
+                    && (handle == null || !handle.isCancelled());
+            if (shouldSubmit) {
                 StringBuilder notes = new StringBuilder();
                 notes.append("Executed by Dispatched Worker `").append(workerName)
                         .append("` via `").append(runtimeType).append("` runtime `").append(runtimeId)
@@ -839,6 +971,22 @@ final class HarnessRuntimeOrchestrator {
                 subP.put("taskId", taskId);
                 subP.put("executionId", executionId);
                 subP.put("actor", "agent:worker:" + workerName);
+                if (handle != null && handle.leaseId != null) {
+                    subP.put("leaseId", handle.leaseId);
+                }
+                if (handle != null && handle.fencingToken > 0L) {
+                    subP.put("fencingToken", handle.fencingToken);
+                }
+                if (worktreePath != null && workDir != null) {
+                    String wtCommit = WorkspaceGitRefHelper.captureGitRef(workDir, "HEAD");
+                    if (wtCommit != null) {
+                        subP.put("commitSha", wtCommit);
+                        String wtTree = WorkspaceGitRefHelper.captureGitRef(workDir, "HEAD^{tree}");
+                        if (wtTree != null) {
+                            subP.put("treeHash", wtTree);
+                        }
+                    }
+                }
                 subP.put("completionClaim", clip(output, 260));
                 subP.put("verificationNotes", notes.toString());
                 ArrayNode evArr = CliJson.newArray();
@@ -850,18 +998,18 @@ final class HarnessRuntimeOrchestrator {
                 @SuppressWarnings("unchecked")
                 Map<String, Object> sm = (Map<String, Object>) subRes.get("submission");
                 submissionMap = sm;
+            } else {
+                workerRuntimeSupport.releaseLeaseOnNonSubmitExit(gateway, handle);
             }
 
-            finishActivity(activity, "completed", elapsed, output, null);
+            finishActivity(activity, (!verifyPassed || budgetBroken) ? "rework_required" : "completed",
+                    elapsed, output, verifyFailureSummary);
 
-            if (autoSubmit && autoReview && submissionMap != null) {
+            if (shouldSubmit && autoReview && submissionMap != null) {
                 ObjectNode revP = CliJson.newObject();
                 revP.put("taskId", taskId);
                 revP.put("submissionId", String.valueOf(submissionMap.get("submissionId")));
                 revP.put("runtimeInstanceId", "sdk-default");
-                if (verifyCommand != null) {
-                    revP.put("skipRerunVerify", true);
-                }
                 reviewMap = dispatchReviewer(revP);
             }
 
@@ -872,7 +1020,21 @@ final class HarnessRuntimeOrchestrator {
             res.put("executionId", executionId);
             res.put("runtimeInstanceId", runtimeId);
             res.put("runtimeType", runtimeType);
-            res.put("status", "completed");
+            res.put("status", (!verifyPassed || budgetBroken) ? "rework_required" : "completed");
+            res.put("submitted", Boolean.valueOf(submissionMap != null));
+            res.put("verifyFailed", Boolean.valueOf(!verifyPassed));
+            res.put("needsRework", Boolean.valueOf(!verifyPassed || budgetBroken));
+            if (budgetBroken) {
+                res.put("budgetCircuitBroken", Boolean.TRUE);
+                res.put("budgetReason", budgetReport.getReason());
+            }
+            if (verifyFailureSummary != null) {
+                res.put("reworkGuidance", "Verification gate failed; auto-submit blocked. Fix and re-dispatch: " + verifyFailureSummary);
+            }
+            if (handle != null) {
+                res.put("steersConsumed", Integer.valueOf(handle.steersConsumed.get()));
+                res.put("leaseHeartbeats", Integer.valueOf(handle.leaseHeartbeats.get()));
+            }
             res.put("evidenceId", evid.getEvidenceId());
             res.put("evidenceIds", recordedEvidenceIds);
             res.put("durationMs", elapsed);
@@ -896,8 +1058,14 @@ final class HarnessRuntimeOrchestrator {
             }
             asyncWorkerResults.put(activityId, res);
             return res;
+        } catch (LocalWorkerRuntimeSupport.WorkerCancelledException cancelEx) {
+            return buildCancelledWorkerResult(activityId, taskId, executionId, System.currentTimeMillis() - started, activity);
         } catch (Exception ex) {
+            if (handle != null && handle.isCancelled()) {
+                return buildCancelledWorkerResult(activityId, taskId, executionId, System.currentTimeMillis() - started, activity);
+            }
             long elapsed = System.currentTimeMillis() - started;
+            workerRuntimeSupport.failExecutionOnCrash(gateway, taskId, handle, elapsed, safeErr(ex), workerActor);
             finishActivity(activity, "failed", elapsed, null, safeErr(ex));
             Map<String, Object> errRes = new LinkedHashMap<String, Object>();
             errRes.put("activityId", activityId);
@@ -908,7 +1076,27 @@ final class HarnessRuntimeOrchestrator {
             errRes.put("durationMs", elapsed);
             asyncWorkerResults.put(activityId, errRes);
             throw new IllegalStateException("Dispatched Worker failed: " + safeErr(ex), ex);
+        } finally {
+            workerRuntimeSupport.unregisterActiveWorker(handle, worktreeBindingStore);
         }
+    }
+
+    private Map<String, Object> buildCancelledWorkerResult(String activityId,
+                                                           String taskId,
+                                                           String executionId,
+                                                           long elapsedMs,
+                                                           Map<String, Object> activity) {
+        finishActivity(activity, "cancelled", elapsedMs, null, "Cancelled");
+        Map<String, Object> cancelled = new LinkedHashMap<String, Object>();
+        cancelled.put("activityId", activityId);
+        cancelled.put("taskId", taskId);
+        cancelled.put("executionId", executionId);
+        cancelled.put("status", "cancelled");
+        cancelled.put("cancelled", Boolean.TRUE);
+        cancelled.put("submitted", Boolean.FALSE);
+        cancelled.put("durationMs", Long.valueOf(elapsedMs));
+        asyncWorkerResults.put(activityId, cancelled);
+        return cancelled;
     }
 
     /**
@@ -1015,7 +1203,7 @@ final class HarnessRuntimeOrchestrator {
             throw new IllegalStateException("Workspace is not a Git repository: " + workspacePath);
         }
 
-        Map<String, String> binding = taskWorktreeBindings.get(taskId);
+        Map<String, String> binding = worktreeBindingStore.getBinding(taskId);
         Path wtDir = null;
         String branch = explicitBranch;
         if (binding != null) {
@@ -1152,7 +1340,7 @@ final class HarnessRuntimeOrchestrator {
             try {
                 WorktreeToolsExecutor wtExec = new WorktreeToolsExecutor(workspacePath);
                 wtExec.exitWorktree(wtDir.toString(), true, true, branch);
-                taskWorktreeBindings.remove(taskId);
+                worktreeBindingStore.removeBinding(taskId);
                 cleaned = true;
             } catch (Exception ex) {
                 cleanupWarning = safeErr(ex);
@@ -1221,7 +1409,7 @@ final class HarnessRuntimeOrchestrator {
 
         // Resolve worktree if the worker ran in an isolated worktree
         Path reviewWorkDir = workspacePath;
-        Map<String, String> wt = taskWorktreeBindings.get(resolvedTaskId);
+        Map<String, String> wt = worktreeBindingStore.getBinding(resolvedTaskId);
         if (wt != null && wt.get("path") != null && Files.isDirectory(Paths.get(wt.get("path")))) {
             reviewWorkDir = Paths.get(wt.get("path")).toAbsolutePath().normalize();
         }
@@ -1399,35 +1587,7 @@ final class HarnessRuntimeOrchestrator {
     }
 
     Map<String, String> ensureTaskWorktree(String taskId, String customBranch) {
-        try {
-            if (!isGitRepository(workspacePath)) {
-                return null;
-            }
-            String shortId = taskId == null ? ("wt-" + System.currentTimeMillis())
-                    : taskId.replaceAll("[^a-zA-Z0-9._-]+", "-");
-            if (shortId.length() > 36) {
-                shortId = shortId.substring(0, 36);
-            }
-            String wtName = shortId.startsWith("task-") ? shortId : ("task-" + shortId);
-            String branch = customBranch != null ? customBranch : ("harness/" + wtName);
-            Path expectedDir = workspacePath.resolve(".worktrees").resolve(wtName.toLowerCase(Locale.ROOT)).toAbsolutePath().normalize();
-            if (Files.isDirectory(expectedDir)) {
-                Map<String, String> existing = new LinkedHashMap<String, String>();
-                existing.put("name", wtName);
-                existing.put("path", expectedDir.toString());
-                existing.put("branch", branch);
-                return existing;
-            }
-            WorktreeToolsExecutor wtExec = new WorktreeToolsExecutor(workspacePath);
-            Map<String, Object> created = wtExec.enterWorktree(wtName, branch);
-            Map<String, String> out = new LinkedHashMap<String, String>();
-            out.put("name", String.valueOf(created.get("name")));
-            out.put("path", String.valueOf(created.get("path")));
-            out.put("branch", String.valueOf(created.get("branch")));
-            return out;
-        } catch (IOException | InterruptedException | RuntimeException ignored) {
-            return null;
-        }
+        return worktreeBindingStore.ensureTaskWorktree(taskId, customBranch);
     }
 
     static boolean isGitRepository(Path dir) {
@@ -1443,117 +1603,15 @@ final class HarnessRuntimeOrchestrator {
     }
 
     static Map<String, Object> captureGitDiff(Path dir) {
-        Map<String, Object> result = new LinkedHashMap<String, Object>();
-        result.put("hasChanges", Boolean.FALSE);
-        if (!isGitRepository(dir)) {
-            return result;
-        }
-        try {
-            Map<String, Object> statusOut = runProcess(dir, Arrays.asList("git", "status", "--short"), 15);
-            String statusText = statusOut == null ? "" : String.valueOf(statusOut.get("output")).trim();
-            if (statusText.isEmpty()) {
-                return result;
-            }
-            List<String> changedFiles = new ArrayList<String>();
-            for (String line : statusText.split("\\r?\\n")) {
-                String t = line.trim();
-                if (t.length() >= 3) {
-                    String pathPart = t.substring(2).trim();
-                    int arrow = pathPart.indexOf(" -> ");
-                    if (arrow >= 0) {
-                        pathPart = pathPart.substring(arrow + 4).trim();
-                    }
-                    if (!pathPart.isEmpty()) {
-                        changedFiles.add(pathPart);
-                    }
-                }
-            }
-            Map<String, Object> statOut = runProcess(dir, Arrays.asList("git", "diff", "--stat"), 15);
-            String statText = statOut == null ? "" : String.valueOf(statOut.get("output")).trim();
-            if (statText.isEmpty()) {
-                statText = statusText;
-            }
-            Map<String, Object> diffOut = runProcess(dir, Arrays.asList("git", "diff", "--no-color"), 15);
-            String diffText = diffOut == null ? "" : String.valueOf(diffOut.get("output"));
-            if (diffText.length() > 2400) {
-                diffText = diffText.substring(0, 2400) + "\n... (diff truncated)";
-            }
-            result.put("hasChanges", Boolean.TRUE);
-            result.put("files", changedFiles);
-            result.put("stat", statText);
-            result.put("preview", diffText.trim().isEmpty() ? statusText : diffText);
-            return result;
-        } catch (RuntimeException ignored) {
-            return result;
-        }
+        return WorktreeBindingStore.captureGitDiff(dir);
     }
 
     static Map<String, Object> runVerifyCommand(Path dir, String command, int timeoutSec) {
-        boolean isWindows = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
-        List<String> cmd = isWindows
-                ? Arrays.asList("cmd.exe", "/c", command)
-                : Arrays.asList("sh", "-c", command);
-        long start = System.currentTimeMillis();
-        Map<String, Object> procRes = runProcess(dir, cmd, timeoutSec);
-        long dur = System.currentTimeMillis() - start;
-        int exitCode = procRes == null ? -1 : ((Number) procRes.get("exitCode")).intValue();
-        String output = procRes == null ? "Failed to launch verification command" : String.valueOf(procRes.get("output"));
-        String tail = output.length() > 2000 ? output.substring(output.length() - 2000) : output;
-        Map<String, Object> out = new LinkedHashMap<String, Object>();
-        out.put("command", command);
-        out.put("exitCode", exitCode);
-        out.put("passed", exitCode == 0);
-        out.put("durationMs", dur);
-        out.put("outputTail", tail.trim());
-        return out;
+        return WorktreeBindingStore.runVerifyCommand(dir, command, timeoutSec, null);
     }
 
     private static Map<String, Object> runProcess(Path dir, List<String> cmd, int timeoutSec) {
-        try {
-            ProcessBuilder pb = new ProcessBuilder(cmd);
-            if (dir != null && Files.isDirectory(dir)) {
-                pb.directory(dir.toFile());
-            }
-            pb.redirectErrorStream(true);
-            Process proc = pb.start();
-            final StringBuilder buf = new StringBuilder();
-            Thread reader = new Thread(new Runnable() {
-                @Override
-                public void run() {
-                    try (BufferedReader br = new BufferedReader(new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
-                        String line;
-                        while ((line = br.readLine()) != null) {
-                            if (buf.length() < 64000) {
-                                if (buf.length() > 0) buf.append('\n');
-                                buf.append(line);
-                            }
-                        }
-                    } catch (IOException ignored) {
-                    }
-                }
-            }, "ai4j-verify-reader");
-            reader.setDaemon(true);
-            reader.start();
-            boolean finished = proc.waitFor(timeoutSec, TimeUnit.SECONDS);
-            int code;
-            if (!finished) {
-                proc.destroyForcibly();
-                code = -1;
-                buf.append("\n[Command timed out after ").append(timeoutSec).append("s]");
-            } else {
-                code = proc.exitValue();
-            }
-            reader.join(1000L);
-            Map<String, Object> out = new LinkedHashMap<String, Object>();
-            out.put("exitCode", code);
-            out.put("output", buf.toString());
-            return out;
-        } catch (Exception ex) {
-            Map<String, Object> err = new LinkedHashMap<String, Object>();
-            err.put("exitCode", -1);
-            err.put("output", safeErr(ex));
-            return err;
-        }
+        return WorktreeBindingStore.runProcess(dir, cmd, timeoutSec, null);
     }
 
     private static int clampInt(int value, int min, int max) {
@@ -1584,16 +1642,28 @@ final class HarnessRuntimeOrchestrator {
                                  boolean readOnly,
                                  Path workingDir,
                                  int maxSteps) throws Exception {
+        return invokeRuntime(runtime, systemPrompt, userPrompt, activity, enableTools, readOnly, workingDir, maxSteps, null);
+    }
+
+    private String invokeRuntime(Map<String, Object> runtime,
+                                 String systemPrompt,
+                                 String userPrompt,
+                                 Map<String, Object> activity,
+                                 boolean enableTools,
+                                 boolean readOnly,
+                                 Path workingDir,
+                                 int maxSteps,
+                                 LocalWorkerRuntimeSupport.ActiveWorkerHandle handle) throws Exception {
         Path effectiveDir = workingDir == null ? workspacePath : workingDir.toAbsolutePath().normalize();
         String type = String.valueOf(runtime.get("runtimeType"));
         if (RUNTIME_ACP.equalsIgnoreCase(type)) {
-            return invokeAcpRuntime(runtime, systemPrompt + "\n\n" + userPrompt, activity, effectiveDir);
+            return invokeAcpRuntime(runtime, systemPrompt + "\n\n" + userPrompt, activity, effectiveDir, handle);
         }
         if (RUNTIME_A2A.equalsIgnoreCase(type)) {
             return invokeA2aRuntime(runtime, systemPrompt + "\n\n" + userPrompt, activity);
         }
         if (enableTools) {
-            return invokeSdkCodingAgentRuntime(runtime, systemPrompt, userPrompt, activity, readOnly, effectiveDir, maxSteps);
+            return invokeSdkCodingAgentRuntime(runtime, systemPrompt, userPrompt, activity, readOnly, effectiveDir, maxSteps, handle);
         }
         return invokeSdkRuntime(runtime, systemPrompt, userPrompt);
     }
@@ -1602,7 +1672,8 @@ final class HarnessRuntimeOrchestrator {
      * Real in-process {@code ai4j-sdk} CodingAgent worker equipped with workspace tools (read/glob/grep
      * for read-only reviewers &amp; subagents; full FS/edit/patch/bash tools for coding workers) running in
      * {@code effectiveDir} (main workspace or isolated Git worktree) with configurable deep step budget,
-     * auto-compaction/auto-continuation for coding workers, and live step/file-change streaming.
+     * auto-compaction/auto-continuation for coding workers, live steer/cancel hooks, pre-edit lease guard,
+     * and live step/file-change streaming.
      */
     private String invokeSdkCodingAgentRuntime(Map<String, Object> runtime,
                                                String systemPrompt,
@@ -1610,7 +1681,8 @@ final class HarnessRuntimeOrchestrator {
                                                final Map<String, Object> activity,
                                                boolean readOnly,
                                                Path effectiveDir,
-                                               int maxSteps) throws Exception {
+                                               int maxSteps,
+                                               LocalWorkerRuntimeSupport.ActiveWorkerHandle handle) throws Exception {
         AgentModelClient client = modelClientSupplier == null ? null : modelClientSupplier.get();
         if (client == null) {
             throw new IllegalStateException("Active ai4j-sdk model client is not configured yet");
@@ -1635,8 +1707,9 @@ final class HarnessRuntimeOrchestrator {
                 .stream(true)
                 .build();
         Set<String> readOnlyTools = new HashSet<String>(Arrays.asList("read", "glob", "grep"));
+        HarnessCommandGateway gateway = controlPlane == null ? null : controlPlane.getGateway();
 
-        CodingAgent workerAgent = CodingAgents.builder()
+        io.github.lnyocly.ai4j.coding.CodingAgentBuilder workerBuilder = CodingAgents.builder()
                 .modelClient(client)
                 .model(effectiveModel)
                 .workspaceContext(wsCtx)
@@ -1645,8 +1718,15 @@ final class HarnessRuntimeOrchestrator {
                 .instructions(systemPrompt)
                 .permissionPolicy(readOnly
                         ? AgentPermissionPolicies.allowTools(readOnlyTools)
-                        : AgentPermissionPolicies.allowAll())
-                .build();
+                        : AgentPermissionPolicies.allowAll());
+        if (handle != null) {
+            workerBuilder.modelRequestHook(workerRuntimeSupport.createSteerAndCancelHook(
+                    gateway, handle, activity, this::notifyUpdated));
+            if (!readOnly) {
+                workerBuilder.toolInterceptor(workerRuntimeSupport.createPreEditLeaseGuard(gateway, handle));
+            }
+        }
+        CodingAgent workerAgent = workerBuilder.build();
 
         final long[] lastEmitAt = new long[]{0L};
         final StringBuilder liveBuf = new StringBuilder();
@@ -1684,6 +1764,9 @@ final class HarnessRuntimeOrchestrator {
                     }
                 }
         );
+        if (handle != null && result != null) {
+            handle.lastResultRef.set(result);
+        }
         String text = result == null ? null : result.getOutputText();
         if ((text == null || text.trim().isEmpty()) && liveBuf.length() > 0) {
             text = liveBuf.toString();
@@ -1810,6 +1893,14 @@ final class HarnessRuntimeOrchestrator {
     }
 
     String invokeAcpRuntime(Map<String, Object> runtime, String promptText, Map<String, Object> activity, Path workingDir) throws Exception {
+        return invokeAcpRuntime(runtime, promptText, activity, workingDir, null);
+    }
+
+    String invokeAcpRuntime(Map<String, Object> runtime,
+                            String promptText,
+                            Map<String, Object> activity,
+                            Path workingDir,
+                            LocalWorkerRuntimeSupport.ActiveWorkerHandle handle) throws Exception {
         Path effectiveDir = workingDir == null ? workspacePath : workingDir.toAbsolutePath().normalize();
         String command = safeTrim(runtime.get("command") == null ? null : String.valueOf(runtime.get("command")));
         if (command == null) {
@@ -1829,6 +1920,9 @@ final class HarnessRuntimeOrchestrator {
         pb.directory(effectiveDir.toFile());
         pb.redirectErrorStream(false);
         Process proc = pb.start();
+        if (handle != null) {
+            handle.registerProcess(proc);
+        }
         try {
             BufferedWriter stdin = new BufferedWriter(new OutputStreamWriter(proc.getOutputStream(), StandardCharsets.UTF_8));
             BufferedReader stdout = new BufferedReader(new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8));
@@ -1866,6 +1960,9 @@ final class HarnessRuntimeOrchestrator {
             }
             return finalText;
         } finally {
+            if (handle != null) {
+                handle.clearProcess(proc);
+            }
             proc.destroy();
             try {
                 if (!proc.waitFor(2, TimeUnit.SECONDS)) {
@@ -2334,109 +2431,6 @@ final class HarnessRuntimeOrchestrator {
             } catch (RuntimeException ignored) {
             }
         }
-    }
-
-    // ---- Tool Schema Definitions ----
-
-    private static Tool buildGoalManageTool() {
-        Map<String, Tool.Function.Property> props = new LinkedHashMap<String, Tool.Function.Property>();
-        props.put("operation", new Tool.Function.Property("string", "set, get, pause, resume, or clear", null, null));
-        props.put("title", new Tool.Function.Property("string", "Concise active CEO goal displayed above the composer", null, null));
-        props.put("details", new Tool.Function.Property("string", "Optional acceptance criteria or constraints", null, null));
-        return new Tool("function", new Tool.Function(
-                TOOL_GOAL_MANAGE,
-                "Anchor, inspect, pause, or clear the long-running CEO Active Goal pinned above the user composer.",
-                new Tool.Function.Parameter("object", props, Collections.singletonList("operation"))
-        ));
-    }
-
-    private static Tool buildSubagentRunTool() {
-        Map<String, Tool.Function.Property> props = new LinkedHashMap<String, Tool.Function.Property>();
-        props.put("name", new Tool.Function.Property("string", "Short subagent role name, e.g. repo-scout or doc-analyst", null, null));
-        props.put("prompt", new Tool.Function.Property("string", "Focused isolated task/question for the SubAgent", null, null));
-        props.put("runtimeInstanceId", new Tool.Function.Property("string", "Optional Runtime Instance id (defaults to sdk-default)", null, null));
-        return new Tool("function", new Tool.Function(
-                TOOL_SUBAGENT_RUN,
-                "Run a lightweight isolated-context SubAgent for fast research/verification without creating a durable Harness Task lease.",
-                new Tool.Function.Parameter("object", props, Collections.singletonList("prompt"))
-        ));
-    }
-
-    private static Tool buildTeamRunTool() {
-        Map<String, Tool.Function.Property> props = new LinkedHashMap<String, Tool.Function.Property>();
-        props.put("objective", new Tool.Function.Property("string", "Shared objective for the Team / Squad collaboration", null, null));
-        props.put("leaderId", new Tool.Function.Property("string", "Commander / Leader identity (default ceo-commander)", null, null));
-        props.put("memberIds", new Tool.Function.Property("array", "List of member roles (e.g. [\"architect\",\"reviewer\"])", null, null));
-        props.put("taskId", new Tool.Function.Property("string", "Optional Harness Task id to associate with the SquadRun", null, null));
-        props.put("leaderTurnBudget", new Tool.Function.Property("integer", "Maximum leader turns before convergence (default 3)", null, null));
-        props.put("runtimeInstanceId", new Tool.Function.Property("string", "Optional Runtime Instance id (defaults to sdk-default)", null, null));
-        return new Tool("function", new Tool.Function(
-                TOOL_TEAM_RUN,
-                "Launch a multi-role Team / Squad collaboration with Leader turn budget and shared findings synthesis.",
-                new Tool.Function.Parameter("object", props, Collections.singletonList("objective"))
-        ));
-    }
-
-    private static Tool buildDispatchWorkerTool() {
-        Map<String, Tool.Function.Property> props = new LinkedHashMap<String, Tool.Function.Property>();
-        props.put("taskId", new Tool.Function.Property("string", "Existing Harness Task id (or omit and pass title/verticalKind to auto-create)", null, null));
-        props.put("title", new Tool.Function.Property("string", "Task title when auto-creating a task", null, null));
-        props.put("verticalKind", new Tool.Function.Property("string", "Domain vertical: coding, research, ops, governance, data, writing, general", null, null));
-        props.put("agentId", new Tool.Function.Property("string", "Worker identity name (e.g. coding-worker, research-worker, ops-worker)", null, null));
-        props.put("instructions", new Tool.Function.Property("string", "Complete 5-part delegation packet (background, request, output, constraints, checkpoints)", null, null));
-        props.put("runtimeInstanceId", new Tool.Function.Property("string", "Runtime Instance id: sdk-default (built-in), or an ACP / A2A instance id", null, null));
-        props.put("worktree", new Tool.Function.Property("boolean", "Isolate this worker in its own Git worktree under .worktrees/task-<id> (recommended for parallel coding)", null, null));
-        props.put("branch", new Tool.Function.Property("string", "Optional Git branch name when worktree=true", null, null));
-        props.put("async", new Tool.Function.Property("boolean", "Run worker asynchronously in background pool and return activityId immediately (pair with harness_worker_wait)", null, null));
-        props.put("maxSteps", new Tool.Function.Property("integer", "Maximum tool/reasoning steps for the coding worker (default 40, range 4..120)", null, null));
-        props.put("verifyCommand", new Tool.Function.Property("string", "Optional shell verification command (e.g. mvn test / bun run build) executed after delivery as hard Evidence", null, null));
-        props.put("autoSubmit", new Tool.Function.Property("boolean", "Automatically submit delivery after worker completes (default true)", null, null));
-        props.put("autoReview", new Tool.Function.Property("boolean", "Automatically dispatch independent closeout-reviewer after submission", null, null));
-        return new Tool("function", new Tool.Function(
-                TOOL_DISPATCH_WORKER,
-                "Dispatch an independent Task-bound CodingAgent Worker on a pluggable Runtime Instance (ai4j-sdk, ACP CLI, or A2A remote service) with optional Git worktree isolation, async parallel execution, real git diff & command verification gate, Execution Lease, and Submission.",
-                new Tool.Function.Parameter("object", props, Collections.singletonList("instructions"))
-        ));
-    }
-
-    private static Tool buildWorkerWaitTool() {
-        Map<String, Tool.Function.Property> props = new LinkedHashMap<String, Tool.Function.Property>();
-        props.put("activityIds", new Tool.Function.Property("array", "List of async worker activityIds returned by harness_dispatch_worker(async=true)", null, null));
-        props.put("activityId", new Tool.Function.Property("string", "Single async worker activityId to wait on", null, null));
-        props.put("mode", new Tool.Function.Property("string", "all (default) to wait for every listed worker, or any to return as soon as one finishes", null, null));
-        props.put("timeoutSeconds", new Tool.Function.Property("integer", "Maximum seconds to wait (default 120, range 1..600)", null, null));
-        return new Tool("function", new Tool.Function(
-                TOOL_WORKER_WAIT,
-                "Await completion of one or more async Dispatched Workers and collect their outputs, worktree paths, git diff summaries, and verification gate results.",
-                new Tool.Function.Parameter("object", props, Collections.<String>emptyList())
-        ));
-    }
-
-    private static Tool buildWorktreeMergeTool() {
-        Map<String, Tool.Function.Property> props = new LinkedHashMap<String, Tool.Function.Property>();
-        props.put("taskId", new Tool.Function.Property("string", "Task id whose isolated Git worktree branch should be merged back into the main branch", null, null));
-        props.put("strategy", new Tool.Function.Property("string", "merge (default --no-ff) or squash", null, null));
-        props.put("commitMessage", new Tool.Function.Property("string", "Optional commit message for auto-committing worktree edits & merge", null, null));
-        props.put("cleanup", new Tool.Function.Property("boolean", "Remove the .worktrees/task-<id> directory and temporary branch after merge (default true)", null, null));
-        props.put("dryRun", new Tool.Function.Property("boolean", "Preview diff stat without modifying the repository (default false)", null, null));
-        return new Tool("function", new Tool.Function(
-                TOOL_WORKTREE_MERGE,
-                "Merge a task's isolated Git worktree branch back into the main branch (auto-commits worktree edits, safely aborts on conflict, optionally cleans up worktree, and records git-merge Evidence).",
-                new Tool.Function.Parameter("object", props, Collections.singletonList("taskId"))
-        ));
-    }
-
-    private static Tool buildDispatchReviewerTool() {
-        Map<String, Tool.Function.Property> props = new LinkedHashMap<String, Tool.Function.Property>();
-        props.put("taskId", new Tool.Function.Property("string", "Task id whose current submission should be independently reviewed", null, null));
-        props.put("submissionId", new Tool.Function.Property("string", "Optional explicit Submission id", null, null));
-        props.put("runtimeInstanceId", new Tool.Function.Property("string", "Runtime Instance id for the independent reviewer (default sdk-default)", null, null));
-        props.put("verifyCommand", new Tool.Function.Property("string", "Optional hard verification shell command to run in the task worktree/workspace before rendering verdict", null, null));
-        return new Tool("function", new Tool.Function(
-                TOOL_DISPATCH_REVIEWER,
-                "Dispatch an independent read-only `closeout-reviewer` Agent with real git diff and hard command verification gate to objectively evaluate a submitted Task and record APPROVED or CHANGES_REQUESTED.",
-                new Tool.Function.Parameter("object", props, Collections.<String>emptyList())
-        ));
     }
 
     // ---- Utility Helpers ----

@@ -2064,7 +2064,8 @@ public class TuiBridgeService implements Closeable {
                 sb.append(opts.getInstructions()).append('\n');
             }
         }
-        String modeAddon = RpcAgentFactory.ResilientReasoningModelClient.buildModeSystemPromptAddon(activeMode, activePlanMode);
+        String modeAddon = RpcAgentFactory.ResilientReasoningModelClient.buildModeSystemPromptAddon(
+                activeMode, activePlanMode, harnessControlPlane.isProgressiveHarnessExpanded());
         if (!isBlank(modeAddon)) {
             sb.append(modeAddon);
         }
@@ -6123,6 +6124,7 @@ public class TuiBridgeService implements Closeable {
                 rpcFactory.setSecretMaskingService(secretMaskingService);
                 rpcFactory.setHostToolsBridge(hostTools);
                 rpcFactory.setKnowledgeToolsActiveSupplier(() -> Boolean.valueOf(knowledgeSessionBinder.isToolAutoActive(currentSessionIdForKnowledge())));
+                rpcFactory.setHarnessExpandedSupplier(() -> Boolean.valueOf(harnessControlPlane.isProgressiveHarnessExpanded()));
                 rpcFactory.setExtraReadableRootsSupplier(new Supplier<java.util.Collection<Path>>() {
                     @Override
                     public java.util.Collection<Path> get() {
@@ -7300,6 +7302,9 @@ public class TuiBridgeService implements Closeable {
                 return haCliBridge.probeRuntimeInstance(rtId);
             }
             return harnessOrchestrator.probeRuntimeInstance(params);
+        }
+        if ("harness.runtime.cancel".equals(method) || "harness.worker.cancel".equals(method)) {
+            return harnessOrchestrator.cancelWorker(params);
         }
         if ("harness.subagent.run".equals(method)) {
             return harnessOrchestrator.runSubagent(params);

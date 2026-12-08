@@ -23,6 +23,7 @@ import io.github.lnyocly.ai4j.agent.tool.StaticToolRegistry;
 import io.github.lnyocly.ai4j.agent.tool.ToolExecutor;
 import io.github.lnyocly.ai4j.agent.interceptor.ToolInterceptor;
 import io.github.lnyocly.ai4j.agent.trace.TracePricingResolver;
+import io.github.lnyocly.ai4j.agent.interceptor.ModelRequestHook;
 import io.github.lnyocly.ai4j.agent.interceptor.PromptInterceptor;
 import io.github.lnyocly.ai4j.extension.lifecycle.AgentLifecycleHook;
 import io.github.lnyocly.ai4j.coding.definition.BuiltInCodingAgentDefinitions;
@@ -82,6 +83,7 @@ public class CodingAgentBuilder {
     private boolean permissionPolicyExplicitlySet;
     private ToolInterceptor toolInterceptor;
     private PromptInterceptor promptInterceptor;
+    private ModelRequestHook modelRequestHook;
     private final List<AgentLifecycleHook> additionalLifecycleHooks = new ArrayList<AgentLifecycleHook>();
     private ExtensionRegistry extensionRegistry;
     private ExtensionAgentTools extensionTools;
@@ -181,6 +183,11 @@ public class CodingAgentBuilder {
 
     public CodingAgentBuilder promptInterceptor(PromptInterceptor promptInterceptor) {
         this.promptInterceptor = promptInterceptor;
+        return this;
+    }
+
+    public CodingAgentBuilder modelRequestHook(ModelRequestHook modelRequestHook) {
+        this.modelRequestHook = modelRequestHook;
         return this;
     }
 
@@ -417,6 +424,7 @@ public class CodingAgentBuilder {
                 .toolExecutor(resolvedToolExecutor)
                 .toolInterceptor(toolInterceptor)
                 .promptInterceptor(promptInterceptor)
+                .modelRequestHook(modelRequestHook)
                 .temperature(temperature)
                 .topP(topP)
                 .maxOutputTokens(maxOutputTokens)

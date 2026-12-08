@@ -1,0 +1,389 @@
+package io.github.lnyocly.ai4j.cli.rpc;
+
+import io.github.lnyocly.ai4j.harness.DecisionRecord;
+import io.github.lnyocly.ai4j.harness.DecisionStatus;
+import io.github.lnyocly.ai4j.harness.EscalationRecord;
+import io.github.lnyocly.ai4j.harness.EscalationStatus;
+import io.github.lnyocly.ai4j.harness.EvidenceRecord;
+import io.github.lnyocly.ai4j.harness.ExecutionRecord;
+import io.github.lnyocly.ai4j.harness.ExecutionReviewRecord;
+import io.github.lnyocly.ai4j.harness.ExecutionStatus;
+import io.github.lnyocly.ai4j.harness.FactRecord;
+import io.github.lnyocly.ai4j.harness.HarnessActor;
+import io.github.lnyocly.ai4j.harness.HarnessCommandGateway;
+import io.github.lnyocly.ai4j.harness.HarnessState;
+import io.github.lnyocly.ai4j.harness.ReviewFinding;
+import io.github.lnyocly.ai4j.harness.ReviewRecord;
+import io.github.lnyocly.ai4j.harness.SubmissionRecord;
+import io.github.lnyocly.ai4j.harness.TaskRecord;
+import io.github.lnyocly.ai4j.platform.openai.tool.Tool;
+
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.logging.Level;
+import java.util.logging.Logger;
+
+/**
+ * Assembles rich Worker / Rework prompts and registers read Facts &amp; Decisions into the
+ * execution's {@code ReadSet} (DEF-RT-03, DEF-RT-04, DEF-RT-06, DEF-OPS-03).
+ */
+final class WorkerPromptContextBuilder {
+
+    private static final Logger LOG = Logger.getLogger(WorkerPromptContextBuilder.class.getName());
+
+    private WorkerPromptContextBuilder() {
+    }
+
+    static String buildWorkerPrompt(HarnessCommandGateway gateway,
+                                    String scopeKey,
+                                    TaskRecord task,
+                                    String executionId,
+                                    String instructions,
+                                    String worktreePath,
+                                    String worktreeBranch,
+                                    String verifyCommand,
+                                    Map<String, String> lastVerifyFailuresByTask,
+                                    HarnessActor workerActor) {
+        StringBuilder sb = new StringBuilder();
+        sb.append("Task Title: ").append(task == null ? "" : nullToEmpty(task.getTitle()))
+                .append("\nTask Goal: ").append(task == null ? "" : nullToEmpty(task.getGoal()));
+        if (worktreePath != null) {
+            sb.append("\nIsolated Worktree: ").append(worktreePath).append(" (branch: ").append(worktreeBranch).append(")");
+        }
+        if (verifyCommand != null) {
+            sb.append("\nPost-Delivery Verification Command: ").append(verifyCommand);
+        }
+        sb.append("\nDelegation Packet:\n").append(nullToEmpty(instructions));
+
+        if (gateway == null || task == null) {
+            return sb.toString();
+        }
+        String taskId = task.getTaskId();
+        boolean canRecordReadSet = isActiveForReadSet(gateway, executionId);
+
+        appendActiveDecisions(sb, gateway, scopeKey, executionId, canRecordReadSet, workerActor);
+        appendVerifiedFacts(sb, gateway, scopeKey, taskId, executionId, canRecordReadSet, workerActor);
+        appendAnsweredEscalations(sb, gateway, scopeKey, taskId);
+        appendPriorReviewFindings(sb, gateway, taskId);
+        appendPriorVerifyFailure(sb, gateway, scopeKey, taskId, lastVerifyFailuresByTask);
+
+        return sb.toString();
+    }
+
+    private static void appendActiveDecisions(StringBuilder sb,
+                                              HarnessCommandGateway gateway,
+                                              String scopeKey,
+                                              String executionId,
+                                              boolean canRecordReadSet,
+                                              HarnessActor workerActor) {
+        List<DecisionRecord> decisions = gateway.listDecisionsInScope(scopeKey);
+        StringBuilder decSection = new StringBuilder();
+        int decCount = 0;
+        for (DecisionRecord d : decisions) {
+            if (d == null || d.getStatus() != DecisionStatus.ACCEPTED) {
+                continue;
+            }
+            if (decCount >= 10) {
+                break;
+            }
+            decSection.append("- [").append(d.getDecisionId()).append("] ")
+                    .append(nullToEmpty(d.getQuestion())).append(" => Chosen: `")
+                    .append(nullToEmpty(d.getChosenOption())).append("`");
+            if (d.getRationale() != null && !d.getRationale().trim().isEmpty()) {
+                decSection.append(" (Rationale: ").append(clip(d.getRationale(), 180)).append(")");
+            }
+            if (d.getRejected() != null && !d.getRejected().isEmpty()) {
+                decSection.append(" | Red Lines / Why-Not: ").append(joinList(d.getRejected(), "; "));
+            }
+            decSection.append("\n");
+            if (canRecordReadSet && d.getDecisionId() != null) {
+                try {
+                    gateway.recordDecisionRead(executionId, d.getDecisionId(), workerActor);
+                } catch (RuntimeException ex) {
+                    LOG.log(Level.FINE, "Could not record decision read " + d.getDecisionId(), ex);
+                }
+            }
+            decCount++;
+        }
+        if (decSection.length() > 0) {
+            sb.append("\n\n## Active Decisions & Red Lines (whyNot)\n").append(decSection);
+        }
+    }
+
+    private static void appendVerifiedFacts(StringBuilder sb,
+                                            HarnessCommandGateway gateway,
+                                            String scopeKey,
+                                            String taskId,
+                                            String executionId,
+                                            boolean canRecordReadSet,
+                                            HarnessActor workerActor) {
+        List<FactRecord> facts = gateway.listFactsInScope(scopeKey);
+        StringBuilder factSection = new StringBuilder();
+        int factCount = 0;
+        for (FactRecord f : facts) {
+            if (f == null || !f.isValid()) {
+                continue;
+            }
+            boolean sameTask = taskId != null && taskId.equals(f.getTaskId());
+            if (!sameTask && factCount >= 8) {
+                continue;
+            }
+            if (factCount >= 14) {
+                break;
+            }
+            factSection.append("- [").append(f.getFactId()).append("] ").append(nullToEmpty(f.getStatement()));
+            if (f.getSource() != null && !f.getSource().trim().isEmpty()) {
+                factSection.append(" (source: `").append(f.getSource().trim()).append("`)");
+            }
+            factSection.append("\n");
+            if (canRecordReadSet && f.getFactId() != null) {
+                try {
+                    gateway.recordFactRead(executionId, f.getFactId(), workerActor);
+                } catch (RuntimeException ex) {
+                    LOG.log(Level.FINE, "Could not record fact read " + f.getFactId(), ex);
+                }
+            }
+            factCount++;
+        }
+        if (factSection.length() > 0) {
+            sb.append("\n\n## Verified Facts\n").append(factSection);
+        }
+    }
+
+    private static void appendAnsweredEscalations(StringBuilder sb,
+                                                  HarnessCommandGateway gateway,
+                                                  String scopeKey,
+                                                  String taskId) {
+        List<EscalationRecord> escalations = gateway.listEscalations(scopeKey);
+        StringBuilder escSection = new StringBuilder();
+        for (EscalationRecord e : escalations) {
+            if (e == null || taskId == null || !taskId.equals(e.getTaskId())) {
+                continue;
+            }
+            if (e.getStatus() != EscalationStatus.ANSWERED && e.getStatus() != EscalationStatus.RESOLVED) {
+                continue;
+            }
+            escSection.append("- Question: ").append(nullToEmpty(e.getQuestion()));
+            if (e.getSelectedOption() != null && !e.getSelectedOption().trim().isEmpty()) {
+                escSection.append(" | Selected Option: `").append(e.getSelectedOption().trim()).append("`");
+            }
+            if (e.getAnswer() != null && !e.getAnswer().trim().isEmpty()) {
+                escSection.append(" | Ruling: ").append(clip(e.getAnswer(), 300));
+            }
+            if (e.getRulingRationale() != null && !e.getRulingRationale().trim().isEmpty()) {
+                escSection.append(" | Rationale: ").append(clip(e.getRulingRationale(), 200));
+            }
+            escSection.append("\n");
+        }
+        if (escSection.length() > 0) {
+            sb.append("\n\n## Resolved Human Escalations\n").append(escSection);
+        }
+    }
+
+    private static void appendPriorReviewFindings(StringBuilder sb,
+                                                  HarnessCommandGateway gateway,
+                                                  String taskId) {
+        HarnessState state = gateway.getState();
+        StringBuilder reviewSection = new StringBuilder();
+        if (state != null && state.getSubmissions() != null && taskId != null) {
+            for (SubmissionRecord sub : state.getSubmissions().values()) {
+                if (sub == null || !taskId.equals(sub.getTaskId())) {
+                    continue;
+                }
+                List<ExecutionReviewRecord> execReviews = gateway.listExecutionReviews(sub.getSubmissionId());
+                for (ExecutionReviewRecord er : execReviews) {
+                    if (er == null) {
+                        continue;
+                    }
+                    reviewSection.append("- ExecutionReview [").append(er.getVerdict()).append("]: ")
+                            .append(clip(er.getFindingsSummary(), 320));
+                    if (er.getRationale() != null && !er.getRationale().equals(er.getFindingsSummary())) {
+                        reviewSection.append(" | Rationale: ").append(clip(er.getRationale(), 240));
+                    }
+                    reviewSection.append("\n");
+                    if (er.getFindings() != null) {
+                        for (ReviewFinding rf : er.getFindings()) {
+                            if (rf == null) {
+                                continue;
+                            }
+                            reviewSection.append("  * [").append(rf.getSeverity())
+                                    .append(rf.isBlocking() ? "/BLOCKING" : "/NOTE").append("] ")
+                                    .append(nullToEmpty(rf.getSummary()));
+                            if (rf.getLocation() != null && !rf.getLocation().trim().isEmpty()) {
+                                reviewSection.append(" @ `").append(rf.getLocation().trim()).append("`");
+                            }
+                            reviewSection.append("\n");
+                        }
+                    }
+                }
+            }
+            if (state.getReviews() != null) {
+                for (ReviewRecord rr : state.getReviews().values()) {
+                    if (rr == null || !taskId.equals(rr.getTaskId())) {
+                        continue;
+                    }
+                    reviewSection.append("- Review [").append(rr.getVerdict()).append("]: ")
+                            .append(clip(rr.getFindings(), 320));
+                    if (rr.getRationale() != null && !rr.getRationale().equals(rr.getFindings())) {
+                        reviewSection.append(" | Rationale: ").append(clip(rr.getRationale(), 240));
+                    }
+                    reviewSection.append("\n");
+                }
+            }
+        }
+        if (reviewSection.length() > 0) {
+            sb.append("\n\n## Prior Review Blocking Findings (MUST FIX)\n").append(reviewSection);
+        }
+    }
+
+    private static void appendPriorVerifyFailure(StringBuilder sb,
+                                                 HarnessCommandGateway gateway,
+                                                 String scopeKey,
+                                                 String taskId,
+                                                 Map<String, String> lastVerifyFailuresByTask) {
+        String verifyFailure = (taskId == null || lastVerifyFailuresByTask == null)
+                ? null : lastVerifyFailuresByTask.get(taskId);
+        if (verifyFailure == null && taskId != null) {
+            List<EvidenceRecord> evs = gateway.listEvidenceInScope(scopeKey);
+            for (int i = evs.size() - 1; i >= 0; i--) {
+                EvidenceRecord ev = evs.get(i);
+                if (ev != null && taskId.equals(ev.getTaskId()) && "verify-command".equals(ev.getKind())
+                        && ev.getSummary() != null && ev.getSummary().startsWith("[EXIT ")
+                        && !ev.getSummary().startsWith("[EXIT 0]")) {
+                    verifyFailure = ev.getSummary();
+                    break;
+                }
+            }
+        }
+        if (verifyFailure != null && !verifyFailure.trim().isEmpty()) {
+            sb.append("\n\n## Prior Verification Failure Output (FIX BEFORE RE-SUBMIT)\n")
+                    .append(verifyFailure.trim()).append("\n");
+        }
+    }
+
+    static List<Object> buildCeoTools() {
+        return Collections.unmodifiableList(Arrays.<Object>asList(
+                buildTeamRunTool(),
+                buildDispatchWorkerTool(),
+                buildWorkerWaitTool(),
+                buildWorktreeMergeTool(),
+                buildDispatchReviewerTool()
+        ));
+    }
+
+    private static Tool buildTeamRunTool() {
+        Map<String, Tool.Function.Property> props = new LinkedHashMap<String, Tool.Function.Property>();
+        props.put("objective", new Tool.Function.Property("string", "Shared objective for the Team / Squad collaboration", null, null));
+        props.put("leaderId", new Tool.Function.Property("string", "Commander / Leader identity (default ceo-commander)", null, null));
+        props.put("memberIds", new Tool.Function.Property("array", "List of member roles (e.g. [\"architect\",\"reviewer\"])", null, null));
+        props.put("taskId", new Tool.Function.Property("string", "Optional Harness Task id to associate with the SquadRun", null, null));
+        props.put("leaderTurnBudget", new Tool.Function.Property("integer", "Maximum leader turns before convergence (default 3)", null, null));
+        props.put("runtimeInstanceId", new Tool.Function.Property("string", "Optional Runtime Instance id (defaults to sdk-default)", null, null));
+        return new Tool("function", new Tool.Function(
+                HarnessRuntimeOrchestrator.TOOL_TEAM_RUN,
+                "Launch a multi-role Team / Squad collaboration with Leader turn budget and shared findings synthesis.",
+                new Tool.Function.Parameter("object", props, Collections.singletonList("objective"))
+        ));
+    }
+
+    private static Tool buildDispatchWorkerTool() {
+        Map<String, Tool.Function.Property> props = new LinkedHashMap<String, Tool.Function.Property>();
+        props.put("taskId", new Tool.Function.Property("string", "Existing Harness Task id (or omit and pass title/verticalKind to auto-create)", null, null));
+        props.put("title", new Tool.Function.Property("string", "Task title when auto-creating a task", null, null));
+        props.put("verticalKind", new Tool.Function.Property("string", "Domain vertical: coding, research, ops, governance, data, writing, general", null, null));
+        props.put("agentId", new Tool.Function.Property("string", "Worker identity name (e.g. coding-worker, research-worker, ops-worker)", null, null));
+        props.put("instructions", new Tool.Function.Property("string", "Complete 5-part delegation packet (background, request, output, constraints, checkpoints)", null, null));
+        props.put("runtimeInstanceId", new Tool.Function.Property("string", "Runtime Instance id: sdk-default (built-in), or an ACP / A2A instance id", null, null));
+        props.put("worktree", new Tool.Function.Property("boolean", "Isolate this worker in its own Git worktree under .worktrees/task-<id> (defaults to true for async Git workers)", null, null));
+        props.put("branch", new Tool.Function.Property("string", "Optional Git branch name when worktree=true", null, null));
+        props.put("async", new Tool.Function.Property("boolean", "Run worker asynchronously in background pool and return activityId immediately (pair with harness_worker_wait)", null, null));
+        props.put("maxSteps", new Tool.Function.Property("integer", "Maximum tool/reasoning steps for the coding worker (default 40, range 4..120)", null, null));
+        props.put("verifyCommand", new Tool.Function.Property("string", "Optional shell verification command (e.g. mvn test / bun run build) executed after delivery as hard Evidence", null, null));
+        props.put("autoSubmit", new Tool.Function.Property("boolean", "Automatically submit delivery after worker completes and verification passes (default true)", null, null));
+        props.put("autoReview", new Tool.Function.Property("boolean", "Automatically dispatch independent closeout-reviewer after submission", null, null));
+        return new Tool("function", new Tool.Function(
+                HarnessRuntimeOrchestrator.TOOL_DISPATCH_WORKER,
+                "Dispatch an independent Task-bound CodingAgent Worker on a pluggable Runtime Instance (ai4j-sdk, ACP CLI, or A2A remote service) with optional Git worktree isolation, async parallel execution, real git diff & command verification gate, Execution Lease, and Submission.",
+                new Tool.Function.Parameter("object", props, Collections.singletonList("instructions"))
+        ));
+    }
+
+    private static Tool buildWorkerWaitTool() {
+        Map<String, Tool.Function.Property> props = new LinkedHashMap<String, Tool.Function.Property>();
+        props.put("activityIds", new Tool.Function.Property("array", "List of async worker activityIds returned by harness_dispatch_worker(async=true)", null, null));
+        props.put("activityId", new Tool.Function.Property("string", "Single async worker activityId to wait on", null, null));
+        props.put("mode", new Tool.Function.Property("string", "all (default) to wait for every listed worker, or any to return as soon as one finishes", null, null));
+        props.put("timeoutSeconds", new Tool.Function.Property("integer", "Maximum seconds to wait (default 120, range 1..600)", null, null));
+        return new Tool("function", new Tool.Function(
+                HarnessRuntimeOrchestrator.TOOL_WORKER_WAIT,
+                "Await completion of one or more async Dispatched Workers and collect their outputs, worktree paths, git diff summaries, and verification gate results.",
+                new Tool.Function.Parameter("object", props, Collections.<String>emptyList())
+        ));
+    }
+
+    private static Tool buildWorktreeMergeTool() {
+        Map<String, Tool.Function.Property> props = new LinkedHashMap<String, Tool.Function.Property>();
+        props.put("taskId", new Tool.Function.Property("string", "Task id whose isolated Git worktree branch should be merged back into the main branch", null, null));
+        props.put("strategy", new Tool.Function.Property("string", "merge (default --no-ff) or squash", null, null));
+        props.put("commitMessage", new Tool.Function.Property("string", "Optional commit message for auto-committing worktree edits & merge", null, null));
+        props.put("cleanup", new Tool.Function.Property("boolean", "Remove the .worktrees/task-<id> directory and temporary branch after merge (default true)", null, null));
+        props.put("dryRun", new Tool.Function.Property("boolean", "Preview diff stat without modifying the repository (default false)", null, null));
+        return new Tool("function", new Tool.Function(
+                HarnessRuntimeOrchestrator.TOOL_WORKTREE_MERGE,
+                "Merge a task's isolated Git worktree branch back into the main branch (auto-commits worktree edits, safely aborts on conflict, optionally cleans up worktree, and records git-merge Evidence).",
+                new Tool.Function.Parameter("object", props, Collections.singletonList("taskId"))
+        ));
+    }
+
+    private static Tool buildDispatchReviewerTool() {
+        Map<String, Tool.Function.Property> props = new LinkedHashMap<String, Tool.Function.Property>();
+        props.put("taskId", new Tool.Function.Property("string", "Task id whose current submission should be independently reviewed", null, null));
+        props.put("submissionId", new Tool.Function.Property("string", "Optional explicit Submission id", null, null));
+        props.put("runtimeInstanceId", new Tool.Function.Property("string", "Runtime Instance id for the independent reviewer (default sdk-default)", null, null));
+        props.put("verifyCommand", new Tool.Function.Property("string", "Optional hard verification shell command to run in the task worktree/workspace before rendering verdict", null, null));
+        return new Tool("function", new Tool.Function(
+                HarnessRuntimeOrchestrator.TOOL_DISPATCH_REVIEWER,
+                "Dispatch an independent read-only `closeout-reviewer` Agent with real git diff and hard command verification gate to objectively evaluate a submitted Task and record APPROVED or CHANGES_REQUESTED.",
+                new Tool.Function.Parameter("object", props, Collections.<String>emptyList())
+        ));
+    }
+
+    private static boolean isActiveForReadSet(HarnessCommandGateway gateway, String executionId) {
+        if (gateway == null || executionId == null || executionId.trim().isEmpty()) {
+            return false;
+        }
+        ExecutionRecord exec = gateway.getExecution(executionId);
+        return exec != null && (exec.getStatus() == ExecutionStatus.READY
+                || exec.getStatus() == ExecutionStatus.RUNNING
+                || exec.getStatus() == ExecutionStatus.WAITING);
+    }
+
+    private static String joinList(List<String> items, String sep) {
+        StringBuilder sb = new StringBuilder();
+        for (String item : items) {
+            if (item == null || item.trim().isEmpty()) {
+                continue;
+            }
+            if (sb.length() > 0) {
+                sb.append(sep);
+            }
+            sb.append(item.trim());
+        }
+        return sb.toString();
+    }
+
+    private static String nullToEmpty(String s) {
+        return s == null ? "" : s;
+    }
+
+    private static String clip(String text, int max) {
+        if (text == null) {
+            return "";
+        }
+        String clean = text.replace('\r', ' ').replace('\n', ' ').trim();
+        return clean.length() <= max ? clean : (clean.substring(0, max) + "...");
+    }
+}
