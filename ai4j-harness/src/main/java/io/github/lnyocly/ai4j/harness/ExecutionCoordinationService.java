@@ -795,9 +795,12 @@ public final class ExecutionCoordinationService {
                             updatedTask.setEntityVersion(nextTaskVer);
                             ctx.updateEntityOptimistic(updatedTask, expectedTaskVer);
 
+                            String actorKey = HarnessSupport.actorKey(effectiveActor, defaultActor);
+                            ctx.appendEvent("task.work_attached", HarnessEntityIndex.TYPE_TASK, tId, nextTaskVer,
+                                    actorKey, HarnessSupport.mapOf("workId", wId),
+                                    updatedTask.getPayloadJson(), null);
                             ctx.appendEvent("work.task_attached", HarnessEntityIndex.TYPE_WORK, wId, nextWorkVer,
-                                    HarnessSupport.actorKey(effectiveActor, defaultActor),
-                                    HarnessSupport.mapOf("taskId", tId),
+                                    actorKey, HarnessSupport.mapOf("taskId", tId),
                                     updatedWork.getPayloadJson(), null);
                             return work.copy();
                         }
@@ -831,6 +834,8 @@ public final class ExecutionCoordinationService {
                 task.setWorkId(wId);
                 task.setUpdatedAtEpochMs(now);
                 task.setVersion(Math.max(1L, task.getVersion()) + 1L);
+                eventJournal.addEvent(state, "task.work_attached", tId, effectiveActor,
+                        HarnessSupport.mapOf("workId", wId));
                 eventJournal.addEvent(state, "work.task_attached", wId, effectiveActor,
                         HarnessSupport.mapOf("taskId", tId));
                 return work.copy();

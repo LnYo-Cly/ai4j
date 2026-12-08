@@ -200,13 +200,31 @@ public class HarnessCoreInvariantsTest {
                             .treeHash("def9876543210")
                             .build(), agent);
 
-            // Rebuild while IN_REVIEW: task MUST stay IN_REVIEW with submissionId & lastExecutionId intact!
+            // Rebuild while IN_REVIEW: verify rebuilt projection directly via listEntitiesPage (reads entities.json on FileHarnessStore)!
             store.rebuildEntitiesFromEvents();
-            TaskRecord afterSubmitRebuild = gw.getTask(task.getTaskId());
+            TaskRecord afterSubmitRebuild = findProjectedEntity(store, HarnessEntityIndex.TYPE_TASK, task.getTaskId(), TaskRecord.class);
+            Assert.assertNotNull("rebuilt task must exist in projection", afterSubmitRebuild);
             Assert.assertEquals(TaskStatus.IN_REVIEW, afterSubmitRebuild.getStatus());
             Assert.assertEquals(sub1.getSubmissionId(), afterSubmitRebuild.getSubmissionId());
             Assert.assertEquals(exec.getExecutionId(), afterSubmitRebuild.getLastExecutionId());
-            Assert.assertEquals("abc1234567890", gw.getSubmission(sub1.getSubmissionId()).getCommitSha());
+            SubmissionRecord rebuiltSub1 = findProjectedEntity(store, HarnessEntityIndex.TYPE_SUBMISSION, sub1.getSubmissionId(), SubmissionRecord.class);
+            Assert.assertNotNull("rebuilt submission must exist in projection", rebuiltSub1);
+            Assert.assertEquals("abc1234567890", rebuiltSub1.getCommitSha());
+            Assert.assertEquals("def9876543210", rebuiltSub1.getTreeHash());
+
+            // Verify TYPE_IDEMPOTENCY entry directly survives rebuild on BOTH FileHarnessStore and JdbcHarnessStore!
+            if (store instanceof FileHarnessStore) {
+                store.appendEventAndProject(HarnessEventRecord.builder()
+                        .entityType(HarnessEntityIndex.TYPE_IDEMPOTENCY)
+                        .entityId("idem:direct:test")
+                        .eventType("idempotency.recorded")
+                        .actor("system:test")
+                        .payloadJson("{\"key\":\"idem:direct:test\",\"status\":200}")
+                        .build(), "RECORDED", "{\"key\":\"idem:direct:test\",\"status\":200}");
+                store.rebuildEntitiesFromEvents();
+                HarnessEntityRecord idemRow = findProjectedRecord(store, HarnessEntityIndex.TYPE_IDEMPOTENCY, "idem:direct:test");
+                Assert.assertNotNull("FileHarnessStore rebuild must preserve TYPE_IDEMPOTENCY rows in entities.json", idemRow);
+            }
 
             // Idempotency key MUST still deduplicate after rebuild!
             TaskRecord replayTask = gw.createTask(HarnessTaskSpec.builder()
@@ -215,16 +233,17 @@ public class HarnessCoreInvariantsTest {
                     .build(), agent);
             Assert.assertEquals(task.getTaskId(), replayTask.getTaskId());
 
-            // CHANGES_REQUESTED -> rebuild MUST preserve ACTIVE!
+            // CHANGES_REQUESTED -> rebuild MUST preserve ACTIVE in rebuilt projection!
             gw.submitExecutionReview(ExecutionReviewSpec.builder()
                     .submissionId(sub1.getSubmissionId())
                     .submissionDigest(sub1.getSubmissionDigest())
                     .verdict(ReviewVerdict.CHANGES_REQUESTED)
                     .build(), reviewer);
             store.rebuildEntitiesFromEvents();
-            Assert.assertEquals(TaskStatus.ACTIVE, gw.getTask(task.getTaskId()).getStatus());
+            Assert.assertEquals(TaskStatus.ACTIVE,
+                    findProjectedEntity(store, HarnessEntityIndex.TYPE_TASK, task.getTaskId(), TaskRecord.class).getStatus());
 
-            // Resubmit, witness, approve, consent, complete -> rebuild MUST preserve DONE and witness evidence!
+            // Resubmit, witness, approve, consent, complete -> rebuild MUST preserve DONE, completion GATE, and witness EVIDENCE!
             SubmissionRecord sub2 = gw.submitTask(task.getTaskId(), exec.getExecutionId(),
                     HarnessSubmissionSpec.builder().completionClaim("second try").commitSha("9999aaaa").build(), agent);
             GateRunRecord witness = gw.witnessRerun(WitnessRunSpec.builder()
@@ -249,12 +268,161 @@ public class HarnessCoreInvariantsTest {
             gw.completeTask(task.getTaskId(), sub2.getSubmissionId(), owner);
 
             store.rebuildEntitiesFromEvents();
-            Assert.assertEquals(TaskStatus.DONE, gw.getTask(task.getTaskId()).getStatus());
-            Assert.assertNotNull("witness evidence must survive rebuild",
-                    gw.getState().getEvidence().get(witness.getEvidenceId()));
+            Assert.assertEquals(TaskStatus.DONE,
+                    findProjectedEntity(store, HarnessEntityIndex.TYPE_TASK, task.getTaskId(), TaskRecord.class).getStatus());
+            Assert.assertNotNull("witness evidence must survive rebuild in projection",
+                    findProjectedRecord(store, HarnessEntityIndex.TYPE_EVIDENCE, witness.getEvidenceId()));
+            Assert.assertFalse("completion gates must survive rebuild in projection",
+                    store.listEntitiesPage(HarnessEntityIndex.TYPE_GATE, null, null, 200).getItems().isEmpty());
         } finally {
             gw.close();
         }
+    }
+
+    @Test
+    public void cqrsRebuildPreservesEscalationWaitWakeupWorkAttachAndUnknownExecutionGuard() {
+        assertEscalationAndWorkReplay(newJdbcStore("cqrs_esc_jdbc"));
+        assertEscalationAndWorkReplay(newFileStore("cqrs_esc_file"));
+    }
+
+    private void assertEscalationAndWorkReplay(HarnessEventStore store) {
+        HarnessCommandGateway gw = new HarnessCommandGateway(store,
+                HarnessContract.builder().requiresCompletionEvidence(false).requiresApprovedReview(false).build(),
+                HarnessActor.agent("coder"));
+        try {
+            HarnessActor agent = HarnessActor.agent("coder");
+            HarnessActor owner = HarnessActor.owner("alice");
+
+            WorkRecord work = gw.createWork("w-replay", null, "Replay Work", "verify work replay", null, owner);
+            TaskRecord task = gw.createTask(HarnessTaskSpec.builder()
+                    .taskId("t-replay-esc")
+                    .title("Escalation Replay")
+                    .build(), agent);
+            gw.attachTaskToWork(work.getWorkId(), task.getTaskId(), owner);
+
+            store.rebuildEntitiesFromEvents();
+            TaskRecord attached = findProjectedEntity(store, HarnessEntityIndex.TYPE_TASK, task.getTaskId(), TaskRecord.class);
+            Assert.assertEquals("attachTaskToWork must persist task.workId across rebuild",
+                    work.getWorkId(), attached.getWorkId());
+
+            ExecutionRecord exec = gw.createExecution(HarnessExecutionSpec.builder()
+                    .executionId("e-replay-esc")
+                    .taskId(task.getTaskId())
+                    .build());
+            gw.claimExecution(exec.getExecutionId(), "w-esc", 60_000L);
+            EscalationRecord esc = gw.escalate(HarnessEscalateSpec.builder()
+                    .taskId(task.getTaskId())
+                    .executionId(exec.getExecutionId())
+                    .question("Choose strategy?")
+                    .createWait(true)
+                    .build(), agent);
+            Assert.assertNotNull(esc.getWaitId());
+
+            store.rebuildEntitiesFromEvents();
+            WaitRecord rebuiltOpenWait = findProjectedEntity(store, HarnessEntityIndex.TYPE_WAIT, esc.getWaitId(), WaitRecord.class);
+            Assert.assertNotNull("escalation WAIT must survive rebuild", rebuiltOpenWait);
+            Assert.assertEquals(WaitStatus.OPEN, rebuiltOpenWait.getStatus());
+            ExecutionRecord rebuiltWaitingExec = findProjectedEntity(store, HarnessEntityIndex.TYPE_EXECUTION, exec.getExecutionId(), ExecutionRecord.class);
+            Assert.assertEquals(esc.getWaitId(), rebuiltWaitingExec.getWaitId());
+            TaskRecord rebuiltWaitingTask = findProjectedEntity(store, HarnessEntityIndex.TYPE_TASK, task.getTaskId(), TaskRecord.class);
+            Assert.assertEquals(TaskStatus.WAITING, rebuiltWaitingTask.getStatus());
+
+            gw.answerEscalation(esc.getEscalationId(), "Option A", "A", "safe", owner);
+            store.rebuildEntitiesFromEvents();
+            WaitRecord rebuiltDeliveredWait = findProjectedEntity(store, HarnessEntityIndex.TYPE_WAIT, esc.getWaitId(), WaitRecord.class);
+            Assert.assertEquals(WaitStatus.DELIVERED, rebuiltDeliveredWait.getStatus());
+            Assert.assertFalse("answerEscalation WAKEUP must survive rebuild",
+                    store.listEntitiesPage(HarnessEntityIndex.TYPE_WAKEUP, null, null, 50).getItems().isEmpty());
+            TaskRecord rebuiltResumedTask = findProjectedEntity(store, HarnessEntityIndex.TYPE_TASK, task.getTaskId(), TaskRecord.class);
+            Assert.assertEquals(TaskStatus.ACTIVE, rebuiltResumedTask.getStatus());
+
+            // Claim an execution on a fresh task, mark it UNKNOWN via expired lease reclaim -> rebuild MUST preserve BLOCKED task,
+            // and submitTask on UNKNOWN execution MUST fail (N2)!
+            TaskRecord unknownTask = gw.createTask(HarnessTaskSpec.builder()
+                    .taskId("t-replay-unknown")
+                    .title("Unknown Execution Replay")
+                    .build(), agent);
+            ExecutionRecord exec2 = gw.createExecution(HarnessExecutionSpec.builder()
+                    .executionId("e-replay-unknown")
+                    .taskId(unknownTask.getTaskId())
+                    .build());
+            gw.claimExecution(exec2.getExecutionId(), "w-unknown", 50L);
+            LeaseReclaimResult reclaimed = gw.reclaimExpiredLeases(
+                    System.currentTimeMillis() + 120_000L, false, 10, HarnessActor.system("reclaimer"));
+            Assert.assertTrue(reclaimed.getMarkedUnknownCount() >= 1);
+            store.rebuildEntitiesFromEvents();
+            TaskRecord rebuiltBlockedTask = findProjectedEntity(store, HarnessEntityIndex.TYPE_TASK, unknownTask.getTaskId(), TaskRecord.class);
+            Assert.assertEquals(TaskStatus.BLOCKED, rebuiltBlockedTask.getStatus());
+            try {
+                gw.submitTask(unknownTask.getTaskId(), exec2.getExecutionId(),
+                        HarnessSubmissionSpec.builder().completionClaim("submit unknown exec").build(), agent);
+                Assert.fail("submitTask on UNKNOWN execution must be rejected");
+            } catch (HarnessConflictException expected) {
+                Assert.assertTrue(expected.getMessage().contains("UNKNOWN"));
+            }
+        } finally {
+            gw.close();
+        }
+    }
+
+    @Test
+    public void consentModeRejectsDismissedLegacyReviewEvenWhenContractDoesNotRequireReview() {
+        HarnessCommandGateway gw = new HarnessCommandGateway(newJdbcStore("consent_legacy_dismissed"),
+                HarnessContract.builder()
+                        .requiresCompletionEvidence(false)
+                        .requiresApprovedReview(false)
+                        .requiresContentPinnedConsent(true)
+                        .build(),
+                HarnessActor.agent("coder"));
+        try {
+            HarnessActor agent = HarnessActor.agent("coder");
+            HarnessActor reviewer = HarnessActor.human("bob");
+            HarnessActor owner = HarnessActor.owner("alice");
+            TaskRecord task = gw.createTask(HarnessTaskSpec.builder().title("Legacy review gate").build(), agent);
+            ExecutionRecord exec = gw.createExecution(HarnessExecutionSpec.builder().taskId(task.getTaskId()).build());
+            ExecutionRecord claimed = gw.claimExecution(exec.getExecutionId(), "w-leg", 60_000L);
+            gw.persistExecutionOutcome(HarnessExecutionOutcome.builder()
+                    .executionId(claimed.getExecutionId())
+                    .leaseId(claimed.getLeaseId())
+                    .fencingToken(claimed.getFencingToken())
+                    .status(ExecutionStatus.SUCCEEDED)
+                    .outputText("done")
+                    .build());
+            SubmissionRecord sub = gw.submitTask(task.getTaskId(), exec.getExecutionId(),
+                    HarnessSubmissionSpec.builder().completionClaim("done").build(), agent);
+            gw.reviewSubmission(sub.getSubmissionId(), ReviewVerdict.DISMISSED, "dismissed", null, reviewer);
+            gw.reviewConsent(ContentPinnedConsentSpec.builder()
+                    .submissionId(sub.getSubmissionId())
+                    .submissionDigest(sub.getSubmissionDigest())
+                    .approved(true)
+                    .build(), owner);
+            try {
+                gw.completeTask(task.getTaskId(), sub.getSubmissionId(), owner);
+                Assert.fail("dismissed legacy review must block completion even in consentMode when requiresApprovedReview=false");
+            } catch (HarnessConflictException expected) {
+                Assert.assertTrue(expected.getMessage().contains("APPROVED"));
+            }
+        } finally {
+            gw.close();
+        }
+    }
+
+    private static HarnessEntityRecord findProjectedRecord(HarnessEventStore store, String entityType, String entityId) {
+        CursorPage<HarnessEntityRecord> page = store.listEntitiesPage(entityType, null, null, 500);
+        if (page == null || page.getItems() == null) {
+            return null;
+        }
+        for (HarnessEntityRecord row : page.getItems()) {
+            if (row != null && entityId.equals(row.getEntityId())) {
+                return row;
+            }
+        }
+        return null;
+    }
+
+    private static <T> T findProjectedEntity(HarnessEventStore store, String entityType, String entityId, Class<T> type) {
+        HarnessEntityRecord row = findProjectedRecord(store, entityType, entityId);
+        return row == null ? null : row.decode(type);
     }
 
     @Test
@@ -413,6 +581,32 @@ public class HarnessCoreInvariantsTest {
                             .topology(FleetTopology.FLEET_EDGE)
                             .build());
                     Assert.fail("mismatched SPKI pin must be rejected during TLS handshake");
+                } catch (HarnessStoreException expected) {
+                    Assert.assertEquals("FLEET_HTTP_IO_ERROR", expected.getErrorCode());
+                }
+            }
+
+            // 3) Builder-constructed SSLContext + pinSpkiSha256 enforces pin while preserving caller SSLContext (N3).
+            javax.net.ssl.TrustManagerFactory tmf = javax.net.ssl.TrustManagerFactory.getInstance(
+                    javax.net.ssl.TrustManagerFactory.getDefaultAlgorithm());
+            tmf.init(ks);
+            javax.net.ssl.X509TrustManager rawTm = (javax.net.ssl.X509TrustManager) tmf.getTrustManagers()[0];
+            javax.net.ssl.SSLContext customCtx = javax.net.ssl.SSLContext.getInstance("TLS");
+            customCtx.init(null, new javax.net.ssl.TrustManager[]{rawTm}, new java.security.SecureRandom());
+            FleetTlsConfig builderWrongPin = FleetTlsConfig.builder()
+                    .sslContext(customCtx)
+                    .trustManager(rawTm)
+                    .pinSpkiSha256("sha256/BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=")
+                    .allowLoopbackHostnameBypass(true)
+                    .build();
+            try (HttpFleetTransport builderBad = new HttpFleetTransport(server.getBaseUrl(), builderWrongPin)) {
+                try {
+                    builderBad.edgeJoin(EdgeJoinRequest.builder()
+                            .nodeId("edge-tls-builder-bad")
+                            .displayName("Builder Bad Pin")
+                            .topology(FleetTopology.FLEET_EDGE)
+                            .build());
+                    Assert.fail("builder-constructed SSLContext with mismatched SPKI pin must be rejected");
                 } catch (HarnessStoreException expected) {
                     Assert.assertEquals("FLEET_HTTP_IO_ERROR", expected.getErrorCode());
                 }

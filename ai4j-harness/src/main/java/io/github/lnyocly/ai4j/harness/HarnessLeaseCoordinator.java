@@ -209,6 +209,9 @@ public final class HarnessLeaseCoordinator {
                     task.setBlockedReason(null);
                     task.setUpdatedAtEpochMs(currentTime);
                     task.setVersion(Math.max(1L, task.getVersion()) + 1L);
+                    eventJournal.addEvent(state, "task.activated", task.getTaskId(),
+                            HarnessActor.worker(worker), HarnessSupport.mapOf(
+                                    "executionId", chosen.getExecutionId(), "workerId", worker));
                 }
                 eventJournal.addEvent(state, "execution.claimed", chosen.getExecutionId(),
                         HarnessActor.worker(worker), HarnessSupport.mapOf(
@@ -303,6 +306,9 @@ public final class HarnessLeaseCoordinator {
                         task.setBlockedReason(null);
                         task.setUpdatedAtEpochMs(currentTime);
                         task.setVersion(task.getVersion() + 1L);
+                        eventJournal.addEvent(state, "task.activated", task.getTaskId(),
+                                HarnessActor.worker(worker), HarnessSupport.mapOf(
+                                        "executionId", executionKey, "workerId", worker));
                     }
                 }
                 eventJournal.addEvent(state, "execution.claimed", executionKey,
@@ -561,6 +567,8 @@ public final class HarnessLeaseCoordinator {
                         task.setUpdatedAtEpochMs(currentTime);
                         task.setVersion(task.getVersion() + 1L);
                     }
+                    eventJournal.addEvent(state, "task.reconciled", task.getTaskId(), effectiveActor,
+                            HarnessSupport.mapOf("executionId", executionKey, "resolution", resolution));
                 }
                 eventJournal.addEvent(state, "execution.reconciled", executionKey, effectiveActor,
                         HarnessSupport.mapOf("resolution", resolution, "reason", reason));
@@ -1160,6 +1168,10 @@ public final class HarnessLeaseCoordinator {
                             ctx.getTenantId(), ctx.getHarnessId(), task);
                     updatedTask.setEntityVersion(nextTaskVer);
                     ctx.updateEntityOptimistic(updatedTask, expectedTaskVer);
+                    ctx.appendEvent("task.reconciled", HarnessEntityIndex.TYPE_TASK, task.getTaskId(), nextTaskVer,
+                            HarnessSupport.actorKey(effectiveActor, defaultActor),
+                            HarnessSupport.mapOf("executionId", executionKey, "resolution", resolution),
+                            updatedTask.getPayloadJson(), null);
                 }
                 if (ExecutionStatus.READY.equals(resolution) && !isTaskClaimBlockedIncremental(ctx, task, execution)) {
                     ctx.enqueueReadyLease(executionKey, execution.getTaskId(), execution.getScopeKey(),
@@ -1605,6 +1617,10 @@ public final class HarnessLeaseCoordinator {
             updatedTask.setEntityVersion(nextTaskVer);
             ctx.updateEntityOptimistic(updatedTask, expectedTaskVer);
             ctx.releaseReadyLeasesForTask(task.getTaskId(), currentTime);
+            ctx.appendEvent("task.blocked", HarnessEntityIndex.TYPE_TASK, task.getTaskId(), nextTaskVer,
+                    HarnessSupport.actorKey(actor, defaultActor),
+                    HarnessSupport.mapOf("executionId", executionId, "reason", reason),
+                    updatedTask.getPayloadJson(), null);
         }
         ctx.appendEvent("execution.unknown", HarnessEntityIndex.TYPE_EXECUTION, executionId, nextExecVer,
                 HarnessSupport.actorKey(actor, defaultActor),
@@ -1855,6 +1871,8 @@ public final class HarnessLeaseCoordinator {
             task.setBlockedReason(reason);
             task.setUpdatedAtEpochMs(currentTime);
             task.setVersion(task.getVersion() + 1L);
+            eventJournal.addEvent(state, "task.blocked", task.getTaskId(), actor,
+                    HarnessSupport.mapOf("executionId", executionId, "reason", reason));
         }
         eventJournal.addEvent(state, "execution.unknown", executionId, actor,
                 HarnessSupport.mapOf("taskId", execution.getTaskId(), "workerId", oldWorkerId,

@@ -8,8 +8,10 @@ import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.AclEntry;
 import java.nio.file.attribute.AclEntryPermission;
 import java.nio.file.attribute.AclEntryType;
@@ -63,13 +65,13 @@ final class RuntimeSecretVault {
         }
         String ref = referenceFor(runtimeId.trim(), field.trim());
         synchronized (lock) {
-            Map<String, String> entries = loadMapLocked();
+            Map<String, String> entries = loadMapStrictLocked();
             if (plaintext == null || plaintext.trim().isEmpty()) {
                 entries.remove(ref);
             } else {
                 entries.put(ref, plaintext);
             }
-            saveMapLocked(entries);
+            saveMapStrictLocked(entries);
             return plaintext == null || plaintext.trim().isEmpty() ? null : ref;
         }
     }
@@ -79,7 +81,11 @@ final class RuntimeSecretVault {
             return null;
         }
         synchronized (lock) {
-            return loadMapLocked().get(ref);
+            try {
+                return loadMapStrictLocked().get(ref);
+            } catch (IllegalStateException ignored) {
+                return null;
+            }
         }
     }
 
@@ -89,7 +95,7 @@ final class RuntimeSecretVault {
         }
         String prefix = REF_PREFIX + runtimeId.trim() + ":";
         synchronized (lock) {
-            Map<String, String> entries = loadMapLocked();
+            Map<String, String> entries = loadMapStrictLocked();
             boolean changed = false;
             java.util.Iterator<String> it = entries.keySet().iterator();
             while (it.hasNext()) {
@@ -99,7 +105,7 @@ final class RuntimeSecretVault {
                 }
             }
             if (changed) {
-                saveMapLocked(entries);
+                saveMapStrictLocked(entries);
             }
         }
     }
@@ -121,21 +127,23 @@ final class RuntimeSecretVault {
 
     boolean migrateLegacyPlaintextSecrets(String id, Map<String, Object> entry) {
         boolean migrated = false;
-        Object legacyTok = entry.remove("token");
+        Object legacyTok = entry.get("token");
         if (hasNonBlank(legacyTok)) {
             String ref = putSecret(id, "token", String.valueOf(legacyTok));
             if (ref != null) {
                 entry.put("tokenRef", ref);
+                entry.remove("token");
+                migrated = true;
             }
-            migrated = true;
         }
-        Object legacyKey = entry.remove("apiKey");
+        Object legacyKey = entry.get("apiKey");
         if (hasNonBlank(legacyKey)) {
             String ref = putSecret(id, "apiKey", String.valueOf(legacyKey));
             if (ref != null) {
                 entry.put("apiKeyRef", ref);
+                entry.remove("apiKey");
+                migrated = true;
             }
-            migrated = true;
         }
         return migrated;
     }
@@ -206,6 +214,7 @@ final class RuntimeSecretVault {
             return;
         }
         boolean migratedPlaintext = false;
+        boolean anyMigrationFailed = false;
         try {
             String json = new String(Files.readAllBytes(instancesFile), StandardCharsets.UTF_8);
             java.util.List<Object> parsed = HarnessJson.parseList(json);
@@ -216,8 +225,12 @@ final class RuntimeSecretVault {
                         Map<String, Object> m = new LinkedHashMap<String, Object>((Map<String, Object>) item);
                         String id = m.get("id") == null ? null : String.valueOf(m.get("id"));
                         if (id != null && !"sdk-default".equals(id)) {
-                            if (migrateLegacyPlaintextSecrets(id, m)) {
-                                migratedPlaintext = true;
+                            try {
+                                if (migrateLegacyPlaintextSecrets(id, m)) {
+                                    migratedPlaintext = true;
+                                }
+                            } catch (RuntimeException ignored) {
+                                anyMigrationFailed = true;
                             }
                             target.add(m);
                         }
@@ -225,81 +238,134 @@ final class RuntimeSecretVault {
                 }
             }
         } catch (IOException | RuntimeException ignored) {
+            return;
         }
-        if (migratedPlaintext) {
+        if (migratedPlaintext && !anyMigrationFailed) {
             saveRuntimeInstancesFile(instancesFile, target);
         }
     }
 
     void saveRuntimeInstancesFile(Path instancesFile, java.util.List<Map<String, Object>> instances) {
         try {
-            Path parent = instancesFile.getParent();
-            if (parent != null) {
-                Files.createDirectories(parent);
-            }
-            Files.write(instancesFile,
-                    HarnessJson.toJson(stripSecretsForDisk(instances)).getBytes(StandardCharsets.UTF_8));
+            byte[] payload = HarnessJson.toJson(stripSecretsForDisk(instances)).getBytes(StandardCharsets.UTF_8);
+            writeAtomic(instancesFile, payload, false);
         } catch (IOException ignored) {
         }
     }
 
-    private Map<String, String> loadMapLocked() {
+    private Map<String, String> loadMapStrictLocked() {
         Map<String, String> out = new LinkedHashMap<String, String>();
         if (!Files.exists(vaultFile)) {
             return out;
         }
         try {
+            if (!Files.isRegularFile(vaultFile)) {
+                throw new IOException("Runtime secret vault path is not a regular file: " + vaultFile);
+            }
             String raw = new String(Files.readAllBytes(vaultFile), StandardCharsets.UTF_8).trim();
             if (raw.isEmpty()) {
-                return out;
+                throw new IOException("Runtime secret vault file is empty/corrupted: " + vaultFile);
             }
-            String json = decrypt(raw, loadOrCreateKeyLocked());
+            String json = decrypt(raw, loadExistingKeyStrictLocked());
             Map<String, Object> parsed = HarnessJson.parseMap(json);
-            if (parsed != null) {
-                for (Map.Entry<String, Object> e : parsed.entrySet()) {
-                    if (e.getKey() != null && e.getValue() != null) {
-                        out.put(e.getKey(), String.valueOf(e.getValue()));
-                    }
+            if (parsed == null) {
+                throw new IOException("Runtime secret vault JSON payload is null/invalid: " + vaultFile);
+            }
+            for (Map.Entry<String, Object> e : parsed.entrySet()) {
+                if (e.getKey() != null && e.getValue() != null) {
+                    out.put(e.getKey(), String.valueOf(e.getValue()));
                 }
             }
-        } catch (IOException | GeneralSecurityException | RuntimeException ignored) {
-            // Unreadable or corrupted vault fails closed to empty map.
+            return out;
+        } catch (IOException | GeneralSecurityException | RuntimeException ex) {
+            throw new IllegalStateException("Failed to read/decrypt runtime secret vault: " + ex.getMessage(), ex);
         }
-        return out;
     }
 
-    private void saveMapLocked(Map<String, String> entries) {
+    private void saveMapStrictLocked(Map<String, String> entries) {
         try {
-            Path parent = vaultFile.getParent();
-            if (parent != null) {
-                Files.createDirectories(parent);
-            }
-            SecretKey key = loadOrCreateKeyLocked();
+            SecretKey key = loadOrCreateKeyStrictLocked();
             String encrypted = encrypt(HarnessJson.toJson(entries), key);
-            Files.write(vaultFile, encrypted.getBytes(StandardCharsets.UTF_8));
-            restrictFileToOwner(vaultFile);
-        } catch (IOException | GeneralSecurityException ignored) {
-            // Best effort; caller retains non-fatal behavior when filesystem is read-only.
+            writeAtomic(vaultFile, encrypted.getBytes(StandardCharsets.UTF_8), true);
+        } catch (IOException | GeneralSecurityException | RuntimeException ex) {
+            throw new IllegalStateException("Failed to persist runtime secret vault: " + ex.getMessage(), ex);
         }
     }
 
-    private SecretKey loadOrCreateKeyLocked() throws IOException {
-        if (Files.exists(keyFile)) {
-            String b64 = new String(Files.readAllBytes(keyFile), StandardCharsets.UTF_8).trim();
-            byte[] decoded = Base64.getDecoder().decode(b64);
-            if (decoded.length == 32) {
-                return new SecretKeySpec(decoded, "AES");
-            }
+    private SecretKey loadExistingKeyStrictLocked() throws IOException {
+        if (!Files.exists(keyFile)) {
+            throw new IOException("Runtime vault master key missing while vault exists: " + keyFile);
         }
-        Path parent = keyFile.getParent();
-        if (parent != null) {
-            Files.createDirectories(parent);
+        return readAndValidateKeyFileLocked();
+    }
+
+    private SecretKey loadOrCreateKeyStrictLocked() throws IOException {
+        if (Files.exists(keyFile)) {
+            return readAndValidateKeyFileLocked();
+        }
+        if (Files.exists(vaultFile)) {
+            throw new IOException("Runtime secret vault exists without master key; refusing to create a new key");
         }
         byte[] raw = new byte[32];
         secureRandom.nextBytes(raw);
-        Files.write(keyFile, Base64.getEncoder().encodeToString(raw).getBytes(StandardCharsets.UTF_8));
-        restrictFileToOwner(keyFile);
+        byte[] encoded = Base64.getEncoder().encodeToString(raw).getBytes(StandardCharsets.UTF_8);
+        writeAtomic(keyFile, encoded, true);
         return new SecretKeySpec(raw, "AES");
+    }
+
+    private SecretKey readAndValidateKeyFileLocked() throws IOException {
+        if (!Files.isRegularFile(keyFile)) {
+            throw new IOException("Runtime vault key path is not a regular file: " + keyFile);
+        }
+        String b64 = new String(Files.readAllBytes(keyFile), StandardCharsets.UTF_8).trim();
+        final byte[] decoded;
+        try {
+            decoded = Base64.getDecoder().decode(b64);
+        } catch (IllegalArgumentException ex) {
+            throw new IOException("Corrupted runtime vault key file (invalid base64); refusing to overwrite", ex);
+        }
+        if (decoded.length != 32) {
+            throw new IOException("Corrupted runtime vault key file (expected 32 bytes, got "
+                    + decoded.length + "); refusing to overwrite");
+        }
+        return new SecretKeySpec(decoded, "AES");
+    }
+
+    private static void writeAtomic(Path target, byte[] bytes, boolean restrictOwner) throws IOException {
+        Path normalized = target.toAbsolutePath().normalize();
+        Path parent = normalized.getParent();
+        if (parent != null) {
+            Files.createDirectories(parent);
+        }
+        Path fileName = normalized.getFileName();
+        String prefix = "." + (fileName != null ? fileName.toString() : "vault") + ".";
+        Path tmp = parent != null
+                ? Files.createTempFile(parent, prefix, ".tmp")
+                : Files.createTempFile(prefix, ".tmp");
+        try {
+            if (restrictOwner) {
+                restrictFileToOwner(tmp);
+            }
+            Files.write(tmp, bytes);
+            if (restrictOwner) {
+                restrictFileToOwner(tmp);
+            }
+            try {
+                Files.move(tmp, normalized, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            } catch (AtomicMoveNotSupportedException ignored) {
+                Files.move(tmp, normalized, StandardCopyOption.REPLACE_EXISTING);
+            }
+            if (restrictOwner) {
+                restrictFileToOwner(normalized);
+            }
+        } catch (IOException | RuntimeException ex) {
+            try {
+                Files.deleteIfExists(tmp);
+            } catch (IOException deleteEx) {
+                ex.addSuppressed(deleteEx);
+            }
+            throw ex;
+        }
     }
 
     private String encrypt(String plaintext, SecretKey key) throws GeneralSecurityException {

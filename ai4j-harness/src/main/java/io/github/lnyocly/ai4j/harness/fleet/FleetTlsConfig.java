@@ -2,11 +2,13 @@ package io.github.lnyocly.ai4j.harness.fleet;
 
 import io.github.lnyocly.ai4j.harness.HarnessSupport;
 import okhttp3.OkHttpClient;
+import okhttp3.internal.tls.OkHostnameVerifier;
 
 import javax.net.ssl.HostnameVerifier;
 import javax.net.ssl.KeyManager;
 import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
+import javax.net.ssl.SSLPeerUnverifiedException;
 import javax.net.ssl.SSLSession;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.TrustManagerFactory;
@@ -20,6 +22,7 @@ import java.security.KeyStore;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
+import java.security.cert.Certificate;
 import java.security.cert.CertificateException;
 import java.security.cert.X509Certificate;
 import java.util.Arrays;
@@ -195,27 +198,52 @@ public final class FleetTlsConfig {
                 throw new IllegalStateException("unable to initialize default X509TrustManager", error);
             }
         }
-        if (!pinnedSpkiSha256.isEmpty() && !(effectiveTm instanceof SpkiPinningTrustManager)) {
-            effectiveTm = new SpkiPinningTrustManager(effectiveTm, pinnedSpkiSha256);
-            try {
-                SSLContext pinnedCtx = SSLContext.getInstance("TLS");
-                pinnedCtx.init(null, new TrustManager[]{effectiveTm}, new SecureRandom());
-                clientBuilder.sslSocketFactory(pinnedCtx.getSocketFactory(), effectiveTm);
-            } catch (GeneralSecurityException error) {
-                throw new IllegalStateException("unable to initialize pinned SSLContext", error);
-            }
-        } else {
-            clientBuilder.sslSocketFactory(sslContext.getSocketFactory(), effectiveTm);
-        }
-        if (allowLoopbackHostnameBypass) {
+        // Always preserve caller-provided SSLContext (including any mTLS KeyManagers).
+        clientBuilder.sslSocketFactory(sslContext.getSocketFactory(), effectiveTm);
+        final boolean enforcePinsInVerifier = !pinnedSpkiSha256.isEmpty()
+                && !(effectiveTm instanceof SpkiPinningTrustManager);
+        if (allowLoopbackHostnameBypass || enforcePinsInVerifier) {
+            final boolean bypassLoopback = allowLoopbackHostnameBypass;
+            final Set<String> pins = pinnedSpkiSha256;
             clientBuilder.hostnameVerifier(new HostnameVerifier() {
                 @Override
                 public boolean verify(String hostname, SSLSession session) {
-                    return isLoopbackHost(hostname);
+                    boolean hostOk = (bypassLoopback && isLoopbackHost(hostname))
+                            || OkHostnameVerifier.INSTANCE.verify(hostname, session);
+                    if (!hostOk) {
+                        return false;
+                    }
+                    if (!enforcePinsInVerifier) {
+                        return true;
+                    }
+                    return matchesAnyPeerPin(session, pins);
                 }
             });
         }
         return clientBuilder;
+    }
+
+    private static boolean matchesAnyPeerPin(SSLSession session, Set<String> pins) {
+        if (session == null || pins == null || pins.isEmpty()) {
+            return false;
+        }
+        try {
+            Certificate[] peerCerts = session.getPeerCertificates();
+            if (peerCerts == null || peerCerts.length == 0) {
+                return false;
+            }
+            for (Certificate cert : peerCerts) {
+                if (cert instanceof X509Certificate) {
+                    String pin = computeSpkiSha256((X509Certificate) cert);
+                    if (pins.contains(pin)) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        } catch (SSLPeerUnverifiedException ex) {
+            return false;
+        }
     }
 
     static boolean isLoopbackHost(String host) {

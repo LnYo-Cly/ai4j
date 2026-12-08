@@ -1076,22 +1076,18 @@ final class HarnessControlPlaneService implements Closeable {
         String commitSha = optionalString(params, "commitSha");
         String treeHash = optionalString(params, "treeHash");
         String diffDigest = optionalString(params, "diffDigest");
+        boolean commitFromHead = false;
         if (commitSha == null) {
             commitSha = WorkspaceGitRefHelper.captureGitRef(workspacePath, "HEAD");
+            commitFromHead = commitSha != null;
         }
         if (treeHash == null && commitSha != null) {
-            treeHash = WorkspaceGitRefHelper.captureGitRef(workspacePath, "HEAD^{tree}");
+            treeHash = WorkspaceGitRefHelper.captureGitRef(
+                    workspacePath, commitFromHead ? "HEAD^{tree}" : (commitSha + "^{tree}"));
         }
         String leaseId = optionalString(params, "leaseId");
         long fencingToken = (params != null && params.has("fencingToken") && params.get("fencingToken").isNumber())
                 ? params.get("fencingToken").asLong(0L) : 0L;
-        if (leaseId == null && fencingToken <= 0L && executionId != null) {
-            ExecutionRecord execRec = gateway.getState().getExecutions().get(executionId);
-            if (execRec != null && ExecutionStatus.RUNNING.equals(execRec.getStatus())) {
-                leaseId = execRec.getLeaseId();
-                fencingToken = execRec.getFencingToken();
-            }
-        }
         SubmissionRecord sub = gateway.submitTask(taskId, executionId, HarnessSubmissionSpec.builder()
                 .completionClaim(claim)
                 .verificationNotes(optionalString(params, "verificationNotes"))
@@ -2093,6 +2089,9 @@ final class HarnessControlPlaneService implements Closeable {
         }
         if (actorRaw.startsWith("system:")) {
             return HarnessActor.system(actorRaw.substring("system:".length()));
+        }
+        if (actorRaw.startsWith("worker:")) {
+            return HarnessActor.worker(actorRaw.substring("worker:".length()));
         }
         return HarnessActor.human(actorRaw);
     }

@@ -26,15 +26,36 @@ final class WorkspaceGitRefHelper {
             pb.directory(workspacePath.toFile());
             pb.redirectErrorStream(true);
             process = pb.start();
-            byte[] bytes = readAllBytes(process.getInputStream());
+            final InputStream stdout = process.getInputStream();
+            final ByteArrayOutputStream out = new ByteArrayOutputStream();
+            Thread drainer = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    byte[] buf = new byte[512];
+                    try {
+                        int n;
+                        while ((n = stdout.read(buf)) >= 0) {
+                            if (out.size() < 4096) {
+                                out.write(buf, 0, Math.min(n, 4096 - out.size()));
+                            }
+                        }
+                    } catch (IOException ignored) {
+                        // Pipe closed when process exits or is forcibly destroyed on timeout.
+                    }
+                }
+            }, "ai4j-git-ref-drain");
+            drainer.setDaemon(true);
+            drainer.start();
             if (!process.waitFor(3L, TimeUnit.SECONDS)) {
                 process.destroyForcibly();
+                drainer.join(200L);
                 return null;
             }
+            drainer.join(500L);
             if (process.exitValue() != 0) {
                 return null;
             }
-            String value = new String(bytes, StandardCharsets.UTF_8).trim();
+            String value = new String(out.toByteArray(), StandardCharsets.UTF_8).trim();
             return value.isEmpty() ? null : value;
         } catch (IOException | InterruptedException | RuntimeException ignored) {
             if (ignored instanceof InterruptedException) {
@@ -46,15 +67,5 @@ final class WorkspaceGitRefHelper {
                 process.destroy();
             }
         }
-    }
-
-    private static byte[] readAllBytes(InputStream in) throws IOException {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        byte[] buf = new byte[512];
-        int n;
-        while ((n = in.read(buf)) >= 0) {
-            out.write(buf, 0, n);
-        }
-        return out.toByteArray();
     }
 }

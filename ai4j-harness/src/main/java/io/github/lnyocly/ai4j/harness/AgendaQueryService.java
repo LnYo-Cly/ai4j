@@ -119,7 +119,14 @@ public final class AgendaQueryService {
                                         .createdAtEpochMs(now)
                                         .payload(waitPayload)
                                         .build();
-                                ctx.insertEntity(HarnessEntityIndex.fromWait(ctx.getTenantId(), ctx.getHarnessId(), wait));
+                                HarnessEntityRecord waitEntity = HarnessEntityIndex.fromWait(
+                                        ctx.getTenantId(), ctx.getHarnessId(), wait);
+                                ctx.insertEntity(waitEntity);
+                                String actorKey = HarnessSupport.actorKey(effectiveActor, defaultActor);
+                                ctx.appendEvent("wait.created", HarnessEntityIndex.TYPE_WAIT, waitId, 1L, actorKey,
+                                        HarnessSupport.mapOf("taskId", taskId, "executionId", executionId,
+                                                "escalationId", escalationId, "type", WaitType.ESCALATION),
+                                        waitEntity.getPayloadJson(), null);
                                 long expectedExecVer = execRow.getEntityVersion();
                                 long nextExecVer = Math.max(Math.max(1L, execution.getVersion()) + 1L,
                                         expectedExecVer + 1L);
@@ -130,6 +137,11 @@ public final class AgendaQueryService {
                                         ctx.getTenantId(), ctx.getHarnessId(), execution);
                                 updatedExec.setEntityVersion(nextExecVer);
                                 ctx.updateEntityOptimistic(updatedExec, expectedExecVer);
+                                ctx.appendEvent("execution.waiting_escalation", HarnessEntityIndex.TYPE_EXECUTION,
+                                        executionId, nextExecVer, actorKey,
+                                        HarnessSupport.mapOf("taskId", taskId, "waitId", waitId,
+                                                "escalationId", escalationId),
+                                        updatedExec.getPayloadJson(), null);
                                 if (task != null) {
                                     long expectedTaskVer = taskRow.getEntityVersion();
                                     task.setStatus(TaskStatus.WAITING);
@@ -139,6 +151,11 @@ public final class AgendaQueryService {
                                             ctx.getTenantId(), ctx.getHarnessId(), task);
                                     updatedTask.setEntityVersion(Math.max(task.getVersion(), expectedTaskVer + 1L));
                                     ctx.updateEntityOptimistic(updatedTask, expectedTaskVer);
+                                    ctx.appendEvent("task.escalated", HarnessEntityIndex.TYPE_TASK,
+                                            taskId, updatedTask.getEntityVersion(), actorKey,
+                                            HarnessSupport.mapOf("escalationId", escalationId, "waitId", waitId,
+                                                    "status", TaskStatus.WAITING),
+                                            updatedTask.getPayloadJson(), null);
                                 }
                             } else if (task != null && (TaskStatus.PLANNED.equals(task.getStatus())
                                     || TaskStatus.ACTIVE.equals(task.getStatus()))) {
@@ -151,6 +168,12 @@ public final class AgendaQueryService {
                                         ctx.getTenantId(), ctx.getHarnessId(), task);
                                 updatedTask.setEntityVersion(Math.max(task.getVersion(), expectedTaskVer + 1L));
                                 ctx.updateEntityOptimistic(updatedTask, expectedTaskVer);
+                                ctx.appendEvent("task.escalated", HarnessEntityIndex.TYPE_TASK,
+                                        taskId, updatedTask.getEntityVersion(),
+                                        HarnessSupport.actorKey(effectiveActor, defaultActor),
+                                        HarnessSupport.mapOf("escalationId", escalationId,
+                                                "status", TaskStatus.BLOCKED),
+                                        updatedTask.getPayloadJson(), null);
                             }
 
                             EscalationRecord record = EscalationRecord.builder()
@@ -247,13 +270,21 @@ public final class AgendaQueryService {
                             .payload(waitPayload)
                             .build();
                     state.getWaits().put(waitId, wait);
+                    eventJournal.addEvent(state, "wait.created", waitId, effectiveActor,
+                            HarnessSupport.mapOf("taskId", taskId, "executionId", executionId,
+                                    "escalationId", escalationId, "type", WaitType.ESCALATION));
                     execution.setWaitId(waitId);
                     execution.setUpdatedAtEpochMs(now);
                     execution.setVersion(Math.max(1L, execution.getVersion()) + 1L);
+                    eventJournal.addEvent(state, "execution.waiting_escalation", executionId, effectiveActor,
+                            HarnessSupport.mapOf("taskId", taskId, "waitId", waitId, "escalationId", escalationId));
                     if (task != null) {
                         task.setStatus(TaskStatus.WAITING);
                         task.setUpdatedAtEpochMs(now);
                         task.setVersion(task.getVersion() + 1L);
+                        eventJournal.addEvent(state, "task.escalated", taskId, effectiveActor,
+                                HarnessSupport.mapOf("escalationId", escalationId, "waitId", waitId,
+                                        "status", TaskStatus.WAITING));
                     }
                 } else if (task != null && (TaskStatus.PLANNED.equals(task.getStatus())
                         || TaskStatus.ACTIVE.equals(task.getStatus()))) {
@@ -261,6 +292,8 @@ public final class AgendaQueryService {
                     task.setBlockedReason("ESCALATION: " + question);
                     task.setUpdatedAtEpochMs(now);
                     task.setVersion(task.getVersion() + 1L);
+                    eventJournal.addEvent(state, "task.escalated", taskId, effectiveActor,
+                            HarnessSupport.mapOf("escalationId", escalationId, "status", TaskStatus.BLOCKED));
                 }
 
                 EscalationRecord record = EscalationRecord.builder()
@@ -329,6 +362,7 @@ public final class AgendaQueryService {
                             updatedEsc.setEntityVersion(Math.max(esc.getVersion(), expectedEscVer + 1L));
                             ctx.updateEntityOptimistic(updatedEsc, expectedEscVer);
 
+                            String actorKey = HarnessSupport.actorKey(effectiveActor, defaultActor);
                             if (esc.getWaitId() != null) {
                                 HarnessEntityRecord waitRow = ctx.getEntity(HarnessEntityIndex.TYPE_WAIT, esc.getWaitId());
                                 WaitRecord wait = waitRow == null ? null : waitRow.decode(WaitRecord.class);
@@ -348,6 +382,10 @@ public final class AgendaQueryService {
                                             ctx.getTenantId(), ctx.getHarnessId(), wait);
                                     updatedWait.setEntityVersion(waitRow.getEntityVersion() + 1L);
                                     ctx.updateEntityOptimistic(updatedWait, waitRow.getEntityVersion());
+                                    ctx.appendEvent("wait.delivered", HarnessEntityIndex.TYPE_WAIT,
+                                            wait.getWaitId(), updatedWait.getEntityVersion(), actorKey,
+                                            HarnessSupport.mapOf("escalationId", id, "executionId", wait.getExecutionId()),
+                                            updatedWait.getPayloadJson(), null);
 
                                     String wakeupId = HarnessSupport.valueOrGenerated(null, "wakeup_");
                                     WakeupRecord wakeup = WakeupRecord.builder()
@@ -359,8 +397,14 @@ public final class AgendaQueryService {
                                             .deliveredAtEpochMs(now)
                                             .payload(HarnessSupport.copyMap(waitPayload))
                                             .build();
-                                    ctx.insertEntity(HarnessEntityIndex.fromWakeup(
-                                            ctx.getTenantId(), ctx.getHarnessId(), wakeup));
+                                    HarnessEntityRecord wakeupEntity = HarnessEntityIndex.fromWakeup(
+                                            ctx.getTenantId(), ctx.getHarnessId(), wakeup);
+                                    ctx.insertEntity(wakeupEntity);
+                                    ctx.appendEvent("wakeup.created", HarnessEntityIndex.TYPE_WAKEUP,
+                                            wakeupId, 1L, actorKey,
+                                            HarnessSupport.mapOf("waitId", wait.getWaitId(),
+                                                    "executionId", wait.getExecutionId(), "escalationId", id),
+                                            wakeupEntity.getPayloadJson(), null);
 
                                     HarnessEntityRecord execRow = wait.getExecutionId() == null
                                             ? null : ctx.getEntity(HarnessEntityIndex.TYPE_EXECUTION, wait.getExecutionId());
@@ -386,6 +430,11 @@ public final class AgendaQueryService {
                                         updatedExec.setEntityVersion(Math.max(execution.getVersion(),
                                                 execRow.getEntityVersion() + 1L));
                                         ctx.updateEntityOptimistic(updatedExec, execRow.getEntityVersion());
+                                        ctx.appendEvent("execution.resumed", HarnessEntityIndex.TYPE_EXECUTION,
+                                                execution.getExecutionId(), updatedExec.getEntityVersion(), actorKey,
+                                                HarnessSupport.mapOf("escalationId", id, "waitId", wait.getWaitId(),
+                                                        "status", execution.getStatus()),
+                                                updatedExec.getPayloadJson(), null);
                                     }
                                 }
                             }
@@ -408,13 +457,16 @@ public final class AgendaQueryService {
                                         updatedTask.setEntityVersion(Math.max(task.getVersion(),
                                                 taskRow.getEntityVersion() + 1L));
                                         ctx.updateEntityOptimistic(updatedTask, taskRow.getEntityVersion());
+                                        ctx.appendEvent("task.resumed", HarnessEntityIndex.TYPE_TASK,
+                                                task.getTaskId(), updatedTask.getEntityVersion(), actorKey,
+                                                HarnessSupport.mapOf("escalationId", id, "status", TaskStatus.ACTIVE),
+                                                updatedTask.getPayloadJson(), null);
                                     }
                                 }
                             }
 
                             ctx.appendEvent("escalation.answered", HarnessEntityIndex.TYPE_ESCALATION, id,
-                                    updatedEsc.getEntityVersion(),
-                                    HarnessSupport.actorKey(effectiveActor, defaultActor),
+                                    updatedEsc.getEntityVersion(), actorKey,
                                     HarnessSupport.mapOf("selectedOption", selectedOption, "answer", answer),
                                     updatedEsc.getPayloadJson(), null);
                             return esc.copy();
@@ -454,6 +506,8 @@ public final class AgendaQueryService {
                         delivery.put("rationale", rationale);
                         waitPayload.put("delivery", delivery);
                         wait.setPayload(waitPayload);
+                        eventJournal.addEvent(state, "wait.delivered", wait.getWaitId(), effectiveActor,
+                                HarnessSupport.mapOf("escalationId", id, "executionId", wait.getExecutionId()));
 
                         String wakeupId = HarnessSupport.valueOrGenerated(null, "wakeup_");
                         WakeupRecord wakeup = WakeupRecord.builder()
@@ -466,6 +520,9 @@ public final class AgendaQueryService {
                                 .payload(HarnessSupport.copyMap(waitPayload))
                                 .build();
                         state.getWakeups().put(wakeupId, wakeup);
+                        eventJournal.addEvent(state, "wakeup.created", wakeupId, effectiveActor,
+                                HarnessSupport.mapOf("waitId", wait.getWaitId(),
+                                        "executionId", wait.getExecutionId(), "escalationId", id));
 
                         ExecutionRecord execution = wait.getExecutionId() == null
                                 ? null : state.getExecutions().get(wait.getExecutionId());
@@ -484,6 +541,9 @@ public final class AgendaQueryService {
                             }
                             execution.setUpdatedAtEpochMs(now);
                             execution.setVersion(execution.getVersion() + 1L);
+                            eventJournal.addEvent(state, "execution.resumed", execution.getExecutionId(), effectiveActor,
+                                    HarnessSupport.mapOf("escalationId", id, "waitId", wait.getWaitId(),
+                                            "status", execution.getStatus()));
                         }
                     }
                 }
@@ -500,6 +560,8 @@ public final class AgendaQueryService {
                             task.setBlockedReason(null);
                             task.setUpdatedAtEpochMs(now);
                             task.setVersion(task.getVersion() + 1L);
+                            eventJournal.addEvent(state, "task.resumed", task.getTaskId(), effectiveActor,
+                                    HarnessSupport.mapOf("escalationId", id, "status", TaskStatus.ACTIVE));
                         }
                     }
                 }

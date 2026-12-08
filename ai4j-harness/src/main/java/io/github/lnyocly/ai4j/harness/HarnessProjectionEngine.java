@@ -1864,6 +1864,7 @@ public final class HarnessProjectionEngine {
         if (lower.startsWith("steer.")) return "STEER";
         if (lower.startsWith("handoff.")) return "HANDOFF";
         if (lower.startsWith("blueprint.")) return "AGENT_BLUEPRINT";
+        if (lower.startsWith("squad_package.")) return HarnessEntityIndex.TYPE_SQUAD_PACKAGE;
         if (lower.startsWith("squad.")) return "SQUAD_RUN";
         if (lower.startsWith("artifact.")) return "TYPED_ARTIFACT";
         if (lower.startsWith("todo.")) return "TODO";

@@ -427,9 +427,17 @@ public final class GovernanceReviewService {
                             "latest ExecutionReview verdict must be APPROVED before completion (got "
                                     + (latestExecReview == null ? "null" : latestExecReview.getVerdict()) + ")");
                 }
-            } else if (contract.requiresApprovedReview(task, submission)
-                    && !hasApprovedLegacyReview(ctx, submissionId)) {
-                throw new HarnessValidationException("an approved review is required before completion");
+            } else {
+                ReviewRecord latestLegacy = latestLegacyReviewForSubmission(ctx, submissionId);
+                if (latestLegacy != null && !ReviewVerdict.APPROVED.equals(latestLegacy.getVerdict())) {
+                    throw new HarnessConflictException(
+                            "latest review verdict must be APPROVED before completion (got "
+                                    + latestLegacy.getVerdict() + ")");
+                }
+                if (contract.requiresApprovedReview(task, submission)
+                        && (latestLegacy == null || !ReviewVerdict.APPROVED.equals(latestLegacy.getVerdict()))) {
+                    throw new HarnessValidationException("an approved review is required before completion");
+                }
             }
             ContentPinnedConsentRecord consent = latestConsentForSubmission(ctx, submissionId);
             if (consent == null) {
@@ -511,9 +519,17 @@ public final class GovernanceReviewService {
                             "latest ExecutionReview verdict must be APPROVED before completion (got "
                                     + (latestExecReview == null ? "null" : latestExecReview.getVerdict()) + ")");
                 }
-            } else if (contract.requiresApprovedReview(task, submission)
-                    && !hasApprovedLegacyReview(state, submissionId)) {
-                throw new HarnessValidationException("an approved review is required before completion");
+            } else {
+                ReviewRecord latestLegacy = latestLegacyReviewForSubmission(state, submissionId);
+                if (latestLegacy != null && !ReviewVerdict.APPROVED.equals(latestLegacy.getVerdict())) {
+                    throw new HarnessConflictException(
+                            "latest review verdict must be APPROVED before completion (got "
+                                    + latestLegacy.getVerdict() + ")");
+                }
+                if (contract.requiresApprovedReview(task, submission)
+                        && (latestLegacy == null || !ReviewVerdict.APPROVED.equals(latestLegacy.getVerdict()))) {
+                    throw new HarnessValidationException("an approved review is required before completion");
+                }
             }
             ContentPinnedConsentRecord consent = latestConsentForSubmission(state, submissionId);
             if (consent == null) {

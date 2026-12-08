@@ -2121,7 +2121,7 @@ public final class HarnessCommandGateway implements AutoCloseable {
                         }
                         String gateName = gateResult == null ? "unknown" : gateResult.getName();
                         String gateId = HarnessSupport.valueOrGenerated(null, "gate_");
-                        state.getGates().put(gateId, GateRecord.builder()
+                        GateRecord gateRecord = GateRecord.builder()
                                 .gateId(gateId)
                                 .taskId(id)
                                 .executionId(executionId)
@@ -2130,7 +2130,12 @@ public final class HarnessCommandGateway implements AutoCloseable {
                                 .status(gateResult != null && gateResult.isPassed() ? GateStatus.PASS : GateStatus.FAIL)
                                 .reason(gateResult == null ? "gate returned no result" : gateResult.getReason())
                                 .evaluatedAtEpochMs(HarnessSupport.now())
-                                .build());
+                                .build();
+                        state.getGates().put(gateId, gateRecord);
+                        eventJournal.addEvent(state, "gate.recorded", gateId, effectiveActor,
+                                HarnessSupport.mapOf("taskId", id, "executionId", executionId,
+                                        "submissionId", submissionKey, "name", gateName,
+                                        "status", gateRecord.getStatus()));
                     }
                 }
                 if (!passed) {
@@ -2480,6 +2485,8 @@ public final class HarnessCommandGateway implements AutoCloseable {
                     task.setLastExecutionId(executionId);
                     task.setUpdatedAtEpochMs(HarnessSupport.now());
                     task.setVersion(task.getVersion() + 1L);
+                    eventJournal.addEvent(state, "task.execution_bound", task.getTaskId(), effectiveActor,
+                            HarnessSupport.mapOf("executionId", executionId));
                 }
                 rememberIdempotency(state, HarnessSupport.IDEMPOTENCY_EXECUTION, executionScope,
                         spec.getIdempotencyKey(), executionId);
@@ -2767,6 +2774,11 @@ public final class HarnessCommandGateway implements AutoCloseable {
                                                 ctx.getTenantId(), ctx.getHarnessId(), memberTask);
                                         updatedMember.setEntityVersion(nextMemberVer);
                                         ctx.updateEntityOptimistic(updatedMember, expectedMemberVer);
+                                        ctx.appendEvent("task.budget_updated", HarnessEntityIndex.TYPE_TASK,
+                                                memberTaskId, nextMemberVer,
+                                                HarnessSupport.actorKey(effectiveActor, defaultActor),
+                                                HarnessSupport.mapOf("workId", id, "circuitBreakerCleared", Boolean.TRUE),
+                                                updatedMember.getPayloadJson(), null);
                                     }
                                     if (isTaskClaimableForBudgetRecovery(memberTask, work)) {
                                         reenqueueReadyExecutionsForTask(ctx, memberTaskId);
@@ -2811,6 +2823,8 @@ public final class HarnessCommandGateway implements AutoCloseable {
                             HarnessBudgetCoordinator.clearCircuitBreaker(memberTask.getBudgetUsage());
                             memberTask.setUpdatedAtEpochMs(now);
                             memberTask.setVersion(Math.max(1L, memberTask.getVersion()) + 1L);
+                            eventJournal.addEvent(state, "task.budget_updated", memberTaskId, effectiveActor,
+                                    HarnessSupport.mapOf("workId", id, "circuitBreakerCleared", Boolean.TRUE));
                         }
                     }
                 }
@@ -4335,7 +4349,8 @@ public final class HarnessCommandGateway implements AutoCloseable {
                                                        HarnessSubmissionSpec requested,
                                                        HarnessActor effectiveActor) {
         if (ExecutionStatus.CANCELLED.equals(execution.getStatus())
-                || ExecutionStatus.FAILED.equals(execution.getStatus())) {
+                || ExecutionStatus.FAILED.equals(execution.getStatus())
+                || ExecutionStatus.UNKNOWN.equals(execution.getStatus())) {
             throw new HarnessConflictException("cannot submit a " + execution.getStatus()
                     + " execution: " + execution.getExecutionId());
         }
@@ -4378,7 +4393,8 @@ public final class HarnessCommandGateway implements AutoCloseable {
                                                  HarnessSubmissionSpec requested,
                                                  HarnessActor effectiveActor) {
         if (ExecutionStatus.CANCELLED.equals(execution.getStatus())
-                || ExecutionStatus.FAILED.equals(execution.getStatus())) {
+                || ExecutionStatus.FAILED.equals(execution.getStatus())
+                || ExecutionStatus.UNKNOWN.equals(execution.getStatus())) {
             throw new HarnessConflictException("cannot submit a " + execution.getStatus()
                     + " execution: " + execution.getExecutionId());
         }

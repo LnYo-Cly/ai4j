@@ -158,6 +158,11 @@ public class IdentityPackageService {
                                                 ctx.getTenantId(), ctx.getHarnessId(), existing);
                                         updated.setEntityVersion(row.getEntityVersion() + 1L);
                                         ctx.updateEntityOptimistic(updated, row.getEntityVersion());
+                                        ctx.appendEvent("blueprint.deactivated", HarnessEntityIndex.TYPE_AGENT_BLUEPRINT,
+                                                existing.getBlueprintId(), updated.getEntityVersion(),
+                                                HarnessSupport.actorKey(effectiveActor, gateway.getDefaultActor()),
+                                                HarnessSupport.mapOf("name", name, "version", existing.getVersion()),
+                                                updated.getPayloadJson(), null);
                                     }
                                 }
                             }
@@ -389,6 +394,11 @@ public class IdentityPackageService {
                                                 ctx.getTenantId(), ctx.getHarnessId(), existing);
                                         updated.setEntityVersion(row.getEntityVersion() + 1L);
                                         ctx.updateEntityOptimistic(updated, row.getEntityVersion());
+                                        ctx.appendEvent("squad_package.deactivated", HarnessEntityIndex.TYPE_SQUAD_PACKAGE,
+                                                existing.getSquadPackageId(), updated.getEntityVersion(),
+                                                HarnessSupport.actorKey(effectiveActor, gateway.getDefaultActor()),
+                                                HarnessSupport.mapOf("name", name, "version", existing.getVersion()),
+                                                updated.getPayloadJson(), null);
                                     }
                                 }
                             }
