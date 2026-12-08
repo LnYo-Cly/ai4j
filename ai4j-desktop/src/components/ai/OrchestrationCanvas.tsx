@@ -107,7 +107,6 @@ function buildTopologyGraph(
   activeGoal: ActiveGoal | null | undefined,
   workspaceName: string | undefined,
   activeModel: string | undefined,
-  ledgerBackend: string | undefined,
 ): { nodes: CanvasNode[]; edges: CanvasEdge[]; canvasW: number; canvasH: number } {
   const activities = agents?.activities ?? []
   const rawNodes: Omit<CanvasNode, "x" | "y" | "width" | "height">[] = []
@@ -122,7 +121,7 @@ function buildTopologyGraph(
     kind: "ceo",
     title: "主会话",
     subtitle: activeGoal?.title || `${workspaceName || "工作区"} 主控编排`,
-    runtimeLabel: activeModel || (ledgerBackend === "ha-cli" ? "HA CLI" : "ai4j-sdk"),
+    runtimeLabel: activeModel || "ai4j-sdk",
     status: runningCount > 0 ? "running" : "ready",
     outputText: activeGoal?.details || undefined,
     followUpPrompt: "",
@@ -200,7 +199,7 @@ function buildTopologyGraph(
     }
   }
 
-  // 2. Declared Squads & Agents (from HA CLI or Harness Blueprints)
+  // 2. Declared Squads & Agents (from Harness Blueprints)
   const memberReferenced = new Set<string>()
   for (const sq of squadRuns.slice(0, 8)) {
     const sqId = `squad:${sq.squadRunId}`
@@ -431,7 +430,6 @@ export function OrchestrationCanvas({
   activeGoal,
   workspaceName,
   activeModel,
-  ledgerBackend,
   client,
   compact = false,
   onOpenFile,
@@ -449,9 +447,8 @@ export function OrchestrationCanvas({
         activeGoal,
         workspaceName,
         activeModel,
-        ledgerBackend,
       ),
-    [agents, blueprints, squadRuns, activeGoal, workspaceName, activeModel, ledgerBackend],
+    [agents, blueprints, squadRuns, activeGoal, workspaceName, activeModel],
   )
 
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null)

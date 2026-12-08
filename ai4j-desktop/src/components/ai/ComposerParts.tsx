@@ -54,8 +54,6 @@ export interface MentionPopupItem {
 
 export function getModeIcon(mode: AgentMode) {
   switch (mode) {
-    case "harness":
-      return <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
     case "ptc":
       return <Code2 className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
     case "minimal":
@@ -68,11 +66,11 @@ export function getModeIcon(mode: AgentMode) {
 }
 
 export function normalizeModeKey(mode: AgentMode): "standard" | "harness" | "ptc" | "minimal" | "creator" {
-  if (mode === "harness" || mode === "ptc" || mode === "minimal" || mode === "creator") return mode
+  if (mode === "ptc" || mode === "minimal" || mode === "creator") return mode
   return "standard"
 }
 
-const CORE_MODES: Array<"standard" | "harness"> = ["standard", "harness"]
+const CORE_MODES: Array<"standard"> = ["standard"]
 const ADVANCED_MODES: Array<"ptc" | "minimal" | "creator"> = ["ptc", "minimal", "creator"]
 
 /** Radix DropdownMenu Mode Switcher — zero outside-click conflicts, grouped Core + Specialized */
@@ -92,7 +90,7 @@ export function ModeDropdownButton({
   const { t } = useTranslation()
   const activeKey = normalizeModeKey(mode)
 
-  const renderItem = (m: "standard" | "harness" | "ptc" | "minimal" | "creator") => {
+  const renderItem = (m: "standard" | "ptc" | "minimal" | "creator") => {
     const active = activeKey === m
     return (
       <DropdownMenuItem

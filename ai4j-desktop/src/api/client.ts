@@ -1028,10 +1028,6 @@ export class DesktopDaemonClient {
     return this.request("POST", "/harness/settings", input)
   }
 
-  setHarnessBackend(backend: "auto" | "ha-cli" | "builtin"): Promise<HarnessOverview> {
-    return this.request("POST", "/harness/backend", { backend })
-  }
-
   getHarnessTaskDocs(taskId: string): Promise<import("@/types").HarnessTaskDocsResponse> {
     return this.request("POST", "/harness/task/docs", { taskId })
   }

@@ -95,7 +95,6 @@ export function HarnessLiveFloorTab({ ctx }: { ctx: HarnessSubViewContext }) {
           activeGoal={overview?.activeGoal}
           workspaceName={workspaceName}
           activeModel={activeModel}
-          ledgerBackend={overview?.ledgerBackend}
           client={client}
           onOpenFile={onOpenFile}
           onInspectAgent={(agentId) => onNavigate("agentSquad", { agentId })}
@@ -729,18 +728,9 @@ export function HarnessProvidersTab({ ctx }: { ctx: HarnessSubViewContext }) {
     setConfirmRemoveId(null)
   }, [selectedRuntime?.id])
 
-  const haRuntimes = useMemo(
-    () => runtimes.filter((r) => r.source === "ha-cli" || r.id.startsWith("ha:")),
-    [runtimes],
-  )
-  const localRuntimes = useMemo(
-    () => runtimes.filter((r) => r.source !== "ha-cli" && !r.id.startsWith("ha:")),
-    [runtimes],
-  )
-
   const compatibleAgents = useMemo(() => {
     if (!selectedRuntime) return []
-    const rtKind = selectedRuntime.runtimeType.replace(/^ha:/, "").toLowerCase()
+    const rtKind = selectedRuntime.runtimeType.toLowerCase()
     return blueprints.filter((bp) => {
       const runtimeCaps = (bp.capabilities ?? [])
         .filter((c) => c.toLowerCase().startsWith("runtime:"))
@@ -818,46 +808,13 @@ export function HarnessProvidersTab({ ctx }: { ctx: HarnessSubViewContext }) {
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <div className="flex w-[248px] shrink-0 flex-col border-r border-zinc-200/80 bg-[#FAFAFB] dark:border-zinc-800/80 dark:bg-[#111113]">
           <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-2.5">
-            {haRuntimes.length > 0 && (
-              <div>
-                <div className="flex items-center justify-between px-2 pb-1 text-[11px] font-semibold tracking-wide text-zinc-400 uppercase">
-                  <span>{t("harness.runtime.haManaged")}</span>
-                  <span className="font-mono">{haRuntimes.length}</span>
-                </div>
-                <div className="space-y-0.5">
-                  {haRuntimes.map((rt) => (
-                    <button
-                      key={rt.id}
-                      type="button"
-                      onClick={() => setSelectedId(rt.id)}
-                      className={cn(
-                        "flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-[12.5px] transition-colors cursor-pointer",
-                        selectedRuntime?.id === rt.id
-                          ? "bg-white font-medium text-zinc-900 shadow-2xs ring-1 ring-zinc-200/80 dark:bg-zinc-800/90 dark:text-zinc-100 dark:ring-zinc-700"
-                          : "text-zinc-600 hover:bg-white/70 dark:text-zinc-300 dark:hover:bg-zinc-900/60",
-                      )}
-                    >
-                      <div className="flex min-w-0 items-center gap-2">
-                        <RuntimeCliIcon runtime={rt} />
-                        <span className="truncate">{rt.name}</span>
-                      </div>
-                      <span className="flex shrink-0 items-center gap-1.5 font-mono text-[10px] text-zinc-400">
-                        {formatShortVersion(rt.version) ? `v${formatShortVersion(rt.version)}` : rt.runtimeType.replace(/^ha:/, "")}
-                        <span className={cn("h-1.5 w-1.5 rounded-full", healthDot(rt.health))} />
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
             <div>
               <div className="flex items-center justify-between px-2 pb-1 text-[11px] font-semibold tracking-wide text-zinc-400 uppercase">
                 <span>{t("harness.runtime.ai4jLocal")}</span>
-                <span className="font-mono">{localRuntimes.length}</span>
+                <span className="font-mono">{runtimes.length}</span>
               </div>
               <div className="space-y-0.5">
-                {localRuntimes.map((rt) => (
+                {runtimes.map((rt) => (
                   <button
                     key={rt.id}
                     type="button"
@@ -912,11 +869,8 @@ export function HarnessProvidersTab({ ctx }: { ctx: HarnessSubViewContext }) {
                         v{formatShortVersion(selectedRuntime.version)}
                       </Badge>
                     )}
-                    <Badge variant="outline">{selectedRuntime.runtimeType.replace(/^ha:/, "")}</Badge>
+                    <Badge variant="outline">{selectedRuntime.runtimeType}</Badge>
                     {selectedRuntime.protocol && <Badge variant="outline" className="font-mono">{selectedRuntime.protocol}</Badge>}
-                    {(selectedRuntime.source === "ha-cli" || selectedRuntime.id.startsWith("ha:")) && (
-                      <Badge variant="blue">{t("harness.runtime.haManaged")}</Badge>
-                    )}
                   </div>
                   <div className="mt-1 truncate font-mono text-[11px] text-zinc-400">
                     {selectedRuntime.id}
@@ -946,8 +900,6 @@ export function HarnessProvidersTab({ ctx }: { ctx: HarnessSubViewContext }) {
                     <span>{isProbing ? t("harness.runtime.probing") : t("harness.runtime.probeConnectivity")}</span>
                   </Button>
                   {!selectedRuntime.builtin &&
-                    selectedRuntime.source !== "ha-cli" &&
-                    !selectedRuntime.id.startsWith("ha:") &&
                     (confirmRemoveId === selectedRuntime.id ? (
                       <div className="inline-flex items-center gap-1">
                         <Button

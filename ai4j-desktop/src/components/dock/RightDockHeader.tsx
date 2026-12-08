@@ -11,6 +11,7 @@ import {
   MoreHorizontal,
   Plus,
   Puzzle,
+  ShieldCheck,
   Terminal,
   Users,
   X,
@@ -98,6 +99,10 @@ export function RightDockHeader({
     knowledge: {
       label: t("knowledge.chat.citationDockTitle"),
       icon: <BookOpen className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />,
+    },
+    harness: {
+      label: t("iceberg.drawerTitle"),
+      icon: <ShieldCheck className="h-3.5 w-3.5 text-amber-500" />,
     },
   }
 

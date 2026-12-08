@@ -1,17 +1,5 @@
-import {
-  AlertOctagon,
-  AlertTriangle,
-  CheckCircle2,
-  ChevronRight,
-  GitBranch,
-  Layers,
-  Loader2,
-  Send,
-  ShieldAlert,
-  X,
-  XCircle,
-} from "lucide-react"
-import { useState } from "react"
+import { AlertOctagon, AlertTriangle, CheckCircle2, ChevronRight, GitBranch, Layers, Loader2, Send, ShieldAlert, X, XCircle } from "lucide-react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type {
   CenterAgendaItem,
@@ -109,6 +97,7 @@ export interface CenterLedgerPaneProps {
   loadedPages: number
   hasMoreTasks: boolean
   loadingPage: boolean
+  projectKey?: string | null
   scopeFilter: string
   statusFilter: string
   selectedTask: CenterTaskRecord | null
@@ -132,6 +121,7 @@ export function CenterLedgerPane({
   loadedPages,
   hasMoreTasks,
   loadingPage,
+  projectKey = null,
   scopeFilter,
   statusFilter,
   selectedTask,
@@ -153,6 +143,41 @@ export function CenterLedgerPane({
   const [steerInput, setSteerInput] = useState("")
   const [escalationAnswers, setEscalationAnswers] = useState<Record<string, string>>({})
   const [visibleLimitByWork, setVisibleLimitByWork] = useState<Record<string, number>>({})
+
+  const boundScope = (projectKey || "").trim()
+  const prevBoundScopeRef = useRef<string | null>(null)
+  useEffect(() => {
+    if (prevBoundScopeRef.current === boundScope) return
+    const isInitial = prevBoundScopeRef.current === null
+    prevBoundScopeRef.current = boundScope
+    if (isInitial) {
+      if (boundScope && !scopeFilter.trim()) onScopeChange(boundScope)
+    } else if (scopeFilter !== boundScope) {
+      onScopeChange(boundScope)
+    }
+  }, [boundScope, onScopeChange, scopeFilter])
+
+  const effectiveScope = (scopeFilter || boundScope).trim()
+  const visibleBlockerTree = useMemo(() => {
+    if (!effectiveScope) return blockerTree
+    const matches = (s?: string | null) => !s || s === effectiveScope || s.startsWith(`${effectiveScope}/`)
+    return blockerTree
+      .map((node) => {
+        const tasks = node.tasks.filter((tn) => matches(tn.task.scopeKey))
+        return { ...node, tasks, totalTasks: tasks.length, blockedCount: tasks.filter((tn) => tn.isBlocked).length }
+      })
+      .filter((node) => node.tasks.length > 0)
+  }, [blockerTree, effectiveScope])
+
+  const visibleAgenda = useMemo(() => {
+    if (!agenda || !effectiveScope) return agenda
+    const matches = (s?: string | null) => !s || s === effectiveScope || s.startsWith(`${effectiveScope}/`)
+    return {
+      ...agenda,
+      awaitingRuling: (agenda.awaitingRuling ?? []).filter((item) => matches(item.scopeKey)),
+      answeredPendingFollowUp: (agenda.answeredPendingFollowUp ?? []).filter((item) => matches(item.scopeKey)),
+    }
+  }, [agenda, effectiveScope])
 
   const expandWorkTasks = (workId: string, nextLimit: number) => {
     setVisibleLimitByWork((prev) => ({ ...prev, [workId]: nextLimit }))
@@ -185,9 +210,14 @@ export function CenterLedgerPane({
             value={scopeFilter}
             onChange={(e) => onScopeChange(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && onApplyFilters()}
-            placeholder={t("center.ledger.scopePlaceholder")}
+            placeholder={boundScope || t("center.ledger.scopePlaceholder")}
             className="h-7 text-[11.5px]"
           />
+          {boundScope && (
+            <Badge variant="blue" data-testid="center-bound-project-badge" className="shrink-0 font-mono">
+              {boundScope}
+            </Badge>
+          )}
           <select
             value={statusFilter}
             onChange={(e) => onStatusChange(e.target.value)}
@@ -209,18 +239,20 @@ export function CenterLedgerPane({
             </span>
             <span data-testid="center-ledger-summary" className="font-mono">
               {t("center.ledger.loadedSummary", {
-                count: loadedTaskCount,
+                count: effectiveScope
+                  ? visibleBlockerTree.reduce((sum, n) => sum + n.totalTasks, 0)
+                  : loadedTaskCount,
                 pages: Math.max(1, loadedPages),
               })}
             </span>
           </div>
 
-          {blockerTree.length === 0 ? (
+          {visibleBlockerTree.length === 0 ? (
             <div className="rounded-xl border border-dashed border-zinc-300/80 p-5 text-center text-[12px] text-zinc-500 dark:border-zinc-700">
               {t("center.ledger.noTasks")}
             </div>
           ) : (
-            blockerTree.map((workNode) => (
+            visibleBlockerTree.map((workNode) => (
               <div
                 key={workNode.workId}
                 data-testid={`center-work-${workNode.workId}`}
@@ -443,21 +475,21 @@ export function CenterLedgerPane({
             </h3>
             <div className="flex items-center gap-1.5">
               <Badge variant="amber">
-                {t("center.ledger.awaitingRulingCount", { count: agenda?.awaitingRuling?.length ?? 0 })}
+                {t("center.ledger.awaitingRulingCount", { count: visibleAgenda?.awaitingRuling?.length ?? 0 })}
               </Badge>
               <Badge variant="blue">
                 {t("center.ledger.pendingFollowUpCount", {
-                  count: agenda?.answeredPendingFollowUp?.length ?? 0,
+                  count: visibleAgenda?.answeredPendingFollowUp?.length ?? 0,
                 })}
               </Badge>
             </div>
           </div>
 
-          {(agenda?.awaitingRuling?.length ?? 0) === 0 ? (
+          {(visibleAgenda?.awaitingRuling?.length ?? 0) === 0 ? (
             <div className="text-[12px] text-zinc-500">{t("center.ledger.noAgenda")}</div>
           ) : (
             <div className="space-y-3">
-              {(agenda?.awaitingRuling ?? []).map((item) => {
+              {(visibleAgenda?.awaitingRuling ?? []).map((item) => {
                 const escId = item.escalationId || item.itemId
                 const isReview = Boolean(item.submissionId) && item.kind !== "ESCALATION"
                 return (

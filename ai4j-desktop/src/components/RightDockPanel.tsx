@@ -14,6 +14,7 @@ import { RightDockFilesTab } from "@/components/dock/RightDockFilesTab"
 import { RightDockHeader } from "@/components/dock/RightDockHeader"
 import { RightDockJobsTab } from "@/components/dock/RightDockJobsTab"
 import { useRightDockState } from "@/components/dock/useRightDockState"
+import { TaskInspectDrawerPane } from "@/components/iceberg/TaskInspectDrawerPane"
 import { KnowledgeCitationDockPane } from "@/components/knowledge/KnowledgeCitationDockPane"
 import { ResizeHandle } from "@/components/ui/resize-handle"
 import { hasOverlayWindowControls } from "@/components/WindowControls"
@@ -33,6 +34,7 @@ import type {
   ExternalAppTarget,
   FileReadResult,
   HarnessBlueprint,
+  HarnessOverview,
   HarnessSquadRun,
   JobsSnapshot,
   QuotedSnippet,
@@ -98,7 +100,10 @@ export interface RightDockPanelProps {
   sideQuestionFocusSignal?: number
   harnessBlueprints?: HarnessBlueprint[]
   harnessSquadRuns?: HarnessSquadRun[]
-  ledgerBackend?: string
+  harnessOverview?: HarnessOverview | null
+  selectedHarnessTaskId?: string | null
+  onSelectHarnessTaskId?: (taskId: string | null) => void
+  onRefreshHarnessOverview?: () => void | Promise<void>
   kbClient?: KnowledgeApiClient
   knowledgeCitationTarget?: KnowledgeCitationFocusTarget | null
   onSelectKnowledgeCitation?: (target: KnowledgeCitationFocusTarget) => void
@@ -160,7 +165,10 @@ export function RightDockPanel(props: RightDockPanelProps) {
     sideQuestionFocusSignal = 0,
     harnessBlueprints = [],
     harnessSquadRuns = [],
-    ledgerBackend,
+    harnessOverview = null,
+    selectedHarnessTaskId = null,
+    onSelectHarnessTaskId,
+    onRefreshHarnessOverview,
     kbClient,
     knowledgeCitationTarget = null,
     onSelectKnowledgeCitation,
@@ -278,6 +286,7 @@ export function RightDockPanel(props: RightDockPanelProps) {
             activeFileTab ||
               activeTab === "side-question" ||
               activeTab === "knowledge" ||
+              activeTab === "harness" ||
               (activeTab === "agents" && state.agentsViewMode === "canvas")
               ? "flex flex-col overflow-hidden"
               : "ai4j-scroll-fade-b overflow-y-auto",
@@ -441,6 +450,17 @@ export function RightDockPanel(props: RightDockPanelProps) {
             />
           )}
 
+          {activeTab === "harness" && (
+            <TaskInspectDrawerPane
+              client={client}
+              overview={harnessOverview}
+              selectedTaskId={selectedHarnessTaskId}
+              activeWorkspacePath={workspacePath ?? null}
+              onSelectTaskId={(id) => onSelectHarnessTaskId?.(id)}
+              onRefresh={() => onRefreshHarnessOverview?.()}
+            />
+          )}
+
           {activeTab === "agents" && (
             <RightDockAgentsTab
               client={client}
@@ -453,7 +473,6 @@ export function RightDockPanel(props: RightDockPanelProps) {
               activeGoal={activeGoal}
               workspaceName={workspaceName}
               activeModel={slotProps?.session?.model ?? undefined}
-              ledgerBackend={ledgerBackend}
               onRefreshAgents={onRefreshAgents}
               onFollowUpAgent={onFollowUpAgent}
               onOpenFile={onOpenFile}

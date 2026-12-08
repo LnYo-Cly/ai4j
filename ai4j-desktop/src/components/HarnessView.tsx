@@ -227,7 +227,6 @@ export function HarnessView({
   const normalizedWsPath = (workspacePath || "").replace(/\\/g, "/").toLowerCase()
   const acpPresets = overview?.acpPresets ?? []
   const isStrict = overview?.closeoutSettings?.profile === "strict"
-  const isHaCli = overview?.ledgerBackend === "ha-cli"
 
   const attentionCount = useMemo(() => {
     const esc = (overview?.escalations ?? []).filter((e) => e.status === "OPEN").length
@@ -430,33 +429,8 @@ export function HarnessView({
             </DropdownMenuContent>
           </DropdownMenu>
 
-          {/* Built-in Harness Engine Default (only surface legacy HA CLI indicator if explicitly opted in) */}
-          {isHaCli ? (
-            <div className="flex items-center justify-between gap-1.5 px-0.5">
-              <span className="inline-flex items-center gap-1 font-mono text-[10.5px] text-amber-600 dark:text-amber-400">
-                <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
-                <span>HA CLI (Legacy)</span>
-              </span>
-              <button
-                type="button"
-                disabled={busyAction === "sw-builtin"}
-                onClick={() =>
-                  void runAction(
-                    "sw-builtin",
-                    async () => {
-                      await client.setHarnessBackend("builtin")
-                    },
-                    t("harness.switchedBuiltin"),
-                  )
-                }
-                className="rounded px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--ai4j-accent)] hover:bg-[var(--ai4j-accent-soft)] cursor-pointer"
-              >
-                {t("harness.runtime.builtinBadge")}
-              </button>
-            </div>
-          ) : (
-            <div className="px-1 font-mono text-[10.5px] text-[var(--ai4j-text-dim)]">{t("harness.builtinLedger")}</div>
-          )}
+          {/* Built-in Harness Engine */}
+          <div className="px-1 font-mono text-[10.5px] text-[var(--ai4j-text-dim)]">{t("harness.builtinLedger")}</div>
         </div>
 
         {/* 4-Group Navigation List (Daily Human Work & Governance prominent; AI/System Plumbing collapsible) */}
@@ -651,7 +625,7 @@ export function HarnessView({
         ) : (
           <>
             {nav === "overview" && <HarnessOverviewTab ctx={subCtx} />}
-            {nav === "center" && <CenterOpsPanel daemonClient={client} onToast={onToast} />}
+            {nav === "center" && <CenterOpsPanel daemonClient={client} projectKey={overview?.scopeKey} onToast={onToast} />}
             {nav === "work" && (
               <HarnessWorkBoardTab
                 ctx={subCtx}

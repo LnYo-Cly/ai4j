@@ -1,7 +1,6 @@
 import {
   Archive,
   ArchiveRestore,
-  Brain,
   Check,
   ChevronDown,
   ChevronRight,
@@ -12,9 +11,8 @@ import {
   FolderOpen,
   FolderPlus,
   GitBranch,
-  Languages,
+  Inbox,
   Loader2,
-  Moon,
   MoreHorizontal,
   PanelLeftClose,
   PanelLeftOpen,
@@ -25,11 +23,8 @@ import {
   RefreshCw,
   Search,
   Server,
-  Settings,
-  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
-  Sun,
   Trash2,
   Upload,
   X,
@@ -61,12 +56,11 @@ import {
   isMacPlatform,
   isMacTauriDesktop,
 } from "@/components/WindowControls"
-import { KnowledgeNavItem } from "@/components/workbench/KnowledgeNavItem"
 import { SessionAttentionDot, SessionAttentionMeta, WorkspaceAttentionIndicator } from "@/components/workbench/SessionAttentionBadge"
+import { SidebarUtilityFooter } from "@/components/workbench/SidebarUtilityFooter"
 import { WorkspaceRowActions } from "@/components/workbench/WorkspaceRowActions"
 import { useImeGuard } from "@/hooks/useImeGuard"
 import { useSessionAttention } from "@/hooks/useSessionAttention"
-import { toggleAppLanguage } from "@/i18n"
 import { isNoProjectWorkspace, resolveDisplayWorkspaceName, sanitizeSessionTitle } from "@/lib/sessionTitle"
 import { cn } from "@/lib/utils"
 import type { KeyedSlotEntry } from "@/slots/UiSlotRegistry"
@@ -627,34 +621,36 @@ export function LeftSidebar({
 
       {!open && <div className="mx-auto my-1 h-px w-6 bg-[var(--ai4j-border-subtle)]" />}
 
-      {/* Global Navigation */}
+      {/* Unique Global Iceberg Entry: Inbox (待决) — silent when 0, amber badge when >0 */}
       <nav
         className={cn(
           "shrink-0 space-y-0.5 pb-[var(--ai4j-space-sm)]",
           open ? "px-[var(--ai4j-space-sm)]" : "flex flex-1 flex-col items-center gap-1 px-2 pt-1.5",
         )}
       >
-        <Tip content={t("sidebar.harnessControl")} side="right" disabled={open}>
+        <Tip content={t("iceberg.inboxNav")} side="right" disabled={open}>
           <button
-            type="button" data-testid="nav-harness-control"
-            onClick={() => onSelectNav("harness")}
+            type="button"
+            data-testid="nav-global-inbox"
+            onClick={() => onSelectNav("inbox")}
             className={cn(
               "relative flex items-center overflow-hidden rounded-xl text-[length:var(--ai4j-font-size-body)] transition-colors active:scale-[0.98] cursor-pointer",
               open ? "h-[var(--ai4j-control-h)] w-full gap-2.5 px-2.5" : "h-9 w-9 justify-center",
-              navPage === "harness"
+              navPage === "inbox" || navPage === "harness"
                 ? "bg-[var(--ai4j-alpha-soft)] font-medium text-[var(--ai4j-text-primary)]"
                 : "text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]",
             )}
           >
-            <ShieldCheck className="h-4 w-4 shrink-0 text-[var(--ai4j-text-muted)]" />
+            <Inbox className="h-4 w-4 shrink-0 text-[var(--ai4j-text-muted)]" />
             {open && (
               <>
                 <span className="min-w-0 flex-1 truncate whitespace-nowrap text-left">
-                  {t("sidebar.harnessControl")}
+                  {t("iceberg.inboxNav")}
                 </span>
                 {harnessAlertCount > 0 && (
                   <Badge
                     variant="default"
+                    data-testid="nav-global-inbox-badge"
                     className="bg-amber-500/15 px-1.5 py-0 font-mono text-[10px] text-amber-700 dark:text-amber-300"
                   >
                     {harnessAlertCount}
@@ -664,61 +660,6 @@ export function LeftSidebar({
             )}
             {!open && harnessAlertCount > 0 && (
               <span className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-amber-500" />
-            )}
-          </button>
-        </Tip>
-
-        <Tip content={t("sidebar.memoryExplorer")} side="right" disabled={open}>
-          <button
-            type="button"
-            onClick={() => onSelectNav("memory")}
-            className={cn(
-              "relative flex items-center overflow-hidden rounded-xl text-[length:var(--ai4j-font-size-body)] transition-colors active:scale-[0.98] cursor-pointer",
-              open ? "h-[var(--ai4j-control-h)] w-full gap-2.5 px-2.5" : "h-9 w-9 justify-center",
-              navPage === "memory"
-                ? "bg-[var(--ai4j-alpha-soft)] font-medium text-[var(--ai4j-text-primary)]"
-                : "text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]",
-            )}
-          >
-            <Brain className="h-4 w-4 shrink-0 text-[var(--ai4j-text-muted)]" />
-            {open && (
-              <span className="min-w-0 flex-1 truncate whitespace-nowrap text-left">
-                {t("sidebar.memoryExplorer")}
-              </span>
-            )}
-          </button>
-        </Tip>
-
-        <KnowledgeNavItem open={open} active={navPage === "knowledge"} dirtyCount={knowledgeDirtyCount} onSelect={() => onSelectNav("knowledge")} />
-
-        <Tip
-          content={`${t("sidebar.pluginsAndSkills")}${enabledPluginCount > 0 ? ` (${enabledPluginCount})` : ""}`}
-          side="right"
-          disabled={open}
-        >
-          <button
-            type="button"
-            onClick={() => onSelectNav("plugins")}
-            className={cn(
-              "relative flex items-center overflow-hidden rounded-xl text-[length:var(--ai4j-font-size-body)] transition-colors active:scale-[0.98] cursor-pointer",
-              open ? "h-[var(--ai4j-control-h)] w-full gap-2.5 px-2.5" : "h-9 w-9 justify-center",
-              navPage === "plugins"
-                ? "bg-[var(--ai4j-alpha-soft)] font-medium text-[var(--ai4j-text-primary)]"
-                : "text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]",
-            )}
-          >
-            <Puzzle className="h-4 w-4 shrink-0 text-[var(--ai4j-text-muted)]" />
-            {open && (
-              <>
-                <span className="min-w-0 flex-1 truncate whitespace-nowrap text-left">
-                  {t("sidebar.pluginsAndSkills")}
-                </span>
-                {enabledPluginCount > 0 && (
-                  <span className="rounded-full bg-[var(--ai4j-surface-2)] px-1.5 py-0 font-mono text-[10.5px] text-[var(--ai4j-text-muted)]">
-                    {enabledPluginCount}
-                  </span>
-                )}
-              </>
             )}
           </button>
         </Tip>
@@ -990,107 +931,17 @@ export function LeftSidebar({
         </div>
       )}
 
-      {/* Pinned Footer — Settings + Language Toggle + Theme Toggle */}
-      <div
-        className={cn(
-          "flex shrink-0 items-center border-t border-[var(--ai4j-border-subtle)]",
-          open ? "justify-between px-2.5 py-2" : "flex-col gap-1.5 px-2 py-2.5",
-        )}
-      >
-        {open ? (
-          <>
-            <button
-              type="button"
-              onClick={() => onSelectNav("settings")}
-              title={connected ? t("sidebar.daemonConnected") : t("sidebar.daemonReconnecting")}
-              className={cn(
-                "flex h-8 min-w-0 flex-1 items-center gap-2 overflow-hidden rounded-lg px-2 text-[12.5px] transition-colors cursor-pointer",
-                navPage === "settings"
-                  ? "bg-[var(--ai4j-alpha-soft)] font-medium text-[var(--ai4j-text-primary)]"
-                  : "text-[var(--ai4j-text-secondary)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]",
-              )}
-            >
-              <Settings className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate whitespace-nowrap font-medium">{t("sidebar.settings")}</span>
-              <span
-                className={cn(
-                  "h-1.5 w-1.5 shrink-0 rounded-full",
-                  connected ? "bg-emerald-500" : "bg-amber-400",
-                )}
-              />
-            </button>
-
-            <div className="flex shrink-0 items-center gap-0.5">
-              <Tip content={t("common.switchLanguage")}>
-                <button
-                  type="button"
-                  onClick={() => toggleAppLanguage()}
-                  aria-label={t("common.switchLanguage")}
-                  className="inline-flex h-8 items-center gap-1 rounded-lg px-1.5 font-mono text-[11px] font-medium text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] active:scale-95 cursor-pointer"
-                >
-                  <Languages className="h-3.5 w-3.5" />
-                  <span>{isEn ? "EN" : "中"}</span>
-                </button>
-              </Tip>
-
-              <Tip content={t("common.toggleTheme")}>
-                <button
-                  type="button"
-                  onClick={onToggleTheme}
-                  aria-label={t("common.toggleTheme")}
-                  className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] active:scale-95 cursor-pointer"
-                >
-                  {theme === "light" ? <Moon className="h-3.5 w-3.5" /> : <Sun className="h-3.5 w-3.5" />}
-                </button>
-              </Tip>
-            </div>
-          </>
-        ) : (
-          <>
-            <Tip content={t("common.switchLanguage")} side="right">
-              <button
-                type="button"
-                onClick={() => toggleAppLanguage()}
-                aria-label={t("common.switchLanguage")}
-                className="flex h-9 w-9 items-center justify-center rounded-xl font-mono text-[11px] font-semibold text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] active:scale-95 cursor-pointer"
-              >
-                {isEn ? "EN" : "中"}
-              </button>
-            </Tip>
-            <Tip content={t("common.toggleTheme")} side="right">
-              <button
-                type="button"
-                onClick={onToggleTheme}
-                aria-label={t("common.toggleTheme")}
-                className="flex h-9 w-9 items-center justify-center rounded-xl text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] active:scale-95 cursor-pointer"
-              >
-                {theme === "light" ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
-              </button>
-            </Tip>
-            <Tip content={t("sidebar.settings")} side="right">
-              <button
-                type="button"
-                onClick={() => onSelectNav("settings")}
-                aria-label={t("sidebar.settings")}
-                className={cn(
-                  "relative flex h-9 w-9 items-center justify-center rounded-xl transition-colors active:scale-95 cursor-pointer",
-                  navPage === "settings"
-                    ? "bg-[var(--ai4j-alpha-soft)] text-[var(--ai4j-text-primary)]"
-                    : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)]",
-                )}
-              >
-                <Settings className="h-4 w-4" />
-                <span
-                  className={cn(
-                    "absolute right-1.5 bottom-1.5 h-2 w-2 rounded-full ring-2 ring-[var(--ai4j-surface-1)]",
-                    connected ? "bg-emerald-500" : "bg-amber-400",
-                  )}
-                />
-              </button>
-            </Tip>
-          </>
-        )}
-      </div>
+      <SidebarUtilityFooter
+        open={open}
+        navPage={navPage}
+        connected={connected}
+        theme={theme}
+        isEn={isEn}
+        enabledPluginCount={enabledPluginCount}
+        knowledgeDirtyCount={knowledgeDirtyCount}
+        onSelectNav={(page) => onSelectNav(page)}
+        onToggleTheme={onToggleTheme}
+      />
 
       {/* Delete Session Confirmation Modal */}
       <Dialog

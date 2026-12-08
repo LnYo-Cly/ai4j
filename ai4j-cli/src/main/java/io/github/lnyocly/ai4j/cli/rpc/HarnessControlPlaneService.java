@@ -273,6 +273,10 @@ final class HarnessControlPlaneService implements Closeable {
         return scopeKey;
     }
 
+    Path getWorkspacePath() {
+        return workspacePath;
+    }
+
     String getActiveTaskId() {
         return activeTaskId;
     }
@@ -892,7 +896,7 @@ final class HarnessControlPlaneService implements Closeable {
             }
         }
 
-        List<Map<String, Object>> enrichedTasks = enrichTasksForUi(tasks);
+        List<Map<String, Object>> enrichedTasks = enrichTasksForUi(tasks, submissions, reviews, evidence);
         List<Map<String, Object>> builtinPresets = BuiltinHarnessPresets.listSummaries();
         List<Map<String, Object>> builtinVerticals =
                 HarnessControlPlaneStoreSupport.buildBuiltinVerticalCatalog(DEFAULT_VERTICALS);
@@ -2219,8 +2223,19 @@ final class HarnessControlPlaneService implements Closeable {
                 storeDir, gateway, scopeKey, resolveBuiltinTaskDir(taskId), taskId, progressEntry);
     }
 
+    List<Map<String, Object>> enrichTasksForUi(List<TaskRecord> tasks) {
+        HarnessState state = gateway.getState();
+        List<SubmissionRecord> submissions = filterSubmissionsInScope(state, tasks);
+        List<ExecutionReviewRecord> reviews = filterExecutionReviewsInScope(state);
+        List<EvidenceRecord> evidence = gateway.listEvidenceInScope(scopeKey);
+        return enrichTasksForUi(tasks, submissions, reviews, evidence);
+    }
+
     @SuppressWarnings("unchecked")
-    private List<Map<String, Object>> enrichTasksForUi(List<TaskRecord> tasks) {
+    private List<Map<String, Object>> enrichTasksForUi(List<TaskRecord> tasks,
+                                                       List<SubmissionRecord> submissions,
+                                                       List<ExecutionReviewRecord> reviews,
+                                                       List<EvidenceRecord> evidence) {
         List<Map<String, Object>> list = new ArrayList<Map<String, Object>>(tasks.size());
         for (TaskRecord t : tasks) {
             Object plain = toPlainObject(t);
@@ -2235,6 +2250,7 @@ final class HarnessControlPlaneService implements Closeable {
                     item.put("artifactNames", artifactNames);
                 }
             }
+            MultiWorkspaceInboxAggregator.applyTaskGovernanceFields(item, t, submissions, reviews, evidence);
             list.add(item);
         }
         return list;

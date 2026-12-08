@@ -132,7 +132,9 @@ const EditWorkspaceModal = lazy(() =>
 import { useAppearance } from "@/hooks/useAppearance"
 import { useAppZoom } from "@/hooks/useAppZoom"
 import { useComposerKnowledgeDrop } from "@/hooks/useComposerKnowledgeDrop"
+import { useIcebergWorkbench } from "@/hooks/useIcebergWorkbench"
 import { useKnowledgeState } from "@/hooks/useKnowledgeState"
+import { InlineHarnessMicroCards } from "@/components/iceberg/InlineHarnessMicroCards"
 import { KnowledgeMentionPopup } from "@/components/workbench/KnowledgeMentionPopup"
 import { KnowledgeMountPill } from "@/components/workbench/KnowledgeMountPill"
 import { RagModelsSection } from "@/components/settings/RagModelsSection"
@@ -143,6 +145,8 @@ import type { DatasetView, KnowledgeCitationsEventPayload, KnowledgeFocusTarget 
 import { buildGuiModeChangePatch } from "@/lib/themeEngine"
 import { useTrayCheckUpdateListener } from "@/components/settings/AboutUpdatesPanel"
 import { UpdateAvailableModal } from "@/components/modals/UpdateAvailableModal"
+const GlobalInboxView = lazy(() => import("@/components/iceberg/GlobalInboxView").then((m) => ({ default: m.GlobalInboxView })))
+const ProjectLedgerView = lazy(() => import("@/components/iceberg/ProjectLedgerView").then((m) => ({ default: m.ProjectLedgerView })))
 const HarnessView = lazy(() => import("@/components/HarnessView").then((m) => ({ default: m.HarnessView })))
 const KnowledgeView = lazy(() => import("@/components/knowledge/KnowledgeView").then((m) => ({ default: m.KnowledgeView })))
 const KnowledgeDistillModal = lazy(() => import("@/components/knowledge/KnowledgeDistillModal").then((m) => ({ default: m.KnowledgeDistillModal })))
@@ -644,6 +648,12 @@ export default function App() {
   useEffect(() => {
     if (trajectory.length > 0) knowledge.rehydrateFromTrajectory(trajectory)
   }, [trajectory, knowledge.rehydrateFromTrajectory])
+  const iceberg = useIcebergWorkbench({
+    client, activeWorkspacePath, activeWorkspaceName: workspaceName, harnessOverview,
+    onRefreshHarnessOverview: () => refreshHarnessOverview(),
+    onSelectWorkspace: (wsPath) => handleSwitchWorkspace(wsPath),
+    onOpenHarnessDrawer: () => { setNavPage("workbench"); setRightDockTab("harness"); setRightDockOpen(true) },
+  })
   const [knowledgeFocus, setKnowledgeFocus] = useState<KnowledgeFocusTarget | null>(null)
   const clearKnowledgeFocus = useCallback(() => setKnowledgeFocus(null), [])
   const [distillModalOpen, setDistillModalOpen] = useState(false)
@@ -4501,19 +4511,14 @@ export default function App() {
         if (tab) setWorkbenchTab(tab)
         else if (page === "workbench") setWorkbenchTab("chat")
         if (page === "harness") void refreshHarnessOverview()
+        if (page === "inbox") void iceberg.refreshGlobalInbox()
         if (page === "knowledge") void knowledge.refreshDatasets()
         if (isMobileViewport) setMobileDrawerOpen(false)
       }}
       pluginMainPanels={slotRegistry.getKeyedEntries("main.panel")}
       enabledPluginCount={plugins.filter((p) => p.enabled).length}
       knowledgeDirtyCount={knowledge.totalDirtyCount}
-      harnessAlertCount={
-        harnessOverview
-          ? (harnessOverview.escalations?.filter((e) => e.status === "OPEN").length ?? 0) +
-            (harnessOverview.decisions?.filter((d) => d.status === "PROPOSED").length ?? 0) +
-            (harnessOverview.tasks?.filter((t) => t.status === "IN_REVIEW").length ?? 0)
-          : 0
-      }
+      harnessAlertCount={iceberg.globalInbox.totalCount}
       workspaceName={workspaceName}
       workspacePath={activeWorkspacePath}
       switchingWorkspacePath={switchingWorkspacePath}
@@ -4732,6 +4737,9 @@ export default function App() {
           overviewPopoverOpen={overviewPopoverOpen}
           daemonReconnect={daemonReconnect}
           connectError={connectError}
+          ambientRunningCount={iceberg.ambientRunningCount}
+          ambientPendingCount={iceberg.ambientPendingCount}
+          onOpenAmbientDrawer={() => { setRightDockTab("harness"); setRightDockOpen(true) }}
           onOpenMobileDrawer={() => setMobileDrawerOpen(true)}
           onSelectNavPage={setNavPage}
           onSelectWorkbenchTab={setWorkbenchTab}
@@ -4907,6 +4915,8 @@ export default function App() {
             onToast={showToast}
             onZoomImage={(img) => setLightboxImage(img)}
           />
+        ) : navPage === "inbox" ? (
+          <GlobalInboxView inbox={iceberg.globalInbox} loading={iceberg.globalInboxLoading} activeWorkspacePath={activeWorkspacePath} onRefresh={iceberg.refreshGlobalInbox} onSelectWorkspace={async (p) => { await handleSwitchWorkspace(p); setNavPage("workbench"); setWorkbenchTab("chat") }} onInspectTask={iceberg.handleInspectTask} onApproveItem={iceberg.handleApproveItem} onRejectItem={iceberg.handleRejectItem} onAnswerEscalation={iceberg.handleAnswerEscalation} onResolveDecision={iceberg.handleResolveDecision} onSteerItem={iceberg.handleSteerItem} onCancelItem={iceberg.handleCancelItem} />
         ) : navPage === "harness" ? (
           <HarnessView
             client={client}
@@ -4930,7 +4940,6 @@ export default function App() {
             onSwitchToHarnessChat={(taskPrompt) => {
               setNavPage("workbench")
               setWorkbenchTab("chat")
-              void handleModeChange("harness")
               if (taskPrompt) {
                 setComposerText(taskPrompt, "end")
               }
@@ -5046,6 +5055,8 @@ export default function App() {
               void handleModeChange("creator")
             }}
           />
+        ) : workbenchTab === "ledger" ? (
+          <ProjectLedgerView client={client} overview={harnessOverview} activeWorkspacePath={activeWorkspacePath} selectedTaskId={iceberg.selectedDrawerTaskId} onSelectTask={iceberg.handleInspectTask} onRefresh={refreshHarnessOverview} onApproveTask={iceberg.handleApproveTask} />
         ) : workbenchTab === "trajectory" ? (
           <TrajectoryView entries={trajectory} />
         ) : workbenchTab.startsWith("plugin:") &&
@@ -5062,26 +5073,6 @@ export default function App() {
           /* CHAT CANVAS + FLOATING COMPOSER + OPTIONAL RIGHT MULTI-AGENT DRAWER */
           <div className="flex min-h-0 flex-1 overflow-hidden">
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-            {((harnessOverview?.stats.awaitingRuling ?? 0) > 0 && closeoutSettings?.profile === "strict") && (
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200/70 bg-amber-50/55 px-6 py-1.5 text-[12px] dark:border-amber-900/50 dark:bg-amber-500/12">
-                <div className="flex flex-wrap items-center gap-2 text-amber-900 dark:text-amber-200">
-                  <ShieldCheck className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
-                  <span className="font-medium">
-                    {t("chat.strictPendingBanner", { count: harnessOverview?.stats.awaitingRuling ?? 0 })}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setNavPage("harness")
-                    void refreshHarnessOverview()
-                  }}
-                  className="rounded-md bg-amber-600 px-2.5 py-0.5 text-[11px] font-medium text-white hover:bg-amber-700 cursor-pointer"
-                >
-                  {t("chat.goSignOff")}
-                </button>
-              </div>
-            )}
             {interruptedTurn && (
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200/80 bg-amber-50/75 px-6 py-2 text-[12px] dark:border-amber-900/50 dark:bg-amber-500/12">
                 <div className="flex min-w-0 flex-1 items-center gap-2 text-amber-900 dark:text-amber-200">
@@ -5132,7 +5123,7 @@ export default function App() {
                   <GitWorktreePopover gitClient={gitWorktreeClient} workspacePath={activeWorkspacePath} fallbackBranch={activeWorkspaceBranch} fallbackDirtyCount={gitChangedFilesCount} bordered side="bottom" align="start" onSwitchWorkspace={(wsPath) => void handleSwitchWorkspace(wsPath)} onBranchChanged={() => void connectDaemon()} onToast={showToast} />
                 }
                 onOpenHarnessBrief={() => {
-                  setNavPage("harness")
+                  setWorkbenchTab("ledger")
                   void refreshHarnessOverview()
                 }}
                 onSelectMode={(m) => void handleModeChange(m)}
@@ -5253,6 +5244,7 @@ export default function App() {
                   }}
                 />
 
+                <InlineHarnessMicroCards items={iceberg.localMicroCards} workspacePath={activeWorkspacePath} showSecretEntry={iceberg.showSecretEntryCard} onCloseSecretEntry={() => iceberg.setShowSecretEntryCard(false)} onApproveItem={iceberg.handleApproveItem} onRejectItem={iceberg.handleRejectItem} onAnswerEscalation={iceberg.handleAnswerEscalation} onResolveDecision={iceberg.handleResolveDecision} onSaveSecretLocally={iceberg.handleSaveSecretLocally} onInspectTask={iceberg.handleInspectTask} />
                 <ComposerInteractionCards
                   queuedPrompts={queuedPrompts}
                   queuedTrayExpanded={queuedTrayExpanded}
@@ -5413,7 +5405,10 @@ export default function App() {
             sideQuestionFocusSignal={sideQuestionFocusSignal}
             harnessBlueprints={harnessOverview?.agentBlueprints ?? []}
             harnessSquadRuns={harnessOverview?.squadRuns ?? []}
-            ledgerBackend={harnessOverview?.ledgerBackend}
+            harnessOverview={harnessOverview}
+            selectedHarnessTaskId={iceberg.selectedDrawerTaskId}
+            onSelectHarnessTaskId={iceberg.setSelectedDrawerTaskId}
+            onRefreshHarnessOverview={refreshHarnessOverview}
           />
         </Suspense>
       )}

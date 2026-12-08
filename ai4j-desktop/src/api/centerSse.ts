@@ -58,7 +58,8 @@ export interface CenterSseRuntimeDeps {
   clearTimeoutFn: (id: ReturnType<typeof setTimeout>) => void
   getAccessToken: () => string
   getTenantId: () => string
-  buildStreamUrl: (opts: { afterSeq?: number; limit?: number; includeQueryToken?: boolean }) => string
+  buildStreamUrl: (opts: { afterSeq?: number; limit?: number; ticket?: string }) => string
+  requestSseTicket?: () => Promise<string | null>
 }
 
 /**
@@ -152,13 +153,26 @@ export function openCenterSseSubscription(
     }, delay)
   }
 
-  const connectViaEventSource = () => {
+  const connectViaEventSource = async (): Promise<boolean> => {
     const factory = deps.eventSourceFactory
     if (!factory) return false
+    let ticket: string | undefined
+    if (deps.getAccessToken() && deps.requestSseTicket) {
+      try {
+        const issued = await deps.requestSseTicket()
+        if (closed) return true
+        if (!issued || !issued.trim()) return false
+        ticket = issued.trim()
+      } catch {
+        // Legacy server without /events/ticket or ticket failure: fall back to header-auth fetch SSE (never ?token=)
+        return false
+      }
+    }
+    if (closed) return true
     const url = deps.buildStreamUrl({
       afterSeq: lastSeq > 0 ? lastSeq : options.afterSeq,
       limit: options.limit,
-      includeQueryToken: true,
+      ticket,
     })
     const es = factory(url)
     activeEventSource = es
@@ -225,7 +239,6 @@ export function openCenterSseSubscription(
     const url = deps.buildStreamUrl({
       afterSeq: lastSeq > 0 ? lastSeq : options.afterSeq,
       limit: options.limit,
-      includeQueryToken: false,
     })
     const headers: Record<string, string> = { Accept: "text/event-stream" }
     const token = deps.getAccessToken()
@@ -277,9 +290,10 @@ export function openCenterSseSubscription(
   const connect = async () => {
     if (closed) return
     options.onStatusChange?.(attempt === 0 ? "connecting" : "reconnecting")
-    if (options.preferEventSource && connectViaEventSource()) {
+    if (options.preferEventSource && (await connectViaEventSource())) {
       return
     }
+    if (closed) return
     await connectViaFetch()
   }
 

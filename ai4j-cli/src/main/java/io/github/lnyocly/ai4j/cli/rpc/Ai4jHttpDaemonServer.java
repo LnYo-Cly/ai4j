@@ -576,10 +576,8 @@ public class Ai4jHttpDaemonServer implements Closeable {
                         workspaceProvisioner.createDirectory(parentPath, folderName), requestOrigin);
                 return;
             }
-            if ("GET".equalsIgnoreCase(req.method) && "/workspaces".equals(req.path)) {
-                writeJsonResponse(rawOut, 200, "OK", buildWorkspacesPayload(), requestOrigin);
-                return;
-            }
+            if ("GET".equalsIgnoreCase(req.method) && "/workspaces".equals(req.path)) { writeJsonResponse(rawOut, 200, "OK", buildWorkspacesPayload(), requestOrigin); return; }
+            if ("GET".equalsIgnoreCase(req.method) && "/harness/inbox".equals(req.path)) { writeJsonResponse(rawOut, 200, "OK", MultiWorkspaceInboxAggregator.buildGlobalInbox(workspaces, workspaceProvisioner), requestOrigin); return; }
             if ("GET".equalsIgnoreCase(req.method) && "/workspaces/ssh/presets".equals(req.path)) {
                 writeJsonResponse(rawOut, 200, "OK", workspaceProvisioner.discoverSshPresets(), requestOrigin);
                 return;
@@ -1234,7 +1232,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
 
     static String mapHarnessPostPathToRpc(String path) {
         if ("/harness/settings".equals(path)) return "harness.settings.update";
-        if ("/harness/backend".equals(path)) return "harness.backend.set";
+        if ("/harness/trace".equals(path)) return "harness.trace";
         if ("/harness/goal".equals(path)) return "harness.goal.manage";
         if ("/harness/runtime/create".equals(path)) return "harness.runtime.create";
         if ("/harness/runtime/remove".equals(path)) return "harness.runtime.remove";

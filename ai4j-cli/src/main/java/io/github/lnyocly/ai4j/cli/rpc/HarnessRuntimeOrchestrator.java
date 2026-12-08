@@ -2108,13 +2108,6 @@ final class HarnessRuntimeOrchestrator {
         return acpClientDetector.listDetectedInstallations(forceRefresh);
     }
 
-    void enrichOverviewRuntimesAndInstallations(Map<String, Object> overview, List<Map<String, Object>> localInstalls) {
-        acpClientDetector.enrichOverview(overview, localInstalls);
-        if (overview != null) {
-            overview.put("a2aServer", inboundA2aServer.status());
-        }
-    }
-
     Map<String, Object> createRuntimeInstance(ObjectNode params) {
         String name = requiredStr(params, "name");
         String runtimeType = firstNonBlank(optStr(params, "runtimeType"), optStr(params, "type"), RUNTIME_SDK).toLowerCase(Locale.ROOT);

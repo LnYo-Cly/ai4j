@@ -1296,11 +1296,7 @@ export interface WorktreeMergeResult {
 export interface HarnessOverview {
   harnessId?: string
   scopeKey?: string
-  ledgerBackend?: "ha-cli" | "builtin" | string
-  backendPreference?: "auto" | "ha-cli" | "builtin" | string
-  haLedgerDetected?: boolean
-  haAvailable?: boolean
-  haVersion?: string
+  ledgerBackend?: "builtin" | string
   activeTaskId?: string | null
   activeExecutionId?: string | null
   verticals: string[]

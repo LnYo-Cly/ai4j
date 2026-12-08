@@ -5,6 +5,7 @@ import { pluginsStatsZh } from "./viewsPluginsStats"
 import { scheduleSystemZh } from "./viewsSchedules"
 import { settingsModelsZh } from "./viewsSettingsModels"
 import { workspaceFoldersZh } from "./viewsWorkspace"
+import { icebergZh } from "./viewsIceberg"
 
 export const zhCN = {
   common: {
@@ -840,7 +841,7 @@ export const zhCN = {
   },
   ...centerZh, ...settingsModelsZh,
   ...pluginsStatsZh,
-  ...dockTrajectoryZh, ...workspaceFoldersZh, ...decisionsZh,
+  ...dockTrajectoryZh, ...workspaceFoldersZh, ...decisionsZh, ...icebergZh,
 } as const
 
 export type TranslationSchema = typeof zhCN
