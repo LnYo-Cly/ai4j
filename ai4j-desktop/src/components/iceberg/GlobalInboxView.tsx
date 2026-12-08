@@ -206,7 +206,7 @@ export function GlobalInboxView(props: GlobalInboxViewProps) {
                         </Button>
                       )}
                       {item.taskId && (
-                        <Button size="sm" variant="outline" onClick={() => onInspectTask({ taskId: item.taskId!, workspacePath: item.workspacePath ?? null })}>
+                        <Button size="sm" variant="outline" onClick={() => onInspectTask({ taskId: item.taskId!, workspacePath: item.workspacePath ?? null, source: item.source })}>
                           <Eye className="h-3.5 w-3.5" />{t("iceberg.openInspect")}
                         </Button>
                       )}
@@ -304,24 +304,34 @@ export function GlobalInboxView(props: GlobalInboxViewProps) {
 
                   {item.category === "decision" && (
                     <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[var(--ai4j-border-subtle)] pt-3">
-                      <Input
-                        value={draft.text ?? ""}
-                        onChange={(e) => patchDraft(item.id, { text: e.target.value })}
-                        placeholder={item.chosenOption || item.rationale || t("iceberg.escalationPlaceholder")}
-                        className="h-8 min-w-[200px] flex-1 text-[12px]"
-                      />
-                      <Button size="sm" variant="primary" disabled={isBusy} onClick={() => void runAction(item.id, async () => {
-                        await onResolveDecision(item, "ACCEPTED", (draft.text || "").trim() || undefined)
-                        patchDraft(item.id, { text: "" })
-                      })}>
-                        {t("iceberg.acceptDecision")}
-                      </Button>
-                      <Button size="sm" variant="destructive" disabled={isBusy} onClick={() => void runAction(item.id, async () => {
-                        await onResolveDecision(item, "REJECTED", (draft.text || "").trim() || undefined)
-                        patchDraft(item.id, { text: "" })
-                      })}>
-                        {t("iceberg.rejectDecision")}
-                      </Button>
+                      {item.source === "center" ? (
+                        onOpenControlPlane && (
+                          <Button size="sm" variant="outline" onClick={onOpenControlPlane}>
+                            <Globe className="h-3.5 w-3.5" />{t("iceberg.openControlPlane")}
+                          </Button>
+                        )
+                      ) : (
+                        <>
+                          <Input
+                            value={draft.text ?? ""}
+                            onChange={(e) => patchDraft(item.id, { text: e.target.value })}
+                            placeholder={item.chosenOption || item.rationale || t("iceberg.escalationPlaceholder")}
+                            className="h-8 min-w-[200px] flex-1 text-[12px]"
+                          />
+                          <Button size="sm" variant="primary" disabled={isBusy} onClick={() => void runAction(item.id, async () => {
+                            await onResolveDecision(item, "ACCEPTED", (draft.text || "").trim() || undefined)
+                            patchDraft(item.id, { text: "" })
+                          })}>
+                            {t("iceberg.acceptDecision")}
+                          </Button>
+                          <Button size="sm" variant="destructive" disabled={isBusy} onClick={() => void runAction(item.id, async () => {
+                            await onResolveDecision(item, "REJECTED", (draft.text || "").trim() || undefined)
+                            patchDraft(item.id, { text: "" })
+                          })}>
+                            {t("iceberg.rejectDecision")}
+                          </Button>
+                        </>
+                      )}
                     </div>
                   )}
 
@@ -344,10 +354,18 @@ export function GlobalInboxView(props: GlobalInboxViewProps) {
                             </Button>
                           </>
                         )}
-                        {onCancelItem && (item.executionId || item.taskId) && (
-                          <Button size="sm" variant="destructive" disabled={isBusy} onClick={() => setCancelTarget(item)}>
-                            <Square className="h-3 w-3" />{t("iceberg.cancelWorker")}
-                          </Button>
+                        {item.source === "center" ? (
+                          onOpenControlPlane && (
+                            <Button size="sm" variant="outline" onClick={onOpenControlPlane}>
+                              <Globe className="h-3.5 w-3.5" />{t("iceberg.openControlPlane")}
+                            </Button>
+                          )
+                        ) : (
+                          onCancelItem && (item.executionId || item.taskId) && (
+                            <Button size="sm" variant="destructive" disabled={isBusy} onClick={() => setCancelTarget(item)}>
+                              <Square className="h-3 w-3" />{t("iceberg.cancelWorker")}
+                            </Button>
+                          )
                         )}
                       </div>
                     </div>

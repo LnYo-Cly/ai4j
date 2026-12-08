@@ -1,5 +1,6 @@
 import {
   BarChart3,
+  BookOpen,
   Brain,
   Check,
   Code2,
@@ -10,6 +11,8 @@ import {
   FolderX,
   GitBranch,
   Globe,
+  Inbox,
+  KeyRound,
   Keyboard,
   Languages,
   MessageSquare,
@@ -64,6 +67,7 @@ export interface CommandPaletteModalProps {
   onUndo: () => void
   onExportMarkdown: () => void
   onOpenDistillKnowledge?: () => void
+  onOpenSecretVault?: () => void
   onToggleTheme: () => void
   onToggleSidebar: () => void
   onToggleRightDock: () => void
@@ -131,6 +135,7 @@ export function CommandPaletteModal({
   onUndo,
   onExportMarkdown,
   onOpenDistillKnowledge,
+  onOpenSecretVault,
   onToggleTheme,
   onToggleSidebar,
   onToggleRightDock,
@@ -179,13 +184,16 @@ export function CommandPaletteModal({
       { id: "quick:undo", group: "quick", title: t("header.undoRecent"), subtitle: t("paletteWave3.undoSub"), keywords: "undo revert checkpoint", shortcut: "/undo", icon: <Undo2 className="h-4 w-4 text-[var(--ai4j-text-muted)]" />, run: onUndo },
       { id: "quick:export", group: "quick", title: t("paletteWave3.exportTitle"), subtitle: t("paletteWave3.exportSub"), keywords: "export markdown download", shortcut: "/export", icon: <Download className="h-4 w-4 text-emerald-500" />, run: onExportMarkdown },
       ...(onOpenDistillKnowledge ? [{ id: "quick:distill-kb", group: "quick" as const, title: t("knowledgeV2.palette.distillTitle"), subtitle: t("knowledgeV2.palette.distillSubtitle"), keywords: "distill knowledge card kb", icon: <Sparkles className="h-4 w-4 text-[var(--ai4j-accent)]" />, run: onOpenDistillKnowledge }] : []),
+      ...(onOpenSecretVault ? [{ id: "quick:secret-vault", group: "quick" as const, title: t("iceberg.openSecretVault"), subtitle: t("iceberg.slashSecretDesc"), keywords: "secret vault token api key password credential local", shortcut: "/secret", icon: <KeyRound className="h-4 w-4 text-emerald-500" />, run: onOpenSecretVault }] : []),
       { id: "quick:theme", group: "quick", title: t("paletteWave3.themeTitle"), subtitle: theme === "light" ? t("paletteWave3.themeToDark") : t("paletteWave3.themeToLight"), keywords: "theme dark light appearance", icon: theme === "light" ? <Moon className="h-4 w-4 text-[var(--ai4j-text-muted)]" /> : <Sun className="h-4 w-4 text-amber-400" />, run: onToggleTheme },
       { id: "quick:sidebar", group: "quick", title: t("paletteWave3.sidebarTitle"), subtitle: sidebarOpen ? t("paletteWave3.sidebarCollapse") : t("paletteWave3.sidebarExpand"), keywords: "sidebar left panel", icon: <PanelLeft className="h-4 w-4 text-[var(--ai4j-text-muted)]" />, run: onToggleSidebar },
       { id: "quick:dock", group: "quick", title: t("paletteWave3.dockTitle"), subtitle: t("paletteWave3.dockSub"), keywords: "right dock files changes preview jobs", shortcut: `${mod}B`, icon: <PanelRight className="h-4 w-4 text-[var(--ai4j-text-muted)]" />, run: onToggleRightDock },
       { id: "quick:preview", group: "quick", title: t("paletteWave3.previewTitle"), subtitle: t("paletteWave3.previewSub"), keywords: "preview live web html iframe localhost report", shortcut: "/preview", icon: <Globe className="h-4 w-4 text-[var(--ai4j-accent)]" />, run: onOpenPreview },
       { id: "quick:shortcuts", group: "quick", title: t("paletteWave3.shortcutsTitle"), subtitle: t("paletteWave3.shortcutsSub"), keywords: "shortcuts keys help", shortcut: `${mod}/`, icon: <Keyboard className="h-4 w-4 text-[var(--ai4j-text-muted)]" />, run: onOpenShortcuts },
       // Navigation
+      { id: "nav:inbox", group: "nav", title: t("iceberg.inboxNav"), subtitle: t("iceberg.inboxSubtitle"), keywords: "inbox approvals escalations decisions rulings", icon: <Inbox className="h-4 w-4 text-[var(--ai4j-accent)]" />, run: () => onNavigate("inbox") },
       { id: "nav:chat", group: "nav", title: t("paletteWave3.navChat"), keywords: "chat workbench conversation", icon: <MessageSquare className="h-4 w-4 text-[var(--ai4j-text-muted)]" />, run: () => onNavigate("workbench", "chat") },
+      { id: "nav:ledger", group: "nav", title: t("iceberg.tabLedger"), subtitle: t("iceberg.tabProgress"), keywords: "ledger progress consensus tasks decisions trace", icon: <BookOpen className="h-4 w-4 text-[var(--ai4j-accent)]" />, run: () => onNavigate("workbench", "ledger") },
       { id: "nav:trajectory", group: "nav", title: t("header.trajectoryTitle"), subtitle: t("paletteWave3.navTrajectorySub"), keywords: "trajectory trace timeline", icon: <GitBranch className="h-4 w-4 text-[var(--ai4j-text-muted)]" />, run: () => onNavigate("workbench", "trajectory") },
       { id: "nav:stats", group: "nav", title: t("settingsNav.usageAndCost"), subtitle: t("paletteWave3.navStatsSub"), keywords: "stats usage cost tokens cache", icon: <BarChart3 className="h-4 w-4 text-[var(--ai4j-text-muted)]" />, run: () => onNavigate("workbench", "stats") },
       { id: "nav:harness", group: "nav", title: t("paletteWave3.navHarness"), keywords: "harness control plane governance", icon: <ShieldCheck className="h-4 w-4 text-emerald-500" />, run: () => onNavigate("harness") },
@@ -196,8 +204,7 @@ export function CommandPaletteModal({
       { id: "nav:settings", group: "nav", title: t("sidebar.settings"), keywords: "settings preferences config", icon: <Settings className="h-4 w-4 text-[var(--ai4j-text-muted)]" />, run: () => onNavigate("settings") },
       // Mode presets
       ...([
-        { id: "standard" as const, icon: <ShieldCheck className="h-4 w-4 text-[var(--ai4j-accent)]" />, match: mode === "standard" || mode === "build" },
-        { id: "harness" as const, icon: <ShieldCheck className="h-4 w-4 text-emerald-500" />, match: mode === "harness" },
+        { id: "standard" as const, icon: <ShieldCheck className="h-4 w-4 text-[var(--ai4j-accent)]" />, match: mode === "standard" || mode === "build" || mode === "harness" },
         { id: "ptc" as const, icon: <Code2 className="h-4 w-4 text-indigo-500" />, match: mode === "ptc" },
         { id: "minimal" as const, icon: <Zap className="h-4 w-4 text-amber-500" />, match: mode === "minimal" },
         { id: "creator" as const, icon: <Sparkles className="h-4 w-4 text-violet-500" />, match: mode === "creator" },
@@ -298,6 +305,7 @@ export function CommandPaletteModal({
     onNewSession,
     onOpenDistillKnowledge,
     onOpenPreview,
+    onOpenSecretVault,
     onOpenShortcuts,
     onResumeSession,
     onSelectModel,

@@ -15,8 +15,10 @@ import { InlineHarnessMicroCards } from "../src/components/iceberg/InlineHarness
 import { ProjectLedgerView } from "../src/components/iceberg/ProjectLedgerView"
 import { TaskInspectDrawerPane } from "../src/components/iceberg/TaskInspectDrawerPane"
 import { LeftSidebar } from "../src/components/LeftSidebar"
+import { ComposerPlusMenu, normalizeModeKey } from "../src/components/ai/ComposerParts"
 import { TooltipProvider } from "../src/components/ui/tooltip"
 import { WorkbenchHeader } from "../src/components/workbench/WorkbenchHeader"
+import { getBuiltinSlashCmds } from "../src/components/workbench/studioMeta"
 import i18n from "../src/i18n"
 import { icebergEn, icebergZh } from "../src/i18n/locales/viewsIceberg"
 import {
@@ -211,6 +213,151 @@ describe("P1-C Iceberg GUI Invariants & Contracts", () => {
     expect(merged.workspacesScanned).toBe(2)
     expect(merged.totalCount).toBe(3)
     expect(merged.counts).toEqual({ escalation: 1, decision: 1, approval: 1, exception: 0 })
+  })
+
+  test("F-02: extractCenterInboxItems deduplicates PENDING_CONSENT vs IN_REVIEW and maps UNKNOWN_EXECUTION to exception", () => {
+    const items = extractCenterInboxItems({
+      centerProfileId: "hub-prod",
+      centerName: "Prod Hub",
+      projectKey: "ai4j-sdk",
+      agenda: {
+        actorId: "owner",
+        awaitingRuling: [
+          {
+            itemId: "consent_pending:sub_dup_1",
+            kind: "PENDING_CONSENT",
+            scopeKey: "ai4j-sdk",
+            taskId: "task_dup_1",
+            submissionId: "sub_dup_1",
+            title: "Consent Pending Approval",
+          },
+          {
+            itemId: "unk_1",
+            kind: "UNKNOWN_EXECUTION",
+            scopeKey: "ai4j-sdk",
+            taskId: "task_unk_1",
+            summary: "Worker heartbeat lost",
+          },
+          {
+            itemId: "wait_1",
+            kind: "USER_INPUT_WAIT",
+            scopeKey: "ai4j-sdk",
+            taskId: "task_wait_1",
+            question: "Confirm rollout region?",
+          },
+          {
+            itemId: "dec_center_1",
+            kind: "DECISION",
+            scopeKey: "ai4j-sdk",
+            decisionId: "dec_center_1",
+            title: "Use Redis Streams",
+          },
+        ],
+        answeredPendingFollowUp: [],
+      },
+      tasks: [
+        // Duplicates consent_pending:sub_dup_1 above — must NOT emit a second approval card
+        { taskId: "task_dup_1", scopeKey: "ai4j-sdk", title: "Consent Pending Approval", status: "IN_REVIEW", submissionId: "sub_dup_1" },
+        // Duplicates unk_1 exception on same taskId — must NOT emit a second exception card
+        { taskId: "task_unk_1", scopeKey: "ai4j-sdk", title: "Unknown Execution Task", status: "BLOCKED", blockedReason: "Lost lease" },
+      ],
+    })
+
+    const approvals = items.filter((i) => i.category === "approval")
+    const exceptions = items.filter((i) => i.category === "exception")
+    const escalations = items.filter((i) => i.category === "escalation")
+    const decisions = items.filter((i) => i.category === "decision")
+    expect(approvals.length).toBe(1)
+    expect(approvals[0].submissionId).toBe("sub_dup_1")
+    expect(exceptions.length).toBe(1)
+    expect(exceptions[0].taskId).toBe("task_unk_1")
+    expect(escalations.length).toBe(1)
+    expect(escalations[0].question).toBe("Confirm rollout region?")
+    expect(decisions.length).toBe(1)
+    expect(decisions[0].decisionId).toBe("dec_center_1")
+  })
+
+  test("F-01 / F-04 / N-01: secret entrypoints wired, harness mode removed from palette/slash, no DEMO_TRAJECTORY fallback", () => {
+    const slashCmds = getBuiltinSlashCmds((k) => k)
+    expect(slashCmds.some((c) => c.cmd === "/secret")).toBe(true)
+    expect(slashCmds.some((c) => c.cmd.includes("harness"))).toBe(false)
+    expect(normalizeModeKey("harness")).toBe("standard")
+
+    const plusHtml = renderToStaticMarkup(
+      <I18nextProvider i18n={i18n}>
+        <TooltipProvider>
+          <ComposerPlusMenu
+            planMode={false}
+            onAttachClick={() => {}}
+            onTogglePlanMode={() => {}}
+            onOpenRightDock={() => {}}
+            onOpenSecretVault={() => {}}
+          />
+        </TooltipProvider>
+      </I18nextProvider>,
+    )
+    expect(plusHtml).toContain('data-testid="composer-plus-trigger"')
+
+    const paletteSrc = readFileSync(resolve(import.meta.dir, "../src/components/CommandPaletteModal.tsx"), "utf8")
+    expect(paletteSrc).toContain('id: "quick:secret-vault"')
+    expect(paletteSrc).toContain('id: "nav:inbox"')
+    expect(paletteSrc).toContain('id: "nav:ledger"')
+    expect(paletteSrc).not.toContain('id: "harness" as const')
+
+    const appSrc = readFileSync(resolve(import.meta.dir, "../src/App.tsx"), "utf8")
+    expect(appSrc).toContain('lower === "/secret"')
+    expect(appSrc).toContain("onOpenSecretVault")
+    expect(appSrc).not.toContain("DEMO_TRAJECTORY")
+    expect(appSrc).not.toMatch(/\[\s*"standard"\s*,\s*"build"\s*,\s*"minimal"\s*,\s*"ptc"\s*,\s*"creator"\s*,\s*"harness"\s*\]/)
+
+    const ledgerSrc = readFileSync(resolve(import.meta.dir, "../src/components/iceberg/ProjectLedgerView.tsx"), "utf8")
+    expect(ledgerSrc).toContain("d.whyNot")
+    expect(ledgerSrc).toContain("iceberg.whyNotLabel")
+  })
+
+  test("F-02: GlobalInboxView hides local daemon Resolve/Stop buttons on Center decision and exception items", async () => {
+    const prevLang = i18n.language
+    await i18n.changeLanguage("en")
+    try {
+      const centerItems = extractCenterInboxItems({
+        centerProfileId: "hub-prod",
+        centerName: "Prod Hub",
+        projectKey: "ai4j-sdk",
+        agenda: {
+          actorId: "owner",
+          awaitingRuling: [
+            { itemId: "cdec_1", kind: "DECISION", scopeKey: "ai4j-sdk", decisionId: "cdec_1", title: "Center Decision Item" },
+            { itemId: "cexc_1", kind: "UNKNOWN_EXECUTION", scopeKey: "ai4j-sdk", taskId: "ct_exc_1", title: "Center Exception Item" },
+          ],
+          answeredPendingFollowUp: [],
+        },
+        tasks: [],
+      })
+      const html = renderToStaticMarkup(
+        <I18nextProvider i18n={i18n}>
+          <GlobalInboxView
+            inbox={mergeGlobalInboxSources(null, centerItems)}
+            activeWorkspacePath="/ws/ai4j-sdk"
+            onRefresh={() => {}}
+            onSelectWorkspace={() => {}}
+            onInspectTask={() => {}}
+            onApproveItem={async () => {}}
+            onRejectItem={async () => {}}
+            onAnswerEscalation={async () => {}}
+            onResolveDecision={async () => {}}
+            onCancelItem={async () => {}}
+            onOpenControlPlane={() => {}}
+          />
+        </I18nextProvider>,
+      )
+      expect(html).toContain("Center Decision Item")
+      expect(html).toContain("Center Exception Item")
+      expect(html).toContain("Control Plane")
+      expect(html).not.toContain("Reject (Red Line)")
+      expect(html).not.toContain("Stop Worker")
+    } finally {
+      await i18n.changeLanguage(prevLang)
+    }
   })
 
   test("Iceberg views SSR cleanly: LeftSidebar, WorkbenchHeader, GlobalInboxView, ProjectLedgerView, InlineHarnessMicroCards, TaskInspectDrawerPane", async () => {

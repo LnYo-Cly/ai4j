@@ -70,7 +70,7 @@ import {
   getBuiltinSlashCmds,
   modeDisplay,
 } from "@/components/workbench/studioMeta"
-import { DEMO_TRAJECTORY, EMPTY_STATS } from "@/lib/demoData"
+import { EMPTY_STATS } from "@/lib/demoData"
 import { filterDeliverablesForSession } from "@/lib/deliverableScope"
 import {
   buildSyntheticDeliverable,
@@ -653,6 +653,7 @@ export default function App() {
     onRefreshHarnessOverview: () => refreshHarnessOverview(),
     onSelectWorkspace: (wsPath) => handleSwitchWorkspace(wsPath),
     onOpenHarnessDrawer: () => { setNavPage("workbench"); setRightDockTab("harness"); setRightDockOpen(true) },
+    onOpenControlPlane: () => { setNavPage("harness"); void refreshHarnessOverview() },
   })
   const [knowledgeFocus, setKnowledgeFocus] = useState<KnowledgeFocusTarget | null>(null)
   const clearKnowledgeFocus = useCallback(() => setKnowledgeFocus(null), [])
@@ -1898,24 +1899,6 @@ export default function App() {
         bootReconnectTimerRef.current = null
         void connectDaemon()
       }, delayMs)
-      setTrajectory((prev) => (prev.length === 0 ? DEMO_TRAJECTORY : prev))
-      setStats((prev) =>
-        prev.turns === 0
-          ? {
-              turns: 1,
-              steps: 4,
-              totalTokens: 12480,
-              tokensPerSec: 118.4,
-              cacheHitPercent: 93,
-              contextTokens: 18400,
-              contextLimit: 128000,
-              toolCalls: 1,
-              errorCount: 0,
-              byKind: { user: 1, context: 2, assistant: 1, tool: 1 },
-              toolBreakdown: { skill: 1 },
-            }
-          : prev,
-      )
     }
   }, [applyPlugins, applySnapshot, client, flushAllStreamingToTurns, handleSseEvent, showToast])
 
@@ -2632,10 +2615,16 @@ export default function App() {
     }
     if (lower.startsWith("/mode ")) {
       const target = lower.slice(6).trim() as AgentMode
-      if (["standard", "build", "minimal", "ptc", "creator", "harness"].includes(target)) {
+      if (["standard", "build", "minimal", "ptc", "creator"].includes(target)) {
         await handleModeChange(target === "build" ? "standard" : target)
         return true
       }
+    }
+    if (lower === "/secret" || lower === "/vault") {
+      setNavPage("workbench")
+      setWorkbenchTab("chat")
+      iceberg.setShowSecretEntryCard(true)
+      return true
     }
     if (lower === "/jobs") {
       setRightDockTab("jobs")
@@ -3586,9 +3575,6 @@ export default function App() {
       // Ignore stale responses if user rapidly clicked another mode
       if (modeSwitchSeqRef.current !== reqSeq) return
       applySnapshot(snap, { syncBusy: false })
-      if (targetKey === "harness") {
-        void refreshHarnessOverview()
-      }
       showToast(t("modes.switchedTo", { label: t(`modes.${targetKey}.label`) }))
     } catch (err) {
       if (modeSwitchSeqRef.current !== reqSeq) return
@@ -4363,6 +4349,7 @@ export default function App() {
             planMode={planMode}
             onAttachClick={() => fileInputRef.current?.click()}
             onTogglePlanMode={() => void handleTogglePlanMode(!planMode)}
+            onOpenSecretVault={() => iceberg.setShowSecretEntryCard(true)}
             onOpenRightDock={() => {
               setRightDockTab("files")
               setRightDockOpen(true)
@@ -5118,7 +5105,12 @@ export default function App() {
                 redoing={redoing}
                 busy={busy}
                 isMac={isMac}
-                composerCard={composerCardElement}
+                composerCard={
+                  <>
+                    <InlineHarnessMicroCards items={iceberg.localMicroCards} workspacePath={activeWorkspacePath} showSecretEntry={iceberg.showSecretEntryCard} onCloseSecretEntry={() => iceberg.setShowSecretEntryCard(false)} onApproveItem={iceberg.handleApproveItem} onRejectItem={iceberg.handleRejectItem} onAnswerEscalation={iceberg.handleAnswerEscalation} onResolveDecision={iceberg.handleResolveDecision} onSaveSecretLocally={iceberg.handleSaveSecretLocally} onInspectTask={iceberg.handleInspectTask} />
+                    {composerCardElement}
+                  </>
+                }
                 branchSlot={
                   <GitWorktreePopover gitClient={gitWorktreeClient} workspacePath={activeWorkspacePath} fallbackBranch={activeWorkspaceBranch} fallbackDirtyCount={gitChangedFilesCount} bordered side="bottom" align="start" onSwitchWorkspace={(wsPath) => void handleSwitchWorkspace(wsPath)} onBranchChanged={() => void connectDaemon()} onToast={showToast} />
                 }
@@ -5440,6 +5432,7 @@ export default function App() {
         onUndo={() => void handleUndo()}
         onExportMarkdown={() => void exportConversationMarkdown()}
         onOpenDistillKnowledge={turns.length > 0 ? () => setDistillModalOpen(true) : undefined}
+        onOpenSecretVault={() => { setNavPage("workbench"); setWorkbenchTab("chat"); iceberg.setShowSecretEntryCard(true) }}
         onToggleTheme={handleToggleTheme}
         onToggleSidebar={() => {
           if (isMobileViewport) setMobileDrawerOpen((v) => !v)

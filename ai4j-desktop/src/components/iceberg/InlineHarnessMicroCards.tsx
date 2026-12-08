@@ -93,7 +93,7 @@ export function InlineHarnessMicroCards({
   return (
     <div
       data-testid="iceberg-inline-microcards"
-      className="mb-2.5 overflow-hidden rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] shadow-2xs"
+      className="mb-2.5 w-full overflow-hidden rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] shadow-2xs"
     >
       <div className="flex items-center justify-between gap-2 px-3.5 py-2">
         <button
@@ -170,20 +170,21 @@ export function InlineHarnessMicroCards({
                 ))}
               </div>
               <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
-                <Input value={secretName} onChange={(e) => { setSecretName(e.target.value); setSecretSavedNotice(false) }} placeholder={t("iceberg.secretNamePlaceholder")} autoComplete="off" className="h-8 text-[12px]" />
-                <Input type="password" value={secretValue} onChange={(e) => { setSecretValue(e.target.value); setSecretSavedNotice(false) }} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleSaveSecret() } }} placeholder={t("iceberg.secretValuePlaceholder")} autoComplete="new-password" className="h-8 text-[12px]" />
+                <Input data-testid="secret-vault-name" value={secretName} onChange={(e) => { setSecretName(e.target.value); setSecretSavedNotice(false) }} placeholder={t("iceberg.secretNamePlaceholder")} autoComplete="off" className="h-8 text-[12px]" />
+                <Input data-testid="secret-vault-value" type="password" value={secretValue} onChange={(e) => { setSecretValue(e.target.value); setSecretSavedNotice(false) }} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); handleSaveSecret() } }} placeholder={t("iceberg.secretValuePlaceholder")} autoComplete="new-password" className="h-8 text-[12px]" />
                 <Input value={secretBaseUrl} onChange={(e) => setSecretBaseUrl(e.target.value)} placeholder="Base URL (optional)" autoComplete="off" className="h-8 text-[12px]" />
                 <Input value={secretModel} onChange={(e) => setSecretModel(e.target.value)} placeholder="Model (optional)" autoComplete="off" className="h-8 text-[12px]" />
               </div>
               <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
                 {secretSavedNotice ? (
-                  <span className="inline-flex items-center gap-1 text-[11.5px] text-emerald-600 dark:text-emerald-400">
+                  <span data-testid="secret-vault-saved" className="inline-flex items-center gap-1 text-[11.5px] text-emerald-600 dark:text-emerald-400">
                     <CheckCircle2 className="h-3.5 w-3.5" />{t("iceberg.secretSavedNotice")}
                   </span>
                 ) : (
                   <span />
                 )}
                 <Button
+                  data-testid="secret-vault-save"
                   size="sm"
                   variant="primary"
                   disabled={busyId === "secret-vault" || !secretName.trim() || !secretValue.trim()}

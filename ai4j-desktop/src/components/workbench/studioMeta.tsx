@@ -162,6 +162,7 @@ export function getBuiltinSlashCmds(
     { cmd: "/jobs", desc: translate("slashCmds.jobs"), source: "builtin", category: "tools" },
     { cmd: "/files", desc: translate("slashCmds.files"), source: "builtin", category: "tools" },
     { cmd: "/preview", desc: translate("slashCmds.preview"), source: "builtin", category: "tools" },
+    { cmd: "/secret", desc: translate("iceberg.slashSecretDesc"), source: "builtin", category: "tools" },
     { cmd: "/settings", desc: translate("slashCmds.settings"), source: "builtin", category: "tools" },
     { cmd: "/memory", desc: translate("slashCmds.memory"), source: "builtin", category: "tools" },
     { cmd: "/trajectory", desc: translate("slashCmds.trajectory"), source: "builtin", category: "tools" },

@@ -12,7 +12,7 @@ import {
 import type { HarnessOverview } from "@/types"
 import type {
   IcebergEnrichedTask, IcebergGlobalInboxResponse, IcebergInboxItem,
-  IcebergSecretDraft, IcebergTaskInspectTarget, IcebergWorkbenchTab,
+  IcebergSecretDraft, IcebergTaskInspectTarget,
 } from "@/types/iceberg"
 
 export interface UseIcebergWorkbenchOptions {
@@ -23,6 +23,7 @@ export interface UseIcebergWorkbenchOptions {
   onRefreshHarnessOverview: () => void | Promise<void>
   onSelectWorkspace: (workspacePath: string) => void | Promise<void>
   onOpenHarnessDrawer?: (taskId?: string | null) => void
+  onOpenControlPlane?: () => void
 }
 
 const EMPTY_INBOX: IcebergGlobalInboxResponse = {
@@ -58,11 +59,10 @@ async function withScopedLocalClient<T>(
 
 export function useIcebergWorkbench({
   client, activeWorkspacePath, activeWorkspaceName, harnessOverview,
-  onRefreshHarnessOverview, onSelectWorkspace, onOpenHarnessDrawer,
+  onRefreshHarnessOverview, onSelectWorkspace, onOpenHarnessDrawer, onOpenControlPlane,
 }: UseIcebergWorkbenchOptions) {
   const [globalInbox, setGlobalInbox] = useState<IcebergGlobalInboxResponse>(EMPTY_INBOX)
   const [globalInboxLoading, setGlobalInboxLoading] = useState(false)
-  const [workbenchTab, setWorkbenchTab] = useState<IcebergWorkbenchTab>("chat")
   const [selectedDrawerTaskId, setSelectedDrawerTaskId] = useState<string | null>(null)
   const [showSecretEntryCard, setShowSecretEntryCard] = useState(false)
 
@@ -192,6 +192,9 @@ export function useIcebergWorkbench({
   }, [client, refreshAll])
 
   const handleResolveDecision = useCallback(async (item: IcebergInboxItem, status: "ACCEPTED" | "REJECTED", rationale?: string) => {
+    if (item.source === "center") {
+      throw new Error("Remote Center decisions must be resolved in the Center Control Plane")
+    }
     if (!item.decisionId) throw new Error("decisionId is required")
     await withScopedLocalClient(client, item.workspacePath, (scoped) =>
       scoped.resolveHarnessDecision(item.decisionId!, status, rationale),
@@ -212,6 +215,9 @@ export function useIcebergWorkbench({
   }, [client, refreshAll])
 
   const handleCancelItem = useCallback(async (item: IcebergInboxItem) => {
+    if (item.source === "center") {
+      throw new Error("Remote Center worker cancellation must be triggered from the Center Control Plane")
+    }
     await withScopedLocalClient(client, item.workspacePath, (scoped) =>
       cancelHarnessWorker(scoped, {
         executionId: item.executionId || undefined, taskId: item.taskId || undefined,
@@ -235,17 +241,20 @@ export function useIcebergWorkbench({
   }, [client])
 
   const handleInspectTask = useCallback(async (target: IcebergTaskInspectTarget) => {
+    if (target.source === "center") {
+      onOpenControlPlane?.()
+      return
+    }
     if (target.workspacePath && target.workspacePath !== activeWorkspacePath) {
       pendingInspectRef.current = { workspacePath: target.workspacePath, taskId: target.taskId }
       await onSelectWorkspace(target.workspacePath)
     }
     setSelectedDrawerTaskId(target.taskId)
     onOpenHarnessDrawer?.(target.taskId)
-  }, [activeWorkspacePath, onSelectWorkspace, onOpenHarnessDrawer])
+  }, [activeWorkspacePath, onSelectWorkspace, onOpenHarnessDrawer, onOpenControlPlane])
 
   return {
     globalInbox, globalInboxLoading, refreshGlobalInbox,
-    workbenchTab, setWorkbenchTab,
     selectedDrawerTaskId, setSelectedDrawerTaskId,
     showSecretEntryCard, setShowSecretEntryCard,
     localMicroCards, ambientRunningCount, ambientPendingCount,

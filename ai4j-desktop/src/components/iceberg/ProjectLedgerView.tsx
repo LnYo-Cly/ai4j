@@ -320,11 +320,25 @@ export function ProjectLedgerView({
                     <div className="font-medium text-[var(--ai4j-text-secondary)]">{t("iceberg.traceMatches", { count: traceResult.totalMatches })}</div>
                     {traceResult.decisions.map((d) => {
                       const rej = d.status === "REJECTED" || d.status === "FALSIFIED"
+                      const whyNotText = (d.whyNot || d.rejectedReason || "").trim()
+                      const detailText = (d.rationale || d.chosenOption || "").trim()
+                      const extraAlts = (d.alternatives || []).filter((alt) => alt && !whyNotText.includes(alt))
                       return (
                         <div key={d.decisionId} className={cn("rounded-xl border p-2.5", rej ? "border-rose-500/30 bg-rose-500/[0.04]" : "border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-elevated)]")}>
                           <div className="flex items-center gap-1.5"><Badge variant={rej ? "rose" : "blue"}>{d.status}</Badge><span className="font-medium">{d.question}</span></div>
-                          {(d.rejectedReason || d.rationale || d.chosenOption) && (
-                            <div className="mt-1 text-[11.5px] text-[var(--ai4j-text-muted)]">{d.rejectedReason || d.rationale || d.chosenOption}</div>
+                          {detailText && (
+                            <div className="mt-1 text-[11.5px] text-[var(--ai4j-text-muted)]">{detailText}</div>
+                          )}
+                          {whyNotText && whyNotText !== detailText && (
+                            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11.5px] text-rose-600 dark:text-rose-300">
+                              <Badge variant="rose" className="text-[10px]">{t("iceberg.whyNotLabel")}</Badge>
+                              <span>{whyNotText}</span>
+                            </div>
+                          )}
+                          {extraAlts.length > 0 && (
+                            <div className="mt-1 flex flex-wrap items-center gap-1 text-[11px] text-[var(--ai4j-text-dim)]">
+                              {extraAlts.map((alt) => <Badge key={alt} variant="outline" className="text-[10px]">{alt}</Badge>)}
+                            </div>
                           )}
                         </div>
                       )

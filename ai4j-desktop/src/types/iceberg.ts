@@ -68,6 +68,7 @@ export interface IcebergTraceDecisionHit {
   chosenOption?: string | null
   status: string
   rationale?: string | null
+  whyNot?: string | null
   alternatives?: string[]
   rejectedReason?: string | null
   createdAtEpochMs?: number
@@ -135,6 +136,7 @@ export interface IcebergEnrichedTask extends HarnessTask {
 export interface IcebergTaskInspectTarget {
   taskId: string
   workspacePath?: string | null
+  source?: IcebergInboxSource
   initialSection?: "summary" | "evidence" | "docs" | "diff" | "explain"
 }
 

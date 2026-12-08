@@ -72,6 +72,9 @@ export const icebergZh = {
     ownerBadge: "human:owner 签核",
     actionSucceeded: "操作已完成",
     openControlPlane: "高级控制台",
+    openSecretVault: "本地安全凭证录入 (/secret)",
+    slashSecretDesc: "打开本地加密密钥录入微卡（绝不落对话历史）",
+    whyNotLabel: "否决原因",
   },
 } as const
 
@@ -149,5 +152,8 @@ export const icebergEn = {
     ownerBadge: "human:owner sign-off",
     actionSucceeded: "Action completed",
     openControlPlane: "Control Plane",
+    openSecretVault: "Local Secret Vault (/secret)",
+    slashSecretDesc: "Open local encrypted secret vault card (excluded from chat)",
+    whyNotLabel: "Why Not",
   },
 } as const

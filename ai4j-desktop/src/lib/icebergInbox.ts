@@ -83,6 +83,9 @@ export function extractCenterInboxItems(input: {
 }): IcebergInboxItem[] {
   const items: IcebergInboxItem[] = []
   const seen = new Set<string>()
+  const seenApprovalTasks = new Set<string>()
+  const seenApprovalSubs = new Set<string>()
+  const seenExceptionTasks = new Set<string>()
   const projectKey = (input.projectKey || "").trim() || null
   const matchesProject = (scopeKey?: string | null) => {
     if (!projectKey) return true
@@ -94,16 +97,26 @@ export function extractCenterInboxItems(input: {
     if (!a || !matchesProject(a.scopeKey)) continue
     const kindUpper = (a.kind || "").toUpperCase()
     const category: IcebergInboxCategory =
-      kindUpper.includes("ESCALATION")
-        ? "escalation"
-        : kindUpper.includes("DECISION")
-          ? "decision"
-          : kindUpper.includes("BLOCK") || kindUpper.includes("FAIL")
-            ? "exception"
+      kindUpper.includes("UNKNOWN") || kindUpper.includes("BLOCK") || kindUpper.includes("FAIL")
+        ? "exception"
+        : kindUpper.includes("ESCALATION") || kindUpper.includes("USER_INPUT_WAIT") || kindUpper.includes("WAIT")
+          ? "escalation"
+          : kindUpper.includes("DECISION")
+            ? "decision"
             : "approval"
-    const id = `center::${input.centerProfileId}::${category}::${a.itemId || a.escalationId || a.taskId || a.submissionId}`
+    const derivedSubId =
+      a.submissionId ||
+      (a.itemId && a.itemId.startsWith("consent_pending:") ? a.itemId.slice("consent_pending:".length) : null)
+    const id = `center::${input.centerProfileId}::${category}::${a.itemId || a.escalationId || derivedSubId || a.taskId}`
     if (seen.has(id)) continue
     seen.add(id)
+    if (category === "approval") {
+      if (a.taskId) seenApprovalTasks.add(a.taskId)
+      if (derivedSubId) seenApprovalSubs.add(derivedSubId)
+    } else if (category === "exception" && a.taskId) {
+      seenExceptionTasks.add(a.taskId)
+    }
+    const rawDecisionId = (a as unknown as { decisionId?: string | null }).decisionId || null
     items.push({
       id,
       category,
@@ -120,11 +133,13 @@ export function extractCenterInboxItems(input: {
       updatedAtEpochMs: a.updatedAtEpochMs || a.createdAtEpochMs,
       taskId: a.taskId || null,
       executionId: a.executionId || null,
-      submissionId: a.submissionId || null,
+      submissionId: derivedSubId,
       escalationId: a.escalationId || null,
+      decisionId: rawDecisionId,
       question: a.question || null,
       options: Array.isArray(a.options) ? a.options : undefined,
       recommendedOption: a.recommend || null,
+      blockedReason: category === "exception" ? a.reason || null : null,
     })
   }
 
@@ -132,9 +147,14 @@ export function extractCenterInboxItems(input: {
     if (!task || !matchesProject(task.scopeKey)) continue
     const st = (task.status || "").toUpperCase()
     if (st === "IN_REVIEW") {
+      if (seenApprovalTasks.has(task.taskId) || (task.submissionId && seenApprovalSubs.has(task.submissionId))) {
+        continue
+      }
       const id = `center::${input.centerProfileId}::approval::${task.taskId}`
       if (seen.has(id)) continue
       seen.add(id)
+      seenApprovalTasks.add(task.taskId)
+      if (task.submissionId) seenApprovalSubs.add(task.submissionId)
       items.push({
         id,
         category: "approval",
@@ -154,9 +174,11 @@ export function extractCenterInboxItems(input: {
         submissionId: task.submissionId || null,
       })
     } else if (st === "BLOCKED") {
+      if (seenExceptionTasks.has(task.taskId)) continue
       const id = `center::${input.centerProfileId}::exception::${task.taskId}`
       if (seen.has(id)) continue
       seen.add(id)
+      seenExceptionTasks.add(task.taskId)
       items.push({
         id,
         category: "exception",
