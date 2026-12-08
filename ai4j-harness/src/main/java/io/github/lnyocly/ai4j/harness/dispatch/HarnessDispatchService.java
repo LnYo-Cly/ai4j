@@ -25,7 +25,6 @@ import io.github.lnyocly.ai4j.harness.fleet.FleetNodeStatus;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -120,6 +119,12 @@ public class HarnessDispatchService {
             }
         }
 
+        DispatchCandidateQuery scoringQuery = effective.toBuilder()
+                .scopeKey(scopeKey)
+                .agentId(agentId)
+                .requiredTags(requiredTags)
+                .build();
+
         List<FleetNodeRecord> nodes = loadTenantNodes();
         Map<String, Integer> liveRunningCounts = countLiveRunningExecutionsByNode();
         List<DispatchCandidateMatch> matches = new ArrayList<DispatchCandidateMatch>(nodes.size());
@@ -133,6 +138,7 @@ public class HarnessDispatchService {
             if (node.getStatus() != FleetNodeStatus.ACTIVE) {
                 mismatches.add("NODE_NOT_ACTIVE:" + (node.getStatus() == null ? "UNKNOWN" : node.getStatus().name()));
             }
+            DispatchNodeScorer.checkHealthEligibility(node, now, mismatches);
             if (staleThreshold > 0L && node.getLastHeartbeatEpochMs() > 0L
                     && (now - node.getLastHeartbeatEpochMs()) > staleThreshold) {
                 stale = true;
@@ -165,16 +171,22 @@ public class HarnessDispatchService {
                 mismatches.add("CAPACITY_EXHAUSTED");
             }
 
+            boolean eligible = mismatches.isEmpty();
+            double score = eligible
+                    ? DispatchNodeScorer.scoreCandidate(node, scoringQuery, remaining, maxConcurrent)
+                    : DispatchNodeScorer.INELIGIBLE_SCORE;
+
             matches.add(DispatchCandidateMatch.builder()
                     .nodeId(node.getNodeId())
                     .displayName(node.getDisplayName())
                     .status(node.getStatus())
-                    .eligible(mismatches.isEmpty())
+                    .eligible(eligible)
                     .stale(stale)
                     .activeExecutions(activeCount)
                     .maxConcurrentExecutions(maxConcurrent)
                     .remainingCapacity(remaining)
                     .lastHeartbeatEpochMs(node.getLastHeartbeatEpochMs())
+                    .score(score)
                     .tags(HarnessSupport.copyList(node.getTags()))
                     .allowedAgents(HarnessSupport.copyList(node.getAllowedAgents()))
                     .allowedScopeKeys(HarnessSupport.copyList(node.getAllowedScopeKeys()))
@@ -182,23 +194,7 @@ public class HarnessDispatchService {
                     .build());
         }
 
-        Collections.sort(matches, new Comparator<DispatchCandidateMatch>() {
-            @Override
-            public int compare(DispatchCandidateMatch left, DispatchCandidateMatch right) {
-                if (left.isEligible() != right.isEligible()) {
-                    return left.isEligible() ? -1 : 1;
-                }
-                int cap = Integer.compare(right.getRemainingCapacity(), left.getRemainingCapacity());
-                if (cap != 0) {
-                    return cap;
-                }
-                int hb = Long.compare(right.getLastHeartbeatEpochMs(), left.getLastHeartbeatEpochMs());
-                if (hb != 0) {
-                    return hb;
-                }
-                return String.valueOf(left.getNodeId()).compareTo(String.valueOf(right.getNodeId()));
-            }
-        });
+        DispatchNodeScorer.sortCandidates(matches);
         return matches;
     }
 

@@ -23,11 +23,35 @@ export interface InboundA2aServerStatus {
   skills?: A2aSkillSummary[]
 }
 
+export type RuntimeHealthState =
+  | "HEALTHY"
+  | "COOLDOWN_429"
+  | "QUOTA_EXHAUSTED"
+  | "AUTH_EXPIRED"
+  | "CIRCUIT_OPEN"
+  | string
+
 export interface RuntimeInstanceItem {
   id: string
   name: string
   runtimeType: "ai4j-sdk" | "acp" | "a2a" | string
   protocol?: string | null
+  poolGroup?: string | null
+  maxConcurrent?: number
+  weight?: number
+  tier?: number
+  enabled?: boolean
+  tags?: string[]
+  isolationMode?: "isolated" | "shared" | string
+  mcpPolicy?: "inherit" | "none" | string
+  secretEnvKeys?: string[]
+  inFlight?: number
+  healthState?: RuntimeHealthState
+  cooldownUntilEpochMs?: number
+  emaLatencyMs?: number
+  errorRate?: number
+  consecutiveFailures?: number
+  lastError?: string | null
   agentUri?: string | null
   skills?: A2aSkillSummary[]
   clientKind?: string | null
@@ -56,6 +80,83 @@ export interface RuntimeInstanceItem {
   activeSessions?: number
   totalRuns?: number
   lastProbeAt?: number
+}
+
+export interface RuntimePoolAlert {
+  alertId?: string
+  poolGroup: string
+  severity?: "warning" | "critical" | string
+  code?: string
+  reason?: string
+  message?: string
+  affectedRuntimeIds?: string[]
+  taskId?: string | null
+  totalAccounts?: number
+  availableAccounts?: number
+  degradedAccounts?: number
+  escalatedTaskId?: string | null
+  detectedAtEpochMs?: number
+  updatedAtEpochMs?: number
+}
+
+export interface RuntimeFailoverEvent {
+  eventId?: string
+  poolGroup?: string | null
+  fromRuntimeId: string
+  fromRuntimeName?: string | null
+  toRuntimeId: string
+  toRuntimeName?: string | null
+  reason?: string | null
+  error?: string | null
+  healthState?: RuntimeHealthState | null
+  taskId?: string | null
+  executionId?: string | null
+  timestampEpochMs?: number
+}
+
+export interface AutoClaimStatus {
+  enabled: boolean
+  pollIntervalMs?: number
+  intervalSeconds?: number
+  maxConcurrent?: number
+  maxConcurrentWorkers?: number
+  defaultPoolGroup?: string
+  runningWorkers?: number
+  totalClaimed?: number
+  claimedCount?: number
+  skippedConflictCount?: number
+  conflictSkippedCount?: number
+  poolExhaustedSkippedCount?: number
+  lastTickAtEpochMs?: number | null
+  lastSweepAtEpochMs?: number | null
+  lastTickError?: string | null
+  lastError?: string | null
+}
+
+export interface RuntimePoolGroupSummary {
+  poolGroup: string
+  total: number
+  enabled: number
+  healthy: number
+  degraded: number
+  inFlight: number
+  maxConcurrent: number
+  exhausted?: boolean
+}
+
+export interface RuntimePoolSummary {
+  totalRuntimes?: number
+  enabledRuntimes?: number
+  healthyRuntimes?: number
+  degradedRuntimes?: number
+  totalInFlight?: number
+  totalCapacity?: number
+  groups?: RuntimePoolGroupSummary[]
+  runtimes?: RuntimeInstanceItem[]
+  activeAlerts: RuntimePoolAlert[]
+  recentFailovers?: RuntimeFailoverEvent[]
+  autoClaim?: AutoClaimStatus | null
+  updatedAtEpochMs?: number
 }
 
 export interface AcpPresetItem {

@@ -11,10 +11,7 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import { useTranslation } from "react-i18next"
 import { Toaster, toast as sonnerToast } from "sonner"
 import { createGitWorktreeClient } from "@/api/gitWorktreeClient"
-import {
-  SETTINGS_MODELS_ID,
-  SETTINGS_USAGE_ID,
-} from "@/components/settings/SettingsSidebar"
+import { SETTINGS_COMPUTE_POOL_ID, SETTINGS_MODELS_ID, SETTINGS_USAGE_ID } from "@/components/settings/SettingsSidebar"
 import { ComposerMetadataBar } from "@/components/workbench/ComposerMetadataBar"
 import { GitWorktreePopover } from "@/components/workbench/GitWorktreePopover"
 import {
@@ -243,6 +240,8 @@ export default function App() {
     typeof window === "undefined" ? true : window.innerWidth >= 860,
   )
   const [navPage, setNavPage] = useState<NavPage>("workbench")
+  const [settingsInitialSection, setSettingsInitialSection] = useState<string | null>(null)
+  useEffect(() => { if (navPage !== "settings" && settingsInitialSection) setSettingsInitialSection(null) }, [navPage, settingsInitialSection])
   const [updateCheckToken, setUpdateCheckToken] = useState(0)
   const handleTrayCheckUpdate = useCallback(() => {
     setNavPage("settings")
@@ -655,6 +654,7 @@ export default function App() {
     onOpenHarnessDrawer: () => { setNavPage("workbench"); setRightDockTab("harness"); setRightDockOpen(true) },
     onOpenControlPlane: () => { setNavPage("harness"); void refreshHarnessOverview() },
   })
+  const poolAlerts = harnessOverview?.runtimePool?.activeAlerts ?? []
   const [knowledgeFocus, setKnowledgeFocus] = useState<KnowledgeFocusTarget | null>(null)
   const clearKnowledgeFocus = useCallback(() => setKnowledgeFocus(null), [])
   const [distillModalOpen, setDistillModalOpen] = useState(false)
@@ -1533,6 +1533,18 @@ export default function App() {
           if (ov.agents) setAgentsSnapshot(ov.agents)
           break
         }
+        case "runtime.failover": {
+          const from = String(data.fromRuntimeName ?? data.fromRuntimeId ?? data.from ?? "?")
+          const to = String(data.toRuntimeName ?? data.toRuntimeId ?? data.to ?? "?")
+          const reason = String(data.reason ?? data.healthState ?? data.error ?? "").trim() || t("computePool.failoverDefaultReason")
+          showToast(t("computePool.failoverToast", { from, to, reason }))
+          break
+        }
+        case "runtime.pool.exhausted": {
+          void client.getHarnessOverview().then(setHarnessOverview).catch(() => {})
+          void iceberg.refreshGlobalInbox()
+          break
+        }
         case "agents.updated": {
           setAgentsSnapshot(data as unknown as AgentsSnapshot)
           break
@@ -1669,6 +1681,7 @@ export default function App() {
       config?.activeProfile,
       config?.provider,
       a2ui.handleA2uiSseEvent,
+      iceberg.refreshGlobalInbox,
       knowledge.recordTurnCitations,
       knowledge.handleTurnStarted,
       knowledge.handleTurnFinished,
@@ -4726,6 +4739,9 @@ export default function App() {
           connectError={connectError}
           ambientRunningCount={iceberg.ambientRunningCount}
           ambientPendingCount={iceberg.ambientPendingCount}
+          poolAlertCount={poolAlerts.length}
+          poolAlertLabel={poolAlerts.length === 1 && poolAlerts[0]?.poolGroup ? t("computePool.headerPoolExhaustedSingle", { pool: poolAlerts[0].poolGroup }) : undefined}
+          onOpenComputePool={() => { setSettingsInitialSection(SETTINGS_COMPUTE_POOL_ID); setNavPage("settings") }}
           onOpenAmbientDrawer={() => { setRightDockTab("harness"); setRightDockOpen(true) }}
           onOpenMobileDrawer={() => setMobileDrawerOpen(true)}
           onSelectNavPage={setNavPage}
@@ -4782,13 +4798,9 @@ export default function App() {
             onUpdateSection={handleUpdateSettingsSection}
             onOpenModels={() => setNavPage("models")}
             onBackToWorkbench={() => setNavPage("workbench")}
-            initialSection={
-              navPage === "models"
-                ? SETTINGS_MODELS_ID
-                : workbenchTab === "stats"
-                  ? SETTINGS_USAGE_ID
-                  : null
-            }
+            poolAlertCount={poolAlerts.length}
+            onPoolChanged={() => void refreshHarnessOverview()}
+            initialSection={settingsInitialSection ?? (navPage === "models" ? SETTINGS_MODELS_ID : workbenchTab === "stats" ? SETTINGS_USAGE_ID : null)}
             modelsPanel={
               <ModelsView
                 config={config}

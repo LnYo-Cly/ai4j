@@ -1,0 +1,402 @@
+import { describe, expect, test } from "bun:test"
+import { readFileSync } from "node:fs"
+import { resolve } from "node:path"
+import { renderToStaticMarkup } from "react-dom/server"
+import { I18nextProvider } from "react-i18next"
+import {
+  configureAutoClaim,
+  createPoolRuntime,
+  getRuntimePoolStatus,
+  probePoolRuntime,
+  removePoolRuntime,
+  resetRuntimeCircuit,
+  triggerAutoClaim,
+  updatePoolRuntime,
+} from "../src/api/computePoolClient"
+import { ComputeAccountsPanel } from "../src/components/settings/ComputeAccountsPanel"
+import {
+  SETTINGS_COMPUTE_POOL_ID,
+  SettingsSidebar,
+} from "../src/components/settings/SettingsSidebar"
+import { TooltipProvider } from "../src/components/ui/tooltip"
+import { WorkbenchHeader } from "../src/components/workbench/WorkbenchHeader"
+import i18n from "../src/i18n"
+import { icebergEn, icebergZh } from "../src/i18n/locales/viewsIceberg"
+import type { RuntimeInstanceItem, RuntimePoolSummary } from "../src/runtimeTypes"
+
+function collectLeafKeys(obj: Record<string, unknown>, prefix = ""): string[] {
+  const keys: string[] = []
+  for (const [k, v] of Object.entries(obj)) {
+    const next = prefix ? `${prefix}.${k}` : k
+    if (v && typeof v === "object" && !Array.isArray(v)) {
+      keys.push(...collectLeafKeys(v as Record<string, unknown>, next))
+    } else {
+      keys.push(next)
+    }
+  }
+  return keys.sort()
+}
+
+describe("P2-A Compute Pool & Multi-Account UI (CH5)", () => {
+  test("computePool i18n maintains strict 1:1 zh-CN / en key parity with non-empty values", () => {
+    const zhKeys = collectLeafKeys(icebergZh.computePool as unknown as Record<string, unknown>)
+    const enKeys = collectLeafKeys(icebergEn.computePool as unknown as Record<string, unknown>)
+    expect(zhKeys).toEqual(enKeys)
+    expect(zhKeys.length).toBeGreaterThan(50)
+    for (const key of zhKeys) {
+      const zhVal = (icebergZh.computePool as Record<string, string>)[key]
+      const enVal = (icebergEn.computePool as Record<string, string>)[key]
+      expect(zhVal.trim().length).toBeGreaterThan(0)
+      expect(enVal.trim().length).toBeGreaterThan(0)
+    }
+  })
+
+  test("Compute pool source files satisfy Wave 3B design-token hygiene (zero zinc-*, zero #hex, zero hardcoded CJK)", () => {
+    const root = resolve(import.meta.dir, "..")
+    const noCjkFiles = [
+      "src/api/computePoolClient.ts",
+      "src/components/settings/ComputeAccountsPanel.tsx",
+      "src/components/settings/ComputeAccountDialog.tsx",
+      "src/components/settings/SettingsSidebar.tsx",
+    ]
+    for (const rel of noCjkFiles) {
+      const src = readFileSync(resolve(root, rel), "utf8")
+      expect(/[\u4e00-\u9fff]/.test(src), `${rel} must not contain hardcoded Chinese`).toBe(false)
+    }
+
+    const tokenFiles = [
+      ...noCjkFiles,
+      "src/components/workbench/WorkbenchHeader.tsx",
+    ]
+    for (const rel of tokenFiles) {
+      const src = readFileSync(resolve(root, rel), "utf8")
+      expect(
+        /\b(bg|text|border|divide)-zinc-\d{2,3}\b/.test(src),
+        `${rel} must use --ai4j-* tokens instead of raw zinc-*`,
+      ).toBe(false)
+      expect(/#[0-9a-fA-F]{6}\b/.test(src), `${rel} must not contain raw #hex colors`).toBe(false)
+    }
+  })
+
+  test("computePoolClient hits exact HTTP methods, paths, and payloads for all 8 endpoints", async () => {
+    const calls: Array<{ method: string; path: string; body: unknown }> = []
+    const mockTransport = {
+      request: async <T,>(method: string, path: string, body?: unknown): Promise<T> => {
+        calls.push({ method, path, body })
+        return {} as T
+      },
+    }
+
+    await getRuntimePoolStatus(mockTransport)
+    await createPoolRuntime(mockTransport, {
+      name: "openai-acct-1",
+      runtimeType: "ai4j-sdk",
+      providerId: "openai",
+      protocol: "responses",
+      poolGroup: "coding",
+      maxConcurrent: 4,
+      weight: 20,
+      tier: 8,
+      apiKey: "dummy-vault-secret-create",
+    })
+    await updatePoolRuntime(mockTransport, {
+      id: "rt-1",
+      maxConcurrent: 6,
+      weight: 30,
+      enabled: true,
+    })
+    await removePoolRuntime(mockTransport, "rt-1")
+    await probePoolRuntime(mockTransport, "rt-2")
+    await resetRuntimeCircuit(mockTransport, "rt-2")
+    await configureAutoClaim(mockTransport, {
+      enabled: true,
+      pollIntervalMs: 15000,
+      maxConcurrent: 4,
+    })
+    await triggerAutoClaim(mockTransport)
+
+    expect(calls).toEqual([
+      { method: "GET", path: "/harness/runtime/pool", body: undefined },
+      {
+        method: "POST",
+        path: "/harness/runtime/create",
+        body: {
+          name: "openai-acct-1",
+          runtimeType: "ai4j-sdk",
+          providerId: "openai",
+          protocol: "responses",
+          poolGroup: "coding",
+          maxConcurrent: 4,
+          weight: 20,
+          tier: 8,
+          apiKey: "dummy-vault-secret-create",
+        },
+      },
+      {
+        method: "POST",
+        path: "/harness/runtime/update",
+        body: { id: "rt-1", maxConcurrent: 6, weight: 30, enabled: true },
+      },
+      { method: "POST", path: "/harness/runtime/remove", body: { id: "rt-1" } },
+      { method: "POST", path: "/harness/runtime/probe", body: { id: "rt-2" } },
+      { method: "POST", path: "/harness/runtime/circuit/reset", body: { id: "rt-2" } },
+      {
+        method: "POST",
+        path: "/harness/autoclaim/configure",
+        body: { enabled: true, pollIntervalMs: 15000, maxConcurrent: 4 },
+      },
+      { method: "POST", path: "/harness/autoclaim/trigger", body: {} },
+    ])
+  })
+
+  test("ComputeAccountsPanel SSR renders grouped pools, health badges, Vault Stored, Reset Circuit, AutoClaim, exhausted banner, and NEVER leaks secrets", async () => {
+    const prevLang = i18n.language
+    await i18n.changeLanguage("en")
+    try {
+      const leakedSecretSentinel = "DO-NOT-RENDER-RAW-VAULT-SECRET-XYZ"
+      const leakedTokenSentinel = "DO-NOT-RENDER-RAW-BEARER-TOKEN-ABC"
+      const runtimes: Array<RuntimeInstanceItem & Record<string, unknown>> = [
+        {
+          id: "rt-sdk-1",
+          name: "OpenAI Main",
+          runtimeType: "ai4j-sdk",
+          providerId: "openai",
+          protocol: "responses",
+          model: "gpt-5",
+          poolGroup: "default",
+          maxConcurrent: 4,
+          inFlight: 1,
+          weight: 20,
+          tier: 8,
+          enabled: true,
+          health: "ready",
+          healthState: "HEALTHY",
+          emaLatencyMs: 840,
+          apiKeyConfigured: true,
+          builtin: true,
+          // Simulate hostile/accidental extra secret fields that MUST NEVER appear in DOM
+          apiKey: leakedSecretSentinel,
+          secretEnv: { OPENAI_API_KEY: leakedSecretSentinel },
+        },
+        {
+          id: "rt-sdk-2",
+          name: "DeepSeek Burst",
+          runtimeType: "ai4j-sdk",
+          providerId: "deepseek",
+          model: "deepseek-reasoner",
+          poolGroup: "coding",
+          maxConcurrent: 2,
+          inFlight: 2,
+          weight: 10,
+          tier: 5,
+          enabled: true,
+          health: "partial",
+          healthState: "COOLDOWN_429",
+          errorRate: 0.25,
+          apiKeyConfigured: true,
+        },
+        {
+          id: "rt-acp-3",
+          name: "Claude ACP Work",
+          runtimeType: "acp",
+          command: "claude",
+          poolGroup: "coding",
+          maxConcurrent: 1,
+          inFlight: 0,
+          weight: 10,
+          tier: 9,
+          enabled: true,
+          isolationMode: "isolated",
+          mcpPolicy: "inherit",
+          health: "blocked",
+          healthState: "AUTH_EXPIRED",
+          lastError: "Token expired",
+          secretEnvKeys: ["ANTHROPIC_API_KEY"],
+          token: leakedTokenSentinel,
+        },
+      ]
+
+      const pool: RuntimePoolSummary = {
+        activeAlerts: [
+          {
+            alertId: "alert-1",
+            poolGroup: "coding",
+            severity: "critical",
+            reason: "all accounts in cooldown or expired",
+          },
+        ],
+        autoClaim: {
+          enabled: true,
+          intervalSeconds: 20,
+          maxConcurrentWorkers: 4,
+          claimedCount: 12,
+          conflictSkippedCount: 3,
+        },
+      }
+
+      const html = renderToStaticMarkup(
+        <I18nextProvider i18n={i18n}>
+          <ComputeAccountsPanel
+            client={{ request: async () => ({}) } as never}
+            connected
+            initialRuntimes={runtimes}
+            initialPool={pool}
+          />
+        </I18nextProvider>,
+      )
+
+      expect(html).toContain('data-testid="compute-accounts-panel"')
+      expect(html).toContain('data-testid="compute-pool-add-btn"')
+      expect(html).toContain('data-testid="compute-pool-exhausted-banner"')
+      expect(html).toContain('data-testid="compute-autoclaim-card"')
+      expect(html).toContain('data-testid="compute-autoclaim-toggle"')
+      expect(html).toContain('data-testid="compute-autoclaim-trigger"')
+      expect(html).toContain('data-testid="compute-pool-group-default"')
+      expect(html).toContain('data-testid="compute-pool-group-coding"')
+      expect(html).toContain('data-testid="compute-account-rt-sdk-1"')
+      expect(html).toContain('data-testid="compute-account-rt-sdk-2"')
+      expect(html).toContain('data-testid="compute-account-rt-acp-3"')
+      expect(html).toContain('data-testid="compute-health-rt-sdk-1"')
+      expect(html).toContain('data-testid="compute-health-rt-sdk-2"')
+      expect(html).toContain('data-testid="compute-health-rt-acp-3"')
+      expect(html).toContain("Healthy")
+      expect(html).toContain("429 Cooldown")
+      expect(html).toContain("Auth Expired")
+      expect(html).toContain("Vault Stored")
+      expect(html).toContain("Claimed 12")
+      expect(html).toContain("Conflict-skipped 3")
+
+      // Reset Circuit only on degraded accounts, NOT healthy
+      expect(html).not.toContain('data-testid="compute-reset-rt-sdk-1"')
+      expect(html).toContain('data-testid="compute-reset-rt-sdk-2"')
+      expect(html).toContain('data-testid="compute-reset-rt-acp-3"')
+
+      // Zero plaintext secret leakage & zero CJK leakage in English mode
+      expect(html).not.toContain(leakedSecretSentinel)
+      expect(html).not.toContain(leakedTokenSentinel)
+      expect(/[\u4e00-\u9fff]/.test(html)).toBe(false)
+
+      // No exhausted banner when activeAlerts is empty
+      const healthyHtml = renderToStaticMarkup(
+        <I18nextProvider i18n={i18n}>
+          <ComputeAccountsPanel
+            client={{ request: async () => ({}) } as never}
+            connected
+            initialRuntimes={[runtimes[0]]}
+            initialPool={{ activeAlerts: [], autoClaim: { enabled: false } }}
+          />
+        </I18nextProvider>,
+      )
+      expect(healthyHtml).not.toContain('data-testid="compute-pool-exhausted-banner"')
+    } finally {
+      await i18n.changeLanguage(prevLang)
+    }
+  })
+
+  test("SettingsSidebar renders compute pool nav entry and shows rose dot only when poolAlertCount > 0", async () => {
+    const prevLang = i18n.language
+    await i18n.changeLanguage("en")
+    try {
+      const commonProps = {
+        width: 224,
+        sections: [],
+        activeId: SETTINGS_COMPUTE_POOL_ID,
+        searchQuery: "",
+        activeLocale: "en" as const,
+        remoteStatus: null,
+        hasAppearanceInSections: false,
+        onSelectSection: () => {},
+        onSearchChange: () => {},
+      }
+
+      const healthySidebar = renderToStaticMarkup(
+        <I18nextProvider i18n={i18n}>
+          <SettingsSidebar {...commonProps} poolAlertCount={0} />
+        </I18nextProvider>,
+      )
+      expect(healthySidebar).toContain('data-testid="settings-nav-__compute_pool__"')
+      expect(healthySidebar).toContain("Compute &amp; Accounts")
+      expect(healthySidebar).not.toContain("bg-rose-500")
+
+      const alertSidebar = renderToStaticMarkup(
+        <I18nextProvider i18n={i18n}>
+          <SettingsSidebar {...commonProps} poolAlertCount={2} />
+        </I18nextProvider>,
+      )
+      expect(alertSidebar).toContain('data-testid="settings-nav-__compute_pool__"')
+      expect(alertSidebar).toContain("bg-rose-500")
+    } finally {
+      await i18n.changeLanguage(prevLang)
+    }
+  })
+
+  test("WorkbenchHeader renders ZERO pool chrome when poolAlertCount = 0 and high-signal rose alert pill when > 0", async () => {
+    const prevLang = i18n.language
+    await i18n.changeLanguage("en")
+    try {
+      const baseProps = {
+        navPage: "workbench" as const,
+        workbenchTab: "chat" as const,
+        showWorkbenchTabs: false,
+        isEmptyLanding: false,
+        isMobileViewport: false,
+        isMac: false,
+        workspaceName: "ai4j-sdk",
+        activeWorkspacePath: "/ws/ai4j-sdk",
+        hasPairedDeviceToken: false,
+        modeInfo: { label: "Daily Dev", desc: "", icon: null },
+        agentsSnapshot: null,
+        jobs: { jobs: [], runningCount: 0, totalCount: 0 },
+        files: [],
+        deliverables: [],
+        activeGoal: null,
+        enabledPluginCount: 0,
+        turnsCount: 1,
+        trajectoryCount: 0,
+        pluginConversationViews: [],
+        rightDockOpen: false,
+        rightDockTab: "overview" as const,
+        daemonReconnect: null,
+        connectError: null,
+        ambientRunningCount: 0,
+        ambientPendingCount: 0,
+        onOpenMobileDrawer: () => {},
+        onSelectNavPage: () => {},
+        onSelectWorkbenchTab: () => {},
+        onOpenRightDockTab: () => {},
+        onToggleRightDock: () => {},
+        onReconnectDaemon: () => {},
+        onExportMarkdown: () => {},
+        onOpenCommandPalette: () => {},
+        onUndo: () => {},
+      }
+
+      const healthyHeader = renderToStaticMarkup(
+        <I18nextProvider i18n={i18n}>
+          <TooltipProvider>
+            <WorkbenchHeader {...baseProps} poolAlertCount={0} />
+          </TooltipProvider>
+        </I18nextProvider>,
+      )
+      expect(healthyHeader).not.toContain('data-testid="workbench-pool-alert"')
+
+      const alertHeader = renderToStaticMarkup(
+        <I18nextProvider i18n={i18n}>
+          <TooltipProvider>
+            <WorkbenchHeader
+              {...baseProps}
+              poolAlertCount={1}
+              poolAlertLabel="Pool coding exhausted"
+              onOpenComputePool={() => {}}
+            />
+          </TooltipProvider>
+        </I18nextProvider>,
+      )
+      expect(alertHeader).toContain('data-testid="workbench-pool-alert"')
+      expect(alertHeader).toContain("Pool coding exhausted")
+      expect(alertHeader).toContain("bg-rose-500")
+    } finally {
+      await i18n.changeLanguage(prevLang)
+    }
+  })
+})

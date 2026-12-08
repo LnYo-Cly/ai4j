@@ -1207,6 +1207,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
             writeJsonResponse(out, 200, "OK", service.handleRequest("harness.runtime.list", params), origin);
             return;
         }
+        if ("GET".equals(method) && "/harness/runtime/pool".equals(path)) { writeJsonResponse(out, 200, "OK", service.handleRequest("harness.runtime.pool.status", null), origin); return; }
         if ("GET".equals(method) && ("/a2a/server/status".equals(path) || "/harness/a2a/server/status".equals(path))) { writeJsonResponse(out, 200, "OK", service.handleRequest("a2a.server.status", null), origin); return; }
         if ("POST".equals(method) && ("/a2a/server/start".equals(path) || "/harness/a2a/server/start".equals(path))) { writeJsonResponse(out, 200, "OK", service.handleRequest("a2a.server.start", body), origin); return; }
         if ("POST".equals(method) && ("/a2a/server/stop".equals(path) || "/harness/a2a/server/stop".equals(path))) { writeJsonResponse(out, 200, "OK", service.handleRequest("a2a.server.stop", body), origin); return; }
@@ -1289,7 +1290,7 @@ public class Ai4jHttpDaemonServer implements Closeable {
         if ("/harness/node/probe".equals(path)) return "harness.node.probe";
         if ("/harness/fleet/join".equals(path)) return "harness.fleet.join";
         if ("/harness/fleet/unregister".equals(path)) return "harness.fleet.unregister";
-        return null;
+        return HarnessRuntimePoolRoutes.mapPostPathToRpc(path);
     }
 
     private boolean handleFleetRoute(OutputStream out,

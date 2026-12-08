@@ -112,17 +112,25 @@ public class AutoClaimWorker {
             return 0;
         }
         List<ExecutionRecord> processed = new ArrayList<ExecutionRecord>(claimed.size());
-        for (ExecutionRecord execution : claimed) {
-            try {
-                HarnessExecutionOutcome outcome = executeWithFallback(handler, execution);
-                transport.persistOutcome(ExecutionOutcomeRequest.builder()
-                        .nodeId(nodeId)
-                        .credentialToken(credentialToken)
-                        .outcome(outcome)
-                        .build());
-                processed.add(execution);
-            } finally {
-                activeCount.decrementAndGet();
+        int remaining = claimed.size();
+        try {
+            for (ExecutionRecord execution : claimed) {
+                try {
+                    HarnessExecutionOutcome outcome = executeWithFallback(handler, execution);
+                    transport.persistOutcome(ExecutionOutcomeRequest.builder()
+                            .nodeId(nodeId)
+                            .credentialToken(credentialToken)
+                            .outcome(outcome)
+                            .build());
+                    processed.add(execution);
+                } finally {
+                    activeCount.decrementAndGet();
+                    remaining--;
+                }
+            }
+        } finally {
+            if (remaining > 0) {
+                activeCount.addAndGet(-remaining);
             }
         }
         return processed.size();

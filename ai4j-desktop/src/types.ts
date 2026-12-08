@@ -1018,14 +1018,14 @@ export interface AgentsSnapshot {
   activities: AgentActivityItem[]
 }
 
-import type { A2aSkillSummary, AcpPresetItem, DetectedCliInstallation, InboundA2aServerStatus, RuntimeInstanceItem } from "./runtimeTypes"
+import type { A2aSkillSummary, AcpPresetItem, AutoClaimStatus, DetectedCliInstallation, InboundA2aServerStatus, RuntimeFailoverEvent, RuntimeInstanceItem, RuntimePoolAlert, RuntimePoolSummary } from "./runtimeTypes"
 import type {
   DecisionsPointEvaluationRecord,
   DecisionsPointItem,
   DecisionsProviderItem,
   DecisionsSettings,
 } from "./types/decisions"
-export type { A2aSkillSummary, AcpPresetItem, DetectedCliInstallation, InboundA2aServerStatus, RuntimeInstanceItem }
+export type { A2aSkillSummary, AcpPresetItem, AutoClaimStatus, DetectedCliInstallation, InboundA2aServerStatus, RuntimeFailoverEvent, RuntimeInstanceItem, RuntimePoolAlert, RuntimePoolSummary }
 
 export interface HarnessPresetItem {
   id: string
@@ -1307,6 +1307,7 @@ export interface HarnessOverview {
   activeGoal?: ActiveGoal | null
   agents?: AgentsSnapshot
   runtimes?: RuntimeInstanceItem[]
+  runtimePool?: RuntimePoolSummary | null
   acpPresets?: AcpPresetItem[]
   a2aServer?: InboundA2aServerStatus
   stats: {

@@ -57,8 +57,44 @@ public class FleetNodeRecord {
     @Builder.Default
     private List<String> allowedScopeKeys = new ArrayList<String>();
 
+    @Builder.Default
+    private int weight = 100;
+
+    @Builder.Default
+    private int tier = 5;
+
+    @Builder.Default
+    private String poolGroup = "default";
+
+    @Builder.Default
+    private long emaLatencyMs = 0L;
+
+    @Builder.Default
+    private double errorRate = 0.0;
+
+    @Builder.Default
+    private int consecutiveFailures = 0;
+
+    @Builder.Default
+    private int quotaRemaining = -1;
+
+    @Builder.Default
+    private RuntimeAccountHealthState healthState = RuntimeAccountHealthState.HEALTHY;
+
+    @Builder.Default
+    private long cooldownUntilEpochMs = 0L;
+
+    @Builder.Default
+    private List<String> affinityKeys = new ArrayList<String>();
+
     public boolean isAcceptingNewClaims() {
         return status == FleetNodeStatus.ACTIVE;
+    }
+
+    public boolean isHealthRoutable(long nowEpochMs) {
+        RuntimeAccountHealthState effectiveState = healthState == null
+                ? RuntimeAccountHealthState.HEALTHY : healthState;
+        return effectiveState.isRoutable(nowEpochMs, cooldownUntilEpochMs);
     }
 
     public boolean supportsScope(String scopeKey) {
@@ -85,6 +121,11 @@ public class FleetNodeRecord {
     }
 
     public FleetNodeRecord copy() {
-        return HarnessJson.copy(this, FleetNodeRecord.class);
+        FleetNodeRecord copied = HarnessJson.copy(this, FleetNodeRecord.class);
+        if (copied != null) {
+            copied.setAffinityKeys(affinityKeys == null
+                    ? new ArrayList<String>() : new ArrayList<String>(affinityKeys));
+        }
+        return copied;
     }
 }

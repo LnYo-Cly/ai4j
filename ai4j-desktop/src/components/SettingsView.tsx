@@ -15,11 +15,13 @@ import type { DesktopDaemonClient } from "@/api/client"
 import { RemoteAccessPanel } from "@/components/RemoteAccessPanel"
 import { AboutUpdatesPanel } from "@/components/settings/AboutUpdatesPanel"
 import { AppearanceSettingsPanel } from "@/components/settings/AppearanceSettingsPanel"
+import { ComputeAccountsPanel } from "@/components/settings/ComputeAccountsPanel"
 import { NetworkProxySettingsPanel } from "@/components/settings/NetworkProxySettingsPanel"
 import { SettingsDoctorPanel } from "@/components/settings/SettingsDoctorPanel"
 import {
   SETTINGS_ABOUT_ID,
   SETTINGS_APPEARANCE_ID,
+  SETTINGS_COMPUTE_POOL_ID,
   SETTINGS_DOCTOR_ID,
   SETTINGS_MODELS_ID,
   SETTINGS_REMOTE_ID,
@@ -63,9 +65,16 @@ interface SettingsViewProps {
   modelsPanel?: React.ReactNode
   usagePanel?: React.ReactNode
   onToast?: (message: string) => void
+  poolAlertCount?: number
+  onPoolChanged?: () => void
   autoCheckUpdateToken?: number
   onConsumeUpdateCheckToken?: () => void
 }
+
+const SPECIAL_SECTION_IDS = new Set<string>([
+  SETTINGS_APPEARANCE_ID, SETTINGS_MODELS_ID, SETTINGS_COMPUTE_POOL_ID,
+  SETTINGS_USAGE_ID, SETTINGS_REMOTE_ID, SETTINGS_DOCTOR_ID, SETTINGS_ABOUT_ID,
+])
 
 export function SettingsView({
   client,
@@ -82,6 +91,8 @@ export function SettingsView({
   modelsPanel,
   usagePanel,
   onToast,
+  poolAlertCount = 0,
+  onPoolChanged,
   autoCheckUpdateToken = 0,
   onConsumeUpdateCheckToken,
 }: SettingsViewProps) {
@@ -128,38 +139,18 @@ export function SettingsView({
   }, [autoCheckUpdateToken, onConsumeUpdateCheckToken])
 
   useEffect(() => {
-    if (
-      activeId === SETTINGS_APPEARANCE_ID ||
-      activeId === SETTINGS_MODELS_ID ||
-      activeId === SETTINGS_USAGE_ID ||
-      activeId === SETTINGS_REMOTE_ID ||
-      activeId === SETTINGS_DOCTOR_ID ||
-      activeId === SETTINGS_ABOUT_ID
-    ) {
-      return
-    }
+    if (SPECIAL_SECTION_IDS.has(activeId)) return
     if (sections.length > 0 && !sections.some((s) => s.id === activeId)) {
       setActiveId(sections[0].id)
     }
   }, [sections, activeId])
 
   const hasAppearanceInSections = sections.some((s) => s.id === SETTINGS_APPEARANCE_ID)
-  const isAppearanceSectionActive = activeId === SETTINGS_APPEARANCE_ID
-  const isModelsSectionActive = activeId === SETTINGS_MODELS_ID
-  const isUsageSectionActive = activeId === SETTINGS_USAGE_ID
-  const isRemoteSectionActive = activeId === SETTINGS_REMOTE_ID
   const isDoctorSectionActive = activeId === SETTINGS_DOCTOR_ID
-  const isAboutSectionActive = activeId === SETTINGS_ABOUT_ID
   const railPane = useResizablePane("ai4j:pane:settings-rail", 224, 188, 300)
-  const activeSection: SettingsSectionDescriptor | undefined =
-    isAppearanceSectionActive ||
-    isModelsSectionActive ||
-    isUsageSectionActive ||
-    isRemoteSectionActive ||
-    isDoctorSectionActive ||
-    isAboutSectionActive
-      ? undefined
-      : (sections.find((s) => s.id === activeId) ?? sections[0])
+  const activeSection: SettingsSectionDescriptor | undefined = SPECIAL_SECTION_IDS.has(activeId)
+    ? undefined
+    : (sections.find((s) => s.id === activeId) ?? sections[0])
 
   const runDoctorChecks = async () => {
     setDoctorLoading(true)
@@ -358,6 +349,7 @@ export function SettingsView({
         searchQuery={searchQuery}
         activeLocale={activeLocale}
         remoteStatus={remoteStatus}
+        poolAlertCount={poolAlertCount}
         hasAppearanceInSections={hasAppearanceInSections}
         onSelectSection={(id) => {
           setActiveId(id)
@@ -454,11 +446,13 @@ export function SettingsView({
                 </div>
               )}
             </div>
-          ) : isModelsSectionActive && modelsPanel ? (
+          ) : activeId === SETTINGS_MODELS_ID && modelsPanel ? (
             <div className="-mx-[var(--ai4j-panel-px)] -mt-2 sm:-mx-8">{modelsPanel}</div>
-          ) : isUsageSectionActive && usagePanel ? (
+          ) : activeId === SETTINGS_COMPUTE_POOL_ID ? (
+            <ComputeAccountsPanel client={client} connected={connected} onToast={onToast} onPoolChanged={onPoolChanged} />
+          ) : activeId === SETTINGS_USAGE_ID && usagePanel ? (
             <div className="-mx-[var(--ai4j-panel-px)] -mt-2 sm:-mx-8">{usagePanel}</div>
-          ) : isAppearanceSectionActive ? (
+          ) : activeId === SETTINGS_APPEARANCE_ID ? (
             <AppearanceSettingsPanel
               settings={settings}
               activeLocale={activeLocale}
@@ -474,7 +468,7 @@ export function SettingsView({
               onUpdateSection={onUpdateSection}
               onToast={onToast}
             />
-          ) : isRemoteSectionActive ? (
+          ) : activeId === SETTINGS_REMOTE_ID ? (
             <div className="mx-auto max-w-2xl">
               <RemoteAccessPanel
                 client={client}
@@ -483,7 +477,7 @@ export function SettingsView({
                 onToast={onToast}
               />
             </div>
-          ) : isAboutSectionActive ? (
+          ) : activeId === SETTINGS_ABOUT_ID ? (
             <AboutUpdatesPanel autoCheckToken={autoCheckUpdateToken} onToast={onToast} />
           ) : isDoctorSectionActive ? (
             <SettingsDoctorPanel
