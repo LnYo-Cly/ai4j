@@ -395,12 +395,16 @@ export class HarnessCenterClient {
 
   // ---- Tenant-Isolated SSE Live Stream ----
 
-  buildStreamUrl(opts: { afterSeq?: number; limit?: number; includeQueryToken?: boolean } = {}): string {
+  requestSseTicket(): Promise<{ ticket: string; expiresAtEpochMs?: number }> {
+    return this.request<{ ticket: string; expiresAtEpochMs?: number }>("POST", "/events/ticket", {})
+  }
+
+  buildStreamUrl(opts: { afterSeq?: number; limit?: number; ticket?: string } = {}): string {
     const qs = this.buildQuery({
       afterSeq: typeof opts.afterSeq === "number" && opts.afterSeq >= 0 ? opts.afterSeq : undefined,
       limit: opts.limit,
       tenantId: this.tenantId || undefined,
-      token: opts.includeQueryToken && this.accessToken ? this.accessToken : undefined,
+      ticket: opts.ticket?.trim() || undefined,
     })
     return `${this.endpoint.apiBaseUrl}/events/stream${qs}`
   }
@@ -415,6 +419,10 @@ export class HarnessCenterClient {
         getAccessToken: () => this.accessToken,
         getTenantId: () => this.tenantId,
         buildStreamUrl: (opts) => this.buildStreamUrl(opts),
+        requestSseTicket: async () => {
+          const res = await this.requestSseTicket()
+          return res?.ticket?.trim() || null
+        },
       },
       options,
     )

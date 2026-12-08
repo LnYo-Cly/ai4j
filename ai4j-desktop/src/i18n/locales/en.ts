@@ -5,6 +5,7 @@ import { pluginsStatsEn } from "./viewsPluginsStats"
 import { scheduleSystemEn } from "./viewsSchedules"
 import { settingsModelsEn } from "./viewsSettingsModels"
 import { workspaceFoldersEn } from "./viewsWorkspace"
+import { icebergEn } from "./viewsIceberg"
 
 export const en = {
   common: {
@@ -840,5 +841,5 @@ export const en = {
   },
   ...centerEn, ...settingsModelsEn,
   ...pluginsStatsEn,
-  ...dockTrajectoryEn, ...workspaceFoldersEn, ...decisionsEn,
+  ...dockTrajectoryEn, ...workspaceFoldersEn, ...decisionsEn, ...icebergEn,
 } as const

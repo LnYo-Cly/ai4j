@@ -26,6 +26,7 @@ import {
 } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
+import { approveAndCompleteTaskAsOwner } from "@/api/icebergClient"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -1174,11 +1175,12 @@ export function HarnessWorkBoardTab({
                                 void runAction(
                                   "complete-std",
                                   async () => {
-                                    const res = await client.completeHarnessTask(
-                                      selectedTask.taskId,
-                                      taskSubmission.submissionId,
-                                      "agent:ceo",
-                                    )
+                                    const res = await approveAndCompleteTaskAsOwner(client, {
+                                      taskId: selectedTask.taskId,
+                                      submissionId: taskSubmission.submissionId,
+                                      submissionDigest: taskSubmission.submissionDigest,
+                                      rationale: "Approved by human owner",
+                                    })
                                     setCertificate(res.deliveryCertificate)
                                   },
                                   t("harness.work.approveDone"),
@@ -1218,16 +1220,12 @@ export function HarnessWorkBoardTab({
                                       verdict: "APPROVED",
                                       findingsSummary: reviewNote || "Owner approved",
                                     })
-                                    await client.signHarnessConsent({
+                                    const res = await approveAndCompleteTaskAsOwner(client, {
+                                      taskId: selectedTask.taskId,
                                       submissionId: taskSubmission.submissionId,
-                                      approved: true,
-                                      rationale: consentNote || "Signed off",
+                                      submissionDigest: taskSubmission.submissionDigest,
+                                      rationale: consentNote || "Signed off by human owner",
                                     })
-                                    const res = await client.completeHarnessTask(
-                                      selectedTask.taskId,
-                                      taskSubmission.submissionId,
-                                      "human:owner",
-                                    )
                                     setCertificate(res.deliveryCertificate)
                                   },
                                   t("harness.work.signDone"),

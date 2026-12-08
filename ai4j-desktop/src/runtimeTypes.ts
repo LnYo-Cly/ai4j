@@ -35,7 +35,7 @@ export interface RuntimeInstanceItem {
   version?: string | null
   rawVersion?: string | null
   executablePath?: string | null
-  source?: "ha-cli" | "local" | string
+  source?: "local" | "builtin" | string
   builtin?: boolean
   providerId?: string | null
   authMode?: string | null

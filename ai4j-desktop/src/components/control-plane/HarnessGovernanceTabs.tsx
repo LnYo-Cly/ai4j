@@ -1,18 +1,7 @@
-import {
-  Activity,
-  AlertCircle,
-  CheckCircle2,
-  ChevronDown,
-  ChevronRight,
-  GitBranch,
-  HelpCircle,
-  Loader2,
-  ShieldCheck,
-  Sparkles,
-  XCircle,
-} from "lucide-react"
+import { Activity, AlertCircle, CheckCircle2, ChevronDown, ChevronRight, GitBranch, HelpCircle, Loader2, ShieldCheck, Sparkles, XCircle } from "lucide-react"
 import { useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
+import { approveAndCompleteTaskAsOwner } from "@/api/icebergClient"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -236,7 +225,12 @@ export function HarnessApprovalsTab({ ctx }: { ctx: HarnessSubViewContext }) {
                             void runAction(
                               `complete-${item.taskId}`,
                               async () => {
-                                await client.completeHarnessTask(item.taskId, sub.submissionId, "agent:ceo")
+                                await approveAndCompleteTaskAsOwner(client, {
+                                  taskId: item.taskId,
+                                  submissionId: sub.submissionId,
+                                  submissionDigest: sub.submissionDigest,
+                                  rationale: "Approved by human owner",
+                                })
                               },
                               t("harness.work.approveDone"),
                             )

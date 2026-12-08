@@ -1,20 +1,9 @@
 import { ArrowLeft, Radio, RefreshCw } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
-import {
-  DEFAULT_CENTER_BASE_PATH,
-  HarnessCenterClient,
-  type CenterSseSubscriptionHandle,
-} from "@/api/centerClient"
+import { DEFAULT_CENTER_BASE_PATH, HarnessCenterClient, type CenterSseSubscriptionHandle } from "@/api/centerClient"
 import { HarnessCenterM2Client } from "@/api/centerM2Client"
-import type {
-  AuthMethodsDiscoveryResponse,
-  CenterAgendaItem,
-  CenterLoginPayload,
-  CenterProfile,
-  CenterTaskRecord,
-  PublicHarnessBoardResponse,
-} from "@/api/centerTypes"
+import type { AuthMethodsDiscoveryResponse, CenterAgendaItem, CenterLoginPayload, CenterProfile, CenterTaskRecord, PublicHarnessBoardResponse } from "@/api/centerTypes"
 import { CenterAuthShell } from "@/components/control-plane/CenterAuthShell"
 import { CenterMeshCard } from "@/components/center/CenterMeshCard"
 import { CenterDispatchTab } from "@/components/control-plane/CenterDispatchTab"
@@ -23,26 +12,14 @@ import { CenterPeerInboxTab } from "@/components/control-plane/CenterPeerInboxTa
 import { LocalHubCard } from "@/components/control-plane/LocalHubCard"
 import { PublicHarnessBoardView } from "@/components/control-plane/PublicHarnessBoardView"
 import type { MeshHttpTransport } from "@/services/meshClient"
-import {
-  CenterConflictBanners,
-  CenterLedgerPane,
-} from "@/components/control-plane/CenterLedgerPane"
+import { CenterConflictBanners, CenterLedgerPane } from "@/components/control-plane/CenterLedgerPane"
 import { Button } from "@/components/ui/button"
 import { SegmentedControl } from "@/components/ui/segmented-control"
-import {
-  applyCenterSseEvent,
-  buildWorkBlockerTree,
-  createInitialCenterState,
-  dismissCenterConflict,
-  loadCenterProfiles,
-  mergeCursorPage,
-  recordCenterConflict,
-  saveCenterProfiles,
-  upsertCenterProfile,
-} from "@/lib/centerStore"
+import { applyCenterSseEvent, buildWorkBlockerTree, createInitialCenterState, dismissCenterConflict, loadCenterProfiles, mergeCursorPage, recordCenterConflict, saveCenterProfiles, upsertCenterProfile } from "@/lib/centerStore"
 
 export interface CenterOpsPanelProps {
   daemonClient?: MeshHttpTransport
+  projectKey?: string | null
   onToast: (msg: string) => void
   initialProfiles?: CenterProfile[]
   webHostedMode?: boolean
@@ -54,6 +31,7 @@ const DEFAULT_PAGE_LIMIT = 100
 
 export function CenterOpsPanel({
   daemonClient,
+  projectKey = null,
   onToast,
   initialProfiles,
   webHostedMode = false,
@@ -80,8 +58,9 @@ export function CenterOpsPanel({
     ...createInitialCenterState(activeProfile?.tenantId),
     authDiscovery: initialAuthDiscovery,
   }))
+  const boundScope = (projectKey || "").trim()
   const [subTab, setSubTab] = useState<"ledger" | "fleet" | "dispatch" | "peers">("ledger")
-  const [scopeFilter, setScopeFilter] = useState("")
+  const [scopeFilter, setScopeFilter] = useState(() => boundScope)
   const [statusFilter, setStatusFilter] = useState("")
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null)
   const [discovering, setDiscovering] = useState(false)
@@ -92,6 +71,7 @@ export function CenterOpsPanel({
   const [loadingPublicBoard, setLoadingPublicBoard] = useState(false)
   const [showAuthShell, setShowAuthShell] = useState(false)
   const initialProbeConsumedRef = useRef(false)
+  const prevBoundScopeRef = useRef(boundScope)
 
   const sseHandleRef = useRef<CenterSseSubscriptionHandle | null>(null)
 
@@ -157,7 +137,7 @@ export function CenterOpsPanel({
     async (opts?: { scope?: string; status?: string }) => {
       if (!client.getAccessToken()) return
       setLoadingPage(true)
-      const scope = (opts?.scope ?? scopeFilter).trim() || undefined
+      const scope = (opts?.scope ?? scopeFilter).trim() || boundScope || undefined
       const status = (opts?.status ?? statusFilter).trim() || undefined
       try {
         const [worksPage, tasksPage, execPage, agenda, nodes] = await Promise.all([
@@ -181,7 +161,7 @@ export function CenterOpsPanel({
         setLoadingPage(false)
       }
     },
-    [client, scopeFilter, statusFilter],
+    [boundScope, client, scopeFilter, statusFilter],
   )
 
   const loadMoreTasks = useCallback(async () => {
@@ -189,7 +169,7 @@ export function CenterOpsPanel({
     setLoadingPage(true)
     try {
       const nextPage = await client.listTasks({
-        scope: scopeFilter.trim() || undefined,
+        scope: scopeFilter.trim() || boundScope || undefined,
         status: statusFilter.trim() || undefined,
         cursor: state.tasks.nextCursor,
         limit: DEFAULT_PAGE_LIMIT,
@@ -203,49 +183,38 @@ export function CenterOpsPanel({
     } finally {
       setLoadingPage(false)
     }
-  }, [client, loadingPage, scopeFilter, statusFilter, state.tasks.hasMore, state.tasks.nextCursor])
+  }, [boundScope, client, loadingPage, scopeFilter, statusFilter, state.tasks.hasMore, state.tasks.nextCursor])
+
+  useEffect(() => {
+    if (prevBoundScopeRef.current === boundScope) return
+    prevBoundScopeRef.current = boundScope
+    setScopeFilter(boundScope)
+    if (state.principal && client.getAccessToken()) void loadInitialPages({ scope: boundScope })
+  }, [boundScope, client, loadInitialPages, state.principal])
 
   useEffect(() => {
     const reuseInitial = !initialProbeConsumedRef.current
     initialProbeConsumedRef.current = true
-    setState({
-      ...createInitialCenterState(activeProfile.tenantId),
-      authDiscovery: reuseInitial ? initialAuthDiscovery : null,
-    })
-    if (!(reuseInitial && initialAuthDiscovery)) {
-      void discoverAuth()
-    }
+    setState({ ...createInitialCenterState(activeProfile.tenantId), authDiscovery: reuseInitial ? initialAuthDiscovery : null })
+    if (!(reuseInitial && initialAuthDiscovery)) void discoverAuth()
     if (!activeProfile.accessToken) {
-      if (!(reuseInitial && initialPublicBoard)) {
-        void refreshPublicBoard()
-      }
+      if (!(reuseInitial && initialPublicBoard)) void refreshPublicBoard()
       return
     }
     void client
       .me()
       .then(async (principal) => {
         const depts = await client.listDepartments(principal.tenantId).catch(() => null)
-        setState((prev) => ({
-          ...prev,
-          principal,
-          activeTenantId: principal.tenantId,
-          departments: depts?.departments ?? [],
-        }))
+        setState((prev) => ({ ...prev, principal, activeTenantId: principal.tenantId, departments: depts?.departments ?? [] }))
         await loadInitialPages()
       })
-      .catch((err) => {
-        setState((prev) => recordCenterConflict(prev, err))
-      })
+      .catch((err) => setState((prev) => recordCenterConflict(prev, err)))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeProfile.id])
 
   useEffect(() => {
-    if (sseHandleRef.current) {
-      sseHandleRef.current.close()
-      sseHandleRef.current = null
-    }
+    if (sseHandleRef.current) { sseHandleRef.current.close(); sseHandleRef.current = null }
     if (!state.principal || !client.getAccessToken()) return
-
     const handle = client.subscribeEvents({
       afterSeq: state.lastEventSeq,
       onStatusChange: (sseStatus) => setState((prev) => ({ ...prev, sseStatus })),
@@ -260,11 +229,7 @@ export function CenterOpsPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [client, state.principal?.principalId, state.principal?.tenantId])
 
-  const runMutatingAction = async <T,>(
-    key: string,
-    entityId: string | null,
-    fn: () => Promise<T>,
-  ): Promise<T | null> => {
+  const runMutatingAction = async <T,>(key: string, entityId: string | null, fn: () => Promise<T>): Promise<T | null> => {
     setBusyAction(key)
     try {
       return await fn()
@@ -325,19 +290,35 @@ export function CenterOpsPanel({
     onToast(t("center.auth.signedOutToast"))
   }
 
+  const activeScope = scopeFilter.trim() || boundScope
+  const { scopedWorks, scopedTasks, scopedExecs, scopedAgenda } = useMemo(() => {
+    if (!activeScope) {
+      return { scopedWorks: state.works.items, scopedTasks: state.tasks.items, scopedExecs: state.executions.items, scopedAgenda: state.agenda }
+    }
+    const ok = (s?: string | null) => !s || s === activeScope || s.startsWith(`${activeScope}/`)
+    return {
+      scopedWorks: state.works.items.filter((w) => ok(w.scopeKey)),
+      scopedTasks: state.tasks.items.filter((item) => ok(item.scopeKey)),
+      scopedExecs: state.executions.items.filter((e) => ok(e.scopeKey)),
+      scopedAgenda: state.agenda
+        ? { ...state.agenda, awaitingRuling: (state.agenda.awaitingRuling ?? []).filter((a) => ok(a.scopeKey)), answeredPendingFollowUp: (state.agenda.answeredPendingFollowUp ?? []).filter((a) => ok(a.scopeKey)) }
+        : null,
+    }
+  }, [activeScope, state.agenda, state.executions.items, state.tasks.items, state.works.items])
+
   const blockerTree = useMemo(
-    () => buildWorkBlockerTree(state.works.items, state.tasks.items, state.executions.items, state.agenda),
-    [state.works.items, state.tasks.items, state.executions.items, state.agenda],
+    () => buildWorkBlockerTree(scopedWorks, scopedTasks, scopedExecs, scopedAgenda),
+    [scopedWorks, scopedTasks, scopedExecs, scopedAgenda],
   )
 
   const selectedTask: CenterTaskRecord | null = useMemo(() => {
-    if (!selectedTaskId) return state.tasks.items[0] ?? null
-    return state.tasks.items.find((item) => item.taskId === selectedTaskId) ?? state.tasks.items[0] ?? null
-  }, [selectedTaskId, state.tasks.items])
+    if (!selectedTaskId) return scopedTasks[0] ?? null
+    return scopedTasks.find((item) => item.taskId === selectedTaskId) ?? scopedTasks[0] ?? null
+  }, [selectedTaskId, scopedTasks])
 
   const selectedTaskExecs = useMemo(
-    () => (selectedTask ? state.executions.items.filter((e) => e.taskId === selectedTask.taskId) : []),
-    [selectedTask, state.executions.items],
+    () => (selectedTask ? scopedExecs.filter((e) => e.taskId === selectedTask.taskId) : []),
+    [selectedTask, scopedExecs],
   )
 
   const handleApproveSubmission = async (item: CenterAgendaItem) => {
@@ -459,7 +440,7 @@ export function CenterOpsPanel({
                 onValueChange={setSubTab}
                 testIdPrefix="center-subtab"
                 options={[
-                  { value: "ledger", label: t("center.tabs.ledger"), count: state.tasks.items.length },
+                  { value: "ledger", label: t("center.tabs.ledger"), count: scopedTasks.length },
                   { value: "fleet", label: t("center.tabs.fleet"), count: state.nodes.length },
                   { value: "dispatch", label: t("centerDispatch.tabLabel") },
                   { value: "peers", label: t("centerPeers.tabLabel") },
@@ -547,8 +528,8 @@ export function CenterOpsPanel({
       ) : subTab === "dispatch" ? (
         <CenterDispatchTab
           m2Client={m2Client}
-          tasks={state.tasks.items}
-          executions={state.executions.items}
+          tasks={scopedTasks}
+          executions={scopedExecs}
           recentEvents={state.recentEvents}
           onRefreshCenter={loadInitialPages}
           onError={handleCenterError}
@@ -565,15 +546,16 @@ export function CenterOpsPanel({
       ) : (
         <CenterLedgerPane
           blockerTree={blockerTree}
-          loadedTaskCount={state.tasks.items.length}
+          loadedTaskCount={scopedTasks.length}
           loadedPages={state.tasks.loadedPages}
           hasMoreTasks={state.tasks.hasMore}
           loadingPage={loadingPage}
+          projectKey={boundScope || undefined}
           scopeFilter={scopeFilter}
           statusFilter={statusFilter}
           selectedTask={selectedTask}
           selectedTaskExecs={selectedTaskExecs}
-          agenda={state.agenda}
+          agenda={scopedAgenda}
           busyAction={busyAction}
           onScopeChange={setScopeFilter}
           onStatusChange={(nextStatus) => {

@@ -23,7 +23,6 @@
     "ai4j-cli/src/main/java/io/github/lnyocly/ai4j/cli/render/CliThemeStyler.java": 925,
     "ai4j-cli/src/main/java/io/github/lnyocly/ai4j/cli/rpc/Ai4jHttpDaemonServer.java": 2324,
     "ai4j-cli/src/main/java/io/github/lnyocly/ai4j/cli/rpc/DualScopeMemoryService.java": 1131,
-    "ai4j-cli/src/main/java/io/github/lnyocly/ai4j/cli/rpc/HaCliBridgeAdapter.java": 1825,
     "ai4j-cli/src/main/java/io/github/lnyocly/ai4j/cli/rpc/HarnessAmbientDaemon.java": 1507,
     "ai4j-cli/src/main/java/io/github/lnyocly/ai4j/cli/rpc/HarnessControlPlaneService.java": 2601,
     "ai4j-cli/src/main/java/io/github/lnyocly/ai4j/cli/rpc/HarnessDreamEngine.java": 928,

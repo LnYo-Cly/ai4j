@@ -117,12 +117,6 @@ export function BrandMark({ className = "h-5 w-5 shrink-0" }: { className?: stri
 
 export function modeDisplay(mode: AgentMode, translate: (k: string) => string = (k) => i18n.t(k)) {
   switch (mode) {
-    case "harness":
-      return {
-        label: translate("modes.harness.label"),
-        desc: translate("modes.harness.desc"),
-        icon: <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />,
-      }
     case "ptc":
       return {
         label: translate("modes.ptc.label"),
@@ -162,15 +156,14 @@ export function getBuiltinSlashCmds(
     { cmd: "/undo", desc: translate("slashCmds.undo"), source: "builtin", category: "session" },
     { cmd: "/export", desc: translate("slashCmds.exportMd"), source: "builtin", category: "session" },
     { cmd: "/mode standard", desc: translate("slashCmds.modeStandard"), source: "builtin", category: "workflow" },
-    { cmd: "/mode harness", desc: translate("slashCmds.modeHarness"), source: "builtin", category: "workflow" },
     { cmd: "/mode ptc", desc: translate("slashCmds.modePtc"), source: "builtin", category: "workflow" },
     { cmd: "/mode minimal", desc: translate("slashCmds.modeMinimal"), source: "builtin", category: "workflow" },
     { cmd: "/mode creator", desc: translate("slashCmds.modeCreator"), source: "builtin", category: "workflow" },
     { cmd: "/jobs", desc: translate("slashCmds.jobs"), source: "builtin", category: "tools" },
     { cmd: "/files", desc: translate("slashCmds.files"), source: "builtin", category: "tools" },
     { cmd: "/preview", desc: translate("slashCmds.preview"), source: "builtin", category: "tools" },
+    { cmd: "/secret", desc: translate("iceberg.slashSecretDesc"), source: "builtin", category: "tools" },
     { cmd: "/settings", desc: translate("slashCmds.settings"), source: "builtin", category: "tools" },
-    { cmd: "/harness", desc: translate("slashCmds.harness"), source: "builtin", category: "tools" },
     { cmd: "/memory", desc: translate("slashCmds.memory"), source: "builtin", category: "tools" },
     { cmd: "/trajectory", desc: translate("slashCmds.trajectory"), source: "builtin", category: "tools" },
     { cmd: "/models", desc: translate("slashCmds.models"), source: "builtin", category: "tools" },

@@ -3,6 +3,7 @@ import {
   ChevronDown,
   Code2,
   Compass,
+  KeyRound,
   Loader2,
   PanelRight,
   Paperclip,
@@ -54,8 +55,6 @@ export interface MentionPopupItem {
 
 export function getModeIcon(mode: AgentMode) {
   switch (mode) {
-    case "harness":
-      return <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
     case "ptc":
       return <Code2 className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
     case "minimal":
@@ -67,12 +66,12 @@ export function getModeIcon(mode: AgentMode) {
   }
 }
 
-export function normalizeModeKey(mode: AgentMode): "standard" | "harness" | "ptc" | "minimal" | "creator" {
-  if (mode === "harness" || mode === "ptc" || mode === "minimal" || mode === "creator") return mode
+export function normalizeModeKey(mode: AgentMode): "standard" | "ptc" | "minimal" | "creator" {
+  if (mode === "ptc" || mode === "minimal" || mode === "creator") return mode
   return "standard"
 }
 
-const CORE_MODES: Array<"standard" | "harness"> = ["standard", "harness"]
+const CORE_MODES: Array<"standard"> = ["standard"]
 const ADVANCED_MODES: Array<"ptc" | "minimal" | "creator"> = ["ptc", "minimal", "creator"]
 
 /** Radix DropdownMenu Mode Switcher — zero outside-click conflicts, grouped Core + Specialized */
@@ -92,7 +91,7 @@ export function ModeDropdownButton({
   const { t } = useTranslation()
   const activeKey = normalizeModeKey(mode)
 
-  const renderItem = (m: "standard" | "harness" | "ptc" | "minimal" | "creator") => {
+  const renderItem = (m: "standard" | "ptc" | "minimal" | "creator") => {
     const active = activeKey === m
     return (
       <DropdownMenuItem
@@ -217,11 +216,13 @@ export function ComposerPlusMenu({
   onAttachClick,
   onTogglePlanMode,
   onOpenRightDock,
+  onOpenSecretVault,
 }: {
   planMode: boolean
   onAttachClick: () => void
   onTogglePlanMode: () => void
   onOpenRightDock: () => void
+  onOpenSecretVault?: () => void
 }) {
   const { t } = useTranslation()
   return (
@@ -230,6 +231,7 @@ export function ComposerPlusMenu({
         <DropdownMenuTrigger asChild>
           <button
             type="button"
+            data-testid="composer-plus-trigger"
             aria-label={t("composer.plusTooltip")}
             className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-[var(--ai4j-text-muted)] transition-colors hover:bg-[var(--ai4j-alpha-soft)] hover:text-[var(--ai4j-text-primary)] active:scale-95 cursor-pointer"
           >
@@ -237,7 +239,7 @@ export function ComposerPlusMenu({
           </button>
         </DropdownMenuTrigger>
       </Tip>
-      <DropdownMenuContent side="top" align="start" className="w-52">
+      <DropdownMenuContent side="top" align="start" className="w-56">
         <DropdownMenuItem onSelect={onAttachClick}>
           <Paperclip className="h-3.5 w-3.5 text-[var(--ai4j-text-dim)]" />
           <span>{t("composer.attachFile")}</span>
@@ -246,6 +248,12 @@ export function ComposerPlusMenu({
           <Compass className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />
           <span>{planMode ? t("composer.exitPlanMode") : t("composer.enterPlanMode")}</span>
         </DropdownMenuItem>
+        {onOpenSecretVault && (
+          <DropdownMenuItem data-testid="composer-open-secret-vault" onSelect={onOpenSecretVault}>
+            <KeyRound className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+            <span>{t("iceberg.openSecretVault")}</span>
+          </DropdownMenuItem>
+        )}
         <DropdownMenuSeparator />
         <DropdownMenuItem onSelect={onOpenRightDock}>
           <PanelRight className="h-3.5 w-3.5 text-[var(--ai4j-text-dim)]" />

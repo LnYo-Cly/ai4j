@@ -475,7 +475,7 @@ test("centerZh and centerEn locales (and harness.nav.center) maintain strict 1:1
   expect(collectLeafKeys(en.harness.nav)).toEqual(collectLeafKeys(zhCN.harness.nav))
 })
 
-test("F-04/F-05/N-01/N-02 regressions: valid AuthCredentials.Type, unclipped 100+ Work tasks, EventSource named events, and AUTH_SELF_REVIEW_DENIED", () => {
+test("F-04/F-05/N-01/N-02 regressions: valid AuthCredentials.Type, unclipped 100+ Work tasks, EventSource named events, and AUTH_SELF_REVIEW_DENIED", async () => {
   // F-04: inferCredentialsType never returns invalid 'OIDC' enum; only valid AuthCredentials.Type values
   const VALID_ENUMS = new Set(["LOCAL", "PASSWORD", "BEARER_TOKEN", "OIDC_JWT", "NODE_TOKEN", "CUSTOM"])
   const oidcManifest = {
@@ -550,8 +550,9 @@ test("F-04/F-05/N-01/N-02 regressions: valid AuthCredentials.Type, unclipped 100
   expect(html).toContain("Task Item #100")
   expect(html).toContain("125")
 
-  // N-01: EventSource mode subscribes to named Harness SSE events (task.created, fleet.node_approved)
+  // N-01: EventSource mode requests single-use SSE ticket (?ticket=, never ?token=) and subscribes to named Harness SSE events
   const listeners = new Map()
+  let capturedUrl = ""
   const fakeEventSource = {
     onopen: null,
     onerror: null,
@@ -564,12 +565,23 @@ test("F-04/F-05/N-01/N-02 regressions: valid AuthCredentials.Type, unclipped 100
   const client = new HarnessCenterClient({
     baseUrl: "https://center.example",
     accessToken: "tok",
-    eventSourceFactory: () => fakeEventSource,
+    fetchImpl: async () =>
+      new Response(JSON.stringify({ ticket: "sse-ticket-01" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    eventSourceFactory: (url) => {
+      capturedUrl = url
+      return fakeEventSource
+    },
   })
   const sub = client.subscribeEvents({
     preferEventSource: true,
     onEvent: (f) => received.push(f),
   })
+  await new Promise((r) => setTimeout(r, 10))
+  expect(capturedUrl).toContain("ticket=sse-ticket-01")
+  expect(capturedUrl).not.toContain("token=")
   expect(listeners.has("task.created")).toBe(true)
   expect(listeners.has("fleet.node_approved")).toBe(true)
   listeners.get("task.created")({
@@ -595,8 +607,9 @@ test("F-04/F-05/N-01/N-02 regressions: valid AuthCredentials.Type, unclipped 100
   expect(centerEn.center.conflicts.AUTH_SELF_REVIEW_DENIED).toBeTruthy()
 })
 
-test("centerSse subscribes to steer.injected (not execution.steered) and patches target execution live", () => {
+test("centerSse subscribes to steer.injected (not execution.steered) and patches target execution live", async () => {
   const listeners = new Map()
+  let capturedUrl = ""
   const fakeEventSource = {
     onopen: null,
     onerror: null,
@@ -610,12 +623,23 @@ test("centerSse subscribes to steer.injected (not execution.steered) and patches
     baseUrl: "https://hub.example",
     accessToken: "tok",
     tenantId: "tenant-alpha",
-    eventSourceFactory: () => fakeEventSource,
+    fetchImpl: async () =>
+      new Response(JSON.stringify({ ticket: "sse-ticket-02" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    eventSourceFactory: (url) => {
+      capturedUrl = url
+      return fakeEventSource
+    },
   })
   const sub = client.subscribeEvents({
     preferEventSource: true,
     onEvent: (frame) => received.push(frame),
   })
+  await new Promise((r) => setTimeout(r, 10))
+  expect(capturedUrl).toContain("ticket=sse-ticket-02")
+  expect(capturedUrl).not.toContain("token=")
 
   expect(listeners.has("steer.injected")).toBe(true)
   expect(listeners.has("execution.steered")).toBe(false)

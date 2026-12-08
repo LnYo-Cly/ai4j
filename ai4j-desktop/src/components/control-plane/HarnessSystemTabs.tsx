@@ -371,7 +371,6 @@ export function HarnessSystemTab({ ctx }: { ctx: HarnessSubViewContext }) {
   const { t } = useTranslation()
   const { overview, activeNodeId, client, busyAction, runAction, onSwitchNode, onOpenNodeModal } = ctx
   const isStrict = overview?.closeoutSettings?.profile === "strict"
-  const isHaCli = overview?.ledgerBackend === "ha-cli"
   const ambient = overview?.ambient
   const schedules = overview?.schedules ?? []
   const channels = ambient?.channels ?? []
@@ -419,41 +418,9 @@ export function HarnessSystemTab({ ctx }: { ctx: HarnessSubViewContext }) {
                   {t("harness.system.ledgerSource")}
                 </div>
                 <div className="mt-0.5 truncate font-mono text-[11px] text-zinc-400" title={overview?.scopeKey}>
-                  {isHaCli
-                    ? `ha CLI v${overview?.haVersion || "0.1"} (Legacy) · ${overview?.scopeKey || "-"}`
-                    : `${t("harness.builtinLedger")} · ${overview?.scopeKey || "-"}`}
+                  {`${t("harness.builtinLedger")} · ${overview?.scopeKey || "-"}`}
                 </div>
               </div>
-              {isHaCli && (
-                <SegmentedControl<"ha-cli" | "builtin">
-                  size="sm"
-                  value={isHaCli ? "ha-cli" : "builtin"}
-                  onValueChange={(next) => {
-                    if (next === "ha-cli" && !isHaCli) {
-                      void runAction(
-                        "backend-ha",
-                        async () => {
-                          await client.setHarnessBackend("ha-cli")
-                        },
-                        t("harness.switchedHaCli"),
-                      )
-                    } else if (next === "builtin" && isHaCli) {
-                      void runAction(
-                        "backend-builtin",
-                        async () => {
-                          await client.setHarnessBackend("builtin")
-                        },
-                        t("harness.switchedBuiltin"),
-                      )
-                    }
-                  }}
-                  options={[
-                    { value: "ha-cli", label: "HA CLI" },
-                    { value: "builtin", label: t("harness.runtime.builtinBadge") },
-                  ]}
-                  className="shrink-0"
-                />
-              )}
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 text-[12.5px]">

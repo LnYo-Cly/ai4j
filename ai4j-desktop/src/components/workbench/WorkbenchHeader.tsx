@@ -69,11 +69,14 @@ interface WorkbenchHeaderProps {
   overviewPopoverOpen?: boolean
   daemonReconnect: { attempt: number; delayMs: number; reason?: string } | null
   connectError: string | null
+  ambientRunningCount?: number
+  ambientPendingCount?: number
 
   onOpenMobileDrawer: () => void
   onSelectNavPage: (page: NavPage) => void
   onSelectWorkbenchTab: (tab: WorkbenchTab) => void
   onOpenRightDockTab: (tab: RightDockTab) => void
+  onOpenAmbientDrawer?: () => void
   onToggleRightDock: () => void
   onToggleFilesDrawer?: () => void
   onCloseFilesDrawer?: () => void
@@ -108,10 +111,13 @@ export function WorkbenchHeader({
   rightDockTab,
   daemonReconnect,
   connectError,
+  ambientRunningCount,
+  ambientPendingCount = 0,
   onOpenMobileDrawer,
   onSelectNavPage,
   onSelectWorkbenchTab,
   onOpenRightDockTab,
+  onOpenAmbientDrawer,
   onToggleRightDock,
   onReconnectDaemon,
   onExportMarkdown,
@@ -123,7 +129,7 @@ export function WorkbenchHeader({
   const [actionsMenuOpen, setActionsMenuOpen] = useState(false)
 
   // Single-track views own their own left rail + top drag region
-  if (navPage === "harness" || navPage === "settings" || navPage === "models" || navPage === "knowledge") {
+  if (navPage === "harness" || navPage === "inbox" || navPage === "settings" || navPage === "models" || navPage === "knowledge") {
     return null
   }
 
@@ -136,12 +142,17 @@ export function WorkbenchHeader({
     (agentsSnapshot?.subagentRunning ?? 0) +
     (agentsSnapshot?.teamRunning ?? 0) +
     (agentsSnapshot?.workerRunning ?? 0)
+  const effectiveAmbientRunning = ambientRunningCount ?? activeAgentsCount
+  const showAmbientPulse = effectiveAmbientRunning > 0 || ambientPendingCount > 0
   const runningJobsCount = jobs.runningCount ?? 0
   const totalAdded = files.reduce((sum, f) => sum + (f.added || 0), 0)
   const totalRemoved = files.reduce((sum, f) => sum + (f.removed || 0), 0)
 
   const isSubWorkbenchView =
-    navPage === "workbench" && workbenchTab !== "chat" && !isEmptyLanding
+    navPage === "workbench" &&
+    workbenchTab !== "chat" &&
+    workbenchTab !== "ledger" &&
+    !isEmptyLanding
 
   const headingText =
     navPage === "memory"
@@ -216,10 +227,80 @@ export function WorkbenchHeader({
           </span>
         )}
 
-        {/* Zero-value suppression: only surface live running agents or jobs when > 0 */}
+        {/* Binary Iceberg Switch: Chat | Ledger (对话 ｜ 台账) */}
+        {navPage === "workbench" && !isNoProject && !isSubWorkbenchView && (
+          <div
+            role="tablist"
+            aria-label={t("iceberg.tabChat")}
+            className="inline-flex h-7 shrink-0 items-center rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] p-0.5 text-[11.5px]"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={workbenchTab !== "ledger"}
+              data-testid="workbench-tab-chat"
+              onClick={() => onSelectWorkbenchTab("chat")}
+              className={cn(
+                "rounded-md px-2.5 py-0.5 font-medium transition-colors cursor-pointer",
+                workbenchTab !== "ledger"
+                  ? "bg-[var(--ai4j-surface-0)] text-[var(--ai4j-text-primary)] shadow-xs"
+                  : "text-[var(--ai4j-text-muted)] hover:text-[var(--ai4j-text-primary)]",
+              )}
+            >
+              {t("iceberg.tabChat")}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={workbenchTab === "ledger"}
+              data-testid="workbench-tab-ledger"
+              onClick={() => onSelectWorkbenchTab("ledger")}
+              className={cn(
+                "rounded-md px-2.5 py-0.5 font-medium transition-colors cursor-pointer",
+                workbenchTab === "ledger"
+                  ? "bg-[var(--ai4j-surface-0)] text-[var(--ai4j-text-primary)] shadow-xs"
+                  : "text-[var(--ai4j-text-muted)] hover:text-[var(--ai4j-text-primary)]",
+              )}
+            >
+              {t("iceberg.tabLedger")}
+            </button>
+          </div>
+        )}
+
+        {/* Idle-invisible Ambient Pulse Capsule (only surfaces when workers run or items await ruling) */}
+        {navPage === "workbench" && !isNoProject && showAmbientPulse && !isMobileViewport && (
+          <button
+            type="button"
+            data-testid="workbench-ambient-pulse"
+            onClick={() => (onOpenAmbientDrawer ? onOpenAmbientDrawer() : onOpenRightDockTab("harness"))}
+            title={t("iceberg.ambientTooltip")}
+            className={cn(
+              "inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-[11.5px] font-medium transition-colors cursor-pointer",
+              ambientPendingCount > 0
+                ? "border-amber-500/35 bg-amber-500/10 text-amber-700 hover:bg-amber-500/15 dark:text-amber-300"
+                : "border-emerald-500/35 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/15 dark:text-emerald-300",
+            )}
+          >
+            <span
+              className={cn(
+                "h-1.5 w-1.5 rounded-full",
+                effectiveAmbientRunning > 0 ? "animate-pulse bg-emerald-500" : "bg-amber-500",
+              )}
+            />
+            {effectiveAmbientRunning > 0 && (
+              <span className="tabular-nums">{t("iceberg.ambientRunning", { count: effectiveAmbientRunning })}</span>
+            )}
+            {effectiveAmbientRunning > 0 && ambientPendingCount > 0 && <span className="opacity-50">·</span>}
+            {ambientPendingCount > 0 && (
+              <span className="tabular-nums">{t("iceberg.ambientPending", { count: ambientPendingCount })}</span>
+            )}
+          </button>
+        )}
+
+        {/* Zero-value suppression: only surface live running jobs when > 0 */}
         {navPage === "workbench" && !isEmptyLanding && !isMobileViewport && (
           <div className="flex shrink-0 items-center gap-1.5 text-[11.5px]">
-            {activeAgentsCount > 0 && (
+            {activeAgentsCount > 0 && !showAmbientPulse && (
               <button
                 type="button"
                 onClick={() => onOpenRightDockTab("agents")}

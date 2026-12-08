@@ -154,7 +154,7 @@ public class TuiBridgeService implements Closeable {
     private final PluginManagerService pluginManager;
     private final boolean ownsPluginManager;
     private final HarnessControlPlaneService harnessControlPlane;
-    private final HaCliBridgeAdapter haCliBridge;
+    private final HarnessEventThrottleSupport harnessEventThrottle;
     private final HarnessRuntimeOrchestrator harnessOrchestrator;
     private final HarnessAmbientDaemon harnessAmbientDaemon;
     private final BackgroundJobManager backgroundJobManager;
@@ -326,14 +326,16 @@ public class TuiBridgeService implements Closeable {
             this.pluginManager.initializeAndLoadEnabled();
             this.ownsPluginManager = true;
         }
+        this.harnessEventThrottle = new HarnessEventThrottleSupport(
+                this::emitHarnessUpdatedNow,
+                this::emitAgentsUpdatedNow
+        );
         this.harnessControlPlane = new HarnessControlPlaneService(
                 this.workspacePath,
                 () -> { synchronized (stateLock) { return currentSlot().sessionId(); } },
                 () -> { synchronized (stateLock) { String m = currentOptions == null ? null : trimToNull(currentOptions.getModel()); return m == null ? "ai4j-agent" : m; } },
                 this::emitHarnessUpdated
         );
-        this.haCliBridge = new HaCliBridgeAdapter(this.workspacePath, this::emitHarnessUpdated);
-        this.haCliBridge.warmAsync();
         this.harnessOrchestrator = new HarnessRuntimeOrchestrator(
                 this.workspacePath,
                 this.harnessControlPlane,
@@ -638,17 +640,19 @@ public class TuiBridgeService implements Closeable {
         ov.put("detectedInstallations", localInstalls);
         ov.put("ambient", harnessAmbientDaemon.statusSnapshot());
         ov.put("a2aServer", harnessOrchestrator.getInboundA2aStatus());
-        if (haCliBridge.isProxyActive()) {
-            Map<String, Object> proxied = haCliBridge.buildProxiedOverview(ov);
-            harnessOrchestrator.enrichOverviewRuntimesAndInstallations(proxied, localInstalls);
-            return proxied;
-        }
-        ov.putAll(haCliBridge.buildStatusMetadata());
+        ov.put("ledgerBackend", "builtin");
         return ov;
     }
 
     private void emitHarnessUpdated() {
         if (closed.get()) {
+            return;
+        }
+        harnessEventThrottle.requestOverviewEmit();
+    }
+
+    private void emitHarnessUpdatedNow() {
+        if (closed.get() || harnessControlPlane == null || harnessOrchestrator == null || harnessAmbientDaemon == null) {
             return;
         }
         try {
@@ -660,6 +664,13 @@ public class TuiBridgeService implements Closeable {
 
     private void emitAgentsUpdated() {
         if (closed.get()) {
+            return;
+        }
+        harnessEventThrottle.requestAgentsEmit();
+    }
+
+    private void emitAgentsUpdatedNow() {
+        if (closed.get() || harnessOrchestrator == null) {
             return;
         }
         try {
@@ -7241,9 +7252,9 @@ public class TuiBridgeService implements Closeable {
             pluginManager.close();
         }
         backgroundJobManager.close();
+        harnessEventThrottle.close();
         harnessOrchestrator.shutdown();
         harnessAmbientDaemon.close();
-        haCliBridge.close();
         harnessControlPlane.close();
     }
 
@@ -7254,13 +7265,8 @@ public class TuiBridgeService implements Closeable {
             String actorId = params == null ? null : trimToNull(CliJson.getString(params, "actorId"));
             return buildEnrichedHarnessOverview(actorId);
         }
-        if ("harness.backend.set".equals(method)) {
-            String backend = params == null ? HaCliBridgeAdapter.BACKEND_AUTO : trimToNull(CliJson.getString(params, "backend"));
-            haCliBridge.setPreference(backend);
-            Map<String, Object> ov = buildEnrichedHarnessOverview("owner");
-            emitEvent("harness.updated", ov);
-            emitEvent("session.status", buildSessionSnapshot());
-            return ov;
+        if ("harness.trace".equals(method)) {
+            return MultiWorkspaceInboxAggregator.tracePath(harnessControlPlane, params);
         }
         if ("harness.settings.get".equals(method)) {
             return harnessControlPlane.getCloseoutSettings();
@@ -7297,10 +7303,6 @@ public class TuiBridgeService implements Closeable {
             return harnessOrchestrator.removeRuntimeInstance(params);
         }
         if ("harness.runtime.probe".equals(method)) {
-            String rtId = CliJson.getString(params, "id");
-            if (rtId != null && rtId.startsWith("ha:") && haCliBridge.isProxyActive()) {
-                return haCliBridge.probeRuntimeInstance(rtId);
-            }
             return harnessOrchestrator.probeRuntimeInstance(params);
         }
         if ("harness.runtime.cancel".equals(method) || "harness.worker.cancel".equals(method)) {
@@ -7337,10 +7339,6 @@ public class TuiBridgeService implements Closeable {
             return harnessControlPlane.submitTask(params);
         }
         if ("harness.task.complete".equals(method)) {
-            if (haCliBridge.isProxyActive()) {
-                String tid = params == null ? null : trimToNull(CliJson.getString(params, "taskId"));
-                return haCliBridge.completeTask(tid);
-            }
             return harnessControlPlane.completeTask(params);
         }
         if ("harness.delivery.certificate".equals(method)) {
@@ -7359,25 +7357,15 @@ public class TuiBridgeService implements Closeable {
             return harnessControlPlane.steerExecution(params);
         }
         if ("harness.explain".equals(method)) {
-            if (haCliBridge.isProxyActive()) {
-                String ref = params == null ? null : trimToNull(CliJson.getString(params, "entityRef"));
-                return haCliBridge.explain(ref);
-            }
             return harnessControlPlane.explain(params);
         }
         if ("harness.task.docs".equals(method)) {
             String taskId = params == null ? null : trimToNull(CliJson.getString(params, "taskId"));
-            if (haCliBridge.isProxyActive()) {
-                return haCliBridge.readTaskDocs(taskId);
-            }
             return harnessControlPlane.readTaskDocs(taskId);
         }
         if ("harness.inspect".equals(method)) {
             String kind = params == null ? null : trimToNull(CliJson.getString(params, "kind"));
             String id = params == null ? null : trimToNull(CliJson.getString(params, "id"));
-            if (haCliBridge.isProxyActive()) {
-                return haCliBridge.inspectEntity(kind, id);
-            }
             return harnessControlPlane.inspectEntity(kind, id);
         }
         if ("harness.work.create".equals(method)) {
@@ -7387,10 +7375,6 @@ public class TuiBridgeService implements Closeable {
             return harnessControlPlane.createTodo(params);
         }
         if ("harness.todo.promote".equals(method)) {
-            if (haCliBridge.isProxyActive()) {
-                String todoId = params == null ? null : trimToNull(CliJson.getString(params, "todoId"));
-                return haCliBridge.promoteTodo(todoId);
-            }
             return harnessControlPlane.promoteTodo(params);
         }
         if ("harness.fact.record".equals(method)) {
@@ -7400,11 +7384,6 @@ public class TuiBridgeService implements Closeable {
             return harnessControlPlane.proposeDecision(params);
         }
         if ("harness.decision.resolve".equals(method)) {
-            if (haCliBridge.isProxyActive()) {
-                String decisionId = params == null ? null : trimToNull(CliJson.getString(params, "decisionId"));
-                String status = params == null ? null : trimToNull(CliJson.getString(params, "status"));
-                return haCliBridge.resolveDecision(decisionId, status);
-            }
             return harnessControlPlane.resolveDecision(params);
         }
         if ("harness.decision.reckon".equals(method)) {
@@ -7465,9 +7444,6 @@ public class TuiBridgeService implements Closeable {
             return harnessControlPlane.startSquadRun(params);
         }
         if ("harness.ledger.rebuild".equals(method)) {
-            if (haCliBridge.isProxyActive()) {
-                return haCliBridge.rebuildProjection();
-            }
             return harnessControlPlane.rebuildProjection();
         }
         if ("harness.node.list".equals(method)) {
