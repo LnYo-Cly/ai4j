@@ -525,18 +525,27 @@ public class HarnessCenterController {
 
     // ---- Tenant-Isolated SSE Live Stream ----
 
+    @PostMapping("${ai4j.harness.web.base-path:/api/harness}/events/ticket")
+    public Map<String, Object> issueSseTicket(
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            @RequestHeader(value = HarnessControlPlaneProtocol.HEADER_TENANT_ID, required = false) String tenantHeader,
+            @RequestParam(value = "tenantId", required = false) String tenantParam) {
+        return governanceHandler.issueSseTicket(authorization, tenantHeader, tenantParam);
+    }
+
     @GetMapping(value = "${ai4j.harness.web.base-path:/api/harness}/events/stream",
             produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter streamEvents(
             @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
             @RequestHeader(value = HarnessControlPlaneProtocol.HEADER_LAST_EVENT_ID, required = false) String lastEventIdHeader,
             @RequestHeader(value = HarnessControlPlaneProtocol.HEADER_TENANT_ID, required = false) String tenantHeader,
+            @RequestParam(value = "ticket", required = false) String sseTicket,
             @RequestParam(value = "token", required = false) String queryToken,
             @RequestParam(value = "tenantId", required = false) String tenantParam,
             @RequestParam(value = "afterSeq", required = false) Long afterSeqParam,
             @RequestParam(value = "limit", required = false) Integer limitParam) {
         return governanceHandler.streamEvents(authorization, lastEventIdHeader, tenantHeader,
-                queryToken, tenantParam, afterSeqParam, limitParam);
+                sseTicket, queryToken, tenantParam, afterSeqParam, limitParam);
     }
 
     // ---- Uniform HTTP Exception Translation ----

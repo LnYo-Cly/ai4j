@@ -629,6 +629,7 @@ public final class KnowledgeLedgerService {
                                     .factTypeId(newSpec.getFactTypeId())
                                     .factTypeVersion(newSpec.getFactTypeVersion())
                                     .typedPayloadJson(newSpec.getTypedPayloadJson())
+                                    .observedCommit(HarnessSupport.trimToNull(newSpec.getObservedCommit()))
                                     .createdAtEpochMs(now)
                                     .provenance(HarnessSupport.provenance(effectiveActor, defaultActor, null, null, "fact", newId))
                                     .evidenceIds(HarnessSupport.copyList(newSpec.getEvidenceIds()))
@@ -660,6 +661,9 @@ public final class KnowledgeLedgerService {
                             ctx.appendEvent("fact.recorded", HarnessEntityIndex.TYPE_FACT, newId, 1L, actorKey,
                                     HarnessSupport.mapOf("supersedesFactId", oldId, "statement", replacement.getStatement()),
                                     newRow.getPayloadJson(), null);
+                            ctx.appendEvent("relation.created", HarnessEntityIndex.TYPE_RELATION, relId, 1L, actorKey,
+                                    HarnessSupport.mapOf("type", rel.getType(), "from", newId, "to", oldId),
+                                    HarnessJson.toJson(rel), null);
                             return replacement.copy();
                         }
                     });
@@ -705,6 +709,7 @@ public final class KnowledgeLedgerService {
                         .factTypeId(newSpec.getFactTypeId())
                         .factTypeVersion(newSpec.getFactTypeVersion())
                         .typedPayloadJson(newSpec.getTypedPayloadJson())
+                        .observedCommit(HarnessSupport.trimToNull(newSpec.getObservedCommit()))
                         .createdAtEpochMs(now)
                         .provenance(HarnessSupport.provenance(effectiveActor, defaultActor, null, null, "fact", newId))
                         .evidenceIds(HarnessSupport.copyList(newSpec.getEvidenceIds()))
@@ -726,6 +731,8 @@ public final class KnowledgeLedgerService {
                         .metadata(HarnessSupport.mapOf("supersession", true, "reason", reason))
                         .build();
                 state.getRelations().put(relId, rel);
+                eventJournal.addEvent(state, "relation.created", relId, effectiveActor,
+                        HarnessSupport.mapOf("type", RelationType.DERIVED_FROM, "from", newId, "to", oldId));
                 eventJournal.addEvent(state, "fact.superseded", oldId, effectiveActor,
                         HarnessSupport.mapOf("supersededByFactId", newId, "reason", reason));
                 eventJournal.addEvent(state, "fact.recorded", newId, effectiveActor,
@@ -1466,6 +1473,11 @@ public final class KnowledgeLedgerService {
                                                 ctx.getTenantId(), ctx.getHarnessId(), existing);
                                         updated.setEntityVersion(row.getEntityVersion() + 1L);
                                         ctx.updateEntityOptimistic(updated, row.getEntityVersion());
+                                        ctx.appendEvent("blueprint.deactivated", HarnessEntityIndex.TYPE_AGENT_BLUEPRINT,
+                                                existing.getBlueprintId(), updated.getEntityVersion(),
+                                                HarnessSupport.actorKey(effectiveActor, defaultActor),
+                                                HarnessSupport.mapOf("name", name, "version", existing.getVersion()),
+                                                updated.getPayloadJson(), null);
                                     }
                                 }
                             }
@@ -1680,6 +1692,11 @@ public final class KnowledgeLedgerService {
                                             ctx.getTenantId(), ctx.getHarnessId(), existing);
                                     updated.setEntityVersion(row.getEntityVersion() + 1L);
                                     ctx.updateEntityOptimistic(updated, row.getEntityVersion());
+                                    ctx.appendEvent("blueprint.deactivated", HarnessEntityIndex.TYPE_AGENT_BLUEPRINT,
+                                            existing.getBlueprintId(), updated.getEntityVersion(),
+                                            HarnessSupport.actorKey(effectiveActor, defaultActor),
+                                            HarnessSupport.mapOf("name", key, "version", existing.getVersion()),
+                                            updated.getPayloadJson(), null);
                                 }
                             }
                             long nextVersion = maxVersion + 1L;

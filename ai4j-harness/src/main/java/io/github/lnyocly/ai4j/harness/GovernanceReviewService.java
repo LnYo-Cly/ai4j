@@ -95,6 +95,8 @@ public final class GovernanceReviewService {
                     task.setStatus(TaskStatus.ACTIVE);
                     task.setUpdatedAtEpochMs(HarnessSupport.now());
                     task.setVersion(task.getVersion() + 1L);
+                    eventJournal.addEvent(state, "task.changes_requested", task.getTaskId(), effectiveActor,
+                            HarnessSupport.mapOf("submissionId", submissionId, "reviewId", reviewId));
                 }
                 eventJournal.addEvent(state, "execution_review.recorded", reviewId, effectiveActor,
                         HarnessSupport.mapOf("submissionId", submissionId,
@@ -356,6 +358,13 @@ public final class GovernanceReviewService {
                         .evaluatedAtEpochMs(now)
                         .build());
 
+                eventJournal.addEvent(state, "evidence.recorded", evidenceId, effectiveActor,
+                        HarnessSupport.mapOf("taskId", taskId, "executionId", executionId,
+                                "kind", "witness-gate-run", "gateRunId", gateRunId));
+                eventJournal.addEvent(state, "gate.recorded", gateId, effectiveActor,
+                        HarnessSupport.mapOf("taskId", taskId, "executionId", executionId,
+                                "submissionId", submissionId, "name", gateName,
+                                "status", result.isPassed() ? GateStatus.PASS.name() : GateStatus.FAIL.name()));
                 eventJournal.addEvent(state, "witness.gate_run", gateRunId, effectiveActor,
                         HarnessSupport.mapOf("gateName", gateName, "exitCode", result.getExitCode(),
                                 "passed", result.isPassed(), "digest", digest,
@@ -411,6 +420,25 @@ public final class GovernanceReviewService {
                 || hasExecReview || hasConsents;
 
         if (consentMode) {
+            if (hasExecReview) {
+                ExecutionReviewRecord latestExecReview = latestExecutionReviewForSubmission(ctx, submissionId);
+                if (latestExecReview == null || !ReviewVerdict.APPROVED.equals(latestExecReview.getVerdict())) {
+                    throw new HarnessConflictException(
+                            "latest ExecutionReview verdict must be APPROVED before completion (got "
+                                    + (latestExecReview == null ? "null" : latestExecReview.getVerdict()) + ")");
+                }
+            } else {
+                ReviewRecord latestLegacy = latestLegacyReviewForSubmission(ctx, submissionId);
+                if (latestLegacy != null && !ReviewVerdict.APPROVED.equals(latestLegacy.getVerdict())) {
+                    throw new HarnessConflictException(
+                            "latest review verdict must be APPROVED before completion (got "
+                                    + latestLegacy.getVerdict() + ")");
+                }
+                if (contract.requiresApprovedReview(task, submission)
+                        && (latestLegacy == null || !ReviewVerdict.APPROVED.equals(latestLegacy.getVerdict()))) {
+                    throw new HarnessValidationException("an approved review is required before completion");
+                }
+            }
             ContentPinnedConsentRecord consent = latestConsentForSubmission(ctx, submissionId);
             if (consent == null) {
                 throw new HarnessValidationException(
@@ -430,9 +458,17 @@ public final class GovernanceReviewService {
                 throw new HarnessConflictException(ERROR_CONSENT_FINDINGS_UNCOVERED,
                         "ContentPinnedConsent dispositions do not cover all review findings: " + uncovered);
             }
-        } else if (contract.requiresApprovedReview(task, submission)
-                && !hasApprovedLegacyReview(ctx, submissionId)) {
-            throw new HarnessValidationException("an approved review is required before completion");
+        } else {
+            ReviewRecord latestLegacy = latestLegacyReviewForSubmission(ctx, submissionId);
+            if (latestLegacy != null && !ReviewVerdict.APPROVED.equals(latestLegacy.getVerdict())) {
+                throw new HarnessConflictException(
+                        "latest review verdict must be APPROVED before completion (got "
+                                + latestLegacy.getVerdict() + ")");
+            }
+            if (contract.requiresApprovedReview(task, submission)
+                    && (latestLegacy == null || !ReviewVerdict.APPROVED.equals(latestLegacy.getVerdict()))) {
+                throw new HarnessValidationException("an approved review is required before completion");
+            }
         }
 
         Set<String> requiredWitnesses = contract.requiredWitnessGates(task, submission);
@@ -476,6 +512,25 @@ public final class GovernanceReviewService {
                 || hasExecReview || hasConsents;
 
         if (consentMode) {
+            if (hasExecReview) {
+                ExecutionReviewRecord latestExecReview = latestExecutionReviewForSubmission(state, submissionId);
+                if (latestExecReview == null || !ReviewVerdict.APPROVED.equals(latestExecReview.getVerdict())) {
+                    throw new HarnessConflictException(
+                            "latest ExecutionReview verdict must be APPROVED before completion (got "
+                                    + (latestExecReview == null ? "null" : latestExecReview.getVerdict()) + ")");
+                }
+            } else {
+                ReviewRecord latestLegacy = latestLegacyReviewForSubmission(state, submissionId);
+                if (latestLegacy != null && !ReviewVerdict.APPROVED.equals(latestLegacy.getVerdict())) {
+                    throw new HarnessConflictException(
+                            "latest review verdict must be APPROVED before completion (got "
+                                    + latestLegacy.getVerdict() + ")");
+                }
+                if (contract.requiresApprovedReview(task, submission)
+                        && (latestLegacy == null || !ReviewVerdict.APPROVED.equals(latestLegacy.getVerdict()))) {
+                    throw new HarnessValidationException("an approved review is required before completion");
+                }
+            }
             ContentPinnedConsentRecord consent = latestConsentForSubmission(state, submissionId);
             if (consent == null) {
                 throw new HarnessValidationException(
@@ -495,9 +550,17 @@ public final class GovernanceReviewService {
                 throw new HarnessConflictException(ERROR_CONSENT_FINDINGS_UNCOVERED,
                         "ContentPinnedConsent dispositions do not cover all review findings: " + uncovered);
             }
-        } else if (contract.requiresApprovedReview(task, submission)
-                && !hasApprovedLegacyReview(state, submissionId)) {
-            throw new HarnessValidationException("an approved review is required before completion");
+        } else {
+            ReviewRecord latestLegacy = latestLegacyReviewForSubmission(state, submissionId);
+            if (latestLegacy != null && !ReviewVerdict.APPROVED.equals(latestLegacy.getVerdict())) {
+                throw new HarnessConflictException(
+                        "latest review verdict must be APPROVED before completion (got "
+                                + latestLegacy.getVerdict() + ")");
+            }
+            if (contract.requiresApprovedReview(task, submission)
+                    && (latestLegacy == null || !ReviewVerdict.APPROVED.equals(latestLegacy.getVerdict()))) {
+                throw new HarnessValidationException("an approved review is required before completion");
+            }
         }
 
         Set<String> requiredWitnesses = contract.requiredWitnessGates(task, submission);
@@ -642,9 +705,29 @@ public final class GovernanceReviewService {
         return uncovered;
     }
 
-    public static boolean hasApprovedLegacyReview(HarnessIncrementalStore.ReadContext ctx, String submissionId) {
+    public static ExecutionReviewRecord latestExecutionReviewForSubmission(HarnessIncrementalStore.ReadContext ctx,
+                                                                           String submissionId) {
         if (ctx == null || submissionId == null) {
-            return false;
+            return null;
+        }
+        ExecutionReviewRecord latest = null;
+        for (HarnessEntityRecord row : ctx.listEntitiesByRef(
+                HarnessEntityIndex.TYPE_EXECUTION_REVIEW, submissionId)) {
+            ExecutionReviewRecord candidate = row == null ? null : row.decode(ExecutionReviewRecord.class);
+            if (candidate == null || !HarnessSupport.safeEquals(submissionId, candidate.getSubmissionId())) {
+                continue;
+            }
+            if (latest == null || candidate.getCreatedAtEpochMs() >= latest.getCreatedAtEpochMs()) {
+                latest = candidate;
+            }
+        }
+        return latest;
+    }
+
+    public static ReviewRecord latestLegacyReviewForSubmission(HarnessIncrementalStore.ReadContext ctx,
+                                                               String submissionId) {
+        if (ctx == null || submissionId == null) {
+            return null;
         }
         ReviewRecord latest = null;
         for (HarnessEntityRecord row : ctx.listEntitiesByRef(HarnessEntityIndex.TYPE_REVIEW, submissionId)) {
@@ -656,6 +739,11 @@ public final class GovernanceReviewService {
                 latest = review;
             }
         }
+        return latest;
+    }
+
+    public static boolean hasApprovedLegacyReview(HarnessIncrementalStore.ReadContext ctx, String submissionId) {
+        ReviewRecord latest = latestLegacyReviewForSubmission(ctx, submissionId);
         return latest != null && ReviewVerdict.APPROVED.equals(latest.getVerdict());
     }
 
@@ -736,9 +824,25 @@ public final class GovernanceReviewService {
         return latest;
     }
 
-    public static boolean hasApprovedLegacyReview(HarnessState state, String submissionId) {
-        if (state == null || state.getReviews() == null) {
-            return false;
+    public static ExecutionReviewRecord latestExecutionReviewForSubmission(HarnessState state, String submissionId) {
+        if (state == null || state.getExecutionReviews() == null || submissionId == null) {
+            return null;
+        }
+        ExecutionReviewRecord latest = null;
+        for (ExecutionReviewRecord candidate : state.getExecutionReviews().values()) {
+            if (candidate == null || !HarnessSupport.safeEquals(submissionId, candidate.getSubmissionId())) {
+                continue;
+            }
+            if (latest == null || candidate.getCreatedAtEpochMs() >= latest.getCreatedAtEpochMs()) {
+                latest = candidate;
+            }
+        }
+        return latest;
+    }
+
+    public static ReviewRecord latestLegacyReviewForSubmission(HarnessState state, String submissionId) {
+        if (state == null || state.getReviews() == null || submissionId == null) {
+            return null;
         }
         ReviewRecord latest = null;
         for (ReviewRecord review : state.getReviews().values()) {
@@ -749,6 +853,11 @@ public final class GovernanceReviewService {
                 latest = review;
             }
         }
+        return latest;
+    }
+
+    public static boolean hasApprovedLegacyReview(HarnessState state, String submissionId) {
+        ReviewRecord latest = latestLegacyReviewForSubmission(state, submissionId);
         return latest != null && ReviewVerdict.APPROVED.equals(latest.getVerdict());
     }
 
@@ -781,10 +890,6 @@ public final class GovernanceReviewService {
     }
 
     private static String ensureSubmissionDigest(SubmissionRecord submission) {
-        String existing = HarnessSupport.trimToNull(submission.getSubmissionDigest());
-        if (existing != null) {
-            return existing;
-        }
         String computed = HarnessDigests.computeSubmissionDigest(submission);
         submission.setSubmissionDigest(computed);
         return computed;

@@ -312,9 +312,19 @@ public final class FileHarnessStore implements HarnessEventStore {
             return withFileLock(new LockedOperation<Integer>() {
                 @Override
                 public Integer run() throws IOException {
+                    Map<HarnessProjectionEngine.EntityKey, HarnessEntityRecord> existing = readEntitiesMap(null);
                     List<HarnessEventRecord> events = readAllEvents();
                     Map<HarnessProjectionEngine.EntityKey, HarnessEntityRecord> rebuilt =
                             HarnessProjectionEngine.foldEvents(harnessId, events);
+                    if (existing != null) {
+                        for (Map.Entry<HarnessProjectionEngine.EntityKey, HarnessEntityRecord> entry : existing.entrySet()) {
+                            if (entry.getKey() != null
+                                    && HarnessEntityIndex.TYPE_IDEMPOTENCY.equals(entry.getKey().entityType)
+                                    && entry.getValue() != null) {
+                                rebuilt.put(entry.getKey(), entry.getValue());
+                            }
+                        }
+                    }
                     writeEntitiesMap(rebuilt);
                     return rebuilt.size();
                 }

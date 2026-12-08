@@ -1864,6 +1864,7 @@ public final class HarnessProjectionEngine {
         if (lower.startsWith("steer.")) return "STEER";
         if (lower.startsWith("handoff.")) return "HANDOFF";
         if (lower.startsWith("blueprint.")) return "AGENT_BLUEPRINT";
+        if (lower.startsWith("squad_package.")) return HarnessEntityIndex.TYPE_SQUAD_PACKAGE;
         if (lower.startsWith("squad.")) return "SQUAD_RUN";
         if (lower.startsWith("artifact.")) return "TYPED_ARTIFACT";
         if (lower.startsWith("todo.")) return "TODO";
@@ -1881,6 +1882,7 @@ public final class HarnessProjectionEngine {
         if (lower.startsWith("decisions.point.") || "decision_point_evaluated".equals(lower)) return "DECISION_POINT";
         if (lower.startsWith("decisions.gate.")) return "PROPOSAL_GATE";
         if (lower.startsWith("session.lease")) return "SESSION_LEASE";
+        if (lower.startsWith("session.")) return "SESSION";
         return "HARNESS";
     }
 

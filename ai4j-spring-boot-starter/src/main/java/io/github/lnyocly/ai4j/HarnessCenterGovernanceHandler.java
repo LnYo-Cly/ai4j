@@ -445,6 +445,11 @@ final class HarnessCenterGovernanceHandler {
                                         HarnessCenterSupport.asString(body.get("completionClaim")),
                                         HarnessCenterSupport.asString(body.get("summary"))))
                                 .verificationNotes(HarnessCenterSupport.asString(body.get("verificationNotes")))
+                                .commitSha(HarnessCenterSupport.trimToNull(HarnessCenterSupport.asString(body.get("commitSha"))))
+                                .treeHash(HarnessCenterSupport.trimToNull(HarnessCenterSupport.asString(body.get("treeHash"))))
+                                .diffDigest(HarnessCenterSupport.trimToNull(HarnessCenterSupport.asString(body.get("diffDigest"))))
+                                .leaseId(HarnessCenterSupport.trimToNull(HarnessCenterSupport.asString(body.get("leaseId"))))
+                                .fencingToken(HarnessCenterSupport.asLong(body.get("fencingToken"), 0L))
                                 .deliverables(HarnessCenterSupport.asStringList(body.get("deliverables")))
                                 .evidenceIds(HarnessCenterSupport.asStringList(body.get("evidenceIds")))
                                 .knownGaps(HarnessCenterSupport.asStringList(body.get("knownGaps")))
@@ -660,28 +665,70 @@ final class HarnessCenterGovernanceHandler {
         }
     }
 
-    SseEmitter streamEvents(String authorization,
-                            String lastEventIdHeader,
-                            String tenantHeader,
-                            String queryToken,
-                            String tenantParam,
-                            Long afterSeqParam,
-                            Integer limitParam) {
-        String rawToken = HarnessCenterSupport.extractBearerTokenOrNull(authorization);
-        if (rawToken == null) {
-            rawToken = HarnessCenterSupport.trimToNull(queryToken);
-        }
-        if (rawToken == null) {
-            throw new HarnessAuthorizationException(
-                    HarnessAuthorizationException.ERROR_UNAUTHENTICATED,
-                    "Bearer token is required for SSE stream");
-        }
-        final HarnessCenterSupport.VerifiedAuth verified = support.authenticateBearer(rawToken);
+    Map<String, Object> issueSseTicket(String authorization,
+                                       String tenantHeader,
+                                       String tenantParam) {
+        final HarnessCenterSupport.VerifiedAuth verified =
+                support.authenticateBearer(HarnessCenterSupport.requireBearerToken(authorization));
         try (AuthContext.Scope ignored = AuthContext.open(verified.principal)) {
             String targetTenant = HarnessCenterSupport.resolveTargetTenant(
                     HarnessCenterSupport.firstNonBlank(tenantParam, tenantHeader), verified.principal);
             support.authorizer.check(AuthorizationRequest.builder()
                     .principal(verified.principal)
+                    .targetTenantId(targetTenant)
+                    .action(AuthAction.READ_LEDGER)
+                    .resourceType("event_stream")
+                    .build());
+            HarnessSseTicketStore.IssuedTicket issued =
+                    support.sseTicketStore.issue(verified.principal, targetTenant);
+            Map<String, Object> out = new LinkedHashMap<String, Object>();
+            out.put("ticket", issued.ticket);
+            out.put("expiresAtEpochMs", Long.valueOf(issued.expiresAtEpochMs));
+            out.put("ttlSeconds", Long.valueOf(issued.ttlSeconds));
+            out.put("tenantId", issued.tenantId);
+            return out;
+        }
+    }
+
+    SseEmitter streamEvents(String authorization,
+                            String lastEventIdHeader,
+                            String tenantHeader,
+                            String sseTicket,
+                            String queryToken,
+                            String tenantParam,
+                            Long afterSeqParam,
+                            Integer limitParam) {
+        if (HarnessCenterSupport.trimToNull(queryToken) != null) {
+            throw new HarnessAuthorizationException(
+                    HarnessAuthorizationException.ERROR_UNAUTHENTICATED,
+                    "long-lived Bearer token in URL query parameter is forbidden; use Authorization header or POST /events/ticket");
+        }
+        final AuthPrincipal principal;
+        String ticketTenant = null;
+        String trimmedTicket = HarnessCenterSupport.trimToNull(sseTicket);
+        String headerBearer = HarnessCenterSupport.extractBearerTokenOrNull(authorization);
+        if (trimmedTicket != null) {
+            HarnessSseTicketStore.IssuedTicket consumed = support.sseTicketStore.consume(trimmedTicket);
+            principal = consumed.principal;
+            ticketTenant = consumed.tenantId;
+        } else if (headerBearer != null) {
+            principal = support.authenticateBearer(headerBearer).principal;
+        } else {
+            throw new HarnessAuthorizationException(
+                    HarnessAuthorizationException.ERROR_UNAUTHENTICATED,
+                    "Authorization Bearer header or short-lived SSE ticket is required for SSE stream");
+        }
+        try (AuthContext.Scope ignored = AuthContext.open(principal)) {
+            String requestedTenant = HarnessCenterSupport.firstNonBlank(tenantParam, tenantHeader);
+            if (ticketTenant != null && requestedTenant != null && !ticketTenant.equals(requestedTenant)) {
+                throw new HarnessAuthorizationException(
+                        HarnessAuthorizationException.ERROR_FORBIDDEN,
+                        "SSE ticket tenant mismatch");
+            }
+            String targetTenant = HarnessCenterSupport.resolveTargetTenant(
+                    requestedTenant != null ? requestedTenant : ticketTenant, principal);
+            support.authorizer.check(AuthorizationRequest.builder()
+                    .principal(principal)
                     .targetTenantId(targetTenant)
                     .action(AuthAction.READ_LEDGER)
                     .resourceType("event_stream")
@@ -693,7 +740,7 @@ final class HarnessCenterGovernanceHandler {
                 int catchUpLimit = support.clampLimit(limitParam);
                 catchUp = support.gateway.eventsSince(Math.max(0L, effectiveAfterSeq.longValue()), catchUpLimit);
             }
-            return support.sseHub.subscribe(verified.principal.getTenantId(), catchUp);
+            return support.sseHub.subscribe(principal.getTenantId(), catchUp);
         }
     }
 }

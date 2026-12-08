@@ -235,6 +235,10 @@ final class HarnessBudgetCoordinator {
                     ctx.getTenantId(), ctx.getHarnessId(), work);
             updatedWorkRow.setEntityVersion(nextWorkVer);
             ctx.updateEntityOptimistic(updatedWorkRow, expectedWorkVer);
+            ctx.appendEvent("work.budget_updated", HarnessEntityIndex.TYPE_WORK, work.getWorkId(),
+                    nextWorkVer, actorKey,
+                    HarnessSupport.mapOf("taskId", task.getTaskId(), "executionId", executionId),
+                    updatedWorkRow.getPayloadJson(), null);
         }
 
         if (persistTaskRowIfUnchanged && taskRow != null) {
@@ -246,6 +250,10 @@ final class HarnessBudgetCoordinator {
                     ctx.getTenantId(), ctx.getHarnessId(), task);
             updatedTaskRow.setEntityVersion(nextTaskVer);
             ctx.updateEntityOptimistic(updatedTaskRow, expectedTaskVer);
+            ctx.appendEvent("task.budget_updated", HarnessEntityIndex.TYPE_TASK, task.getTaskId(),
+                    nextTaskVer, actorKey,
+                    HarnessSupport.mapOf("executionId", executionId, "workId", work == null ? null : work.getWorkId()),
+                    updatedTaskRow.getPayloadJson(), null);
         }
 
         if (breach != null && newlyTripped) {
@@ -364,6 +372,12 @@ final class HarnessBudgetCoordinator {
                 task.setBlockedReason(reason);
             }
         }
+        if (work != null) {
+            eventJournal.addEvent(state, "work.budget_updated", work.getWorkId(), effectiveActor,
+                    HarnessSupport.mapOf("taskId", task.getTaskId(), "executionId", executionId));
+        }
+        eventJournal.addEvent(state, "task.budget_updated", task.getTaskId(), effectiveActor,
+                HarnessSupport.mapOf("executionId", executionId, "workId", work == null ? null : work.getWorkId()));
 
         return HarnessBudgetReportResult.builder()
                 .taskId(task.getTaskId())

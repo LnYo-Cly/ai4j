@@ -39,8 +39,20 @@ public class HttpFleetTransport implements FleetTransport {
         this(baseUrl, new OkHttpClient(), true);
     }
 
+    public HttpFleetTransport(String baseUrl, FleetTlsConfig tlsConfig) {
+        this(baseUrl, buildClient(tlsConfig), true);
+    }
+
     public HttpFleetTransport(String baseUrl, OkHttpClient client) {
         this(baseUrl, client, false);
+    }
+
+    private static OkHttpClient buildClient(FleetTlsConfig tlsConfig) {
+        OkHttpClient.Builder builder = new OkHttpClient.Builder();
+        if (tlsConfig != null) {
+            tlsConfig.configureOkHttpClient(builder);
+        }
+        return builder.build();
     }
 
     private HttpFleetTransport(String baseUrl, OkHttpClient client, boolean ownClient) {

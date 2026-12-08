@@ -251,6 +251,10 @@ final class HarnessRecoveryCoordinator {
                             ctx.getTenantId(), ctx.getHarnessId(), task);
                     updatedTask.setEntityVersion(nextTaskVer);
                     ctx.updateEntityOptimistic(updatedTask, expectedTaskVer);
+                    ctx.appendEvent("task.blocked", HarnessEntityIndex.TYPE_TASK, task.getTaskId(), nextTaskVer,
+                            HarnessSupport.actorKey(effectiveActor, gateway.getDefaultActor()),
+                            HarnessSupport.mapOf("executionId", executionId, "reason", finalReason),
+                            updatedTask.getPayloadJson(), null);
                 }
 
                 if (assignedNode != null && assignedNode.getActiveExecutions() > 0) {
@@ -371,6 +375,11 @@ final class HarnessRecoveryCoordinator {
                         .build();
             }
         });
+        if (result.isMarkedUnknown() && result.getExecution() != null && result.getExecution().getTaskId() != null) {
+            gateway.recordEvent("task.blocked", result.getExecution().getTaskId(),
+                    HarnessSupport.mapOf("executionId", executionId, "reason", result.getRecoveryReason()),
+                    effectiveActor);
+        }
         gateway.recordEvent("dispatch.recovered", executionId,
                 recoveredEventPayload(mode, result.isMarkedUnknown(), result.getPreviousLeaseId(),
                         result.getPreviousFencingToken(), result.getPreviousWorkerId(),

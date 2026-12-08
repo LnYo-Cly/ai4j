@@ -20,6 +20,9 @@ public class SubmissionRecord {
     private HarnessActor submitter;
     private String completionClaim;
     private String verificationNotes;
+    private String commitSha;
+    private String treeHash;
+    private String diffDigest;
     private String submissionDigest;
     private long createdAtEpochMs;
 

@@ -51,6 +51,18 @@ public final class HarnessDigests {
         canonical.put("evidenceIds", HarnessSupport.copyList(submission.getEvidenceIds()));
         canonical.put("knownGaps", HarnessSupport.copyList(submission.getKnownGaps()));
         canonical.put("residualRisks", HarnessSupport.copyList(submission.getResidualRisks()));
+        String commitSha = HarnessSupport.trimToNull(submission.getCommitSha());
+        if (commitSha != null) {
+            canonical.put("commitSha", commitSha);
+        }
+        String treeHash = HarnessSupport.trimToNull(submission.getTreeHash());
+        if (treeHash != null) {
+            canonical.put("treeHash", treeHash);
+        }
+        String diffDigest = HarnessSupport.trimToNull(submission.getDiffDigest());
+        if (diffDigest != null) {
+            canonical.put("diffDigest", diffDigest);
+        }
         return sha256Hex(HarnessJson.toJson(canonical));
     }
 
@@ -69,6 +81,10 @@ public final class HarnessDigests {
         canonical.put("factTypeId", fact.getFactTypeId());
         canonical.put("factTypeVersion", fact.getFactTypeVersion());
         canonical.put("typedPayloadJson", fact.getTypedPayloadJson());
+        String observedCommit = HarnessSupport.trimToNull(fact.getObservedCommit());
+        if (observedCommit != null) {
+            canonical.put("observedCommit", observedCommit);
+        }
         return sha256Hex(HarnessJson.toJson(canonical));
     }
 
