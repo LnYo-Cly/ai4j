@@ -23,6 +23,8 @@ import io.github.lnyocly.ai4j.harness.ReviewVerdict;
 import io.github.lnyocly.ai4j.harness.SteerRecord;
 import io.github.lnyocly.ai4j.harness.SubmissionRecord;
 import io.github.lnyocly.ai4j.harness.SupervisoryAgenda;
+import io.github.lnyocly.ai4j.harness.SurfaceOverlapAdvisory;
+import io.github.lnyocly.ai4j.harness.SurfaceOverlapReport;
 import io.github.lnyocly.ai4j.harness.TaskRecord;
 import io.github.lnyocly.ai4j.harness.TaskStatus;
 import io.github.lnyocly.ai4j.harness.WorkRecord;
@@ -38,6 +40,7 @@ import io.github.lnyocly.ai4j.harness.dispatch.ReviewDispatchResult;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -227,9 +230,19 @@ final class HarnessCenterGovernanceHandler {
                                 .tags(HarnessCenterSupport.asStringList(body.get("tags")))
                                 .metadata(HarnessCenterSupport.asObjectMap(body.get("metadata")))
                                 .build();
+                        SurfaceOverlapReport preview = support.gateway.previewCreateTaskOverlaps(
+                                spec.getScopeKey(), spec.getTitle(), spec.getGoal(), spec.getPlan(), spec.getParentTaskId());
                         TaskRecord task = support.gateway.createTask(spec, principal.toHarnessActor());
+                        List<SurfaceOverlapAdvisory> hits = new ArrayList<SurfaceOverlapAdvisory>();
+                        for (SurfaceOverlapAdvisory ov : preview.getOverlaps()) {
+                            if (ov != null && !task.getTaskId().equals(ov.getTargetTaskId())) {
+                                hits.add(ov);
+                            }
+                        }
                         Map<String, Object> out = new LinkedHashMap<String, Object>();
                         out.put("task", task);
+                        out.put("overlappingTasks", hits);
+                        out.put("overlapsTruncated", Boolean.valueOf(preview.isTruncated()));
                         return new HarnessCenterSupport.MutationResult(task.getTaskId(), out);
                     }
                 });
@@ -742,5 +755,17 @@ final class HarnessCenterGovernanceHandler {
             }
             return support.sseHub.subscribe(principal.getTenantId(), catchUp);
         }
+    }
+
+    SurfaceOverlapReport previewOverlaps(String authorization, String tenantHeader, Map<String, Object> body) {
+        return new HarnessCenterOverlapHandler(support).previewOverlaps(authorization, tenantHeader, body);
+    }
+
+    Map<String, Object> taskOverlaps(String authorization, String tenantHeader, String tenantParam, String taskId) {
+        return new HarnessCenterOverlapHandler(support).taskOverlaps(authorization, tenantHeader, tenantParam, taskId);
+    }
+
+    ResponseEntity<Map<String, Object>> createRelation(String authorization, String idemHeader, String tenantHeader, Map<String, Object> body) {
+        return new HarnessCenterOverlapHandler(support).createRelation(authorization, idemHeader, tenantHeader, body);
     }
 }

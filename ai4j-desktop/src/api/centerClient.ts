@@ -393,6 +393,34 @@ export class HarnessCenterClient {
     return this.mutate("POST", `/nodes/${encodeURIComponent(nodeId)}/revoke`, reason ? { reason } : {}, "revoke", idempotencyKey)
   }
 
+  // ---- Built-in SDK Harness Surface Overlap Governance ----
+
+  previewOverlaps(input: {
+    scopeKey?: string
+    title?: string
+    goal?: string
+    plan?: string
+    parentTaskId?: string
+  }): Promise<import("@/types/surfaceOverlap").SurfaceOverlapReport> {
+    return this.request("POST", "/overlaps/preview", input)
+  }
+
+  getTaskOverlaps(taskId: string): Promise<
+    import("@/types/surfaceOverlap").SurfaceOverlapReport & {
+      taskId: string
+      collisionContextXml?: string
+    }
+  > {
+    return this.request("GET", `/tasks/${encodeURIComponent(taskId)}/overlaps`)
+  }
+
+  createRelation(
+    input: { type?: string; fromId: string; toId: string; scopeKey?: string },
+    idempotencyKey?: string,
+  ): Promise<{ relation: Record<string, unknown> }> {
+    return this.mutate("POST", "/relations", input, "rel", idempotencyKey)
+  }
+
   // ---- Tenant-Isolated SSE Live Stream ----
 
   requestSseTicket(): Promise<{ ticket: string; expiresAtEpochMs?: number }> {

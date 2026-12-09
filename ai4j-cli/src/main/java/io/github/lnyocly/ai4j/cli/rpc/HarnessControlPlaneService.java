@@ -988,6 +988,7 @@ final class HarnessControlPlaneService implements Closeable {
         out.put("remoteNodes", listAllNodesWithLocal());
         out.put("events", projectedEvents);
         decisionsRuntime.enrichOverview(out, state, rawEvents);
+        HarnessOverlapBridgeSupport.enrichOverview(out, agenda);
         return out;
     }
 
@@ -1041,8 +1042,12 @@ final class HarnessControlPlaneService implements Closeable {
         if (execution != null) {
             res.put("execution", toPlainObject(execution));
         }
+        HarnessOverlapBridgeSupport.attachCreateReceiptOverlaps(res, gateway, scopeKey, task, optionalString(params, "parentTaskId"));
         return res;
     }
+
+    Map<String, Object> previewTaskOverlaps(ObjectNode params) { return HarnessOverlapBridgeSupport.previewCreateOverlaps(gateway, scopeKey, params); }
+    Map<String, Object> addTaskRelation(ObjectNode params) { return HarnessOverlapBridgeSupport.addTaskRelation(gateway, scopeKey, params, resolveActor(params, HarnessActor.human("owner")), this::notifyChanged); }
 
     Map<String, Object> startTask(ObjectNode params) {
         String taskId = requiredString(params, "taskId");

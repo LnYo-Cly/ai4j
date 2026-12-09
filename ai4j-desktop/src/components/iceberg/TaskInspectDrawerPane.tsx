@@ -6,16 +6,21 @@ import { useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { DesktopDaemonClient } from "@/api/client"
 import { approveAndCompleteTaskAsOwner, cancelHarnessWorker, rejectTaskForRework } from "@/api/icebergClient"
+import { SurfaceOverlapAdvisoryStrip } from "@/components/control-plane/SurfaceOverlapAdvisoryStrip"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { SegmentedControl } from "@/components/ui/segmented-control"
+import {
+  executeOverlapDependsOn, executeOverlapSteer, OverlapNoActiveExecutionError,
+} from "@/lib/surfaceOverlapActions"
 import { cn, formatRelativeTime } from "@/lib/utils"
 import type {
   HarnessActorInfo, HarnessBlockerExplanation, HarnessBlockerNode, HarnessOverview, HarnessTaskDocsResponse,
 } from "@/types"
 import type { IcebergEnrichedTask } from "@/types/iceberg"
+import type { SurfaceOverlapAdvisory } from "@/types/surfaceOverlap"
 
 export interface TaskInspectDrawerPaneProps {
   client: DesktopDaemonClient
@@ -151,12 +156,33 @@ export function TaskInspectDrawerPane({
     }
   }, [activeTask, overview])
 
-  const runControl = async (key: string, fn: () => Promise<void>) => {
+  const runControl = async (key: string, fn: () => Promise<string | void>) => {
     setBusy(key); setActionError(null); setActionNotice(null)
-    try { await fn(); await onRefresh(); setActionNotice(t("iceberg.actionSucceeded")) }
-    catch (err) { setActionError(err instanceof Error ? err.message : String(err)) }
-    finally { setBusy(null) }
+    try { const msg = await fn(); await onRefresh(); setActionNotice(msg || t("iceberg.actionSucceeded")) }
+    catch (err) {
+      if (err instanceof OverlapNoActiveExecutionError) {
+        setActionError(t("overlap.steerNoActiveExecution", { targetTaskId: err.targetTaskId }))
+      } else {
+        setActionError(err instanceof Error ? err.message : String(err))
+      }
+    } finally { setBusy(null) }
   }
+
+  const handleDrawerDependsOn = (fromId: string, toId: string) =>
+    runControl(`dep:${fromId}:${toId}`, async () => {
+      await executeOverlapDependsOn(client, fromId, toId)
+      return t("overlap.dependsOnAddedToast", { from: fromId, to: toId })
+    })
+
+  const handleDrawerSteerOverlap = (ov: SurfaceOverlapAdvisory) =>
+    runControl(`steer:${ov.taskId}:${ov.targetTaskId}`, async () => {
+      const instructions = t("overlap.steerInstruction", {
+        peerId: ov.taskId,
+        paths: (ov.paths ?? []).slice(0, 3).join(", ") || ov.title || ov.taskId,
+      })
+      const exec = await executeOverlapSteer(client, overview, ov, instructions)
+      return t("overlap.steerSentToast", { targetTaskId: ov.targetTaskId, executionId: exec.executionId })
+    })
 
   if (!activeTask || !ctx) {
     return (
@@ -281,6 +307,15 @@ export function TaskInspectDrawerPane({
       <div className="min-h-0 flex-1 overflow-y-auto p-3.5 text-[12px]">
         {innerTab === "summary" && (
           <div className="space-y-3">
+            <SurfaceOverlapAdvisoryStrip
+              compact
+              focusTaskId={activeTask.taskId}
+              overlaps={overview?.surfaceOverlaps ?? []}
+              onAddDependsOn={(fromId, toId) => handleDrawerDependsOn(fromId, toId)}
+              onSteerOverlap={(ov) => handleDrawerSteerOverlap(ov)}
+              busyKey={busy}
+              testId="drawer-surface-overlap-strip"
+            />
             {activeTask.blockedReason && (
               <div className="rounded-xl border border-rose-500/30 bg-rose-500/[0.06] p-3 text-rose-700 dark:text-rose-300">
                 <div className="flex items-center gap-1.5 font-semibold"><AlertTriangle className="h-3.5 w-3.5" />Blocked</div>

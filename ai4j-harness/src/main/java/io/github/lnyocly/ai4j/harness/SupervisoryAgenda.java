@@ -27,4 +27,10 @@ public class SupervisoryAgenda {
 
     @Builder.Default
     private List<AgendaItem> answeredPendingFollowUp = new ArrayList<AgendaItem>();
+
+    /** Pure advisory read-only active write-surface overlaps (RFC #4998); never inflates awaitingRuling. */
+    @Builder.Default
+    private List<SurfaceOverlapAdvisory> surfaceOverlaps = new ArrayList<SurfaceOverlapAdvisory>();
+
+    private boolean surfaceOverlapsTruncated;
 }
