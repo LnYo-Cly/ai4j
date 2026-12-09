@@ -569,6 +569,10 @@ export function CenterOpsPanel({
           onApproveSubmission={handleApproveSubmission}
           onRequestChanges={handleRequestChanges}
           onAnswerEscalation={handleAnswerEscalation}
+          onAddDependsOn={async (fromId, toId) => {
+            const res = await runMutatingAction(`dep:${fromId}:${toId}`, fromId, () => client.createRelation({ type: "DEPENDS_ON", fromId, toId, scopeKey: scopeFilter || undefined }))
+            if (res) { onToast(t("overlap.dependsOnAddedToast", { from: fromId, to: toId })); await loadInitialPages() }
+          }}
         />
       )}
     </div>

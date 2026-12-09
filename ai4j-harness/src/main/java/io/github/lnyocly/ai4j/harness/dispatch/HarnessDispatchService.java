@@ -18,8 +18,11 @@ import io.github.lnyocly.ai4j.harness.HarnessSupport;
 import io.github.lnyocly.ai4j.harness.HarnessValidationException;
 import io.github.lnyocly.ai4j.harness.LeaseRecord;
 import io.github.lnyocly.ai4j.harness.SubmissionRecord;
+import io.github.lnyocly.ai4j.harness.SurfaceOverlapAdvisory;
+import io.github.lnyocly.ai4j.harness.SurfaceOverlapReport;
 import io.github.lnyocly.ai4j.harness.TaskRecord;
 import io.github.lnyocly.ai4j.harness.TaskStatus;
+import io.github.lnyocly.ai4j.harness.TaskSurfaceOverlapEngine;
 import io.github.lnyocly.ai4j.harness.fleet.FleetNodeRecord;
 import io.github.lnyocly.ai4j.harness.fleet.FleetNodeStatus;
 
@@ -318,6 +321,11 @@ public class HarnessDispatchService {
         evtPayload.put("eligibleNodeCount", Integer.valueOf(eligibleCount));
         gateway.recordEvent("execution.dispatched", execution.getExecutionId(), evtPayload, effectiveActor);
 
+        SurfaceOverlapReport overlapReport = taskId == null
+                ? SurfaceOverlapReport.empty(TaskSurfaceOverlapEngine.MAX_OVERLAP_CANDIDATE_TASKS)
+                : gateway.findTaskSurfaceOverlaps(taskId);
+        String collisionXml = TaskSurfaceOverlapEngine.renderCollisionContextXml(overlapReport);
+
         return DispatchResult.builder()
                 .execution(execution)
                 .resolvedAgentId(resolvedAgentId)
@@ -326,6 +334,10 @@ public class HarnessDispatchService {
                 .effectiveRequiredTags(effectiveRequiredTags)
                 .eligibleNodeCount(eligibleCount)
                 .candidates(candidates)
+                .surfaceOverlaps(overlapReport == null
+                        ? new ArrayList<SurfaceOverlapAdvisory>() : overlapReport.getOverlaps())
+                .surfaceOverlapsTruncated(overlapReport != null && overlapReport.isTruncated())
+                .collisionContextXml(collisionXml)
                 .build();
     }
 

@@ -766,7 +766,7 @@ final class HarnessAmbientDaemon implements Closeable {
                             try {
                                 ObjectNode dispatchParams = CliJson.newObject();
                                 dispatchParams.put("taskId", remTask.getTaskId());
-                                dispatchParams.put("prompt", prompt);
+                                dispatchParams.put("prompt", HarnessOverlapBridgeSupport.appendAmbientWakeDigest(controlPlane.getGateway(), controlPlane.getScopeKey(), prompt));
                                 dispatchParams.put("worktree", true);
                                 dispatchParams.put("async", true);
                                 if (checkCommand != null) {

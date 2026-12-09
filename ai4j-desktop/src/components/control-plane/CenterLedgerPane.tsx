@@ -10,6 +10,7 @@ import type {
   WorkBlockerTreeNode,
 } from "@/api/centerTypes"
 import { statusMeta } from "@/components/control-plane/harnessShared"
+import { SurfaceOverlapAdvisoryStrip } from "@/components/control-plane/SurfaceOverlapAdvisoryStrip"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -113,6 +114,7 @@ export interface CenterLedgerPaneProps {
   onApproveSubmission: (item: CenterAgendaItem) => Promise<void>
   onRequestChanges: (item: CenterAgendaItem) => Promise<void>
   onAnswerEscalation: (item: CenterAgendaItem, answer: string, selectedOption?: string) => Promise<void>
+  onAddDependsOn?: (fromTaskId: string, toTaskId: string) => Promise<void>
 }
 
 export function CenterLedgerPane({
@@ -137,6 +139,7 @@ export function CenterLedgerPane({
   onApproveSubmission,
   onRequestChanges,
   onAnswerEscalation,
+  onAddDependsOn,
 }: CenterLedgerPaneProps) {
   const { t } = useTranslation()
   const leftPane = useResizablePane("ai4j:pane:center-ops-left", 420, 280, 680)
@@ -232,6 +235,14 @@ export function CenterLedgerPane({
         </div>
 
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
+          <SurfaceOverlapAdvisoryStrip
+            overlaps={agenda?.surfaceOverlaps ?? []}
+            truncated={agenda?.surfaceOverlapsTruncated}
+            onAddDependsOn={onAddDependsOn ? (fromId, toId) => onAddDependsOn(fromId, toId) : undefined}
+            onSelectTask={onSelectTask}
+            busyKey={busyAction}
+            testId="center-surface-overlap-strip"
+          />
           <div className="flex items-center justify-between text-[11px] font-semibold tracking-wider text-zinc-500 uppercase">
             <span className="inline-flex items-center gap-1">
               <GitBranch className="h-3.5 w-3.5" />

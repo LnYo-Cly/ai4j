@@ -1290,6 +1290,8 @@ public class Ai4jHttpDaemonServer implements Closeable {
         if ("/harness/node/probe".equals(path)) return "harness.node.probe";
         if ("/harness/fleet/join".equals(path)) return "harness.fleet.join";
         if ("/harness/fleet/unregister".equals(path)) return "harness.fleet.unregister";
+        if ("/harness/overlaps/preview".equals(path)) return "harness.overlaps.preview";
+        if ("/harness/relation/add".equals(path)) return "harness.relation.add";
         return HarnessRuntimePoolRoutes.mapPostPathToRpc(path);
     }
 

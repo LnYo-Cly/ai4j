@@ -1139,6 +1139,13 @@ export class DesktopDaemonClient {
     return this.request("POST", "/harness/reviewer/dispatch", input)
   }
 
+  previewHarnessOverlaps(input: { scopeKey?: string; title?: string; goal?: string; plan?: string; parentTaskId?: string }): Promise<import("@/types/surfaceOverlap").SurfaceOverlapReport> {
+    return this.request("POST", "/harness/overlaps/preview", input)
+  }
+  addHarnessRelation(input: { type?: string; fromId: string; toId: string; scopeKey?: string }): Promise<{ relation: Record<string, unknown>; surfaceOverlaps?: import("@/types/surfaceOverlap").SurfaceOverlapAdvisory[]; surfaceOverlapsTruncated?: boolean }> {
+    return this.request("POST", "/harness/relation/add", input)
+  }
+
   createHarnessTask(input: {
     title: string
     goal?: string

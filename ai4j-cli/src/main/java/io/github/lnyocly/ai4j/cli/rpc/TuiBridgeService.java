@@ -7472,6 +7472,8 @@ public class TuiBridgeService implements Closeable {
         if ("harness.fleet.unregister".equals(method)) {
             return harnessControlPlane.fleetUnregister(params);
         }
+        if ("harness.overlaps.preview".equals(method)) { return harnessControlPlane.previewTaskOverlaps(params); }
+        if ("harness.relation.add".equals(method)) { return harnessControlPlane.addTaskRelation(params); }
         throw new IllegalArgumentException("Unsupported harness method: " + method);
     }
 

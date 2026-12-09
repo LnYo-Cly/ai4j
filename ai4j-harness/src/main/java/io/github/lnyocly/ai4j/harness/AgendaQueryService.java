@@ -875,6 +875,8 @@ public final class AgendaQueryService {
                             };
                             Collections.sort(awaiting, order);
                             Collections.sort(answered, order);
+                            SurfaceOverlapReport overlapReport =
+                                    TaskSurfaceOverlapEngine.computeAgendaOverlapsInContext(ctx, normalizedScope);
 
                             return SupervisoryAgenda.builder()
                                     .actorId(normalizedActor)
@@ -882,6 +884,8 @@ public final class AgendaQueryService {
                                     .generatedAtEpochMs(HarnessSupport.now())
                                     .awaitingRuling(awaiting)
                                     .answeredPendingFollowUp(answered)
+                                    .surfaceOverlaps(overlapReport.getOverlaps())
+                                    .surfaceOverlapsTruncated(overlapReport.isTruncated())
                                     .build();
                         }
                     });
@@ -1060,6 +1064,8 @@ public final class AgendaQueryService {
         };
         Collections.sort(awaiting, order);
         Collections.sort(answered, order);
+        SurfaceOverlapReport overlapReport =
+                TaskSurfaceOverlapEngine.computeAgendaOverlapsFromState(state, normalizedScope);
 
         return SupervisoryAgenda.builder()
                 .actorId(normalizedActor)
@@ -1067,6 +1073,8 @@ public final class AgendaQueryService {
                 .generatedAtEpochMs(HarnessSupport.now())
                 .awaitingRuling(awaiting)
                 .answeredPendingFollowUp(answered)
+                .surfaceOverlaps(overlapReport.getOverlaps())
+                .surfaceOverlapsTruncated(overlapReport.isTruncated())
                 .build();
     }
 

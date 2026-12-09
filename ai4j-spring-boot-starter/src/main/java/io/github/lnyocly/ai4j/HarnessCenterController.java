@@ -12,6 +12,7 @@ import io.github.lnyocly.ai4j.harness.HarnessValidationException;
 import io.github.lnyocly.ai4j.harness.JdbcHarnessWatermarkStore;
 import io.github.lnyocly.ai4j.harness.LeaseHeartbeatResult;
 import io.github.lnyocly.ai4j.harness.SupervisoryAgenda;
+import io.github.lnyocly.ai4j.harness.SurfaceOverlapReport;
 import io.github.lnyocly.ai4j.harness.TaskRecord;
 import io.github.lnyocly.ai4j.harness.WorkRecord;
 import io.github.lnyocly.ai4j.harness.auth.AuthPrincipal;
@@ -206,6 +207,32 @@ public class HarnessCenterController {
             @RequestParam(value = "scope", required = false) String scope,
             @RequestParam(value = "actorId", required = false) String actorId) {
         return governanceHandler.agenda(authorization, tenantHeader, tenantParam, scope, actorId);
+    }
+
+    @PostMapping("${ai4j.harness.web.base-path:/api/harness}/overlaps/preview")
+    public SurfaceOverlapReport previewOverlaps(
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            @RequestHeader(value = HarnessControlPlaneProtocol.HEADER_TENANT_ID, required = false) String tenantHeader,
+            @RequestBody(required = false) Map<String, Object> body) {
+        return governanceHandler.previewOverlaps(authorization, tenantHeader, body);
+    }
+
+    @GetMapping("${ai4j.harness.web.base-path:/api/harness}/tasks/{taskId}/overlaps")
+    public Map<String, Object> taskOverlaps(
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            @RequestHeader(value = HarnessControlPlaneProtocol.HEADER_TENANT_ID, required = false) String tenantHeader,
+            @RequestParam(value = "tenantId", required = false) String tenantParam,
+            @PathVariable("taskId") String taskId) {
+        return governanceHandler.taskOverlaps(authorization, tenantHeader, tenantParam, taskId);
+    }
+
+    @PostMapping("${ai4j.harness.web.base-path:/api/harness}/relations")
+    public ResponseEntity<Map<String, Object>> createRelation(
+            @RequestHeader(value = HttpHeaders.AUTHORIZATION, required = false) String authorization,
+            @RequestHeader(value = HarnessControlPlaneProtocol.HEADER_IDEMPOTENCY_KEY, required = false) String idemHeader,
+            @RequestHeader(value = HarnessControlPlaneProtocol.HEADER_TENANT_ID, required = false) String tenantHeader,
+            @RequestBody Map<String, Object> body) {
+        return governanceHandler.createRelation(authorization, idemHeader, tenantHeader, body);
     }
 
     @GetMapping("${ai4j.harness.web.base-path:/api/harness}/nodes")

@@ -3747,6 +3747,36 @@ public final class HarnessCommandGateway implements AutoCloseable {
         return agendaQueryService.projectAgenda(actorId, scopeKey);
     }
 
+    public SurfaceOverlapReport projectSurfaceOverlaps(String scopeKey) {
+        return TaskSurfaceOverlapEngine.computeAgendaOverlaps(store, scopeKey);
+    }
+
+    public SurfaceOverlapReport findTaskSurfaceOverlaps(String taskId) {
+        return TaskSurfaceOverlapEngine.findOverlapsForTask(store, taskId, null);
+    }
+
+    public SurfaceOverlapReport previewCreateTaskOverlaps(String scopeKey,
+                                                          String title,
+                                                          String goal,
+                                                          String plan,
+                                                          String parentTaskId) {
+        return previewCreateTaskOverlaps(scopeKey, title, goal, plan, parentTaskId, null);
+    }
+
+    public SurfaceOverlapReport previewCreateTaskOverlaps(String scopeKey,
+                                                          String title,
+                                                          String goal,
+                                                          String plan,
+                                                          String parentTaskId,
+                                                          String excludeTaskId) {
+        return TaskSurfaceOverlapEngine.previewCreateOverlaps(
+                store, scopeKey, title, goal, plan, parentTaskId, excludeTaskId);
+    }
+
+    public String buildResidentWakeDigest(String scopeKey) {
+        return TaskSurfaceOverlapEngine.buildResidentWakeDigest(store, scopeKey);
+    }
+
     public BlockerExplanation explain(String entityRef) {
         return agendaQueryService.explain(entityRef);
     }

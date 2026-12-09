@@ -237,6 +237,8 @@ export interface CenterSupervisoryAgenda {
   generatedAtEpochMs?: number
   awaitingRuling: CenterAgendaItem[]
   answeredPendingFollowUp: CenterAgendaItem[]
+  surfaceOverlaps?: import("@/types/surfaceOverlap").SurfaceOverlapAdvisory[]
+  surfaceOverlapsTruncated?: boolean
 }
 
 export interface CenterFleetNodeRecord {

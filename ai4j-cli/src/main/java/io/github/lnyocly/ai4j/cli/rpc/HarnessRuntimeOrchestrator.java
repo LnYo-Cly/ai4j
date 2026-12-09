@@ -858,9 +858,10 @@ final class HarnessRuntimeOrchestrator {
                     ? "You are operating inside an isolated Git worktree (`" + worktreePath + "`, branch `" + worktreeBranch + "`). "
                     : "")
                     + "Deliver concrete, verifiable results, honor active Decisions & red lines, address any prior review findings or verification failures, and state remaining gaps honestly.";
-            String workerPrompt = workerRuntimeSupport.buildWorkerPrompt(
-                    gateway, controlPlane.getScopeKey(), task, executionId, instructions,
-                    worktreePath, worktreeBranch, verifyCommand, workerActor);
+            String workerPrompt = HarnessOverlapBridgeSupport.appendCollisionContext(gateway, taskId,
+                    workerRuntimeSupport.buildWorkerPrompt(
+                            gateway, controlPlane.getScopeKey(), task, executionId, instructions,
+                            worktreePath, worktreeBranch, verifyCommand, workerActor));
             String output = invokeRuntime(runtime, workerSys, workerPrompt, activity, true, false, workDir, maxSteps, handle);
             long elapsed = System.currentTimeMillis() - started;
 
@@ -1007,7 +1008,7 @@ final class HarnessRuntimeOrchestrator {
                 for (String eid : recordedEvidenceIds) {
                     evArr.add(eid);
                 }
-                subP.set("evidenceIds", evArr);
+                subP.set("evidenceIds", evArr); HarnessOverlapBridgeSupport.attachSubmissionDeliverables(subP, diffInfo);
                 Map<String, Object> subRes = controlPlane.submitTask(subP);
                 @SuppressWarnings("unchecked")
                 Map<String, Object> sm = (Map<String, Object>) subRes.get("submission");

@@ -6,16 +6,21 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { DesktopDaemonClient } from "@/api/client"
 import { traceHarnessPath } from "@/api/icebergClient"
+import { SurfaceOverlapAdvisoryStrip } from "@/components/control-plane/SurfaceOverlapAdvisoryStrip"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { SegmentedControl } from "@/components/ui/segmented-control"
+import {
+  executeOverlapDependsOn, executeOverlapSteer, OverlapNoActiveExecutionError,
+} from "@/lib/surfaceOverlapActions"
 import { cn, formatRelativeTime } from "@/lib/utils"
 import type { HarnessOverview } from "@/types"
 import type {
   IcebergEnrichedTask, IcebergLedgerSubTab, IcebergTaskInspectTarget, IcebergTraceResponse,
 } from "@/types/iceberg"
+import type { SurfaceOverlapAdvisory } from "@/types/surfaceOverlap"
 
 export interface ProjectLedgerViewProps {
   client: DesktopDaemonClient
@@ -49,6 +54,7 @@ export function ProjectLedgerView({
   const [refreshing, setRefreshing] = useState(false)
   const [busyKey, setBusyKey] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
+  const [actionNotice, setActionNotice] = useState<string | null>(null)
   const [approveTarget, setApproveTarget] = useState<IcebergEnrichedTask | null>(null)
   const [traceQuery, setTraceQuery] = useState("")
   const [traceResult, setTraceResult] = useState<IcebergTraceResponse | null>(null)
@@ -60,7 +66,7 @@ export function ProjectLedgerView({
   useEffect(() => {
     traceAbortRef.current?.abort(); traceAbortRef.current = null
     setTraceQuery(""); setTraceResult(null); setTraceError(null); setTraceLoading(false)
-    setApproveTarget(null); setActionError(null)
+    setApproveTarget(null); setActionError(null); setActionNotice(null)
   }, [activeWorkspacePath])
 
   const executeTrace = useCallback(async (raw: string) => {
@@ -125,6 +131,49 @@ export function ProjectLedgerView({
     }
   }, [overview])
 
+  const surfaceOverlaps = useMemo(
+    () => overview?.surfaceOverlaps ?? [],
+    [overview?.surfaceOverlaps],
+  )
+  const overlapTaskIds = useMemo(() => {
+    const set = new Set<string>()
+    for (const ov of surfaceOverlaps) {
+      if (ov.taskId) set.add(ov.taskId)
+      if (ov.targetTaskId) set.add(ov.targetTaskId)
+    }
+    return set
+  }, [surfaceOverlaps])
+
+  const handleAddOverlapDependsOn = async (fromTaskId: string, toTaskId: string) => {
+    setBusyKey(`dep:${fromTaskId}:${toTaskId}`); setActionError(null); setActionNotice(null)
+    try {
+      await executeOverlapDependsOn(client, fromTaskId, toTaskId)
+      await onRefresh()
+      setActionNotice(t("overlap.dependsOnAddedToast", { from: fromTaskId, to: toTaskId }))
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : String(err))
+    } finally { setBusyKey(null) }
+  }
+
+  const handleSteerOverlap = async (ov: SurfaceOverlapAdvisory) => {
+    setBusyKey(`steer:${ov.taskId}:${ov.targetTaskId}`); setActionError(null); setActionNotice(null)
+    try {
+      const instructions = t("overlap.steerInstruction", {
+        peerId: ov.taskId,
+        paths: (ov.paths ?? []).slice(0, 3).join(", ") || ov.title || ov.taskId,
+      })
+      const exec = await executeOverlapSteer(client, overview, ov, instructions)
+      await onRefresh()
+      setActionNotice(t("overlap.steerSentToast", { targetTaskId: ov.targetTaskId, executionId: exec.executionId }))
+    } catch (err) {
+      if (err instanceof OverlapNoActiveExecutionError) {
+        setActionError(t("overlap.steerNoActiveExecution", { targetTaskId: err.targetTaskId }))
+      } else {
+        setActionError(err instanceof Error ? err.message : String(err))
+      }
+    } finally { setBusyKey(null) }
+  }
+
   const handleRefresh = async () => {
     setRefreshing(true)
     try { await onRefresh() } finally { setRefreshing(false) }
@@ -172,11 +221,23 @@ export function ProjectLedgerView({
           )}
 
           {actionError && (
-            <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2 text-[12px] text-rose-600 dark:text-rose-300">{actionError}</div>
+            <div data-testid="ledger-action-error" className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2 text-[12px] text-rose-600 dark:text-rose-300">{actionError}</div>
+          )}
+          {actionNotice && (
+            <div data-testid="ledger-action-notice" className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2 text-[12px] text-emerald-700 dark:text-emerald-300">{actionNotice}</div>
           )}
 
           {subTab === "progress" ? (
             <>
+              <SurfaceOverlapAdvisoryStrip
+                overlaps={surfaceOverlaps}
+                truncated={overview?.surfaceOverlapsTruncated}
+                onSelectTask={(tid) => onSelectTask({ taskId: tid, workspacePath: activeWorkspacePath })}
+                onAddDependsOn={(fromId, toId) => handleAddOverlapDependsOn(fromId, toId)}
+                onSteerOverlap={(ov) => handleSteerOverlap(ov)}
+                busyKey={busyKey}
+                testId="iceberg-surface-overlap-strip"
+              />
               <section className="space-y-2.5">
                 <h2 className="px-1 text-[12.5px] font-semibold uppercase tracking-wide text-[var(--ai4j-text-muted)]">
                   {t("iceberg.inProgressSection")} ({inProgressTasks.length})
@@ -214,6 +275,9 @@ export function ProjectLedgerView({
                             <div className="min-w-0 flex-1">
                               <div className="flex flex-wrap items-center gap-1.5">
                                 {needsAttention && <Badge variant="amber"><AlertCircle className="h-3 w-3" />{t("iceberg.needsAttentionTag")}</Badge>}
+                                {overlapTaskIds.has(task.taskId) && (
+                                  <Badge variant="amber" data-testid={`ledger-task-overlap-${task.taskId}`}>{t("overlap.rowBadge")}</Badge>
+                                )}
                                 <Badge variant={statusVariant(task.status)}>{task.status}</Badge>
                                 <span className="font-mono text-[11px] text-[var(--ai4j-text-dim)]">{task.taskId}</span>
                               </div>

@@ -49,23 +49,10 @@ import { SelectMenu } from "@/components/ui/select-menu"
 import { Switch } from "@/components/ui/switch"
 import { Tip } from "@/components/ui/tooltip"
 import { cn, formatRelativeTime } from "@/lib/utils"
-import type {
-  DeliveryCertificate,
-  HarnessBlockerExplanation,
-  HarnessTask,
-  HarnessTaskDocItem,
-} from "@/types"
-import {
-  activityStatusLabel,
-  formatShortId,
-  formatVerticalLabel,
-  type HarnessSubViewContext,
-  statusMeta,
-} from "./harnessShared"
-import {
-  HarnessProgressTimeline,
-  MultiSegmentProgressBar,
-} from "./HarnessProgressTimeline"
+import type { DeliveryCertificate, HarnessBlockerExplanation, HarnessTask, HarnessTaskDocItem } from "@/types"
+import { activityStatusLabel, formatShortId, formatVerticalLabel, type HarnessSubViewContext, statusMeta } from "./harnessShared"
+import { HarnessProgressTimeline, MultiSegmentProgressBar } from "./HarnessProgressTimeline"
+import { SurfaceOverlapAdvisoryStrip } from "./SurfaceOverlapAdvisoryStrip"
 import {
   docKey,
   isHumanReadableTaskDoc,
@@ -455,6 +442,18 @@ export function HarnessWorkBoardTab({
           </Button>
         </div>
       </div>
+
+      <SurfaceOverlapAdvisoryStrip
+        overlaps={overview?.surfaceOverlaps ?? []}
+        truncated={overview?.surfaceOverlapsTruncated}
+        onSelectTask={(tid) => setSelectedTaskId(tid)}
+        onAddDependsOn={(fromId, toId) =>
+          runAction(`dep:${fromId}:${toId}`, async () => { await client.addHarnessRelation({ type: "DEPENDS_ON", fromId, toId }) }, t("overlap.dependsOnAddedToast", { from: fromId, to: toId }))
+        }
+        busyKey={busyAction}
+        testId="workboard-surface-overlap-strip"
+        className="shrink-0 border-b border-[var(--ai4j-border-subtle)]"
+      />
 
       {/* Mode 1 & 2: Board or List + Right Task Detail */}
       {(subMode === "board" || subMode === "list") && (

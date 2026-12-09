@@ -1296,6 +1296,8 @@ export interface WorktreeMergeResult {
 export interface HarnessOverview {
   harnessId?: string
   scopeKey?: string
+  surfaceOverlaps?: import("@/types/surfaceOverlap").SurfaceOverlapAdvisory[]
+  surfaceOverlapsTruncated?: boolean
   ledgerBackend?: "builtin" | string
   activeTaskId?: string | null
   activeExecutionId?: string | null
