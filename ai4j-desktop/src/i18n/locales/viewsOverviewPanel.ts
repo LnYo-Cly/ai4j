@@ -57,6 +57,10 @@ export const overviewPanelZh = {
     emptyDecisionsDesc: "当前范围内没有需要人工拍板的审批、升级或冲突。",
     localBranchLabel: "本地",
     remoteBranchLabel: "远端",
+    conflictBranchCreated: "已创建冲突处理分支 {{branch}}",
+    conflictBranchFallback: "当前目录非 Git 仓库，已转至高级控制台处理冲突",
+    conflictAdoptedRemote: "已触发远端状态同步并转至高级控制台复核",
+    conflictKeptLocal: "已保留本地变更并刷新当前任务状态",
   },
 } as const
 
@@ -113,5 +117,9 @@ export const overviewPanelEn = {
     emptyDecisionsDesc: "There are no approvals, escalations, or conflicts waiting in this scope.",
     localBranchLabel: "Local",
     remoteBranchLabel: "Remote",
+    conflictBranchCreated: "Created conflict resolution branch {{branch}}",
+    conflictBranchFallback: "Not a Git repository; opened Control Plane to resolve conflict",
+    conflictAdoptedRemote: "Triggered remote sync refresh and opened Control Plane",
+    conflictKeptLocal: "Preserved local state and refreshed task status",
   },
 } as const

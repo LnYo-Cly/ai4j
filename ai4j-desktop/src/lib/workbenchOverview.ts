@@ -165,6 +165,89 @@ export function matchesWorkspacePath(candidatePath: string | null | undefined, a
   return a === b
 }
 
+export function mergeInboxItems(localItems: IcebergInboxItem[], globalItems: IcebergInboxItem[]): IcebergInboxItem[] {
+  const byKey = new Map<string, IcebergInboxItem>()
+  const logicalKey = (it: IcebergInboxItem) => {
+    const entity = it.escalationId || it.decisionId || it.submissionId || it.taskId || it.id
+    return `${it.source}:${it.category}:${(it.workspacePath || "").replace(/\\/g, "/").toLowerCase()}:${entity}`
+  }
+  for (const it of globalItems) if (it?.id) byKey.set(logicalKey(it), it)
+  for (const it of localItems) {
+    if (!it?.id) continue
+    const key = logicalKey(it)
+    if (!byKey.has(key)) byKey.set(key, it)
+  }
+  return Array.from(byKey.values()).sort((a, b) => (b.updatedAtEpochMs || b.createdAtEpochMs || 0) - (a.updatedAtEpochMs || a.createdAtEpochMs || 0))
+}
+
+export function buildConflictBranchName(conflict: AsyncSyncConflictItem): string {
+  const raw = (conflict.taskId || conflict.id || "conflict").replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40)
+  return `resolve/${raw || "sync-conflict"}`
+}
+
+export interface ConflictResolutionDeps {
+  gitClient?: {
+    getGitState(): Promise<{ isGitRepo: boolean }>
+    createWorktree(branch: string, baseBranch?: string): Promise<{ worktree?: { branch?: string; path?: string } }>
+    checkoutBranch(branch: string, create?: boolean): Promise<{ checkedOut?: string }>
+  }
+  daemonClient?: {
+    transitionHarnessTask?(taskId: string, status: string, reason?: string): Promise<unknown>
+    steerExecution?(executionId: string, instructions: string): Promise<unknown>
+  }
+  activeExecutionId?: string | null
+  refreshAll: () => Promise<void> | void
+  openControlPlane: () => void
+  inspectTask?: (taskId: string) => void
+  showToast: (msg: string) => void
+  messages: { branchCreated: (branch: string) => string; branchFallback: string; adoptedRemote: string; keptLocal: string }
+}
+
+export async function executeSyncConflictResolution(
+  conflict: AsyncSyncConflictItem,
+  resolution: SyncConflictResolution,
+  deps: ConflictResolutionDeps,
+): Promise<{ handled: boolean; branch?: string }> {
+  if (resolution === "branch-resolve") {
+    const branch = buildConflictBranchName(conflict)
+    if (deps.gitClient) {
+      const state = await deps.gitClient.getGitState().catch(() => ({ isGitRepo: false }))
+      if (state.isGitRepo) {
+        try {
+          await deps.gitClient.createWorktree(branch, conflict.localBranch || undefined)
+        } catch {
+          await deps.gitClient.checkoutBranch(branch, true)
+        }
+        deps.showToast(deps.messages.branchCreated(branch))
+        await deps.refreshAll()
+        return { handled: true, branch }
+      }
+    }
+    deps.showToast(deps.messages.branchFallback)
+    deps.openControlPlane()
+    await deps.refreshAll()
+    return { handled: true }
+  }
+  if (resolution === "adopt-remote") {
+    if (conflict.taskId && deps.daemonClient?.transitionHarnessTask) {
+      await deps.daemonClient.transitionHarnessTask(conflict.taskId, "ACTIVE", "Adopted remote state after EPOCH_FENCED conflict").catch(() => {})
+    }
+    deps.showToast(deps.messages.adoptedRemote)
+    deps.openControlPlane()
+    await deps.refreshAll()
+    return { handled: true }
+  }
+  if (deps.activeExecutionId && deps.daemonClient?.steerExecution) {
+    await deps.daemonClient.steerExecution(deps.activeExecutionId, `Preserve local branch for ${conflict.taskId || conflict.id} after EPOCH_FENCED conflict`).catch(() => {})
+  } else if (conflict.taskId && deps.daemonClient?.transitionHarnessTask) {
+    await deps.daemonClient.transitionHarnessTask(conflict.taskId, "ACTIVE", "Preserved local branch after EPOCH_FENCED conflict").catch(() => {})
+  }
+  if (conflict.taskId) deps.inspectTask?.(conflict.taskId)
+  deps.showToast(deps.messages.keptLocal)
+  await deps.refreshAll()
+  return { handled: true }
+}
+
 export function resolveLivePreviewSource(
   raw: string,
   resolveRawFileUrl: (path: string, download?: boolean) => string,

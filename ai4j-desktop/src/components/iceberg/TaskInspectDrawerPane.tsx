@@ -94,7 +94,7 @@ export function TaskInspectDrawerPane({
   const activeTaskId = activeTask?.taskId || null
 
   // DEF-UI-11: reset drafts & lazy-loaded state on workspace/task switch
-  useEffect(() => { setInnerTab("summary") }, [activeWorkspacePath])
+  useEffect(() => { setInnerTab(initialTab) }, [activeWorkspacePath, initialTab])
   useEffect(() => {
     setDocsData(null); setDocsState({ loading: false, error: null, selected: null })
     setExplainData(null); setExplainState({ loading: false, error: null })

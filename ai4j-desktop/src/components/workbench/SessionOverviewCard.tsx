@@ -32,6 +32,8 @@ export interface SessionOverviewCardProps {
   knowledgeCitations?: KnowledgeCitationItem[]
   datasets?: DatasetView[]
   onOpenTarget: (target: SidePanelTarget) => void
+  onOpenDecisions?: (scope?: "workspace" | "all") => void
+  onOpenCapabilities?: () => void
   onOpenFile: (path: string, opts?: { preferDiff?: boolean }) => void
   onSelectDeliverable?: (item: DeliverableItem) => void
   onSelectTask?: (taskId: string) => void
@@ -70,7 +72,7 @@ export function SessionOverviewCard(props: SessionOverviewCardProps) {
     modifiedFiles, deliverables, agents, jobs, harnessOverview = null, pendingItems = [],
     syncConflicts = [], turns = [], availableSkills = [], usedSkills: explicitSkills,
     citationsByTurn = {}, knowledgeCitations: explicitCitations, datasets = [],
-    onOpenTarget, onOpenFile, onSelectDeliverable, onSelectTask, onSelectWorker,
+    onOpenTarget, onOpenDecisions, onOpenCapabilities, onOpenFile, onSelectDeliverable, onSelectTask, onSelectWorker,
     onInspectJob, onOpenKnowledgeCitation, onOpenInKnowledge, onOpenControlPlane, onClose,
   } = props
   const { t } = useTranslation()
@@ -108,19 +110,19 @@ export function SessionOverviewCard(props: SessionOverviewCardProps) {
                 <span>{t("overviewPanel.pendingTitle")}</span>
                 <span className="font-mono text-[11px] tabular-nums">{pendingCount}</span>
               </div>
-              <button type="button" data-testid="overview-pending-open-btn" onClick={() => fire(() => onOpenTarget("decisions"))} className="cursor-pointer text-[11px] font-medium text-amber-800 underline-offset-2 hover:underline dark:text-amber-200">
+              <button type="button" data-testid="overview-pending-open-btn" onClick={() => fire(() => (onOpenDecisions ? onOpenDecisions("all") : onOpenTarget("decisions")))} className="cursor-pointer text-[11px] font-medium text-amber-800 underline-offset-2 hover:underline dark:text-amber-200">
                 {t("overviewPanel.pendingViewAll", { count: pendingCount })}
               </button>
             </div>
             <div className="mt-1.5 space-y-1">
               {syncConflicts.slice(0, 2).map((c) => (
-                <button key={c.id} type="button" onClick={() => fire(() => onOpenTarget("decisions"))} className="flex w-full cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--ai4j-surface-0)]/80 px-2 py-1 text-left text-[11.5px] transition-colors hover:bg-[var(--ai4j-surface-0)]">
+                <button key={c.id} type="button" onClick={() => fire(() => (onOpenDecisions ? onOpenDecisions("all") : onOpenTarget("decisions")))} className="flex w-full cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--ai4j-surface-0)]/80 px-2 py-1 text-left text-[11.5px] transition-colors hover:bg-[var(--ai4j-surface-0)]">
                   <GitBranch className="h-3 w-3 shrink-0 text-rose-500" /><span className="min-w-0 flex-1 truncate font-medium">{c.title}</span>
                   <Badge variant="rose" className="text-[9.5px]">{c.code || "EPOCH_FENCED"}</Badge>
                 </button>
               ))}
               {pendingItems.slice(0, Math.max(1, 3 - syncConflicts.length)).map((item) => (
-                <button key={item.id} type="button" onClick={() => fire(() => onOpenTarget("decisions"))} className="flex w-full cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--ai4j-surface-0)]/80 px-2 py-1 text-left text-[11.5px] transition-colors hover:bg-[var(--ai4j-surface-0)]">
+                <button key={item.id} type="button" onClick={() => fire(() => (onOpenDecisions ? onOpenDecisions("all") : onOpenTarget("decisions")))} className="flex w-full cursor-pointer items-center gap-1.5 rounded-lg bg-[var(--ai4j-surface-0)]/80 px-2 py-1 text-left text-[11.5px] transition-colors hover:bg-[var(--ai4j-surface-0)]">
                   <ShieldCheck className="h-3 w-3 shrink-0 text-amber-600 dark:text-amber-400" /><span className="min-w-0 flex-1 truncate font-medium">{item.title}</span>
                 </button>
               ))}
@@ -228,7 +230,7 @@ export function SessionOverviewCard(props: SessionOverviewCardProps) {
         {skillsKnowledgeTotal > 0 && (
           <SectionBlock testId="overview-section-skills-knowledge" title={t("overviewPanel.sectionSkillsKnowledge")} count={skillsKnowledgeTotal} open={!collapsed.skills} onToggle={() => toggleSection("skills")}>
             {usedSkills.map((sk) => (
-              <button key={`skill:${sk.name}`} type="button" onClick={() => fire(() => onOpenTarget("side-question"))} className={ROW_CLS}>
+              <button key={`skill:${sk.name}`} type="button" onClick={() => fire(() => (onOpenCapabilities ? onOpenCapabilities() : onOpenTarget("agents")))} className={ROW_CLS}>
                 <span className="flex min-w-0 items-center gap-1.5"><Sparkles className="h-3.5 w-3.5 shrink-0 text-[var(--ai4j-accent)]" /><span className="truncate font-mono text-[11.5px]">/{sk.name}</span></span>
                 <Badge variant="outline" className="text-[9.5px]">{t("overviewPanel.skillBadge")}{sk.count > 1 ? ` ×${sk.count}` : ""}</Badge>
               </button>

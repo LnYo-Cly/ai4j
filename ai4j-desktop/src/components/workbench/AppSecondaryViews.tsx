@@ -11,6 +11,7 @@ import type { useKnowledgeState } from "@/hooks/useKnowledgeState"
 import type { OpenWorkspaceFileOptions } from "@/hooks/useWorkspaceFileTabs"
 import { extractRagModelsSettings } from "@/lib/knowledgeUtils"
 import { findModelDescriptor } from "@/lib/trajectoryHydrator"
+import { mergeInboxItems, type AsyncSyncConflictItem, type SyncConflictResolution } from "@/lib/workbenchOverview"
 import { SlotKeyedView, type UiSlotRegistry } from "@/slots/UiSlotRegistry"
 import type { AgentMode, NavPage, RemoteNodeConnection, WorkbenchTab } from "@/types"
 import type { KnowledgeFocusTarget } from "@/types/knowledge"
@@ -64,6 +65,7 @@ export interface AppSecondaryViewsProps {
   onOpenCommandPalette: () => void
   onDisablePlugin: (pluginId: string) => void
   onZoomImage: (img: { src: string; name: string; path?: string; downloadUrl?: string } | null) => void
+  onResolveConflict?: (conflict: AsyncSyncConflictItem, resolution: SyncConflictResolution) => Promise<void>
   showToast: (msg: string) => void
   children: React.ReactNode
 }
@@ -79,7 +81,7 @@ export function AppSecondaryViews(p: AppSecondaryViewsProps) {
     onUpdateSettingsSection, onRefreshSettings, onRefreshHarnessOverview,
     onSwitchWorkspace, onSwitchNode, onCompact, onResumeSession, onRefreshModelMeta,
     onModeChange, onSetComposerText, onOpenWorkspaceFile, onOpenCommandPalette,
-    onDisablePlugin, onZoomImage, showToast, children,
+    onDisablePlugin, onZoomImage, onResolveConflict, showToast, children,
   } = p
   const { set, applyPlugins, applySnapshot } = session
 
@@ -244,7 +246,7 @@ export function AppSecondaryViews(p: AppSecondaryViewsProps) {
       return (
         <div className="mx-auto flex h-full min-h-0 w-full max-w-4xl flex-1 flex-col">
           <AsyncDecisionList
-            items={iceberg.globalInbox.items}
+            items={mergeInboxItems(iceberg.localMicroCards, iceberg.globalInbox.items)}
             defaultScope="all"
             loading={iceberg.globalInboxLoading}
             activeWorkspacePath={session.activeWorkspacePath}
@@ -259,6 +261,7 @@ export function AppSecondaryViews(p: AppSecondaryViewsProps) {
             onRejectItem={iceberg.handleRejectItem}
             onAnswerEscalation={iceberg.handleAnswerEscalation}
             onResolveDecision={iceberg.handleResolveDecision}
+            onResolveConflict={onResolveConflict}
             onSteerItem={iceberg.handleSteerItem}
             onCancelItem={iceberg.handleCancelItem}
             onOpenControlPlane={() => {

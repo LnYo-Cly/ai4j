@@ -1457,14 +1457,10 @@ export function HarnessWorkBoardTab({
 
       <Dialog open={docReaderOpen} onOpenChange={setDocReaderOpen}>
         <DialogContent className="flex h-[85vh] w-[min(1040px,calc(100vw-32px))] max-w-none flex-col overflow-hidden p-0">
+          <DialogTitle className="sr-only">{selectedTask?.title || t("harness.work.packageDocs")}</DialogTitle>
           <TaskInspectDrawerPane
-            client={client}
-            overview={overview}
-            selectedTaskId={selectedTask?.taskId ?? null}
-            activeWorkspacePath={null}
-            initialTab="docs"
-            onSelectTaskId={setSelectedTaskId}
-            onRefresh={() => runAction("refresh-task-docs", async () => {})}
+            client={client} overview={overview} selectedTaskId={selectedTask?.taskId ?? null} activeWorkspacePath={null}
+            initialTab="docs" onSelectTaskId={setSelectedTaskId} onRefresh={() => runAction("refresh-task-docs", async () => {})}
           />
         </DialogContent>
       </Dialog>

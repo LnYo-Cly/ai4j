@@ -5,6 +5,7 @@ import React, { act } from "react"
 import { createRoot } from "react-dom/client"
 import { renderToStaticMarkup } from "react-dom/server"
 import { I18nextProvider } from "react-i18next"
+import { TaskInspectDrawerPane } from "../src/components/iceberg/TaskInspectDrawerPane"
 import { TooltipProvider } from "../src/components/ui/tooltip"
 import { AsyncDecisionList, type AsyncDecisionListProps } from "../src/components/workbench/AsyncDecisionList"
 import { SessionOverviewCard, type SessionOverviewCardProps } from "../src/components/workbench/SessionOverviewCard"
@@ -13,14 +14,17 @@ import { WorkbenchHeader, type WorkbenchHeaderProps } from "../src/components/wo
 import i18n from "../src/i18n"
 import { overviewPanelEn, overviewPanelZh } from "../src/i18n/locales/viewsOverviewPanel"
 import {
+  buildConflictBranchName,
   computeDiffTotals,
   createAutoRevealSnapshot,
   deriveSessionKnowledgeCitations,
   deriveSessionSkillsUsed,
   detectAutoRevealTarget,
+  executeSyncConflictResolution,
   isHtmlDeliverable,
   isSyncConflictInboxItem,
   matchesWorkspacePath,
+  mergeInboxItems,
   normalizeSidePanelTarget,
   type AsyncSyncConflictItem,
   type SidePanelTarget,
@@ -1106,6 +1110,321 @@ describe("TP-M1-03: Gemini-style SessionOverviewCard, SidePanelHost & AsyncDecis
       expect(hdrHtml).toContain('data-testid="header-overview-btn"')
       expect(hdrHtml).toContain('data-testid="header-overview-pending-dot"')
       expect(hdrHtml).toContain('data-testid="header-side-panel-btn"')
+    } finally {
+      await i18n.changeLanguage(prevLang)
+    }
+  })
+
+  test("F1 & N1 regression: TaskInspectDrawerPane preserves initialTab='docs' across mount effects and loads getHarnessTaskDocs; HarnessWorkBoardTab Dialog includes sr-only DialogTitle", async () => {
+    const prevLang = i18n.language
+    await i18n.changeLanguage("en")
+    try {
+      const docCalls: string[] = []
+      const docsClient = {
+        getHarnessTaskDocs: async (taskId: string) => {
+          docCalls.push(taskId)
+          return {
+            taskId,
+            packageDir: "/ws/ai4j-sdk/harness/tasks/task_docs_1",
+            docs: [
+              {
+                name: "task_plan.md",
+                relativePath: "task_plan.md",
+                kind: "markdown",
+                content: "# TP-M1-03 Execution Plan\nVerify docs tab stays active.",
+              },
+            ],
+          }
+        },
+        explainEntity: async () => ({ explanation: { blocked: false, summary: "clear" } }),
+      } as never
+      const overview = {
+        tasks: [{ taskId: "task_docs_1", title: "Inspectable Task Docs", status: "ACTIVE" }],
+        executions: [],
+        submissions: [],
+        executionReviews: [],
+        consents: [],
+        evidence: [],
+      } as unknown as HarnessOverview
+
+      await withMinimalDom(async ({ container, mount }) => {
+        await mount(
+          <I18nextProvider i18n={i18n}>
+            <TaskInspectDrawerPane
+              client={docsClient}
+              overview={overview}
+              selectedTaskId="task_docs_1"
+              activeWorkspacePath="/ws/ai4j-sdk"
+              initialTab="docs"
+              onSelectTaskId={() => {}}
+              onRefresh={() => {}}
+            />
+          </I18nextProvider>,
+        )
+        // Flush async getHarnessTaskDocs resolution
+        await act(async () => {
+          await Promise.resolve()
+          await new Promise((r) => setTimeout(r, 15))
+        })
+        expect(docCalls).toEqual(["task_docs_1"])
+        expect(container.textContent).toContain("task_plan.md")
+        expect(container.textContent).toContain("Verify docs tab stays active.")
+      })
+
+      // N1: Radix DialogContent in HarnessWorkBoardTab includes accessible DialogTitle
+      const boardSrc = readFileSync(resolve(SRC_ROOT, "components/control-plane/HarnessWorkBoardTab.tsx"), "utf8")
+      expect(boardSrc).toContain('<DialogTitle className="sr-only">')
+    } finally {
+      await i18n.changeLanguage(prevLang)
+    }
+  })
+
+  test("F2 regression: mergeInboxItems preserves local items alongside globalInbox and AsyncDecisionList auto-switches to 'all' when active workspace has 0 items", async () => {
+    const prevLang = i18n.language
+    await i18n.changeLanguage("en")
+    try {
+      // 1) Pure merge retains localMicroCards even when globalInbox is non-empty and deduplicates identical entries
+      const dupApproval = { ...SAMPLE_APPROVAL_LOCAL, id: "global::ws1::approval::sub-1" }
+      const merged = mergeInboxItems([SAMPLE_APPROVAL_LOCAL, SAMPLE_ESCALATION_LOCAL], [dupApproval, SAMPLE_DECISION_OTHER_WS])
+      expect(merged.length).toBe(3)
+      expect(merged.some((it) => it.escalationId === "esc-2")).toBe(true)
+      expect(merged.some((it) => it.decisionId === "dec-9")).toBe(true)
+      expect(merged.filter((it) => it.submissionId === "sub-1").length).toBe(1)
+
+      // 2) Mounted AsyncDecisionList with 0 items in activeWorkspacePath and 1 item in another workspace -> displays item immediately
+      const makeListProps = (items: IcebergInboxItem[]): AsyncDecisionListProps => ({
+        items,
+        syncConflicts: [],
+        activeWorkspacePath: "/ws/ai4j-sdk",
+        defaultScope: "workspace",
+        onApproveItem: () => {},
+        onRejectItem: () => {},
+        onAnswerEscalation: () => {},
+        onResolveDecision: () => {},
+      })
+
+      await withMinimalDom(async ({ container, mount }) => {
+        await mount(
+          <I18nextProvider i18n={i18n}>
+            <AsyncDecisionList {...makeListProps([SAMPLE_DECISION_OTHER_WS])} />
+          </I18nextProvider>,
+        )
+        expect(container.querySelector(`[data-testid="decision-item-${SAMPLE_DECISION_OTHER_WS.id}"]`)).not.toBeNull()
+        expect(container.textContent).toContain("Adopt SQLite WAL mode")
+        expect(container.textContent).not.toContain("No pending decisions")
+
+        // Explicit click on workspace scope is respected (does not fight user choice)
+        await clickNode(container.querySelector('[data-testid="decisions-scope-workspace"]'))
+        expect(container.querySelector(`[data-testid="decision-item-${SAMPLE_DECISION_OTHER_WS.id}"]`)).toBeNull()
+        expect(container.textContent).toContain("No pending decisions")
+      })
+
+      // 3) Async hydration from [] -> [SAMPLE_DECISION_OTHER_WS] auto-selects "all"
+      await withMinimalDom(async ({ container, mount }) => {
+        const root = await mount(
+          <I18nextProvider i18n={i18n}>
+            <AsyncDecisionList {...makeListProps([])} />
+          </I18nextProvider>,
+        )
+        expect(container.textContent).toContain("No pending decisions")
+        await act(async () => {
+          root.render(
+            <I18nextProvider i18n={i18n}>
+              <AsyncDecisionList {...makeListProps([SAMPLE_DECISION_OTHER_WS])} />
+            </I18nextProvider>,
+          )
+        })
+        expect(container.querySelector(`[data-testid="decision-item-${SAMPLE_DECISION_OTHER_WS.id}"]`)).not.toBeNull()
+      })
+
+      // 4) SessionOverviewCard opens decisions in "all" scope when clicking pinned pending CTA
+      const requestedScopes: Array<"workspace" | "all"> = []
+      await withMinimalDom(async ({ container, mount }) => {
+        await mount(
+          <I18nextProvider i18n={i18n}>
+            <SessionOverviewCard
+              {...makeEmptyOverviewProps({
+                pendingItems: [SAMPLE_DECISION_OTHER_WS],
+                onOpenDecisions: (sc) => requestedScopes.push(sc),
+              })}
+            />
+          </I18nextProvider>,
+        )
+        await clickNode(container.querySelector('[data-testid="overview-pending-open-btn"]'))
+      })
+      expect(requestedScopes).toEqual(["all"])
+    } finally {
+      await i18n.changeLanguage(prevLang)
+    }
+  })
+
+  test("F3 & N2 regression: EPOCH_FENCED conflict card retains Inspect Task & Control Plane buttons, executes real resolution wiring in both SidePanelHost and AppSecondaryViews, and Overview wires job inspect + skills capabilities", async () => {
+    const prevLang = i18n.language
+    await i18n.changeLanguage("en")
+    try {
+      // 1) Mounted AsyncDecisionList conflict card retains Inspect Task + Open Control Plane & disables resolution buttons when onResolveConflict omitted
+      const inspected: Array<{ taskId: string; source: string }> = []
+      let controlPlaneClicks = 0
+      await withMinimalDom(async ({ container, mount }) => {
+        await mount(
+          <I18nextProvider i18n={i18n}>
+            <AsyncDecisionList
+              items={[]}
+              syncConflicts={[SAMPLE_SYNC_CONFLICT]}
+              activeWorkspacePath="/ws/ai4j-sdk"
+              hasRemoteCenter={true}
+              onInspectTask={(target) => inspected.push({ taskId: target.taskId, source: target.source })}
+              onOpenControlPlane={() => { controlPlaneClicks += 1 }}
+              onApproveItem={() => {}}
+              onRejectItem={() => {}}
+              onAnswerEscalation={() => {}}
+              onResolveDecision={() => {}}
+            />
+          </I18nextProvider>,
+        )
+        const inspectBtn = container.querySelector(`[data-testid="conflict-inspect-${SAMPLE_SYNC_CONFLICT.id}"]`)
+        const cpBtn = container.querySelector(`[data-testid="conflict-control-plane-${SAMPLE_SYNC_CONFLICT.id}"]`)
+        const adoptBtn = container.querySelector(`[data-testid="conflict-adopt-remote-${SAMPLE_SYNC_CONFLICT.id}"]`)
+        const keepBtn = container.querySelector(`[data-testid="conflict-keep-local-${SAMPLE_SYNC_CONFLICT.id}"]`)
+        const branchBtn = container.querySelector(`[data-testid="conflict-branch-resolve-${SAMPLE_SYNC_CONFLICT.id}"]`)
+        expect(inspectBtn).not.toBeNull()
+        expect(cpBtn).not.toBeNull()
+        expect(adoptBtn?.hasAttribute("disabled") || Boolean(getReactProps(adoptBtn!).disabled)).toBe(true)
+        expect(keepBtn?.hasAttribute("disabled") || Boolean(getReactProps(keepBtn!).disabled)).toBe(true)
+        expect(branchBtn?.hasAttribute("disabled") || Boolean(getReactProps(branchBtn!).disabled)).toBe(true)
+
+        await clickNode(inspectBtn)
+        await clickNode(cpBtn)
+      })
+      expect(inspected).toEqual([{ taskId: "task_1", source: "center" }])
+      expect(controlPlaneClicks).toBe(1)
+
+      // 2) Pure executeSyncConflictResolution verifies branch-resolve (git & non-git fallback), adopt-remote, and keep-local
+      expect(buildConflictBranchName(SAMPLE_SYNC_CONFLICT)).toBe("resolve/task_1")
+      const events: string[] = []
+      const msgs = {
+        branchCreated: (b: string) => `branch:${b}`,
+        branchFallback: "fallback:non-git",
+        adoptedRemote: "toast:adopted-remote",
+        keptLocal: "toast:kept-local",
+      }
+      const resBranch = await executeSyncConflictResolution(SAMPLE_SYNC_CONFLICT, "branch-resolve", {
+        gitClient: {
+          getGitState: async () => ({ isGitRepo: true }),
+          createWorktree: async (branch, base) => { events.push(`worktree:${branch}:${base}`); return { worktree: { branch } } },
+          checkoutBranch: async (branch) => { events.push(`checkout:${branch}`); return { checkedOut: branch } },
+        },
+        refreshAll: async () => { events.push("refresh") },
+        openControlPlane: () => { events.push("control-plane") },
+        showToast: (m) => { events.push(m) },
+        messages: msgs,
+      })
+      expect(resBranch).toEqual({ handled: true, branch: "resolve/task_1" })
+      expect(events).toEqual(["worktree:resolve/task_1:feature/side-panel", "branch:resolve/task_1", "refresh"])
+
+      const nonGitEvents: string[] = []
+      await executeSyncConflictResolution(SAMPLE_SYNC_CONFLICT, "branch-resolve", {
+        gitClient: {
+          getGitState: async () => ({ isGitRepo: false }),
+          createWorktree: async () => ({}),
+          checkoutBranch: async () => ({}),
+        },
+        refreshAll: async () => { nonGitEvents.push("refresh") },
+        openControlPlane: () => { nonGitEvents.push("control-plane") },
+        showToast: (m) => { nonGitEvents.push(m) },
+        messages: msgs,
+      })
+      expect(nonGitEvents).toEqual(["fallback:non-git", "control-plane", "refresh"])
+
+      const adoptEvents: string[] = []
+      await executeSyncConflictResolution(SAMPLE_SYNC_CONFLICT, "adopt-remote", {
+        daemonClient: {
+          transitionHarnessTask: async (tid, status) => { adoptEvents.push(`transition:${tid}:${status}`) },
+        },
+        refreshAll: async () => { adoptEvents.push("refresh") },
+        openControlPlane: () => { adoptEvents.push("control-plane") },
+        showToast: (m) => { adoptEvents.push(m) },
+        messages: msgs,
+      })
+      expect(adoptEvents).toEqual(["transition:task_1:ACTIVE", "toast:adopted-remote", "control-plane", "refresh"])
+
+      const keepEvents: string[] = []
+      await executeSyncConflictResolution(SAMPLE_SYNC_CONFLICT, "keep-local", {
+        daemonClient: {
+          steerExecution: async (eid) => { keepEvents.push(`steer:${eid}`) },
+        },
+        activeExecutionId: "exec_7",
+        inspectTask: (tid) => { keepEvents.push(`inspect:${tid}`) },
+        refreshAll: async () => { keepEvents.push("refresh") },
+        openControlPlane: () => { keepEvents.push("control-plane") },
+        showToast: (m) => { keepEvents.push(m) },
+        messages: msgs,
+      })
+      expect(keepEvents).toEqual(["steer:exec_7", "inspect:task_1", "toast:kept-local", "refresh"])
+
+      // 3) Verify BOTH App.tsx (SidePanelHost.decisionsProps) & AppSecondaryViews wire onResolveConflict
+      const appSrc = readFileSync(resolve(SRC_ROOT, "App.tsx"), "utf8")
+      const secondarySrc = readFileSync(resolve(SRC_ROOT, "components/workbench/AppSecondaryViews.tsx"), "utf8")
+      expect(appSrc).toContain("onResolveConflict={handleResolveConflict}")
+      expect(appSrc).toContain("onResolveConflict: handleResolveConflict")
+      expect(appSrc).toContain("mergeInboxItems(iceberg.localMicroCards, iceberg.globalInbox.items)")
+      expect(secondarySrc).toContain("onResolveConflict={onResolveConflict}")
+      expect(secondarySrc).toContain("mergeInboxItems(iceberg.localMicroCards, iceberg.globalInbox.items)")
+
+      // 4) N2: SessionOverviewCard wires onInspectJob + onOpenCapabilities, and SidePanelHost auto-fetches initialInspectJob output
+      const job: BackgroundJobItem = { jobId: "job-n2", command: "mvn test", status: "running", durationMs: 1800 } as BackgroundJobItem
+      const inspectedJobs: string[] = []
+      let capabilitiesClicks = 0
+      const jobOutputCalls: string[] = []
+      await withMinimalDom(async ({ container, mount }) => {
+        await mount(
+          <I18nextProvider i18n={i18n}>
+            <SessionOverviewCard
+              {...makeEmptyOverviewProps({
+                jobs: { runningCount: 1, totalCount: 1, jobs: [job] },
+                usedSkills: [{ name: "review", count: 1 }],
+                onInspectJob: (j) => inspectedJobs.push(j.jobId),
+                onOpenCapabilities: () => { capabilitiesClicks += 1 },
+              })}
+            />
+          </I18nextProvider>,
+        )
+        const jobBtns = container.querySelector('[data-testid="overview-section-jobs"]')?.querySelectorAll("button") ?? []
+        const skillBtns = container.querySelector('[data-testid="overview-section-skills-knowledge"]')?.querySelectorAll("button") ?? []
+        await clickNode(jobBtns[jobBtns.length - 1] ?? null)
+        await clickNode(skillBtns[skillBtns.length - 1] ?? null)
+      })
+      expect(inspectedJobs).toEqual(["job-n2"])
+      expect(capabilitiesClicks).toBe(1)
+
+      await withMinimalDom(async ({ container, mount }) => {
+        await mount(
+          <I18nextProvider i18n={i18n}>
+            <TooltipProvider>
+              <SidePanelHost
+                {...makeSidePanelProps({
+                  activeTarget: "jobs",
+                  jobs: { runningCount: 1, totalCount: 1, jobs: [job] },
+                  initialInspectJob: job,
+                  client: {
+                    ...(makeStubClient() as Record<string, unknown>),
+                    getJobOutput: async (jid: string) => {
+                      jobOutputCalls.push(jid)
+                      return { output: "BUILD SUCCESS (job-n2)" }
+                    },
+                  } as never,
+                })}
+              />
+            </TooltipProvider>
+          </I18nextProvider>,
+        )
+        await act(async () => {
+          await Promise.resolve()
+          await new Promise((r) => setTimeout(r, 15))
+        })
+        expect(jobOutputCalls).toEqual(["job-n2"])
+        expect(container.textContent).toContain("BUILD SUCCESS (job-n2)")
+      })
     } finally {
       await i18n.changeLanguage(prevLang)
     }

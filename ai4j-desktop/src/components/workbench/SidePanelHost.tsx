@@ -58,6 +58,7 @@ export interface SidePanelHostProps {
   pluginTabs?: KeyedSlotEntry[]; slotRegistry?: UiSlotRegistry; slotProps?: SlotRenderProps; onDisablePlugin?: (pluginId: string) => void
   onOpenInApp?: (path: string, app: ExternalAppTarget, line?: number) => void
   onKillJob: (jobId: string) => void; onRefreshJobs: () => void; onRefreshAgents?: () => void; onFollowUpAgent?: (prompt: string) => void
+  initialInspectJob?: BackgroundJobItem | null
   onZoomImage?: (img: { src: string; name: string; path?: string; downloadUrl?: string }) => void
   activeGoal?: ActiveGoal | null
   sideQuestionTurns?: SideQuestionTurn[]; onChangeSideQuestionTurns?: (u: (prev: SideQuestionTurn[]) => SideQuestionTurn[]) => void
@@ -178,11 +179,13 @@ export function SidePanelHost(p: SidePanelHostProps) {
     try { const res = await p.client.listFileTree(dirPath, activeTreeRoot || undefined); setExpandedDirs((prev) => ({ ...prev, [dirPath]: res.entries })) } catch { /* ignore */ }
   }
 
-  const inspectJob = async (job: BackgroundJobItem) => {
+  const inspectJob = useCallback(async (job: BackgroundJobItem) => {
     setSelectedJobId(job.jobId)
     try { const out = await p.client.getJobOutput(job.jobId, 0); setJobOutputText(out.output ?? out.preview ?? t("rightDock.jobs.noOutput")) }
     catch { setJobOutputText(job.preview ?? t("rightDock.jobs.unableToReadOutput")) }
-  }
+  }, [p.client, t])
+
+  useEffect(() => { if (p.initialInspectJob) void inspectJob(p.initialInspectJob) }, [p.initialInspectJob, inspectJob])
 
   if (!p.open) return null
 

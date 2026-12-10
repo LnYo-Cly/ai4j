@@ -39,8 +39,9 @@ import { useSessionActions } from "@/hooks/useSessionActions"
 import { useShellChrome } from "@/hooks/useShellChrome"
 import { useWorkspaceFileTabs } from "@/hooks/useWorkspaceFileTabs"
 import { NO_PROJECT_WORKSPACE_ID, resolveDisplayWorkspaceName, sanitizeSessionTitle } from "@/lib/sessionTitle"
+import { executeSyncConflictResolution, mergeInboxItems, type AsyncSyncConflictItem, type SyncConflictResolution } from "@/lib/workbenchOverview"
 import { SlotHocView, SlotSingleView, UiSlotRegistry, type KeyedSlotEntry } from "@/slots/UiSlotRegistry"
-import type { DeliverableItem, NavPage, RightDockTab, SessionSnapshot, SkillItem, WorkbenchTab } from "@/types"
+import type { BackgroundJobItem, NavPage, RightDockTab, SessionSnapshot, SkillItem, WorkbenchTab } from "@/types"
 import type { KnowledgeFocusTarget } from "@/types/knowledge"
 
 export default function App() {
@@ -68,6 +69,8 @@ export default function App() {
   const [rightDockOpen, setRightDockOpen] = useState(false)
   const [rightDockTab, setRightDockTab] = useState<RightDockTab>("changes")
   const [selectedWorkerId, setSelectedWorkerId] = useState<string | null>(null)
+  const [selectedInspectJob, setSelectedInspectJob] = useState<BackgroundJobItem | null>(null)
+  const [decisionsScope, setDecisionsScope] = useState<"workspace" | "all">("workspace")
   const [settingsInitialSection, setSettingsInitialSection] = useState<string | null>(null)
   useEffect(() => {
     if (navPage !== "settings" && settingsInitialSection) setSettingsInitialSection(null)
@@ -341,13 +344,20 @@ export default function App() {
 
   const handleRegenerateTurn = useCallback((prompt: string) => { void handleSendRef.current(prompt) }, [])
   const handleContinueErrorTurn = useCallback(() => { void handleSendRef.current("请继续完成上一轮未完成的步骤") }, [])
-  const overviewPendingItems = iceberg.globalInbox.items.length > 0 ? iceberg.globalInbox.items : iceberg.localMicroCards
-  const openKnowledgeDoc = useCallback((datasetId: string, documentId: string, focus?: { chunkId?: string | null; startOffset?: number | null; endOffset?: number | null }) => {
-    setKnowledgeFocus({ datasetId, documentId, chunkId: focus?.chunkId ?? null, startOffset: focus?.startOffset ?? null, endOffset: focus?.endOffset ?? null })
-    setNavPage("knowledge")
-  }, [])
+  const overviewPendingItems = useMemo(() => mergeInboxItems(iceberg.localMicroCards, iceberg.globalInbox.items), [iceberg.localMicroCards, iceberg.globalInbox.items])
+  const openKnowledgeDoc = useCallback((datasetId: string, documentId: string, focus?: { chunkId?: string | null; startOffset?: number | null; endOffset?: number | null }) => { setKnowledgeFocus({ datasetId, documentId, chunkId: focus?.chunkId ?? null, startOffset: focus?.startOffset ?? null, endOffset: focus?.endOffset ?? null }); setNavPage("knowledge") }, [])
   const openControlPlane = useCallback(() => { setNavPage("harness"); void daemon.refreshHarnessOverview() }, [daemon.refreshHarnessOverview])
   const openSidePanelTarget = useCallback((tgt: RightDockTab) => { setRightDockTab(tgt); setRightDockOpen(true) }, [])
+  const handleResolveConflict = useCallback(async (conflict: AsyncSyncConflictItem, resolution: SyncConflictResolution) => {
+    const activeExec = (session.harnessOverview?.executions ?? []).find((ex) => ex.taskId === conflict.taskId && ["RUNNING", "LEASED", "ACTIVE", "READY"].includes((ex.status || "").toUpperCase()))
+    await executeSyncConflictResolution(conflict, resolution, {
+      gitClient: gitWorktreeClient, daemonClient: client, activeExecutionId: activeExec?.executionId ?? null,
+      refreshAll: async () => { await Promise.all([daemon.refreshHarnessOverview(), iceberg.refreshGlobalInbox()]) },
+      openControlPlane, inspectTask: (tid) => void iceberg.handleInspectTask({ taskId: tid, workspacePath: conflict.workspacePath ?? session.activeWorkspacePath, source: "local" }),
+      showToast,
+      messages: { branchCreated: (b) => t("overviewPanel.conflictBranchCreated", { branch: b }), branchFallback: t("overviewPanel.conflictBranchFallback"), adoptedRemote: t("overviewPanel.conflictAdoptedRemote"), keptLocal: t("overviewPanel.conflictKeptLocal") },
+    })
+  }, [client, daemon, gitWorktreeClient, iceberg, openControlPlane, session.activeWorkspacePath, session.harnessOverview?.executions, showToast, t])
 
   const poolAlerts = session.harnessOverview?.runtimePool?.activeAlerts ?? []
   const chatProcessMode: ChatProcessMode = useMemo(() => {
@@ -703,9 +713,10 @@ export default function App() {
                   modifiedFiles={session.files} deliverables={session.deliverables} agents={session.agentsSnapshot} jobs={session.jobs}
                   harnessOverview={session.harnessOverview} pendingItems={overviewPendingItems} turns={session.turns} availableSkills={session.skills}
                   citationsByTurn={knowledge.citationsByTurn} datasets={knowledge.datasets} onOpenTarget={openSidePanelTarget}
+                  onOpenDecisions={(sc) => { setDecisionsScope(sc ?? "workspace"); openSidePanelTarget("decisions") }}
+                  onOpenCapabilities={() => setNavPage("plugins")} onInspectJob={(j) => { setSelectedInspectJob(j); openSidePanelTarget("jobs") }}
                   onOpenFile={fileTabs.handleOpenWorkspaceFileCb} onSelectDeliverable={session.set.setSelectedDeliverable}
-                  onSelectTask={(tid) => iceberg.setSelectedDrawerTaskId(tid)}
-                  onSelectWorker={(wid) => { setSelectedWorkerId(wid); openSidePanelTarget("worker") }}
+                  onSelectTask={(tid) => iceberg.setSelectedDrawerTaskId(tid)} onSelectWorker={(wid) => { setSelectedWorkerId(wid); openSidePanelTarget("worker") }}
                   onOpenKnowledgeCitation={(citation, all) => { knowledge.setActiveCitationTarget({ citation, allCitations: all }); openSidePanelTarget("knowledge") }}
                   onOpenInKnowledge={openKnowledgeDoc} onOpenControlPlane={openControlPlane} onClose={() => setOverviewPopoverOpen(false)}
                 />
@@ -730,55 +741,24 @@ export default function App() {
               onOpenCommandPalette={() => setCommandPaletteOpen(true)}
               onUndo={() => void actions.handleUndo()}
               onSelectDeliverable={session.set.setSelectedDeliverable}
-              onFocusGoal={() => {
-                setNavPage("workbench")
-                setWorkbenchTab("chat")
-                setGoalDraft(session.activeGoal?.title ?? "")
-                setGoalEditing(true)
-              }}
+              onFocusGoal={() => { setNavPage("workbench"); setWorkbenchTab("chat"); setGoalDraft(session.activeGoal?.title ?? ""); setGoalEditing(true) }}
             />
 
             <AppSecondaryViews
-              client={client}
-              connected={daemon.connected}
-              session={session}
-              knowledge={knowledge}
-              iceberg={iceberg}
-              navPage={navPage}
-              workbenchTab={workbenchTab}
-              workspaceName={workspaceName}
-              theme={chrome.theme}
-              isMac={isMac}
-              effectiveContextLimit={effectiveContextLimit}
-              poolAlertCount={poolAlerts.length}
-              settingsInitialSection={settingsInitialSection}
-              updateCheckToken={updateCheckToken}
-              desktopNotificationsEnabled={conv.desktopNotificationsEnabled}
-              knowledgeFocus={knowledgeFocus}
-              slotRegistry={slotRegistry}
-              sharedSlotProps={sharedSlotProps}
-              setNavPage={setNavPage}
-              setWorkbenchTab={setWorkbenchTab}
-              onConsumeUpdateCheckToken={() => setUpdateCheckToken(0)}
-              onClearKnowledgeFocus={clearKnowledgeFocus}
-              onToggleTheme={chrome.handleToggleTheme}
-              onToggleDesktopNotifications={conv.handleToggleDesktopNotifications}
-              onToggleTeamCollaboration={(next) => void actions.handleToggleTeamCollaboration(next)}
-              onUpdateSettingsSection={chrome.handleUpdateSettingsSection}
-              onRefreshSettings={chrome.handleRefreshSettings}
-              onRefreshHarnessOverview={daemon.refreshHarnessOverview}
-              onSwitchWorkspace={actions.handleSwitchWorkspace}
-              onSwitchNode={actions.handleSwitchNode}
-              onCompact={actions.handleCompact}
-              onResumeSession={actions.handleResumeSession}
-              onRefreshModelMeta={actions.handleRefreshModelMeta}
-              onModeChange={actions.handleModeChange}
-              onSetComposerText={composer.setComposerText}
-              onOpenWorkspaceFile={fileTabs.handleOpenWorkspaceFileCb}
-              onOpenCommandPalette={() => setCommandPaletteOpen(true)}
-              onDisablePlugin={daemon.handleDisablePlugin}
-              onZoomImage={setLightboxImage}
-              showToast={showToast}
+              client={client} connected={daemon.connected} session={session} knowledge={knowledge} iceberg={iceberg}
+              navPage={navPage} workbenchTab={workbenchTab} workspaceName={workspaceName} theme={chrome.theme} isMac={isMac}
+              effectiveContextLimit={effectiveContextLimit} poolAlertCount={poolAlerts.length} settingsInitialSection={settingsInitialSection}
+              updateCheckToken={updateCheckToken} desktopNotificationsEnabled={conv.desktopNotificationsEnabled} knowledgeFocus={knowledgeFocus}
+              slotRegistry={slotRegistry} sharedSlotProps={sharedSlotProps} setNavPage={setNavPage} setWorkbenchTab={setWorkbenchTab}
+              onConsumeUpdateCheckToken={() => setUpdateCheckToken(0)} onClearKnowledgeFocus={clearKnowledgeFocus}
+              onToggleTheme={chrome.handleToggleTheme} onToggleDesktopNotifications={conv.handleToggleDesktopNotifications}
+              onToggleTeamCollaboration={(next) => void actions.handleToggleTeamCollaboration(next)} onUpdateSettingsSection={chrome.handleUpdateSettingsSection}
+              onRefreshSettings={chrome.handleRefreshSettings} onRefreshHarnessOverview={daemon.refreshHarnessOverview}
+              onSwitchWorkspace={actions.handleSwitchWorkspace} onSwitchNode={actions.handleSwitchNode} onCompact={actions.handleCompact}
+              onResumeSession={actions.handleResumeSession} onRefreshModelMeta={actions.handleRefreshModelMeta} onModeChange={actions.handleModeChange}
+              onSetComposerText={composer.setComposerText} onOpenWorkspaceFile={fileTabs.handleOpenWorkspaceFileCb}
+              onOpenCommandPalette={() => setCommandPaletteOpen(true)} onDisablePlugin={daemon.handleDisablePlugin}
+              onZoomImage={setLightboxImage} onResolveConflict={handleResolveConflict} showToast={showToast}
             >
               <div className="flex min-h-0 flex-1 overflow-hidden">
                 <div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -1009,14 +989,13 @@ export default function App() {
               harnessBlueprints={session.harnessOverview?.agentBlueprints ?? []} harnessSquadRuns={session.harnessOverview?.squadRuns ?? []}
               harnessOverview={session.harnessOverview} selectedHarnessTaskId={iceberg.selectedDrawerTaskId}
               onSelectHarnessTaskId={iceberg.setSelectedDrawerTaskId} onRefreshHarnessOverview={daemon.refreshHarnessOverview}
-              selectedWorkerId={selectedWorkerId}
+              selectedWorkerId={selectedWorkerId} initialInspectJob={selectedInspectJob}
               decisionsProps={{
-                items: overviewPendingItems, loading: iceberg.globalInboxLoading, activeWorkspacePath: session.activeWorkspacePath,
+                items: overviewPendingItems, defaultScope: decisionsScope, loading: iceberg.globalInboxLoading, activeWorkspacePath: session.activeWorkspacePath,
                 onRefresh: iceberg.refreshGlobalInbox, onSelectWorkspace: actions.handleSwitchWorkspace, onInspectTask: iceberg.handleInspectTask,
                 onApproveItem: iceberg.handleApproveItem, onRejectItem: iceberg.handleRejectItem, onAnswerEscalation: iceberg.handleAnswerEscalation,
                 onResolveDecision: iceberg.handleResolveDecision, onSteerItem: iceberg.handleSteerItem, onCancelItem: iceberg.handleCancelItem,
-                onResolveConflict: async () => { await daemon.refreshHarnessOverview(); await iceberg.refreshGlobalInbox() },
-                onOpenControlPlane: openControlPlane,
+                onResolveConflict: handleResolveConflict, onOpenControlPlane: openControlPlane,
               }}
             />
           )}
