@@ -55,6 +55,8 @@ export function useDaemonConnection(p: UseDaemonConnectionParams) {
   const pairBootstrapDoneRef = useRef(false)
   const onResetAuxStateRef = useRef(onResetAuxState)
   onResetAuxStateRef.current = onResetAuxState
+  const tRef = useRef(t)
+  tRef.current = t
 
   const handleDisablePlugin = useCallback(
     (pluginId: string) => {
@@ -150,10 +152,10 @@ export function useDaemonConnection(p: UseDaemonConnectionParams) {
             if (redeemed?.deviceToken) {
               client.setDeviceToken(redeemed.deviceToken)
               setHasPairedDeviceToken(true)
-              showToast(t("mobile.pairingSuccess", { device: redeemed.deviceName || detectClientDeviceName() }))
+              showToast(tRef.current("mobile.pairingSuccess", { device: redeemed.deviceName || detectClientDeviceName() }))
             }
           } catch (pairErr) {
-            showToast(t("mobile.pairingFailed", { message: pairErr instanceof Error ? pairErr.message : String(pairErr) }))
+            showToast(tRef.current("mobile.pairingFailed", { message: pairErr instanceof Error ? pairErr.message : String(pairErr) }))
           }
         }
       }
@@ -300,7 +302,7 @@ export function useDaemonConnection(p: UseDaemonConnectionParams) {
           setConnected(true)
           setConnectError(null)
           setDaemonReconnect(null)
-          showToast(t("appWave3.reconnectedDaemon"))
+          showToast(tRef.current("appWave3.reconnectedDaemon"))
           const statusSeqAtReconnect = refs.liveStatusSeqRef.current
           void Promise.all([
             client.getSession().catch(() => null),
@@ -348,7 +350,7 @@ export function useDaemonConnection(p: UseDaemonConnectionParams) {
     }
   }, [
     applyPlugins, applySnapshot, client, flushAllStreamingToTurns, handleSseEventRef,
-    hydrateA2uiFromResumeTurns, refs, set, setRightDockOpen, showToast, streamingStore, t,
+    hydrateA2uiFromResumeTurns, refs, set, setRightDockOpen, showToast, streamingStore,
   ])
 
   useEffect(() => {

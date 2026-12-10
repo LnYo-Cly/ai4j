@@ -381,5 +381,104 @@ describe("TP-M1-01 Shell v4 Contract (D13/D15/D16/D20/D21/D26/D27/D28)", () => {
     expect(daemonConnSrc).toContain("pickMostRecentSession")
     expect(daemonConnSrc).toContain("!refs.explicitNewSessionRef.current")
     expect(sessionActionsSrc).toContain("refs.explicitNewSessionRef.current = true")
+
+    // N1 regression: t is stored in tRef and omitted from connectDaemon deps so language toggle never reconnects SSE
+    expect(daemonConnSrc).toContain("const tRef = useRef(t)")
+    expect(daemonConnSrc).toContain("tRef.current(")
+    const connectDaemonSection = daemonConnSrc.slice(daemonConnSrc.indexOf("const connectDaemon = useCallback"))
+    expect(connectDaemonSection).not.toMatch(/showToast\(t\(/)
+    expect(connectDaemonSection).not.toMatch(/streamingStore,\s*t,\s*\]/)
+  })
+
+  test("F1 regression: WorkbenchHeader prioritizes live agentsSnapshot (direct counters & running activities fallback) over stale ambientRunningCount", async () => {
+    const prevLang = i18n.language
+    await i18n.changeLanguage("zh-CN")
+    try {
+      const renderHeader = (overrides: Partial<WorkbenchHeaderProps>) =>
+        renderToStaticMarkup(
+          <I18nextProvider i18n={i18n}>
+            <TooltipProvider>
+              <WorkbenchHeader {...makeHeaderProps(overrides)} />
+            </TooltipProvider>
+          </I18nextProvider>,
+        )
+
+      // Case 1a: stale ambientRunningCount=0 with active subagentRunning=1 -> shows live pulse with count 1
+      const subagentHtml = renderHeader({
+        ambientRunningCount: 0,
+        agentsSnapshot: {
+          subagentTotal: 1,
+          subagentRunning: 1,
+          teamTotal: 0,
+          teamRunning: 0,
+          workerTotal: 0,
+          workerRunning: 0,
+          activities: [],
+        },
+      })
+      expect(subagentHtml).toContain('data-testid="workbench-ambient-pulse"')
+      expect(subagentHtml).toContain(">1<")
+
+      // Case 1b: stale ambientRunningCount=0 with workerRunning=2 -> shows live pulse with count 2
+      const workerHtml = renderHeader({
+        ambientRunningCount: 0,
+        agentsSnapshot: {
+          subagentTotal: 0,
+          subagentRunning: 0,
+          teamTotal: 0,
+          teamRunning: 0,
+          workerTotal: 2,
+          workerRunning: 2,
+          activities: [],
+        },
+      })
+      expect(workerHtml).toContain('data-testid="workbench-ambient-pulse"')
+      expect(workerHtml).toContain(">2<")
+
+      // Case 2: ambientRunningCount=0 with 0 direct counters but running activities -> falls back to running activities count
+      const activityFallbackHtml = renderHeader({
+        ambientRunningCount: 0,
+        agentsSnapshot: {
+          subagentTotal: 0,
+          subagentRunning: 0,
+          teamTotal: 0,
+          teamRunning: 0,
+          workerTotal: 0,
+          workerRunning: 0,
+          activities: [
+            { id: "a1", category: "worker", label: "Worker 1", status: "running" },
+            { id: "a2", category: "subagent", label: "Subagent 2", status: "RUNNING" },
+            { id: "a3", category: "worker", label: "Worker 3", status: "completed" },
+          ],
+        },
+      })
+      expect(activityFallbackHtml).toContain('data-testid="workbench-ambient-pulse"')
+      expect(activityFallbackHtml).toContain(">2<")
+
+      // Case 3: stale ambientRunningCount=2 with agentsSnapshot settled to 0 running & empty activities -> clears pulse
+      const settledHtml = renderHeader({
+        ambientRunningCount: 2,
+        agentsSnapshot: {
+          subagentTotal: 1,
+          subagentRunning: 0,
+          teamTotal: 0,
+          teamRunning: 0,
+          workerTotal: 1,
+          workerRunning: 0,
+          activities: [],
+        },
+      })
+      expect(settledHtml).not.toContain('data-testid="workbench-ambient-pulse"')
+
+      // Case 4: ambientRunningCount=2 with agentsSnapshot=null -> falls back to ambientRunningCount=2
+      const nullSnapshotHtml = renderHeader({
+        ambientRunningCount: 2,
+        agentsSnapshot: null,
+      })
+      expect(nullSnapshotHtml).toContain('data-testid="workbench-ambient-pulse"')
+      expect(nullSnapshotHtml).toContain(">2<")
+    } finally {
+      await i18n.changeLanguage(prevLang)
+    }
   })
 })

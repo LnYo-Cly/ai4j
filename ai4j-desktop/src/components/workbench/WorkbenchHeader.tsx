@@ -89,8 +89,9 @@ export function WorkbenchHeader(props: WorkbenchHeaderProps) {
   const needsWindowControlsInset = hasOverlayWindowControls() && (!rightDockOpen || navPage !== "workbench" || rightDockOverlay)
   const needsMacHeaderInset = isMacTauriDesktop() && isMobileViewport
 
-  const activeAgentsCount = (agentsSnapshot?.subagentRunning ?? 0) + (agentsSnapshot?.teamRunning ?? 0) + (agentsSnapshot?.workerRunning ?? 0)
-  const effectiveAmbientRunning = ambientRunningCount ?? activeAgentsCount
+  const directRunning = (agentsSnapshot?.subagentRunning || 0) + (agentsSnapshot?.teamRunning || 0) + (agentsSnapshot?.workerRunning || 0)
+  const activeAgentsCount = directRunning > 0 ? directRunning : (agentsSnapshot?.activities || []).filter((a) => (a.status || "").toLowerCase() === "running").length
+  const effectiveAmbientRunning = agentsSnapshot != null ? activeAgentsCount : (ambientRunningCount ?? 0)
 
   const isSubWorkbenchView = navPage === "workbench" && !isEmptyLanding && (workbenchTab === "trajectory" || workbenchTab === "stats" || workbenchTab.startsWith("plugin:"))
   const trimmedTitle = sessionTitle?.trim() || ""
