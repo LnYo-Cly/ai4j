@@ -459,7 +459,10 @@ test("3. KnowledgeDistillModal: DUPLICATE/CONFLICT OFFICIAL_DOC excerpts, select
       onUndo={() => {}} onSelectDeliverable={() => {}} onFocusGoal={() => {}}
     />,
   )
-  expect(headerHtml).toContain('data-testid="workbench-distill-kb-btn"')
+  expect(headerHtml).toContain('data-testid="header-session-actions"')
+  const headerSrc = readFileSync(join(import.meta.dir, "../src/components/workbench/WorkbenchHeader.tsx"), "utf8")
+  expect(headerSrc).toContain('data-testid="workbench-distill-kb-btn"')
+  expect(headerSrc).toContain("turnsCount > 0 && onOpenDistillKnowledge")
 
   const turnItemSrc = readFileSync(join(import.meta.dir, "../src/components/workbench/ChatTurnItem.tsx"), "utf8")
   expect(turnItemSrc).not.toContain("Distill")

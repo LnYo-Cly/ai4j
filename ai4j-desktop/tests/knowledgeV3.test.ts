@@ -885,10 +885,12 @@ test("7. B2 data-loss: 1-click semantic upgrade and Open Settings both refresh g
   ).rejects.toThrow("Daemon rejected model")
   expect(failedSettingsRefresh).toBe(0)
 
-  // Verify App.tsx wires handleRefreshSettings into both KnowledgeView and onOpenRagModelsSettings
+  // Verify App.tsx + AppSecondaryViews wire handleRefreshSettings into both KnowledgeView and onOpenRagModelsSettings
   const appSrc = readFileSync(join(import.meta.dir, "../src/App.tsx"), "utf8")
-  expect(appSrc).toContain("onRefreshSettings={handleRefreshSettings}")
-  expect(appSrc).toMatch(/onOpenRagModelsSettings=\{\(\) => \{\s*void handleRefreshSettings\(\)/)
+  const secondaryViewsSrc = readFileSync(join(import.meta.dir, "../src/components/workbench/AppSecondaryViews.tsx"), "utf8")
+  expect(appSrc).toContain("onRefreshSettings={chrome.handleRefreshSettings}")
+  expect(secondaryViewsSrc).toContain("onRefreshSettings={onRefreshSettings}")
+  expect(secondaryViewsSrc).toMatch(/onOpenRagModelsSettings=\{\(\) => \{\s*void onRefreshSettings\(\)/)
 })
 
 test("8. B3 data-loss: extractDroppedFiles snapshots all DataTransfer items/files synchronously before the first await", async () => {

@@ -203,8 +203,11 @@ test("Negative controls: Windows Tauri and macOS Web keep h-12 top row, 56px col
 
 test("App.tsx and HarnessView.tsx share the WindowControls macOS titlebar and collapsed width contract", () => {
   const appSource = readFileSync(join(import.meta.dir, "../src/App.tsx"), "utf8")
-  expect(appSource).toContain('getCollapsedSidebarWidth } from "@/components/WindowControls"')
-  expect(appSource).toContain("sidebarOpen ? leftSidebarPane.size : getCollapsedSidebarWidth()")
+  const chromeSource = readFileSync(join(import.meta.dir, "../src/hooks/useShellChrome.ts"), "utf8")
+  expect(appSource).toContain("useShellChrome(")
+  expect(chromeSource).toContain('getCollapsedSidebarWidth, hasOverlayWindowControls } from "@/components/WindowControls"')
+  expect(chromeSource).toContain("sidebarOpen ? leftSidebarPane.size : getCollapsedSidebarWidth()")
+  expect(chromeSource).not.toContain("sidebarOpen ? leftSidebarPane.size : 56")
   expect(appSource).not.toContain("sidebarOpen ? leftSidebarPane.size : 56")
 
   const harnessSource = readFileSync(join(import.meta.dir, "../src/components/HarnessView.tsx"), "utf8")
