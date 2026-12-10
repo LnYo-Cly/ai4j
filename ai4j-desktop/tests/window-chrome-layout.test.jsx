@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 import { renderToStaticMarkup } from "react-dom/server"
 import { LeftSidebar } from "../src/components/LeftSidebar"
-import { RightDockPanel } from "../src/components/RightDockPanel"
+import { SidePanelHost } from "../src/components/workbench/SidePanelHost"
 import { TooltipProvider } from "../src/components/ui/tooltip"
 import {
   hasOverlayWindowControls,
@@ -103,18 +103,19 @@ function renderWorkbenchHeader(overrides = {}) {
 }
 
 function renderRightDock(overrides = {}) {
+  const { activeTab, onSelectTab, ...rest } = overrides
   return renderToStaticMarkup(
     <TooltipProvider>
-      <RightDockPanel
+      <SidePanelHost
         open={true}
-        activeTab="overview"
-        onSelectTab={noop}
+        activeTarget={activeTab ?? "changes"}
+        onSelectTarget={onSelectTab ?? noop}
         onClose={noop}
         width={420}
         maxWidth={820}
         onResizeWidth={noop}
         client={{ resolveRawFileUrl: (p) => p }}
-        jobs={{ runningCount: 0, totalCount: 0, items: [] }}
+        jobs={{ runningCount: 0, totalCount: 0, jobs: [] }}
         agents={null}
         deliverables={[]}
         selectedDeliverable={null}
@@ -126,7 +127,7 @@ function renderRightDock(overrides = {}) {
         slotProps={{}}
         onKillJob={noop}
         onRefreshJobs={noop}
-        {...overrides}
+        {...rest}
       />
     </TooltipProvider>,
   )
@@ -293,19 +294,18 @@ describe("Desktop Native Window Chrome Alignment & Guardrails", () => {
     expect(headerSrc).toContain("PopoverContent")
   })
 
-  test("RightDockPanel aligns header to h-12 with drag region, prevents header overflow behind Windows controls, and adds dismissible backdrop at 1050px", () => {
+  test("SidePanelHost aligns header to h-12 with drag region, prevents header overflow behind Windows controls, and adds dismissible backdrop at 1050px", () => {
     const narrowHtml = withRuntimeEnv({ tauri: true, platform: "Win32", innerWidth: 1050 }, () =>
       renderRightDock({ width: 420 }),
     )
     expect(narrowHtml).toContain('data-right-dock-backdrop="true"')
     expect(narrowHtml).toContain('data-right-dock-overlay="true"')
     expect(narrowHtml).toContain('data-right-dock-header="true"')
+    expect(narrowHtml).toContain('data-side-panel-header="true"')
     expect(narrowHtml).toContain("data-tauri-drag-region")
     expect(narrowHtml).toContain("h-12")
-    expect(narrowHtml).toContain("overflow-hidden")
     expect(narrowHtml).toContain("pr-[144px]")
-    expect(narrowHtml).toContain('data-right-dock-tabs="true"')
-    expect(narrowHtml).toContain("min-w-0 flex-1 overflow-x-auto")
+    expect(narrowHtml).toContain("min-w-0 flex-1")
 
     const fileTabHtml = withRuntimeEnv({ tauri: true, platform: "Win32", innerWidth: 1440 }, () =>
       renderRightDock({
@@ -325,7 +325,7 @@ describe("Desktop Native Window Chrome Alignment & Guardrails", () => {
     expect(wideHtml).not.toContain('data-right-dock-backdrop="true"')
     expect(wideHtml).toContain('data-right-dock-overlay="false"')
     expect(wideHtml).toContain("h-12")
-    expect(wideHtml).toContain('data-right-dock-tabs="true"')
+    expect(wideHtml).toContain('data-side-panel-header="true"')
   })
 
   test("LeftSidebar displays accurate ⌘⇧N / Ctrl+Shift+N shortcut copy instead of bare Shift+N", () => {

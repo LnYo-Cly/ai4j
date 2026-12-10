@@ -14,7 +14,6 @@ import { useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { DesktopDaemonClient } from "@/api/client"
 import { OrchestrationCanvas } from "@/components/ai/OrchestrationCanvas"
-import { RightDockTeamBoardSection } from "@/components/dock/RightDockTeamBoardSection"
 import { SegmentedControl } from "@/components/ui/segmented-control"
 import { cn, formatDuration, formatRelativeTime } from "@/lib/utils"
 import type {
@@ -57,7 +56,6 @@ export interface RightDockAgentsTabProps {
 export function RightDockAgentsTab({
   client,
   agents,
-  teamBoard,
   agentsViewMode,
   onChangeAgentsViewMode,
   harnessBlueprints,
@@ -434,10 +432,6 @@ export function RightDockAgentsTab({
                 )
               })}
             </div>
-          )}
-
-          {teamBoard && (teamBoard.enabled || teamBoard.tasks.length > 0) && (
-            <RightDockTeamBoardSection teamBoard={teamBoard} />
           )}
         </>
       )}

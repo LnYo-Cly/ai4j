@@ -51,32 +51,21 @@ import { Tip } from "@/components/ui/tooltip"
 import { cn, formatRelativeTime } from "@/lib/utils"
 import type { DeliveryCertificate, HarnessBlockerExplanation, HarnessTask, HarnessTaskDocItem } from "@/types"
 import { activityStatusLabel, formatShortId, formatVerticalLabel, type HarnessSubViewContext, statusMeta } from "./harnessShared"
+import { TaskInspectDrawerPane } from "@/components/iceberg/TaskInspectDrawerPane"
 import { HarnessProgressTimeline, MultiSegmentProgressBar } from "./HarnessProgressTimeline"
 import { SurfaceOverlapAdvisoryStrip } from "./SurfaceOverlapAdvisoryStrip"
-import {
-  docKey,
-  isHumanReadableTaskDoc,
-  resolveDocKind,
-  TaskDocBodyPane,
-  TaskDocReaderModal,
-  TaskDocSummaryCard,
-  TaskFilesTree,
-} from "./TaskDocReaderModal"
 
 export type WorkBoardSubMode = "board" | "list" | "works" | "todos" | "progress"
 type DetailTab = "overview" | "docs" | "executions" | "closeout"
 type ListStatusFilter = "open" | "all" | "active" | "review" | "done"
 
-function pickDefaultDocKey(list: HarnessTaskDocItem[]): string | null {
-  if (list.length === 0) return null
-  const htmlDoc = list.find((d) => resolveDocKind(d) === "html")
-  if (htmlDoc) return docKey(htmlDoc)
-  const rootPlan = list.find((d) => !d.dir && d.name.toLowerCase() === "task_plan.md")
-  if (rootPlan) return docKey(rootPlan)
-  const rootCloseout = list.find((d) => !d.dir && d.name.toLowerCase() === "closeout.md")
-  if (rootCloseout) return docKey(rootCloseout)
-  const firstMd = list.find((d) => resolveDocKind(d) === "markdown")
-  return docKey(firstMd ?? list[0])
+function docKey(doc: HarnessTaskDocItem): string {
+  return doc.relativePath || doc.name
+}
+
+function isHumanReadableTaskDoc(doc: HarnessTaskDocItem): boolean {
+  const lower = docKey(doc).toLowerCase()
+  return doc.kind === "html" || doc.kind === "markdown" || lower.endsWith(".html") || lower.endsWith(".htm") || lower.endsWith(".md") || lower.endsWith(".markdown")
 }
 
 export function HarnessWorkBoardTab({
@@ -114,9 +103,6 @@ export function HarnessWorkBoardTab({
   const [docs, setDocs] = useState<HarnessTaskDocItem[]>([])
   const [packageDir, setPackageDir] = useState<string | null>(null)
   const [docsLoading, setDocsLoading] = useState(false)
-  const [activeDocKey, setActiveDocKey] = useState<string | null>(null)
-  const [inlineViewMode, setInlineViewMode] = useState<"preview" | "source">("preview")
-  const [showAllFiles, setShowAllFiles] = useState(false)
 
   // Closeout & Steer forms
   const [steerDrafts, setSteerDrafts] = useState<Record<string, string>>({})
@@ -254,7 +240,6 @@ export function HarnessWorkBoardTab({
     if (!tid) {
       setDocs([])
       setPackageDir(null)
-      setActiveDocKey(null)
       setDocReaderOpen(false)
       return
     }
@@ -265,19 +250,13 @@ export function HarnessWorkBoardTab({
       .getHarnessTaskDocs(tid)
       .then((res) => {
         if (cancelled) return
-        const list = res?.docs ?? []
-        const readable = list.filter(isHumanReadableTaskDoc)
-        setDocs(list)
+        setDocs(res?.docs ?? [])
         setPackageDir(res?.packageDir ?? null)
-        setShowAllFiles(false)
-        setActiveDocKey(pickDefaultDocKey(readable.length > 0 ? readable : list))
-        setInlineViewMode("preview")
       })
       .catch(() => {
         if (!cancelled) {
           setDocs([])
           setPackageDir(null)
-          setActiveDocKey(null)
         }
       })
       .finally(() => {
@@ -312,20 +291,10 @@ export function HarnessWorkBoardTab({
   }, [selectedTask, taskExecutions.length, taskReviews.length])
 
   const readableDocs = useMemo(() => docs.filter(isHumanReadableTaskDoc), [docs])
-  const hiddenRawCount = useMemo(
-    () => (readableDocs.length > 0 ? docs.length - readableDocs.length : 0),
-    [docs.length, readableDocs.length],
-  )
   const visibleDocs = useMemo(
-    () => (showAllFiles || readableDocs.length === 0 ? docs : readableDocs),
-    [showAllFiles, readableDocs, docs],
+    () => (readableDocs.length > 0 ? readableDocs : docs),
+    [readableDocs, docs],
   )
-
-  const activeDoc = useMemo(
-    () => visibleDocs.find((d) => docKey(d) === activeDocKey) ?? visibleDocs[0] ?? null,
-    [visibleDocs, activeDocKey],
-  )
-
   const folderSummaries = useMemo(() => {
     const counts = new Map<string, number>()
     for (const d of visibleDocs) {
@@ -338,14 +307,7 @@ export function HarnessWorkBoardTab({
     }
     return Array.from(counts.entries()).map(([name, count]) => ({ name, count }))
   }, [visibleDocs])
-
-  const overviewHighlightDocs = useMemo(() => {
-    const htmls = visibleDocs.filter((d) => resolveDocKind(d) === "html")
-    const rootDocs = visibleDocs.filter((d) => !docKey(d).includes("/") && resolveDocKind(d) !== "html")
-    const merged = [...htmls, ...rootDocs]
-    return merged.length > 0 ? merged.slice(0, 6) : visibleDocs.slice(0, 6)
-  }, [visibleDocs])
-
+  const overviewHighlightDocs = useMemo(() => visibleDocs.slice(0, 6), [visibleDocs])
   const progressDoc = useMemo(
     () => docs.find((d) => !d.dir && d.name.toLowerCase() === "progress.md") ?? docs.find((d) => d.name.toLowerCase() === "progress.md"),
     [docs],
@@ -354,12 +316,7 @@ export function HarnessWorkBoardTab({
     () => docs.find((d) => !d.dir && d.name.toLowerCase() === "closeout.md") ?? docs.find((d) => d.name.toLowerCase() === "closeout.md"),
     [docs],
   )
-
-  const openDocInReader = (key: string) => {
-    setActiveDocKey(key)
-    setInlineViewMode("preview")
-    setDocReaderOpen(true)
-  }
+  const openDocInReader = () => setDocReaderOpen(true)
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
@@ -944,13 +901,20 @@ export function HarnessWorkBoardTab({
                             ))}
                           </div>
                         )}
-                        <div className="space-y-2">
+                        <div className="space-y-1.5">
                           {overviewHighlightDocs.map((d) => (
-                            <TaskDocSummaryCard
+                            <button
                               key={docKey(d)}
-                              doc={d}
-                              onOpen={() => openDocInReader(docKey(d))}
-                            />
+                              type="button"
+                              onClick={() => openDocInReader()}
+                              className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl border border-zinc-200/80 bg-[#FAFAFB] px-3 py-2 text-left text-[12px] text-zinc-700 transition-colors hover:border-blue-400 dark:border-zinc-800 dark:bg-zinc-900/60 dark:text-zinc-200"
+                            >
+                              <span className="flex min-w-0 items-center gap-2">
+                                <FileText className="h-3.5 w-3.5 shrink-0 text-blue-500" />
+                                <span className="truncate font-mono">{docKey(d)}</span>
+                              </span>
+                              <span className="shrink-0 text-[10.5px] text-zinc-400">{Math.max(1, Math.round((d.content?.length || 0) / 1024))} KB</span>
+                            </button>
                           ))}
                         </div>
                       </div>
@@ -959,88 +923,17 @@ export function HarnessWorkBoardTab({
                 )}
 
                 {detailTab === "docs" && (
-                  subMode === "list" ? (
-                    /* HA-GUI Style Inline Split Pane: Left Task Files Tree | Right Multi-Format Body */
-                    docsLoading ? (
-                      <div className="flex flex-1 items-center justify-center gap-2 text-[12.5px] text-zinc-400">
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                        <span>{t("harness.work.loadingDocs")}</span>
-                      </div>
-                    ) : docs.length === 0 ? (
-                      <div className="flex flex-1 items-center justify-center text-[12.5px] text-zinc-400">
-                        {t("harness.work.noDocs")}
-                      </div>
-                    ) : (
-                      <div className="flex min-h-0 flex-1 overflow-hidden">
-                        <aside className="flex w-[240px] shrink-0 flex-col border-r border-zinc-200/80 bg-[#F8F9FB] dark:border-zinc-800/80 dark:bg-[#111113]">
-                          <div className="flex shrink-0 items-center justify-between px-3.5 pt-2.5 pb-1.5 text-[11px] font-semibold tracking-wider text-zinc-500 uppercase dark:text-zinc-400">
-                            <span>{t("harness.work.packageDocs")}</span>
-                            <span className="font-mono text-[10.5px] text-zinc-400">{visibleDocs.length}</span>
-                          </div>
-                          <TaskFilesTree
-                            docs={visibleDocs}
-                            activeDocKey={activeDoc ? docKey(activeDoc) : null}
-                            onSelectDoc={(key) => {
-                              setActiveDocKey(key)
-                              setInlineViewMode("preview")
-                            }}
-                            compact
-                            hiddenCount={hiddenRawCount}
-                            showAllFiles={showAllFiles}
-                            onToggleShowAllFiles={() => setShowAllFiles((v) => !v)}
-                          />
-                        </aside>
-                        {activeDoc && (
-                          <TaskDocBodyPane
-                            doc={activeDoc}
-                            viewMode={inlineViewMode}
-                            onViewModeChange={setInlineViewMode}
-                            compact
-                          />
-                        )}
-                      </div>
-                    )
-                  ) : (
-                    /* Board Mode Drawer: Collapsible HA-GUI Task Files Tree (click opens wide Reader) */
-                    <div className="space-y-3">
-                      {docsLoading ? (
-                        <div className="flex items-center gap-2 py-8 text-[12.5px] text-zinc-400">
-                          <Loader2 className="h-4 w-4 animate-spin" />
-                          <span>{t("harness.work.loadingDocs")}</span>
-                        </div>
-                      ) : visibleDocs.length === 0 ? (
-                        <div className="py-8 text-center text-[12.5px] text-zinc-400">
-                          {t("harness.work.noDocs")}
-                        </div>
-                      ) : (
-                        <div className="overflow-hidden rounded-2xl border border-zinc-200/85 bg-[#F8F9FB] dark:border-zinc-800 dark:bg-[#111113]">
-                          <div className="flex items-center justify-between border-b border-zinc-200/70 px-3.5 py-2 dark:border-zinc-800/80">
-                            <span className="text-[11px] font-semibold tracking-wider text-zinc-500 uppercase dark:text-zinc-400">
-                              {t("harness.work.packageDocs")} ({visibleDocs.length})
-                            </span>
-                            <button
-                              type="button"
-                              onClick={() => setDocReaderOpen(true)}
-                              className="inline-flex items-center gap-1 text-[11.5px] font-medium text-blue-600 hover:underline dark:text-blue-400 cursor-pointer"
-                            >
-                              <Maximize2 className="h-3 w-3" />
-                              <span>{t("harness.work.openReader")}</span>
-                            </button>
-                          </div>
-                          <div className="py-2">
-                            <TaskFilesTree
-                              docs={visibleDocs}
-                              activeDocKey={activeDoc ? docKey(activeDoc) : null}
-                              onSelectDoc={(key) => openDocInReader(key)}
-                              hiddenCount={hiddenRawCount}
-                              showAllFiles={showAllFiles}
-                              onToggleShowAllFiles={() => setShowAllFiles((v) => !v)}
-                            />
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  )
+                  <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                    <TaskInspectDrawerPane
+                      client={client}
+                      overview={overview}
+                      selectedTaskId={selectedTask?.taskId ?? null}
+                      activeWorkspacePath={null}
+                      initialTab="docs"
+                      onSelectTaskId={setSelectedTaskId}
+                      onRefresh={() => runAction("refresh-task-docs", async () => {})}
+                    />
+                  </div>
                 )}
 
                 {detailTab === "executions" && (
@@ -1052,7 +945,7 @@ export function HarnessWorkBoardTab({
                           <Button
                             size="sm"
                             variant="outline"
-                            onClick={() => openDocInReader(docKey(progressDoc))}
+                            onClick={() => openDocInReader()}
                           >
                             <FileText className="h-3.5 w-3.5 text-blue-500" />
                             <span>{t("harness.work.viewProgressDoc")}</span>
@@ -1133,7 +1026,7 @@ export function HarnessWorkBoardTab({
                         {closeoutDoc && (
                           <button
                             type="button"
-                            onClick={() => openDocInReader(docKey(closeoutDoc))}
+                            onClick={() => openDocInReader()}
                             className="shrink-0 font-medium text-emerald-700 underline-offset-2 hover:underline dark:text-emerald-300 cursor-pointer"
                           >
                             {t("harness.work.viewCloseoutDoc")}
@@ -1562,19 +1455,19 @@ export function HarnessWorkBoardTab({
         </DialogContent>
       </Dialog>
 
-      {/* Wide-Screen HA-GUI Radix Dialog Task Document Reader */}
-      <TaskDocReaderModal
-        open={docReaderOpen}
-        onOpenChange={setDocReaderOpen}
-        task={selectedTask}
-        docs={visibleDocs}
-        activeDocKey={activeDocKey}
-        onSelectDoc={setActiveDocKey}
-        packageDir={packageDir}
-        hiddenCount={hiddenRawCount}
-        showAllFiles={showAllFiles}
-        onToggleShowAllFiles={() => setShowAllFiles((v) => !v)}
-      />
+      <Dialog open={docReaderOpen} onOpenChange={setDocReaderOpen}>
+        <DialogContent className="flex h-[85vh] w-[min(1040px,calc(100vw-32px))] max-w-none flex-col overflow-hidden p-0">
+          <TaskInspectDrawerPane
+            client={client}
+            overview={overview}
+            selectedTaskId={selectedTask?.taskId ?? null}
+            activeWorkspacePath={null}
+            initialTab="docs"
+            onSelectTaskId={setSelectedTaskId}
+            onRefresh={() => runAction("refresh-task-docs", async () => {})}
+          />
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

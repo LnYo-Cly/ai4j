@@ -1,5 +1,5 @@
 import { AlertTriangle, Loader2 } from "lucide-react"
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { toast as sonnerToast } from "sonner"
 import { DesktopDaemonClient } from "@/api/client"
@@ -22,6 +22,8 @@ import { ComposerMetadataBar } from "@/components/workbench/ComposerMetadataBar"
 import { EmptyLandingHero } from "@/components/workbench/EmptyLandingHero"
 import { FloatingComposerCard } from "@/components/workbench/FloatingComposerCard"
 import { GitWorktreePopover } from "@/components/workbench/GitWorktreePopover"
+import { SessionOverviewCard } from "@/components/workbench/SessionOverviewCard"
+import { SidePanelHost } from "@/components/workbench/SidePanelHost"
 import { BrandMark, modeDisplay } from "@/components/workbench/studioMeta"
 import { WorkbenchHeader } from "@/components/workbench/WorkbenchHeader"
 import { useA2uiSurfaces } from "@/hooks/useA2uiSurfaces"
@@ -40,8 +42,6 @@ import { NO_PROJECT_WORKSPACE_ID, resolveDisplayWorkspaceName, sanitizeSessionTi
 import { SlotHocView, SlotSingleView, UiSlotRegistry, type KeyedSlotEntry } from "@/slots/UiSlotRegistry"
 import type { DeliverableItem, NavPage, RightDockTab, SessionSnapshot, SkillItem, WorkbenchTab } from "@/types"
 import type { KnowledgeFocusTarget } from "@/types/knowledge"
-
-const RightDockPanel = lazy(() => import("@/components/RightDockPanel").then((m) => ({ default: m.RightDockPanel })))
 
 export default function App() {
   const { t } = useTranslation()
@@ -66,7 +66,8 @@ export default function App() {
   const [navPage, setNavPage] = useState<NavPage>("workbench")
   const [workbenchTab, setWorkbenchTab] = useState<WorkbenchTab>("chat")
   const [rightDockOpen, setRightDockOpen] = useState(false)
-  const [rightDockTab, setRightDockTab] = useState<RightDockTab>("overview")
+  const [rightDockTab, setRightDockTab] = useState<RightDockTab>("changes")
+  const [selectedWorkerId, setSelectedWorkerId] = useState<string | null>(null)
   const [settingsInitialSection, setSettingsInitialSection] = useState<string | null>(null)
   useEffect(() => {
     if (navPage !== "settings" && settingsInitialSection) setSettingsInitialSection(null)
@@ -86,7 +87,6 @@ export default function App() {
   const [distillModalOpen, setDistillModalOpen] = useState(false)
   const [teamDisableConfirmOpen, setTeamDisableConfirmOpen] = useState(false)
   const [effortMenuOpen, setEffortMenuOpen] = useState(false)
-  const [filesDrawerOpen, setFilesDrawerOpen] = useState(false)
   const [overviewPopoverOpen, setOverviewPopoverOpen] = useState(false)
   const [lightboxImage, setLightboxImage] = useState<LightboxImageTarget | null>(null)
   const [knowledgeFocus, setKnowledgeFocus] = useState<KnowledgeFocusTarget | null>(null)
@@ -163,7 +163,7 @@ export default function App() {
     onSelectWorkspace: useCallback((wsPath: string) => handleSwitchWorkspaceRef.current(wsPath), []),
     onOpenHarnessDrawer: useCallback(() => {
       setNavPage("workbench")
-      setRightDockTab("harness")
+      setRightDockTab("task")
       setRightDockOpen(true)
     }, []),
     onOpenControlPlane: useCallback(() => {
@@ -336,16 +336,18 @@ export default function App() {
     conv.setExpandedCompactIds({})
     composer.setAtFiles([])
     composer.setPastedTexts([])
-    setFilesDrawerOpen(false)
+    setOverviewPopoverOpen(false)
   }
 
   const handleRegenerateTurn = useCallback((prompt: string) => { void handleSendRef.current(prompt) }, [])
   const handleContinueErrorTurn = useCallback(() => { void handleSendRef.current("请继续完成上一轮未完成的步骤") }, [])
-  const handlePreviewDeliverable = useCallback((item: DeliverableItem) => {
-    session.set.setSelectedDeliverable(item)
-    setRightDockTab("deliverables")
-    setRightDockOpen(true)
-  }, [session.set])
+  const overviewPendingItems = iceberg.globalInbox.items.length > 0 ? iceberg.globalInbox.items : iceberg.localMicroCards
+  const openKnowledgeDoc = useCallback((datasetId: string, documentId: string, focus?: { chunkId?: string | null; startOffset?: number | null; endOffset?: number | null }) => {
+    setKnowledgeFocus({ datasetId, documentId, chunkId: focus?.chunkId ?? null, startOffset: focus?.startOffset ?? null, endOffset: focus?.endOffset ?? null })
+    setNavPage("knowledge")
+  }, [])
+  const openControlPlane = useCallback(() => { setNavPage("harness"); void daemon.refreshHarnessOverview() }, [daemon.refreshHarnessOverview])
+  const openSidePanelTarget = useCallback((tgt: RightDockTab) => { setRightDockTab(tgt); setRightDockOpen(true) }, [])
 
   const poolAlerts = session.harnessOverview?.runtimePool?.activeAlerts ?? []
   const chatProcessMode: ChatProcessMode = useMemo(() => {
@@ -695,24 +697,32 @@ export default function App() {
               rightDockOpen={rightDockOpen}
               rightDockOverlay={chrome.viewportWidth < 1080}
               rightDockTab={rightDockTab}
-              filesDrawerOpen={filesDrawerOpen}
               overviewPopoverOpen={overviewPopoverOpen}
+              overviewCardSlot={
+                <SessionOverviewCard
+                  modifiedFiles={session.files} deliverables={session.deliverables} agents={session.agentsSnapshot} jobs={session.jobs}
+                  harnessOverview={session.harnessOverview} pendingItems={overviewPendingItems} turns={session.turns} availableSkills={session.skills}
+                  citationsByTurn={knowledge.citationsByTurn} datasets={knowledge.datasets} onOpenTarget={openSidePanelTarget}
+                  onOpenFile={fileTabs.handleOpenWorkspaceFileCb} onSelectDeliverable={session.set.setSelectedDeliverable}
+                  onSelectTask={(tid) => iceberg.setSelectedDrawerTaskId(tid)}
+                  onSelectWorker={(wid) => { setSelectedWorkerId(wid); openSidePanelTarget("worker") }}
+                  onOpenKnowledgeCitation={(citation, all) => { knowledge.setActiveCitationTarget({ citation, allCitations: all }); openSidePanelTarget("knowledge") }}
+                  onOpenInKnowledge={openKnowledgeDoc} onOpenControlPlane={openControlPlane} onClose={() => setOverviewPopoverOpen(false)}
+                />
+              }
               daemonReconnect={daemon.daemonReconnect}
               connectError={daemon.connectError}
               ambientRunningCount={iceberg.ambientRunningCount}
-              ambientPendingCount={iceberg.ambientPendingCount}
+              ambientPendingCount={overviewPendingItems.length}
               poolAlertCount={poolAlerts.length}
               poolAlertLabel={poolAlerts.length === 1 && poolAlerts[0]?.poolGroup ? t("computePool.headerPoolExhaustedSingle", { pool: poolAlerts[0].poolGroup }) : undefined}
               onOpenComputePool={() => { setSettingsInitialSection(SETTINGS_COMPUTE_POOL_ID); setNavPage("settings") }}
-              onOpenControlPlane={() => { setNavPage("harness"); void daemon.refreshHarnessOverview() }}
-              onOpenAmbientDrawer={() => { setRightDockTab("harness"); setRightDockOpen(true) }}
+              onOpenControlPlane={openControlPlane}
               onOpenMobileDrawer={() => chrome.setMobileDrawerOpen(true)}
               onSelectNavPage={setNavPage}
               onSelectWorkbenchTab={setWorkbenchTab}
-              onOpenRightDockTab={(tab) => { setRightDockTab(tab); setRightDockOpen(true) }}
+              onOpenRightDockTab={openSidePanelTarget}
               onToggleRightDock={() => setRightDockOpen((v) => !v)}
-              onToggleFilesDrawer={() => setFilesDrawerOpen((v) => !v)}
-              onCloseFilesDrawer={() => setFilesDrawerOpen(false)}
               onSetOverviewPopoverOpen={setOverviewPopoverOpen}
               onReconnectDaemon={() => void daemon.connectDaemon()}
               onExportMarkdown={() => void conv.exportConversationMarkdown()}
@@ -811,7 +821,7 @@ export default function App() {
                         <GitWorktreePopover gitClient={gitWorktreeClient} workspacePath={session.activeWorkspacePath} fallbackBranch={activeWorkspaceBranch} fallbackDirtyCount={gitChangedFilesCount} bordered side="bottom" align="start" onSwitchWorkspace={(wsPath) => void actions.handleSwitchWorkspace(wsPath)} onBranchChanged={() => void daemon.connectDaemon()} onToast={showToast} />
                       }
                       onOpenHarnessBrief={() => {
-                        setRightDockTab("harness")
+                        setRightDockTab("task")
                         setRightDockOpen(true)
                         void daemon.refreshHarnessOverview()
                       }}
@@ -870,11 +880,11 @@ export default function App() {
                         onToggleUsage={conv.handleToggleTurnUsage}
                         onDisablePlugin={daemon.handleDisablePlugin}
                         onOpenWorkspaceFile={fileTabs.handleOpenWorkspaceFileCb}
-                        onReviewChanges={() => { setRightDockTab("overview"); setRightDockOpen(true) }}
+                        onReviewChanges={() => { setRightDockTab("changes"); setRightDockOpen(true) }}
                         onOpenInApp={fileTabs.handleOpenInAppCb}
                         resolveRawFileUrl={fileTabs.resolveRawFileUrl}
                         onZoomImage={setLightboxImage}
-                        onPreviewDeliverable={handlePreviewDeliverable}
+                        onPreviewDeliverable={(item) => { session.set.setSelectedDeliverable(item); openSidePanelTarget("deliverables") }}
                         a2uiInlineSurfacesByTurn={a2ui.inlineSurfacesByTurn}
                         a2uiCallbacks={a2uiTurnCallbacks}
                         knowledgeCitationsByTurn={knowledge.citationsByTurn}
@@ -966,84 +976,49 @@ export default function App() {
             </AppSecondaryViews>
           </main>
 
-          {rightDockOpen && navPage === "workbench" && (
-            <Suspense fallback={null}>
-              <RightDockPanel
-                key={session.activeWorkspacePath || workspaceName}
-                open={rightDockOpen && navPage === "workbench"}
-                activeTab={rightDockTab}
-                onSelectTab={setRightDockTab}
-                onClose={() => setRightDockOpen(false)}
-                width={chrome.effectiveRightDockWidth}
-                maxWidth={chrome.maxRightDockWidth}
-                onResizeWidth={(w) => chrome.rightDockPane.setSize(Math.min(w, chrome.maxRightDockWidth))}
-                onResetWidth={chrome.rightDockPane.resetSize}
-                client={client}
-                kbClient={knowledge.kbClient}
-                knowledgeCitationTarget={knowledge.activeCitationTarget}
-                onSelectKnowledgeCitation={knowledge.setActiveCitationTarget}
-                onOpenInKnowledge={(datasetId, documentId, focus) => {
-                  setKnowledgeFocus({ datasetId, documentId, chunkId: focus?.chunkId ?? null, startOffset: focus?.startOffset ?? null, endOffset: focus?.endOffset ?? null })
-                  setNavPage("knowledge")
-                }}
-                jobs={session.jobs}
-                agents={session.agentsSnapshot}
-                teamBoard={session.teamBoard}
-                deliverables={session.deliverables}
-                selectedDeliverable={session.selectedDeliverable}
-                onSelectDeliverable={session.set.setSelectedDeliverable}
-                previewFile={fileTabs.previewFile}
-                modifiedFiles={session.files}
-                workspaceName={workspaceName}
-                workspacePath={session.activeWorkspacePath}
-                additionalFolders={session.activeWorkspaceAdditionalFolders}
-                openFileTabs={fileTabs.openFileTabs}
-                sessionFileDiffs={fileTabs.sessionFileDiffs}
-                onOpenFile={fileTabs.handleOpenWorkspaceFileCb}
-                onCloseFileTab={fileTabs.handleCloseFileTab}
-                onToggleFileTabMode={fileTabs.handleToggleFileTabMode}
-                onRefreshFileTab={fileTabs.handleRefreshFileTab}
-                pluginTabs={rightDockPluginTabs}
-                slotRegistry={slotRegistry}
-                slotProps={sharedSlotProps}
-                onDisablePlugin={daemon.handleDisablePlugin}
-                onOpenInApp={fileTabs.handleOpenInAppCb}
-                onKillJob={(jobId) =>
-                  void client.killJob(jobId).then(() => {
-                    showToast(t("appWave3.jobTerminated", { id: jobId }))
-                    void client.listJobs().then(session.set.setJobs)
-                  })
-                }
-                onRefreshJobs={() => void client.listJobs().then(session.set.setJobs).catch(() => {})}
-                onRefreshAgents={() => void daemon.refreshHarnessOverview()}
-                onFollowUpAgent={(followUpPrompt) => {
-                  setNavPage("workbench")
-                  setWorkbenchTab("chat")
-                  if (followUpPrompt) composer.setComposerText(followUpPrompt, "end")
-                  else window.requestAnimationFrame(() => composerRef.current?.focus())
-                }}
-                onZoomImage={setLightboxImage}
-                activeGoal={session.activeGoal}
-                pluginCount={enabledPluginCount}
-                onOpenPlugins={() => setNavPage("plugins")}
-                connected={daemon.connected}
-                sideQuestionTurns={conv.sideQuestionTurns}
-                onChangeSideQuestionTurns={conv.setSideQuestionTurns}
-                sideQuestionQuote={conv.sideQuestionQuote}
-                onClearSideQuestionQuote={() => conv.setSideQuestionQuote(null)}
-                mainContextExcerpt={conv.mainContextExcerpt}
-                onPromoteSideQuestionToMain={conv.handlePromoteSideQuestionToMain}
-                onQuoteSelection={composer.handleQuoteSelection}
-                onSideQuestionSelection={conv.handleOpenSideQuestion}
-                sideQuestionFocusSignal={conv.sideQuestionFocusSignal}
-                harnessBlueprints={session.harnessOverview?.agentBlueprints ?? []}
-                harnessSquadRuns={session.harnessOverview?.squadRuns ?? []}
-                harnessOverview={session.harnessOverview}
-                selectedHarnessTaskId={iceberg.selectedDrawerTaskId}
-                onSelectHarnessTaskId={iceberg.setSelectedDrawerTaskId}
-                onRefreshHarnessOverview={daemon.refreshHarnessOverview}
-              />
-            </Suspense>
+          {navPage === "workbench" && (
+            <SidePanelHost
+              key={session.activeWorkspacePath || workspaceName}
+              open={rightDockOpen} activeTarget={rightDockTab} onSelectTarget={setRightDockTab}
+              onAutoReveal={(tgt, deliv) => { if (deliv) session.set.setSelectedDeliverable(deliv); openSidePanelTarget(tgt) }}
+              onClose={() => setRightDockOpen(false)} wide={chrome.sidePanelWide} onWideChange={chrome.setSidePanelWide}
+              width={chrome.effectiveRightDockWidth} maxWidth={chrome.maxRightDockWidth}
+              onResizeWidth={(w) => chrome.rightDockPane.setSize(Math.min(w, chrome.maxRightDockWidth))} onResetWidth={chrome.rightDockPane.resetSize}
+              client={client} sessionId={session.activeSessionId} connected={daemon.connected}
+              kbClient={knowledge.kbClient} knowledgeCitationTarget={knowledge.activeCitationTarget}
+              onSelectKnowledgeCitation={knowledge.setActiveCitationTarget} onOpenInKnowledge={openKnowledgeDoc}
+              jobs={session.jobs} agents={session.agentsSnapshot} deliverables={session.deliverables}
+              selectedDeliverable={session.selectedDeliverable} onSelectDeliverable={session.set.setSelectedDeliverable}
+              previewFile={fileTabs.previewFile} modifiedFiles={session.files} workspaceName={workspaceName}
+              workspacePath={session.activeWorkspacePath} additionalFolders={session.activeWorkspaceAdditionalFolders}
+              openFileTabs={fileTabs.openFileTabs} sessionFileDiffs={fileTabs.sessionFileDiffs}
+              onOpenFile={fileTabs.handleOpenWorkspaceFileCb} onCloseFileTab={fileTabs.handleCloseFileTab}
+              onToggleFileTabMode={fileTabs.handleToggleFileTabMode} onRefreshFileTab={fileTabs.handleRefreshFileTab}
+              pluginTabs={rightDockPluginTabs} slotRegistry={slotRegistry} slotProps={sharedSlotProps}
+              onDisablePlugin={daemon.handleDisablePlugin} onOpenInApp={fileTabs.handleOpenInAppCb}
+              onKillJob={(jobId) => void client.killJob(jobId).then(() => { showToast(t("appWave3.jobTerminated", { id: jobId })); void client.listJobs().then(session.set.setJobs) })}
+              onRefreshJobs={() => void client.listJobs().then(session.set.setJobs).catch(() => {})}
+              onRefreshAgents={() => void daemon.refreshHarnessOverview()}
+              onFollowUpAgent={(p) => { setNavPage("workbench"); setWorkbenchTab("chat"); if (p) composer.setComposerText(p, "end"); else window.requestAnimationFrame(() => composerRef.current?.focus()) }}
+              onZoomImage={setLightboxImage} activeGoal={session.activeGoal}
+              sideQuestionTurns={conv.sideQuestionTurns} onChangeSideQuestionTurns={conv.setSideQuestionTurns}
+              sideQuestionQuote={conv.sideQuestionQuote} onClearSideQuestionQuote={() => conv.setSideQuestionQuote(null)}
+              mainContextExcerpt={conv.mainContextExcerpt} onPromoteSideQuestionToMain={conv.handlePromoteSideQuestionToMain}
+              onQuoteSelection={composer.handleQuoteSelection} onSideQuestionSelection={conv.handleOpenSideQuestion}
+              sideQuestionFocusSignal={conv.sideQuestionFocusSignal}
+              harnessBlueprints={session.harnessOverview?.agentBlueprints ?? []} harnessSquadRuns={session.harnessOverview?.squadRuns ?? []}
+              harnessOverview={session.harnessOverview} selectedHarnessTaskId={iceberg.selectedDrawerTaskId}
+              onSelectHarnessTaskId={iceberg.setSelectedDrawerTaskId} onRefreshHarnessOverview={daemon.refreshHarnessOverview}
+              selectedWorkerId={selectedWorkerId}
+              decisionsProps={{
+                items: overviewPendingItems, loading: iceberg.globalInboxLoading, activeWorkspacePath: session.activeWorkspacePath,
+                onRefresh: iceberg.refreshGlobalInbox, onSelectWorkspace: actions.handleSwitchWorkspace, onInspectTask: iceberg.handleInspectTask,
+                onApproveItem: iceberg.handleApproveItem, onRejectItem: iceberg.handleRejectItem, onAnswerEscalation: iceberg.handleAnswerEscalation,
+                onResolveDecision: iceberg.handleResolveDecision, onSteerItem: iceberg.handleSteerItem, onCancelItem: iceberg.handleCancelItem,
+                onResolveConflict: async () => { await daemon.refreshHarnessOverview(); await iceberg.refreshGlobalInbox() },
+                onOpenControlPlane: openControlPlane,
+              }}
+            />
           )}
 
           <AppModalsHost

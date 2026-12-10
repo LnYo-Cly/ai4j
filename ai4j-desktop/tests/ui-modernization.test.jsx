@@ -15,7 +15,7 @@ import { getBuiltinSlashCmds } from "../src/components/workbench/studioMeta"
 import { MemoryView } from "../src/components/MemoryView"
 import { ModelsView } from "../src/components/ModelsView"
 import { PluginsView } from "../src/components/PluginsView"
-import { RightDockPanel } from "../src/components/RightDockPanel"
+import { SidePanelHost } from "../src/components/workbench/SidePanelHost"
 import { RightDockAgentsTab } from "../src/components/dock/RightDockAgentsTab"
 import { TrajectoryInspectorPane } from "../src/components/trajectory/TrajectoryInspectorPane"
 import { trajectoryEntryToToolCall } from "../src/components/trajectory/trajectoryHelpers"
@@ -542,7 +542,7 @@ describe("Desktop UI Modernization (Wave 2)", () => {
   })
 })
 
-describe("Desktop UI Modernization (Wave 3A — RightDockPanel)", () => {
+describe("Desktop UI Modernization (Wave 3A — SidePanelHost & Overview)", () => {
   test("wave3UiZh and wave3UiEn have strict 1:1 key parity", () => {
     const zhKeys = collectLeafKeys(wave3UiZh)
     const enKeys = collectLeafKeys(wave3UiEn)
@@ -550,18 +550,18 @@ describe("Desktop UI Modernization (Wave 3A — RightDockPanel)", () => {
     expect(zhKeys.length).toBeGreaterThan(5)
   })
 
-  test("RightDockPanel and all extracted dock modules have zero raw zinc-*, zero #hex literals, and zero hardcoded Chinese", () => {
+  test("SidePanelHost, SessionOverviewCard, AsyncDecisionList, and dock modules have zero raw zinc-*, zero #hex literals, and zero hardcoded Chinese", () => {
     const root = resolve(import.meta.dir, "..")
     const dockFiles = [
-      "src/components/RightDockPanel.tsx",
-      "src/components/dock/RightDockHeader.tsx",
+      "src/components/workbench/SessionOverviewCard.tsx",
+      "src/components/workbench/SidePanelHost.tsx",
+      "src/components/workbench/AsyncDecisionList.tsx",
+      "src/lib/workbenchOverview.ts",
       "src/components/dock/RightDockChangesTab.tsx",
       "src/components/dock/RightDockFilesTab.tsx",
       "src/components/dock/RightDockDeliverablesTab.tsx",
       "src/components/dock/RightDockJobsTab.tsx",
       "src/components/dock/RightDockAgentsTab.tsx",
-      "src/components/dock/RightDockTeamBoardSection.tsx",
-      "src/components/dock/useRightDockState.ts",
     ]
     for (const rel of dockFiles) {
       const src = readFileSync(resolve(root, rel), "utf8")
@@ -571,14 +571,14 @@ describe("Desktop UI Modernization (Wave 3A — RightDockPanel)", () => {
     }
   })
 
-  test("RightDockPanel Changes tab shows empty-state Browse Workspace Files CTA without duplicating file tree, and all dock tabs SSR cleanly in English", async () => {
+  test("SidePanelHost Changes target shows empty-state Browse Workspace Files CTA without duplicating file tree, and all dock targets SSR cleanly in English", async () => {
     const prevLang = i18n.language
     await i18n.changeLanguage("en")
     try {
       const baseProps = {
         open: true,
-        activeTab: "overview",
-        onSelectTab: () => {},
+        activeTarget: "overview",
+        onSelectTarget: () => {},
         onClose: () => {},
         width: 420,
         onResizeWidth: () => {},
@@ -613,7 +613,7 @@ describe("Desktop UI Modernization (Wave 3A — RightDockPanel)", () => {
 
       const overviewHtml = renderToStaticMarkup(
         <TooltipProvider>
-          <RightDockPanel {...baseProps} activeTab="overview" />
+          <SidePanelHost {...baseProps} activeTarget="overview" />
         </TooltipProvider>,
       )
       expect(overviewHtml).toContain('data-testid="dock-empty-browse-files-btn"')
@@ -624,20 +624,20 @@ describe("Desktop UI Modernization (Wave 3A — RightDockPanel)", () => {
       for (const tab of ["files", "deliverables", "jobs"]) {
         const html = renderToStaticMarkup(
           <TooltipProvider>
-            <RightDockPanel {...baseProps} activeTab={tab} />
+            <SidePanelHost {...baseProps} activeTarget={tab} />
           </TooltipProvider>,
         )
-        expect(html.length, `RightDockPanel[${tab}] rendered`).toBeGreaterThan(100)
-        expect(/[\u4e00-\u9fff]/.test(html), `RightDockPanel[${tab}] leaked CJK in EN`).toBe(false)
+        expect(html.length, `SidePanelHost[${tab}] rendered`).toBeGreaterThan(100)
+        expect(/[\u4e00-\u9fff]/.test(html), `SidePanelHost[${tab}] leaked CJK in EN`).toBe(false)
       }
 
       // Default canvas mode delegates to legacy OrchestrationCanvas; verify container renders cleanly.
       const agentsCanvasHtml = renderToStaticMarkup(
         <TooltipProvider>
-          <RightDockPanel {...baseProps} activeTab="agents" />
+          <SidePanelHost {...baseProps} activeTarget="agents" />
         </TooltipProvider>,
       )
-      expect(agentsCanvasHtml.length, "RightDockPanel[agents] rendered").toBeGreaterThan(100)
+      expect(agentsCanvasHtml.length, "SidePanelHost[agents] rendered").toBeGreaterThan(100)
 
       // List mode + TeamBoard section are owned by Wave 3A and must have zero CJK in EN.
       const agentsListHtml = renderToStaticMarkup(
@@ -736,13 +736,13 @@ describe("Desktop UI Modernization (Wave 3B — Composer, Popovers, Blocks & Ove
     const tokenAuditFiles = [
       ...wave3bFiles,
       "src/components/dock/RightDockJobsTab.tsx",
-      "src/components/dock/RightDockHeader.tsx",
       "src/components/dock/RightDockChangesTab.tsx",
       "src/components/dock/RightDockFilesTab.tsx",
       "src/components/dock/RightDockDeliverablesTab.tsx",
       "src/components/dock/RightDockAgentsTab.tsx",
-      "src/components/dock/RightDockTeamBoardSection.tsx",
-      "src/components/RightDockPanel.tsx",
+      "src/components/workbench/SessionOverviewCard.tsx",
+      "src/components/workbench/SidePanelHost.tsx",
+      "src/components/workbench/AsyncDecisionList.tsx",
     ]
     const undefinedTokenRefs = []
     for (const rel of tokenAuditFiles) {

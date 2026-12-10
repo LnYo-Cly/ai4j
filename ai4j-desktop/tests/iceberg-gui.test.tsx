@@ -10,7 +10,7 @@ import {
   rejectTaskForRework,
   saveRuntimeSecretLocally,
 } from "../src/api/icebergClient"
-import { GlobalInboxView } from "../src/components/iceberg/GlobalInboxView"
+import { AsyncDecisionList } from "../src/components/workbench/AsyncDecisionList"
 import { TaskInspectDrawerPane } from "../src/components/iceberg/TaskInspectDrawerPane"
 import { LeftSidebar } from "../src/components/LeftSidebar"
 import { ComposerPlusMenu, normalizeModeKey } from "../src/components/ai/ComposerParts"
@@ -312,7 +312,7 @@ describe("P1-C Iceberg GUI Invariants & Contracts", () => {
     expect(appSrc).not.toMatch(/\[\s*"standard"\s*,\s*"build"\s*,\s*"minimal"\s*,\s*"ptc"\s*,\s*"creator"\s*,\s*"harness"\s*\]/)
   })
 
-  test("F-02: GlobalInboxView hides local daemon Resolve/Stop buttons on Center decision and exception items", async () => {
+  test("F-02: AsyncDecisionList hides local daemon Resolve/Stop buttons on Center decision and exception items", async () => {
     const prevLang = i18n.language
     await i18n.changeLanguage("en")
     try {
@@ -332,8 +332,9 @@ describe("P1-C Iceberg GUI Invariants & Contracts", () => {
       })
       const html = renderToStaticMarkup(
         <I18nextProvider i18n={i18n}>
-          <GlobalInboxView
-            inbox={mergeGlobalInboxSources(null, centerItems)}
+          <AsyncDecisionList
+            items={mergeGlobalInboxSources(null, centerItems).items}
+            defaultScope="all"
             activeWorkspacePath="/ws/ai4j-sdk"
             onRefresh={() => {}}
             onSelectWorkspace={() => {}}
@@ -357,7 +358,7 @@ describe("P1-C Iceberg GUI Invariants & Contracts", () => {
     }
   })
 
-  test("Iceberg views SSR cleanly: LeftSidebar, WorkbenchHeader, GlobalInboxView, Secret Vault modal contract, TaskInspectDrawerPane", async () => {
+  test("Iceberg views SSR cleanly: LeftSidebar, WorkbenchHeader, AsyncDecisionList, Secret Vault modal contract, TaskInspectDrawerPane", async () => {
     const prevLang = i18n.language
     await i18n.changeLanguage("en")
     try {
@@ -409,15 +410,16 @@ describe("P1-C Iceberg GUI Invariants & Contracts", () => {
       expect(modalsHostSrc).toContain('type="password"')
       expect(modalsHostSrc).toContain('data-testid="secret-vault-save"')
 
-      // GlobalInboxView
+      // AsyncDecisionList (replaces deleted GlobalInboxView)
       const inboxHtml = renderToStaticMarkup(
         <I18nextProvider i18n={i18n}>
-          <GlobalInboxView
-            inbox={mergeGlobalInboxSources({
+          <AsyncDecisionList
+            items={mergeGlobalInboxSources({
               workspacesScanned: 2, totalCount: microCards.length,
               counts: { escalation: 1, decision: 0, approval: 1, exception: 0 },
               items: microCards,
-            })}
+            }).items}
+            defaultScope="all"
             activeWorkspacePath="/ws/ai4j-sdk"
             onRefresh={() => {}}
             onSelectWorkspace={() => {}}
@@ -429,8 +431,8 @@ describe("P1-C Iceberg GUI Invariants & Contracts", () => {
           />
         </I18nextProvider>,
       )
-      expect(inboxHtml).toContain('data-testid="iceberg-global-inbox"')
-      expect(inboxHtml).toContain("f5d693a")
+      expect(inboxHtml).toContain('data-testid="async-decision-list"')
+      expect(inboxHtml).toContain("Needs Owner Sign-Off")
       expect(inboxHtml).toContain("Approve &amp; Sign")
 
       // TaskInspectDrawerPane
