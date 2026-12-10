@@ -16,15 +16,124 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Progressive Harness tool exposure and unified chat mode policy (DEF-RT-08).
+ * Progressive Harness tool exposure, unified chat mode policy (DEF-RT-08), and D19 direct-execution
+ * boundary policy.
  *
  * <p>Converges {@code standard}/{@code build}/{@code plan} and {@code harness} into a single
  * seamless conversational experience: lightweight Harness query/bootstrap tools stay available
  * directly in the default chat without forcing users to switch into a separate "HARNESS" mode,
  * while heavy orchestration and closeout governance tools expand automatically as soon as
  * Harness work is active in the workspace or engaged in the current session.</p>
+ *
+ * <p>Under D19 (aligned with D20 zero-jargon and D22 no-cost-budget rules), clear low- or
+ * medium-risk requests default to direct execution without a blocking pre-confirmation prompt,
+ * and execution pauses in-stream for confirmation only on the three explicit boundaries:
+ * ambiguous requirements or major architectural trade-offs, explicit high-risk boundaries,
+ * or explicit Plan Mode ({@code planMode == true}).</p>
  */
 final class UnifiedChatHarnessPolicy {
+
+    enum RiskLevel {
+        LOW,
+        MEDIUM,
+        HIGH
+    }
+
+    enum ExecutionBoundary {
+        DIRECT_EXECUTION,
+        AMBIGUOUS_OR_MAJOR_TRADEOFF,
+        HIGH_RISK_BOUNDARY,
+        PLAN_MODE
+    }
+
+    /**
+     * Explicit D19(b) high-risk boundaries requiring in-stream confirmation.
+     * Per D22, spending/cost caps are intentionally excluded.
+     */
+    enum HighRiskCategory {
+        EXTERNAL_PUBLIC_API_CHANGE("external public API changes"),
+        DESTRUCTIVE_DATA_OPERATION("destructive data operations"),
+        MAIN_MERGE_OR_RELEASE("merging to main or release"),
+        LARGE_CROSS_MODULE_REFACTOR("large cross-module refactors");
+
+        private final String description;
+
+        HighRiskCategory(String description) {
+            this.description = description;
+        }
+
+        String getDescription() {
+            return description;
+        }
+    }
+
+    static final class ExecutionPolicyDecision {
+        private final boolean pauseForConfirmation;
+        private final ExecutionBoundary boundary;
+        private final HighRiskCategory highRiskCategory;
+        private final String confirmationTool;
+        private final String reason;
+
+        private ExecutionPolicyDecision(boolean pauseForConfirmation,
+                                        ExecutionBoundary boundary,
+                                        HighRiskCategory highRiskCategory,
+                                        String confirmationTool,
+                                        String reason) {
+            this.pauseForConfirmation = pauseForConfirmation;
+            this.boundary = boundary;
+            this.highRiskCategory = highRiskCategory;
+            this.confirmationTool = confirmationTool;
+            this.reason = reason;
+        }
+
+        boolean shouldPauseForConfirmation() {
+            return pauseForConfirmation;
+        }
+
+        boolean isDirectExecution() {
+            return !pauseForConfirmation && boundary == ExecutionBoundary.DIRECT_EXECUTION;
+        }
+
+        ExecutionBoundary getBoundary() {
+            return boundary;
+        }
+
+        HighRiskCategory getHighRiskCategory() {
+            return highRiskCategory;
+        }
+
+        String getConfirmationTool() {
+            return confirmationTool;
+        }
+
+        String getReason() {
+            return reason;
+        }
+    }
+
+    private static final ExecutionPolicyDecision DIRECT_EXECUTION_DECISION = new ExecutionPolicyDecision(
+            false,
+            ExecutionBoundary.DIRECT_EXECUTION,
+            null,
+            null,
+            "Clear low/medium-risk request: execute directly without blocking pre-confirmation."
+    );
+
+    private static final ExecutionPolicyDecision PLAN_MODE_DECISION = new ExecutionPolicyDecision(
+            true,
+            ExecutionBoundary.PLAN_MODE,
+            null,
+            TuiHostTools.TOOL_EXIT_PLAN_MODE,
+            "Plan Mode is active: stay read-only and call exit_plan_mode to confirm before mutating edits."
+    );
+
+    private static final ExecutionPolicyDecision AMBIGUOUS_DECISION = new ExecutionPolicyDecision(
+            true,
+            ExecutionBoundary.AMBIGUOUS_OR_MAJOR_TRADEOFF,
+            null,
+            TuiHostTools.TOOL_ASK_USER,
+            "Requirements are ambiguous or involve a major architectural trade-off: pause in-stream for concise confirmation."
+    );
 
     private static final Set<String> MINIMAL_ALLOWED_TOOLS = Collections.unmodifiableSet(new HashSet<String>(
             Arrays.asList("bash", TuiHostTools.TOOL_READ_IMAGE)
@@ -158,18 +267,92 @@ final class UnifiedChatHarnessPolicy {
         return changed ? filtered : rawTools;
     }
 
+    static boolean isPlanMode(String mode, boolean planModeFlag) {
+        return planModeFlag || (mode != null && "plan".equalsIgnoreCase(mode.trim()));
+    }
+
+    static ExecutionPolicyDecision evaluateExecutionBoundary(boolean planModeActive,
+                                                             boolean ambiguousOrMajorTradeoff,
+                                                             HighRiskCategory highRiskCategory) {
+        return evaluateExecutionBoundary(
+                highRiskCategory != null ? RiskLevel.HIGH : RiskLevel.LOW,
+                planModeActive,
+                ambiguousOrMajorTradeoff,
+                highRiskCategory
+        );
+    }
+
+    static ExecutionPolicyDecision evaluateExecutionBoundary(RiskLevel riskLevel,
+                                                             boolean planModeActive,
+                                                             boolean ambiguousOrMajorTradeoff,
+                                                             HighRiskCategory highRiskCategory) {
+        if (planModeActive) {
+            return PLAN_MODE_DECISION;
+        }
+        if (highRiskCategory != null || riskLevel == RiskLevel.HIGH) {
+            String detail = highRiskCategory != null
+                    ? highRiskCategory.getDescription()
+                    : "high-risk operation";
+            return new ExecutionPolicyDecision(
+                    true,
+                    ExecutionBoundary.HIGH_RISK_BOUNDARY,
+                    highRiskCategory,
+                    TuiHostTools.TOOL_ASK_USER,
+                    "High-risk boundary (" + detail + "): pause in-stream for explicit confirmation before proceeding."
+            );
+        }
+        if (ambiguousOrMajorTradeoff) {
+            return AMBIGUOUS_DECISION;
+        }
+        return DIRECT_EXECUTION_DECISION;
+    }
+
+    static ExecutionPolicyDecision evaluateExecutionBoundary(String mode,
+                                                             boolean planModeFlag,
+                                                             RiskLevel riskLevel,
+                                                             boolean ambiguousOrMajorTradeoff,
+                                                             HighRiskCategory highRiskCategory) {
+        return evaluateExecutionBoundary(
+                riskLevel,
+                isPlanMode(mode, planModeFlag),
+                ambiguousOrMajorTradeoff,
+                highRiskCategory
+        );
+    }
+
+    static String buildExecutionBoundaryPolicyAddon() {
+        StringBuilder sb = new StringBuilder();
+        sb.append("<execution_boundary_policy>\n")
+                .append("Default Direct Execution: For clear low- or medium-risk requests, start executing immediately without blocking pre-confirmation prompts or unnecessary ceremony.\n")
+                .append("Pause in-stream for confirmation ONLY on these 3 explicit boundaries:\n")
+                .append("1. Ambiguous requirements or major architectural trade-offs (multiple valid directions with high rework impact, or a conflict with an active prior decision).\n")
+                .append("2. High-risk boundaries: ");
+        HighRiskCategory[] categories = HighRiskCategory.values();
+        for (int i = 0; i < categories.length; i++) {
+            if (i > 0) {
+                sb.append(", ");
+            }
+            sb.append(categories[i].getDescription());
+        }
+        sb.append(".\n")
+                .append("3. Explicit Plan Mode (`planMode == true`): stay read-only and call `exit_plan_mode` for approval before mutating edits.\n")
+                .append("When pausing on a boundary, confirm concisely in the current conversation via `ask_user` (or `exit_plan_mode` in Plan Mode); never invent extra pre-start gates.\n")
+                .append("</execution_boundary_policy>");
+        return sb.toString();
+    }
+
     static String buildModeSystemPromptAddon(String mode, boolean planModeActive, boolean harnessExpanded) {
         StringBuilder sb = new StringBuilder();
         String normalized = normalizeMode(mode);
         if ("harness".equals(normalized)) {
             sb.append("<preset name=\"HARNESS\">\n")
-                    .append("HARNESS CEO — Built on STANDARD + Durable HA Governance Control Plane.\n")
+                    .append("HARNESS — Built on STANDARD + Durable Governance Control Plane.\n")
                     .append(HarnessPrompts.instructions()).append("\n")
                     .append(HarnessPrompts.fidelity()).append("\n")
                     .append("You inherit 100% of STANDARD daily tools (FS, shell/background jobs, web, read_image, present, worktree, `goal_manage`, `subagent`/`subagent_fork`) PLUS Harness governance & dispatch:\n")
                     .append("1. Use universal `goal_manage` to anchor long-running objectives and `subagent`/`subagent_fork` for lightweight isolated exploration.\n")
                     .append("2. For durable governed execution, use:\n")
-                    .append("   - `harness_team_run`: multi-role Squad collaboration with Leader turn budget & synthesis.\n")
+                    .append("   - `harness_team_run`: multi-role Squad collaboration with Leader turn limit & synthesis.\n")
                     .append("   - `harness_dispatch_worker`: Task-bound CodingAgent Worker (default 40 steps + auto-compact) on `ai4j-sdk`, `acp`, or `a2a`. Supports `worktree: true` (default for async Git workers), `async: true`, and `verifyCommand` (hard shell verification gate + automatic git diff Evidence).\n")
                     .append("   - `harness_worker_wait`: await one or more async workers (`activityIds`, `mode=all|any`) and gather outputs, worktree branches, git diff stats, and verification exit codes.\n")
                     .append("   - `harness_worktree_merge`: inspect diff (`dryRun: true`), auto-commit isolated worktree edits, merge back into main branch (safe `--abort` on conflict), remove temporary worktree/branch, and record durable `git-merge` Evidence.\n")
@@ -204,6 +387,8 @@ final class UnifiedChatHarnessPolicy {
             }
             sb.append("\n</preset>");
         }
+
+        sb.append("\n\n").append(buildExecutionBoundaryPolicyAddon());
 
         if (planModeActive) {
             sb.append("\n\n<plan_mode_overlay>\n")

@@ -143,9 +143,59 @@ public class HarnessRuntimeLoopContractTest {
 
             String promptExpanded = UnifiedChatHarnessPolicy.buildModeSystemPromptAddon("standard", false, true);
             Assert.assertTrue(promptExpanded.contains("harness_dispatch_worker"));
+            Assert.assertTrue(promptExpanded.contains("<execution_boundary_policy>"));
+            Assert.assertTrue(promptExpanded.contains("Default Direct Execution"));
+            Assert.assertFalse(promptExpanded.contains("<plan_mode_overlay>"));
         } finally {
             cp.close();
         }
+    }
+
+    /** D19: Direct execution on ordinary low/medium tasks; pause in-stream only on the 3 explicit boundaries. */
+    @Test
+    public void testD19DirectExecutionAndThreeExplicitPauseBoundaries() {
+        UnifiedChatHarnessPolicy.ExecutionPolicyDecision ordinaryLow =
+                UnifiedChatHarnessPolicy.evaluateExecutionBoundary(
+                        "standard", false, UnifiedChatHarnessPolicy.RiskLevel.LOW, false, null);
+        Assert.assertTrue(ordinaryLow.isDirectExecution());
+        Assert.assertFalse(ordinaryLow.shouldPauseForConfirmation());
+
+        UnifiedChatHarnessPolicy.ExecutionPolicyDecision ordinaryMedium =
+                UnifiedChatHarnessPolicy.evaluateExecutionBoundary(
+                        "standard", false, UnifiedChatHarnessPolicy.RiskLevel.MEDIUM, false, null);
+        Assert.assertTrue(ordinaryMedium.isDirectExecution());
+        Assert.assertFalse(ordinaryMedium.shouldPauseForConfirmation());
+
+        UnifiedChatHarnessPolicy.ExecutionPolicyDecision ambiguous =
+                UnifiedChatHarnessPolicy.evaluateExecutionBoundary(
+                        "standard", false, UnifiedChatHarnessPolicy.RiskLevel.LOW, true, null);
+        Assert.assertTrue(ambiguous.shouldPauseForConfirmation());
+        Assert.assertEquals(UnifiedChatHarnessPolicy.ExecutionBoundary.AMBIGUOUS_OR_MAJOR_TRADEOFF,
+                ambiguous.getBoundary());
+
+        UnifiedChatHarnessPolicy.ExecutionPolicyDecision highRisk =
+                UnifiedChatHarnessPolicy.evaluateExecutionBoundary(
+                        "standard", false, UnifiedChatHarnessPolicy.RiskLevel.HIGH, false,
+                        UnifiedChatHarnessPolicy.HighRiskCategory.DESTRUCTIVE_DATA_OPERATION);
+        Assert.assertTrue(highRisk.shouldPauseForConfirmation());
+        Assert.assertEquals(UnifiedChatHarnessPolicy.ExecutionBoundary.HIGH_RISK_BOUNDARY,
+                highRisk.getBoundary());
+        Assert.assertEquals(UnifiedChatHarnessPolicy.HighRiskCategory.DESTRUCTIVE_DATA_OPERATION,
+                highRisk.getHighRiskCategory());
+
+        UnifiedChatHarnessPolicy.ExecutionPolicyDecision planMode =
+                UnifiedChatHarnessPolicy.evaluateExecutionBoundary(
+                        "standard", true, UnifiedChatHarnessPolicy.RiskLevel.LOW, false, null);
+        Assert.assertTrue(planMode.shouldPauseForConfirmation());
+        Assert.assertEquals(UnifiedChatHarnessPolicy.ExecutionBoundary.PLAN_MODE, planMode.getBoundary());
+        Assert.assertEquals(TuiHostTools.TOOL_EXIT_PLAN_MODE, planMode.getConfirmationTool());
+
+        String harnessAddon = RpcAgentFactory.ResilientReasoningModelClient.buildModeSystemPromptAddon("harness");
+        Assert.assertTrue(harnessAddon.contains("<execution_boundary_policy>"));
+        Assert.assertFalse(harnessAddon.contains("CEO"));
+        Assert.assertFalse(harnessAddon.contains("\u8d3e\u7ef4\u65af"));
+        Assert.assertFalse(harnessAddon.contains("\u53f0\u8d26"));
+        Assert.assertFalse(harnessAddon.toLowerCase(java.util.Locale.ROOT).contains("budget"));
     }
 
     /** DEF-RT-01 + DEF-RT-02 + DEF-RT-03: Live steer, budget usage reporting & ReadSet tracking in local worker. */

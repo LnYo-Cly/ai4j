@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { readdirSync, readFileSync, statSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { renderToStaticMarkup } from "react-dom/server"
 import { I18nextProvider } from "react-i18next"
@@ -11,7 +11,6 @@ import {
   saveRuntimeSecretLocally,
 } from "../src/api/icebergClient"
 import { GlobalInboxView } from "../src/components/iceberg/GlobalInboxView"
-import { InlineHarnessMicroCards } from "../src/components/iceberg/InlineHarnessMicroCards"
 import { TaskInspectDrawerPane } from "../src/components/iceberg/TaskInspectDrawerPane"
 import { LeftSidebar } from "../src/components/LeftSidebar"
 import { ComposerPlusMenu, normalizeModeKey } from "../src/components/ai/ComposerParts"
@@ -358,7 +357,7 @@ describe("P1-C Iceberg GUI Invariants & Contracts", () => {
     }
   })
 
-  test("Iceberg views SSR cleanly: LeftSidebar, WorkbenchHeader, GlobalInboxView, InlineHarnessMicroCards, TaskInspectDrawerPane", async () => {
+  test("Iceberg views SSR cleanly: LeftSidebar, WorkbenchHeader, GlobalInboxView, Secret Vault modal contract, TaskInspectDrawerPane", async () => {
     const prevLang = i18n.language
     await i18n.changeLanguage("en")
     try {
@@ -402,43 +401,13 @@ describe("P1-C Iceberg GUI Invariants & Contracts", () => {
       const microCards = deriveLocalWorkspaceMicroCards(overview as never, "/ws/ai4j-sdk", "ai4j-sdk")
       expect(microCards.length).toBe(2)
 
-      // Idle micro-cards render empty
-      const idleMicroHtml = renderToStaticMarkup(
-        <I18nextProvider i18n={i18n}>
-          <InlineHarnessMicroCards
-            items={[]}
-            workspacePath="/ws/ai4j-sdk"
-            onApproveItem={async () => {}}
-            onRejectItem={async () => {}}
-            onAnswerEscalation={async () => {}}
-            onResolveDecision={async () => {}}
-            onSaveSecretLocally={async () => {}}
-            onInspectTask={() => {}}
-          />
-        </I18nextProvider>,
-      )
-      expect(idleMicroHtml).toBe("")
-
-      // Active micro-cards + local secret entry render cleanly with password input
-      const activeMicroHtml = renderToStaticMarkup(
-        <I18nextProvider i18n={i18n}>
-          <InlineHarnessMicroCards
-            items={microCards}
-            workspacePath="/ws/ai4j-sdk"
-            showSecretEntry
-            onApproveItem={async () => {}}
-            onRejectItem={async () => {}}
-            onAnswerEscalation={async () => {}}
-            onResolveDecision={async () => {}}
-            onSaveSecretLocally={async () => {}}
-            onInspectTask={() => {}}
-          />
-        </I18nextProvider>,
-      )
-      expect(activeMicroHtml).toContain("Needs Owner Sign-Off")
-      expect(activeMicroHtml).toContain("Deploy now?")
-      expect(activeMicroHtml).toContain('type="password"')
-      expect(activeMicroHtml).toContain('data-testid="iceberg-secret-entry-card"')
+      // InlineHarnessMicroCards deleted per TP-M1-02 (D21: zero workspace-wide composer banner);
+      // on-demand local secret entry preserved in AppModalsHost Dialog with password input
+      expect(existsSync(resolve(import.meta.dir, "../src/components/iceberg/InlineHarnessMicroCards.tsx"))).toBe(false)
+      const modalsHostSrc = readFileSync(resolve(import.meta.dir, "../src/components/workbench/AppModalsHost.tsx"), "utf8")
+      expect(modalsHostSrc).toContain('data-testid="iceberg-secret-entry-card"')
+      expect(modalsHostSrc).toContain('type="password"')
+      expect(modalsHostSrc).toContain('data-testid="secret-vault-save"')
 
       // GlobalInboxView
       const inboxHtml = renderToStaticMarkup(

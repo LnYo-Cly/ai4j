@@ -81,7 +81,7 @@ describe("IME Composition & WebKit Post-Composition Guard", () => {
       "../src/components/ai/InlineTokenComposer.tsx",
       "../src/components/workbench/ComposerInteractionCards.tsx",
       "../src/components/LeftSidebar.tsx",
-      "../src/components/workbench/FloatingTaskGoalTray.tsx",
+      "../src/components/workbench/FloatingComposerCard.tsx",
       "../src/components/CommandPaletteModal.tsx",
       "../src/components/ai/SideQuestionPanel.tsx",
     ]

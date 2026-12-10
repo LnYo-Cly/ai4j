@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { renderToStaticMarkup } from "react-dom/server"
 import { I18nextProvider } from "react-i18next"
-import { AssistantTimelineBlocks } from "../src/components/ai/AssistantTimelineBlocks"
+import { AgentLoopFoldBlock } from "../src/components/workbench/AgentLoopFoldBlock"
 import {
   ActiveTurnStatusBar,
   ActiveTurnStatusBarView,
@@ -210,37 +210,33 @@ test("ActiveTurnStatusBar hides during streaming-text and renders localized phas
   }
 })
 
-test("AssistantTimelineBlocks suppresses duplicate empty-turn shimmer when ChatMessageStream status bar is active", async () => {
+test("AgentLoopFoldBlock renders single empty-turn shimmer while running and stays silent when idle", async () => {
   const prevLang = i18n.language
   try {
     await i18n.changeLanguage("zh-CN")
-    const registry = { getKeyed: () => null }
-    const baseProps = {
-      orderedTimeline: [],
-      turnStreaming: true,
-      turnSources: [],
-      chatProcessMode: "concise",
-      slotRegistry: registry,
-      sharedSlotProps: {},
-      onDisablePlugin: () => {},
-      onOpenFile: () => {},
-      resolveRawFileUrl: (p) => p,
-      onZoomImage: () => {},
-    }
 
-    const hiddenHtml = renderToStaticMarkup(
+    const idleHtml = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
-        <AssistantTimelineBlocks {...baseProps} hideEmptyStreamingIndicator={true} />
+        <AgentLoopFoldBlock steps={[]} running={false} />
       </I18nextProvider>,
     )
-    expect(hiddenHtml).toBe("")
+    expect(idleHtml).toBe("")
 
-    const standaloneHtml = renderToStaticMarkup(
+    const liveHtml = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
-        <AssistantTimelineBlocks {...baseProps} hideEmptyStreamingIndicator={false} />
+        <AgentLoopFoldBlock steps={[]} running={true} />
       </I18nextProvider>,
     )
-    expect(standaloneHtml).toContain("思考与执行中")
+    expect(liveHtml).toContain('data-testid="agent-loop-fold-block"')
+    expect(liveHtml).toContain("思考与执行中")
+    expect(liveHtml).toContain("ai4j-shimmer")
+
+    // ChatMessageStream suppresses duplicate ActiveTurnStatusBar once streaming assistant turn mounts
+    const streamSrc = readFileSync(
+      join(import.meta.dir, "../src/components/workbench/ChatMessageStream.tsx"),
+      "utf8",
+    )
+    expect(streamSrc).toContain("busy && !hasStreamingAssistantTurn && !turnRetry")
   } finally {
     await i18n.changeLanguage(prevLang)
   }

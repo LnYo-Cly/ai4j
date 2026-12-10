@@ -7,12 +7,12 @@ import { I18nextProvider } from "react-i18next"
 import i18n from "../src/i18n"
 import { fetchNetworkProxyStatus, normalizeNetworkProxyConfig } from "../src/api/networkProxyApi"
 import { ToolCallCard } from "../src/components/ai/AgentBlocks"
-import { ThoughtChainGroup } from "../src/components/ai/ThoughtChainGroup"
+import { AgentLoopFoldBlock } from "../src/components/workbench/AgentLoopFoldBlock"
 import { SettingsView } from "../src/components/SettingsView"
 import { formatSystemProxyLabel, NetworkProxySettingsPanel } from "../src/components/settings/NetworkProxySettingsPanel"
 import { computeContextBreakdown, computeLiveModelDurationMs } from "../src/lib/contextBreakdown"
 import { mergeHydratedAndLiveTurns, shouldIgnoreSessionScopedSseEvent } from "../src/lib/sessionEventGuard"
-import { UserTurnRow } from "../src/components/workbench/ChatTurnAuxiliary"
+import { UserTurnRow } from "../src/components/workbench/ChatTurnItem"
 import { viewsKnowledgeEn } from "../src/i18n/locales/viewsKnowledgeEn"
 import { viewsKnowledgeZh } from "../src/i18n/locales/viewsKnowledgeZh"
 import { localizeSettingsOption, localizeSettingsSection } from "../src/i18n/settingsSchema"
@@ -176,7 +176,7 @@ describe("10+1 User Feedback Regressions", () => {
     expect(scrolledUp).toBe("turn-1-u")
   })
 
-  test("#8: failed ToolCallCard stays collapsed by default and finished ThoughtChainGroup collapses despite intermediate tool error", () => {
+  test("#8: failed ToolCallCard stays collapsed by default and finished AgentLoopFoldBlock collapses despite intermediate tool error", () => {
     const failedTool = {
       id: "call-err-1",
       verb: "apply_patch",
@@ -193,15 +193,10 @@ describe("10+1 User Feedback Regressions", () => {
 
     const groupHtml = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
-        <ThoughtChainGroup
-          items={[{ id: "step-1", kind: "tool", tool: failedTool }]}
-          hasThinking={false}
-          searchCount={0}
-          toolCount={1}
+        <AgentLoopFoldBlock
+          steps={[{ id: "step-1", kind: "tool", tool: failedTool }]}
+          running={false}
           totalDurationMs={13}
-          hasError={true}
-          streaming={false}
-          hasFollowingText={true}
           processMode="concise"
         />
       </I18nextProvider>,
@@ -213,21 +208,17 @@ describe("10+1 User Feedback Regressions", () => {
   test("#9: thinking content renders Markdown bold instead of raw **asterisks**", () => {
     const html = renderToStaticMarkup(
       <I18nextProvider i18n={i18n}>
-        <ThoughtChainGroup
-          items={[
+        <AgentLoopFoldBlock
+          steps={[
             {
               id: "think-1",
               kind: "thinking",
               text: "**Checking chained assignment**\n\nInspecting `SCUVGridDataProvider.ts`.",
             },
           ]}
-          hasThinking={true}
-          searchCount={0}
-          toolCount={0}
+          running={true}
+          defaultExpanded={true}
           totalDurationMs={250}
-          hasError={false}
-          streaming={true}
-          hasFollowingText={false}
           processMode="concise"
         />
       </I18nextProvider>,

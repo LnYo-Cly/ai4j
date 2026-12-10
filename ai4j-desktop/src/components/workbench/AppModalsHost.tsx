@@ -1,4 +1,5 @@
-import { lazy, Suspense, type Dispatch, type SetStateAction } from "react"
+import { CheckCircle2, KeyRound, Loader2, Lock } from "lucide-react"
+import { lazy, Suspense, useEffect, useState, type Dispatch, type SetStateAction } from "react"
 import { useTranslation } from "react-i18next"
 import { Toaster } from "sonner"
 import type { DesktopDaemonClient } from "@/api/client"
@@ -7,12 +8,17 @@ import { CommandPaletteModal } from "@/components/CommandPaletteModal"
 import { SessionActionModals } from "@/components/modals/SessionActionModals"
 import { UpdateAvailableModal } from "@/components/modals/UpdateAvailableModal"
 import { ShortcutsModal } from "@/components/ShortcutsModal"
+import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
 import { KnowledgeComposerDropDialog } from "@/components/workbench/KnowledgeComposerDropDialog"
 import type { AppSessionState } from "@/hooks/useAppSessionState"
 import type { useComposerKnowledgeDrop } from "@/hooks/useComposerKnowledgeDrop"
 import type { useKnowledgeState } from "@/hooks/useKnowledgeState"
 import type { useSessionActions } from "@/hooks/useSessionActions"
+import { cn } from "@/lib/utils"
 import type { NavPage, SessionSnapshot, WorkbenchTab } from "@/types"
+import type { IcebergSecretDraft } from "@/types/iceberg"
 
 const CreateWorkspaceModal = lazy(() =>
   import("@/components/CreateWorkspaceModal").then((m) => ({ default: m.CreateWorkspaceModal })),
@@ -57,6 +63,9 @@ export interface AppModalsHostProps {
   setEditingWorkspace: Dispatch<SetStateAction<SessionSnapshot | null>>
   teamDisableConfirmOpen: boolean
   setTeamDisableConfirmOpen: Dispatch<SetStateAction<boolean>>
+  secretVaultOpen?: boolean
+  onCloseSecretVault?: () => void
+  onSaveSecretLocally?: (draft: IcebergSecretDraft) => Promise<void>
   onExportMarkdown: () => void
   onOpenSecretVault: () => void
   onToggleTheme: () => void
@@ -76,11 +85,40 @@ export function AppModalsHost(p: AppModalsHostProps) {
     commandPaletteOpen, setCommandPaletteOpen, shortcutsModalOpen, setShortcutsModalOpen,
     lightboxImage, setLightboxImage, distillModalOpen, setDistillModalOpen,
     createWorkspaceOpen, setCreateWorkspaceOpen, editingWorkspace, setEditingWorkspace,
-    teamDisableConfirmOpen, setTeamDisableConfirmOpen, onExportMarkdown, onOpenSecretVault,
+    teamDisableConfirmOpen, setTeamDisableConfirmOpen, secretVaultOpen = false, onCloseSecretVault, onSaveSecretLocally,
+    onExportMarkdown, onOpenSecretVault,
     onToggleTheme, onToggleSidebar, onToggleRightDock, onOpenPreview, onNavigate,
     onAttachChatOnly, showToast,
   } = p
   const { set, applySnapshot } = session
+  const [secretTarget, setSecretTarget] = useState<"runtime" | "provider">("runtime")
+  const [secretName, setSecretName] = useState("")
+  const [secretBaseUrl, setSecretBaseUrl] = useState("")
+  const [secretModel, setSecretModel] = useState("")
+  const [secretValue, setSecretValue] = useState("")
+  const [secretSaving, setSecretSaving] = useState(false)
+  const [secretSaved, setSecretSaved] = useState(false)
+  const [secretErr, setSecretErr] = useState<string | null>(null)
+
+  useEffect(() => {
+    setSecretName(""); setSecretBaseUrl(""); setSecretModel(""); setSecretValue(""); setSecretSaved(false); setSecretErr(null)
+  }, [session.activeWorkspacePath, secretVaultOpen])
+
+  const handleSaveSecret = async () => {
+    if (!onSaveSecretLocally || !secretName.trim() || !secretValue.trim()) return
+    setSecretSaving(true); setSecretErr(null)
+    try {
+      await onSaveSecretLocally({
+        target: secretTarget, name: secretName.trim(), secret: secretValue.trim(),
+        baseUrl: secretBaseUrl.trim() || undefined, model: secretModel.trim() || undefined,
+      })
+      setSecretValue(""); setSecretName(""); setSecretBaseUrl(""); setSecretModel(""); setSecretSaved(true)
+    } catch (err) {
+      setSecretErr(err instanceof Error ? err.message : String(err))
+    } finally {
+      setSecretSaving(false)
+    }
+  }
 
   return (
     <>
@@ -232,6 +270,40 @@ export function AppModalsHost(p: AppModalsHostProps) {
             }}
           />
         </Suspense>
+      )}
+
+      {secretVaultOpen && onCloseSecretVault && (
+        <Dialog open={secretVaultOpen} onOpenChange={(o) => !o && onCloseSecretVault()}>
+          <DialogContent data-testid="iceberg-secret-entry-card">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-1.5"><KeyRound className="h-4 w-4 text-emerald-600 dark:text-emerald-400" /><span>{t("iceberg.secretCardTitle")}</span></DialogTitle>
+              <DialogDescription>{t("iceberg.secretCardDesc")}</DialogDescription>
+            </DialogHeader>
+            <div className="space-y-2.5 pt-2">
+              {secretErr && <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-2.5 py-1.5 text-[11.5px] text-rose-600 dark:text-rose-300">{secretErr}</div>}
+              <div className="flex items-center gap-1.5">
+                {(["runtime", "provider"] as const).map((tgt) => (
+                  <button key={tgt} type="button" onClick={() => { setSecretTarget(tgt); setSecretSaved(false) }} className={cn("cursor-pointer rounded-md border px-2 py-0.5 text-[11px] font-medium", secretTarget === tgt ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent)]" : "border-[var(--ai4j-border-default)] text-[var(--ai4j-text-muted)]")}>
+                    {tgt === "runtime" ? "Runtime Vault" : "Provider"}
+                  </button>
+                ))}
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <Input data-testid="secret-vault-name" value={secretName} onChange={(e) => { setSecretName(e.target.value); setSecretSaved(false) }} placeholder={t("iceberg.secretNamePlaceholder")} autoComplete="off" className="h-8 text-[12px]" />
+                <Input data-testid="secret-vault-value" type="password" value={secretValue} onChange={(e) => { setSecretValue(e.target.value); setSecretSaved(false) }} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void handleSaveSecret() } }} placeholder={t("iceberg.secretValuePlaceholder")} autoComplete="new-password" className="h-8 text-[12px]" />
+                <Input value={secretBaseUrl} onChange={(e) => setSecretBaseUrl(e.target.value)} placeholder="Base URL (optional)" autoComplete="off" className="h-8 text-[12px]" />
+                <Input value={secretModel} onChange={(e) => setSecretModel(e.target.value)} placeholder="Model (optional)" autoComplete="off" className="h-8 text-[12px]" />
+              </div>
+              {secretSaved && <span data-testid="secret-vault-saved" className="inline-flex items-center gap-1 text-[11.5px] text-emerald-600 dark:text-emerald-400"><CheckCircle2 className="h-3.5 w-3.5" />{t("iceberg.secretSavedNotice")}</span>}
+            </div>
+            <DialogFooter>
+              <Button variant="outline" size="sm" onClick={onCloseSecretVault}>{t("common.close")}</Button>
+              <Button data-testid="secret-vault-save" size="sm" variant="primary" disabled={secretSaving || !secretName.trim() || !secretValue.trim()} onClick={() => void handleSaveSecret()}>
+                {secretSaving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Lock className="h-3.5 w-3.5" />}{t("iceberg.secretSaveLocal")}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
       )}
 
       <Toaster
