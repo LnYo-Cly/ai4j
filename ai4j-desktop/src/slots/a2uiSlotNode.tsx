@@ -8,9 +8,7 @@ export interface A2uiSlotNodeProps {
   onAction?: (name: string, dataModel: Record<string, unknown>, context?: Record<string, unknown>) => void
 }
 
-/**
- * Self-contained A2UI v1.0 declarative plugin slot renderer (`kind: "a2ui"`).
- */
+/** Self-contained A2UI v1.0 declarative plugin slot renderer (`kind: "a2ui"`). */
 export function A2uiSlotNode({ envelope, onAction }: A2uiSlotNodeProps) {
   const [store, setStore] = useState(() => applyA2uiEnvelope(createEmptyA2uiStore(), envelope))
 
@@ -18,8 +16,7 @@ export function A2uiSlotNode({ envelope, onAction }: A2uiSlotNodeProps) {
     setStore(applyA2uiEnvelope(createEmptyA2uiStore(), envelope))
   }, [envelope])
 
-  const surfaceId = store.order[0]
-  const surface = surfaceId ? store.surfaces[surfaceId] : undefined
+  const surface = store.order[0] ? store.surfaces[store.order[0]] : undefined
   if (!surface) return null
 
   return (

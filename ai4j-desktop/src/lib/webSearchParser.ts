@@ -1,4 +1,5 @@
 import type { ChatToolCall } from "@/types"
+import { firstString, isRecord, truncateText, tryParseJson } from "./toolParsers"
 
 export interface WebSearchResultItem {
   title: string
@@ -23,74 +24,39 @@ export interface ParsedWebToolPayload {
   status?: number
 }
 
-const WEB_SEARCH_VERBS = new Set([
-  "websearch",
-  "web_search",
-  "search_web",
-  "internet_search",
-])
+const WEB_SEARCH_VERBS = new Set(["websearch", "web_search", "search_web", "internet_search"])
+const WEB_FETCH_VERBS = new Set(["webfetch", "web_fetch", "fetch_url", "fetch_webpage"])
+const HTTP_URL_RE = /^https?:\/\//i
 
-const WEB_FETCH_VERBS = new Set([
-  "webfetch",
-  "web_fetch",
-  "fetch_url",
-  "fetch_webpage",
-])
+export const isWebSearchVerb = (verb?: string): boolean => WEB_SEARCH_VERBS.has((verb || "").trim().toLowerCase())
+export const isWebFetchVerb = (verb?: string): boolean => WEB_FETCH_VERBS.has((verb || "").trim().toLowerCase())
+export const isWebToolVerb = (verb?: string): boolean => isWebSearchVerb(verb) || isWebFetchVerb(verb)
 
-export function isWebSearchVerb(verb?: string): boolean {
-  const normalized = (verb || "").trim().toLowerCase()
-  return WEB_SEARCH_VERBS.has(normalized)
-}
-
-export function isWebFetchVerb(verb?: string): boolean {
-  const normalized = (verb || "").trim().toLowerCase()
-  return WEB_FETCH_VERBS.has(normalized)
-}
-
-export function isWebToolVerb(verb?: string): boolean {
-  return isWebSearchVerb(verb) || isWebFetchVerb(verb)
-}
-
-function tryParseJsonRecord(raw?: string): Record<string, unknown> | null {
-  if (!raw) return null
-  const trimmed = raw.trim()
-  if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return null
-  try {
-    const parsed: unknown = JSON.parse(trimmed)
-    if (Array.isArray(parsed)) return { results: parsed }
-    if (parsed && typeof parsed === "object") return parsed as Record<string, unknown>
-    return null
-  } catch {
-    return null
-  }
+function tryParseWebRecord(raw?: string): Record<string, unknown> | null {
+  const parsed = tryParseJson(raw)
+  return Array.isArray(parsed) ? { results: parsed } : isRecord(parsed) ? parsed : null
 }
 
 function isPublicWebHostname(hostname: string): boolean {
   const lower = hostname.toLowerCase()
-  if (!lower || lower === "localhost" || lower.endsWith(".local")) return false
-  if (/^\d{1,3}(\.\d{1,3}){3}$/.test(lower) || lower.includes(":")) return false
-  return lower.includes(".")
+  return Boolean(lower && lower !== "localhost" && !lower.endsWith(".local") && !/^\d{1,3}(\.\d{1,3}){3}$/.test(lower) && !lower.includes(":") && lower.includes("."))
 }
 
 export function extractWebDomain(rawUrl?: string): string {
   if (!rawUrl) return "web"
   try {
-    const host = new URL(rawUrl).hostname.replace(/^www\./i, "")
-    return host || "web"
+    return new URL(rawUrl).hostname.replace(/^www\./i, "") || "web"
   } catch {
     return "web"
   }
 }
 
 export function buildFaviconUrl(rawUrl?: string, explicitFavicon?: unknown): string | undefined {
-  if (typeof explicitFavicon === "string" && /^https?:\/\//i.test(explicitFavicon.trim())) {
-    return explicitFavicon.trim()
-  }
-  if (!rawUrl || !/^https?:\/\//i.test(rawUrl)) return undefined
+  if (typeof explicitFavicon === "string" && HTTP_URL_RE.test(explicitFavicon.trim())) return explicitFavicon.trim()
+  if (!rawUrl || !HTTP_URL_RE.test(rawUrl)) return undefined
   try {
     const parsed = new URL(rawUrl)
-    if (!isPublicWebHostname(parsed.hostname)) return undefined
-    return `${parsed.protocol}//${parsed.hostname}/favicon.ico`
+    return isPublicWebHostname(parsed.hostname) ? `${parsed.protocol}//${parsed.hostname}/favicon.ico` : undefined
   } catch {
     return undefined
   }
@@ -99,119 +65,56 @@ export function buildFaviconUrl(rawUrl?: string, explicitFavicon?: unknown): str
 function cleanText(raw: unknown, maxLen = 220): string | undefined {
   if (typeof raw !== "string") return undefined
   const flat = raw.replace(/\s+/g, " ").trim()
-  if (!flat) return undefined
-  return flat.length <= maxLen ? flat : `${flat.slice(0, maxLen - 1)}…`
+  return flat ? truncateText(flat, maxLen) : undefined
 }
 
 export function parseWebToolPayload(tool: ChatToolCall): ParsedWebToolPayload {
   const isFetch = isWebFetchVerb(tool.verb)
-  const parsedArgs = tryParseJsonRecord(tool.arguments)
-  const parsedOut = tryParseJsonRecord(tool.rawOutput)
-
-  const query =
-    (typeof parsedOut?.query === "string" && parsedOut.query.trim()) ||
-    (typeof parsedArgs?.query === "string" && parsedArgs.query.trim()) ||
-    (typeof parsedArgs?.q === "string" && parsedArgs.q.trim()) ||
-    (!isFetch && tool.target && !/^https?:\/\//i.test(tool.target) ? tool.target.trim() : undefined)
-
-  const engine =
-    (typeof parsedOut?.engine === "string" && parsedOut.engine.trim()) ||
-    (typeof parsedOut?.provider === "string" && parsedOut.provider.trim()) ||
-    undefined
-
+  const parsedArgs = tryParseWebRecord(tool.arguments)
+  const parsedOut = tryParseWebRecord(tool.rawOutput)
+  const target = (tool.target || "").trim()
+  const engine = firstString(parsedOut?.engine, parsedOut?.provider) || undefined
   const status = typeof parsedOut?.status === "number" ? parsedOut.status : undefined
-  const answer = cleanText(parsedOut?.answer, 320)
 
   if (isFetch) {
-    const rawUrl =
-      (typeof parsedOut?.url === "string" && parsedOut.url.trim()) ||
-      (typeof parsedArgs?.url === "string" && parsedArgs.url.trim()) ||
-      (tool.target && /^https?:\/\//i.test(tool.target.trim()) ? tool.target.trim() : undefined)
-    const domain = extractWebDomain(rawUrl)
-    const title =
-      (typeof parsedOut?.title === "string" && parsedOut.title.trim()) ||
-      domain
-    const excerpt = cleanText(
-      parsedOut?.excerpt ?? parsedOut?.content ?? parsedOut?.text ?? parsedOut?.summary ?? tool.summary,
-      360,
-    )
-    const results: WebSearchResultItem[] = rawUrl
-      ? [
-          {
-            title,
-            url: rawUrl,
-            domain,
-            snippet: excerpt,
-            faviconUrl: buildFaviconUrl(rawUrl, parsedOut?.favicon ?? parsedOut?.icon),
-          },
-        ]
+    const fetchUrl = firstString(parsedOut?.url, parsedArgs?.url) || (target && HTTP_URL_RE.test(target) ? target : undefined)
+    const fetchDomain = extractWebDomain(fetchUrl)
+    const fetchTitle = firstString(parsedOut?.title) || fetchDomain
+    const fetchExcerpt = cleanText(parsedOut?.excerpt ?? parsedOut?.content ?? parsedOut?.text ?? parsedOut?.summary ?? tool.summary, 360)
+    const fetchFaviconUrl = buildFaviconUrl(fetchUrl, parsedOut?.favicon ?? parsedOut?.icon)
+    const results: WebSearchResultItem[] = fetchUrl
+      ? [{ title: fetchTitle, url: fetchUrl, domain: fetchDomain, snippet: fetchExcerpt, faviconUrl: fetchFaviconUrl }]
       : []
-    return {
-      kind: "fetch",
-      engine,
-      status,
-      count: results.length,
-      results,
-      fetchUrl: rawUrl,
-      fetchTitle: title,
-      fetchDomain: domain,
-      fetchFaviconUrl: buildFaviconUrl(rawUrl, parsedOut?.favicon ?? parsedOut?.icon),
-      fetchExcerpt: excerpt,
-    }
+    return { kind: "fetch", engine, status, count: results.length, results, fetchUrl, fetchTitle, fetchDomain, fetchFaviconUrl, fetchExcerpt }
   }
 
+  const query =
+    firstString(parsedOut?.query, parsedArgs?.query, parsedArgs?.q) ||
+    (target && !HTTP_URL_RE.test(target) ? target : undefined)
   const results: WebSearchResultItem[] = []
   const seen = new Set<string>()
   if (parsedOut) {
-    const candidates = [
-      parsedOut.results,
-      parsedOut.items,
-      parsedOut.citations,
-      parsedOut.sources,
-      parsedOut.matches,
-    ]
-    for (const candidate of candidates) {
+    for (const candidate of [parsedOut.results, parsedOut.items, parsedOut.citations, parsedOut.sources, parsedOut.matches]) {
       if (!Array.isArray(candidate)) continue
       for (const entry of candidate) {
-        if (!entry || typeof entry !== "object") continue
-        const rec = entry as Record<string, unknown>
-        const url =
-          (typeof rec.url === "string" && rec.url.trim()) ||
-          (typeof rec.link === "string" && rec.link.trim()) ||
-          (typeof rec.href === "string" && rec.href.trim()) ||
-          ""
-        if (!url || !/^https?:\/\//i.test(url)) continue
+        if (!isRecord(entry)) continue
+        const url = firstString(entry.url, entry.link, entry.href)
+        if (!url || !HTTP_URL_RE.test(url)) continue
         const key = url.toLowerCase().replace(/\/+$/, "")
         if (seen.has(key)) continue
         seen.add(key)
         const domain = extractWebDomain(url)
-        const title =
-          (typeof rec.title === "string" && rec.title.trim()) ||
-          (typeof rec.name === "string" && rec.name.trim()) ||
-          domain
         results.push({
-          title,
+          title: firstString(entry.title, entry.name) || domain,
           url,
           domain,
-          snippet: cleanText(rec.snippet ?? rec.content ?? rec.description ?? rec.excerpt ?? rec.summary),
-          faviconUrl: buildFaviconUrl(url, rec.favicon ?? rec.icon),
+          snippet: cleanText(entry.snippet ?? entry.content ?? entry.description ?? entry.excerpt ?? entry.summary),
+          faviconUrl: buildFaviconUrl(url, entry.favicon ?? entry.icon),
         })
       }
     }
   }
 
-  const declaredCount =
-    typeof parsedOut?.count === "number" && parsedOut.count >= results.length
-      ? parsedOut.count
-      : results.length
-
-  return {
-    kind: "search",
-    query,
-    engine,
-    answer,
-    status,
-    count: declaredCount,
-    results,
-  }
+  const count = typeof parsedOut?.count === "number" && parsedOut.count >= results.length ? parsedOut.count : results.length
+  return { kind: "search", query, engine, answer: cleanText(parsedOut?.answer, 320), status, count, results }
 }

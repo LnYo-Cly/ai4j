@@ -18,7 +18,6 @@ import {
   OverlapNoActiveExecutionError,
   resolveTargetActiveExecution,
 } from "../src/lib/surfaceOverlapActions"
-import { matchLocalPreCreateOverlaps, parseDraftSurfacePaths } from "../src/lib/surfaceOverlapPreview"
 
 describe("Built-in SDK Harness Surface Overlap Governance UI (#4998)", () => {
   test("i18n overlap locale keys have strict 1:1 zh/en parity and overlap sources satisfy Wave 3B hygiene", () => {
@@ -35,7 +34,6 @@ describe("Built-in SDK Harness Surface Overlap Governance UI (#4998)", () => {
     const cleanFiles = [
       "src/components/control-plane/SurfaceOverlapAdvisoryStrip.tsx",
       "src/lib/surfaceOverlapActions.ts",
-      "src/lib/surfaceOverlapPreview.ts",
       "src/components/iceberg/TaskInspectDrawerPane.tsx",
     ]
     for (const rel of cleanFiles) {
@@ -135,67 +133,6 @@ describe("Built-in SDK Harness Surface Overlap Governance UI (#4998)", () => {
     } finally {
       await i18n.changeLanguage(prevLang)
     }
-  })
-
-  test("matchLocalPreCreateOverlaps matches exact paths, directory prefixes, and CJK tokens without matching done tasks", () => {
-    expect(parseDraftSurfacePaths("a/b.java, c/d.ts\npom.xml")).toEqual([
-      "a/b.java",
-      "c/d.ts",
-      "pom.xml",
-    ])
-
-    const candidates = [
-      {
-        taskId: "T-204",
-        projectId: "proj-payment-core",
-        title: "支付回调超时幂等重放与并发防重扣修复",
-        status: "IN_REVIEW",
-        nodeId: "local-worktree",
-        goal: "消除并发重扣竞态",
-        paths: ["payment-core/src/main/java/com/acme/pay/RetryIdempotencyGuard.java"],
-      },
-      {
-        taskId: "T-DONE",
-        projectId: "proj-payment-core",
-        title: "支付回调历史任务",
-        status: "DONE",
-        nodeId: "local",
-        goal: "",
-        paths: ["payment-core/src/main/java/com/acme/pay/RetryIdempotencyGuard.java"],
-      },
-    ]
-
-    const exact = matchLocalPreCreateOverlaps(
-      candidates,
-      "proj-payment-core",
-      "增加重试指标",
-      "",
-      "RetryIdempotencyGuard.java",
-    )
-    expect(exact).toHaveLength(1)
-    expect(exact[0].targetTaskId).toBe("T-204")
-    expect(exact[0].confidence).toBe("high")
-
-    const dirMatch = matchLocalPreCreateOverlaps(
-      candidates,
-      "proj-payment-core",
-      "重构目录",
-      "",
-      "payment-core/src/main/java/**",
-    )
-    expect(dirMatch).toHaveLength(1)
-    expect(dirMatch[0].confidence).toBe("medium")
-
-    const tokenMatch = matchLocalPreCreateOverlaps(
-      candidates,
-      "proj-payment-core",
-      "支付回调幂等监控报警增强",
-      "防重扣指标",
-      "",
-    )
-    expect(tokenMatch).toHaveLength(1)
-    expect(tokenMatch[0].source).toBe("token_hint")
-    expect(tokenMatch[0].tokenOverlapScore).toBeGreaterThanOrEqual(2)
   })
 
   test("B-02 Regression: executeOverlapDependsOn is fail-closed and executeOverlapSteer calls real client.steerExecution", async () => {

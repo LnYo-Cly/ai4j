@@ -50,7 +50,6 @@
     "ai4j-desktop/src/components/control-plane/HarnessWorkBoardTab.tsx": 1470,
     "ai4j-desktop/src/i18n/locales/en.ts": 846,
     "ai4j-desktop/src/i18n/locales/zh-CN.ts": 848,
-    "ai4j-desktop/src/slots/UiSlotRegistry.tsx": 771,
     "ai4j-desktop/src/types.ts": 1591,
     "ai4j-mcp/src/main/java/io/github/lnyocly/ai4j/mcp/rag/RagMcpServerAdapter.java": 1091,
     "ai4j-mcp/src/main/java/io/github/lnyocly/ai4j/mcp/server/StreamableHttpMcpServer.java": 909,
