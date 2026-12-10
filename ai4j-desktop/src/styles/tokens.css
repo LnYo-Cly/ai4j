@@ -1,43 +1,18 @@
-/* ============================================================================
- * AI4J Studio Six-Layer Semantic Token Foundation (CDS 3.0 + Codex Parametric)
- * Layers:
- *   1. Base primitives (typography, radii, base hues)
- *   2. Auto-inverting Neutral / Alpha ramp (light <-> dark)
- *   3. Four-level monotonic Elevation surfaces (surface-0 .. surface-3)
- *   4. Purpose semantics (text, accent, rose danger, diff, independent skill)
- *   5. Dual Density (compact default vs comfortable)
- *   6. Pure CSS Compositor Motion + Dual-Track Reduce Motion + Window Desaturation
- * ============================================================================ */
+/* AI4J Studio Six-Layer Semantic Token Foundation (Light/Dark + Dual Density + Motion) */
 
 :root,
 :root[data-mode="light"] {
   color-scheme: light;
 
   /* Layer 1: Base primitives */
-  --ai4j-font-sans:
-    var(--ai4j-font-sans-override, "Inter"),
-    -apple-system,
-    BlinkMacSystemFont,
-    "PingFang SC",
-    "Hiragino Sans GB",
-    "Microsoft YaHei UI",
-    "Segoe UI",
-    sans-serif;
-  --ai4j-font-mono:
-    var(--ai4j-font-mono-override, "JetBrains Mono"),
-    "Cascadia Code",
-    "Fira Code",
-    ui-monospace,
-    SFMono-Regular,
-    Menlo,
-    Consolas,
-    monospace;
+  --ai4j-font-sans: var(--ai4j-font-sans-override, "Inter"), -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Segoe UI", sans-serif;
+  --ai4j-font-mono: var(--ai4j-font-mono-override, "JetBrains Mono"), "Cascadia Code", "Fira Code", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --ai4j-radius-sm: 6px;
   --ai4j-radius-md: 8px;
   --ai4j-radius-lg: 12px;
   --ai4j-radius-xl: 16px;
 
-  /* Layer 2: Auto-inverting Neutral / Alpha (Light: dark ink alpha) */
+  /* Layer 2: Auto-inverting Neutral / Alpha */
   --ai4j-alpha-subtle: rgba(17, 17, 19, 0.035);
   --ai4j-alpha-soft: rgba(17, 17, 19, 0.065);
   --ai4j-alpha-medium: rgba(17, 17, 19, 0.11);
@@ -46,7 +21,7 @@
   --ai4j-border-default: rgba(17, 17, 19, 0.125);
   --ai4j-border-strong: rgba(17, 17, 19, 0.22);
 
-  /* Layer 3: Four-level monotonic Elevation (Light: surface-0 brightest -> surface-3 recessed) */
+  /* Layer 3: Four-level monotonic Elevation */
   --ai4j-surface-0: #ffffff;
   --ai4j-page-bg: var(--ai4j-surface-0);
   --ai4j-surface-1: #f7f8fa;
@@ -58,7 +33,7 @@
   --ai4j-shadow-md: 0 12px 36px rgba(15, 23, 42, 0.12);
   --ai4j-shadow-lg: 0 24px 64px rgba(15, 23, 42, 0.22);
 
-  /* Layer 4: Purpose semantics (Codex-like neutral + restrained blue + independent purple skill) */
+  /* Layer 4: Purpose semantics */
   --ai4j-text-primary: #111113;
   --ai4j-text-secondary: #3f3f46;
   --ai4j-text-muted: #71717a;
@@ -90,15 +65,13 @@
   --ai4j-font-size-body: 13.5px;
   --ai4j-font-size-meta: 11.5px;
 
-  /* Layer 6: Pure CSS Compositor Motion & Window Focus State */
+  /* Layer 6: Motion, Window Focus & Z-Index Scale */
   --ai4j-dur-fast: 110ms;
   --ai4j-dur-base: 160ms;
   --ai4j-dur-slow: 220ms;
   --ai4j-ease-standard: cubic-bezier(0.16, 1, 0.3, 1);
   --ai4j-chrome-saturation: 1;
   --ai4j-chrome-opacity: 1;
-
-  /* Unified Z-Index Layer Scale (lightbox > tooltip > popover > dialog > splash > floating-toolbar > drawer) */
   --ai4j-z-drawer-backdrop: 40;
   --ai4j-z-drawer: 45;
   --ai4j-z-floating-toolbar: 95;
@@ -115,8 +88,6 @@
 .dark,
 :root[data-mode="dark"] {
   color-scheme: dark;
-
-  /* Layer 2: Auto-inverting Neutral / Alpha (Dark: crisp white alpha) */
   --ai4j-alpha-subtle: rgba(255, 255, 255, 0.04);
   --ai4j-alpha-soft: rgba(255, 255, 255, 0.075);
   --ai4j-alpha-medium: rgba(255, 255, 255, 0.12);
@@ -124,8 +95,6 @@
   --ai4j-border-subtle: rgba(255, 255, 255, 0.065);
   --ai4j-border-default: rgba(255, 255, 255, 0.1);
   --ai4j-border-strong: rgba(255, 255, 255, 0.18);
-
-  /* Layer 3: Four-level monotonic Elevation (Dark: surface-0 deepest -> surface-3 highest) */
   --ai4j-surface-0: #0c0c0e;
   --ai4j-surface-1: #121216;
   --ai4j-surface-2: #18181d;
@@ -135,8 +104,6 @@
   --ai4j-shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
   --ai4j-shadow-md: 0 16px 40px rgba(0, 0, 0, 0.58);
   --ai4j-shadow-lg: 0 24px 64px rgba(0, 0, 0, 0.65);
-
-  /* Layer 4: Purpose semantics (Dark) */
   --ai4j-text-primary: #f4f4f5;
   --ai4j-text-secondary: #d4d4d8;
   --ai4j-text-muted: #a1a1aa;
@@ -157,7 +124,6 @@
   --ai4j-skill-soft: rgba(167, 139, 250, 0.16);
 }
 
-/* Layer 5: Comfortable density overrides */
 :root[data-density="comfortable"] {
   --ai4j-space-xs: 6px;
   --ai4j-space-sm: 10px;
@@ -171,26 +137,21 @@
   --ai4j-font-size-meta: 12px;
 }
 
-/* Layer 6: Window inactive desaturation (native desktop focus cue) */
 :root[data-window-active="false"] {
   --ai4j-chrome-saturation: 0.45;
   --ai4j-chrome-opacity: 0.88;
 }
-
 :root[data-window-active="false"] [data-window-chrome="true"] {
   filter: saturate(var(--ai4j-chrome-saturation));
   opacity: var(--ai4j-chrome-opacity);
-  transition: filter var(--ai4j-dur-base) var(--ai4j-ease-standard),
-    opacity var(--ai4j-dur-base) var(--ai4j-ease-standard);
+  transition: filter var(--ai4j-dur-base) var(--ai4j-ease-standard), opacity var(--ai4j-dur-base) var(--ai4j-ease-standard);
 }
 
-/* Layer 6: Dual-track reduced motion (OS media query + explicit user preference) */
 :root[data-reduce-motion="true"] {
   --ai4j-dur-fast: 0ms;
   --ai4j-dur-base: 0ms;
   --ai4j-dur-slow: 0ms;
 }
-
 :root[data-reduce-motion="true"] *,
 :root[data-reduce-motion="true"] *::before,
 :root[data-reduce-motion="true"] *::after {

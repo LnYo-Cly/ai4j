@@ -6,14 +6,19 @@ import { RagModelsSection } from "@/components/settings/RagModelsSection"
 import { SETTINGS_MODELS_ID, SETTINGS_USAGE_ID } from "@/components/settings/SettingsSidebar"
 import { AsyncDecisionList } from "@/components/workbench/AsyncDecisionList"
 import type { AppSessionState } from "@/hooks/useAppSessionState"
+import type { useComposerController } from "@/hooks/useComposerController"
+import type { useConversationUtils } from "@/hooks/useConversationUtils"
+import type { useDaemonConnection } from "@/hooks/useDaemonConnection"
 import type { useIcebergWorkbench } from "@/hooks/useIcebergWorkbench"
 import type { useKnowledgeState } from "@/hooks/useKnowledgeState"
-import type { OpenWorkspaceFileOptions } from "@/hooks/useWorkspaceFileTabs"
+import type { useSessionActions } from "@/hooks/useSessionActions"
+import type { useShellChrome } from "@/hooks/useShellChrome"
+import type { useWorkspaceFileTabs } from "@/hooks/useWorkspaceFileTabs"
 import { extractRagModelsSettings } from "@/lib/knowledgeUtils"
 import { findModelDescriptor } from "@/lib/trajectoryHydrator"
 import { mergeInboxItems, type AsyncSyncConflictItem, type SyncConflictResolution } from "@/lib/workbenchOverview"
 import { SlotKeyedView, type UiSlotRegistry } from "@/slots/UiSlotRegistry"
-import type { AgentMode, NavPage, RemoteNodeConnection, WorkbenchTab } from "@/types"
+import type { NavPage, WorkbenchTab } from "@/types"
 import type { KnowledgeFocusTarget } from "@/types/knowledge"
 
 const HarnessView = lazy(() => import("@/components/HarnessView").then((m) => ({ default: m.HarnessView })))
@@ -26,94 +31,79 @@ const StatsView = lazy(() => import("@/components/StatsView").then((m) => ({ def
 const TrajectoryView = lazy(() => import("@/components/TrajectoryView").then((m) => ({ default: m.TrajectoryView })))
 
 export interface AppSecondaryViewsProps {
-  client: DesktopDaemonClient
-  connected: boolean
-  session: AppSessionState
-  knowledge: ReturnType<typeof useKnowledgeState>
-  iceberg: ReturnType<typeof useIcebergWorkbench>
-  navPage: NavPage
-  workbenchTab: WorkbenchTab
-  workspaceName: string
-  theme: "light" | "dark"
-  isMac: boolean
-  effectiveContextLimit: number
-  poolAlertCount: number
-  settingsInitialSection: string | null
-  updateCheckToken: number
-  desktopNotificationsEnabled: boolean
-  knowledgeFocus: KnowledgeFocusTarget | null
-  slotRegistry: UiSlotRegistry
-  sharedSlotProps: Record<string, unknown>
-  setNavPage: Dispatch<SetStateAction<NavPage>>
-  setWorkbenchTab: Dispatch<SetStateAction<WorkbenchTab>>
-  onConsumeUpdateCheckToken: () => void
-  onClearKnowledgeFocus: () => void
-  onToggleTheme: () => void
-  onToggleDesktopNotifications: (next: boolean) => void
-  onToggleTeamCollaboration: (next: boolean) => void
-  onUpdateSettingsSection: (namespace: string, patch: Record<string, unknown>) => Promise<void>
-  onRefreshSettings: () => Promise<void>
-  onRefreshHarnessOverview: () => Promise<void>
-  onSwitchWorkspace: (workspacePath: string) => Promise<void>
-  onSwitchNode: (node: RemoteNodeConnection) => Promise<void>
-  onCompact: (focus?: string) => Promise<void>
-  onResumeSession: (sessionId: string) => Promise<void>
-  onJumpToSession?: (sessionId: string, workspacePath?: string | null) => Promise<void> | void
-  onRefreshModelMeta: () => Promise<void>
-  onModeChange: (mode: AgentMode) => Promise<void>
-  onSetComposerText: (nextText: string, caretPos?: "start" | "end") => void
-  onOpenWorkspaceFile: (filePath: string, opts?: OpenWorkspaceFileOptions) => void
-  onOpenCommandPalette: () => void
-  onDisablePlugin: (pluginId: string) => void
-  onZoomImage: (img: { src: string; name: string; path?: string; downloadUrl?: string } | null) => void
+  client: DesktopDaemonClient; daemon: ReturnType<typeof useDaemonConnection>; session: AppSessionState
+  actions: ReturnType<typeof useSessionActions>; chrome: ReturnType<typeof useShellChrome>; conv: ReturnType<typeof useConversationUtils>
+  composer: ReturnType<typeof useComposerController>; fileTabs: ReturnType<typeof useWorkspaceFileTabs>; knowledge: ReturnType<typeof useKnowledgeState>
+  iceberg: ReturnType<typeof useIcebergWorkbench>; navPage: NavPage; workbenchTab: WorkbenchTab; workspaceName: string; isMac: boolean
+  effectiveContextLimit: number; poolAlertCount: number; settingsInitialSection: string | null; updateCheckToken: number
+  knowledgeFocus: KnowledgeFocusTarget | null; slotRegistry: UiSlotRegistry; sharedSlotProps: Record<string, unknown>
+  setNavPage: Dispatch<SetStateAction<NavPage>>; setWorkbenchTab: Dispatch<SetStateAction<WorkbenchTab>>
+  onConsumeUpdateCheckToken: () => void; onClearKnowledgeFocus: () => void; onRefreshSettings: () => Promise<void>
+  onOpenCommandPalette: () => void; onZoomImage: (img: { src: string; name: string; path?: string; downloadUrl?: string } | null) => void
   onResolveConflict?: (conflict: AsyncSyncConflictItem, resolution: SyncConflictResolution) => Promise<void>
-  showToast: (msg: string) => void
-  children: React.ReactNode
+  showToast: (msg: string) => void; children: React.ReactNode
 }
 
 export function AppSecondaryViews(p: AppSecondaryViewsProps) {
   const { t } = useTranslation()
-  const {
-    client, connected, session, knowledge, iceberg, navPage, workbenchTab, workspaceName,
-    theme, isMac, effectiveContextLimit, poolAlertCount, settingsInitialSection, updateCheckToken,
-    desktopNotificationsEnabled, knowledgeFocus, slotRegistry, sharedSlotProps,
-    setNavPage, setWorkbenchTab, onConsumeUpdateCheckToken, onClearKnowledgeFocus,
-    onToggleTheme, onToggleDesktopNotifications, onToggleTeamCollaboration,
-    onUpdateSettingsSection, onRefreshSettings, onRefreshHarnessOverview,
-    onSwitchWorkspace, onSwitchNode, onCompact, onResumeSession, onJumpToSession, onRefreshModelMeta,
-    onModeChange, onSetComposerText, onOpenWorkspaceFile, onOpenCommandPalette,
-    onDisablePlugin, onZoomImage, onResolveConflict, showToast, children,
-  } = p
+  const { client, daemon, session, actions, chrome, conv, composer, fileTabs, knowledge, iceberg, navPage, workbenchTab, workspaceName, knowledgeFocus, slotRegistry, sharedSlotProps, setNavPage, setWorkbenchTab, onClearKnowledgeFocus, onRefreshSettings, onResolveConflict, showToast } = p
   const { set, applyPlugins, applySnapshot } = session
-
   const ragModelsSettings = useMemo(() => extractRagModelsSettings(session.settings?.values), [session.settings?.values])
-  const openControlPlane = () => { setNavPage("harness"); void onRefreshHarnessOverview() }
-  const openChatWithPrompt = (prompt?: string) => { setNavPage("workbench"); setWorkbenchTab("chat"); if (prompt) onSetComposerText(prompt, "end") }
+
+  const openControlPlane = () => {
+    setNavPage("harness")
+    void daemon.refreshHarnessOverview()
+  }
+  const goWorkbench = (tab: WorkbenchTab, after?: () => void) => {
+    setNavPage("workbench")
+    setWorkbenchTab(tab)
+    after?.()
+  }
+  const syncReg = (res: { sources: typeof session.registrySources; catalog: typeof session.registryCatalog } | null) => {
+    if (!res) return
+    set.setRegistrySources(res.sources)
+    set.setRegistryCatalog(res.catalog)
+  }
+  const runReg = async (payload: Parameters<DesktopDaemonClient["mutatePluginRegistries"]>[0], msg: string) => {
+    syncReg(await client.mutatePluginRegistries(payload))
+    showToast(msg)
+  }
+  const runPlug = async (fn: () => Promise<Awaited<ReturnType<DesktopDaemonClient["reloadPlugins"]>>>, msg: string, refreshReg = false) => {
+    applyPlugins(await fn())
+    if (refreshReg) syncReg(await client.listPluginRegistries().catch(() => null))
+    showToast(msg)
+  }
+  const runMcp = async (fn: () => Promise<typeof session.mcpGateway>, msg: string) => {
+    set.setMcpGateway(await fn())
+    showToast(msg)
+  }
+  const refreshMcp = async () => {
+    const snap = await client.getMcpGateway().catch(() => null)
+    if (snap) set.setMcpGateway(snap)
+  }
+  const openWorkspaceFromInbox = async (wsPath: string) => {
+    await actions.handleSwitchWorkspace(wsPath)
+    goWorkbench("chat")
+  }
+  const dispatchPrompt = (prompt?: string) => goWorkbench("chat", prompt ? () => composer.setComposerText(prompt, "end") : undefined)
 
   const renderContent = () => {
     if (navPage.startsWith("plugin:") && slotRegistry.getKeyed("main.panel", navPage.slice(7))) {
-      return (
-        <div className="min-h-0 flex-1 overflow-y-auto p-6">
-          <SlotKeyedView entry={slotRegistry.getKeyed("main.panel", navPage.slice(7))} slotId="main.panel" props={sharedSlotProps} onDisablePlugin={onDisablePlugin} />
-        </div>
-      )
+      return <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6"><SlotKeyedView entry={slotRegistry.getKeyed("main.panel", navPage.slice(7))} slotId="main.panel" props={sharedSlotProps} onDisablePlugin={daemon.handleDisablePlugin} /></div>
     }
-
     if (navPage === "settings" || navPage === "models") {
       return (
         <SettingsView
-          client={client} connected={connected} settings={session.settings} webConfig={session.webConfig}
-          workspaceName={workspaceName} activeSessionId={session.activeSessionId}
-          desktopNotificationsEnabled={desktopNotificationsEnabled} onToggleDesktopNotifications={onToggleDesktopNotifications}
-          teamCollaborationEnabled={session.teamCollaborationEnabled} onToggleTeamCollaboration={onToggleTeamCollaboration}
-          onUpdateSection={onUpdateSettingsSection} onOpenControlPlane={openControlPlane}
-          poolAlertCount={poolAlertCount}
-          initialSection={settingsInitialSection ?? (navPage === "models" ? SETTINGS_MODELS_ID : workbenchTab === "stats" ? SETTINGS_USAGE_ID : null)}
-          modelsPanel={
+          client={client} connected={daemon.connected} settings={session.settings} webConfig={session.webConfig} workspaceName={workspaceName}
+          activeSessionId={session.activeSessionId} desktopNotificationsEnabled={conv.desktopNotificationsEnabled} onToggleDesktopNotifications={conv.handleToggleDesktopNotifications}
+          teamCollaborationEnabled={session.teamCollaborationEnabled} onToggleTeamCollaboration={(next) => void actions.handleToggleTeamCollaboration(next)}
+          onUpdateSection={chrome.handleUpdateSettingsSection} onOpenControlPlane={openControlPlane} poolAlertCount={p.poolAlertCount} onToast={showToast}
+          autoCheckUpdateToken={p.updateCheckToken} onConsumeUpdateCheckToken={p.onConsumeUpdateCheckToken}
+          initialSection={p.settingsInitialSection ?? (navPage === "models" ? SETTINGS_MODELS_ID : workbenchTab === "stats" ? SETTINGS_USAGE_ID : null)}
+          modelsPanel={(
             <ModelsAndRuntimesPanel
-              client={client} connected={connected} config={session.config} activeModel={session.model}
-              activeProtocol={session.protocol} activeEffort={session.reasoningEffort}
-              onPoolChanged={() => void onRefreshHarnessOverview()} onToast={showToast}
+              client={client} connected={daemon.connected} config={session.config} activeModel={session.model} activeProtocol={session.protocol}
+              activeEffort={session.reasoningEffort} onPoolChanged={() => void daemon.refreshHarnessOverview()} onToast={showToast}
               onFetchModels={async (inp) => {
                 const res = await client.fetchModels(inp)
                 if (Array.isArray(res.items) && res.items.length > 0) set.setModelCatalog(res.items)
@@ -127,13 +117,12 @@ export function AppSecondaryViews(p: AppSecondaryViewsProps) {
                 if (matched) set.setActiveModelMeta(matched)
                 showToast(t("appWave3.modelSwitched", { model: inp.model }))
               }}
-              ragModelsSection={
+              ragModelsSection={(
                 <RagModelsSection
-                  value={ragModelsSettings} kbV3Client={knowledge.kbV3Client} onRefreshDatasets={knowledge.refreshDatasets}
-                  onRefreshSettings={onRefreshSettings} onToast={showToast}
+                  value={ragModelsSettings} kbV3Client={knowledge.kbV3Client} onRefreshDatasets={knowledge.refreshDatasets} onRefreshSettings={onRefreshSettings} onToast={showToast}
                   onSave={async (next) => {
                     try {
-                      await onUpdateSettingsSection("ragModels", next as unknown as Record<string, unknown>)
+                      await chrome.handleUpdateSettingsSection("ragModels", next as unknown as Record<string, unknown>)
                       await knowledge.refreshDatasets()
                       showToast(t("ragModels.savedToast"))
                     } catch (err) {
@@ -142,155 +131,81 @@ export function AppSecondaryViews(p: AppSecondaryViewsProps) {
                     }
                   }}
                 />
-              }
+              )}
             />
-          }
-          usagePanel={
-            <StatsView
-              stats={session.stats} model={session.model} sessions={session.sessions} activeSessionId={session.activeSessionId}
-              workspaceName={workspaceName} contextLimit={effectiveContextLimit} compacting={session.compacting}
-              fetchHeatmap={(days) => client.getStatsHeatmap(days)} onCompact={() => void onCompact()}
-              onOpenTrajectory={() => { setNavPage("workbench"); setWorkbenchTab("trajectory") }}
-              onResumeSession={(sid) => void onResumeSession(sid)} onRefreshModelMeta={() => void onRefreshModelMeta()}
-            />
-          }
-          onToast={showToast} autoCheckUpdateToken={updateCheckToken} onConsumeUpdateCheckToken={onConsumeUpdateCheckToken}
+          )}
+          usagePanel={<StatsView stats={session.stats} model={session.model} sessions={session.sessions} activeSessionId={session.activeSessionId} workspaceName={workspaceName} contextLimit={p.effectiveContextLimit} compacting={session.compacting} fetchHeatmap={(days) => client.getStatsHeatmap(days)} onCompact={() => void actions.handleCompact()} onOpenTrajectory={() => goWorkbench("trajectory")} onResumeSession={(sid) => void actions.handleResumeSession(sid)} onRefreshModelMeta={() => void actions.handleRefreshModelMeta()} />}
         />
       )
     }
-
-    if (navPage === "memory") {
-      return <MemoryView client={client} connected={connected} workspaceName={workspaceName} activeSessionId={session.activeSessionId} onToast={showToast} />
-    }
-
+    if (navPage === "memory") return <MemoryView client={client} connected={daemon.connected} workspaceName={workspaceName} activeSessionId={session.activeSessionId} onToast={showToast} />
     if (navPage === "knowledge") {
       return (
         <KnowledgeView
-          kbClient={knowledge.kbClient} kbV2Client={knowledge.kbV2Client} kbV3Client={knowledge.kbV3Client}
-          activeSessionId={session.activeSessionId} datasets={knowledge.datasets}
-          mountedDatasetIds={knowledge.sessionMount.mountedDatasetIds} isLocalTarget={client.getTarget().isLocal}
-          initialDatasetId={knowledgeFocus?.datasetId} initialDocumentId={knowledgeFocus?.documentId}
-          initialChunkId={knowledgeFocus?.chunkId}
-          initialRange={
-            typeof knowledgeFocus?.startOffset === "number" && typeof knowledgeFocus?.endOffset === "number" && knowledgeFocus.endOffset > knowledgeFocus.startOffset
-              ? { start: knowledgeFocus.startOffset, end: knowledgeFocus.endOffset }
-              : null
-          }
-          onConsumeInitialFocus={onClearKnowledgeFocus} onRefreshDatasets={knowledge.refreshDatasets}
-          onRefreshSettings={onRefreshSettings} onToggleMountDataset={knowledge.toggleDatasetMount}
-          onOpenRagModelsSettings={() => { void onRefreshSettings(); setNavPage("models") }}
-          onAskInChat={(dsId, question) => { if (dsId) void knowledge.ensureDatasetMounted(dsId); openChatWithPrompt(question) }}
-          isMac={isMac} onToast={showToast} onZoomImage={onZoomImage}
+          kbClient={knowledge.kbClient} kbV2Client={knowledge.kbV2Client} kbV3Client={knowledge.kbV3Client} activeSessionId={session.activeSessionId}
+          datasets={knowledge.datasets} mountedDatasetIds={knowledge.sessionMount.mountedDatasetIds} isLocalTarget={client.getTarget().isLocal}
+          initialDatasetId={knowledgeFocus?.datasetId} initialDocumentId={knowledgeFocus?.documentId} initialChunkId={knowledgeFocus?.chunkId}
+          initialRange={typeof knowledgeFocus?.startOffset === "number" && typeof knowledgeFocus?.endOffset === "number" && knowledgeFocus.endOffset > knowledgeFocus.startOffset ? { start: knowledgeFocus.startOffset, end: knowledgeFocus.endOffset } : null}
+          onConsumeInitialFocus={onClearKnowledgeFocus} onRefreshDatasets={knowledge.refreshDatasets} onRefreshSettings={onRefreshSettings}
+          onToggleMountDataset={knowledge.toggleDatasetMount}
+          onOpenRagModelsSettings={() => {
+            void onRefreshSettings()
+            setNavPage("models")
+          }}
+          onAskInChat={(dsId, question) => {
+            if (dsId) void knowledge.ensureDatasetMounted(dsId)
+            dispatchPrompt(question)
+          }}
+          isMac={p.isMac} onToast={showToast} onZoomImage={p.onZoomImage}
         />
       )
     }
-
     if (navPage === "inbox") {
       return (
         <div className="mx-auto flex h-full min-h-0 w-full max-w-4xl flex-1 flex-col">
-          <AsyncDecisionList
-            items={mergeInboxItems(iceberg.localMicroCards, iceberg.globalInbox.items)} defaultScope="all"
-            loading={iceberg.globalInboxLoading} activeWorkspacePath={session.activeWorkspacePath}
-            onRefresh={iceberg.refreshGlobalInbox}
-            onSelectWorkspace={async (wsPath) => { await onSwitchWorkspace(wsPath); openChatWithPrompt() }}
-            onJumpToSession={onJumpToSession}
-            onInspectTask={iceberg.handleInspectTask} onApproveItem={iceberg.handleApproveItem}
-            onRejectItem={iceberg.handleRejectItem} onAnswerEscalation={iceberg.handleAnswerEscalation}
-            onResolveDecision={iceberg.handleResolveDecision} onResolveConflict={onResolveConflict}
-            onSteerItem={iceberg.handleSteerItem} onCancelItem={iceberg.handleCancelItem}
-            onOpenControlPlane={openControlPlane}
-          />
+          <AsyncDecisionList items={mergeInboxItems(iceberg.localMicroCards, iceberg.globalInbox.items)} defaultScope="all" loading={iceberg.globalInboxLoading} activeWorkspacePath={session.activeWorkspacePath} onRefresh={iceberg.refreshGlobalInbox} onJumpToSession={actions.handleJumpToSession} onSelectWorkspace={openWorkspaceFromInbox} onInspectTask={iceberg.handleInspectTask} onApproveItem={iceberg.handleApproveItem} onRejectItem={iceberg.handleRejectItem} onAnswerEscalation={iceberg.handleAnswerEscalation} onResolveDecision={iceberg.handleResolveDecision} onResolveConflict={onResolveConflict} onSteerItem={iceberg.handleSteerItem} onCancelItem={iceberg.handleCancelItem} onOpenControlPlane={openControlPlane} />
         </div>
       )
     }
-
     if (navPage === "harness") {
-      return (
-        <HarnessView
-          client={client} overview={session.harnessOverview} loading={session.harnessLoading} activeNodeId={session.activeNodeId}
-          workspaceName={workspaceName} workspacePath={session.activeWorkspacePath ?? undefined} workspaces={session.workspaces}
-          providerConfig={session.config} activeModel={session.model} theme={theme} onToggleTheme={onToggleTheme}
-          onOpenCommandPalette={onOpenCommandPalette} onBackToChat={() => setNavPage("workbench")}
-          onOpenModels={() => setNavPage("models")} onOpenSettings={() => setNavPage("settings")}
-          onSwitchWorkspace={onSwitchWorkspace} onRefresh={onRefreshHarnessOverview} onSwitchNode={onSwitchNode}
-          onSwitchToHarnessChat={openChatWithPrompt}
-          onOpenFile={(filePath, opts) => { setNavPage("workbench"); setWorkbenchTab("chat"); onOpenWorkspaceFile(filePath, opts) }}
-          onToast={showToast}
-        />
-      )
+      return <HarnessView client={client} overview={session.harnessOverview} loading={session.harnessLoading} activeNodeId={session.activeNodeId} workspaceName={workspaceName} workspacePath={session.activeWorkspacePath ?? undefined} workspaces={session.workspaces} providerConfig={session.config} activeModel={session.model} theme={chrome.theme} onToggleTheme={chrome.handleToggleTheme} onOpenCommandPalette={p.onOpenCommandPalette} onBackToChat={() => setNavPage("workbench")} onOpenModels={() => setNavPage("models")} onOpenSettings={() => setNavPage("settings")} onSwitchWorkspace={actions.handleSwitchWorkspace} onRefresh={daemon.refreshHarnessOverview} onSwitchNode={actions.handleSwitchNode} onSwitchToHarnessChat={dispatchPrompt} onOpenFile={(fp, opts) => goWorkbench("chat", () => fileTabs.handleOpenWorkspaceFileCb(fp, opts))} onToast={showToast} />
     }
-
     if (navPage === "plugins") {
       return (
         <PluginsView
-          client={client} plugins={session.plugins} marketplace={session.marketplace} pluginsDir={session.pluginsDir}
-          skills={session.skills} harnessOverview={session.harnessOverview} mcpGateway={session.mcpGateway}
-          registrySources={session.registrySources} registryCatalog={session.registryCatalog}
-          onRefreshHarnessOverview={onRefreshHarnessOverview} onDispatchPrompt={openChatWithPrompt} onToast={showToast}
-          onAddRegistry={async (url, name) => {
-            const res = await client.mutatePluginRegistries({ action: "add", url, ...(name ? { name } : {}) })
-            set.setRegistrySources(res.sources); set.setRegistryCatalog(res.catalog)
-            showToast(t("appWave3.pluginSourceAdded", { name: name || url }))
-          }}
-          onRemoveRegistry={async (id) => {
-            const res = await client.mutatePluginRegistries({ action: "remove", id })
-            set.setRegistrySources(res.sources); set.setRegistryCatalog(res.catalog)
-            showToast(t("appWave3.pluginSourceRemoved", { id }))
-          }}
-          onRefreshRegistries={async (id) => {
-            const res = await client.mutatePluginRegistries({ action: "refresh", ...(id ? { id } : {}) })
-            set.setRegistrySources(res.sources); set.setRegistryCatalog(res.catalog)
-            showToast(t("appWave3.pluginCatalogRefreshed"))
-          }}
-          onToggle={async (id, en) => {
-            applyPlugins(await client.togglePlugin(id, en))
-            showToast(en ? t("appWave3.pluginEnabled", { id }) : t("appWave3.pluginDisabled", { id }))
-          }}
-          onInstall={async (src) => {
-            applyPlugins(await client.installPlugin(src))
-            const refreshedReg = await client.listPluginRegistries().catch(() => null)
-            if (refreshedReg) { set.setRegistrySources(refreshedReg.sources); set.setRegistryCatalog(refreshedReg.catalog) }
-            showToast(t("appWave3.pluginInstalled", { src }))
-          }}
-          onUpdate={async (id) => { applyPlugins(await client.updatePlugin(id)); showToast(t("appWave3.pluginUpdated", { id })) }}
-          onRemove={async (id) => { applyPlugins(await client.removePlugin(id)); showToast(t("appWave3.pluginUninstalled", { id })) }}
+          client={client} plugins={session.plugins} marketplace={session.marketplace} pluginsDir={session.pluginsDir} skills={session.skills}
+          harnessOverview={session.harnessOverview} mcpGateway={session.mcpGateway} registrySources={session.registrySources} registryCatalog={session.registryCatalog}
+          onRefreshHarnessOverview={daemon.refreshHarnessOverview} onDispatchPrompt={dispatchPrompt} onToast={showToast}
+          onAddRegistry={(url, name) => runReg({ action: "add", url, ...(name ? { name } : {}) }, t("appWave3.pluginSourceAdded", { name: name || url }))}
+          onRemoveRegistry={(id) => runReg({ action: "remove", id }, t("appWave3.pluginSourceRemoved", { id }))}
+          onRefreshRegistries={(id) => runReg({ action: "refresh", ...(id ? { id } : {}) }, t("appWave3.pluginCatalogRefreshed"))}
+          onToggle={(id, en) => runPlug(() => client.togglePlugin(id, en), t(en ? "appWave3.pluginEnabled" : "appWave3.pluginDisabled", { id }))}
+          onInstall={(src) => runPlug(() => client.installPlugin(src), t("appWave3.pluginInstalled", { src }), true)}
+          onUpdate={(id) => runPlug(() => client.updatePlugin(id), t("appWave3.pluginUpdated", { id }))}
+          onRemove={(id) => runPlug(() => client.removePlugin(id), t("appWave3.pluginUninstalled", { id }))}
           onReload={async () => {
             applyPlugins(await client.reloadPlugins())
-            const [refreshedMcp, refreshedSkills, refreshedReg] = await Promise.all([
-              client.getMcpGateway().catch(() => null), client.getSkills().catch(() => null), client.listPluginRegistries().catch(() => null),
-            ])
-            if (refreshedMcp) set.setMcpGateway(refreshedMcp)
-            if (refreshedSkills) set.setSkills(refreshedSkills)
-            if (refreshedReg) { set.setRegistrySources(refreshedReg.sources); set.setRegistryCatalog(refreshedReg.catalog) }
+            const [mcp, sk, reg] = await Promise.all([client.getMcpGateway().catch(() => null), client.getSkills().catch(() => null), client.listPluginRegistries().catch(() => null)])
+            if (mcp) set.setMcpGateway(mcp)
+            if (sk) set.setSkills(sk)
+            syncReg(reg)
             showToast(t("appWave3.mcpStatusRefreshed"))
           }}
-          onToggleMcp={async (server, en) => { set.setMcpGateway(await client.toggleMcpServer(server, en)); showToast(en ? t("appWave3.mcpEnabled", { server }) : t("appWave3.mcpDisabled", { server })) }}
-          onResetMcpGateway={async () => { set.setMcpGateway(await client.resetMcpGateway()); showToast(t("appWave3.mcpReconnected")) }}
-          onChangeMcpMode={async (nextMode) => { set.setMcpGateway(await client.setMcpToolMode(nextMode)); showToast(nextMode === "gateway" ? t("appWave3.mcpGatewayOn") : t("appWave3.mcpGatewayOff")) }}
-          onSaveMcpServer={async (payload) => { set.setMcpGateway(await client.saveMcpServer(payload)); showToast(payload.json ? t("appWave3.mcpImported") : t("appWave3.mcpSaved", { name: payload.name })) }}
-          onDeleteMcpServer={async (server) => { set.setMcpGateway(await client.deleteMcpServer(server)); showToast(t("appWave3.mcpDeleted", { server })) }}
-          onRefreshMcpGateway={async () => { const snap = await client.getMcpGateway().catch(() => null); if (snap) set.setMcpGateway(snap) }}
-          onEnterCreatorMode={() => { openChatWithPrompt(); void onModeChange("creator") }}
+          onToggleMcp={(server, en) => runMcp(() => client.toggleMcpServer(server, en), t(en ? "appWave3.mcpEnabled" : "appWave3.mcpDisabled", { server }))}
+          onResetMcpGateway={() => runMcp(() => client.resetMcpGateway(), t("appWave3.mcpReconnected"))}
+          onChangeMcpMode={(nextMode) => runMcp(() => client.setMcpToolMode(nextMode), t(nextMode === "gateway" ? "appWave3.mcpGatewayOn" : "appWave3.mcpGatewayOff"))}
+          onSaveMcpServer={(payload) => runMcp(() => client.saveMcpServer(payload), payload.json ? t("appWave3.mcpImported") : t("appWave3.mcpSaved", { name: payload.name }))}
+          onDeleteMcpServer={(server) => runMcp(() => client.deleteMcpServer(server), t("appWave3.mcpDeleted", { server }))}
+          onRefreshMcpGateway={refreshMcp} onEnterCreatorMode={() => goWorkbench("chat", () => void actions.handleModeChange("creator"))}
         />
       )
     }
-
     if (workbenchTab === "trajectory") return <TrajectoryView entries={session.trajectory} />
-
     if (workbenchTab.startsWith("plugin:") && slotRegistry.getKeyed("conversation.view", workbenchTab.slice(7))) {
-      return (
-        <div className="min-h-0 flex-1 overflow-y-auto p-6">
-          <SlotKeyedView entry={slotRegistry.getKeyed("conversation.view", workbenchTab.slice(7))} slotId="conversation.view" props={sharedSlotProps} onDisablePlugin={onDisablePlugin} />
-        </div>
-      )
+      return <div className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6"><SlotKeyedView entry={slotRegistry.getKeyed("conversation.view", workbenchTab.slice(7))} slotId="conversation.view" props={sharedSlotProps} onDisablePlugin={daemon.handleDisablePlugin} /></div>
     }
-
-    return children
+    return p.children
   }
 
-  return (
-    <Suspense fallback={<div className="flex flex-1 items-center justify-center text-[12.5px] text-[var(--ai4j-text-dim)]">{t("common.loading")}</div>}>
-      {renderContent()}
-    </Suspense>
-  )
+  return <Suspense fallback={<div className="flex flex-1 items-center justify-center text-[12.5px] text-[var(--ai4j-text-dim)]">{t("common.loading")}</div>}>{renderContent()}</Suspense>
 }

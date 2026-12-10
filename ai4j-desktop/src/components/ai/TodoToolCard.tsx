@@ -13,6 +13,7 @@ export function TodoToolCard({ tool, processMode = "concise" }: { tool: ChatTool
   const isError = tool.status === "error"
   const isRunning = tool.status === "running"
   const hasList = Boolean(items && items.length > 0)
+  const Chevron = open ? ChevronUp : ChevronRight
   const subtitle = progress
     ? progress.total === 0
       ? "已清空任务清单"
@@ -27,14 +28,19 @@ export function TodoToolCard({ tool, processMode = "concise" }: { tool: ChatTool
         role={hasList ? "button" : undefined}
         tabIndex={hasList ? 0 : undefined}
         onClick={() => hasList && setOpen((v) => !v)}
-        onKeyDown={(e) => { if (hasList && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); setOpen((v) => !v) } }}
+        onKeyDown={(e) => {
+          if (hasList && (e.key === "Enter" || e.key === " ")) {
+            e.preventDefault()
+            setOpen((v) => !v)
+          }
+        }}
         className={cn(
           "group flex w-full items-center gap-1.5 rounded-md px-1.5 py-[3.5px] text-left text-[12.5px] transition-colors",
           isError ? "bg-rose-50/90 text-rose-700 hover:bg-rose-100/80 dark:bg-rose-500/12 dark:text-rose-300" : "hover:bg-zinc-100/75 dark:hover:bg-zinc-800/55",
           hasList && "cursor-pointer",
         )}
       >
-        {hasList ? (open ? <ChevronUp className="h-3.5 w-3.5 shrink-0 text-zinc-400" /> : <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-400/75" />) : <span className="w-3.5 shrink-0" />}
+        {hasList ? <Chevron className={cn("h-3.5 w-3.5 shrink-0", open ? "text-zinc-400" : "text-zinc-400/75")} /> : <span className="w-3.5 shrink-0" />}
         {isRunning ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-blue-500" /> : progress?.allDone ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-500" /> : <ListTodo className="h-3.5 w-3.5 shrink-0 text-zinc-400 dark:text-zinc-500" />}
         {isRunning ? <Shimmer className="shrink-0 font-medium">更新任务清单</Shimmer> : <span className={cn("shrink-0 font-medium", isError ? "text-rose-700 dark:text-rose-300" : "text-zinc-600 dark:text-zinc-300")}>更新任务清单</span>}
         <span className="shrink-0 text-zinc-300 dark:text-zinc-600">·</span>

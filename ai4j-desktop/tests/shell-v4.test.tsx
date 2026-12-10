@@ -366,12 +366,12 @@ describe("TP-M1-01 Shell v4 Contract (D13/D15/D16/D20/D21/D26/D27/D28)", () => {
 
     // Single persistent LeftSidebar (no navPage !== "harness"/"settings"/"knowledge" hide guard)
     expect(appSrc).not.toMatch(/navPage\s*!==\s*"harness"\s*&&\s*navPage\s*!==\s*"settings"/)
-    expect(appSrc).toContain("{!chrome.isMobileViewport && (")
+    expect(appSrc).toContain("{!isMobile && (")
     expect(appSrc).toContain("{leftSidebarElement}")
 
     // Wired command palette & control plane callbacks
     expect(appSrc).toContain("onOpenCommandPalette={() => {")
-    expect(appSrc).toContain('const openControlPlane = useCallback(() => { setNavPage("harness"); void daemon.refreshHarnessOverview() }')
+    expect(appSrc).toMatch(/const openControlPlane = useCallback\(\(\) => \{\s*setNavPage\("harness"\)\s+void daemon\.refreshHarnessOverview\(\)/)
     expect(appSrc).toContain("onOpenControlPlane={openControlPlane}")
 
     // ProjectLedgerView & ledger branch completely removed
