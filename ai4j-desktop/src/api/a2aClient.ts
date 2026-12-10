@@ -1,8 +1,7 @@
 import type { InboundA2aServerStatus } from "../runtimeTypes"
+import type { HttpTransport } from "./http"
 
-export interface A2aHttpTransport {
-  request<T>(method: string, path: string, body?: unknown): Promise<T>
-}
+export type A2aHttpTransport = HttpTransport
 
 export interface StartInboundA2aRequest {
   port?: number
@@ -15,21 +14,13 @@ export interface StartInboundA2aRequest {
   restart?: boolean
 }
 
-export function fetchInboundA2aStatus(
-  transport: A2aHttpTransport,
-): Promise<InboundA2aServerStatus> {
-  return transport.request<InboundA2aServerStatus>("GET", "/a2a/server/status")
-}
+export const fetchInboundA2aStatus = (transport: A2aHttpTransport): Promise<InboundA2aServerStatus> =>
+  transport.request("GET", "/a2a/server/status")
 
-export function startInboundA2aServer(
+export const startInboundA2aServer = (
   transport: A2aHttpTransport,
   input: StartInboundA2aRequest = {},
-): Promise<InboundA2aServerStatus> {
-  return transport.request<InboundA2aServerStatus>("POST", "/a2a/server/start", input)
-}
+): Promise<InboundA2aServerStatus> => transport.request("POST", "/a2a/server/start", input)
 
-export function stopInboundA2aServer(
-  transport: A2aHttpTransport,
-): Promise<InboundA2aServerStatus> {
-  return transport.request<InboundA2aServerStatus>("POST", "/a2a/server/stop", {})
-}
+export const stopInboundA2aServer = (transport: A2aHttpTransport): Promise<InboundA2aServerStatus> =>
+  transport.request("POST", "/a2a/server/stop", {})

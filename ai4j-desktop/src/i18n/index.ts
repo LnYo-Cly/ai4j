@@ -2,22 +2,19 @@ import i18n from "i18next"
 import { initReactI18next } from "react-i18next"
 import { a2aEn, a2aZh } from "./a2aLocales"
 import { centerM2En, centerM2Zh } from "./centerM2Locales"
+import { localHubEn, localHubZh } from "./localHubLocales"
 import { en } from "./locales/en"
 import { appearanceEn, appearanceZh } from "./locales/viewsAppearance"
 import { chatAiEn, chatAiZh } from "./locales/viewsChatAi"
-import { modernUiEn, modernUiZh } from "./locales/viewsModernUi"
+import { viewsKnowledgeEn, viewsKnowledgeZh } from "./locales/viewsKnowledge"
+import { viewsKnowledgeV2En, viewsKnowledgeV2Zh } from "./locales/viewsKnowledgeV2"
+import { viewsKnowledgeV3En, viewsKnowledgeV3Zh } from "./locales/viewsKnowledgeV3"
 import { m105En, m105Zh } from "./locales/viewsM105"
+import { modernUiEn, modernUiZh } from "./locales/viewsModernUi"
 import { overviewPanelEn, overviewPanelZh } from "./locales/viewsOverviewPanel"
 import { wave2UiEn, wave2UiZh } from "./locales/viewsWave2Ui"
 import { wave3UiEn, wave3UiZh } from "./locales/viewsWave3Ui"
-import { viewsKnowledgeEn } from "./locales/viewsKnowledgeEn"
-import { viewsKnowledgeV2En } from "./locales/viewsKnowledgeV2En"
-import { viewsKnowledgeV2Zh } from "./locales/viewsKnowledgeV2Zh"
-import { viewsKnowledgeV3En } from "./locales/viewsKnowledgeV3En"
-import { viewsKnowledgeV3Zh } from "./locales/viewsKnowledgeV3Zh"
-import { viewsKnowledgeZh } from "./locales/viewsKnowledgeZh"
 import { zhCN } from "./locales/zh-CN"
-import { localHubEn, localHubZh } from "./localHubLocales"
 import { meshEn, meshZh } from "./meshLocales"
 
 export type AppLocale = "zh-CN" | "en"
@@ -28,64 +25,44 @@ function detectInitialLocale(): AppLocale {
   try {
     const saved = window.localStorage.getItem(STORAGE_KEY)
     if (saved === "zh-CN" || saved === "en") return saved
-    const navLang = (window.navigator.language || "").toLowerCase()
-    if (navLang.startsWith("en")) return "en"
+    if ((window.navigator.language || "").toLowerCase().startsWith("en")) return "en"
   } catch {
     // ignore storage errors
   }
   return "zh-CN"
 }
 
+const BUNDLES: ReadonlyArray<readonly [Record<string, unknown>, Record<string, unknown>]> = [
+  [zhCN, en],
+  [chatAiZh, chatAiEn],
+  [appearanceZh, appearanceEn],
+  [modernUiZh, modernUiEn],
+  [m105Zh, m105En],
+  [overviewPanelZh, overviewPanelEn],
+  [wave2UiZh, wave2UiEn],
+  [wave3UiZh, wave3UiEn],
+  [{ palette: { ...zhCN.palette, ...modernUiZh.palette } }, { palette: { ...en.palette, ...modernUiEn.palette } }],
+  [viewsKnowledgeZh, viewsKnowledgeEn],
+  [viewsKnowledgeV2Zh, viewsKnowledgeV2En],
+  [viewsKnowledgeV3Zh, viewsKnowledgeV3En],
+  [meshZh, meshEn],
+  [localHubZh, localHubEn],
+  [a2aZh, a2aEn],
+  [centerM2Zh, centerM2En],
+]
+
+const mergeLocale = (idx: 0 | 1) => Object.assign({}, ...BUNDLES.map((pair) => pair[idx]))
+
 const initialLocale = typeof window !== "undefined" ? detectInitialLocale() : "zh-CN"
 
 void i18n.use(initReactI18next).init({
   resources: {
-    "zh-CN": {
-      translation: {
-        ...zhCN,
-        ...chatAiZh,
-        ...appearanceZh,
-        ...modernUiZh,
-        ...m105Zh,
-        ...overviewPanelZh,
-        ...wave2UiZh,
-        ...wave3UiZh,
-        palette: { ...zhCN.palette, ...modernUiZh.palette },
-        ...viewsKnowledgeZh,
-        ...viewsKnowledgeV2Zh,
-        ...viewsKnowledgeV3Zh,
-        ...meshZh,
-        ...localHubZh,
-        ...a2aZh,
-        ...centerM2Zh,
-      },
-    },
-    en: {
-      translation: {
-        ...en,
-        ...chatAiEn,
-        ...appearanceEn,
-        ...modernUiEn,
-        ...m105En,
-        ...overviewPanelEn,
-        ...wave2UiEn,
-        ...wave3UiEn,
-        palette: { ...en.palette, ...modernUiEn.palette },
-        ...viewsKnowledgeEn,
-        ...viewsKnowledgeV2En,
-        ...viewsKnowledgeV3En,
-        ...meshEn,
-        ...localHubEn,
-        ...a2aEn,
-        ...centerM2En,
-      },
-    },
+    "zh-CN": { translation: mergeLocale(0) },
+    en: { translation: mergeLocale(1) },
   },
   lng: initialLocale,
   fallbackLng: "zh-CN",
-  interpolation: {
-    escapeValue: false,
-  },
+  interpolation: { escapeValue: false },
 })
 
 if (typeof document !== "undefined") {
@@ -94,9 +71,7 @@ if (typeof document !== "undefined") {
 
 i18n.on("languageChanged", (lng) => {
   const normalized: AppLocale = lng.startsWith("en") ? "en" : "zh-CN"
-  if (typeof document !== "undefined") {
-    document.documentElement.lang = normalized
-  }
+  if (typeof document !== "undefined") document.documentElement.lang = normalized
   try {
     window.localStorage.setItem(STORAGE_KEY, normalized)
   } catch {
