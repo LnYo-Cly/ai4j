@@ -2,7 +2,7 @@ import {
   Download, ExternalLink, FileCode2, FileSpreadsheet, FileText, Globe,
   Image as ImageIcon, Maximize2, Presentation, X,
 } from "lucide-react"
-import { useEffect } from "react"
+import { type MouseEvent, type ReactNode, useEffect } from "react"
 import { createPortal } from "react-dom"
 import { downloadFileUrl } from "@/lib/externalLinks"
 import { cn } from "@/lib/utils"
@@ -15,46 +15,40 @@ export function formatFileSize(bytes?: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
-const KIND_STYLES: Record<string, { accentClass: string; iconBgClass: string; icon: React.ReactNode }> = {
-  pdf: { accentClass: "text-rose-700 bg-rose-50 border-rose-200/80 dark:text-rose-300 dark:bg-rose-500/16 dark:border-rose-900/70", iconBgClass: "bg-rose-50 text-rose-600 dark:bg-rose-500/16 dark:text-rose-400", icon: <FileText className="h-4 w-4" /> },
-  ppt: { accentClass: "text-orange-700 bg-orange-50 border-orange-200/80 dark:text-orange-300 dark:bg-orange-500/16 dark:border-orange-900/70", iconBgClass: "bg-orange-50 text-orange-600 dark:bg-orange-500/16 dark:text-orange-400", icon: <Presentation className="h-4 w-4" /> },
-  sheet: { accentClass: "text-emerald-700 bg-emerald-50 border-emerald-200/80 dark:text-emerald-300 dark:bg-emerald-500/16 dark:border-emerald-900/70", iconBgClass: "bg-emerald-50 text-emerald-600 dark:bg-emerald-500/16 dark:text-emerald-400", icon: <FileSpreadsheet className="h-4 w-4" /> },
-  doc: { accentClass: "text-blue-700 bg-blue-50 border-blue-200/80 dark:text-blue-300 dark:bg-blue-500/16 dark:border-blue-900/70", iconBgClass: "bg-blue-50 text-blue-600 dark:bg-blue-500/16 dark:text-blue-400", icon: <FileText className="h-4 w-4" /> },
-  html: { accentClass: "text-violet-700 bg-violet-50 border-violet-200/80 dark:text-violet-300 dark:bg-violet-500/16 dark:border-violet-900/70", iconBgClass: "bg-violet-50 text-violet-600 dark:bg-violet-500/16 dark:text-violet-400", icon: <Globe className="h-4 w-4" /> },
-  image: { accentClass: "text-teal-700 bg-teal-50 border-teal-200/80 dark:text-teal-300 dark:bg-teal-500/16 dark:border-teal-900/70", iconBgClass: "bg-teal-50 text-teal-600 dark:bg-teal-500/16 dark:text-teal-400", icon: <ImageIcon className="h-4 w-4" /> },
-  plan: { accentClass: "text-indigo-700 bg-indigo-50 border-indigo-200/80 dark:text-indigo-300 dark:bg-indigo-500/16 dark:border-indigo-900/70", iconBgClass: "bg-indigo-50 text-indigo-600 dark:bg-indigo-500/16 dark:text-indigo-400", icon: <FileText className="h-4 w-4" /> },
-  code: { accentClass: "text-zinc-700 bg-zinc-100 border-zinc-200 dark:text-zinc-300 dark:bg-zinc-800 dark:border-zinc-700", iconBgClass: "bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300", icon: <FileCode2 className="h-4 w-4" /> },
+const KIND_SPECS: Record<string, [string, string, ReactNode, string, string]> = {
+  pdf: ["text-rose-700 bg-rose-50 border-rose-200/80 dark:text-rose-300 dark:bg-rose-500/16 dark:border-rose-900/70", "bg-rose-50 text-rose-600 dark:bg-rose-500/16 dark:text-rose-400", <FileText className="h-4 w-4" />, "PDF", "pdf"],
+  ppt: ["text-orange-700 bg-orange-50 border-orange-200/80 dark:text-orange-300 dark:bg-orange-500/16 dark:border-orange-900/70", "bg-orange-50 text-orange-600 dark:bg-orange-500/16 dark:text-orange-400", <Presentation className="h-4 w-4" />, "PPT", "pptx"],
+  sheet: ["text-emerald-700 bg-emerald-50 border-emerald-200/80 dark:text-emerald-300 dark:bg-emerald-500/16 dark:border-emerald-900/70", "bg-emerald-50 text-emerald-600 dark:bg-emerald-500/16 dark:text-emerald-400", <FileSpreadsheet className="h-4 w-4" />, "SHEET", "xlsx"],
+  doc: ["text-blue-700 bg-blue-50 border-blue-200/80 dark:text-blue-300 dark:bg-blue-500/16 dark:border-blue-900/70", "bg-blue-50 text-blue-600 dark:bg-blue-500/16 dark:text-blue-400", <FileText className="h-4 w-4" />, "DOC", "docx"],
+  html: ["text-violet-700 bg-violet-50 border-violet-200/80 dark:text-violet-300 dark:bg-violet-500/16 dark:border-violet-900/70", "bg-violet-50 text-violet-600 dark:bg-violet-500/16 dark:text-violet-400", <Globe className="h-4 w-4" />, "HTML", "html"],
+  image: ["text-teal-700 bg-teal-50 border-teal-200/80 dark:text-teal-300 dark:bg-teal-500/16 dark:border-teal-900/70", "bg-teal-50 text-teal-600 dark:bg-teal-500/16 dark:text-teal-400", <ImageIcon className="h-4 w-4" />, "IMG", "png"],
+  plan: ["text-indigo-700 bg-indigo-50 border-indigo-200/80 dark:text-indigo-300 dark:bg-indigo-500/16 dark:border-indigo-900/70", "bg-indigo-50 text-indigo-600 dark:bg-indigo-500/16 dark:text-indigo-400", <FileText className="h-4 w-4" />, "计划", "md"],
+  code: ["text-zinc-700 bg-zinc-100 border-zinc-200 dark:text-zinc-300 dark:bg-zinc-800 dark:border-zinc-700", "bg-zinc-100 text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300", <FileCode2 className="h-4 w-4" />, "CODE", ""],
+}
+const EXT_KIND: Record<string, string> = { pdf: "pdf", pptx: "ppt", ppt: "ppt", key: "ppt", xlsx: "sheet", xls: "sheet", csv: "sheet", docx: "doc", doc: "doc", html: "html", htm: "html", png: "image", jpg: "image", jpeg: "image", webp: "image", gif: "image", svg: "image" }
+const triggerDownload = (url: string, name: string) => (e: MouseEvent) => {
+  e.preventDefault()
+  void downloadFileUrl(url, name)
 }
 
-export function resolveArtifactMeta(d: DeliverableItem): {
-  kind: string; badge: string; ext: string; accentClass: string; iconBgClass: string; icon: React.ReactNode
-} {
+export function resolveArtifactMeta(d: DeliverableItem): { kind: string; badge: string; ext: string; accentClass: string; iconBgClass: string; icon: ReactNode } {
   const path = d.path || ""
   const ext = (d.extension || (path.includes(".") ? path.split(".").pop()! : "") || "").toLowerCase()
   const raw = (d.kind || "").toLowerCase()
-  const key =
-    raw === "pdf" || ext === "pdf" ? "pdf"
-      : raw === "ppt" || ["pptx", "ppt", "key"].includes(ext) ? "ppt"
-      : raw === "sheet" || ["xlsx", "xls", "csv"].includes(ext) ? "sheet"
-      : raw === "doc" || ["docx", "doc"].includes(ext) ? "doc"
-      : raw === "html" || ["html", "htm"].includes(ext) ? "html"
-      : raw === "image" || ["png", "jpg", "jpeg", "webp", "gif", "svg"].includes(ext) ? "image"
-      : raw === "plan" ? "plan"
-      : raw === "code" || raw === "diff" ? "code"
-      : "doc"
-  const badge = key === "pdf" ? "PDF" : key === "html" ? "HTML" : key === "plan" ? "计划" : ext ? ext.toUpperCase() : key === "ppt" ? "PPT" : key === "sheet" ? "SHEET" : key === "image" ? "IMG" : key === "code" ? "CODE" : "DOC"
-  const resolvedExt = ext || (key === "pdf" ? "pdf" : key === "ppt" ? "pptx" : key === "sheet" ? "xlsx" : key === "doc" ? "docx" : key === "html" ? "html" : key === "image" ? "png" : key === "plan" ? "md" : "")
-  return { kind: key === "doc" && raw && raw !== "doc" ? raw : key === "doc" ? "document" : key, badge, ext: resolvedExt, ...KIND_STYLES[key] }
+  const key = raw === "diff" ? "code" : KIND_SPECS[raw] ? raw : EXT_KIND[ext] ?? "doc"
+  const [accentClass, iconBgClass, icon, fallbackBadge, fallbackExt] = KIND_SPECS[key]
+  return {
+    kind: key === "doc" ? (raw && raw !== "doc" ? raw : "document") : key,
+    badge: key === "pdf" || key === "html" || key === "plan" ? fallbackBadge : ext ? ext.toUpperCase() : fallbackBadge,
+    ext: ext || fallbackExt,
+    accentClass,
+    iconBgClass,
+    icon,
+  }
 }
 
-export function TurnImageGallery({
-  items, resolveRawFileUrl, onZoomImage,
-}: {
-  items: TurnMediaItem[]
-  resolveRawFileUrl: (path: string, download?: boolean) => string
-  onZoomImage: (img: { src: string; name: string; path?: string; downloadUrl?: string }) => void
-}) {
-  if (!items || items.length === 0) return null
+export function TurnImageGallery({ items, resolveRawFileUrl, onZoomImage }: { items: TurnMediaItem[]; resolveRawFileUrl: (path: string, download?: boolean) => string; onZoomImage: (img: { src: string; name: string; path?: string; downloadUrl?: string }) => void }) {
+  if (!items?.length) return null
   return (
     <div className="my-2 flex flex-wrap gap-2.5">
       {items.map((item) => {
@@ -63,12 +57,7 @@ export function TurnImageGallery({
         const downloadUrl = item.path ? resolveRawFileUrl(item.path, true) : item.dataUrl
         const sizeLabel = formatFileSize(item.sizeBytes)
         return (
-          <button
-            key={item.id}
-            type="button"
-            onClick={() => onZoomImage({ src, name: item.name, path: item.path, downloadUrl })}
-            className="group relative overflow-hidden rounded-xl border border-zinc-200/90 bg-zinc-50 text-left shadow-2xs transition-all hover:border-blue-300 hover:shadow-sm dark:border-zinc-800 dark:bg-zinc-900/70 dark:hover:border-blue-800 cursor-pointer"
-          >
+          <button key={item.id} type="button" onClick={() => onZoomImage({ src, name: item.name, path: item.path, downloadUrl })} className="group relative cursor-pointer overflow-hidden rounded-xl border border-zinc-200/90 bg-zinc-50 text-left shadow-2xs transition-all hover:border-blue-300 hover:shadow-sm dark:border-zinc-800 dark:bg-zinc-900/70 dark:hover:border-blue-800">
             <div className="relative flex max-h-48 min-h-[96px] max-w-[260px] items-center justify-center overflow-hidden bg-zinc-100/70 dark:bg-zinc-950/60">
               <img src={src} alt={item.name} loading="lazy" className="max-h-48 w-auto max-w-[260px] object-contain transition-transform duration-200 group-hover:scale-[1.02]" />
               <span className="pointer-events-none absolute top-1.5 right-1.5 rounded-md bg-black/55 p-1 text-white opacity-0 transition-opacity group-hover:opacity-100"><Maximize2 className="h-3 w-3" /></span>
@@ -84,51 +73,24 @@ export function TurnImageGallery({
   )
 }
 
-export function ArtifactDeliverableCard({
-  deliverable, resolveRawFileUrl, onPreview,
-}: {
-  deliverable: DeliverableItem
-  resolveRawFileUrl: (path: string, download?: boolean) => string
-  onPreview: (d: DeliverableItem) => void
-}) {
+export function ArtifactDeliverableCard({ deliverable, resolveRawFileUrl, onPreview }: { deliverable: DeliverableItem; resolveRawFileUrl: (path: string, download?: boolean) => string; onPreview: (d: DeliverableItem) => void }) {
   const meta = resolveArtifactMeta(deliverable)
   const sizeLabel = formatFileSize(deliverable.sizeBytes)
-  const hasPath = Boolean(deliverable.path?.trim())
-  const thumbUrl = meta.kind === "image" && hasPath ? resolveRawFileUrl(deliverable.path!, false) : null
-  const downloadUrl = hasPath ? resolveRawFileUrl(deliverable.path!, true) : null
-
+  const path = deliverable.path?.trim() || ""
+  const thumbUrl = meta.kind === "image" && path ? resolveRawFileUrl(path, false) : null
+  const downloadUrl = path ? resolveRawFileUrl(path, true) : null
   return (
     <div className="group flex w-full max-w-[420px] items-center gap-3 rounded-2xl border border-zinc-200/90 bg-white p-2.5 shadow-2xs transition-all hover:border-blue-300/90 hover:shadow-xs dark:border-zinc-800 dark:bg-zinc-900/80 dark:hover:border-blue-800">
-      {thumbUrl ? (
-        <button type="button" onClick={() => onPreview(deliverable)} className="h-12 w-12 shrink-0 overflow-hidden rounded-xl border border-zinc-200/80 bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-950 cursor-pointer">
-          <img src={thumbUrl} alt={deliverable.title} className="h-full w-full object-cover" />
-        </button>
-      ) : (
-        <button type="button" onClick={() => onPreview(deliverable)} className={cn("flex h-11 w-11 shrink-0 flex-col items-center justify-center rounded-xl transition-transform group-hover:scale-[1.03] cursor-pointer", meta.iconBgClass)}>
-          {meta.icon}
-          <span className="mt-0.5 text-[9px] font-bold tracking-tight">{meta.badge}</span>
-        </button>
-      )}
-      <button type="button" onClick={() => onPreview(deliverable)} className="min-w-0 flex-1 text-left cursor-pointer">
-        <div className="flex items-center gap-1.5">
-          <span className="truncate text-[13px] font-semibold text-zinc-900 dark:text-zinc-100">{deliverable.title}</span>
-          <span className={cn("shrink-0 rounded border px-1.5 py-0 text-[10px] font-semibold leading-4", meta.accentClass)}>{meta.badge}</span>
-        </div>
-        <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-zinc-400">
-          {sizeLabel && <span className="shrink-0 font-mono">{sizeLabel}</span>}
-          {sizeLabel && (deliverable.summary || deliverable.path) && <span>·</span>}
-          <span className="truncate">{deliverable.summary || deliverable.path || "点击查看交付物"}</span>
-        </div>
+      <button type="button" onClick={() => onPreview(deliverable)} className={thumbUrl ? "h-12 w-12 shrink-0 cursor-pointer overflow-hidden rounded-xl border border-zinc-200/80 bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-950" : cn("flex h-11 w-11 shrink-0 cursor-pointer flex-col items-center justify-center rounded-xl transition-transform group-hover:scale-[1.03]", meta.iconBgClass)}>
+        {thumbUrl ? <img src={thumbUrl} alt={deliverable.title} className="h-full w-full object-cover" /> : <>{meta.icon}<span className="mt-0.5 text-[9px] font-bold tracking-tight">{meta.badge}</span></>}
+      </button>
+      <button type="button" onClick={() => onPreview(deliverable)} className="min-w-0 flex-1 cursor-pointer text-left">
+        <div className="flex items-center gap-1.5"><span className="truncate text-[13px] font-semibold text-zinc-900 dark:text-zinc-100">{deliverable.title}</span><span className={cn("shrink-0 rounded border px-1.5 py-0 text-[10px] font-semibold leading-4", meta.accentClass)}>{meta.badge}</span></div>
+        <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-zinc-400">{sizeLabel && <span className="shrink-0 font-mono">{sizeLabel}</span>}{sizeLabel && (deliverable.summary || deliverable.path) && <span>·</span>}<span className="truncate">{deliverable.summary || deliverable.path || "点击查看交付物"}</span></div>
       </button>
       <div className="flex shrink-0 items-center gap-1">
-        <button type="button" onClick={() => onPreview(deliverable)} title="在右侧预览" className="inline-flex items-center gap-1 rounded-lg bg-zinc-100 px-2.5 py-1.5 text-[11.5px] font-medium text-zinc-700 transition-colors hover:bg-blue-50 hover:text-blue-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-blue-500/16 dark:hover:text-blue-300 cursor-pointer">
-          <ExternalLink className="h-3 w-3" /><span>预览</span>
-        </button>
-        {downloadUrl && (
-          <a href={downloadUrl} download={deliverable.title} title="下载产物文件" onClick={(e) => { e.preventDefault(); void downloadFileUrl(downloadUrl, deliverable.path || deliverable.title) }} className="inline-flex items-center justify-center rounded-lg p-1.5 text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-800 dark:hover:bg-zinc-800 dark:hover:text-zinc-100">
-            <Download className="h-3.5 w-3.5" />
-          </a>
-        )}
+        <button type="button" onClick={() => onPreview(deliverable)} title="在右侧预览" className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-zinc-100 px-2.5 py-1.5 text-[11.5px] font-medium text-zinc-700 transition-colors hover:bg-blue-50 hover:text-blue-700 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-blue-500/16 dark:hover:text-blue-300"><ExternalLink className="h-3 w-3" /><span>预览</span></button>
+        {downloadUrl && <a href={downloadUrl} download={deliverable.title} title="下载产物文件" onClick={triggerDownload(downloadUrl, deliverable.path || deliverable.title)} className="inline-flex items-center justify-center rounded-lg p-1.5 text-zinc-400 transition-colors hover:bg-zinc-100 hover:text-zinc-800 dark:hover:bg-zinc-800 dark:hover:text-zinc-100"><Download className="h-3.5 w-3.5" /></a>}
       </div>
     </div>
   )
@@ -146,22 +108,13 @@ export function ImageLightboxModal({ image, onClose }: { image: { src: string; n
     <div role="dialog" aria-modal="true" aria-label={image.name} data-lightbox="image" onClick={onClose} className="fixed inset-0 z-[var(--ai4j-z-lightbox,130)] flex items-center justify-center bg-black/75 p-6 backdrop-blur-xs">
       <div onClick={(e) => e.stopPropagation()} className="flex max-h-[90vh] max-w-[90vw] flex-col overflow-hidden rounded-2xl border border-zinc-700/80 bg-zinc-950 shadow-2xl">
         <div className="flex items-center justify-between gap-4 border-b border-zinc-800 px-4 py-2.5 text-xs text-zinc-200">
-          <div className="min-w-0">
-            <div className="truncate font-medium">{image.name}</div>
-            {image.path && <div className="truncate font-mono text-[11px] text-zinc-400">{image.path}</div>}
-          </div>
+          <div className="min-w-0"><div className="truncate font-medium">{image.name}</div>{image.path && <div className="truncate font-mono text-[11px] text-zinc-400">{image.path}</div>}</div>
           <div className="flex shrink-0 items-center gap-2">
-            {image.downloadUrl && (
-              <a href={image.downloadUrl} download={image.name} onClick={(e) => { e.preventDefault(); if (image.downloadUrl) void downloadFileUrl(image.downloadUrl, image.path || image.name) }} className="inline-flex items-center gap-1 rounded-lg bg-zinc-800 px-2.5 py-1 text-[11.5px] text-zinc-200 hover:bg-zinc-700">
-                <Download className="h-3.5 w-3.5" /><span>下载</span>
-              </a>
-            )}
-            <button type="button" onClick={onClose} aria-label="关闭" className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-800 hover:text-white cursor-pointer"><X className="h-4 w-4" /></button>
+            {image.downloadUrl && <a href={image.downloadUrl} download={image.name} onClick={triggerDownload(image.downloadUrl, image.path || image.name)} className="inline-flex items-center gap-1 rounded-lg bg-zinc-800 px-2.5 py-1 text-[11.5px] text-zinc-200 hover:bg-zinc-700"><Download className="h-3.5 w-3.5" /><span>下载</span></a>}
+            <button type="button" onClick={onClose} aria-label="关闭" className="cursor-pointer rounded-lg p-1 text-zinc-400 hover:bg-zinc-800 hover:text-white"><X className="h-4 w-4" /></button>
           </div>
         </div>
-        <div className="flex flex-1 items-center justify-center overflow-auto bg-zinc-950 p-4">
-          <img src={image.src} alt={image.name} className="max-h-[78vh] max-w-[84vw] rounded-lg object-contain" />
-        </div>
+        <div className="flex flex-1 items-center justify-center overflow-auto bg-zinc-950 p-4"><img src={image.src} alt={image.name} className="max-h-[78vh] max-w-[84vw] rounded-lg object-contain" /></div>
       </div>
     </div>
   )

@@ -1,42 +1,34 @@
 import { Code2, ExternalLink, FolderOpen, Sparkles, Terminal } from "lucide-react"
 import { useTranslation } from "react-i18next"
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuLabel,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { cn } from "@/lib/utils"
 import type { ExternalAppTarget } from "@/types"
 
-interface OpenInAppMenuProps {
+const APP_ITEMS: Array<{ app: ExternalAppTarget; key: string; Icon: typeof Terminal; color: string }> = [
+  { app: "idea", key: "chat.openInIdea", Icon: Terminal, color: "text-orange-500" },
+  { app: "vscode", key: "chat.openInVscode", Icon: Code2, color: "text-blue-500" },
+  { app: "cursor", key: "chat.openInCursor", Icon: Sparkles, color: "text-violet-500" },
+  { app: "explorer", key: "chat.openInExplorer", Icon: FolderOpen, color: "text-amber-500" },
+]
+
+export function OpenInAppMenu({ path, line, onOpenInApp, compact = false, className, align = "end" }: {
   path: string
   line?: number
   onOpenInApp: (path: string, app: ExternalAppTarget, line?: number) => void
   compact?: boolean
   className?: string
   align?: "start" | "center" | "end"
-}
-
-export function OpenInAppMenu({
-  path,
-  line,
-  onOpenInApp,
-  compact = false,
-  className,
-  align = "end",
-}: OpenInAppMenuProps) {
+}) {
   const { t } = useTranslation()
-
+  const label = t("chat.openInExternalApp")
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <button
           type="button"
           onClick={(e) => e.stopPropagation()}
-          title={t("chat.openInExternalApp")}
-          aria-label={t("chat.openInExternalApp")}
+          title={label}
+          aria-label={label}
           className={cn(
             compact
               ? "inline-flex h-6 w-6 items-center justify-center rounded-md text-zinc-400 transition-colors hover:bg-zinc-200/70 hover:text-zinc-800 dark:hover:bg-zinc-800 dark:hover:text-zinc-200 cursor-pointer"
@@ -45,27 +37,17 @@ export function OpenInAppMenu({
           )}
         >
           <ExternalLink className="h-3 w-3 shrink-0" />
-          {!compact && <span>{t("chat.openInExternalApp")}</span>}
+          {!compact && <span>{label}</span>}
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align={align} className="w-44" onClick={(e) => e.stopPropagation()}>
-        <DropdownMenuLabel>{t("chat.openInExternalApp")}</DropdownMenuLabel>
-        <DropdownMenuItem onSelect={() => onOpenInApp(path, "idea", line)}>
-          <Terminal className="h-3.5 w-3.5 text-orange-500" />
-          <span>{t("chat.openInIdea")}</span>
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => onOpenInApp(path, "vscode", line)}>
-          <Code2 className="h-3.5 w-3.5 text-blue-500" />
-          <span>{t("chat.openInVscode")}</span>
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => onOpenInApp(path, "cursor", line)}>
-          <Sparkles className="h-3.5 w-3.5 text-violet-500" />
-          <span>{t("chat.openInCursor")}</span>
-        </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => onOpenInApp(path, "explorer", line)}>
-          <FolderOpen className="h-3.5 w-3.5 text-amber-500" />
-          <span>{t("chat.openInExplorer")}</span>
-        </DropdownMenuItem>
+        <DropdownMenuLabel>{label}</DropdownMenuLabel>
+        {APP_ITEMS.map(({ app, key, Icon, color }) => (
+          <DropdownMenuItem key={app} onSelect={() => onOpenInApp(path, app, line)}>
+            <Icon className={cn("h-3.5 w-3.5", color)} />
+            <span>{t(key)}</span>
+          </DropdownMenuItem>
+        ))}
       </DropdownMenuContent>
     </DropdownMenu>
   )
