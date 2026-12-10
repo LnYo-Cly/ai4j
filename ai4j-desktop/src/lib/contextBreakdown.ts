@@ -1,26 +1,14 @@
-import type {
-  ContextBreakdown,
-  McpGatewaySnapshot,
-  PluginItem,
-  SessionStats,
-} from "@/types"
+import type { ContextBreakdown, McpGatewaySnapshot, PluginItem, SessionStats } from "@/types"
 
 export interface ComputedContextBreakdown {
-  messagesTokens: number
-  systemToolsTokens: number
-  mcpToolsTokens: number
-  mcpDeferredTokens: number
-  mcpToolCount: number
+  messagesTokens: number; systemToolsTokens: number; mcpToolsTokens: number; mcpDeferredTokens: number
+  mcpToolCount: number; skillsTokens: number; systemPromptTokens: number; memoryFilesTokens: number
+  autoCompactBufferTokens: number; freeSpaceTokens: number; untilAutoCompactTokens: number; usedTokens: number
   mcpServers: Array<{ name: string; tokens?: number; toolCount?: number; deferred?: boolean }>
-  skillsTokens: number
-  systemPromptTokens: number
-  memoryFilesTokens: number
   memoryFiles: Array<{ name: string; tokens: number }>
-  autoCompactBufferTokens: number
-  freeSpaceTokens: number
-  untilAutoCompactTokens: number
-  usedTokens: number
 }
+
+const nonNeg = (n: number) => Math.max(0, n)
 
 export function computeContextBreakdown(args: {
   stats: SessionStats
@@ -31,135 +19,61 @@ export function computeContextBreakdown(args: {
   mcpGateway?: McpGatewaySnapshot | null
   plugins?: PluginItem[]
 }): ComputedContextBreakdown {
-  const {
-    stats,
-    rawContextTokens,
-    effectiveLimit,
-    compactEnabled,
-    thresholdPercent,
-    mcpGateway,
-    plugins,
-  } = args
+  const { stats, rawContextTokens, effectiveLimit, compactEnabled, thresholdPercent, mcpGateway, plugins } = args
   const bd: ContextBreakdown | undefined = stats.contextBreakdown
-  const effectiveContextTokens = Math.max(0, rawContextTokens || stats.contextTokens || 0)
+  const effectiveContextTokens = nonNeg(rawContextTokens || stats.contextTokens || 0)
   const hasActivity = effectiveContextTokens > 0 || Boolean(bd)
 
-  const connectedServers = (mcpGateway?.servers ?? []).filter((s) => s.enabled || s.connected)
   const isGatewayMode = (mcpGateway?.toolMode || "gateway") === "gateway"
-  const fallbackMcpServers = connectedServers.map((s) => {
-    const count = s.toolCount || 0
-    return {
-      name: s.name,
-      toolCount: count,
-      tokens: count * 360,
-      deferred: isGatewayMode,
-    }
-  })
-  const mcpServers = bd?.mcpServers ?? fallbackMcpServers
-  const mcpToolCount =
-    bd?.mcpToolCount ?? mcpServers.reduce((acc, item) => acc + (item.toolCount ?? 0), 0)
+  const mcpServers = bd?.mcpServers ?? (mcpGateway?.servers ?? [])
+    .filter((s) => s.enabled || s.connected)
+    .map((s) => ({ name: s.name, toolCount: s.toolCount || 0, tokens: (s.toolCount || 0) * 360, deferred: isGatewayMode }))
+  const mcpToolCount = bd?.mcpToolCount ?? mcpServers.reduce((acc, item) => acc + (item.toolCount ?? 0), 0)
+  const totalMcpServerTokens = mcpServers.reduce((acc, item) => acc + (item.tokens ?? (item.toolCount ?? 0) * 360), 0)
 
   const estimatedActiveMcp = !hasActivity
     ? 0
     : isGatewayMode
-      ? mcpServers.length > 0
-        ? Math.min(effectiveContextTokens, 420)
-        : 0
-      : Math.min(
-          effectiveContextTokens,
-          mcpServers.reduce((acc, item) => acc + (item.tokens ?? (item.toolCount ?? 0) * 360), 0),
-        )
-  const estimatedDeferredMcp = isGatewayMode
-    ? mcpServers.reduce((acc, item) => acc + (item.tokens ?? (item.toolCount ?? 0) * 360), 0)
-    : 0
+      ? (mcpServers.length > 0 ? Math.min(effectiveContextTokens, 420) : 0)
+      : Math.min(effectiveContextTokens, totalMcpServerTokens)
 
-  const systemPromptTokens = Math.max(
-    0,
-    bd?.systemPromptTokens ??
-      stats.systemPromptTokens ??
-      (hasActivity ? Math.min(effectiveContextTokens, 1800) : 0),
+  const systemPromptTokens = nonNeg(
+    bd?.systemPromptTokens ?? stats.systemPromptTokens ?? (hasActivity ? Math.min(effectiveContextTokens, 1800) : 0),
   )
-  const mcpToolsTokens = Math.max(0, bd?.mcpToolsTokens ?? estimatedActiveMcp)
-  const mcpDeferredTokens = Math.max(0, bd?.mcpDeferredTokens ?? estimatedDeferredMcp)
+  const afterSystem = nonNeg(effectiveContextTokens - systemPromptTokens)
+  const mcpToolsTokens = nonNeg(bd?.mcpToolsTokens ?? estimatedActiveMcp)
+  const mcpDeferredTokens = nonNeg(bd?.mcpDeferredTokens ?? (isGatewayMode ? totalMcpServerTokens : 0))
 
   const enabledSkillCount = (plugins ?? []).filter((p) => p.enabled).length
-  const skillsTokens = Math.max(
-    0,
-    bd?.skillsTokens ??
-      (hasActivity && enabledSkillCount > 0
-        ? Math.min(Math.max(0, effectiveContextTokens - systemPromptTokens), enabledSkillCount * 220)
-        : 0),
+  const skillsTokens = nonNeg(
+    bd?.skillsTokens ?? (hasActivity && enabledSkillCount > 0 ? Math.min(afterSystem, enabledSkillCount * 220) : 0),
   )
 
-  const fallbackMemoryFiles = hasActivity
-    ? [{ name: "AGENTS.md", tokens: Math.min(Math.max(0, effectiveContextTokens - systemPromptTokens), 950) }]
-    : []
-  const memoryFiles = bd?.memoryFiles ?? fallbackMemoryFiles
-  const memoryFilesTokens = Math.max(
-    0,
-    bd?.memoryFilesTokens ?? memoryFiles.reduce((acc, f) => acc + Math.max(0, f.tokens || 0), 0),
-  )
+  const memoryFiles = bd?.memoryFiles ?? (hasActivity ? [{ name: "AGENTS.md", tokens: Math.min(afterSystem, 950) }] : [])
+  const memoryFilesTokens = nonNeg(bd?.memoryFilesTokens ?? memoryFiles.reduce((acc, f) => acc + nonNeg(f.tokens || 0), 0))
 
-  const rawToolDef =
-    stats.toolDefTokens ??
-    (hasActivity && effectiveContextTokens > systemPromptTokens
-      ? Math.min(effectiveContextTokens - systemPromptTokens, 4200)
-      : 0)
-  const systemToolsTokens = Math.max(0, bd?.systemToolsTokens ?? Math.max(0, rawToolDef - mcpToolsTokens))
+  const rawToolDef = stats.toolDefTokens ?? (hasActivity && afterSystem > 0 ? Math.min(afterSystem, 4200) : 0)
+  const systemToolsTokens = nonNeg(bd?.systemToolsTokens ?? nonNeg(rawToolDef - mcpToolsTokens))
 
-  const fixedSum =
-    systemPromptTokens + systemToolsTokens + mcpToolsTokens + skillsTokens + memoryFilesTokens
-  const messagesTokens = Math.max(
-    0,
-    bd?.messagesTokens ?? Math.max(0, effectiveContextTokens - fixedSum),
-  )
+  const fixedSum = systemPromptTokens + systemToolsTokens + mcpToolsTokens + skillsTokens + memoryFilesTokens
+  const messagesTokens = nonNeg(bd?.messagesTokens ?? nonNeg(effectiveContextTokens - fixedSum))
 
-  // Always derive usedTokens, buffer, and free space consistently so header == sum(used rows)
-  // and used + buffer + free == effectiveLimit (when not overflowing).
   const usedTokens = Math.max(effectiveContextTokens, fixedSum + messagesTokens)
-  const compactLimitTokens = compactEnabled
-    ? Math.round(effectiveLimit * (thresholdPercent / 100))
-    : effectiveLimit
-  const autoCompactBufferTokens = compactEnabled
-    ? Math.max(0, effectiveLimit - compactLimitTokens)
-    : 0
-  const freeSpaceTokens = Math.max(0, compactLimitTokens - usedTokens)
-  const untilAutoCompactTokens = freeSpaceTokens
+  const compactLimitTokens = compactEnabled ? Math.round(effectiveLimit * (thresholdPercent / 100)) : effectiveLimit
+  const autoCompactBufferTokens = compactEnabled ? nonNeg(effectiveLimit - compactLimitTokens) : 0
+  const freeSpaceTokens = nonNeg(compactLimitTokens - usedTokens)
 
   return {
-    messagesTokens,
-    systemToolsTokens,
-    mcpToolsTokens,
-    mcpDeferredTokens,
-    mcpToolCount,
-    mcpServers,
-    skillsTokens,
-    systemPromptTokens,
-    memoryFilesTokens,
-    memoryFiles,
-    autoCompactBufferTokens,
-    freeSpaceTokens,
-    untilAutoCompactTokens,
-    usedTokens,
+    messagesTokens, systemToolsTokens, mcpToolsTokens, mcpDeferredTokens, mcpToolCount, mcpServers,
+    skillsTokens, systemPromptTokens, memoryFilesTokens, memoryFiles,
+    autoCompactBufferTokens, freeSpaceTokens, untilAutoCompactTokens: freeSpaceTokens, usedTokens,
   }
 }
 
-/**
- * Computes model-only elapsed duration for display in Session Statistics.
- * Tool execution and approval waits are strictly excluded from model time.
- */
 export function computeLiveModelDurationMs(args: {
-  modelDurationMs?: number
-  toolDurationMs?: number
-  approvalWaitMs?: number
-  busy: boolean
-  busyElapsedSec: number
+  modelDurationMs?: number; toolDurationMs?: number; approvalWaitMs?: number; busy: boolean; busyElapsedSec: number
 }): number {
-  const reportedModelMs = Math.max(0, args.modelDurationMs ?? 0)
-  if (reportedModelMs > 0 || !args.busy) {
-    return reportedModelMs
-  }
-  const wallMs = Math.max(0, args.busyElapsedSec * 1000)
-  const nonModelMs = Math.max(0, args.toolDurationMs ?? 0) + Math.max(0, args.approvalWaitMs ?? 0)
-  return Math.max(0, wallMs - nonModelMs)
+  const reportedModelMs = nonNeg(args.modelDurationMs ?? 0)
+  if (reportedModelMs > 0 || !args.busy) return reportedModelMs
+  return nonNeg(nonNeg(args.busyElapsedSec * 1000) - (nonNeg(args.toolDurationMs ?? 0) + nonNeg(args.approvalWaitMs ?? 0)))
 }

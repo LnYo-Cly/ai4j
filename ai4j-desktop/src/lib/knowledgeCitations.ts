@@ -1,8 +1,6 @@
 import type { TrajectoryEntry } from "../types"
-import type {
-  KnowledgeCitationItem,
-  KnowledgeCitationsEventPayload,
-} from "../types/knowledge"
+import type { KnowledgeCitationItem, KnowledgeCitationsEventPayload } from "../types/knowledge"
+import { trimStr } from "./knowledgeUtils"
 
 export interface KnowledgeCitationState {
   sessionKey: string
@@ -14,276 +12,150 @@ export interface KnowledgeCitationState {
 
 const CITATIONS_STORAGE_KEY = "ai4j-kb-turn-citations-v1"
 const MAX_PERSISTED_SESSIONS = 30
+type PersistedCitationsStore = { order: string[]; sessions: Record<string, Record<string, KnowledgeCitationItem[]>> }
 
-interface PersistedCitationsStore {
-  order: string[]
-  sessions: Record<string, Record<string, KnowledgeCitationItem[]>>
-}
+export const normalizeCitationSessionKey = (sessionId: string | null | undefined): string =>
+  trimStr(sessionId) || "_default"
 
-export function normalizeCitationSessionKey(sessionId: string | null | undefined): string {
-  return sessionId && sessionId.trim() ? sessionId.trim() : "_default"
-}
-
-export function createCitationState(
-  sessionKey: string,
-  workspaceKey = "",
-): KnowledgeCitationState {
-  return {
-    sessionKey: normalizeCitationSessionKey(sessionKey),
-    workspaceKey,
-    activeTurnId: null,
-    pendingCitations: null,
-    byTurn: {},
-  }
-}
+export const createCitationState = (sessionKey: string, workspaceKey = ""): KnowledgeCitationState => ({
+  sessionKey: normalizeCitationSessionKey(sessionKey),
+  workspaceKey,
+  activeTurnId: null,
+  pendingCitations: null,
+  byTurn: {},
+})
 
 export function syncCitationContext(
-  state: KnowledgeCitationState,
-  sessionKey: string,
-  workspaceKey: string,
+  state: KnowledgeCitationState, sessionKey: string, workspaceKey: string,
 ): KnowledgeCitationState {
   const normalized = normalizeCitationSessionKey(sessionKey)
-  if (state.sessionKey === normalized && state.workspaceKey === workspaceKey) {
-    return state
-  }
-  return createCitationState(normalized, workspaceKey)
+  return state.sessionKey === normalized && state.workspaceKey === workspaceKey
+    ? state
+    : createCitationState(normalized, workspaceKey)
 }
 
-function normalizeCitationId(raw: string): string {
-  return raw.trim().toUpperCase()
-}
-
-function parseCitationNumber(citationId: string): number {
+const normalizeCitationId = (raw: string): string => raw.trim().toUpperCase()
+const parseCitationNumber = (citationId: string): number => {
   const m = /^S(\d+)$/i.exec(citationId.trim())
   return m ? Number(m[1]) : Number.MAX_SAFE_INTEGER
 }
 
 function buildSourceFingerprint(item: KnowledgeCitationItem): string {
-  const ds = (item.datasetId || "").trim()
-  const doc = (item.documentId || "").trim()
-  const chunk = (item.chunkId || "").trim()
-  if (chunk) {
-    return `chunk:${ds}::${doc}::${chunk}`
-  }
+  const ds = trimStr(item.datasetId)
+  const doc = trimStr(item.documentId)
+  const chunk = trimStr(item.chunkId)
+  if (chunk) return `chunk:${ds}::${doc}::${chunk}`
   if (typeof item.startOffset === "number" && typeof item.endOffset === "number") {
     return `offset:${ds}::${doc}::${item.startOffset}:${item.endOffset}`
   }
-  const snippet = (item.snippet || "").trim().slice(0, 120)
-  return `doc:${ds}::${doc}::${snippet}`
+  return `doc:${ds}::${doc}::${trimStr(item.snippet).slice(0, 120)}`
 }
 
-function sanitizeCitations(items: KnowledgeCitationItem[] | undefined): KnowledgeCitationItem[] {
-  if (!Array.isArray(items) || items.length === 0) return []
+function sanitizeCitations(items?: KnowledgeCitationItem[] | null): KnowledgeCitationItem[] {
+  if (!Array.isArray(items) || !items.length) return []
   const byId = new Map<string, KnowledgeCitationItem>()
   for (const item of items) {
-    if (item && typeof item.citationId === "string" && item.citationId.trim()) {
-      const normalizedId = normalizeCitationId(item.citationId)
-      byId.set(normalizedId, { ...item, citationId: normalizedId })
-    }
+    const id = item ? normalizeCitationId(trimStr(item.citationId)) : ""
+    if (id) byId.set(id, { ...item, citationId: id })
   }
   return Array.from(byId.values())
 }
 
-/**
- * Merges incoming citations with existing citations on the SAME turn:
- * - Same chunk/source identity updates in place (deduplicated).
- * - Distinct sources with unused `citationId` keep their `citationId`.
- * - Distinct sources whose `citationId` collides with an earlier call in the same turn
- *   are re-indexed to the next sequential `S{n}` so multi-call RAG retrievals never overwrite each other.
- * - Result is deterministically ordered by numeric `S{n}` id.
- */
+const sortCitationsById = (items: KnowledgeCitationItem[]): KnowledgeCitationItem[] =>
+  [...items].sort(
+    (a, b) => parseCitationNumber(a.citationId) - parseCitationNumber(b.citationId) || a.citationId.localeCompare(b.citationId),
+  )
+
 export function mergeTurnCitations(
   existing: KnowledgeCitationItem[] | null | undefined,
   incoming: KnowledgeCitationItem[] | null | undefined,
 ): KnowledgeCitationItem[] {
-  const base = sanitizeCitations(existing ?? undefined)
-  const added = sanitizeCitations(incoming ?? undefined)
-  if (base.length === 0) return sortCitationsById(added)
-  if (added.length === 0) return sortCitationsById(base)
+  const base = sanitizeCitations(existing)
+  const added = sanitizeCitations(incoming)
+  if (!base.length) return sortCitationsById(added)
+  if (!added.length) return sortCitationsById(base)
 
-  const merged: KnowledgeCitationItem[] = [...base]
-  const fingerprintToIdx = new Map<string, number>()
+  const merged = [...base]
+  const fpToIdx = new Map<string, number>()
   const usedIds = new Set<string>()
   let maxNum = 0
-
   const trackId = (cid: string) => {
-    const upper = normalizeCitationId(cid)
-    usedIds.add(upper)
-    const n = parseCitationNumber(upper)
-    if (Number.isFinite(n) && n !== Number.MAX_SAFE_INTEGER && n > maxNum) {
-      maxNum = n
-    }
+    usedIds.add(cid)
+    const n = parseCitationNumber(cid)
+    if (Number.isFinite(n) && n !== Number.MAX_SAFE_INTEGER && n > maxNum) maxNum = n
   }
-
   merged.forEach((item, idx) => {
-    fingerprintToIdx.set(buildSourceFingerprint(item), idx)
+    fpToIdx.set(buildSourceFingerprint(item), idx)
     trackId(item.citationId)
   })
-
   for (const item of added) {
     const fp = buildSourceFingerprint(item)
-    const existingIdx = fingerprintToIdx.get(fp)
+    const existingIdx = fpToIdx.get(fp)
     if (existingIdx !== undefined) {
-      const prev = merged[existingIdx]
-      merged[existingIdx] = {
-        ...prev,
-        ...item,
-        citationId: prev.citationId,
-      }
+      merged[existingIdx] = { ...merged[existingIdx], ...item, citationId: merged[existingIdx].citationId }
       continue
     }
-    let assignedId = normalizeCitationId(item.citationId)
-    if (usedIds.has(assignedId)) {
+    let assignedId = item.citationId
+    while (usedIds.has(assignedId)) {
       maxNum += 1
       assignedId = `S${maxNum}`
-      while (usedIds.has(assignedId)) {
-        maxNum += 1
-        assignedId = `S${maxNum}`
-      }
     }
-    const nextItem: KnowledgeCitationItem = { ...item, citationId: assignedId }
-    fingerprintToIdx.set(fp, merged.length)
+    fpToIdx.set(fp, merged.length)
     trackId(assignedId)
-    merged.push(nextItem)
+    merged.push({ ...item, citationId: assignedId })
   }
-
   return sortCitationsById(merged)
 }
 
-function sortCitationsById(items: KnowledgeCitationItem[]): KnowledgeCitationItem[] {
-  return [...items].sort((a, b) => {
-    const na = parseCitationNumber(a.citationId)
-    const nb = parseCitationNumber(b.citationId)
-    if (na !== nb) return na - nb
-    return a.citationId.localeCompare(b.citationId)
-  })
-}
-
-/**
- * Applies an incoming `knowledge.citations` SSE event with strict session scoping,
- * per-turn isolation, and same-turn multi-call merging:
- * - Events belonging to another session are ignored.
- * - If an explicit turnId or an active streaming turn exists (`TOOL_AUTO`), citations merge
- *   onto that turn without overwriting earlier tool calls in the same turn.
- * - Otherwise (`PRE_RETRIEVE` emitted before `turn.started`), citations merge into
- *   `pendingCitations` until `applyTurnStarted` promotes them onto the new assistant turn.
- */
 export function applyKnowledgeCitationsEvent(
-  state: KnowledgeCitationState,
-  payload: KnowledgeCitationsEventPayload | null | undefined,
-  explicitTurnId?: string | null,
+  state: KnowledgeCitationState, payload: KnowledgeCitationsEventPayload | null | undefined, explicitTurnId?: string | null,
 ): KnowledgeCitationState {
   if (!payload) return state
-  const incomingSession =
-    typeof payload.sessionId === "string" && payload.sessionId.trim()
-      ? payload.sessionId.trim()
-      : null
-  if (incomingSession && incomingSession !== state.sessionKey) {
-    return state
-  }
-
+  const incomingSession = trimStr(payload.sessionId)
+  if (incomingSession && incomingSession !== state.sessionKey) return state
   const sanitized = sanitizeCitations(payload.citations)
-  if (sanitized.length === 0) return state
-
-  const targetTurnId =
-    explicitTurnId && explicitTurnId.trim() ? explicitTurnId.trim() : state.activeTurnId
-  if (targetTurnId) {
-    const merged = mergeTurnCitations(state.byTurn[targetTurnId], sanitized)
-    return {
-      ...state,
-      pendingCitations: null,
-      byTurn: {
-        ...state.byTurn,
-        [targetTurnId]: merged,
-      },
-    }
-  }
-
-  return {
-    ...state,
-    pendingCitations: mergeTurnCitations(state.pendingCitations, sanitized),
-  }
+  if (!sanitized.length) return state
+  const targetTurnId = trimStr(explicitTurnId) || state.activeTurnId
+  return targetTurnId
+    ? { ...state, pendingCitations: null, byTurn: { ...state.byTurn, [targetTurnId]: mergeTurnCitations(state.byTurn[targetTurnId], sanitized) } }
+    : { ...state, pendingCitations: mergeTurnCitations(state.pendingCitations, sanitized) }
 }
 
 export function applyTurnStarted(
-  state: KnowledgeCitationState,
-  assistantTurnId: string,
-  startedSessionId?: string | null,
+  state: KnowledgeCitationState, assistantTurnId: string, startedSessionId?: string | null,
 ): KnowledgeCitationState {
   const turnId = assistantTurnId.trim()
   if (!turnId) return state
-  const nextSession =
-    startedSessionId && startedSessionId.trim()
-      ? startedSessionId.trim()
-      : state.sessionKey
-
-  if (nextSession !== state.sessionKey) {
-    if (state.sessionKey === "_default") {
-      const promoted = state.pendingCitations
-      return {
-        ...state,
-        sessionKey: nextSession,
-        activeTurnId: turnId,
-        pendingCitations: null,
-        byTurn:
-          promoted && promoted.length > 0
-            ? { ...state.byTurn, [turnId]: mergeTurnCitations(state.byTurn[turnId], promoted) }
-            : state.byTurn,
-      }
-    }
-    return {
-      sessionKey: nextSession,
-      workspaceKey: state.workspaceKey,
-      activeTurnId: turnId,
-      pendingCitations: null,
-      byTurn: {},
-    }
+  const nextSession = trimStr(startedSessionId) || state.sessionKey
+  if (nextSession !== state.sessionKey && state.sessionKey !== "_default") {
+    return { ...createCitationState(nextSession, state.workspaceKey), activeTurnId: turnId }
   }
-
   const promoted = state.pendingCitations
-  if (promoted && promoted.length > 0) {
-    return {
-      ...state,
-      activeTurnId: turnId,
-      pendingCitations: null,
-      byTurn: {
-        ...state.byTurn,
-        [turnId]: mergeTurnCitations(state.byTurn[turnId], promoted),
-      },
-    }
-  }
-
+  const hasPromoted = Boolean(promoted?.length)
   return {
     ...state,
+    sessionKey: nextSession,
     activeTurnId: turnId,
+    pendingCitations: hasPromoted || nextSession !== state.sessionKey ? null : state.pendingCitations,
+    byTurn: hasPromoted ? { ...state.byTurn, [turnId]: mergeTurnCitations(state.byTurn[turnId], promoted) } : state.byTurn,
   }
 }
 
-export function applyTurnFinished(
-  state: KnowledgeCitationState,
-  assistantTurnId?: string | null,
-): KnowledgeCitationState {
-  if (!state.activeTurnId) return state
-  const finishedId = assistantTurnId?.trim() || null
-  if (finishedId && state.activeTurnId !== finishedId) {
-    return state
-  }
-  return {
-    ...state,
-    activeTurnId: null,
-  }
+export function applyTurnFinished(state: KnowledgeCitationState, assistantTurnId?: string | null): KnowledgeCitationState {
+  const finishedId = trimStr(assistantTurnId)
+  if (!state.activeTurnId || (finishedId && state.activeTurnId !== finishedId)) return state
+  return { ...state, activeTurnId: null }
 }
 
 export function hydrateCitationState(
-  state: KnowledgeCitationState,
-  hydratedByTurn: Record<string, KnowledgeCitationItem[]>,
+  state: KnowledgeCitationState, hydratedByTurn: Record<string, KnowledgeCitationItem[]>,
 ): KnowledgeCitationState {
   const entries = Object.entries(hydratedByTurn || {})
-  if (entries.length === 0) return state
+  if (!entries.length) return state
   let changed = false
   const nextByTurn: Record<string, KnowledgeCitationItem[]> = { ...state.byTurn }
   for (const [turnId, items] of entries) {
-    if (!turnId || !Array.isArray(items) || items.length === 0) continue
+    if (!turnId || !Array.isArray(items) || !items.length) continue
     const prev = nextByTurn[turnId]
     const merged = mergeTurnCitations(items, prev)
     if (buildKnowledgeCitationsSignature(prev) !== buildKnowledgeCitationsSignature(merged)) {
@@ -291,59 +163,32 @@ export function hydrateCitationState(
       changed = true
     }
   }
-  if (!changed) return state
-  return {
-    ...state,
-    byTurn: nextByTurn,
-  }
+  return changed ? { ...state, byTurn: nextByTurn } : state
 }
+
+const optStr = (r: Record<string, unknown>, ...keys: string[]) =>
+  keys.map((k) => r[k]).find((v): v is string => typeof v === "string")
+const optNum = (r: Record<string, unknown>, ...keys: string[]) =>
+  keys.map((k) => r[k]).find((v): v is number => typeof v === "number") ?? null
+const firstTrimmed = (r: Record<string, unknown>, ...keys: string[]) =>
+  keys.map((k) => trimStr(r[k])).find(Boolean) ?? ""
 
 function toCitationItem(raw: unknown, fallbackIdx: number): KnowledgeCitationItem | null {
   if (!raw || typeof raw !== "object") return null
   const r = raw as Record<string, unknown>
-  const rawCid =
-    typeof r.citationId === "string" && r.citationId.trim()
-      ? r.citationId.trim()
-      : typeof r.id === "string" && /^S\d+$/i.test(r.id.trim())
-        ? r.id.trim()
-        : `S${fallbackIdx + 1}`
-  const documentId =
-    typeof r.documentId === "string" && r.documentId.trim()
-      ? r.documentId.trim()
-      : typeof r.sourcePath === "string" && r.sourcePath.trim()
-        ? r.sourcePath.trim()
-        : typeof r.sourceName === "string" && r.sourceName.trim()
-          ? r.sourceName.trim()
-          : ""
-  const datasetId =
-    typeof r.datasetId === "string" && r.datasetId.trim()
-      ? r.datasetId.trim()
-      : typeof r.dataset === "string" && r.dataset.trim()
-        ? r.dataset.trim()
-        : ""
+  const idFallback = trimStr(r.id)
+  const rawCid = trimStr(r.citationId) || (/^S\d+$/i.test(idFallback) ? idFallback : `S${fallbackIdx + 1}`)
+  const documentId = firstTrimmed(r, "documentId", "sourcePath", "sourceName")
+  const datasetId = firstTrimmed(r, "datasetId", "dataset")
   if (!documentId && !datasetId) return null
   return {
-    citationId: normalizeCitationId(rawCid),
-    datasetId,
-    datasetName: typeof r.datasetName === "string" ? r.datasetName : undefined,
-    scope: typeof r.scope === "string" ? r.scope : undefined,
-    documentId: documentId || datasetId,
-    chunkId: typeof r.chunkId === "string" ? r.chunkId : undefined,
-    sourceName: typeof r.sourceName === "string" ? r.sourceName : typeof r.sourceTitle === "string" ? r.sourceTitle : undefined,
-    sourcePath: typeof r.sourcePath === "string" ? r.sourcePath : undefined,
-    sectionTitle: typeof r.sectionTitle === "string" ? r.sectionTitle : null,
-    pageNumber: typeof r.pageNumber === "number" ? r.pageNumber : null,
-    startOffset: typeof r.startOffset === "number" ? r.startOffset : typeof r.charStart === "number" ? r.charStart : null,
-    endOffset: typeof r.endOffset === "number" ? r.endOffset : typeof r.charEnd === "number" ? r.charEnd : null,
-    score: typeof r.score === "number" ? r.score : null,
-    snippet:
-      typeof r.snippet === "string"
-        ? r.snippet
-        : typeof r.excerpt === "string"
-          ? r.excerpt
-          : typeof r.content === "string"
-            ? r.content.slice(0, 360)
-            : undefined,
+    citationId: normalizeCitationId(rawCid), datasetId, documentId: documentId || datasetId,
+    datasetName: optStr(r, "datasetName"), scope: optStr(r, "scope"), chunkId: optStr(r, "chunkId"),
+    sourceName: optStr(r, "sourceName", "sourceTitle"), sourcePath: optStr(r, "sourcePath"),
+    sectionTitle: optStr(r, "sectionTitle") ?? null, pageNumber: optNum(r, "pageNumber"),
+    startOffset: optNum(r, "startOffset", "charStart"), endOffset: optNum(r, "endOffset", "charEnd"),
+    score: optNum(r, "score"),
+    snippet: optStr(r, "snippet", "excerpt") ?? (typeof r.content === "string" ? r.content.slice(0, 360) : undefined),
     mediaRefs: Array.isArray(r.mediaRefs) ? (r.mediaRefs as KnowledgeCitationItem["mediaRefs"]) : undefined,
   }
 }
@@ -351,33 +196,28 @@ function toCitationItem(raw: unknown, fallbackIdx: number): KnowledgeCitationIte
 function extractRawCitationsList(container: unknown): KnowledgeCitationItem[] {
   if (!container || typeof container !== "object") return []
   const rec = container as Record<string, unknown>
-  const list = Array.isArray(rec.citations)
-    ? rec.citations
-    : Array.isArray(rec.sources)
-      ? rec.sources
-      : Array.isArray(rec.hits)
-        ? rec.hits
-        : null
-  if (!list) return []
-  const out: KnowledgeCitationItem[] = []
-  list.forEach((row, idx) => {
-    const parsed = toCitationItem(row, idx)
-    if (parsed) out.push(parsed)
-  })
-  return out
+  const list = [rec.citations, rec.sources, rec.hits].find(Array.isArray)
+  return list
+    ? list.map((row, idx) => toCitationItem(row, idx)).filter((item): item is KnowledgeCitationItem => item !== null)
+    : []
 }
 
-/**
- * Rehydrates historical turn citations from persisted session `TrajectoryEntry[]`
- * (e.g. `rag_search` / `kb_search` tool JSON results and citation metadata attached to entries).
- */
+function extractJsonCitations(val: unknown): KnowledgeCitationItem[] {
+  const s = trimStr(val)
+  if (!s.startsWith("{")) return []
+  try {
+    return extractRawCitationsList(JSON.parse(s))
+  } catch {
+    return []
+  }
+}
+
 export function extractCitationsFromTrajectory(
   entries: TrajectoryEntry[] | null | undefined,
 ): Record<string, KnowledgeCitationItem[]> {
-  if (!Array.isArray(entries) || entries.length === 0) return {}
+  if (!Array.isArray(entries) || !entries.length) return {}
   const byTurn: Record<string, KnowledgeCitationItem[]> = {}
   let currentTurnId: string | null = null
-
   for (const e of entries) {
     if (!e) continue
     if (e.kind === "user") {
@@ -385,92 +225,61 @@ export function extractCitationsFromTrajectory(
       continue
     }
     const turnId = e.turnId ? `${e.turnId}-a` : currentTurnId || `traj-${e.id}-a`
-    if (e.kind === "assistant" || e.kind === "tool" || e.kind === "thinking") {
-      currentTurnId = turnId
-    }
-
-    const candidates: KnowledgeCitationItem[] = []
-    if (e.sourceMeta && typeof e.sourceMeta === "object") {
-      candidates.push(...extractRawCitationsList(e.sourceMeta))
-    }
-    if (e.rawContent && typeof e.rawContent === "object") {
-      const rawObj = e.rawContent as Record<string, unknown>
-      candidates.push(...extractRawCitationsList(rawObj))
-      if (typeof rawObj.output === "string" && rawObj.output.trim().startsWith("{")) {
-        try {
-          candidates.push(...extractRawCitationsList(JSON.parse(rawObj.output)))
-        } catch {
-          // ignore non-json tool output
-        }
-      }
-    } else if (typeof e.rawContent === "string" && e.rawContent.trim().startsWith("{")) {
-      try {
-        candidates.push(...extractRawCitationsList(JSON.parse(e.rawContent)))
-      } catch {
-        // ignore non-json raw content
-      }
-    }
-
-    if (candidates.length > 0 && turnId) {
-      byTurn[turnId] = mergeTurnCitations(byTurn[turnId], candidates)
-    }
+    if (e.kind === "assistant" || e.kind === "tool" || e.kind === "thinking") currentTurnId = turnId
+    const rawObj = e.rawContent && typeof e.rawContent === "object" ? (e.rawContent as Record<string, unknown>) : null
+    const candidates = [
+      ...extractRawCitationsList(e.sourceMeta),
+      ...(rawObj
+        ? [...extractRawCitationsList(rawObj), ...extractJsonCitations(rawObj.output)]
+        : extractJsonCitations(e.rawContent)),
+    ]
+    if (candidates.length > 0 && turnId) byTurn[turnId] = mergeTurnCitations(byTurn[turnId], candidates)
   }
   return byTurn
 }
 
-function buildStorageSlotKey(workspaceKey: string, sessionKey: string): string {
-  return `${workspaceKey.trim()}::${normalizeCitationSessionKey(sessionKey)}`
+const buildStorageSlotKey = (workspaceKey: string, sessionKey: string): string =>
+  `${workspaceKey.trim()}::${normalizeCitationSessionKey(sessionKey)}`
+const resolveStorage = <T>(storage?: T | null): T | Storage | null =>
+  storage !== undefined ? storage : typeof window !== "undefined" ? window.localStorage : null
+
+function readCitationStore(storage: Pick<Storage, "getItem">): PersistedCitationsStore {
+  try {
+    const raw = storage.getItem(CITATIONS_STORAGE_KEY)
+    const parsed = raw ? (JSON.parse(raw) as Partial<PersistedCitationsStore>) : null
+    if (parsed?.sessions && typeof parsed.sessions === "object") {
+      return {
+        order: Array.isArray(parsed.order) ? parsed.order.filter((k): k is string => typeof k === "string") : [],
+        sessions: { ...parsed.sessions },
+      }
+    }
+  } catch {
+    // ignore malformed or inaccessible storage
+  }
+  return { order: [], sessions: {} }
 }
 
 export function loadPersistedTurnCitations(
-  workspaceKey: string,
-  sessionKey: string,
-  storage?: Pick<Storage, "getItem"> | null,
+  workspaceKey: string, sessionKey: string, storage?: Pick<Storage, "getItem"> | null,
 ): Record<string, KnowledgeCitationItem[]> {
-  const targetStorage =
-    storage !== undefined ? storage : typeof window !== "undefined" ? window.localStorage : null
-  if (!targetStorage) return {}
-  try {
-    const raw = targetStorage.getItem(CITATIONS_STORAGE_KEY)
-    if (!raw) return {}
-    const parsed = JSON.parse(raw) as Partial<PersistedCitationsStore>
-    const slot = buildStorageSlotKey(workspaceKey, sessionKey)
-    const record = parsed.sessions?.[slot]
-    if (!record || typeof record !== "object") return {}
-    const cleaned: Record<string, KnowledgeCitationItem[]> = {}
-    for (const [turnId, list] of Object.entries(record)) {
-      const sanitized = sanitizeCitations(list)
-      if (sanitized.length > 0) cleaned[turnId] = sanitized
-    }
-    return cleaned
-  } catch {
-    return {}
-  }
+  const target = resolveStorage(storage)
+  const record = target ? readCitationStore(target).sessions[buildStorageSlotKey(workspaceKey, sessionKey)] : null
+  if (!record || typeof record !== "object") return {}
+  return Object.fromEntries(
+    Object.entries(record)
+      .map(([turnId, list]) => [turnId, sanitizeCitations(list)] as const)
+      .filter(([, list]) => list.length > 0),
+  )
 }
 
 export function savePersistedTurnCitations(
-  workspaceKey: string,
-  sessionKey: string,
-  byTurn: Record<string, KnowledgeCitationItem[]>,
+  workspaceKey: string, sessionKey: string, byTurn: Record<string, KnowledgeCitationItem[]>,
   storage?: Pick<Storage, "getItem" | "setItem"> | null,
 ): void {
-  const targetStorage =
-    storage !== undefined ? storage : typeof window !== "undefined" ? window.localStorage : null
-  if (!targetStorage) return
-  const hasAny = Object.values(byTurn).some((items) => Array.isArray(items) && items.length > 0)
-  if (!hasAny) return
+  const target = resolveStorage(storage)
+  if (!target || !Object.values(byTurn).some((items) => Array.isArray(items) && items.length > 0)) return
   try {
-    let store: PersistedCitationsStore = { order: [], sessions: {} }
-    const raw = targetStorage.getItem(CITATIONS_STORAGE_KEY)
-    if (raw) {
-      const parsed = JSON.parse(raw) as Partial<PersistedCitationsStore>
-      if (parsed && typeof parsed === "object" && parsed.sessions && typeof parsed.sessions === "object") {
-        store = {
-          order: Array.isArray(parsed.order) ? parsed.order.filter((k): k is string => typeof k === "string") : [],
-          sessions: { ...parsed.sessions },
-        }
-      }
-    }
+    const store = readCitationStore(target)
     const slot = buildStorageSlotKey(workspaceKey, sessionKey)
     store.sessions[slot] = byTurn
     store.order = [...store.order.filter((k) => k !== slot), slot]
@@ -478,21 +287,14 @@ export function savePersistedTurnCitations(
       const evicted = store.order.shift()
       if (evicted) delete store.sessions[evicted]
     }
-    targetStorage.setItem(CITATIONS_STORAGE_KEY, JSON.stringify(store))
+    target.setItem(CITATIONS_STORAGE_KEY, JSON.stringify(store))
   } catch {
     // ignore storage quota or disabled storage errors
   }
 }
 
-/**
- * Produces a deterministic identity/content signature for citation arrays so memoized
- * renderers (`MarkdownRenderer` / `MarkdownBlockItem`) re-render whenever any citation's
- * target, score, snippet, or media changes—even if array length and trailing ID match.
- */
-export function buildKnowledgeCitationsSignature(
-  citations?: KnowledgeCitationItem[] | null,
-): string {
-  if (!citations || citations.length === 0) return ""
+export function buildKnowledgeCitationsSignature(citations?: KnowledgeCitationItem[] | null): string {
+  if (!citations?.length) return ""
   return citations
     .map(
       (c) =>

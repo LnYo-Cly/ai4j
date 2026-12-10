@@ -1,15 +1,34 @@
 import { appendTimelineA2ui, stripRawA2uiTags } from "@/lib/a2uiTimeline"
 import { hydrateUserTurnInput } from "@/lib/attachmentBlocks"
+import { isRecord, trimmedString, tryParseJsonObject } from "@/lib/toolParsers"
 import type {
-  ChatTimelineItem,
-  ChatToolCall,
-  ChatTurn,
-  CompactCheckpointInfo,
-  ContextInjectionItem,
-  ModelDescriptor,
-  TrajectoryEntry,
-  TurnMediaItem,
+  ChatTimelineItem, ChatToolCall, ChatTurn, CompactCheckpointInfo,
+  ContextInjectionItem, ModelDescriptor, TrajectoryEntry, TurnMediaItem, TypedBlock,
 } from "@/types"
+
+const toNonNegNum = (v: unknown): number | undefined => {
+  const n = Number(v)
+  return Number.isFinite(n) && n >= 0 ? n : undefined
+}
+const optBool = (v: unknown): boolean | undefined => (typeof v === "boolean" ? v : undefined)
+
+function joinBlocksByType(blocks: TypedBlock[] | undefined, blockType: string, trimEach = false): string {
+  if (!Array.isArray(blocks) || blocks.length === 0) return ""
+  return blocks
+    .filter((b) => String(b.type || "").toUpperCase() === blockType && typeof b.text === "string" && b.text.trim())
+    .map((b) => (trimEach ? b.text!.trim() : b.text!))
+    .join("\n\n")
+}
+
+export function parseUsageCounts(meta: Record<string, unknown> | null, fallbackTotal?: unknown) {
+  const u = isRecord(meta?.usage) ? meta.usage : null
+  const totalTokens = Number(u?.totalTokens ?? u?.total_tokens ?? fallbackTotal ?? 0) || 0
+  const inputTokens = Number(u?.inputTokens ?? u?.prompt_tokens ?? meta?.inputTokens ?? 0) || 0
+  const cacheReadTokens = Number(u?.cacheReadTokens ?? u?.cached_tokens ?? meta?.cacheReadTokens ?? 0) || 0
+  const uncachedInputTokens = Number(u?.uncachedInputTokens ?? meta?.uncachedInputTokens ?? Math.max(0, inputTokens - cacheReadTokens)) || 0
+  const outputTokens = Number(u?.outputTokens ?? u?.completion_tokens ?? meta?.outputTokens ?? 0) || 0
+  return { totalTokens, inputTokens, cacheReadTokens, uncachedInputTokens, outputTokens }
+}
 
 export function hhmm(): string {
   const d = new Date()
@@ -19,207 +38,102 @@ export function hhmm(): string {
 export function extractContextBlockFromEntry(e: TrajectoryEntry): ContextInjectionItem | null {
   if (e.kind !== "context") return null
   const source = String(e.source || e.label || "context").trim()
-  if (source.toLowerCase() === "compact-checkpoint") return null
+  const lower = source.toLowerCase()
+  if (lower === "compact-checkpoint") return null
   const rawBody =
-    (Array.isArray(e.blocks) && e.blocks.length > 0 && typeof e.blocks[0]?.text === "string"
-      ? e.blocks[0].text
-      : "") ||
+    (Array.isArray(e.blocks) && typeof e.blocks[0]?.text === "string" ? e.blocks[0].text : "") ||
     (typeof e.preview === "string" ? e.preview : "") ||
     (typeof e.summary === "string" ? e.summary : "")
   const body = rawBody.trim()
-  if (!body) return null
-  const lower = source.toLowerCase()
-  return {
-    source,
-    body,
-    supersedes: lower.includes("time") || lower.includes("mode") || lower.includes("snapshot"),
-  }
+  return body ? { source, body, supersedes: lower.includes("time") || lower.includes("mode") || lower.includes("snapshot") } : null
 }
 
 export function extractCompactInfoFromRecord(
-  obj: Record<string, unknown> | null | undefined,
-  fallbackSummary = "",
-  fallbackId = "",
+  obj: Record<string, unknown> | null | undefined, fallbackSummary = "", fallbackId = "",
 ): CompactCheckpointInfo {
   const rec = obj ?? {}
-  const toNum = (v: unknown): number | undefined => {
-    const n = Number(v)
-    return Number.isFinite(n) && n >= 0 ? n : undefined
-  }
-  const compactionId = String(rec.compactionId || fallbackId || `compact-${Date.now()}`).trim()
-  const beforeTokens = toNum(rec.beforeTokens ?? rec.estimatedTokensBefore) ?? 0
-  const afterTokens = toNum(rec.afterTokens ?? rec.estimatedTokensAfter) ?? 0
-  const beforeItemCount = toNum(rec.beforeItemCount ?? rec.itemsBefore)
-  const afterItemCount = toNum(rec.afterItemCount ?? rec.itemsAfter)
-  const strategy =
-    typeof rec.strategy === "string" && rec.strategy.trim() ? rec.strategy.trim() : undefined
-  const fallbackSummaryFlag =
-    typeof rec.fallbackSummary === "boolean"
-      ? rec.fallbackSummary
-      : typeof rec.fallback === "boolean"
-        ? rec.fallback
-        : undefined
-  const automatic = typeof rec.automatic === "boolean" ? rec.automatic : undefined
-  const forkedPrefix = typeof rec.forkedPrefix === "boolean" ? rec.forkedPrefix : undefined
-  const summaryRaw =
-    typeof rec.summary === "string" && rec.summary.trim()
-      ? rec.summary.trim()
-      : fallbackSummary.trim()
   return {
-    compactionId,
-    beforeTokens,
-    afterTokens,
-    beforeItemCount,
-    afterItemCount,
-    strategy,
-    fallbackSummary: fallbackSummaryFlag,
-    automatic,
-    forkedPrefix,
-    summary: summaryRaw || undefined,
+    compactionId: String(rec.compactionId || fallbackId || `compact-${Date.now()}`).trim(),
+    beforeTokens: toNonNegNum(rec.beforeTokens ?? rec.estimatedTokensBefore) ?? 0,
+    afterTokens: toNonNegNum(rec.afterTokens ?? rec.estimatedTokensAfter) ?? 0,
+    beforeItemCount: toNonNegNum(rec.beforeItemCount ?? rec.itemsBefore),
+    afterItemCount: toNonNegNum(rec.afterItemCount ?? rec.itemsAfter),
+    strategy: trimmedString(rec.strategy) || undefined,
+    fallbackSummary: optBool(rec.fallbackSummary) ?? optBool(rec.fallback),
+    automatic: optBool(rec.automatic),
+    forkedPrefix: optBool(rec.forkedPrefix),
+    summary: trimmedString(rec.summary) || fallbackSummary.trim() || undefined,
   }
 }
 
 export function extractCompactInfoFromEntry(e: TrajectoryEntry): CompactCheckpointInfo {
-  const meta =
-    e.sourceMeta && typeof e.sourceMeta === "object"
-      ? e.sourceMeta
-      : e.rawContent && typeof e.rawContent === "object"
-        ? (e.rawContent as Record<string, unknown>)
-        : {}
-  const blockText = Array.isArray(e.blocks)
-    ? e.blocks
-        .filter(
-          (b) =>
-            String(b.type || "").toUpperCase() === "TEXT" &&
-            typeof b.text === "string" &&
-            b.text.trim(),
-        )
-        .map((b) => b.text!.trim())
-        .join("\n\n")
-    : ""
-  const fallbackSummary = blockText || (e.preview || e.summary || "").trim()
-  const fallbackId = e.compactionId || e.id
-  return extractCompactInfoFromRecord(meta, fallbackSummary, fallbackId)
+  const meta = isRecord(e.sourceMeta) ? e.sourceMeta : isRecord(e.rawContent) ? e.rawContent : {}
+  const fallbackSummary = joinBlocksByType(e.blocks, "TEXT", true) || (e.preview || e.summary || "").trim()
+  return extractCompactInfoFromRecord(meta, fallbackSummary, e.compactionId || e.id)
 }
 
-export function buildCompactTurn(info: CompactCheckpointInfo, timestamp?: string): ChatTurn {
-  return {
-    id: `compact-${info.compactionId}`,
-    role: "compact",
-    timestamp: timestamp || hhmm(),
-    text: info.summary || "",
-    compact: info,
-  }
-}
+export const buildCompactTurn = (info: CompactCheckpointInfo, timestamp?: string): ChatTurn => ({
+  id: `compact-${info.compactionId}`, role: "compact", timestamp: timestamp || hhmm(), text: info.summary || "", compact: info,
+})
 
 export function appendCompactTurnIfMissing(prev: ChatTurn[], compactTurn: ChatTurn): ChatTurn[] {
   const cid = compactTurn.compact?.compactionId
-  if (
-    cid &&
-    prev.some(
-      (t) =>
-        t.role === "compact" &&
-        (t.compact?.compactionId === cid || t.id === compactTurn.id),
-    )
-  ) {
-    return prev
-  }
+  if (cid && prev.some((t) => t.role === "compact" && (t.compact?.compactionId === cid || t.id === compactTurn.id))) return prev
   const last = prev[prev.length - 1]
   if (
-    last &&
-    last.role === "compact" &&
-    last.compact &&
-    compactTurn.compact &&
+    last?.role === "compact" && last.compact && compactTurn.compact &&
     last.compact.beforeTokens === compactTurn.compact.beforeTokens &&
     last.compact.afterTokens === compactTurn.compact.afterTokens &&
     (last.compact.summary || "") === (compactTurn.compact.summary || "")
-  ) {
-    return prev
-  }
+  ) return prev
   return [...prev, compactTurn]
 }
 
-export function appendTimelineDelta(
+function appendTimelineUnique(
   timeline: ChatTimelineItem[] | undefined,
-  kind: "thinking" | "text",
-  delta: string,
-  turnId: string,
+  exists: (item: ChatTimelineItem) => boolean,
+  create: (len: number) => ChatTimelineItem,
+): ChatTimelineItem[] {
+  const list = timeline ? [...timeline] : []
+  if (!list.some(exists)) list.push(create(list.length))
+  return list
+}
+
+export function appendTimelineDelta(
+  timeline: ChatTimelineItem[] | undefined, kind: "thinking" | "text", delta: string, turnId: string,
 ): ChatTimelineItem[] {
   const list = timeline ? [...timeline] : []
   const last = list[list.length - 1]
-  if (last && last.kind === kind) {
-    list[list.length - 1] = { ...last, text: last.text + delta }
-    return list
-  }
-  list.push({
-    id: `${turnId}-${kind}-${list.length}`,
-    kind,
-    text: delta,
-  })
+  if (last?.kind === kind) list[list.length - 1] = { ...last, text: last.text + delta }
+  else list.push({ id: `${turnId}-${kind}-${list.length}`, kind, text: delta })
   return list
 }
 
-export function appendTimelineContext(
-  timeline: ChatTimelineItem[] | undefined,
-  ctx: ContextInjectionItem,
-  turnId: string,
-): ChatTimelineItem[] {
+export const appendTimelineContext = (timeline: ChatTimelineItem[] | undefined, ctx: ContextInjectionItem, turnId: string): ChatTimelineItem[] =>
+  appendTimelineUnique(
+    timeline,
+    (it) => it.kind === "context" && it.context.source === ctx.source && it.context.body === ctx.body,
+    (len) => ({ id: `${turnId}-ctx-${len}`, kind: "context", context: ctx }),
+  )
+
+export function upsertTimelineTool(timeline: ChatTimelineItem[] | undefined, tool: ChatToolCall): ChatTimelineItem[] {
   const list = timeline ? [...timeline] : []
-  if (
-    list.some(
-      (item) =>
-        item.kind === "context" &&
-        item.context.source === ctx.source &&
-        item.context.body === ctx.body,
-    )
-  ) {
-    return list
-  }
-  list.push({
-    id: `${turnId}-ctx-${list.length}`,
-    kind: "context",
-    context: ctx,
-  })
+  const idx = list.findIndex((it) => it.kind === "tool" && it.tool.id === tool.id)
+  const item: ChatTimelineItem = { id: tool.id, kind: "tool", tool }
+  if (idx >= 0) list[idx] = item
+  else list.push(item)
   return list
 }
 
-export function upsertTimelineTool(
-  timeline: ChatTimelineItem[] | undefined,
-  tool: ChatToolCall,
-): ChatTimelineItem[] {
-  const list = timeline ? [...timeline] : []
-  const idx = list.findIndex((item) => item.kind === "tool" && item.tool.id === tool.id)
-  if (idx >= 0) {
-    list[idx] = { id: tool.id, kind: "tool", tool }
-    return list
-  }
-  list.push({ id: tool.id, kind: "tool", tool })
-  return list
-}
-
-export function appendTimelineMedia(
-  timeline: ChatTimelineItem[] | undefined,
-  media: TurnMediaItem,
-): ChatTimelineItem[] {
-  const list = timeline ? [...timeline] : []
-  if (
-    list.some(
-      (item) =>
-        item.kind === "media" &&
-        (item.media.id === media.id || (media.path && item.media.path === media.path)),
-    )
-  ) {
-    return list
-  }
-  list.push({ id: `media-${media.id}`, kind: "media", media })
-  return list
-}
+export const appendTimelineMedia = (timeline: ChatTimelineItem[] | undefined, media: TurnMediaItem): ChatTimelineItem[] =>
+  appendTimelineUnique(
+    timeline,
+    (it) => it.kind === "media" && (it.media.id === media.id || Boolean(media.path && it.media.path === media.path)),
+    () => ({ id: `media-${media.id}`, kind: "media", media }),
+  )
 
 export function appendTimelineSteer(
-  timeline: ChatTimelineItem[] | undefined,
-  text: string,
-  turnId: string,
-  timestamp?: string,
+  timeline: ChatTimelineItem[] | undefined, text: string, turnId: string, timestamp?: string,
 ): ChatTimelineItem[] {
   const clean = text.trim()
   if (!clean) return timeline ?? []
@@ -231,35 +145,24 @@ export function appendTimelineSteer(
       break
     }
   }
-  list.push({
-    id: `${turnId}-steer-${list.length}-${Date.now()}`,
-    kind: "steer",
-    text: clean,
-    timestamp: timestamp || hhmm(),
-  })
+  list.push({ id: `${turnId}-steer-${list.length}-${Date.now()}`, kind: "steer", text: clean, timestamp: timestamp || hhmm() })
   return list
 }
 
-export function findModelDescriptor(
-  items: ModelDescriptor[],
-  modelId?: string | null,
-): ModelDescriptor | null {
+export function findModelDescriptor(items: ModelDescriptor[], modelId?: string | null): ModelDescriptor | null {
   if (!modelId || items.length === 0) return null
-  const exact = items.find((m) => m.id === modelId)
-  if (exact) return exact
   const lower = modelId.toLowerCase()
-  return items.find((m) => m.id.toLowerCase() === lower) ?? null
+  return items.find((m) => m.id === modelId) ?? items.find((m) => m.id.toLowerCase() === lower) ?? null
 }
 
 export function formatModelWindowShort(tokens?: number): string {
   if (!tokens || tokens <= 0) return ""
   if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`
-  if (tokens >= 1_000) return `${Math.round(tokens / 1_000)}K`
-  return String(tokens)
+  return tokens >= 1_000 ? `${Math.round(tokens / 1_000)}K` : String(tokens)
 }
 
-export function stripMarkdownPreview(raw: string): string {
-  return raw
+export const stripMarkdownPreview = (raw: string): string =>
+  raw
     .replace(/```[\s\S]*?```/g, " [代码] ")
     .replace(/`([^`]+)`/g, "$1")
     .replace(/!\[[^\]]*\]\([^)]*\)/g, " [图片] ")
@@ -268,72 +171,85 @@ export function stripMarkdownPreview(raw: string): string {
     .replace(/[*_~>]+/g, "")
     .replace(/\s+/g, " ")
     .trim()
+
+export const deriveTurnTextFromTimeline = (timeline: ChatTimelineItem[]): string =>
+  timeline
+    .filter((item): item is Extract<ChatTimelineItem, { kind: "text" }> => item.kind === "text" && item.text.length > 0)
+    .map((item) => item.text)
+    .join("\n\n")
+
+function pushAssistantSection(assistant: ChatTurn, kind: "thinking" | "text", text: string): void {
+  if (!text) return
+  const tl = assistant.timeline || []
+  assistant.timeline = [...tl, { id: `${assistant.id}-${kind}-${tl.length}`, kind, text }]
+  if (kind === "thinking") assistant.thinking = assistant.thinking ? `${assistant.thinking}\n\n${text}` : text
+  else assistant.text = assistant.text ? `${assistant.text}\n\n${text}` : text
 }
 
-export function deriveTurnTextFromTimeline(timeline: ChatTimelineItem[]): string {
-  return timeline
-    .filter((item): item is Extract<ChatTimelineItem, { kind: "text" }> => item.kind === "text")
-    .map((item) => item.text)
-    .filter((s) => s.length > 0)
-    .join("\n\n")
+function accumulateAssistantUsage(assistant: ChatTurn, e: TrajectoryEntry): void {
+  const meta = isRecord(e.sourceMeta) ? e.sourceMeta : null
+  const c = parseUsageCounts(meta, e.tokenCount)
+  const dur = Number(meta?.durationMs ?? e.durationMs ?? 0) || 0
+  let provider = typeof meta?.provider === "string" ? meta.provider : undefined
+  let model = typeof meta?.model === "string" ? meta.model : undefined
+  if (!model && typeof e.source === "string" && e.source.startsWith("model:")) {
+    const rest = e.source.slice(6)
+    const slash = rest.indexOf("/")
+    if (slash > 0) {
+      provider ||= rest.slice(0, slash)
+      model = rest.slice(slash + 1)
+    } else if (rest) model = rest
+  }
+  if (c.totalTokens <= 0 && c.inputTokens <= 0 && c.outputTokens <= 0 && dur <= 0) return
+  const prev = assistant.turnUsage
+  const add = (a?: number, b = 0) => (a ?? 0) + b || undefined
+  assistant.turnUsage = {
+    totalTokens: add(prev?.totalTokens, c.totalTokens || c.inputTokens + c.outputTokens),
+    inputTokens: add(prev?.inputTokens, c.inputTokens),
+    uncachedInputTokens: add(prev?.uncachedInputTokens, c.uncachedInputTokens),
+    cacheReadTokens: add(prev?.cacheReadTokens, c.cacheReadTokens),
+    outputTokens: add(prev?.outputTokens, c.outputTokens),
+    model: model || prev?.model,
+    provider: provider || prev?.provider,
+    durationMs: add(prev?.durationMs, dur),
+  }
 }
 
 export function hydrateTurnsFromTrajectory(entries: TrajectoryEntry[]): ChatTurn[] {
   const turns: ChatTurn[] = []
-  const state: {
-    currentAssistant: ChatTurn | null
-    lastUser: ChatTurn | null
-    pendingContexts: ContextInjectionItem[]
-  } = {
-    currentAssistant: null,
-    lastUser: null,
-    pendingContexts: [],
+  const state: { currentAssistant: ChatTurn | null; lastUser: ChatTurn | null; pendingContexts: ContextInjectionItem[] } = {
+    currentAssistant: null, lastUser: null, pendingContexts: [],
+  }
+
+  const flushContexts = () => {
+    if (state.pendingContexts.length === 0 || !state.lastUser) return
+    state.lastUser.contexts = [...(state.lastUser.contexts || []), ...state.pendingContexts]
+    state.pendingContexts = []
   }
 
   const ensureAssistant = (e: TrajectoryEntry, stamp: string): ChatTurn => {
     if (!state.currentAssistant) {
       const id = e.turnId ? `${e.turnId}-a` : `traj-${e.id}-a`
-      const initialTimeline: ChatTimelineItem[] = []
-      for (const ctx of state.pendingContexts) {
-        initialTimeline.push({
-          id: `${id}-ctx-${initialTimeline.length}`,
-          kind: "context",
-          context: ctx,
-        })
-      }
+      const timeline: ChatTimelineItem[] = state.pendingContexts.map((context, i) => ({ id: `${id}-ctx-${i}`, kind: "context", context }))
       state.pendingContexts = []
-      state.currentAssistant = {
-        id,
-        role: "assistant",
-        text: "",
-        thinking: "",
-        tools: [],
-        timeline: initialTimeline,
-        streaming: false,
-        timestamp: stamp,
-      }
+      state.currentAssistant = { id, role: "assistant", text: "", thinking: "", tools: [], timeline, streaming: false, timestamp: stamp }
       turns.push(state.currentAssistant)
     }
     return state.currentAssistant
   }
 
   for (const e of entries) {
-    const stamp = e.timestampMs
-      ? new Date(e.timestampMs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-      : ""
+    const stamp = e.timestampMs ? new Date(e.timestampMs).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : ""
+    const fallbackPreview = (e.preview || e.summary || "").trim()
+    const rawObj = isRecord(e.rawContent) ? e.rawContent : null
+
     if (e.kind === "user") {
-      if (state.pendingContexts.length > 0 && state.lastUser) {
-        state.lastUser.contexts = [...(state.lastUser.contexts || []), ...state.pendingContexts]
-        state.pendingContexts = []
-      }
+      flushContexts()
       state.currentAssistant = null
-      const userBlocksText = Array.isArray(e.blocks)
-        ? e.blocks.filter((b) => String(b.type || "").toUpperCase() === "TEXT" && typeof b.text === "string" && b.text.trim()).map((b) => b.text!).join("\n\n")
-        : ""
-      const rawText = typeof e.rawContent === "string" ? e.rawContent : userBlocksText || (e.preview || e.summary || "").trim()
+      const rawText = typeof e.rawContent === "string" ? e.rawContent : joinBlocksByType(e.blocks, "TEXT") || fallbackPreview
       const { cleanText, attachments } = hydrateUserTurnInput(rawText, e.blocks)
       if (!cleanText && attachments.length === 0) continue
-      const uTurn: ChatTurn = {
+      state.lastUser = {
         id: e.turnId ? `${e.turnId}-u` : `traj-${e.id}-u`,
         role: "user",
         text: cleanText,
@@ -341,258 +257,75 @@ export function hydrateTurnsFromTrajectory(entries: TrajectoryEntry[]): ChatTurn
         contexts: [],
         timestamp: stamp,
       }
-      turns.push(uTurn)
-      state.lastUser = uTurn
+      turns.push(state.lastUser)
     } else if (e.kind === "context") {
       const ctx = extractContextBlockFromEntry(e)
       if (!ctx) continue
       if (state.currentAssistant) {
-        state.currentAssistant.timeline = appendTimelineContext(
-          state.currentAssistant.timeline,
-          ctx,
-          state.currentAssistant.id,
-        )
-      } else {
-        if (!state.pendingContexts.some((c) => c.source === ctx.source && c.body === ctx.body)) {
-          state.pendingContexts.push(ctx)
-        }
+        state.currentAssistant.timeline = appendTimelineContext(state.currentAssistant.timeline, ctx, state.currentAssistant.id)
+      } else if (!state.pendingContexts.some((c) => c.source === ctx.source && c.body === ctx.body)) {
+        state.pendingContexts.push(ctx)
       }
     } else if (e.kind === "compact") {
-      const compactInfo = extractCompactInfoFromEntry(e)
-      const compactTurn = buildCompactTurn(compactInfo, stamp)
-      if (
-        !turns.some((t) => t.role === "compact" && t.compact?.compactionId === compactInfo.compactionId)
-      ) {
-        turns.push(compactTurn)
-      }
+      const info = extractCompactInfoFromEntry(e)
+      if (!turns.some((t) => t.role === "compact" && t.compact?.compactionId === info.compactionId)) turns.push(buildCompactTurn(info, stamp))
       state.currentAssistant = null
     } else if (e.kind === "thinking") {
       const assistant = ensureAssistant(e, stamp)
-      const hasBlocks = Array.isArray(e.blocks) && e.blocks.length > 0
-      const reasoningBlockText = hasBlocks
-        ? e.blocks!
-            .filter(
-              (b) =>
-                String(b.type || "").toUpperCase() === "REASONING" &&
-                typeof b.text === "string" &&
-                b.text.trim(),
-            )
-            .map((b) => b.text!.trim())
-            .join("\n\n")
-        : ""
-      const thinkingText = (
-        reasoningBlockText ||
-        (e.thinkingPreview || "").trim() ||
-        (e.preview || e.summary || "").trim()
-      ).trim()
-      if (thinkingText) {
-        assistant.timeline = [
-          ...(assistant.timeline || []),
-          {
-            id: `${assistant.id}-thinking-${(assistant.timeline || []).length}`,
-            kind: "thinking",
-            text: thinkingText,
-          },
-        ]
-        assistant.thinking = assistant.thinking
-          ? `${assistant.thinking}\n\n${thinkingText}`
-          : thinkingText
-      }
+      const thinkingText = (joinBlocksByType(e.blocks, "REASONING", true) || (e.thinkingPreview || "").trim() || fallbackPreview).trim()
+      pushAssistantSection(assistant, "thinking", thinkingText)
       assistant.streaming = e.status === "running"
     } else if (e.kind === "tool") {
       const assistant = ensureAssistant(e, stamp)
-      const status: "running" | "awaiting_approval" | "success" | "error" =
-        e.failed || e.status === "error" || e.status === "failed"
-          ? "error"
-          : e.status === "running"
-            ? "running"
-            : "success"
-      const rawObj = e.rawContent && typeof e.rawContent === "object" ? (e.rawContent as Record<string, unknown>) : null
-      const toolArgs = (typeof rawObj?.arguments === "string" && rawObj.arguments) || (typeof e.blocks?.[0]?.arguments === "string" ? e.blocks[0].arguments : undefined)
+      const callId = e.callId || e.id
+      const status = e.failed || e.status === "error" || e.status === "failed" ? "error" : e.status === "running" ? "running" : "success"
       const toolOut = typeof e.rawContent === "string" ? e.rawContent : typeof rawObj?.output === "string" ? rawObj.output : e.preview
       const toolItem: ChatToolCall = {
-        id: e.callId || e.id,
+        id: callId,
         verb: e.verb || e.toolName || "tool",
         target: e.target || "",
         status,
         summary: e.summary || e.preview || "",
         durationMs: e.durationMs || 0,
-        arguments: toolArgs,
+        arguments: (typeof rawObj?.arguments === "string" && rawObj.arguments) || (typeof e.blocks?.[0]?.arguments === "string" ? e.blocks[0].arguments : undefined),
         rawOutput: toolOut,
         diff: e.diff,
       }
       assistant.tools = [...(assistant.tools || []), toolItem]
       assistant.timeline = upsertTimelineTool(assistant.timeline, toolItem)
       if ((e.toolName === "read_image" || e.verb === "Read image") && status === "success") {
-        let imgPath = e.target || ""
-        let imgName = imgPath ? imgPath.split(/[/\\]/).pop() || imgPath : "image"
-        let sizeBytes: number | undefined
-        if (typeof toolOut === "string" && toolOut.trim().startsWith("{")) {
-          try {
-            const parsed = JSON.parse(toolOut) as Record<string, unknown>
-            if (typeof parsed.path === "string" && parsed.path) imgPath = parsed.path
-            if (typeof parsed.name === "string" && parsed.name) imgName = parsed.name
-            if (typeof parsed.sizeBytes === "number") sizeBytes = parsed.sizeBytes
-          } catch {
-            // ignore non-json
-          }
-        }
+        const parsed = typeof toolOut === "string" ? tryParseJsonObject(toolOut) : null
+        const imgPath = (typeof parsed?.path === "string" && parsed.path) || e.target || ""
         if (imgPath) {
           const mediaItem: TurnMediaItem = {
-            id: `traj-img-${e.callId || e.id}`,
+            id: `traj-img-${callId}`,
             kind: "image",
-            name: imgName,
+            name: (typeof parsed?.name === "string" && parsed.name) || imgPath.split(/[/\\]/).pop() || imgPath,
             path: imgPath,
-            sizeBytes,
+            sizeBytes: typeof parsed?.sizeBytes === "number" ? parsed.sizeBytes : undefined,
           }
-          const existing = assistant.media || []
-          if (!existing.some((m) => m.path === imgPath)) {
-            assistant.media = [...existing, mediaItem]
-          }
+          if (!(assistant.media || []).some((m) => m.path === imgPath)) assistant.media = [...(assistant.media || []), mediaItem]
           assistant.timeline = appendTimelineMedia(assistant.timeline, mediaItem)
         }
       }
     } else if (e.kind === "assistant") {
       const assistant = ensureAssistant(e, stamp)
       const hasBlocks = Array.isArray(e.blocks) && e.blocks.length > 0
-      const reasoningBlockText = hasBlocks
-        ? e.blocks!
-            .filter(
-              (b) =>
-                String(b.type || "").toUpperCase() === "REASONING" &&
-                typeof b.text === "string" &&
-                b.text.trim(),
-            )
-            .map((b) => b.text!.trim())
-            .join("\n\n")
-        : ""
-      const textBlockContent = hasBlocks
-        ? e.blocks!
-            .filter(
-              (b) =>
-                String(b.type || "").toUpperCase() === "TEXT" &&
-                typeof b.text === "string" &&
-                b.text.trim(),
-            )
-            .map((b) => b.text!)
-            .join("\n\n")
-        : ""
-      const rawObj =
-        e.rawContent && typeof e.rawContent === "object"
-          ? (e.rawContent as Record<string, unknown>)
-          : null
-      const rawThinking =
-        rawObj && typeof rawObj.thinking === "string" ? rawObj.thinking.trim() : ""
-      const rawOutput =
-        typeof e.rawContent === "string"
-          ? e.rawContent
-          : rawObj && typeof rawObj.output === "string"
-            ? rawObj.output
-            : ""
-      const thinkingText = reasoningBlockText || rawThinking || (e.thinkingPreview || "").trim()
-      let content = textBlockContent || rawOutput
-      if (!content && !hasBlocks) {
-        const fallback = (e.preview || e.summary || "").trim()
-        if (fallback && fallback !== "(仅工具调用)" && fallback !== thinkingText) {
-          content = fallback
-        }
-      }
-      if (thinkingText) {
-        assistant.timeline = [
-          ...(assistant.timeline || []),
-          {
-            id: `${assistant.id}-thinking-${(assistant.timeline || []).length}`,
-            kind: "thinking",
-            text: thinkingText,
-          },
-        ]
-        assistant.thinking = assistant.thinking
-          ? `${assistant.thinking}\n\n${thinkingText}`
-          : thinkingText
-      }
-      if (content) {
-        content = stripRawA2uiTags(content)
-      }
-      if (content) {
-        assistant.timeline = [
-          ...(assistant.timeline || []),
-          {
-            id: `${assistant.id}-text-${(assistant.timeline || []).length}`,
-            kind: "text",
-            text: content,
-          },
-        ]
-        assistant.text = assistant.text ? `${assistant.text}\n\n${content}` : content
-      }
-      if (e.status === "error" || e.failed) {
-        assistant.error = e.summary || "执行失败"
-      }
-      const meta = e.sourceMeta && typeof e.sourceMeta === "object" ? e.sourceMeta : null
-      const metaUsage =
-        meta && meta.usage && typeof meta.usage === "object"
-          ? (meta.usage as Record<string, unknown>)
-          : null
-      const entryTokens =
-        Number(metaUsage?.totalTokens ?? metaUsage?.total_tokens ?? e.tokenCount ?? 0) || 0
-      const entryInput =
-        Number(metaUsage?.inputTokens ?? metaUsage?.prompt_tokens ?? meta?.inputTokens ?? 0) || 0
-      const entryCacheRead =
-        Number(
-          metaUsage?.cacheReadTokens ?? metaUsage?.cached_tokens ?? meta?.cacheReadTokens ?? 0,
-        ) || 0
-      const entryUncached =
-        Number(
-          metaUsage?.uncachedInputTokens ??
-            meta?.uncachedInputTokens ??
-            Math.max(0, entryInput - entryCacheRead),
-        ) || 0
-      const entryOutput =
-        Number(
-          metaUsage?.outputTokens ?? metaUsage?.completion_tokens ?? meta?.outputTokens ?? 0,
-        ) || 0
-      const entryDur = Number(meta?.durationMs ?? e.durationMs ?? 0) || 0
-      const sourceStr = typeof e.source === "string" ? e.source : ""
-      let parsedProvider: string | undefined =
-        typeof meta?.provider === "string" ? meta.provider : undefined
-      let parsedModel: string | undefined =
-        typeof meta?.model === "string" ? meta.model : undefined
-      if (!parsedModel && sourceStr.startsWith("model:")) {
-        const rest = sourceStr.slice(6)
-        const slashIdx = rest.indexOf("/")
-        if (slashIdx > 0) {
-          parsedProvider = parsedProvider || rest.slice(0, slashIdx)
-          parsedModel = rest.slice(slashIdx + 1)
-        } else if (rest) {
-          parsedModel = rest
-        }
-      }
-      if (entryTokens > 0 || entryInput > 0 || entryOutput > 0 || entryDur > 0) {
-        const prev = assistant.turnUsage
-        const nextTotal = (prev?.totalTokens ?? 0) + (entryTokens || entryInput + entryOutput)
-        const nextInput = (prev?.inputTokens ?? 0) + entryInput
-        const nextCacheRead = (prev?.cacheReadTokens ?? 0) + entryCacheRead
-        const nextUncached = (prev?.uncachedInputTokens ?? 0) + entryUncached
-        const nextOutput = (prev?.outputTokens ?? 0) + entryOutput
-        const nextDur = (prev?.durationMs ?? 0) + entryDur
-        assistant.turnUsage = {
-          totalTokens: nextTotal || undefined,
-          inputTokens: nextInput || undefined,
-          uncachedInputTokens: nextUncached || undefined,
-          cacheReadTokens: nextCacheRead || undefined,
-          outputTokens: nextOutput || undefined,
-          model: parsedModel || prev?.model,
-          provider: parsedProvider || prev?.provider,
-          durationMs: nextDur || undefined,
-        }
-      }
+      const rawOutput = typeof e.rawContent === "string" ? e.rawContent : typeof rawObj?.output === "string" ? rawObj.output : ""
+      const thinkingText =
+        joinBlocksByType(e.blocks, "REASONING", true) || (typeof rawObj?.thinking === "string" ? rawObj.thinking.trim() : "") || (e.thinkingPreview || "").trim()
+      let content = joinBlocksByType(e.blocks, "TEXT") || rawOutput
+      if (!content && !hasBlocks && fallbackPreview && fallbackPreview !== "(仅工具调用)" && fallbackPreview !== thinkingText) content = fallbackPreview
+      pushAssistantSection(assistant, "thinking", thinkingText)
+      if (content) pushAssistantSection(assistant, "text", stripRawA2uiTags(content))
+      if (e.status === "error" || e.failed) assistant.error = e.summary || "执行失败"
+      accumulateAssistantUsage(assistant, e)
       assistant.streaming = e.status === "running"
     } else if (e.kind === "a2ui" && !e.blocking && e.surfaceId) {
       const assistant = ensureAssistant(e, stamp)
       assistant.timeline = appendTimelineA2ui(assistant.timeline, e.surfaceId)
     }
   }
-  if (state.pendingContexts.length > 0 && state.lastUser) {
-    state.lastUser.contexts = [...(state.lastUser.contexts || []), ...state.pendingContexts]
-  }
+  flushContexts()
   return turns
 }

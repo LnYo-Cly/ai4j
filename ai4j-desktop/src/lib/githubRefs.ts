@@ -36,221 +36,99 @@ export interface GitHubRefPreview {
   status?: number
 }
 
-const GITHUB_URL_RE =
-  /^https?:\/\/(?:www\.)?github\.com\/([A-Za-z0-9_.-]{1,100})\/([A-Za-z0-9_.-]{1,100})\/(pull|issues)\/([1-9]\d{0,7})(?:[/?#].*)?$/i
-
-const GITHUB_INTERNAL_RE =
-  /^ghref:\/\/([A-Za-z0-9_.-]{1,100})\/([A-Za-z0-9_.-]{1,100})\/(pull|issue|auto)\/([1-9]\d{0,7})$/i
-
+const GITHUB_URL_RE = /^https?:\/\/(?:www\.)?github\.com\/([A-Za-z0-9_.-]{1,100})\/([A-Za-z0-9_.-]{1,100})\/(pull|issues)\/([1-9]\d{0,7})(?:[/?#].*)?$/i
+const GITHUB_INTERNAL_RE = /^ghref:\/\/([A-Za-z0-9_.-]{1,100})\/([A-Za-z0-9_.-]{1,100})\/(pull|issue|auto)\/([1-9]\d{0,7})$/i
 const PROTECTED_MD_RE = /(!?\[[^\]]*\]\([^)\n]+\)|https?:\/\/[^\s<>()]+)/g
-
-const CROSS_REPO_SHORTHAND_RE =
-  /(^|[\s([{\u3000-\u303F\u4E00-\u9FFF\uFF00-\uFFEF,;:])([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\/([A-Za-z0-9_.-]{1,100})#([1-9]\d{0,6})(?![A-Za-z0-9_/-])/g
-
-const CONTEXT_PULL_RE =
-  /(^|[\s([{\u3000-\u303F\u4E00-\u9FFF\uFF00-\uFFEF,;:])((?:PR|Pull\s+Request|拉取请求|合并请求)\s*)(#([1-9]\d{0,6}))(?![A-Za-z0-9_/-])/gi
-
-const CONTEXT_ISSUE_RE =
-  /(^|[\s([{\u3000-\u303F\u4E00-\u9FFF\uFF00-\uFFEF,;:])((?:Issues?)\s*)(#([1-9]\d{0,6}))(?![A-Za-z0-9_/-])/gi
-
-const CONTEXT_AUTO_RE =
-  /(^|[\s([{\u3000-\u303F\u4E00-\u9FFF\uFF00-\uFFEF,;:])((?:Fixes|Fixed|Closes|Closed|Resolves|Resolved|Refs?|修复|关联|合并)\s*)(#([1-9]\d{0,6}))(?![A-Za-z0-9_/-])/gi
-
+const BOUNDARY = String.raw`(^|[\s([{\u3000-\u303F\u4E00-\u9FFF\uFF00-\uFFEF,;:])`
+const NUM_TAIL = String.raw`(#([1-9]\d{0,6}))(?![A-Za-z0-9_/-])`
+const CROSS_REPO_RE = new RegExp(`${BOUNDARY}([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))/([A-Za-z0-9_.-]{1,100})#([1-9]\\d{0,6})(?![A-Za-z0-9_/-])`, "g")
+const CONTEXT_RULES: ReadonlyArray<[RegExp, GitHubRefKind]> = [
+  [new RegExp(`${BOUNDARY}((?:PR|Pull\\s+Request|拉取请求|合并请求)\\s*)${NUM_TAIL}`, "gi"), "pull"],
+  [new RegExp(`${BOUNDARY}((?:Issues?)\\s*)${NUM_TAIL}`, "gi"), "issue"],
+  [new RegExp(`${BOUNDARY}((?:Fixes|Fixed|Closes|Closed|Resolves|Resolved|Refs?|修复|关联|合并)\\s*)${NUM_TAIL}`, "gi"), "auto"],
+]
 const CONTEXT_PAREN_RE = /(\()(#([1-9]\d{0,6}))(\))/g
 
-function isValidSegment(segment: string): boolean {
-  return Boolean(segment && segment !== "." && segment !== ".." && /^[A-Za-z0-9_.-]{1,100}$/.test(segment))
-}
+const isValidSegment = (s: string): boolean => Boolean(s && s !== "." && s !== ".." && /^[A-Za-z0-9_.-]{1,100}$/.test(s))
 
-export function buildGitHubWebUrl(owner: string, repo: string, kind: GitHubRefKind, number: number): string {
-  const pathPart = kind === "issue" ? "issues" : "pull"
-  return `https://github.com/${owner}/${repo}/${pathPart}/${number}`
-}
+export const buildGitHubWebUrl = (owner: string, repo: string, kind: GitHubRefKind, number: number): string =>
+  `https://github.com/${owner}/${repo}/${kind === "issue" ? "issues" : "pull"}/${number}`
 
-export function buildGitHubInternalHref(ref: {
-  owner: string
-  repo: string
-  kind: GitHubRefKind
-  number: number
-}): string {
-  return `ghref://${ref.owner}/${ref.repo}/${ref.kind}/${ref.number}`
-}
+export const buildGitHubInternalHref = (ref: { owner: string; repo: string; kind: GitHubRefKind; number: number }): string =>
+  `ghref://${ref.owner}/${ref.repo}/${ref.kind}/${ref.number}`
 
-/**
- * Parses an external GitHub PR or Issue URL into a normalized descriptor.
- */
-export function parseGitHubRefUrl(rawHref: string): GitHubRefDescriptor | null {
+function parseDescriptor(
+  rawHref: string,
+  re: RegExp,
+  resolveKind: (raw: string) => GitHubRefKind,
+  resolveUrl?: (owner: string, repo: string, kind: GitHubRefKind, number: number) => string,
+): GitHubRefDescriptor | null {
   const trimmed = (rawHref || "").trim()
-  const match = GITHUB_URL_RE.exec(trimmed)
+  const match = re.exec(trimmed)
   if (!match) return null
-  const owner = match[1]
-  const repo = match[2]
-  if (!isValidSegment(owner) || !isValidSegment(repo)) return null
-  const kind: GitHubRefKind = match[3].toLowerCase() === "pull" ? "pull" : "issue"
-  const number = Number(match[4])
-  if (!Number.isSafeInteger(number) || number <= 0) return null
-  return {
-    owner,
-    repo,
-    fullName: `${owner}/${repo}`,
-    number,
-    kind,
-    url: trimmed,
-  }
+  const [, owner, repo, rawKind, numStr] = match
+  const number = Number(numStr)
+  if (!isValidSegment(owner) || !isValidSegment(repo) || !Number.isSafeInteger(number) || number <= 0) return null
+  const kind = resolveKind(rawKind)
+  return { owner, repo, fullName: `${owner}/${repo}`, number, kind, url: resolveUrl ? resolveUrl(owner, repo, kind, number) : trimmed }
 }
 
-/**
- * Parses an internal `ghref://owner/repo/kind/number` link emitted by markdown preprocessing.
- */
-export function parseGitHubInternalHref(rawHref: string): GitHubRefDescriptor | null {
-  const trimmed = (rawHref || "").trim()
-  const match = GITHUB_INTERNAL_RE.exec(trimmed)
-  if (!match) return null
-  const owner = match[1]
-  const repo = match[2]
-  if (!isValidSegment(owner) || !isValidSegment(repo)) return null
-  const kind = match[3].toLowerCase() as GitHubRefKind
-  const number = Number(match[4])
-  if (!Number.isSafeInteger(number) || number <= 0) return null
-  return {
-    owner,
-    repo,
-    fullName: `${owner}/${repo}`,
-    number,
-    kind,
-    url: buildGitHubWebUrl(owner, repo, kind, number),
-  }
-}
+export const parseGitHubRefUrl = (rawHref: string): GitHubRefDescriptor | null =>
+  parseDescriptor(rawHref, GITHUB_URL_RE, (raw) => (raw.toLowerCase() === "pull" ? "pull" : "issue"))
 
-/**
- * Rewrites `owner/repo#123` and workspace-contextual `PR #123` / `Issue #123` / `(#123)`
- * references in a plain prose markdown segment (already outside code fences/inline code)
- * into `ghref://` links while skipping existing markdown links and raw URLs.
- */
-export function rewriteGitHubShorthands(
-  proseSegment: string,
-  defaultRepo?: GitHubWorkspaceRepo | null,
-): string {
+export const parseGitHubInternalHref = (rawHref: string): GitHubRefDescriptor | null =>
+  parseDescriptor(rawHref, GITHUB_INTERNAL_RE, (raw) => raw.toLowerCase() as GitHubRefKind, buildGitHubWebUrl)
+
+const mapUnprotected = (text: string, fn: (chunk: string) => string): string =>
+  text.split(PROTECTED_MD_RE).map((chunk, i) => (i % 2 === 1 || !chunk.includes("#") ? chunk : fn(chunk))).join("")
+
+export function rewriteGitHubShorthands(proseSegment: string, defaultRepo?: GitHubWorkspaceRepo | null): string {
   if (!proseSegment || !proseSegment.includes("#")) return proseSegment
-  const hasDefault = Boolean(defaultRepo && isValidSegment(defaultRepo.owner) && isValidSegment(defaultRepo.repo))
+  const validDefault = defaultRepo && isValidSegment(defaultRepo.owner) && isValidSegment(defaultRepo.repo) ? defaultRepo : null
 
-  const parts = proseSegment.split(PROTECTED_MD_RE)
-  return parts
-    .map((chunk, idx) => {
-      if (idx % 2 === 1 || !chunk || !chunk.includes("#")) return chunk
-
-      // 1. Explicit owner/repo#123
-      let out = chunk.replace(
-        CROSS_REPO_SHORTHAND_RE,
-        (full, prefix: string, owner: string, repo: string, numStr: string) => {
-          if (!isValidSegment(owner) || !isValidSegment(repo)) return full
-          const num = Number(numStr)
-          if (!Number.isSafeInteger(num) || num <= 0) return full
-          const href = buildGitHubInternalHref({ owner, repo, kind: "auto", number: num })
-          const label =
-            hasDefault &&
-            defaultRepo &&
-            owner.toLowerCase() === defaultRepo.owner.toLowerCase() &&
-            repo.toLowerCase() === defaultRepo.repo.toLowerCase()
-              ? `#${num}`
-              : `${owner}/${repo}#${num}`
-          return `${prefix}[${label}](${href})`
-        },
-      )
-
-      if (!hasDefault || !defaultRepo) return out
-
-      // Split again so newly generated ghref links are never double-matched below
-      const subParts = out.split(PROTECTED_MD_RE)
-      out = subParts
-        .map((sub, subIdx) => {
-          if (subIdx % 2 === 1 || !sub || !sub.includes("#")) return sub
-          let next = sub.replace(
-            CONTEXT_PULL_RE,
-            (_m, prefix: string, keyword: string, hashNum: string, numStr: string) => {
-              const href = buildGitHubInternalHref({
-                owner: defaultRepo.owner,
-                repo: defaultRepo.repo,
-                kind: "pull",
-                number: Number(numStr),
-              })
-              return `${prefix}${keyword}[${hashNum}](${href})`
-            },
-          )
-          next = next.replace(
-            CONTEXT_ISSUE_RE,
-            (_m, prefix: string, keyword: string, hashNum: string, numStr: string) => {
-              const href = buildGitHubInternalHref({
-                owner: defaultRepo.owner,
-                repo: defaultRepo.repo,
-                kind: "issue",
-                number: Number(numStr),
-              })
-              return `${prefix}${keyword}[${hashNum}](${href})`
-            },
-          )
-          next = next.replace(
-            CONTEXT_AUTO_RE,
-            (_m, prefix: string, keyword: string, hashNum: string, numStr: string) => {
-              const href = buildGitHubInternalHref({
-                owner: defaultRepo.owner,
-                repo: defaultRepo.repo,
-                kind: "auto",
-                number: Number(numStr),
-              })
-              return `${prefix}${keyword}[${hashNum}](${href})`
-            },
-          )
-          next = next.replace(
-            CONTEXT_PAREN_RE,
-            (_m, open: string, hashNum: string, numStr: string, close: string) => {
-              const href = buildGitHubInternalHref({
-                owner: defaultRepo.owner,
-                repo: defaultRepo.repo,
-                kind: "auto",
-                number: Number(numStr),
-              })
-              return `${open}[${hashNum}](${href})${close}`
-            },
-          )
-          return next
-        })
-        .join("")
-
-      return out
+  return mapUnprotected(proseSegment, (chunk) => {
+    const out = chunk.replace(CROSS_REPO_RE, (full, prefix: string, owner: string, repo: string, numStr: string) => {
+      const number = Number(numStr)
+      if (!isValidSegment(owner) || !isValidSegment(repo) || !Number.isSafeInteger(number) || number <= 0) return full
+      const sameRepo =
+        validDefault &&
+        owner.toLowerCase() === validDefault.owner.toLowerCase() &&
+        repo.toLowerCase() === validDefault.repo.toLowerCase()
+      return `${prefix}[${sameRepo ? `#${number}` : `${owner}/${repo}#${number}`}](${buildGitHubInternalHref({ owner, repo, kind: "auto", number })})`
     })
-    .join("")
+    if (!validDefault) return out
+    const { owner, repo } = validDefault
+    return mapUnprotected(out, (sub) => {
+      let next = sub
+      for (const [re, kind] of CONTEXT_RULES) {
+        next = next.replace(re, (_m, prefix: string, keyword: string, hashNum: string, numStr: string) =>
+          `${prefix}${keyword}[${hashNum}](${buildGitHubInternalHref({ owner, repo, kind, number: Number(numStr) })})`,
+        )
+      }
+      return next.replace(CONTEXT_PAREN_RE, (_m, open: string, hashNum: string, numStr: string, close: string) =>
+        `${open}[${hashNum}](${buildGitHubInternalHref({ owner, repo, kind: "auto", number: Number(numStr) })})${close}`,
+      )
+    })
+  })
 }
 
-/**
- * Computes the concise inline pill label for a GitHub PR/Issue link.
- */
 export function formatGitHubPillLabel(
   ref: GitHubRefDescriptor,
   rawLinkText: string,
   defaultRepo?: GitHubWorkspaceRepo | null,
 ): string {
   const text = (rawLinkText || "").trim()
-  const sameAsWorkspace = Boolean(
-    defaultRepo && defaultRepo.fullName.toLowerCase() === ref.fullName.toLowerCase(),
-  )
-  const isCanonicalLinkText =
+  const sameAsWorkspace = Boolean(defaultRepo && defaultRepo.fullName.toLowerCase() === ref.fullName.toLowerCase())
+  const isCanonical =
     !text ||
     text === ref.url ||
     /^https?:\/\/(?:www\.)?github\.com\//i.test(text) ||
     text === `#${ref.number}` ||
     text.toLowerCase() === `${ref.fullName}#${ref.number}`.toLowerCase() ||
     new RegExp(`^(?:pr|pull\\s*request|issue)\\s*#${ref.number}$`, "i").test(text)
-
-  if (!isCanonicalLinkText) {
-    return text
-  }
-  if (sameAsWorkspace || text === `#${ref.number}`) {
-    return `#${ref.number}`
-  }
-  return `${ref.fullName}#${ref.number}`
+  if (!isCanonical) return text
+  return sameAsWorkspace || text === `#${ref.number}` ? `#${ref.number}` : `${ref.fullName}#${ref.number}`
 }
 
-export function gitHubRefCacheKey(ref: Pick<GitHubRefDescriptor, "owner" | "repo" | "number">): string {
-  return `${ref.owner}/${ref.repo}#${ref.number}`.toLowerCase()
-}
+export const gitHubRefCacheKey = (ref: Pick<GitHubRefDescriptor, "owner" | "repo" | "number">): string =>
+  `${ref.owner}/${ref.repo}#${ref.number}`.toLowerCase()

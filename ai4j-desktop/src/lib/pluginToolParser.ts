@@ -1,17 +1,7 @@
-/**
- * Pure stateless parsers & A2UI surface extraction for `plugin__*` extension tool calls.
- * Zero React/component imports — obeys unidirectional `src/lib/` layering.
- */
-
-import {
-  A2UI_VERSION_V1,
-  type A2uiEnvelope,
-  type A2uiSurfaceState,
-  type CreateSurfaceOp,
-} from "../a2ui/types"
+import { A2UI_VERSION_V1, type A2uiEnvelope, type A2uiSurfaceState, type CreateSurfaceOp } from "../a2ui/types"
 import { applyA2uiEnvelope, createEmptyA2uiStore, isAcceptedA2uiVersion } from "./a2uiStore"
 import { synthesizeDoAnythingSurface } from "./doAnythingA2ui"
-import { classifyToolArchetype, stripAnsi } from "./toolParsers"
+import { classifyToolArchetype, firstString, isRecord, stripAnsi, trimmedString, truncateText, tryParseJsonObject } from "./toolParsers"
 
 export interface PluginArgPill {
   key: string
@@ -45,137 +35,63 @@ export interface PluginToolLike {
 
 const DECORATIVE_RULE_RE = /^[─━═\-_]{8,}$/
 const MAX_INLINE_PILL_LEN = 72
+const ARG_HINT_KEYS = ["target", "casePath", "recordDir", "url", "repo", "query", "action"] as const
 
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return Boolean(v) && typeof v === "object" && !Array.isArray(v)
-}
+const isPrimitive = (v: unknown): v is string | number | boolean =>
+  typeof v === "string" || typeof v === "number" || typeof v === "boolean"
 
-function isPrimitive(v: unknown): v is string | number | boolean {
-  return typeof v === "string" || typeof v === "number" || typeof v === "boolean"
-}
+const hasValidA2uiComponents = (raw: unknown): boolean =>
+  Array.isArray(raw) &&
+  raw.length > 0 &&
+  raw.every((item) => isRecord(item) && Boolean(trimmedString(item.id)) && Boolean(trimmedString(item.component)))
 
-function tryParseJsonObject(raw?: string | null): Record<string, unknown> | null {
-  if (!raw) return null
-  const trimmed = raw.trim()
-  if (!trimmed.startsWith("{")) return null
-  try {
-    const parsed = JSON.parse(trimmed)
-    return isRecord(parsed) ? parsed : null
-  } catch {
-    return null
+function formatPillValue(key: string, val: unknown): PluginArgPill {
+  if (isPrimitive(val)) {
+    const fullValue = String(val)
+    const isLong = fullValue.includes("\n") || fullValue.length > MAX_INLINE_PILL_LEN
+    return { key, display: isLong ? truncateText(fullValue.replace(/\s+/g, " "), MAX_INLINE_PILL_LEN) : fullValue, fullValue, isLong }
   }
+  const fullValue = JSON.stringify(val, null, 2)
+  const items = Array.isArray(val)
+    ? (val.length > 0 && val.length <= 4 && val.every(isPrimitive) ? val.map(String) : null)
+    : isRecord(val)
+      ? (() => {
+          const entries = Object.entries(val).filter(([, ev]) => ev !== undefined && ev !== null && ev !== "")
+          return entries.length > 0 && entries.length <= 4 && entries.every(([, ev]) => isPrimitive(ev))
+            ? entries.map(([ek, ev]) => `${ek}=${String(ev)}`)
+            : null
+        })()
+      : null
+  const compact = items?.join(", ")
+  if (compact && compact.length <= MAX_INLINE_PILL_LEN) return { key, display: compact, fullValue, isLong: false }
+  return { key, display: truncateText(JSON.stringify(val), MAX_INLINE_PILL_LEN), fullValue, isLong: true }
 }
 
-function strVal(v: unknown): string {
-  if (v === undefined || v === null) return ""
-  return String(v).trim()
-}
-
-function stringOnly(v: unknown): string {
-  return typeof v === "string" ? v.trim() : ""
-}
-
-function truncateText(text: string, maxLen: number): string {
-  if (text.length <= maxLen) return text
-  return `${text.slice(0, Math.max(0, maxLen - 1))}…`
-}
-
-function hasValidA2uiComponents(raw: unknown): boolean {
-  if (!Array.isArray(raw) || raw.length === 0) return false
-  return raw.every(
-    (item) =>
-      isRecord(item) &&
-      typeof item.id === "string" &&
-      item.id.trim().length > 0 &&
-      typeof item.component === "string" &&
-      item.component.trim().length > 0,
+export function parsePluginArgPills(rawArgs?: string | null): PluginArgPill[] {
+  const trimmed = trimmedString(rawArgs)
+  if (!trimmed) return []
+  const parsed = tryParseJsonObject(trimmed)
+  if (!parsed) {
+    return [{
+      key: "input",
+      display: truncateText(trimmed.replace(/\s+/g, " "), MAX_INLINE_PILL_LEN),
+      fullValue: trimmed,
+      isLong: trimmed.length > MAX_INLINE_PILL_LEN || trimmed.includes("\n"),
+    }]
+  }
+  return Object.entries(parsed).flatMap(([key, val]) =>
+    val === undefined || val === null || val === "" ? [] : [formatPillValue(key, val)],
   )
 }
 
-/**
- * Formats plugin tool JSON arguments into compact inline pills rather than oversized grid boxes.
- * Shallow key-value maps (e.g. `vars: { env: "staging" }`) collapse to `env=staging` pills.
- */
-export function parsePluginArgPills(rawArgs?: string | null): PluginArgPill[] {
-  if (!rawArgs || !rawArgs.trim()) return []
-  const parsed = tryParseJsonObject(rawArgs)
-  if (!parsed) {
-    const text = rawArgs.trim()
-    return [
-      {
-        key: "input",
-        display: truncateText(text.replace(/\s+/g, " "), MAX_INLINE_PILL_LEN),
-        fullValue: text,
-        isLong: text.length > MAX_INLINE_PILL_LEN || text.includes("\n"),
-      },
-    ]
-  }
-
-  const pills: PluginArgPill[] = []
-  for (const [key, val] of Object.entries(parsed)) {
-    if (val === undefined || val === null || val === "") continue
-    if (isPrimitive(val)) {
-      const fullValue = String(val)
-      const isLong = fullValue.includes("\n") || fullValue.length > MAX_INLINE_PILL_LEN
-      pills.push({
-        key,
-        display: isLong ? truncateText(fullValue.replace(/\s+/g, " "), MAX_INLINE_PILL_LEN) : fullValue,
-        fullValue,
-        isLong,
-      })
-      continue
-    }
-
-    if (Array.isArray(val) && val.length > 0 && val.length <= 4 && val.every(isPrimitive)) {
-      const joined = val.map(String).join(", ")
-      if (joined.length <= MAX_INLINE_PILL_LEN) {
-        pills.push({ key, display: joined, fullValue: JSON.stringify(val, null, 2), isLong: false })
-        continue
-      }
-    }
-
-    if (isRecord(val)) {
-      const entries = Object.entries(val).filter(([, ev]) => ev !== undefined && ev !== null && ev !== "")
-      if (entries.length > 0 && entries.length <= 4 && entries.every(([, ev]) => isPrimitive(ev))) {
-        const inline = entries.map(([ek, ev]) => `${ek}=${String(ev)}`).join(", ")
-        if (inline.length <= MAX_INLINE_PILL_LEN) {
-          pills.push({ key, display: inline, fullValue: JSON.stringify(val, null, 2), isLong: false })
-          continue
-        }
-      }
-    }
-
-    const fullValue = JSON.stringify(val, null, 2)
-    pills.push({
-      key,
-      display: truncateText(JSON.stringify(val), MAX_INLINE_PILL_LEN),
-      fullValue,
-      isLong: true,
-    })
-  }
-  return pills
-}
-
-/**
- * Separates human-readable plugin text from trailing `JSON: {...}` trailers or pure JSON envelopes
- * so GUI cards keep human output clean and tuck raw machine JSON behind a collapsible toggle.
- */
 export function splitPluginOutput(rawOutput?: string | null): ParsedPluginOutput {
   const clean = stripAnsi(rawOutput || "").replace(/\r\n/g, "\n").trim()
-  if (!clean) {
-    return { cleanText: "", structuredJson: null, rawJsonText: null }
-  }
+  if (!clean) return { cleanText: "", structuredJson: null, rawJsonText: null }
 
   const wholeJson = tryParseJsonObject(clean)
   if (wholeJson) {
-    const readable =
-      stringOnly(wholeJson.markdown) ||
-      stringOnly(wholeJson.content) ||
-      stringOnly(wholeJson.answer) ||
-      stringOnly(wholeJson.summary) ||
-      stringOnly(wholeJson.message)
     return {
-      cleanText: readable,
+      cleanText: firstString(wholeJson.markdown, wholeJson.content, wholeJson.answer, wholeJson.summary, wholeJson.message),
       structuredJson: wholeJson,
       rawJsonText: JSON.stringify(wholeJson, null, 2),
     }
@@ -188,19 +104,15 @@ export function splitPluginOutput(rawOutput?: string | null): ParsedPluginOutput
     const line = lines[i].trim()
     if (!line) continue
     const match = line.match(/^(?:JSON|A2UI)\s*:\s*(\{[\s\S]*\})$/)
-    if (match) {
-      const parsed = tryParseJsonObject(match[1])
-      if (parsed) {
-        trailerIdx = i
-        trailerJson = parsed
-      }
+    const parsed = match ? tryParseJsonObject(match[1]) : null
+    if (parsed) {
+      trailerIdx = i
+      trailerJson = parsed
     }
     break
   }
 
-  const bodyLines = (trailerIdx >= 0 ? lines.slice(0, trailerIdx) : lines).filter(
-    (line) => !DECORATIVE_RULE_RE.test(line.trim()),
-  )
+  const bodyLines = (trailerIdx >= 0 ? lines.slice(0, trailerIdx) : lines).filter((l) => !DECORATIVE_RULE_RE.test(l.trim()))
   return {
     cleanText: bodyLines.join("\n").trim(),
     structuredJson: trailerJson,
@@ -208,52 +120,21 @@ export function splitPluginOutput(rawOutput?: string | null): ParsedPluginOutput
   }
 }
 
-function toA2uiEnvelope(
-  candidate: unknown,
-  fallbackSurfaceId: string,
-  allowBareComponents: boolean,
-): A2uiEnvelope | null {
+function toA2uiEnvelope(candidate: unknown, fallbackSurfaceId: string, allowBare: boolean): A2uiEnvelope | null {
   if (!isRecord(candidate)) return null
-
   if (
     isAcceptedA2uiVersion(candidate.version) &&
     isRecord(candidate.createSurface) &&
-    typeof candidate.createSurface.surfaceId === "string" &&
-    candidate.createSurface.surfaceId.trim().length > 0 &&
+    trimmedString(candidate.createSurface.surfaceId) &&
     hasValidA2uiComponents(candidate.createSurface.components)
-  ) {
-    return candidate as unknown as A2uiEnvelope
-  }
-
-  if (
-    typeof candidate.surfaceId === "string" &&
-    candidate.surfaceId.trim().length > 0 &&
-    hasValidA2uiComponents(candidate.components)
-  ) {
-    return {
-      version: A2UI_VERSION_V1,
-      createSurface: candidate as unknown as CreateSurfaceOp,
-    }
-  }
-
-  if (allowBareComponents && hasValidA2uiComponents(candidate.components)) {
-    return {
-      version: A2UI_VERSION_V1,
-      createSurface: {
-        ...(candidate as Record<string, unknown>),
-        surfaceId: fallbackSurfaceId,
-      } as unknown as CreateSurfaceOp,
-    }
-  }
-
-  return null
+  ) return candidate as unknown as A2uiEnvelope
+  if (!hasValidA2uiComponents(candidate.components)) return null
+  if (trimmedString(candidate.surfaceId)) return { version: A2UI_VERSION_V1, createSurface: candidate as unknown as CreateSurfaceOp }
+  return allowBare
+    ? { version: A2UI_VERSION_V1, createSurface: { ...candidate, surfaceId: fallbackSurfaceId } as unknown as CreateSurfaceOp }
+    : null
 }
 
-/**
- * Resolves an A2UI surface for any plugin tool call:
- * 1. Explicit A2UI v1.0 envelope (`a2ui` property or valid root `createSurface`) emitted by any plugin.
- * 2. Built-in Studio A2UI synthesis strictly scoped to `do-anything` (`da_*`) outputs.
- */
 export function extractPluginA2uiSurface(params: {
   toolId?: string
   pluginId?: string
@@ -265,66 +146,26 @@ export function extractPluginA2uiSurface(params: {
   const surfaceId = `plugin-tool-${params.toolId || params.pluginTool || "surface"}`
 
   if (json) {
-    const explicitEnvelope =
-      toA2uiEnvelope(json.a2ui ?? json.a2uiSurface, surfaceId, true) ||
-      toA2uiEnvelope(json, surfaceId, false)
-    if (explicitEnvelope) {
-      const store = applyA2uiEnvelope(createEmptyA2uiStore(), explicitEnvelope, { state: "active" })
-      const sid = explicitEnvelope.createSurface?.surfaceId || surfaceId
-      const surface = store.surfaces[sid] || null
-      if (surface && Boolean(surface.components[surface.rootId])) {
-        return {
-          surface,
-          headerSummary: surface.title || null,
-          verdictTone: json.ok === false ? "error" : "success",
-        }
+    const explicit = toA2uiEnvelope(json.a2ui ?? json.a2uiSurface, surfaceId, true) || toA2uiEnvelope(json, surfaceId, false)
+    if (explicit) {
+      const store = applyA2uiEnvelope(createEmptyA2uiStore(), explicit, { state: "active" })
+      const surface = store.surfaces[explicit.createSurface?.surfaceId || surfaceId] || null
+      if (surface?.components[surface.rootId]) {
+        return { surface, headerSummary: surface.title || null, verdictTone: json.ok === false ? "error" : "success" }
       }
     }
-
-    const synthesized = synthesizeDoAnythingSurface(
-      surfaceId,
-      params.pluginId || "",
-      params.pluginTool || "",
-      json,
-      parsed.cleanText,
-    )
+    const synthesized = synthesizeDoAnythingSurface(surfaceId, params.pluginId || "", params.pluginTool || "", json, parsed.cleanText)
     if (synthesized) return synthesized
   }
-
-  return {
-    surface: null,
-    headerSummary: null,
-    verdictTone: "neutral",
-  }
+  return { surface: null, headerSummary: null, verdictTone: "neutral" }
 }
 
-/**
- * Formats a concise 1-line collapsed subtitle for `plugin__*` calls in `AgentBlocks.tsx`:
- * e.g. `do-anything / da_run · cases/checkout.yaml · PASS · 1/1 cases`
- */
 export function formatPluginCollapsedSubtitle(tool: PluginToolLike): string {
   const cls = classifyToolArchetype(tool.verb, tool.rawName)
   const args = tryParseJsonObject(tool.arguments)
-  const argHint =
-    strVal(args?.target) ||
-    strVal(args?.casePath) ||
-    strVal(args?.recordDir) ||
-    strVal(args?.url) ||
-    strVal(args?.repo) ||
-    strVal(args?.query) ||
-    strVal(args?.action) ||
-    ""
-  const a2ui = extractPluginA2uiSurface({
-    toolId: tool.id,
-    pluginId: cls.pluginId,
-    pluginTool: cls.pluginTool,
-    rawOutput: tool.rawOutput || tool.summary,
-  })
-  return [
-    cls.pluginId && cls.pluginTool ? `${cls.pluginId} / ${cls.pluginTool}` : tool.target || "",
-    argHint,
-    a2ui.headerSummary || "",
-  ]
+  const argHint = args ? ARG_HINT_KEYS.map((k) => (args[k] == null ? "" : String(args[k]).trim())).find(Boolean) || "" : ""
+  const a2ui = extractPluginA2uiSurface({ toolId: tool.id, pluginId: cls.pluginId, pluginTool: cls.pluginTool, rawOutput: tool.rawOutput || tool.summary })
+  return [cls.pluginId && cls.pluginTool ? `${cls.pluginId} / ${cls.pluginTool}` : tool.target || "", argHint, a2ui.headerSummary || ""]
     .filter(Boolean)
     .join(" · ")
 }

@@ -1,4 +1,5 @@
 import type { TodoItem } from "@/types"
+import { isRecord, trimmedString, tryParseJsonObject } from "./toolParsers"
 
 export interface TodoProgressSummary {
   total: number
@@ -11,62 +12,33 @@ export interface TodoProgressSummary {
   focusText: string
 }
 
-export function isTodoToolVerb(verb?: string): boolean {
-  const lower = (verb || "").trim().toLowerCase()
-  return lower === "todo" || lower === "todo_write" || lower === "todowrite"
-}
+const TODO_VERBS = new Set(["todo", "todo_write", "todowrite"])
+const DONE_STATUSES = new Set(["done", "completed", "complete", "finished"])
+const ACTIVE_STATUSES = new Set(["active", "in_progress", "in-progress", "running", "doing"])
+
+export const isTodoToolVerb = (verb?: string): boolean => TODO_VERBS.has((verb || "").trim().toLowerCase())
 
 export function normalizeTodoStatus(raw?: unknown): TodoItem["status"] {
   const lower = String(raw ?? "").trim().toLowerCase()
-  if (lower === "done" || lower === "completed" || lower === "complete" || lower === "finished") {
-    return "done"
-  }
-  if (lower === "active" || lower === "in_progress" || lower === "in-progress" || lower === "running" || lower === "doing") {
-    return "active"
-  }
-  return "pending"
-}
-
-function parseJsonObject(raw?: string): Record<string, unknown> | null {
-  if (!raw) return null
-  const trimmed = raw.trim()
-  if (!trimmed.startsWith("{")) return null
-  try {
-    const parsed = JSON.parse(trimmed)
-    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
-      ? (parsed as Record<string, unknown>)
-      : null
-  } catch {
-    return null
-  }
+  return DONE_STATUSES.has(lower) ? "done" : ACTIVE_STATUSES.has(lower) ? "active" : "pending"
 }
 
 function extractTodosArray(obj: Record<string, unknown> | null): TodoItem[] | null {
   if (!obj || !Array.isArray(obj.todos)) return null
   const out: TodoItem[] = []
-  for (let i = 0; i < obj.todos.length; i++) {
-    const entry = obj.todos[i]
-    if (!entry || typeof entry !== "object") continue
-    const rec = entry as Record<string, unknown>
-    const label = String(rec.label ?? rec.content ?? rec.title ?? rec.step ?? "").trim()
-    if (!label) continue
-    const id = String(rec.id ?? i + 1).trim() || String(i + 1)
-    const activeFormRaw = rec.activeForm ?? rec.active_form ?? rec.inProgressLabel
-    const activeForm = typeof activeFormRaw === "string" && activeFormRaw.trim() ? activeFormRaw.trim() : undefined
-    out.push({
-      id,
-      label,
-      ...(activeForm ? { activeForm } : {}),
-      status: normalizeTodoStatus(rec.status),
-    })
-  }
+  obj.todos.forEach((entry, i) => {
+    if (!isRecord(entry)) return
+    const label = String(entry.label ?? entry.content ?? entry.title ?? entry.step ?? "").trim()
+    if (!label) return
+    const id = String(entry.id ?? i + 1).trim() || String(i + 1)
+    const activeForm = trimmedString(entry.activeForm ?? entry.active_form ?? entry.inProgressLabel)
+    out.push({ id, label, ...(activeForm ? { activeForm } : {}), status: normalizeTodoStatus(entry.status) })
+  })
   return out
 }
 
 export function parseTodoToolItems(args?: string, rawOutput?: string): TodoItem[] | null {
-  const fromOut = extractTodosArray(parseJsonObject(rawOutput))
-  if (fromOut !== null) return fromOut
-  return extractTodosArray(parseJsonObject(args))
+  return extractTodosArray(tryParseJsonObject(rawOutput)) ?? extractTodosArray(tryParseJsonObject(args))
 }
 
 export function computeTodoProgress(todos: TodoItem[]): TodoProgressSummary {
@@ -78,38 +50,20 @@ export function computeTodoProgress(todos: TodoItem[]): TodoProgressSummary {
   let firstPending: TodoItem | null = null
 
   for (const item of todos) {
-    if (item.status === "done") {
-      done++
-    } else if (item.status === "active") {
+    if (item.status === "done") done++
+    else if (item.status === "active") {
       active++
-      if (!activeItem) activeItem = item
+      activeItem ??= item
     } else {
       pending++
-      if (!firstPending) firstPending = item
+      firstPending ??= item
     }
   }
 
   const allDone = total > 0 && done === total
   const percent = total > 0 ? Math.round((done / total) * 100) : 0
-  let focusText = ""
-  if (total === 0) {
-    focusText = "已清空任务清单"
-  } else if (allDone) {
-    focusText = "全部任务已完成"
-  } else if (activeItem) {
-    focusText = activeItem.activeForm || activeItem.label
-  } else if (firstPending) {
-    focusText = firstPending.label
-  }
+  const focusText =
+    total === 0 ? "已清空任务清单" : allDone ? "全部任务已完成" : activeItem ? activeItem.activeForm || activeItem.label : firstPending?.label || ""
 
-  return {
-    total,
-    done,
-    active,
-    pending,
-    percent,
-    allDone,
-    activeItem,
-    focusText,
-  }
+  return { total, done, active, pending, percent, allDone, activeItem, focusText }
 }
