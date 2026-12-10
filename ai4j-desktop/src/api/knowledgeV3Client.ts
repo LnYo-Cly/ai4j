@@ -1,153 +1,20 @@
+import type * as V3 from "../types/knowledgeV3"
 import type { DesktopDaemonClient } from "./client"
-import { buildStreamHeaders, type KnowledgeHttpClient } from "./knowledgeClient"
-import { consumeSseResponseBody, isStreamAbortError } from "./knowledgeSse"
-import { appendWorkspaceQuery } from "./workspaceTransport"
-import type {
-  ApplyDiscoveredModelRequest,
-  ApplyDiscoveredModelResponse,
-  ModelDiscoveryResponse,
-  UpdateWikiPageRequest,
-  WikiCancelResponse,
-  WikiCompileEstimate,
-  WikiCompileProgressEvent,
-  WikiCompileRequest,
-  WikiCompileResult,
-  WikiCompileStreamResult,
-  WikiIndexResponse,
-  WikiMirrorSyncRequest,
-  WikiMirrorSyncResponse,
-  WikiPageDetail,
-  WikiPagesListResponse,
-} from "../types/knowledgeV3"
+import { enc } from "./http"
+import type { KnowledgeHttpClient } from "./knowledgeClient"
+import { runCancellableSsePost } from "./knowledgeSse"
 
-function enc(segment: string): string {
-  return encodeURIComponent(segment)
-}
-
-function parseErrorBody(raw: string, status: number): string {
-  const trimmed = raw.trim()
-  if (!trimmed) return `HTTP ${status}`
-  try {
-    const parsed = JSON.parse(trimmed) as { error?: unknown; message?: unknown }
-    if (typeof parsed.error === "string" && parsed.error.trim()) return parsed.error.trim()
-    if (typeof parsed.message === "string" && parsed.message.trim()) return parsed.message.trim()
-  } catch {
-    // keep raw text
-  }
-  return trimmed
-}
-
-/**
- * Strips any accidental raw secret fields before sending `POST /knowledge/models/apply`
- * so the Desktop client strictly uses `reuseProviderProfile` or env var `apiKeyRef`.
- */
-export function sanitizeApplyModelRequest(
-  req: ApplyDiscoveredModelRequest,
-): ApplyDiscoveredModelRequest {
-  const out: ApplyDiscoveredModelRequest = {}
+export function sanitizeApplyModelRequest(req: V3.ApplyDiscoveredModelRequest): V3.ApplyDiscoveredModelRequest {
+  const out: V3.ApplyDiscoveredModelRequest = {}
   if (req.clearEmbedding !== undefined) out.clearEmbedding = Boolean(req.clearEmbedding)
   if (req.reuseProviderProfile) out.reuseProviderProfile = req.reuseProviderProfile.trim()
   if (req.provider) out.provider = req.provider.trim()
   if (req.model) out.model = req.model.trim()
   if (req.baseUrl) out.baseUrl = req.baseUrl.trim()
   if (req.apiKeyRef) out.apiKeyRef = req.apiKeyRef.trim()
-  if (typeof req.dimensions === "number" && Number.isFinite(req.dimensions) && req.dimensions > 0) {
-    out.dimensions = Math.floor(req.dimensions)
-  }
+  if (typeof req.dimensions === "number" && Number.isFinite(req.dimensions) && req.dimensions > 0) out.dimensions = Math.floor(req.dimensions)
   if (req.wikiCompilerModel !== undefined) out.wikiCompilerModel = req.wikiCompilerModel.trim()
   return out
-}
-
-/**
- * Streams `POST /knowledge/datasets/{id}/wiki/compile?stream=true` using `buildStreamHeaders`.
- * Parses backend SSE frames: `progress`, `done`, `cancelled`, and `error`.
- */
-async function readWikiCompileSseStream(
-  client: KnowledgeHttpClient,
-  datasetId: string,
-  req: WikiCompileRequest,
-  onProgress?: (ev: WikiCompileProgressEvent) => void,
-  signal?: AbortSignal,
-): Promise<WikiCompileStreamResult> {
-  const { baseUrl } = client.getTarget()
-  const path = `/knowledge/datasets/${enc(datasetId)}/wiki/compile?stream=true`
-  const url = appendWorkspaceQuery(`${baseUrl}${path}`, client.getWorkspace())
-
-  let completedResult: WikiCompileResult | null = null
-  let cancelledResult: WikiCompileResult | undefined
-  let cancelledMsg: string | null = null
-  let streamError: string | null = null
-
-  try {
-    const res = await fetch(url, {
-      method: "POST",
-      headers: buildStreamHeaders(client),
-      body: JSON.stringify(req ?? {}),
-      signal,
-    })
-    if (!res.ok) {
-      const errText = await res.text().catch(() => "")
-      throw new Error(parseErrorBody(errText, res.status))
-    }
-
-    const contentType = (res.headers.get("content-type") || "").toLowerCase()
-    if (!contentType.includes("text/event-stream") || !res.body) {
-      const text = await res.text()
-      const parsed = (text.trim() ? JSON.parse(text) : {}) as WikiCompileResult
-      if (parsed.cancelled) {
-        return { status: "cancelled", result: parsed, message: "Wiki compilation cancelled" }
-      }
-      return { status: "completed", result: parsed }
-    }
-
-    await consumeSseResponseBody(
-      res.body,
-      ({ eventName, rawData }) => {
-        try {
-          const parsed = JSON.parse(rawData) as Record<string, unknown>
-          if (eventName === "progress") {
-            onProgress?.(parsed as unknown as WikiCompileProgressEvent)
-          } else if (eventName === "done") {
-            const resultObj =
-              parsed && typeof parsed.result === "object" && parsed.result !== null
-                ? (parsed.result as WikiCompileResult)
-                : (parsed as unknown as WikiCompileResult)
-            completedResult = resultObj
-          } else if (eventName === "cancelled") {
-            if (parsed && typeof parsed.result === "object" && parsed.result !== null) {
-              cancelledResult = parsed.result as WikiCompileResult
-            }
-            cancelledMsg =
-              typeof parsed.message === "string" && parsed.message.trim()
-                ? parsed.message.trim()
-                : "Wiki compilation cancelled"
-          } else if (eventName === "error") {
-            streamError = typeof parsed.error === "string" ? parsed.error : rawData
-          }
-        } catch {
-          if (eventName === "error") streamError = rawData
-        }
-      },
-      signal,
-    )
-  } catch (err) {
-    if (isStreamAbortError(err, signal)) {
-      return { status: "cancelled", message: "Wiki compilation cancelled" }
-    }
-    throw err
-  }
-
-  if (streamError) throw new Error(streamError)
-  if (cancelledMsg !== null) {
-    return { status: "cancelled", result: cancelledResult, message: cancelledMsg }
-  }
-  if (!completedResult) {
-    if (signal?.aborted) {
-      return { status: "cancelled", message: "Wiki compilation cancelled" }
-    }
-    throw new Error("Wiki compile stream ended before returning a result")
-  }
-  return { status: "completed", result: completedResult }
 }
 
 export class KnowledgeV3ApiClient {
@@ -157,100 +24,48 @@ export class KnowledgeV3ApiClient {
     this.client = client
   }
 
-  // ---- Knowledge Wiki ----
+  getWikiIndex = (datasetId: string): Promise<V3.WikiIndexResponse> =>
+    this.client.request("GET", `/knowledge/datasets/${enc(datasetId)}/wiki/index`)
+  listWikiPages = (datasetId: string): Promise<V3.WikiPagesListResponse> =>
+    this.client.request("GET", `/knowledge/datasets/${enc(datasetId)}/wiki/pages`)
+  getWikiPage = (datasetId: string, slug: string, includeNeighbors = true): Promise<V3.WikiPageDetail> =>
+    this.client.request("GET", `/knowledge/datasets/${enc(datasetId)}/wiki/pages/${enc(slug)}${includeNeighbors ? "" : "?includeNeighbors=false"}`)
+  updateWikiPage = (datasetId: string, slug: string, req: V3.UpdateWikiPageRequest): Promise<V3.WikiPageDetail> =>
+    this.client.request("PUT", `/knowledge/datasets/${enc(datasetId)}/wiki/pages/${enc(slug)}`, req)
+  estimateWikiCompile = (datasetId: string, incremental = true): Promise<V3.WikiCompileEstimate> =>
+    this.client.request("POST", `/knowledge/datasets/${enc(datasetId)}/wiki/estimate`, { incremental })
 
-  getWikiIndex(datasetId: string): Promise<WikiIndexResponse> {
-    return this.client.request<WikiIndexResponse>(
-      "GET",
-      `/knowledge/datasets/${enc(datasetId)}/wiki/index`,
-    )
-  }
-
-  listWikiPages(datasetId: string): Promise<WikiPagesListResponse> {
-    return this.client.request<WikiPagesListResponse>(
-      "GET",
-      `/knowledge/datasets/${enc(datasetId)}/wiki/pages`,
-    )
-  }
-
-  getWikiPage(
+  async compileWikiStream(
     datasetId: string,
-    slug: string,
-    includeNeighbors = true,
-  ): Promise<WikiPageDetail> {
-    const qs = includeNeighbors ? "" : "?includeNeighbors=false"
-    return this.client.request<WikiPageDetail>(
-      "GET",
-      `/knowledge/datasets/${enc(datasetId)}/wiki/pages/${enc(slug)}${qs}`,
-    )
-  }
-
-  updateWikiPage(
-    datasetId: string,
-    slug: string,
-    req: UpdateWikiPageRequest,
-  ): Promise<WikiPageDetail> {
-    return this.client.request<WikiPageDetail>(
-      "PUT",
-      `/knowledge/datasets/${enc(datasetId)}/wiki/pages/${enc(slug)}`,
-      req,
-    )
-  }
-
-  estimateWikiCompile(
-    datasetId: string,
-    incremental = true,
-  ): Promise<WikiCompileEstimate> {
-    return this.client.request<WikiCompileEstimate>(
-      "POST",
-      `/knowledge/datasets/${enc(datasetId)}/wiki/estimate`,
-      { incremental },
-    )
-  }
-
-  compileWikiStream(
-    datasetId: string,
-    req: WikiCompileRequest = { incremental: true },
-    onProgress?: (ev: WikiCompileProgressEvent) => void,
+    req: V3.WikiCompileRequest = { incremental: true },
+    onProgress?: (ev: V3.WikiCompileProgressEvent) => void,
     signal?: AbortSignal,
-  ): Promise<WikiCompileStreamResult> {
-    return readWikiCompileSseStream(this.client, datasetId, req, onProgress, signal)
-  }
-
-  cancelWikiCompile(datasetId: string, runId: string): Promise<WikiCancelResponse> {
-    return this.client.request<WikiCancelResponse>(
-      "POST",
-      `/knowledge/datasets/${enc(datasetId)}/wiki/${enc(runId)}/cancel`,
-      {},
+  ): Promise<V3.WikiCompileStreamResult> {
+    const res = await runCancellableSsePost<V3.WikiCompileResult, V3.WikiCompileProgressEvent>(
+      this.client,
+      `/knowledge/datasets/${enc(datasetId)}/wiki/compile`,
+      {
+        body: req,
+        unwrapDoneResult: true,
+        cancelMessage: "Wiki compilation cancelled",
+        missingDoneMessage: "Wiki compile stream ended before returning a result",
+        onProgress,
+        signal,
+      },
     )
+    return res.status === "completed"
+      ? { status: "completed", result: res.data }
+      : { status: "cancelled", result: res.data, message: res.message }
   }
 
-  syncWikiMirror(
-    datasetId: string,
-    req: WikiMirrorSyncRequest = {},
-  ): Promise<WikiMirrorSyncResponse> {
-    return this.client.request<WikiMirrorSyncResponse>(
-      "POST",
-      `/knowledge/datasets/${enc(datasetId)}/wiki/mirror/sync`,
-      req,
-    )
-  }
-
-  // ---- Zero-Friction Embedding Model Discovery & 1-Click Apply ----
-
-  discoverModels(): Promise<ModelDiscoveryResponse> {
-    return this.client.request<ModelDiscoveryResponse>("GET", "/knowledge/models/discover")
-  }
-
-  applyDiscoveredModel(req: ApplyDiscoveredModelRequest): Promise<ApplyDiscoveredModelResponse> {
-    return this.client.request<ApplyDiscoveredModelResponse>(
-      "POST",
-      "/knowledge/models/apply",
-      sanitizeApplyModelRequest(req),
-    )
-  }
+  cancelWikiCompile = (datasetId: string, runId: string): Promise<V3.WikiCancelResponse> =>
+    this.client.request("POST", `/knowledge/datasets/${enc(datasetId)}/wiki/${enc(runId)}/cancel`, {})
+  syncWikiMirror = (datasetId: string, req: V3.WikiMirrorSyncRequest = {}): Promise<V3.WikiMirrorSyncResponse> =>
+    this.client.request("POST", `/knowledge/datasets/${enc(datasetId)}/wiki/mirror/sync`, req)
+  discoverModels = (): Promise<V3.ModelDiscoveryResponse> =>
+    this.client.request("GET", "/knowledge/models/discover")
+  applyDiscoveredModel = (req: V3.ApplyDiscoveredModelRequest): Promise<V3.ApplyDiscoveredModelResponse> =>
+    this.client.request("POST", "/knowledge/models/apply", sanitizeApplyModelRequest(req))
 }
 
-export function createKnowledgeV3Client(client: DesktopDaemonClient): KnowledgeV3ApiClient {
-  return new KnowledgeV3ApiClient(client)
-}
+export const createKnowledgeV3Client = (client: DesktopDaemonClient): KnowledgeV3ApiClient => new KnowledgeV3ApiClient(client)

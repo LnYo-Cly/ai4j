@@ -1,15 +1,5 @@
-import type {
-  DecisionsPointsResponse,
-  DecisionsProbeResult,
-  DecisionsProviderDeleteResponse,
-  DecisionsProviderItem,
-  DecisionsProviderProbeResponse,
-  DecisionsProviderSaveInput,
-  DecisionsProviderSaveResponse,
-  DecisionsProvidersResponse,
-  DecisionsSettings,
-  DecisionsSettingsUpdateInput,
-} from "../types/decisions"
+import type * as D from "../types/decisions"
+import { normalizeBaseUrl, requestJson } from "./http"
 import { appendWorkspaceQuery, applyWorkspaceHeaders } from "./workspaceTransport"
 
 export interface DecisionsTransportClient {
@@ -18,143 +8,65 @@ export interface DecisionsTransportClient {
   getAuthToken(): string
 }
 
-function parseDecisionsError(raw: string, status: number): string {
-  const trimmed = raw.trim()
-  if (!trimmed) return `HTTP ${status}`
-  try {
-    const parsed = JSON.parse(trimmed) as { error?: unknown; message?: unknown }
-    if (typeof parsed.error === "string" && parsed.error.trim()) {
-      return parsed.error.trim()
-    }
-    if (typeof parsed.message === "string" && parsed.message.trim()) {
-      return parsed.message.trim()
-    }
-  } catch {
-    // keep raw response text
-  }
-  return trimmed.slice(0, 240)
-}
-
-export function buildDecisionsHeaders(
-  client: DecisionsTransportClient,
-  hasBody: boolean,
-): Record<string, string> {
+export function buildDecisionsHeaders(client: DecisionsTransportClient, hasBody: boolean): Record<string, string> {
   const headers: Record<string, string> = {}
-  if (hasBody) {
-    headers["Content-Type"] = "application/json"
-  }
+  if (hasBody) headers["Content-Type"] = "application/json"
   const token = client.getAuthToken().trim()
-  if (token) {
-    headers.Authorization = `Bearer ${token}`
-  }
+  if (token) headers.Authorization = `Bearer ${token}`
   return applyWorkspaceHeaders(headers, client.getWorkspace())
 }
 
-/**
- * Modular HTTP client for Harness Decisions endpoints (`/harness/decisions/*`).
- *
- * Strictly propagates `client.getAuthToken()` and Unicode-safe workspace headers
- * (`applyWorkspaceHeaders` + `appendWorkspaceQuery`) without growing `client.ts`.
- */
 export class DecisionsApiClient {
   private readonly fetchImpl: typeof fetch
 
-  constructor(
-    private readonly client: DecisionsTransportClient,
-    fetchImpl?: typeof fetch,
-  ) {
+  constructor(private readonly client: DecisionsTransportClient, fetchImpl?: typeof fetch) {
     this.fetchImpl = fetchImpl ?? ((input, init) => fetch(input, init))
   }
 
-  private async send<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
-    const { baseUrl } = this.client.getTarget()
-    const normalizedBase = (baseUrl || "/api").replace(/\/+$/, "")
-    const url = appendWorkspaceQuery(`${normalizedBase}${path}`, this.client.getWorkspace())
-    const hasBody = body !== undefined
-    const res = await this.fetchImpl(url, {
+  private send<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
+    const base = normalizeBaseUrl(this.client.getTarget().baseUrl)
+    const url = appendWorkspaceQuery(`${base}${path}`, this.client.getWorkspace())
+    return requestJson<T>(url, {
       method,
-      headers: buildDecisionsHeaders(this.client, hasBody),
-      body: hasBody ? JSON.stringify(body) : undefined,
-    })
-    const raw = await res.text()
-    let parsed: Record<string, unknown> = {}
-    if (raw.trim()) {
-      try {
-        parsed = JSON.parse(raw) as Record<string, unknown>
-      } catch {
-        if (!res.ok) {
-          throw new Error(parseDecisionsError(raw, res.status))
-        }
-        throw new Error(`Invalid JSON response (HTTP ${res.status})`)
-      }
-    }
-    if (!res.ok) {
-      throw new Error(parseDecisionsError(raw, res.status))
-    }
-    return parsed as unknown as T
-  }
-
-  listProviders(): Promise<DecisionsProvidersResponse> {
-    return this.send<DecisionsProvidersResponse>("GET", "/harness/decisions/providers")
-  }
-
-  saveProvider(input: DecisionsProviderSaveInput): Promise<DecisionsProviderSaveResponse> {
-    return this.send<DecisionsProviderSaveResponse>("POST", "/harness/decisions/providers/save", input)
-  }
-
-  deleteProvider(providerId: string): Promise<DecisionsProviderDeleteResponse> {
-    return this.send<DecisionsProviderDeleteResponse>("POST", "/harness/decisions/providers/delete", {
-      providerId,
+      headers: buildDecisionsHeaders(this.client, body !== undefined),
+      body,
+      fetchImpl: this.fetchImpl,
+      strictJson: true,
     })
   }
 
-  probeProvider(providerId: string): Promise<DecisionsProviderProbeResponse> {
-    return this.send<DecisionsProviderProbeResponse>("POST", "/harness/decisions/providers/probe", {
-      providerId,
-    })
-  }
-
-  getSettings(): Promise<DecisionsSettings> {
-    return this.send<DecisionsSettings>("GET", "/harness/decisions/settings")
-  }
-
-  updateSettings(input: DecisionsSettingsUpdateInput): Promise<DecisionsSettings> {
-    return this.send<DecisionsSettings>("POST", "/harness/decisions/settings/update", input)
-  }
-
-  listPoints(): Promise<DecisionsPointsResponse> {
-    return this.send<DecisionsPointsResponse>("GET", "/harness/decisions/points")
-  }
+  listProviders = (): Promise<D.DecisionsProvidersResponse> => this.send("GET", "/harness/decisions/providers")
+  saveProvider = (input: D.DecisionsProviderSaveInput): Promise<D.DecisionsProviderSaveResponse> =>
+    this.send("POST", "/harness/decisions/providers/save", input)
+  deleteProvider = (providerId: string): Promise<D.DecisionsProviderDeleteResponse> =>
+    this.send("POST", "/harness/decisions/providers/delete", { providerId })
+  probeProvider = (providerId: string): Promise<D.DecisionsProviderProbeResponse> =>
+    this.send("POST", "/harness/decisions/providers/probe", { providerId })
+  getSettings = (): Promise<D.DecisionsSettings> => this.send("GET", "/harness/decisions/settings")
+  updateSettings = (input: D.DecisionsSettingsUpdateInput): Promise<D.DecisionsSettings> =>
+    this.send("POST", "/harness/decisions/settings/update", input)
+  listPoints = (): Promise<D.DecisionsPointsResponse> => this.send("GET", "/harness/decisions/points")
 }
 
-export function createDecisionsClient(
-  client: DecisionsTransportClient,
-  fetchImpl?: typeof fetch,
-): DecisionsApiClient {
-  return new DecisionsApiClient(client, fetchImpl)
-}
+export const createDecisionsClient = (client: DecisionsTransportClient, fetchImpl?: typeof fetch): DecisionsApiClient =>
+  new DecisionsApiClient(client, fetchImpl)
 
 export interface SaveAndProbeFlowDeps {
-  saveProvider: (input: DecisionsProviderSaveInput) => Promise<DecisionsProviderSaveResponse>
-  probeProvider: (providerId: string) => Promise<DecisionsProviderProbeResponse>
-  updateSettings: (input: DecisionsSettingsUpdateInput) => Promise<DecisionsSettings>
-  onSaved?: (provider: DecisionsProviderItem) => void
-  onProbeResult?: (providerId: string, probe: DecisionsProbeResult) => void
+  saveProvider: (input: D.DecisionsProviderSaveInput) => Promise<D.DecisionsProviderSaveResponse>
+  probeProvider: (providerId: string) => Promise<D.DecisionsProviderProbeResponse>
+  updateSettings: (input: D.DecisionsSettingsUpdateInput) => Promise<D.DecisionsSettings>
+  onSaved?: (provider: D.DecisionsProviderItem) => void
+  onProbeResult?: (providerId: string, probe: D.DecisionsProbeResult) => void
   onRefreshAfterSave?: () => Promise<void> | void
 }
 
-/**
- * Persists a Decisions Provider, binds the server-assigned provider immediately (preventing
- * duplicate registration on retry if probing fails or throws), optionally updates default
- * status / runs live probe, and always refreshes panel state once a save succeeded.
- */
 export async function runSaveAndProbeFlow(
   deps: SaveAndProbeFlowDeps,
-  payload: DecisionsProviderSaveInput,
+  payload: D.DecisionsProviderSaveInput,
   probeAfterSave: boolean,
   wasDefault = false,
-): Promise<{ provider: DecisionsProviderItem; probe: DecisionsProbeResult | null }> {
-  let savedProvider: DecisionsProviderItem | null = null
+): Promise<{ provider: D.DecisionsProviderItem; probe: D.DecisionsProbeResult | null }> {
+  let savedProvider: D.DecisionsProviderItem | null = null
   try {
     const saved = await deps.saveProvider(payload)
     savedProvider = saved.provider
@@ -162,7 +74,7 @@ export async function runSaveAndProbeFlow(
     if (wasDefault && payload.setDefault === false) {
       await deps.updateSettings({ defaultProviderId: "" })
     }
-    let probe: DecisionsProbeResult | null = null
+    let probe: D.DecisionsProbeResult | null = null
     if (probeAfterSave && saved.provider?.providerId) {
       const probeRes = await deps.probeProvider(saved.provider.providerId)
       probe = probeRes.probe
@@ -170,8 +82,6 @@ export async function runSaveAndProbeFlow(
     }
     return { provider: saved.provider, probe }
   } finally {
-    if (savedProvider) {
-      await deps.onRefreshAfterSave?.()
-    }
+    if (savedProvider) await deps.onRefreshAfterSave?.()
   }
 }
