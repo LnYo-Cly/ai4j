@@ -95,8 +95,9 @@ export async function fetchAndSyncModelCatalog(
   session.patchState({ modelCatalog: res.items, ...(matched ? { activeModelMeta: matched } : {}) })
   return matched
 }
+export type StableSessionHandles = Pick<AppSessionState, "streamingStore" | "refs" | "set" | "patchState" | "applySnapshot">
 export async function hydrateResumedSession(opts: {
-  client: DesktopDaemonClient, session: AppSessionState, sessionId: string, isStale: () => boolean
+  client: DesktopDaemonClient, session: StableSessionHandles, sessionId: string, isStale: () => boolean
   hydrateA2ui: (turns: unknown) => void, cleanText: (raw: string) => string, syncCheckpoints?: boolean
 }): Promise<void> {
   const { client, session: { streamingStore, refs, set, patchState, applySnapshot }, sessionId, isStale, hydrateA2ui, cleanText, syncCheckpoints } = opts

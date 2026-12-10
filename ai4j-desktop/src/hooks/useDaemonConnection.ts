@@ -39,7 +39,7 @@ async function redeemPairingTokenIfPresent(client: DesktopDaemonClient, onPaired
   } catch (err) { onFail(toErrMsg(err)) }
 }
 
-function applyTrajectoryPayload(traj: { entries?: TrajectoryEntry[], stats?: SessionStats } | null, session: AppSessionState) {
+function applyTrajectoryPayload(traj: { entries?: TrajectoryEntry[], stats?: SessionStats } | null, session: Pick<AppSessionState, "patchState" | "set">) {
   if (!traj) return []
   const entries = traj.entries || []
   const hydrated = hydrateTurnsFromTrajectory(entries)
@@ -103,6 +103,7 @@ export function useDaemonConnection(p: UseDaemonConnectionParams) {
     unsubSseRef.current?.()
     unsubSseRef.current = null
     setConnectError(null)
+    const stableSession = { streamingStore, refs, set, patchState, applySnapshot }
     try {
       if (!pairBootstrapDoneRef.current) {
         pairBootstrapDoneRef.current = true
@@ -120,7 +121,7 @@ export function useDaemonConnection(p: UseDaemonConnectionParams) {
       patchState({ config: init.config, sessions: sessList, sessionsLoading: false, ...(init.interruptedTurn !== undefined ? { interruptedTurn: init.interruptedTurn ?? null } : {}) })
       applySnapshot(init.session)
       if (init.config?.baseUrl?.trim()) {
-        void fetchAndSyncModelCatalog(client, init.config.provider, init.config.baseUrl.trim(), init.session?.model || init.config?.model, session, isStale)
+        void fetchAndSyncModelCatalog(client, init.config.provider, init.config.baseUrl.trim(), init.session?.model || init.config?.model, stableSession, isStale)
           .then((m) => { if (m?.contextWindow && m.contextWindow > 0) set.setStats((prev) => ({ ...prev, contextLimit: m.contextWindow! })) }).catch(() => {})
       }
       const [wsList, trajPayload, settingsPayload] = await Promise.all([
@@ -129,11 +130,11 @@ export function useDaemonConnection(p: UseDaemonConnectionParams) {
       if (isStale()) return
       patchState({ workspaces: wsList, ...(settingsPayload ? { settings: settingsPayload } : {}) })
       if (settingsPayload?.values?.general?.autoOpenRightbar) setRightDockOpen(true)
-      const hydrated = applyTrajectoryPayload(trajPayload, session)
+      const hydrated = applyTrajectoryPayload(trajPayload, stableSession)
       resetPromptHistory(refs.promptHistoryStateRef.current, trajPayload ? extractSessionPromptHistory(hydrated, cleanInjectedText) : undefined)
       if (!refs.explicitNewSessionRef.current && !init.session?.sessionId && !hydrated.length) {
         const latestSession = pickMostRecentSession(sessList)
-        if (latestSession) try { await hydrateResumedSession({ client, session, sessionId: latestSession.sessionId, isStale, hydrateA2ui: hydrateA2uiFromResumeTurns, cleanText: cleanInjectedText }) } catch { /* fallback */ }
+        if (latestSession) try { await hydrateResumedSession({ client, session: stableSession, sessionId: latestSession.sessionId, isStale, hydrateA2ui: hydrateA2uiFromResumeTurns, cleanText: cleanInjectedText }) } catch { /* fallback */ }
       }
       setAppBooting(false)
       void Promise.all([
@@ -148,7 +149,7 @@ export function useDaemonConnection(p: UseDaemonConnectionParams) {
           ...(mcpPayload ? { mcpGateway: mcpPayload } : {}),
         })
         if (plugPayload) applyPlugins(plugPayload)
-        if (hOverview) applyHarnessOverview(hOverview, session)
+        if (hOverview) applyHarnessOverview(hOverview, stableSession)
       })
       const onLiveSse = <A extends unknown[]>(fn: (...args: A) => void) => (...args: A) => {
         if (isStale()) return
@@ -171,8 +172,8 @@ export function useDaemonConnection(p: UseDaemonConnectionParams) {
             .then(([snap, traj, ov]) => {
               if (isStale()) return
               if (snap) applySnapshot(snap, { syncBusy: refs.liveStatusSeqRef.current === seqAtReconnect })
-              applyTrajectoryPayload(traj, session)
-              if (ov) applyHarnessOverview(ov, session)
+              applyTrajectoryPayload(traj, stableSession)
+              if (ov) applyHarnessOverview(ov, stableSession)
             })
         }),
         onLiveSse((info: DaemonReconnectInfo) => {
@@ -195,7 +196,7 @@ export function useDaemonConnection(p: UseDaemonConnectionParams) {
         void connectDaemon()
       }, delayMs)
     }
-  }, [applyPlugins, applySnapshot, client, flushAllStreamingToTurns, handleSseEventRef, hydrateA2uiFromResumeTurns, patchState, refs, session, set, setRightDockOpen, showToast, streamingStore])
+  }, [applyPlugins, applySnapshot, client, flushAllStreamingToTurns, handleSseEventRef, hydrateA2uiFromResumeTurns, patchState, refs, set, setRightDockOpen, showToast, streamingStore])
 
   useEffect(() => {
     void connectDaemon()
