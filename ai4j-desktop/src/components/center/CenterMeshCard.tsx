@@ -1,25 +1,11 @@
-import {
-  AlertTriangle,
-  Globe,
-  KeyRound,
-  Network,
-  Power,
-  RefreshCw,
-  SlidersHorizontal,
-} from "lucide-react"
+import { Globe, KeyRound, Network } from "lucide-react"
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
+import { badgeFromMap, DashedEmpty, ServiceCardShell } from "@/components/control-plane/centerPrimitives"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import {
-  createDefaultMeshTransport,
-  fetchMeshStatus,
-  toggleMesh,
-  type EasyTierMeshStatus,
-  type EasyTierState,
-  type MeshHttpTransport,
-} from "@/services/meshClient"
+import { createDefaultMeshTransport, fetchMeshStatus, toggleMesh, type EasyTierMeshStatus, type EasyTierState, type MeshHttpTransport } from "@/services/meshClient"
 
 export interface CenterMeshCardProps {
   transport?: MeshHttpTransport
@@ -27,331 +13,134 @@ export interface CenterMeshCardProps {
   onToast?: (msg: string) => void
 }
 
-function meshStateBadgeVariant(state: EasyTierState): "emerald" | "amber" | "rose" | "blue" | "default" {
-  switch (state) {
-    case "CONNECTED":
-      return "emerald"
-    case "STARTING":
-      return "blue"
-    case "DEGRADED":
-    case "UNAVAILABLE":
-      return "amber"
-    case "ERROR":
-      return "rose"
-    default:
-      return "default"
-  }
-}
+const MESH_BADGE = { CONNECTED: "emerald", STARTING: "blue", DEGRADED: "amber", UNAVAILABLE: "amber", ERROR: "rose" } as const
+const CFG_FIELDS = [
+  ["networkName", "mesh.form.networkName", "mesh.form.networkNamePlaceholder"],
+  ["secretEnvRef", "mesh.form.secretEnvRef", "mesh.form.secretEnvRefPlaceholder"],
+  ["virtualIpv4", "mesh.form.virtualIpv4", "mesh.form.virtualIpv4Placeholder"],
+  ["peers", "mesh.form.peers", "mesh.form.peersPlaceholder"],
+] as const
 
 export function CenterMeshCard({ transport, initialStatus = null, onToast }: CenterMeshCardProps) {
   const { t } = useTranslation()
-  const resolvedTransport = useMemo(() => transport ?? createDefaultMeshTransport(), [transport])
-
+  const resolved = useMemo(() => transport ?? createDefaultMeshTransport(), [transport])
   const [status, setStatus] = useState<EasyTierMeshStatus | null>(initialStatus)
-  const [loading, setLoading] = useState(!initialStatus)
-  const [toggling, setToggling] = useState(false)
+  const [busy, setBusy] = useState<"load" | "toggle" | null>(initialStatus ? null : "load")
   const [error, setError] = useState<string | null>(null)
   const [configOpen, setConfigOpen] = useState(false)
+  const [cfg, setCfg] = useState({
+    networkName: initialStatus?.networkName || "ai4j-mesh",
+    secretEnvRef: initialStatus?.networkSecretEnvRef || "AI4J_EASYTIER_SECRET",
+    virtualIpv4: initialStatus?.virtualIpv4 || "",
+    peers: (initialStatus?.configuredPeers ?? []).join(", "),
+  })
 
-  const [networkName, setNetworkName] = useState(initialStatus?.networkName || "ai4j-mesh")
-  const [secretEnvRef, setSecretEnvRef] = useState(
-    initialStatus?.networkSecretEnvRef || "AI4J_EASYTIER_SECRET",
-  )
-  const [virtualIpv4, setVirtualIpv4] = useState(initialStatus?.virtualIpv4 || "")
-  const [peersInput, setPeersInput] = useState((initialStatus?.configuredPeers ?? []).join(", "))
-
-  const syncFormFromStatus = useCallback((next: EasyTierMeshStatus) => {
-    if (next.networkName) setNetworkName(next.networkName)
-    if (next.networkSecretEnvRef) setSecretEnvRef(next.networkSecretEnvRef)
-    setVirtualIpv4(next.config?.virtualIpv4 ?? next.virtualIpv4 ?? "")
-    setPeersInput((next.configuredPeers ?? []).join(", "))
+  const applyStatus = useCallback((next: EasyTierMeshStatus) => {
+    setStatus(next)
+    setCfg((c) => ({ networkName: next.networkName || c.networkName, secretEnvRef: next.networkSecretEnvRef || c.secretEnvRef, virtualIpv4: next.config?.virtualIpv4 ?? next.virtualIpv4 ?? "", peers: (next.configuredPeers ?? []).join(", ") }))
   }, [])
 
-  const refresh = useCallback(async () => {
-    setLoading(true)
+  const runRefresh = useCallback(async () => {
+    setBusy("load")
     setError(null)
     try {
-      const next = await fetchMeshStatus(resolvedTransport)
-      setStatus(next)
-      syncFormFromStatus(next)
+      applyStatus(await fetchMeshStatus(resolved))
     } catch (err) {
       setError(err instanceof Error ? err.message : t("mesh.loadFailed"))
     } finally {
-      setLoading(false)
+      setBusy(null)
     }
-  }, [resolvedTransport, syncFormFromStatus, t])
+  }, [applyStatus, resolved, t])
 
   useEffect(() => {
-    if (initialStatus) {
-      setStatus(initialStatus)
-      syncFormFromStatus(initialStatus)
-      return
-    }
-    void refresh()
-  }, [initialStatus, refresh, syncFormFromStatus])
+    if (initialStatus) applyStatus(initialStatus)
+    else void runRefresh()
+  }, [applyStatus, initialStatus, runRefresh])
 
   const handleToggle = async (targetEnabled: boolean) => {
-    setToggling(true)
+    setBusy("toggle")
     setError(null)
     try {
-      const parsedPeers = peersInput
-        .split(",")
-        .map((item) => item.trim())
-        .filter(Boolean)
-      const next = await toggleMesh(resolvedTransport, {
+      const next = await toggleMesh(resolved, {
         enabled: targetEnabled,
-        networkName: networkName.trim() || undefined,
-        networkSecretEnvRef: secretEnvRef.trim() || undefined,
-        virtualIpv4: virtualIpv4.trim() || undefined,
-        peers: targetEnabled ? parsedPeers : undefined,
+        networkName: cfg.networkName.trim() || undefined,
+        networkSecretEnvRef: cfg.secretEnvRef.trim() || undefined,
+        virtualIpv4: cfg.virtualIpv4.trim() || undefined,
+        peers: targetEnabled ? cfg.peers.split(",").map((s) => s.trim()).filter(Boolean) : undefined,
       })
-      setStatus(next)
-      syncFormFromStatus(next)
-      if (next.state === "UNAVAILABLE") {
-        onToast?.(t("mesh.unavailableToast"))
-      } else if (next.enabled) {
-        onToast?.(t("mesh.enabledToast", { state: next.state }))
-      } else {
-        onToast?.(t("mesh.disabledToast"))
-      }
+      applyStatus(next)
+      onToast?.(next.state === "UNAVAILABLE" ? t("mesh.unavailableToast") : next.enabled ? t("mesh.enabledToast", { state: next.state }) : t("mesh.disabledToast"))
     } catch (err) {
       setError(err instanceof Error ? err.message : t("mesh.loadFailed"))
     } finally {
-      setToggling(false)
+      setBusy(null)
     }
   }
 
-  const currentState: EasyTierState = status?.state ?? "UNAVAILABLE"
+  const st: EasyTierState = status?.state ?? "UNAVAILABLE"
   const isEnabled = Boolean(status?.enabled)
-  const isUnavailable = status !== null && (!status.installed || currentState === "UNAVAILABLE")
   const peers = status?.peers ?? []
 
   return (
-    <div
-      data-testid="center-mesh-card"
-      className="rounded-2xl border border-zinc-200/85 bg-white p-4 shadow-2xs dark:border-zinc-800/85 dark:bg-zinc-900/70"
-    >
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <Network className="h-4 w-4 text-blue-500" />
-            <h3 className="text-[13.5px] font-semibold text-zinc-900 dark:text-zinc-100">
-              {t("mesh.title")}
-            </h3>
-            <Badge
-              data-testid="center-mesh-state"
-              variant={meshStateBadgeVariant(currentState)}
-            >
-              {t(`mesh.state.${currentState}`)} · {currentState}
-            </Badge>
-            {status?.version && (
-              <span className="font-mono text-[11px] text-zinc-500">{status.version}</span>
-            )}
-          </div>
-          <p className="mt-0.5 text-[12px] text-zinc-500 dark:text-zinc-400">
-            {t("mesh.subtitle")}
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          <Button
-            size="sm"
-            variant="ghost"
-            data-testid="center-mesh-refresh"
-            disabled={loading || toggling}
-            onClick={() => void refresh()}
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${loading ? "animate-spin" : ""}`} />
-            <span>{t("mesh.refreshAction")}</span>
-          </Button>
-          <Button
-            size="sm"
-            variant="outline"
-            data-testid="center-mesh-config-btn"
-            onClick={() => setConfigOpen((prev) => !prev)}
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-            <span>{configOpen ? t("mesh.hideConfigAction") : t("mesh.configureAction")}</span>
-          </Button>
-          <Button
-            size="sm"
-            variant={isEnabled ? "outline" : "primary"}
-            role="switch"
-            aria-checked={isEnabled}
-            data-testid="center-mesh-toggle"
-            disabled={loading || toggling}
-            onClick={() => void handleToggle(!isEnabled)}
-          >
-            <Power className="h-3.5 w-3.5" />
-            <span>
-              {toggling
-                ? t("mesh.toggling")
-                : isEnabled
-                  ? t("mesh.disableAction")
-                  : t("mesh.enableAction")}
+    <ServiceCardShell
+      prefix="center-mesh" icon={<Network className="h-4 w-4 text-blue-500" />} title={t("mesh.title")} subtitle={t("mesh.subtitle")}
+      stateLabel={`${t(`mesh.state.${st}`)} · ${st}`} stateVariant={badgeFromMap(MESH_BADGE, st)}
+      extraBadge={status?.version && <span className="font-mono text-[11px] text-zinc-500">{status.version}</span>}
+      busy={busy !== null} loading={busy === "load"} active={isEnabled} configOpen={configOpen} toggleAsSwitch
+      refreshLabel={t("mesh.refreshAction")} configLabel={configOpen ? t("mesh.hideConfigAction") : t("mesh.configureAction")}
+      toggleLabel={busy === "toggle" ? t("mesh.toggling") : isEnabled ? t("mesh.disableAction") : t("mesh.enableAction")}
+      onRefresh={() => void runRefresh()} onToggleConfig={() => setConfigOpen((v) => !v)} onToggleActive={() => void handleToggle(!isEnabled)}
+      unavailable={status !== null && (!status.installed || st === "UNAVAILABLE")} unavailableTitle={t("mesh.unavailableTitle")}
+      unavailableBody={<p className="mt-1 text-[11.5px] opacity-90">{status?.installGuidance || t("mesh.unavailableDefaultGuidance")}</p>}
+      error={error}
+      metrics={[
+        { label: t("mesh.meta.network"), value: status?.networkName || cfg.networkName || "ai4j-mesh" },
+        { id: "center-mesh-ipv4", label: t("mesh.meta.virtualIp"), value: status?.virtualIpv4 || t("mesh.meta.unassigned") },
+        {
+          label: <span className="inline-flex items-center gap-1"><KeyRound className="h-3 w-3" /><span>{t("mesh.meta.secretRef")}</span></span>,
+          value: (
+            <span className="flex items-center gap-1.5">
+              <span className="truncate">{status?.networkSecretEnvRef || cfg.secretEnvRef}</span>
+              <Badge variant={status?.secretConfigured ? "emerald" : "default"}>{status?.secretConfigured ? t("mesh.meta.secretSet") : t("mesh.meta.secretUnset")}</Badge>
             </span>
-          </Button>
-        </div>
-      </div>
-
-      {/* Telemetry Summary Strip */}
-      <div className="mt-3 grid grid-cols-2 gap-2 text-[11.5px] sm:grid-cols-4">
-        <div className="rounded-xl border border-zinc-200/75 bg-zinc-50/75 px-3 py-2 dark:border-zinc-800 dark:bg-zinc-950/60">
-          <div className="text-zinc-500">{t("mesh.meta.network")}</div>
-          <div className="mt-0.5 truncate font-mono font-medium text-zinc-900 dark:text-zinc-100">
-            {status?.networkName || networkName || "ai4j-mesh"}
-          </div>
-        </div>
-        <div className="rounded-xl border border-zinc-200/75 bg-zinc-50/75 px-3 py-2 dark:border-zinc-800 dark:bg-zinc-950/60">
-          <div className="text-zinc-500">{t("mesh.meta.virtualIp")}</div>
-          <div
-            data-testid="center-mesh-ipv4"
-            className="mt-0.5 truncate font-mono font-medium text-zinc-900 dark:text-zinc-100"
-          >
-            {status?.virtualIpv4 || t("mesh.meta.unassigned")}
-          </div>
-        </div>
-        <div className="rounded-xl border border-zinc-200/75 bg-zinc-50/75 px-3 py-2 dark:border-zinc-800 dark:bg-zinc-950/60">
-          <div className="flex items-center gap-1 text-zinc-500">
-            <KeyRound className="h-3 w-3" />
-            <span>{t("mesh.meta.secretRef")}</span>
-          </div>
-          <div className="mt-0.5 flex items-center gap-1.5 font-mono font-medium text-zinc-900 dark:text-zinc-100">
-            <span className="truncate">{status?.networkSecretEnvRef || secretEnvRef}</span>
-            <Badge variant={status?.secretConfigured ? "emerald" : "default"}>
-              {status?.secretConfigured ? t("mesh.meta.secretSet") : t("mesh.meta.secretUnset")}
-            </Badge>
-          </div>
-        </div>
-        <div className="rounded-xl border border-zinc-200/75 bg-zinc-50/75 px-3 py-2 dark:border-zinc-800 dark:bg-zinc-950/60">
-          <div className="text-zinc-500">{t("mesh.meta.pid")}</div>
-          <div className="mt-0.5 truncate font-mono font-medium text-zinc-900 dark:text-zinc-100">
-            {status?.pid ?? "-"}
-          </div>
-        </div>
-      </div>
-
-      {/* Graceful Degradation Banner when easytier-core is not installed */}
-      {isUnavailable && (
-        <div
-          data-testid="center-mesh-unavailable-hint"
-          className="mt-3 rounded-xl border border-amber-300/80 bg-amber-50/75 p-3 text-[12px] text-amber-900 dark:border-amber-500/35 dark:bg-amber-500/10 dark:text-amber-200"
-        >
-          <div className="flex items-center gap-1.5 font-semibold">
-            <AlertTriangle className="h-4 w-4 shrink-0" />
-            <span>{t("mesh.unavailableTitle")}</span>
-          </div>
-          <p className="mt-1 text-[11.5px] opacity-90">
-            {status?.installGuidance || t("mesh.unavailableDefaultGuidance")}
-          </p>
-        </div>
-      )}
-
-      {/* Optional Error Banner */}
-      {error && (
-        <div
-          data-testid="center-mesh-error"
-          className="mt-3 rounded-xl border border-rose-300/80 bg-rose-50/80 px-3 py-2 text-[12px] text-rose-800 dark:border-rose-500/35 dark:bg-rose-500/10 dark:text-rose-200"
-        >
-          {error}
-        </div>
-      )}
-
-      {/* Collapsible Redacted Config Form */}
+          ),
+        },
+        { label: t("mesh.meta.pid"), value: status?.pid ?? "-" },
+      ]}
+    >
       {configOpen && (
         <div className="mt-3 grid grid-cols-1 gap-2.5 rounded-xl border border-zinc-200/80 bg-zinc-50/60 p-3 sm:grid-cols-2 dark:border-zinc-800 dark:bg-zinc-950/50">
-          <label className="space-y-1 text-[11.5px] text-zinc-600 dark:text-zinc-400">
-            <span>{t("mesh.form.networkName")}</span>
-            <Input
-              value={networkName}
-              onChange={(e) => setNetworkName(e.target.value)}
-              placeholder={t("mesh.form.networkNamePlaceholder")}
-              className="h-8 font-mono text-[12px]"
-            />
-          </label>
-          <label className="space-y-1 text-[11.5px] text-zinc-600 dark:text-zinc-400">
-            <span>{t("mesh.form.secretEnvRef")}</span>
-            <Input
-              value={secretEnvRef}
-              onChange={(e) => setSecretEnvRef(e.target.value)}
-              placeholder={t("mesh.form.secretEnvRefPlaceholder")}
-              className="h-8 font-mono text-[12px]"
-            />
-          </label>
-          <label className="space-y-1 text-[11.5px] text-zinc-600 dark:text-zinc-400">
-            <span>{t("mesh.form.virtualIpv4")}</span>
-            <Input
-              value={virtualIpv4}
-              onChange={(e) => setVirtualIpv4(e.target.value)}
-              placeholder={t("mesh.form.virtualIpv4Placeholder")}
-              className="h-8 font-mono text-[12px]"
-            />
-          </label>
-          <label className="space-y-1 text-[11.5px] text-zinc-600 dark:text-zinc-400">
-            <span>{t("mesh.form.peers")}</span>
-            <Input
-              value={peersInput}
-              onChange={(e) => setPeersInput(e.target.value)}
-              placeholder={t("mesh.form.peersPlaceholder")}
-              className="h-8 font-mono text-[12px]"
-            />
-          </label>
-          <div className="flex justify-end sm:col-span-2">
-            <Button
-              size="sm"
-              variant="primary"
-              disabled={toggling}
-              onClick={() => void handleToggle(true)}
-            >
-              <span>{t("mesh.applyAndEnable")}</span>
-            </Button>
-          </div>
+          {CFG_FIELDS.map(([key, labelKey, phKey]) => (
+            <label key={key} className="space-y-1 text-[11.5px] text-zinc-600 dark:text-zinc-400">
+              <span>{t(labelKey)}</span><Input value={cfg[key]} onChange={(e) => setCfg((c) => ({ ...c, [key]: e.target.value }))} placeholder={t(phKey)} className="h-8 font-mono text-[12px]" />
+            </label>
+          ))}
+          <div className="flex justify-end sm:col-span-2"><Button size="sm" variant="primary" disabled={busy !== null} onClick={() => void handleToggle(true)}><span>{t("mesh.applyAndEnable")}</span></Button></div>
         </div>
       )}
-
-      {/* Peer Topology Table */}
       <div className="mt-3" data-testid="center-mesh-peers">
-        <div className="mb-1.5 flex items-center gap-1.5 text-[11.5px] font-medium text-zinc-600 dark:text-zinc-400">
-          <Globe className="h-3.5 w-3.5" />
-          <span>{t("mesh.peersTitle", { count: peers.length })}</span>
-        </div>
-        {peers.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-zinc-200 px-3 py-2.5 text-[11.5px] text-zinc-500 dark:border-zinc-800">
-            {status?.message || t("mesh.noPeers")}
-          </div>
-        ) : (
+        <div className="mb-1.5 flex items-center gap-1.5 text-[11.5px] font-medium text-zinc-600 dark:text-zinc-400"><Globe className="h-3.5 w-3.5" /><span>{t("mesh.peersTitle", { count: peers.length })}</span></div>
+        {peers.length === 0 ? <DashedEmpty className="py-2.5 text-left text-[11.5px]">{status?.message || t("mesh.noPeers")}</DashedEmpty> : (
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {peers.map((peer, idx) => (
-              <div
-                key={`${peer.peerId || peer.ipv4 || peer.hostname || idx}`}
-                className="flex items-center justify-between gap-2 rounded-xl border border-zinc-200/80 bg-zinc-50/60 px-3 py-2 text-[11.5px] dark:border-zinc-800 dark:bg-zinc-950/60"
-              >
+              <div key={`${peer.peerId || peer.ipv4 || peer.hostname || idx}`} className="flex items-center justify-between gap-2 rounded-xl border border-zinc-200/80 bg-zinc-50/60 px-3 py-2 text-[11.5px] dark:border-zinc-800 dark:bg-zinc-950/60">
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5 font-mono font-medium text-zinc-900 dark:text-zinc-100">
                     <span className="truncate">{peer.hostname || peer.peerId || "peer"}</span>
                     {peer.local && <Badge variant="blue">{t("mesh.peerLocal")}</Badge>}
                     {peer.cost && !peer.local && <Badge variant="outline">{peer.cost}</Badge>}
                   </div>
-                  <div className="mt-0.5 font-mono text-[11px] text-zinc-500">
-                    {peer.ipv4 || "-"}
-                    {peer.tunnelProto ? ` · ${peer.tunnelProto}` : ""}
-                  </div>
+                  <div className="mt-0.5 font-mono text-[11px] text-zinc-500">{peer.ipv4 || "-"}{peer.tunnelProto ? ` · ${peer.tunnelProto}` : ""}</div>
                 </div>
                 <div className="shrink-0 text-right font-mono text-[11px] text-zinc-500">
-                  {typeof peer.latencyMs === "number" && (
-                    <div>{t("mesh.peerLatency", { ms: peer.latencyMs.toFixed(1) })}</div>
-                  )}
-                  {typeof peer.lossRate === "number" && peer.lossRate > 0 && (
-                    <div className="text-amber-600 dark:text-amber-400">
-                      {t("mesh.peerLoss", { rate: peer.lossRate.toFixed(1) })}
-                    </div>
-                  )}
+                  {typeof peer.latencyMs === "number" && <div>{t("mesh.peerLatency", { ms: peer.latencyMs.toFixed(1) })}</div>}
+                  {typeof peer.lossRate === "number" && peer.lossRate > 0 && <div className="text-amber-600 dark:text-amber-400">{t("mesh.peerLoss", { rate: peer.lossRate.toFixed(1) })}</div>}
                 </div>
               </div>
             ))}
           </div>
         )}
       </div>
-    </div>
+    </ServiceCardShell>
   )
 }
