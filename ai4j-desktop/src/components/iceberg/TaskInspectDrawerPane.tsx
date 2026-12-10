@@ -35,7 +35,10 @@ const LABEL = "text-[11px] font-semibold uppercase tracking-wide text-[var(--ai4
 const STATUS_TONE: Record<string, BadgeTone> = { BLOCKED: "rose", IN_REVIEW: "amber", WAITING: "amber", ACTIVE: "blue", DONE: "emerald" }
 const VERDICT_TONE: Record<string, BadgeTone> = { APPROVED: "emerald", REJECTED: "rose" }
 const EMPTY_DRAFT = { steer: "", rejectOpen: false, rejectReason: "", dialog: null as "approve" | "cancel" | null, approveRationale: "", error: null as string | null, notice: null as string | null }
-const EMPTY_TAB = { docs: null as HarnessTaskDocsResponse | null, explain: null as HarnessBlockerExplanation | null, loading: false, error: null as string | null, docName: null as string | null }
+const EMPTY_TAB = {
+  docs: { data: null as HarnessTaskDocsResponse | null, loading: false, error: null as string | null, docName: null as string | null },
+  explain: { data: null as HarnessBlockerExplanation | null, loading: false, error: null as string | null },
+}
 const formatActor = (a?: HarnessActorInfo | null) => (a ? [a.kind, a.id].filter(Boolean).join(":") || "unknown" : "unknown")
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
@@ -85,17 +88,30 @@ export function TaskInspectDrawerPane({ client, overview, selectedTaskId, active
     setDraft(EMPTY_DRAFT)
   }, [activeWorkspacePath, activeTaskId])
   useEffect(() => {
-    const needDocs = Boolean(activeTaskId) && innerTab === "docs" && !tabData.docs
-    const needExplain = Boolean(activeTaskId) && innerTab === "explain" && !tabData.explain
-    if (!needDocs && !needExplain) return
+    if (innerTab !== "docs" || !activeTaskId || tabData.docs.data || tabData.docs.error) return
     let cancelled = false
-    setTabData((s) => ({ ...s, loading: true, error: null }))
-    const req = needDocs
-      ? client.getHarnessTaskDocs(activeTaskId!).then((docs) => !cancelled && setTabData((s) => ({ ...s, docs, docName: docs.docs?.[0]?.name || null, loading: false })))
-      : client.explainEntity(`task:${activeTaskId!}`).then((res) => !cancelled && setTabData((s) => ({ ...s, explain: res.explanation ?? { blocked: false, summary: "No active blockers" }, loading: false })))
-    void req.catch((err) => !cancelled && setTabData((s) => ({ ...s, loading: false, error: errMsg(err) })))
-    return () => { cancelled = true }
-  }, [innerTab, activeTaskId, tabData.docs, tabData.explain, client])
+    setTabData((s) => ({ ...s, docs: { ...s.docs, loading: true, error: null } }))
+    void client.getHarnessTaskDocs(activeTaskId)
+      .then((docs) => !cancelled && setTabData((s) => ({ ...s, docs: { data: docs, docName: docs.docs?.[0]?.name || null, loading: false, error: null } })))
+      .catch((err) => !cancelled && setTabData((s) => ({ ...s, docs: { ...s.docs, loading: false, error: errMsg(err) } })))
+    return () => {
+      cancelled = true
+      setTabData((s) => (s.docs.loading ? { ...s, docs: { ...s.docs, loading: false } } : s))
+    }
+  }, [innerTab, activeTaskId, tabData.docs.data, tabData.docs.error, client])
+
+  useEffect(() => {
+    if (innerTab !== "explain" || !activeTaskId || tabData.explain.data || tabData.explain.error) return
+    let cancelled = false
+    setTabData((s) => ({ ...s, explain: { ...s.explain, loading: true, error: null } }))
+    void client.explainEntity(`task:${activeTaskId}`)
+      .then((res) => !cancelled && setTabData((s) => ({ ...s, explain: { data: res.explanation ?? { blocked: false, summary: "No active blockers" }, loading: false, error: null } })))
+      .catch((err) => !cancelled && setTabData((s) => ({ ...s, explain: { ...s.explain, loading: false, error: errMsg(err) } })))
+    return () => {
+      cancelled = true
+      setTabData((s) => (s.explain.loading ? { ...s, explain: { ...s.explain, loading: false } } : s))
+    }
+  }, [innerTab, activeTaskId, tabData.explain.data, tabData.explain.error, client])
 
   const ctx = useMemo(() => {
     if (!activeTask || !overview) return null
@@ -145,7 +161,8 @@ export function TaskInspectDrawerPane({ client, overview, selectedTaskId, active
 
   const canSignOff = (activeTask.status || "").toUpperCase() === "IN_REVIEW" && !ctx.hasApprovedConsent && Boolean(ctx.latestSubmission?.submissionId)
   const hasRunningWorker = Boolean(ctx.runningExec || ctx.runningActivity)
-  const activeDoc = tabData.docs?.docs?.find((d) => d.name === tabData.docName) || tabData.docs?.docs?.[0] || null
+  const activeDoc = tabData.docs.data?.docs?.find((d) => d.name === tabData.docs.docName) || tabData.docs.data?.docs?.[0] || null
+  const activeTabState = innerTab === "docs" ? tabData.docs : innerTab === "explain" ? tabData.explain : null
   const submitSteer = () => ctx.runningExec && draft.steer.trim() && !busy && void runControl("steer", () => client.steerExecution(ctx.runningExec!.executionId, draft.steer.trim(), ctx.runningExec!.version).then(() => undefined), { steer: "" })
   const onSteerKey = (e: KeyboardEvent) => {
     if (e.key !== "Enter") return
@@ -197,8 +214,8 @@ export function TaskInspectDrawerPane({ client, overview, selectedTaskId, active
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto p-3.5 text-[12px]">
-        {(innerTab === "docs" || innerTab === "explain") && tabData.loading && <div className="mb-2 flex items-center gap-1.5 text-[var(--ai4j-text-muted)]"><Loader2 className="h-3.5 w-3.5 animate-spin" />Loading…</div>}
-        {(innerTab === "docs" || innerTab === "explain") && tabData.error && <div className="mb-2 rounded-lg border border-rose-500/30 bg-rose-500/10 p-2.5 text-rose-600 dark:text-rose-300">{tabData.error}</div>}
+        {activeTabState?.loading && <div className="mb-2 flex items-center gap-1.5 text-[var(--ai4j-text-muted)]"><Loader2 className="h-3.5 w-3.5 animate-spin" />Loading…</div>}
+        {activeTabState?.error && <div className="mb-2 rounded-lg border border-rose-500/30 bg-rose-500/10 p-2.5 text-rose-600 dark:text-rose-300">{activeTabState.error}</div>}
         {innerTab === "summary" && (
           <div className="space-y-3">
             <SurfaceOverlapAdvisoryStrip
@@ -214,8 +231,8 @@ export function TaskInspectDrawerPane({ client, overview, selectedTaskId, active
           </div>
         )}
         {innerTab === "evidence" && <div className="space-y-2">{ctx.evidence.length === 0 ? <div className={cn(CARD, "p-6 text-center text-[var(--ai4j-text-muted)]")}>0 {t("iceberg.drawerEvidence")}</div> : ctx.evidence.map((ev) => <div key={ev.evidenceId} className={CARD}><div className="flex flex-wrap items-center justify-between gap-1.5"><Badge variant="outline">{ev.kind || "EVIDENCE"}</Badge>{ev.createdAtEpochMs && <span className="text-[10.5px] text-[var(--ai4j-text-dim)]">{formatRelativeTime(ev.createdAtEpochMs)}</span>}</div>{ev.summary && <div className="mt-1.5">{ev.summary}</div>}{ev.location && <div className="mt-1 break-all font-mono text-[10.5px] text-[var(--ai4j-text-muted)]">{ev.location}</div>}</div>)}</div>}
-        {innerTab === "docs" && tabData.docs && <div className="space-y-2.5">{tabData.docs.docs.length === 0 ? <div className={cn(CARD, "p-6 text-center text-[var(--ai4j-text-muted)]")}>No task docs</div> : <><div className="flex flex-wrap gap-1.5">{tabData.docs.docs.map((doc) => <button key={doc.name} type="button" onClick={() => setTabData((s) => ({ ...s, docName: doc.name }))} className={cn("inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2 py-1 text-[11px] transition-colors", activeDoc?.name === doc.name ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent)]" : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] text-[var(--ai4j-text-secondary)]")}><FileText className="h-3 w-3" /><span>{doc.relativePath || doc.name}</span></button>)}</div>{activeDoc && <pre className={cn("max-h-[420px] overflow-auto whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-[var(--ai4j-text-secondary)]", CARD)}>{activeDoc.content}</pre>}</>}</div>}
-        {innerTab === "explain" && tabData.explain && !tabData.loading && <div className="space-y-2"><div className="flex items-center gap-2"><Badge variant={tabData.explain.blocked ? "rose" : "emerald"}>{tabData.explain.blocked ? <AlertTriangle className="h-3 w-3" /> : <CheckCircle2 className="h-3 w-3" />}{tabData.explain.blocked ? "BLOCKED" : "CLEAR"}</Badge>{tabData.explain.status && <Badge variant="outline">{tabData.explain.status}</Badge>}</div>{tabData.explain.summary && <p className="text-[var(--ai4j-text-secondary)]">{tabData.explain.summary}</p>}{tabData.explain.root && <BlockerNodeCard node={tabData.explain.root} />}{(tabData.explain.blockers || []).map((b, i) => <BlockerNodeCard key={`${b.entityId || b.code || i}`} node={b} />)}</div>}
+        {innerTab === "docs" && tabData.docs.data && !tabData.docs.loading && <div className="space-y-2.5">{tabData.docs.data.docs.length === 0 ? <div className={cn(CARD, "p-6 text-center text-[var(--ai4j-text-muted)]")}>No task docs</div> : <><div className="flex flex-wrap gap-1.5">{tabData.docs.data.docs.map((doc) => <button key={doc.name} type="button" onClick={() => setTabData((s) => ({ ...s, docs: { ...s.docs, docName: doc.name } }))} className={cn("inline-flex cursor-pointer items-center gap-1 rounded-lg border px-2 py-1 text-[11px] transition-colors", activeDoc?.name === doc.name ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent)]" : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] text-[var(--ai4j-text-secondary)]")}><FileText className="h-3 w-3" /><span>{doc.relativePath || doc.name}</span></button>)}</div>{activeDoc && <pre className={cn("max-h-[420px] overflow-auto whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-[var(--ai4j-text-secondary)]", CARD)}>{activeDoc.content}</pre>}</>}</div>}
+        {innerTab === "explain" && tabData.explain.data && !tabData.explain.loading && <div className="space-y-2"><div className="flex items-center gap-2"><Badge variant={tabData.explain.data.blocked ? "rose" : "emerald"}>{tabData.explain.data.blocked ? <AlertTriangle className="h-3 w-3" /> : <CheckCircle2 className="h-3 w-3" />}{tabData.explain.data.blocked ? "BLOCKED" : "CLEAR"}</Badge>{tabData.explain.data.status && <Badge variant="outline">{tabData.explain.data.status}</Badge>}</div>{tabData.explain.data.summary && <p className="text-[var(--ai4j-text-secondary)]">{tabData.explain.data.summary}</p>}{tabData.explain.data.root && <BlockerNodeCard node={tabData.explain.data.root} />}{(tabData.explain.data.blockers || []).map((b, i) => <BlockerNodeCard key={`${b.entityId || b.code || i}`} node={b} />)}</div>}
       </div>
 
       <ActionDialog open={draft.dialog === "approve"} onClose={() => patchDraft({ dialog: null })} title={t("iceberg.approveConfirmTitle")} desc={t("iceberg.approveConfirmDesc")} cancelLabel={t("common.cancel")} confirmLabel={t("iceberg.approveAndSign")} variant="primary" disabled={busy === "approve" || !ctx.latestSubmission?.submissionId} loading={busy === "approve"} onConfirm={() => void runControl("approve", () => approveAndCompleteTaskAsOwner(client, { taskId: activeTask.taskId, submissionId: ctx.latestSubmission!.submissionId, submissionDigest: ctx.submissionDigest, rationale: draft.approveRationale.trim() || undefined }).then(() => undefined), { dialog: null, approveRationale: "" })}>
