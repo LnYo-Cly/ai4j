@@ -38,7 +38,6 @@
     "ai4j-cli/src/main/java/io/github/lnyocly/ai4j/tui/TuiSessionView.java": 2222,
     "ai4j-coding/src/main/java/io/github/lnyocly/ai4j/coding/CodingSessionCheckpointFormatter.java": 857,
     "ai4j-coding/src/main/java/io/github/lnyocly/ai4j/coding/compact/CodingSessionCompactor.java": 1205,
-    "ai4j-desktop/src/App.tsx": 1057,
     "ai4j-mcp/src/main/java/io/github/lnyocly/ai4j/mcp/rag/RagMcpServerAdapter.java": 1091,
     "ai4j-mcp/src/main/java/io/github/lnyocly/ai4j/mcp/server/StreamableHttpMcpServer.java": 909,
     "ai4j-plugin-channel/src/main/java/io/github/lnyocly/ai4j/plugin/channel/feishu/FeishuLongConnectionReceiver.java": 869,
