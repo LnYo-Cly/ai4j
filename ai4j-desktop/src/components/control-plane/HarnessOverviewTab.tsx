@@ -95,7 +95,7 @@ export function HarnessOverviewTab({ ctx }: { ctx: HarnessSubViewContext }) {
             },
             {
               label: t("harness.overview.totalTasks"),
-              value: tasks.length > 0 ? `${Math.round((doneCount / tasks.length) * 100)}%` : "0%",
+              value: `${doneCount}/${tasks.length}`,
               hint: t("harness.overview.totalTasksHint", {
                 works: works.length,
                 done: `${doneCount}/${tasks.length}`,
@@ -491,12 +491,6 @@ export function HarnessOverviewTab({ ctx }: { ctx: HarnessSubViewContext }) {
                   const inReview = prog?.pendingTasks ?? 0
                   const executing = prog?.executingTasks ?? 0
                   const blocked = prog?.blockedTasks ?? 0
-                  const pct =
-                    typeof prog?.completionRatio === "number"
-                      ? Math.round(prog.completionRatio * 100)
-                      : total > 0
-                        ? Math.round((done / total) * 100)
-                        : 0
                   return (
                     <button
                       key={w.workId}
@@ -507,7 +501,7 @@ export function HarnessOverviewTab({ ctx }: { ctx: HarnessSubViewContext }) {
                       <div className="flex items-center justify-between gap-2">
                         <span className="truncate font-medium text-zinc-900 dark:text-zinc-100">{w.title}</span>
                         <span className="shrink-0 font-mono text-[11px] text-zinc-400">
-                          {done}/{total} · {pct}%
+                          {done}/{total}
                           {prog?.lastActivityAtEpochMs
                             ? ` · ${formatRelativeTime(prog.lastActivityAtEpochMs)}`
                             : ""}

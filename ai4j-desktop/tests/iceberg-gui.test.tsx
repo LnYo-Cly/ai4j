@@ -12,7 +12,6 @@ import {
 } from "../src/api/icebergClient"
 import { GlobalInboxView } from "../src/components/iceberg/GlobalInboxView"
 import { InlineHarnessMicroCards } from "../src/components/iceberg/InlineHarnessMicroCards"
-import { ProjectLedgerView } from "../src/components/iceberg/ProjectLedgerView"
 import { TaskInspectDrawerPane } from "../src/components/iceberg/TaskInspectDrawerPane"
 import { LeftSidebar } from "../src/components/LeftSidebar"
 import { ComposerPlusMenu, normalizeModeKey } from "../src/components/ai/ComposerParts"
@@ -301,18 +300,17 @@ describe("P1-C Iceberg GUI Invariants & Contracts", () => {
     const paletteSrc = readFileSync(resolve(import.meta.dir, "../src/components/CommandPaletteModal.tsx"), "utf8")
     expect(paletteSrc).toContain('id: "quick:secret-vault"')
     expect(paletteSrc).toContain('id: "nav:inbox"')
-    expect(paletteSrc).toContain('id: "nav:ledger"')
+    expect(paletteSrc).not.toContain('id: "nav:ledger"')
+    expect(paletteSrc).toContain('id: "nav:harness"')
     expect(paletteSrc).not.toContain('id: "harness" as const')
 
     const appSrc = readFileSync(resolve(import.meta.dir, "../src/App.tsx"), "utf8")
-    expect(appSrc).toContain('lower === "/secret"')
+    const composerCtrlSrc = readFileSync(resolve(import.meta.dir, "../src/hooks/useComposerController.ts"), "utf8")
+    expect(composerCtrlSrc).toContain('lower === "/secret"')
     expect(appSrc).toContain("onOpenSecretVault")
     expect(appSrc).not.toContain("DEMO_TRAJECTORY")
+    expect(appSrc).not.toContain("ProjectLedgerView")
     expect(appSrc).not.toMatch(/\[\s*"standard"\s*,\s*"build"\s*,\s*"minimal"\s*,\s*"ptc"\s*,\s*"creator"\s*,\s*"harness"\s*\]/)
-
-    const ledgerSrc = readFileSync(resolve(import.meta.dir, "../src/components/iceberg/ProjectLedgerView.tsx"), "utf8")
-    expect(ledgerSrc).toContain("d.whyNot")
-    expect(ledgerSrc).toContain("iceberg.whyNotLabel")
   })
 
   test("F-02: GlobalInboxView hides local daemon Resolve/Stop buttons on Center decision and exception items", async () => {
@@ -360,7 +358,7 @@ describe("P1-C Iceberg GUI Invariants & Contracts", () => {
     }
   })
 
-  test("Iceberg views SSR cleanly: LeftSidebar, WorkbenchHeader, GlobalInboxView, ProjectLedgerView, InlineHarnessMicroCards, TaskInspectDrawerPane", async () => {
+  test("Iceberg views SSR cleanly: LeftSidebar, WorkbenchHeader, GlobalInboxView, InlineHarnessMicroCards, TaskInspectDrawerPane", async () => {
     const prevLang = i18n.language
     await i18n.changeLanguage("en")
     try {
@@ -442,27 +440,6 @@ describe("P1-C Iceberg GUI Invariants & Contracts", () => {
       expect(activeMicroHtml).toContain('type="password"')
       expect(activeMicroHtml).toContain('data-testid="iceberg-secret-entry-card"')
 
-      // ProjectLedgerView: strictly 2 tabs (Progress / Consensus), zero manual create-task button
-      const ledgerHtml = renderToStaticMarkup(
-        <I18nextProvider i18n={i18n}>
-          <ProjectLedgerView
-            client={{ request: async () => ({ query: "", totalMatches: 0, decisions: [], facts: [], tasks: [], evidence: [], submissions: [] }) } as never}
-            overview={overview as never}
-            activeWorkspacePath="/ws/ai4j-sdk"
-            selectedTaskId="t-review"
-            onSelectTask={() => {}}
-            onRefresh={() => {}}
-            onApproveTask={async () => {}}
-          />
-        </I18nextProvider>,
-      )
-      expect(ledgerHtml).toContain('data-testid="ledger-subtab-progress"')
-      expect(ledgerHtml).toContain('data-testid="ledger-subtab-consensus"')
-      expect(ledgerHtml).toContain("Needs Attention")
-      expect(ledgerHtml).toContain("Needs Owner Sign-Off")
-      expect(ledgerHtml).not.toContain("Create Task")
-      expect(ledgerHtml).not.toContain("新建任务")
-
       // GlobalInboxView
       const inboxHtml = renderToStaticMarkup(
         <I18nextProvider i18n={i18n}>
@@ -504,7 +481,7 @@ describe("P1-C Iceberg GUI Invariants & Contracts", () => {
       expect(drawerHtml).toContain("f5d693a")
       expect(drawerHtml).toContain("Stop Worker")
 
-      // LeftSidebar unique global Inbox + bottom 3 utility buttons
+      // LeftSidebar single persistent navigation (no nav-global-inbox; Search, Knowledge, Capabilities + Settings footer)
       const sidebarHtml = renderToStaticMarkup(
         <I18nextProvider i18n={i18n}>
           <TooltipProvider>
@@ -516,6 +493,7 @@ describe("P1-C Iceberg GUI Invariants & Contracts", () => {
               navPage="workbench"
               workbenchTab="chat"
               onSelectNav={() => {}}
+              onOpenCommandPalette={() => {}}
               pluginMainPanels={[]}
               enabledPluginCount={0}
               harnessAlertCount={2}
@@ -546,13 +524,14 @@ describe("P1-C Iceberg GUI Invariants & Contracts", () => {
           </TooltipProvider>
         </I18nextProvider>,
       )
-      expect(sidebarHtml).toContain('data-testid="nav-global-inbox"')
-      expect(sidebarHtml).toContain('data-testid="nav-global-inbox-badge"')
+      expect(sidebarHtml).not.toContain('data-testid="nav-global-inbox"')
+      expect(sidebarHtml).not.toContain('data-testid="nav-global-inbox-badge"')
+      expect(sidebarHtml).toContain('data-testid="nav-sidebar-search"')
       expect(sidebarHtml).toContain('data-testid="nav-utility-knowledge"')
       expect(sidebarHtml).toContain('data-testid="nav-utility-capabilities"')
       expect(sidebarHtml).toContain('data-testid="nav-utility-settings"')
 
-      // WorkbenchHeader: binary Chat | Ledger + idle-invisible ambient pulse
+      // WorkbenchHeader: minimal breadcrumb + idle-invisible ambient pulse + overflow/overview/side-panel (no Chat|Ledger)
       const headerIdle = renderToStaticMarkup(
         <I18nextProvider i18n={i18n}>
           <TooltipProvider>
@@ -565,6 +544,7 @@ describe("P1-C Iceberg GUI Invariants & Contracts", () => {
               isMac={false}
               workspaceName="ai4j-sdk"
               activeWorkspacePath="/ws/ai4j-sdk"
+              sessionTitle="Fix login timeout"
               hasPairedDeviceToken={false}
               modeInfo={{ label: "Daily Dev", desc: "", icon: null }}
               agentsSnapshot={null}
@@ -586,6 +566,7 @@ describe("P1-C Iceberg GUI Invariants & Contracts", () => {
               onSelectNavPage={() => {}}
               onSelectWorkbenchTab={() => {}}
               onOpenRightDockTab={() => {}}
+              onOpenControlPlane={() => {}}
               onToggleRightDock={() => {}}
               onReconnectDaemon={() => {}}
               onExportMarkdown={() => {}}
@@ -595,9 +576,14 @@ describe("P1-C Iceberg GUI Invariants & Contracts", () => {
           </TooltipProvider>
         </I18nextProvider>,
       )
-      expect(headerIdle).toContain('data-testid="workbench-tab-chat"')
-      expect(headerIdle).toContain('data-testid="workbench-tab-ledger"')
+      expect(headerIdle).not.toContain('data-testid="workbench-tab-chat"')
+      expect(headerIdle).not.toContain('data-testid="workbench-tab-ledger"')
+      expect(headerIdle).toContain('data-testid="header-breadcrumb"')
+      expect(headerIdle).toContain('data-testid="header-session-actions"')
+      expect(headerIdle).toContain('data-testid="header-overview-btn"')
+      expect(headerIdle).toContain('data-testid="header-side-panel-btn"')
       expect(headerIdle).not.toContain('data-testid="workbench-ambient-pulse"')
+      expect(headerIdle).not.toContain('data-testid="header-overview-pending-dot"')
 
       const headerActive = renderToStaticMarkup(
         <I18nextProvider i18n={i18n}>
@@ -611,6 +597,7 @@ describe("P1-C Iceberg GUI Invariants & Contracts", () => {
               isMac={false}
               workspaceName="ai4j-sdk"
               activeWorkspacePath="/ws/ai4j-sdk"
+              sessionTitle="Fix login timeout"
               hasPairedDeviceToken={false}
               modeInfo={{ label: "Daily Dev", desc: "", icon: null }}
               agentsSnapshot={null}
@@ -632,6 +619,7 @@ describe("P1-C Iceberg GUI Invariants & Contracts", () => {
               onSelectNavPage={() => {}}
               onSelectWorkbenchTab={() => {}}
               onOpenRightDockTab={() => {}}
+              onOpenControlPlane={() => {}}
               onToggleRightDock={() => {}}
               onReconnectDaemon={() => {}}
               onExportMarkdown={() => {}}
@@ -642,6 +630,7 @@ describe("P1-C Iceberg GUI Invariants & Contracts", () => {
         </I18nextProvider>,
       )
       expect(headerActive).toContain('data-testid="workbench-ambient-pulse"')
+      expect(headerActive).toContain('data-testid="header-overview-pending-dot"')
     } finally {
       await i18n.changeLanguage(prevLang)
     }

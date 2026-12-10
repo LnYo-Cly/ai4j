@@ -138,9 +138,12 @@ describe("10+1 User Feedback Regressions", () => {
 
   test("#4 & #11: composer removes WebSearch pill, mounts KnowledgeMountPill per CH3, and merges busy Send/Stop into one button", () => {
     const appSrc = readFileSync(join(import.meta.dir, "../src/App.tsx"), "utf8")
+    const composerSrc = readFileSync(join(import.meta.dir, "../src/components/workbench/FloatingComposerCard.tsx"), "utf8")
     expect(appSrc).not.toContain("<WebSearchToggleChip")
-    expect(appSrc).toContain("<KnowledgeMountPill")
-    expect(appSrc).toContain("{busy && !hasComposerPayload ? (")
+    expect(composerSrc).not.toContain("<WebSearchToggleChip")
+    expect(appSrc).toContain("<FloatingComposerCard")
+    expect(composerSrc).toContain("<KnowledgeMountPill")
+    expect(composerSrc).toContain("{session.busy && !composer.hasComposerPayload ? (")
 
     expect(localizeSettingsSection("en", "knowledge", "知识库检索").title).toBe("Knowledge Retrieval")
     expect(localizeSettingsSection("en", "network", "网络与代理").title).toBe("Network & Proxy")

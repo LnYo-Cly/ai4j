@@ -9,7 +9,6 @@ import {
   splitOverlapPath,
   SurfaceOverlapAdvisoryStrip,
 } from "../src/components/control-plane/SurfaceOverlapAdvisoryStrip"
-import { ProjectLedgerView } from "../src/components/iceberg/ProjectLedgerView"
 import { TaskInspectDrawerPane } from "../src/components/iceberg/TaskInspectDrawerPane"
 import i18n from "../src/i18n"
 import { icebergEn, icebergZh } from "../src/i18n/locales/viewsIceberg"
@@ -37,7 +36,6 @@ describe("Built-in SDK Harness Surface Overlap Governance UI (#4998)", () => {
       "src/components/control-plane/SurfaceOverlapAdvisoryStrip.tsx",
       "src/lib/surfaceOverlapActions.ts",
       "src/lib/surfaceOverlapPreview.ts",
-      "src/components/iceberg/ProjectLedgerView.tsx",
       "src/components/iceberg/TaskInspectDrawerPane.tsx",
     ]
     for (const rel of cleanFiles) {
@@ -270,7 +268,7 @@ describe("Built-in SDK Harness Surface Overlap Governance UI (#4998)", () => {
     expect(noExecErr.targetTaskId).toBe("T-211")
   })
 
-  test("B-01 & Iceberg Integration: ProjectLedgerView, TaskInspectDrawerPane, and CenterLedgerPane render overlap UI cleanly across null/live/empty transitions", async () => {
+  test("B-01 & Iceberg Integration: TaskInspectDrawerPane and CenterLedgerPane render overlap UI cleanly across null/live/empty transitions", async () => {
     const prevLang = i18n.language
     await i18n.changeLanguage("en")
     try {
@@ -304,41 +302,6 @@ describe("Built-in SDK Harness Surface Overlap Governance UI (#4998)", () => {
         surfaceOverlapsTruncated: false,
       }
       const noopClient = {}
-
-      // Transition 1: overview = null (empty) -> no overlap strip, no hook crash
-      const emptyLedgerHtml = renderToStaticMarkup(
-        <I18nextProvider i18n={i18n}>
-          <ProjectLedgerView
-            client={noopClient}
-            overview={null}
-            activeWorkspacePath="/ws/ai4j-sdk"
-            onSelectTask={() => {}}
-            onRefresh={() => {}}
-            onApproveTask={async () => {}}
-          />
-        </I18nextProvider>,
-      )
-      expect(emptyLedgerHtml).toContain("iceberg-project-ledger")
-      expect(emptyLedgerHtml).not.toContain("iceberg-surface-overlap-strip")
-
-      // Transition 2: live overview with surfaceOverlaps -> strip + task row badges
-      const liveLedgerHtml = renderToStaticMarkup(
-        <I18nextProvider i18n={i18n}>
-          <ProjectLedgerView
-            client={noopClient}
-            overview={liveOverview}
-            activeWorkspacePath="/ws/ai4j-sdk"
-            onSelectTask={() => {}}
-            onRefresh={() => {}}
-            onApproveTask={async () => {}}
-          />
-        </I18nextProvider>,
-      )
-      expect(liveLedgerHtml).toContain("iceberg-surface-overlap-strip")
-      expect(liveLedgerHtml).toContain("RetryIdempotencyGuard.java")
-      expect(liveLedgerHtml).toContain("ledger-task-overlap-T-204")
-      expect(liveLedgerHtml).toContain("ledger-task-overlap-T-211")
-      expect(/[\u4e00-\u9fff]/.test(liveLedgerHtml)).toBe(false)
 
       // TaskInspectDrawerPane transitions cleanly from null overview to focused overlap drawer
       const emptyDrawerHtml = renderToStaticMarkup(

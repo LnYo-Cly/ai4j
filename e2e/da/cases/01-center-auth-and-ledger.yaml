@@ -60,15 +60,15 @@ steps:
       height: 900
       locale: en-US
   - browser.wait:
-      testid: nav-global-inbox
+      testid: header-session-actions
       timeout_ms: 15000
   - browser.click:
-      testid: nav-global-inbox
+      testid: header-session-actions
   - browser.wait:
-      testid: inbox-open-control-plane
+      testid: header-open-control-plane
       timeout_ms: 15000
   - browser.click:
-      testid: inbox-open-control-plane
+      testid: header-open-control-plane
   - browser.wait:
       testid: harness-nav-center
       timeout_ms: 15000

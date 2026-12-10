@@ -2,8 +2,7 @@ import type { HarnessTask } from "../types"
 
 export type IcebergInboxCategory = "escalation" | "decision" | "approval" | "exception"
 export type IcebergInboxSource = "local" | "center"
-export type IcebergWorkbenchTab = "chat" | "ledger"
-export type IcebergLedgerSubTab = "progress" | "consensus"
+export type IcebergWorkbenchTab = "chat"
 
 export interface IcebergInboxItem {
   id: string

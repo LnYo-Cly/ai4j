@@ -134,14 +134,18 @@ function makeMockHttp(responses: Record<string, unknown> = {}) {
 // ============================================================================
 test("PC-1 (GUI-P0-1): App.tsx wires KnowledgeMountPill in Chat Composer and pill renders mounted count & mode control", () => {
   const appSrc = readFileSync(join(import.meta.dir, "../src/App.tsx"), "utf8")
-  expect(appSrc).toContain('import { KnowledgeMountPill } from "@/components/workbench/KnowledgeMountPill"')
-  expect(appSrc).toContain("<KnowledgeMountPill")
-  expect(appSrc).toContain("datasets={knowledge.datasets}")
-  expect(appSrc).toContain("mount={knowledge.sessionMount}")
-  expect(appSrc).toContain("saving={knowledge.mountSaving}")
-  expect(appSrc).toContain("onToggleDataset={knowledge.toggleDatasetMount}")
-  expect(appSrc).toContain("onChangeMode={knowledge.setRetrievalMode}")
+  const composerSrc = readFileSync(join(import.meta.dir, "../src/components/workbench/FloatingComposerCard.tsx"), "utf8")
+  expect(appSrc).toContain("<FloatingComposerCard")
+  expect(appSrc).toContain("knowledge={knowledge}")
   expect(appSrc).toContain("onOpenKnowledgeWorkspace")
+  expect(composerSrc).toContain('import { KnowledgeMountPill } from "@/components/workbench/KnowledgeMountPill"')
+  expect(composerSrc).toContain("<KnowledgeMountPill")
+  expect(composerSrc).toContain("datasets={knowledge.datasets}")
+  expect(composerSrc).toContain("mount={knowledge.sessionMount}")
+  expect(composerSrc).toContain("saving={knowledge.mountSaving}")
+  expect(composerSrc).toContain("onToggleDataset={knowledge.toggleDatasetMount}")
+  expect(composerSrc).toContain("onChangeMode={knowledge.setRetrievalMode}")
+  expect(composerSrc).toContain("onOpenKnowledgeWorkspace={onOpenKnowledgeWorkspace}")
 
   const html = renderToStaticMarkup(
     <KnowledgeMountPill
@@ -600,8 +604,11 @@ test("GUI-P1-4, P1-8, P1-9: same-turn citation merge, reload rehydration, Wiki [
 
   // One-shot knowledgeFocus consumption & coordinate passing
   const appSrc = readFileSync(join(import.meta.dir, "../src/App.tsx"), "utf8")
-  expect(appSrc).toContain("onConsumeInitialFocus={clearKnowledgeFocus}")
-  expect(appSrc).toContain("initialChunkId={knowledgeFocus?.chunkId}")
+  const secondaryViewsSrc = readFileSync(join(import.meta.dir, "../src/components/workbench/AppSecondaryViews.tsx"), "utf8")
+  expect(appSrc).toContain("onClearKnowledgeFocus={clearKnowledgeFocus}")
+  expect(appSrc).toContain("knowledgeFocus={knowledgeFocus}")
+  expect(secondaryViewsSrc).toContain("onConsumeInitialFocus={onClearKnowledgeFocus}")
+  expect(secondaryViewsSrc).toContain("initialChunkId={knowledgeFocus?.chunkId}")
   const viewSrc = readFileSync(
     join(import.meta.dir, "../src/components/knowledge/KnowledgeView.tsx"),
     "utf8",

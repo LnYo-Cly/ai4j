@@ -343,10 +343,12 @@ describe("UpdateCapsule and UpdateChangelogBody SSR rendering", () => {
 
   test("UpdateAvailableModal mounts once at App shell root and exposes Cancel Download while downloading", () => {
     const appSrc = readFileSync(join(import.meta.dir, "../src/App.tsx"), "utf8")
+    const modalsHostSrc = readFileSync(join(import.meta.dir, "../src/components/workbench/AppModalsHost.tsx"), "utf8")
     const capsuleSrc = readFileSync(join(import.meta.dir, "../src/components/workbench/UpdateCapsule.tsx"), "utf8")
     const modalSrc = readFileSync(join(import.meta.dir, "../src/components/modals/UpdateAvailableModal.tsx"), "utf8")
 
-    expect(appSrc).toContain("<UpdateAvailableModal />")
+    expect(appSrc).toContain("<AppModalsHost")
+    expect(modalsHostSrc).toContain("<UpdateAvailableModal />")
     expect(capsuleSrc).not.toContain("<UpdateAvailableModal")
     expect(modalSrc).toContain('data-testid="update-cancel-download-btn"')
     expect(modalSrc).toContain("cancelInstall")
