@@ -13,7 +13,7 @@ import { TelemetryPopovers } from "../src/components/ai/TelemetryPopovers"
 import { AgentLoopFoldBlock } from "../src/components/workbench/AgentLoopFoldBlock"
 import { getBuiltinSlashCmds } from "../src/components/workbench/studioMeta"
 import { MemoryView } from "../src/components/MemoryView"
-import { ModelsView } from "../src/components/ModelsView"
+import { ModelsAndRuntimesPanel } from "../src/components/settings/ModelsAndRuntimesPanel"
 import { PluginsView } from "../src/components/PluginsView"
 import { SidePanelHost } from "../src/components/workbench/SidePanelHost"
 import { WorkerDetailPane } from "../src/components/workbench/WorkerDetailPane"
@@ -353,7 +353,7 @@ describe("Desktop UI Modernization (Wave 2)", () => {
       ...noChineseFiles,
       "src/components/PluginsView.tsx",
       "src/components/TrajectoryView.tsx",
-      "src/components/ModelsView.tsx",
+      "src/components/settings/ModelsAndRuntimesPanel.tsx",
       "src/components/MemoryView.tsx",
       "src/components/LeftSidebar.tsx",
       "src/components/HarnessView.tsx",
@@ -495,13 +495,17 @@ describe("Desktop UI Modernization (Wave 2)", () => {
         />,
       )
       const modelsHtml = renderToStaticMarkup(
-        <ModelsView
+        <ModelsAndRuntimesPanel
+          client={{ request: async () => ({}) }}
+          connected
           config={{ provider: "openai", protocol: "chat", baseUrl: "https://api.openai.com", configured: true, profiles: [] }}
           activeModel="gpt-5"
           activeProtocol="chat"
           activeEffort="high"
           onSelectModel={async () => {}}
           onFetchModels={async () => ({ models: [] })}
+          initialRuntimes={[]}
+          initialPool={{ activeAlerts: [], autoClaim: { enabled: false } }}
         />,
       )
       const memoryHtml = renderToStaticMarkup(

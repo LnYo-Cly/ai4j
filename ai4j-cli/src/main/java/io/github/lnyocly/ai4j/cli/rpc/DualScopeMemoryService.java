@@ -58,6 +58,7 @@ public final class DualScopeMemoryService {
     private final Path globalMemoryDir;
     private final Path projectMemoryDir;
     private final Path claudeProjectsDir;
+    private final ProjectIsolationPolicyStore projectPolicy;
     private final Object lock = new Object();
 
     DualScopeMemoryService(Path workspacePath) {
@@ -84,23 +85,15 @@ public final class DualScopeMemoryService {
         this.claudeProjectsDir = claudeProjectsDir == null
                 ? resolveUserHome().resolve(".claude").resolve("projects")
                 : claudeProjectsDir.toAbsolutePath().normalize();
+        this.projectPolicy = new ProjectIsolationPolicyStore(this.workspacePath);
     }
 
-    Path getGlobalMemoryDir() {
-        return globalMemoryDir;
-    }
-
-    Path getProjectMemoryDir() {
-        return projectMemoryDir;
-    }
-
-    Path getGlobalIndexFile() {
-        return globalMemoryDir.resolve(MEMORY_INDEX_FILENAME);
-    }
-
-    Path getProjectIndexFile() {
-        return projectMemoryDir.resolve(MEMORY_INDEX_FILENAME);
-    }
+    Path getGlobalMemoryDir() { return globalMemoryDir; }
+    Path getProjectMemoryDir() { return projectMemoryDir; }
+    Path getGlobalIndexFile() { return globalMemoryDir.resolve(MEMORY_INDEX_FILENAME); }
+    Path getProjectIndexFile() { return projectMemoryDir.resolve(MEMORY_INDEX_FILENAME); }
+    boolean isForbidGlobalMemory() { return projectPolicy.isForbidGlobalMemory(); }
+    void setForbidGlobalMemory(boolean forbid) { projectPolicy.setForbidGlobalMemory(forbid); }
 
     public static String computeWorkspaceHash12(Path workspacePath) {
         Path normalized = workspacePath == null
@@ -147,6 +140,7 @@ public final class DualScopeMemoryService {
         out.put("indexLines", Integer.valueOf(indexLines));
         out.put("globalDir", globalMemoryDir.toString());
         out.put("projectDir", projectMemoryDir.toString());
+        out.put("forbidGlobalMemory", Boolean.valueOf(isForbidGlobalMemory()));
         return out;
     }
 
@@ -180,6 +174,9 @@ public final class DualScopeMemoryService {
         }
         String type = normalizeType(rawType, rawScope);
         String scope = resolveScope(rawScope, type);
+        if (SCOPE_GLOBAL.equals(scope) && isForbidGlobalMemory()) {
+            throw new IllegalStateException(ProjectScopedMemoryProvenanceGate.REJECT_GLOBAL_REASON);
+        }
         if (description == null) {
             description = summarizeFirstLine(content, name);
         }
@@ -278,6 +275,14 @@ public final class DualScopeMemoryService {
                     continue;
                 }
                 String resolvedScope = resolveImportScope(parsed);
+                if (SCOPE_GLOBAL.equals(resolvedScope) && isForbidGlobalMemory()) {
+                    skippedCount++;
+                    Map<String, Object> row = new LinkedHashMap<String, Object>();
+                    row.put("sourcePath", sourceFile.toString()); row.put("id", parsed.id); row.put("scope", resolvedScope);
+                    row.put("status", "skipped"); row.put("reason", "forbid_global_memory");
+                    filesReport.add(row);
+                    continue;
+                }
                 parsed.scope = resolvedScope;
                 parsed.nodeType = "memory";
                 if (isBlank(parsed.provenance) || "file".equals(parsed.provenance)) {
@@ -363,15 +368,17 @@ public final class DualScopeMemoryService {
      * memories in both global and project scopes and rebuild both {@code MEMORY.md} indexes.
      */
     Map<String, Object> consolidateAndRebuild() {
-        int deduplicatedGlobal = 0;
-        int deduplicatedProject = 0;
-        int globalCount = 0;
-        int projectCount = 0;
-        int globalIndexLines = 0;
-        int projectIndexLines = 0;
+        return consolidateAndRebuild(isForbidGlobalMemory());
+    }
+
+    Map<String, Object> consolidateAndRebuild(boolean forbidGlobal) {
+        boolean skipGlobal = forbidGlobal || isForbidGlobalMemory();
+        int deduplicatedGlobal = 0, deduplicatedProject = 0, globalCount = 0, projectCount = 0, globalIndexLines = 0, projectIndexLines = 0;
 
         synchronized (lock) {
-            deduplicatedGlobal = deduplicateDirLocked(globalMemoryDir, SCOPE_GLOBAL);
+            if (!skipGlobal) {
+                deduplicatedGlobal = deduplicateDirLocked(globalMemoryDir, SCOPE_GLOBAL);
+            }
             deduplicatedProject = deduplicateDirLocked(projectMemoryDir, SCOPE_PROJECT);
 
             List<MemoryEntry> globals = loadEntriesInDirLocked(globalMemoryDir, SCOPE_GLOBAL);
@@ -379,18 +386,10 @@ public final class DualScopeMemoryService {
             globalCount = globals.size();
             projectCount = projects.size();
 
-            try {
-                if (Files.isDirectory(globalMemoryDir) || !globals.isEmpty()) {
-                    globalIndexLines = rebuildIndexLocked(globalMemoryDir, SCOPE_GLOBAL);
-                }
-            } catch (IOException ignored) {
+            if (!skipGlobal) {
+                try { if (Files.isDirectory(globalMemoryDir) || !globals.isEmpty()) globalIndexLines = rebuildIndexLocked(globalMemoryDir, SCOPE_GLOBAL); } catch (IOException ignored) { }
             }
-            try {
-                if (Files.isDirectory(projectMemoryDir) || !projects.isEmpty()) {
-                    projectIndexLines = rebuildIndexLocked(projectMemoryDir, SCOPE_PROJECT);
-                }
-            } catch (IOException ignored) {
-            }
+            try { if (Files.isDirectory(projectMemoryDir) || !projects.isEmpty()) projectIndexLines = rebuildIndexLocked(projectMemoryDir, SCOPE_PROJECT); } catch (IOException ignored) { }
         }
 
         Map<String, Object> out = new LinkedHashMap<String, Object>();
@@ -401,6 +400,8 @@ public final class DualScopeMemoryService {
         out.put("projectCount", Integer.valueOf(projectCount));
         out.put("globalIndexLines", Integer.valueOf(globalIndexLines));
         out.put("projectIndexLines", Integer.valueOf(projectIndexLines));
+        out.put("forbidGlobalMemory", Boolean.valueOf(skipGlobal));
+        out.put("globalWriteSkipped", Boolean.valueOf(skipGlobal));
         return out;
     }
 
@@ -1035,38 +1036,14 @@ public final class DualScopeMemoryService {
         }
     }
 
-    private static Path resolveUserHome() {
-        String home = System.getProperty("user.home", ".");
-        return Paths.get(home).toAbsolutePath().normalize();
-    }
-
-    private static int safeCompareDesc(String a, String b) {
-        String sa = a == null ? "" : a;
-        String sb = b == null ? "" : b;
-        return sb.compareTo(sa);
-    }
-
-    private static String safeString(String s) {
-        return s == null ? "" : s;
-    }
-
-    private static boolean isBlank(String s) {
-        return s == null || s.trim().isEmpty();
-    }
-
-    private static String trimToNull(String s) {
-        if (s == null) return null;
-        String t = s.trim();
-        return t.isEmpty() ? null : t;
-    }
-
+    private static Path resolveUserHome() { return Paths.get(System.getProperty("user.home", ".")).toAbsolutePath().normalize(); }
+    private static int safeCompareDesc(String a, String b) { return (b == null ? "" : b).compareTo(a == null ? "" : a); }
+    private static String safeString(String s) { return s == null ? "" : s; }
+    private static boolean isBlank(String s) { return s == null || s.trim().isEmpty(); }
+    private static String trimToNull(String s) { if (s == null) return null; String t = s.trim(); return t.isEmpty() ? null : t; }
     private static String firstNonBlank(String... values) {
         if (values == null) return null;
-        for (String v : values) {
-            if (!isBlank(v)) {
-                return v.trim();
-            }
-        }
+        for (String v : values) { if (!isBlank(v)) return v.trim(); }
         return null;
     }
 

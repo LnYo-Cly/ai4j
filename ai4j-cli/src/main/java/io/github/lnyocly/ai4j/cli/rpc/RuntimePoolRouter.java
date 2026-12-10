@@ -88,6 +88,8 @@ public final class RuntimePoolRouter {
     private final CopyOnWriteArrayList<Map<String, Object>> recentFailovers =
             new CopyOnWriteArrayList<Map<String, Object>>();
     private volatile RuntimeEventSink eventSink;
+    private volatile MachineConcurrencyLimiter machineLimiter =
+            new MachineConcurrencyLimiter(MachineConcurrencyLimiter.DEFAULT_MAX_CONCURRENT);
 
     public RuntimePoolRouter() {
         this(System::currentTimeMillis, DEFAULT_BASE_COOLDOWN_MS, DEFAULT_QUOTA_COOLDOWN_MS, DEFAULT_TRANSIENT_THRESHOLD);
@@ -98,6 +100,28 @@ public final class RuntimePoolRouter {
         this.baseCooldownMs = Math.max(1L, baseCooldownMs);
         this.quotaCooldownMs = Math.max(1L, quotaCooldownMs);
         this.transientFailureThreshold = Math.max(1, transientFailureThreshold);
+    }
+
+    public void setMachineLimiter(MachineConcurrencyLimiter limiter) {
+        if (limiter != null) {
+            this.machineLimiter = limiter;
+        }
+    }
+
+    public MachineConcurrencyLimiter getMachineLimiter() {
+        return machineLimiter;
+    }
+
+    public int getMachineMaxConcurrent() {
+        return machineLimiter.getMaxConcurrent();
+    }
+
+    public void setMachineMaxConcurrent(int maxConcurrent) {
+        machineLimiter.setMaxConcurrent(maxConcurrent);
+    }
+
+    public boolean hasMachineCapacity() {
+        return machineLimiter.hasAvailableSlot();
     }
 
     public void setEventSink(RuntimeEventSink sink) {
@@ -111,6 +135,15 @@ public final class RuntimePoolRouter {
     public List<Map<String, Object>> selectCandidates(String requestedRuntimeId, String poolGroup, String runtimeType,
                                                       int minTier, List<String> requiredTags, Set<String> excludedIds,
                                                       List<Map<String, Object>> rawInstances, boolean allowFailover) {
+        return selectCandidates(requestedRuntimeId, poolGroup, runtimeType, null, minTier, requiredTags,
+                excludedIds, rawInstances, allowFailover, null, null);
+    }
+
+    public List<Map<String, Object>> selectCandidates(String requestedRuntimeId, String poolGroup, String runtimeType,
+                                                      String targetModel, int minTier, List<String> requiredTags,
+                                                      Set<String> excludedIds, List<Map<String, Object>> rawInstances,
+                                                      boolean allowFailover, ProjectIsolationPolicyStore projectPolicy,
+                                                      String activeWorkspaceProfile) {
         if (rawInstances == null || rawInstances.isEmpty()) {
             return Collections.emptyList();
         }
@@ -118,13 +151,25 @@ public final class RuntimePoolRouter {
         String reqId = safeTrim(requestedRuntimeId);
         String explicitPool = safeTrim(poolGroup);
         String explicitType = safeTrim(runtimeType);
+        String reqModel = safeTrim(targetModel);
         boolean autoSelect = reqId == null || "auto".equalsIgnoreCase(reqId);
+        boolean whitelistActive = ProviderProfileRuntimeResolver.hasWorkerWhitelist(rawInstances);
+        boolean channelRestricted = projectPolicy != null && projectPolicy.isChannelRestricted();
 
         if (!autoSelect) {
             Map<String, Object> primary = findById(rawInstances, reqId);
+            if (primary == null && (whitelistActive || channelRestricted)) {
+                return Collections.emptyList();
+            }
+            if (primary != null && !isAuthorized(primary, whitelistActive, projectPolicy, activeWorkspaceProfile, false)) {
+                return Collections.emptyList();
+            }
             List<Map<String, Object>> ordered = new ArrayList<Map<String, Object>>();
-            if (primary != null && isEligible(primary, excludedIds, 0, null, now, true)) {
+            Set<String> addedIds = new LinkedHashSet<String>();
+            if (primary != null && matchesModel(primary, reqModel)
+                    && isEligible(primary, excludedIds, 0, null, now, true)) {
                 ordered.add(primary);
+                addedIds.add(reqId);
             }
             if (!allowFailover) {
                 return ordered;
@@ -132,37 +177,67 @@ public final class RuntimePoolRouter {
             boolean primaryIsBuiltin = primary != null && isBuiltin(primary);
             String targetPool = explicitPool != null ? explicitPool : (primary != null ? poolGroupOf(primary) : "default");
             String targetType = explicitType != null ? explicitType : (primary != null ? safeTrim(primary.get("runtimeType")) : null);
+            String failoverModel = firstNonBlank(reqModel, primary != null ? safeTrim(primary.get("model")) : null);
 
-            List<Map<String, Object>> samePoolBackups = new ArrayList<Map<String, Object>>();
-            int configuredSamePoolPeers = 0;
-            for (Map<String, Object> cand : rawInstances) {
-                if (cand == null) continue;
-                String cid = safeTrim(cand.get("id"));
-                if (cid == null || cid.equals(reqId) || (!primaryIsBuiltin && isBuiltin(cand))) continue;
-                if (targetPool.equalsIgnoreCase(poolGroupOf(cand))) {
-                    configuredSamePoolPeers++;
+            if (failoverModel != null) {
+                List<Map<String, Object>> sameModelBackups = new ArrayList<Map<String, Object>>();
+                for (Map<String, Object> cand : rawInstances) {
+                    if (cand == null) continue;
+                    String cid = safeTrim(cand.get("id"));
+                    if (cid == null || cid.equals(reqId) || addedIds.contains(cid) || (!primaryIsBuiltin && isBuiltin(cand))) continue;
+                    if (explicitPool != null && !explicitPool.equalsIgnoreCase(poolGroupOf(cand))) continue;
                     if (explicitType != null && !explicitType.equalsIgnoreCase(safeTrim(cand.get("runtimeType")))) continue;
+                    if (!failoverModel.equalsIgnoreCase(safeTrim(cand.get("model")))) continue;
+                    if (!isAuthorized(cand, whitelistActive, projectPolicy, activeWorkspaceProfile, true)) continue;
                     if (isEligible(cand, excludedIds, minTier, requiredTags, now, true)) {
-                        samePoolBackups.add(cand);
+                        sameModelBackups.add(cand);
                     }
                 }
+                sortRanked(sameModelBackups, minTier);
+                for (Map<String, Object> b : sameModelBackups) {
+                    ordered.add(b);
+                    addedIds.add(safeTrim(b.get("id")));
+                }
             }
-            sortRanked(samePoolBackups, minTier);
-            ordered.addAll(samePoolBackups);
 
-            if (configuredSamePoolPeers == 0 && explicitPool == null && targetType != null) {
-                List<Map<String, Object>> sameTypeBackups = new ArrayList<Map<String, Object>>();
+            if (reqModel == null) {
+                List<Map<String, Object>> samePoolBackups = new ArrayList<Map<String, Object>>();
+                int configuredSamePoolPeers = 0;
                 for (Map<String, Object> cand : rawInstances) {
                     if (cand == null) continue;
                     String cid = safeTrim(cand.get("id"));
                     if (cid == null || cid.equals(reqId) || (!primaryIsBuiltin && isBuiltin(cand))) continue;
-                    if (targetType.equalsIgnoreCase(safeTrim(cand.get("runtimeType")))
-                            && isEligible(cand, excludedIds, minTier, requiredTags, now, true)) {
-                        sameTypeBackups.add(cand);
+                    if (targetPool.equalsIgnoreCase(poolGroupOf(cand))) {
+                        configuredSamePoolPeers++;
+                        if (addedIds.contains(cid)) continue;
+                        if (explicitType != null && !explicitType.equalsIgnoreCase(safeTrim(cand.get("runtimeType")))) continue;
+                        if (!isAuthorized(cand, whitelistActive, projectPolicy, activeWorkspaceProfile, true)) continue;
+                        if (isEligible(cand, excludedIds, minTier, requiredTags, now, true)) {
+                            samePoolBackups.add(cand);
+                        }
                     }
                 }
-                sortRanked(sameTypeBackups, minTier);
-                ordered.addAll(sameTypeBackups);
+                sortRanked(samePoolBackups, minTier);
+                for (Map<String, Object> b : samePoolBackups) {
+                    ordered.add(b);
+                    addedIds.add(safeTrim(b.get("id")));
+                }
+
+                if (!whitelistActive && configuredSamePoolPeers == 0 && explicitPool == null && targetType != null) {
+                    List<Map<String, Object>> sameTypeBackups = new ArrayList<Map<String, Object>>();
+                    for (Map<String, Object> cand : rawInstances) {
+                        if (cand == null) continue;
+                        String cid = safeTrim(cand.get("id"));
+                        if (cid == null || cid.equals(reqId) || addedIds.contains(cid) || (!primaryIsBuiltin && isBuiltin(cand))) continue;
+                        if (!isAuthorized(cand, false, projectPolicy, activeWorkspaceProfile, true)) continue;
+                        if (targetType.equalsIgnoreCase(safeTrim(cand.get("runtimeType")))
+                                && isEligible(cand, excludedIds, minTier, requiredTags, now, true)) {
+                            sameTypeBackups.add(cand);
+                        }
+                    }
+                    sortRanked(sameTypeBackups, minTier);
+                    ordered.addAll(sameTypeBackups);
+                }
             }
             return ordered;
         }
@@ -170,8 +245,10 @@ public final class RuntimePoolRouter {
         List<Map<String, Object>> candidates = new ArrayList<Map<String, Object>>();
         for (Map<String, Object> cand : rawInstances) {
             if (cand == null) continue;
+            if (!isAuthorized(cand, whitelistActive, projectPolicy, activeWorkspaceProfile, true)) continue;
             if (explicitPool != null && !explicitPool.equalsIgnoreCase(poolGroupOf(cand))) continue;
             if (explicitType != null && !explicitType.equalsIgnoreCase(safeTrim(cand.get("runtimeType")))) continue;
+            if (!matchesModel(cand, reqModel)) continue;
             if (isEligible(cand, excludedIds, minTier, requiredTags, now, true)) {
                 candidates.add(cand);
             }
@@ -182,7 +259,15 @@ public final class RuntimePoolRouter {
 
     public boolean hasRoutableCapacity(String poolGroup, String runtimeType, int minTier,
                                        List<String> requiredTags, List<Map<String, Object>> rawInstances) {
-        return !selectCandidates("auto", poolGroup, runtimeType, minTier, requiredTags, null, rawInstances, true).isEmpty();
+        return hasRoutableCapacity(poolGroup, runtimeType, null, minTier, requiredTags, rawInstances, null, null);
+    }
+
+    public boolean hasRoutableCapacity(String poolGroup, String runtimeType, String targetModel, int minTier,
+                                       List<String> requiredTags, List<Map<String, Object>> rawInstances,
+                                       ProjectIsolationPolicyStore projectPolicy, String activeWorkspaceProfile) {
+        return machineLimiter.hasAvailableSlot()
+                && !selectCandidates("auto", poolGroup, runtimeType, targetModel, minTier, requiredTags,
+                        null, rawInstances, true, projectPolicy, activeWorkspaceProfile).isEmpty();
     }
 
     public <T> T executeWithFailover(String requestedRuntimeId, String poolGroup, String runtimeType, int minTier,
@@ -198,75 +283,117 @@ public final class RuntimePoolRouter {
                                      Function<Map<String, Object>, Map<String, Object>> hydrator,
                                      RuntimeInvocation<T> invocation,
                                      Consumer<Map<String, Object>> onCandidateSelected) throws Exception {
+        return executeWithFailover(requestedRuntimeId, poolGroup, runtimeType, null, minTier, taskId,
+                "local:default", allowFailover, storedInstances, null, null,
+                hydrator, invocation, onCandidateSelected, null, null);
+    }
+
+    public <T> T executeWithFailover(String requestedRuntimeId, String poolGroup, String runtimeType,
+                                     String targetModel, int minTier, String taskId, String ledgerKey,
+                                     boolean allowFailover, List<Map<String, Object>> storedInstances,
+                                     ProjectIsolationPolicyStore projectPolicy, String activeWorkspaceProfile,
+                                     Function<Map<String, Object>, Map<String, Object>> hydrator,
+                                     RuntimeInvocation<T> invocation,
+                                     Consumer<Map<String, Object>> onCandidateSelected,
+                                     Runnable onQueued,
+                                     Runnable onAcquired) throws Exception {
         if (invocation == null) {
             throw new IllegalArgumentException("RuntimeInvocation must not be null");
         }
         String reqId = safeTrim(requestedRuntimeId);
+        boolean whitelistActive = ProviderProfileRuntimeResolver.hasWorkerWhitelist(storedInstances);
+        boolean channelRestricted = projectPolicy != null && projectPolicy.isChannelRestricted();
         Map<String, Object> matchedPrimary = (reqId != null && !"auto".equalsIgnoreCase(reqId))
                 ? findById(storedInstances, reqId) : null;
+        if (reqId != null && !"auto".equalsIgnoreCase(reqId)) {
+            if (matchedPrimary == null && (whitelistActive || channelRestricted)) {
+                throw new IllegalStateException("Unauthorized worker runtime '" + reqId + "' is not permitted by active Worker whitelist/channel policy");
+            }
+            if (matchedPrimary != null && isBuiltin(matchedPrimary) && whitelistActive) {
+                throw new IllegalStateException("Built-in sdk-default is disabled while Worker (profileName, model) whitelist is active (D22)");
+            }
+            if (matchedPrimary != null && channelRestricted && !projectPolicy.isRuntimeAllowed(matchedPrimary, activeWorkspaceProfile)) {
+                throw new IllegalStateException("Project channel restriction blocks runtime '" + reqId + "' (D23)");
+            }
+        }
         String effectivePool = firstNonBlank(safeTrim(poolGroup),
                 matchedPrimary != null ? poolGroupOf(matchedPrimary) : "default");
 
-        Set<String> triedIds = new LinkedHashSet<String>();
-        Exception lastException = null;
-        FailureKind lastKind = null;
-        String previousId = null;
-
-        while (true) {
-            List<Map<String, Object>> candidates = selectCandidates(
-                    reqId, poolGroup, runtimeType, minTier, null, triedIds, storedInstances, allowFailover);
-            Map<String, Object> chosen = null;
-            String chosenId = null;
-            for (Map<String, Object> cand : candidates) {
-                String cid = safeTrim(cand.get("id"));
-                if (cid == null || triedIds.contains(cid)) continue;
-                if (tryAcquirePermit(cid, maxConcurrentOf(cand))) {
-                    chosen = cand;
-                    chosenId = cid;
-                    break;
-                }
-            }
-            if (chosen == null) break;
-
-            triedIds.add(chosenId);
-            String candidatePool = poolGroupOf(chosen);
-            stateFor(chosenId, candidatePool);
-
-            if (previousId != null) {
-                recordFailoverEvent(taskId, effectivePool, previousId, chosenId, lastKind, lastException);
-            }
-            if (onCandidateSelected != null) {
-                try { onCandidateSelected.accept(chosen); } catch (RuntimeException ignored) { }
-            }
-
-            Map<String, Object> hydrated = hydrator == null ? chosen : hydrator.apply(chosen);
-            long startedMs = clockMs.getAsLong();
-            try {
-                T result = invocation.invoke(hydrated);
-                recordSuccess(chosenId, effectivePool, Math.max(0L, clockMs.getAsLong() - startedMs));
-                return result;
-            } catch (Exception ex) {
-                FailureKind kind = classifyFailure(ex);
-                if (kind == FailureKind.NON_ROUTING_ERROR) {
-                    recordNonRoutingAttempt(chosenId);
-                    throw ex;
-                }
-                recordFailure(chosenId, candidatePool, kind, ex);
-                lastException = ex;
-                lastKind = kind;
-                previousId = chosenId;
-                if (!allowFailover) throw ex;
-            } finally {
-                releasePermit(chosenId);
-            }
+        final MachineConcurrencyLimiter.Permit machinePermit;
+        try {
+            machinePermit = machineLimiter.acquire(ledgerKey, taskId, 0L, onQueued, onAcquired);
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Worker interrupted while waiting for machine concurrency slot", ie);
         }
 
-        if (!allowFailover && lastException != null) {
-            throw lastException;
+        try {
+            Set<String> triedIds = new LinkedHashSet<String>();
+            Exception lastException = null;
+            FailureKind lastKind = null;
+            String previousId = null;
+
+            while (true) {
+                List<Map<String, Object>> candidates = selectCandidates(
+                        reqId, poolGroup, runtimeType, targetModel, minTier, null, triedIds,
+                        storedInstances, allowFailover, projectPolicy, activeWorkspaceProfile);
+                Map<String, Object> chosen = null;
+                String chosenId = null;
+                for (Map<String, Object> cand : candidates) {
+                    String cid = safeTrim(cand.get("id"));
+                    if (cid == null || triedIds.contains(cid)) continue;
+                    if (tryAcquirePermit(cid, maxConcurrentOf(cand))) {
+                        chosen = cand;
+                        chosenId = cid;
+                        break;
+                    }
+                }
+                if (chosen == null) break;
+
+                triedIds.add(chosenId);
+                String candidatePool = poolGroupOf(chosen);
+                stateFor(chosenId, candidatePool);
+
+                if (previousId != null) {
+                    recordFailoverEvent(taskId, effectivePool, previousId, chosenId, lastKind, lastException);
+                }
+                if (onCandidateSelected != null) {
+                    try { onCandidateSelected.accept(chosen); } catch (RuntimeException ignored) { }
+                }
+
+                Map<String, Object> hydrated = hydrator == null ? chosen : hydrator.apply(chosen);
+                long startedMs = clockMs.getAsLong();
+                try {
+                    T result = invocation.invoke(hydrated);
+                    recordSuccess(chosenId, effectivePool, Math.max(0L, clockMs.getAsLong() - startedMs));
+                    return result;
+                } catch (Exception ex) {
+                    FailureKind kind = classifyFailure(ex);
+                    if (kind == FailureKind.NON_ROUTING_ERROR) {
+                        recordNonRoutingAttempt(chosenId);
+                        throw ex;
+                    }
+                    recordFailure(chosenId, candidatePool, kind, ex);
+                    lastException = ex;
+                    lastKind = kind;
+                    previousId = chosenId;
+                    if (!allowFailover) throw ex;
+                } finally {
+                    releasePermit(chosenId);
+                }
+            }
+
+            if (!allowFailover && lastException != null) {
+                throw lastException;
+            }
+            recordPoolExhaustedAlert(effectivePool, taskId, triedIds, storedInstances, lastKind, lastException);
+            String detail = lastException != null ? safeError(lastException)
+                    : (channelRestricted ? "no runtime accounts permitted by project channel restriction"
+                    : (whitelistActive ? "no authorized Worker whitelist accounts available" : "no healthy or available runtime accounts"));
+            throw new IllegalStateException("Runtime pool '" + effectivePool + "' exhausted (" + detail + ")", lastException);
+        } finally {
+            machinePermit.release();
         }
-        recordPoolExhaustedAlert(effectivePool, taskId, triedIds, storedInstances, lastKind, lastException);
-        String detail = lastException != null ? safeError(lastException) : "no healthy or available runtime accounts";
-        throw new IllegalStateException("Runtime pool '" + effectivePool + "' exhausted (" + detail + ")", lastException);
     }
 
     public boolean tryAcquirePermit(String runtimeId, int maxConcurrent) {
@@ -411,6 +538,15 @@ public final class RuntimePoolRouter {
         out.put("autoClaim", autoClaimSnapshot == null
                 ? Collections.<String, Object>emptyMap()
                 : new LinkedHashMap<String, Object>(autoClaimSnapshot));
+        List<Map<String, Object>> whitelistEntries = ProviderProfileRuntimeResolver.buildWhitelistEntries(sanitizedInstances);
+        out.put("runtimes", sanitizedInstances == null
+                ? Collections.<Map<String, Object>>emptyList()
+                : new ArrayList<Map<String, Object>>(sanitizedInstances));
+        out.put("whitelistActive", Boolean.valueOf(!whitelistEntries.isEmpty()));
+        out.put("whitelistCount", Integer.valueOf(whitelistEntries.size()));
+        out.put("whitelistEntries", whitelistEntries);
+        out.put("modelFailoverPools", ProviderProfileRuntimeResolver.buildModelFailoverPools(sanitizedInstances));
+        out.putAll(machineLimiter.snapshot());
         return out;
     }
 
@@ -530,6 +666,37 @@ public final class RuntimePoolRouter {
                 activeAlertsByPool.remove(entry.getKey());
             }
         }
+    }
+
+    private static boolean isAuthorized(Map<String, Object> cand,
+                                        boolean whitelistActive,
+                                        ProjectIsolationPolicyStore projectPolicy,
+                                        String activeWorkspaceProfile,
+                                        boolean requireWhitelistForSdkAuto) {
+        if (cand == null) {
+            return false;
+        }
+        if (whitelistActive && isBuiltin(cand)) {
+            return false;
+        }
+        if (whitelistActive && requireWhitelistForSdkAuto
+                && HarnessRuntimeOrchestrator.RUNTIME_SDK.equalsIgnoreCase(safeTrim(cand.get("runtimeType")))
+                && !ProviderProfileRuntimeResolver.isWhitelistEntry(cand)) {
+            return false;
+        }
+        if (projectPolicy != null && projectPolicy.isChannelRestricted()
+                && !projectPolicy.isRuntimeAllowed(cand, activeWorkspaceProfile)) {
+            return false;
+        }
+        return true;
+    }
+
+    private static boolean matchesModel(Map<String, Object> cand, String requiredModel) {
+        if (requiredModel == null) {
+            return true;
+        }
+        String candModel = cand == null ? null : safeTrim(cand.get("model"));
+        return candModel != null && requiredModel.equalsIgnoreCase(candModel);
     }
 
     private boolean isEligible(Map<String, Object> cand, Set<String> excludedIds, int minTier,

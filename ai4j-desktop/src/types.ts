@@ -1376,10 +1376,7 @@ export interface MemoryEntryItem {
 }
 
 export interface MemoryListResponse {
-  memories: MemoryEntryItem[]
-  indexLines: number
-  globalDir: string
-  projectDir: string
+  memories: MemoryEntryItem[]; indexLines: number; globalDir: string; projectDir: string; forbidGlobalMemory?: boolean
 }
 
 export interface MemorySaveRequest {

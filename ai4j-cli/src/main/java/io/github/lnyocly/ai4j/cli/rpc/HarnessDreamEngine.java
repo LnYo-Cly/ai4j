@@ -10,7 +10,10 @@ import io.github.lnyocly.ai4j.ambient.evolve.SkillPatchCandidate;
 import io.github.lnyocly.ai4j.ambient.evolve.TrajectoryContrastiveMiner;
 import io.github.lnyocly.ai4j.ambient.evolve.TrajectoryRecord;
 import io.github.lnyocly.ai4j.ambient.memory.DreamingConsolidator;
+import io.github.lnyocly.ai4j.ambient.memory.MemoryObservation;
 import io.github.lnyocly.ai4j.ambient.memory.MemoryProvenanceGate;
+import io.github.lnyocly.ai4j.ambient.memory.MemoryTargetLayer;
+import io.github.lnyocly.ai4j.ambient.memory.ProvenanceDecision;
 import io.github.lnyocly.ai4j.ambient.memory.TrustLevel;
 import io.github.lnyocly.ai4j.cli.CliJson;
 import io.github.lnyocly.ai4j.harness.FactRecord;
@@ -66,7 +69,8 @@ final class HarnessDreamEngine {
 
     private final HarnessControlPlaneService controlPlane;
     private final Supplier<AgentModelClient> modelClientSupplier;
-    private final MemoryProvenanceGate provenanceGate = new MemoryProvenanceGate();
+    private final ProjectIsolationPolicyStore projectPolicy;
+    private final ProjectScopedMemoryProvenanceGate provenanceGate;
     private final TrajectoryContrastiveMiner trajectoryMiner = new TrajectoryContrastiveMiner();
     private volatile DualScopeMemoryService dualScopeMemoryService;
 
@@ -91,15 +95,19 @@ final class HarnessDreamEngine {
         this.memoryIndexFile = this.memoryDir.resolve("MEMORY.md");
         this.controlPlane = controlPlane;
         this.modelClientSupplier = modelClientSupplier;
+        this.projectPolicy = new ProjectIsolationPolicyStore(this.workspacePath);
+        this.provenanceGate = new ProjectScopedMemoryProvenanceGate(this.projectPolicy);
         loadState();
     }
 
-    Path getMemoryIndexFile() {
-        return memoryIndexFile;
-    }
-
-    void setDualScopeMemoryService(DualScopeMemoryService dualScopeMemoryService) {
-        this.dualScopeMemoryService = dualScopeMemoryService;
+    Path getMemoryIndexFile() { return memoryIndexFile; }
+    void setDualScopeMemoryService(DualScopeMemoryService svc) { this.dualScopeMemoryService = svc; }
+    boolean isForbidGlobalMemory() { return projectPolicy.isForbidGlobalMemory(); }
+    void setForbidGlobalMemory(boolean forbid) { projectPolicy.setForbidGlobalMemory(forbid); DualScopeMemoryService ds = this.dualScopeMemoryService; if (ds != null) ds.setForbidGlobalMemory(forbid); }
+    ProjectScopedMemoryProvenanceGate getProvenanceGate() { return provenanceGate; }
+    ProvenanceDecision evaluateMemoryObservation(MemoryObservation obs) { return provenanceGate.evaluateAndApply(obs); }
+    ProvenanceDecision promoteQuarantinedMemory(String qId, TrustLevel trust, MemoryTargetLayer layer, String subjectOverride, String targetScope) {
+        return provenanceGate.promoteQuarantinedToScope(qId, trust, layer, subjectOverride, targetScope);
     }
 
     void captureConversationTurn(String role,
@@ -419,7 +427,7 @@ final class HarnessDreamEngine {
         Map<String, Object> dualScopeConsolidation = null;
         DualScopeMemoryService dualScope = this.dualScopeMemoryService;
         if (dualScope != null) {
-            dualScopeConsolidation = dualScope.consolidateAndRebuild();
+            dualScopeConsolidation = dualScope.consolidateAndRebuild(isForbidGlobalMemory());
             synchronized (lock) {
                 if (this.lastConsolidationSummary != null) {
                     this.lastConsolidationSummary.put("dualScopeMemory", dualScopeConsolidation);
@@ -609,6 +617,8 @@ final class HarnessDreamEngine {
             out.put("morningBrief", latestMorningBrief);
             out.put("memoryIndexExists", Boolean.valueOf(Files.isRegularFile(memoryIndexFile)));
             out.put("memoryIndexPath", workspacePath.relativize(memoryIndexFile).toString().replace('\\', '/'));
+            out.put("forbidGlobalMemory", Boolean.valueOf(isForbidGlobalMemory()));
+            out.put("rejectedGlobalMemoryCount", Integer.valueOf(provenanceGate.getRejectedGlobalCount()));
             return out;
         }
     }
@@ -909,19 +919,7 @@ final class HarnessDreamEngine {
         return list;
     }
 
-    private static String shortDigest(String s) {
-        int h = s == null ? 0 : s.hashCode();
-        return Integer.toHexString(h & 0x7fffffff);
-    }
-
-    private static String trimToNull(String s) {
-        if (s == null) return null;
-        String t = s.trim();
-        return t.isEmpty() ? null : t;
-    }
-
-    private static String truncate(String s, int max) {
-        if (s == null) return "";
-        return s.length() <= max ? s : s.substring(0, max) + "...";
-    }
+    private static String shortDigest(String s) { return Integer.toHexString((s == null ? 0 : s.hashCode()) & 0x7fffffff); }
+    private static String trimToNull(String s) { if (s == null) return null; String t = s.trim(); return t.isEmpty() ? null : t; }
+    private static String truncate(String s, int max) { return s == null ? "" : (s.length() <= max ? s : s.substring(0, max) + "..."); }
 }

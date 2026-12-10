@@ -215,7 +215,7 @@ test("App.tsx and HarnessView.tsx share the WindowControls macOS titlebar and co
   expect(harnessSource).not.toContain('isTauriDesktop() && isMacPlatform() && "pt-8"')
 })
 
-test("macOS Tauri SettingsSidebar places Back button flush-left below dedicated 36px traffic-light inset (never pl-[78px])", () => {
+test("In-stage SettingsSidebar stays inside persistent shell without duplicate macOS inset or Back-to-Workbench chrome (D16/D29)", () => {
   const renderSettingsSidebar = () =>
     renderToStaticMarkup(
       <SettingsSidebar
@@ -228,34 +228,24 @@ test("macOS Tauri SettingsSidebar places Back button flush-left below dedicated 
         hasAppearanceInSections={false}
         onSelectSection={noop}
         onSearchChange={noop}
-        onBackToWorkbench={noop}
       />,
     )
 
-  const macHtml = withRuntimeEnv({ tauri: true, platform: "MacIntel" }, renderSettingsSidebar)
-  const insetMatch = macHtml.match(/<div[^>]*data-macos-titlebar-inset="true"[^>]*>/)
-  expect(insetMatch).not.toBeNull()
-  expect(insetMatch[0]).toContain("data-tauri-drag-region")
-  expect(insetMatch[0]).toContain("h-9")
-
-  const insetIdx = macHtml.indexOf('data-macos-titlebar-inset="true"')
-  const backIdx = macHtml.indexOf('data-testid="settings-back-to-workbench"')
-  expect(insetIdx).toBeGreaterThan(-1)
-  expect(backIdx).toBeGreaterThan(insetIdx)
-
-  const backBarSlice = macHtml.slice(insetIdx, backIdx)
-  expect(backBarSlice).toContain("h-10")
-  expect(backBarSlice).not.toContain("h-12")
-  expect(macHtml).not.toContain("pl-[78px]")
-
-  // Negative controls: Windows Tauri and macOS Web use h-12 top row with no macOS inset or pl-[78px]
   for (const env of [
+    { tauri: true, platform: "MacIntel" },
     { tauri: true, platform: "Win32" },
     { tauri: false, platform: "MacIntel" },
   ]) {
     const html = withRuntimeEnv(env, renderSettingsSidebar)
+    expect(html).toContain('data-testid="settings-stage-sidebar"')
     expect(html).not.toContain('data-macos-titlebar-inset="true"')
+    expect(html).not.toContain('data-testid="settings-back-to-workbench"')
     expect(html).not.toContain("pl-[78px]")
-    expect(html).toContain("h-12")
+    expect(html).toContain('data-testid="settings-nav-general"')
+    expect(html).toContain('data-testid="settings-nav-__models__"')
+    expect(html).toContain('data-testid="settings-nav-__memory__"')
+    expect(html).toContain('data-testid="settings-nav-__center__"')
+    expect(html).toContain('data-testid="settings-nav-__remote_access__"')
+    expect(html).toContain('data-testid="settings-nav-__system__"')
   }
 })
