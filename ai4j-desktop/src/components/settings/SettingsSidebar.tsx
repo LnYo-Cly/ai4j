@@ -1,79 +1,62 @@
-import {
-  Activity,
-  ArrowLeft,
-  BarChart3,
-  BookOpen,
-  Bot,
-  Cpu,
-  Globe,
-  Info,
-  Layers,
-  Network,
-  Palette,
-  Puzzle,
-  Search,
-  Settings,
-  ShieldCheck,
-  Sliders,
-  Smartphone,
-  X,
-} from "lucide-react"
+import { Brain, Cpu, Globe, Search, ShieldCheck, Sliders, Smartphone, X } from "lucide-react"
 import type React from "react"
 import { useTranslation } from "react-i18next"
-import { handleTitlebarMouseDown, isMacTauriDesktop } from "@/components/WindowControls"
-import type { AppLocale } from "@/i18n"
-import { localizeSettingsSection } from "@/i18n/settingsSchema"
 import { cn } from "@/lib/utils"
 import type { RemoteAccessStatus, SettingsSectionDescriptor } from "@/types"
 
+export const SETTINGS_GENERAL_ID = "general"
 export const SETTINGS_APPEARANCE_ID = "appearance"
 export const SETTINGS_MODELS_ID = "__models__"
 export const SETTINGS_COMPUTE_POOL_ID = "__compute_pool__"
-export const SETTINGS_USAGE_ID = "__usage__"
+export const SETTINGS_MEMORY_ID = "__memory__"
+export const SETTINGS_CENTER_ID = "__center__"
 export const SETTINGS_REMOTE_ID = "__remote_access__"
+export const SETTINGS_SYSTEM_ID = "__system__"
 export const SETTINGS_DOCTOR_ID = "__doctor__"
 export const SETTINGS_ABOUT_ID = "__about__"
+export const SETTINGS_USAGE_ID = "__usage__"
 
-interface SettingsSidebarProps {
+export type SettingsGroupId =
+  | typeof SETTINGS_GENERAL_ID
+  | typeof SETTINGS_MODELS_ID
+  | typeof SETTINGS_MEMORY_ID
+  | typeof SETTINGS_CENTER_ID
+  | typeof SETTINGS_REMOTE_ID
+  | typeof SETTINGS_SYSTEM_ID
+
+export function resolveSettingsGroup(sectionId?: string | null): SettingsGroupId {
+  if (!sectionId) return SETTINGS_GENERAL_ID
+  if (sectionId === SETTINGS_MODELS_ID || sectionId === SETTINGS_COMPUTE_POOL_ID) return SETTINGS_MODELS_ID
+  if (sectionId === SETTINGS_MEMORY_ID) return SETTINGS_MEMORY_ID
+  if (sectionId === SETTINGS_CENTER_ID) return SETTINGS_CENTER_ID
+  if (sectionId === SETTINGS_REMOTE_ID) return SETTINGS_REMOTE_ID
+  if (
+    sectionId === SETTINGS_SYSTEM_ID ||
+    sectionId === SETTINGS_DOCTOR_ID ||
+    sectionId === SETTINGS_ABOUT_ID ||
+    sectionId === SETTINGS_USAGE_ID ||
+    sectionId === "network"
+  ) {
+    return SETTINGS_SYSTEM_ID
+  }
+  return SETTINGS_GENERAL_ID
+}
+
+export interface SettingsSidebarProps {
   width: number
-  sections: SettingsSectionDescriptor[]
+  sections?: SettingsSectionDescriptor[]
   activeId: string
   searchQuery: string
-  activeLocale: AppLocale
+  activeLocale?: string
   remoteStatus: RemoteAccessStatus | null
   poolAlertCount?: number
-  hasAppearanceInSections: boolean
+  hasAppearanceInSections?: boolean
   onSelectSection: (id: string) => void
   onSearchChange: (q: string) => void
-  onBackToWorkbench?: () => void
 }
 
-function SchemaSectionIcon({ icon }: { icon?: string }) {
-  const cls = "h-4 w-4 shrink-0"
-  switch (icon) {
-    case "globe":
-      return <Globe className={cls} />
-    case "shield":
-      return <ShieldCheck className={cls} />
-    case "bot":
-      return <Bot className={cls} />
-    case "book":
-      return <BookOpen className={cls} />
-    case "network":
-      return <Network className={cls} />
-    case "puzzle":
-      return <Puzzle className={cls} />
-    case "palette":
-      return <Palette className={cls} />
-    case "sliders":
-      return <Sliders className={cls} />
-    default:
-      return <Settings className={cls} />
-  }
-}
-
-interface NavRowItem {
-  id: string
+interface NavGroupItem {
+  id: SettingsGroupId
   label: string
   icon: React.ReactNode
   dotColor?: string
@@ -81,169 +64,48 @@ interface NavRowItem {
 
 export function SettingsSidebar({
   width,
-  sections,
   activeId,
   searchQuery,
-  activeLocale,
   remoteStatus,
   poolAlertCount = 0,
-  hasAppearanceInSections,
   onSelectSection,
   onSearchChange,
-  onBackToWorkbench,
 }: SettingsSidebarProps) {
   const { t } = useTranslation()
-  const isMacTauri = isMacTauriDesktop()
   const normalizedQuery = searchQuery.trim().toLowerCase()
+  const activeGroup = resolveSettingsGroup(activeId)
 
-  const generalItems: NavRowItem[] = []
-  const modelsAiItems: NavRowItem[] = []
-  const dataSystemItems: NavRowItem[] = []
-
-  // First schema section goes to General; network/web/tools/agent go to Models & AI
-  sections.forEach((sec, index) => {
-    const loc = localizeSettingsSection(activeLocale, sec.id, sec.title, sec.description)
-    const item: NavRowItem = {
-      id: sec.id,
-      label: loc.title,
-      icon: <SchemaSectionIcon icon={sec.icon} />,
-    }
-    if (sec.id === SETTINGS_APPEARANCE_ID || sec.id === "appearance") {
-      generalItems.push(item)
-    } else if (index === 0 || sec.id === "general") {
-      generalItems.unshift(item)
-    } else {
-      modelsAiItems.push(item)
-    }
-  })
-
-  if (!hasAppearanceInSections) {
-    generalItems.push({
-      id: SETTINGS_APPEARANCE_ID,
-      label: t("appearance.navTitle"),
-      icon: <Palette className="h-4 w-4 shrink-0" />,
-    })
-  }
-
-  // Models & Gateway + Compute & Accounts lead the Models & AI group
-  modelsAiItems.unshift(
+  const items: NavGroupItem[] = [
+    { id: SETTINGS_GENERAL_ID, label: t("settings6.groupGeneral"), icon: <Sliders className="h-4 w-4 shrink-0" /> },
     {
       id: SETTINGS_MODELS_ID,
-      label: t("sidebar.modelsAndGateway"),
+      label: t("settings6.groupModels"),
       icon: <Cpu className="h-4 w-4 shrink-0" />,
-    },
-    {
-      id: SETTINGS_COMPUTE_POOL_ID,
-      label: t("computePool.navTitle"),
-      icon: <Layers className="h-4 w-4 shrink-0" />,
       dotColor: poolAlertCount > 0 ? "bg-rose-500" : undefined,
     },
-  )
-
-  dataSystemItems.push(
-    {
-      id: SETTINGS_USAGE_ID,
-      label: t("settingsNav.usageAndCost"),
-      icon: <BarChart3 className="h-4 w-4 shrink-0" />,
-    },
+    { id: SETTINGS_MEMORY_ID, label: t("settings6.groupMemory"), icon: <Brain className="h-4 w-4 shrink-0" /> },
+    { id: SETTINGS_CENTER_ID, label: t("settings6.groupCenter"), icon: <Globe className="h-4 w-4 shrink-0" /> },
     {
       id: SETTINGS_REMOTE_ID,
-      label: t("settingsView.remoteAccessNav"),
+      label: t("settings6.groupMobile"),
       icon: <Smartphone className="h-4 w-4 shrink-0" />,
       dotColor: remoteStatus?.enabled ? "bg-emerald-500" : undefined,
     },
-    {
-      id: SETTINGS_DOCTOR_ID,
-      label: t("settingsNav.diagnostics"),
-      icon: <Activity className="h-4 w-4 shrink-0" />,
-    },
-    {
-      id: SETTINGS_ABOUT_ID,
-      label: t("settingsNav.aboutUpdates"),
-      icon: <Info className="h-4 w-4 shrink-0" />,
-    },
-  )
-
-  const groups = [
-    { key: "general", title: t("settingsNav.groupGeneral"), items: generalItems },
-    { key: "modelsAi", title: t("settingsNav.groupModelsAi"), items: modelsAiItems },
-    { key: "dataSystem", title: t("settingsNav.groupDataSystem"), items: dataSystemItems },
-  ].filter((g) => g.items.length > 0)
-
-  const renderNavButton = (item: NavRowItem) => {
-    const selected = !normalizedQuery && activeId === item.id
-    return (
-      <button
-        key={item.id}
-        type="button"
-        data-testid={`settings-nav-${item.id}`}
-        onClick={() => {
-          onSelectSection(item.id)
-          if (searchQuery) onSearchChange("")
-        }}
-        className={cn(
-          "flex shrink-0 items-center gap-2.5 rounded-lg px-2.5 py-[7px] text-left text-[12.5px] transition-colors sm:w-full cursor-pointer",
-          selected
-            ? "bg-[var(--ai4j-alpha-soft)] font-medium text-[var(--ai4j-text-primary)]"
-            : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]",
-        )}
-      >
-        <span
-          className={cn(
-            "shrink-0 transition-colors",
-            selected ? "text-[var(--ai4j-accent)]" : "text-[var(--ai4j-text-dim)]",
-          )}
-        >
-          {item.icon}
-        </span>
-        <span className="min-w-0 flex-1 truncate">{item.label}</span>
-        {item.dotColor && <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", item.dotColor)} />}
-      </button>
-    )
-  }
+    { id: SETTINGS_SYSTEM_ID, label: t("settings6.groupSystem"), icon: <ShieldCheck className="h-4 w-4 shrink-0" /> },
+  ]
 
   return (
     <aside
+      data-testid="settings-stage-sidebar"
       style={{ ["--settings-rail-w" as string]: `${width}px` }}
       className="flex shrink-0 flex-col border-b border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-1)] select-none sm:h-full sm:w-[var(--settings-rail-w)] sm:border-r sm:border-b-0"
     >
-      {/* Dedicated macOS traffic-light safe inset (36px) so Back button aligns flush-left below traffic lights */}
-      {isMacTauri && (
-        <div
-          data-macos-titlebar-inset="true"
-          data-tauri-drag-region
-          onMouseDown={handleTitlebarMouseDown}
-          className="h-9 w-full shrink-0 select-none"
-        />
-      )}
-
-      {/* Top Bar with Back-to-App + Tauri Drag Region */}
-      <div
-        data-tauri-drag-region
-        onMouseDown={handleTitlebarMouseDown}
-        className={cn(
-          "flex shrink-0 items-center gap-2 px-3",
-          isMacTauri ? "h-10" : "h-12",
-        )}
-      >
-        {onBackToWorkbench ? (
-          <button
-            type="button"
-            data-testid="settings-back-to-workbench"
-            onClick={onBackToWorkbench}
-            className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-[12.5px] font-medium text-[var(--ai4j-text-secondary)] transition-colors hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)] active:scale-[0.98] cursor-pointer"
-          >
-            <ArrowLeft className="h-3.5 w-3.5 shrink-0" />
-            <span>{t("settingsNav.backToApp")}</span>
-          </button>
-        ) : (
-          <span className="px-1.5 text-[13px] font-semibold text-[var(--ai4j-text-primary)]">
-            {t("settings.title")}
-          </span>
-        )}
+      <div className="flex h-12 shrink-0 items-center px-4">
+        <span className="text-[13.5px] font-semibold tracking-tight text-[var(--ai4j-text-primary)]">
+          {t("settings.title")}
+        </span>
       </div>
 
-      {/* Pinned Global Settings Search Input */}
       <div className="px-3 pb-2.5">
         <div className="relative">
           <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-[var(--ai4j-text-dim)]" />
@@ -273,18 +135,33 @@ export function SettingsSidebar({
         </div>
       </div>
 
-      {/* Grouped Navigation Items */}
-      <nav className="flex items-center gap-1 overflow-x-auto px-2.5 pb-2.5 sm:block sm:flex-1 sm:space-y-4 sm:overflow-y-auto sm:px-2.5 sm:pb-4">
-        {groups.map((group) => (
-          <div key={group.key} className="flex items-center gap-1 sm:block">
-            <div className="hidden px-2.5 pb-1 text-[10.5px] font-semibold tracking-wider text-[var(--ai4j-text-dim)] uppercase sm:block">
-              {group.title}
-            </div>
-            <div className="flex items-center gap-1 sm:block sm:space-y-0.5">
-              {group.items.map(renderNavButton)}
-            </div>
-          </div>
-        ))}
+      <nav className="flex items-center gap-1 overflow-x-auto px-2.5 pb-2.5 sm:block sm:flex-1 sm:space-y-1 sm:overflow-y-auto sm:px-2.5 sm:pb-4">
+        {items.map((item) => {
+          const selected = !normalizedQuery && activeGroup === item.id
+          return (
+            <button
+              key={item.id}
+              type="button"
+              data-testid={`settings-nav-${item.id}`}
+              onClick={() => {
+                onSelectSection(item.id)
+                if (searchQuery) onSearchChange("")
+              }}
+              className={cn(
+                "flex shrink-0 items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-[12.5px] transition-colors sm:w-full cursor-pointer",
+                selected
+                  ? "bg-[var(--ai4j-alpha-soft)] font-medium text-[var(--ai4j-text-primary)]"
+                  : "text-[var(--ai4j-text-muted)] hover:bg-[var(--ai4j-alpha-subtle)] hover:text-[var(--ai4j-text-primary)]",
+              )}
+            >
+              <span className={cn("shrink-0 transition-colors", selected ? "text-[var(--ai4j-accent)]" : "text-[var(--ai4j-text-dim)]")}>
+                {item.icon}
+              </span>
+              <span className="min-w-0 flex-1 truncate">{item.label}</span>
+              {item.dotColor && <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", item.dotColor)} />}
+            </button>
+          )
+        })}
       </nav>
     </aside>
   )

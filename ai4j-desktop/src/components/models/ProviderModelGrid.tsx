@@ -52,6 +52,10 @@ export interface ProviderModelGridProps {
   onToggleExpand: () => void
   onRefresh: () => void
   onEdit: () => void
+  workerWhitelistKeys?: Set<string>
+  modelFailoverCounts?: Record<string, number>
+  busyWhitelistKey?: string | null
+  onToggleWorkerWhitelist?: (profileName: string, modelId: string, nextEnabled: boolean) => Promise<void> | void
   onSelectModel: (input: {
     provider: string
     protocol: string
@@ -77,6 +81,10 @@ export function ProviderModelGrid({
   onToggleExpand,
   onRefresh,
   onEdit,
+  workerWhitelistKeys,
+  modelFailoverCounts,
+  busyWhitelistKey,
+  onToggleWorkerWhitelist,
   onSelectModel,
 }: ProviderModelGridProps) {
   const { t } = useTranslation()
@@ -270,6 +278,47 @@ export function ProviderModelGrid({
             ),
             footer: <span>{t("modelsView.maxContextFooter", { value: formatWindow(maxCtx) })}</span>,
           },
+          ...(onToggleWorkerWhitelist
+            ? [
+                {
+                  id: "worker",
+                  header: t("modelsRuntimes.workerCol"),
+                  minWidth: "152px",
+                  render: (m: ModelDescriptor) => {
+                    const wlKey = `${group.title.toLowerCase()}::${m.id.toLowerCase()}`
+                    const checked = Boolean(workerWhitelistKeys?.has(wlKey))
+                    const failoverCount = modelFailoverCounts?.[m.id.toLowerCase()] ?? 0
+                    const isBusy = busyWhitelistKey === wlKey
+                    return (
+                      <div className="flex items-center gap-1.5">
+                        <label
+                          title={t("modelsRuntimes.workerAllowTip")}
+                          className="inline-flex cursor-pointer items-center gap-1.5 text-[11.5px] text-[var(--ai4j-text-secondary)]"
+                        >
+                          <input
+                            type="checkbox"
+                            data-testid={`worker-whitelist-${group.title}-${m.id}`}
+                            checked={checked}
+                            disabled={isBusy}
+                            onChange={(e) => void onToggleWorkerWhitelist(group.title, m.id, e.target.checked)}
+                            className="h-3.5 w-3.5 cursor-pointer rounded accent-[var(--ai4j-accent)]"
+                          />
+                          <span>{checked ? t("modelsRuntimes.workerAllowed") : "Worker"}</span>
+                        </label>
+                        {checked && failoverCount >= 2 && (
+                          <span
+                            data-testid={`failover-pool-${m.id}`}
+                            className="rounded-full bg-emerald-500/12 px-1.5 py-0.5 font-mono text-[10px] font-medium text-emerald-600 dark:text-emerald-400"
+                          >
+                            {t("modelsRuntimes.failoverPoolBadge", { count: failoverCount })}
+                          </span>
+                        )}
+                      </div>
+                    )
+                  },
+                },
+              ]
+            : []),
           {
             id: "action",
             header: t("modelsView.colStatus"),

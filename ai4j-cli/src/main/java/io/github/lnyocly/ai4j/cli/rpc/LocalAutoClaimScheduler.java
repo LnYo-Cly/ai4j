@@ -171,6 +171,9 @@ public final class LocalAutoClaimScheduler {
 
                 int activeCount = inFlightTaskIds.size();
                 int remainingSlots = Math.max(0, maxConcurrent - activeCount);
+                if (poolRouter != null) {
+                    remainingSlots = Math.min(remainingSlots, poolRouter.getMachineLimiter().remainingSlots());
+                }
 
                 List<TaskRecord> candidates = collectRunnableCandidates(gateway, state, scopeKey);
                 List<Map<String, Object>> runtimeSnapshot = orchestrator.listRuntimeInstances();
@@ -203,7 +206,8 @@ public final class LocalAutoClaimScheduler {
                         break;
                     }
                     if (poolRouter != null && !poolRouter.hasRoutableCapacity(
-                            defaultPoolGroup, defaultRuntimeType, 0, candidate.getRequiredTags(), runtimeSnapshot)) {
+                            defaultPoolGroup, defaultRuntimeType, null, 0, candidate.getRequiredTags(), runtimeSnapshot,
+                            orchestrator.getProjectPolicyStore(), orchestrator.getProfileResolver().resolveWorkspaceActiveProfile())) {
                         poolExhausted = true;
                         break;
                     }

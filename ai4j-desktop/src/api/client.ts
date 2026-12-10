@@ -766,14 +766,10 @@ export class DesktopDaemonClient {
         indexLines: typeof res.indexLines === "number" ? res.indexLines : 0,
         globalDir: typeof res.globalDir === "string" ? res.globalDir : "",
         projectDir: typeof res.projectDir === "string" ? res.projectDir : "",
+        forbidGlobalMemory: Boolean(res.forbidGlobalMemory),
       }
     } catch {
-      return {
-        memories: [],
-        indexLines: 0,
-        globalDir: "",
-        projectDir: "",
-      }
+      return { memories: [], indexLines: 0, globalDir: "", projectDir: "", forbidGlobalMemory: false }
     }
   }
 

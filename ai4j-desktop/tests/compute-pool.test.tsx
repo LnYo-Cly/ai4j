@@ -7,18 +7,18 @@ import {
   configureAutoClaim,
   createPoolRuntime,
   getRuntimePoolStatus,
+  normalizeSdkProtocol,
   probePoolRuntime,
   removePoolRuntime,
   resetRuntimeCircuit,
+  toggleWorkerWhitelist,
   triggerAutoClaim,
+  updateMemoryPolicy,
   updatePoolRuntime,
+  updateRuntimePoolPolicy,
 } from "../src/api/computePoolClient"
-import { ComputeAccountDialog, normalizeSdkProtocol } from "../src/components/settings/ComputeAccountDialog"
-import { ComputeAccountsPanel } from "../src/components/settings/ComputeAccountsPanel"
-import {
-  SETTINGS_COMPUTE_POOL_ID,
-  SettingsSidebar,
-} from "../src/components/settings/SettingsSidebar"
+import { ModelsAndRuntimesPanel } from "../src/components/settings/ModelsAndRuntimesPanel"
+import { SETTINGS_MODELS_ID, SettingsSidebar } from "../src/components/settings/SettingsSidebar"
 import { TooltipProvider } from "../src/components/ui/tooltip"
 import { WorkbenchHeader } from "../src/components/workbench/WorkbenchHeader"
 import i18n from "../src/i18n"
@@ -38,7 +38,7 @@ function collectLeafKeys(obj: Record<string, unknown>, prefix = ""): string[] {
   return keys.sort()
 }
 
-describe("P2-A Compute Pool & Multi-Account UI (CH5)", () => {
+describe("P2-A Compute Pool & Unified Models/Runtimes UI (CH5 + TP-M1-05)", () => {
   test("computePool i18n maintains strict 1:1 zh-CN / en key parity with non-empty values", () => {
     const zhKeys = collectLeafKeys(icebergZh.computePool as unknown as Record<string, unknown>)
     const enKeys = collectLeafKeys(icebergEn.computePool as unknown as Record<string, unknown>)
@@ -52,23 +52,23 @@ describe("P2-A Compute Pool & Multi-Account UI (CH5)", () => {
     }
   })
 
-  test("Compute pool source files satisfy Wave 3B design-token hygiene (zero zinc-*, zero #hex, zero hardcoded CJK)", () => {
+  test("Unified Settings/Models/Runtimes source files satisfy design-token hygiene (zero zinc-*, zero #hex, zero hardcoded CJK)", () => {
     const root = resolve(import.meta.dir, "..")
     const noCjkFiles = [
       "src/api/computePoolClient.ts",
-      "src/components/settings/ComputeAccountsPanel.tsx",
-      "src/components/settings/ComputeAccountDialog.tsx",
+      "src/components/settings/ModelsAndRuntimesPanel.tsx",
       "src/components/settings/SettingsSidebar.tsx",
+      "src/components/SettingsView.tsx",
+      "src/components/MemoryView.tsx",
+      "src/components/RemoteAccessPanel.tsx",
+      "src/components/PluginsView.tsx",
     ]
     for (const rel of noCjkFiles) {
       const src = readFileSync(resolve(root, rel), "utf8")
       expect(/[\u4e00-\u9fff]/.test(src), `${rel} must not contain hardcoded Chinese`).toBe(false)
     }
 
-    const tokenFiles = [
-      ...noCjkFiles,
-      "src/components/workbench/WorkbenchHeader.tsx",
-    ]
+    const tokenFiles = [...noCjkFiles, "src/components/workbench/WorkbenchHeader.tsx"]
     for (const rel of tokenFiles) {
       const src = readFileSync(resolve(root, rel), "utf8")
       expect(
@@ -79,7 +79,7 @@ describe("P2-A Compute Pool & Multi-Account UI (CH5)", () => {
     }
   })
 
-  test("computePoolClient hits exact HTTP methods, paths, and payloads for all 8 endpoints", async () => {
+  test("computePoolClient hits exact HTTP methods, paths, and payloads for all 11 endpoints", async () => {
     const calls: Array<{ method: string; path: string; body: unknown }> = []
     const mockTransport = {
       request: async <T,>(method: string, path: string, body?: unknown): Promise<T> => {
@@ -115,6 +115,16 @@ describe("P2-A Compute Pool & Multi-Account UI (CH5)", () => {
       maxConcurrent: 4,
     })
     await triggerAutoClaim(mockTransport)
+    await toggleWorkerWhitelist(mockTransport, {
+      profileName: "OpenAI",
+      model: "gpt-5",
+      enabled: true,
+    })
+    await updateRuntimePoolPolicy(mockTransport, {
+      machineMaxConcurrent: 6,
+      allowedProfiles: ["OpenAI"],
+    })
+    await updateMemoryPolicy(mockTransport, { forbidGlobalMemory: true })
 
     expect(calls).toEqual([
       { method: "GET", path: "/harness/runtime/pool", body: undefined },
@@ -147,10 +157,25 @@ describe("P2-A Compute Pool & Multi-Account UI (CH5)", () => {
         body: { enabled: true, pollIntervalMs: 15000, maxConcurrent: 4 },
       },
       { method: "POST", path: "/harness/autoclaim/trigger", body: {} },
+      {
+        method: "POST",
+        path: "/harness/runtime/whitelist/toggle",
+        body: { profileName: "OpenAI", model: "gpt-5", enabled: true },
+      },
+      {
+        method: "POST",
+        path: "/harness/runtime/pool/policy",
+        body: { machineMaxConcurrent: 6, allowedProfiles: ["OpenAI"] },
+      },
+      {
+        method: "POST",
+        path: "/harness/memory/policy",
+        body: { forbidGlobalMemory: true },
+      },
     ])
   })
 
-  test("ComputeAccountsPanel SSR renders grouped pools, health badges, Vault Stored, Reset Circuit, AutoClaim, exhausted banner, and NEVER leaks secrets", async () => {
+  test("ModelsAndRuntimesPanel SSR renders runtime pool, health badges, Vault Stored, Reset Circuit, AutoClaim, exhausted banner, and NEVER leaks secrets", async () => {
     const prevLang = i18n.language
     await i18n.changeLanguage("en")
     try {
@@ -175,7 +200,6 @@ describe("P2-A Compute Pool & Multi-Account UI (CH5)", () => {
           emaLatencyMs: 840,
           apiKeyConfigured: true,
           builtin: true,
-          // Simulate hostile/accidental extra secret fields that MUST NEVER appear in DOM
           apiKey: leakedSecretSentinel,
           secretEnv: { OPENAI_API_KEY: leakedSecretSentinel },
         },
@@ -237,23 +261,27 @@ describe("P2-A Compute Pool & Multi-Account UI (CH5)", () => {
 
       const html = renderToStaticMarkup(
         <I18nextProvider i18n={i18n}>
-          <ComputeAccountsPanel
+          <ModelsAndRuntimesPanel
             client={{ request: async () => ({}) } as never}
             connected
+            config={{ provider: "openai", protocol: "chat", baseUrl: "https://api.openai.com", configured: true, profiles: [] }}
+            activeModel="gpt-5"
+            activeProtocol="chat"
+            activeEffort="high"
+            onSelectModel={async () => {}}
+            onFetchModels={async () => ({ models: [] })}
             initialRuntimes={runtimes}
             initialPool={pool}
           />
         </I18nextProvider>,
       )
 
-      expect(html).toContain('data-testid="compute-accounts-panel"')
-      expect(html).toContain('data-testid="compute-pool-add-btn"')
+      expect(html).toContain('data-testid="models-runtimes-panel"')
+      expect(html).toContain('data-testid="add-external-runtime-btn"')
       expect(html).toContain('data-testid="compute-pool-exhausted-banner"')
       expect(html).toContain('data-testid="compute-autoclaim-card"')
       expect(html).toContain('data-testid="compute-autoclaim-toggle"')
       expect(html).toContain('data-testid="compute-autoclaim-trigger"')
-      expect(html).toContain('data-testid="compute-pool-group-default"')
-      expect(html).toContain('data-testid="compute-pool-group-coding"')
       expect(html).toContain('data-testid="compute-account-rt-sdk-1"')
       expect(html).toContain('data-testid="compute-account-rt-sdk-2"')
       expect(html).toContain('data-testid="compute-account-rt-acp-3"')
@@ -280,9 +308,15 @@ describe("P2-A Compute Pool & Multi-Account UI (CH5)", () => {
       // No exhausted banner when activeAlerts is empty
       const healthyHtml = renderToStaticMarkup(
         <I18nextProvider i18n={i18n}>
-          <ComputeAccountsPanel
+          <ModelsAndRuntimesPanel
             client={{ request: async () => ({}) } as never}
             connected
+            config={{ provider: "openai", protocol: "chat", baseUrl: "https://api.openai.com", configured: true, profiles: [] }}
+            activeModel="gpt-5"
+            activeProtocol="chat"
+            activeEffort="high"
+            onSelectModel={async () => {}}
+            onFetchModels={async () => ({ models: [] })}
             initialRuntimes={[runtimes[0]]}
             initialPool={{ activeAlerts: [], autoClaim: { enabled: false } }}
           />
@@ -294,14 +328,14 @@ describe("P2-A Compute Pool & Multi-Account UI (CH5)", () => {
     }
   })
 
-  test("SettingsSidebar renders compute pool nav entry and shows rose dot only when poolAlertCount > 0", async () => {
+  test("SettingsSidebar renders Models & Runtimes nav entry and shows rose dot only when poolAlertCount > 0", async () => {
     const prevLang = i18n.language
     await i18n.changeLanguage("en")
     try {
       const commonProps = {
         width: 224,
         sections: [],
-        activeId: SETTINGS_COMPUTE_POOL_ID,
+        activeId: SETTINGS_MODELS_ID,
         searchQuery: "",
         activeLocale: "en" as const,
         remoteStatus: null,
@@ -315,8 +349,8 @@ describe("P2-A Compute Pool & Multi-Account UI (CH5)", () => {
           <SettingsSidebar {...commonProps} poolAlertCount={0} />
         </I18nextProvider>,
       )
-      expect(healthySidebar).toContain('data-testid="settings-nav-__compute_pool__"')
-      expect(healthySidebar).toContain("Compute &amp; Accounts")
+      expect(healthySidebar).toContain('data-testid="settings-nav-__models__"')
+      expect(healthySidebar).toContain("Models &amp; Runtimes")
       expect(healthySidebar).not.toContain("bg-rose-500")
 
       const alertSidebar = renderToStaticMarkup(
@@ -324,7 +358,7 @@ describe("P2-A Compute Pool & Multi-Account UI (CH5)", () => {
           <SettingsSidebar {...commonProps} poolAlertCount={2} />
         </I18nextProvider>,
       )
-      expect(alertSidebar).toContain('data-testid="settings-nav-__compute_pool__"')
+      expect(alertSidebar).toContain('data-testid="settings-nav-__models__"')
       expect(alertSidebar).toContain("bg-rose-500")
     } finally {
       await i18n.changeLanguage(prevLang)
@@ -413,10 +447,9 @@ describe("P2-A Compute Pool & Multi-Account UI (CH5)", () => {
     expect(normalizeSdkProtocol("anthropic")).toBe("messages")
     expect(normalizeSdkProtocol("gemini")).toBe("gemini")
     expect(normalizeSdkProtocol("unknown-proto")).toBe("chat")
-    expect(typeof ComputeAccountDialog).toBe("function")
   })
 
-  test("ComputeAccountsPanel disables Edit button for built-in sdk-default but keeps custom accounts editable (F-04)", async () => {
+  test("ModelsAndRuntimesPanel disables Remove button for built-in sdk-default but keeps custom runtimes removable (F-04)", async () => {
     const prevLang = i18n.language
     await i18n.changeLanguage("en")
     try {
@@ -438,11 +471,10 @@ describe("P2-A Compute Pool & Multi-Account UI (CH5)", () => {
         },
         {
           id: "rt-custom-1",
-          name: "Custom SDK",
-          runtimeType: "ai4j-sdk",
+          name: "Custom ACP",
+          runtimeType: "acp",
           builtin: false,
-          providerId: "openai",
-          protocol: "chat",
+          command: "claude",
           poolGroup: "default",
           maxConcurrent: 2,
           weight: 100,
@@ -454,20 +486,26 @@ describe("P2-A Compute Pool & Multi-Account UI (CH5)", () => {
       ]
       const html = renderToStaticMarkup(
         <I18nextProvider i18n={i18n}>
-          <ComputeAccountsPanel
+          <ModelsAndRuntimesPanel
             client={{ request: async () => ({}) } as never}
             connected
+            config={{ provider: "openai", protocol: "chat", baseUrl: "https://api.openai.com", configured: true, profiles: [] }}
+            activeModel="gpt-5"
+            activeProtocol="chat"
+            activeEffort="high"
+            onSelectModel={async () => {}}
+            onFetchModels={async () => ({ models: [] })}
             initialRuntimes={runtimes}
             initialPool={{ activeAlerts: [], autoClaim: { enabled: false } }}
           />
         </I18nextProvider>,
       )
-      const builtinEditBtn = html.match(/<button[^>]*data-testid="compute-edit-sdk-default"[^>]*>/)?.[0] ?? ""
-      const customEditBtn = html.match(/<button[^>]*data-testid="compute-edit-rt-custom-1"[^>]*>/)?.[0] ?? ""
-      expect(builtinEditBtn).toContain('data-testid="compute-edit-sdk-default"')
-      expect(builtinEditBtn).toMatch(/\sdisabled(?:=""|(?=\s|>))/)
-      expect(customEditBtn).toContain('data-testid="compute-edit-rt-custom-1"')
-      expect(customEditBtn).not.toMatch(/\sdisabled(?:=""|(?=\s|>))/)
+      const builtinRemoveBtn = html.match(/<button[^>]*data-testid="compute-remove-sdk-default"[^>]*>/)?.[0] ?? ""
+      const customRemoveBtn = html.match(/<button[^>]*data-testid="compute-remove-rt-custom-1"[^>]*>/)?.[0] ?? ""
+      expect(builtinRemoveBtn).toContain('data-testid="compute-remove-sdk-default"')
+      expect(builtinRemoveBtn).toMatch(/\sdisabled(?:=""|(?=\s|>))/)
+      expect(customRemoveBtn).toContain('data-testid="compute-remove-rt-custom-1"')
+      expect(customRemoveBtn).not.toMatch(/\sdisabled(?:=""|(?=\s|>))/)
     } finally {
       await i18n.changeLanguage(prevLang)
     }

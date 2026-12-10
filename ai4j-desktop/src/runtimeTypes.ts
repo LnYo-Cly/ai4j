@@ -61,6 +61,9 @@ export interface RuntimeInstanceItem {
   executablePath?: string | null
   source?: "local" | "builtin" | string
   builtin?: boolean
+  profileName?: string | null
+  workerWhitelist?: boolean
+  credentialSource?: "provider-profile" | "vault" | "builtin" | string
   providerId?: string | null
   authMode?: string | null
   authState?: string | null
@@ -144,6 +147,37 @@ export interface RuntimePoolGroupSummary {
   exhausted?: boolean
 }
 
+export interface WorkerWhitelistEntry {
+  id: string
+  profileName: string
+  model: string
+  enabled: boolean
+  providerId?: string | null
+  healthState?: RuntimeHealthState
+  inFlight?: number
+  maxConcurrent?: number
+}
+
+export interface ModelFailoverPoolSummary {
+  model: string
+  runtimeIds: string[]
+  profileNames: string[]
+  healthyCount: number
+  totalCount: number
+}
+
+export interface ProjectChannelRef {
+  profileName: string
+  model?: string
+}
+
+export interface ProjectRuntimePolicy {
+  allowedProfiles: string[]
+  allowedChannels: ProjectChannelRef[]
+  restricted: boolean
+  forbidGlobalMemory: boolean
+}
+
 export interface RuntimePoolSummary {
   totalRuntimes?: number
   enabledRuntimes?: number
@@ -153,6 +187,15 @@ export interface RuntimePoolSummary {
   totalCapacity?: number
   groups?: RuntimePoolGroupSummary[]
   runtimes?: RuntimeInstanceItem[]
+  whitelistActive?: boolean
+  whitelistCount?: number
+  whitelistEntries?: WorkerWhitelistEntry[]
+  modelFailoverPools?: ModelFailoverPoolSummary[]
+  machineMaxConcurrent?: number
+  machineActiveWorkers?: number
+  machineQueuedWorkers?: number
+  activeByLedger?: Record<string, number>
+  projectPolicy?: ProjectRuntimePolicy | null
   activeAlerts: RuntimePoolAlert[]
   recentFailovers?: RuntimeFailoverEvent[]
   autoClaim?: AutoClaimStatus | null

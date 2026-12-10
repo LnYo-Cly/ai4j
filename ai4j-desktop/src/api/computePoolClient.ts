@@ -5,6 +5,7 @@
 
 import type {
   AutoClaimStatus,
+  ProjectChannelRef,
   RuntimeInstanceItem,
   RuntimePoolSummary,
 } from "../runtimeTypes"
@@ -13,10 +14,21 @@ export interface ComputePoolTransport {
   request<T>(method: string, path: string, body?: unknown): Promise<T>
 }
 
+const CANONICAL_SDK_PROTOCOLS = new Set(["chat", "responses", "messages", "gemini"])
+
+export function normalizeSdkProtocol(raw?: string | null): string {
+  const norm = (raw || "").trim().toLowerCase()
+  if (!norm || norm === "chat_completions" || norm === "chat-completions" || norm === "openai_chat") return "chat"
+  if (norm === "anthropic") return "messages"
+  return CANONICAL_SDK_PROTOCOLS.has(norm) ? norm : "chat"
+}
+
 export interface PoolRuntimeUpsertInput {
   id?: string
   name?: string
   runtimeType?: "ai4j-sdk" | "acp" | "a2a" | string
+  profileName?: string
+  workerWhitelist?: boolean
   providerId?: string
   protocol?: string
   baseUrl?: string
@@ -151,4 +163,70 @@ export function triggerAutoClaim(
     "/harness/autoclaim/trigger",
     {},
   )
+}
+
+export interface WorkerWhitelistToggleInput {
+  profileName: string
+  model: string
+  enabled: boolean
+  maxConcurrent?: number
+  weight?: number
+  tier?: number
+  poolGroup?: string
+  name?: string
+}
+
+export interface WorkerWhitelistToggleResponse {
+  profileName: string
+  model: string
+  enabled: boolean
+  removed?: boolean
+  runtime?: RuntimeInstanceItem | null
+  whitelistActive: boolean
+  whitelistCount: number
+  runtimePool?: RuntimePoolSummary
+}
+
+export interface RuntimePoolPolicyInput {
+  machineMaxConcurrent?: number
+  allowedProfiles?: string[]
+  allowedChannels?: ProjectChannelRef[]
+}
+
+export interface RuntimePoolPolicyResponse {
+  machineMaxConcurrent: number
+  machineActiveWorkers: number
+  machineQueuedWorkers: number
+  allowedProfiles: string[]
+  allowedChannels: ProjectChannelRef[]
+  restricted: boolean
+  runtimePool?: RuntimePoolSummary
+}
+
+export interface MemoryPolicyResponse {
+  forbidGlobalMemory: boolean
+  workspacePath?: string
+  allowedProfiles?: string[]
+  allowedChannels?: ProjectChannelRef[]
+}
+
+export function toggleWorkerWhitelist(
+  client: ComputePoolTransport,
+  input: WorkerWhitelistToggleInput,
+): Promise<WorkerWhitelistToggleResponse> {
+  return client.request<WorkerWhitelistToggleResponse>("POST", "/harness/runtime/whitelist/toggle", input)
+}
+
+export function updateRuntimePoolPolicy(
+  client: ComputePoolTransport,
+  input: RuntimePoolPolicyInput,
+): Promise<RuntimePoolPolicyResponse> {
+  return client.request<RuntimePoolPolicyResponse>("POST", "/harness/runtime/pool/policy", input)
+}
+
+export function updateMemoryPolicy(
+  client: ComputePoolTransport,
+  input: { forbidGlobalMemory?: boolean } = {},
+): Promise<MemoryPolicyResponse> {
+  return client.request<MemoryPolicyResponse>("POST", "/harness/memory/policy", input)
 }

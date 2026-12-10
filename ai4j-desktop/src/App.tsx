@@ -11,7 +11,7 @@ import type { InlineTokenComposerHandle } from "@/components/ai/InlineTokenCompo
 import { GitHubPreviewProvider } from "@/components/ai/GitHubRefCard"
 import { LeftSidebar } from "@/components/LeftSidebar"
 import { useTrayCheckUpdateListener } from "@/components/settings/AboutUpdatesPanel"
-import { SETTINGS_COMPUTE_POOL_ID } from "@/components/settings/SettingsSidebar"
+import { SETTINGS_MODELS_ID } from "@/components/settings/SettingsSidebar"
 import { ResizeHandle } from "@/components/ui/resize-handle"
 import { handleTitlebarMouseDown, WindowControls } from "@/components/WindowControls"
 import { AppModalsHost, type LightboxImageTarget } from "@/components/workbench/AppModalsHost"
@@ -345,7 +345,7 @@ export default function App() {
   const handleRegenerateTurn = useCallback((prompt: string) => { void handleSendRef.current(prompt) }, [])
   const handleContinueErrorTurn = useCallback(() => { void handleSendRef.current("请继续完成上一轮未完成的步骤") }, [])
   const overviewPendingItems = useMemo(() => mergeInboxItems(iceberg.localMicroCards, iceberg.globalInbox.items), [iceberg.localMicroCards, iceberg.globalInbox.items])
-  const openKnowledgeDoc = useCallback((datasetId: string, documentId: string, focus?: { chunkId?: string | null; startOffset?: number | null; endOffset?: number | null }) => { setKnowledgeFocus({ datasetId, documentId, chunkId: focus?.chunkId ?? null, startOffset: focus?.startOffset ?? null, endOffset: focus?.endOffset ?? null }); setNavPage("knowledge") }, [])
+  const openKnowledgeDoc = useCallback((datasetId: string, documentId: string, focus?: { chunkId?: string | null; startOffset?: number | null; endOffset?: number | null }) => { setKnowledgeFocus({ datasetId, documentId, chunkId: focus?.chunkId ?? null, startOffset: focus?.startOffset ?? null, endOffset: focus?.endOffset ?? null }); void knowledge.refreshDatasets(); setNavPage("knowledge") }, [knowledge.refreshDatasets])
   const openControlPlane = useCallback(() => { setNavPage("harness"); void daemon.refreshHarnessOverview() }, [daemon.refreshHarnessOverview])
   const openSidePanelTarget = useCallback((tgt: RightDockTab) => { setRightDockTab(tgt); setRightDockOpen(true) }, [])
   const handleResolveConflict = useCallback(async (conflict: AsyncSyncConflictItem, resolution: SyncConflictResolution) => {
@@ -726,7 +726,7 @@ export default function App() {
               ambientPendingCount={overviewPendingItems.length}
               poolAlertCount={poolAlerts.length}
               poolAlertLabel={poolAlerts.length === 1 && poolAlerts[0]?.poolGroup ? t("computePool.headerPoolExhaustedSingle", { pool: poolAlerts[0].poolGroup }) : undefined}
-              onOpenComputePool={() => { setSettingsInitialSection(SETTINGS_COMPUTE_POOL_ID); setNavPage("settings") }}
+              onOpenComputePool={() => { setSettingsInitialSection(SETTINGS_MODELS_ID); setNavPage("settings") }}
               onOpenControlPlane={openControlPlane}
               onOpenMobileDrawer={() => chrome.setMobileDrawerOpen(true)}
               onSelectNavPage={setNavPage}

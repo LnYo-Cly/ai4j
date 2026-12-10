@@ -53,10 +53,14 @@ public final class RuntimeSdkClientFactory {
             return fallbackSupplier == null ? null : fallbackSupplier.get();
         }
         String id = safeTrim(hydratedRuntime.get("id"));
+        String profileName = firstNonBlank(safeTrim(hydratedRuntime.get("profileName")), safeTrim(hydratedRuntime.get("providerProfile")));
+        if (profileName != null && Boolean.TRUE.equals(hydratedRuntime.get("profileMissing"))) {
+            throw new IllegalStateException("Referenced ProviderProfile '" + profileName + "' not found in providers.json");
+        }
         String apiKey = firstNonBlank(safeTrim(hydratedRuntime.get("apiKey")), safeTrim(hydratedRuntime.get("token")));
         String baseUrl = safeTrim(hydratedRuntime.get("baseUrl"));
         String providerId = safeTrim(hydratedRuntime.get("providerId"));
-        if ("sdk-default".equals(id) || (apiKey == null && baseUrl == null && providerId == null)) {
+        if ("sdk-default".equals(id) || (profileName == null && apiKey == null && baseUrl == null && providerId == null)) {
             return fallbackSupplier == null ? null : fallbackSupplier.get();
         }
 
@@ -142,6 +146,12 @@ public final class RuntimeSdkClientFactory {
         if ("sdk-default".equals(id)) {
             out.put("health", "ready");
             out.put("probeMessage", "Built-in ai4j-sdk runtime ready");
+            return out;
+        }
+        String profileName = firstNonBlank(safeTrim(hydratedRuntime.get("profileName")), safeTrim(hydratedRuntime.get("providerProfile")));
+        if (profileName != null && Boolean.TRUE.equals(hydratedRuntime.get("profileMissing"))) {
+            out.put("health", "blocked");
+            out.put("probeMessage", "Referenced ProviderProfile '" + profileName + "' not found in providers.json");
             return out;
         }
 

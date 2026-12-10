@@ -36,6 +36,15 @@ final class HarnessRuntimePoolRoutes {
         if ("/harness/autoclaim/trigger".equals(path)) {
             return "harness.autoclaim.trigger";
         }
+        if ("/harness/runtime/whitelist/toggle".equals(path)) {
+            return "harness.runtime.whitelist.toggle";
+        }
+        if ("/harness/runtime/pool/policy".equals(path)) {
+            return "harness.runtime.pool.policy";
+        }
+        if ("/harness/memory/policy".equals(path)) {
+            return "harness.memory.policy";
+        }
         return null;
     }
 
@@ -44,7 +53,10 @@ final class HarnessRuntimePoolRoutes {
                 || "harness.runtime.pool.status".equals(method)
                 || "harness.runtime.circuit.reset".equals(method)
                 || "harness.autoclaim.configure".equals(method)
-                || "harness.autoclaim.trigger".equals(method);
+                || "harness.autoclaim.trigger".equals(method)
+                || "harness.runtime.whitelist.toggle".equals(method)
+                || "harness.runtime.pool.policy".equals(method)
+                || "harness.memory.policy".equals(method);
     }
 
     static Map<String, Object> handleRpc(String method,
@@ -67,6 +79,15 @@ final class HarnessRuntimePoolRoutes {
         }
         if ("harness.autoclaim.trigger".equals(method)) {
             return orchestrator.triggerAutoClaim();
+        }
+        if ("harness.runtime.whitelist.toggle".equals(method)) {
+            return orchestrator.toggleWorkerWhitelist(params);
+        }
+        if ("harness.runtime.pool.policy".equals(method)) {
+            return orchestrator.configureRuntimePoolPolicy(params);
+        }
+        if ("harness.memory.policy".equals(method)) {
+            return orchestrator.configureMemoryPolicy(params);
         }
         throw new IllegalArgumentException("Unsupported runtime pool RPC method: " + method);
     }
@@ -119,6 +140,14 @@ final class HarnessRuntimePoolRoutes {
         entry.put("providerId", optStr(params, "providerId"));
         entry.put("protocol", optStr(params, "protocol"));
         entry.put("model", optStr(params, "model"));
+        String profileName = firstNonBlank(optStr(params, "profileName"), optStr(params, "providerProfile"));
+        if (profileName != null) {
+            entry.put("profileName", profileName);
+            boolean wl = params == null || !params.has("workerWhitelist") || params.get("workerWhitelist").asBoolean(true);
+            entry.put("workerWhitelist", Boolean.valueOf(wl));
+        } else if (params != null && params.has("workerWhitelist") && !params.get("workerWhitelist").isNull()) {
+            entry.put("workerWhitelist", Boolean.valueOf(params.get("workerWhitelist").asBoolean(false)));
+        }
         entry.put("command", optStr(params, "command"));
         entry.put("args", stringList(params, "args"));
         entry.put("baseUrl", optStr(params, "baseUrl"));
@@ -192,6 +221,18 @@ final class HarnessRuntimePoolRoutes {
         updateIfPresent(entry, params, "permissionMode");
         updateIfPresent(entry, params, "mcpPolicy");
 
+        if (params != null && (params.has("profileName") || params.has("providerProfile"))) {
+            String pn = firstNonBlank(optStr(params, "profileName"), optStr(params, "providerProfile"));
+            if (pn != null) {
+                entry.put("profileName", pn);
+            } else {
+                entry.remove("profileName");
+            }
+            credentialsChanged = true;
+        }
+        if (params != null && params.has("workerWhitelist") && !params.get("workerWhitelist").isNull()) {
+            entry.put("workerWhitelist", Boolean.valueOf(params.get("workerWhitelist").asBoolean(false)));
+        }
         if (params != null && params.has("providerId")) {
             entry.put("providerId", optStr(params, "providerId"));
             credentialsChanged = true;
@@ -278,10 +319,23 @@ final class HarnessRuntimePoolRoutes {
                                   RuntimeSecretVault secretVault,
                                   List<Map<String, Object>> storedInstances,
                                   RuntimePoolRouter poolRouter) {
+        probeRuntimeEntry(entry, sdkClientFactory, acpClientDetector, secretVault, null, storedInstances, poolRouter);
+    }
+
+    static void probeRuntimeEntry(Map<String, Object> entry,
+                                  RuntimeSdkClientFactory sdkClientFactory,
+                                  AcpClientDetector acpClientDetector,
+                                  RuntimeSecretVault secretVault,
+                                  ProviderProfileRuntimeResolver profileResolver,
+                                  List<Map<String, Object>> storedInstances,
+                                  RuntimePoolRouter poolRouter) {
         String type = String.valueOf(entry.get("runtimeType"));
         entry.put("lastProbeAt", Long.valueOf(System.currentTimeMillis()));
         if (HarnessRuntimeOrchestrator.RUNTIME_SDK.equals(type)) {
-            entry.putAll(sdkClientFactory.probeSdkRuntime(secretVault.hydrateSecretsForInternalUse(entry, storedInstances)));
+            Map<String, Object> hydrated = profileResolver != null
+                    ? profileResolver.hydrateWithProfile(entry, secretVault, storedInstances)
+                    : secretVault.hydrateSecretsForInternalUse(entry, storedInstances);
+            entry.putAll(sdkClientFactory.probeSdkRuntime(hydrated));
             if ("ready".equals(entry.get("health"))) {
                 poolRouter.resetCircuit(String.valueOf(entry.get("id")));
             }
@@ -337,6 +391,96 @@ final class HarnessRuntimePoolRoutes {
                 poolRouter.resetCircuit(String.valueOf(entry.get("id")));
             }
         }
+    }
+
+    static Map<String, Object> toggleWorkerWhitelist(ObjectNode params, HarnessRuntimeOrchestrator orchestrator) {
+        String profileName = firstNonBlank(optStr(params, "profileName"), optStr(params, "providerProfile"));
+        String model = optStr(params, "model");
+        if (profileName == null) {
+            throw new IllegalArgumentException("Missing required parameter: profileName");
+        }
+        if (model == null) {
+            throw new IllegalArgumentException("Missing required parameter: model");
+        }
+        boolean enabled = params == null || !params.has("enabled") || params.get("enabled").asBoolean(true);
+        String id = firstNonBlank(optStr(params, "id"), ProviderProfileRuntimeResolver.buildWhitelistId(profileName, model));
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("profileName", profileName);
+        out.put("model", model);
+        out.put("enabled", Boolean.valueOf(enabled));
+        if (enabled) {
+            ObjectNode createParams = CliJson.newObject();
+            createParams.put("id", id);
+            createParams.put("name", firstNonBlank(optStr(params, "name"), profileName + " · " + model));
+            createParams.put("runtimeType", HarnessRuntimeOrchestrator.RUNTIME_SDK);
+            createParams.put("profileName", profileName);
+            createParams.put("model", model);
+            createParams.put("workerWhitelist", true);
+            createParams.put("enabled", true);
+            if (optStr(params, "poolGroup") != null) {
+                createParams.put("poolGroup", optStr(params, "poolGroup"));
+            }
+            if (params != null && params.has("maxConcurrent") && params.get("maxConcurrent").isNumber()) {
+                createParams.put("maxConcurrent", params.get("maxConcurrent").asInt(2));
+            }
+            if (params != null && params.has("weight") && params.get("weight").isNumber()) {
+                createParams.put("weight", params.get("weight").asInt(100));
+            }
+            if (params != null && params.has("tier") && params.get("tier").isNumber()) {
+                createParams.put("tier", params.get("tier").asInt(5));
+            }
+            if (optStr(params, "description") != null) {
+                createParams.put("description", optStr(params, "description"));
+            }
+            Map<String, Object> created = orchestrator.createRuntimeInstance(createParams);
+            out.put("runtime", created.get("runtime"));
+        } else {
+            ObjectNode rmParams = CliJson.newObject();
+            rmParams.put("id", id);
+            Map<String, Object> removed = orchestrator.removeRuntimeInstance(rmParams);
+            out.put("removed", removed.get("removed"));
+            out.put("runtime", null);
+        }
+        Map<String, Object> poolStatus = orchestrator.getRuntimePoolStatus();
+        out.put("whitelistActive", poolStatus.get("whitelistActive"));
+        out.put("whitelistCount", poolStatus.get("whitelistCount"));
+        out.put("runtimePool", poolStatus);
+        return out;
+    }
+
+    static Map<String, Object> configureRuntimePoolPolicy(ObjectNode params,
+                                                          RuntimePoolRouter poolRouter,
+                                                          ProjectIsolationPolicyStore projectPolicy,
+                                                          HarnessRuntimeOrchestrator orchestrator) {
+        if (params != null && params.has("machineMaxConcurrent") && params.get("machineMaxConcurrent").isNumber()) {
+            poolRouter.setMachineMaxConcurrent(params.get("machineMaxConcurrent").asInt(MachineConcurrencyLimiter.DEFAULT_MAX_CONCURRENT));
+        }
+        Map<String, Object> projSnap = projectPolicy.updateFromParams(params);
+        Map<String, Object> poolStatus = orchestrator.getRuntimePoolStatus();
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("machineMaxConcurrent", poolStatus.get("machineMaxConcurrent"));
+        out.put("machineActiveWorkers", poolStatus.get("machineActiveWorkers"));
+        out.put("machineQueuedWorkers", poolStatus.get("machineQueuedWorkers"));
+        out.put("allowedProfiles", projSnap.get("allowedProfiles"));
+        out.put("allowedChannels", projSnap.get("allowedChannels"));
+        out.put("restricted", projSnap.get("restricted"));
+        out.put("runtimePool", poolStatus);
+        return out;
+    }
+
+    static Map<String, Object> configureMemoryPolicy(ObjectNode params,
+                                                     ProjectIsolationPolicyStore projectPolicy,
+                                                     HarnessDreamEngine dreamEngine) {
+        Map<String, Object> snap = projectPolicy.updateFromParams(params);
+        if (dreamEngine != null && params != null && params.has("forbidGlobalMemory") && !params.get("forbidGlobalMemory").isNull()) {
+            dreamEngine.setForbidGlobalMemory(params.get("forbidGlobalMemory").asBoolean(false));
+        }
+        Map<String, Object> out = new LinkedHashMap<String, Object>();
+        out.put("forbidGlobalMemory", snap.get("forbidGlobalMemory"));
+        out.put("workspacePath", snap.get("workspacePath"));
+        out.put("allowedProfiles", snap.get("allowedProfiles"));
+        out.put("allowedChannels", snap.get("allowedChannels"));
+        return out;
     }
 
     private static void updateIfPresent(Map<String, Object> entry, ObjectNode params, String key) {
