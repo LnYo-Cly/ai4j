@@ -1,28 +1,7 @@
-import { useCallback, useEffect, useRef } from "react"
-import {
-  DEFAULT_GUI_ZOOM,
-  clampZoomPercent,
-  stepZoomPercent,
-} from "@/lib/themeEngine"
+import { useEffect } from "react"
+import { getTauriInvoke, useLatestRef, useWindowListener } from "@/hooks/hookUtils"
+import { DEFAULT_GUI_ZOOM, clampZoomPercent, stepZoomPercent } from "@/lib/themeEngine"
 
-interface TauriInvokeGlobal {
-  __TAURI__?: {
-    core?: {
-      invoke?: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T>
-    }
-  }
-}
-
-function getTauriInvoke() {
-  if (typeof window === "undefined") return null
-  const fn = (window as unknown as TauriInvokeGlobal).__TAURI__?.core?.invoke
-  return typeof fn === "function" ? fn : null
-}
-
-/**
- * Applies whole-UI zoom natively via Tauri v2 `window_set_zoom` when running inside
- * the desktop shell, falling back to CSS `documentElement.style.zoom` in browser mode.
- */
 export async function applyAppZoom(zoomPercent: number): Promise<number> {
   const clamped = clampZoomPercent(zoomPercent)
   if (typeof window === "undefined") return clamped
@@ -30,85 +9,38 @@ export async function applyAppZoom(zoomPercent: number): Promise<number> {
   if (invoke) {
     try {
       await invoke<number>("window_set_zoom", { factor: clamped / 100 })
-      if (typeof document !== "undefined") {
-        document.documentElement.style.zoom = ""
-      }
+      if (typeof document !== "undefined") document.documentElement.style.zoom = ""
       return clamped
-    } catch {
-      // Fall through to CSS zoom if native command is unavailable in dev shell
-    }
+    } catch { /* fall through to CSS zoom */ }
   }
-  if (typeof document !== "undefined") {
-    document.documentElement.style.zoom = clamped === DEFAULT_GUI_ZOOM ? "" : `${clamped}%`
-  }
+  if (typeof document !== "undefined") document.documentElement.style.zoom = clamped === DEFAULT_GUI_ZOOM ? "" : `${clamped}%`
   return clamped
 }
 
 export interface UseAppZoomOptions {
-  zoom: number
-  onZoomChange: (nextZoom: number, options?: { notify?: boolean }) => void
-  onToast?: (message: string) => void
+  zoom: number, onZoomChange: (nextZoom: number, options?: { notify?: boolean }) => void, onToast?: (message: string) => void
 }
 
-/**
- * Synchronizes WebView zoom with `appearance.gui.zoom` and handles global
- * `Ctrl/Cmd + +/-/0` shortcuts across Windows, macOS, and Linux.
- */
+const ZOOM_IN = new Set(["+", "=", "Equal", "NumpadAdd"])
+const ZOOM_OUT = new Set(["-", "_", "Minus", "NumpadSubtract"])
+const ZOOM_RESET = new Set(["0", "Digit0", "Numpad0"])
+
 export function useAppZoom({ zoom, onZoomChange, onToast }: UseAppZoomOptions) {
   const clampedZoom = clampZoomPercent(zoom)
-  const zoomRef = useRef(clampedZoom)
-  zoomRef.current = clampedZoom
+  const stateRef = useLatestRef({ zoom: clampedZoom, onZoomChange, onToast })
+  useEffect(() => { void applyAppZoom(clampedZoom) }, [clampedZoom])
 
-  const onZoomChangeRef = useRef(onZoomChange)
-  onZoomChangeRef.current = onZoomChange
-  const onToastRef = useRef(onToast)
-  onToastRef.current = onToast
-
-  useEffect(() => {
-    void applyAppZoom(clampedZoom)
-  }, [clampedZoom])
-
-  const commitZoom = useCallback((nextZoom: number, notify = true) => {
-    const clamped = clampZoomPercent(nextZoom)
-    zoomRef.current = clamped
-    void applyAppZoom(clamped)
-    onZoomChangeRef.current(clamped, { notify })
-    if (notify) {
-      onToastRef.current?.(`界面缩放 ${clamped}%`)
-    }
-  }, [])
-
-  useEffect(() => {
-    if (typeof window === "undefined") return
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.altKey) return
-      const isZoomIn =
-        e.key === "+" ||
-        e.key === "=" ||
-        e.code === "Equal" ||
-        e.code === "NumpadAdd"
-      const isZoomOut =
-        e.key === "-" ||
-        e.key === "_" ||
-        e.code === "Minus" ||
-        e.code === "NumpadSubtract"
-      const isZoomReset =
-        e.key === "0" ||
-        e.code === "Digit0" ||
-        e.code === "Numpad0"
-
-      if (!isZoomIn && !isZoomOut && !isZoomReset) return
-      e.preventDefault()
-
-      if (isZoomReset) {
-        commitZoom(DEFAULT_GUI_ZOOM, true)
-      } else if (isZoomIn) {
-        commitZoom(stepZoomPercent(zoomRef.current, 1), true)
-      } else {
-        commitZoom(stepZoomPercent(zoomRef.current, -1), true)
-      }
-    }
-    window.addEventListener("keydown", onKeyDown)
-    return () => window.removeEventListener("keydown", onKeyDown)
-  }, [commitZoom])
+  useWindowListener("keydown", (e) => {
+    if (!(e.ctrlKey || e.metaKey) || e.altKey) return
+    const isReset = ZOOM_RESET.has(e.key) || ZOOM_RESET.has(e.code)
+    const isIn = ZOOM_IN.has(e.key) || ZOOM_IN.has(e.code)
+    const isOut = ZOOM_OUT.has(e.key) || ZOOM_OUT.has(e.code)
+    if (!isReset && !isIn && !isOut) return
+    e.preventDefault()
+    const next = clampZoomPercent(isReset ? DEFAULT_GUI_ZOOM : stepZoomPercent(stateRef.current.zoom, isIn ? 1 : -1))
+    stateRef.current.zoom = next
+    void applyAppZoom(next)
+    stateRef.current.onZoomChange(next, { notify: true })
+    stateRef.current.onToast?.(`界面缩放 ${next}%`)
+  })
 }

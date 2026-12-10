@@ -1,587 +1,176 @@
 import { Check, Database, Info, Save, Sparkles, X } from "lucide-react"
+import type React from "react"
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { KnowledgeV3ApiClient } from "@/api/knowledgeV3Client"
 import { executeSemanticUpgradeApply } from "@/components/knowledge/KnowledgeSemanticUpgradePopover"
 import { RagModelsDiscoveryBar } from "@/components/settings/RagModelsDiscoveryBar"
+import { LabeledField, SettingsAlert, toErrMsg } from "@/components/settings/settingsPrimitives"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Switch } from "@/components/ui/switch"
 import { useImeGuard } from "@/hooks/useImeGuard"
 import { resolveEmbeddingReuseProfile } from "@/lib/knowledgeV3Utils"
-import {
-  BASE_EMBEDDING_PROVIDERS,
-  BASE_RERANKER_PROVIDERS,
-  mergeRagProviderOptions,
-  resolveSelectedProviderValue,
-} from "@/lib/ragProviders"
+import { BASE_EMBEDDING_PROVIDERS, BASE_RERANKER_PROVIDERS, mergeRagProviderOptions, resolveSelectedProviderValue } from "@/lib/ragProviders"
 import { cn } from "@/lib/utils"
 import type { RagModelsSettings } from "@/types/knowledge"
-import type {
-  ApplyDiscoveredModelRequest,
-  DiscoveredProviderOption,
-  ModelDiscoveryResponse,
-} from "@/types/knowledgeV3"
+import type { ApplyDiscoveredModelRequest, DiscoveredProviderOption, ModelDiscoveryResponse } from "@/types/knowledgeV3"
 
 export interface RagModelsSectionProps {
-  value: RagModelsSettings
-  onSave: (next: RagModelsSettings) => Promise<void>
-  kbV3Client?: KnowledgeV3ApiClient
-  initialDiscovery?: ModelDiscoveryResponse | null
-  discoveredProviders?: DiscoveredProviderOption[]
-  onRefreshDatasets?: () => Promise<void>
-  onRefreshSettings?: () => Promise<void>
-  onToast?: (msg: string) => void
+  value: RagModelsSettings; onSave: (next: RagModelsSettings) => Promise<void>; kbV3Client?: KnowledgeV3ApiClient
+  initialDiscovery?: ModelDiscoveryResponse | null; discoveredProviders?: DiscoveredProviderOption[]
+  onRefreshDatasets?: () => Promise<void>; onRefreshSettings?: () => Promise<void>; onToast?: (msg: string) => void
 }
 
-export function RagModelsSection({
-  value,
-  onSave,
-  kbV3Client,
-  initialDiscovery = null,
-  discoveredProviders,
-  onRefreshDatasets,
-  onRefreshSettings,
-  onToast,
-}: RagModelsSectionProps) {
+const SELECT_CLS = "h-8 w-full rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2 text-[12px] text-[var(--ai4j-text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--ai4j-accent-soft)]"
+const SUBCARD_CLS = "space-y-3 rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-4"
+const toDraft = (v: RagModelsSettings) => ({
+  embedding: { ...v.embedding, provider: v.embedding.provider || "openai", reuseProviderProfile: v.embedding.reuseProviderProfile || "" },
+  reranker: { ...v.reranker, provider: v.reranker.provider || "jina" },
+  wikiCompilerModel: v.wikiCompilerModel || "", dimText: v.embedding.dimensions ? String(v.embedding.dimensions) : "",
+})
+
+export function RagModelsSection({ value, onSave, kbV3Client, initialDiscovery = null, discoveredProviders, onRefreshDatasets, onRefreshSettings, onToast }: RagModelsSectionProps) {
   const { t } = useTranslation()
   const ime = useImeGuard()
-  const [embProvider, setEmbProvider] = useState(value.embedding.provider || "openai")
-  const [embModel, setEmbModel] = useState(value.embedding.model)
-  const [embBaseUrl, setEmbBaseUrl] = useState(value.embedding.baseUrl)
-  const [embDimensions, setEmbDimensions] = useState(
-    value.embedding.dimensions ? String(value.embedding.dimensions) : "",
-  )
-  const [embApiKeyRef, setEmbApiKeyRef] = useState(value.embedding.apiKeyRef)
-  const [embApiKey, setEmbApiKey] = useState(value.embedding.apiKey)
-  const [embReuseProfile, setEmbReuseProfile] = useState(
-    value.embedding.reuseProviderProfile || "",
-  )
-
-  const [rrEnabled, setRrEnabled] = useState(value.reranker.enabled)
-  const [rrProvider, setRrProvider] = useState(value.reranker.provider || "jina")
-  const [rrModel, setRrModel] = useState(value.reranker.model)
-  const [rrBaseUrl, setRrBaseUrl] = useState(value.reranker.baseUrl)
-  const [rrApiKeyRef, setRrApiKeyRef] = useState(value.reranker.apiKeyRef)
-  const [rrApiKey, setRrApiKey] = useState(value.reranker.apiKey)
-  const [wikiCompilerModel, setWikiCompilerModel] = useState(value.wikiCompilerModel || "")
-
+  const [draft, setDraft] = useState(() => toDraft(value))
   const [discovery, setDiscovery] = useState<ModelDiscoveryResponse | null>(initialDiscovery)
-  const [discovering, setDiscovering] = useState(false)
-  const [applyingId, setApplyingId] = useState<string | null>(null)
-  const [saving, setSaving] = useState(false)
-  const [savedFlash, setSavedFlash] = useState(false)
-  const [errorMsg, setErrorMsg] = useState<string | null>(null)
+  const [ui, setUi] = useState({ discovering: false, applyingId: null as string | null, saving: false, savedFlash: false, errorMsg: null as string | null })
+
+  const patchUi = useCallback((p: Partial<typeof ui>) => setUi((prev) => ({ ...prev, ...p })), [])
+  const patchEmb = ({ dimText, ...emb }: Partial<RagModelsSettings["embedding"]> & { dimText?: string }) =>
+    setDraft((prev) => ({ ...prev, dimText: dimText ?? prev.dimText, embedding: { ...prev.embedding, ...emb } }))
+  const patchRr = (p: Partial<RagModelsSettings["reranker"]>) => setDraft((prev) => ({ ...prev, reranker: { ...prev.reranker, ...p } }))
 
   useEffect(() => {
-    setEmbProvider(value.embedding.provider || "openai")
-    setEmbModel(value.embedding.model)
-    setEmbBaseUrl(value.embedding.baseUrl)
-    setEmbDimensions(value.embedding.dimensions ? String(value.embedding.dimensions) : "")
-    setEmbApiKeyRef(value.embedding.apiKeyRef)
-    setEmbApiKey(value.embedding.apiKey)
-    setEmbReuseProfile(value.embedding.reuseProviderProfile || "")
-    setRrEnabled(value.reranker.enabled)
-    setRrProvider(value.reranker.provider || "jina")
-    setRrModel(value.reranker.model)
-    setRrBaseUrl(value.reranker.baseUrl)
-    setRrApiKeyRef(value.reranker.apiKeyRef)
-    setRrApiKey(value.reranker.apiKey)
-    setWikiCompilerModel(value.wikiCompilerModel || "")
-    setErrorMsg(null)
-  }, [value])
-
-  useEffect(() => {
-    if (initialDiscovery) setDiscovery(initialDiscovery)
-  }, [initialDiscovery])
+    setDraft(toDraft(value))
+    patchUi({ errorMsg: null })
+  }, [value, patchUi])
+  useEffect(() => { if (initialDiscovery) setDiscovery(initialDiscovery) }, [initialDiscovery])
 
   const loadDiscovery = useCallback(async () => {
     if (!kbV3Client) return
-    setDiscovering(true)
-    setErrorMsg(null)
-    try {
-      const res = await kbV3Client.discoverModels()
-      setDiscovery(res)
-    } catch (err) {
-      setErrorMsg(
-        t("knowledgeV3.upgrade.discoverFailed", {
-          message: err instanceof Error ? err.message : String(err),
-        }),
-      )
-    } finally {
-      setDiscovering(false)
-    }
-  }, [kbV3Client, t])
+    patchUi({ discovering: true, errorMsg: null })
+    try { setDiscovery(await kbV3Client.discoverModels()) } catch (err) { patchUi({ errorMsg: t("knowledgeV3.upgrade.discoverFailed", { message: toErrMsg(err) }) }) } finally { patchUi({ discovering: false }) }
+  }, [kbV3Client, patchUi, t])
 
-  useEffect(() => {
-    if (kbV3Client && !initialDiscovery) {
-      void loadDiscovery()
-    }
-  }, [kbV3Client, initialDiscovery, loadDiscovery])
+  useEffect(() => { if (kbV3Client && !initialDiscovery) void loadDiscovery() }, [kbV3Client, initialDiscovery, loadDiscovery])
 
-  const allDiscoveredProviders = useMemo<DiscoveredProviderOption[]>(() => {
-    const out: DiscoveredProviderOption[] = []
+  const allProviders = useMemo(() => {
     const seen = new Set<string>()
-    for (const item of [...(discoveredProviders || []), ...(discovery?.reusableProviders || [])]) {
+    return [...(discoveredProviders || []), ...(discovery?.reusableProviders || [])].filter((item) => {
       const key = `${item.id}:${item.provider}`.toLowerCase()
-      if (seen.has(key)) continue
-      seen.add(key)
-      out.push(item)
-    }
-    return out
+      return !seen.has(key) && Boolean(seen.add(key))
+    })
   }, [discoveredProviders, discovery?.reusableProviders])
 
-  const embeddingProviderOptions = useMemo(
-    () =>
-      mergeRagProviderOptions({
-        baseOptions: BASE_EMBEDDING_PROVIDERS,
-        currentProvider: embProvider,
-        discoveredProviders: allDiscoveredProviders,
-      }),
-    [embProvider, allDiscoveredProviders],
-  )
+  const embOpts = useMemo(() => mergeRagProviderOptions({ baseOptions: BASE_EMBEDDING_PROVIDERS, currentProvider: draft.embedding.provider, discoveredProviders: allProviders }), [draft.embedding.provider, allProviders])
+  const rrOpts = useMemo(() => mergeRagProviderOptions({ baseOptions: BASE_RERANKER_PROVIDERS, currentProvider: draft.reranker.provider, discoveredProviders: allProviders }), [draft.reranker.provider, allProviders])
+  const selectedEmb = resolveSelectedProviderValue(draft.embedding.provider, embOpts, "openai")
+  const selectedRr = resolveSelectedProviderValue(draft.reranker.provider, rrOpts, "jina")
+  const embConfigured = draft.embedding.model.trim().length > 0
+  const effectiveReuseProfile = resolveEmbeddingReuseProfile({ initialProvider: value.embedding.provider || "openai", initialBaseUrl: value.embedding.baseUrl || "", currentReuseProfile: draft.embedding.reuseProviderProfile || "", provider: selectedEmb, model: draft.embedding.model, baseUrl: draft.embedding.baseUrl, apiKeyRef: draft.embedding.apiKeyRef, apiKey: draft.embedding.apiKey })
 
-  const rerankerProviderOptions = useMemo(
-    () =>
-      mergeRagProviderOptions({
-        baseOptions: BASE_RERANKER_PROVIDERS,
-        currentProvider: rrProvider,
-        discoveredProviders: allDiscoveredProviders,
-      }),
-    [rrProvider, allDiscoveredProviders],
-  )
-
-  const selectedEmbProvider = resolveSelectedProviderValue(
-    embProvider,
-    embeddingProviderOptions,
-    "openai",
-  )
-  const selectedRrProvider = resolveSelectedProviderValue(
-    rrProvider,
-    rerankerProviderOptions,
-    "jina",
-  )
-
-  const embeddingConfigured = embModel.trim().length > 0
-  const effectiveReuseProfile = resolveEmbeddingReuseProfile({
-    initialProvider: value.embedding.provider || "openai",
-    initialBaseUrl: value.embedding.baseUrl || "",
-    currentReuseProfile: embReuseProfile,
-    provider: selectedEmbProvider,
-    model: embModel,
-    baseUrl: embBaseUrl,
-    apiKeyRef: embApiKeyRef,
-    apiKey: embApiKey,
-  })
-
-  const applyDiscoveredToForm = (req: ApplyDiscoveredModelRequest) => {
-    if (req.provider) setEmbProvider(req.provider)
-    if (req.model) setEmbModel(req.model)
-    if (req.baseUrl !== undefined) setEmbBaseUrl(req.baseUrl || "")
-    if (req.dimensions) setEmbDimensions(String(req.dimensions))
-    if (req.apiKeyRef) setEmbApiKeyRef(req.apiKeyRef)
-    setEmbApiKey("")
-    setEmbReuseProfile(req.reuseProviderProfile || "")
-  }
+  const applyToForm = (req: ApplyDiscoveredModelRequest) => patchEmb({ ...(req.provider ? { provider: req.provider } : {}), ...(req.model ? { model: req.model } : {}), ...(req.baseUrl !== undefined ? { baseUrl: req.baseUrl || "" } : {}), ...(req.dimensions ? { dimText: String(req.dimensions) } : {}), ...(req.apiKeyRef ? { apiKeyRef: req.apiKeyRef } : {}), apiKey: "", reuseProviderProfile: req.reuseProviderProfile || "" })
 
   const handleApplyDiscovered = async (id: string, req: ApplyDiscoveredModelRequest) => {
-    if (applyingId) return
-    if (!kbV3Client) {
-      applyDiscoveredToForm(req)
-      return
-    }
-    setApplyingId(id)
-    setErrorMsg(null)
+    if (ui.applyingId) return
+    if (!kbV3Client) return applyToForm(req)
+    patchUi({ applyingId: id, errorMsg: null })
     try {
-      const res = await executeSemanticUpgradeApply({
-        kbV3Client,
-        req,
-        onRefreshDatasets,
-        onRefreshSettings,
-      })
-      applyDiscoveredToForm({
-        provider: res.ragModels.embedding.provider || req.provider,
-        model: res.ragModels.embedding.model || req.model,
-        baseUrl: res.ragModels.embedding.baseUrl || req.baseUrl,
-        dimensions: res.ragModels.embedding.dimensions ?? req.dimensions,
-        apiKeyRef: res.ragModels.embedding.apiKeyRef || req.apiKeyRef,
-        reuseProviderProfile:
-          res.ragModels.embedding.reuseProviderProfile || req.reuseProviderProfile,
-      })
-      onToast?.(
-        t("knowledgeV3.upgrade.appliedToast", {
-          model: res.ragModels.embedding.model || req.model || "",
-        }),
-      )
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err))
-    } finally {
-      setApplyingId(null)
-    }
+      const { embedding: emb } = (await executeSemanticUpgradeApply({ kbV3Client, req, onRefreshDatasets, onRefreshSettings })).ragModels
+      applyToForm({ provider: emb.provider || req.provider, model: emb.model || req.model, baseUrl: emb.baseUrl || req.baseUrl, dimensions: emb.dimensions ?? req.dimensions, apiKeyRef: emb.apiKeyRef || req.apiKeyRef, reuseProviderProfile: emb.reuseProviderProfile || req.reuseProviderProfile })
+      onToast?.(t("knowledgeV3.upgrade.appliedToast", { model: emb.model || req.model || "" }))
+    } catch (err) { patchUi({ errorMsg: toErrMsg(err) }) } finally { patchUi({ applyingId: null }) }
   }
 
   const handleSave = async () => {
-    setSaving(true)
-    setErrorMsg(null)
+    patchUi({ saving: true, errorMsg: null })
     try {
-      const parsedDim = /^\d+$/.test(embDimensions.trim()) ? Number(embDimensions.trim()) : null
+      const dim = /^\d+$/.test(draft.dimText.trim()) ? Number(draft.dimText.trim()) : null
       await onSave({
-        embedding: {
-          provider: selectedEmbProvider.trim(),
-          model: embModel.trim(),
-          baseUrl: embBaseUrl.trim(),
-          apiKeyRef: embApiKeyRef.trim(),
-          apiKey: embApiKey.trim(),
-          dimensions: parsedDim && parsedDim > 0 ? parsedDim : null,
-          reuseProviderProfile: effectiveReuseProfile,
-        },
-        reranker: {
-          enabled: rrEnabled,
-          provider: selectedRrProvider.trim(),
-          model: rrModel.trim(),
-          baseUrl: rrBaseUrl.trim(),
-          apiKeyRef: rrApiKeyRef.trim(),
-          apiKey: rrApiKey.trim(),
-        },
-        wikiCompilerModel: wikiCompilerModel.trim(),
+        embedding: { provider: selectedEmb.trim(), model: draft.embedding.model.trim(), baseUrl: draft.embedding.baseUrl.trim(), apiKeyRef: draft.embedding.apiKeyRef.trim(), apiKey: draft.embedding.apiKey.trim(), dimensions: dim && dim > 0 ? dim : null, reuseProviderProfile: effectiveReuseProfile },
+        reranker: { enabled: draft.reranker.enabled, provider: selectedRr.trim(), model: draft.reranker.model.trim(), baseUrl: draft.reranker.baseUrl.trim(), apiKeyRef: draft.reranker.apiKeyRef.trim(), apiKey: draft.reranker.apiKey.trim() },
+        wikiCompilerModel: draft.wikiCompilerModel.trim(),
       })
-      setSavedFlash(true)
-      window.setTimeout(() => setSavedFlash(false), 1800)
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err)
-      setErrorMsg(t("ragModels.saveFailed", { message }))
-    } finally {
-      setSaving(false)
-    }
+      patchUi({ savedFlash: true })
+      window.setTimeout(() => patchUi({ savedFlash: false }), 1800)
+    } catch (err) { patchUi({ errorMsg: t("ragModels.saveFailed", { message: toErrMsg(err) }) }) } finally { patchUi({ saving: false }) }
   }
 
-  const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
-    if (ime.shouldIgnoreKeyDown(e)) return
-    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+  const textInput = (val: string, onChange: (v: string) => void, placeholder: string, opts?: { type?: string; testId?: string }) => (
+    <Input type={opts?.type} data-testid={opts?.testId} value={val} onChange={(e) => onChange(e.target.value)} onKeyDown={(e) => {
+      if (ime.shouldIgnoreKeyDown(e) || e.key !== "Enter" || (!e.metaKey && !e.ctrlKey)) return
       e.preventDefault()
       void handleSave()
-    }
-  }
+    }} {...ime.compositionProps} placeholder={placeholder} className="h-8 font-mono text-[12px]" />
+  )
 
-  const ollamaModels = discovery?.ollama?.reachable ? discovery.ollama.installedModels || [] : []
-  const showDiscoveryPanel =
-    Boolean(kbV3Client) || allDiscoveredProviders.length > 0 || ollamaModels.length > 0
+  const renderEndpoint = (
+    selectTestId: string, provider: string, options: Array<{ id: string; label: string }>,
+    ep: { model: string; baseUrl: string; apiKeyRef: string; apiKey: string }, modelPh: string,
+    onChange: (p: { provider?: string; model?: string; baseUrl?: string; apiKeyRef?: string; apiKey?: string }) => void, extra?: React.ReactNode,
+  ) => (
+    <>
+      <div className={extra ? "grid grid-cols-2 gap-2.5" : undefined}>
+        <LabeledField label={t("ragModels.providerLabel")}><select data-testid={selectTestId} value={provider} onChange={(e) => onChange({ provider: e.target.value })} className={SELECT_CLS}>{options.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}</select></LabeledField>
+        {extra}
+      </div>
+      <LabeledField label={t("ragModels.modelLabel")}>{textInput(ep.model, (model) => onChange({ model }), modelPh)}</LabeledField>
+      <LabeledField label={t("ragModels.baseUrlLabel")}>{textInput(ep.baseUrl, (baseUrl) => onChange({ baseUrl }), t("ragModels.baseUrlPlaceholder"))}</LabeledField>
+      <div className="grid grid-cols-2 gap-2.5">
+        <LabeledField label={t("ragModels.apiKeyRefLabel")}>{textInput(ep.apiKeyRef, (apiKeyRef) => onChange({ apiKeyRef }), t("ragModels.apiKeyRefPlaceholder"))}</LabeledField>
+        <LabeledField label={t("ragModels.apiKeyLabel")}>{textInput(ep.apiKey, (apiKey) => onChange({ apiKey }), t("ragModels.apiKeyPlaceholder"), { type: "password" })}</LabeledField>
+      </div>
+    </>
+  )
 
   return (
-    <section
-      data-testid="rag-models-section"
-      className="rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] p-5 shadow-[var(--ai4j-shadow-sm)]"
-    >
+    <section data-testid="rag-models-section" className="rounded-2xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] p-5 shadow-[var(--ai4j-shadow-sm)]">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <Database className="h-4 w-4 text-[var(--ai4j-accent)]" />
-            <h3 className="text-[14px] font-semibold text-[var(--ai4j-text-primary)]">
-              {t("ragModels.sectionTitle")}
-            </h3>
-          </div>
-          <p className="mt-1 text-[12px] text-[var(--ai4j-text-muted)]">
-            {t("ragModels.sectionSubtitle")}
-          </p>
+          <div className="flex items-center gap-2"><Database className="h-4 w-4 text-[var(--ai4j-accent)]" /><h3 className="text-[14px] font-semibold text-[var(--ai4j-text-primary)]">{t("ragModels.sectionTitle")}</h3></div>
+          <p className="mt-1 text-[12px] text-[var(--ai4j-text-muted)]">{t("ragModels.sectionSubtitle")}</p>
         </div>
-
-        <span
-          className={cn(
-            "inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium",
-            embeddingConfigured
-              ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent)]"
-              : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-2)] text-[var(--ai4j-success)]",
-          )}
-        >
-          <span
-            className="h-1.5 w-1.5 rounded-full"
-            style={{
-              backgroundColor: embeddingConfigured
-                ? "var(--ai4j-accent)"
-                : "var(--ai4j-success)",
-            }}
-          />
-          {embeddingConfigured ? t("ragModels.statusHybrid") : t("ragModels.statusBm25")}
+        <span className={cn("inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium", embConfigured ? "border-[var(--ai4j-accent)] bg-[var(--ai4j-accent-soft)] text-[var(--ai4j-accent)]" : "border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-2)] text-[var(--ai4j-success)]")}>
+          <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: embConfigured ? "var(--ai4j-accent)" : "var(--ai4j-success)" }} />{t(embConfigured ? "ragModels.statusHybrid" : "ragModels.statusBm25")}
         </span>
       </div>
-
-      {/* Zero-Config BM25 Notice */}
       <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] px-3.5 py-3">
         <Info className="mt-0.5 h-4 w-4 shrink-0 text-[var(--ai4j-accent)]" />
-        <div className="min-w-0">
-          <div className="text-[12.5px] font-medium text-[var(--ai4j-text-primary)]">
-            {t("ragModels.bm25NoticeTitle")}
-          </div>
-          <p className="mt-0.5 text-[11.5px] leading-relaxed text-[var(--ai4j-text-muted)]">
-            {t("ragModels.bm25NoticeDesc")}
-          </p>
-        </div>
+        <div className="min-w-0"><div className="text-[12.5px] font-medium text-[var(--ai4j-text-primary)]">{t("ragModels.bm25NoticeTitle")}</div><p className="mt-0.5 text-[11.5px] leading-relaxed text-[var(--ai4j-text-muted)]">{t("ragModels.bm25NoticeDesc")}</p></div>
       </div>
-
-      {/* Integrated V3 1-Click Provider & Ollama Discovery */}
-      {showDiscoveryPanel && (
-        <RagModelsDiscoveryBar
-          canRefresh={Boolean(kbV3Client)}
-          discovering={discovering}
-          applyingId={applyingId}
-          providers={allDiscoveredProviders}
-          discovery={discovery}
-          onRefresh={() => void loadDiscovery()}
-          onApplyOption={(id, req) => void handleApplyDiscovered(id, req)}
-        />
+      {(Boolean(kbV3Client) || allProviders.length > 0 || Boolean(discovery?.ollama?.reachable && discovery.ollama.installedModels?.length)) && (
+        <RagModelsDiscoveryBar canRefresh={Boolean(kbV3Client)} discovering={ui.discovering} applyingId={ui.applyingId} providers={allProviders} discovery={discovery} onRefresh={() => void loadDiscovery()} onApplyOption={(id, req) => void handleApplyDiscovered(id, req)} />
       )}
-
       <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-2">
-        {/* Embedding Model Card */}
-        <div className="space-y-3 rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-4">
+        <div className={SUBCARD_CLS}>
           <div className="flex flex-wrap items-center justify-between gap-2 text-[12.5px] font-semibold text-[var(--ai4j-text-primary)]">
-            <span className="inline-flex items-center gap-2">
-              <Sparkles className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" />
-              <span>{t("ragModels.embeddingTitle")}</span>
-            </span>
+            <span className="inline-flex items-center gap-2"><Sparkles className="h-3.5 w-3.5 text-[var(--ai4j-accent)]" /><span>{t("ragModels.embeddingTitle")}</span></span>
             {effectiveReuseProfile && (
-              <span
-                data-testid="rag-reuse-profile-pill"
-                className="inline-flex items-center gap-1 rounded-full bg-[var(--ai4j-accent-soft)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--ai4j-accent)]"
-              >
-                <span>
-                  {t("knowledgeV3.upgrade.reuseProfileBadge", {
-                    profile: effectiveReuseProfile,
-                  })}
-                </span>
-                <button
-                  type="button"
-                  data-testid="rag-reuse-profile-detach-btn"
-                  onClick={() => setEmbReuseProfile("")}
-                  title={t("knowledgeV3.upgrade.detachReuseProfileBtn")}
-                  className="inline-flex items-center gap-0.5 rounded-full px-1 py-0.5 text-[10px] hover:bg-[var(--ai4j-surface-0)] cursor-pointer"
-                >
-                  <X className="h-2.5 w-2.5" />
-                  <span>{t("knowledgeV3.upgrade.detachReuseProfileBtn")}</span>
-                </button>
+              <span data-testid="rag-reuse-profile-pill" className="inline-flex items-center gap-1 rounded-full bg-[var(--ai4j-accent-soft)] px-2 py-0.5 text-[10.5px] font-medium text-[var(--ai4j-accent)]">
+                <span>{t("knowledgeV3.upgrade.reuseProfileBadge", { profile: effectiveReuseProfile })}</span>
+                <button type="button" data-testid="rag-reuse-profile-detach-btn" onClick={() => patchEmb({ reuseProviderProfile: "" })} title={t("knowledgeV3.upgrade.detachReuseProfileBtn")} className="inline-flex items-center gap-0.5 rounded-full px-1 py-0.5 text-[10px] hover:bg-[var(--ai4j-surface-0)] cursor-pointer"><X className="h-2.5 w-2.5" /><span>{t("knowledgeV3.upgrade.detachReuseProfileBtn")}</span></button>
               </span>
             )}
           </div>
-
-          <div className="grid grid-cols-2 gap-2.5">
-            <div>
-              <label className="mb-1 block text-[11.5px] font-medium text-[var(--ai4j-text-muted)]">
-                {t("ragModels.providerLabel")}
-              </label>
-              <select
-                data-testid="rag-embedding-provider-select"
-                value={selectedEmbProvider}
-                onChange={(e) => setEmbProvider(e.target.value)}
-                className="h-8 w-full rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2 text-[12px] text-[var(--ai4j-text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--ai4j-accent-soft)]"
-              >
-                {embeddingProviderOptions.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="mb-1 block text-[11.5px] font-medium text-[var(--ai4j-text-muted)]">
-                {t("ragModels.dimensionsLabel")}
-              </label>
-              <Input
-                value={embDimensions}
-                onChange={(e) => setEmbDimensions(e.target.value)}
-                onKeyDown={handleInputKeyDown}
-                {...ime.compositionProps}
-                placeholder={t("ragModels.dimensionsPlaceholder")}
-                className="h-8 font-mono text-[12px]"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label className="mb-1 block text-[11.5px] font-medium text-[var(--ai4j-text-muted)]">
-              {t("ragModels.modelLabel")}
-            </label>
-            <Input
-              value={embModel}
-              onChange={(e) => setEmbModel(e.target.value)}
-              onKeyDown={handleInputKeyDown}
-              {...ime.compositionProps}
-              placeholder={t("ragModels.embeddingModelPlaceholder")}
-              className="h-8 font-mono text-[12px]"
-            />
-          </div>
-
-          <div>
-            <label className="mb-1 block text-[11.5px] font-medium text-[var(--ai4j-text-muted)]">
-              {t("ragModels.baseUrlLabel")}
-            </label>
-            <Input
-              value={embBaseUrl}
-              onChange={(e) => setEmbBaseUrl(e.target.value)}
-              onKeyDown={handleInputKeyDown}
-              {...ime.compositionProps}
-              placeholder={t("ragModels.baseUrlPlaceholder")}
-              className="h-8 font-mono text-[12px]"
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-2.5">
-            <div>
-              <label className="mb-1 block text-[11.5px] font-medium text-[var(--ai4j-text-muted)]">
-                {t("ragModels.apiKeyRefLabel")}
-              </label>
-              <Input
-                value={embApiKeyRef}
-                onChange={(e) => setEmbApiKeyRef(e.target.value)}
-                onKeyDown={handleInputKeyDown}
-                {...ime.compositionProps}
-                placeholder={t("ragModels.apiKeyRefPlaceholder")}
-                className="h-8 font-mono text-[12px]"
-              />
-            </div>
-            <div>
-              <label className="mb-1 block text-[11.5px] font-medium text-[var(--ai4j-text-muted)]">
-                {t("ragModels.apiKeyLabel")}
-              </label>
-              <Input
-                type="password"
-                value={embApiKey}
-                onChange={(e) => setEmbApiKey(e.target.value)}
-                onKeyDown={handleInputKeyDown}
-                {...ime.compositionProps}
-                placeholder={t("ragModels.apiKeyPlaceholder")}
-                className="h-8 font-mono text-[12px]"
-              />
-            </div>
-          </div>
+          {renderEndpoint("rag-embedding-provider-select", selectedEmb, embOpts, draft.embedding, t("ragModels.embeddingModelPlaceholder"), patchEmb, <LabeledField label={t("ragModels.dimensionsLabel")}>{textInput(draft.dimText, (dimText) => patchEmb({ dimText }), t("ragModels.dimensionsPlaceholder"))}</LabeledField>)}
         </div>
-
-        {/* Reranker Model Card */}
-        <div className="space-y-3 rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-4">
+        <div className={SUBCARD_CLS}>
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[12.5px] font-semibold text-[var(--ai4j-text-primary)]">
-              {t("ragModels.rerankerTitle")}
-            </span>
-            <label className="inline-flex items-center gap-2 text-[11.5px] text-[var(--ai4j-text-muted)] cursor-pointer">
-              <span>{t("ragModels.enableReranker")}</span>
-              <Switch checked={rrEnabled} onCheckedChange={setRrEnabled} />
-            </label>
+            <span className="text-[12.5px] font-semibold text-[var(--ai4j-text-primary)]">{t("ragModels.rerankerTitle")}</span>
+            <label className="inline-flex items-center gap-2 text-[11.5px] text-[var(--ai4j-text-muted)] cursor-pointer"><span>{t("ragModels.enableReranker")}</span><Switch checked={draft.reranker.enabled} onCheckedChange={(enabled) => patchRr({ enabled })} /></label>
           </div>
-
-          <div className={cn("space-y-3 transition-opacity", !rrEnabled && "opacity-55")}>
-            <div>
-              <label className="mb-1 block text-[11.5px] font-medium text-[var(--ai4j-text-muted)]">
-                {t("ragModels.providerLabel")}
-              </label>
-              <select
-                data-testid="rag-reranker-provider-select"
-                value={selectedRrProvider}
-                onChange={(e) => setRrProvider(e.target.value)}
-                className="h-8 w-full rounded-lg border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-0)] px-2 text-[12px] text-[var(--ai4j-text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--ai4j-accent-soft)]"
-              >
-                {rerankerProviderOptions.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label className="mb-1 block text-[11.5px] font-medium text-[var(--ai4j-text-muted)]">
-                {t("ragModels.modelLabel")}
-              </label>
-              <Input
-                value={rrModel}
-                onChange={(e) => setRrModel(e.target.value)}
-                onKeyDown={handleInputKeyDown}
-                {...ime.compositionProps}
-                placeholder={t("ragModels.rerankerModelPlaceholder")}
-                className="h-8 font-mono text-[12px]"
-              />
-            </div>
-
-            <div>
-              <label className="mb-1 block text-[11.5px] font-medium text-[var(--ai4j-text-muted)]">
-                {t("ragModels.baseUrlLabel")}
-              </label>
-              <Input
-                value={rrBaseUrl}
-                onChange={(e) => setRrBaseUrl(e.target.value)}
-                onKeyDown={handleInputKeyDown}
-                {...ime.compositionProps}
-                placeholder={t("ragModels.baseUrlPlaceholder")}
-                className="h-8 font-mono text-[12px]"
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-2.5">
-              <div>
-                <label className="mb-1 block text-[11.5px] font-medium text-[var(--ai4j-text-muted)]">
-                  {t("ragModels.apiKeyRefLabel")}
-                </label>
-                <Input
-                  value={rrApiKeyRef}
-                  onChange={(e) => setRrApiKeyRef(e.target.value)}
-                  onKeyDown={handleInputKeyDown}
-                  {...ime.compositionProps}
-                  placeholder={t("ragModels.apiKeyRefPlaceholder")}
-                  className="h-8 font-mono text-[12px]"
-                />
-              </div>
-              <div>
-                <label className="mb-1 block text-[11.5px] font-medium text-[var(--ai4j-text-muted)]">
-                  {t("ragModels.apiKeyLabel")}
-                </label>
-                <Input
-                  type="password"
-                  value={rrApiKey}
-                  onChange={(e) => setRrApiKey(e.target.value)}
-                  onKeyDown={handleInputKeyDown}
-                  {...ime.compositionProps}
-                  placeholder={t("ragModels.apiKeyPlaceholder")}
-                  className="h-8 font-mono text-[12px]"
-                />
-              </div>
-            </div>
-          </div>
+          <div className={cn("space-y-3 transition-opacity", !draft.reranker.enabled && "opacity-55")}>{renderEndpoint("rag-reranker-provider-select", selectedRr, rrOpts, draft.reranker, t("ragModels.rerankerModelPlaceholder"), patchRr)}</div>
         </div>
       </div>
-
-      {/* Optional Dedicated Wiki Compiler Model (V3) */}
-      <div className="mt-4 rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-4 space-y-2">
-        <label className="block text-[12px] font-semibold text-[var(--ai4j-text-primary)]">
-          {t("knowledgeV3.upgrade.wikiCompilerModelLabel")}
-        </label>
-        <Input
-          value={wikiCompilerModel}
-          onChange={(e) => setWikiCompilerModel(e.target.value)}
-          onKeyDown={handleInputKeyDown}
-          {...ime.compositionProps}
-          data-testid="rag-wiki-compiler-model-input"
-          placeholder={t("knowledgeV3.upgrade.wikiCompilerModelPlaceholder")}
-          className="h-8 font-mono text-[12px]"
-        />
-        <p className="text-[11px] text-[var(--ai4j-text-muted)]">
-          {t("knowledgeV3.upgrade.wikiCompilerModelHint")}
-        </p>
+      <div className="mt-4 space-y-2 rounded-xl border border-[var(--ai4j-border-subtle)] bg-[var(--ai4j-surface-1)] p-4">
+        <label className="block text-[12px] font-semibold text-[var(--ai4j-text-primary)]">{t("knowledgeV3.upgrade.wikiCompilerModelLabel")}</label>
+        {textInput(draft.wikiCompilerModel, (wikiCompilerModel) => setDraft((p) => ({ ...p, wikiCompilerModel })), t("knowledgeV3.upgrade.wikiCompilerModelPlaceholder"), { testId: "rag-wiki-compiler-model-input" })}
+        <p className="text-[11px] text-[var(--ai4j-text-muted)]">{t("knowledgeV3.upgrade.wikiCompilerModelHint")}</p>
       </div>
-
-      {errorMsg && (
-        <div
-          role="alert"
-          data-testid="rag-models-error"
-          className="mt-4 rounded-xl border border-[var(--ai4j-danger)] bg-[var(--ai4j-danger-soft)] px-3.5 py-2.5 text-[12px] text-[var(--ai4j-danger)]"
-        >
-          {errorMsg}
-        </div>
-      )}
-
-      <div className="mt-4 flex items-center justify-end gap-2">
-        <Button variant="primary" size="sm" disabled={saving} onClick={() => void handleSave()}>
-          {savedFlash ? <Check className="h-3.5 w-3.5" /> : <Save className="h-3.5 w-3.5" />}
-          <span>{savedFlash ? t("ragModels.savedButton") : t("ragModels.saveButton")}</span>
-        </Button>
-      </div>
+      {ui.errorMsg && <SettingsAlert role="alert" testId="rag-models-error" icon={null} className="mt-4 border-[var(--ai4j-danger)]">{ui.errorMsg}</SettingsAlert>}
+      <div className="mt-4 flex items-center justify-end gap-2"><Button variant="primary" size="sm" disabled={ui.saving} onClick={() => void handleSave()}>{ui.savedFlash ? <Check className="h-3.5 w-3.5" /> : <Save className="h-3.5 w-3.5" />}<span>{ui.savedFlash ? t("ragModels.savedButton") : t("ragModels.saveButton")}</span></Button></div>
     </section>
   )
 }

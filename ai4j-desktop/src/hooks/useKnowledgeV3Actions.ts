@@ -5,238 +5,98 @@ import type { DocCanvasTab } from "@/components/knowledge/KnowledgeDocCanvas"
 import type { RightDrawerMode } from "@/components/knowledge/KnowledgeHeaderBar"
 import type { WikiSourceJumpTarget } from "@/components/knowledge/KnowledgeWikiMarkdown"
 import type { DroppedKnowledgeFile } from "@/components/knowledge/KnowledgeZeroFrictionWelcome"
-import { fileToBase64 } from "@/lib/knowledgeUtils"
-import {
-  analyzeDroppedKnowledgeFiles,
-  type DropAnalysisResult,
-} from "@/lib/knowledgeV3Utils"
+import { runWithToast, useLatestRef } from "@/hooks/hookUtils"
+import { buildFileUploadPayload, createLinkedFolderDataset, formatPathReasons, uploadItemsToDataset } from "@/hooks/useKnowledgeSyncManager"
+import { analyzeDroppedKnowledgeFiles, type DropAnalysisResult } from "@/lib/knowledgeV3Utils"
 import { classifyInspectedLocalPaths } from "@/lib/tauriDragDrop"
 import type { DatasetView } from "@/types/knowledge"
 
-export function useKnowledgeV3Actions({
-  kbClient,
-  activeDatasetId,
-  onRefreshDatasets,
-  onLoadDocuments,
-  onSyncDataset,
-  onSelectDataset,
-  onSetActiveDocumentId,
-  onSetCanvasTab,
-  onSetHighlightedChunkId,
-  onSetHighlightedRange,
-  onSetRightDrawer,
-  onSetXrayQuery,
-  onRunSearch,
-  onToast,
-}: {
-  kbClient: KnowledgeApiClient
-  activeDatasetId: string | null
-  onRefreshDatasets: () => Promise<void>
-  onLoadDocuments: (datasetId: string) => Promise<void>
-  onSyncDataset?: (datasetId: string) => Promise<void>
-  onSelectDataset: (datasetId: string) => void
-  onSetActiveDocumentId: (docId: string | null) => void
-  onSetCanvasTab: (tab: DocCanvasTab) => void
-  onSetHighlightedChunkId?: (chunkId: string | null) => void
-  onSetHighlightedRange: (range: { start: number; end: number } | null) => void
-  onSetRightDrawer: (mode: RightDrawerMode) => void
-  onSetXrayQuery: (query: string) => void
-  onRunSearch: (query: string, scope: "current" | "all", topK: number) => Promise<void>
-  onToast: (msg: string) => void
+export function useKnowledgeV3Actions(opts: {
+  kbClient: KnowledgeApiClient, activeDatasetId: string | null, onRefreshDatasets: () => Promise<void>
+  onLoadDocuments: (datasetId: string) => Promise<void>, onSyncDataset?: (datasetId: string) => Promise<void>
+  onSelectDataset: (datasetId: string) => void, onSetActiveDocumentId: (docId: string | null) => void
+  onSetCanvasTab: (tab: DocCanvasTab) => void, onSetHighlightedChunkId?: (chunkId: string | null) => void
+  onSetHighlightedRange: (range: { start: number, end: number } | null) => void
+  onSetRightDrawer: (mode: RightDrawerMode) => void, onSetXrayQuery: (query: string) => void
+  onRunSearch: (query: string, scope: "current" | "all", topK: number) => Promise<void>, onToast: (msg: string) => void
 }) {
   const { t } = useTranslation()
+  const latest = useLatestRef({ ...opts, t })
 
-  const handleDropAutoCreate = useCallback(
-    async (files: DroppedKnowledgeFile[], analysis: DropAnalysisResult) => {
-      const created = await kbClient.createDataset({
-        name: analysis.suggestedDatasetName,
-        scope: "PERSONAL",
-        sourceType: "UPLOAD",
-        preset: analysis.recommendedPreset,
-      })
-      let uploadedCount = 0
-      try {
-        for (const item of files) {
-          const base64 = await fileToBase64(item.file)
-          await kbClient.uploadDocument(created.id, {
-            fileName: item.relativePath || item.file.name,
-            title: item.file.name,
-            contentBase64: base64,
-            mimeType: item.file.type || undefined,
-          })
-          uploadedCount += 1
-        }
-      } finally {
-        await onRefreshDatasets().catch(() => {})
-        onSelectDataset(created.id)
-        if (uploadedCount > 0) {
-          await onLoadDocuments(created.id).catch(() => {})
-        }
-      }
-      onToast(
-        t("knowledgeV3.welcome.indexedIntoDatasetToast", {
-          count: uploadedCount,
-          name: created.name,
-        }),
-      )
-    },
-    [kbClient, onRefreshDatasets, onSelectDataset, onLoadDocuments, onToast, t],
-  )
+  const createAndUpload = useCallback(async <T,>(
+    analysis: DropAnalysisResult, items: T[], uploadOne: (datasetId: string, item: T) => Promise<unknown>, alwaysRefresh: boolean,
+  ) => {
+    const cur = latest.current
+    const syncUi = async (dsId: string, count: number) => {
+      await cur.onRefreshDatasets().catch(() => {})
+      cur.onSelectDataset(dsId)
+      if (count > 0) await cur.onLoadDocuments(dsId).catch(() => {})
+    }
+    const { datasetId, datasetName, uploadedCount } = await uploadItemsToDataset({
+      kbClient: cur.kbClient, items, analysis, uploadOne,
+      onPartialError: !alwaysRefresh ? async (dsId, count) => { if (count > 0) await syncUi(dsId, count) } : undefined,
+      onFinally: alwaysRefresh ? syncUi : undefined,
+    })
+    cur.onToast(cur.t("knowledgeV3.welcome.indexedIntoDatasetToast", { count: uploadedCount, name: datasetName }))
+    return datasetId
+  }, [latest])
 
-  const handleNativeLocalPathsDrop = useCallback(
-    async (paths: string[]) => {
-      if (!paths.length) return
-      const inspected = await kbClient.inspectLocalPaths(paths)
-      const { directories, supportedFiles, unsupported } = classifyInspectedLocalPaths(inspected)
-
-      if (directories.length === 0 && supportedFiles.length === 0) {
-        const reasons = unsupported
-          .map((item) => item.reason || item.name || item.path)
-          .filter(Boolean)
-          .slice(0, 3)
-          .join("; ")
-        throw new Error(
-          reasons
-            ? t("knowledgeV3.welcome.unsupportedPathsNotice", {
-                count: unsupported.length,
-                reasons,
-              })
-            : t("knowledgeV3.welcome.noSupportedFilesError"),
-        )
-      }
-
-      let lastSelectedId: string | null = null
-
-      for (const dir of directories) {
-        const created = await kbClient.createDataset({
-          name: dir.name || "Linked Folder",
-          scope: "PERSONAL",
-          sourceType: "LINKED_FOLDER",
-          linkedFolderPath: dir.path,
-          preset: dir.isObsidianVault ? "TECH_DOC" : "AUTO_ROUTING",
-          autoSync: true,
-        })
-        lastSelectedId = created.id
-        onToast(t("knowledgeV3.welcome.linkedFolderToast", { name: created.name }))
-        if (onSyncDataset) {
-          void onSyncDataset(created.id)
-        }
-      }
-
-      if (supportedFiles.length > 0) {
-        const analysis = analyzeDroppedKnowledgeFiles(
-          supportedFiles.map((item) => ({ name: item.name })),
-        )
-        const created = await kbClient.createDataset({
-          name: analysis.suggestedDatasetName,
-          scope: "PERSONAL",
-          sourceType: "UPLOAD",
-          preset: analysis.recommendedPreset,
-        })
-        let uploadedCount = 0
-        try {
-          for (const fileItem of supportedFiles) {
-            await kbClient.uploadDocument(created.id, {
-              fileName: fileItem.name,
-              title: fileItem.name,
-              localFilePath: fileItem.path,
-            })
-            uploadedCount += 1
-          }
-        } catch (err) {
-          if (uploadedCount > 0) {
-            await onRefreshDatasets().catch(() => {})
-            onSelectDataset(created.id)
-            await onLoadDocuments(created.id).catch(() => {})
-          }
-          throw err
-        }
-        lastSelectedId = created.id
-        onToast(
-          t("knowledgeV3.welcome.indexedIntoDatasetToast", {
-            count: uploadedCount,
-            name: created.name,
-          }),
-        )
-      }
-
-      if (unsupported.length > 0) {
-        const reasons = unsupported
-          .map((item) => item.reason || item.name)
-          .filter(Boolean)
-          .slice(0, 2)
-          .join("; ")
-        onToast(
-          t("knowledgeV3.welcome.unsupportedPathsNotice", {
-            count: unsupported.length,
-            reasons,
-          }),
-        )
-      }
-
-      await onRefreshDatasets()
-      if (lastSelectedId) {
-        onSelectDataset(lastSelectedId)
-        await onLoadDocuments(lastSelectedId)
-      }
-    },
-    [kbClient, onRefreshDatasets, onSelectDataset, onLoadDocuments, onSyncDataset, onToast, t],
-  )
-
-  const handleToggleAutoMountWorkspace = useCallback(
-    async (dataset: DatasetView) => {
-      const next = !dataset.autoMountWorkspace
-      try {
-        await kbClient.updateDataset(dataset.id, { autoMountWorkspace: next })
-        await onRefreshDatasets()
-        onToast(
-          next
-            ? t("knowledgeV3.modes.autoMountUpdatedOn", { name: dataset.name })
-            : t("knowledgeV3.modes.autoMountUpdatedOff", { name: dataset.name }),
-        )
-      } catch (err) {
-        onToast(err instanceof Error ? err.message : String(err))
-      }
-    },
-    [kbClient, onRefreshDatasets, onToast, t],
-  )
-
-  const handleJumpToWikiSource = useCallback(
-    (target: WikiSourceJumpTarget) => {
-      if (!target.documentId) return
-      onSetActiveDocumentId(target.documentId)
-      onSetHighlightedChunkId?.(null)
-      if (
-        typeof target.startOffset === "number" &&
-        typeof target.endOffset === "number" &&
-        target.endOffset > target.startOffset
-      ) {
-        onSetHighlightedRange({ start: target.startOffset, end: target.endOffset })
-        onSetCanvasTab("slices")
-      } else {
-        onSetHighlightedRange(null)
-        onSetCanvasTab("source")
-      }
-    },
-    [onSetActiveDocumentId, onSetHighlightedChunkId, onSetHighlightedRange, onSetCanvasTab],
-  )
-
-  const handleTestStarterQuestion = useCallback(
-    (question: string) => {
-      const clean = question.trim()
-      if (!clean) return
-      onSetRightDrawer("xray")
-      onSetXrayQuery(clean)
-      void onRunSearch(clean, activeDatasetId ? "current" : "all", 6)
-    },
-    [activeDatasetId, onRunSearch, onSetRightDrawer, onSetXrayQuery],
-  )
-
-  return {
-    handleDropAutoCreate,
-    handleNativeLocalPathsDrop,
-    handleToggleAutoMountWorkspace,
-    handleJumpToWikiSource,
-    handleTestStarterQuestion,
-  }
+  const handleDropAutoCreate = useCallback(async (files: DroppedKnowledgeFile[], analysis: DropAnalysisResult) => {
+    await createAndUpload(analysis, files, async (dsId, item) =>
+      latest.current.kbClient.uploadDocument(dsId, await buildFileUploadPayload(item.file, undefined, item.relativePath || item.file.name)), true)
+  }, [createAndUpload, latest])
+  const handleNativeLocalPathsDrop = useCallback(async (paths: string[]) => {
+    if (!paths.length) return
+    const cur = latest.current
+    const { directories, supportedFiles, unsupported } = classifyInspectedLocalPaths(await cur.kbClient.inspectLocalPaths(paths))
+    if (!directories.length && !supportedFiles.length) {
+      const reasons = formatPathReasons(unsupported, 3)
+      throw new Error(reasons ? cur.t("knowledgeV3.welcome.unsupportedPathsNotice", { count: unsupported.length, reasons }) : cur.t("knowledgeV3.welcome.noSupportedFilesError"))
+    }
+    let lastSelectedId: string | null = null
+    for (const dir of directories) {
+      const created = await createLinkedFolderDataset(cur.kbClient, dir)
+      lastSelectedId = created.id
+      cur.onToast(cur.t("knowledgeV3.welcome.linkedFolderToast", { name: created.name }))
+      if (cur.onSyncDataset) void cur.onSyncDataset(created.id)
+    }
+    if (supportedFiles.length > 0) {
+      const analysis = analyzeDroppedKnowledgeFiles(supportedFiles.map((item) => ({ name: item.name })))
+      lastSelectedId = await createAndUpload(analysis, supportedFiles, (dsId, f) =>
+        cur.kbClient.uploadDocument(dsId, { fileName: f.name, title: f.name, localFilePath: f.path }), false)
+    }
+    if (unsupported.length > 0) cur.onToast(cur.t("knowledgeV3.welcome.unsupportedPathsNotice", { count: unsupported.length, reasons: formatPathReasons(unsupported, 2) }))
+    await cur.onRefreshDatasets()
+    if (lastSelectedId) {
+      cur.onSelectDataset(lastSelectedId)
+      await cur.onLoadDocuments(lastSelectedId)
+    }
+  }, [createAndUpload, latest])
+  const handleToggleAutoMountWorkspace = useCallback(async (dataset: DatasetView) => {
+    const cur = latest.current
+    const next = !dataset.autoMountWorkspace
+    await runWithToast(async () => {
+      await cur.kbClient.updateDataset(dataset.id, { autoMountWorkspace: next })
+      await cur.onRefreshDatasets()
+      cur.onToast(cur.t(next ? "knowledgeV3.modes.autoMountUpdatedOn" : "knowledgeV3.modes.autoMountUpdatedOff", { name: dataset.name }))
+    }, cur.onToast)
+  }, [latest])
+  const handleJumpToWikiSource = useCallback((target: WikiSourceJumpTarget) => {
+    if (!target.documentId) return
+    const { onSetActiveDocumentId, onSetHighlightedChunkId, onSetHighlightedRange, onSetCanvasTab } = latest.current
+    onSetActiveDocumentId(target.documentId)
+    onSetHighlightedChunkId?.(null)
+    const hasRange = typeof target.startOffset === "number" && typeof target.endOffset === "number" && target.endOffset > target.startOffset
+    onSetHighlightedRange(hasRange ? { start: target.startOffset!, end: target.endOffset! } : null)
+    onSetCanvasTab(hasRange ? "slices" : "source")
+  }, [latest])
+  const handleTestStarterQuestion = useCallback((question: string) => {
+    const clean = question.trim()
+    if (!clean) return
+    const cur = latest.current
+    cur.onSetRightDrawer("xray")
+    cur.onSetXrayQuery(clean)
+    void cur.onRunSearch(clean, cur.activeDatasetId ? "current" : "all", 6)
+  }, [latest])
+  return { handleDropAutoCreate, handleNativeLocalPathsDrop, handleToggleAutoMountWorkspace, handleJumpToWikiSource, handleTestStarterQuestion }
 }

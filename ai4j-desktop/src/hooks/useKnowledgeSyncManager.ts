@@ -1,362 +1,209 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import type { KnowledgeApiClient } from "@/api/knowledgeClient"
+import { isAbortError, toErrMsg, useLatestRef } from "@/hooks/hookUtils"
 import { executeShadowReindex, fileToBase64 } from "@/lib/knowledgeUtils"
-import type {
-  DatasetView,
-  KnowledgeDocumentDetail,
-  KnowledgeDocumentSummary,
-  KnowledgeProgressEvent,
-  RagPipelineProfile,
-} from "@/types/knowledge"
+import type { DropAnalysisResult } from "@/lib/knowledgeV3Utils"
+import type { DatasetView, InspectedLocalPathItem, KnowledgeDocumentDetail, KnowledgeDocumentSummary, KnowledgeProgressEvent, RagPipelineProfile } from "@/types/knowledge"
 
 export interface UploadKnowledgeBatchDeps {
-  uploadDocument: (
-    datasetId: string,
-    payload: {
-      fileName: string
-      title: string
-      contentBase64: string
-      mimeType?: string
-    },
-  ) => Promise<unknown>
-  refreshDatasets: () => Promise<void>
-  loadDocuments: (datasetId: string) => Promise<void>
-  readFileBase64?: (file: File) => Promise<string>
+  uploadDocument: (datasetId: string, payload: { fileName: string, title: string, contentBase64: string, mimeType?: string }) => Promise<unknown>
+  refreshDatasets: () => Promise<void>, loadDocuments: (datasetId: string) => Promise<void>, readFileBase64?: (file: File) => Promise<string>
+}
+export interface UploadKnowledgeBatchResult { uploadedCount: number, totalCount: number, errorMessage: string | null }
+export interface KnowledgeSyncManager {
+  syncingByDataset: Record<string, KnowledgeProgressEvent | null>, isSyncing: (datasetId: string | null | undefined) => boolean
+  getProgress: (datasetId: string | null | undefined) => KnowledgeProgressEvent | null
+  startSync: (datasetId: string) => Promise<void>, cancelSync: (datasetId: string) => void
+}
+export type KnowledgeDeleteItem = { kind: "dataset", dataset: DatasetView } | { kind: "document", dataset: DatasetView, doc: KnowledgeDocumentSummary }
+
+export const formatPathReasons = (items: Array<{ reason?: string | null, name?: string | null, path?: string | null }>, max: number) =>
+  items.map((item) => item.reason || item.name || item.path).filter(Boolean).slice(0, max).join("; ")
+export const createLinkedFolderDataset = (kbClient: Pick<KnowledgeApiClient, "createDataset">, dir: InspectedLocalPathItem) =>
+  kbClient.createDataset({
+    name: dir.name || "Linked Folder", scope: "PERSONAL", sourceType: "LINKED_FOLDER",
+    linkedFolderPath: dir.path, preset: dir.isObsidianVault ? "TECH_DOC" : "AUTO_ROUTING", autoSync: true,
+  })
+export const buildFileUploadPayload = async (file: File, encode = fileToBase64, fileName?: string) => ({
+  fileName: fileName || file.name, title: file.name, contentBase64: await encode(file), mimeType: file.type || undefined,
+})
+
+async function safeRefreshAndLoad(refresh: () => Promise<void>, load: (id: string) => Promise<void>, dsId: string) {
+  await refresh().catch(() => {})
+  await load(dsId).catch(() => {})
 }
 
-export interface UploadKnowledgeBatchResult {
-  uploadedCount: number
-  totalCount: number
-  errorMessage: string | null
-}
-
-/**
- * Uploads multiple files sequentially and ALWAYS refreshes dataset/document listings
- * when at least one file succeeded before a later file failed (prevents stale counts).
- */
-export async function uploadKnowledgeFilesBatch(
-  deps: UploadKnowledgeBatchDeps,
-  datasetId: string,
-  files: ArrayLike<File>,
-): Promise<UploadKnowledgeBatchResult> {
-  const totalCount = files.length
-  const encode = deps.readFileBase64 ?? fileToBase64
+export async function uploadItemsToDataset<T>(opts: {
+  kbClient?: Pick<KnowledgeApiClient, "createDataset">, items: T[], uploadOne: (datasetId: string, item: T) => Promise<unknown>
+  targetDataset?: { id: string, name: string } | null, analysis?: DropAnalysisResult
+  onPartialError?: (datasetId: string, uploadedCount: number) => Promise<void>
+  onFinally?: (datasetId: string, uploadedCount: number) => Promise<void>
+}): Promise<{ datasetId: string, datasetName: string, uploadedCount: number }> {
+  let [datasetId, datasetName] = [opts.targetDataset?.id ?? "", opts.targetDataset?.name ?? ""]
+  if (!datasetId && opts.kbClient) {
+    const created = await opts.kbClient.createDataset({
+      name: opts.analysis?.suggestedDatasetName || "Knowledge", scope: "PERSONAL", sourceType: "UPLOAD", preset: opts.analysis?.recommendedPreset,
+    })
+    datasetId = created.id
+    datasetName = created.name
+  }
   let uploadedCount = 0
-  let errorMessage: string | null = null
-
   try {
-    for (let i = 0; i < totalCount; i++) {
-      const file = files[i]
-      const base64 = await encode(file)
-      await deps.uploadDocument(datasetId, {
-        fileName: file.name,
-        title: file.name,
-        contentBase64: base64,
-        mimeType: file.type || undefined,
-      })
+    for (const item of opts.items) {
+      await opts.uploadOne(datasetId, item)
       uploadedCount += 1
     }
   } catch (err) {
-    errorMessage = err instanceof Error ? err.message : String(err)
-  } finally {
-    if (uploadedCount > 0) {
-      await deps.refreshDatasets().catch(() => {})
-      await deps.loadDocuments(datasetId).catch(() => {})
-    }
-  }
-
-  return { uploadedCount, totalCount, errorMessage }
+    await opts.onPartialError?.(datasetId, uploadedCount)
+    throw err
+  } finally { await opts.onFinally?.(datasetId, uploadedCount) }
+  return { datasetId, datasetName, uploadedCount }
 }
 
-export interface KnowledgeSyncManager {
-  syncingByDataset: Record<string, KnowledgeProgressEvent | null>
-  isSyncing: (datasetId: string | null | undefined) => boolean
-  getProgress: (datasetId: string | null | undefined) => KnowledgeProgressEvent | null
-  startSync: (datasetId: string) => Promise<void>
-  cancelSync: (datasetId: string) => void
+export async function uploadKnowledgeFilesBatch(deps: UploadKnowledgeBatchDeps, datasetId: string, files: ArrayLike<File>): Promise<UploadKnowledgeBatchResult> {
+  const list = Array.from(files)
+  let uploadedCount = 0
+  try {
+    await uploadItemsToDataset({
+      items: list, targetDataset: { id: datasetId, name: "" },
+      uploadOne: async (dsId, file) => deps.uploadDocument(dsId, await buildFileUploadPayload(file, deps.readFileBase64 ?? fileToBase64)),
+      onFinally: async (dsId, count) => {
+        uploadedCount = count
+        if (count > 0) await safeRefreshAndLoad(deps.refreshDatasets, deps.loadDocuments, dsId)
+      },
+    })
+    return { uploadedCount, totalCount: list.length, errorMessage: null }
+  } catch (err) { return { uploadedCount, totalCount: list.length, errorMessage: toErrMsg(err) } }
 }
 
-export function useKnowledgeSyncManager({
-  kbClient,
-  onRefreshDatasets,
-  onLoadDocuments,
-  onToast,
-}: {
-  kbClient: Pick<KnowledgeApiClient, "syncDatasetStream">
-  onRefreshDatasets: () => Promise<void>
-  onLoadDocuments: (datasetId: string) => Promise<void>
-  onToast: (msg: string) => void
+function useModalActionState<T>() {
+  const [state, set] = useState<{ target: T | null, busy: boolean, error: string | null }>({ target: null, busy: false, error: null })
+  const open = useCallback((target: T) => set({ target, busy: false, error: null }), [])
+  const close = useCallback(() => set((s) => ({ ...s, target: null, error: null })), [])
+  const fail = useCallback((error: string, onToast: (m: string) => void) => {
+    set((s) => ({ ...s, error }))
+    onToast(error)
+  }, [])
+  const setBusy = useCallback((busy: boolean) => set((s) => ({ ...s, busy, ...(busy ? { error: null } : {}) })), [])
+  return { ...state, open, close, fail, setBusy }
+}
+
+export function useKnowledgeSyncManager(opts: {
+  kbClient: Pick<KnowledgeApiClient, "syncDatasetStream">, onRefreshDatasets: () => Promise<void>
+  onLoadDocuments: (datasetId: string) => Promise<void>, onToast: (msg: string) => void
 }): KnowledgeSyncManager {
   const { t } = useTranslation()
-  const [syncingByDataset, setSyncingByDataset] = useState<
-    Record<string, KnowledgeProgressEvent | null>
-  >({})
+  const [syncingByDataset, setSyncingByDataset] = useState<Record<string, KnowledgeProgressEvent | null>>({})
   const controllersRef = useRef<Map<string, AbortController>>(new Map())
-  const depsRef = useRef({ kbClient, onRefreshDatasets, onLoadDocuments, onToast, t })
-  depsRef.current = { kbClient, onRefreshDatasets, onLoadDocuments, onToast, t }
-
+  const depsRef = useLatestRef({ ...opts, t })
   useEffect(() => {
     const map = controllersRef.current
     return () => {
-      for (const ctrl of map.values()) {
-        ctrl.abort()
-      }
+      for (const ctrl of map.values()) ctrl.abort()
       map.clear()
     }
   }, [])
-
   const startSync = useCallback(async (datasetId: string) => {
     if (!datasetId || controllersRef.current.has(datasetId)) return
     const ctrl = new AbortController()
     controllersRef.current.set(datasetId, ctrl)
     setSyncingByDataset((prev) => ({ ...prev, [datasetId]: null }))
     try {
-      await depsRef.current.kbClient.syncDatasetStream(
-        datasetId,
-        (ev) => {
-          if (controllersRef.current.get(datasetId) !== ctrl || ctrl.signal.aborted) return
-          setSyncingByDataset((prev) =>
-            datasetId in prev ? { ...prev, [datasetId]: ev } : prev,
-          )
-        },
-        ctrl.signal,
-      )
+      await depsRef.current.kbClient.syncDatasetStream(datasetId, (ev) => {
+        if (controllersRef.current.get(datasetId) === ctrl && !ctrl.signal.aborted) {
+          setSyncingByDataset((prev) => (datasetId in prev ? { ...prev, [datasetId]: ev } : prev))
+        }
+      }, ctrl.signal)
       await depsRef.current.onRefreshDatasets()
       await depsRef.current.onLoadDocuments(datasetId)
     } catch (err) {
-      const isAbort =
-        ctrl.signal.aborted ||
-        (typeof err === "object" && err !== null && (err as { name?: string }).name === "AbortError")
-      if (isAbort) {
-        await depsRef.current.onRefreshDatasets().catch(() => {})
-        await depsRef.current.onLoadDocuments(datasetId).catch(() => {})
+      if (isAbortError(err, ctrl.signal)) {
+        await safeRefreshAndLoad(depsRef.current.onRefreshDatasets, depsRef.current.onLoadDocuments, datasetId)
         depsRef.current.onToast(depsRef.current.t("knowledge.modals.syncCancelled"))
-      } else {
-        depsRef.current.onToast(err instanceof Error ? err.message : String(err))
-      }
+      } else depsRef.current.onToast(toErrMsg(err))
     } finally {
-      if (controllersRef.current.get(datasetId) === ctrl) {
-        controllersRef.current.delete(datasetId)
-      }
+      if (controllersRef.current.get(datasetId) === ctrl) controllersRef.current.delete(datasetId)
       setSyncingByDataset((prev) => {
         if (!(datasetId in prev)) return prev
-        const next = { ...prev }
-        delete next[datasetId]
-        return next
+        const { [datasetId]: _removed, ...rest } = prev
+        return rest
       })
     }
-  }, [])
-
-  const cancelSync = useCallback((datasetId: string) => {
-    const ctrl = controllersRef.current.get(datasetId)
-    if (ctrl) {
-      ctrl.abort()
-    }
-  }, [])
-
-  const isSyncing = useCallback(
-    (datasetId: string | null | undefined) => Boolean(datasetId && datasetId in syncingByDataset),
-    [syncingByDataset],
-  )
-
-  const getProgress = useCallback(
-    (datasetId: string | null | undefined) =>
-      datasetId && datasetId in syncingByDataset ? syncingByDataset[datasetId] ?? null : null,
-    [syncingByDataset],
-  )
-
-  return {
-    syncingByDataset,
-    isSyncing,
-    getProgress,
-    startSync,
-    cancelSync,
-  }
+  }, [depsRef])
+  const cancelSync = useCallback((datasetId: string) => controllersRef.current.get(datasetId)?.abort(), [])
+  const isSyncing = useCallback((id: string | null | undefined) => Boolean(id && id in syncingByDataset), [syncingByDataset])
+  const getProgress = useCallback((id: string | null | undefined) => (id && id in syncingByDataset ? syncingByDataset[id] ?? null : null), [syncingByDataset])
+  return { syncingByDataset, isSyncing, getProgress, startSync, cancelSync }
 }
 
-export function useKnowledgeReindex({
-  kbClient,
-  activeDatasetId,
-  activeDocumentId,
-  onRefreshDatasets,
-  onLoadDocuments,
-  onSetActiveDocDetail,
-  onClearLivePreview,
-  onToast,
-}: {
+export function useKnowledgeReindex(opts: {
   kbClient: Pick<KnowledgeApiClient, "updateDataset" | "reindexDatasetStream" | "getDocumentDetail">
-  activeDatasetId: string | null
-  activeDocumentId: string | null
-  onRefreshDatasets: () => Promise<void>
-  onLoadDocuments: (datasetId: string) => Promise<void>
-  onSetActiveDocDetail: (detail: KnowledgeDocumentDetail) => void
-  onClearLivePreview: () => void
-  onToast: (msg: string) => void
+  activeDatasetId: string | null, activeDocumentId: string | null
+  onRefreshDatasets: () => Promise<void>, onLoadDocuments: (datasetId: string) => Promise<void>
+  onSetActiveDocDetail: (detail: KnowledgeDocumentDetail) => void, onClearLivePreview: () => void, onToast: (msg: string) => void
 }) {
   const { t } = useTranslation()
-  const [pendingProfile, setPendingProfile] = useState<RagPipelineProfile | null>(null)
-  const [reindexing, setReindexing] = useState(false)
+  const latest = useLatestRef({ ...opts, t })
+  const modal = useModalActionState<RagPipelineProfile>()
   const [progress, setProgress] = useState<KnowledgeProgressEvent | null>(null)
-  const [error, setError] = useState<string | null>(null)
   const abortRef = useRef<AbortController | null>(null)
-
   useEffect(() => () => { abortRef.current?.abort() }, [])
-
-  const requestReindex = useCallback((profile: RagPipelineProfile) => {
-    setError(null)
-    setPendingProfile(profile)
-  }, [])
-
-  const handleOpenChange = useCallback((open: boolean) => {
-    if (!open) {
-      setPendingProfile(null)
-      setError(null)
-    }
-  }, [])
-
+  const handleOpenChange = useCallback((open: boolean) => { if (!open) modal.close() }, [modal.close])
   const confirmReindex = useCallback(async () => {
-    if (!activeDatasetId || !pendingProfile) return
-    setReindexing(true)
+    const cur = latest.current
+    if (!cur.activeDatasetId || !modal.target) return
+    modal.setBusy(true)
     setProgress(null)
-    setError(null)
     const ctrl = new AbortController()
     abortRef.current = ctrl
     try {
-      const outcome = await executeShadowReindex(
-        {
-          updateDataset: (id, patch) => kbClient.updateDataset(id, patch),
-          reindexDatasetStream: (id, onProg, sig) => kbClient.reindexDatasetStream(id, onProg, sig),
-          refreshDatasets: onRefreshDatasets,
-          refreshDocuments: onLoadDocuments,
-          refreshActiveDoc: activeDocumentId
-            ? async () => {
-                const refreshed = await kbClient.getDocumentDetail(activeDatasetId, activeDocumentId)
-                onSetActiveDocDetail(refreshed)
-              }
-            : undefined,
-        },
-        activeDatasetId,
-        pendingProfile,
-        (ev) => setProgress(ev),
-        ctrl.signal,
-      )
+      const dsId = cur.activeDatasetId
+      const outcome = await executeShadowReindex({
+        updateDataset: (id, patch) => cur.kbClient.updateDataset(id, patch),
+        reindexDatasetStream: (id, onProg, sig) => cur.kbClient.reindexDatasetStream(id, onProg, sig),
+        refreshDatasets: cur.onRefreshDatasets, refreshDocuments: cur.onLoadDocuments,
+        refreshActiveDoc: cur.activeDocumentId ? async () => cur.onSetActiveDocDetail(await cur.kbClient.getDocumentDetail(dsId, cur.activeDocumentId!)) : undefined,
+      }, dsId, modal.target, setProgress, ctrl.signal)
       if (outcome.status === "completed") {
-        onClearLivePreview()
-        setPendingProfile(null)
-      } else if (outcome.status === "cancelled") {
-        const msg = t("knowledge.modals.reindexCancelled")
-        setError(msg)
-        onToast(msg)
-      } else {
-        setError(outcome.message)
-        onToast(outcome.message)
-      }
+        cur.onClearLivePreview()
+        modal.close()
+      } else modal.fail(outcome.status === "cancelled" ? cur.t("knowledge.modals.reindexCancelled") : outcome.message, cur.onToast)
     } finally {
-      setReindexing(false)
+      modal.setBusy(false)
       setProgress(null)
       abortRef.current = null
     }
-  }, [
-    activeDatasetId,
-    activeDocumentId,
-    kbClient,
-    onClearLivePreview,
-    onLoadDocuments,
-    onRefreshDatasets,
-    onSetActiveDocDetail,
-    onToast,
-    pendingProfile,
-    t,
-  ])
-
-  const cancelReindex = useCallback(() => {
-    abortRef.current?.abort()
-  }, [])
-
-  return {
-    open: pendingProfile !== null,
-    reindexing,
-    progress,
-    error,
-    requestReindex,
-    handleOpenChange,
-    confirmReindex,
-    cancelReindex,
-  }
+  }, [latest, modal.close, modal.fail, modal.setBusy, modal.target])
+  const cancelReindex = useCallback(() => { abortRef.current?.abort() }, [])
+  return { open: modal.target !== null, reindexing: modal.busy, progress, error: modal.error, requestReindex: modal.open, handleOpenChange, confirmReindex, cancelReindex }
 }
 
-export type KnowledgeDeleteItem =
-  | { kind: "dataset"; dataset: DatasetView }
-  | { kind: "document"; dataset: DatasetView; doc: KnowledgeDocumentSummary }
-
-export function useKnowledgeDelete({
-  kbClient,
-  activeDatasetId,
-  activeDocumentId,
-  onClearActiveDataset,
-  onClearActiveDocument,
-  onRefreshDatasets,
-  onLoadDocuments,
-  onToast,
-}: {
+export function useKnowledgeDelete(opts: {
   kbClient: Pick<KnowledgeApiClient, "deleteDataset" | "deleteDocument">
-  activeDatasetId: string | null
-  activeDocumentId: string | null
-  onClearActiveDataset: () => void
-  onClearActiveDocument: () => void
-  onRefreshDatasets: () => Promise<void>
-  onLoadDocuments: (datasetId: string) => Promise<void>
-  onToast: (msg: string) => void
+  activeDatasetId: string | null, activeDocumentId: string | null
+  onClearActiveDataset: () => void, onClearActiveDocument: () => void
+  onRefreshDatasets: () => Promise<void>, onLoadDocuments: (datasetId: string) => Promise<void>, onToast: (msg: string) => void
 }) {
-  const [target, setTarget] = useState<KnowledgeDeleteItem | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  const [deleting, setDeleting] = useState(false)
-
-  const requestDelete = useCallback((item: KnowledgeDeleteItem) => {
-    setError(null)
-    setTarget(item)
-  }, [])
-
-  const closeDelete = useCallback(() => {
-    setTarget(null)
-    setError(null)
-  }, [])
-
+  const latest = useLatestRef(opts)
+  const modal = useModalActionState<KnowledgeDeleteItem>()
   const confirmDelete = useCallback(async () => {
+    const target = modal.target
     if (!target) return
-    setDeleting(true)
-    setError(null)
+    const cur = latest.current
+    modal.setBusy(true)
     try {
       if (target.kind === "dataset") {
-        await kbClient.deleteDataset(target.dataset.id)
-        if (activeDatasetId === target.dataset.id) onClearActiveDataset()
-        await onRefreshDatasets()
+        await cur.kbClient.deleteDataset(target.dataset.id)
+        if (cur.activeDatasetId === target.dataset.id) cur.onClearActiveDataset()
       } else {
-        await kbClient.deleteDocument(target.dataset.id, target.doc.documentId)
-        if (activeDocumentId === target.doc.documentId) onClearActiveDocument()
-        await onRefreshDatasets()
-        await onLoadDocuments(target.dataset.id)
+        await cur.kbClient.deleteDocument(target.dataset.id, target.doc.documentId)
+        if (cur.activeDocumentId === target.doc.documentId) cur.onClearActiveDocument()
       }
-      setTarget(null)
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err)
-      setError(msg)
-      onToast(msg)
-    } finally {
-      setDeleting(false)
-    }
-  }, [
-    activeDatasetId,
-    activeDocumentId,
-    kbClient,
-    onClearActiveDataset,
-    onClearActiveDocument,
-    onLoadDocuments,
-    onRefreshDatasets,
-    onToast,
-    target,
-  ])
-
-  return { target, error, deleting, requestDelete, closeDelete, confirmDelete }
+      await cur.onRefreshDatasets()
+      if (target.kind === "document") await cur.onLoadDocuments(target.dataset.id)
+      modal.close()
+    } catch (err) { modal.fail(toErrMsg(err), cur.onToast) } finally { modal.setBusy(false) }
+  }, [latest, modal.close, modal.fail, modal.setBusy, modal.target])
+  return { target: modal.target, error: modal.error, deleting: modal.busy, requestDelete: modal.open, closeDelete: modal.close, confirmDelete }
 }

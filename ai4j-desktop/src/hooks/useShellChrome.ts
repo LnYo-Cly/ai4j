@@ -1,274 +1,148 @@
-import { useCallback, useEffect, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react"
+import { useCallback, useRef, useState, type Dispatch, type MutableRefObject, type SetStateAction } from "react"
 import type { TFunction } from "i18next"
 import type { DesktopDaemonClient } from "@/api/client"
 import type { InlineTokenComposerHandle } from "@/components/ai/InlineTokenComposer"
 import { extractSelectedTextInContainer } from "@/components/ai/SelectionQuoteToolbar"
 import { useResizablePane } from "@/components/ui/resize-handle"
 import { getCollapsedSidebarWidth, hasOverlayWindowControls } from "@/components/WindowControls"
+import { clearTimerRef, makeId, useLatestRef, useMediaQuery, useWindowListener } from "@/hooks/hookUtils"
 import { useAppearance } from "@/hooks/useAppearance"
 import { useAppZoom } from "@/hooks/useAppZoom"
 import { buildGuiModeChangePatch } from "@/lib/themeEngine"
 import type { NavPage, QuotedSnippet, RightDockTab, SettingsSnapshot } from "@/types"
 
+type SetState<T> = Dispatch<SetStateAction<T>>
 export interface UseShellChromeParams {
-  client: DesktopDaemonClient
-  t: TFunction
-  connected: boolean
-  busy: boolean
-  sidebarOpen: boolean
-  settings: SettingsSnapshot | null
-  setSettings: Dispatch<SetStateAction<SettingsSnapshot | null>>
-  commandPaletteOpen: boolean
-  setCommandPaletteOpen: Dispatch<SetStateAction<boolean>>
-  shortcutsModalOpen: boolean
-  setShortcutsModalOpen: Dispatch<SetStateAction<boolean>>
-  hasBlockingModalOpen: boolean
-  setNavPage: Dispatch<SetStateAction<NavPage>>
-  setRightDockOpen: Dispatch<SetStateAction<boolean>>
-  setRightDockTab: Dispatch<SetStateAction<RightDockTab>>
-  setSideQuestionQuote: Dispatch<SetStateAction<QuotedSnippet | null>>
-  setSideQuestionFocusSignal: Dispatch<SetStateAction<number>>
-  chatScrollRef: MutableRefObject<HTMLDivElement | null>
-  composerRef: MutableRefObject<InlineTokenComposerHandle | null>
-  handleNewSessionRef: MutableRefObject<() => void>
-  flushAllStreamingToTurns: () => void
-  showToast: (msg: string) => void
+  client: DesktopDaemonClient, t: TFunction, connected: boolean, busy: boolean, sidebarOpen: boolean
+  settings: SettingsSnapshot | null, setSettings: SetState<SettingsSnapshot | null>
+  commandPaletteOpen: boolean, setCommandPaletteOpen: SetState<boolean>
+  shortcutsModalOpen: boolean, setShortcutsModalOpen: SetState<boolean>, hasBlockingModalOpen: boolean
+  setNavPage: SetState<NavPage>, setRightDockOpen: SetState<boolean>, setRightDockTab: SetState<RightDockTab>
+  setSideQuestionQuote: SetState<QuotedSnippet | null>, setSideQuestionFocusSignal: SetState<number>
+  chatScrollRef: MutableRefObject<HTMLDivElement | null>, composerRef: MutableRefObject<InlineTokenComposerHandle | null>
+  handleNewSessionRef: MutableRefObject<() => void>, flushAllStreamingToTurns: () => void, showToast: (msg: string) => void
+}
+
+function patchGuiSettings(setSettings: SetState<SettingsSnapshot | null>, guiPatch: Record<string, unknown>, theme?: string) {
+  setSettings((cur) => {
+    if (!cur) return cur
+    const curApp = (cur.values.appearance ?? {}) as Record<string, unknown>
+    const curGui = (curApp.gui && typeof curApp.gui === "object" ? curApp.gui : {}) as Record<string, unknown>
+    return { ...cur, values: { ...cur.values, ...(theme ? { general: { ...(cur.values.general ?? {}), theme } } : {}), appearance: { ...curApp, gui: { ...curGui, ...guiPatch } } } }
+  })
+}
+const takeSelectedChatText = (el: HTMLDivElement | null) => {
+  const selected = extractSelectedTextInContainer(el)
+  if (selected) try { window.getSelection()?.removeAllRanges() } catch { /* ignore */ }
+  return selected
 }
 
 export function useShellChrome(p: UseShellChromeParams) {
-  const {
-    client, t, connected, busy, sidebarOpen, settings, setSettings,
-    commandPaletteOpen, setCommandPaletteOpen, shortcutsModalOpen, setShortcutsModalOpen,
-    hasBlockingModalOpen, setNavPage, setRightDockOpen, setRightDockTab,
-    setSideQuestionQuote, setSideQuestionFocusSignal, chatScrollRef, composerRef,
-    handleNewSessionRef, flushAllStreamingToTurns, showToast,
-  } = p
-
+  const latest = useLatestRef(p)
+  const { client, connected, sidebarOpen, settings, setSettings, showToast } = p
   const { appearance, resolvedMode: theme, setLocalGuiMode, setLocalGuiZoom } = useAppearance(settings)
   const [viewportWidth, setViewportWidth] = useState(() => (typeof window === "undefined" ? 1440 : window.innerWidth))
-  const [isMobileViewport, setIsMobileViewport] = useState(() =>
-    typeof window !== "undefined" && typeof window.matchMedia === "function"
-      ? window.matchMedia("(max-width: 639px)").matches
-      : false,
-  )
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false)
   const [sidePanelWide, setSidePanelWide] = useState(false)
+  const isMobileViewport = useMediaQuery("(max-width: 639px)", (m) => { if (!m) setMobileDrawerOpen(false) })
   const lastEscAtRef = useRef(0)
   const zoomPersistTimerRef = useRef<number | null>(null)
-
-  useEffect(() => {
-    if (typeof window === "undefined") return
-    const onResize = () => setViewportWidth(window.innerWidth)
-    window.addEventListener("resize", onResize)
-    let mql: MediaQueryList | null = null
-    const onMediaChange = (e: MediaQueryListEvent) => {
-      setIsMobileViewport(e.matches)
-      if (!e.matches) setMobileDrawerOpen(false)
-    }
-    if (typeof window.matchMedia === "function") {
-      mql = window.matchMedia("(max-width: 639px)")
-      setIsMobileViewport(mql.matches)
-      mql.addEventListener("change", onMediaChange)
-    }
-    return () => {
-      window.removeEventListener("resize", onResize)
-      mql?.removeEventListener("change", onMediaChange)
-    }
-  }, [])
+  useWindowListener("resize", () => setViewportWidth(window.innerWidth))
 
   const maxLeftSidebarWidth = Math.max(240, Math.min(420, viewportWidth - 460))
   const leftSidebarPane = useResizablePane("ai4j:pane:left-sidebar", 252, 200, maxLeftSidebarWidth)
   const minRightDockWidth = Math.min(hasOverlayWindowControls() ? 380 : 300, viewportWidth)
   const maxRightDockWidth = isMobileViewport
     ? Math.max(minRightDockWidth, viewportWidth)
-    : Math.max(
-        minRightDockWidth,
-        Math.min(1120, viewportWidth - (sidebarOpen ? leftSidebarPane.size : getCollapsedSidebarWidth()) - 320),
-      )
+    : Math.max(minRightDockWidth, Math.min(1120, viewportWidth - (sidebarOpen ? leftSidebarPane.size : getCollapsedSidebarWidth()) - 320))
   const rightDockPane = useResizablePane("ai4j:pane:right-dock", 420, minRightDockWidth, maxRightDockWidth)
-  const effectiveRightDockWidth = isMobileViewport
-    ? Math.min(420, viewportWidth)
-    : Math.max(minRightDockWidth, Math.min(rightDockPane.size, maxRightDockWidth))
+  const effectiveRightDockWidth = isMobileViewport ? Math.min(420, viewportWidth) : Math.max(minRightDockWidth, Math.min(rightDockPane.size, maxRightDockWidth))
 
-  const handleUpdateSettingsSection = useCallback(
-    async (namespace: string, patch: Record<string, unknown>) => {
-      if (!connected) return
-      setSettings(await client.updateSettings(namespace, patch))
-    },
-    [client, connected, setSettings],
-  )
-
-  const handleRefreshSettings = useCallback(async () => {
-    if (!connected) return
-    try {
-      setSettings(await client.getSettings())
-    } catch {
-      // keep existing settings snapshot
-    }
+  const handleUpdateSettingsSection = useCallback(async (namespace: string, patch: Record<string, unknown>) => {
+    if (connected) setSettings(await client.updateSettings(namespace, patch))
   }, [client, connected, setSettings])
-
+  const handleRefreshSettings = useCallback(async () => {
+    if (connected) try { setSettings(await client.getSettings()) } catch { /* ignore */ }
+  }, [client, connected, setSettings])
   const handleToggleTheme = useCallback(() => {
     const next = theme === "light" ? "dark" : "light"
     const guiPatch = buildGuiModeChangePatch(appearance, next, next === "dark")
     setLocalGuiMode(next)
-    setSettings((cur) => {
-      if (!cur) return cur
-      const curApp = (cur.values.appearance ?? {}) as Record<string, unknown>
-      const curGui = (curApp.gui && typeof curApp.gui === "object" ? curApp.gui : {}) as Record<string, unknown>
-      return {
-        ...cur,
-        values: {
-          ...cur.values,
-          general: { ...(cur.values.general ?? {}), theme: next },
-          appearance: { ...curApp, gui: { ...curGui, ...guiPatch } },
-        },
-      }
-    })
+    patchGuiSettings(setSettings, guiPatch, next)
     if (connected) void client.updateSettings("appearance", { gui: guiPatch }).then(setSettings).catch(() => {})
   }, [appearance, client, connected, setLocalGuiMode, setSettings, theme])
-
-  const handleZoomChange = useCallback(
-    (nextZoom: number) => {
-      setLocalGuiZoom(nextZoom)
-      setSettings((cur) => {
-        if (!cur) return cur
-        const curApp = (cur.values.appearance ?? {}) as Record<string, unknown>
-        const curGui = (curApp.gui && typeof curApp.gui === "object" ? curApp.gui : {}) as Record<string, unknown>
-        return {
-          ...cur,
-          values: { ...cur.values, appearance: { ...curApp, gui: { ...curGui, zoom: nextZoom } } },
-        }
-      })
-      if (!connected) return
-      if (zoomPersistTimerRef.current !== null) window.clearTimeout(zoomPersistTimerRef.current)
-      zoomPersistTimerRef.current = window.setTimeout(() => {
-        zoomPersistTimerRef.current = null
-        void client.updateSettings("appearance", { gui: { zoom: nextZoom } }).then(setSettings).catch(() => {})
-      }, 250)
-    },
-    [client, connected, setLocalGuiZoom, setSettings],
-  )
+  const handleZoomChange = useCallback((nextZoom: number) => {
+    setLocalGuiZoom(nextZoom)
+    patchGuiSettings(setSettings, { zoom: nextZoom })
+    if (!connected) return
+    clearTimerRef(zoomPersistTimerRef)
+    zoomPersistTimerRef.current = window.setTimeout(() => {
+      zoomPersistTimerRef.current = null
+      void client.updateSettings("appearance", { gui: { zoom: nextZoom } }).then(setSettings).catch(() => {})
+    }, 250)
+  }, [client, connected, setLocalGuiZoom, setSettings])
   useAppZoom({ zoom: appearance.gui.zoom, onZoomChange: handleZoomChange, onToast: showToast })
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      const mod = e.metaKey || e.ctrlKey
-      const keyLower = e.key.toLowerCase()
-      if (mod && !e.altKey && keyLower === "k") {
-        e.preventDefault()
-        setShortcutsModalOpen(false)
-        setCommandPaletteOpen((v) => !v)
-        return
-      }
-      if (mod && !e.altKey && e.key === ",") {
-        e.preventDefault()
-        setCommandPaletteOpen(false)
-        setShortcutsModalOpen(false)
-        setNavPage("settings")
-        return
-      }
-      if (mod && !e.altKey && e.key === "/") {
-        e.preventDefault()
-        setCommandPaletteOpen(false)
-        setShortcutsModalOpen((v) => !v)
-        return
-      }
-      if (mod && e.shiftKey && !e.altKey && keyLower === "n") {
-        e.preventDefault()
-        setCommandPaletteOpen(false)
-        setShortcutsModalOpen(false)
-        handleNewSessionRef.current()
-        return
-      }
-      if (mod && !e.shiftKey && !e.altKey && keyLower === "b") {
-        e.preventDefault()
-        setRightDockOpen((prev) => {
-          const next = !prev
-          if (next) setNavPage("workbench")
-          return next
+  useWindowListener("keydown", (e) => {
+    const cur = latest.current
+    const [mod, key] = [e.metaKey || e.ctrlKey, e.key.toLowerCase()]
+    const run = (fn: () => void) => {
+      e.preventDefault()
+      fn()
+    }
+    if (mod && !e.altKey) {
+      if (key === "k" || e.key === "/") return run(() => {
+        cur.setShortcutsModalOpen(key === "k" ? false : (v) => !v)
+        cur.setCommandPaletteOpen(key === "k" ? (v) => !v : false)
+      })
+      if (e.key === "," || (e.shiftKey && key === "n")) return run(() => {
+        cur.setCommandPaletteOpen(false)
+        cur.setShortcutsModalOpen(false)
+        if (e.key === ",") cur.setNavPage("settings")
+        else cur.handleNewSessionRef.current()
+      })
+      if (!e.shiftKey && key === "b") return run(() => cur.setRightDockOpen((prev) => {
+        if (!prev) cur.setNavPage("workbench")
+        return !prev
+      }))
+      if (!e.shiftKey && (key === "l" || key === "e")) {
+        const selected = takeSelectedChatText(cur.chatScrollRef.current)
+        if (key === "l") return selected ? run(() => {
+          cur.composerRef.current?.insertQuoteToken({ id: makeId("q"), text: selected })
+          window.requestAnimationFrame(() => cur.composerRef.current?.focus())
+        }) : undefined
+        return run(() => {
+          if (selected) cur.setSideQuestionQuote({ id: makeId("sq-q"), text: selected })
+          cur.setNavPage("workbench")
+          cur.setRightDockOpen(true)
+          cur.setRightDockTab("side-question")
+          cur.setSideQuestionFocusSignal((n) => n + 1)
         })
-        return
-      }
-      if (mod && !e.shiftKey && !e.altKey && keyLower === "l") {
-        const selected = extractSelectedTextInContainer(chatScrollRef.current)
-        if (selected) {
-          e.preventDefault()
-          try { window.getSelection()?.removeAllRanges() } catch { /* ignore */ }
-          composerRef.current?.insertQuoteToken({ id: `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, text: selected })
-          window.requestAnimationFrame(() => composerRef.current?.focus())
-          return
-        }
-      }
-      if (mod && !e.shiftKey && !e.altKey && keyLower === "e") {
-        e.preventDefault()
-        const selected = extractSelectedTextInContainer(chatScrollRef.current)
-        if (selected) {
-          try { window.getSelection()?.removeAllRanges() } catch { /* ignore */ }
-          setSideQuestionQuote({ id: `sq-q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`, text: selected })
-        }
-        setNavPage("workbench")
-        setRightDockOpen(true)
-        setRightDockTab("side-question")
-        setSideQuestionFocusSignal((n) => n + 1)
-        return
-      }
-      if (e.key === "?" && !mod && !e.altKey && !commandPaletteOpen && !hasBlockingModalOpen) {
-        const target = e.target as HTMLElement | null
-        const inEditable = target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)
-        if (!inEditable) {
-          e.preventDefault()
-          setShortcutsModalOpen((v) => !v)
-          return
-        }
-      }
-      if (e.key === "Escape") {
-        if (commandPaletteOpen) {
-          e.preventDefault()
-          setCommandPaletteOpen(false)
-          return
-        }
-        if (shortcutsModalOpen) {
-          e.preventDefault()
-          setShortcutsModalOpen(false)
-          return
-        }
-        if (!busy) return
-        const now = Date.now()
-        if (now - lastEscAtRef.current < 1200) {
-          lastEscAtRef.current = 0
-          flushAllStreamingToTurns()
-          void client.abort()
-          showToast(t("appWave3.abortedGen"))
-        } else {
-          lastEscAtRef.current = now
-          showToast(t("appWave3.pressEscAgain"))
-        }
       }
     }
-    window.addEventListener("keydown", onKeyDown)
-    return () => window.removeEventListener("keydown", onKeyDown)
-  }, [
-    busy, chatScrollRef, client, commandPaletteOpen, composerRef, flushAllStreamingToTurns,
-    handleNewSessionRef, hasBlockingModalOpen, setCommandPaletteOpen, setNavPage,
-    setRightDockOpen, setRightDockTab, setShortcutsModalOpen, setSideQuestionFocusSignal,
-    setSideQuestionQuote, shortcutsModalOpen, showToast, t,
-  ])
+    if (e.key === "?" && !mod && !e.altKey && !cur.commandPaletteOpen && !cur.hasBlockingModalOpen) {
+      const el = e.target as HTMLElement | null
+      if (!el || (!["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName) && !el.isContentEditable)) return run(() => cur.setShortcutsModalOpen((v) => !v))
+    }
+    if (e.key === "Escape") {
+      if (cur.commandPaletteOpen || cur.shortcutsModalOpen) return run(() => (cur.commandPaletteOpen ? cur.setCommandPaletteOpen(false) : cur.setShortcutsModalOpen(false)))
+      if (!cur.busy) return
+      const now = Date.now()
+      if (now - lastEscAtRef.current < 1200) {
+        lastEscAtRef.current = 0
+        cur.flushAllStreamingToTurns()
+        void cur.client.abort()
+        cur.showToast(cur.t("appWave3.abortedGen"))
+      } else {
+        lastEscAtRef.current = now
+        cur.showToast(cur.t("appWave3.pressEscAgain"))
+      }
+    }
+  })
 
   return {
-    theme,
-    viewportWidth,
-    isMobileViewport,
-    mobileDrawerOpen,
-    setMobileDrawerOpen,
-    maxLeftSidebarWidth,
-    leftSidebarPane,
-    maxRightDockWidth,
-    rightDockPane,
-    effectiveRightDockWidth,
-    sidePanelWide,
-    setSidePanelWide,
-    handleUpdateSettingsSection,
-    handleRefreshSettings,
-    handleToggleTheme,
+    theme, viewportWidth, isMobileViewport, mobileDrawerOpen, setMobileDrawerOpen, maxLeftSidebarWidth,
+    leftSidebarPane, maxRightDockWidth, rightDockPane, effectiveRightDockWidth, sidePanelWide,
+    setSidePanelWide, handleUpdateSettingsSection, handleRefreshSettings, handleToggleTheme,
   }
 }
