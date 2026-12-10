@@ -1103,19 +1103,9 @@ export class DesktopDaemonClient {
   }
 
   dispatchWorker(input: {
-    taskId?: string
-    title?: string
-    verticalKind?: string
-    agentId?: string
-    instructions: string
-    runtimeInstanceId?: string
-    worktree?: boolean
-    branch?: string
-    async?: boolean
-    maxSteps?: number
-    verifyCommand?: string
-    autoSubmit?: boolean
-    autoReview?: boolean
+    taskId?: string; title?: string; verticalKind?: string; agentId?: string; instructions: string
+    runtimeInstanceId?: string; worktree?: boolean; branch?: string; async?: boolean; maxSteps?: number
+    verifyCommand?: string; autoSubmit?: boolean; autoReview?: boolean; primarySessionId?: string
   }): Promise<Record<string, unknown>> {
     return this.request("POST", "/harness/worker/dispatch", input)
   }
@@ -1147,26 +1137,19 @@ export class DesktopDaemonClient {
   }
 
   createHarnessTask(input: {
-    title: string
-    goal?: string
-    plan?: string
-    verticalKind?: string
-    workId?: string
-    targetNodeId?: string
-    assignedAgentId?: string
-    requiredTags?: string[]
-    tags?: string[]
-    autoStart?: boolean
+    title: string; goal?: string; plan?: string; verticalKind?: string; workId?: string
+    targetNodeId?: string; assignedAgentId?: string; requiredTags?: string[]; tags?: string[]
+    autoStart?: boolean; primarySessionId?: string
   }): Promise<{ task: unknown; execution?: unknown }> {
     return this.request("POST", "/harness/task/create", input)
   }
 
-  startHarnessTask(taskId: string, targetNodeId?: string): Promise<{ task: unknown; execution: unknown }> {
-    return this.request("POST", "/harness/task/start", { taskId, targetNodeId })
+  startHarnessTask(taskId: string, targetNodeId?: string, primarySessionId?: string): Promise<{ task: unknown; execution: unknown }> {
+    return this.request("POST", "/harness/task/start", { taskId, targetNodeId, ...(primarySessionId ? { primarySessionId } : {}) })
   }
 
-  transitionHarnessTask(taskId: string, status: string, reason?: string): Promise<{ task: unknown }> {
-    return this.request("POST", "/harness/task/transition", { taskId, status, reason })
+  transitionHarnessTask(taskId: string, status: string, reason?: string, primarySessionId?: string): Promise<{ task: unknown }> {
+    return this.request("POST", "/harness/task/transition", { taskId, status, reason, ...(primarySessionId ? { primarySessionId } : {}) })
   }
 
   submitHarnessTask(input: {
@@ -1233,8 +1216,8 @@ export class DesktopDaemonClient {
     return this.request("POST", "/harness/todo/create", { title, notes, verticalKind })
   }
 
-  promoteHarnessTodo(todoId: string, verticalKind?: string): Promise<{ task: unknown }> {
-    return this.request("POST", "/harness/todo/promote", { todoId, verticalKind })
+  promoteHarnessTodo(todoId: string, verticalKind?: string, primarySessionId?: string): Promise<{ task: unknown }> {
+    return this.request("POST", "/harness/todo/promote", { todoId, verticalKind, ...(primarySessionId ? { primarySessionId } : {}) })
   }
 
   recordHarnessFact(statement: string, source = "control-plane", taskId?: string): Promise<{ fact: unknown }> {
@@ -1376,11 +1359,7 @@ export class DesktopDaemonClient {
   }
 
   startSquadRun(input: {
-    objective: string
-    leaderId?: string
-    memberIds?: string[]
-    leaderTurnBudget?: number
-    taskId?: string
+    objective: string; leaderId?: string; memberIds?: string[]; leaderTurnBudget?: number; taskId?: string; primarySessionId?: string
   }): Promise<{ squadRun: unknown }> {
     return this.request("POST", "/harness/squad/start", input)
   }

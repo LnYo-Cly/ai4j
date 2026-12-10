@@ -8,6 +8,7 @@ import io.github.lnyocly.ai4j.harness.DecisionStatus;
 import io.github.lnyocly.ai4j.harness.EvidenceRecord;
 import io.github.lnyocly.ai4j.harness.ExecutionRecord;
 import io.github.lnyocly.ai4j.harness.ExecutionReviewSpec;
+import io.github.lnyocly.ai4j.harness.ExecutionStatus;
 import io.github.lnyocly.ai4j.harness.FileHarnessConfig;
 import io.github.lnyocly.ai4j.harness.FileHarnessStore;
 import io.github.lnyocly.ai4j.harness.HarnessActor;
@@ -15,6 +16,7 @@ import io.github.lnyocly.ai4j.harness.HarnessCommandGateway;
 import io.github.lnyocly.ai4j.harness.HarnessDecisionSpec;
 import io.github.lnyocly.ai4j.harness.HarnessEscalateSpec;
 import io.github.lnyocly.ai4j.harness.HarnessEvidenceSpec;
+import io.github.lnyocly.ai4j.harness.HarnessExecutionOutcome;
 import io.github.lnyocly.ai4j.harness.HarnessExecutionSpec;
 import io.github.lnyocly.ai4j.harness.HarnessFactSpec;
 import io.github.lnyocly.ai4j.harness.HarnessSubmissionSpec;
@@ -33,6 +35,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -350,5 +353,328 @@ public class IcebergControlPlaneBridgeTest {
         } finally {
             cp.close();
         }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testPrimarySessionIdRoundTripUpdateAndLegacyTolerance() throws Exception {
+        Path ws = tempFolder.newFolder("ws-primary-session").toPath().toAbsolutePath().normalize();
+        HarnessControlPlaneService cp = new HarnessControlPlaneService(
+                ws,
+                new Supplier<String>() { @Override public String get() { return "sess-active-default"; } },
+                new Supplier<String>() { @Override public String get() { return "ai4j-agent"; } },
+                null);
+        String explicitTaskId;
+        String fallbackTaskId;
+        String blankTaskId;
+        String legacyTaskId;
+        try {
+            // 1. Explicit primarySessionId + custom metadata preserved
+            ObjectNode explicitParams = CliJson.newObject();
+            explicitParams.put("title", "Explicit Origin Task");
+            explicitParams.put("primarySessionId", "  sess-origin-1  ");
+            ObjectNode extraMeta = CliJson.newObject();
+            extraMeta.put("origin", "chat-drawer");
+            explicitParams.set("metadata", extraMeta);
+            Map<String, Object> explicitCreated = cp.createTask(explicitParams);
+            Map<String, Object> explicitTask = (Map<String, Object>) explicitCreated.get("task");
+            explicitTaskId = String.valueOf(explicitTask.get("taskId"));
+            Assert.assertEquals("sess-origin-1", explicitTask.get("primarySessionId"));
+            Map<String, Object> storedMeta = (Map<String, Object>) explicitTask.get("metadata");
+            Assert.assertEquals("sess-origin-1", storedMeta.get("primarySessionId"));
+            Assert.assertEquals("chat-drawer", storedMeta.get("origin"));
+
+            // 2. Omitted primarySessionId falls back to active sessionIdSupplier without locking ExecutionRecord.sessionId
+            ObjectNode fallbackParams = CliJson.newObject();
+            fallbackParams.put("title", "Fallback Origin Task");
+            fallbackParams.put("autoStart", true);
+            Map<String, Object> fallbackCreated = cp.createTask(fallbackParams);
+            Map<String, Object> fallbackTask = (Map<String, Object>) fallbackCreated.get("task");
+            Map<String, Object> fallbackExec = (Map<String, Object>) fallbackCreated.get("execution");
+            fallbackTaskId = String.valueOf(fallbackTask.get("taskId"));
+            Assert.assertEquals("sess-active-default", fallbackTask.get("primarySessionId"));
+            Assert.assertNotEquals("ExecutionRecord.sessionId must not lock onto primarySessionId",
+                    "sess-active-default", fallbackExec.get("sessionId"));
+
+            // 3. Explicit blank primarySessionId leaves field unset without falling back
+            ObjectNode blankParams = CliJson.newObject();
+            blankParams.put("title", "Unbound Blank Task");
+            blankParams.put("primarySessionId", "   ");
+            Map<String, Object> blankCreated = cp.createTask(blankParams);
+            Map<String, Object> blankTask = (Map<String, Object>) blankCreated.get("task");
+            blankTaskId = String.valueOf(blankTask.get("taskId"));
+            Assert.assertNull(blankTask.get("primarySessionId"));
+
+            // 4. Legacy task created directly without primarySessionId is tolerated safely
+            Map<String, Object> legacyMeta = new LinkedHashMap<String, Object>();
+            legacyMeta.put("customKey", "keep-me");
+            TaskRecord legacyRecord = cp.getGateway().createTask(HarnessTaskSpec.builder()
+                    .scopeKey(cp.getScopeKey())
+                    .title("Legacy Metadata Task")
+                    .goal("Zero migration check")
+                    .metadata(legacyMeta)
+                    .build(), HarnessActor.human("owner"));
+            legacyTaskId = legacyRecord.getTaskId();
+
+            Map<String, Object> initialOverview = cp.overview("owner");
+            List<Map<String, Object>> initialTasks = (List<Map<String, Object>>) initialOverview.get("tasks");
+            Map<String, Map<String, Object>> byId = new LinkedHashMap<String, Map<String, Object>>();
+            for (Map<String, Object> row : initialTasks) {
+                byId.put(String.valueOf(row.get("taskId")), row);
+            }
+            Assert.assertEquals("sess-origin-1", byId.get(explicitTaskId).get("primarySessionId"));
+            Assert.assertEquals("sess-active-default", byId.get(fallbackTaskId).get("primarySessionId"));
+            Assert.assertNull(byId.get(blankTaskId).get("primarySessionId"));
+            Assert.assertNull(byId.get(legacyTaskId).get("primarySessionId"));
+
+            // 5. startTask, updateTask, transitionTask, promoteTodo, startSquadRun bind & preserve metadata
+            ObjectNode startP = CliJson.newObject();
+            startP.put("taskId", legacyTaskId);
+            startP.put("primarySessionId", "sess-started-2");
+            Map<String, Object> started = cp.startTask(startP);
+            Map<String, Object> startedTask = (Map<String, Object>) started.get("task");
+            Map<String, Object> startedExec = (Map<String, Object>) started.get("execution");
+            Assert.assertEquals("sess-started-2", startedTask.get("primarySessionId"));
+            Assert.assertNotEquals("startTask must not lock ExecutionRecord.sessionId onto primarySessionId",
+                    "sess-started-2", startedExec.get("sessionId"));
+            Assert.assertEquals("keep-me", ((Map<String, Object>) startedTask.get("metadata")).get("customKey"));
+
+            ObjectNode updateP = CliJson.newObject();
+            updateP.put("taskId", legacyTaskId);
+            updateP.put("primarySessionId", "sess-updated-3");
+            Map<String, Object> updated = cp.updateTask(updateP);
+            Map<String, Object> updatedTask = (Map<String, Object>) updated.get("task");
+            Assert.assertEquals("sess-updated-3", updatedTask.get("primarySessionId"));
+            Assert.assertEquals("keep-me", ((Map<String, Object>) updatedTask.get("metadata")).get("customKey"));
+
+            ObjectNode transP = CliJson.newObject();
+            transP.put("taskId", legacyTaskId);
+            transP.put("status", "BLOCKED");
+            transP.put("reason", "Need input");
+            transP.put("primarySessionId", "sess-blocked-4");
+            Map<String, Object> transitioned = cp.transitionTask(transP);
+            Assert.assertEquals("sess-blocked-4", ((Map<String, Object>) transitioned.get("task")).get("primarySessionId"));
+
+            ObjectNode clearP = CliJson.newObject();
+            clearP.put("taskId", legacyTaskId);
+            clearP.put("primarySessionId", "");
+            Map<String, Object> cleared = cp.updateTask(clearP);
+            Map<String, Object> clearedTask = (Map<String, Object>) cleared.get("task");
+            Assert.assertNull("Synthetic lease sessionId must not leak into primarySessionId", clearedTask.get("primarySessionId"));
+            Assert.assertNull(((Map<String, Object>) clearedTask.get("metadata")).get("primarySessionId"));
+            Assert.assertEquals("keep-me", ((Map<String, Object>) clearedTask.get("metadata")).get("customKey"));
+
+            ObjectNode todoP = CliJson.newObject();
+            todoP.put("title", "Todo to promote");
+            Map<String, Object> todoRes = cp.createTodo(todoP);
+            String todoId = String.valueOf(((Map<String, Object>) todoRes.get("todo")).get("todoId"));
+            ObjectNode promoteP = CliJson.newObject();
+            promoteP.put("todoId", todoId);
+            promoteP.put("primarySessionId", "sess-todo-5");
+            Map<String, Object> promoted = cp.promoteTodo(promoteP);
+            Assert.assertEquals("sess-todo-5", ((Map<String, Object>) promoted.get("task")).get("primarySessionId"));
+
+            ObjectNode squadP = CliJson.newObject();
+            squadP.put("taskId", blankTaskId);
+            squadP.put("objective", "Coordinate review");
+            squadP.put("primarySessionId", "sess-squad-6");
+            cp.startSquadRun(squadP);
+            Assert.assertEquals("sess-squad-6",
+                    HarnessPrimarySessionSupport.extractPrimarySessionId(cp.getGateway().getTask(blankTaskId)));
+
+            // 6. Overview projects primarySessionId onto linked escalations and decisions
+            cp.getGateway().escalate(HarnessEscalateSpec.builder()
+                    .scopeKey(cp.getScopeKey())
+                    .taskId(explicitTaskId)
+                    .question("Approve migration-free metadata?")
+                    .options(Arrays.asList("yes", "no"))
+                    .recommend("yes")
+                    .createWait(false)
+                    .build(), HarnessActor.agent("worker-1"));
+            cp.getGateway().proposeDecision(HarnessDecisionSpec.builder()
+                    .scopeKey(cp.getScopeKey())
+                    .taskId(explicitTaskId)
+                    .question("Keep session link in task metadata?")
+                    .chosenOption("yes")
+                    .build(), HarnessActor.agent("worker-1"));
+
+            Map<String, Object> enrichedOverview = cp.overview("owner");
+            List<Map<String, Object>> ovEscalations = (List<Map<String, Object>>) enrichedOverview.get("escalations");
+            List<Map<String, Object>> ovDecisions = (List<Map<String, Object>>) enrichedOverview.get("decisions");
+            Assert.assertEquals(1, ovEscalations.size());
+            Assert.assertEquals("sess-origin-1", ovEscalations.get(0).get("primarySessionId"));
+            Assert.assertEquals(1, ovDecisions.size());
+            Assert.assertEquals("sess-origin-1", ovDecisions.get(0).get("primarySessionId"));
+        } finally {
+            cp.close();
+        }
+
+        // 7. Re-open fresh service on same workspace directory to prove durable zero-migration reload
+        HarnessControlPlaneService reloaded = new HarnessControlPlaneService(ws, null, null, null);
+        try {
+            Map<String, Object> ov = reloaded.overview("owner");
+            List<Map<String, Object>> tasks = (List<Map<String, Object>>) ov.get("tasks");
+            String foundExplicit = null;
+            String foundSquad = null;
+            for (Map<String, Object> row : tasks) {
+                if (explicitTaskId.equals(row.get("taskId"))) foundExplicit = (String) row.get("primarySessionId");
+                if (blankTaskId.equals(row.get("taskId"))) foundSquad = (String) row.get("primarySessionId");
+            }
+            Assert.assertEquals("sess-origin-1", foundExplicit);
+            Assert.assertEquals("sess-squad-6", foundSquad);
+        } finally {
+            reloaded.close();
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testGlobalInboxProjectsPrimarySessionIdAcrossWorkspaces() throws Exception {
+        Path ai4jHome = tempFolder.newFolder("ai4j-home-session").toPath();
+        Path wsAlpha = tempFolder.newFolder("ws-sess-alpha").toPath().toAbsolutePath().normalize();
+        Path wsBeta = tempFolder.newFolder("ws-sess-beta").toPath().toAbsolutePath().normalize();
+
+        WorkspaceProvisioningService provisioner = new WorkspaceProvisioningService(ai4jHome);
+        provisioner.registerLocal(wsAlpha, "Alpha");
+        provisioner.registerLocal(wsBeta, "Beta");
+
+        HarnessActor owner = HarnessActor.human("owner");
+        HarnessActor worker = HarnessActor.agent("worker-1");
+
+        // Alpha: approval + escalation on sess-alpha-review, running task on sess-alpha-run, legacy blocked task without session
+        String alphaScope = wsAlpha.toString().replace('\\', '/');
+        FileHarnessStore alphaStore = new FileHarnessStore(FileHarnessConfig.builder()
+                .directory(wsAlpha.resolve(".ai4j").resolve("harness"))
+                .harnessId(HarnessControlPlaneStoreSupport.deriveHarnessId(alphaScope))
+                .build());
+        try (HarnessCommandGateway alphaGw = new HarnessCommandGateway(alphaStore)) {
+            TaskRecord reviewTask = alphaGw.createTask(HarnessTaskSpec.builder()
+                    .scopeKey(alphaScope)
+                    .title("Alpha Review Task")
+                    .goal("Deliver feature")
+                    .metadata(Collections.<String, Object>singletonMap("primarySessionId", "sess-alpha-review"))
+                    .build(), owner);
+            ExecutionRecord reviewExec = alphaGw.createExecution(HarnessExecutionSpec.builder()
+                    .scopeKey(alphaScope)
+                    .taskId(reviewTask.getTaskId())
+                    .inputSummary("Work")
+                    .build(), worker);
+            alphaGw.claimExecution(reviewExec.getExecutionId(), "local-daemon", 60000L);
+            alphaGw.submitTask(reviewTask.getTaskId(), reviewExec.getExecutionId(),
+                    HarnessSubmissionSpec.builder().completionClaim("Ready").build(), worker);
+            alphaGw.escalate(HarnessEscalateSpec.builder()
+                    .scopeKey(alphaScope)
+                    .taskId(reviewTask.getTaskId())
+                    .executionId(reviewExec.getExecutionId())
+                    .question("Ship to beta?")
+                    .options(Arrays.asList("ship", "hold"))
+                    .recommend("ship")
+                    .createWait(false)
+                    .build(), worker);
+
+            TaskRecord runningTask = alphaGw.createTask(HarnessTaskSpec.builder()
+                    .scopeKey(alphaScope)
+                    .title("Alpha Running Worker")
+                    .goal("Compile and verify")
+                    .metadata(Collections.<String, Object>singletonMap("primarySessionId", "sess-alpha-run"))
+                    .build(), owner);
+            ExecutionRecord runningExec = alphaGw.createExecution(HarnessExecutionSpec.builder()
+                    .scopeKey(alphaScope)
+                    .taskId(runningTask.getTaskId())
+                    .sessionId("sess-alpha-run")
+                    .inputSummary("Run")
+                    .build(), worker);
+            alphaGw.claimExecution(runningExec.getExecutionId(), "local-daemon", 60000L);
+
+            TaskRecord legacyBlocked = alphaGw.createTask(HarnessTaskSpec.builder()
+                    .scopeKey(alphaScope)
+                    .title("Alpha Legacy Blocked")
+                    .goal("No primarySessionId")
+                    .build(), owner);
+            alphaGw.transitionTask(legacyBlocked.getTaskId(), TaskStatus.BLOCKED, "Legacy blocker");
+        }
+
+        // Beta: decision linked to sess-beta-dec, failed execution falling back to execution.sessionId, and unlinked decision
+        String betaScope = wsBeta.toString().replace('\\', '/');
+        FileHarnessStore betaStore = new FileHarnessStore(FileHarnessConfig.builder()
+                .directory(wsBeta.resolve(".ai4j").resolve("harness"))
+                .harnessId(HarnessControlPlaneStoreSupport.deriveHarnessId(betaScope))
+                .build());
+        try (HarnessCommandGateway betaGw = new HarnessCommandGateway(betaStore)) {
+            TaskRecord decTask = betaGw.createTask(HarnessTaskSpec.builder()
+                    .scopeKey(betaScope)
+                    .title("Beta Architecture Task")
+                    .goal("Decide routing")
+                    .metadata(Collections.<String, Object>singletonMap("primarySessionId", "sess-beta-dec"))
+                    .build(), owner);
+            betaGw.proposeDecision(HarnessDecisionSpec.builder()
+                    .scopeKey(betaScope)
+                    .taskId(decTask.getTaskId())
+                    .question("Use metadata map for primarySessionId?")
+                    .chosenOption("metadata-map")
+                    .build(), worker);
+            betaGw.proposeDecision(HarnessDecisionSpec.builder()
+                    .scopeKey(betaScope)
+                    .question("Scope-wide decision without task")
+                    .chosenOption("default")
+                    .build(), worker);
+
+            TaskRecord execFallbackTask = betaGw.createTask(HarnessTaskSpec.builder()
+                    .scopeKey(betaScope)
+                    .title("Beta Failed Exec Fallback")
+                    .goal("Check execution sessionId fallback")
+                    .build(), owner);
+            ExecutionRecord failExec = betaGw.createExecution(HarnessExecutionSpec.builder()
+                    .scopeKey(betaScope)
+                    .taskId(execFallbackTask.getTaskId())
+                    .sessionId("sess-beta-exec-fallback")
+                    .inputSummary("Attempt")
+                    .build(), worker);
+            ExecutionRecord claimedFail = betaGw.claimExecution(failExec.getExecutionId(), "local-daemon", 60000L);
+            betaGw.persistExecutionOutcome(HarnessExecutionOutcome.builder()
+                    .executionId(claimedFail.getExecutionId())
+                    .leaseId(claimedFail.getLeaseId())
+                    .fencingToken(claimedFail.getFencingToken())
+                    .status(ExecutionStatus.FAILED)
+                    .error("Simulated test crash")
+                    .build());
+        }
+
+        Map<String, Object> inbox = MultiWorkspaceInboxAggregator.buildGlobalInbox(
+                new ConcurrentHashMap<String, TuiBridgeService>(), provisioner);
+        List<Map<String, Object>> items = (List<Map<String, Object>>) inbox.get("items");
+        Assert.assertEquals(6, items.size());
+
+        Map<String, Object> byTitle = new LinkedHashMap<String, Object>();
+        for (Map<String, Object> item : items) {
+            byTitle.put(item.get("category") + ":" + item.get("title"), item.get("primarySessionId"));
+        }
+        Assert.assertEquals("sess-alpha-review", byTitle.get("approval:Alpha Review Task"));
+        Assert.assertEquals("sess-alpha-review", byTitle.get("escalation:Ship to beta?"));
+        Assert.assertNull(byTitle.get("exception:Alpha Legacy Blocked"));
+        Assert.assertEquals("sess-beta-dec", byTitle.get("decision:Use metadata map for primarySessionId?"));
+        Assert.assertNull(byTitle.get("decision:Scope-wide decision without task"));
+        Assert.assertEquals("sess-beta-exec-fallback", byTitle.get("exception:Beta Failed Exec Fallback"));
+
+        List<Map<String, Object>> summaries = (List<Map<String, Object>>) inbox.get("workspaceSummaries");
+        Assert.assertNotNull(summaries);
+        Assert.assertEquals(2, summaries.size());
+        Map<String, Map<String, Object>> sumByName = new LinkedHashMap<String, Map<String, Object>>();
+        for (Map<String, Object> s : summaries) {
+            sumByName.put(String.valueOf(s.get("workspaceName")), s);
+        }
+        Map<String, Object> alphaSum = sumByName.get("Alpha");
+        Assert.assertEquals(Collections.singletonList("sess-alpha-run"), alphaSum.get("runningSessionIds"));
+        Assert.assertEquals(Collections.singletonList("sess-alpha-review"), alphaSum.get("pendingSessionIds"));
+        Assert.assertEquals(Integer.valueOf(1), alphaSum.get("runningTaskCount"));
+        Assert.assertEquals(Integer.valueOf(3), alphaSum.get("pendingItemCount"));
+
+        Map<String, Object> betaSum = sumByName.get("Beta");
+        Assert.assertEquals(Collections.<String>emptyList(), betaSum.get("runningSessionIds"));
+        List<String> betaPending = (List<String>) betaSum.get("pendingSessionIds");
+        Assert.assertTrue(betaPending.contains("sess-beta-dec"));
+        Assert.assertTrue(betaPending.contains("sess-beta-exec-fallback"));
+        Assert.assertEquals(Integer.valueOf(0), betaSum.get("runningTaskCount"));
+        Assert.assertEquals(Integer.valueOf(3), betaSum.get("pendingItemCount"));
     }
 }

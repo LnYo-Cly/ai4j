@@ -1,6 +1,6 @@
 import {
   AlertTriangle, ArrowUpRight, CheckCircle2, Eye, FolderGit2, GitBranch,
-  Globe, HelpCircle, Loader2, RefreshCw, Scale, Send, ShieldCheck, Sparkles, Square, XCircle,
+  Globe, HelpCircle, Loader2, MessageSquare, RefreshCw, Scale, Send, ShieldCheck, Sparkles, Square, XCircle,
 } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
@@ -22,6 +22,7 @@ export interface AsyncDecisionListProps {
   loading?: boolean
   onRefresh?: () => void | Promise<void>
   onSelectWorkspace?: (workspacePath: string) => void | Promise<void>
+  onJumpToSession?: (sessionId: string, workspacePath?: string | null) => Promise<void> | void
   onInspectTask?: (target: IcebergTaskInspectTarget) => void
   onApproveItem: (item: IcebergInboxItem, rationale?: string) => Promise<void> | void
   onRejectItem: (item: IcebergInboxItem, reason: string) => Promise<void> | void
@@ -43,7 +44,7 @@ const CAT_META: Record<IcebergInboxCategory, { variant: "emerald" | "amber" | "b
 export function AsyncDecisionList(props: AsyncDecisionListProps) {
   const {
     items, syncConflicts = [], activeWorkspacePath, hasRemoteCenter = false, defaultScope = "workspace",
-    loading = false, onRefresh, onSelectWorkspace, onInspectTask, onApproveItem, onRejectItem,
+    loading = false, onRefresh, onSelectWorkspace, onJumpToSession, onInspectTask, onApproveItem, onRejectItem,
     onAnswerEscalation, onResolveDecision, onResolveConflict, onSteerItem, onCancelItem, onOpenControlPlane,
   } = props
   const { t } = useTranslation()
@@ -95,6 +96,7 @@ export function AsyncDecisionList(props: AsyncDecisionListProps) {
             {c.centerName && <Badge variant="outline" data-testid="decision-remote-badge"><Globe className="h-3 w-3" />{c.centerName}</Badge>}
           </div>
           <div className="flex items-center gap-1">
+            {c.primarySessionId && onJumpToSession && <Button size="sm" variant="outline" data-testid={`decision-jump-session-${c.id}`} onClick={() => void onJumpToSession(c.primarySessionId!, c.workspacePath)}><MessageSquare className="h-3 w-3" />{t("overviewPanel.jumpToSession")}</Button>}
             {c.taskId && onInspectTask && <Button size="sm" variant="outline" data-testid={`conflict-inspect-${c.id}`} onClick={() => onInspectTask({ taskId: c.taskId!, workspacePath: c.workspacePath ?? null, source })}><Eye className="h-3 w-3" />{t("iceberg.openInspect")}</Button>}
             {onOpenControlPlane && <Button size="sm" variant="ghost" data-testid={`conflict-control-plane-${c.id}`} onClick={onOpenControlPlane}><Globe className="h-3 w-3" />{t("iceberg.openControlPlane")}</Button>}
           </div>
@@ -150,7 +152,7 @@ export function AsyncDecisionList(props: AsyncDecisionListProps) {
               return renderConflictCard({
                 id: item.id, code: "EPOCH_FENCED", title: item.title, summary: item.blockedReason || item.error || item.summary,
                 workspacePath: item.workspacePath, workspaceName: item.workspaceName, taskId: item.taskId,
-                centerName: item.centerName, occurredAtEpochMs: item.updatedAtEpochMs,
+                primarySessionId: item.primarySessionId, centerName: item.centerName, occurredAtEpochMs: item.updatedAtEpochMs,
               }, item.source)
             }
             const { variant, icon: Icon } = CAT_META[item.category]
@@ -171,6 +173,7 @@ export function AsyncDecisionList(props: AsyncDecisionListProps) {
                     {relTime && <span className="text-[10.5px] text-[var(--ai4j-text-dim)]">{relTime}</span>}
                   </div>
                   <div className="flex items-center gap-1">
+                    {item.primarySessionId && onJumpToSession && <Button size="sm" variant="outline" data-testid={`decision-jump-session-${item.id}`} onClick={() => void onJumpToSession(item.primarySessionId!, item.workspacePath)}><MessageSquare className="h-3 w-3" />{t("overviewPanel.jumpToSession")}</Button>}
                     {isOtherWs && item.workspacePath && onSelectWorkspace && <Button size="sm" variant="ghost" onClick={() => void onSelectWorkspace(item.workspacePath!)}><ArrowUpRight className="h-3 w-3" /></Button>}
                     {item.taskId && onInspectTask && <Button size="sm" variant="outline" onClick={() => onInspectTask({ taskId: item.taskId!, workspacePath: item.workspacePath ?? null, source: item.source })}><Eye className="h-3 w-3" />{t("iceberg.openInspect")}</Button>}
                   </div>

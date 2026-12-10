@@ -8,6 +8,7 @@ import { extractSessionPromptHistory, resetPromptHistory } from "@/lib/promptHis
 import { mapResumeTurns, mergeHydratedAndLiveTurns } from "@/lib/sessionEventGuard"
 import { isNoProjectWorkspace } from "@/lib/sessionTitle"
 import { getActiveModelMeta } from "@/lib/studioGuards"
+import { matchesWorkspacePath } from "@/lib/workbenchOverview"
 import {
   appendCompactTurnIfMissing,
   buildCompactTurn,
@@ -369,6 +370,15 @@ export function useSessionActions(p: UseSessionActionsParams) {
     }
   }
 
+  const handleJumpToSession = async (sessionId: string, workspacePath?: string | null) => {
+    const cleanSid = (sessionId || "").trim()
+    if (!cleanSid) return
+    if (workspacePath && session.activeWorkspacePath && !matchesWorkspacePath(workspacePath, session.activeWorkspacePath)) {
+      await handleSwitchWorkspace(workspacePath)
+    }
+    await handleResumeSession(cleanSid)
+  }
+
   const handleModeChange = async (nextMode: AgentMode) => {
     const targetKey = normalizeModeKey(nextMode)
     if (normalizeModeKey(session.mode) === targetKey) return
@@ -522,7 +532,7 @@ export function useSessionActions(p: UseSessionActionsParams) {
     handleSaveGoal, handleToggleGoalPause, handleDeleteGoal, handleCompact, handleRefreshModelMeta,
     handleUpdateAutoCompact, handleTogglePlanMode, handleApprovalModeChange, handleDeleteSession,
     commitTeamCollaboration, handleToggleTeamCollaboration, handleSetReasoning, handleSwitchNode,
-    handleSwitchWorkspace, handleNewSession, handleResumeSession, handleModeChange, handleUndo,
+    handleSwitchWorkspace, handleNewSession, handleResumeSession, handleJumpToSession, handleModeChange, handleUndo,
     handleConfirmRewind, handleRedo, handleConfirmFork, handleDismissInterruptedTurn,
     handleContinueInterruptedTurn, handleRequestRewind, handleRequestFork,
   }

@@ -58,6 +58,7 @@ export interface AppSecondaryViewsProps {
   onSwitchNode: (node: RemoteNodeConnection) => Promise<void>
   onCompact: (focus?: string) => Promise<void>
   onResumeSession: (sessionId: string) => Promise<void>
+  onJumpToSession?: (sessionId: string, workspacePath?: string | null) => Promise<void> | void
   onRefreshModelMeta: () => Promise<void>
   onModeChange: (mode: AgentMode) => Promise<void>
   onSetComposerText: (nextText: string, caretPos?: "start" | "end") => void
@@ -79,7 +80,7 @@ export function AppSecondaryViews(p: AppSecondaryViewsProps) {
     setNavPage, setWorkbenchTab, onConsumeUpdateCheckToken, onClearKnowledgeFocus,
     onToggleTheme, onToggleDesktopNotifications, onToggleTeamCollaboration,
     onUpdateSettingsSection, onRefreshSettings, onRefreshHarnessOverview,
-    onSwitchWorkspace, onSwitchNode, onCompact, onResumeSession, onRefreshModelMeta,
+    onSwitchWorkspace, onSwitchNode, onCompact, onResumeSession, onJumpToSession, onRefreshModelMeta,
     onModeChange, onSetComposerText, onOpenWorkspaceFile, onOpenCommandPalette,
     onDisablePlugin, onZoomImage, onResolveConflict, showToast, children,
   } = p
@@ -256,6 +257,7 @@ export function AppSecondaryViews(p: AppSecondaryViewsProps) {
               setNavPage("workbench")
               setWorkbenchTab("chat")
             }}
+            onJumpToSession={onJumpToSession}
             onInspectTask={iceberg.handleInspectTask}
             onApproveItem={iceberg.handleApproveItem}
             onRejectItem={iceberg.handleRejectItem}

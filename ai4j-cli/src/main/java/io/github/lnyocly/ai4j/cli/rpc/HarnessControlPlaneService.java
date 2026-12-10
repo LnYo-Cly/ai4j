@@ -703,20 +703,15 @@ final class HarnessControlPlaneService implements Closeable {
                 HarnessExecutionContext ctx = ensureActiveExecutionContext();
                 HarnessManagementToolExecutor delegate = new HarnessManagementToolExecutor(ctx);
                 String output = delegate.execute(call);
+                HarnessPrimarySessionSupport.bindToolCreatedTaskSession(gateway, call, output, ctx);
                 synchronized (contextLock) {
-                    if (ctx.getTaskId() != null) {
-                        activeTaskId = ctx.getTaskId();
-                    }
+                    if (ctx.getTaskId() != null) activeTaskId = ctx.getTaskId();
                 }
-                if (HarnessToolNames.SUBMISSION_REQUEST.equals(call.getName())) {
-                    finalizeExecutionAfterSubmission(ctx.getExecutionId());
-                }
+                if (HarnessToolNames.SUBMISSION_REQUEST.equals(call.getName())) finalizeExecutionAfterSubmission(ctx.getExecutionId());
                 if (ctx.getTaskId() != null && !HarnessToolNames.CONTEXT_GET.equals(call.getName())) {
                     materializeTaskPackage(ctx.getTaskId(), "Tool " + call.getName() + " updated task state.");
                 }
-                if (!HarnessToolNames.CONTEXT_GET.equals(call.getName())) {
-                    notifyChanged();
-                }
+                if (!HarnessToolNames.CONTEXT_GET.equals(call.getName())) notifyChanged();
                 return output;
             }
         };
@@ -896,7 +891,7 @@ final class HarnessControlPlaneService implements Closeable {
             }
         }
 
-        List<Map<String, Object>> enrichedTasks = enrichTasksForUi(tasks, submissions, reviews, evidence);
+        List<Map<String, Object>> enrichedTasks = enrichTasksForUi(tasks, executions, submissions, reviews, evidence);
         List<Map<String, Object>> builtinPresets = BuiltinHarnessPresets.listSummaries();
         List<Map<String, Object>> builtinVerticals =
                 HarnessControlPlaneStoreSupport.buildBuiltinVerticalCatalog(DEFAULT_VERTICALS);
@@ -970,9 +965,9 @@ final class HarnessControlPlaneService implements Closeable {
         out.put("submissions", toPlainObject(submissions));
         out.put("executionReviews", toPlainObject(reviews));
         out.put("consents", toPlainObject(consents));
-        out.put("escalations", toPlainObject(escalations));
+        out.put("escalations", HarnessPrimarySessionSupport.enrichEscalations(escalations, tasks, executions));
         out.put("facts", toPlainObject(facts));
-        out.put("decisions", toPlainObject(decisions));
+        out.put("decisions", HarnessPrimarySessionSupport.enrichDecisions(decisions, tasks, executions));
         out.put("evidence", toPlainObject(evidence));
         out.put("relations", toPlainObject(relations));
         out.put("works", toPlainObject(works));
@@ -999,15 +994,12 @@ final class HarnessControlPlaneService implements Closeable {
         String goal = optionalString(params, "goal");
         String plan = optionalString(params, "plan");
         String verticalKind = optionalString(params, "verticalKind");
-        if (verticalKind == null) {
-            verticalKind = "general";
-        }
+        if (verticalKind == null) verticalKind = "general";
         String workId = optionalString(params, "workId");
         String targetNodeId = optionalString(params, "targetNodeId");
         String assignedAgentId = optionalString(params, "assignedAgentId");
-        List<String> tags = stringList(params, "tags");
-        List<String> requiredTags = stringList(params, "requiredTags");
         HarnessActor actor = resolveActor(params, HarnessActor.human("owner"));
+        Map<String, Object> metadata = HarnessPrimarySessionSupport.buildTaskMetadata(params, sessionIdSupplier, true);
 
         TaskRecord task = gateway.createTask(HarnessTaskSpec.builder()
                 .taskId(optionalString(params, "taskId"))
@@ -1018,16 +1010,14 @@ final class HarnessControlPlaneService implements Closeable {
                 .workId(workId)
                 .verticalKind(verticalKind)
                 .targetNodeId(targetNodeId)
-                .requiredTags(requiredTags)
+                .requiredTags(stringList(params, "requiredTags"))
                 .assignedAgentId(assignedAgentId)
-                .tags(tags)
+                .tags(stringList(params, "tags"))
+                .metadata(metadata)
                 .build(), actor);
 
         if (workId != null) {
-            try {
-                gateway.attachTaskToWork(workId, task.getTaskId(), actor);
-            } catch (RuntimeException ignored) {
-            }
+            try { gateway.attachTaskToWork(workId, task.getTaskId(), actor); } catch (RuntimeException ignored) { }
         }
 
         ExecutionRecord execution = null;
@@ -1038,12 +1028,15 @@ final class HarnessControlPlaneService implements Closeable {
         materializeTaskPackage(task.getTaskId(), execution != null ? "Task created and started." : "Task created.");
         notifyChanged();
         Map<String, Object> res = new LinkedHashMap<String, Object>();
-        res.put("task", toPlainObject(task));
-        if (execution != null) {
-            res.put("execution", toPlainObject(execution));
-        }
+        res.put("task", HarnessPrimarySessionSupport.toTaskMap(task, execution == null ? null : Collections.singletonList(execution)));
+        if (execution != null) res.put("execution", toPlainObject(execution));
         HarnessOverlapBridgeSupport.attachCreateReceiptOverlaps(res, gateway, scopeKey, task, optionalString(params, "parentTaskId"));
         return res;
+    }
+
+    Map<String, Object> updateTask(ObjectNode params) {
+        return HarnessPrimarySessionSupport.updateTask(gateway, params, resolveActor(params, HarnessActor.human("owner")),
+                this::notifyChanged, id -> materializeTaskPackage(id, "Task updated."));
     }
 
     Map<String, Object> previewTaskOverlaps(ObjectNode params) { return HarnessOverlapBridgeSupport.previewCreateOverlaps(gateway, scopeKey, params); }
@@ -1054,12 +1047,13 @@ final class HarnessControlPlaneService implements Closeable {
         String targetNodeId = optionalString(params, "targetNodeId");
         String workerId = optionalString(params, "workerId");
         HarnessActor actor = resolveActor(params, HarnessActor.human("owner"));
+        HarnessPrimarySessionSupport.bindPrimarySessionIfRequested(gateway, taskId, params, actor);
         ExecutionRecord exec = startExecutionInternal(taskId, targetNodeId, workerId, actor);
         materializeTaskPackage(taskId, "Execution started (" + exec.getExecutionId() + ").");
         notifyChanged();
         Map<String, Object> res = new LinkedHashMap<String, Object>();
         res.put("execution", toPlainObject(exec));
-        res.put("task", toPlainObject(gateway.getTask(taskId)));
+        res.put("task", HarnessPrimarySessionSupport.toTaskMap(gateway.getTask(taskId), Collections.singletonList(exec)));
         return res;
     }
 
@@ -1083,8 +1077,7 @@ final class HarnessControlPlaneService implements Closeable {
             bindActiveTask(taskId, created.getExecutionId());
             return created;
         }
-        String effectiveWorker = workerId == null ? "local-daemon" : workerId;
-        ExecutionRecord claimed = gateway.claimExecution(created.getExecutionId(), effectiveWorker, DEFAULT_LEASE_MS);
+        ExecutionRecord claimed = gateway.claimExecution(created.getExecutionId(), workerId == null ? "local-daemon" : workerId, DEFAULT_LEASE_MS);
         bindActiveTask(taskId, claimed.getExecutionId());
         return claimed;
     }
@@ -1094,16 +1087,13 @@ final class HarnessControlPlaneService implements Closeable {
         String statusRaw = requiredString(params, "status");
         String reason = optionalString(params, "reason");
         TaskStatus target = TaskStatus.valueOf(statusRaw.trim().toUpperCase(Locale.ROOT));
-        TaskRecord updated = gateway.transitionTask(taskId, target, reason, resolveActor(params, HarnessActor.human("owner")));
+        HarnessActor actor = resolveActor(params, HarnessActor.human("owner"));
+        HarnessPrimarySessionSupport.bindPrimarySessionIfRequested(gateway, taskId, params, actor);
+        TaskRecord updated = gateway.transitionTask(taskId, target, reason, actor);
         materializeTaskPackage(taskId, "Transitioned to " + target.name() + (reason != null ? ": " + reason : "."));
-        if (TaskStatus.CANCELLED.equals(target)) {
-            java.util.function.Consumer<String> cleanupHook = this.onTaskCompleted;
-            if (cleanupHook != null) {
-                cleanupHook.accept(taskId);
-            }
-        }
+        if (TaskStatus.CANCELLED.equals(target) && this.onTaskCompleted != null) this.onTaskCompleted.accept(taskId);
         notifyChanged();
-        return Collections.<String, Object>singletonMap("task", toPlainObject(updated));
+        return Collections.<String, Object>singletonMap("task", HarnessPrimarySessionSupport.toTaskMap(updated, null));
     }
 
     Map<String, Object> submitTask(ObjectNode params) {
@@ -1169,7 +1159,7 @@ final class HarnessControlPlaneService implements Closeable {
         decisionsRuntime.triggerPostSubmissionAsync(sub, actor);
         Map<String, Object> res = new LinkedHashMap<String, Object>();
         res.put("submission", toPlainObject(sub));
-        res.put("task", toPlainObject(gateway.getTask(taskId)));
+        res.put("task", HarnessPrimarySessionSupport.toTaskMap(gateway.getTask(taskId), null));
         return res;
     }
 
@@ -1307,7 +1297,7 @@ final class HarnessControlPlaneService implements Closeable {
         notifyChanged();
         decisionsRuntime.triggerPostCompletionAsync(completed, submissionId, actor);
         Map<String, Object> res = new LinkedHashMap<String, Object>();
-        res.put("task", toPlainObject(completed));
+        res.put("task", HarnessPrimarySessionSupport.toTaskMap(completed, null));
         res.put("deliveryCertificate", buildDeliveryCertificate(taskId, submissionId));
         return res;
     }
@@ -1345,7 +1335,7 @@ final class HarnessControlPlaneService implements Closeable {
         cert.put("certificateId", "cert_" + taskId + "_" + (submissionId == null ? "none" : submissionId));
         cert.put("issuedAtEpochMs", System.currentTimeMillis());
         cert.put("verified", task != null && task.getStatus() == TaskStatus.DONE);
-        cert.put("task", toPlainObject(task));
+        cert.put("task", HarnessPrimarySessionSupport.toTaskMap(task, null));
         cert.put("submission", toPlainObject(sub));
         cert.put("submissionDigest", sub == null ? null : sub.getSubmissionDigest());
         cert.put("executionReviews", toPlainObject(reviews));
@@ -1454,11 +1444,12 @@ final class HarnessControlPlaneService implements Closeable {
                         .verticalKind(verticalKind == null ? "general" : verticalKind)
                         .workId(optionalString(params, "workId"))
                         .targetNodeId(optionalString(params, "targetNodeId"))
+                        .metadata(HarnessPrimarySessionSupport.buildTaskMetadata(params, sessionIdSupplier, true))
                         .build(),
                 resolveActor(params, HarnessActor.human("owner")));
         materializeTaskPackage(task.getTaskId(), "Promoted from todo " + todoId + ".");
         notifyChanged();
-        return Collections.<String, Object>singletonMap("task", toPlainObject(task));
+        return Collections.<String, Object>singletonMap("task", HarnessPrimarySessionSupport.toTaskMap(task, null));
     }
 
     Map<String, Object> recordFact(ObjectNode params) {
@@ -1665,19 +1656,20 @@ final class HarnessControlPlaneService implements Closeable {
     Map<String, Object> startSquadRun(ObjectNode params) {
         String objective = requiredString(params, "objective");
         String leaderId = optionalString(params, "leaderId");
-        if (leaderId == null) {
-            leaderId = "lead-architect";
-        }
+        if (leaderId == null) leaderId = "lead-architect";
         int budget = params != null && params.has("leaderTurnBudget")
                 ? Math.max(1, params.get("leaderTurnBudget").asInt(4)) : 4;
+        String taskId = optionalString(params, "taskId");
+        HarnessActor actor = resolveActor(params, HarnessActor.human("owner"));
+        HarnessPrimarySessionSupport.bindPrimarySessionIfRequested(gateway, taskId, params, actor);
         SquadRunRecord run = gateway.startSquadRun(SquadRunSpec.builder()
                 .scopeKey(scopeKey)
-                .taskId(optionalString(params, "taskId"))
+                .taskId(taskId)
                 .leaderId(leaderId)
                 .objective(objective)
                 .leaderTurnBudget(budget)
                 .memberIds(stringList(params, "memberIds"))
-                .build(), resolveActor(params, HarnessActor.human("owner")));
+                .build(), actor);
         notifyChanged();
         return Collections.<String, Object>singletonMap("squadRun", toPlainObject(run));
     }
@@ -2230,14 +2222,16 @@ final class HarnessControlPlaneService implements Closeable {
 
     List<Map<String, Object>> enrichTasksForUi(List<TaskRecord> tasks) {
         HarnessState state = gateway.getState();
+        List<ExecutionRecord> executions = filterExecutionsInScope(state);
         List<SubmissionRecord> submissions = filterSubmissionsInScope(state, tasks);
         List<ExecutionReviewRecord> reviews = filterExecutionReviewsInScope(state);
         List<EvidenceRecord> evidence = gateway.listEvidenceInScope(scopeKey);
-        return enrichTasksForUi(tasks, submissions, reviews, evidence);
+        return enrichTasksForUi(tasks, executions, submissions, reviews, evidence);
     }
 
     @SuppressWarnings("unchecked")
     private List<Map<String, Object>> enrichTasksForUi(List<TaskRecord> tasks,
+                                                       List<ExecutionRecord> executions,
                                                        List<SubmissionRecord> submissions,
                                                        List<ExecutionReviewRecord> reviews,
                                                        List<EvidenceRecord> evidence) {
@@ -2251,11 +2245,10 @@ final class HarnessControlPlaneService implements Closeable {
             if (Files.isDirectory(taskDir)) {
                 item.put("packagePath", workspacePath.relativize(taskDir).toString().replace('\\', '/'));
                 List<String> artifactNames = listTaskArtifactNames(taskDir);
-                if (!artifactNames.isEmpty()) {
-                    item.put("artifactNames", artifactNames);
-                }
+                if (!artifactNames.isEmpty()) item.put("artifactNames", artifactNames);
             }
             MultiWorkspaceInboxAggregator.applyTaskGovernanceFields(item, t, submissions, reviews, evidence);
+            HarnessPrimarySessionSupport.applyPrimarySessionField(item, HarnessPrimarySessionSupport.resolveForTask(t, null, executions));
             list.add(item);
         }
         return list;

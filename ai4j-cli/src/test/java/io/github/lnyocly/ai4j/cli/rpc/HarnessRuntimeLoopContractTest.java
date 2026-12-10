@@ -1249,4 +1249,81 @@ public class HarnessRuntimeLoopContractTest {
             daemon.close();
         }
     }
+
+    /** TP-M1-04 (D21): tool-created and worker-dispatched tasks automatically record primarySessionId in metadata. */
+    @Test
+    @SuppressWarnings("unchecked")
+    public void testWorkerDispatchAndTaskManageBindPrimarySessionId() throws Exception {
+        Path ws = tempFolder.newFolder("ws-primary-sess-loop").toPath();
+        HarnessControlPlaneService cp = new HarnessControlPlaneService(ws, () -> "sess-chat-42", () -> "agent", null);
+        AgentModelClient instantModel = new AgentModelClient() {
+            @Override
+            public AgentModelResult create(AgentPrompt prompt) {
+                return AgentModelResult.builder()
+                        .outputText("Completed cleanly")
+                        .toolCalls(Collections.<AgentToolCall>emptyList())
+                        .memoryItems(Collections.<Object>emptyList())
+                        .build();
+            }
+
+            @Override
+            public AgentModelResult createStream(AgentPrompt prompt, AgentModelStreamListener listener) {
+                return create(prompt);
+            }
+        };
+        HarnessRuntimeOrchestrator orchestrator = new HarnessRuntimeOrchestrator(
+                ws, cp, () -> instantModel, () -> "stub-model", null, null);
+        try {
+            // 1. harness_task_manage(create) binds active session into TaskRecord.metadata["primarySessionId"]
+            String toolOut = cp.getToolExecutor().execute(AgentToolCall.builder()
+                    .callId("c-prim-1")
+                    .name(HarnessToolNames.TASK_MANAGE)
+                    .arguments("{\"operation\":\"create\",\"title\":\"Tool Created Task\"}")
+                    .type("function")
+                    .build());
+            String toolTaskId = CliJson.parseObject(toolOut).path("taskId").asText();
+            Assert.assertEquals("sess-chat-42",
+                    HarnessPrimarySessionSupport.extractPrimarySessionId(cp.getGateway().getTask(toolTaskId)));
+
+            // 2. dispatchWorker auto-creating two tasks from the same active chat session succeeds with ZERO lease conflict
+            ObjectNode dispatch1 = CliJson.newObject();
+            dispatch1.put("title", "Dispatched Origin Worker 1");
+            dispatch1.put("instructions", "Produce a concise summary");
+            dispatch1.put("autoSubmit", true);
+            dispatch1.put("autoReview", false);
+            Map<String, Object> res1 = orchestrator.dispatchWorker(dispatch1);
+            String workerTaskId1 = String.valueOf(res1.get("taskId"));
+            String workerExecId1 = String.valueOf(res1.get("executionId"));
+            Assert.assertEquals("sess-chat-42",
+                    HarnessPrimarySessionSupport.extractPrimarySessionId(cp.getGateway().getTask(workerTaskId1)));
+            Assert.assertNotEquals("sess-chat-42", cp.getGateway().getExecution(workerExecId1).getSessionId());
+
+            ObjectNode dispatch2 = CliJson.newObject();
+            dispatch2.put("title", "Dispatched Origin Worker 2");
+            dispatch2.put("instructions", "Produce a second summary");
+            dispatch2.put("autoSubmit", false);
+            dispatch2.put("autoReview", false);
+            Map<String, Object> res2 = orchestrator.dispatchWorker(dispatch2);
+            String workerTaskId2 = String.valueOf(res2.get("taskId"));
+            Assert.assertEquals("sess-chat-42",
+                    HarnessPrimarySessionSupport.extractPrimarySessionId(cp.getGateway().getTask(workerTaskId2)));
+
+            Map<String, Object> ov = cp.overview("owner");
+            List<Map<String, Object>> tasks = (List<Map<String, Object>>) ov.get("tasks");
+            String seenToolTaskSession = null;
+            String seenWorkerTaskSession1 = null;
+            String seenWorkerTaskSession2 = null;
+            for (Map<String, Object> t : tasks) {
+                if (toolTaskId.equals(t.get("taskId"))) seenToolTaskSession = (String) t.get("primarySessionId");
+                if (workerTaskId1.equals(t.get("taskId"))) seenWorkerTaskSession1 = (String) t.get("primarySessionId");
+                if (workerTaskId2.equals(t.get("taskId"))) seenWorkerTaskSession2 = (String) t.get("primarySessionId");
+            }
+            Assert.assertEquals("sess-chat-42", seenToolTaskSession);
+            Assert.assertEquals("sess-chat-42", seenWorkerTaskSession1);
+            Assert.assertEquals("sess-chat-42", seenWorkerTaskSession2);
+        } finally {
+            orchestrator.shutdown();
+            cp.close();
+        }
+    }
 }

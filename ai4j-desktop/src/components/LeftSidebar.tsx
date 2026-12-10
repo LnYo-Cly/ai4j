@@ -17,8 +17,11 @@ import { useImeGuard } from "@/hooks/useImeGuard"
 import { useSessionAttention } from "@/hooks/useSessionAttention"
 import { isNoProjectWorkspace, resolveDisplayWorkspaceName, sanitizeSessionTitle } from "@/lib/sessionTitle"
 import { cn } from "@/lib/utils"
+import { matchesWorkspacePath } from "@/lib/workbenchOverview"
+import { computeSessionRoutingMap } from "@/lib/workerRouting"
 import type { KeyedSlotEntry } from "@/slots/UiSlotRegistry"
-import type { NavPage, SessionListItem, SessionSnapshot, WorkbenchTab } from "@/types"
+import type { AgentsSnapshot, HarnessOverview, NavPage, SessionListItem, SessionSnapshot, WorkbenchTab } from "@/types"
+import type { IcebergInboxItem, IcebergWorkspaceInboxSummary } from "@/types/iceberg"
 
 export interface LeftSidebarProps {
   open: boolean; width?: number; dragging?: boolean; onToggleOpen: () => void
@@ -28,6 +31,8 @@ export interface LeftSidebarProps {
   workspaceName: string; workspacePath?: string | null; switchingWorkspacePath?: string | null
   workspaces: SessionSnapshot[]; sessions: SessionListItem[]; sessionsLoading?: boolean
   activeSessionId: string | null; activeSessionBusy: boolean; activePendingApprovalCount: number; activePendingQuestionCount: number
+  harnessOverview?: HarnessOverview | null; agentsSnapshot?: AgentsSnapshot | null
+  pendingDecisions?: IcebergInboxItem[]; workspaceInboxSummaries?: IcebergWorkspaceInboxSummary[]
   connected: boolean; theme?: "light" | "dark"; onToggleTheme?: () => void; onOpenCommandPalette?: () => void
   onNewSession: () => void; onRefresh: () => void; onSwitchWorkspace: (path: string) => void
   onOpenCreateWorkspace: () => void; onEditWorkspace?: (workspace: SessionSnapshot) => void
@@ -87,7 +92,8 @@ export function LeftSidebar(props: LeftSidebarProps) {
     open, width = 252, dragging = false, onToggleOpen, brandSlot, brandMarkOnly, navPage, onSelectNav,
     pluginMainPanels, enabledPluginCount = 0, knowledgeDirtyCount = 0, workspaceName, workspacePath,
     switchingWorkspacePath = null, workspaces, sessions, sessionsLoading = false, activeSessionId,
-    activeSessionBusy, activePendingApprovalCount, activePendingQuestionCount, connected,
+    activeSessionBusy, activePendingApprovalCount, activePendingQuestionCount,
+    harnessOverview = null, agentsSnapshot = null, pendingDecisions = [], workspaceInboxSummaries = [], connected,
     onOpenCommandPalette, onNewSession, onRefresh, onSwitchWorkspace, onOpenCreateWorkspace, onEditWorkspace,
     onRemoveWorkspace, onResumeSession, onRenameSession, onPinSession, onArchiveSession,
     onAutoTitleSession, onDeleteSession, onCopySessionId,
@@ -108,6 +114,10 @@ export function LeftSidebar(props: LeftSidebarProps) {
   const searchInputRef = useRef<HTMLInputElement | null>(null)
   const pendingSearchFocusRef = useRef(false)
   const attention = useSessionAttention({ sessions, activeSessionId, activeSessionBusy, activePendingApprovalCount, activePendingQuestionCount })
+  const sessionRoutingMap = useMemo(
+    () => computeSessionRoutingMap({ workspacePath, harnessOverview, agents: agentsSnapshot, pendingDecisions, workspaceSummaries: workspaceInboxSummaries }),
+    [workspacePath, harnessOverview, agentsSnapshot, pendingDecisions, workspaceInboxSummaries],
+  )
 
   useEffect(() => {
     setVisibleLimit(6); setSearchQuery(""); setSearchOpen(false); setRenameState(null); setConfirmModal(null)
@@ -177,6 +187,7 @@ export function LeftSidebar(props: LeftSidebarProps) {
     const displayTitle = sanitizeSessionTitle(s.summary, s.sessionId, unnamedTitle)
     const isRenaming = renameState?.id === s.sessionId
     const attentionLevel = attention.getLevel(s)
+    const route = sessionRoutingMap[s.sessionId]
     const startRename = () => setRenameState({ id: s.sessionId, draft: displayTitle === unnamedTitle ? "" : displayTitle })
 
     return (
@@ -213,6 +224,16 @@ export function LeftSidebar(props: LeftSidebarProps) {
             className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left cursor-pointer"
           >
             <span className="min-w-0 flex-1 truncate"><HighlightText text={displayTitle} query={searchQuery} /></span>
+            {(route?.hasPendingDecision || route?.hasRunningWorker) && (
+              <span className="inline-flex shrink-0 items-center gap-1">
+                {route.hasPendingDecision && (
+                  <span data-testid={`session-route-pending-${s.sessionId}`} data-session-route="pending" title={t("overviewPanel.sessionNeedsYou", { count: route.pendingCount })} aria-label={t("overviewPanel.sessionNeedsYou", { count: route.pendingCount })} className="text-[11px] leading-none text-amber-500">●</span>
+                )}
+                {route.hasRunningWorker && (
+                  <span data-testid={`session-route-running-${s.sessionId}`} data-session-route="running" title={t("overviewPanel.sessionWorkerRunning", { count: route.runningCount })} aria-label={t("overviewPanel.sessionWorkerRunning", { count: route.runningCount })} className="inline-block animate-spin text-[11px] leading-none text-emerald-600 dark:text-emerald-400">◐</span>
+                )}
+              </span>
+            )}
             <SessionAttentionMeta level={attentionLevel} updatedAt={s.updatedAt} />
           </button>
         )}
@@ -366,7 +387,8 @@ export function LeftSidebar(props: LeftSidebarProps) {
               const expanded = active && workspaceExpanded
               const displayName = isNoProjectWorkspace(w.workspace) ? t("workspacePicker.noProject") : resolveDisplayWorkspaceName(w.workspaceName || workspaceName, t("appWave3.defaultWorkspace"))
               const isSwitchingThis = Boolean(switchingWorkspacePath && w.workspace && switchingWorkspacePath.toLowerCase() === w.workspace.toLowerCase())
-              const workspaceRunning = Boolean(w.busy) || (active && (activeSessionBusy || sessions.some((s) => Boolean(s.running) || s.status === "running")))
+              const wsSummary = workspaceInboxSummaries.find((sm) => sm.workspacePath && w.workspace && matchesWorkspacePath(sm.workspacePath, w.workspace))
+              const workspaceRunning = Boolean(w.busy) || Boolean(wsSummary && wsSummary.runningTaskCount > 0) || (active && (activeSessionBusy || sessions.some((s) => Boolean(s.running) || s.status === "running")))
               const meta = w.sourceType ? SOURCE_META[w.sourceType] : undefined
               const WsIcon = meta?.Icon ?? (expanded ? FolderOpen : Folder)
 

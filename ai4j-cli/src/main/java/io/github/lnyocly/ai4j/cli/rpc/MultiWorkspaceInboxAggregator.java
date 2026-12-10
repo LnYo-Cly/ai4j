@@ -30,6 +30,7 @@ final class MultiWorkspaceInboxAggregator {
                                                 WorkspaceProvisioningService provisioner) {
         Map<String, WorkspaceEntry> entries = collectUniqueWorkspaces(activeWorkspaces, provisioner);
         List<Map<String, Object>> items = new ArrayList<Map<String, Object>>();
+        List<Map<String, Object>> workspaceSummaries = new ArrayList<Map<String, Object>>();
         int[] categoryCounts = new int[4];
         int scanned = 0;
         for (WorkspaceEntry entry : entries.values()) {
@@ -38,10 +39,25 @@ final class MultiWorkspaceInboxAggregator {
             HarnessState state = active
                     ? entry.service.getHarnessControlPlane().getGateway().getState()
                     : loadStateReadOnly(entry.workspacePath.resolve(".ai4j").resolve("harness"));
-            if (state != null) collectWorkspaceItems(entry, state, active, items, categoryCounts);
-            if (entry.service != null && entry.service.getHarnessOrchestrator() != null) {
-                collectRuntimePoolAlerts(entry, items, categoryCounts);
+            Set<String> runningSessionIds = new LinkedHashSet<String>();
+            Set<String> pendingSessionIds = new LinkedHashSet<String>();
+            int[] wsCounters = new int[2];
+            if (state != null) {
+                collectWorkspaceItems(entry, state, active, items, categoryCounts,
+                        runningSessionIds, pendingSessionIds, wsCounters);
             }
+            if (entry.service != null && entry.service.getHarnessOrchestrator() != null) {
+                collectRuntimePoolAlerts(entry, state, items, categoryCounts, pendingSessionIds, wsCounters);
+            }
+            Map<String, Object> wsSummary = new LinkedHashMap<String, Object>();
+            wsSummary.put("workspacePath", entry.workspacePath.toString());
+            wsSummary.put("workspaceName", entry.workspaceName);
+            wsSummary.put("scopeKey", entry.scopeKey);
+            wsSummary.put("runningSessionIds", new ArrayList<String>(runningSessionIds));
+            wsSummary.put("pendingSessionIds", new ArrayList<String>(pendingSessionIds));
+            wsSummary.put("runningTaskCount", Integer.valueOf(wsCounters[0]));
+            wsSummary.put("pendingItemCount", Integer.valueOf(wsCounters[1]));
+            workspaceSummaries.add(wsSummary);
         }
         Collections.sort(items, new Comparator<Map<String, Object>>() {
             @Override public int compare(Map<String, Object> a, Map<String, Object> b) {
@@ -61,6 +77,7 @@ final class MultiWorkspaceInboxAggregator {
         out.put("totalCount", Integer.valueOf(items.size()));
         out.put("counts", counts);
         out.put("items", items);
+        out.put("workspaceSummaries", workspaceSummaries);
         return out;
     }
 
@@ -90,10 +107,18 @@ final class MultiWorkspaceInboxAggregator {
             }
             for (FactRecord f : gateway.listFactsInScope(scopeKey)) if (factMatches(f, needle)) addTagged(factsOut, f, f.getCreatedAtEpochMs());
             Set<String> scopeTaskIds = new LinkedHashSet<String>();
+            Collection<ExecutionRecord> stateExecs = state == null || state.getExecutions() == null
+                    ? Collections.<ExecutionRecord>emptyList() : state.getExecutions().values();
             for (TaskRecord t : gateway.listTasks(scopeKey)) {
                 if (t == null) continue;
                 if (t.getTaskId() != null) scopeTaskIds.add(t.getTaskId());
-                if (taskMatches(t, needle)) addTagged(tasksOut, t, maxLong(t.getUpdatedAtEpochMs(), t.getCreatedAtEpochMs(), 0L));
+                if (taskMatches(t, needle)) {
+                    Map<String, Object> row = toPlainMap(t);
+                    HarnessPrimarySessionSupport.applyPrimarySessionField(
+                            row, HarnessPrimarySessionSupport.resolveForTask(t, null, stateExecs));
+                    row.put("_sortTs", Long.valueOf(maxLong(t.getUpdatedAtEpochMs(), t.getCreatedAtEpochMs(), 0L)));
+                    tasksOut.add(row);
+                }
             }
             for (EvidenceRecord e : gateway.listEvidenceInScope(scopeKey)) if (evidenceMatches(e, needle)) addTagged(evidenceOut, e, e.getCreatedAtEpochMs());
             if (state != null && state.getSubmissions() != null) {
@@ -131,6 +156,8 @@ final class MultiWorkspaceInboxAggregator {
         if (rev.verdict != null) target.put("reviewVerdict", rev.verdict);
         target.put("blockingFindingsCount", Integer.valueOf(rev.blockingFindingsCount));
         if (diffStat != null) target.put("diffStat", diffStat);
+        HarnessPrimarySessionSupport.applyPrimarySessionField(
+                target, HarnessPrimarySessionSupport.extractPrimarySessionId(task));
     }
 
     private static Map<String, WorkspaceEntry> collectUniqueWorkspaces(
@@ -190,9 +217,13 @@ final class MultiWorkspaceInboxAggregator {
     }
 
     private static void collectWorkspaceItems(WorkspaceEntry entry, HarnessState state, boolean filterByScope,
-                                              List<Map<String, Object>> items, int[] counts) {
+                                              List<Map<String, Object>> items, int[] counts,
+                                              Set<String> runningSessionIds, Set<String> pendingSessionIds,
+                                              int[] wsCounters) {
         state.ensureCollections();
-        Collection<ExecutionRecord> executions = state.getExecutions().values();
+        Map<String, TaskRecord> tasksById = state.getTasks();
+        Map<String, ExecutionRecord> execsById = state.getExecutions();
+        Collection<ExecutionRecord> executions = execsById.values();
         Collection<SubmissionRecord> submissions = state.getSubmissions().values();
         Collection<ExecutionReviewRecord> reviews = state.getExecutionReviews().values();
         Collection<ContentPinnedConsentRecord> consents = state.getConsents().values();
@@ -210,7 +241,10 @@ final class MultiWorkspaceInboxAggregator {
             item.put("executionId", esc.getExecutionId()); item.put("question", esc.getQuestion());
             item.put("options", esc.getOptions() == null ? Collections.<String>emptyList() : new ArrayList<String>(esc.getOptions()));
             item.put("recommendedOption", esc.getRecommend());
-            items.add(item); counts[0]++;
+            String primarySessionId = HarnessPrimarySessionSupport.resolveForEscalation(esc, tasksById, execsById, executions);
+            HarnessPrimarySessionSupport.applyPrimarySessionField(item, primarySessionId);
+            if (primarySessionId != null) pendingSessionIds.add(primarySessionId);
+            items.add(item); counts[0]++; wsCounters[1]++;
         }
         for (DecisionRecord dec : state.getDecisions().values()) {
             if (dec == null || dec.getStatus() != DecisionStatus.PROPOSED) continue;
@@ -223,10 +257,24 @@ final class MultiWorkspaceInboxAggregator {
             item.put("question", dec.getQuestion()); item.put("chosenOption", dec.getChosenOption());
             item.put("rationale", dec.getRationale());
             item.put("alternatives", dec.getRejected() == null ? Collections.<String>emptyList() : new ArrayList<String>(dec.getRejected()));
-            items.add(item); counts[1]++;
+            String primarySessionId = HarnessPrimarySessionSupport.resolveForDecision(dec, tasksById, executions);
+            HarnessPrimarySessionSupport.applyPrimarySessionField(item, primarySessionId);
+            if (primarySessionId != null) pendingSessionIds.add(primarySessionId);
+            items.add(item); counts[1]++; wsCounters[1]++;
         }
-        for (TaskRecord task : state.getTasks().values()) {
+        for (TaskRecord task : tasksById.values()) {
             if (task == null || (filterByScope && !scopeMatches(entry.scopeKey, task.getScopeKey()))) continue;
+            ExecutionRecord latestExec = resolveLatestExecutionForTask(task, executions);
+            boolean isFailedOrUnknownExec = latestExec != null
+                    && (latestExec.getStatus() == ExecutionStatus.FAILED || latestExec.getStatus() == ExecutionStatus.UNKNOWN);
+            boolean isRunningTask = !isFailedOrUnknownExec && (task.getStatus() == TaskStatus.ACTIVE
+                    || (task.getStatus() == TaskStatus.PLANNED
+                        && latestExec != null && latestExec.getStatus() == ExecutionStatus.RUNNING));
+            if (isRunningTask) {
+                wsCounters[0]++;
+                String runSessionId = HarnessPrimarySessionSupport.resolveForTask(task, latestExec, executions);
+                if (runSessionId != null) runningSessionIds.add(runSessionId);
+            }
             if (task.getStatus() == TaskStatus.IN_REVIEW) {
                 SubmissionRecord sub = resolveSubmissionForTask(task, submissions);
                 String subId = sub != null ? sub.getSubmissionId() : trimToNull(task.getSubmissionId());
@@ -244,10 +292,14 @@ final class MultiWorkspaceInboxAggregator {
                     item.put("reviewVerdict", rev.verdict); item.put("blockingFindingsCount", Integer.valueOf(rev.blockingFindingsCount));
                     item.put("diffStat", extractTaskDiffStat(task, sub, evidence));
                     item.put("completionClaim", sub == null ? null : sub.getCompletionClaim());
-                    items.add(item); counts[2]++;
+                    ExecutionRecord subExec = (sub == null || trimToNull(sub.getExecutionId()) == null)
+                            ? latestExec : execsById.get(sub.getExecutionId());
+                    String primarySessionId = HarnessPrimarySessionSupport.resolveForTask(task, subExec, executions);
+                    HarnessPrimarySessionSupport.applyPrimarySessionField(item, primarySessionId);
+                    if (primarySessionId != null) pendingSessionIds.add(primarySessionId);
+                    items.add(item); counts[2]++; wsCounters[1]++;
                 }
             }
-            ExecutionRecord latestExec = resolveLatestExecutionForTask(task, executions);
             boolean isBlocked = task.getStatus() == TaskStatus.BLOCKED;
             boolean isOpenFailed = task.getStatus() != TaskStatus.DONE && task.getStatus() != TaskStatus.CANCELLED
                     && task.getStatus() != TaskStatus.IN_REVIEW && latestExec != null
@@ -263,12 +315,17 @@ final class MultiWorkspaceInboxAggregator {
                 item.put("executionId", latestExec != null ? latestExec.getExecutionId() : task.getLastExecutionId());
                 item.put("blockedReason", task.getBlockedReason());
                 item.put("error", latestExec == null ? null : latestExec.getError());
-                items.add(item); counts[3]++;
+                String primarySessionId = HarnessPrimarySessionSupport.resolveForTask(task, latestExec, executions);
+                HarnessPrimarySessionSupport.applyPrimarySessionField(item, primarySessionId);
+                if (primarySessionId != null) pendingSessionIds.add(primarySessionId);
+                items.add(item); counts[3]++; wsCounters[1]++;
             }
         }
     }
 
-    private static void collectRuntimePoolAlerts(WorkspaceEntry entry, List<Map<String, Object>> items, int[] counts) {
+    private static void collectRuntimePoolAlerts(WorkspaceEntry entry, HarnessState state,
+                                                 List<Map<String, Object>> items, int[] counts,
+                                                 Set<String> pendingSessionIds, int[] wsCounters) {
         List<Map<String, Object>> alerts = entry.service.getHarnessOrchestrator().getActivePoolAlerts();
         if (alerts == null || alerts.isEmpty()) {
             return;
@@ -294,11 +351,24 @@ final class MultiWorkspaceInboxAggregator {
             if (alert.get("affectedRuntimeIds") != null) {
                 item.put("affectedRuntimeIds", alert.get("affectedRuntimeIds"));
             }
-            if (alert.get("taskId") != null) {
-                item.put("taskId", alert.get("taskId"));
+            String alertTaskId = alert.get("taskId") == null ? null : trimToNull(String.valueOf(alert.get("taskId")));
+            if (alertTaskId != null) {
+                item.put("taskId", alertTaskId);
             }
+            String primarySessionId = alert.get(HarnessPrimarySessionSupport.METADATA_KEY) instanceof String
+                    ? trimToNull((String) alert.get(HarnessPrimarySessionSupport.METADATA_KEY))
+                    : null;
+            if (primarySessionId == null && alertTaskId != null && state != null && state.getTasks() != null) {
+                TaskRecord task = state.getTasks().get(alertTaskId);
+                Collection<ExecutionRecord> execs = state.getExecutions() == null
+                        ? Collections.<ExecutionRecord>emptyList() : state.getExecutions().values();
+                primarySessionId = HarnessPrimarySessionSupport.resolveForTask(task, null, execs);
+            }
+            HarnessPrimarySessionSupport.applyPrimarySessionField(item, primarySessionId);
+            if (primarySessionId != null) pendingSessionIds.add(primarySessionId);
             items.add(item);
             counts[3]++;
+            wsCounters[1]++;
         }
     }
 

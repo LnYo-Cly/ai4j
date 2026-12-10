@@ -21,6 +21,7 @@ export interface IcebergInboxItem {
   updatedAtEpochMs?: number
   taskId?: string | null
   executionId?: string | null
+  primarySessionId?: string | null
   submissionId?: string | null
   escalationId?: string | null
   decisionId?: string | null
@@ -53,11 +54,22 @@ export interface IcebergInboxCounts {
   exception: number
 }
 
+export interface IcebergWorkspaceInboxSummary {
+  workspacePath?: string | null
+  workspaceName?: string
+  scopeKey?: string | null
+  runningSessionIds: string[]
+  pendingSessionIds: string[]
+  runningTaskCount: number
+  pendingItemCount: number
+}
+
 export interface IcebergGlobalInboxResponse {
   workspacesScanned: number
   totalCount: number
   counts: IcebergInboxCounts
   items: IcebergInboxItem[]
+  workspaceSummaries?: IcebergWorkspaceInboxSummary[]
 }
 
 export interface IcebergTraceDecisionHit {

@@ -36,6 +36,7 @@ export interface InlineTokenComposerHandle {
 interface InlineTokenComposerProps {
   placeholder: string
   minRows?: number
+  disabled?: boolean
   className?: string
   onSnapshotChange: (snapshot: InlineComposerSnapshot) => void
   onKeyDown?: (e: React.KeyboardEvent<HTMLDivElement>) => void
@@ -49,6 +50,7 @@ export const InlineTokenComposer = forwardRef<InlineTokenComposerHandle, InlineT
     {
       placeholder,
       minRows = 1,
+      disabled = false,
       className,
       onSnapshotChange,
       onKeyDown,
@@ -305,6 +307,7 @@ export const InlineTokenComposer = forwardRef<InlineTokenComposerHandle, InlineT
     }, [isEmpty])
 
     const handleInternalKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+      if (disabled) return
       if (
         imeGuard.isComposing &&
         e.nativeEvent?.isComposing === false &&
@@ -367,6 +370,7 @@ export const InlineTokenComposer = forwardRef<InlineTokenComposerHandle, InlineT
     }
 
     const handleInternalPaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
+      if (disabled) return
       onPaste?.(e)
       if (e.defaultPrevented) return
       const text = e.clipboardData?.getData("text/plain")
@@ -493,11 +497,14 @@ export const InlineTokenComposer = forwardRef<InlineTokenComposerHandle, InlineT
           role="textbox"
           aria-multiline="true"
           aria-label={placeholder}
-          contentEditable
+          aria-disabled={disabled || undefined}
+          data-disabled={disabled ? "true" : undefined}
+          contentEditable={!disabled}
           suppressContentEditableWarning
           spellCheck={false}
           data-focus-ring="none"
           onInput={(e) => {
+            if (disabled) return
             const nativeComposing = Boolean((e.nativeEvent as InputEvent | undefined)?.isComposing)
             if (!nativeComposing && imeGuard.isComposing) {
               imeGuard.reset()
@@ -507,10 +514,12 @@ export const InlineTokenComposer = forwardRef<InlineTokenComposerHandle, InlineT
             if (!nativeComposing && !imeGuard.isComposing) emitSnapshot()
           }}
           onCompositionStart={() => {
+            if (disabled) return
             imeGuard.onCompositionStart()
             setIsComposing(true)
           }}
           onCompositionEnd={() => {
+            if (disabled) return
             imeGuard.onCompositionEnd()
             setIsComposing(false)
             saveSelection()
@@ -529,6 +538,7 @@ export const InlineTokenComposer = forwardRef<InlineTokenComposerHandle, InlineT
             "w-full min-w-0 overflow-y-auto bg-transparent text-[14.5px] leading-relaxed text-[var(--ai4j-text-primary)] outline-none whitespace-pre-wrap break-words [overflow-wrap:anywhere]",
             minRows >= 2 ? "min-h-[52px]" : "min-h-[26px]",
             "max-h-[200px]",
+            disabled && "cursor-not-allowed opacity-60",
             className,
           )}
         />
