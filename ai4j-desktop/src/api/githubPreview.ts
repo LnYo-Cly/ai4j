@@ -6,18 +6,10 @@ import {
   type GitHubRefPreview,
   type GitHubWorkspaceRepo,
 } from "@/lib/githubRefs"
+import { buildQuery } from "./http"
 
-interface WorkspaceContextResponse {
-  found?: boolean
-  owner?: string | null
-  repo?: string | null
-  fullName?: string | null
-}
-
-interface CacheRecord<T> {
-  value: T
-  expiresAt: number
-}
+interface WorkspaceContextResponse { found?: boolean; owner?: string | null; repo?: string | null; fullName?: string | null }
+interface CacheRecord<T> { value: T; expiresAt: number }
 
 const PREVIEW_SUCCESS_TTL_MS = 5 * 60 * 1000
 const PREVIEW_FAILURE_TTL_MS = 60 * 1000
@@ -30,86 +22,67 @@ const previewInFlight = new Map<string, Promise<GitHubRefPreview>>()
 const contextCache = new Map<string, CacheRecord<GitHubWorkspaceRepo | null>>()
 const contextInFlight = new Map<string, Promise<GitHubWorkspaceRepo | null>>()
 const eagerBudgetKeys = new Set<string>()
-
-let activeEagerCount = 0
 const eagerQueue: Array<() => void> = []
+let activeEagerCount = 0
 
 function pumpEagerQueue() {
-  while (activeEagerCount < MAX_CONCURRENT_EAGER && eagerQueue.length > 0) {
-    const next = eagerQueue.shift()
-    if (next) next()
+  while (activeEagerCount < MAX_CONCURRENT_EAGER && eagerQueue.length > 0) eagerQueue.shift()?.()
+}
+
+const makePreviewKey = (client: DesktopDaemonClient, ref: GitHubRefDescriptor) =>
+  `${client.getTarget().baseUrl}|${gitHubRefCacheKey(ref)}`
+
+function cachedRequest<T>(
+  cache: Map<string, CacheRecord<T>>,
+  inFlight: Map<string, Promise<T>>,
+  key: string,
+  loader: () => Promise<{ value: T; ttlMs: number }>,
+  schedule?: (run: () => Promise<T>) => Promise<T>,
+): Promise<T> {
+  const hit = cache.get(key)
+  if (hit && hit.expiresAt > Date.now()) return Promise.resolve(hit.value)
+  const existing = inFlight.get(key)
+  if (existing) return existing
+  const run = async (): Promise<T> => {
+    try {
+      const { value, ttlMs } = await loader()
+      cache.set(key, { value, expiresAt: Date.now() + ttlMs })
+      return value
+    } finally {
+      inFlight.delete(key)
+    }
   }
+  const promise = schedule ? schedule(run) : run()
+  inFlight.set(key, promise)
+  return promise
 }
 
-function makeCacheScope(client: DesktopDaemonClient): string {
-  return client.getTarget().baseUrl
-}
-
-function makePreviewKey(client: DesktopDaemonClient, ref: GitHubRefDescriptor): string {
-  return `${makeCacheScope(client)}|${gitHubRefCacheKey(ref)}`
-}
-
-export function getCachedGitHubRefPreview(
-  client: DesktopDaemonClient | null,
-  ref: GitHubRefDescriptor,
-): GitHubRefPreview | null {
+export function getCachedGitHubRefPreview(client: DesktopDaemonClient | null, ref: GitHubRefDescriptor): GitHubRefPreview | null {
   if (!client) return null
   const hit = previewCache.get(makePreviewKey(client, ref))
-  if (!hit || hit.expiresAt <= Date.now()) return null
-  return hit.value
+  return hit && hit.expiresAt > Date.now() ? hit.value : null
 }
 
-export async function fetchGitHubWorkspaceContext(
+export function fetchGitHubWorkspaceContext(
   client: DesktopDaemonClient,
   workspaceOverride?: string | null,
 ): Promise<GitHubWorkspaceRepo | null> {
   const ws = workspaceOverride ?? client.getWorkspace() ?? ""
-  const key = `${makeCacheScope(client)}|${ws.toLowerCase()}`
-  const hit = contextCache.get(key)
-  if (hit && hit.expiresAt > Date.now()) {
-    return hit.value
-  }
-  const existing = contextInFlight.get(key)
-  if (existing) return existing
-
-  const promise = (async () => {
+  const key = `${client.getTarget().baseUrl}|${ws.toLowerCase()}`
+  return cachedRequest(contextCache, contextInFlight, key, async () => {
     try {
-      const qs = ws ? `?workspace=${encodeURIComponent(ws)}` : ""
-      const res = await client.request<WorkspaceContextResponse>("GET", `/github/context${qs}`)
-      const repo: GitHubWorkspaceRepo | null =
-        res && res.found && res.owner && res.repo
-          ? {
-              owner: res.owner,
-              repo: res.repo,
-              fullName: res.fullName || `${res.owner}/${res.repo}`,
-            }
-          : null
-      contextCache.set(key, { value: repo, expiresAt: Date.now() + CONTEXT_TTL_MS })
-      return repo
+      const res = await client.request<WorkspaceContextResponse>("GET", `/github/context${buildQuery({ workspace: ws || undefined })}`)
+      const value = res?.found && res.owner && res.repo ? { owner: res.owner, repo: res.repo, fullName: res.fullName || `${res.owner}/${res.repo}` } : null
+      return { value, ttlMs: CONTEXT_TTL_MS }
     } catch {
-      contextCache.set(key, { value: null, expiresAt: Date.now() + PREVIEW_FAILURE_TTL_MS })
-      return null
-    } finally {
-      contextInFlight.delete(key)
+      return { value: null, ttlMs: PREVIEW_FAILURE_TTL_MS }
     }
-  })()
-
-  contextInFlight.set(key, promise)
-  return promise
+  })
 }
 
 function buildFallbackPreview(ref: GitHubRefDescriptor, error = "unavailable"): GitHubRefPreview {
-  const effectiveKind = ref.kind === "issue" ? "issue" : "pull"
-  return {
-    found: false,
-    kind: effectiveKind,
-    owner: ref.owner,
-    repo: ref.repo,
-    fullName: ref.fullName,
-    number: ref.number,
-    url: ref.url || buildGitHubWebUrl(ref.owner, ref.repo, effectiveKind, ref.number),
-    error,
-  }
+  const kind = ref.kind === "issue" ? "issue" : "pull"
+  return { found: false, kind, owner: ref.owner, repo: ref.repo, fullName: ref.fullName, number: ref.number, url: ref.url || buildGitHubWebUrl(ref.owner, ref.repo, kind, ref.number), error }
 }
 
 export async function fetchGitHubRefPreview(
@@ -119,69 +92,42 @@ export async function fetchGitHubRefPreview(
 ): Promise<GitHubRefPreview | null> {
   const key = makePreviewKey(client, ref)
   const hit = previewCache.get(key)
-  if (hit && hit.expiresAt > Date.now()) {
-    return hit.value
-  }
-  const existing = previewInFlight.get(key)
-  if (existing) return existing
-
+  if (hit && hit.expiresAt > Date.now()) return hit.value
+  if (previewInFlight.has(key)) return previewInFlight.get(key)!
   if (opts?.eager) {
-    if (!eagerBudgetKeys.has(key) && eagerBudgetKeys.size >= MAX_EAGER_PREFETCHES) {
-      return null
-    }
+    if (!eagerBudgetKeys.has(key) && eagerBudgetKeys.size >= MAX_EAGER_PREFETCHES) return null
     eagerBudgetKeys.add(key)
   }
 
-  const runFetch = async (): Promise<GitHubRefPreview> => {
-    try {
-      const qs = new URLSearchParams({
-        owner: ref.owner,
-        repo: ref.repo,
-        number: String(ref.number),
-        kind: ref.kind,
-      }).toString()
-      const res = await client.request<GitHubRefPreview>("GET", `/github/preview?${qs}`)
-      const normalized: GitHubRefPreview =
-        res && typeof res === "object"
-          ? {
-              ...buildFallbackPreview(ref),
-              ...res,
-              url: res.url || ref.url,
-            }
-          : buildFallbackPreview(ref)
-      const ttl = normalized.found ? PREVIEW_SUCCESS_TTL_MS : PREVIEW_FAILURE_TTL_MS
-      previewCache.set(key, { value: normalized, expiresAt: Date.now() + ttl })
-      return normalized
-    } catch {
-      const fallback = buildFallbackPreview(ref)
-      previewCache.set(key, { value: fallback, expiresAt: Date.now() + PREVIEW_FAILURE_TTL_MS })
-      return fallback
-    } finally {
-      previewInFlight.delete(key)
-    }
-  }
+  const scheduleEager = (run: () => Promise<GitHubRefPreview>) =>
+    new Promise<GitHubRefPreview>((resolve) => {
+      const start = () => {
+        activeEagerCount++
+        void run().then(resolve).finally(() => {
+          activeEagerCount = Math.max(0, activeEagerCount - 1)
+          pumpEagerQueue()
+        })
+      }
+      if (activeEagerCount < MAX_CONCURRENT_EAGER) start()
+      else eagerQueue.push(start)
+    })
 
-  const promise = opts?.eager
-    ? new Promise<GitHubRefPreview>((resolve) => {
-        const start = () => {
-          activeEagerCount++
-          void runFetch()
-            .then(resolve)
-            .finally(() => {
-              activeEagerCount = Math.max(0, activeEagerCount - 1)
-              pumpEagerQueue()
-            })
-        }
-        if (activeEagerCount < MAX_CONCURRENT_EAGER) {
-          start()
-        } else {
-          eagerQueue.push(start)
-        }
-      })
-    : runFetch()
-
-  previewInFlight.set(key, promise)
-  return promise
+  return cachedRequest(
+    previewCache,
+    previewInFlight,
+    key,
+    async () => {
+      try {
+        const qs = buildQuery({ owner: ref.owner, repo: ref.repo, number: ref.number, kind: ref.kind })
+        const res = await client.request<GitHubRefPreview>("GET", `/github/preview${qs}`)
+        const value: GitHubRefPreview = res && typeof res === "object" ? { ...buildFallbackPreview(ref), ...res, url: res.url || ref.url } : buildFallbackPreview(ref)
+        return { value, ttlMs: value.found ? PREVIEW_SUCCESS_TTL_MS : PREVIEW_FAILURE_TTL_MS }
+      } catch {
+        return { value: buildFallbackPreview(ref), ttlMs: PREVIEW_FAILURE_TTL_MS }
+      }
+    },
+    opts?.eager ? scheduleEager : undefined,
+  )
 }
 
 export function clearGitHubPreviewCache() {

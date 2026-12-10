@@ -1,26 +1,16 @@
-/**
- * Shared SSE frame reader for Knowledge V1/V2/V3 streams.
- *
- * Guarantees:
- * - Handles both `\r\n\r\n` and `\n\n` frame delimiters (including CRLF split across chunk boundaries).
- * - Flushes trailing `TextDecoder` bytes on EOF.
- * - Cancels the underlying `ReadableStreamDefaultReader` immediately when `AbortSignal` fires
- *   or an abort error interrupts reading.
- */
+import { drainSseBuffer, extractErrorMessage } from "./http"
+import { appendWorkspaceQuery, applyWorkspaceHeaders } from "./workspaceTransport"
 
-export interface ParsedSseFrame {
-  eventName: string
-  rawData: string
+export interface ParsedSseFrame { eventName: string; rawData: string }
+
+export interface SseClientTarget {
+  getTarget(): { baseUrl: string; isLocal: boolean }
+  getWorkspace(): string | null
+  getAuthToken(): string
 }
 
-export function isStreamAbortError(err: unknown, signal?: AbortSignal): boolean {
-  if (signal?.aborted) return true
-  return (
-    typeof err === "object" &&
-    err !== null &&
-    (err as { name?: unknown }).name === "AbortError"
-  )
-}
+export const isStreamAbortError = (err: unknown, signal?: AbortSignal): boolean =>
+  Boolean(signal?.aborted) || (typeof err === "object" && err !== null && (err as { name?: unknown }).name === "AbortError")
 
 export function createAbortError(message = "Operation aborted"): Error {
   const err = new Error(message)
@@ -29,20 +19,18 @@ export function createAbortError(message = "Operation aborted"): Error {
 }
 
 export function parseSseFrameBlock(frame: string): ParsedSseFrame | null {
-  let eventName = "message"
-  const dataLines: string[] = []
-  for (const line of frame.split(/\r?\n/)) {
-    if (line.startsWith("event:")) {
-      eventName = line.slice(6).trim()
-    } else if (line.startsWith("data:")) {
-      dataLines.push(line.slice(5).trim())
-    }
+  const first = drainSseBuffer(`${frame}\n\n`, "message").events[0]
+  return first ? { eventName: first.event, rawData: first.data } : null
+}
+
+export function buildKnowledgeStreamHeaders(client: SseClientTarget): Record<string, string> {
+  const token = client.getAuthToken()
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    Accept: "text/event-stream",
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
   }
-  if (dataLines.length === 0) return null
-  return {
-    eventName,
-    rawData: dataLines.join("\n"),
-  }
+  return applyWorkspaceHeaders(headers, client.getWorkspace())
 }
 
 export async function consumeSseResponseBody(
@@ -53,35 +41,17 @@ export async function consumeSseResponseBody(
   const reader = body.getReader()
   const decoder = new TextDecoder("utf-8")
   let buffer = ""
-
-  const cancelReader = () => {
-    void reader.cancel().catch(() => {})
-  }
-
-  const onAbort = () => {
+  const cancelReader = () => { void reader.cancel().catch(() => {}) }
+  if (signal?.aborted) {
     cancelReader()
+    throw createAbortError()
   }
+  signal?.addEventListener("abort", cancelReader, { once: true })
 
-  if (signal) {
-    if (signal.aborted) {
-      cancelReader()
-      throw createAbortError()
-    }
-    signal.addEventListener("abort", onAbort, { once: true })
-  }
-
-  const drainBuffer = () => {
-    const sepRe = /\r?\n\r?\n/
-    let match = sepRe.exec(buffer)
-    while (match !== null) {
-      const block = buffer.slice(0, match.index)
-      buffer = buffer.slice(match.index + match[0].length)
-      if (block.trim()) {
-        const parsed = parseSseFrameBlock(block)
-        if (parsed) onFrame(parsed)
-      }
-      match = sepRe.exec(buffer)
-    }
+  const emitChunk = (final = false) => {
+    const { events, remainder } = drainSseBuffer(final && buffer.trim() ? `${buffer}\n\n` : buffer, "message")
+    buffer = remainder
+    for (const ev of events) onFrame({ eventName: ev.event, rawData: ev.data })
   }
 
   try {
@@ -93,27 +63,75 @@ export async function consumeSseResponseBody(
       const { value, done } = await reader.read()
       if (done) break
       buffer += decoder.decode(value, { stream: true })
-      drainBuffer()
+      emitChunk()
     }
     buffer += decoder.decode()
-    drainBuffer()
-    if (buffer.trim()) {
-      const parsed = parseSseFrameBlock(buffer)
-      if (parsed) onFrame(parsed)
-    }
+    emitChunk(true)
   } catch (err) {
-    if (isStreamAbortError(err, signal)) {
-      cancelReader()
-    }
+    if (isStreamAbortError(err, signal)) cancelReader()
     throw err
   } finally {
-    if (signal) {
-      signal.removeEventListener("abort", onAbort)
-    }
-    try {
-      reader.releaseLock()
-    } catch {
-      // ignore if stream already closed/cancelled
-    }
+    signal?.removeEventListener("abort", cancelReader)
+    try { reader.releaseLock() } catch { /* already closed */ }
   }
+}
+
+export async function runCancellableSsePost<TResult, TProgress>(
+  client: SseClientTarget,
+  path: string,
+  opts: {
+    body?: unknown; unwrapDoneResult?: boolean; cancelMessage: string; missingDoneMessage: string
+    throwOnAbort?: boolean; onProgress?: (ev: TProgress) => void; signal?: AbortSignal
+  },
+): Promise<{ status: "completed"; data: TResult } | { status: "cancelled"; data?: TResult; message: string }> {
+  const sep = path.includes("?") ? "&" : "?"
+  const url = appendWorkspaceQuery(`${client.getTarget().baseUrl}${path}${sep}stream=true`, client.getWorkspace())
+  let completed: TResult | null = null
+  let cancelledData: TResult | undefined
+  let cancelledMsg: string | null = null
+  let streamError: string | null = null
+
+  try {
+    const res = await fetch(url, { method: "POST", headers: buildKnowledgeStreamHeaders(client), body: JSON.stringify(opts.body ?? {}), signal: opts.signal })
+    if (!res.ok) throw new Error(extractErrorMessage(await res.text().catch(() => ""), res.status))
+    if (!(res.headers.get("content-type") || "").toLowerCase().includes("text/event-stream") || !res.body) {
+      const text = await res.text()
+      const parsed = (text.trim() ? JSON.parse(text) : {}) as TResult & { cancelled?: boolean }
+      return !opts.throwOnAbort && parsed?.cancelled
+        ? { status: "cancelled", data: parsed, message: opts.cancelMessage }
+        : { status: "completed", data: parsed }
+    }
+    await consumeSseResponseBody(
+      res.body,
+      ({ eventName, rawData }) => {
+        try {
+          const parsed = JSON.parse(rawData) as Record<string, unknown>
+          const nested = parsed && typeof parsed.result === "object" && parsed.result !== null ? (parsed.result as TResult) : undefined
+          if (eventName === "progress") opts.onProgress?.(parsed as unknown as TProgress)
+          else if (eventName === "done") completed = opts.unwrapDoneResult && nested ? nested : (parsed as unknown as TResult)
+          else if (eventName === "cancelled") {
+            if (nested) cancelledData = nested
+            cancelledMsg = typeof parsed.message === "string" && parsed.message.trim() ? parsed.message.trim() : opts.cancelMessage
+          } else if (eventName === "error") streamError = typeof parsed.error === "string" ? parsed.error : rawData
+        } catch {
+          if (eventName === "error") streamError = rawData
+        }
+      },
+      opts.signal,
+    )
+  } catch (err) {
+    if (!opts.throwOnAbort && isStreamAbortError(err, opts.signal)) return { status: "cancelled", message: opts.cancelMessage }
+    throw err
+  }
+
+  if (streamError) throw new Error(streamError)
+  if (cancelledMsg !== null) return { status: "cancelled", data: cancelledData, message: cancelledMsg }
+  if (!completed) {
+    if (isStreamAbortError(null, opts.signal)) {
+      if (opts.throwOnAbort) throw createAbortError()
+      return { status: "cancelled", message: opts.cancelMessage }
+    }
+    throw new Error(opts.missingDoneMessage)
+  }
+  return { status: "completed", data: completed }
 }
