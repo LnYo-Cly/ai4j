@@ -27,6 +27,7 @@ export interface TaskInspectDrawerPaneProps {
   overview: HarnessOverview | null
   selectedTaskId: string | null
   activeWorkspacePath: string | null
+  initialTab?: "summary" | "evidence" | "docs" | "explain"
   onSelectTaskId: (taskId: string | null) => void
   onRefresh: () => void | Promise<void>
 }
@@ -58,10 +59,10 @@ function BlockerNodeCard({ node, depth = 0 }: { node: HarnessBlockerNode; depth?
 }
 
 export function TaskInspectDrawerPane({
-  client, overview, selectedTaskId, activeWorkspacePath, onSelectTaskId, onRefresh,
+  client, overview, selectedTaskId, activeWorkspacePath, initialTab = "summary", onSelectTaskId, onRefresh,
 }: TaskInspectDrawerPaneProps) {
   const { t } = useTranslation()
-  const [innerTab, setInnerTab] = useState<DrawerTab>("summary")
+  const [innerTab, setInnerTab] = useState<DrawerTab>(initialTab)
   const [busy, setBusy] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
   const [actionNotice, setActionNotice] = useState<string | null>(null)
@@ -93,7 +94,7 @@ export function TaskInspectDrawerPane({
   const activeTaskId = activeTask?.taskId || null
 
   // DEF-UI-11: reset drafts & lazy-loaded state on workspace/task switch
-  useEffect(() => { setInnerTab("summary") }, [activeWorkspacePath])
+  useEffect(() => { setInnerTab(initialTab) }, [activeWorkspacePath, initialTab])
   useEffect(() => {
     setDocsData(null); setDocsState({ loading: false, error: null, selected: null })
     setExplainData(null); setExplainState({ loading: false, error: null })

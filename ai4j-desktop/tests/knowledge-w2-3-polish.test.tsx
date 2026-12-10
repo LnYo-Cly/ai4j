@@ -28,7 +28,7 @@ import { KnowledgeWikiTab } from "../src/components/knowledge/KnowledgeWikiTab"
 import { KnowledgeXRayDrawer } from "../src/components/knowledge/KnowledgeXRayDrawer"
 import { RagModelsSection } from "../src/components/settings/RagModelsSection"
 import { KnowledgeMentionPopup } from "../src/components/workbench/KnowledgeMentionPopup"
-import { RightDockHeader } from "../src/components/dock/RightDockHeader"
+import { SidePanelHost } from "../src/components/workbench/SidePanelHost"
 import { KnowledgeHeaderBar } from "../src/components/knowledge/KnowledgeHeaderBar"
 import { KnowledgeTreeSidebar } from "../src/components/knowledge/KnowledgeTreeSidebar"
 import { WorkbenchHeader } from "../src/components/workbench/WorkbenchHeader"
@@ -1396,34 +1396,52 @@ test("GUI-P2-1: Single-track Knowledge header/naming, CommandPalette knowledge e
     await act(async () => { root.unmount() })
   })
 
-  // 3) RightDockHeader exposes knowledge switch-back button when citations exist & hides when none
+  // 3) SidePanelHost exposes knowledge switch-back button when citations exist & hides when none
   const dockTabsSelected: string[] = []
+  const sampleKbCitation: KnowledgeCitationItem = {
+    citationId: "S1",
+    datasetId: BASE_DATASET.id,
+    documentId: "doc-1",
+    chunkId: "c-1",
+    sourceName: "alpha.md",
+    snippet: "Alpha passage",
+    scope: "REMOTE",
+  }
+  const { http: dockKbHttp } = makeMockHttp()
+  const dockKbClient = new KnowledgeApiClient(dockKbHttp)
+  const stubDockClient = {
+    resolveRawFileUrl: (p: string) => p,
+    listFileTree: async () => ({ entries: [] }),
+    searchFiles: async () => [],
+    getJobOutput: async () => ({ output: "" }),
+  } as never
   await withMinimalDom(async ({ container, mount }) => {
     await mount(
       <TooltipProvider>
-        <RightDockHeader
-          activeTab="overview"
-          activeFileTab={null}
-          activePluginTab={undefined}
-          hasSecondaryPanelActive={false}
-          showWindowControlsInset={false}
-          compactHeaderActions={false}
-          openFileTabs={[]}
-          sessionFileDiffs={{}}
-          modifiedFilesCount={0}
-          deliverablesCount={0}
-          jobsRunningCount={0}
-          totalAgents={0}
-          sideQuestionTurnsCount={0}
-          hasKnowledgeCitation={true}
-          knowledgeCitationCount={3}
-          pluginTabs={[]}
-          onSelectTab={(tab) => dockTabsSelected.push(tab)}
+        <SidePanelHost
+          open={true}
+          activeTarget="changes"
+          onSelectTarget={(tab) => dockTabsSelected.push(tab)}
           onClose={() => {}}
+          width={420}
+          onResizeWidth={() => {}}
+          client={stubDockClient}
+          jobs={{ runningCount: 0, totalCount: 0, jobs: [] }}
+          agents={null}
+          deliverables={[]}
+          selectedDeliverable={null}
+          onSelectDeliverable={() => {}}
+          previewFile={null}
+          modifiedFiles={[]}
+          onOpenFile={() => {}}
+          onKillJob={() => {}}
+          onRefreshJobs={() => {}}
+          kbClient={dockKbClient}
+          knowledgeCitationTarget={{ citation: sampleKbCitation, allCitations: [sampleKbCitation] }}
         />
       </TooltipProvider>,
     )
-    const kbTabBtn = container.querySelector?.('[data-testid="right-dock-knowledge-tab-btn"]')
+    const kbTabBtn = container.querySelector?.('[data-testid="side-panel-knowledge-btn"]')
     expect(kbTabBtn).not.toBeNull()
     await act(async () => {
       ;(getReactProps(kbTabBtn!).onClick as () => void)?.()
@@ -1433,29 +1451,30 @@ test("GUI-P2-1: Single-track Knowledge header/naming, CommandPalette knowledge e
 
   const headerWithoutCitationHtml = renderToStaticMarkup(
     <TooltipProvider>
-      <RightDockHeader
-        activeTab="overview"
-        activeFileTab={null}
-        activePluginTab={undefined}
-        hasSecondaryPanelActive={false}
-        showWindowControlsInset={false}
-        compactHeaderActions={false}
-        openFileTabs={[]}
-        sessionFileDiffs={{}}
-        modifiedFilesCount={0}
-        deliverablesCount={0}
-        jobsRunningCount={0}
-        totalAgents={0}
-        sideQuestionTurnsCount={0}
-        hasKnowledgeCitation={false}
-        knowledgeCitationCount={0}
-        pluginTabs={[]}
-        onSelectTab={() => {}}
+      <SidePanelHost
+        open={true}
+        activeTarget="changes"
+        onSelectTarget={() => {}}
         onClose={() => {}}
+        width={420}
+        onResizeWidth={() => {}}
+        client={stubDockClient}
+        jobs={{ runningCount: 0, totalCount: 0, jobs: [] }}
+        agents={null}
+        deliverables={[]}
+        selectedDeliverable={null}
+        onSelectDeliverable={() => {}}
+        previewFile={null}
+        modifiedFiles={[]}
+        onOpenFile={() => {}}
+        onKillJob={() => {}}
+        onRefreshJobs={() => {}}
+        kbClient={dockKbClient}
+        knowledgeCitationTarget={null}
       />
     </TooltipProvider>,
   )
-  expect(headerWithoutCitationHtml).not.toContain('data-testid="right-dock-knowledge-tab-btn"')
+  expect(headerWithoutCitationHtml).not.toContain('data-testid="side-panel-knowledge-btn"')
 
   // 4) KnowledgeCitationDockPane steps through multi-citation batch (Next / Prev / Chip)
   const c1: KnowledgeCitationItem = {

@@ -52,6 +52,7 @@ export function useShellChrome(p: UseShellChromeParams) {
       : false,
   )
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false)
+  const [sidePanelWide, setSidePanelWide] = useState(false)
   const lastEscAtRef = useRef(0)
   const zoomPersistTimerRef = useRef<number | null>(null)
 
@@ -82,7 +83,7 @@ export function useShellChrome(p: UseShellChromeParams) {
     ? Math.max(minRightDockWidth, viewportWidth)
     : Math.max(
         minRightDockWidth,
-        Math.min(820, viewportWidth - (sidebarOpen ? leftSidebarPane.size : getCollapsedSidebarWidth()) - 380),
+        Math.min(1120, viewportWidth - (sidebarOpen ? leftSidebarPane.size : getCollapsedSidebarWidth()) - 320),
       )
   const rightDockPane = useResizablePane("ai4j:pane:right-dock", 420, minRightDockWidth, maxRightDockWidth)
   const effectiveRightDockWidth = isMobileViewport
@@ -264,6 +265,8 @@ export function useShellChrome(p: UseShellChromeParams) {
     maxRightDockWidth,
     rightDockPane,
     effectiveRightDockWidth,
+    sidePanelWide,
+    setSidePanelWide,
     handleUpdateSettingsSection,
     handleRefreshSettings,
     handleToggleTheme,

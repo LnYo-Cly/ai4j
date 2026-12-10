@@ -2,6 +2,7 @@ import type React from "react"
 import { lazy, Suspense, useMemo, type Dispatch, type SetStateAction } from "react"
 import { useTranslation } from "react-i18next"
 import type { DesktopDaemonClient } from "@/api/client"
+import { AsyncDecisionList } from "@/components/workbench/AsyncDecisionList"
 import { RagModelsSection } from "@/components/settings/RagModelsSection"
 import { SETTINGS_MODELS_ID, SETTINGS_USAGE_ID } from "@/components/settings/SettingsSidebar"
 import type { AppSessionState } from "@/hooks/useAppSessionState"
@@ -10,11 +11,11 @@ import type { useKnowledgeState } from "@/hooks/useKnowledgeState"
 import type { OpenWorkspaceFileOptions } from "@/hooks/useWorkspaceFileTabs"
 import { extractRagModelsSettings } from "@/lib/knowledgeUtils"
 import { findModelDescriptor } from "@/lib/trajectoryHydrator"
+import { mergeInboxItems, type AsyncSyncConflictItem, type SyncConflictResolution } from "@/lib/workbenchOverview"
 import { SlotKeyedView, type UiSlotRegistry } from "@/slots/UiSlotRegistry"
 import type { AgentMode, NavPage, RemoteNodeConnection, WorkbenchTab } from "@/types"
 import type { KnowledgeFocusTarget } from "@/types/knowledge"
 
-const GlobalInboxView = lazy(() => import("@/components/iceberg/GlobalInboxView").then((m) => ({ default: m.GlobalInboxView })))
 const HarnessView = lazy(() => import("@/components/HarnessView").then((m) => ({ default: m.HarnessView })))
 const KnowledgeView = lazy(() => import("@/components/knowledge/KnowledgeView").then((m) => ({ default: m.KnowledgeView })))
 const MemoryView = lazy(() => import("@/components/MemoryView").then((m) => ({ default: m.MemoryView })))
@@ -64,6 +65,7 @@ export interface AppSecondaryViewsProps {
   onOpenCommandPalette: () => void
   onDisablePlugin: (pluginId: string) => void
   onZoomImage: (img: { src: string; name: string; path?: string; downloadUrl?: string } | null) => void
+  onResolveConflict?: (conflict: AsyncSyncConflictItem, resolution: SyncConflictResolution) => Promise<void>
   showToast: (msg: string) => void
   children: React.ReactNode
 }
@@ -79,7 +81,7 @@ export function AppSecondaryViews(p: AppSecondaryViewsProps) {
     onUpdateSettingsSection, onRefreshSettings, onRefreshHarnessOverview,
     onSwitchWorkspace, onSwitchNode, onCompact, onResumeSession, onRefreshModelMeta,
     onModeChange, onSetComposerText, onOpenWorkspaceFile, onOpenCommandPalette,
-    onDisablePlugin, onZoomImage, showToast, children,
+    onDisablePlugin, onZoomImage, onResolveConflict, showToast, children,
   } = p
   const { set, applyPlugins, applySnapshot } = session
 
@@ -242,28 +244,32 @@ export function AppSecondaryViews(p: AppSecondaryViewsProps) {
 
     if (navPage === "inbox") {
       return (
-        <GlobalInboxView
-          inbox={iceberg.globalInbox}
-          loading={iceberg.globalInboxLoading}
-          activeWorkspacePath={session.activeWorkspacePath}
-          onRefresh={iceberg.refreshGlobalInbox}
-          onSelectWorkspace={async (wsPath) => {
-            await onSwitchWorkspace(wsPath)
-            setNavPage("workbench")
-            setWorkbenchTab("chat")
-          }}
-          onInspectTask={iceberg.handleInspectTask}
-          onApproveItem={iceberg.handleApproveItem}
-          onRejectItem={iceberg.handleRejectItem}
-          onAnswerEscalation={iceberg.handleAnswerEscalation}
-          onResolveDecision={iceberg.handleResolveDecision}
-          onSteerItem={iceberg.handleSteerItem}
-          onCancelItem={iceberg.handleCancelItem}
-          onOpenControlPlane={() => {
-            setNavPage("harness")
-            void onRefreshHarnessOverview()
-          }}
-        />
+        <div className="mx-auto flex h-full min-h-0 w-full max-w-4xl flex-1 flex-col">
+          <AsyncDecisionList
+            items={mergeInboxItems(iceberg.localMicroCards, iceberg.globalInbox.items)}
+            defaultScope="all"
+            loading={iceberg.globalInboxLoading}
+            activeWorkspacePath={session.activeWorkspacePath}
+            onRefresh={iceberg.refreshGlobalInbox}
+            onSelectWorkspace={async (wsPath) => {
+              await onSwitchWorkspace(wsPath)
+              setNavPage("workbench")
+              setWorkbenchTab("chat")
+            }}
+            onInspectTask={iceberg.handleInspectTask}
+            onApproveItem={iceberg.handleApproveItem}
+            onRejectItem={iceberg.handleRejectItem}
+            onAnswerEscalation={iceberg.handleAnswerEscalation}
+            onResolveDecision={iceberg.handleResolveDecision}
+            onResolveConflict={onResolveConflict}
+            onSteerItem={iceberg.handleSteerItem}
+            onCancelItem={iceberg.handleCancelItem}
+            onOpenControlPlane={() => {
+              setNavPage("harness")
+              void onRefreshHarnessOverview()
+            }}
+          />
+        </div>
       )
     }
 

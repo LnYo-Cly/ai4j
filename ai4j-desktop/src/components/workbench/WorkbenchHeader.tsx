@@ -36,6 +36,7 @@ export interface WorkbenchHeaderProps {
   rightDockTab: RightDockTab
   filesDrawerOpen?: boolean
   overviewPopoverOpen?: boolean
+  overviewCardSlot?: React.ReactNode
   daemonReconnect: { attempt: number; delayMs: number; reason?: string } | null
   connectError: string | null
   ambientRunningCount?: number
@@ -74,11 +75,11 @@ export function WorkbenchHeader(props: WorkbenchHeaderProps) {
     navPage, workbenchTab, isEmptyLanding, isMobileViewport, workspaceName,
     activeWorkspacePath = null, sessionTitle = null, agentsSnapshot, files, turnsCount,
     trajectoryCount, pluginConversationViews, rightDockOpen, rightDockOverlay = false,
-    rightDockTab, daemonReconnect, connectError, ambientRunningCount, ambientPendingCount = 0,
-    poolAlertCount = 0, poolAlertLabel, onOpenMobileDrawer, onSelectNavPage,
-    onSelectWorkbenchTab, onOpenRightDockTab, onOpenAmbientDrawer, onOpenControlPlane,
-    onOpenComputePool, onToggleRightDock, onReconnectDaemon, onExportMarkdown,
-    onOpenDistillKnowledge, onUndo,
+    rightDockTab, overviewPopoverOpen = false, overviewCardSlot, daemonReconnect, connectError,
+    ambientRunningCount, ambientPendingCount = 0, poolAlertCount = 0, poolAlertLabel,
+    onOpenMobileDrawer, onSelectNavPage, onSelectWorkbenchTab, onOpenRightDockTab,
+    onOpenAmbientDrawer, onOpenControlPlane, onOpenComputePool, onToggleRightDock,
+    onSetOverviewPopoverOpen, onReconnectDaemon, onExportMarkdown, onOpenDistillKnowledge, onUndo,
   } = props
   const { t } = useTranslation()
   const [actionsMenuOpen, setActionsMenuOpen] = useState(false)
@@ -107,7 +108,13 @@ export function WorkbenchHeader(props: WorkbenchHeaderProps) {
 
   const reconnectText = daemonReconnect ? t("header.reconnecting", { attempt: daemonReconnect.attempt, sec: (daemonReconnect.delayMs / 1000).toFixed(1) }) : ""
   const runMenu = (fn: () => void) => { setActionsMenuOpen(false); fn() }
-  const handleOpenOverview = () => (ambientPendingCount > 0 ? (onOpenAmbientDrawer ? onOpenAmbientDrawer() : onOpenRightDockTab("harness")) : onOpenRightDockTab("overview"))
+  const handleOpenOverview = () => onSetOverviewPopoverOpen ? onSetOverviewPopoverOpen(!overviewPopoverOpen) : (ambientPendingCount > 0 ? (onOpenAmbientDrawer ? onOpenAmbientDrawer() : onOpenRightDockTab("decisions")) : onOpenRightDockTab("changes"))
+  const overviewBtn = (
+    <button type="button" data-testid="header-overview-btn" onClick={overviewCardSlot ? undefined : handleOpenOverview} title={t("chat.overviewCardTip")} aria-label={t("chat.overviewCardTip")} className={iconBtnCls(overviewPopoverOpen || (rightDockOpen && (rightDockTab === "changes" || rightDockTab === "overview")))}>
+      <FileText className="h-4 w-4" />
+      {ambientPendingCount > 0 && <span data-testid="header-overview-pending-dot" className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-rose-500" />}
+    </button>
+  )
 
   return (
     <header
@@ -213,16 +220,14 @@ export function WorkbenchHeader(props: WorkbenchHeaderProps) {
             </PopoverContent>
           </Popover>
         )}
+        {navPage === "workbench" && (overviewCardSlot ? (
+          <Popover open={overviewPopoverOpen} onOpenChange={onSetOverviewPopoverOpen}>
+            <PopoverTrigger asChild>{overviewBtn}</PopoverTrigger>
+            <PopoverContent align="end" sideOffset={8} className="w-auto border-0 bg-transparent p-0 shadow-none">{overviewCardSlot}</PopoverContent>
+          </Popover>
+        ) : overviewBtn)}
         {navPage === "workbench" && (
-          <button type="button" data-testid="header-overview-btn" onClick={handleOpenOverview} title={t("chat.overviewCardTip")} aria-label={t("chat.overviewCardTip")} className={iconBtnCls(rightDockOpen && (rightDockTab === "overview" || rightDockTab === "harness"))}>
-            <FileText className="h-4 w-4" />
-            {ambientPendingCount > 0 && <span data-testid="header-overview-pending-dot" className="absolute right-1 top-1 h-1.5 w-1.5 rounded-full bg-amber-500" />}
-          </button>
-        )}
-        {navPage === "workbench" && (
-          <button type="button" data-testid="header-side-panel-btn" onClick={onToggleRightDock} title={rightDockOpen ? t("chat.collapseRightDockTip") : t("chat.expandRightDockTip")} aria-label={rightDockOpen ? t("chat.collapseRightDockTip") : t("chat.expandRightDockTip")} className={iconBtnCls(rightDockOpen)}>
-            <PanelRight className="h-4 w-4" />
-          </button>
+          <button type="button" data-testid="header-side-panel-btn" onClick={onToggleRightDock} title={rightDockOpen ? t("chat.collapseRightDockTip") : t("chat.expandRightDockTip")} aria-label={rightDockOpen ? t("chat.collapseRightDockTip") : t("chat.expandRightDockTip")} className={iconBtnCls(rightDockOpen)}><PanelRight className="h-4 w-4" /></button>
         )}
       </div>
     </header>
