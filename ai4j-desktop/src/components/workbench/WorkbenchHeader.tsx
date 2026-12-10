@@ -170,7 +170,7 @@ export function WorkbenchHeader(props: WorkbenchHeaderProps) {
           </button>
         )}
         {navPage === "workbench" && !isNoProject && effectiveAmbientRunning > 0 && !isMobileViewport && (
-          <button type="button" data-testid="workbench-ambient-pulse" onClick={() => onOpenRightDockTab("agents")} title={t("iceberg.ambientRunning", { count: effectiveAmbientRunning })} aria-label={t("iceberg.ambientRunning", { count: effectiveAmbientRunning })} className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2 text-[11.5px] font-medium text-emerald-700 transition-colors hover:bg-emerald-500/15 dark:text-emerald-300 cursor-pointer">
+          <button type="button" data-testid="workbench-ambient-pulse" onClick={() => onOpenRightDockTab("worker")} title={t("iceberg.ambientRunning", { count: effectiveAmbientRunning })} aria-label={t("iceberg.ambientRunning", { count: effectiveAmbientRunning })} className="inline-flex h-7 shrink-0 items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2 text-[11.5px] font-medium text-emerald-700 transition-colors hover:bg-emerald-500/15 dark:text-emerald-300 cursor-pointer">
             <span className="inline-block animate-spin text-[11px] leading-none" aria-hidden="true">◐</span>
             <span className="tabular-nums">{effectiveAmbientRunning}</span>
           </button>

@@ -9,22 +9,20 @@ import type { DesktopDaemonClient } from "@/api/client"
 import type { KnowledgeApiClient } from "@/api/knowledgeClient"
 import { SideQuestionPanel } from "@/components/ai/SideQuestionPanel"
 import { WorkspaceFileTabViewer, type OpenFileTabItem } from "@/components/ai/WorkspaceFileTabViewer"
-import { RightDockAgentsTab } from "@/components/dock/RightDockAgentsTab"
 import { RightDockChangesTab } from "@/components/dock/RightDockChangesTab"
 import { RightDockDeliverablesTab } from "@/components/dock/RightDockDeliverablesTab"
 import { RightDockFilesTab } from "@/components/dock/RightDockFilesTab"
 import { RightDockJobsTab } from "@/components/dock/RightDockJobsTab"
 import { TaskInspectDrawerPane } from "@/components/iceberg/TaskInspectDrawerPane"
 import { KnowledgeCitationDockPane } from "@/components/knowledge/KnowledgeCitationDockPane"
-import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
 import { WorkspaceFileIcon } from "@/components/ui/file-icon"
 import { ResizeHandle } from "@/components/ui/resize-handle"
 import { handleTitlebarMouseDown, hasOverlayWindowControls } from "@/components/WindowControls"
 import { AsyncDecisionList, type AsyncDecisionListProps } from "@/components/workbench/AsyncDecisionList"
 import { LivePreviewPane } from "@/components/workbench/LivePreviewPane"
+import { WorkerDetailPane } from "@/components/workbench/WorkerDetailPane"
 import { normalizeReviewPath } from "@/lib/sessionTitle"
-import { cn, formatDuration } from "@/lib/utils"
+import { cn } from "@/lib/utils"
 import {
   createAutoRevealSnapshot, detectAutoRevealTarget, isHtmlDeliverable,
   normalizeSidePanelTarget, resolveLivePreviewSource, type SidePanelTarget,
@@ -67,7 +65,7 @@ export interface SidePanelHostProps {
   onSideQuestionSelection?: (text: string) => void; sideQuestionFocusSignal?: number
   harnessBlueprints?: HarnessBlueprint[]; harnessSquadRuns?: HarnessSquadRun[]; harnessOverview?: HarnessOverview | null
   selectedHarnessTaskId?: string | null; onSelectHarnessTaskId?: (taskId: string | null) => void; onRefreshHarnessOverview?: () => void | Promise<void>
-  decisionsProps?: AsyncDecisionListProps; selectedWorkerId?: string | null; renderWorkerDetail?: (workerId: string | null) => React.ReactNode
+  decisionsProps?: AsyncDecisionListProps; selectedWorkerId?: string | null; onSelectWorkerId?: (workerId: string | null) => void; renderWorkerDetail?: (workerId: string | null) => React.ReactNode; onToast?: (msg: string) => void
   kbClient?: KnowledgeApiClient; knowledgeCitationTarget?: KnowledgeCitationFocusTarget | null; onSelectKnowledgeCitation?: (target: KnowledgeCitationFocusTarget) => void
   onOpenInKnowledge?: (datasetId: string, documentId: string, focus?: { chunkId?: string | null; startOffset?: number | null; endOffset?: number | null }) => void
 }
@@ -134,7 +132,6 @@ export function SidePanelHost(p: SidePanelHostProps) {
   const [treeLoading, setTreeLoading] = useState(false)
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null)
   const [jobOutputText, setJobOutputText] = useState("")
-  const [agentsViewMode, setAgentsViewMode] = useState<"canvas" | "list">("canvas")
   const [reviewedPaths, setReviewedPaths] = useState<Record<string, boolean>>({})
   const [changedOnly, setChangedOnly] = useState(false)
   const [previewInput, setPreviewInput] = useState("")
@@ -193,7 +190,6 @@ export function SidePanelHost(p: SidePanelHostProps) {
   const activePluginTab = pluginTabs.find((pt) => pt.key === target)
   const htmlDeliverables = p.deliverables.filter((d) => Boolean(d.path && isHtmlDeliverable(d)))
   const livePreviewResolved = resolveLivePreviewSource(previewTarget, (fp, dl) => p.client.resolveRawFileUrl(fp, dl))
-  const selectedWorker = (p.agents?.activities ?? []).find((a) => a.id === p.selectedWorkerId) ?? (p.agents?.activities ?? [])[0] ?? null
   const meta = TARGET_META[target]
   const TargetIcon = meta?.icon ?? Puzzle
   const targetTitle = meta ? t(meta.titleKey) : activePluginTab?.title ?? target
@@ -203,7 +199,7 @@ export function SidePanelHost(p: SidePanelHostProps) {
   const viewportW = typeof window !== "undefined" ? window.innerWidth : 1440
   const wideWidth = Math.max(minWidth, Math.min(maxWidth, Math.max(p.width, Math.round(viewportW * 0.52))))
   const effectiveWidth = isNarrowOverlay ? Math.min(Math.max(p.width, minWidth), viewportW) : isWide ? wideWidth : p.width
-  const flexBody = Boolean(activeFileTab || target === "side-question" || target === "knowledge" || target === "task" || target === "decisions" || (target === "agents" && agentsViewMode === "canvas"))
+  const flexBody = Boolean(activeFileTab || target === "side-question" || target === "knowledge" || target === "task" || target === "decisions" || target === "agents" || target === "worker")
 
   return (
     <>
@@ -270,31 +266,28 @@ export function SidePanelHost(p: SidePanelHostProps) {
           {target === "task" && <TaskInspectDrawerPane client={p.client} overview={p.harnessOverview ?? null} selectedTaskId={p.selectedHarnessTaskId ?? null} activeWorkspacePath={p.workspacePath ?? null} onSelectTaskId={(id) => p.onSelectHarnessTaskId?.(id)} onRefresh={() => p.onRefreshHarnessOverview?.()} />}
           {target === "jobs" && <RightDockJobsTab jobs={p.jobs} selectedJobId={selectedJobId} jobOutputText={jobOutputText} onRefreshJobs={p.onRefreshJobs} onKillJob={p.onKillJob} onInspectJob={(j) => void inspectJob(j)} />}
           {target === "decisions" && p.decisionsProps && <AsyncDecisionList {...p.decisionsProps} />}
-          {target === "agents" && <RightDockAgentsTab client={p.client} agents={p.agents} agentsViewMode={agentsViewMode} onChangeAgentsViewMode={setAgentsViewMode} harnessBlueprints={p.harnessBlueprints ?? []} harnessSquadRuns={p.harnessSquadRuns ?? []} activeGoal={p.activeGoal} workspaceName={p.workspaceName} activeModel={p.slotProps?.session?.model ?? undefined} onRefreshAgents={p.onRefreshAgents} onFollowUpAgent={p.onFollowUpAgent} onOpenFile={p.onOpenFile} />}
           {target === "side-question" && <SideQuestionPanel client={p.client} connected={p.connected ?? false} activeModel={p.slotProps?.session?.model ?? undefined} turns={p.sideQuestionTurns ?? []} onChangeTurns={p.onChangeSideQuestionTurns ?? (() => {})} pendingQuote={p.sideQuestionQuote ?? null} onClearPendingQuote={p.onClearSideQuestionQuote ?? (() => {})} mainContextExcerpt={p.mainContextExcerpt ?? ""} onPromoteToMainChat={p.onPromoteSideQuestionToMain ?? (() => {})} onQuoteToMain={p.onQuoteSelection} onQuoteToSide={p.onSideQuestionSelection} onOpenFile={(fp, opts) => p.onOpenFile(fp, opts)} focusSignal={p.sideQuestionFocusSignal ?? 0} />}
           {target === "knowledge" && p.kbClient && <KnowledgeCitationDockPane kbClient={p.kbClient} target={p.knowledgeCitationTarget ?? null} onSelectTarget={p.onSelectKnowledgeCitation} onOpenInKnowledge={p.onOpenInKnowledge} onZoomImage={(img) => p.onZoomImage?.(img)} />}
-          {target === "worker" && (
-            <div data-testid="side-panel-worker-slot" className="h-full p-3.5">
-              {p.renderWorkerDetail ? p.renderWorkerDetail(p.selectedWorkerId ?? null) : selectedWorker ? (
-                <div className="space-y-2.5 rounded-xl border border-[var(--ai4j-border-default)] bg-[var(--ai4j-surface-elevated)] p-3.5 text-[12px]">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate font-semibold">{selectedWorker.label || selectedWorker.id}</span>
-                    <Badge variant="outline">{selectedWorker.status}</Badge>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2 font-mono text-[10.5px] text-[var(--ai4j-text-dim)]">
-                    <span>{selectedWorker.runtimeType || "ai4j-sdk"}</span>
-                    {selectedWorker.durationMs ? <span>{formatDuration(selectedWorker.durationMs)}</span> : null}
-                  </div>
-                  {selectedWorker.summary && <p className="whitespace-pre-wrap text-[var(--ai4j-text-secondary)]">{selectedWorker.summary}</p>}
-                  {selectedWorker.outputPreview && <pre className="max-h-56 overflow-auto whitespace-pre-wrap rounded-lg bg-[var(--ai4j-surface-0)] p-2.5 font-mono text-[11px]">{selectedWorker.outputPreview}</pre>}
-                  <Button size="sm" variant="outline" onClick={() => p.onSelectTarget("agents")}>{t("overviewPanel.workerSlotViewAll")}</Button>
-                </div>
-              ) : (
-                <div className="flex h-40 flex-col items-center justify-center gap-2 text-center text-[12px] text-[var(--ai4j-text-dim)]">
-                  <Bot className="h-5 w-5 opacity-60" />
-                  <span>{t("overviewPanel.workerSlotEmpty")}</span>
-                  <Button size="sm" variant="outline" onClick={() => p.onSelectTarget("agents")}>{t("overviewPanel.workerSlotViewAll")}</Button>
-                </div>
+          {(target === "worker" || target === "agents") && (
+            <div data-testid="side-panel-worker-slot" className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
+              {target === "worker" && p.renderWorkerDetail ? p.renderWorkerDetail(p.selectedWorkerId ?? null) : (
+                <WorkerDetailPane
+                  client={p.client}
+                  agents={p.agents}
+                  selectedWorkerId={p.selectedWorkerId ?? null}
+                  onSelectWorkerId={p.onSelectWorkerId}
+                  initialViewMode={target === "agents" ? "canvas" : "detail"}
+                  harnessOverview={p.harnessOverview ?? null}
+                  harnessBlueprints={p.harnessBlueprints ?? []}
+                  harnessSquadRuns={p.harnessSquadRuns ?? []}
+                  activeGoal={p.activeGoal}
+                  workspaceName={p.workspaceName}
+                  activeModel={p.slotProps?.session?.model ?? undefined}
+                  onRefreshAgents={p.onRefreshAgents}
+                  onFollowUpAgent={p.onFollowUpAgent}
+                  onOpenFile={p.onOpenFile}
+                  onToast={p.onToast}
+                />
               )}
             </div>
           )}

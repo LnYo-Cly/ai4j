@@ -544,10 +544,9 @@ export default function App() {
       workspaces={session.workspaces}
       sessions={session.sessions}
       sessionsLoading={session.sessionsLoading}
-      activeSessionId={session.activeSessionId}
-      activeSessionBusy={session.busy}
-      activePendingApprovalCount={session.approvals.length}
-      activePendingQuestionCount={session.questions.length}
+      activeSessionId={session.activeSessionId} activeSessionBusy={session.busy}
+      activePendingApprovalCount={session.approvals.length} activePendingQuestionCount={session.questions.length}
+      harnessOverview={session.harnessOverview} agentsSnapshot={session.agentsSnapshot} pendingDecisions={overviewPendingItems} workspaceInboxSummaries={iceberg.globalInbox.workspaceSummaries}
       connected={daemon.connected}
       theme={chrome.theme}
       onToggleTheme={chrome.handleToggleTheme}
@@ -755,7 +754,7 @@ export default function App() {
               onToggleTeamCollaboration={(next) => void actions.handleToggleTeamCollaboration(next)} onUpdateSettingsSection={chrome.handleUpdateSettingsSection}
               onRefreshSettings={chrome.handleRefreshSettings} onRefreshHarnessOverview={daemon.refreshHarnessOverview}
               onSwitchWorkspace={actions.handleSwitchWorkspace} onSwitchNode={actions.handleSwitchNode} onCompact={actions.handleCompact}
-              onResumeSession={actions.handleResumeSession} onRefreshModelMeta={actions.handleRefreshModelMeta} onModeChange={actions.handleModeChange}
+              onResumeSession={actions.handleResumeSession} onJumpToSession={actions.handleJumpToSession} onRefreshModelMeta={actions.handleRefreshModelMeta} onModeChange={actions.handleModeChange}
               onSetComposerText={composer.setComposerText} onOpenWorkspaceFile={fileTabs.handleOpenWorkspaceFileCb}
               onOpenCommandPalette={() => setCommandPaletteOpen(true)} onDisablePlugin={daemon.handleDisablePlugin}
               onZoomImage={setLightboxImage} onResolveConflict={handleResolveConflict} showToast={showToast}
@@ -989,10 +988,10 @@ export default function App() {
               harnessBlueprints={session.harnessOverview?.agentBlueprints ?? []} harnessSquadRuns={session.harnessOverview?.squadRuns ?? []}
               harnessOverview={session.harnessOverview} selectedHarnessTaskId={iceberg.selectedDrawerTaskId}
               onSelectHarnessTaskId={iceberg.setSelectedDrawerTaskId} onRefreshHarnessOverview={daemon.refreshHarnessOverview}
-              selectedWorkerId={selectedWorkerId} initialInspectJob={selectedInspectJob}
+              selectedWorkerId={selectedWorkerId} onSelectWorkerId={setSelectedWorkerId} onToast={showToast} initialInspectJob={selectedInspectJob}
               decisionsProps={{
                 items: overviewPendingItems, defaultScope: decisionsScope, loading: iceberg.globalInboxLoading, activeWorkspacePath: session.activeWorkspacePath,
-                onRefresh: iceberg.refreshGlobalInbox, onSelectWorkspace: actions.handleSwitchWorkspace, onInspectTask: iceberg.handleInspectTask,
+                onRefresh: iceberg.refreshGlobalInbox, onSelectWorkspace: actions.handleSwitchWorkspace, onJumpToSession: actions.handleJumpToSession, onInspectTask: iceberg.handleInspectTask,
                 onApproveItem: iceberg.handleApproveItem, onRejectItem: iceberg.handleRejectItem, onAnswerEscalation: iceberg.handleAnswerEscalation,
                 onResolveDecision: iceberg.handleResolveDecision, onSteerItem: iceberg.handleSteerItem, onCancelItem: iceberg.handleCancelItem,
                 onResolveConflict: handleResolveConflict, onOpenControlPlane: openControlPlane,

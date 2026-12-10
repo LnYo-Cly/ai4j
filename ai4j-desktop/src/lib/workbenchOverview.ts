@@ -21,6 +21,7 @@ export interface AsyncSyncConflictItem {
   workspacePath?: string | null
   workspaceName?: string
   taskId?: string | null
+  primarySessionId?: string | null
   localBranch?: string | null
   remoteBranch?: string | null
   centerName?: string | null
@@ -175,7 +176,11 @@ export function mergeInboxItems(localItems: IcebergInboxItem[], globalItems: Ice
   for (const it of localItems) {
     if (!it?.id) continue
     const key = logicalKey(it)
-    if (!byKey.has(key)) byKey.set(key, it)
+    const existing = byKey.get(key)
+    if (!existing) byKey.set(key, it)
+    else if (!existing.primarySessionId && it.primarySessionId) {
+      byKey.set(key, { ...existing, primarySessionId: it.primarySessionId })
+    }
   }
   return Array.from(byKey.values()).sort((a, b) => (b.updatedAtEpochMs || b.createdAtEpochMs || 0) - (a.updatedAtEpochMs || a.createdAtEpochMs || 0))
 }

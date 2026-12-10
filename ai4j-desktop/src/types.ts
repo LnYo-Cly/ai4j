@@ -748,27 +748,18 @@ export interface HarnessTask {
   requiredTags?: string[]
   assignedAgentId?: string | null
   createdBy?: string | null
-  createdAtEpochMs?: number
-  updatedAtEpochMs?: number
-  version?: number
-  tags?: string[]
-  pinned?: boolean
-  packagePath?: string | null
-  artifactNames?: string[]
+  createdAtEpochMs?: number; updatedAtEpochMs?: number; version?: number
+  tags?: string[]; pinned?: boolean
+  packagePath?: string | null; artifactNames?: string[]
+  primarySessionId?: string | null; metadata?: Record<string, unknown>
 }
 
 export interface HarnessExecution {
-  executionId: string
-  taskId?: string | null
-  status: string
-  attempt?: number
-  workerId?: string | null
-  leaseId?: string | null
-  fencingToken?: number
-  targetNodeId?: string | null
-  inputSummary?: string | null
-  updatedAtEpochMs?: number
-  version?: number
+  executionId: string; taskId?: string | null; sessionId?: string | null
+  status: string; attempt?: number
+  workerId?: string | null; leaseId?: string | null; fencingToken?: number
+  targetNodeId?: string | null; inputSummary?: string | null
+  updatedAtEpochMs?: number; version?: number
 }
 
 export interface HarnessSubmission {
@@ -817,17 +808,11 @@ export interface HarnessConsent {
 }
 
 export interface HarnessEscalation {
-  escalationId: string
-  taskId?: string | null
-  executionId?: string | null
-  question: string
-  options?: string[]
-  recommend?: string | null
-  reason?: string | null
+  escalationId: string; taskId?: string | null; executionId?: string | null; primarySessionId?: string | null
+  question: string; options?: string[]
+  recommend?: string | null; reason?: string | null
   status: "OPEN" | "ANSWERED" | "RESOLVED" | string
-  answer?: string | null
-  selectedOption?: string | null
-  createdAtEpochMs?: number
+  answer?: string | null; selectedOption?: string | null; createdAtEpochMs?: number
 }
 
 export interface HarnessFact {
@@ -842,15 +827,11 @@ export interface HarnessFact {
 }
 
 export interface HarnessDecision {
-  decisionId: string
-  taskId?: string | null
-  question: string
-  chosenOption?: string
-  rationale?: string
+  decisionId: string; taskId?: string | null; primarySessionId?: string | null
+  question: string; chosenOption?: string; rationale?: string
   status: "PROPOSED" | "ACCEPTED" | "REJECTED" | "FALSIFIED" | string
   reckonStatus?: "UNRECKONED" | "CONFIRMED" | "PARTIALLY_FALSIFIED" | "FALSIFIED" | string
-  reckonSummary?: string | null
-  createdAtEpochMs?: number
+  reckonSummary?: string | null; createdAtEpochMs?: number
 }
 
 export interface HarnessEvidence {
@@ -989,23 +970,14 @@ export interface ActiveGoal {
 export type AgentCategory = "subagent" | "team" | "worker"
 
 export interface AgentActivityItem {
-  id: string
-  category: AgentCategory
-  role?: string
-  label: string
-  runtimeInstanceId?: string
-  runtimeType?: "ai4j-sdk" | "acp" | "a2a" | string
-  taskId?: string | null
+  id: string; category: AgentCategory; role?: string; label: string
+  runtimeInstanceId?: string; runtimeType?: "ai4j-sdk" | "acp" | "a2a" | string; model?: string | null
+  taskId?: string | null; refId?: string | null; executionId?: string | null; primarySessionId?: string | null
   status: "running" | "completed" | "failed" | string
-  startedAtEpochMs?: number
-  durationMs?: number
-  summary?: string
-  outputPreview?: string
-  liveOutput?: string
+  startedAtEpochMs?: number; startedAtMs?: number; durationMs?: number
+  summary?: string; outputPreview?: string; liveOutput?: string
   steps?: Array<{ kind: string; name?: string; status?: string; summary?: string; ts?: number }>
-  changedFiles?: string[]
-  error?: string | null
-  members?: string[]
+  changedFiles?: string[]; error?: string | null; members?: string[]
 }
 
 export interface AgentsSnapshot {

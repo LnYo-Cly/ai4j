@@ -16,7 +16,7 @@ import { MemoryView } from "../src/components/MemoryView"
 import { ModelsView } from "../src/components/ModelsView"
 import { PluginsView } from "../src/components/PluginsView"
 import { SidePanelHost } from "../src/components/workbench/SidePanelHost"
-import { RightDockAgentsTab } from "../src/components/dock/RightDockAgentsTab"
+import { WorkerDetailPane } from "../src/components/workbench/WorkerDetailPane"
 import { TrajectoryInspectorPane } from "../src/components/trajectory/TrajectoryInspectorPane"
 import { trajectoryEntryToToolCall } from "../src/components/trajectory/trajectoryHelpers"
 import { TooltipProvider } from "../src/components/ui/tooltip"
@@ -556,12 +556,14 @@ describe("Desktop UI Modernization (Wave 3A — SidePanelHost & Overview)", () =
       "src/components/workbench/SessionOverviewCard.tsx",
       "src/components/workbench/SidePanelHost.tsx",
       "src/components/workbench/AsyncDecisionList.tsx",
+      "src/components/workbench/WorkerDetailPane.tsx",
+      "src/components/ai/OrchestrationCanvas.tsx",
       "src/lib/workbenchOverview.ts",
+      "src/lib/workerRouting.ts",
       "src/components/dock/RightDockChangesTab.tsx",
       "src/components/dock/RightDockFilesTab.tsx",
       "src/components/dock/RightDockDeliverablesTab.tsx",
       "src/components/dock/RightDockJobsTab.tsx",
-      "src/components/dock/RightDockAgentsTab.tsx",
     ]
     for (const rel of dockFiles) {
       const src = readFileSync(resolve(root, rel), "utf8")
@@ -631,50 +633,29 @@ describe("Desktop UI Modernization (Wave 3A — SidePanelHost & Overview)", () =
         expect(/[\u4e00-\u9fff]/.test(html), `SidePanelHost[${tab}] leaked CJK in EN`).toBe(false)
       }
 
-      // Default canvas mode delegates to legacy OrchestrationCanvas; verify container renders cleanly.
+      // Canvas mode & WorkerDetailPane list mode must render cleanly with zero CJK in EN.
       const agentsCanvasHtml = renderToStaticMarkup(
         <TooltipProvider>
           <SidePanelHost {...baseProps} activeTarget="agents" />
         </TooltipProvider>,
       )
       expect(agentsCanvasHtml.length, "SidePanelHost[agents] rendered").toBeGreaterThan(100)
+      expect(/[\u4e00-\u9fff]/.test(agentsCanvasHtml), "SidePanelHost[agents] leaked CJK in EN").toBe(false)
 
-      // List mode + TeamBoard section are owned by Wave 3A and must have zero CJK in EN.
-      const agentsListHtml = renderToStaticMarkup(
+      const workerListHtml = renderToStaticMarkup(
         <TooltipProvider>
-          <RightDockAgentsTab
-            client={baseProps.client}
+          <WorkerDetailPane
+            client={{ steerExecution: async () => ({ steer: {} }) }}
             agents={baseProps.agents}
-            teamBoard={{
-              enabled: true,
-              ledgerBackend: "local",
-              members: [],
-              counts: { completed: 0, inProgress: 1, pending: 0, blocked: 0, failed: 0, total: 1 },
-              tasks: [
-                {
-                  id: "t-1",
-                  revision: 1,
-                  subject: "Verify Wave 3A",
-                  description: "",
-                  status: "in_progress",
-                  owner: "worker-1",
-                  blockedBy: [],
-                  ready: true,
-                  writeScopes: [],
-                  writeScopeWarnings: [],
-                },
-              ],
-            }}
-            agentsViewMode="list"
-            onChangeAgentsViewMode={() => {}}
+            initialViewMode="list"
             harnessBlueprints={[]}
             harnessSquadRuns={[]}
             onOpenFile={() => {}}
           />
         </TooltipProvider>,
       )
-      expect(agentsListHtml.length, "RightDockAgentsTab[list] rendered").toBeGreaterThan(100)
-      expect(/[\u4e00-\u9fff]/.test(agentsListHtml), "RightDockAgentsTab[list] leaked CJK in EN").toBe(false)
+      expect(workerListHtml.length, "WorkerDetailPane[list] rendered").toBeGreaterThan(100)
+      expect(/[\u4e00-\u9fff]/.test(workerListHtml), "WorkerDetailPane[list] leaked CJK in EN").toBe(false)
     } finally {
       await i18n.changeLanguage(prevLang || "zh-CN")
     }
@@ -739,7 +720,8 @@ describe("Desktop UI Modernization (Wave 3B — Composer, Popovers, Blocks & Ove
       "src/components/dock/RightDockChangesTab.tsx",
       "src/components/dock/RightDockFilesTab.tsx",
       "src/components/dock/RightDockDeliverablesTab.tsx",
-      "src/components/dock/RightDockAgentsTab.tsx",
+      "src/components/workbench/WorkerDetailPane.tsx",
+      "src/components/ai/OrchestrationCanvas.tsx",
       "src/components/workbench/SessionOverviewCard.tsx",
       "src/components/workbench/SidePanelHost.tsx",
       "src/components/workbench/AsyncDecisionList.tsx",

@@ -11,10 +11,10 @@
 | `src/lib/` | Pure stateless domain logic (`trajectoryHydrator.ts`, `demoData.ts`, `utils.ts`) | **MUST NOT** import `@/components` or `@/App` |
 | `src/components/ui/` | Reusable atomic Radix/Tailwind primitives (`dialog.tsx`, `resize-handle.tsx`, `button.tsx`, `dropdown-menu.tsx`, etc.) | Zero business logic |
 | `src/components/ai/` | AI-specific blocks (`InlineTokenComposer.tsx`, `ComposerParts.tsx`, `AgentBlocks.tsx`, `ConversationMinimap.tsx`, `DeliverableCard.tsx`, `MarkdownRenderer.tsx`, `PierreCodeViewer.tsx`, `OrchestrationCanvas.tsx`) | Stateless or local UI state only |
-| `src/components/workbench/` | Composed main-workbench chrome (`WorkbenchHeader.tsx`, `EmptyLandingHero.tsx`, `FloatingTaskGoalTray.tsx`, `ComposerInteractionCards.tsx`, `studioMeta.tsx`) | Receives state + callbacks via typed props |
+| `src/components/workbench/` | Composed main-workbench chrome (`WorkbenchHeader.tsx`, `SessionOverviewCard.tsx`, `SidePanelHost.tsx`, `WorkerDetailPane.tsx`, `AgentLoopFoldBlock.tsx`, `AsyncDecisionList.tsx`, `EmptyLandingHero.tsx`, `ComposerInteractionCards.tsx`, `studioMeta.tsx`) | Receives state + callbacks via typed props |
 | `src/components/modals/` | Top-level Radix confirmation & workflow modals (`SessionActionModals.tsx`) | Always use `@/components/ui/dialog` for confirmations |
 | `src/components/control-plane/` | Harness CEO Control Plane views & tabs | Lazy-loaded under `HarnessView.tsx` |
-| `src/components/*.tsx` | Top-level feature panels (`LeftSidebar.tsx`, `RightDockPanel.tsx`, `TrajectoryView.tsx`, `StatsView.tsx`, `SettingsView.tsx`, `PluginsView.tsx`, `MemoryView.tsx`, `ModelsView.tsx`) | Feature-scoped |
+| `src/components/*.tsx` | Top-level feature panels (`LeftSidebar.tsx`, `TrajectoryView.tsx`, `StatsView.tsx`, `SettingsView.tsx`, `PluginsView.tsx`, `MemoryView.tsx`, `ModelsView.tsx`) | Feature-scoped |
 | `src/slots/` | Cordis UI plugin slot registry (`UiSlotRegistry.tsx`) | Dynamic ESM plugin extension points |
 | `src/i18n/locales/` | `zh-CN.ts` and `en.ts` locale bundles | Keep keys 1:1 in sync |
 | `src-tauri/src/lib.rs` | Tauri v2 native shell, bundled JRE + `ai4j-cli.jar` sidecar, `ready` health gate, `resolve_default_workspace()` | Windows `\\?\` normalized |

@@ -51,6 +51,7 @@ export function mergeGlobalInboxSources(
     totalCount: merged.length,
     counts: computeInboxCounts(merged),
     items: merged,
+    workspaceSummaries: localInbox?.workspaceSummaries,
   }
 }
 
@@ -231,9 +232,20 @@ export function deriveLocalWorkspaceMicroCards(
   for (const rev of overview.executionReviews || []) {
     if (rev?.submissionId) reviewsBySub.set(rev.submissionId, rev)
   }
+  const taskSessionById = new Map<string, string>()
+  const isRealSession = (raw?: string | null) => { const s = (raw || "").trim(); return s && !/^session_[0-9a-f]{32}$/i.test(s) ? s : null }
+  for (const tk of overview.tasks || []) {
+    const sid = isRealSession(tk?.primarySessionId || (tk?.metadata?.primarySessionId as string | undefined))
+    if (tk?.taskId && sid) taskSessionById.set(tk.taskId, sid)
+  }
+  for (const ex of overview.executions || []) {
+    const sid = isRealSession(ex?.sessionId)
+    if (ex?.taskId && sid && !taskSessionById.has(ex.taskId)) taskSessionById.set(ex.taskId, sid)
+  }
 
   for (const esc of overview.escalations || []) {
     if (!esc || (esc.status || "").toUpperCase() !== "OPEN") continue
+    const primarySessionId = (esc.primarySessionId || "").trim() || (esc.taskId ? taskSessionById.get(esc.taskId) ?? null : null)
     items.push({
       id: `local::${wsKey}::escalation::${esc.escalationId}`,
       category: "escalation",
@@ -248,6 +260,7 @@ export function deriveLocalWorkspaceMicroCards(
       updatedAtEpochMs: esc.createdAtEpochMs,
       taskId: esc.taskId || null,
       executionId: esc.executionId || null,
+      primarySessionId,
       escalationId: esc.escalationId,
       question: esc.question,
       options: esc.options,
@@ -261,6 +274,7 @@ export function deriveLocalWorkspaceMicroCards(
     if (subId && approvedSubIds.has(subId)) continue
     const sub = subId ? submissionsById.get(subId) : undefined
     const rev = subId ? reviewsBySub.get(subId) : undefined
+    const primarySessionId = (rawTask.primarySessionId || "").trim() || taskSessionById.get(rawTask.taskId) || null
     items.push({
       id: `local::${wsKey}::approval::${rawTask.taskId}`,
       category: "approval",
@@ -275,6 +289,7 @@ export function deriveLocalWorkspaceMicroCards(
       updatedAtEpochMs: rawTask.updatedAtEpochMs || rawTask.createdAtEpochMs,
       taskId: rawTask.taskId,
       executionId: rawTask.lastExecutionId || null,
+      primarySessionId,
       submissionId: subId,
       submissionDigest: rawTask.submissionDigest || sub?.submissionDigest || null,
       commitSha: rawTask.commitSha || null,
@@ -299,6 +314,7 @@ export function deriveLocalWorkspaceMicroCards(
 
   for (const dec of overview.decisions || []) {
     if (!dec || (dec.status || "").toUpperCase() !== "PROPOSED") continue
+    const primarySessionId = (dec.primarySessionId || "").trim() || (dec.taskId ? taskSessionById.get(dec.taskId) ?? null : null)
     items.push({
       id: `local::${wsKey}::decision::${dec.decisionId}`,
       category: "decision",
@@ -312,6 +328,7 @@ export function deriveLocalWorkspaceMicroCards(
       createdAtEpochMs: dec.createdAtEpochMs,
       updatedAtEpochMs: dec.createdAtEpochMs,
       taskId: dec.taskId || null,
+      primarySessionId,
       decisionId: dec.decisionId,
       question: dec.question,
       chosenOption: dec.chosenOption || null,
